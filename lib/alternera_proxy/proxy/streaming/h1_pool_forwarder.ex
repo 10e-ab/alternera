@@ -4248,7 +4248,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     depth_header = ForwardCall.depth_header()
 
     Enum.reject(headers, fn {name, _value} ->
-      dropped? = HeaderUtils.downcase_ascii(to_string(name)) == depth_header
+      dropped? = HeaderUtils.lower?(to_string(name), depth_header)
 
       if dropped? do
         Logger.warning(
@@ -4485,9 +4485,15 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         headers
 
       case_map ->
+        # A name of the parsed list is lower case already and is looked up
+        # as it is; only a name a step spelled its own way is lower-cased.
         Enum.map(headers, fn {k, v} ->
           name = to_string(k)
-          {Map.get(case_map, HeaderUtils.downcase(name), name), v}
+
+          case case_map do
+            %{^name => original} -> {original, v}
+            _other -> {Map.get(case_map, HeaderUtils.downcase(name), name), v}
+          end
         end)
     end
   end
@@ -4875,7 +4881,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     header_block =
       headers
       |> mock_resp_headers_list()
-      |> Enum.reject(fn {k, _} -> HeaderUtils.downcase(k) in own end)
+      |> Enum.reject(fn {k, _} -> HeaderUtils.lower_in?(k, own) end)
       |> Kernel.++(fields)
       |> reject_forbidden_octets()
       |> Enum.map_join("", fn {k, v} -> "#{k}: #{v}\r\n" end)
@@ -5780,7 +5786,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       Enum.reduce(lines, {false, []}, fn line, {connection?, named} ->
         case :binary.split(line, HeaderUtils.colon()) do
           [name, value] ->
-            case HeaderUtils.downcase(HeaderUtils.trim(name)) do
+            case HeaderUtils.lower_among(HeaderUtils.trim(name), ["connection", "keep-alive"]) do
               "connection" -> {true, connection_tokens(value) ++ named}
               "keep-alive" -> {true, named}
               _ -> {connection?, named}
@@ -5805,7 +5811,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp header_line_named?(line, names) do
     case :binary.split(line, HeaderUtils.colon()) do
-      [name, _rest] -> HeaderUtils.downcase(HeaderUtils.trim(name)) in names
+      [name, _rest] -> HeaderUtils.lower_in?(HeaderUtils.trim(name), names)
       _ -> false
     end
   end
@@ -5867,12 +5873,16 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
+  # `headers` here and in the two checks below is the list the parser made
+  # (`Http1Head.parse_header_lines/1`): its names ARE the lower-cased form
+  # of the head, made once, and are matched as they are. Do not lower-case
+  # a name of that list again.
   defp duplicate_host?(headers) do
-    Enum.count(headers, fn {k, _} -> HeaderUtils.downcase(k) == "host" end) > 1
+    Enum.count(headers, &match?({"host", _}, &1)) > 1
   end
 
   defp duplicate_transfer_encoding?(headers) do
-    Enum.count(headers, fn {k, _} -> HeaderUtils.downcase(k) == "transfer-encoding" end) > 1
+    Enum.count(headers, &match?({"transfer-encoding", _}, &1)) > 1
   end
 
   # True when the request's Content-Length is ambiguous or malformed: more than
@@ -5882,7 +5892,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # a different byte count than we stream → CL:CL request smuggling on the pooled
   # keep-alive connection. The caller rejects such requests (400 + close).
   defp invalid_content_length?(headers) do
-    case for {k, v} <- headers, HeaderUtils.downcase(k) == "content-length", do: v do
+    case for {"content-length", v} <- headers, do: v do
       [] -> false
       [v] -> not clean_content_length?(v)
       _ -> true
@@ -5901,7 +5911,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp keep_alive_from("HTTP/1.0", "keep-alive"), do: true
 
   defp keep_alive_from("HTTP/1.0", v) when is_binary(v) do
-    HeaderUtils.downcase(v) == "keep-alive"
+    HeaderUtils.lower?(v, "keep-alive")
   end
 
   defp keep_alive_from("HTTP/1.0", _), do: false
@@ -5909,7 +5919,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp keep_alive_from(_version, nil), do: true
 
   defp keep_alive_from(_version, v) when is_binary(v) do
-    HeaderUtils.downcase(v) != "close"
+    not HeaderUtils.lower?(v, "close")
   end
 
   # A WebSocket upgrade requires `Upgrade: websocket` AND a connection
@@ -5923,7 +5933,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp upgrade_from(_upgrade, nil), do: false
 
   defp upgrade_from(upgrade, conn) when is_binary(upgrade) and is_binary(conn) do
-    HeaderUtils.downcase(upgrade) == "websocket" and
+    HeaderUtils.lower?(upgrade, "websocket") and
       String.contains?(HeaderUtils.downcase(conn), "upgrade")
   end
 
@@ -5936,10 +5946,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # exercise).
   defp has_ws_handshake_headers?(headers) do
     Enum.any?(headers, fn {k, _} ->
-      HeaderUtils.downcase(to_string(k)) == "sec-websocket-key"
+      HeaderUtils.lower?(to_string(k), "sec-websocket-key")
     end) and
       Enum.any?(headers, fn {k, _} ->
-        HeaderUtils.downcase(to_string(k)) == "sec-websocket-version"
+        HeaderUtils.lower?(to_string(k), "sec-websocket-version")
       end)
   end
 
@@ -6282,7 +6292,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
           is_binary(value) and value != "",
           do: {name, value}
 
-    Enum.reject(headers, fn {name, _value} -> HeaderUtils.downcase(name) in dropped end) ++ stated
+    Enum.reject(headers, fn {name, _value} -> HeaderUtils.lower_in?(name, dropped) end) ++ stated
   end
 
   defp reverse_forwarded_header_list(headers, _state, _parsed, _reverse), do: headers
@@ -6491,7 +6501,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp reverse_header_line_parts(<<c, _::binary>> = line, lname) when c != ?\s and c != ?\t do
     case :binary.split(line, HeaderUtils.colon()) do
       [raw_key, raw_value] ->
-        if HeaderUtils.downcase(HeaderUtils.trim(raw_key)) == lname do
+        if HeaderUtils.lower?(HeaderUtils.trim(raw_key), lname) do
           {raw_key, HeaderUtils.trim(raw_value)}
         end
 
@@ -11934,7 +11944,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp header_value(headers, name) do
     Enum.find_value(headers, fn {k, v} ->
-      if HeaderUtils.downcase(k) == name, do: v
+      if HeaderUtils.lower?(k, name), do: v
     end)
   end
 
@@ -11955,7 +11965,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp maybe_handle_100_continue(state, parsed) do
     case request_header(parsed, "expect") do
       value when is_binary(value) ->
-        if HeaderUtils.downcase(HeaderUtils.trim(value)) == "100-continue" do
+        if HeaderUtils.lower?(HeaderUtils.trim(value), "100-continue") do
           if parsed.version == "HTTP/1.0" do
             Logger.debug(
               "[H1PoolForwarder] ignoring Expect: 100-continue from an HTTP/1.0 client " <>
@@ -11995,7 +12005,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     |> Enum.reject(fn line ->
       trimmed = String.trim_leading(line)
       prefix = binary_part(trimmed, 0, min(lower_len, byte_size(trimmed)))
-      HeaderUtils.downcase(prefix) == lower
+      HeaderUtils.lower?(prefix, lower)
     end)
     |> Enum.join("\r\n")
   end
@@ -12052,7 +12062,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # unwrap decoder to the capture fold when this is true.
   defp chunked_response?(resp_headers) do
     Enum.any?(resp_headers, fn {k, v} ->
-      HeaderUtils.downcase(k) == "transfer-encoding" and
+      HeaderUtils.lower?(k, "transfer-encoding") and
         String.contains?(HeaderUtils.downcase(v), "chunked")
     end)
   end
@@ -13061,7 +13071,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp with_reserved_headers(reserved, headers) do
     names = MapSet.new(reserved, &elem(&1, 0))
-    reserved ++ Enum.reject(headers, fn {name, _value} -> HeaderUtils.downcase(name) in names end)
+    reserved ++ Enum.reject(headers, fn {name, _value} -> HeaderUtils.lower_in?(name, names) end)
   end
 
   # A reverse request that dials its site's fixed upstream dials the origin

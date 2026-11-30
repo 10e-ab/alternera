@@ -101,8 +101,8 @@ defmodule AlterneraProxy.Proxy.Interceptors.TestHook do
   @spec control_header_key?(term()) :: boolean()
   def control_header_key?(<<first, _::binary>> = key)
       when first in @control_first_bytes and byte_size(key) >= @control_prefix_size do
-    HeaderUtils.downcase_ascii(binary_part(key, 0, @control_prefix_size)) == @control_prefix and
-      HeaderUtils.downcase_ascii(key) != ForwardCall.depth_header()
+    HeaderUtils.lower?(binary_part(key, 0, @control_prefix_size), @control_prefix) and
+      not HeaderUtils.lower?(key, ForwardCall.depth_header())
   end
 
   def control_header_key?(_key), do: false

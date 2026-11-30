@@ -1697,7 +1697,7 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
   defp normalize_response_headers(headers) when is_map(headers) do
     Map.new(headers, fn
       {key, values} when is_list(values) ->
-        if HeaderUtils.downcase(to_string(key)) == "set-cookie" do
+        if HeaderUtils.lower?(to_string(key), "set-cookie") do
           # Set-Cookie must stay a list — each cookie is a separate header
           # (RFC 6265 §3; original key casing is preserved).
           {key, values}
@@ -1724,7 +1724,7 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
       k = to_string(k)
       lower = HeaderUtils.downcase(k)
 
-      case Enum.find(Map.keys(acc), fn ek -> HeaderUtils.downcase(ek) == lower end) do
+      case Enum.find(Map.keys(acc), fn ek -> HeaderUtils.lower?(ek, lower) end) do
         nil -> Map.put(acc, k, to_string(v))
         existing -> Map.update!(acc, existing, fn cur -> "#{cur}, #{v}" end)
       end

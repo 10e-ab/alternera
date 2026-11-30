@@ -54,7 +54,7 @@ defmodule AlterneraProxy.Proxy.CredentialRedaction do
   @spec redact_headers(map()) :: map()
   def redact_headers(headers) when is_map(headers) do
     Map.new(headers, fn {name, value} ->
-      if HeaderUtils.downcase(to_string(name)) in @credential_headers,
+      if HeaderUtils.lower_in?(to_string(name), @credential_headers),
         do: {name, DataRedactor.redacted_value()},
         else: {name, value}
     end)
@@ -147,7 +147,7 @@ defmodule AlterneraProxy.Proxy.CredentialRedaction do
   defp identity_encoded?(headers) do
     case header(headers, "content-encoding") do
       nil -> true
-      value -> HeaderUtils.downcase(HeaderUtils.trim(value)) in ["", "identity"]
+      value -> HeaderUtils.lower_in?(HeaderUtils.trim(value), ["", "identity"])
     end
   end
 
@@ -159,7 +159,7 @@ defmodule AlterneraProxy.Proxy.CredentialRedaction do
 
   defp header(headers, name) do
     Enum.find_value(headers, fn {key, value} ->
-      if HeaderUtils.downcase(to_string(key)) == name, do: header_value(value)
+      if HeaderUtils.lower?(to_string(key), name), do: header_value(value)
     end)
   end
 

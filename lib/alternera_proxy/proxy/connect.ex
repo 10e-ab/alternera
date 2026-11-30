@@ -15,6 +15,7 @@ defmodule AlterneraProxy.Proxy.Connect do
   entry, to avoid a `Connect` -> `HttpProxyServer` module cycle).
   """
   require Logger
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Proxy.BridgePolicy
   alias AlterneraProxy.Proxy.CertificateError
   alias AlterneraProxy.Proxy.CertificateErrorRecorder
@@ -56,7 +57,7 @@ defmodule AlterneraProxy.Proxy.Connect do
 
   defp get_content_length(headers) do
     Enum.find_value(headers, nil, fn {key, value} ->
-      if String.downcase(key) == "content-length" do
+      if HeaderUtils.lower?(key, "content-length") do
         case Integer.parse(to_string(value)) do
           {length, _} -> length
           :error -> nil
@@ -2073,7 +2074,7 @@ defmodule AlterneraProxy.Proxy.Connect do
   defp strip_proxy_credentials(%{headers: headers} = request_data) when is_list(headers) do
     kept =
       Enum.reject(headers, fn {k, _v} ->
-        String.downcase(to_string(k)) in @recording_credential_headers
+        HeaderUtils.lower_in?(to_string(k), @recording_credential_headers)
       end)
 
     %{request_data | headers: kept}
@@ -2691,7 +2692,7 @@ defmodule AlterneraProxy.Proxy.Connect do
     # Check if client expects 100-continue
     expects_continue =
       Enum.any?(headers, fn {key, value} ->
-        String.downcase(key) == "expect" && String.downcase(value) == "100-continue"
+        HeaderUtils.lower?(key, "expect") && HeaderUtils.lower?(value, "100-continue")
       end)
 
     # Send 100 Continue if client expects it
@@ -2711,7 +2712,7 @@ defmodule AlterneraProxy.Proxy.Connect do
     # Check for chunked transfer encoding
     transfer_encoding =
       Enum.find_value(headers, fn {key, value} ->
-        if String.downcase(key) == "transfer-encoding" do
+        if HeaderUtils.lower?(key, "transfer-encoding") do
           String.downcase(value)
         end
       end)
@@ -2782,7 +2783,7 @@ defmodule AlterneraProxy.Proxy.Connect do
       filtered_headers =
         response.headers
         |> Enum.reject(fn {key, _values} ->
-          String.downcase(key) in [
+          HeaderUtils.lower_in?(key, [
             "transfer-encoding",
             "content-length",
             "connection",
@@ -2793,7 +2794,7 @@ defmodule AlterneraProxy.Proxy.Connect do
             "trailer",
             "upgrade",
             "proxy-connection"
-          ]
+          ])
         end)
 
       # Send filtered headers

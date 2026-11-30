@@ -179,7 +179,7 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyInjection do
   def with_content_length(headers, length) do
     headers
     |> Enum.reject(fn {k, _} ->
-      HeaderUtils.downcase(to_string(k)) in ["content-length", "transfer-encoding"]
+      HeaderUtils.lower_in?(to_string(k), ["content-length", "transfer-encoding"])
     end)
     |> Kernel.++([{"content-length", Integer.to_string(length)}])
   end
@@ -291,7 +291,7 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyInjection do
     {folded, _} =
       Enum.map_reduce(headers, false, fn
         {name, value} = header, false ->
-          if HeaderUtils.downcase(to_string(name)) == @report_header do
+          if HeaderUtils.lower?(to_string(name), @report_header) do
             case fold_report_value(value, status) do
               {:ok, folded} -> {{name, folded}, true}
               :error -> {header, true}
@@ -343,7 +343,7 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyInjection do
   # and the tuple path fold the same bytes.
   defp fold_raw_line(line, status) do
     with [name, value] <- :binary.split(line, HeaderUtils.colon()),
-         true <- name |> HeaderUtils.trim() |> HeaderUtils.downcase() == @report_header do
+         true <- name |> HeaderUtils.trim() |> HeaderUtils.lower?(@report_header) do
       case fold_report_value(String.trim_leading(value), status) do
         {:ok, folded} -> {name <> ": " <> folded, true}
         :error -> {line, true}
@@ -534,7 +534,7 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyInjection do
   defp response_content_encoding(resp_headers_list) do
     values =
       for {k, v} <- resp_headers_list,
-          HeaderUtils.downcase(to_string(k)) == "content-encoding",
+          HeaderUtils.lower?(to_string(k), "content-encoding"),
           do: v
 
     case values do

@@ -151,13 +151,52 @@ defmodule AlterneraProxy.HeaderUtils do
   end
 
   @doc """
-  Whether `name` is the header `lower_name`, which the caller gives in
-  lower case. Names of another length are told apart by their size alone,
-  without lower-casing `name`.
+  Whether `text`, in any case, is `lower`, which the caller gives in lower
+  case: `downcase(text) == lower`, asked without lower-casing `text` unless
+  the two are the same size and differ, so a text already in lower case is
+  never lower-cased here.
+
+  This is how a header name, or a value such as `keep-alive`, is compared
+  wherever the text may be spelled as a client or a step wrote it (a raw
+  head line, a recorded head, a step's headers): the head keeps its
+  spelling, and nearly every name is told from the wanted one by its size
+  alone. A list the HTTP/1.1 parser made (`Http1Head.parse_header_lines/1`)
+  holds its names in lower case already and is matched on them directly.
+
+  The size test makes the comparison ASCII's, as HTTP's is: a name that
+  only a Unicode lower-casing would bring to `lower` (the Kelvin sign for
+  `k`, three bytes for one) is not it.
   """
-  @spec name?(binary(), binary()) :: boolean()
-  def name?(name, lower_name) when is_binary(name) and is_binary(lower_name),
-    do: byte_size(name) == byte_size(lower_name) and downcase(name) == lower_name
+  @spec lower?(binary(), binary()) :: boolean()
+  def lower?(text, lower) when is_binary(text) and is_binary(lower),
+    do: byte_size(text) == byte_size(lower) and (text == lower or downcase(text) == lower)
+
+  @doc """
+  Whether `text`, in any case, is one of `lowers`, each given in lower
+  case: `downcase(text) in lowers`, with `lower?/2`'s size test first.
+  """
+  @spec lower_in?(binary(), Enumerable.t()) :: boolean()
+  def lower_in?(text, lowers) when is_binary(text) do
+    size = byte_size(text)
+
+    Enum.any?(lowers, &(byte_size(&1) == size)) and
+      (text in lowers or downcase(text) in lowers)
+  end
+
+  @doc """
+  `text` lower-cased when that is one of `lowers`, else nil: for a `case`
+  over the few names a caller tells apart, which lower-cases a name only
+  when its size is one of theirs (`lower_in?/2`).
+  """
+  @spec lower_among(binary(), [binary()]) :: binary() | nil
+  def lower_among(text, lowers) when is_binary(text) do
+    size = byte_size(text)
+
+    if Enum.any?(lowers, &(byte_size(&1) == size)) do
+      lower = if text in lowers, do: text, else: downcase(text)
+      if lower in lowers, do: lower
+    end
+  end
 
   @doc """
   Looks up a header value by name, case-insensitively.
@@ -174,7 +213,7 @@ defmodule AlterneraProxy.HeaderUtils do
     downcased = downcase(name)
 
     Enum.find_value(headers, fn {k, v} ->
-      if downcase(to_string(k)) == downcased, do: to_string(v)
+      if lower?(to_string(k), downcased), do: to_string(v)
     end)
   end
 
@@ -200,7 +239,7 @@ defmodule AlterneraProxy.HeaderUtils do
     downcased = downcase(name)
 
     existing =
-      for {key, _value} <- headers, downcase(to_string(key)) == downcased, do: key
+      for {key, _value} <- headers, lower?(to_string(key), downcased), do: key
 
     headers
     |> Map.drop(existing)

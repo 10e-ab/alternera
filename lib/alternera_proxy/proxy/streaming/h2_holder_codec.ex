@@ -26,6 +26,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   require Logger
 
   alias AlterneraProxy.BodyStorage
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Proxy.Interceptors.PipelineHook
   alias AlterneraProxy.Proxy.Interceptors.TestHook
   alias AlterneraProxy.SSL.ClientIdentityStore
@@ -2914,7 +2915,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   defp open_streamed_request(state, sid, decoded, plan) do
     headers =
       decoded
-      |> Enum.reject(fn {name, _value} -> String.downcase(name) == "content-length" end)
+      |> Enum.reject(fn {name, _value} -> HeaderUtils.lower?(name, "content-length") end)
       |> BodyRewrite.put_content_type(plan.content_type)
 
     recorded_type = plan.content_type || h2_header_value(decoded, "content-type")
@@ -5539,7 +5540,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   defp begin_streamed_response(state, sid, decoded, plan) do
     typed =
       decoded
-      |> Enum.reject(fn {name, _value} -> String.downcase(name) == "content-length" end)
+      |> Enum.reject(fn {name, _value} -> HeaderUtils.lower?(name, "content-length") end)
       |> BodyRewrite.put_content_type(plan.content_type)
 
     case PipelineHook.stream_start(plan.filters) do
@@ -7045,7 +7046,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # the client sent. Untouched when the original request had none.
   defp restore_original_host_header(headers, original_decoded) do
     case Enum.find_value(original_decoded, fn {k, v} ->
-           if String.downcase(k) == "host", do: v
+           if HeaderUtils.lower?(k, "host"), do: v
          end) do
       nil -> headers
       original -> Map.put(headers, "host", original)
@@ -11484,7 +11485,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     proto = if state.inbound_transport == :tls, do: "https", else: "http"
 
     headers =
-      Enum.reject(headers, fn {k, _v} -> String.downcase(k) in @client_forwarded_fields end)
+      Enum.reject(headers, fn {k, _v} -> HeaderUtils.lower_in?(k, @client_forwarded_fields) end)
 
     forwarded =
       [{"x-forwarded-proto", proto}] ++
@@ -11508,7 +11509,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     headers =
       with true <- Map.get(reverse, :send_traceparent) == true,
            id when is_binary(id) <- meta.record_id,
-           false <- Enum.any?(headers, fn {k, _v} -> String.downcase(k) == "traceparent" end),
+           false <- Enum.any?(headers, fn {k, _v} -> HeaderUtils.lower?(k, "traceparent") end),
            {:ok, value} <- ReverseHeaders.traceparent(meta.trace_id, id) do
         headers ++ [{"traceparent", value}]
       else
@@ -11517,7 +11518,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
     case {Map.get(reverse, :send_request_start), meta.arrived_at} do
       {true, %DateTime{} = at} ->
-        Enum.reject(headers, fn {k, _v} -> String.downcase(k) == "x-request-start" end) ++
+        Enum.reject(headers, fn {k, _v} -> HeaderUtils.lower?(k, "x-request-start") end) ++
           [{"x-request-start", ReverseHeaders.request_start(at)}]
 
       _ ->
@@ -11561,7 +11562,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
         {":authority", target}
 
       {k, v} ->
-        if String.downcase(k) == "host", do: {k, target}, else: {k, v}
+        if HeaderUtils.lower?(k, "host"), do: {k, target}, else: {k, v}
     end)
   end
 
@@ -11658,7 +11659,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
   defp h2_header_value(headers, name) do
     Enum.find_value(headers, fn {k, v} ->
-      if String.downcase(k) == name, do: v
+      if HeaderUtils.lower?(k, name), do: v
     end)
   end
 

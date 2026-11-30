@@ -51,7 +51,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2cUpgrade do
     connection_value = header_value(headers, "connection")
 
     not is_nil(upgrade_value) and
-      HeaderUtils.downcase(upgrade_value) == "h2c" and
+      HeaderUtils.lower?(upgrade_value, "h2c") and
       not is_nil(connection_value) and
       String.contains?(HeaderUtils.downcase(connection_value), "upgrade")
   end
@@ -62,7 +62,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2cUpgrade do
 
   defp header_value(headers, name) do
     Enum.find_value(headers, fn {k, v} ->
-      if HeaderUtils.downcase(k) == name, do: v
+      if HeaderUtils.lower?(k, name), do: v
     end)
   end
 

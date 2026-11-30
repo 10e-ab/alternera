@@ -470,7 +470,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
   def put_response_sent_headers(%Accumulator{} = acc, sent) when is_list(sent) do
     kept =
       Enum.reject(acc.response_headers, fn {k, _v} ->
-        HeaderUtils.downcase(to_string(k)) in @owned_response_headers
+        HeaderUtils.lower_in?(to_string(k), @owned_response_headers)
       end)
 
     %{acc | response_headers: kept ++ sent}
@@ -488,7 +488,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
     headers =
       Enum.map(acc.response_headers, fn
         {k, _v} = header ->
-          if HeaderUtils.downcase(to_string(k)) == "content-length",
+          if HeaderUtils.lower?(to_string(k), "content-length"),
             do: {k, Integer.to_string(length)},
             else: header
       end)
@@ -553,7 +553,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
   # "gzip, br") or multiple content-encoding header lines aren't handled —
   # return nil so we store raw rather than mis-decode.
   defp response_content_encoding(decoded) do
-    case Enum.filter(decoded, fn {k, _v} -> HeaderUtils.downcase(k) == "content-encoding" end) do
+    case Enum.filter(decoded, fn {k, _v} -> HeaderUtils.lower?(k, "content-encoding") end) do
       [{_k, v}] ->
         value = v |> HeaderUtils.downcase() |> HeaderUtils.trim()
         if String.contains?(value, ","), do: nil, else: value
@@ -620,7 +620,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
 
   defp extract_content_type(decoded) do
     Enum.find_value(decoded, fn {k, v} ->
-      if HeaderUtils.downcase(k) == "content-type", do: v
+      if HeaderUtils.lower?(k, "content-type"), do: v
     end)
   end
 
@@ -2002,7 +2002,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
     recorded_host =
       authority ||
         Enum.find_value(regular, fn {name, value} ->
-          if HeaderUtils.downcase(name) == "host", do: value
+          if HeaderUtils.lower?(name, "host"), do: value
         end)
 
     {url, host} =
@@ -2080,7 +2080,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
 
   defp auto_mock_view_consumer?(headers) when is_list(headers) do
     Enum.any?(headers, fn {k, _v} ->
-      TestHook.control_header_key?(k) and HeaderUtils.downcase(k) in @auto_mock_header_names
+      TestHook.control_header_key?(k) and HeaderUtils.lower_in?(k, @auto_mock_header_names)
     end)
   end
 
@@ -2215,7 +2215,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
   # A body decompressed at capture time is plaintext although the head still
   # names its coding.
   defp decoded_headers(headers, %Accumulator{response_decompressed?: true}),
-    do: Map.reject(headers, fn {name, _} -> HeaderUtils.downcase(name) == "content-encoding" end)
+    do: Map.reject(headers, fn {name, _} -> HeaderUtils.lower?(name, "content-encoding") end)
 
   defp decoded_headers(headers, _acc), do: headers
 

@@ -67,6 +67,28 @@ defmodule AlterneraProxy.Proxy.Streaming.Http1Head do
 
   @doc """
   Parse already-split header lines. See `parse_headers/1`.
+
+  ## The names are lower case, and that is the one lower-casing
+
+  Every name of the list this returns is lower case. This is where a head's
+  names are lower-cased, once, and the list is the lower-cased form every
+  later reader uses: `parsed.headers` of a request, the headers of an
+  upstream's response head. A reader of that list **must match its names
+  as they are** (`{"host", value}`, `name == "content-length"`,
+  `List.keyfind/3`) and **must not lower-case them again**: a request head
+  was lower-cased about 300 times on its way through before this was held
+  to, by helpers that each lower-cased every name to find one.
+
+  The spelling the client sent is not lost and never changed: it stays in
+  the head's raw block (`headers_block`), which is what the upstream is
+  sent, and a header a step sets goes out as the step spelled it. Code
+  that reads a name spelled either way (a line of the raw block, a
+  recorded head, a step's headers) compares it with
+  `AlterneraProxy.HeaderUtils.lower?/2`, `lower_in?/2` or `lower_among/2`,
+  which lower-case nothing unless the sizes agree, and never by comparing
+  what `String.downcase/1` gives for it
+  (`test/alternera_proxy/proxy/header_name_case_test.exs` holds the proxy's
+  modules to that).
   """
   @spec parse_header_lines([binary()]) :: [{binary(), binary()}]
   def parse_header_lines(lines) do

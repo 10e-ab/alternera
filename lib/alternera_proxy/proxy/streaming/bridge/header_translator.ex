@@ -242,7 +242,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.HeaderTranslator do
 
         # Transfer-coding names are case-insensitive (RFC 9110 §10.1.4), so
         # "Trailers" is the same value as "trailers" — compare downcased.
-        k == "te" and String.downcase(to_string(v)) != "trailers" ->
+        k == "te" and not HeaderUtils.lower?(to_string(v), "trailers") ->
           {:halt, {:error, :invalid_te}}
 
         true ->
@@ -490,7 +490,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.HeaderTranslator do
       cond do
         String.starts_with?(lower, ":") -> false
         lower in @h2_request_scrub or lower == depth_header -> true
-        lower == "te" -> String.downcase(String.trim(v)) != "trailers"
+        lower == "te" -> not HeaderUtils.lower?(String.trim(v), "trailers")
         true -> false
       end
     end)
@@ -518,7 +518,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.HeaderTranslator do
   def h1_to_h2({method, path, _version}, h1_headers, scheme, authority_fallback \\ "") do
     host_value =
       Enum.find_value(h1_headers, "", fn {k, v} ->
-        if String.downcase(k) == "host", do: v
+        if HeaderUtils.lower?(k, "host"), do: v
       end)
 
     host_value = if host_value == "", do: authority_fallback, else: host_value
@@ -545,7 +545,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.HeaderTranslator do
           # so the client's trailer intent survives the bridge (matching the
           # H2→H2 carve-out); drop any other TE value (which H2 forbids).
           lower == "te" ->
-            String.downcase(String.trim(v)) != "trailers"
+            not HeaderUtils.lower?(String.trim(v), "trailers")
 
           # Drop any client-supplied colon-prefixed header (e.g. a literal
           # `:method:` line). Left in, it would be lowercased into a second
@@ -618,7 +618,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.HeaderTranslator do
 
     regular =
       h1_headers
-      |> Enum.reject(fn {k, _} -> String.downcase(k) in hop_set end)
+      |> Enum.reject(fn {k, _} -> HeaderUtils.lower_in?(k, hop_set) end)
       # RFC 7540 §8.1.2.4: an informational (1xx) response MUST NOT carry
       # `content-length` (nor transfer-encoding) — a strict H2 client GOAWAYs
       # the whole connection. An H1 upstream can emit `Content-Length: 0` on a
@@ -679,7 +679,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.HeaderTranslator do
   defp reject_informational_body_framing(headers, status)
        when status in 100..199 or status == 204 do
     Enum.reject(headers, fn {k, _} ->
-      String.downcase(k) in ["content-length", "transfer-encoding"]
+      HeaderUtils.lower_in?(k, ["content-length", "transfer-encoding"])
     end)
   end
 
@@ -711,7 +711,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.HeaderTranslator do
 
     h1 =
       regular
-      |> Enum.reject(fn {k, _} -> String.downcase(k) in hop_set end)
+      |> Enum.reject(fn {k, _} -> HeaderUtils.lower_in?(k, hop_set) end)
       # Mirror response_h1_to_h2: strip body-framing headers on 1xx/204 so a
       # non-conformant H2 upstream can't forward a stray content-length /
       # transfer-encoding onto a bodyless H1 response head.
@@ -780,7 +780,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.HeaderTranslator do
   def compute_hop_set(headers) do
     connection_values =
       headers
-      |> Enum.filter(fn {k, _} -> String.downcase(k) == "connection" end)
+      |> Enum.filter(fn {k, _} -> HeaderUtils.lower?(k, "connection") end)
       |> Enum.flat_map(fn {_, v} ->
         v
         |> String.split(",", trim: true)

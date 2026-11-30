@@ -976,7 +976,7 @@ defmodule AlterneraProxy.BodyStorage do
     # an upstream sending e.g. `Content-encoding: gzip` would otherwise skip
     # storage-side decompression entirely.
     Enum.find_value(headers, fn {key, value} ->
-      if is_binary(key) and HeaderUtils.downcase(key) == "content-encoding" and
+      if is_binary(key) and HeaderUtils.lower?(key, "content-encoding") and
            is_binary(value) and value != "" do
         HeaderUtils.downcase(value)
       end

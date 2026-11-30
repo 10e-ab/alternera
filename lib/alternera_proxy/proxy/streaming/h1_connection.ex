@@ -1521,6 +1521,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1Connection do
   # "chunked" (e.g. a tracing/debug header quoting another request) must not
   # flip a body-less request to :chunked, which would append a stray
   # `0\r\n\r\n` and poison the pooled keep-alive connection.
+  @body_mode_headers ["transfer-encoding", "content-length"]
+
   defp scan_request_body_mode(headers) do
     headers
     |> IO.iodata_to_binary()
@@ -1528,7 +1530,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1Connection do
     |> Enum.reduce_while(:none, fn line, acc ->
       case :binary.split(line, HeaderUtils.colon()) do
         [name, value] ->
-          case HeaderUtils.downcase(HeaderUtils.trim(name)) do
+          case HeaderUtils.lower_among(HeaderUtils.trim(name), @body_mode_headers) do
             "transfer-encoding" ->
               # chunked wins over any Content-Length (RFC 7230 §3.3.3)
               if String.contains?(HeaderUtils.downcase(value), "chunked"),

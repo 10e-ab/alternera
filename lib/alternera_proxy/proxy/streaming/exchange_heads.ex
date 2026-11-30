@@ -49,7 +49,7 @@ defmodule AlterneraProxy.Proxy.Streaming.ExchangeHeads do
       {kept, found?} =
         Enum.flat_map_reduce(acc, false, fn {key, _old} = header, found? ->
           cond do
-            HeaderUtils.downcase(to_string(key)) != wanted -> {[header], found?}
+            not HeaderUtils.lower?(to_string(key), wanted) -> {[header], found?}
             found? -> {[], true}
             true -> {[{key, value}], true}
           end

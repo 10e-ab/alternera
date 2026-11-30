@@ -37,6 +37,7 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseSteps do
 
   require Logger
 
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Proxy.BodySpool
   alias AlterneraProxy.Proxy.ExchangeMetadata
@@ -435,6 +436,6 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseSteps do
   end
 
   defp header_value(headers, name) do
-    Enum.find_value(headers, fn {k, v} -> if String.downcase(k) == name, do: v end)
+    Enum.find_value(headers, fn {k, v} -> if HeaderUtils.lower?(k, name), do: v end)
   end
 end

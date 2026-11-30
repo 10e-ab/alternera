@@ -37,7 +37,7 @@ defmodule AlterneraProxy.Proxy.ForwardedTarget do
 
   defp host_header(request) do
     Enum.find_value(Map.get(request, :headers) || %{}, fn {name, value} ->
-      if HeaderUtils.downcase(to_string(name)) == "host", do: value
+      if HeaderUtils.lower?(to_string(name), "host"), do: value
     end)
   end
 

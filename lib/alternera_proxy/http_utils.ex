@@ -79,7 +79,7 @@ defmodule AlterneraProxy.HttpUtils do
   defp get_host_header(headers) when is_list(headers) do
     Enum.find_value(headers, fn
       {key, value} when is_binary(key) ->
-        if HeaderUtils.downcase(key) == "host", do: value
+        if HeaderUtils.lower?(key, "host"), do: value
 
       _ ->
         nil

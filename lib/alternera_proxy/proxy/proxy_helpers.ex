@@ -12,6 +12,7 @@ defmodule AlterneraProxy.Proxy.ProxyHelpers do
   in ETS keyed by the handler pid.
   """
   require Logger
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.HostPattern
   alias AlterneraProxy.Proxy.BridgePolicy
   alias AlterneraProxy.Proxy.ConnectionAdmission
@@ -366,7 +367,7 @@ defmodule AlterneraProxy.Proxy.ProxyHelpers do
     header_name_lower = String.downcase(header_name)
 
     case Enum.find(headers, fn {key, _value} ->
-           String.downcase(key) == header_name_lower
+           HeaderUtils.lower?(key, header_name_lower)
          end) do
       {_key, values} when is_list(values) -> List.first(values)
       {_key, value} -> value

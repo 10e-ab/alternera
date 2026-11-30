@@ -715,7 +715,7 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
   defp validate_ws_upgrade_header(headers) do
     upgrade = find_header(headers, "upgrade")
 
-    if is_nil(upgrade) or HeaderUtils.downcase(upgrade) != "websocket" do
+    if is_nil(upgrade) or not HeaderUtils.lower?(upgrade, "websocket") do
       {:error, :invalid_ws_request}
     else
       :ok
@@ -1048,7 +1048,7 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
   defp reverse_header_line_parts(<<c, _::binary>> = line, lname) when c != ?\s and c != ?\t do
     case :binary.split(line, HeaderUtils.colon()) do
       [raw_key, raw_value] ->
-        if HeaderUtils.downcase(HeaderUtils.trim(raw_key)) == lname do
+        if HeaderUtils.lower?(HeaderUtils.trim(raw_key), lname) do
           {raw_key, HeaderUtils.trim(raw_value)}
         end
 
@@ -1102,7 +1102,7 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
   defp origin_form_target(target) when is_binary(target) do
     case String.split(target, "://", parts: 2) do
       [scheme, _rest] ->
-        if HeaderUtils.downcase(scheme) in @absolute_form_schemes,
+        if HeaderUtils.lower_in?(scheme, @absolute_form_schemes),
           do: uri_path_and_query(target),
           else: target
 
@@ -1715,7 +1715,7 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
   # `HttpExchangeRecorder.normalize_response_headers/1` keeps list values
   # intact for set-cookie and joins them for everything else).
   defp put_response_header(acc, stored_key, value) do
-    set_cookie? = HeaderUtils.downcase(stored_key) == "set-cookie"
+    set_cookie? = HeaderUtils.lower?(stored_key, "set-cookie")
 
     case {Map.fetch(acc, stored_key), set_cookie?} do
       {:error, true} ->
@@ -1764,7 +1764,7 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
   end
 
   defp ci_existing_key(map, lower_key) do
-    Enum.find(Map.keys(map), fn k -> HeaderUtils.downcase(k) == lower_key end)
+    Enum.find(Map.keys(map), fn k -> HeaderUtils.lower?(k, lower_key) end)
   end
 
   defp header_value_ci(map, name) do

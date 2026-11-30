@@ -162,12 +162,50 @@ defmodule AlterneraProxy.HeaderUtilsTest do
     end
   end
 
-  describe "name?/2" do
-    test "compares a name in any case with a lower-case name" do
-      assert HeaderUtils.name?("Content-Length", "content-length")
-      assert HeaderUtils.name?("content-length", "content-length")
-      refute HeaderUtils.name?("Content-Lengths", "content-length")
-      refute HeaderUtils.name?("Content-Lengtn", "content-length")
+  describe "lower?/2 and lower_in?/2" do
+    test "compare a text in any case with lower-case text" do
+      assert HeaderUtils.lower?("Content-Length", "content-length")
+      assert HeaderUtils.lower?("content-length", "content-length")
+      refute HeaderUtils.lower?("Content-Lengths", "content-length")
+      refute HeaderUtils.lower?("Content-Lengtn", "content-length")
+
+      assert HeaderUtils.lower_in?("Keep-Alive", ["connection", "keep-alive"])
+      assert HeaderUtils.lower_in?("connection", MapSet.new(["connection", "keep-alive"]))
+      refute HeaderUtils.lower_in?("Keep-Alives", ["connection", "keep-alive"])
+      refute HeaderUtils.lower_in?("x", [])
+    end
+
+    test "lower_among/2 gives the lower-case name it is, or nil" do
+      names = ["transfer-encoding", "content-length"]
+      assert HeaderUtils.lower_among("Content-Length", names) == "content-length"
+      assert HeaderUtils.lower_among("transfer-encoding", names) == "transfer-encoding"
+      assert HeaderUtils.lower_among("Content-Lengtn", names) == nil
+      assert HeaderUtils.lower_among("host", names) == nil
+    end
+
+    test "agree with a downcase and a comparison on generated ASCII" do
+      :rand.seed(:exsss, {4, 5, 6})
+      lowers = ["host", "te", "connection", "keep-alive", "content-length"]
+
+      for _ <- 1..20_000 do
+        text =
+          lowers
+          |> Enum.random()
+          |> String.to_charlist()
+          |> Enum.map(&Enum.random([&1, &1, ?x, if(&1 in ?a..?z, do: &1 - 32, else: &1)]))
+          |> List.to_string()
+
+        assert HeaderUtils.lower_in?(text, lowers) == String.downcase(text) in lowers
+
+        for lower <- lowers,
+            do: assert(HeaderUtils.lower?(text, lower) == (String.downcase(text) == lower))
+      end
+    end
+
+    test "a name only a Unicode lower-casing brings to the text is not it" do
+      # U+212A, the Kelvin sign, lower-cases to "k".
+      refute HeaderUtils.lower?("\u212Aeep-alive", "keep-alive")
+      refute HeaderUtils.lower_in?("\u212Aeep-alive", ["keep-alive"])
     end
   end
 

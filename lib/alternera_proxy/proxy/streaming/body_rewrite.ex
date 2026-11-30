@@ -364,7 +364,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   @spec declared_length([{String.t(), String.t()}]) :: non_neg_integer() | nil
   def declared_length(headers) when is_list(headers) do
     Enum.find_value(headers, fn {name, value} ->
-      if HeaderUtils.downcase(to_string(name)) == "content-length" do
+      if HeaderUtils.lower?(to_string(name), "content-length") do
         case Integer.parse(HeaderUtils.trim(to_string(value))) do
           {n, ""} when n >= 0 -> n
           _ -> false
@@ -1218,7 +1218,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
     {headers, found?} =
       Enum.flat_map_reduce(headers, false, fn {name, _old} = header, found? ->
         cond do
-          HeaderUtils.downcase(to_string(name)) != "content-type" -> {[header], found?}
+          not HeaderUtils.lower?(to_string(name), "content-type") -> {[header], found?}
           found? -> {[], true}
           true -> {[{name, value}], true}
         end

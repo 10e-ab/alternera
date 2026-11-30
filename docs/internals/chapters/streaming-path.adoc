@@ -219,6 +219,29 @@ next one's name. `Set-Cookie` is not folded: the recording keeps it a
 list. The forwarded head is the list, not the map, so the upstream still
 sees the fields as they were sent.
 
+[[header-name-case]]
+A head's names are lower-cased once, where it is parsed
+(`Http1Head.parse_header_lines/1`; HTTP/2 names arrive lower case), and
+that list (`parsed.headers`, an upstream's response headers) is the
+lower-cased form every later reader matches on, with its names as they
+are. The spelling is kept beside it and never changed: the request's raw
+`headers_block` is what the upstream is sent, the response's
+`response_header_case` (lower-cased name to the name as the upstream
+wrote it, `H1PoolForwarder.response_header_case_map/1`) gives a changed
+response head its spelling back (`restore_response_header_case/2`), and a
+header a step sets goes out as the step spelled it. Code that reads a name
+spelled either way (a line of the raw block, a recorded head, a step's
+headers) compares it with `AlterneraProxy.HeaderUtils.lower?/2`,
+`lower_in?/2` or `lower_among/2`: the sizes are compared first, and a
+name that is lower case already is not lower-cased. Before, each helper
+that looked for one header lower-cased every name of the head, with
+`String.downcase/1`, a code point at a time: about 300 lower-casings per
+request with no pipeline, some 5,000 calls. What remains is about 65: the
+two parses, the recording's map of each head (built over the spelling
+recorded), the response's spelling map and the names a comparison finds
+in another case. `test/alternera_proxy/proxy/header_name_case_test.exs`
+reads the proxy's sources and fails on a comparison of a lower-casing.
+
 The outbound protocol is decided by two facts: the upstream scheme, and
 whether this exchange bridges. Bridging is on when the tenant sets
 `streaming_bridge_h1_to_h2` to `:force_on`, when its
