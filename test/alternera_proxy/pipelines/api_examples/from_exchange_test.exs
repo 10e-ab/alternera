@@ -85,7 +85,7 @@ defmodule AlterneraProxy.Pipelines.ApiExamples.FromExchangeTest do
 
     assert body["request"] == %{
              "path" => %{"id" => "o 1"},
-             "query" => %{"dry" => "true"},
+             "query" => %{"dry" => true},
              "headers" => %{"X-Trace" => "t-1"},
              "body" => %{
                "mediaType" => "application/json",
@@ -98,7 +98,7 @@ defmodule AlterneraProxy.Pipelines.ApiExamples.FromExchangeTest do
                "status" => "200",
                "mediaType" => "application/json",
                "value" => %{"id" => "o 1"},
-               "headers" => %{"X-Rate" => "9"}
+               "headers" => %{"X-Rate" => 9}
              }
            ]
 

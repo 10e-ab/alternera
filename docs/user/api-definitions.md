@@ -292,8 +292,15 @@ A new example's tab of that operation opens, unsaved, with the scenario
 filled in: the path, query and header parameters the operation declares,
 the request body, and the response's status (as the definition lists it,
 so a `409` under a `4XX` response is written `4XX`), media type, body and
-the response headers the operation declares. A box above the text lists
-what was left out:
+the response headers the operation declares. Each parameter and header
+value is read from the text the request sent as its schema and style
+say, as a [**Validate API definition**](plugin-validate_api.md) step reads it: an
+`integer` path id `2` is the number `2`, a `boolean` query `true` is
+`true`, a list is split on its style's separator, and an object is
+gathered from its `deepObject` pairs (`filter[size]=3`) or its `form` or
+`simple` text (`page=n,2,per,10`). Text that does not read as its type
+stays text, so the example shows it as a misfit. A box above the text
+lists what was left out:
 
 - `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie` and the
   tenant's masked headers, which are never taken;
@@ -641,7 +648,12 @@ list names the definition's hosts with its base path, as
 
 **Try it out** sends an operation's request as
 [Replay](replay.md) does: through the proxy, so the tenant's pipelines
-answer it, and recorded in the monitor. It goes only to the
+answer it, and recorded in the monitor. With
+[release control](pipelines.md#releases) on it goes as a release
+preview, as a Replay sent from a pipeline does, so it runs the saved
+pipelines (or the release the preview is aimed at) rather than what is
+live; turn off **Send as release preview** above the docs to try what
+callers get. The line above the docs says which runs. It goes only to the
 definition's hosts, takes a text body (no file uploads), and is there for
 the roles that may replay requests. The docs follow
 the app's light or dark theme. To publish the

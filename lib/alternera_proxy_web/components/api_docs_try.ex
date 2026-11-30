@@ -13,11 +13,16 @@ defmodule AlterneraProxyWeb.Components.ApiDocsTry do
   refuses it: only an http or https URL on one of the definition's hosts
   (`Pipelines.Matcher.host_pattern_matches?/2`, wildcards included), so the
   form is not a way to send anywhere else, a known method, and string
-  headers and body. `reply/2` is what goes back to the hook: the status,
+  headers and body. On a tenant under release control it goes, as a
+  Replay sent from a pipeline does, as a release preview unless the reader
+  turned that off (`release_preview?`): with a pass
+  (`Pipelines.Releases.replay_pass/1`) it runs what the tenant previews,
+  not what is live. `reply/2` is what goes back to the hook: the status,
   the headers and the body, as text when it is UTF-8 and else base64.
   """
 
   alias AlterneraProxy.Pipelines.Matcher
+  alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Proxy.ReplayExecutor
   alias AlterneraProxyWeb.PipelinesLive.ReplayRequest
 
@@ -27,9 +32,12 @@ defmodule AlterneraProxyWeb.Components.ApiDocsTry do
   The replay attributes of a Try sent by the hook (`params`: `method`,
   `url`, `headers` as a map, `body` a string or nil) for a definition with
   `hosts` in `tenant_id`, or `{:error, message}` saying why it is not sent.
+  `release_preview?` (default true) sends it as a release preview when the
+  tenant is under release control.
   """
-  @spec request(map(), [String.t()], String.t()) :: {:ok, map()} | {:error, String.t()}
-  def request(params, hosts, tenant_id) do
+  @spec request(map(), [String.t()], String.t(), boolean()) ::
+          {:ok, map()} | {:error, String.t()}
+  def request(params, hosts, tenant_id, release_preview? \\ true) do
     with {:ok, method} <- method(params["method"]),
          {:ok, url, host} <- url(params["url"], hosts),
          {:ok, headers} <- headers(params["headers"]),
@@ -45,9 +53,37 @@ defmodule AlterneraProxyWeb.Components.ApiDocsTry do
          tenant_id: tenant_id,
          record_exchange: true,
          trace_id: Uniq.UUID.uuid7()
-       }}
+       }
+       |> put_release_pass(release_preview?(tenant_id, release_preview?), tenant_id)}
     end
   end
+
+  @doc """
+  Whether a Try in `tenant_id` goes as a release preview: under release
+  control, unless the reader turned it off.
+  """
+  @spec release_preview?(String.t(), boolean()) :: boolean()
+  def release_preview?(tenant_id, choice), do: choice != false and Releases.control?(tenant_id)
+
+  @doc "What a Try in `tenant_id` runs, as a sentence, given the reader's choice."
+  @spec runs_what(String.t(), boolean()) :: String.t()
+  def runs_what(tenant_id, choice) do
+    cond do
+      not Releases.control?(tenant_id) ->
+        "Try it out runs the saved pipelines."
+
+      release_preview?(tenant_id, choice) ->
+        "Try it out runs #{Releases.preview_target(tenant_id)}."
+
+      true ->
+        "Try it out runs what is live."
+    end
+  end
+
+  defp put_release_pass(attrs, true, tenant_id),
+    do: Map.put(attrs, :release_pass, Releases.replay_pass(tenant_id))
+
+  defp put_release_pass(attrs, false, _tenant_id), do: attrs
 
   defp method(method) when is_binary(method) do
     method = String.upcase(method)
