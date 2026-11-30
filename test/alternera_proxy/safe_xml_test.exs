@@ -190,6 +190,10 @@ defmodule AlterneraProxy.SafeXmlTest do
       assert {:ok, []} = SafeXml.xpath(doc, "//item[text()='#{literal}']")
     end
 
+    test "text that is not UTF-8 is an error, not a raise", %{doc: doc} do
+      assert {:error, :invalid_xpath} = SafeXml.xpath(doc, "//item" <> <<0xFF, 0xFE>>)
+    end
+
     test "refuses an over-long expression", %{doc: doc} do
       assert {:error, :xpath_too_long} =
                SafeXml.xpath(doc, "//item[text()='" <> String.duplicate("a", 5_000) <> "']")

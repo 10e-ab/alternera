@@ -87,9 +87,8 @@ defmodule AlterneraProxy.SafeXml do
   """
   @spec xpath(tuple(), String.t(), keyword()) :: {:ok, list() | term()} | {:error, xpath_reason()}
   def xpath(document, xpath, opts \\ []) when is_tuple(document) and is_binary(xpath) do
-    xpath = AlterneraProxy.XPathUtils.normalize_namespace_wildcards(xpath)
-
     with :ok <- check_xpath_length(xpath),
+         xpath = AlterneraProxy.XPathUtils.normalize_namespace_wildcards(xpath),
          {:ok, new_atoms} <- count_new_xpath_atoms(xpath),
          :ok <- check_budget(new_atoms, opts) do
       evaluate_xpath(document, xpath)
@@ -106,7 +105,11 @@ defmodule AlterneraProxy.SafeXml do
   defp check_xpath_length(xpath) when byte_size(xpath) > @max_xpath_bytes,
     do: {:error, :xpath_too_long}
 
-  defp check_xpath_length(_xpath), do: :ok
+  # Text that is not UTF-8 is no expression, and the name count below (a
+  # Unicode pattern, a charlist) raises on it.
+  defp check_xpath_length(xpath) do
+    if String.valid?(xpath), do: :ok, else: {:error, :invalid_xpath}
+  end
 
   # Deliberately wider than the scanner's own tokens: string literals are
   # dropped (they never become atoms), and every run of name characters left
