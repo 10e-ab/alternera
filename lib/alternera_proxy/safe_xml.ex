@@ -121,8 +121,7 @@ defmodule AlterneraProxy.SafeXml do
   # scanner made the atom `a·b`: names it never counted.
   defp count_new_xpath_atoms(xpath) do
     new_atoms =
-      ~r/"[^"]*"|'[^']*'/u
-      |> Regex.replace(xpath, " ")
+      Regex.replace(~r/"[^"]*"|'[^']*'/u, xpath, " ")
       |> String.to_charlist()
       |> Enum.chunk_by(&:xmerl_lib.is_namechar/1)
       |> Enum.filter(fn [char | _] -> :xmerl_lib.is_namechar(char) end)
