@@ -143,9 +143,20 @@ defmodule AlterneraProxy.SafeXml do
   defp evaluate_xpath(document, xpath) do
     {:ok, :xmerl_xpath.string(String.to_charlist(xpath), document)}
   rescue
-    _ -> {:error, :invalid_xpath}
+    error -> invalid_xpath(xpath, error)
   catch
-    _kind, _reason -> {:error, :invalid_xpath}
+    kind, reason -> invalid_xpath(xpath, {kind, reason})
+  end
+
+  # Logged with what `:xmerl_xpath` raised or threw, so a fault of ours in the
+  # evaluation does not read as a user's bad expression.
+  defp invalid_xpath(xpath, failure) do
+    Logger.warning(
+      "[SafeXml] #{byte_size(xpath)} B XPath expression not evaluated: " <>
+        "#{describe(:invalid_xpath)} (#{inspect(failure, limit: 20, printable_limit: 200)})"
+    )
+
+    {:error, :invalid_xpath}
   end
 
   # -- First read: no atoms, nothing fetched ---------------------------------
