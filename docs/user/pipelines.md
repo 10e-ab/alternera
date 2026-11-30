@@ -271,8 +271,22 @@ inner pipeline, at the upstream, or in their After steps
 Within a section a step runs in the head phase, before any body is read,
 unless it needs the body: a body step (a Transform body action, a Script
 that reads the body) runs once the body is in, after every head step of
-the section, the Implementation's included. So a head step placed after
-a body step runs before it. A [Validate API
+the section, the Implementation's included. A step that reads no body
+and writes only variables (a Set, a Script whose To rows all write
+variables or that has an empty To list) placed after a body step runs
+after it, in the body phase, as the list says: a Set that marks a file
+`done` after a Call whose callee posts the file's entries runs once the
+call is done. A variable the Upstream step reads is an exception: the
+step that writes it stays on the head, where the upstream is dialed.
+Any other head step (a Rewrite, a step that writes a header) placed
+after a body step runs before it, and saving the pipeline warns: "before
+step mark: it runs on the head, before step read listed above it, which
+runs in the body phase, so it sees nothing that step does". A step
+that writes a variable such a head step reads stays on the head with
+it, so the head step still gets the value, and the save warns about
+that step too ("it stays on the head, before step read listed above
+it"). A Call step counts as a body step there when the pipeline it
+calls works on the body. A [Validate API
 definition](plugin-validate_api.md#the-head-first-then-the-body) step is
 the exception: it checks the request's or response's head where it
 stands, before the head steps after it, and its body once the body is
@@ -1202,9 +1216,8 @@ A step that reads a variable written in the body phase, by a body step
 or inside a [choice that waits](#choice-and-try), follows the same rule:
 a Request that sends `${var.token}`, a Transform or Set from that
 variable, or a Script that reads it runs after the step that wrote it,
-on a request with no body too. A variable written on the head changes
-nothing: its reader stays on the head. A step that cannot follow, such as a Rewrite, still
-runs on the head and reads the variable unset.
+on a request with no body too. A step that cannot follow, such as a Rewrite, still
+runs on the head and reads the variable unset; the save warns about it.
 
 ### What a field suggests
 

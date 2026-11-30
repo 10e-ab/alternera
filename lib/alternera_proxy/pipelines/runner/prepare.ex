@@ -450,7 +450,62 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
     }
   end
 
+  # A phase-neutral step after a body step runs after it, in the body
+  # phase (`neutral_follows?/3`), unless a step that stays on the head
+  # reads what it writes: then it stays on the head too, so that step
+  # still reads it. Which variables those are is known only once the
+  # sides are prepared, so a preparation that finds a head step reading
+  # one it did not hold for is redone, quietly, until none is found, and
+  # then once more for real. Most pipelines are prepared once.
+  @no_held %{request: MapSet.new(), response: MapSet.new()}
+
   defp prepare_sections(sections, identity) do
+    hold(&prepare_sections(sections, &1, &2), &more_held/2, identity, @no_held)
+  end
+
+  # `once` prepared with what `more` finds held, redone (quietly) until it
+  # finds no more, then once more with `identity`.
+  defp hold(once, more, identity, held) do
+    prepared = once.(identity, held)
+
+    case more.(prepared, held) do
+      nil -> prepared
+      more_held -> once.(identity, settle_held(once, more, quiet(identity), more_held))
+    end
+  end
+
+  defp settle_held(once, more, identity, held) do
+    case more.(once.(identity, held), held) do
+      nil -> held
+      more_held -> settle_held(once, more, identity, more_held)
+    end
+  end
+
+  # The variables the head steps marked `runs_before` read, per side, with
+  # those already held; nil when they add none.
+  defp more_held(prepared, held) do
+    found = %{
+      request: head_reads(prepared.request ++ prepared.call.request),
+      response: head_reads(prepared.response ++ prepared.call.response)
+    }
+
+    if MapSet.subset?(found.request, held.request) and
+         MapSet.subset?(found.response, held.response),
+       do: nil,
+       else: %{
+         request: MapSet.union(held.request, found.request),
+         response: MapSet.union(held.response, found.response)
+       }
+  end
+
+  defp head_reads(steps) do
+    for step <- Node.steps_in(steps),
+        var <- Map.get(step, :head_reads, []),
+        into: MapSet.new(),
+        do: var
+  end
+
+  defp prepare_sections(sections, identity, held) do
     before = Flow.get(sections, :before)
     implementation = Flow.get(sections, :implementation)
     after_nodes = Flow.get(sections, :after)
@@ -458,12 +513,18 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
 
     own = if pivot, do: [], else: implementation
     quiet = quiet(identity)
+    # The pivot is dialed on the request head, so a phase-neutral step
+    # whose variable it reads stays there (`neutral_follows?/3`).
+    # An Implementation with a pivot holds it alone (in a Try or a cache).
+    pivot_reads = if pivot, do: VarRefs.reads(implementation), else: []
+    start = nothing_passed(pivot_reads, held.request)
+    start_response = nothing_passed([], held.response)
 
     # One side's sections run as one list, so each starts from what the
     # ones before it passed: a step of the Implementation that reads what a
     # Before body step wrote waits for it in the body phase.
     {before_request, passed} =
-      prepare_indexed(before, :before, :request, "request", identity, nothing_passed())
+      prepare_indexed(before, :before, :request, "request", identity, start)
 
     {own_answer, _passed} =
       prepare_indexed(own, :implementation, :request, "answer", identity, passed)
@@ -475,10 +536,10 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
       prepare_indexed(after_nodes, :after, :request, "request", quiet, called)
 
     {after_response, _passed} =
-      prepare_indexed(after_nodes, :after, :response, "response", identity, nothing_passed())
+      prepare_indexed(after_nodes, :after, :response, "response", identity, start_response)
 
     {before_response, passed} =
-      prepare_indexed(before, :before, :response, "response", quiet, nothing_passed())
+      prepare_indexed(before, :before, :response, "response", quiet, start_response)
 
     {own_response, passed} =
       prepare_indexed(own, :implementation, :response, "response", quiet, passed)
@@ -765,11 +826,24 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
     end
   end
 
+  # A section of its own (On receive, On send, On error) holds a
+  # phase-neutral step on the head as `prepare_sections/2` does.
   defp prepare_section(nodes, section, direction, identity) do
+    more = fn prepared, held ->
+      found = head_reads(prepared)
+      if MapSet.subset?(found, held), do: nil, else: MapSet.union(held, found)
+    end
+
+    hold(&prepare_section(nodes, section, direction, &1, &2), more, identity, MapSet.new())
+  end
+
+  defp prepare_section(nodes, section, direction, identity, held) do
     side = if direction == "response", do: :response, else: :request
     ctx = %{section: section, side: side, direction: direction, identity: identity}
 
-    {prepared, _passed} = prepare_list(nodes, Atom.to_string(section), nil, ctx, nothing_passed())
+    {prepared, _passed} =
+      prepare_list(nodes, Atom.to_string(section), nil, ctx, nothing_passed([], held))
+
     prepared
   end
 
@@ -1143,6 +1217,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
       |> with_cache_target(ctx.identity)
       |> with_inline_callee(node, path, ctx)
       |> stranded(ctx)
+      |> runs_before(node, ctx, passed)
 
     {step, passed_step(passed, step, node, ctx)}
   end
@@ -1175,23 +1250,120 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   defp one_phase?(ctx), do: ctx.section == :on_error or Map.get(ctx, :one_phase?) == true
 
   # What a section's walk has passed so far: whether a step of the body phase
-  # is among it, and the variables written where a head step cannot see them,
+  # is among it, and which of them run there alone or are Calls
+  # (`body_steps`, their ids or paths, in list order: a step that checks
+  # the head where it stands, `checks_head`, runs in both phases and is
+  # not one), and the variables written where a head step cannot see them,
   # by a step of the body phase or in a choice that waits. A Call counts as a
   # body step but writes on the head, where it runs when its callee does.
-  defp nothing_passed, do: %{body_seen?: false, late_vars: MapSet.new()}
+  # `pinned` are the variables the pivot reads and `held` those a step that
+  # stays on the head reads (`prepare_sections/2`): a phase-neutral step
+  # after a body step that writes one stays on the head for it
+  # (`neutral_follows?/3`).
+  defp nothing_passed(pinned \\ [], held \\ MapSet.new()) do
+    %{
+      body_seen?: false,
+      late_vars: MapSet.new(),
+      body_steps: [],
+      pinned: MapSet.new(pinned),
+      held: held
+    }
+  end
 
   defp passed_step(passed, step, node, ctx) do
     body? = body_phase?(step, ctx.direction)
     late? = Map.get(ctx, :waiting) == true or (body? and Map.get(step, :construct) != :call)
 
     %{
-      body_seen?: passed.body_seen? or body?,
-      late_vars:
-        if(late?,
-          do: MapSet.union(passed.late_vars, MapSet.new(VarRefs.writes([node]))),
-          else: passed.late_vars
-        )
+      passed
+      | body_seen?: passed.body_seen? or body?,
+        body_steps:
+          if(body? and body_only?(step, ctx.direction),
+            do: passed.body_steps ++ [Map.get(step, :id) || step.path],
+            else: passed.body_steps
+          ),
+        late_vars:
+          if(late?,
+            do: MapSet.union(passed.late_vars, MapSet.new(VarRefs.writes([node]))),
+            else: passed.late_vars
+          )
     }
+  end
+
+  # A phase-neutral step (it reads no body and writes only variables)
+  # listed after a body step runs after it, in the body phase, though it
+  # reads nothing that step left: list order is run order. One whose
+  # variables the pivot reads stays on the head, where the pivot is dialed,
+  # and so does one whose variables a step that stays on the head reads.
+  # On error and an inline For each run in one phase, where nothing waits.
+  defp neutral_follows?(%{node: node} = ctx, passed, neutral?) do
+    neutral? and passed.body_steps != [] and not one_phase?(ctx) and
+      MapSet.disjoint?(MapSet.new(VarRefs.writes([node])), passed.pinned)
+  end
+
+  defp neutral_follows?(_ctx, _passed, _neutral?), do: false
+
+  # Whether a step that is not any-phase runs in the body phase after the
+  # body step before it: for a step output or a late variable it reads, or
+  # as a phase-neutral step listed after one, unless a step held on the
+  # head reads what it writes.
+  defp follows?(ctx, passed, any_phase?, neutral?, optional_flag) do
+    not any_phase? and not writes_held?(ctx, passed) and
+      ((optional_flag.(:follows?) and reads_late?(ctx, passed)) or
+         neutral_follows?(ctx, passed, neutral?))
+  end
+
+  # A step whose variable a step held on the head reads stays on the head
+  # with it, whatever it reads: the head step reads it there, and the
+  # variables it reads in turn are held (`prepare_sections/2`).
+  defp writes_held?(%{node: node}, passed),
+    do: not MapSet.disjoint?(MapSet.new(VarRefs.writes([node])), passed.held)
+
+  defp writes_held?(_ctx, _passed), do: false
+
+  # A step that runs only on the head, listed after a step of the body
+  # phase of its side, runs before it: it is marked with those steps, which
+  # a save warns about (`FlowCheck`), and with the variables it reads
+  # (`head_reads`), which a phase-neutral step that writes one stays on the
+  # head for (`prepare_sections/2`). So is a step held on the head that
+  # way. In a choice that waits it is `stranded` instead.
+  defp runs_before(step, node, ctx, passed) do
+    if passed.body_steps != [] and not one_phase?(ctx) and Map.get(ctx, :waiting) != true do
+      held? = held?(step, node, ctx.direction, passed)
+
+      if head_only?(step, ctx.direction) or held? do
+        step
+        |> Map.put(:runs_before, passed.body_steps)
+        |> Map.put(:held_on_head, held?)
+        |> Map.put(:head_reads, VarRefs.reads([node]))
+      else
+        step
+      end
+    else
+      step
+    end
+  end
+
+  defp held?(step, node, direction, passed) do
+    {head, _body} = direction_phases(direction)
+
+    Map.get(step, :needs) == [head] and Map.get(step, :follows?) != true and
+      not MapSet.disjoint?(MapSet.new(VarRefs.writes([node])), passed.held)
+  end
+
+  defp body_only?(%{construct: :call}, _direction), do: true
+
+  defp body_only?(step, direction) do
+    {head, _body} = direction_phases(direction)
+    head not in Map.get(step, :needs, [])
+  end
+
+  defp head_only?(step, direction) do
+    {head, _body} = direction_phases(direction)
+
+    Map.get(step, :needs) == [head] and Map.get(step, :follows?) != true and
+      Map.get(step, :neutral?) != true and Map.get(step, :any_phase?) != true and
+      Map.get(step, :construct) == nil
   end
 
   # A step that can follow does so for a step output it reads, or for a
@@ -1383,8 +1555,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
           any_phase? = optional_flag.(:any_phase?)
           neutral? = not any_phase? and optional_flag.(:neutral?)
 
-          follows? =
-            not any_phase? and optional_flag.(:follows?) and reads_late?(ctx, passed)
+          follows? = follows?(ctx, passed, any_phase?, neutral?, optional_flag)
 
           needs =
             StepKinds.requirements(module, opts, adapter)

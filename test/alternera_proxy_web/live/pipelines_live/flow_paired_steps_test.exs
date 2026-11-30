@@ -23,7 +23,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPairedStepsTest do
     "id" => "loop",
     "type" => "for_each",
     "settings" => %{
-      "each" => %{"in" => "request_body", "path" => "$.items"},
+      "each" => %{"in" => "request_headers", "name" => "X-Items"},
       "targets" => []
     },
     "steps" => [%{"id" => "a", "plugin" => "return", "settings" => %{"value" => "a"}}]

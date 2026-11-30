@@ -2120,13 +2120,40 @@ through `Plugin.CallAdapter.flag/4`, which answers them from its
 xref:plugins.adoc#plugin-sdk-call-shape[the plugin model]); such a plugin's
 step whose signature touches nothing runs in its side's head phase. One
 side's sections run as one list, so `prepare_sections/2` hands what the
-walk of one section passed (`body_seen?`, `late_vars`) to the next: Before to an
+walk of one section passed (`body_seen?`, `body_steps`, `late_vars`) to the next: Before to an
 Implementation of own steps, and in a called pipeline on to After. A
 Respond of the Implementation that reads what a Before body step wrote
 waits for it. A phase-neutral step
-(`Signature.neutral?/1`, prepared with `neutral?: true`) keeps its head phase at
-the top level, even after a body step, so a later Rewrite still reads
-what it wrote, unless it follows. `prepare_loaded/6` asks the
+(`Signature.neutral?/1`, prepared with `neutral?: true`) listed after a
+body step of its side (one in `body_steps`: a step that runs in the body
+phase alone, or a Call; a `checks_head` step checks the head where it
+stands, so the head steps after it stay there) follows it, though it
+reads nothing that step left (`neutral_follows?/3`): a Set that writes a constant after a Call
+whose callee posts the body's entries runs once the call is done, as the
+list says. Two exceptions keep such a step on the head. One is a step
+whose variables the pivot reads (`passed.pinned`, the Implementation's
+`VarRefs.reads/1` when it holds a pivot, on the request side only): the
+pivot is dialed on the head. On error and an inline For each's steps
+run in one phase and keep theirs. A step that cannot run in the body
+phase (one whose signature needs its head and is not neutral: Rewrite,
+a header write, Configuration) still runs on the head, before the body
+step listed above it: `runs_before/4` marks it with the ids of the body
+steps before it (`runs_before`, from `body_steps`) and the variables it
+reads (`head_reads`). The other exception is a step that writes one of
+those variables (`passed.held`, per side): it stays on the head too
+(`writes_held?/2`), so the head step reads what it wrote, and it is
+marked the same way with `held_on_head: true`, so the variables it reads
+are held in turn. Which variables are held is known only once a side is
+prepared, so `prepare_sections/2` (and `prepare_section/4` for On
+receive and On send) prepares again, quietly, while the marked steps
+read a variable not yet held, then once more with the real identity
+(`hold/4`); a pipeline with no marked step is prepared once.
+`FlowCheck` (`runs_before_warnings/1`) returns a save warning naming
+each marked step and the first body step above it, which is where
+moving it up must take it. A Call counts there only
+when its callee runs in that body phase, looked up as the runner looks
+it up (`Runner.holds_body?/4`); after a Call to a head-only callee the
+steps run on the head in list order anyway, and nothing is warned. `prepare_loaded/6` asks the
 `follows?` flag of every step that is not any-phase, neutral or not; a
 plugin answers it from its signature (`Signature.follows?/1`): Transform
 for a neutral step that reads a step output or a variable, as its
@@ -2141,8 +2168,7 @@ any-phase one (`any_phase_needs/5`), in the body phase after a body
 step, so it runs right after the step whose output it reads. A step
 whose only link to the steps before it is a variable follows when that
 variable is written late, by a body-phase step or inside a choice that
-waits (`reads_late?/2`, from `VarRefs`); one that reads a variable the
-head wrote keeps its head phase. A step in the body phase that follows
+waits (`reads_late?/2`, from `VarRefs`). A step in the body phase that follows
 reads no body, so `call_unheld/4` runs it on a request without one and
 `runs_unheld?/3` asks for the phase. A head step that reads the output of an earlier body step of its side and does
 not follow would run before that step and read nothing: `FlowCheck`
