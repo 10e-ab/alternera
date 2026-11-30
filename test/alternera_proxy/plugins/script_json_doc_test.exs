@@ -10,6 +10,7 @@ defmodule AlterneraProxy.Plugins.ScriptJsonDocTest do
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Plugin.JsonDoc
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Provisional.HeapPeak
   alias AlterneraProxy.Plugins.Script.Reads
   alias AlterneraProxy.Plugins.Script.Sandbox
   alias AlterneraProxy.ScriptStep
@@ -200,6 +201,111 @@ defmodule AlterneraProxy.Plugins.ScriptJsonDocTest do
 
       assert {:error, :invalid_result, message} = run("return {a = 1}", ~s({"a": 1}))
       assert message =~ "must return a string"
+    end
+  end
+
+  describe "a large array" do
+    # 5,000 records: past the 4,096 elements from which an array of the
+    # document is built an element at a time.
+    defp records(n \\ 5_000) do
+      items = Enum.map_join(1..n, ", ", &~s({"id": #{&1}, "price": 1.50}))
+      "[#{items}]"
+    end
+
+    test "reads an element, its length and nothing else", %{dir: dir} do
+      source = ~S"""
+      return tostring(res.json[2].id) .. "/" .. #res.json .. "/" ..
+        tostring(res.json[#res.json].id) .. "/" .. tostring(res.json[0]) .. "/" ..
+        tostring(res.json[5001]) .. "/" .. tostring(res.json.id)
+      """
+
+      for body <- [records(), file(dir, records())] do
+        assert body_after(source, body) == "2/5000/5000/nil/nil/nil"
+      end
+    end
+
+    test "returned untouched or after reads leaves the body as it came", %{dir: dir} do
+      held = file(dir, records())
+      assert {:ok, ^held, _summary} = run("local _ = res.json[3].id\nreturn res.json", held)
+
+      body = records()
+      assert {:ok, ^body, _summary} = run("local _ = res.json[9].price\nreturn res.json", body)
+    end
+
+    test "an element changed is the only change", %{dir: dir} do
+      source = "res.json[3].price = 9\nres.json[4000].note = \"x\"\nreturn res.json"
+
+      for body <- [records(), file(dir, records())] do
+        out = body_after(source, body)
+        assert out =~ ~s({"id": 3, "price": 9}, {"id": 4, "price": 1.50})
+        assert out =~ ~s({"id": 4000, "price": 1.50,"note":"x"})
+        assert byte_size(out) == byte_size(records()) + byte_size(~s(9,"note":"x")) - 4
+      end
+    end
+
+    test "built whole by a write, keeping the elements a script holds", %{dir: dir} do
+      source = """
+      local second = res.json[2]
+      table.remove(res.json)
+      second.price = 7
+      local n = 0
+      for _ in ipairs(res.json) do n = n + 1 end
+      res.json[1] = {id = n}
+      return res.json
+      """
+
+      for body <- [records(), file(dir, records())] do
+        items = Jason.decode!(body_after(source, body))
+        assert length(items) == 4_999
+        assert Enum.at(items, 0) == %{"id" => 4_999}
+        assert Enum.at(items, 1) == %{"id" => 2, "price" => 7}
+        assert Enum.at(items, 2) == %{"id" => 3, "price" => 1.5}
+      end
+    end
+
+    test "an element read and then assigned is a change like any other", %{dir: dir} do
+      source = """
+      local last = res.json[#res.json]
+      res.json[#res.json] = nil
+      res.json[2] = res.json[1]
+      return tostring(last.id) .. "/" .. #res.json .. "/" .. json.encode(res.json[2])
+      """
+
+      for body <- [records(), file(dir, records())] do
+        assert body_after(source, body) == ~s(5000/4999/{"id":1,"price":1.5})
+      end
+
+      dropped = "local _ = res.json[5000].id\nres.json[5000] = nil\nreturn res.json"
+      items = Jason.decode!(body_after(dropped, records()))
+      assert length(items) == 4_999
+    end
+
+    test "encoded or read whole as it now is, read elements and the rest" do
+      source = """
+      res.json[1].price = 2
+      local text = json.encode(res.json)
+      return json.encode(merge({}, {first = res.json[1], again = json.decode(text)[1]}))
+      """
+
+      assert Jason.decode!(body_after(source, records())) == %{
+               "first" => %{"id" => 1, "price" => 2},
+               "again" => %{"id" => 1, "price" => 2}
+             }
+
+      encoded = body_after("res.json[1].price = 2\nreturn json.encode(res.json)", records())
+      assert [%{"price" => 2} | rest] = Jason.decode!(encoded)
+      assert length(rest) == 4_999
+    end
+
+    # Before, the first touch built a lazy table for every record: some
+    # 40 MB of heap for 100,000 records, past a limit sized from the
+    # file's index.
+    test "of a body in a file costs the records read, not its length", %{dir: dir} do
+      held = file(dir, records(100_000))
+      HeapPeak.take()
+      assert body_after(~S|return tostring(res.json[50000].id)|, held) == "50000"
+      assert %{peak_bytes: peak} = HeapPeak.take()
+      assert peak < 16_000_000, "peak #{peak}"
     end
   end
 

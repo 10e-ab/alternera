@@ -311,7 +311,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       end
 
       argument :request_body_index, :string do
-        description "When the request body's JSON index, shared by every JSON path read, is built: auto (default) at the first step that reads a JSON path, always before the first request body step, off never kept (each read scans the body again). Across matched pipelines always wins over off, off over auto. Each execution records the value and whether an index was built"
+        description "When the request body's JSON index, shared by every JSON path read, is built: auto (default) at the first step that reads a JSON path of a large body or writes one of any body, always before the first request body step, off never kept (each read scans the body again, a write edits through one it drops). Across matched pipelines always wins over off, off over auto. Each execution records the value and whether an index was built"
       end
 
       argument :response_body_index, :string do

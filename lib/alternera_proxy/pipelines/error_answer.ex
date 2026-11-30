@@ -107,10 +107,11 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
   it is and anything else 502; for `body_too_large`, 413 for a request
   body and 502 for a response body; 503 for `body_unavailable` when a
   full budget refused a request body (`Unheld.status/2`, with its
-  `Retry-After`); 503 for `memory_limit` when the budget refused a step's
-  claim for the instance's load (`Pipelines.BodyClaim.answer/2`, with its
-  `Retry-After`; a step stopped at its own memory limit has no status and
-  is 500); for `pipelines_unavailable`, 503 (the proxy could not
+  `Retry-After`); for `memory_limit` when the budget refused a step's
+  claim for the instance's load (`Pipelines.BodyClaim.answer/2`), 503
+  with its `Retry-After` for a request and 502 for a response (a step
+  stopped at its own memory limit has no status and is 500); for
+  `pipelines_unavailable`, 503 (the proxy could not
   read the tenant's pipelines, and the client may retry); for
   `forbidden`, 403 (a pipeline's access block refused the caller,
   `Pipelines.Access`). Otherwise the type's own (`default_status/1`): 500
@@ -171,8 +172,9 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
   defp keeps_status?(%Error{type: "body_too_large"}, status), do: status in [413, 502]
   defp keeps_status?(%Error{type: "body_unavailable"}, status), do: status == 503
   # A step's claim on the held-bytes budget refused for the instance's
-  # load (`Pipelines.BodyClaim.answer/2`): the request may be retried.
-  defp keeps_status?(%Error{type: "memory_limit"}, status), do: status == 503
+  # load (`Pipelines.BodyClaim.answer/2`): 503 for a request, which may be
+  # retried, 502 for a response, whose upstream answer is gone.
+  defp keeps_status?(%Error{type: "memory_limit"}, status), do: status in [502, 503]
 
   defp keeps_status?(%Error{type: "pipelines_unavailable"}, status), do: status == 503
   defp keeps_status?(%Error{type: "forbidden"}, status), do: status == 403

@@ -14,7 +14,9 @@ defmodule AlterneraProxy.Plugins.Script.JsonEdits do
   # time member by member (each member against its own span, which the
   # document walk gives again), one built from its text read whole as a
   # unit (its text as `json.encode` writes it against the span's, so a
-  # value read and written back unchanged is no change). A table that is
+  # value read and written back unchanged is no change), and a large array
+  # built an element at a time (`Lua.origin/2`'s `:partial`) element by
+  # element for the elements it built, the rest untouched. A table that is
   # anywhere else than where it came from (moved, `t[2] = t[1]`, a table
   # of the other message) is written at its new place: the untouched one
   # as the bytes of its span, any other encoded. The comparison goes by
@@ -81,6 +83,7 @@ defmodule AlterneraProxy.Plugins.Script.JsonEdits do
         case origin do
           :level -> level_diff(tref, span, path, ctx)
           :text -> text_diff(tref, span, path, ctx)
+          :partial -> partial_diff(tref, span, path, ctx)
         end
 
       true ->
@@ -206,6 +209,22 @@ defmodule AlterneraProxy.Plugins.Script.JsonEdits do
     end
   end
 
+  # The elements a large array built, each against its span; it has no
+  # other change, as a write builds it whole (`Lua.partial_elements/2`).
+  defp partial_diff(tref, {start, _length} = span, path, ctx) do
+    edits =
+      Lua.partial_elements(ctx.st, tref)
+      |> Enum.sort()
+      |> Enum.flat_map(fn {i, value} ->
+        {:ok, element} = JsonDoc.element(ctx.doc, start, i - 1)
+        diff(value, element, path ++ [Integer.to_string(i - 1)], ctx)
+      end)
+
+    if length(edits) > @max_array_edits,
+      do: put(path, raw(tref, span, ctx), span, ctx),
+      else: edits
+  end
+
   # 1..n, the largest index naming n; an index without a value is null
   # (`Lua.from_lua/4`'s rule).
   defp array_values([]), do: []
@@ -243,6 +262,7 @@ defmodule AlterneraProxy.Plugins.Script.JsonEdits do
       match?({:doc, ^side, ^start, ^length}, entry) -> JsonDoc.bytes(ctx.doc, start, length)
       entry != nil -> moved(tref, entry, ctx)
       same_origin(tref, span, ctx) == :level -> level_raw(tref, start, ctx)
+      same_origin(tref, span, ctx) == :partial -> partial_raw(tref, start, ctx)
       text_diff(tref, span, [:here], ctx) == [] -> JsonDoc.bytes(ctx.doc, start, length)
       true -> encode(tref, ctx)
     end
@@ -288,6 +308,28 @@ defmodule AlterneraProxy.Plugins.Script.JsonEdits do
       _other ->
         encode(tref, ctx)
     end
+  end
+
+  # A large array built an element at a time: each element it built as
+  # `raw/3` writes it, the others as their bytes.
+  defp partial_raw(tref, start, ctx) do
+    built = Lua.partial_elements(ctx.st, tref)
+
+    elements =
+      ctx.doc
+      |> JsonDoc.fold_elements(start, {[], 1}, fn {at, size} = span, {acc, i} ->
+        text =
+          case Map.fetch(built, i) do
+            {:ok, value} -> raw(value, span, ctx)
+            :error -> JsonDoc.bytes(ctx.doc, at, size)
+          end
+
+        {[text | acc], i + 1}
+      end)
+      |> elem(0)
+      |> :lists.reverse()
+
+    [?[, Enum.intersperse(elements, ?,), ?]]
   end
 
   defp encode(value, ctx), do: Lua.encode_lua(value, ctx.st, ctx.markers, ctx.budget)

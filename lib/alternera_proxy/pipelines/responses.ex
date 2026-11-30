@@ -20,9 +20,11 @@ defmodule AlterneraProxy.Pipelines.Responses do
       answers, grouped by status, each with its types: `Raises.of/1`'s
       types and their statuses, the runner's any-step types (each its
       type's, `ErrorAnswer.default_status/1`: 500, or 504 for a time-out), the
-      types steps raise unnamed, and `body_too_large` (413 for a request
-      body, else 502) when a step holds a body and `over_limit` refuses
-      (`BodySteps.effect/2`).
+      types steps raise unnamed, `memory_limit` (503 for a request, else
+      502) when a step holds a body, which the proxy may have no memory to
+      spare for, and `body_too_large` (413 for a request body, else 502)
+      when such a step's pipeline refuses past its limit (`over_limit`,
+      `BodySteps.effect/2`).
       `on_error_answers?` says whether On error holds a step that answers,
       in which case those statuses apply only when it does not.
 
@@ -276,9 +278,19 @@ defmodule AlterneraProxy.Pipelines.Responses do
         else: [{"its fail status, else 500 (502 for a plugin's own)", "unnamed types"}]
 
     body =
-      if BodySteps.effect(tenant_id, pipeline) == :refuse,
-        do: [{"413 for a request body, else 502", "body_too_large"}],
-        else: []
+      case BodySteps.effect(tenant_id, pipeline) do
+        :refuse ->
+          [
+            {"503 for a request, else 502", "memory_limit"},
+            {"413 for a request body, else 502", "body_too_large"}
+          ]
+
+        :bypass ->
+          [{"503 for a request, else 502", "memory_limit"}]
+
+        nil ->
+          []
+      end
 
     (typed ++ any_step ++ unnamed ++ body)
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))

@@ -608,7 +608,28 @@ over its span whatever its size, so no level is read before it is
 touched and no batch of records is built at once. Each table so built is
 recorded in the private `json_origins` map with its span and `:level`,
 and the members or element spans the level walk found in
-`json_level_spans`;
+`json_level_spans`.
+An array of the document with 4,096 elements or more
+(`@partial_min_elements`, its count from its index entry,
+`JsonDoc.children/2`) is not built a level at a time: its first touch
+moves it from `json_lazy` to the private `json_partial` map
+(`{side, start, length, count, built}`, origin `:partial`), and each
+`__index` of an element finds that element's span from the nearest
+checkpoint (`JsonDoc.element/3`) and builds it alone into `built`
+(`partial_index/4`), any other key nil. The table's own array part stays
+empty, so every read and every write still goes through the hooks: an
+assignment to an element read before (`res.json[2] = nil`) builds the
+array first instead of changing a table the document no longer
+describes. `__len` answers the count, so `#res.json` builds nothing. A level of every element cost some 250
+bytes of heap each (the Luerl table, its reference, its `json_lazy`
+entry and span), so one read of a body of 400,000 records passed the
+step's limit, which is sized from the document's index and working set,
+not its records. A write into the array, `pairs`, `ipairs`, the wrapped
+table functions and `merge` build it whole (`materialise_partial/2`,
+then `doc_level/4`, which keeps every element already built and records
+`:level`). `json.encode` and `from_lua/4` read such an array as its
+built elements and the other elements' texts
+(`partial_values/2`, the array's span read once);
 `merge` and the other readers that build whole (`materialise_all/2`)
 read the span and record `:text`. `json.encode`, `from_lua/4` and a
 moved table read a span's bytes from the document (`entry_text/2`). The
@@ -623,7 +644,9 @@ root down: a table still lazy over the span it has in the document is
 unchanged; a table built from that span is compared member by member
 against the spans its level walk found (a `:level` table, from
 `json_level_spans` rather than a second walk of the document) or,
-for a `:text` one, by its encoding against the span's; a scalar against
+for a `:text` one, by its encoding against the span's, a `:partial`
+array only by the elements it built, each against its span from
+`JsonDoc.element/3`; a scalar against
 the document's value there (`1.50` set back to 1.5 is no change); any
 table elsewhere than its span (an alias, `t[2] = t[1]`, a table of the
 other side) is written at its new place, an untouched one as its span's

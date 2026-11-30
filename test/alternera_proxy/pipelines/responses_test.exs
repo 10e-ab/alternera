@@ -145,10 +145,17 @@ defmodule AlterneraProxy.Pipelines.ResponsesTest do
       assert errors(Responses.of(pipeline))["413 for a request body, else 502"] ==
                ["body_too_large"]
 
-      refute Map.has_key?(
-               errors(Responses.of(Map.put(pipeline, "over_limit", "bypass"))),
-               "413 for a request body, else 502"
-             )
+      bypass = errors(Responses.of(Map.put(pipeline, "over_limit", "bypass")))
+      refute Map.has_key?(bypass, "413 for a request body, else 502")
+
+      # The proxy may have no memory to spare for it either way.
+      assert bypass["503 for a request, else 502"] == ["memory_limit"]
+      assert errors(Responses.of(pipeline))["503 for a request, else 502"] == ["memory_limit"]
+    end
+
+    test "a pipeline with no step that holds a body lists no memory_limit" do
+      pipeline = %{"implementation" => [%{"id" => "upstream", "type" => "upstream"}]}
+      refute Map.has_key?(errors(Responses.of(pipeline)), "503 for a request, else 502")
     end
   end
 

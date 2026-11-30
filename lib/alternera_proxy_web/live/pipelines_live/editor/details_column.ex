@@ -431,7 +431,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
           >
             {Phoenix.HTML.Form.options_for_select(
               [
-                {"Auto — built by the first step that reads a JSON path", "auto"},
+                {"Auto — built when a step needs it for a JSON path", "auto"},
                 {"Always — built before the first body step", "always"},
                 {"Off — each JSON path read scans the body again", "off"}
               ],

@@ -6455,7 +6455,10 @@ upstream's body, and no header, reaches the answer.
 `ErrorAnswer.status/1` is the `status` of an error raised on purpose or
 of one whose status is declared for its type (unless it is 1xx, 204, 205
 or 304, which cannot carry the answer's body), an `http_status` error's
-when it is 400..499, a `body_too_large` error's 413 or 502, 503 for
+when it is 400..499, a `body_too_large` error's 413 or 502, a
+`memory_limit` error's 503 or 502 (a claim the held-bytes budget refused,
+`BodyClaim.answer/2`; one stopped at its heap limit has none and is
+500), a `body_unavailable` error's 503, 503 for
 `pipelines_unavailable`, 403 for `forbidden`, and otherwise the type's
 own (`ErrorAnswer.default_status/1`): 500 for the pipeline's own failures
 (its `@internal_types`, among them the For each's `invalid_items`,

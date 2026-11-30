@@ -586,7 +586,7 @@ its time. Each failure has a **type**:
 | `no_upstream` | an [Upstream](#the-sections) step on a site that has no upstream any more |
 | `unsupported_encoding` | a [Request](plugin-request.md#as-the-response) step whose response is coded other than gzip or deflate, or does not decode |
 | `crashed` | a plugin that raised |
-| `memory_limit` | a body step that passed its [memory limit](#body-size), or for which the proxy had no memory to spare (status 503 for a request, 502 for a response) |
+| `memory_limit` | a body step that passed its [memory limit](#body-size) (status 500), or for which the proxy had no memory to spare (status 503 with a `Retry-After` for a request, 502 for a response) |
 | `body_too_large` | a body step whose body is over the tenant's cap or the pipeline's [body limit](#body-size), or that left one over it, when the pipeline refuses, or whose bodies could never fit the proxy's [memory bound](#body-size) (status 413 for a request body, 502 for a response body) |
 | `body_unavailable` | a body step whose body the proxy could not hold for another reason (body transformations off, a coding it cannot decode, an event stream, a 206, no room) when the pipeline refuses (status 503 for a request body the proxy had no room for, 502 otherwise); see [When the body cannot be held](#when-the-body-cannot-be-held) |
 | `malformed_body` | a [streamed](#streaming-the-body) Script whose JSON array or XML document broke off or stopped parsing after part of it went out |
@@ -695,10 +695,10 @@ by who failed:
 
 | Status | When | Types |
 |---|---|---|
-| 500 | the pipeline failed itself | `script_error`, `crashed`, `invalid_result`, `write_refused`, `memory_limit`, `not_configured`, `invalid_config`, `unresolved_variable`, `input_error`, `missing_value`, `unreadable_value`, `depth_exceeded`, `not_found`, `invalid_request`, `blocked`, `failed`, `no_response`, `invalid_items`, `no_items`, `too_many_items`, `no_proxy_user` and the store errors |
+| 500 | the pipeline failed itself | `script_error`, `crashed`, `invalid_result`, `write_refused`, `memory_limit` when a step passed its own memory limit, `not_configured`, `invalid_config`, `unresolved_variable`, `input_error`, `missing_value`, `unreadable_value`, `depth_exceeded`, `not_found`, `invalid_request`, `blocked`, `failed`, `no_response`, `invalid_items`, `no_items`, `too_many_items`, `no_proxy_user` and the store errors |
 | 503 | nothing was available to serve it | `unavailable`, `store_unavailable`, `async_full`, and `memory_limit` when the proxy had no memory to spare for a request's step (with a `Retry-After`) |
 | 504 | the upstream or the pipeline ran out of time | `timeout`, `deadline` |
-| 502 | the upstream failed or answered badly | `connection`, `tls`, `response_too_large`, `auth_failed`, `no_upstream`, a response body the proxy could not read, and a type a plugin raises of its own (a Camel step's `operation_failed`) |
+| 502 | the upstream failed or answered badly | `connection`, `tls`, `response_too_large`, `auth_failed`, `no_upstream`, a response body the proxy could not read, `memory_limit` when the proxy had no memory to spare for a response's step, and a type a plugin raises of its own (a Camel step's `operation_failed`) |
 
 The tenant's **Pipeline error detail**, on the **Resilience** card of the
 [**Settings**](app:/tenants/{tenant}?tenants_tab=settings) page,
@@ -2285,11 +2285,15 @@ parsing the whole body; it is built once and every later step of the
 exchange reads through it, until a step replaces the body.
 
 - **Auto** (the default) builds it at the first step that reads a JSON
-  path in a body of 64 KB or more, or in a body held in a file.
+  path in a body of 64 KB or more, or in a body held in a file, and at
+  the first step that writes one (a Set row into `payload.order.status`)
+  whatever the body's size: a write edits the body through the index,
+  which later steps then read.
 - **Always** builds it before the first body step of that side, for a
   body whose content type says JSON, whether a step reads it or not.
 - **Off** keeps none, so each path read scans the body again (a body
-  under 64 KB is then parsed whole).
+  under 64 KB is then parsed whole); a write still edits through an
+  index, which is dropped after it.
 
 When several matched pipelines set it, **Always** wins over **Off**, and
 **Off** over **Auto**, whichever pipeline sets it. A body that is not

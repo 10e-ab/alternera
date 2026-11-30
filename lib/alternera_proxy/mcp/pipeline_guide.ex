@@ -1433,7 +1433,8 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     when the failing message is XML and the client's Accept takes it, or
     the Accept asks for XML alone. Its status is a Fail step's or a script
     fail()'s status (500 without one, or for 1xx, 204, 205, 304), an
-    http_status error's upstream 4xx, body_too_large's 413/502, else by
+    http_status error's upstream 4xx, body_too_large's 413/502, memory_limit's
+    503/502 when the proxy had no memory to spare for a body step, else by
     type: 500 for the pipeline's own failures (script_error, crashed,
     invalid_config, unresolved_variable, store errors...), 503 for
     unavailable, 504 for timeout and deadline, 502 for the upstream's
@@ -1540,8 +1541,9 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     body (a request without one, HEAD/204/304) is never refused.
     "request_body_index" and "response_body_index" say when a body's JSON
     index, shared by every later JSON path read, is built: "auto"
-    (default) at the first path read of a large body, "always" before the
-    first body step, "off" never; across pipelines always > off > auto. A body step whose working memory passes its limit fails with
+    (default) at the first path read of a large body or the first path
+    write of any body, "always" before the first body step, "off" never
+    kept (a write edits through one and drops it); across pipelines always > off > auto. A body step whose working memory passes its limit fails with
     memory_limit. A side whose body steps all stream (a Transform step on
     its own body with only append, prepend and replace) is not held: the
     body passes through as it arrives, re-framed (chunked on HTTP/1.1, no
