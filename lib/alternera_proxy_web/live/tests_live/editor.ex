@@ -205,16 +205,14 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
   defp extract_xpath_value(_, _), do: {:error, "No request body"}
 
   defp query_xpath_value(xml_doc, xpath) do
-    xpath_charlist =
-      xpath
-      |> AlterneraProxy.XPathUtils.normalize_namespace_wildcards()
-      |> String.to_charlist()
+    case AlterneraProxy.SafeXml.xpath(xml_doc, xpath) do
+      {:error, reason} ->
+        {:error, "XPath not evaluated: #{inspect(reason)}"}
 
-    case :xmerl_xpath.string(xpath_charlist, xml_doc) do
-      [] ->
+      {:ok, []} ->
         {:ok, nil}
 
-      [first_match | _] ->
+      {:ok, [first_match | _]} ->
         extracted_value =
           case first_match do
             {:xmlElement, _, _, _, _, _, _, _, _, _, _, _} ->

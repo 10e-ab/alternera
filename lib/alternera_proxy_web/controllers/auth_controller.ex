@@ -45,6 +45,13 @@ defmodule AlterneraProxyWeb.AuthController do
     conn
     |> delete_session(:return_to)
     |> store_in_session(user)
+    # The id this session's LiveView sockets share, so that sign-out can
+    # disconnect them (`sign_out/2`). One per sign-in, not per user: signing
+    # out in one browser leaves the user's other sessions connected.
+    |> put_session(
+      :live_socket_id,
+      "users_sessions:" <> Base.url_encode64(:crypto.strong_rand_bytes(16), padding: false)
+    )
     # If your resource has a different name, update the assign name here (i.e :current_admin)
     |> assign(:current_user, user)
     |> put_flash(:info, message)
@@ -82,6 +89,14 @@ defmodule AlterneraProxyWeb.AuthController do
     return_to = get_session(conn, :return_to) || ~p"/monitor"
 
     revoke_user_session_token(conn)
+
+    # The token is revoked and the cookie cleared below, but a LiveView that is
+    # already connected (another tab, the Workbench) checked both when it
+    # mounted and would go on working until it remounted. Closing the
+    # session's sockets makes each reconnect, and find no session.
+    if live_socket_id = get_session(conn, :live_socket_id) do
+      AlterneraProxyWeb.Endpoint.broadcast(live_socket_id, "disconnect", %{})
+    end
 
     # Not AshAuthentication's clear_session/2: it revokes session tokens for
     # every authenticated resource, and Tenant (API-key auth) has no token

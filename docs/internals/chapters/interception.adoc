@@ -718,6 +718,16 @@ either. The same function parses for the two other consumers of the tree:
 `XmlFormatter`, behind **Prettify** and the XML detection of a recorded
 body, and the test editor's XPath preview.
 
+The expression is as untrusted as the body: `:xmerl_xpath` makes an atom of
+every element name, prefix, variable and function name in it.
+`SafeXml.xpath/3` is the only caller of `:xmerl_xpath`, for the condition,
+the test matcher and the editor's preview. It rewrites namespace wildcards,
+drops string literals, counts the names left that are not atoms yet, and
+evaluates only an expression of at most 4,096 bytes that would create at
+most 32 new atoms within the same node-wide budget. A refused expression is
+logged and matches nothing; one `:xmerl_xpath` cannot parse is
+`:invalid_xpath`.
+
 `Testing.Validations.BodyConditionNeedsOtherCondition` refuses a mock or
 spy whose enabled conditions are body conditions only. Such a test matches
 any head, so every request with a body in the tenant would be read. The

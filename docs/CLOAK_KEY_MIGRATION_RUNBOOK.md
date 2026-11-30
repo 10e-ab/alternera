@@ -424,11 +424,11 @@ elixir --name recover@127.0.0.1 --cookie alternera_proxy_secret \
 
 ### Production release
 
-A release ships **no `scripts/` directory**, and outside Fly `rel/env.sh.eex`
-leaves `RELEASE_DISTRIBUTION`/`RELEASE_NODE` unset — the node is an `sname` with
-a cookie baked into `releases/COOKIE`, so it is not reachable as
-`alternera_proxy@127.0.0.1` and the scripts above cannot be used. Drive the same
-code through the release instead:
+A release ships **no `scripts/` directory**. Outside a cluster `rel/env.sh.eex`
+names the node `alternera_proxy@127.0.0.1` and binds epmd and the distribution
+port to loopback, with the cookie baked into `releases/COOKIE` rather than the
+development one, so the scripts above cannot be used. Drive the same code
+through the release instead:
 
 ```bash
 docker compose -f docker-compose.prod.yml exec app \

@@ -313,7 +313,9 @@ connection is definitively unauthenticated: an IP already over the failure
 threshold gets 429, everyone else gets 407 with `Proxy-Authenticate` and a
 failure recorded against their IP. `AuthRateLimiter` blocks a source after
 `failed_auth_max_attempts` failures (default 10) for
-`failed_auth_block_duration_ms` (default one minute). Without the
+`failed_auth_block_duration_ms` (default one minute). Failures are counted
+with `:ets.update_counter/4`, so a burst that arrives together over many
+connections is counted in full. Without the
 `blocked?/1` check here, the front door could only ever answer 407 and a
 brute-force source was never slowed down. A credential the proxy could not
 check is answered 407 too, but not counted: `Authenticator.authenticate/2`
@@ -464,7 +466,9 @@ connection with no certificate, relay channel or IP match), and `Http2Handler`
 authenticates the connection from the `proxy-authorization` field of its
 first `HEADERS` frame, the earliest point a credential exists. The server
 `SETTINGS` already went out before that frame could be read (the peek has
-to answer `PING`s), sized for no tenant. Authentication runs after the peek
+to answer `PING`s), sized for no tenant. The peek reads at most 256 KiB
+and ends after 30 seconds in all, whatever arrives, so a client trickling
+control frames cannot hold the handler there. Authentication runs after the peek
 and before anything is sent upstream:
 
 . A source the `AuthRateLimiter` has blocked is refused without its

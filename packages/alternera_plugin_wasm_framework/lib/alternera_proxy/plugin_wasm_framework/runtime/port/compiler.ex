@@ -91,6 +91,7 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Compiler do
         :exit_status,
         :use_stdio,
         {:line, 65_536},
+        env: Binary.env(),
         args: ["compile", input, out | Binary.args()]
       ])
 

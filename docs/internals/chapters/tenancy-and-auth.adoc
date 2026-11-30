@@ -103,7 +103,10 @@ redirect put it in the URL, where browser history and the request log
 kept it. The request logger filters `password` and `token` parameters.
 Signing out is `DELETE /sign-out`: `AuthController.sign_out/2` revokes
 the User session token, so a copied session cookie stops working, then
-clears the session. It cannot use the library's `clear_session/2`, which
+clears the session. A LiveView already connected checked both when it
+mounted, so the session's sockets are closed as well: `success/4` puts a
+random `live_socket_id` in the session at sign-in, one per sign-in, and
+sign-out broadcasts `"disconnect"` on it. It cannot use the library's `clear_session/2`, which
 revokes for every authenticated resource and raises on `Tenant`, which
 has no token resource. A failed revocation is logged and the sign-out
 still completes. `GET /sign-out` is the library's confirmation page, so
@@ -787,8 +790,14 @@ membership when the key is created or re-roled
 about that moment, so no surface trusts the key's role alone.
 `Accounts.EffectiveRole.fetch/2` is the role an actor acts with in a
 tenant now: the lower, by `ApiKey.role_weight/1`, of the key's role and
-the user's, where the user's is `:super_admin` under `SuperAdminCheck`,
-otherwise the role of their enabled membership, otherwise none. It costs
+the user's, where the user's is `:super_admin` under
+`SuperAdminCheck.user?/1` (the flag and the licence), otherwise the role of
+their enabled membership, otherwise none. As a policy check
+`SuperAdminCheck` also looks at the key: every resource writes it as a
+`bypass` ahead of its role floor, and a bypass that passes skips the floor,
+so it passes for a signed-in super admin and for a `:super_admin` key only.
+A super admin's lower key gets no bypass and is judged by the policies
+below it, as any user's key is. `fetch/2` costs
 one read of `:enabled_for_user_and_tenant`, or none when the caller hands
 it the user's enabled memberships from a read already made (see
 <<tenant-context-web>>). A demotion, a disabled or
@@ -1048,7 +1057,9 @@ route.
 each one otherwise costs an API key and tenant query pair. Disabling,
 re-roling or deleting a key must bite on the next request rather than at
 the end of that TTL, so `Changes.InvalidateApiKeyCache` drops the entries
-after the write commits. It invalidates by user, not by key: entries are
+after the write commits, on this node and, by an `:erpc.multicast/4` of
+`ApiKeyCache.invalidate_local/1`, on every connected node (a node that
+misses the cast is bounded by the TTL). It invalidates by user, not by key: entries are
 keyed on a SHA-256 of the key (`cache_key/1`; the table is public, so it
 never holds a key as written), and the database holds a different hash of
 it, so a revoked key cannot be located from its record, and every cached

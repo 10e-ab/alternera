@@ -33,7 +33,7 @@ defmodule AlterneraProxy.Policies.SharesTenantWithActor do
       exists(
         tenant_memberships,
         fragment(
-          "? IN (SELECT tenant_id FROM user_tenant_memberships WHERE user_id = ? AND role = ?)",
+          "? IN (SELECT tenant_id FROM user_tenant_memberships WHERE user_id = ? AND role = ? AND disabled = false)",
           tenant_id,
           type(^actor(:id), :uuid),
           ^@required_role

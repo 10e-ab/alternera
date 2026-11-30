@@ -2,7 +2,8 @@ defmodule AlterneraProxy.SafeXml do
   @max_new_atoms 1_000
 
   @moduledoc """
-  The one way a traffic body reaches `:xmerl_scan`.
+  The one way a traffic body reaches `:xmerl_scan`, and the one way an XPath
+  expression reaches `:xmerl_xpath` (`xpath/3`).
 
   XPath matching and the XML pretty-printer need xmerl's record tree, and
   `:xmerl_scan` is not safe on input it did not write:
@@ -57,6 +58,94 @@ defmodule AlterneraProxy.SafeXml do
 
         refused
     end
+  end
+
+  @max_xpath_bytes 4_096
+  @max_new_xpath_atoms 32
+
+  @type xpath_reason ::
+          :xpath_too_long | :too_many_new_names | :atom_budget_spent | :invalid_xpath
+
+  @doc """
+  Evaluates `xpath` against a tree `scan/2` returned: the one way an XPath
+  expression reaches `:xmerl_xpath`.
+
+  The expression is as untrusted as the document. A user writes it in a test
+  or a condition, and `:xmerl_xpath` turns every element name, prefix,
+  variable and function name in it into an atom, so a few megabytes of
+  `//n1|//n2|…` filled the atom table and stopped the VM for every tenant.
+  The names are therefore read first, without creating any, and the
+  expression is evaluated only when it is at most #{@max_xpath_bytes} bytes,
+  would create at most #{@max_new_xpath_atoms} atoms that do not exist yet,
+  and those fit the same node budget documents draw on.
+
+  XPath 2.0 namespace wildcards are rewritten first
+  (`AlterneraProxy.XPathUtils.normalize_namespace_wildcards/1`). An
+  expression `:xmerl_xpath` cannot parse answers `{:error, :invalid_xpath}`.
+
+  `opts[:atom_ceiling]` replaces the node's atom budget, for tests.
+  """
+  @spec xpath(tuple(), String.t(), keyword()) :: {:ok, list() | term()} | {:error, xpath_reason()}
+  def xpath(document, xpath, opts \\ []) when is_tuple(document) and is_binary(xpath) do
+    xpath = AlterneraProxy.XPathUtils.normalize_namespace_wildcards(xpath)
+
+    with :ok <- check_xpath_length(xpath),
+         {:ok, new_atoms} <- count_new_xpath_atoms(xpath),
+         :ok <- check_budget(new_atoms, opts) do
+      evaluate_xpath(document, xpath)
+    else
+      {:error, reason} = refused ->
+        Logger.warning(
+          "[SafeXml] #{byte_size(xpath)} B XPath expression not evaluated: #{describe(reason)}"
+        )
+
+        refused
+    end
+  end
+
+  defp check_xpath_length(xpath) when byte_size(xpath) > @max_xpath_bytes,
+    do: {:error, :xpath_too_long}
+
+  defp check_xpath_length(_xpath), do: :ok
+
+  # Deliberately wider than the scanner's own tokens: string literals are
+  # dropped (they never become atoms), and every run of name characters left
+  # counts, whole and by its parts. `:xmerl_xpath_scan` makes `local`,
+  # `prefix:local` and, for a function, `prefix ++ local`. Counting a number
+  # or an axis name too costs nothing, since those already exist or are few.
+  #
+  # A name character is what the scanner itself takes for one
+  # (`:xmerl_lib.is_namechar/1`: letters and digits, `.`, `-`, `_`, `:`, and
+  # the combining and extender characters). A class of our own that left one
+  # out split `a·b` into `a` and `b`, two atoms that exist, while the
+  # scanner made the atom `a·b`: names it never counted.
+  defp count_new_xpath_atoms(xpath) do
+    new_atoms =
+      ~r/"[^"]*"|'[^']*'/u
+      |> Regex.replace(xpath, " ")
+      |> String.to_charlist()
+      |> Enum.chunk_by(&:xmerl_lib.is_namechar/1)
+      |> Enum.filter(fn [char | _] -> :xmerl_lib.is_namechar(char) end)
+      |> Enum.flat_map(&xpath_atom_candidates(List.to_string(&1)))
+      |> Enum.uniq()
+      |> Enum.count(&(not atom?(String.to_charlist(&1))))
+
+    if new_atoms > @max_new_xpath_atoms,
+      do: {:error, :too_many_new_names},
+      else: {:ok, new_atoms}
+  end
+
+  defp xpath_atom_candidates(token) do
+    parts = String.split(token, ":", trim: true)
+    Enum.reject([token, Enum.join(parts) | parts], &(&1 == ""))
+  end
+
+  defp evaluate_xpath(document, xpath) do
+    {:ok, :xmerl_xpath.string(String.to_charlist(xpath), document)}
+  rescue
+    _ -> {:error, :invalid_xpath}
+  catch
+    _kind, _reason -> {:error, :invalid_xpath}
   end
 
   # -- First read: no atoms, nothing fetched ---------------------------------
@@ -158,6 +247,8 @@ defmodule AlterneraProxy.SafeXml do
   defp refuse_fetch(_uri, _scanner), do: {:error, :external_fetch_refused}
 
   defp describe(:doctype), do: "it has a DOCTYPE"
+  defp describe(:xpath_too_long), do: "it is longer than #{@max_xpath_bytes} bytes"
+  defp describe(:invalid_xpath), do: "it is not a valid XPath 1.0 expression"
 
   defp describe(:too_many_new_names),
     do: "it would create more than #{@max_new_atoms} new atoms"

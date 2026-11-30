@@ -59,7 +59,7 @@ defmodule AlterneraProxy.Checks.ApiKeyRole do
   end
 
   defp tenantless_key_qualifies?(actor, %{role: :super_admin}, _roles),
-    do: SuperAdminCheck.match?(actor, %{}, [])
+    do: SuperAdminCheck.user?(actor)
 
   defp tenantless_key_qualifies?(_actor, %{role: role}, roles), do: role in roles
 end

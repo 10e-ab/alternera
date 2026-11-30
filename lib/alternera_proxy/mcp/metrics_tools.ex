@@ -5,6 +5,7 @@ defmodule AlterneraProxy.Mcp.MetricsTools do
 
   use Ash.Resource, domain: AlterneraProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
+  alias AlterneraProxy.Accounts.EffectiveRole
   alias AlterneraProxy.Partition.Manager, as: PartitionManager
   alias AlterneraProxy.Proxy.{HeldBytesBudget, MemoryPressure, StreamBudget}
   alias AlterneraProxy.Proxy.Streaming.PoolStats
@@ -22,13 +23,17 @@ defmodule AlterneraProxy.Mcp.MetricsTools do
       and capacity information. Useful for monitoring proxy health.
       """
 
-      run fn _input, _context ->
+      # Every entry names its tenant and upstream host, so the lists are cut
+      # to the caller's tenant, as `SystemController.pool_stats/2` cuts them.
+      # Only a super admin's effective role sees every tenant's.
+      run fn _input, context ->
         try do
-          stats = PoolStats.get_stats()
-          h2_stats = PoolStats.get_http2_connection_stats()
+          visible = visible_tenants(context)
+          pools = visible_only(PoolStats.get_stats().pools, visible)
+          h2_stats = visible_h2_stats(PoolStats.get_http2_connection_stats(), visible)
 
           pools_by_protocol =
-            stats.pools
+            pools
             |> Enum.group_by(fn p -> to_string(p.protocol) end)
             |> Enum.map(fn {protocol, pools} ->
               %{
@@ -50,7 +55,7 @@ defmodule AlterneraProxy.Mcp.MetricsTools do
 
           {:ok,
            %{
-             total_pools: stats.pool_count,
+             total_pools: length(pools),
              pools_by_protocol: pools_by_protocol,
              http2_connections: format_h2_stats(h2_stats)
            }}
@@ -229,6 +234,25 @@ defmodule AlterneraProxy.Mcp.MetricsTools do
   end
 
   # ── Private Helpers ───────────────────────────────────────────────
+
+  # The system actor is the node itself (the policy's bypass admits it) and
+  # has no tenant of its own to be cut to.
+  defp visible_tenants(%{actor: %{system: true}}), do: :all
+
+  defp visible_tenants(context) do
+    case EffectiveRole.fetch(context.actor, context.tenant) do
+      {:ok, :super_admin} -> :all
+      # A membership that could not be read is logged by `EffectiveRole`;
+      # either way the caller sees its own tenant's entries and no more.
+      _other -> [context.tenant]
+    end
+  end
+
+  defp visible_only(entries, :all), do: entries
+  defp visible_only(entries, tenant_ids), do: Enum.filter(entries, &(&1.tenant_id in tenant_ids))
+
+  defp visible_h2_stats(%{hosts: hosts} = stats, visible),
+    do: %{stats | hosts: visible_only(hosts, visible)}
 
   defp format_bytes(bytes) when bytes >= 1_073_741_824,
     do: "#{Float.round(bytes / 1_073_741_824, 1)} GB"

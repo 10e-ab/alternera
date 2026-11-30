@@ -114,9 +114,11 @@ defmodule AlterneraProxy.Proxy.AuthRateLimiter do
     if table_exists?() do
       case lookup_ip(ip_key) do
         nil ->
-          # First failure for this IP
-          :ets.insert(@failed_auth_table, {ip_key, 1, now, nil})
-          :ok
+          # First failure for this IP. `insert_new`, so two first failures
+          # arriving together count as two.
+          if :ets.insert_new(@failed_auth_table, {ip_key, 1, now, nil}),
+            do: :ok,
+            else: record_failure(client_ip)
 
         {_count, _first_failure, blocked_until}
         when is_integer(blocked_until) and now < blocked_until ->
@@ -130,13 +132,17 @@ defmodule AlterneraProxy.Proxy.AuthRateLimiter do
           :ets.insert(@failed_auth_table, {ip_key, 1, now, nil})
           :ok
 
-        {count, first_failure, _blocked_until} ->
-          new_count = count + 1
+        # Counted with `update_counter`, not a read and a write: failures that
+        # arrive together from one address (a burst over many connections)
+        # each read the same count and wrote the same count plus one, so far
+        # more than the threshold were verified before a block was written.
+        _counting ->
+          new_count =
+            :ets.update_counter(@failed_auth_table, ip_key, {2, 1}, {ip_key, 0, now, nil})
 
           if new_count >= max_attempts do
             # Block the IP
-            blocked_until = now + block_duration
-            :ets.insert(@failed_auth_table, {ip_key, new_count, first_failure, blocked_until})
+            :ets.update_element(@failed_auth_table, ip_key, {4, now + block_duration})
 
             Logger.warning(
               "[AuthRateLimiter] IP #{ip_key} blocked for #{block_duration}ms after #{new_count} failed auth attempts"
@@ -145,8 +151,6 @@ defmodule AlterneraProxy.Proxy.AuthRateLimiter do
             emit_block_telemetry(ip_key, new_count, block_duration)
             {:blocked, block_duration}
           else
-            # Increment counter
-            :ets.insert(@failed_auth_table, {ip_key, new_count, first_failure, nil})
             :ok
           end
       end

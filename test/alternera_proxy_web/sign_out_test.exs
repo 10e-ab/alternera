@@ -45,6 +45,17 @@ defmodule AlterneraProxyWeb.SignOutTest do
     assert {:error, {:redirect, %{to: "/sign-in"}}} = live(session_with(token), "/settings")
   end
 
+  # A LiveView already connected checked the session when it mounted; the
+  # sockets of the session are closed so that each reconnects and finds none.
+  test "DELETE /sign-out disconnects the session's LiveView sockets", %{conn: conn} do
+    conn = put_session(conn, :live_socket_id, "users_sessions:test")
+    AlterneraProxyWeb.Endpoint.subscribe("users_sessions:test")
+
+    delete(conn, "/sign-out")
+
+    assert_receive %Phoenix.Socket.Broadcast{topic: "users_sessions:test", event: "disconnect"}
+  end
+
   test "DELETE /sign-out without a session still signs out" do
     conn = build_conn() |> init_test_session(%{}) |> delete("/sign-out")
 

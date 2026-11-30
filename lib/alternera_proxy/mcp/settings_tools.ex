@@ -779,7 +779,7 @@ defmodule AlterneraProxy.Mcp.SettingsTools do
   defp gate_disabled_flag(%{disabled: _}, context) do
     actor = Map.get(context, :actor)
 
-    if SuperAdminCheck.match?(actor, %{}, []) do
+    if SuperAdminCheck.user?(actor) do
       :ok
     else
       Logger.warning(

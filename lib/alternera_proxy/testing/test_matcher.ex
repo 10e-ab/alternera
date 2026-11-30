@@ -1218,12 +1218,13 @@ defmodule AlterneraProxy.Testing.TestMatcher do
   end
 
   defp query_xml_value(xml_doc, xpath, expected) do
-    xpath_charlist =
-      xpath
-      |> AlterneraProxy.XPathUtils.normalize_namespace_wildcards()
-      |> String.to_charlist()
-
-    raw_result = :xmerl_xpath.string(xpath_charlist, xml_doc)
+    # A refused or unparsable expression extracts nothing (`SafeXml.xpath/3`
+    # has logged why).
+    raw_result =
+      case AlterneraProxy.SafeXml.xpath(xml_doc, xpath) do
+        {:ok, result} -> result
+        {:error, _reason} -> []
+      end
 
     if String.starts_with?(expected || "", ["<?xml", "<"]) do
       raw_result

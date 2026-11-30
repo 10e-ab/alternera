@@ -17,6 +17,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
 
   on_mount {AlterneraProxyWeb.LiveUserAuth, :live_user_required}
 
+  alias AlterneraProxy.Accounts.EffectiveRole
   alias AlterneraProxy.Observatory
 
   alias AlterneraProxy.Observatory.{
@@ -148,6 +149,10 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                         new_schedule edit_schedule save_schedule toggle_schedule
                         delete_schedule validate_schedule)
 
+  # Starting and aborting runs is installation-wide work, so it takes the
+  # role the MCP run tools ask for (`AlterneraProxy.Mcp.ObservatoryTools`).
+  @run_control_roles [:tenant_admin, :test_admin]
+
   @impl true
   def mount(_params, _session, socket) do
     current_user = socket.assigns[:current_user]
@@ -195,6 +200,14 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
          # 027 option B: target/schedule configuration and non-local target
          # selection are admin-only.
          admin?: admin_user?(current_user),
+         # Shows or hides the Run and Abort controls. Cosmetic: each event
+         # reads the role again (`with_run_control/3`).
+         run_control?:
+           run_control?(
+             current_user,
+             socket.assigns[:current_tenant_id],
+             socket.assigns[:mount_memberships]
+           ),
          timezone: TimezoneHelpers.user_timezone(current_user),
          total_count: 0,
          displayed_count: 0,
@@ -717,31 +730,33 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
   # Trigger events
 
   def handle_event("trigger_system", _, socket) do
-    cond do
-      not socket.assigns.runner_available? ->
-        {:noreply, put_flash(socket, :error, "Test runner is not available on this deployment")}
+    with_run_control(socket, "trigger_system", fn ->
+      cond do
+        not socket.assigns.runner_available? ->
+          {:noreply, put_flash(socket, :error, "Test runner is not available on this deployment")}
 
-      TestRun.has_active_run?(:system) ->
-        {:noreply, put_flash(socket, :error, "A system test is already running")}
+        TestRun.has_active_run?(:system) ->
+          {:noreply, put_flash(socket, :error, "A system test is already running")}
 
-      true ->
-        files = resolve_system_test_files(socket.assigns)
+        true ->
+          files = resolve_system_test_files(socket.assigns)
 
-        config =
-          case files do
-            :all -> %{}
-            list -> %{"test_files" => list}
+          config =
+            case files do
+              :all -> %{}
+              list -> %{"test_files" => list}
+            end
+
+          case enqueue_pull_worker(socket, "system", config) do
+            {:ok, _job} ->
+              {:noreply, assign(socket, system_running?: true, show_system_selector: false)}
+
+            {:error, reason} ->
+              Logger.error("Observatory: failed to enqueue system test: #{inspect(reason)}")
+              {:noreply, put_flash(socket, :error, "Failed to start system tests")}
           end
-
-        case enqueue_pull_worker(socket, "system", config) do
-          {:ok, _job} ->
-            {:noreply, assign(socket, system_running?: true, show_system_selector: false)}
-
-          {:error, reason} ->
-            Logger.error("Observatory: failed to enqueue system test: #{inspect(reason)}")
-            {:noreply, put_flash(socket, :error, "Failed to start system tests")}
-        end
-    end
+      end
+    end)
   end
 
   def handle_event("select_system_test_mode", %{"mode" => mode}, socket) do
@@ -774,32 +789,34 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
   end
 
   def handle_event("trigger_load", _, socket) do
-    protocols = MapSet.to_list(socket.assigns.selected_load_protocols)
-    payloads = MapSet.to_list(socket.assigns.selected_payloads)
-    # In display order, whatever order the pills were toggled in.
-    methods = Enum.filter(@valid_methods, &MapSet.member?(socket.assigns.selected_methods, &1))
+    with_run_control(socket, "trigger_load", fn ->
+      protocols = MapSet.to_list(socket.assigns.selected_load_protocols)
+      payloads = MapSet.to_list(socket.assigns.selected_payloads)
+      # In display order, whatever order the pills were toggled in.
+      methods = Enum.filter(@valid_methods, &MapSet.member?(socket.assigns.selected_methods, &1))
 
-    preset = socket.assigns.selected_load_preset
+      preset = socket.assigns.selected_load_preset
 
-    cond do
-      not socket.assigns.runner_available? ->
-        {:noreply, put_flash(socket, :error, "Test runner is not available on this deployment")}
+      cond do
+        not socket.assigns.runner_available? ->
+          {:noreply, put_flash(socket, :error, "Test runner is not available on this deployment")}
 
-      protocols == [] and is_nil(preset) ->
-        {:noreply, put_flash(socket, :error, "Select at least one protocol, or a preset")}
+        protocols == [] and is_nil(preset) ->
+          {:noreply, put_flash(socket, :error, "Select at least one protocol, or a preset")}
 
-      payloads == [] ->
-        {:noreply, put_flash(socket, :error, "Select at least one payload size")}
+        payloads == [] ->
+          {:noreply, put_flash(socket, :error, "Select at least one payload size")}
 
-      methods == [] ->
-        {:noreply, put_flash(socket, :error, "Select at least one HTTP method")}
+        methods == [] ->
+          {:noreply, put_flash(socket, :error, "Select at least one HTTP method")}
 
-      TestRun.has_active_run?(:load) ->
-        {:noreply, put_flash(socket, :error, "A load test is already running")}
+        TestRun.has_active_run?(:load) ->
+          {:noreply, put_flash(socket, :error, "A load test is already running")}
 
-      true ->
-        start_load_run(socket, preset, protocols, payloads, methods)
-    end
+        true ->
+          start_load_run(socket, preset, protocols, payloads, methods)
+      end
+    end)
   end
 
   # Choosing a preset clears the protocol picker so the preset's own
@@ -927,49 +944,55 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
   end
 
   def handle_event("trigger_conformance", _, socket) do
-    # Registry order, not MapSet order: the suites run one after another
-    # and the history should read the way the picker does.
-    suites =
-      socket.assigns.conformance_suites
-      |> Enum.map(& &1.id)
-      |> Enum.filter(&MapSet.member?(socket.assigns.selected_conformance_suites, &1))
+    with_run_control(socket, "trigger_conformance", fn ->
+      # Registry order, not MapSet order: the suites run one after another
+      # and the history should read the way the picker does.
+      suites =
+        socket.assigns.conformance_suites
+        |> Enum.map(& &1.id)
+        |> Enum.filter(&MapSet.member?(socket.assigns.selected_conformance_suites, &1))
 
-    # Per-suite prerequisites (Autobahn is docker-only) — refuse here
-    # rather than letting the worker fail the run minutes later.
-    unavailable = Enum.reject(suites, &AlterneraProxy.Conformance.suite_available?/1)
+      # Per-suite prerequisites (Autobahn is docker-only) — refuse here
+      # rather than letting the worker fail the run minutes later.
+      unavailable = Enum.reject(suites, &AlterneraProxy.Conformance.suite_available?/1)
 
-    cond do
-      not socket.assigns.runner_available? or not socket.assigns.conformance_runner_available? ->
-        {:noreply,
-         put_flash(socket, :error, "Conformance runner is not available on this deployment")}
+      cond do
+        not socket.assigns.runner_available? or
+            not socket.assigns.conformance_runner_available? ->
+          {:noreply,
+           put_flash(socket, :error, "Conformance runner is not available on this deployment")}
 
-      suites == [] ->
-        {:noreply, put_flash(socket, :error, "Select at least one suite")}
+        suites == [] ->
+          {:noreply, put_flash(socket, :error, "Select at least one suite")}
 
-      unavailable != [] ->
-        {:noreply,
-         put_flash(
-           socket,
-           :error,
-           AlterneraProxy.Conformance.unavailable_reason(hd(unavailable))
-         )}
+        unavailable != [] ->
+          {:noreply,
+           put_flash(
+             socket,
+             :error,
+             AlterneraProxy.Conformance.unavailable_reason(hd(unavailable))
+           )}
 
-      TestRun.has_active_run?(:conformance) ->
-        {:noreply, put_flash(socket, :error, "A conformance suite is already running")}
+        TestRun.has_active_run?(:conformance) ->
+          {:noreply, put_flash(socket, :error, "A conformance suite is already running")}
 
-      true ->
-        config = %{"suites" => suites}
+        true ->
+          config = %{"suites" => suites}
 
-        case enqueue_pull_worker(socket, "conformance", config) do
-          {:ok, _job} ->
-            {:noreply,
-             assign(socket, conformance_running?: true, show_conformance_selector: false)}
+          case enqueue_pull_worker(socket, "conformance", config) do
+            {:ok, _job} ->
+              {:noreply,
+               assign(socket, conformance_running?: true, show_conformance_selector: false)}
 
-          {:error, reason} ->
-            Logger.error("Observatory: failed to enqueue conformance suites: #{inspect(reason)}")
-            {:noreply, put_flash(socket, :error, "Failed to start conformance suites")}
-        end
-    end
+            {:error, reason} ->
+              Logger.error(
+                "Observatory: failed to enqueue conformance suites: #{inspect(reason)}"
+              )
+
+              {:noreply, put_flash(socket, :error, "Failed to start conformance suites")}
+          end
+      end
+    end)
   end
 
   def handle_event("toggle_download_selector", _, socket) do
@@ -986,70 +1009,78 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
   end
 
   def handle_event("trigger_download", _, socket) do
-    protocol = socket.assigns.selected_download_protocol
+    with_run_control(socket, "trigger_download", fn ->
+      protocol = socket.assigns.selected_download_protocol
 
-    cond do
-      not socket.assigns.runner_available? or not socket.assigns.download_runner_available? ->
-        {:noreply,
-         put_flash(socket, :error, "Download suite is not available on this deployment")}
+      cond do
+        not socket.assigns.runner_available? or not socket.assigns.download_runner_available? ->
+          {:noreply,
+           put_flash(socket, :error, "Download suite is not available on this deployment")}
 
-      reason =
-          AlterneraProxy.Download.unavailable_reason(AlterneraProxy.Observatory.runner_root()) ->
-        {:noreply, put_flash(socket, :error, reason)}
+        reason =
+            AlterneraProxy.Download.unavailable_reason(AlterneraProxy.Observatory.runner_root()) ->
+          {:noreply, put_flash(socket, :error, reason)}
 
-      # A download run and a load run drive the same tenant, and this run's
-      # credential mint rotates that tenant's identities out from under a
-      # live load run.
-      refusal = AlterneraProxy.Observatory.download_refusal() ->
-        {:noreply, put_flash(socket, :error, refusal)}
+        # A download run and a load run drive the same tenant, and this run's
+        # credential mint rotates that tenant's identities out from under a
+        # live load run.
+        refusal = AlterneraProxy.Observatory.download_refusal() ->
+          {:noreply, put_flash(socket, :error, refusal)}
 
-      true ->
-        case enqueue_pull_worker(socket, "download", %{"protocol" => protocol}) do
-          {:ok, _job} ->
-            {:noreply, assign(socket, download_running?: true, show_download_selector: false)}
+        true ->
+          case enqueue_pull_worker(socket, "download", %{"protocol" => protocol}) do
+            {:ok, _job} ->
+              {:noreply, assign(socket, download_running?: true, show_download_selector: false)}
 
-          {:error, reason} ->
-            Logger.error("Observatory: failed to enqueue download run: #{inspect(reason)}")
-            {:noreply, put_flash(socket, :error, "Failed to start download run")}
-        end
-    end
+            {:error, reason} ->
+              Logger.error("Observatory: failed to enqueue download run: #{inspect(reason)}")
+              {:noreply, put_flash(socket, :error, "Failed to start download run")}
+          end
+      end
+    end)
   end
 
   # Stop the run executing NOW for the tab being viewed. Killing the runner
   # and clearing a queue are separate decisions, so they are separate buttons.
   def handle_event("abort_current", _params, socket) do
-    type = tab_run_type(socket.assigns.active_tab)
-    actor = AlterneraProxy.SystemActor.new()
+    with_run_control(socket, "abort_current", fn ->
+      type = tab_run_type(socket.assigns.active_tab)
+      actor = AlterneraProxy.SystemActor.new()
 
-    case RunAbort.abort_current(type, actor, reason: abort_reason(socket.assigns[:current_user])) do
-      {:ok, _run} ->
-        {:noreply, socket |> refresh_abortable() |> put_flash(:info, "Run aborted")}
+      case RunAbort.abort_current(type, actor,
+             reason: abort_reason(socket.assigns[:current_user])
+           ) do
+        {:ok, _run} ->
+          {:noreply, socket |> refresh_abortable() |> put_flash(:info, "Run aborted")}
 
-      {:error, :none_running} ->
-        # It finished between render and click.
-        {:noreply, socket |> refresh_abortable() |> put_flash(:error, "Nothing is running")}
+        {:error, :none_running} ->
+          # It finished between render and click.
+          {:noreply, socket |> refresh_abortable() |> put_flash(:error, "Nothing is running")}
 
-      {:error, reason} ->
-        Logger.error("Observatory: abort_current failed for #{type}: #{inspect(reason)}")
-        {:noreply, put_flash(socket, :error, "Could not abort the run")}
-    end
+        {:error, reason} ->
+          Logger.error("Observatory: abort_current failed for #{type}: #{inspect(reason)}")
+          {:noreply, put_flash(socket, :error, "Could not abort the run")}
+      end
+    end)
   end
 
   def handle_event("abort_queued", _params, socket) do
-    type = tab_run_type(socket.assigns.active_tab)
-    actor = AlterneraProxy.SystemActor.new()
+    with_run_control(socket, "abort_queued", fn ->
+      type = tab_run_type(socket.assigns.active_tab)
+      actor = AlterneraProxy.SystemActor.new()
 
-    {:ok, count} =
-      RunAbort.abort_queued(type, actor, reason: abort_reason(socket.assigns[:current_user]))
+      {:ok, count} =
+        RunAbort.abort_queued(type, actor, reason: abort_reason(socket.assigns[:current_user]))
 
-    message =
-      case count do
-        0 -> "Nothing was queued"
-        1 -> "1 queued run cancelled"
-        n -> "#{n} queued runs cancelled"
-      end
+      message =
+        case count do
+          0 -> "Nothing was queued"
+          1 -> "1 queued run cancelled"
+          n -> "#{n} queued runs cancelled"
+        end
 
-    {:noreply, socket |> refresh_abortable() |> put_flash(:info, message)}
+      {:noreply, socket |> refresh_abortable() |> put_flash(:info, message)}
+    end)
   end
 
   def handle_event("toggle_load_selector", _, socket) do
@@ -1943,6 +1974,44 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
   # nil user (or missing flag) is treated as non-admin.
   defp admin_user?(%{is_super_admin: true}), do: true
   defp admin_user?(_user), do: false
+
+  # A super admin, or a tenant admin or test admin of the tenant this tab
+  # works in. Only the mount passes `memberships` (its `:mount_memberships`);
+  # an event passes nothing, so the membership row is read again and a role
+  # removed while the page is open is refused.
+  defp run_control?(user, tenant_id, memberships \\ nil) do
+    admin_user?(user) or
+      case EffectiveRole.fetch(user, tenant_id, memberships) do
+        {:ok, :super_admin} -> true
+        {:ok, role} -> role in @run_control_roles
+        # Logged by `EffectiveRole`; refusing is the safe degraded state.
+        {:error, _reason} -> false
+      end
+  end
+
+  # Runs `fun` for a run-control event when the user may start and abort
+  # runs. The template hides these controls from everyone else, so a refusal
+  # here means a hand-crafted LiveView message or a role removed since the
+  # mount: it is logged, and the controls are hidden from then on.
+  defp with_run_control(socket, event, fun) do
+    user = socket.assigns[:current_user]
+    tenant_id = socket.assigns[:current_tenant_id]
+
+    if run_control?(user, tenant_id) do
+      fun.()
+    else
+      Logger.warning(
+        "Observatory: user #{inspect(user && user.id)} " <>
+          "(#{inspect(user && to_string(user.email))}) without a test admin role in tenant " <>
+          "#{inspect(tenant_id)} attempted run-control event #{inspect(event)}"
+      )
+
+      {:noreply,
+       socket
+       |> assign(:run_control?, false)
+       |> notify_error("Test admin access required")}
+    end
+  end
 
   # Target form helpers
 
@@ -3219,7 +3288,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
           <:action>
             <% abortable = abortable_for(assigns) %>
             <button
-              :if={abortable.running}
+              :if={@run_control? and abortable.running}
               type="button"
               phx-click="abort_current"
               data-confirm="Abort the running test? The runner process is killed and the run is recorded as cancelled."
@@ -3229,7 +3298,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
               <.icon name="hero-stop-circle" class="w-4 h-4 mr-1" /> Abort current
             </button>
             <button
-              :if={abortable.queued > 0}
+              :if={@run_control? and abortable.queued > 0}
               type="button"
               phx-click="abort_queued"
               data-confirm="Cancel the queued runs? Runs that have not started are recorded as cancelled."
@@ -3248,7 +3317,11 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                 <.icon name="hero-arrows-right-left" class="w-4 h-4 mr-1" /> Compare
               </.link>
             <% end %>
-            <div :if={@active_tab == "system"} class="relative" data-palette-section="Actions">
+            <div
+              :if={@run_control? and @active_tab == "system"}
+              class="relative"
+              data-palette-section="Actions"
+            >
               <button
                 type="button"
                 phx-click="toggle_system_selector"
@@ -3366,7 +3439,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
               </.popover_panel>
             </div>
             <div
-              :if={@active_tab == "conformance"}
+              :if={@run_control? and @active_tab == "conformance"}
               class="relative"
               data-palette-section="Actions"
             >
@@ -3510,7 +3583,11 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                 </div>
               </.popover_panel>
             </div>
-            <div :if={@active_tab == "download"} class="relative" data-palette-section="Actions">
+            <div
+              :if={@run_control? and @active_tab == "download"}
+              class="relative"
+              data-palette-section="Actions"
+            >
               <button
                 type="button"
                 id="run-download-button"
@@ -3600,7 +3677,11 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                 </div>
               </.popover_panel>
             </div>
-            <div :if={@active_tab == "load"} class="relative" data-palette-section="Actions">
+            <div
+              :if={@run_control? and @active_tab == "load"}
+              class="relative"
+              data-palette-section="Actions"
+            >
               <button
                 type="button"
                 phx-click="toggle_load_selector"

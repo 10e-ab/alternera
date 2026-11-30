@@ -146,7 +146,10 @@ place, `--fetch` downloads a release build from
 it is: no checksum is checked, only that it is an executable file, and
 it runs with the node's privileges, so whoever can set the node's
 environment or config already decides what runs. The binary is not
-committed.
+committed. It is started with `Binary.env/0`, which unsets every variable
+of the node's environment but `PATH`, `HOME`, `TMPDIR`, `LANG`, `LC_ALL`
+and `RUST_BACKTRACE`: it takes its settings as arguments and runs tenants'
+modules, so it carries none of the node's secrets.
 
 The crate pins its toolchain in `native/alternera_wasm_host/rust-toolchain.toml`
 (Rust 1.100.0), which rustup reads wherever cargo runs there: `mix

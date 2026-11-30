@@ -29,6 +29,30 @@ defmodule AlterneraProxy.Proxy.ConnectDialPassthroughTest do
     :gen_tcp.close(listener)
   end
 
+  # Loopback is on the test allowlist, so only the self-loop guard stands
+  # between a blind tunnel and the proxy's own forward port.
+  test "a tunnel to the proxy's own forward port is refused, allowlisted or not" do
+    forward_port =
+      :alternera_proxy
+      |> Application.get_env(:proxy, [])
+      |> Keyword.get(
+        :port,
+        Keyword.get(Application.get_env(:alternera_proxy, :proxy_defaults, []), :port, 8888)
+      )
+
+    assert {:error, {:ssrf_blocked, :self_loop}} =
+             Connect.dial_passthrough("127.0.0.1", forward_port, client_ip: "10.0.0.9")
+
+    assert {:error, {:ssrf_blocked, :self_loop}} =
+             Connect.dial_passthrough("localhost", forward_port)
+
+    # Another host on the same port NUMBER is a real service, not this node:
+    # it is not a self-loop (TEST-NET-1 is on no allowlist, so the SSRF guard
+    # or the dial answers instead).
+    assert {:error, reason} = Connect.dial_passthrough("192.0.2.1", forward_port, timeout: 200)
+    refute reason == {:ssrf_blocked, :self_loop}
+  end
+
   test "an allowlisted target is dialed with the requested socket options" do
     {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
     {:ok, port} = :inet.port(listener)

@@ -1394,8 +1394,10 @@ JSON:API error with a stable `code`:
 === Self-loop protection
 
 A site whose upstream points back at this node would recurse into the
-proxy. `SelfLoopGuard`, shared by the HTTP/1.1 and HTTP/2
-dialers, treats the forward port as a self-loop on port alone, since no
+proxy. `SelfLoopGuard`, shared by the HTTP/1.1, HTTP/2 and WebSocket
+dialers and by the blind CONNECT tunnel (`Connect.dial_passthrough/3`,
+which answers it as an SSRF refusal with reason `:self_loop`), treats the
+forward port as a self-loop on port alone, since no
 legitimate upstream uses it, but treats 8080 and 8443 as a self-loop only
 when the host is loopback, because those are common upstream ports and a
 port-only rule would block legitimate sites fronting an external service.

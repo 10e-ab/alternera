@@ -31,7 +31,7 @@ defmodule AlterneraProxyWeb.TenantShow.CallerUsage do
   @doc "Whether `user` may reset a caller's usage in `tenant_id`."
   @spec can_reset?(term(), String.t()) :: boolean()
   def can_reset?(user, tenant_id),
-    do: SuperAdminCheck.match?(user, %{}, []) or TenantRole.tenant_admin?(user, tenant_id)
+    do: SuperAdminCheck.user?(user) or TenantRole.tenant_admin?(user, tenant_id)
 
   @doc """
   The usage plan `plan_id` of `tenant_id` as `actor` may read it, or nil for

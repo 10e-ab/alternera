@@ -245,11 +245,21 @@ defmodule AlterneraProxy.Plugins.PluginHost do
   @impl true
   defdelegate outbound_call(request, context, opts), to: OutboundCall, as: :request
 
+  # The key is a template resolved from the request (`${header.x-client}`), so
+  # its size is the client's choice and each one is a row kept until its rate
+  # window has passed. Past this length the row holds the key's digest.
+  @max_rate_key_bytes 256
+
+  defp bounded_rate_key(key) when is_binary(key) and byte_size(key) > @max_rate_key_bytes,
+    do: {:sha256, :crypto.hash(:sha256, key)}
+
+  defp bounded_rate_key(key), do: key
+
   # A step's rate (`Plugin.Provisional.Rate`), on the counter a usage
   # plan's rate uses, keyed apart under the tenant and the step's bucket.
   @impl true
   def rate_check(tenant_id, bucket, key, rate) do
-    case Rate.check({tenant_id, bucket, key}, rate, Rate.now()) do
+    case Rate.check({tenant_id, bucket, bounded_rate_key(key)}, rate, Rate.now()) do
       {:ok, _state} -> :ok
       {:refuse, retry_ms, _state} -> {:refuse, retry_ms}
     end

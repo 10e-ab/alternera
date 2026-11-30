@@ -112,7 +112,7 @@ defmodule AlterneraProxy.MaskingAccess do
     end
   end
 
-  defp key_role_permits?(actor, %{role: :super_admin}), do: SuperAdminCheck.match?(actor, %{}, [])
+  defp key_role_permits?(actor, %{role: :super_admin}), do: SuperAdminCheck.user?(actor)
 
   defp key_role_permits?(_actor, %{role: role}),
     do: ApiKey.role_weight(role) >= ApiKey.role_weight(:tenant_admin)

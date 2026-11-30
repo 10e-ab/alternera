@@ -27,6 +27,9 @@ defmodule AlterneraProxy.Proxy.Http2Handler do
   # Guards against a client that streams endless non-HEADERS frames without ever
   # opening a stream (the per-read recv timeout doesn't bound total growth).
   @peek_max_bytes 262_144
+  # The whole pre-HEADERS peek, the head deadline the HTTP/1.1 doors give a
+  # request (`initial_request_timeout_ms`'s default).
+  @peek_deadline_ms 30_000
 
   # RFC 9113 §6.9.2: every connection's flow-control window starts at 65,535,
   # and §6.9.1 caps it at 2^31-1. The peek tracks the connection window only to
@@ -806,7 +809,8 @@ defmodule AlterneraProxy.Proxy.Http2Handler do
       already_buffered,
       H2FrameRouter.new(),
       H2HpackCodecPair.new(4096, 4096),
-      @rfc_default_connection_window
+      @rfc_default_connection_window,
+      System.monotonic_time(:millisecond) + @peek_deadline_ms
     )
   end
 
@@ -814,7 +818,16 @@ defmodule AlterneraProxy.Proxy.Http2Handler do
   # forwarder via `handle_upgrade_takeover`'s prefix argument.
   # `new_bytes` — only the bytes not yet fed to the parser; passed to
   # `H2FrameRouter.feed/2` (which keeps its own internal accumulator).
-  defp do_read_until_first_headers(sock, transport, cumulative, new_bytes, router, codec, window) do
+  defp do_read_until_first_headers(
+         sock,
+         transport,
+         cumulative,
+         new_bytes,
+         router,
+         codec,
+         window,
+         deadline
+       ) do
     case H2FrameRouter.feed(router, new_bytes) do
       {:ok, frames, router_after} ->
         with {:ok, window} <- answer_control_frames_inline(sock, transport, frames, window) do
@@ -832,21 +845,15 @@ defmodule AlterneraProxy.Proxy.Http2Handler do
               {:error, :peek_limit_exceeded}
 
             :not_found ->
-              case do_recv(sock, transport, 5_000) do
-                {:ok, more} ->
-                  do_read_until_first_headers(
-                    sock,
-                    transport,
-                    cumulative <> more,
-                    more,
-                    router_after,
-                    codec,
-                    window
-                  )
-
-                {:error, reason} ->
-                  {:error, {:recv_for_headers, reason}}
-              end
+              read_more_for_headers(
+                sock,
+                transport,
+                cumulative,
+                router_after,
+                codec,
+                window,
+                deadline
+              )
 
             {:error, reason} ->
               {:error, reason}
@@ -855,6 +862,34 @@ defmodule AlterneraProxy.Proxy.Http2Handler do
 
       {:error, reason} ->
         {:error, {:frame_parse, reason}}
+    end
+  end
+
+  # Each read waits at most 5 s, and never past the peek's own deadline: a
+  # read that restarts its timeout on every byte let a client hold the handler
+  # here for as long as it kept trickling valid control frames, up to the byte
+  # cap.
+  defp read_more_for_headers(sock, transport, cumulative, router, codec, window, deadline) do
+    remaining = deadline - System.monotonic_time(:millisecond)
+
+    case remaining > 0 && do_recv(sock, transport, min(5_000, remaining)) do
+      false ->
+        {:error, :peek_deadline_exceeded}
+
+      {:ok, more} ->
+        do_read_until_first_headers(
+          sock,
+          transport,
+          cumulative <> more,
+          more,
+          router,
+          codec,
+          window,
+          deadline
+        )
+
+      {:error, reason} ->
+        {:error, {:recv_for_headers, reason}}
     end
   end
 

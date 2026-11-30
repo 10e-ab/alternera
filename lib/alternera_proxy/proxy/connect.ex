@@ -391,6 +391,45 @@ defmodule AlterneraProxy.Proxy.Connect do
           | {:error, {:ssrf_blocked, term()}}
           | {:error, {:connect_failed, term()}}
   def dial_passthrough(host, port, opts \\ []) do
+    # A blind tunnel to one of this proxy's own listeners is refused like any
+    # other dial of them (`SelfLoopGuard`, which the H1, H2 and WebSocket
+    # dials already ask). The SSRF guard does not cover it: the node's own
+    # routable address is on no deny list, and an allowlist entry for loopback
+    # admits `127.0.0.1` on every port. Inside such a tunnel a proxy user
+    # reached the forward door again from the node's own address, where ten
+    # wrong credentials block that address for every internal call the node
+    # makes through itself (introspection, key sets, token fetches).
+    #
+    # The guard knows the forward port by its number alone, which is right for
+    # a dial the proxy makes itself and too wide here: a tunnel is the one way
+    # to a real service that happens to listen on that number, so the host has
+    # to be this node as well.
+    if AlterneraProxy.SelfLoopGuard.points_to_self?(host, port) and this_node?(host) do
+      Logger.error(
+        "#{Keyword.get(opts, :label, "[CONNECT]")} ⛔ refused passthrough to the proxy's own " <>
+          "listener #{host}:#{port} from #{inspect(Keyword.get(opts, :client_ip))}"
+      )
+
+      {:error, {:ssrf_blocked, :self_loop}}
+    else
+      dial_checked_passthrough(host, port, opts)
+    end
+  end
+
+  # Whether `host` is one of this node's own addresses: loopback, or an
+  # address of one of its interfaces. A name that does not resolve is not,
+  # and its dial fails on its own.
+  defp this_node?(host) do
+    with {:ok, addresses} <- :inet.getaddrs(String.to_charlist(host), :inet),
+         {:ok, interfaces} <- :inet.getifaddrs() do
+      own = for {_name, opts} <- interfaces, {:addr, address} <- opts, do: address
+      Enum.any?(addresses, &(match?({127, _, _, _}, &1) or &1 in own))
+    else
+      {:error, _reason} -> false
+    end
+  end
+
+  defp dial_checked_passthrough(host, port, opts) do
     allowlist = SsrfProtection.allowlist()
 
     case SsrfProtection.resolve_connection(host, port, allowlist: allowlist) do

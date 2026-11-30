@@ -3665,7 +3665,7 @@ defmodule AlterneraProxyWeb.TestsLive do
       socket,
       :tenant_admin,
       not is_nil(user) and not is_nil(tenant_id) and
-        (SuperAdminCheck.match?(user, %{}, []) or
+        (SuperAdminCheck.user?(user) or
            TenantRole.tenant_admin?(user, tenant_id, memberships))
     )
   end

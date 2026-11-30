@@ -348,7 +348,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUserForm do
   @doc "Whether `user` may change a proxy user's `pipelines_may_act_as` in `tenant_id`."
   @spec can_grant_pipelines?(term(), String.t()) :: boolean()
   def can_grant_pipelines?(user, tenant_id),
-    do: SuperAdminCheck.match?(user, %{}, []) or TenantRole.tenant_admin?(user, tenant_id)
+    do: SuperAdminCheck.user?(user) or TenantRole.tenant_admin?(user, tenant_id)
 
   # Creating a ProxyIpAddress claims the address for the whole installation,
   # and who may do that is the resource's create policy, so the policy is

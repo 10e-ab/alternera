@@ -491,6 +491,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
         Keyword.get(opts, :reset_refill_per_second, @reset_refill_per_second),
       reset_tokens_milli: 1_000 * Keyword.get(opts, :reset_burst, @reset_burst),
       reset_tokens_at: System.monotonic_time(:millisecond),
+      # Resets WE sent on a tracked stream for a fault of the client's, not
+      # yet charged to that allowance (see `send_inbound_rst/3`).
+      resets_owed: 0,
       # PING, SETTINGS, empty DATA, PRIORITY, … from the client (see
       # `charge_control_frames/2`).
       control_frames: H2ControlFrameAllowance.new(opts),
@@ -1200,7 +1203,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
         do: charge_control_frames(state, 1),
         else: state
 
-    handle_inbound_frame(frame, state)
+    frame |> handle_inbound_frame(state) |> charge_owed_resets()
   end
 
   defp charge_and_handle_inbound_frame(_frame, state), do: state
@@ -8140,6 +8143,21 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # One reset of an open stream out of the allowance. The stream itself is
   # released first, like any other; what ends is the connection, once the
   # bucket is empty.
+  # A stream the codec had to reset because of the client's own frame costs
+  # what a client reset costs, and the client chooses when: HEADERS followed by
+  # a WINDOW_UPDATE of zero, a DATA frame past the window, a second HEADERS or
+  # a bad PRIORITY each end in `send_inbound_rst/3`, an aborted upstream
+  # request and a recorded row, with concurrency never rising. Only the
+  # client's RST_STREAM was counted, so that loop ran free (CVE-2025-8671,
+  # "MadeYouReset"). `send_inbound_rst/3` notes the debt and it is settled
+  # here, once the frame that caused it has been handled in full: the callers
+  # go on to release the stream, and must not do that on a closed state.
+  defp charge_owed_resets(%{resets_owed: 0} = state), do: state
+
+  defp charge_owed_resets(%{resets_owed: owed} = state) do
+    Enum.reduce(1..owed, %{state | resets_owed: 0}, fn _n, acc -> spend_reset_allowance(acc) end)
+  end
+
   defp spend_reset_allowance(%{open?: false} = state), do: state
 
   defp spend_reset_allowance(state) do
@@ -14159,7 +14177,23 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
+  # The codes that say the CLIENT broke the protocol on this stream. A reset
+  # we send with one of them on a stream we were working on is charged to the
+  # reset allowance (`charge_owed_resets/1`); a refusal, a cancel or an
+  # upstream failure is ours or the origin's doing and is not.
+  @client_fault_reset_codes [
+    @h2_protocol_error,
+    @h2_flow_control_error,
+    @h2_stream_closed,
+    @h2_frame_size_error
+  ]
+
   defp send_inbound_rst(state, sid, code) do
+    state =
+      if code in @client_fault_reset_codes and is_map_key(state.streams, sid),
+        do: %{state | resets_owed: state.resets_owed + 1},
+        else: state
+
     state = remember_closed_sid(state, sid, :we_reset)
 
     send_inbound(state, encode_frame(0x3, 0, sid, <<code::32>>))
