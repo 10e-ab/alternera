@@ -98,12 +98,20 @@ defmodule AlterneraProxy.SafeXml do
     else
       {:error, reason} = refused ->
         Logger.warning(
-          "[SafeXml] #{byte_size(xpath)} B XPath expression not evaluated: #{describe(reason)}"
+          "[SafeXml] #{byte_size(xpath)} B XPath expression not evaluated: " <>
+            describe_xpath(reason)
         )
 
         refused
     end
   end
+
+  # An expression has a limit of its own on new names; the other reasons read
+  # as they do for a document.
+  defp describe_xpath(:too_many_new_names),
+    do: "it would create more than #{@max_new_xpath_atoms} new atoms"
+
+  defp describe_xpath(reason), do: describe(reason)
 
   defp check_xpath_length(xpath) when byte_size(xpath) > @max_xpath_bytes,
     do: {:error, :xpath_too_long}
