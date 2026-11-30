@@ -166,7 +166,7 @@ defmodule AlterneraProxy.SafeXmlTest do
     end
 
     test "refuses an expression that would create many atoms, and creates none", %{doc: doc} do
-      names = unique_names(40, "xp")
+      names = unique_names(80, "xp")
 
       assert {:error, :too_many_new_names} =
                SafeXml.xpath(doc, Enum.map_join(names, "|", &"//#{&1}"))
@@ -177,12 +177,29 @@ defmodule AlterneraProxy.SafeXmlTest do
     # The scanner takes an extender (U+00B7) for a name character; a counter
     # that did not saw `a`, the middle and `b`, never the atom of the whole.
     test "counts a name as the scanner reads it, extender characters included", %{doc: doc} do
-      names = for name <- unique_names(40, "ext"), do: "order·#{name}·item"
+      names = for name <- unique_names(80, "ext"), do: "order·#{name}·item"
 
       assert {:error, :too_many_new_names} =
                SafeXml.xpath(doc, Enum.map_join(names, "|", &"//#{&1}"))
 
       refute_atoms(names)
+    end
+
+    # The count is wider than the scanner's own (a prefixed step counts whole,
+    # joined and by its parts), so an ordinary long expression has to fit:
+    # a namespaced path of unseen names with the usual functions.
+    test "a long namespaced expression with functions is evaluated", %{doc: doc} do
+      [run] = unique_names(1, "ns")
+
+      path =
+        Enum.map_join(1..12, "/", fn n -> "#{run}:step#{n}" end)
+
+      expression =
+        "/#{path}[normalize-space(local-name()) != '' and " <>
+          "starts-with(namespace-uri(), 'urn:') and position() <= last() and " <>
+          "string-length(translate(text(), 'abc', 'ABC')) > count(../*)]"
+
+      assert {:ok, []} = SafeXml.xpath(doc, expression)
     end
 
     test "names inside string literals are not counted", %{doc: doc} do

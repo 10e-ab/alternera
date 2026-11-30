@@ -61,7 +61,10 @@ defmodule AlterneraProxy.SafeXml do
   end
 
   @max_xpath_bytes 4_096
-  @max_new_xpath_atoms 32
+  # Room for a long namespaced path that matches nothing in the document:
+  # each `prefix:local` step counts up to three names (see
+  # `count_new_xpath_atoms/1`), so twenty unseen steps fit.
+  @max_new_xpath_atoms 64
 
   @type xpath_reason ::
           :xpath_too_long | :too_many_new_names | :atom_budget_spent | :invalid_xpath
