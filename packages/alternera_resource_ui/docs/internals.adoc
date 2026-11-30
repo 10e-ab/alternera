@@ -89,8 +89,8 @@ resource, another page or the index; a patch of the same page keeps them.
 `allowed?/2` lets a `read_only` action through and any other only with
 `can_write?`; `offered?/3` adds the `visible` function, whose raise is
 logged and hides the action. `inputs/2` is a handler's `argument`s, or a
-`run` action's public arguments and accepted public attributes (defaults
-for a create only, a function default left out). `prefill/2` is what the
+`run` action's public arguments and accepted public attributes (an
+attribute's default for a create only, a function default left out). `prefill/2` is what the
 dialog shows first: on `{:record, record}` the record's values for the
 inputs that are its attributes (a value without `String.Chars` left out),
 elsewhere nothing. `cast/3` casts the

@@ -249,9 +249,11 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   # Single source of truth for the `H1ConnectionPool.acquire` options so the
   # initial checkout (`start/4`) and the `:noproc` re-acquire stay in lockstep
   # as new acquire options are added.
-  # Per-tenant H1 pool checkout timeout (`http1_pool_timeout_ms`); 5s default —
-  # matches `H1ConnectionPool`'s `@default_checkout_timeout_ms` and the H1→H1
-  # `H1PoolForwarder.tenant_pool_checkout_timeout_ms/1`. Read from the same
+  # Per-tenant H1 pool checkout timeout (`http1_pool_timeout_ms`). A tenant
+  # that sets none gets 5s here; the H1→H1
+  # `H1PoolForwarder.tenant_pool_checkout_timeout_ms/1` falls back to the
+  # global default instead (`Settings.get_pool_setting/2`, config
+  # `outbound_http1_pool_timeout_ms`, 30s). Read from the same
   # `SettingsCache` map `acquire_opts_from/1` uses for the pool size.
   defp checkout_timeout_from(opts) do
     case AlterneraProxy.SettingsCache.get_settings(Keyword.get(opts, :tenant_id)) do

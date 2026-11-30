@@ -1303,15 +1303,10 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   def raises(refuses, _settings), do: refuses |> Enum.to_list() |> Enum.sort()
 
   @doc """
-  The statuses `module` declares for its error types under `settings`:
-  its refusals' (`refuses:`, whatever `on_refusal` says, since a refusal
-  skipped to After is answered with its error answer too) and the
-  `{type, status}` entries of its `raises/1`, each type with its
-  statuses, more than one when the type is listed with several. The
-  error answer keeps a failure's status only when it is one declared for
-  its type.
+  The plugin's own `memory_factor/1` for `settings`, a positive integer,
+  or `nil` when it defines none. Anything else it answers raises.
   """
-  @spec declared_statuses(module(), map()) :: %{String.t() => [200..599]}
+  @spec memory_factor(module(), map()) :: pos_integer() | nil
   def memory_factor(module, settings) do
     if function_exported?(module, :memory_factor, 1) do
       case module.memory_factor(settings) do
@@ -1325,6 +1320,16 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
     end
   end
 
+  @doc """
+  The statuses `module` declares for its error types under `settings`:
+  its refusals' (`refuses:`, whatever `on_refusal` says, since a refusal
+  skipped to After is answered with its error answer too) and the
+  `{type, status}` entries of its `raises/1`, each type with its
+  statuses, more than one when the type is listed with several. The
+  error answer keeps a failure's status only when it is one declared for
+  its type.
+  """
+  @spec declared_statuses(module(), map()) :: %{String.t() => [200..599]}
   def declared_statuses(module, settings) do
     refuses =
       if function_exported?(module, :__call__, 0), do: module.__call__().refuses, else: %{}

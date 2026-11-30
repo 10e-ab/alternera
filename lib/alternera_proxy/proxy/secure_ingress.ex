@@ -1598,9 +1598,9 @@ defmodule AlterneraProxy.Proxy.SecureIngress do
   end
 
   # Mocks are answered over HTTP/1.1 only, so the island offers just that
-  # rather than the tenant's ALPN list — the plain leg negotiates `h2` and
-  # then serves an HTTP/1.1 response anyway, which is a protocol violation
-  # this leg does not need to inherit.
+  # rather than the tenant's ALPN list, as the plain leg's does
+  # (`Connect`): negotiating `h2` and then serving an HTTP/1.1 response
+  # is a protocol violation.
   defp mocked_island_tls_options(cert_file, key_file) do
     [
       certfile: cert_file,

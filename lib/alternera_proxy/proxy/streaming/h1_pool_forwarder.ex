@@ -1697,10 +1697,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp upstream_headers_of(%{original_response: %{headers: headers}}), do: headers
   defp upstream_headers_of(_meta), do: nil
 
-  # A HEAD request, a 1xx, a 204 and a 304 carry no body.
+  # A HEAD request, a 1xx, a 204, a 205 and a 304 carry no body (RFC 9110
+  # 15.3.6 for the 205, which goes out with `Content-Length: 0`), as a
+  # mock's answer does (`TestExecutor.drop_body_for_status/1`).
   defp answer_has_body?("HEAD", _status), do: false
 
-  defp answer_has_body?(_method, status) when status in 100..199 or status in [204, 304],
+  defp answer_has_body?(_method, status) when status in 100..199 or status in [204, 205, 304],
     do: false
 
   defp answer_has_body?(_method, _status), do: true
@@ -6910,7 +6912,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       Logger.warning(
         "[H1PoolForwarder] bridge_refusal_action: :retry_on_h1 is not applicable " <>
           "for H1 inbound connections (no RST_STREAM mechanism). " <>
-          "Downgrading to :error (403 + close). tenant_id=#{inspect(state.tenant_id)}"
+          "Downgrading to :error (502 + close). tenant_id=#{inspect(state.tenant_id)}"
       )
     end
 
@@ -7087,7 +7089,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   - `:force_on` always routes through the H1→H2 bridge when protocols mismatch.
   - `:disabled` refuses the bridge; for H1 inbound, `bridge_refusal_action
     :retry_on_h1` is asymmetric (no RST_STREAM on H1) and silently downgrades
-    to `:error` (403 + close).
+    to `:error` (`BridgePolicy.refusal_status/0`, 502, + close).
 
   Legacy boolean DB values map `true → :force_on`, `false → :auto`; nil/unknown
   fall back to app-env then `:auto`.

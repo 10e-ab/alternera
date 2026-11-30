@@ -525,7 +525,7 @@ defmodule AlterneraProxyWeb.Workbench.Tabs do
   The keys of the tabs that are drawn, the focused pane's first, then the
   others in tree order: each pane's selected tab, none while minimised.
   Every pane draws its tab, also two of a kind (two pipeline editors): an
-  item drawn outside the first pane prefixes its DOM ids with its pane's
+  item prefixes its DOM ids with its pane's prefix
   (`Workbench.dom_prefix/1`).
   """
   @spec drawn(t()) :: [String.t()]

@@ -3,8 +3,8 @@ defmodule AlterneraProxy.Assistant.Turn.ToolProfile do
   Which of the proxy's tools an API backend offers a model in every
   request (`Assistant.Turn.Api`).
 
-  The full profile offers every tool the key may use: some 150 definitions,
-  40,000 tokens and more, which a local model reads before the user's first
+  The full profile offers every tool the key may use: over 200 definitions
+  (`Assistant.ContextBudget`), 40,000 tokens and more, which a local model reads before the user's first
   word. The compact profile (the backend config's `tools: "compact"`)
   offers the tools most tasks need (`core/0`) and two of its own:
 

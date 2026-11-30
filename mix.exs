@@ -305,9 +305,9 @@ defmodule AlterneraProxy.MixProject do
         "cmd scripts/check_docs_bundle_size.sh",
         "phx.digest"
       ],
-      # `credo --strict` runs BEFORE the tests: CI gates on it, and every
-      # finding it reports is a push-then-fail round trip when discovered
-      # on CI instead of here. The tests are `test.changed`, the files that
+      # `credo --strict` runs BEFORE the tests: CI runs it only in the
+      # nightly lint job (`.github/workflows/elixir.yml`), not on a PR, so a
+      # finding missed here shows the morning after it merged. The tests are `test.changed`, the files that
       # reference the uncommitted changes; CI runs the whole suite.
       precommit: [
         "compile --warnings-as-errors",

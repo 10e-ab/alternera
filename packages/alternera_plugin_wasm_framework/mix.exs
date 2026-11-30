@@ -13,7 +13,7 @@ defmodule AlterneraPluginWasmFramework.MixProject do
   end
 
   # The application holds the node's limit on guests running at once
-  # (`Runtime.Wasmex.Slots`); each language plugin compiles its own module
+  # (`PluginWasmFramework.Slots`); each language plugin compiles its own module
   # when its package starts (`PluginWasmFramework.Modules.load/2`).
   def application do
     [

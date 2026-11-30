@@ -214,7 +214,8 @@ connects and then says nothing for a second is closed as
 `protocol_detection_failed`. The same budget applies again after
 `200 Connection established` on an intercepted `CONNECT`, where the
 tunnel's first byte decides between the inner TLS handshake and the
-plaintext front door.
+plaintext front door; a `CONNECT` on the TLS leg waits two seconds for
+that byte (`@tunnel_first_byte_timeout_ms` in `SecureIngress`).
 
 ifdef::env-github[]
 image::images/inbound-classification.svg[inbound classification]
@@ -508,7 +509,8 @@ as `:secure_ingress`, checked against the boot snapshot, and needs an
 endpoint certificate: either the operator's `SECURE_INGRESS_CERTFILE` and
 `KEYFILE`, or the self-provisioned one from
 `SSL.EndpointCertificateProvisioner`. Missing either, the socket is closed
-before any handshake and the refusal is logged with throttling.
+before any handshake. A missing licence is logged at debug level; a missing
+or unreadable certificate is a warning, written at most once a minute.
 
 The handshake token granted at accept is already gone by this point: it
 was released when the first bytes were classified, before
@@ -537,7 +539,7 @@ After the handshake, `resolve_identity/3` reads the peer certificate. No
 certificate means an anonymous connection that will authenticate per
 request exactly like the plain leg. A certificate is fingerprinted and
 looked up in `SSL.ProxyClientCertStore`, a per-node ETS table loaded at
-boot and refreshed on writes. A certificate that is presented but not
+boot, refreshed on writes and reloaded every 30 seconds. A certificate that is presented but not
 matched is *never* downgraded to anonymous: the connection is refused after
 the handshake, logged, counted, and recorded as a certificate error when a
 tenant is attributable. The refusal also counts as a failed authentication
@@ -694,10 +696,13 @@ The TLS leg applies the same check in `SecureIngress.parse_connect_head/1`,
 before it authenticates the `CONNECT`. A target that passes is routed on
 two decisions.
 
-First, a *test header* on the `CONNECT` (`TestMatcher.check_test_header/1`)
-sends the tunnel to the mocked island, where the proxy terminates TLS with
+First, a *test header* on the `CONNECT`
+(`Interceptors.TestHook.check_test_header/1`) sends the tunnel to the mocked island, where the proxy terminates TLS with
 a certificate for the host and answers from the test instead of dialling
-anything. The answer needs no request body, but its bytes are still on the
+anything. The island offers `http/1.1` alone in ALPN on both legs, since
+a mock is answered over HTTP/1.1 only, and each request touches the
+connection's activity so that `ConnectionTracker.cleanup_stale/0` does
+not take a busy tunnel for an idle one. The answer needs no request body, but its bytes are still on the
 socket and would be read as the next request, so a chunked body or one of
 the streaming threshold or more is discarded as it arrives
 (`TlsBodyDrain`), never held in memory. A drain has 5 minutes in all, since
@@ -751,7 +756,7 @@ sequenceDiagram
     else passthrough
         P->>U: dial_passthrough (SSRF check + connect)
         P-->>C: 200 Connection established
-        P->>P: forward + capture ClientHello / ServerHello for the connection row
+        P->>P: forward (the plain leg also captures ClientHello / ServerHello for the connection row)
         C-->>U: bytes relayed both ways
     end
 ....
@@ -897,13 +902,11 @@ the codec a second one, `[H1PoolForwarder] transaction failed` or
 `[H2HolderCodec] open_upstream_stream failed`. On an HTTP/2 tunnel only
 the stream is refused and the connection carries on.
 
-The inbound row of an HTTP/1.1 tunnel is closed twice. `H1PoolForwarder`
-ends its loop on the failed exchange and writes the close reason `error`
-with the connection's counters; `Connect.handle_http1_ssl_request`, which
-both legs reach through `dispatch_intercepted_stream`, then writes
-`normal`. Each write is its own spawned process and an unconditional
-update, so nothing orders them and the stored reason is whichever lands
-last. It is never `ssrf_blocked`: that
+The inbound row of an HTTP/1.1 tunnel is closed once, by `H1PoolForwarder`:
+it ends its loop on the failed exchange and writes the close reason `error`
+with the connection's counters. `Connect.handle_http1_ssl_request/7`, which
+both legs reach through `dispatch_intercepted_stream/6`, then only closes
+the socket. The reason is never `ssrf_blocked`: that
 reason is written by blind-tunnel refusals only, so a query on it does not
 count intercepted refusals. And because the leaf is minted before anything
 is dialled, an authenticated client can make the proxy mint one
@@ -930,7 +933,8 @@ receives nothing for five minutes is torn down, whatever protocol it
 speaks. Staying alive is what the codecs' `ConnectionTracker.touch/1`
 calls are for: the streaming forwarder, the H2 holder, the WebSocket
 relay and the blind `CONNECT` tunnel loop touch their row as bytes move,
-and the intercepted-HTTPS keep-alive loop touches once per request. The
+and `Connect` touches once when it hands an intercepted tunnel's decrypted
+stream to a codec. The
 HTTP/1.1 response body needs a touch of its own, because it is the one
 stretch of an exchange that bypasses the forwarder's `send_inbound/2`:
 `H1Connection.recv_body_to` is handed the inbound socket and writes to it

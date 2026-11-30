@@ -14,7 +14,7 @@ against a *live* proxy and are what the Observatory schedules and records.
 | Does this module or resource do what its contract says?
 
 | Integration
-| `test/integration`; the slow listener files are tagged `:integration`
+| `test/integration`; the files that start listeners are tagged `:integration`
 | Do the codecs, pools, TLS and recording work end to end inside one VM?
 
 | LiveView
@@ -131,10 +131,12 @@ ten, everywhere else. `ORACLE_MAX_RUNS` overrides both.
 Integration tests start real listeners and real upstream servers (the
 helpers in `test/support/` include an echo server, an HTTP/2 test client,
 mTLS fixtures, a reverse-proxy helper and a secure-ingress harness). All
-of them are hermetic. Most run in the default suite; the secure-ingress,
-reverse-proxy and upstream-mTLS listener files, about 50 s almost all on
-the serial tail, are tagged `:integration`, excluded by default and run
-with `--only integration`. `:network` marks the few tests that reach the
+of them are hermetic. The files that start the proxy's listeners (secure
+ingress, the reverse and forward doors, upstream mTLS, and the pipeline
+and replay files that go through a door), about two thirds of
+`test/integration`, are tagged `:integration`, excluded by default
+(`test/test_helper.exs`) and run with `--only integration`; the rest run
+in the default suite. `:network` marks the few tests that reach the
 public internet, which nothing runs by default.
 
 Feature tests under `test/alternera_proxy_web/features/` drive the list
@@ -157,7 +159,8 @@ unlock unused dependencies, format, `credo --strict`, then
 test environment, which is why the formatter's dependencies must be present
 there too.
 
-CI (`.github/workflows/elixir.yml`) runs on every pull request and once a
+CI (`.github/workflows/elixir.yml`) runs on every pull request that
+changes something besides `docs/` and Markdown files, and once a
 night on `main`, not on a push to `main`: a pull request is rebased onto
 `main` before it merges, so a push run would repeat the run it just passed.
 A first job reads the pull request's changed files from the API and decides
@@ -166,7 +169,10 @@ same cycle check and `mix ash.codegen --check`, then the whole suite with
 `--warnings-as-errors` in eight partitions and the `:integration` files in
 two, and the JavaScript unit tests. The plugin packages' own tests run only
 for the packages the pull request changed (all of them when it changes the
-SDK or the editor package), and the build with a plugins file only when the
+SDK, the editor package, the UI kit or the workflow file; a package built
+on `alternera_plugin_hosts` or `alternera_plugin_wasm_framework` also when
+that one changes), the resource packages' tests by the same rule against a
+Postgres of their own, and the build with a plugins file only when the
 pull request changes what that build reads. Credo and Sobelow run only in
 the nightly run, which does all of the above and is skipped when `main` has
 no commit from the last 25 hours; `mix precommit` already runs
@@ -231,7 +237,9 @@ the codecs. The pipeline files built on
 row of door (`:forward`, `:reverse`) × evaluation mode (`:interpreted`,
 `:compiled`) × client protocol, as ExUnit `parameterize:` rows; the row is
 part of each test's name. The forward door takes `:http1`, `:h2c`,
-`:http2` and `:https1`; the reverse door `:http1` on the plain listener and
+`:http2` and `:https1`, and the two bridges `:bridge_h1_h2` and
+`:bridge_h2_h1`, which set the tenant's outbound protocol for the row;
+the reverse door `:http1` on the plain listener and
 `:https1` and `:http2` on the TLS one. `run_system_test.sh --door` and
 `--mode` (the `PIPELINE_DOORS`, `PIPELINE_MODES` and `PIPELINE_PROTOCOLS`
 variables) narrow the rows, and `--quick` excludes the `:large_body` tag.
@@ -430,7 +438,8 @@ memory limit Body × 12), `lua54:full` (a Lua 5.4 step, `json.decode` and
 `json.encode`, Body × 12) and `wasm:full` (a WebAssembly module step running
 the Rust module `json_transform.wasm` from
 `packages/alternera_plugin_wasm_module/guest/json-transform` with
-`{"set": {"lt": "MARK"}}`, memory limit Body × 4), whose install first
+`{"set": {"lt": "req"}}`, `"res"` on the response, memory limit Body × 8),
+whose install first
 stores the module for the tenant as one of its enabled tenant admins,
 since a stored file is an uploading user's. `script:trivial`,
 `javascript:trivial` and `lua54:trivial` run one step per side that
@@ -467,7 +476,12 @@ body (`""` past its end) into variables, with no body limit.
 The pipeline's `request_body_index` and `response_body_index` are both
 `auto` in `json_index:auto`, `off` in `json_index:off` and `always` in
 `json_index:always`. They leave the bodies
-as they are, so the large-file client checks hashes. `install/4` also sets
+as they are, so the large-file client checks hashes.
+`PipelineProfiles.profiles/0` names the remaining profiles (`secrets:body`,
+`upstream` and `response_cache`, `json_write:auto` and `json_write:off`,
+`validate:split` and `validate:whole`, `script_json:decode` and
+`script_json:json`), which the module's documentation describes.
+`install/4` also sets
 the tenant's `body_transformations_enabled`: on for the profiles with body
 steps and off for the others, since a body step on a tenant with it off
 cannot read the body (under the default `over_limit: refuse` it fails
@@ -499,7 +513,7 @@ SNI, use one mock port, and send no proxy credentials. Only `http`,
 `https` and `http2` are allowed at the reverse door; anything else exits 2.
 
 The end of a run removes the profile through
-`LoadTestSetup.reset_tenant_settings/0`, which now also calls
+`LoadTestSetup.reset_tenant_settings/0`, which also calls
 `PipelineProfiles.remove_all/1` (it disables the profile pipelines instead
 of deleting them, so the executions the run recorded, which hold only a
 pipeline id, still show a name and an Edit link; it deletes the variable
@@ -510,8 +524,8 @@ tenant's reset only: profiles are installed there alone, the budget is the
 whole instance's, and removing a profile drops the tenant's compiled
 version, which another tenant's reset must not do. Both also need test
 mode, so a reset without it skips them: nothing could have installed a
-profile or cut the budget. A profile whose install fails partway removes
-the pipelines it had created. `run_load_test.sh` sets an `EXIT`
+profile or cut the budget. A profile whose install fails partway disables
+every profile pipeline again. `run_load_test.sh` sets an `EXIT`
 trap that calls the test API's tenant reset, which runs the same code, so
 an interrupted or failed run leaves no profile and no cut budget behind.
 
@@ -602,9 +616,11 @@ audit's L cases), `pipeline-engines` (`none`,
 `http` and `http2` at `small` and `large`), `wasm-runtimes` (`none`,
 `script:trivial` and each trivial and full guest profile with and
 without `@port` at the forward door over `http` at `small` and `large`),
-and `json-index`, the three
+`json-index`, the three
 JSON index profiles and `none` over `http` and `http2` at `medium` and
-`large` payloads) stands for a set of those keys
+`large` payloads, and `json-write`, `json-validate` and `json-script`,
+the same shape for the `json_write:*`, `validate:*` and `script_json:*`
+profiles) stands for a set of those keys
 plus protocols, payloads and methods, and `Observatory.expand_preset/1`
 fills them in under any the trigger set itself; an unknown preset fails
 the run visibly. Every preset runs interpreted; a trigger that names its

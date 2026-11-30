@@ -419,6 +419,9 @@ defmodule AlterneraProxy.Pipelines.Compiler do
         priority: pipeline["priority"] || 100,
         host_pattern: pipeline["host_pattern"],
         conditions: pipeline["conditions"] || [],
+        # A private pipeline matches no request, so it allows no method
+        # (`AllowedMethods.pipeline_methods/2` reads this key).
+        private: pipeline["private"] == true,
         continue?: Pipelines.AllowedMethods.continue?(pipeline)
       }
     end)

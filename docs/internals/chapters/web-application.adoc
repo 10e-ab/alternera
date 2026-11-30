@@ -4,10 +4,11 @@
 The UI is Phoenix LiveView. Every page is a LiveView under
 `lib/alternera_proxy_web/live/`, and most pages are split into tab
 LiveComponents. The client side is thinner than the server side but is
-not three files: `app.js` registers around thirty-five hooks, of which the
+not three files: `app.js` registers around sixty hooks of its own, beside
+the colocated and plugin ones, of which the
 ones worth knowing are the chart hooks, `PageVisibility`, `CopyContent`,
 `Notification` (the toast channel components use in place of a flash) and
-`Modal` with `ModalFocus`, which own dialog focus because a LiveView
+`ModalFocus`, which owns dialog focus because a LiveView
 patch can move it out from under a dialog that is opening. This chapter is
 about the patterns the pages share, not a tour of each page.
 
@@ -21,7 +22,7 @@ about the patterns the pages share, not a tour of each page.
 | Pipelines (`/pipelines`) | `PipelinesLive.Index`, with one step editor per plugin under `PipelinesLive.Plugins` (`TransformEditor`, `ConfigurationEditor`), each picked by the `{:builtin, id}` its plugin's `editor/0` returns (`PipelinesLive.Editor.StepBodies` maps id to module); a plugin that brings its own editor returns the LiveComponent module. `ConfigurationEditor` draws the proxy keys in a fieldset disabled without the `configuration_plugin` feature, and its Plugin settings group (`ConfigurationEditor.PluginSettingsGroup`) draws each chosen plugin's configurable fields (`Plugin.configurable_fields/1`) from their schema, stored under the step's `plugins` key, and its step defaults (<<step-defaults>>) under New steps in this pipeline; any step plugin may be chosen, Configuration, the pivots and the container plugins left out. The step editors mark the fields a Configuration step may fill with `Plugin.Editor.ByMatch`: a "From Configuration" placeholder, a first choice that leaves the key out (the default itself, picked, is then stored), a note under a required field left empty and a hint under an empty list. The placeholder and the choice name the effective value in brackets, from the editor's `configured` prop: the values the Configuration steps listed below set (`ByMatch.value_text/2`, an editor's `labels:` wording a stored choice), then the default unless one is `certain?`, a step of the edited pipeline at the top of Before, Implementation or After, outside any container (`ConfiguredBy.walk/1`'s fourth element), before a step that is not in On error (`ConfiguredBy.before/2`: On error runs after a failure that may come before it); `ByMatch.title/3` is the field's hover, each value with where it comes from (`ConfiguredByList.configured/3`), left out for a key the step sets itself. Each editor passes `ByMatch.context/3` (its plugin, `configured` and settings) to these, and spreads `ByMatch.field/3` on an input. Under the plugin's own editor, in the card editor (`Editor.StepBodies`) and the flow view's (`FlowStepEditor`), `PipelinesLive.ConfiguredByList` lists the Configuration steps that set the plugin's settings, key by key, with their pipeline's host, its conditions (`FlowGraph.conditions_text/2`) and an edit link (`Pipelines.ConfiguredBy`: enabled Configuration steps outside disabled containers, in enabled pipelines, `step_defaults` and empty values left out). The pipeline being edited comes first, from its draft, and only with the Configuration steps before the step in walk order (`ConfiguredBy.walk/1`, `before/2`), since `Runner.Fill` never fills a step from a later one. For a step on the request head, one in Before with no step before it that works on the request body (`Draft.head_step_ids/1`, `Draft.body_step?/3`), the other pipelines after the edited one in cascade order (`Nesting.order/1`, priority then name) are left out too (`ConfiguredBy.cut/2` with `head?`, the fourth argument of `for_plugin/4`): the request heads run outer to inner, so theirs run once this one is done. A private pipeline and one the edited pipeline calls (`Callers.call_targets/1`: a Call step's `pipeline_id`, a Script's literal `pipeline.call` name), directly or through the pipelines it calls (each entry's `called_by`, worked out by `by_plugin/1` from the stored calls), stay, since a call runs where its step is and the callee's directives merge into the caller's. The card editor cuts at the Priority and Name the form holds (`cascade_place/2`), the flow view at the pipeline as the flow draws it. The editor reads the other pipelines with its call targets (`ConfiguredBy.by_plugin/1`); the flow view reads them when a step of a plugin with configurable fields is opened, again for a step of another pipeline in the flow (`FlowEditing.other_configured_by/3`); both read them again when another pipeline of the tenant is saved or deleted (<<web-open-editors>>). A Configuration step of the edited pipeline that is `certain?` overrides what ran before it, so for the key it sets `for_plugin/4` leaves out the pipeline's earlier own steps and, given the `cut/2` (which now always carries the pipeline's `order` and `calls`, with `head?` marking a step on the request head), the pipelines before this one in cascade order, but a private one and one the pipeline calls. `Pipelines.UnfilledSettings` reads the pairs the wrapping pipelines set through `ConfiguredBy.in_lists/1`, and the pipeline's own and a calling pipeline's with a walk of its own over `ConfiguredBy.sets/1` that follows the pipeline's shape (a Choice's branches apart, an Async's inline steps an exchange of their own), so a Configuration step after the step, in another branch or outside its Async does not silence its warning; a calling pipeline counts before each of its steps that call this one in place (not an Async step).
 | Settings (`/settings`) | `SettingsLive`, the signed-in user's own settings, laid out as the tenant page is: a stat line (the user's email, API key count and tenant count) and a grouped side navigation whose entries are `?settings_tab=` ids: `preferences` and `assistant` (`Settings.UserTab`, one page each), `email` and `password` (`Settings.SecurityTab`, one page each; `email` only with `:multi_user`), `api` (`TenantShow.UserApiTab`) and `certificates`. `assistant` shows while `Assistant.Access.offered?/2` holds in the current tenant. The old ids `user` and `security` open Preferences and Password (`SettingsLive.legacy_page/1`); a resolved id replaces the URL's. `Settings.UserTab` saves both its pages on every change (`phx-change`), with a **Saved** note in the card's header instead of a Save button, and builds its fields from `Components.SettingRow`; the email and password forms keep a submit button, since each asks for the current password.
 | Tenant (`/tenants/:id`) | `TenantShowLive`: a header with a line of counts (`Components.StatLine`) and an Actions menu (system settings, export, import, disable and delete), and a grouped side navigation (`Components.SideNav`) whose entries, each a `?tenants_tab=` id, open members, API keys, history, proxy users, reverse sites, caller sign-in, usage plans, certificates of every kind, variables, authorization, storage, notifications, the assistant and the settings pages. The settings pages (`overview`, `settings`, `privacy`, `rate_limits`, `automock`, `performance`, the cards under `storage`, and `display`) are `TenantShow.SettingsTab`, one form per page edited in place: Save writes each changed section through its own `Tenant.update/3`, in the page's order, keeps a failed section's edits and error beside the others' saves, and tells the page how many fields are unsaved (`{:dirty, n}`), so picking another entry asks first in the page's save bar (`Components.SaveBar`, **Keep editing** / **Discard and leave**) and the `UnsavedGuard` hook asks the browser before a reload or another screen.
-| Admin (`/admin`) | `AdminLive`, super-admin only, laid out as the tenant page is: a stat line (tenants, users, pending installation notifications, licence state) and a grouped side navigation of `?admin_tab=` ids (`AdminLive.pages/0`): `tenants`, `users`, `trusted_roots`, `allowed_addresses` (`Admin.AllowedAddressesPage`), `email` (`Admin.EmailPage`), `assistant` (`Admin.AssistantCard`, <<assistant>>), `notifications` and `license` (the licensable edition only). `allowed_addresses`, `email` and `assistant` are the old System tab split in three (`AdminLive.system_pages/0`); `allowed_addresses` and `email` show with the `multi_user` feature, `assistant` while the `:assistant` gate is on, which it is on every installation unless the configuration turns it off. Each of them edits in place with `Components.SettingRow` and `Components.SaveBar`, reports its unsaved count to the page (`{:admin_page_dirty, n}`), and the side navigation asks before leaving, as on the tenant page. `?admin_tab=system` opens the first of them shown, and a page id that does not show lands on the first page that does; a resolved id replaces the URL's. A super admin without `super_admin_bypass` is admitted to those three pages alone when `:multi_user` is on (`AdminLive.system_only_offered?/1`); the top bar's Admin link takes them to their tenant's page, whose header's Actions menu carries the System settings link to them. Without `:multi_user` the one user is the super admin, and the tenant page's Assistant section (`TenantShow.AssistantSection`) renders `Admin.AssistantCard` in place of its own card, passing the tenant: that card is then the one Assistant card, keeps its save bar there, and saves the tenant's `assistant_data_access` too (`AlterneraProxyWeb.Assistant.DataAccess`). `Assistant.Access` ignores a tenant's own switch, backends and default without `:multi_user`.
+| Admin (`/admin`) | `AdminLive`, super-admin only, laid out as the tenant page is: a stat line (tenants, users, pending installation notifications, licence state) and a grouped side navigation of `?admin_tab=` ids (`AdminLive.pages/0`): `tenants`, `users`, `trusted_roots`, `allowed_addresses` (`Admin.AllowedAddressesPage`), `email` (`Admin.EmailPage`), `assistant` (`Admin.AssistantCard`, <<assistant>>), `notifications`, `resource_packages` (`Admin.ResourcePackagesTab`) and `license` (the licensable edition only). `allowed_addresses`, `email` and `assistant` are the old System tab split in three (`AdminLive.system_pages/0`); `allowed_addresses` and `email` show with the `multi_user` feature, `assistant` while the `:assistant` gate is on, which it is on every installation unless the configuration turns it off. Each of them edits in place with `Components.SettingRow` and `Components.SaveBar`, reports its unsaved count to the page (`{:admin_page_dirty, n}`), and the side navigation asks before leaving, as on the tenant page. `?admin_tab=system` opens the first of them shown, and a page id that does not show lands on the first page that does; a resolved id replaces the URL's. A super admin without `super_admin_bypass` is admitted to those three pages alone when `:multi_user` and the `:assistant` gate are on (`AdminLive.system_only_offered?/1`); the top bar's Admin link takes them to their tenant's page, whose header's Actions menu carries the System settings link to them. Without `:multi_user` the one user is the super admin, and the tenant page's Assistant section (`TenantShow.AssistantSection`) renders `Admin.AssistantCard` in place of its own card, passing the tenant: that card is then the one Assistant card, keeps its save bar there, and saves the tenant's `assistant_data_access` too (`AlterneraProxyWeb.Assistant.DataAccess`). `Assistant.Access` ignores a tenant's own switch, backends and default without `:multi_user`.
 | Observatory (`/observatory`) | `ObservatoryLive` and its run and compare views.
 | Import, setup, sign-in, password | `ImportLive`, `SetupLive`, `SignInLive`, `ChangePasswordLive`.
 |===
@@ -891,7 +892,7 @@ returns the others' since the revision the agent names. A save, *Take
 theirs*, a discard or a resync starts the history over, and a revision
 older than it gets the whole snapshot. An agent is named by its API key
 and is left out of the one-editor licence limit, which counts people.
-`Mcp.EditingTools` puts the seven MCP tools on top: the token is the
+`Mcp.EditingTools` puts the nine MCP tools on top: the token is the
 session key and client id, URL-safe Base64, with no secret. Every call
 checks it against the caller's tenant and asks the session
 (`Session.held_by?/3`) whether the caller joined as that client: the
@@ -1283,7 +1284,7 @@ whole list in memory and pages only the rows drawn (`tests_page`,
 `pipelines_tests_page`, 20 a page, oldest first by `inserted_at` then id),
 so the run, `failing/1` and the summary count every test; one saved from
 the preview shows its page. The test picked has a panel in the details
-column on any page (`FlowTestsPanel.details/1`), and with a step picked too
+column on any page (`FlowTestsPanel.test_summary/1`), and with a step picked too
 the two share the column, a tab each (`tests.panel`, `FlowTests.show_panel/2`),
 as History and Executions do: **Test**, the test's own part with its last
 run and its timings, and the part of the test the pick holds; picking the
@@ -2201,8 +2202,9 @@ named reads that carry a filter of their own but no bound, which is
 exactly the case `LimitDefaultDateRange` skips; its default is one unit of
 the tenant's partition interval, a day, a week or a month, with no scan
 cap, and where the read exists because of another row it uses that row's
-own id as the floor instead. Neither preparation touches a query whose
-caller passed `date_from` or `date_to`. The
+own id as the floor instead. Neither preparation adds its default window
+to a query whose caller passed `date_from` or `date_to`;
+`LimitDefaultDateRange` still applies its scan cap to it. The
 MCP query guards apply the same rule at the tool boundary. Admin tables, which are small by nature, are read whole and
 sliced by `Shared.Pagination`, except users and tenants, which page in the
 database. Search runs on `SearchRepo`, a separate three-connection pool
@@ -2285,7 +2287,7 @@ are LiveComponents that cannot patch the URL themselves: they send their
 parent a map of parameters, `nil` meaning "back to the default", and the
 parent merges it and patches the URL. Most patches replace the current
 history entry; an admin table's sort and a filter change on the
-monitor's Passthrough and Metrics tabs push a new one.
+monitor's Passthrough, Metrics and Connections tabs push a new one.
 
 A patch runs `handle_params/3`, which reads the whole list state back and
 reloads the list. On the pipelines page a row or tree toggle, a group-key
@@ -2471,8 +2473,9 @@ new pane: the focused pane's leaf becomes a split of the two at 0.5, and
 the new pane takes the focus. The hook pushes `move_tab` when a tab is
 dropped (HTML drag events, within its strip or onto another pane) and
 `focus_pane` on a pointer press in a pane without the focus. A new tab
-opens in the focused pane, its Close and × close that pane's selected
-tab, and a pane left with no tab goes: its sibling takes
+opens in the focused pane, a pane's Close closes that pane's selected
+tab and a tab's × that tab (the frame's own × and Escape minimise),
+and a pane left with no tab goes: its sibling takes
 the parent split's place (`prune/3`), and a focus on the gone pane goes
 to the sibling's first pane. Merge panes (`Tabs.unsplit/1`) puts every
 tab in one pane in tree order.
@@ -2698,7 +2701,8 @@ with the `updated_at` the tab opened with, so a save made elsewhere since
 is refused; Discard reads the schema again, which loads that save. Delete
 acts at once and closes the tab. The editor fills the tab's
 height: the item is a flex column at least the body's height down to the
-editor's element, which grows from a zero basis with a 16rem minimum, so
+editor's element, which grows from a zero basis with a 24rem minimum
+(`min-h-96`; the API definition's Document editor has 16rem, `min-h-64`), so
 a short window scrolls the body instead of the editor spilling over the
 Delete section; the textarea carries `data-fill`, and `app.css` gives a
 one-pane frame all the height it may have (`data-schema-fill`), as it
@@ -2737,7 +2741,9 @@ The APIs tab's list (`PipelinesLive.ApiDefinitionsTab`) is read without
 its Drift and Version cells. Once the definitions are read, a task
 (`:releases`) reads the tenant's releases in one query that selects no
 pinned document, the highest version of each definition going in the
-Version cell, and another (`:drifts`) makes the drift reports
+Version cell, another (`:api_versions`) reads each definition's Draft,
+Active and Live versions for the lines under it
+(`ApiVersions.overview/1`), and another (`:drifts`) makes the drift reports
 (`ApiDefinitions.Drift.report/2`, the saved side), keeping of each only
 its counts and, per operation, whether it drifts, its link kind and the
 facts that differ. `PipelinesLive.ApiDefinitionDrifts` holds each drift
@@ -2788,7 +2794,9 @@ writes are `PipelinesLive.ApiDefinitionForm`'s, shared by the tab's
 dialog and the item's Settings sub-tab; the labels rows post what
 `SchemaForm`'s do and are read with its functions. The item's state holds
 the document's YAML text (`source`, as written), the settings' params and
-labels, the sub-tab (Drift, Document, Settings), the drift side and the
+labels, the sub-tab (`view`: Drift, Document, Docs, Schemas, Examples,
+Releases, Settings, and History when `version_history` is licensed), the
+drift side and the
 drift report itself (`ApiDefinitions.Drift.report/2`), read when the tab
 loads, on Refresh, on a side change, and after a save or a re-import, so
 switching tabs does not read it again. A pipeline write in the tenant
@@ -3138,8 +3146,10 @@ a named Workbench follows, <<workbench-named>>). The
 sign-in page drops the stored copy. A lone viewer's frame is centred; from
 the second tab the frame is pinned at the top it had then
 (`alternera_modal`'s `pin`). While a tab that pins the frame
-(`Item.pins_frame?/0`: the pipeline editor, a test's editor and the
-flow, which is edited in place and whose canvas needs the height) is
+(`Item.pins_frame?/0`: the flow, which is edited in place and whose
+canvas needs the height, and every editor: a test's, a pipeline
+test's, a trigger's, a proxy user's, a reverse site's, a schema's, an
+API definition's and an example's) is
 open, from its first, the frame sits at the top of the window instead
 (`data-pin-at-top`, `Tabs.at_top?/1`). The hook writes the top to
 `--alternera-modal-pin-top` on `<html>`, which no patch touches, and `app.css`
@@ -3549,7 +3559,10 @@ buttons, fields, checkboxes and table rows and groups them by the nearest
 `data-palette-prefix` (put before the names of the sections inside it, as
 a split Workbench pane does with its tab's heading), `data-palette-row`,
 `data-palette-order`, `data-palette-disclosure`, `data-palette-exclude`
-(left out, as the prose of a guide page is) and `data-palette-global`.
+(left out, as the prose of a guide page is), `data-palette-global`,
+`data-palette-action` (a button listed though it is not visible) and
+`data-palette-expand-filters` (the collapsed filter panel's toggle, which
+the palette clicks to open the panel).
 
 An open dialog comes first. `openDialogs/1` takes the last modal in the
 document (`aria-modal="true"` or `data-palette-modal`) and every dialog
@@ -3631,7 +3644,8 @@ swagger-client calls in place of `fetch`. It pushes `api_docs_try`
 role again and `Components.ApiDocsTry.request/3` (a known method, an http
 or https URL whose host one of the definition's hosts matches by
 `Matcher.host_pattern_matches?/2`, text headers and body), then sends it
-in a task with `ReplayExecutor.replay/1` in `:proxy` mode, recorded, by
+under `start_async({:api_docs_try, ref}, …)` with `ReplayExecutor.replay/1`
+in `:proxy` mode, recorded, by
 the door `ReplayRequest.direction/2` names for the host. The answer is
 an `api_docs_try_result` push event, matched by `ref`, with the status,
 the headers and the body (base64 when not UTF-8), or the reason for a
@@ -3695,8 +3709,9 @@ update listener does not send it back.
 
 Completion (`assets/js/lua_editor/completions.js`, plain functions with
 no CodeMirror import) offers the globals the sandboxed Luerl state has
-(`Script.Lua.removed_globals/0` gone), the members of `json`, `xml`,
-`time`, `random`, `string`, `table`, `math` and `utf8` after their dot, a few snippets,
+(`Script.Lua.removed_globals/0` gone), the members of `req`, `res`,
+`json`, `xml`, `time`, `os`, `random`, `string`, `table`, `math` and
+`utf8` after their dot, a few snippets,
 and after `input.` the field names of the step's side of the preview
 exchange: `data-fields` is the `json_paths` the pipeline editor already
 computes (`Pipelines.JsonPaths`, key names and array positions, never
@@ -3807,8 +3822,8 @@ The YAML texts of a stored schema (`PipelinesLive.SchemaForm`, in the
 `json_schema_yaml` language) and of an API definition's document (`yaml`)
 have a Format button too (`SchemaForm.format_button/1`), sending the same
 event. Their textarea's `data-format-yaml` names the event `format()`
-pushes the text to, `"format_yaml"` on `Workbench.SchemaItem` and
-`Workbench.ApiDefinitionItem`, which answer with
+pushes the text to, `"format_yaml"` on `Workbench.SchemaItem`,
+`Workbench.ApiDefinitionItem` and `Workbench.ExampleItem`, which answer with
 `SchemaForm.format_yaml/2`: `%{text: formatted}` or `%{error: reason}`.
 The formatting is the server's, `AlterneraProxy.YamlFormat`, because no
 YAML formatter in the browser keeps comments and these texts are kept as
@@ -3882,11 +3897,14 @@ hooks keep their state; the hook fires a window `resize` after each
 toggle, which a CodeMirror editor shown again measures itself on. The
 controls are `role="button"` spans, not buttons: the Details and
 Pipeline columns are inside the fieldset a read-only member gets `disabled`,
-which would disable a button. The modal is `size="full"` whatever
-shows, so collapsing a column widens the others and the modal never
-shrinks. The editor heading is `sticky top-0` in the modal body, and
-each column's header row (`column_header_class/0`, `data-editor-header`)
-and each strip is `sticky top-12` under it; from xl, where the form and
+which would disable a button. The editor takes the width of its host
+(the flow page's Parallel and Text layouts, the Workbench's flow tab)
+whatever shows, so collapsing a column widens the others. The editor
+heading is sticky at `--alternera-editor-top` less the 1rem of padding
+above it (the property is 0 unless `app.css` sets it to the height of the
+flow's top rows), and each column's header row (`column_header_class/0`,
+`data-editor-header`) and each strip sticks 2.5rem under that
+(`top-[calc(var(--alternera-editor-top,0px)+2.5rem)]`); from xl, where the form and
 the preview scroll on their own, the colocated style sets them to
 `top: 0` of their own column, so a strip stays in view however far the
 column beside it is scrolled.
@@ -3932,9 +3950,9 @@ cannot hold an icon. In `step_outcomes/1` the globe is a literal
 `<span class="hero-globe-alt …">`, since the component also renders in
 stream rows. What the preview uses for such a step is one state,
 `PipelineExecutionComponents.output_state/1` over the outcome's
-`saved_output`: `dry` without one, then `dropped` (writes not kept),
-`stale`, `recorded` (`source` "recorded") or `ran`, in that
-order; `output_state_badge/1` draws it with `data-state`, its icons
+`saved_output`: `dry` without one, then `partial` (some writes not
+kept), `dropped` (none kept), `stale`, `recorded` (`source` "recorded")
+or `ran`, in that order; `output_state_badge/1` draws it with `data-state`, its icons
 literal spans for the same stream reason. `step_outcomes/1`'s optional
 `step_state` slot puts the badge at the right of such a row's header,
 and the row gets a left edge (blue, amber when stale) only when the slot
@@ -3959,7 +3977,8 @@ and the response (`pipeline-preview-upstream`), both with
 (`Pipelines.PreviewUpstream`): a block with a sky rail,
 dashed and the same in every state, a title row (the forwarded call,
 and in the editor the actions), and the state as one sentence
-(`upstream_state/1`: `answered`, `stale`, `recorded` or `called`) with
+(`upstream_state/1`: `answered`, `no_upstream`, `stale`, or the node's
+own state, `recorded`, `called` or `not_called`) with
 its facts under it ("The response side runs on the recorded response" with the
 status, the time and View exchange; "… on the response from your call";
 an amber box when stale, `upstream_stale_reason/1`; "No upstream call: a
@@ -4156,7 +4175,7 @@ resource only covers the files that existed when the module compiled, so
 `UserDocs.Written.__mix_recompile__?/0` compares the page list on disk with
 the compiled one and asks for a recompile when a page was added or removed. A
 release carries the rendered HTML and needs neither the Markdown nor the
-renderers. The builder enforces the page format: the eight section names,
+renderers. The builder enforces the page format: the ten section names,
 a `verified:` release marker on every written page, `licensed:` naming a
 `AlterneraProxy.Licensing` feature, a ` [pro]` heading suffix that renders
 the badge and is dropped from the heading id (an `h3` under a marked `h2`
@@ -4224,7 +4243,7 @@ and refuses a surface in
 are not files: the generators under
 `UserDocs.Generated` emit Markdown from `Tenant.settings_field_groups/0`,
 `AshAi.Info.tools/1` on the MCP domain, the JSON:API routes of the mounted
-domains, `Licensing.features/0` and `PluginRegistry.shipped/0`, and it goes
+domains, `Licensing.features/0` and `Pipelines.StepKinds.shipped/0`, and it goes
 through the same builder,
 so the reference cannot drift from the code. `UserDocs.Omitted` names the
 tools, tools modules, JSON:API resources and domains, and features the

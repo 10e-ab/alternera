@@ -1441,14 +1441,15 @@ defmodule AlterneraProxy.SSL.CertificateManager do
 
   # Signs a leaf with the given CA. The serial is random per signature (see
   # build_sign_args/random_serial), so there is no shared serial file to lock,
-  # wedge, or recover — signing is a single openssl call. Signing runs inside
-  # the CertificateManager GenServer (serialized), so no concurrency guard is
-  # needed. A failure now means a genuine problem (e.g. an unusable CA key),
-  # which is raised rather than papered over by re-signing with a different CA.
+  # wedge, or recover — signing is a single openssl call. Signing runs in the
+  # mint's own process (`start_mint/1`), each leaf to files of its own, so no
+  # concurrency guard is needed. A failure means a genuine problem (e.g. an
+  # unusable CA key), which is raised rather than papered over by re-signing
+  # with a different CA.
   #
-  # Because it runs inside the GenServer, this call must end: a
+  # The manager keeps a tenant's mints in order, so this call must end: a
   # passphrase-protected CA key makes openssl prompt and wait, which would
-  # stop minting for every tenant. `OpenSSL.no_passphrase/0` turns the prompt
+  # stop minting for that tenant. `OpenSSL.no_passphrase/0` turns the prompt
   # into a failed read, and `OpenSSL.cmd/2` kills whatever else overruns.
   defp sign_certificate(csr_file, ca_cert, ca_key, cert_file, config_file) do
     sign_args = build_sign_args(csr_file, ca_cert, ca_key, cert_file, config_file)

@@ -180,9 +180,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Layout do
   The header row each editor column opens with: tall enough for the two
   activity lines (linked exchange, last match), content at its foot, so
   the first box of every column starts at the same height. It sticks to
-  the top of what scrolls the column, opaque on the modal's background:
+  the top of what scrolls the column, opaque on the editor's background:
   under the editor heading (2.5rem, the heading's h-10, below
-  `--alternera-editor-top`) where the modal body scrolls, at the top of the column where the column scrolls on its
+  `--alternera-editor-top`) where the editor's host scrolls, at the top of the column where the column scrolls on its
   own (xl with a preview; the colocated style sets `top: 0` there). z-10
   keeps it over the content scrolling under it; the editor heading is
   z-20, a select's list and CodeMirror's tooltips draw above both.
@@ -287,7 +287,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Layout do
        * Columns: Details (settings and conditions), Pipeline (the steps),
        * Preview.
        * The Preview column is always there (empty without an exchange) and
-       * the modal is "full" wide whatever is collapsed.
+       * the editor keeps its host's width whatever is collapsed.
        *   Details | Pipeline (2fr | 3fr) above Preview from lg to xl, form | Preview
        *   from xl (Details over Pipeline in the form, or beside each other
        *   when Preview is collapsed), all three from 2xl.

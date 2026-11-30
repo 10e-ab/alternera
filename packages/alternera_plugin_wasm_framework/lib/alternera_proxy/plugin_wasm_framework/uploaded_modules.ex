@@ -120,8 +120,8 @@ defmodule AlterneraProxy.PluginWasmFramework.UploadedModules do
   @doc """
   Whether this node has seen that `tenant_id` stored `digest`
   (`own/2`): a step checks it on every run, since the compiled module
-  is shared by digest. A node forgets nothing it learned (a stored file
-  is never removed yet).
+  is shared by digest. A node forgets nothing it learned, also when
+  `AlterneraProxy.PluginFileCleanup` removes the stored file.
   """
   @spec owned?(String.t() | nil, String.t()) :: boolean()
   def owned?(tenant_id, digest),

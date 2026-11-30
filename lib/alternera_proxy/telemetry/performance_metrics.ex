@@ -110,7 +110,8 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
     [:alternera_proxy, :recording_buffer, :depth],
     [:alternera_proxy, :exchange_buffer, :error],
     [:alternera_proxy, :websocket_message_buffer, :error],
-    [:alternera_proxy, :websocket_session_buffer, :error]
+    [:alternera_proxy, :websocket_session_buffer, :error],
+    [:alternera_proxy, :pipeline_execution_buffer, :error]
   ]
 
   # Group B — already emitted by the streaming/secure-ingress paths, newly
@@ -1976,7 +1977,7 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
               :exchange_buffer,
               :websocket_message_buffer,
               :websocket_session_buffer,
-              :test_execution_buffer
+              :pipeline_execution_buffer
             ],
        do: {:system, &bump(&1, :recording_errors)}
 

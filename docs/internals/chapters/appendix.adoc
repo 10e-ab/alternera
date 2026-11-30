@@ -94,7 +94,7 @@ The Observatory and conformance runners read their own set when a run starts:
 | `ALTERNERA_REVERSE_PROXY_ENABLED`, `ALTERNERA_REVERSE_PROXY_TLS_PORT`, `ALTERNERA_REVERSE_PROXY_HTTP_PORT`, `ALTERNERA_REVERSE_PROXY_ACCEPT_WORKERS`. Each old name without the `ALTERNERA_` prefix is still read when the new one is unset.
 
 | Storage and bodies
-| `BODY_STORAGE_DIR`, `SSL_CERTS_DIR`, `CA_CERT_FILE`, `ALTERNERA_PROXY_BODY_INLINE_THRESHOLD_BYTES`, `ALTERNERA_PROXY_BODY_MAX_SIZE_BYTES`, `ALTERNERA_PROXY_WEBSOCKET_MAX_BODY_SIZE_BYTES`, `ALTERNERA_PROXY_WEBSOCKET_MAX_IN_MEMORY_SESSIONS`, `EXCHANGE_BUFFER_ENABLED`.
+| `BODY_STORAGE_DIR`, `SSL_CERTS_DIR`, `CA_CERT_FILE`, `ALTERNERA_PROXY_BODY_INLINE_THRESHOLD_BYTES`, `ALTERNERA_PROXY_BODY_MAX_SIZE_BYTES`, `ALTERNERA_PROXY_WEBSOCKET_MAX_BODY_SIZE_BYTES`, `ALTERNERA_PROXY_WEBSOCKET_MAX_IN_MEMORY_SESSIONS`, `EXCHANGE_BUFFER_ENABLED`, `PIPELINE_EXECUTION_BUFFER_ENABLED`.
 
 | Retention
 | `RETENTION_{MIN,MAX,DEFAULT}_{DAYS,WEEKS,MONTHS}` and the per-table `*_RETENTION_DEFAULT_WEEKS` variables.
@@ -135,6 +135,7 @@ Where to look under `lib/alternera_proxy/`, by chapter.
 | `accounts/`, `policies/`, `checks/`, `settings/`, `rate_limiting/` | Identities, roles, license checks, API-key role checks, settings, rate limits | <<tenancy-and-auth>>
 | `telemetry/`, `monitoring/` | Metrics aggregation, health, heartbeat, notifications | <<observability>>
 | `mcp/`, `export_import/`, `paper_trail/` | MCP tools, export and import, version-history routes | <<programmatic-surfaces>>
+| `assistant/` | The assistant's conversations, coding-agent detection and context | <<assistant>>
 | `workers/` | Oban workers | <<background-jobs>>
 | `observatory/`, `conformance/`, `download/` | Scheduled runs, conformance runners, download verification | <<testing-and-observatory>>
 | `partition/` | Partition naming, periods, maintenance, file cleanup | <<recording>>
@@ -205,7 +206,7 @@ that parent could then call its siblings.
 | Kernel, `Proxy`, and in that order each other; `Testing.Assertions` the Kernel alone; `Testing` also `Telemetry` and `Conformance`
 
 | Above them
-| `Search`, `ExportImport`, `CompiledVersionPruner`, `DeletedVersionPruner`, `PluginFileCleanup`, `Monitoring.HealthCheck`, `Assistant`, `Workers`, `Mcp`, `Seeds`, `Release`
+| `Search`, `ExportImport`, `CompiledVersionPruner`, `DeletedVersionPruner`, `PluginFileCleanup`, `Monitoring.HealthCheck`, `Assistant`, `Workers`, `Mcp`, `Workers.RecipeStalenessChecker` (above `Mcp`, which depends on `Workers`), `Seeds`, `Release`
 | what each one lists
 
 | Web

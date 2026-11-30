@@ -35,7 +35,7 @@ defmodule AlterneraProxy.ExportImport.Format do
       own steps) and `after`, plus `on_error`; `on_receive`, `on_send`
       and `continue` are gone. A version 4 document's pipelines are
       converted by the importer, not here: the rule needs the importing
-      tenant's reverse sites (`Pipelines.Flow.from_legacy/3`,
+      tenant's reverse sites (`Pipelines.Flow.from_legacy/2`,
       `Pipelines.SiteUpstream`), and the importer takes the old shape
       whatever version a document claims.
     * 6 — a pipeline step's settings are written `configuration`, the

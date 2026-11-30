@@ -169,7 +169,9 @@ Every step names a chapter: <<inbound-lifecycle>>, <<interception>>,
 One PostgreSQL database, reached through four Ecto repos with separate
 pools so one kind of load cannot starve another: `Repo` for the control
 plane, `TrafficRepo` for high-volume traffic inserts with asynchronous
-commit, `ObanRepo` for background jobs, and `SearchRepo` for search queries.
+commit, `ObanRepo` for background jobs, and `SearchRepo` for search queries. A
+fifth, `AlterneraProxy.Resource.Repo`, starts only for resource packages
+and reaches that database or the one `RESOURCE_DATABASE_URL` names.
 Traffic tables are range-partitioned and swept by retention workers. Large
 bodies live on disk under the configured body-storage path, referenced from
 the exchange row. Secrets such as variables, authorization-profile tokens

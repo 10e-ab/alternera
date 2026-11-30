@@ -3176,7 +3176,7 @@ defmodule AlterneraProxy.Observatory.TestWorker do
   end
 
   # ⚠️ Two bugs lived here, and together they meant a run was NEVER killed —
-  # not on abort, not on the exit sentinel, not on the 70-minute timeout. The
+  # not on abort, not on the exit sentinel, not on the port timeout (`@port_timeout_ms`). The
   # runner kept going, and its traffic with it.
   #
   # 1. `System.cmd("kill", ...)` needs a `kill` BINARY. Slim images (ours

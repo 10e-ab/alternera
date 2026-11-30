@@ -5,8 +5,13 @@ The SDK is two path dependencies under `packages/`, each a Mix project of
 its own that depends on nothing of the proxy: `alternera_plugin_sdk`, the
 contract and the modules a step builds on, and `alternera_plugin_editor`, the
 contract of a step's editor, apart so that the runtime SDK does not depend on
-LiveView. Seven plugin packages are built on those two alone, and none on
-another: `alternera_plugin_map`, the Map plugin
+LiveView. A plugin package is built on those two alone (Request, Rewrite
+and Transform on the first only) and on no other plugin's package; the
+plugin-host plugins (`alternera_plugin_camel`, `alternera_plugin_command`)
+share the runtime in `alternera_plugin_hosts` besides, and the WebAssembly
+ones (`alternera_plugin_javascript`, `alternera_plugin_lua54`,
+`alternera_plugin_wasm_module`) `alternera_plugin_wasm_framework`. Among
+them: `alternera_plugin_map`, the Map plugin
 (xref:plugins.adoc#map-plugin[Map]), `alternera_plugin_throttle` and
 `alternera_plugin_circuit_breaker`, each a step and the gate the proxy's
 containers of its kind share with it (xref:plugins.adoc#throttle-plugin[Throttle],
@@ -110,12 +115,16 @@ plugin's guide as topic `migrate:<plugin id>/<slug>`
   `description`, `fields` and an optional `only`
   (`%{"direction" => ["request"]}`) limiting it to settings whose other
   keys hold those values, or objects all of one shape,
-  `%{fields: [...]}` (a Map step's `fields`). Five optional keys
-  say more: `role` (<<plugin-sdk-adapters>>), `configurable` and `reveal`
+  `%{fields: [...]}` (a Map step's `fields`). Optional keys
+  say more: `role` and the signature's other keys (<<plugin-sdk-adapters>>),
+  `configurable`, `reveal` and the other by-match keys
   (<<plugin-sdk-settings-by-match>>), `json_schema` (`:one` or `:by_key`
   on a `:map` field that holds a JSON Schema or names to them, which the
   host resolves registry references in before `init/1`, see
-  `Provisional.JsonSchema` below), and `feature`, a licence feature
+  `Provisional.JsonSchema` below), `api_definition` (`true`, `:document`
+  or `:documents` on a field that names API definitions of the tenant,
+  which the host replaces with the definitions before `init/1`), and
+  `feature`, a licence feature
   that gates that field alone, as `feature: :configuration_plugin` gates
   each of Configuration's proxy keys. A step being written may not set a
   gated field without the feature (a stored step's value may stay), the
@@ -427,7 +436,7 @@ read names a whole part unless the signature sets `reads_any`, and a result that
 step is prepared unavailable. Only there may a write entry name a whole
 part, `Signature.part_entry/1` (`%{in: :request_headers, name: :any}`,
 or `:response_headers`, `:query`, `:vars`), for a write whose place is
-known only at run time, such as a header named by tenant data. Two
+known only at run time, such as a header named by tenant data. Three
 flags, which `signature/2` may set and never clear, say what the walk
 cannot: `reads_any`, a step that reads the exchange as a whole (Script,
 whose code reads what it names at run time), which may then name whole
@@ -440,7 +449,10 @@ xref:index.adoc#body-hold[the body hold]; `Plugin.Test.run/5` does the
 same, and strict inputs refuse a body neither named nor handed over);
 and `secret_references`, a step whose settings name a secret where no
 template holds it (a Script's `tenant.secret("…")`),
-which the generated `secret_references?/1` answers. A part
+which the generated `secret_references?/1` answers; and `tenant_vars`, a
+step that reads the tenant's variables by a name no template shows, for
+which the runner loads them as it does under the `tenant_vars: true`
+option. A part
 entry is a declaration: the write check and strict mode accept any write
 of its kind, masking covers the part (`Signature.parts/1`), and a write
 or a `with_write/3` to the entry itself is refused. The generated
@@ -462,7 +474,7 @@ so a read of an earlier step's output makes it follow that step; one that
 touches nothing is not.
 From `use`: `templates/1`, `exchange_templates/1`, `writes/2` and
 `secret_references?/1` (the signature's `secret_references`; what a
-step resolves is in `templates/1`), and the eleven trait options, each a literal `true` or
+step resolves is in `templates/1`), and the twelve trait options, each a literal `true` or
 `false` that defaults to `false` (anything else raises `ArgumentError`
 at compile time), kept in `__call__/0`'s `traits` when true
 (`Plugin.trait_options/0`):
@@ -910,26 +922,20 @@ an unknown key, a `${…}` and a secret it does not reveal, and, with a
 verdict, an empty receive and a failed one), and `plugin_contract/2`,
 the `describe` block of tests the proxy's
 `test/alternera_proxy/plugin_contract_test.exs` runs over its registry
-and `packages/alternera_plugin_map/test`,
-`packages/alternera_plugin_throttle/test`,
-`packages/alternera_plugin_circuit_breaker/test`,
-`packages/alternera_plugin_response_cache/test`,
-`packages/alternera_plugin_validate/test`,
-`packages/alternera_plugin_set/test`,
-`packages/alternera_plugin_rewrite/test`,
-`packages/alternera_plugin_transform/test`,
-`packages/alternera_plugin_script/test` and
-`packages/alternera_plugin_request/test` over their own plugins
-alone). The contract's
+and the `test/` of each package that ships a plugin
+(`packages/alternera_plugin_map/test` and the others) over its own
+plugins alone). The contract's
 major is `AlterneraProxy.Plugin.sdk_version/0`;
 its moduledoc's "Compatibility" section says what a minor may change
 (results, options, roles, kinds, keys and callbacks are only added, a new
 option defaults to what plugins did before it), and a
 compiled pipelines module stamps the major it embeds its prepared settings
 under (`plugin_sdk_version/0`, xref:index.adoc#compiling-pipelines-and-tests[Compiling pipelines and tests]). The SDK
-calls no `Pipelines` or `Proxy` module except
-`Proxy.Streaming.H1Grammar`, which
-`test/alternera_proxy/plugin/sdk_dependencies_test.exs` checks. What needs the
+calls no module of the proxy, which
+`test/alternera_proxy/plugin/sdk_dependencies_test.exs` checks from the
+compiled modules' imports; the same test holds `Location.header_name?/1`,
+the SDK's own copy of the header-name rule, to
+`Proxy.Streaming.H1Grammar.token?/1`. What needs the
 running proxy goes through `Plugin.Host` (<<plugin-sdk-host>>).
 
 Every module of the package is in one of three tiers, set out in
@@ -1063,8 +1069,9 @@ carries (`limits.body_bytes`), judged from the handle's size before the
 file is opened, in two processes of its own. The first, under
 `Provisional.StepHeap.max_words/1` for the body's size, scans the file
 and locates the value (the view's document for the file, when it has
-one, locates it in the calling process instead); room for the value's length alone is then claimed
-through `Host.claim_held_bytes/1` (refused: `{:error, {:claim_refused,
+one, locates it in the calling process instead); room for the value alone is then claimed
+through `Host.claim_held_bytes/2`, at 14 times its length
+(`@json_read_factor`; refused: `{:error, {:claim_refused,
 kind, message}}`), and the second, under the heap limit for the value's
 length, reads the value's bytes and decodes them. A process stopped at
 its heap limit fails the read with a warning logged; the body itself is
@@ -1112,7 +1119,8 @@ write, the same one writes nothing. The runner neither claims a body it
 hands unread nor bounds the step's heap for it, so work the step does on
 that body's scale runs through `held/4` (`Location.held/4`): within the
 exchange's body limit, the bytes claimed through
-`Host.claim_held_bytes/1` while it runs, in a process of its own under
+`Host.claim_held_bytes/2` at 14 times their number (the JSON path
+read's factor) while it runs, in a process of its own under
 the step heap limit for them, answering `{:ok, result}`,
 `{:error, {:claim_refused, kind, message}}` (answered as the
 application answers its own, `Host.claim_refusal/2`),
@@ -1140,7 +1148,8 @@ in its `.app`, is `Plugin.Test.Host`, so a plugin's tests in a project with no
 proxy run against the stand-in. Its callbacks are the tenant variables
 (`tenant_var_references?/1`, `resolve_tenant_vars!/4`, `tenant_var_value/4`),
 `${allowed_methods}` (`allowed_methods/1`, `allowed_method_list/1`), the
-limits a step reads (`in_memory_hold_max_bytes/0`, `read_timeout_ms/1`,
+limits a step reads (`in_memory_hold_max_bytes/0`,
+`inline_threshold_bytes/0`, `read_timeout_ms/1`,
 `script_cache_max_entries/1`, `saved_body_max_bytes/0`,
 `max_header_size_bytes/0`), the claim on the application's memory for
 work on a body loaded whole, a JSON path read of a spooled body or a
@@ -1553,8 +1562,9 @@ hold the exchange's stamped secret references
 `Outbound.framing_headers/0` names the headers the forward side writes
 itself, `Outbound.max_header_bytes/0` the most bytes one field line of a
 call's request may hold (`Host.max_header_size_bytes/0`, the proxy's
-`Http1Head.max_header_size_bytes/0`, 8 KB by default), which External
-checks the header it builds its inputs into against before it sends,
+`Http1Head.max_header_size_bytes/0`, 8 KB by default), which the plugin
+hosts' `PluginHosts.HttpCall` checks the `Alternera-Inputs` header it
+builds a step's inputs into against before it sends,
 `Outbound.unstamp/1` gives a stamped reference back as the
 setting wrote it, and `Outbound.retry_after_ms/2` reads the pause a `429`
 or `503` asks for (seconds or an HTTP date), as the guards do. The call then passes the guards of the
@@ -1582,8 +1592,8 @@ processes on loopback ports) claims a host suffix with
 `tls/1`. `Upstream.valid_suffix?/1` takes a suffix that starts with a dot and
 ends with `.internal`, the top-level domain reserved for private use, with at
 least one lower-case DNS label before it, so no claim covers a public name.
-`AlterneraProxy.Application` installs the claims right after
-`PluginRegistry.check_build!/0`, before any listener starts:
+`AlterneraProxy.Application` installs the claims after
+`PluginRegistry.check_build!/0` and `Guards.load!/0`, before any listener starts:
 `ReservedUpstreams.install/1` (the Kernel boundary, so the SSRF guard and the
 TLS settings can ask it) takes every registered plugin exporting
 `upstream_suffix/0`, refuses to boot on an invalid suffix, a claim without
@@ -1698,7 +1708,7 @@ headers to the catalogue yet.
 Such an editor builds on
 `AlterneraProxy.Plugin.Editor` in `packages/alternera_plugin_editor`, apart
 from the SDK so that the runtime SDK does not depend on LiveView: its
-`props/0` names the 30 assigns `StepBodies` passes every step editor,
+`props/0` names the 31 assigns `StepBodies` passes every step editor,
 `notify_step_settings_changed/2` reports new settings to the pipeline editor,
 `put_text/3` and `put_number/3` put a field as typed into the settings (blank
 left out, a number kept as an integer when it is one and as typed otherwise,
@@ -1706,9 +1716,10 @@ so the save refuses it by name; the Response cache, Throttle and Circuit
 breaker editors write their fields with them), and `disclosure/1` is the collapsible field group the proxy's own editors
 draw their Advanced and Id & description groups with (`StepFields.disclosure/1`
 wraps it and fills its `heading` slot with the presence chips).
-`callout/1` and `badge/1` are the proxy's status box and pill: the
-proxy's `<.callout>` and `<.alternera_badge>` call them, so a plugin's editor
-draws the same markup. `callout_accent/1` is the title colour of a kind,
+`callout/1` and `badge/1` are the proxy's status box and pill. All three
+delegate to `AlterneraProxy.UIKit` (`packages/alternera_ui_kit`), which the
+proxy's `<.callout>`, `<.alternera_badge>` and `StepFields.disclosure/1`
+call too, so a plugin's editor draws the same markup. `callout_accent/1` is the title colour of a kind,
 `badge_colors/0` the colours a badge takes, each an `alternera-pill-<colour>`
 class in `assets/css/app.css`. The editor package's `lib` is always among the
 Tailwind sources `mix alternera.plugin_assets` writes, so a class named only

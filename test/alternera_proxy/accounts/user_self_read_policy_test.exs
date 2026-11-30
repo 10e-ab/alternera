@@ -159,6 +159,24 @@ defmodule AlterneraProxy.Accounts.UserSelfReadPolicyTest do
       User |> Ash.get(ctx.member.id, actor: peer) |> assert_denied()
     end
 
+    test "a tenant_admin whose membership is disabled cannot read the user", ctx do
+      admin = create_user(%{})
+      membership = create_membership(admin, ctx.tenant, "tenant_admin")
+      Ash.update!(membership, %{disabled: true}, authorize?: false, tenant: ctx.tenant.id)
+
+      User |> Ash.get(ctx.member.id, actor: admin) |> assert_denied()
+    end
+
+    test "a tenant_admin can read a user whose own membership is disabled", ctx do
+      admin = create_user(%{})
+      create_membership(admin, ctx.tenant, "tenant_admin")
+      disabled = create_user(%{})
+      membership = create_membership(disabled, ctx.tenant, "log_viewer")
+      Ash.update!(membership, %{disabled: true}, authorize?: false, tenant: ctx.tenant.id)
+
+      assert {:ok, _loaded} = Ash.get(User, disabled.id, actor: admin)
+    end
+
     test "a tenant_admin of a different tenant cannot read the user", ctx do
       other_tenant = create_tenant(%{})
       outsider = create_user(%{})

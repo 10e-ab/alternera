@@ -1022,9 +1022,10 @@ config :alternera_proxy, Oban,
     # Scheduled pipeline tests (spec 067): in-process, a run per schedule.
     pipeline_tests: 2,
     observatory: 1,
-    # Schedule tick/dispatch must never queue behind a multi-minute test run
-    # on :observatory (concurrency 1) — a delayed tick misses its minute and
-    # silently skips exact-minute schedules
+    # Schedule tick/dispatch must never queue behind a job on :observatory
+    # (concurrency 1: the pull and the stuck-run cleanup; a test run and its
+    # restart are on the per-instance queue, `Observatory.instance_queue/0`) —
+    # a delayed tick misses its minute and silently skips exact-minute schedules
     observatory_scheduler: 1
   ]
 

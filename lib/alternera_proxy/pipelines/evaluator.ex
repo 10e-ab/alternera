@@ -657,7 +657,7 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
   end
 
   defp compiled_failure(request, _tenant_id, version, message, start_time) do
-    error = Error.new("crashed", "the compiled pipelines failed: #{message}", status: 502)
+    error = Error.new("crashed", "the compiled pipelines failed: #{message}", status: 500)
 
     tracked_request =
       Map.merge(request, %{
@@ -969,7 +969,7 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
   - :not_cached - no host to check (a nil host); evaluate
 
   The answer comes from a `HostPattern.Index` over the tenant's cached
-  pipeline list (`Pipelines.Engine.tenant_pipelines/1`), itself cached
+  pipeline list (`Pipelines.Engine.read_tenant_pipelines/1`), itself cached
   under `{tenant_id, :host_has_pipelines, :index}` so every invalidation
   of the per-host entries drops it too. Exact and `*.suffix` patterns are
   map lookups, and an any-host pipeline answers at once, so a per-host

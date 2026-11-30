@@ -324,8 +324,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Heading do
     """
   end
 
-  # The editor heading: stays at the top of the modal body while it scrolls.
-  # The body has 1rem of top padding (`alternera_modal/1`) and a sticky
+  # The editor heading: stays at the top of its host (the flow page's
+  # layouts, the Workbench's flow tab) while that scrolls. A Workbench
+  # frame's body has 1rem of top padding (`alternera_modal/1`) and a sticky
   # element stops below a scroll container's padding, so at `top-0` the
   # content scrolled past showed through that band above the heading. The
   # heading therefore sticks 1rem higher (`-1rem`), starts there in the

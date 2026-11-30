@@ -18,7 +18,7 @@ defmodule AlterneraProxy.Licensing do
   two sources, either of which is enough:
 
   * A licence key, entered in the web UI (first-run setup, the tenant page's
-    Configuration tab, or the admin panel's License tab) and stored in the
+    Overview tab, or the admin panel's License tab) and stored in the
     database as the single `Accounts.InstallationSettings` row, behind
     `Licensing.Store`. `Licensing.Loader`, a supervisor child that starts
     right after the repos and PubSub, reads it at boot (retrying for a

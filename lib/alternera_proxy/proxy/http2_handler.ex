@@ -416,11 +416,30 @@ defmodule AlterneraProxy.Proxy.Http2Handler do
         false
 
       user_id ->
-        case Authenticator.resolve_password_credentials(%{
-               "proxy-authorization" => proxy_auth
-             }) do
-          {:ok, ^user_id} -> false
-          _other -> true
+        client_ip = Keyword.get(opts, :client_ip)
+
+        # A blocked source's credential is not checked and a wrong one
+        # counts against the address, as on the HTTP/1.1 twin
+        # (`HttpProxyServer`'s `tls_leg_password_check/3` and its 407):
+        # otherwise this would be an unmetered password oracle.
+        if AuthRateLimiter.blocked?(client_ip) do
+          true
+        else
+          case Authenticator.resolve_password_credentials(%{
+                 "proxy-authorization" => proxy_auth
+               }) do
+            {:ok, ^user_id} ->
+              false
+
+            {:error, reason} ->
+              # One the proxy could not check is not counted (`record_failure/2`).
+              AuthRateLimiter.record_failure(client_ip, reason)
+              true
+
+            _other ->
+              AuthRateLimiter.record_failure(client_ip)
+              true
+          end
         end
     end
   end

@@ -1,7 +1,10 @@
 defmodule AlterneraProxy.Policies.SharesTenantWithActor do
   @moduledoc """
   Policy filter check that passes when the target user shares at least one tenant
-  with the actor AND the actor is a tenant_admin in that tenant.
+  with the actor AND the actor is a tenant_admin in that tenant. The actor's
+  membership must not be disabled: a disabled membership grants nothing on
+  any surface, as in the policies on `UserTenantMembership`. The target
+  user's membership may be: an admin still sees the members they disabled.
 
   Generates an EXISTS subquery — no N+1 queries, no relationship preloading required.
   """
@@ -33,7 +36,7 @@ defmodule AlterneraProxy.Policies.SharesTenantWithActor do
       exists(
         tenant_memberships,
         fragment(
-          "? IN (SELECT tenant_id FROM user_tenant_memberships WHERE user_id = ? AND role = ?)",
+          "? IN (SELECT tenant_id FROM user_tenant_memberships WHERE user_id = ? AND role = ? AND disabled = false)",
           tenant_id,
           type(^actor(:id), :uuid),
           ^@required_role

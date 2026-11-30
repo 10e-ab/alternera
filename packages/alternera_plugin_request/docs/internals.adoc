@@ -88,7 +88,7 @@ while it still holds that token (`:ets.delete_object/2` on the whole
 entry), then fetches through `ensure_token/4`, so concurrent renewals
 share one fetch and a token another call renewed already stays. The
 renewed call gets a round of the step's retry policy of its own
-(`renewed_attempts/4`), its attempts numbered after the first round's; a
+(`renewed_attempts/5`), its attempts numbered after the first round's; a
 401 to it stays `http_status`, and a renewal that gets no token keeps the
 first result. A 401 whose response carries `auth_renewal` (the forward
 side's Authorize step on the call's host renewed already, `ForwardCall`)

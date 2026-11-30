@@ -18,11 +18,11 @@ Queues, from `config/config.exs`:
 |===
 | Queue | Concurrency | Used by
 
-| `default` | 10 | Nothing today. No worker declares it and nothing enqueues into it; it is the stock Oban lane, kept for ad-hoc jobs.
-| `maintenance` | 1 | Every recurring job except the probe, scenario and Observatory ticks, which have their own queues: partition maintenance and cleanup, data cleanup, health check, expiry checkers, orphan sweep, passthrough rollups, staleness scans, candidate sweeps. Concurrency one, so these run strictly one at a time; a long partition drop delays the minute-cadence orphan sweep behind it.
-| `probes` | 5 | Probe executions.
-| `scenarios` | 3 | Scenario executions.
-| `observatory` | 1 | Scheduled Observatory runs. Manual runs use the per-instance queue instead; one run at a time is enforced by the worker's queue gate, not by either limit (<<testing-and-observatory>>).
+| `maintenance` | 1 | Every recurring job except the probe, scenario, pipeline-test and Observatory ticks, which have their own queues: partition maintenance and cleanup, data cleanup, health check, expiry checkers, the trusted-roots check, orphan sweep, passthrough rollups, staleness scans, candidate sweeps. Concurrency one, so these run strictly one at a time; a long partition drop delays the minute-cadence orphan sweep behind it.
+| `probes` | 5 | The probe tick and probe executions.
+| `scenarios` | 3 | The scenario tick and scenario executions.
+| `pipeline_tests` | 2 | The pipeline-test tick and the scheduled pipeline-test runs.
+| `observatory` | 1 | The `PullWorker` job of a scheduled or MCP-started Observatory run, and `StuckRunCleanupWorker`. The run itself (`TestWorker`, and `RestartWorker` on the self-update path) always goes to the per-instance queue of the node that ran the pull, as does the pull of a run started from the Observatory page; one run at a time is enforced by the worker's queue gate, not by either limit (<<testing-and-observatory>>).
 | `observatory_scheduler` | 1 | The schedule tick, kept off the `observatory` queue so a multi-minute run can never delay the tick past its minute and silently skip an exact-minute schedule.
 |===
 
@@ -41,8 +41,9 @@ pinned to it (<<boot-and-supervision>>).
 
 | `Workers.PartitionMaintenanceWorker`
 | every 3 hours
-| Ensures tenant partitions exist, creates periods four weeks ahead, moves
-  misrouted rows out of the default partition.
+| Ensures tenant partitions exist, creates periods ahead by the tenant's
+  partition interval (28 days, 4 weeks or 2 months), moves misrouted rows
+  out of the default partition.
 
 | `Workers.PartitionCleanupWorker`
 | every 3 hours, then per tenant
@@ -62,8 +63,9 @@ pinned to it (<<boot-and-supervision>>).
   installation retention default, notifications with no tenant and
   assistant conversations unused for the installation's retention period
   (<<assistant>>), then enqueues one job per tenant. The per-tenant job deletes acknowledged and
-  recovered notifications older than 30 days, prunes old compiled
-  module versions, removes the expired versions of deleted pipelines,
+  recovered notifications older than 30 days, prunes the tenant's
+  `pipeline_metric_snapshots` past its performance-metrics retention and
+  its old compiled module versions, removes the expired versions of deleted pipelines,
   mocks and spies (`DeletedVersionPruner`, <<interception>>), then removes
   the uploaded step files (`plugin_files`) nothing refers to any more and
   stored over 24 hours ago (`PluginFileCleanup`: no pipeline, pipeline
@@ -166,6 +168,20 @@ pinned to it (<<boot-and-supervision>>).
 | every minute
 | Enqueue executions for tests and scenarios whose cron expression matches
   the current minute; gated by the operational toggles and the license.
+
+| `Workers.PipelineTestScheduler`
+| every minute
+| Enqueues an `execute` job for each enabled pipeline-test schedule whose
+  cron expression matches the current minute, unique per schedule for 50
+  seconds; the job runs the schedule's scope. Tick and job both do nothing
+  without the `scheduled_pipeline_tests` licence.
+
+| `Workers.TrustedRootsUpdateChecker`
+| daily (`23 3 * * *`)
+| Checks Mozilla's list of removed roots against the trust store when the
+  `:scheduled_trust_updates` gate is on and the installation's
+  `trusted_roots_check_interval` (off by default) has passed since the
+  last check (<<tls>>).
 
 | `Observatory.ScheduleWorker`, `PullWorker`, `RestartWorker`, `TestWorker`, `StuckRunCleanupWorker`
 | various
@@ -570,8 +586,8 @@ hold (`Consumer.hold_ms/1`) longer than the source's `max_hold_ms`: the
 `timeout_ms` times `Consumer.waves/2`, `ceil(batch_size / max_parallel)`
 (1 when `batch_size` is unset), and the settle margin (30 000 ms,
 `Validate.settle_margin_ms/0`). The message names the source's hold and
-the one asked for. A write that changes the source, its settings,
-`timeout_ms`, `batch_size` or `max_parallel` is checked.
+the one asked for. A write that changes the mode, the source, its settings,
+`timeout_ms`, `batch_size`, `poll_wait_ms` or `max_parallel` is checked.
 A pipeline that declares inputs must declare a json `message`, which the
 trigger's `inputs` may not set: `Declarations.bind/3` refuses a value
 for a name a pipeline does not declare, so every run would fail.
@@ -797,7 +813,8 @@ settle failed counts as retried whatever its run said, an ack included,
 due back when its hold lapses, counted from its receipt (the runner keeps
 its `received_at`): it was not deleted. A message task that
 crashes leaves its message unsettled, back when its hold lapses. The
-runner keeps of a message in flight only its id and `receive_count`.
+runner keeps of a message in flight its id, handle, `receive_count` and
+`received_at`, never its body.
 
 A receive whose answer was larger than the source's call reads fails
 `response_too_large` (`Proxy.ForwardCall` names it so), which

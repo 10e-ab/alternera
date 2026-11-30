@@ -53,8 +53,8 @@ error's `retry_after_ms`, beside the status 429 its `refuses:` declares; the pro
 `Runner.Error` carries it, and its `ErrorAnswer` turns it into a
 `Retry-After` header in whole seconds, rounded up. What a call came back
 with does not change the turns; the `Retry-After` of a 429 or 503 is read
-only by the Request step's own retry (`Pipelines.Guards.retry_after_ms/1`,
-the proxy's). A caller that dies, waiting or out, is dropped on its
+only by the Request step's own retry
+(`Plugin.Provisional.Outbound.retry_after_ms/2`, the SDK's). A caller that dies, waiting or out, is dropped on its
 `:DOWN`. Refusals are logged as one warning a second, with the count, and
 sent as `[:alternera_proxy, :pipelines, :throttle, :refused]`. A throttle
 with nothing out, nobody waiting and no start inside the window stops

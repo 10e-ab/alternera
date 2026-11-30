@@ -770,7 +770,7 @@ defmodule AlterneraProxy.Settings.Defaults do
   def max_pending_handshakes, do: proxy_setting(:max_pending_handshakes, 1_000)
 
   @doc "System-wide connection cap across all tenants"
-  def max_total_connections, do: proxy_setting(:max_total_connections, 10_000)
+  def max_total_connections, do: proxy_setting(:max_total_connections, 5_000)
 
   @doc "Per-IP connection limit — prevents a single client from consuming all capacity"
   # Fallback must match config.exs's `max_connections_per_ip` and stay well below

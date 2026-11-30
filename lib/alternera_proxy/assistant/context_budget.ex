@@ -112,7 +112,8 @@ defmodule AlterneraProxy.Assistant.ContextBudget do
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and
-    # validate_pipeline, 14 KB) are left to find_tools.
+    # validate_pipeline) are not offered to the assistant at all
+    # (`ToolScope.never_for_assistant/0`).
     # 22 and 23,000 on 2026-11-10: grep_pipelines and
     # find_pipeline_references in the core, which answer what a list and a
     # read of each pipeline did (`docs/PIPELINE_QUERY_RESEARCH.md`).

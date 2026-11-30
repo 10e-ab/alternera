@@ -230,7 +230,7 @@ replaces the tenant
 preference in that decision for its one request, and nothing more: the
 outbound set, the bridge control and the policy check below still apply,
 so an `http2` override on a tenant whose outbound set has no HTTP/2
-variant earns the same 403 the tenant setting would, and `:force_on`
+variant earns the same 502 the tenant setting would, and `:force_on`
 still bridges over an `http1` override. Without
 bridging the target is `http1` or `https1`; with it, `h2c` or `h2`. The
 scheme is the one the request will be dialled with
@@ -239,7 +239,7 @@ rewritten one, else the connection's or a reverse site's), not the
 connection's, so a step that turns an `https` dial into plain `http` is
 judged as `http1`; the H1→H2 bridge dials that same scheme
 (`do_forward_via_bridge/3`). A
-tenant that set the control to `:disabled` is refused with 403 before any
+tenant that set the control to `:disabled` is refused before any
 upstream is contacted, but only on the exchanges that would actually have
 bridged; plain HTTP/1.1 traffic for such a tenant is unaffected.
 Everything else reaches `BridgePolicy.check_outbound_policy/3`, which
@@ -1092,11 +1092,13 @@ every timeout is not reset; what it can hold is bounded by the cap.
 The connection idle timeout is 30 seconds, or the tenant's
 `read_timeout_ms` when that is larger, since a tenant configured for
 long-poll or sparse-SSE upstreams must not have its connection reaped at
-30 seconds mid-exchange. A holder stream has no per-stream response
-deadline of its own, so a matched pipeline's `timeout_ms` override reaches
-HTTP/2 traffic in two places only: the idle window of the request-body
-floor the codec arms for the streams it reads itself, and the bridge
-translator's idle guard when the stream bridges to HTTP/1.1. A pipeline's
+30 seconds mid-exchange. A holder stream's only per-stream response
+deadline is the head timer (`head_timer/4`: the tenant's `read_timeout_ms`,
+started when the client's request is complete), so a matched pipeline's
+`timeout_ms` override reaches HTTP/2 traffic in three places: that head
+timer, the idle window of the request-body floor the codec arms for the
+streams it reads itself, and the bridge translator's idle guard when the
+stream bridges to HTTP/1.1. A pipeline's
 `protocol_preference` override decides the bridge-or-holder question
 ahead of the auto-engage conditions in <<Bridging>>: `http1` bridges
 (the policy check inside the bridge still refuses an HTTP/1.1 atom the
@@ -1306,8 +1308,10 @@ A request with `Connection: upgrade`, `Upgrade: websocket` and the two
 `Sec-WebSocket-*` handshake headers goes through the pipelines and the mock
 match like any request (<<interception>>) and, if no mock answered it,
 leaves the pool path. `WebSocketUpgrade` re-validates the four RFC 6455
-preconditions
-(answering 400 before touching the upstream), then runs two protocol
+preconditions and refuses a handshake that declares a body (a
+`Transfer-Encoding`, or a `Content-Length` other than 0: the body would
+never be drained and its bytes would be relayed as frames), answering 400
+before touching the upstream, then runs two protocol
 gates: the tenant must allow `ws` or `wss` inbound for this transport, and
 its `allowed_outbound_protocols` must contain an HTTP/1.1 variant. The
 second is not redundant. `PathSelector` runs once per connection, before

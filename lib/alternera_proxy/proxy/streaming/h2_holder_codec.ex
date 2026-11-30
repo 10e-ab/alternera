@@ -7460,9 +7460,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  # A HEAD request, a 1xx, a 204 and a 304 carry no body.
+  # A HEAD request, a 1xx, a 204, a 205 and a 304 carry no body.
   defp answer_body?("HEAD", _status), do: false
-  defp answer_body?(_method, status) when status in 100..199 or status in [204, 304], do: false
+
+  defp answer_body?(_method, status) when status in 100..199 or status in [204, 205, 304],
+    do: false
+
   defp answer_body?(_method, _status), do: true
 
   # The `content-length` of a head the door builds for a mock or an answer:
@@ -10136,7 +10139,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # A secret reference the head holds could not be resolved
   # (`wire_request_headers/3`, which logged it): nothing was sent. Answered
   # at both H2 sites, the holder and the H2→H1 bridge, as the H1 pool
-  # answers it (`H1PoolForwarder.secret_reference_failure/4`): a 502 that
+  # answers it (`H1PoolForwarder.secret_reference_failure/5`): a 502 that
   # names the reference, never a value, recorded as the proxy's failure.
   # The upstream was never contacted, so no On error runs.
   defp refuse_secret_reference(

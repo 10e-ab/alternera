@@ -170,8 +170,8 @@ defmodule AlterneraProxy.SSL.CertificateHelper do
       File.write!(cert_file, cert_pem)
 
       # Get subject
-      {subject_output, _} =
-        OpenSSL.cmd([
+      subject_output =
+        openssl_output([
           "x509",
           "-in",
           cert_file,
@@ -184,8 +184,8 @@ defmodule AlterneraProxy.SSL.CertificateHelper do
       subject = parse_openssl_dn(subject_output)
 
       # Get issuer
-      {issuer_output, _} =
-        OpenSSL.cmd([
+      issuer_output =
+        openssl_output([
           "x509",
           "-in",
           cert_file,
@@ -198,8 +198,8 @@ defmodule AlterneraProxy.SSL.CertificateHelper do
       issuer = parse_openssl_dn(issuer_output)
 
       # Get validity dates
-      {dates_output, _} =
-        OpenSSL.cmd([
+      dates_output =
+        openssl_output([
           "x509",
           "-in",
           cert_file,
@@ -210,8 +210,8 @@ defmodule AlterneraProxy.SSL.CertificateHelper do
       {valid_from, valid_until} = parse_validity_dates(dates_output)
 
       # Get fingerprint
-      {fingerprint_output, _} =
-        OpenSSL.cmd([
+      fingerprint_output =
+        openssl_output([
           "x509",
           "-in",
           cert_file,
@@ -223,8 +223,8 @@ defmodule AlterneraProxy.SSL.CertificateHelper do
       fingerprint = parse_fingerprint(fingerprint_output)
 
       # Get serial number
-      {serial_output, _} =
-        OpenSSL.cmd([
+      serial_output =
+        openssl_output([
           "x509",
           "-in",
           cert_file,
@@ -343,6 +343,28 @@ defmodule AlterneraProxy.SSL.CertificateHelper do
   # Only the line ending goes, plus whatever sits between the label and the
   # first RDN — LibreSSL prints `subject= CN=…` with a space there, OpenSSL
   # does not.
+  # One `openssl x509` read of the metadata. A run that failed leaves the
+  # field empty, so it is logged: a timeout is logged by `OpenSSL.cmd/2`
+  # itself.
+  defp openssl_output(args) do
+    case OpenSSL.cmd(args) do
+      {output, 0} ->
+        output
+
+      {output, :timeout} ->
+        output
+
+      {output, status} ->
+        option = Enum.find(args, &(&1 in ~w(-subject -issuer -dates -fingerprint -serial)))
+
+        Logger.warning(
+          "openssl x509 #{option} exited with status #{status}; that certificate field is left empty"
+        )
+
+        output
+    end
+  end
+
   defp parse_openssl_dn(output) do
     output
     |> String.trim_trailing("\n")

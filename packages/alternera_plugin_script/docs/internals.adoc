@@ -138,7 +138,7 @@ otherwise), the top-level code run once with the body hidden
 and `each` called on it (`Lua.call_each/2`, nil dropping it): an element
 given as `{:text, text}` is decoded lazily from its own text
 (`decode_lazy/3`), so a record over 1 KiB builds only the levels the
-script reads, and a decoded term goes through `to_lua/2` as before. The
+script reads, and a decoded term goes through `to_lua/3` as before. The
 state goes back to the one after setup when `Lua.reset?/2` says so:
 after `@records_per_reset` (50) records or `@reset_bytes` (64 KiB) of
 their text, whichever comes first (`after_record/5`), as the streamed
@@ -816,8 +816,9 @@ front.
 with:
 
 * `max_heap_size` `%{size: limit, kill: true, error_logger: false,
-  include_shared_binaries: true}`. The limit is 16 words per byte of the
-  bodies the call gets (`req.body` and `res.body` together),
+  include_shared_binaries: true}`. The limit is 16 words per byte of what
+  the call takes in (`Sandbox.input_bytes/1`: `req.body` and `res.body`
+  together with its variables, step outputs, `input` and `context`),
   at least 16 Mi words (128 MiB on a 64-bit VM); a 1.8 MB body of 1,700
   objects of 30 fields, mapped by a script, peaks between 15 and 16 Mi
   words. A run per record on a body held in a file counts, in place of
@@ -847,8 +848,10 @@ and Luerl's `..` is `<<S1/binary, S2/binary>>`, which the VM can grow in
 place without a collection: measured, a doubling string sometimes ran
 past the limit into gigabytes, and the kill then waited for a copy of
 several seconds to finish. So the request process that started the call
-process, which waits for its result anyway, polls the call's heap and its
-binaries every 10 ms (`Sandbox.await/2`), killing it past the limit, and kills it at the
+process, which waits for its result anyway, has the call's heap and its
+binaries read every 10 ms by a short-lived process that sends back their
+sum, one reading at a time (`Sandbox.await/2`, `measure/1`), killing it
+past the limit, and kills it at the
 wall-clock deadline (`@timeout_ms`, 10 s, unless the step passes its
 time left). The binaries are the process's virtual binary heap
 (`Process.info/2` `:garbage_collection_info`, `bin_vheap_size` plus
@@ -889,8 +892,10 @@ byte against a limit of 128 bytes per byte. The cap is at least 32 bytes
 per body byte, so no body the codec holds is over it, and no input is
 exempted.
 
-The call process sets three globals (`Script.Lua.run/3`, from the
-`Script.Lua.env/0` `Plugins.Script` builds): `req` and `res` (nil on a
+The call process sets the script's globals (`env_state/4` in
+`Script.Lua.run/3`, from the `Script.Lua.env/0` `Plugins.Script`
+builds), beside `steps`, `input`, `context`, `err` and an empty
+`outputs`: `req` and `res` (nil on a
 request step), each an object table of `headers` (`Location.headers/1`:
 lower-case names, repeats joined), `body` (a Luerl string is an Erlang
 binary, so any bytes pass; nil when the body is not held), `content_type`
@@ -983,7 +988,8 @@ inside an object, with a `stream` line naming it), or a template
 returning each element as it is when there is none. In Full body mode,
 for a JSON object or array, it is a chunk that decodes the body into
 `local input = json.decode(res.body)`, rebuilds it into `local output`
-and returns `json.encode(output), res.content_type`, so a
+and returns `json.encode(output, { omit_nulls = "none", omit_empty =
+false })`, the options spelled out at their defaults, so a
 sample body comes back
 unchanged, built from its shape alone (key names, never values). An
 object is `obj(...)` with its keys in
@@ -996,8 +1002,8 @@ keys, first seen first; anything else is read as it is, and a body with
 no object to spell out is `return res.body`. `req`, `res`, `vars`,
 `body`, `input`, `output`, `payload`, `content_type` and the helpers'
 names (`xml` included) are reserved, so no generated local takes them.
-`from_json/2` answers `:error` for a body that is not a JSON object or
-array, or a script over the 64 KiB source limit; `from_body/2` then
+`json_starter/3` answers `:error` for a body that is not a JSON object or
+array, or a script over the 64 KiB source limit; `build/3` then
 tries `from_xml/2`. A body
 `Script.Xml.decode/1` parses gets a chunk that rebuilds its structure.
 `from_xml/2` first works out a shape for the root and, recursively, for
@@ -1037,8 +1043,8 @@ does not already start with it gets the first line
 `local body, content_type = req.body, req.content_type` (`res.` on a
 response step); compiled versions are deleted with their status rows and
 proxy-user pins to one cleared. An export of format 1 gets the same line
-on import (`ExportImport.Format.migrate/2`, now called by the importer;
-the format is 2).
+on import (`ExportImport.Format.migrate/2`, which the importer runs on a
+document older than the current format).
 
 The sample is the step's input: `Pipelines.Preview.step_input/4` runs
 the body phase of the steps before the Script step on the preview
