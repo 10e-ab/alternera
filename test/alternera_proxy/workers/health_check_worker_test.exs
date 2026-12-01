@@ -14,6 +14,7 @@ defmodule AlterneraProxy.Workers.HealthCheckWorkerTest do
   require Ash.Query
 
   alias AlterneraProxy.Accounts.Notification
+  alias AlterneraProxy.Monitoring.SystemNotifications
   alias AlterneraProxy.Workers.HealthCheckWorker
 
   defp system, do: AlterneraProxy.SystemActor.new()
@@ -201,9 +202,10 @@ defmodule AlterneraProxy.Workers.HealthCheckWorkerTest do
   end
 
   # The healthy path was already free; a sustained outage was not. An incident
-  # lasting hours paid a read and a write every five minutes to restate text
-  # nobody had seen change — in exactly the situation where the monitor should
-  # stay out of the way.
+  # lasting hours paid a write every five minutes to restate text nobody had
+  # seen change — in exactly the situation where the monitor should stay out
+  # of the way. One read a tick remains: whether the notification still
+  # stands, since another node may have resolved it.
   test "a dependency that stays DOWN is not rewritten every tick" do
     AlterneraProxy.Repo.query!("SELECT 1")
     HealthCheckWorker.run(result(database: "DOWN"))
@@ -214,11 +216,26 @@ defmodule AlterneraProxy.Workers.HealthCheckWorkerTest do
     HealthCheckWorker.run(result(database: "DOWN"))
     HealthCheckWorker.run(result(database: "DOWN"))
 
-    assert query_count() == before,
-           "an unchanged ongoing outage must not rewrite the notification"
+    assert query_count() == before + 2,
+           "an unchanged ongoing outage reads once a tick and must not rewrite the notification"
 
     # ...and the notification is still standing.
     assert notification(:database).severity == :error
+  end
+
+  # On a cluster another node that finds the dependency healthy resolves the
+  # shared notification. A node still seeing it DOWN, with the same message,
+  # must raise it again rather than trust its memory that it already did.
+  test "a notification another node resolved is raised again while still DOWN" do
+    assert :ok = HealthCheckWorker.run(result(proxy_listener: "DOWN"))
+    assert notification(:proxy_listener) != nil
+
+    assert :resolved = SystemNotifications.resolve("system:health:proxy_listener")
+
+    assert notification(:proxy_listener) == nil
+
+    assert :ok = HealthCheckWorker.run(result(proxy_listener: "DOWN"))
+    assert notification(:proxy_listener).severity == :error
   end
 
   test "a healthy run writes nothing" do

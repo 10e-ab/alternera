@@ -74,7 +74,10 @@ pinned to it (<<boot-and-supervision>>).
   other work standing), but skips
   itself unless the tenant's
   `cleanup_interval_hours` has elapsed since its last successful run, so
-  the hourly tick only sets the resolution. The Storage page's button and
+  the hourly tick only sets the resolution. As in
+  `PartitionCleanupWorker`, the tenant's interval needs the licensed
+  `:advanced_retention` feature; unlicensed, the cadence is the one-hour
+  default. The Storage page's button and
   the `trigger_data_cleanup` MCP tool enqueue the same job with
   `manual_trigger` (`DataCleanupWorker.manual_job/1`, unique only among
   incomplete jobs, so a finished cleanup never blocks the next click),

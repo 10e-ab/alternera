@@ -161,6 +161,35 @@ defmodule AlterneraProxy.Integration.DataCleanupTest do
       assert is_map(stats)
     end
 
+    # Cadence tuning is the licensed `:advanced_retention` feature, as in
+    # `PartitionCleanupWorker`. Two hours after the last cleanup a 6 h interval
+    # still skips; without the feature the default 1 h applies and it runs.
+    test "honours the tenant's interval only with :advanced_retention", %{tenant: tenant} do
+      {:ok, _stats} = DataCleanupWorker.perform(%Oban.Job{args: %{"tenant_id" => tenant.id}})
+
+      AlterneraProxy.Repo.query!(
+        "UPDATE cleanup_stats SET inserted_at = inserted_at - interval '2 hours' " <>
+          "WHERE tenant_id = $1",
+        [Ecto.UUID.dump!(tenant.id)]
+      )
+
+      job = %Oban.Job{args: %{"tenant_id" => tenant.id}}
+      assert DataCleanupWorker.perform(job) == :ok
+
+      features = Map.new(Application.get_env(:alternera_proxy, :features) || %{})
+
+      AlterneraProxy.Licensing.put_test_override(
+        :features,
+        Map.put(features, :advanced_retention, false)
+      )
+
+      try do
+        assert {:ok, _stats} = DataCleanupWorker.perform(job)
+      after
+        AlterneraProxy.Licensing.delete_test_override(:features)
+      end
+    end
+
     test "uses default interval when tenant has no interval configured" do
       # Create tenant without cleanup_interval_hours
       tenant =

@@ -108,7 +108,8 @@ carries no node identity, and the job is deduplicated cluster-wide, so:
 * a dependency that is down on node A is raised under the shared reference;
 * the next tick may execute on node B, where the same dependency is healthy;
 * node B's run resolves the row, and the banner shows it as recovered while
-  node A is still broken.
+  node A is still broken — until a tick lands on node A again, which checks
+  whether the row still stands and raises it again when it does not.
 
 The reverse also holds — a single sick node keeps raising a row that reads as
 though it were installation-wide. The `node` field in the notification's

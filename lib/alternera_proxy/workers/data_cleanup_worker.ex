@@ -280,8 +280,15 @@ defmodule AlterneraProxy.Workers.DataCleanupWorker do
   defp check_cleanup_interval(_tenant, true = _is_manual), do: :ok
 
   defp check_cleanup_interval(tenant, false = _is_manual) do
-    # Get the tenant's cleanup interval (default to 1 hour if not set)
-    interval_hours = tenant.cleanup_interval_hours || Defaults.cleanup_interval_hours()
+    # Cleanup-cadence tuning is the licensed `:advanced_retention` feature, as
+    # in `PartitionCleanupWorker`: without it the cadence is the default (1h),
+    # whatever the tenant has stored.
+    interval_hours =
+      if AlterneraProxy.Licensing.feature_enabled?(:advanced_retention) do
+        tenant.cleanup_interval_hours || Defaults.cleanup_interval_hours()
+      else
+        Defaults.cleanup_interval_hours()
+      end
 
     # Get the most recent successful cleanup for this tenant
     case get_last_successful_cleanup(tenant.id) do

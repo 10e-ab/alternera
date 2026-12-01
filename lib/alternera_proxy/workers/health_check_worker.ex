@@ -146,8 +146,16 @@ defmodule AlterneraProxy.Workers.HealthCheckWorker do
   # Returns the state to remember: whether a notification now stands, and the
   # rendered message so the next tick can tell whether anything an operator
   # reads has changed. An outage that persists for hours would otherwise pay a
-  # read and a write every five minutes to restate itself — the same churn
-  # `SocketMonitor` avoids with its own `last_message`.
+  # write every five minutes to restate itself — the churn `SocketMonitor`
+  # avoids with its own `last_message`.
+  #
+  # The memory is this node's, the notification the installation's: on a
+  # cluster another node that finds the dependency healthy resolves it (the
+  # healthy clause above), and a node that trusted its memory alone would then
+  # never raise it again while its message stayed the same. So an unchanged
+  # message still reads whether the notification stands, and writes when it
+  # does not: one read a tick while a dependency is unhealthy, none while it
+  # is healthy.
   #
   # A failed write remembers the PREVIOUS state, never the one it tried to
   # reach. Caching the intent instead would make the next tick's dedup guard
@@ -159,7 +167,7 @@ defmodule AlterneraProxy.Workers.HealthCheckWorker do
   defp notify(key, dependency, severity, streak, previous) do
     rendered = message(key, dependency, streak)
 
-    if rendered == message(previous) and raised?(previous, key) do
+    if rendered == message(previous) and raised?(previous, key) and notified?(key) do
       {true, rendered}
     else
       result =

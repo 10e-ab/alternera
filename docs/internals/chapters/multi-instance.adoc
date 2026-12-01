@@ -294,8 +294,10 @@ ring runs, every key is the node's own.
   clears it after A recovers, and a problem on A is seen only when a tick
   lands there. B's first tick after a restart is the exception: with nothing
   remembered it reads the reference and resolves an active notification
-  whoever raised it, and A, which remembers having raised that same message,
-  does not raise it again while its message is unchanged. A `DEGRADED`
+  whoever raised it. A's memory does not hide that: while a dependency is
+  unhealthy and its message unchanged, each of A's ticks reads whether the
+  notification still stands and raises it again when it does not, so the
+  gap lasts until A's next tick. A `DEGRADED`
   streak likewise counts only the ticks one node ran. Only `metadata.node`
   records who observed
   it, which is the difference between "the listener is down" and "the
