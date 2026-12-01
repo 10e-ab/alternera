@@ -160,6 +160,30 @@ defmodule AlterneraProxy.SystemTest.ProxyProbe do
     end
   end
 
+  @doc """
+  Why the resource-package tests cannot run, for a module's `skip` tag: a
+  reason when the proxy does not register the finance package (it is opt-in,
+  in `config/plugins.exs`), nil when it does, or when the node cannot be
+  reached or the call fails, in which case the tests run and find out over
+  REST. It runs as the module loads, outside any test, so it never fails.
+  """
+  def finance_skip do
+    with :ok <- available?(),
+         nil <- rpc(AlterneraProxy.Resources.Registry, :get, ["finance.vat_code"]) do
+      "the proxy does not register the finance resource package (config/plugins.exs)"
+    else
+      {:badrpc, reason} ->
+        Logger.warning(
+          "[ProxyProbe] could not ask the proxy for the finance package: #{inspect(reason)}"
+        )
+
+        nil
+
+      _registered_or_unreachable ->
+        nil
+    end
+  end
+
   @doc "Calls `module.function(args)` on the proxy node; fails the test on a bad RPC."
   def call!(module, function, args), do: rpc!(module, function, args)
 

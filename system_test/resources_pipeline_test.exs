@@ -20,7 +20,9 @@ defmodule AlterneraProxy.SystemTest.ResourcesPipelineTest do
 
   Prerequisites: a proxy with the finance package registered and migrated,
   a licence with `resources`, the System Test tenant and its key. Each row
-  seeds a VAT code of its own over REST and deletes it after.
+  seeds a VAT code of its own over REST and deletes it after. Against a
+  proxy without the finance package the file is skipped
+  (`ProxyProbe.finance_skip/0`).
 
   Run with: ./system_test/run_system_test.sh system_test/resources_pipeline_test.exs
   """
@@ -33,8 +35,11 @@ defmodule AlterneraProxy.SystemTest.ResourcesPipelineTest do
     parameterize: PipelineMatrix.rows(protocols: [:http1])
 
   alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
+  alias AlterneraProxy.SystemTest.ProxyProbe
 
   @moduletag :system_test
+
+  if reason = ProxyProbe.finance_skip(), do: @moduletag(skip: reason)
 
   @phoenix_port String.to_integer(System.get_env("PHOENIX_PORT", "4000"))
   @base_url System.get_env("API_BASE_URL", "http://localhost:#{@phoenix_port}")
