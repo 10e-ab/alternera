@@ -86,7 +86,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTabLiveTest do
 
     :ok = State.flush(trigger.id, ctx.tenant.id, failed_run(), 1, 0)
 
-    assert_eventually(fn -> has_element?(view, "#{row(trigger)} [data-outcome=failed]") end,
+    assert_eventually(
+      fn -> assert has_element?(view, "#{row(trigger)} [data-outcome=failed]") end,
       timeout: 5_000
     )
   end
@@ -97,7 +98,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTabLiveTest do
 
     trigger = trigger!(ctx, %{name: "made-elsewhere"})
 
-    assert_eventually(fn -> has_element?(view, row(trigger), "made-elsewhere") end,
+    assert_eventually(fn -> assert has_element?(view, row(trigger), "made-elsewhere") end,
       timeout: 5_000
     )
   end
@@ -300,7 +301,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTabLiveTest do
 
     :ok = State.flush(written.id, ctx.tenant.id, failed_run(), 1, 0)
 
-    assert_eventually(fn -> has_element?(view, "#{row(written)} [data-outcome=failed]") end,
+    assert_eventually(
+      fn -> assert has_element?(view, "#{row(written)} [data-outcome=failed]") end,
       timeout: 5_000
     )
 

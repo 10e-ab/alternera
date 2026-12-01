@@ -100,7 +100,7 @@ defmodule AlterneraProxy.Testing.AutoMockDispatchTest do
                  ctx.opted_in
                )
 
-      assert_eventually(fn -> not test_exists?(ctx) end)
+      assert_eventually(fn -> refute test_exists?(ctx) end)
     end
 
     test "ignores the header of a proxy user that is not opted in", ctx do
@@ -148,7 +148,7 @@ defmodule AlterneraProxy.Testing.AutoMockDispatchTest do
       assert :ok =
                AutoMockDispatch.dispatch(%{}, headers, ctx.tenant.id, nil, nil, ctx.opted_in)
 
-      assert_eventually(fn -> not test_exists?(ctx) end)
+      assert_eventually(fn -> refute test_exists?(ctx) end)
     end
   end
 

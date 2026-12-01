@@ -153,7 +153,7 @@ defmodule AlterneraProxy.Testing.PipelineProbeTest do
       assert {:ok, _pid} = PipelineProbe.kill_body_holder(budget)
       assert_receive {:DOWN, ^ref, :process, ^pid, :killed}
 
-      assert_eventually(fn -> PipelineProbe.held_bytes(budget).claims == 0 end)
+      wait_until(fn -> PipelineProbe.held_bytes(budget).claims == 0 end)
     end
 
     test "kill_body_holder/1 kills nobody when more than one process holds a claim" do
@@ -171,11 +171,12 @@ defmodule AlterneraProxy.Testing.PipelineProbeTest do
     end
   end
 
-  defp assert_eventually(fun, attempts \\ 50) do
+  # Polls a boolean; unlike TestHelpers.assert_eventually, which needs an assert.
+  defp wait_until(fun, attempts \\ 50) do
     cond do
       fun.() -> :ok
       attempts == 0 -> flunk("condition not met")
-      true -> Process.sleep(10) && assert_eventually(fun, attempts - 1)
+      true -> Process.sleep(10) && wait_until(fun, attempts - 1)
     end
   end
 end

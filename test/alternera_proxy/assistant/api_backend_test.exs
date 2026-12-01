@@ -680,7 +680,7 @@ defmodule AlterneraProxy.Assistant.ApiBackendTest do
       await_turn()
 
       # An empty answer is no suggestion; the first one is gone.
-      assert_eventually(fn -> length(FakeModelApi.requests(fake)) == 4 end)
+      assert_eventually(fn -> assert length(FakeModelApi.requests(fake)) == 4 end)
       refute_receive {:assistant, _, {:suggestion, _}}, 200
       assert {:ok, %{suggestion: nil}} = ConversationServer.attach(server, self())
     end
