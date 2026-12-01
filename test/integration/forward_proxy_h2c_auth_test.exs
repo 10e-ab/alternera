@@ -147,7 +147,10 @@ defmodule AlterneraProxy.Integration.ForwardProxyH2cAuthTest do
     on_exit(&ConnectionAdmission.reset_unauthenticated_counts/0)
 
     sock = connect!(ctx.port)
-    assert_eventually(fn -> ConnectionAdmission.unauthenticated_connection_count() == 1 end)
+
+    assert_eventually(fn ->
+      assert ConnectionAdmission.unauthenticated_connection_count() == 1
+    end)
 
     send_h2_request!(sock, ctx.origin.port, basic(ctx.username, ctx.password))
     assert recv_h2_status(sock) == {:ok, "200"}

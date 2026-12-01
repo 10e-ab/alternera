@@ -37,17 +37,17 @@ defmodule AlterneraProxy.Proxy.WebSocketMessageBufferTenantRowsTest do
 
     assert_eventually(
       fn ->
-        TrafficRepo.one(
-          from(m in "websocket_messages",
-            where: m.tenant_id == type(^tenant_id, :binary_id),
-            select: count()
-          )
-        ) == 3
+        assert TrafficRepo.one(
+                 from(m in "websocket_messages",
+                   where: m.tenant_id == type(^tenant_id, :binary_id),
+                   select: count()
+                 )
+               ) == 3
       end,
       timeout: 5_000
     )
 
-    assert_eventually(fn -> tenant_rows(tenant_id) == 0 end, timeout: 2_000)
+    assert_eventually(fn -> assert tenant_rows(tenant_id) == 0 end, timeout: 2_000)
   end
 
   defp tenant_rows(tenant_id) do

@@ -202,7 +202,7 @@ defmodule AlterneraProxy.Integration.ReverseProxyGatingTest do
       close_client(first)
 
       # The slot comes back with the connection.
-      assert_eventually(fn -> request_status(ctx.http_port, capped_host) == 200 end)
+      assert_eventually(fn -> assert request_status(ctx.http_port, capped_host) == 200 end)
     end
   end
 

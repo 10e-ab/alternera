@@ -8,7 +8,11 @@ defmodule AlterneraProxy.Proxy.WebSocketRecorderManualPauseTest do
   The HTTP path has an equivalent test in
   `test/integration/reverse_proxy_recording_test.exs`.
   """
-  use AlterneraProxy.DataCase, async: true
+  # async: false — the rows are written by the named WebSocketMessageBuffer,
+  # which reaches the test's data only in shared sandbox mode. Run async, no
+  # row ever lands, so "paused → 0 rows" holds vacuously and "resumed → 1 row"
+  # times out.
+  use AlterneraProxy.DataCase, async: false
 
   @moduletag :use_traffic_repo
 
@@ -58,7 +62,7 @@ defmodule AlterneraProxy.Proxy.WebSocketRecorderManualPauseTest do
     :ok = WebSocketRecorder.record_message(ctx, :client_to_server, :text, "resumed-msg")
 
     assert_eventually(
-      fn -> message_count(db_id) == 1 end,
+      fn -> assert message_count(db_id) == 1 end,
       timeout: 5_000
     )
   end

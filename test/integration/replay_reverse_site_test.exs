@@ -86,21 +86,21 @@ defmodule AlterneraProxy.Integration.ReplayReverseSiteTest do
     {result, trace_id} = replay(ctx)
 
     assert {:ok, %{status: 200, body: "answered"}} = result
-    assert_eventually(fn -> recorded(trace_id) == [["reverse"]] end)
+    assert_eventually(fn -> assert recorded(trace_id) == [["reverse"]] end)
   end
 
   test "a url that names the site's own port still goes to the door", ctx do
     {result, trace_id} = replay(ctx, %{url: "http://#{ctx.host}:#{ctx.http_port}/parts/1"})
 
     assert {:ok, %{status: 200}} = result
-    assert_eventually(fn -> recorded(trace_id) == [["reverse"]] end)
+    assert_eventually(fn -> assert recorded(trace_id) == [["reverse"]] end)
   end
 
   test "a forward exchange to the same host stays at the forward door", ctx do
     {result, trace_id} = replay(ctx, %{direction: :forward})
 
     assert {:ok, %{status: 200}} = result
-    assert_eventually(fn -> recorded(trace_id) == [["forward"]] end)
+    assert_eventually(fn -> assert recorded(trace_id) == [["forward"]] end)
   end
 
   describe "a new request" do

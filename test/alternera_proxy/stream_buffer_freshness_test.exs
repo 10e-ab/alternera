@@ -60,12 +60,12 @@ defmodule AlterneraProxy.StreamBufferFreshnessTest do
       # Both rows land in the DB — recording is never affected by the gate.
       assert_eventually(
         fn ->
-          TrafficRepo.one(
-            from(m in "websocket_messages",
-              where: m.tenant_id == type(^tenant_id, :binary_id),
-              select: count()
-            )
-          ) == 2
+          assert TrafficRepo.one(
+                   from(m in "websocket_messages",
+                     where: m.tenant_id == type(^tenant_id, :binary_id),
+                     select: count()
+                   )
+                 ) == 2
         end,
         timeout: 5_000
       )

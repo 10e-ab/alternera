@@ -17,6 +17,14 @@ defmodule AlterneraProxy.TestHelpers do
   The function succeeds as soon as the assertion passes, making tests faster
   than using a fixed sleep duration.
 
+  The function must assert: only a raised `ExUnit.AssertionError` or
+  `MatchError` is retried, and any return value, `false` included, counts as
+  success. `fn -> count() == 1 end` passes at once whatever `count()` is;
+  write `fn -> assert count() == 1 end`. A `false` return cannot be treated
+  as failure because a passing `refute` returns `false`.
+  `AlterneraProxy.Suite.AssertEventuallyBodiesTest` fails on a body that
+  never asserts.
+
   ## Options
 
   - `timeout` - Maximum total time to wait in milliseconds (default: 3000)

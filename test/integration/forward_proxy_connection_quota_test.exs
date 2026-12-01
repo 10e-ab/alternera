@@ -152,7 +152,7 @@ defmodule AlterneraProxy.Integration.ForwardProxyConnectionQuotaTest do
       # Ending the session releases the slot.
       :gen_tcp.close(upstream)
       :gen_tcp.close(first)
-      assert_eventually(fn -> slots_in_use(ctx.tenant) == 0 end)
+      assert_eventually(fn -> assert slots_in_use(ctx.tenant) == 0 end)
 
       :gen_tcp.close(second)
     end

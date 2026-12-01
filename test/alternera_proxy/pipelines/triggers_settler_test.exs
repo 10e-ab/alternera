@@ -82,7 +82,7 @@ defmodule AlterneraProxy.Pipelines.TriggersSettlerTest do
     Settler.hold(ctx.settler, ctx.opened, [short], at, at + 3_000)
     send(ctx.settler, :beat)
 
-    assert_eventually(fn -> {:extend, 2} in MemorySource.calls(ctx.queue) end)
+    wait_until(fn -> {:extend, 2} in MemorySource.calls(ctx.queue) end)
 
     [long_id, short_id] = Enum.map([long, short], &(&1 |> String.split("/") |> hd()))
     now = System.monotonic_time(:millisecond)
@@ -142,11 +142,12 @@ defmodule AlterneraProxy.Pipelines.TriggersSettlerTest do
     end
   end
 
-  defp assert_eventually(check, tries \\ 100) do
+  # Polls a boolean; unlike TestHelpers.assert_eventually, which needs an assert.
+  defp wait_until(check, tries \\ 100) do
     cond do
       check.() -> :ok
       tries == 0 -> flunk("never got there")
-      true -> Process.sleep(10) && assert_eventually(check, tries - 1)
+      true -> Process.sleep(10) && wait_until(check, tries - 1)
     end
   end
 end

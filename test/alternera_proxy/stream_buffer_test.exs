@@ -198,10 +198,10 @@ defmodule AlterneraProxy.StreamBufferTest do
       :ok = StreamBuffer.subscribe([:http_exchanges], self())
 
       StreamBuffer.update_pause_state(self(), :http_exchanges, true)
-      assert_eventually(fn -> not StreamBuffer.watched?(:http_exchanges) end)
+      assert_eventually(fn -> refute StreamBuffer.watched?(:http_exchanges) end)
 
       StreamBuffer.update_pause_state(self(), :http_exchanges, false)
-      assert_eventually(fn -> StreamBuffer.watched?(:http_exchanges) end)
+      assert_eventually(fn -> assert StreamBuffer.watched?(:http_exchanges) end)
     end
 
     test "a tab switch moves the watch to the new tab's streams" do
@@ -209,7 +209,7 @@ defmodule AlterneraProxy.StreamBufferTest do
 
       StreamBuffer.update_active_streams(self(), [:websocket_messages])
 
-      assert_eventually(fn -> not StreamBuffer.watched?(:http_exchanges) end)
+      assert_eventually(fn -> refute StreamBuffer.watched?(:http_exchanges) end)
       assert StreamBuffer.watched?(:websocket_messages)
     end
 
@@ -218,7 +218,7 @@ defmodule AlterneraProxy.StreamBufferTest do
 
       StreamBuffer.unsubscribe(self())
 
-      assert_eventually(fn -> not StreamBuffer.watched?(:http_exchanges) end)
+      assert_eventually(fn -> refute StreamBuffer.watched?(:http_exchanges) end)
     end
 
     test "a subscriber that dies unwatches, unless another is still there" do
@@ -236,7 +236,7 @@ defmodule AlterneraProxy.StreamBufferTest do
       assert StreamBuffer.watched?(:http_exchanges)
 
       Process.exit(second, :kill)
-      assert_eventually(fn -> not StreamBuffer.watched?(:http_exchanges) end)
+      assert_eventually(fn -> refute StreamBuffer.watched?(:http_exchanges) end)
     end
 
     test "one instance's subscribers do not open the gate of another" do

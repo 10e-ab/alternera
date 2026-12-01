@@ -33,7 +33,7 @@ defmodule AlterneraProxy.Proxy.WebSocketRecorderUntrackedSessionTest do
     :ok = WebSocketRecorder.record_message(ctx, :client_to_server, :text, "hello untracked")
 
     assert_eventually(
-      fn -> message_count(db_id) == 1 end,
+      fn -> assert message_count(db_id) == 1 end,
       timeout: 5_000
     )
   end
@@ -92,7 +92,7 @@ defmodule AlterneraProxy.Proxy.WebSocketRecorderUntrackedSessionTest do
             )
           )
 
-        seqs == [1, 2, 3]
+        assert seqs == [1, 2, 3]
       end,
       timeout: 5_000
     )
@@ -128,7 +128,7 @@ defmodule AlterneraProxy.Proxy.WebSocketRecorderUntrackedSessionTest do
             )
           )
 
-        row == "pmd_inflate_error:server_to_client"
+        assert row == "pmd_inflate_error:server_to_client"
       end,
       timeout: 5_000
     )
