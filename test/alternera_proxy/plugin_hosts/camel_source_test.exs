@@ -258,7 +258,7 @@ defmodule AlterneraProxy.PluginHosts.CamelSourceTest do
         assert [{_, :ok}, {_, :ok}, {_, :ok}] =
                  Contract.settle(Source, session, [
                    {one.handle, :ack},
-                   {two.handle, :reject},
+                   {two.handle, {:reject, 60_000}},
                    {three.handle, {:retry, 300}}
                  ])
 
@@ -268,7 +268,8 @@ defmodule AlterneraProxy.PluginHosts.CamelSourceTest do
         assert again.receive_count == 2
         assert again.attributes["rabbitmq.redelivered"] == "true"
 
-        # The reject went to the dead-letter queue.
+        # The reject went to the dead-letter queue at once: RabbitMQ never
+        # brings a rejected message back, so its delay is not waited.
         assert ["m2"] = get(ctx.queue <> ".dlq")
 
         # A handle settled once is gone.
@@ -491,6 +492,24 @@ defmodule AlterneraProxy.PluginHosts.CamelSourceTest do
         :ok = Contract.close(Source, session, :test)
       end
 
+      # (No comma in the name: it is in the tmp_dir the host loads routes from.)
+      test "another consumer's reject waits its delay before the file is read again", ctx do
+        File.write!(Path.join(ctx.inbox, "d.txt"), "file d")
+        {:ok, session} = open(ctx, "files")
+        assert [d] = receive_all(session, 1, 5_000)
+        asked = System.monotonic_time(:millisecond)
+
+        assert [{_, :ok}] = Contract.settle(Source, session, [{d.handle, {:reject, 1_500}}])
+
+        # The route has no onException: the failed exchange leaves the file,
+        # which the consumer (delay=100) reads again, but only after the delay.
+        assert [%{body: "file d"} = again] = receive_all(session, 1, 5_000)
+        assert System.monotonic_time(:millisecond) - asked >= 1_500
+
+        assert [{_, :ok}] = Contract.settle(Source, session, [{again.handle, :ack}])
+        :ok = Contract.close(Source, session, :test)
+      end
+
       test "another consumer's delivery given back is not taken for done", ctx do
         File.write!(Path.join(ctx.inbox, "c.txt"), "file c")
         {:ok, session} = open(ctx, "files")
@@ -678,9 +697,11 @@ defmodule AlterneraProxy.PluginHosts.CamelSourceTest do
     assert get(ctx.queue) == []
   end
 
-  # A reject is settled as a retry after a backoff (`Verdict.settle_as/4`):
-  # the queue's own redrive moves a message that keeps coming back.
-  test "a pushing source's message whose run fails with a 4xx is rejected and comes back", ctx do
+  # Camel settles a reject itself (`settles_reject`), so the runner hands
+  # it the reject, not a retry (`Verdict.settle_as/4`): RabbitMQ sends the
+  # message to the queue's dead-letter exchange at once.
+  test "a pushing source's message whose run fails with a 4xx is rejected to the dead-letter queue",
+       ctx do
     publish(ctx.queue, 1..1)
 
     trigger =
@@ -692,10 +713,21 @@ defmodule AlterneraProxy.PluginHosts.CamelSourceTest do
         }
       ])
 
-    run_until(trigger, fn state -> state.rejected >= 2 end)
+    {:ok, pid} = Runner.start_link({trigger, 2})
+    assert wait_until(fn -> state(trigger.id).rejected == 1 end, 30_000)
+    assert wait_until(fn -> get(ctx.queue <> ".dlq") == ["m1"] end, 10_000)
+
+    # It does not come back: a retry would run it again within the
+    # reject's one-second floor.
+    Process.sleep(2_000)
+    ref = Process.monitor(pid)
+    Runner.stop(pid)
+    assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 30_000
+
     state = state(trigger.id)
-    assert state.acked == 0
-    assert [%{"message_id" => "m1", "verdict" => "reject"} | _] = state.last_runs
+    assert {state.received, state.acked, state.retried, state.rejected} == {1, 0, 0, 1}
+    assert [%{"message_id" => "m1", "verdict" => "reject"}] = state.last_runs
+    assert get(ctx.queue) == []
   end
 
   defp consumer!(ctx, steps) do

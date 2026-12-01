@@ -2983,8 +2983,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
 
   defp saved_elsewhere?(state, fresh, id, meta) do
     to_string(id) == to_string(state.pipeline.id) and meta.origin != self() and
-      later?(fresh.pipeline, state.pipeline) and not (fresh.draft && fresh.draft.dirty?)
+      later?(fresh.pipeline, state.pipeline) and not unsaved_draft?(fresh.draft)
   end
+
+  # No draft (nil), one that did not answer (`:busy`) and one with nothing
+  # unsaved all let the flow say a save was made elsewhere.
+  defp unsaved_draft?(%{dirty?: true}), do: true
+  defp unsaved_draft?(_draft), do: false
 
   defp later?(%{updated_at: %DateTime{} = fresh}, %{updated_at: %DateTime{} = drawn}),
     do: DateTime.compare(fresh, drawn) == :gt

@@ -11,10 +11,16 @@ defmodule AlterneraProxy.Resources.Finance.UI.OverviewPage do
   require Logger
 
   alias AlterneraProxy.Resources.Finance.Currency
+  alias AlterneraProxy.Resources.Finance.ExchangeRate
   alias AlterneraProxy.Resources.Finance.UnitOfMeasure
   alias AlterneraProxy.Resources.Finance.VatCode
 
-  @counted [{Currency, "Currencies"}, {VatCode, "VAT codes"}, {UnitOfMeasure, "Units of measure"}]
+  @counted [
+    {Currency, "Currencies"},
+    {ExchangeRate, "Exchange rates"},
+    {VatCode, "VAT codes"},
+    {UnitOfMeasure, "Units of measure"}
+  ]
 
   @impl true
   def update(assigns, socket) do
@@ -63,7 +69,7 @@ defmodule AlterneraProxy.Resources.Finance.UI.OverviewPage do
   def render(assigns) do
     ~H"""
     <div id={@id} class="space-y-4">
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <.card :for={{label, count} <- @counts} id={@prefix <> "count-" <> slug(label)}>
           <div class="text-xs text-gray-500 dark:text-gray-400">{label}</div>
           <div class="text-2xl font-semibold text-gray-900 dark:text-gray-100" data-count>

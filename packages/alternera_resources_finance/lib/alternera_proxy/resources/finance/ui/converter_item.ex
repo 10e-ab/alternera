@@ -64,7 +64,7 @@ defmodule AlterneraProxy.Resources.Finance.UI.ConverterItem do
           for to <- units,
               to.id != from.id,
               {:ok, result} <- [Convert.convert(amount, from, to)],
-              do: %{code: to.code, name: to.name, result: Convert.show(result)}
+              do: %{code: to.code, name: to.name, result: Convert.show_result(result)}
 
         {_from, _not_a_number} ->
           :invalid

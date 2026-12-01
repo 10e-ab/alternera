@@ -157,7 +157,8 @@ lists the VAT codes of one country at a time.
 [**Resources**](app:/resources) or from a unit's **Convert** in the By
 base unit view, opens in the Workbench, where it stays open beside the
 page you are on. Type an amount and pick a unit: it shows the amount in
-every other unit of the same base unit as you type, and comes back as
+every other unit of the same base unit as you type, to twelve significant
+digits (never fewer than the whole number has), and comes back as
 you left it after a reload. **Reload** reads the units again after you
 change them. It needs the Workbench on.
 

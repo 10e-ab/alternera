@@ -927,8 +927,8 @@ message drops it. The conversation's own backend writes it, with the
 conversation's model, in one more request per answer without tools: an
 API backend in one call, the coding agent in a short run of its own
 (a few seconds, counted in its usage). The request carries the end of
-the conversation: what you and the assistant said, up to 8,000
-characters, without the tools' results. Only an answer you are looking
+the conversation: what you and the assistant said since the last
+**Clear context**, up to 8,000 characters, without the tools' results. Only an answer you are looking
 at gets one: with the sidebar closed nothing is asked, nor after an
 answer that was stopped or failed. Each backend has its own switch,
 **Suggest what to say next**, on by default: the installation's on the

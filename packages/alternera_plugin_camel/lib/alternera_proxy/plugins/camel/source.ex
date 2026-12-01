@@ -177,7 +177,11 @@ defmodule AlterneraProxy.Plugins.Camel.Source do
       max_batch: @max_batch,
       max_wait_ms: @max_wait_ms,
       max_hold_ms: @max_hold_ms,
-      extend_hold: true
+      extend_hold: true,
+      # The host settles a reject itself: RabbitMQ's to the queue's
+      # dead-letter exchange at once, any other consumer's as a failed
+      # exchange once the reject's delay is over (it would read it again).
+      settles_reject: true
     }
 
   @impl true
@@ -507,6 +511,7 @@ defmodule AlterneraProxy.Plugins.Camel.Source do
       Enum.map(verdicts, fn
         {handle, :ack} -> %{"handle" => handle, "verdict" => "ack"}
         {handle, :reject} -> %{"handle" => handle, "verdict" => "reject"}
+        {handle, {:reject, ms}} -> %{"handle" => handle, "verdict" => "reject", "delay_ms" => ms}
         {handle, {:retry, ms}} -> %{"handle" => handle, "verdict" => "retry", "delay_ms" => ms}
       end)
 

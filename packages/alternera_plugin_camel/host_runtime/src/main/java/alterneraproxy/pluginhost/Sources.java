@@ -551,8 +551,10 @@ final class Sources {
     record Verdict(String handle, String verdict, long ms) {}
 
     /**
-     * Settles each handle: {@code ack}, {@code reject} or {@code retry}
-     * (kept for {@code ms}, then requeued). Answers each handle with null
+     * Settles each handle: {@code ack}, {@code reject} (kept for {@code ms}
+     * first when its consumer would read a failed one again: {@link
+     * SourceKind#rejectWaits}) or {@code retry} (kept for {@code ms}, then
+     * requeued). Answers each handle with null
      * (settled) or why not: {@code gone} when the source no longer holds it
      * (its hold lapsed, its session closed, the broker took it back), {@code
      * broker_failure} when the broker refused the settle.
@@ -567,7 +569,7 @@ final class Sources {
                 source.lastCall = System.currentTimeMillis();
                 parked = source.held.remove(verdict.handle());
                 // Kept for its delay only while a settle can still reach the broker.
-                if (parked != null && verdict.verdict().equals("retry") && parked.alive()) source.retrying.add(parked);
+                if (parked != null && waits(parked, verdict) && parked.alive()) source.retrying.add(parked);
             } finally {
                 source.lock.unlock();
             }
@@ -589,17 +591,14 @@ final class Sources {
                     parked.complete();
                 }
                 case "reject" -> {
-                    parked.kind.reject(parked.exchange);
-                    parked.complete();
-                }
-                case "retry" -> {
-                    try {
-                        timer.schedule(() -> retry(source, parked), Math.max(verdict.ms(), 0), TimeUnit.MILLISECONDS);
-                    } catch (RuntimeException e) {
-                        forget(source, parked);
-                        throw e;
+                    if (waits(parked, verdict)) {
+                        later(source, parked, verdict.ms(), () -> rejectLater(source, parked));
+                    } else {
+                        parked.kind.reject(parked.exchange);
+                        parked.complete();
                     }
                 }
+                case "retry" -> later(source, parked, verdict.ms(), () -> retry(source, parked));
                 default -> throw new IllegalArgumentException("unknown verdict " + verdict.verdict());
             }
             return null;
@@ -611,6 +610,25 @@ final class Sources {
             System.err.println("plugin host: source " + source.name + " could not " + verdict.verdict() + " "
                     + verdict.handle() + ": " + message);
             return Map.of("type", "broker_failure", "message", message);
+        }
+    }
+
+    // Whether a settle keeps the delivery for its delay: a retry always, a
+    // reject when its consumer would bring a failed one back.
+    private static boolean waits(Parked parked, Verdict verdict) {
+        return switch (verdict.verdict()) {
+            case "retry" -> true;
+            case "reject" -> parked.kind.rejectWaits() && verdict.ms() > 0;
+            default -> false;
+        };
+    }
+
+    private void later(Source source, Parked parked, long ms, Runnable settle) {
+        try {
+            timer.schedule(settle, Math.max(ms, 0), TimeUnit.MILLISECONDS);
+        } catch (RuntimeException e) {
+            forget(source, parked);
+            throw e;
         }
     }
 
@@ -632,6 +650,24 @@ final class Sources {
             source.lock.unlock();
         }
         requeue(source, parked, "retry");
+    }
+
+    private void rejectLater(Source source, Parked parked) {
+        source.lock.lock();
+        try {
+            // A close gave it back meanwhile.
+            if (!source.retrying.remove(parked)) return;
+        } finally {
+            source.lock.unlock();
+        }
+        try {
+            if (parked.alive()) parked.kind.reject(parked.exchange);
+        } catch (Exception e) {
+            System.err.println("plugin host: source " + source.name + " could not reject a delivery after its delay: "
+                    + CamelRuntime.rootCause(e));
+        } finally {
+            parked.complete();
+        }
     }
 
     /**

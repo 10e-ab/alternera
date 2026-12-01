@@ -267,7 +267,10 @@ A message that comes back waits the run's `Retry-After` when it gave one,
 else the trigger's retry time, doubled on each delivery up to its cap. A
 rejected message comes back too, after the retry time alone and never
 sooner than a second, and the queue's own dead-letter settings move it
-once it has come back often enough. A 401 or 403 retries: fix the
+once it has come back often enough. A Camel source is the exception: it
+settles a reject itself, as the Camel plugin's page says (RabbitMQ at
+once; a consumer that would read the message again, such as a file
+consumer, after the same retry time). A 401 or 403 retries: fix the
 credential, and the messages are still there. A Fail step's status is the
 answer, so a pipeline decides with a Fail step: 422 to reject a message,
 503 to try it again. A failed step's own status is the answer too: a

@@ -759,16 +759,17 @@ defmodule AlterneraProxy.Mcp.ResourceTools do
   defp explain({:referenced, referenced}, _args) do
     {:warning,
      "restricted: still referenced by " <>
-       Enum.map_join(referenced, "; ", fn %{name: name, label: label, keys: keys} ->
-         "#{label} (#{name}): #{Enum.map_join(keys, ", ", &to_string/1)}"
+       Enum.map_join(referenced, "; ", fn %{name: name, label: label, keys: keys} = ref ->
+         more = if Map.get(ref, :more?, false), do: " and more", else: ""
+         "#{label} (#{name}): #{Enum.map_join(keys, ", ", &to_string/1)}#{more}"
        end)}
   end
 
   defp explain(%{class: :forbidden}, _args),
     do: {:warning, "forbidden: you may not do this to these records"}
 
-  defp explain(error, _args) do
-    errors = Records.field_errors(error)
+  defp explain(error, args) do
+    errors = Records.field_errors(error, resource_module(args))
 
     text =
       Enum.map_join(errors, "; ", fn
@@ -779,5 +780,14 @@ defmodule AlterneraProxy.Mcp.ResourceTools do
     if match?(%{class: :invalid}, error),
       do: {:warning, "invalid: " <> text},
       else: {:error, "error: " <> text}
+  end
+
+  # The resource module a tool call names, so a field error can say what a
+  # format is (`Records.field_errors/2`).
+  defp resource_module(args) do
+    case is_binary(args[:resource]) && Registry.get(args[:resource]) do
+      %{module: module} -> module
+      _ -> nil
+    end
   end
 end

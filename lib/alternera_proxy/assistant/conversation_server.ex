@@ -74,7 +74,8 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   When a turn ends with an answer (not stopped, not failed), nothing is
   queued and a sidebar is attached, a task asks the conversation's backend
   for the message the user would likely send next, from the last
-  `@suggestion_rows` rows of what they and the assistant said; only when
+  `@suggestion_rows` rows of what they and the assistant said since the
+  last Clear context; only when
   `Completion.next_message_available?/2` (the backend's `"suggest_next"`
   switch on, the backend still offered to the user). Its answer is kept only
   while it still belongs: no turn has started since, and it is that last
@@ -1687,15 +1688,20 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
     end
   end
 
+  # The last `@suggestion_rows` rows of what the user and the assistant
+  # said, oldest first, after the newest Clear context: what came before it
+  # the agent no longer knows, and the user has moved on from it.
   defp last_rows(conversation_id) do
     Message
-    |> Ash.Query.filter(conversation_id == ^conversation_id and kind in [:user, :assistant])
+    |> Ash.Query.filter(
+      conversation_id == ^conversation_id and kind in [:user, :assistant, :context_cleared]
+    )
     |> Ash.Query.sort(seq: :desc)
     |> Ash.Query.limit(@suggestion_rows)
     |> Ash.read(actor: SystemActor.new())
     |> case do
       {:ok, rows} ->
-        {:ok, Enum.reverse(rows)}
+        {:ok, rows |> Enum.take_while(&(&1.kind != :context_cleared)) |> Enum.reverse()}
 
       {:error, error} ->
         Logger.error(

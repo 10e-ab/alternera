@@ -500,7 +500,7 @@ defmodule AlterneraProxy.Plugins.PluginHost do
           {:error,
            {:invalid,
             error
-            |> ResourceRecords.field_errors()
+            |> ResourceRecords.field_errors(entry.module)
             |> Enum.map_join("; ", fn
               %{field: nil, message: message} -> message
               %{field: field, message: message} -> "#{field}: #{message}"

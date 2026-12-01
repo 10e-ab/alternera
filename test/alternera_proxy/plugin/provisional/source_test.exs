@@ -221,7 +221,15 @@ defmodule AlterneraProxy.Plugin.Provisional.SourceTest do
 
   describe "the wrappers" do
     test "capabilities are checked" do
-      assert {:ok, %{max_hold_ms: 60_000}} = Source.capabilities(Broken, %{})
+      assert {:ok, %{max_hold_ms: 60_000, settles_reject: false}} =
+               Source.capabilities(Broken, %{})
+
+      # Only a literal true settles rejects at the source.
+      put(:capabilities, %{max_batch: 1, max_wait_ms: 1, max_hold_ms: 1, settles_reject: true})
+      assert {:ok, %{settles_reject: true}} = Source.capabilities(Broken, %{})
+      put(:capabilities, %{max_batch: 1, max_wait_ms: 1, max_hold_ms: 1, settles_reject: "yes"})
+      assert {:ok, %{settles_reject: false}} = Source.capabilities(Broken, %{})
+
       put(:capabilities, %{max_batch: 0, max_wait_ms: 1, max_hold_ms: 1})
 
       log =

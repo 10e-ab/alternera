@@ -71,7 +71,9 @@ defmodule AlterneraProxy.Plugin.Provisional.Source do
   proxy but plain data, since it is kept in the runner's state and crosses
   processes. A verdict is `:ack` (done with it), `{:retry, delay_ms}`
   (deliver it again, not before the delay) or `:reject` (it cannot be
-  processed).
+  processed). A source whose capabilities say `settles_reject` is asked
+  `{:reject, delay_ms}` instead: a reject, which waits the delay first
+  only where the broker would deliver a rejected message again.
 
   ## Keeping a hold alive
 
@@ -107,7 +109,7 @@ defmodule AlterneraProxy.Plugin.Provisional.Source do
           required(:sent_at) => DateTime.t() | nil
         }
 
-  @type verdict :: :ack | {:retry, non_neg_integer()} | :reject
+  @type verdict :: :ack | {:retry, non_neg_integer()} | :reject | {:reject, non_neg_integer()}
 
   @typedoc """
   What a source can do: the most messages one `receive/4` brings
@@ -120,12 +122,22 @@ defmodule AlterneraProxy.Plugin.Provisional.Source do
   `extend_hold` is optional, `false` when absent: `true` says `extend/2`
   can lengthen a hold (see "Keeping a hold alive"). `capabilities/2` keeps
   it `true` only when the source exports `extend/2`.
+
+  `settles_reject` is optional, `false` when absent: `true` says the source
+  settles a `:reject` at its broker (a RabbitMQ reject to the queue's
+  dead-letter exchange, a Camel consumer's failed exchange), so the
+  proxy hands it the reject as `{:reject, delay_ms}`: where a rejected
+  message would come back (a Camel file consumer reads a failed exchange
+  again), the source waits the delay before it settles. Without it a
+  reject is settled as a retry and the queue's own redrive policy moves a
+  message that keeps coming back.
   """
   @type capabilities :: %{
           required(:max_batch) => pos_integer(),
           required(:max_wait_ms) => pos_integer(),
           required(:max_hold_ms) => pos_integer(),
-          optional(:extend_hold) => boolean()
+          optional(:extend_hold) => boolean(),
+          optional(:settles_reject) => boolean()
         }
 
   @typedoc """
@@ -403,7 +415,8 @@ defmodule AlterneraProxy.Plugin.Provisional.Source do
         {:ok,
          capabilities
          |> Map.take([:max_batch, :max_wait_ms, :max_hold_ms])
-         |> Map.put(:extend_hold, extend_hold?(module, capabilities))}
+         |> Map.put(:extend_hold, extend_hold?(module, capabilities))
+         |> Map.put(:settles_reject, Map.get(capabilities, :settles_reject) == true)}
 
       other ->
         {:error, "source_failed", message} = failed(module, :capabilities, inspect(other))

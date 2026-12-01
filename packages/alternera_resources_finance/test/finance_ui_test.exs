@@ -98,6 +98,8 @@ defmodule AlterneraProxy.Resources.FinanceUITest do
 
     {:ok, view, _html} = live_ui(AlterneraProxy.Resources.Finance.UI.OverviewPage, ctx)
     assert has_element?(view, "#subject-count-vat-codes [data-count]", "2")
+    # Every resource of the package is counted, exchange rates included.
+    assert has_element?(view, "#subject-count-exchange-rates [data-count]", "0")
     assert has_element?(view, "#subject-vat-table", "NO25")
 
     view |> element("#subject-country-SE") |> render_click()
@@ -182,6 +184,18 @@ defmodule AlterneraProxy.Resources.FinanceUITest do
       assert has_element?(view, "[data-unit=KG]", "= 1000 G")
       view |> element("#subject-convert-KG") |> render_click()
       assert_receive {:resource_ui, {:open, {:workbench, :converter, "KG"}}}
+    end
+
+    test "a result shows at most twelve significant digits, never fewer whole ones" do
+      alias AlterneraProxy.Resources.Finance.Convert
+
+      # 1 G in pounds: 1 / 453.59237 runs to 28 digits.
+      assert Convert.show_result(Decimal.div(1, Decimal.new("453.59237"))) == "0.00220462262185"
+      assert Convert.show_result(Decimal.new("2500.000")) == "2500"
+      assert Convert.show_result(Decimal.new("12345678901.23456")) == "12345678901.2"
+      assert Convert.show_result(Decimal.new("-98765432109876.54")) == "-98765432109877"
+      # An amount is shown as it is, cents and all.
+      assert Convert.show(Decimal.new("12345678901.23")) == "12345678901.23"
     end
 
     test "the converter starts on the unit it was opened on and keeps what is picked", %{ctx: ctx} do

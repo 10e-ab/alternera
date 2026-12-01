@@ -145,8 +145,9 @@ another record is named by that record's key: a unit's base unit is
 `base_unit_code`, with the base unit's code as its value.
 
 **Delete** removes a record. When other records still refer to it, the
-delete is refused and the message names them, so you can change or delete
-those first.
+delete is refused and the message names the first five of each resource
+in key order, then how many more there are (past twenty it says "15+
+more"), so you can change or delete those first.
 
 ## History
 

@@ -172,8 +172,9 @@ defmodule AlterneraProxy.Resources.Records do
 
   @doc """
   Deletes `record`. When other records still reference it the delete is
-  refused with `{:error, {:referenced, [%{name, label, keys}]}}`, naming
-  them (by lookup key, else id) per resource, at most 20 each.
+  refused with `{:error, {:referenced, [%{name, label, keys, more?}]}}`,
+  naming them (by lookup key, else id) per resource, at most 20 each;
+  `more?` says there are more than the 20.
   """
   @spec delete(Registry.entry(), ctx(), struct()) :: :ok | {:error, term()}
   def delete(entry, ctx, record) do
@@ -386,12 +387,22 @@ defmodule AlterneraProxy.Resources.Records do
     end
   end
 
-  @doc "Field errors of an Ash error, as `%{field, message}`; `field` nil for a record-wide one."
-  @spec field_errors(term()) :: [%{field: String.t() | nil, message: String.t()}]
-  def field_errors(%{errors: errors}) when is_list(errors),
-    do: Enum.flat_map(errors, &field_errors/1)
+  @doc """
+  Field errors of an Ash error, as `%{field, message}`; `field` nil for a
+  record-wide one. Given the `resource` module, a value that does not fit
+  its attribute's format says what the format is (the attribute's
+  description); without it, as in the record form, which shows the
+  description under the field, it says only that it does not fit.
+  """
+  @spec field_errors(term(), module() | nil) :: [
+          %{field: String.t() | nil, message: String.t()}
+        ]
+  def field_errors(error, resource \\ nil)
 
-  def field_errors({:referenced, referenced}) do
+  def field_errors(%{errors: errors}, resource) when is_list(errors),
+    do: Enum.flat_map(errors, &field_errors(&1, resource))
+
+  def field_errors({:referenced, referenced}, _resource) do
     [
       %{
         field: nil,
@@ -400,18 +411,18 @@ defmodule AlterneraProxy.Resources.Records do
     ]
   end
 
-  def field_errors(error) when is_exception(error) do
+  def field_errors(error, resource) when is_exception(error) do
     field =
       case error do
-        %{field: field} when not is_nil(field) -> to_string(field)
-        %{fields: [field | _]} -> to_string(field)
+        %{field: field} when not is_nil(field) -> field
+        %{fields: [field | _]} -> field
         _ -> nil
       end
 
-    [%{field: field, message: error_message(error)}]
+    [%{field: field && to_string(field), message: error_message(error, resource, field)}]
   end
 
-  def field_errors(error), do: [%{field: nil, message: inspect(error)}]
+  def field_errors(error, _resource), do: [%{field: nil, message: inspect(error)}]
 
   @doc "The records of the tenant as CSV (see the moduledoc)."
   @spec export_csv(Registry.entry(), ctx()) :: {:ok, iodata()} | {:error, term()}
@@ -658,34 +669,67 @@ defmodule AlterneraProxy.Resources.Records do
     |> log_error(entry, "export")
   end
 
+  # How many referrers of each resource a refused delete names, and how many
+  # of those its message to a person shows.
+  @referrers_named 20
+  @referrers_shown 5
+
   # The records of other resources (the resource itself included) that
-  # reference `id` through a belongs_to, per resource.
+  # reference `id` through a belongs_to, per resource: a resource that
+  # refers to it through two relationships (an exchange rate's base and
+  # quote currency) is one entry, each record in it once.
   defp referrers(entry, ctx, id) do
     for other <- Registry.all(),
-        rel <- ResourceInfo.relationships(other.module),
-        rel.type == :belongs_to,
-        rel.destination == entry.module,
-        records = referencing(other, rel, ctx, id),
+        rels =
+          other.module
+          |> ResourceInfo.relationships()
+          |> Enum.filter(&(&1.type == :belongs_to and &1.destination == entry.module)),
+        rels != [],
+        records = referencing_any(other, rels, ctx, id),
         records != [],
         do: %{
           name: other.name,
           label: other.label,
-          keys: Enum.map(records, &record_key(other, &1))
+          keys: records |> Enum.take(@referrers_named) |> Enum.map(&record_key(other, &1)),
+          more?: length(records) > @referrers_named
         }
   end
 
+  # Each relationship's referrers, one list in key order, each record once.
+  defp referencing_any(other, rels, ctx, id) do
+    key = primary_key(other)
+
+    rels
+    |> Enum.flat_map(&referencing(other, &1, ctx, id))
+    |> Enum.uniq_by(&Map.get(&1, key))
+    |> Enum.sort_by(&record_key(other, &1))
+  end
+
+  # In key order, so a refusal names the same records each time.
   defp referencing(other, rel, ctx, id) do
     other.module
     |> Ash.Query.filter(^ref(rel.source_attribute) == ^id)
-    |> Ash.Query.limit(20)
+    |> Ash.Query.sort([{other.lookup_key || primary_key(other), :asc}])
+    |> Ash.Query.limit(@referrers_named + 1)
     |> Ash.read!(system_opts(ctx))
   end
 
   defp record_key(entry, record),
     do: Map.get(record, entry.lookup_key || primary_key(entry))
 
-  defp referenced_text(%{label: label, keys: keys}),
-    do: "#{label}: #{Enum.map_join(keys, ", ", &to_string/1)}"
+  # A refusal shown to a person names a few referrers: twenty ids make a
+  # wall of text that says no more than a count does.
+  defp referenced_text(%{label: label, keys: keys} = referenced) do
+    {shown, rest} = Enum.split(keys, @referrers_shown)
+    names = Enum.map_join(shown, ", ", &to_string/1)
+
+    case {length(rest), Map.get(referenced, :more?, false)} do
+      {0, false} -> "#{label}: #{names}"
+      {0, true} -> "#{label}: #{names} and more"
+      {n, false} -> "#{label}: #{names} and #{n} more"
+      {n, true} -> "#{label}: #{names} and #{n}+ more"
+    end
+  end
 
   # -- restore ---------------------------------------------------------------
 
@@ -896,7 +940,7 @@ defmodule AlterneraProxy.Resources.Records do
   end
 
   defp changeset_field_errors(%{valid?: true}), do: []
-  defp changeset_field_errors(changeset), do: field_errors(changeset)
+  defp changeset_field_errors(changeset), do: field_errors(changeset, changeset.resource)
 
   defp save_row(_entry, _ctx, %{errors: [_ | _]} = row, report),
     do: %{report | failed: [public_row(row) | report.failed]}
@@ -916,7 +960,12 @@ defmodule AlterneraProxy.Resources.Records do
         %{report | updated: report.updated + 1}
 
       {{:error, error}, _} ->
-        %{report | failed: [public_row(%{row | errors: field_errors(error)}) | report.failed]}
+        %{
+          report
+          | failed: [
+              public_row(%{row | errors: field_errors(error, entry.module)}) | report.failed
+            ]
+        }
     end
   end
 
@@ -938,6 +987,21 @@ defmodule AlterneraProxy.Resources.Records do
   # system: a package domain authorises every call (`authorize: :always`),
   # so `authorize?: false` would be refused.
   defp system_opts(ctx), do: [tenant: ctx.tenant_id, actor: @system]
+
+  # A `match` constraint's message holds the regex's source, which says
+  # nothing to a person; the attribute's description says what the format
+  # is, when the caller names the resource (see `field_errors/2`).
+  defp error_message(%{message: "must match the pattern %{regex}"}, resource, field) do
+    case resource && field && Ash.Resource.Info.attribute(resource, field) do
+      %{description: description} when is_binary(description) and description != "" ->
+        "is not in the expected format: " <> description
+
+      _ ->
+        "is not in the expected format"
+    end
+  end
+
+  defp error_message(error, _resource, _field), do: error_message(error)
 
   # An Ash error's `message` is a template (`must match the pattern
   # %{regex}`) whose values are in `vars`.

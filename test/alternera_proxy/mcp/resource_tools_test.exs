@@ -181,7 +181,9 @@ defmodule AlterneraProxy.Mcp.ResourceToolsTest do
         )
 
       assert text =~ "invalid"
-      assert text =~ "code"
+      # The format is said in words, from the attribute's description.
+      assert text =~ "code: is not in the expected format: ISO 4217 alphabetic code"
+      refute text =~ "~r/"
     end
 
     test "a reference to another tenant's record is refused on the field", %{
