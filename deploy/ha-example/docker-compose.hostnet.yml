@@ -57,7 +57,8 @@ x-hostnet-env: &hostnet-env
   TEST_MODE_ENABLED: "true"
   # The suites' mock upstreams live on loopback; a release blocks loopback
   # dials (SSRF) unless allowlisted. Required for the suites to pass here.
-  SSRF_CONNECT_ALLOWLIST: "localhost,127.0.0.1"
+  # `@both`: the suites reach them as forward targets and as sites' upstreams.
+  SSRF_CONNECT_ALLOWLIST: "localhost@both,127.0.0.1@both"
 
 services:
   rp1:

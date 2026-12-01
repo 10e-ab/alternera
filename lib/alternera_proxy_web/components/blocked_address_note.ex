@@ -11,10 +11,21 @@ defmodule AlterneraProxyWeb.Components.BlockedAddressNote do
   to add the host; everyone else is told that whoever runs the installation
   has to allow it, and sees neither.
 
-  Whether the host is already allowed is read from the effective list
-  (`SsrfProtection.allowlist/0`: the configured hosts plus, while the
-  `:multi_user` gate counts it, the list saved on Admin → Allowed addresses). How to
-  add it depends on that gate (`SsrfAllowlist.saved_counts?/0`):
+  An allowlist entry answers for one door unless it says otherwise
+  (`AlterneraProxy.SsrfAllowlist`, "Entries"), so the note asks about the
+  door the refusal happened at: the reverse door for a reverse site's own
+  upstream, the forward door for everything else (a client's target, a
+  tunnel, and a request a pipeline sent elsewhere, on a reverse site too).
+  The entry it tells the operator to add is `allow_entry/2`: the bare host
+  for a reverse site's upstream, `host@forward` for a forward target. When
+  the port is known (`exchange_port/1`, a connection's `target_port`) a
+  forward note also names the entry that allows that port alone.
+
+  Whether the host is already allowed is `SsrfAllowlist.allows?/4` for that
+  door and port over the effective list (`SsrfProtection.allowlist/0`: the
+  configured entries plus, while the `:multi_user` gate counts it, the list
+  saved on Admin → Allowed addresses), which the note prints as written.
+  How to add it depends on that gate (`SsrfAllowlist.saved_counts?/0`):
 
     * counted: the first fix is the **Allowed upstream addresses** card on
       Admin → Allowed addresses, linked, which applies at once; the
@@ -29,8 +40,9 @@ defmodule AlterneraProxyWeb.Components.BlockedAddressNote do
   A host that is a link-local or cloud metadata IP literal
   (`SsrfAllowlist.never_allowed?/1`) gets a note saying it is never allowed,
   for every reader, without the allowlist, the card or the line: the card
-  refuses such an entry, and the forward door dials an allowlisted host
-  without checking its address, so the line would open the metadata service.
+  refuses such an entry, and no entry can allow such an address at either
+  door: an allowed host is still looked up, and a link-local or metadata
+  address among its addresses refuses it.
 
   The note renders inside LiveView stream rows (the monitor's and Search's
   expanded rows), so its icon is a literal span rather than `<.icon>`
@@ -90,6 +102,7 @@ defmodule AlterneraProxyWeb.Components.BlockedAddressNote do
       change without changing the target;
     * for a reverse-site row, the site's upstream host, which
       `put_reverse_site_upstream/3` puts under `:reverse_site_upstream_host`
+      (with its port under `:reverse_site_upstream_port`)
       when the details are read; nil when it was not read, because the
       URL's host is the name the client asked for, not the upstream;
     * otherwise the host of `url` (a CONNECT row's is `https://host:port`).
@@ -104,8 +117,36 @@ defmodule AlterneraProxyWeb.Components.BlockedAddressNote do
   end
 
   @doc """
-  Puts the reverse site's upstream host on an exchange the guard refused,
-  for `exchange_host/1`. Called once where an expanded row's details are
+  The port the refused dial was going to, from the same place as
+  `exchange_host/1`: the forwarded URL's, the reverse site's upstream port,
+  or the URL's (the scheme's default when the URL names none). Nil when it
+  is not known.
+  """
+  @spec exchange_port(map()) :: :inet.port_number() | nil
+  def exchange_port(exchange) when is_map(exchange) do
+    cond do
+      forwarded_url_host(exchange) -> url_port(Map.get(exchange, :forwarded_url))
+      reverse_site?(exchange) -> port(Map.get(exchange, :reverse_site_upstream_port))
+      true -> url_port(Map.get(exchange, :url))
+    end
+  end
+
+  @doc """
+  The door an exchange's refused dial went through: `:reverse` for a
+  reverse site's own upstream, `:forward` otherwise. A request a pipeline
+  sent elsewhere is a forward dial on a reverse site as well: the site
+  vouches for its own upstream only.
+  """
+  @spec exchange_door(map()) :: SsrfAllowlist.door()
+  def exchange_door(exchange) when is_map(exchange) do
+    if reverse_site?(exchange) and is_nil(forwarded_url_host(exchange)),
+      do: :reverse,
+      else: :forward
+  end
+
+  @doc """
+  Puts the reverse site's upstream host and port on an exchange the guard
+  refused, for `exchange_host/1` and `exchange_port/1`. Called once where an expanded row's details are
   read, never per table row: nothing is read unless the exchange is an
   address refusal on a reverse site and no pipeline retargeted it. The read
   goes through Ash as the viewer under the tenant; a site the viewer may
@@ -122,7 +163,9 @@ defmodule AlterneraProxyWeb.Components.BlockedAddressNote do
          is_binary(tenant_id) do
       case Ash.get(ReverseSite, site_id, actor: actor, tenant: tenant_id) do
         {:ok, site} ->
-          Map.put(exchange, :reverse_site_upstream_host, site.upstream_host)
+          exchange
+          |> Map.put(:reverse_site_upstream_host, site.upstream_host)
+          |> Map.put(:reverse_site_upstream_port, site.upstream_port)
 
         {:error, error} ->
           Logger.warning(
@@ -149,6 +192,17 @@ defmodule AlterneraProxyWeb.Components.BlockedAddressNote do
 
   defp url_host(_), do: nil
 
+  defp url_port(url) when is_binary(url) do
+    case URI.parse(url) do
+      %URI{port: port} -> port(port)
+    end
+  end
+
+  defp url_port(_), do: nil
+
+  defp port(port) when is_integer(port) and port > 0 and port <= 65_535, do: port
+  defp port(_), do: nil
+
   defp present(value) when is_binary(value) and value != "", do: value
   defp present(_), do: nil
 
@@ -166,13 +220,15 @@ defmodule AlterneraProxyWeb.Components.BlockedAddressNote do
       assigns
       |> assign(:show, refused_address?(assigns.exchange))
       |> assign(:host, exchange_host(assigns.exchange))
-      |> assign(:reverse_site, reverse_site?(assigns.exchange))
+      |> assign(:port, exchange_port(assigns.exchange))
+      |> assign(:reverse_site, exchange_door(assigns.exchange) == :reverse)
 
     ~H"""
     <.note
       :if={@show}
       id={@id}
       host={@host}
+      port={@port}
       operator={@operator}
       reverse_site={@reverse_site}
       subject="exchange"
@@ -194,12 +250,14 @@ defmodule AlterneraProxyWeb.Components.BlockedAddressNote do
       assigns
       |> assign(:show, connection_blocked?(assigns.conn))
       |> assign(:host, present(Map.get(assigns.conn, :target_host)))
+      |> assign(:port, port(Map.get(assigns.conn, :target_port)))
 
     ~H"""
     <.note
       :if={@show}
       id={@id}
       host={@host}
+      port={@port}
       operator={@operator}
       reverse_site={false}
       subject="connection"
@@ -209,23 +267,37 @@ defmodule AlterneraProxyWeb.Components.BlockedAddressNote do
 
   attr :id, :string, required: true
   attr :host, :string, default: nil
+  attr :port, :integer, default: nil, doc: "the port of the refused dial, when known"
   attr :operator, :boolean, default: false
-  attr :reverse_site, :boolean, default: false
+
+  attr :reverse_site, :boolean,
+    default: false,
+    doc: "the reverse door (a site's own upstream); false is the forward door"
+
   attr :subject, :string, required: true
 
   defp note(assigns) do
     allowlist = SsrfProtection.allowlist() |> Enum.uniq()
+    door = if assigns.reverse_site, do: :reverse, else: :forward
+    host = assigns.host
 
     assigns =
       assigns
       |> assign(:allowlist, allowlist)
-      |> assign(:allowed, assigns.host != nil and assigns.host in allowlist)
+      |> assign(:allowed, host != nil and allowed?(allowlist, host, assigns.port, door))
+      |> assign(:entry, host && allow_entry(host, door))
+      |> assign(
+        :port_entry,
+        if(host && assigns.port && door == :forward,
+          do: allow_entry(host, assigns.port, door)
+        )
+      )
       |> assign(
         :never_allowed,
         assigns.host != nil and SsrfAllowlist.never_allowed?(assigns.host)
       )
       |> assign(:card, SsrfAllowlist.saved_counts?())
-      |> assign(:env_line, env_line(SsrfAllowlist.configured(), assigns.host))
+      |> assign(:env_line, env_line(SsrfAllowlist.configured(), host, door))
       |> assign(:docs_path, Help.path(:blocked_upstream_addresses))
 
     ~H"""
@@ -263,16 +335,25 @@ defmodule AlterneraProxyWeb.Components.BlockedAddressNote do
           <% @allowed and @reverse_site -> %>
             <p id={"#{@id}-allowed"}>
               <code class="font-mono">{@host}</code>
-              is already on this installation's allowlist. A reverse site's allowed upstream is still refused when it resolves to a link-local or cloud metadata address, and allowing it cannot change that: point the site at another address. (If the host was added after this exchange, the refusal predates the change.)
+              is already on this installation's allowlist as a reverse site's upstream. An allowed upstream is still refused when it resolves to a link-local or cloud metadata address, and allowing it cannot change that: point the site at another address. (If the host was added after this exchange, the refusal predates the change.)
             </p>
           <% @allowed -> %>
             <p id={"#{@id}-allowed"}>
               <code class="font-mono">{@host}</code>
-              is on this installation's allowlist now, so the proxy connects to it; this refusal happened before it was added.
+              is on this installation's allowlist as a forward-proxy target now, so the proxy connects to it; this refusal happened before it was added. (An allowed name that resolves to a link-local or cloud metadata address stays refused.)
             </p>
           <% true -> %>
             <p id={"#{@id}-allowlist"}>
-              The host has to be on this installation's allowlist. Current allowlist:
+              <%= if @reverse_site do %>
+                The host has to be on this installation's allowlist as a reverse site's upstream: an entry without a door, or one ending in
+                <code class="font-mono">@reverse</code>
+                or <code class="font-mono">@both</code>.
+              <% else %>
+                The host has to be on this installation's allowlist as a forward-proxy target: an entry ending in
+                <code class="font-mono">@forward</code>
+                or <code class="font-mono">@both</code>.
+              <% end %>
+              Current allowlist:
               <%= if @allowlist == [] do %>
                 empty.
               <% else %>
@@ -281,7 +362,7 @@ defmodule AlterneraProxyWeb.Components.BlockedAddressNote do
             </p>
             <p :if={@card} id={"#{@id}-card"}>
               <%= if @host do %>
-                Add <code class="font-mono">{@host}</code> under
+                Add <code class="font-mono">{@entry}</code> under
               <% else %>
                 Add the host it was going to under
               <% end %>
@@ -313,8 +394,14 @@ defmodule AlterneraProxyWeb.Components.BlockedAddressNote do
                 environment variable and restart the proxy.
               </p>
             <% end %>
-            <p :if={@reverse_site} class="text-gray-500 dark:text-gray-400">
-              A reverse site's upstream at a link-local or cloud metadata address stays refused even when allowed.
+            <p :if={@port_entry} id={"#{@id}-port"}>
+              <code class="font-mono">{@entry}</code>
+              allows every port of the host to every proxy user. To allow this port alone, write
+              <code class="font-mono">{@port_entry}</code>
+              instead.
+            </p>
+            <p class="text-gray-500 dark:text-gray-400">
+              A host that resolves to a link-local or cloud metadata address stays refused even when allowed.
             </p>
         <% end %>
         <p>
@@ -331,13 +418,48 @@ defmodule AlterneraProxyWeb.Components.BlockedAddressNote do
     """
   end
 
+  # Whether the refused dial would pass now. With its port unknown only an
+  # entry for every port says so: `allows?/4` with a nil port takes an entry
+  # for any one port, which may not be the one the dial went to.
+  defp allowed?(allowlist, host, nil, door) do
+    allowlist
+    |> Enum.filter(&match?({:ok, %{port: nil}}, SsrfAllowlist.parse_entry(String.downcase(&1))))
+    |> SsrfAllowlist.allows?(host, nil, door)
+  end
+
+  defp allowed?(allowlist, host, port, door),
+    do: SsrfAllowlist.allows?(allowlist, host, port, door)
+
   @doc """
-  The `SSRF_CONNECT_ALLOWLIST=…` line that adds `host` to `allowlist`, the
-  configured list (`SsrfAllowlist.configured/0`); nil without a host.
+  The allowlist entry that allows `host` at `door` on any port
+  (`AlterneraProxy.SsrfAllowlist`, "Entries"): the bare host for a reverse
+  site's upstream, `host@forward` for a forward target.
   """
-  @spec env_line([String.t()], String.t() | nil) :: String.t() | nil
-  def env_line(_allowlist, nil), do: nil
-  def env_line(allowlist, host), do: "#{@env_var}=" <> Enum.join(allowlist ++ [host], ",")
+  @spec allow_entry(String.t(), SsrfAllowlist.door()) :: String.t()
+  def allow_entry(host, :reverse) when is_binary(host), do: host
+  def allow_entry(host, :forward) when is_binary(host), do: host <> "@forward"
+
+  @doc """
+  The entry that allows `host` at `door` on `port` alone; an IPv6 address
+  is bracketed to carry the port.
+  """
+  @spec allow_entry(String.t(), :inet.port_number(), SsrfAllowlist.door()) :: String.t()
+  def allow_entry(host, port, door) when is_binary(host) and is_integer(port) do
+    host = if String.contains?(host, ":"), do: "[#{host}]", else: host
+    allow_entry("#{host}:#{port}", door)
+  end
+
+  @doc """
+  The `SSRF_CONNECT_ALLOWLIST=…` line that adds `host` for `door`
+  (`allow_entry/2`) to `allowlist`, the configured list
+  (`SsrfAllowlist.configured/0`), whose entries are kept as written; nil
+  without a host.
+  """
+  @spec env_line([String.t()], String.t() | nil, SsrfAllowlist.door()) :: String.t() | nil
+  def env_line(_allowlist, nil, _door), do: nil
+
+  def env_line(allowlist, host, door),
+    do: "#{@env_var}=" <> Enum.join(allowlist ++ [allow_entry(host, door)], ",")
 
   defp env_var, do: @env_var
 end

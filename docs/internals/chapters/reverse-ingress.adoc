@@ -1433,24 +1433,46 @@ loopback is not caught by this guard.
 
 A site's `upstream_host` is what a tenant admin typed, so it is checked,
 twice. At save, `ReverseSite.Validations.UpstreamHostAllowed` runs on create
-and on an update that changes `upstream_host`, and refuses an upstream
-written as an address that `SsrfProtection.check_reverse_upstream_literal/2`
-refuses; a name passes, since what it resolves to can change after the
+and on an update that changes `upstream_host` or `upstream_port`, and
+refuses an upstream written as an address that
+`SsrfProtection.check_reverse_upstream_literal/2` refuses for that port; a name passes, since what it resolves to can change after the
 save, unless a plugin claims it (`:reserved_upstream_name`, below). At dial,
 `H1Connection` and `H2Connector` (through `SsrfProtection.resolve_upstream/4`)
 and `WebSocketUpgrade` send a
 reverse-trusted target through `SsrfProtection.resolve_reverse_upstream/3`
 where a forward target goes through `resolve_connection/3`. Both look the
-name up once and answer with the addresses to dial. They differ in what
-the allowlist (`SsrfProtection.allowlist/0`: `:ssrf_connect_allowlist`,
-`SSRF_CONNECT_ALLOWLIST`, and the hosts saved on Admin → Allowed addresses while the
-`multi_user` gate is on) does:
-on the forward path an allowlisted host is not looked up and is dialed by
-name; on the reverse path it is still looked up, a loopback, private or
-reserved answer is admitted, a link-local or metadata answer
+name up once and answer with the addresses to dial. They differ in which
+entries of the allowlist (`SsrfProtection.allowlist/0`:
+`:ssrf_connect_allowlist`, `SSRF_CONNECT_ALLOWLIST`, and the entries saved on
+Admin → Allowed addresses while the `multi_user` gate is on) count.
+
+[[ssrf-allowlist-entries]]
+An entry is `host[:port][@forward|@reverse|@both]`
+(`SsrfAllowlist.parse_entry/1`): a host as a request names it, optionally
+one port, and the door it answers for. Without a door it answers for the
+reverse door alone, since a site's upstream is typed once by a tenant
+admin while a forward target is any proxy user's choice per request; one
+list used to answer for both, so allowing `127.0.0.1` for a site let every
+proxy user `CONNECT` to every port of it. The parser reads an IPv6 address
+with a port in brackets, `[fd00::7]:8443`, but such an entry admits no
+dial: `resolve_host/2` looks a host up as IPv4 first and fails a name with
+no IPv4 address, an IPv6 literal included, as `:dns_resolution_failed`.
+`SsrfAllowlist.allows?/4` is the one matcher: the host as written without
+case, the door, and the port when the entry names one. Besides a reverse
+site's upstream, the reverse door is a tenant's assistant base URL
+(`Assistant.Backends`, `Assistant.TenantConfig`); replay and certificate
+extraction are the forward door. The configured list is not validated on
+its way in, so when the node starts `SsrfAllowlist.Loader` logs what
+`SsrfAllowlist.boot_notes/2` finds in it and, while the `:multi_user` gate
+counts it, in the saved list: at error level each entry that does not
+read, which allows nothing, and at info level, in one line per list, the
+entries that name no door.
+
+At either door a host an entry allows is still looked up, a loopback,
+private or reserved answer is admitted, a link-local or metadata answer
 (`169.254.0.0/16`, `fe80::/10`, `fd00:ec2::254`) still refuses it, and the
-dial goes to the addresses that were looked up. A host that is not
-allowlisted gets the whole of the forward check. A refusal is
+dial goes to the addresses that were looked up. A host no entry allows at
+that door and port gets the whole check. A refusal is
 `{:ssrf_blocked, reason}`, answered as a 502, or as `RST_STREAM` where
 an HTTP/2 stream is bridged to an HTTP/1.1 upstream, and classified as a
 `:refused_address` termination. The validation leaves a stored upstream

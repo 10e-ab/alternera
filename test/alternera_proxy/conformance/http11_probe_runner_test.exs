@@ -348,7 +348,7 @@ defmodule AlterneraProxy.Conformance.Http11ProbeRunnerTest do
 
       assert message =~ "RESOLVES correctly"
       assert message =~ "SSRF allowlist"
-      assert message =~ "SSRF_CONNECT_ALLOWLIST=localhost,127.0.0.1,localhost"
+      assert message =~ "SSRF_CONNECT_ALLOWLIST=localhost@both,127.0.0.1@both,localhost@both"
       assert message =~ "restart"
       # It should SAY the other half is already fine, and must not send
       # the operator off to edit it.

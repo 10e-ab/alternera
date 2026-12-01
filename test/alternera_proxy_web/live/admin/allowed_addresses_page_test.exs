@@ -180,6 +180,67 @@ defmodule AlterneraProxyWeb.Admin.AllowedAddressesPageTest do
       refute has_element?(view, "#ssrf-allowlist-errors")
     end
 
+    test "a save stores entries with a port and a door as written", %{conn: conn} do
+      view = open(conn)
+
+      view
+      |> form(@form, ssrf_allowlist: %{hosts: "mule.local:8081\ndb.local:5432@forward"})
+      |> render_submit()
+
+      assert {:ok, ["mule.local:8081", "db.local:5432@forward"]} =
+               SystemSettings.read_ssrf_allowlist()
+
+      assert SsrfAllowlist.saved() == ["mule.local:8081", "db.local:5432@forward"]
+
+      assert text(view, "#system-ssrf-allowlist-hosts") =~
+               "mule.local:8081\ndb.local:5432@forward"
+
+      refute has_element?(view, "#ssrf-allowlist-errors")
+    end
+
+    test "an unknown door and a port of 0 are refused with a visible error", %{conn: conn} do
+      {:ok, _} = SystemSettings.put_ssrf_allowlist(["kept.lan"])
+      view = open(conn)
+
+      view
+      |> form(@form, ssrf_allowlist: %{hosts: "x.example@anywhere\nx.example:0"})
+      |> render_change()
+
+      errors = text(view, "#ssrf-allowlist-errors")
+      assert errors =~ "x.example@anywhere"
+      assert errors =~ "@forward, @reverse or @both"
+      assert errors =~ "x.example:0"
+      assert errors =~ "1 to 65535"
+
+      view
+      |> form(@form, ssrf_allowlist: %{hosts: "x.example@anywhere\nx.example:0"})
+      |> render_submit()
+
+      assert {:ok, ["kept.lan"]} = SystemSettings.read_ssrf_allowlist()
+      assert text(view, "#ssrf-allowlist-errors") =~ "x.example@anywhere"
+      assert text(view, "#ssrf-allowlist-errors") =~ "x.example:0"
+    end
+
+    test "the field's help says what an entry means, and the configured entries show as written",
+         %{conn: conn} do
+      Application.put_env(:alternera_proxy, :ssrf_connect_allowlist, [
+        "localhost@both",
+        "a.lan:81"
+      ])
+
+      view = open(conn)
+
+      syntax = text(view, "#system-ssrf-allowlist-syntax")
+      assert syntax =~ "reverse site's upstream on any port"
+      assert syntax =~ "@forward"
+      assert syntax =~ "@both"
+      assert syntax =~ "mule.local:8081"
+
+      configured = text(view, "#system-ssrf-allowlist-configured-hosts")
+      assert configured =~ "localhost@both"
+      assert configured =~ "a.lan:81"
+    end
+
     test "an invalid save stores nothing and lists the refused entries", %{conn: conn} do
       {:ok, _} = SystemSettings.put_ssrf_allowlist(["kept.lan"])
       view = open(conn)

@@ -100,9 +100,11 @@ config :alternera_proxy,
   #
   # See TestController for the full list of endpoints exposed.
   test_mode_enabled: false,
-  # Allowlist for SSRF protection on CONNECT tunnel passthrough.
-  # Hosts in this list bypass loopback/private IP checks during CONNECT tunneling.
-  # Used in dev/test to allow CONNECT tunnels to localhost TestServer instances.
+  # Allowlist for the SSRF guard: hosts that may be loopback or private.
+  # An entry is `host[:port][@forward|@reverse|@both]` and answers for the
+  # reverse door (a site's upstream) alone unless it says otherwise
+  # (`AlterneraProxy.SsrfAllowlist`). dev/test allow loopback at both doors
+  # for their TestServer instances.
   ssrf_connect_allowlist: [],
   # Operator dashboards (LiveDashboard, Oban Web). Routes are always compiled
   # and require an is_super_admin user; these runtime flags control whether

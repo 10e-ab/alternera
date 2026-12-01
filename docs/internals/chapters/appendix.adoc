@@ -115,7 +115,8 @@ install with no saved row has email disabled, and the feature sits behind the
 mail is actually sent from.
 
 `SSRF_CONNECT_ALLOWLIST` is the one source of the SSRF allowlist that every
-edition reads. With the `:multi_user` gate, Admin → Allowed addresses adds hosts to it
+edition reads, a comma-separated list of entries
+(<<ssrf-allowlist-entries>>). With the `:multi_user` gate, Admin → Allowed addresses adds entries to it
 (the same row's `ssrf_allowlist`, applied without a restart); it cannot
 remove one.
 

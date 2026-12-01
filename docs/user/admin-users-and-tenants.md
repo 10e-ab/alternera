@@ -805,15 +805,15 @@ private network unless the host is allowed; see
 [blocked upstream addresses](blocked-upstream-addresses.md) for why and
 for which addresses. The
 [**Allowed addresses**](app:/admin?admin_tab=allowed_addresses) page,
-shown with the `multi_user` feature, lists the allowed hosts from two
+shown with the `multi_user` feature, lists the allowed entries from two
 places:
 
-- **From the environment** are the hosts in the proxy's
+- **From the environment** are the entries in the proxy's
   `SSRF_CONNECT_ALLOWLIST` environment variable or, when it is not set,
   the proxy's configuration. The page shows them and says which; they
   change only by editing that and restarting.
-- **Added here** are the hosts entered on the page, one per line or
-  separated by commas. **Save** in the bar applies them at once on every instance of
+- **Added here** are the entries typed into **Entries** on the page, one
+  per line or separated by commas. **Save** in the bar applies them at once on every instance of
   the installation, without a restart, and they are kept with the
   installation's settings.
 
@@ -822,13 +822,31 @@ compares the names before it looks anything up: `mule.local` does not
 allow the address it resolves to, and `10.0.0.7` does not allow a name
 that resolves there. An allowed name is trusted whatever it resolves to
 when the proxy connects, after a DNS change too, so allow only names
-whose DNS you control. An entry is a host name or an IP address, without
-a scheme, port, path or brackets, and is saved in lowercase. A
-link-local or cloud metadata address, such as `169.254.169.254`, is
-refused: an allowed host on the forward proxy is connected to without
-any check, so allowing one would open the metadata service.
+whose DNS you control.
 
-The hosts added here count only while `multi_user` is licensed. Without
+An entry is a host name or an IP address, optionally with a port and
+with which way the traffic flows, without a scheme or path, and is saved
+in lowercase:
+
+- A host alone, such as `mule.local`, allows it as a reverse site's
+  upstream on any port. It does not allow it as a forward-proxy target.
+- `:port` limits the entry to one port: `mule.local:8081`.
+- `@forward` allows the host as a forward-proxy or `CONNECT` target
+  instead, which every proxy user of every tenant can then reach:
+  `10.0.0.7:5432@forward`. Name the port where one is enough.
+- `@both` allows both: `localhost@both`. `@reverse` is the same as
+  naming neither.
+- The proxy connects to IPv4 addresses only, so an entry for an IPv6
+  address allows nothing.
+
+The field lists each entry it refuses with the reason, and nothing is
+saved while one is listed. A link-local or cloud metadata address, such
+as `169.254.169.254`, is refused, and an allowed name that resolves to
+one is refused when the proxy connects: no entry can allow such an
+address. [Allowing a host](blocked-upstream-addresses.md#allowing-a-host)
+has the full table.
+
+The entries added here count only while `multi_user` is licensed. Without
 it the page is absent and only the environment's hosts are allowed; the
 added ones are kept for when the licence returns. The monitor's note on
 a refused exchange links here for a super admin.

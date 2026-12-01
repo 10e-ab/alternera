@@ -246,10 +246,13 @@ end
 
 # SSRF connect allowlist — hosts exempt from the loopback/private-address block
 # on upstream/CONNECT dials. Empty by default in a release (config.exs), which
-# blocks loopback upstreams. dev/test allow "localhost,127.0.0.1" so the load/
-# system test suites (mock upstreams on loopback) work. Set this env var
-# (comma-separated) to enable those suites against a release build, e.g. on a
-# staging/test host: SSRF_CONNECT_ALLOWLIST=localhost,127.0.0.1
+# blocks loopback upstreams. An entry is `host[:port][@forward|@reverse|@both]`
+# and answers for a reverse site's upstream alone unless it names a door.
+# dev/test allow "localhost@both,127.0.0.1@both" so the load/system test
+# suites (mock upstreams on loopback, reached through both doors) work. Set
+# this env var (comma-separated) to enable those suites against a release
+# build, e.g. on a staging/test host:
+# SSRF_CONNECT_ALLOWLIST=localhost@both,127.0.0.1@both
 # With the :multi_user licensing gate on, Admin → Allowed addresses adds hosts
 # of its own (`AlterneraProxy.SsrfAllowlist`); they apply without a restart and can
 # only add to this list, never remove from it.

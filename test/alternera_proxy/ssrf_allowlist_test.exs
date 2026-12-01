@@ -40,12 +40,23 @@ defmodule AlterneraProxy.SsrfAllowlistTest do
       assert SsrfAllowlist.saved() == ["mule.local"]
     end
 
-    test "a saved host passes the guard on the forward door" do
+    test "a saved host passes the guard on the door its entry names" do
       Licensing.put_test_override(:features, %{multi_user: true})
-      :ok = SsrfAllowlist.put_saved(["127.0.0.2"])
+      :ok = SsrfAllowlist.put_saved(["127.0.0.2@forward", "127.0.0.3"])
 
-      assert {:ok, [~c"127.0.0.2"]} =
+      assert {:ok, [{127, 0, 0, 2}]} =
                SsrfProtection.resolve_connection("127.0.0.2", 80,
+                 allowlist: SsrfProtection.allowlist()
+               )
+
+      # No door named: a reverse site's upstream, and nothing more.
+      assert {:error, :loopback_address} =
+               SsrfProtection.resolve_connection("127.0.0.3", 80,
+                 allowlist: SsrfProtection.allowlist()
+               )
+
+      assert {:ok, [{127, 0, 0, 3}]} =
+               SsrfProtection.resolve_reverse_upstream("127.0.0.3", 80,
                  allowlist: SsrfProtection.allowlist()
                )
     end
@@ -53,9 +64,12 @@ defmodule AlterneraProxy.SsrfAllowlistTest do
 
   describe "matching" do
     test "ignores case, on both doors" do
-      assert {:ok, [~c"LocalHost"]} =
+      assert {:ok, [{127, 0, 0, 1}]} =
                SsrfProtection.resolve_connection("LocalHost", 80,
-                 allowlist: SsrfProtection.allowlist()
+                 allowlist: ["localhost@both"],
+                 resolver: fn _name, family ->
+                   if family == :inet, do: {:ok, [{127, 0, 0, 1}]}, else: {:error, :nxdomain}
+                 end
                )
 
       assert :ok =
@@ -92,9 +106,9 @@ defmodule AlterneraProxy.SsrfAllowlistTest do
 
     test "names every refused entry" do
       assert {:error, errors} =
-               SsrfAllowlist.normalize(["ok.example", "http://x.example", "x.example:8080"])
+               SsrfAllowlist.normalize(["ok.example", "http://x.example", "x.example:port"])
 
-      assert [{"http://x.example", _}, {"x.example:8080", _}] = errors
+      assert [{"http://x.example", _}, {"x.example:port", _}] = errors
     end
   end
 
@@ -105,10 +119,20 @@ defmodule AlterneraProxy.SsrfAllowlistTest do
           do: assert(SsrfAllowlist.validate_entry(entry) == :ok, entry)
     end
 
-    test "refuses URLs, ports, paths, brackets and spaces" do
+    test "accepts a port and a door" do
+      for entry <-
+            ~w(mule.local:8081 10.1.2.3:5432@forward localhost@both mule.local@reverse [fd00::7]:8443 [::1]:80@both),
+          do: assert(SsrfAllowlist.validate_entry(entry) == :ok, entry)
+    end
+
+    test "refuses URLs, bad ports, unknown doors, paths, bare brackets and spaces" do
       for entry <- [
             "http://x.example",
-            "x.example:8080",
+            "x.example:0",
+            "x.example:70000",
+            "x.example:http",
+            "x.example@anywhere",
+            "x.example@forward@both",
             "x.example/path",
             "[::1]",
             "user@x.example",
@@ -144,6 +168,98 @@ defmodule AlterneraProxy.SsrfAllowlistTest do
     test "is false for a loopback or private address and for any name" do
       for host <- ~w(127.0.0.1 10.0.0.4 192.168.1.1 ::1 localhost metadata.google.internal),
           do: refute(SsrfAllowlist.never_allowed?(host), host)
+    end
+  end
+
+  describe "parse_entry/1" do
+    test "reads the host, the port and the doors" do
+      assert {:ok, %{host: "mule.local", port: nil, doors: [:reverse]}} =
+               SsrfAllowlist.parse_entry("mule.local")
+
+      assert {:ok, %{host: "mule.local", port: 8081, doors: [:reverse]}} =
+               SsrfAllowlist.parse_entry("mule.local:8081")
+
+      assert {:ok, %{host: "10.0.0.7", port: 5432, doors: [:forward]}} =
+               SsrfAllowlist.parse_entry("10.0.0.7:5432@forward")
+
+      assert {:ok, %{host: "localhost", port: nil, doors: [:forward, :reverse]}} =
+               SsrfAllowlist.parse_entry("localhost@both")
+
+      # An IPv6 address is all colons: no port unless it is bracketed.
+      assert {:ok, %{host: "fd00::7", port: nil}} = SsrfAllowlist.parse_entry("fd00::7")
+      assert {:ok, %{host: "fd00::7", port: 8443}} = SsrfAllowlist.parse_entry("[fd00::7]:8443")
+    end
+  end
+
+  describe "allows?/4" do
+    @entries ["mule.local:8081", "db.local:5432@forward", "localhost@both"]
+
+    test "an entry answers for its door alone" do
+      assert SsrfAllowlist.allows?(@entries, "mule.local", 8081, :reverse)
+      refute SsrfAllowlist.allows?(@entries, "mule.local", 8081, :forward)
+
+      assert SsrfAllowlist.allows?(@entries, "db.local", 5432, :forward)
+      refute SsrfAllowlist.allows?(@entries, "db.local", 5432, :reverse)
+
+      assert SsrfAllowlist.allows?(@entries, "LocalHost", 9, :forward)
+      assert SsrfAllowlist.allows?(@entries, "localhost", 9, :reverse)
+    end
+
+    test "an entry with a port answers for that port alone" do
+      refute SsrfAllowlist.allows?(@entries, "mule.local", 4000, :reverse)
+      refute SsrfAllowlist.allows?(@entries, "db.local", 4369, :forward)
+      # Asked without a port (a check made at save, before the port is known).
+      assert SsrfAllowlist.allows?(@entries, "mule.local", nil, :reverse)
+    end
+
+    test "a host that only begins like an entry's is not allowed" do
+      refute SsrfAllowlist.allows?(@entries, "mule.local.evil.example", 8081, :reverse)
+      refute SsrfAllowlist.allows?(@entries, "mule", 8081, :reverse)
+    end
+  end
+
+  describe "covered_by?/2" do
+    test "an entry a configured one already allows adds nothing" do
+      assert SsrfAllowlist.covered_by?("mule.local:8081", ["mule.local"])
+      assert SsrfAllowlist.covered_by?("mule.local@reverse", ["mule.local"])
+      assert SsrfAllowlist.covered_by?("localhost@forward", ["localhost@both"])
+      assert SsrfAllowlist.covered_by?("Mule.Local", ["mule.local"])
+    end
+
+    test "a wider entry, another port or another door is not covered" do
+      refute SsrfAllowlist.covered_by?("mule.local", ["mule.local:8081"])
+      refute SsrfAllowlist.covered_by?("mule.local:9000", ["mule.local:8081"])
+      refute SsrfAllowlist.covered_by?("mule.local@both", ["mule.local"])
+      refute SsrfAllowlist.covered_by?("mule.local@forward", ["mule.local"])
+      refute SsrfAllowlist.covered_by?("x.example@anywhere", ["x.example"])
+    end
+  end
+
+  describe "boot_notes/2" do
+    test "names an entry that does not read, as an error" do
+      assert [{:error, message}] =
+               SsrfAllowlist.boot_notes(["localhost@bth", "127.0.0.1@both"], "the env")
+
+      assert message =~ "the env"
+      assert message =~ ~s("localhost@bth")
+      assert message =~ "allows nothing"
+    end
+
+    test "lists the entries without a door in one line" do
+      assert [{:info, message}] =
+               SsrfAllowlist.boot_notes(
+                 ["localhost", "db.local:5432", "mule.local@reverse", "a@both"],
+                 "the env"
+               )
+
+      assert message =~ "localhost, db.local:5432 name no door"
+      assert message =~ "host@both"
+      refute message =~ "mule.local"
+    end
+
+    test "says nothing about a list whose entries all name a door" do
+      assert SsrfAllowlist.boot_notes(["localhost@both", "db.local:5432@forward"], "x") == []
+      assert SsrfAllowlist.boot_notes([], "x") == []
     end
   end
 end

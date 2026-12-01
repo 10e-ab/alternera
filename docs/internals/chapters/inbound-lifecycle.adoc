@@ -854,11 +854,13 @@ a passthrough dials exactly the authority the client named; on the
 intercepted path a pipeline may rewrite the host, so the codecs validate the
 post-rewrite target instead. `SsrfProtection.resolve_connection/3` looks
 the host up once, refuses private, loopback, link-local and cloud-metadata
-ranges unless the host is allowlisted, and answers with the IPv4 addresses
-it checked; `SsrfProtection.connect_tcp/4` dials those, in order, under one
-timeout. The name is never looked up a second time for the dial, so the
-address that was checked is the address that is connected to. An
-allowlisted host is not looked up by the guard and is dialed by name.
+ranges, and answers with the IPv4 addresses it checked;
+`SsrfProtection.connect_tcp/4` dials those, in order, under one timeout.
+The name is never looked up a second time for the dial, so the address
+that was checked is the address that is connected to. A host an entry
+allows for the forward door on that port (<<ssrf-allowlist-entries>>) is
+looked up the same way and may be loopback, private or reserved; a
+link-local or metadata answer still refuses it.
 A refused passthrough is answered `403` with the body `Access denied` on
 either leg and recorded by both as an exchange of its own,
 `Connect.record_refused_connect_exchange/5`: status `403`, that body, the

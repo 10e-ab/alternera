@@ -23,7 +23,11 @@ defmodule AlterneraProxy.SsrfProtection do
   3. Blocks loopback addresses (127.0.0.0/8, ::1)
   4. Blocks link-local addresses (169.254.0.0/16, fe80::/10)
   5. Blocks cloud metadata services
-  6. Optionally allows certain hosts via allowlist
+  6. Optionally allows certain hosts via allowlist: an entry names a host,
+     optionally a port, and the door it answers for
+     (`AlterneraProxy.SsrfAllowlist`, "Entries"). An allowed host is still
+     looked up and dialed at the addresses that were looked up, and a
+     link-local or metadata address among them refuses it at either door.
 
   A name an installed plugin claims (`AlterneraProxy.ReservedUpstreams`, a
   suffix under `.internal`) is refused before any of that, allowlisted or
@@ -59,8 +63,8 @@ defmodule AlterneraProxy.SsrfProtection do
 
   @typedoc """
   What a caller hands to `:gen_tcp.connect/4` as the address: an address
-  that passed the check, or the hostname itself for a dial the check does
-  not apply to (an allowlisted host on the forward path).
+  that passed the check, or the name a plugin's own call dials
+  (`AlterneraProxy.ReservedUpstreams`).
   """
   @type dial_target :: :inet.ip_address() | charlist()
 
@@ -69,14 +73,16 @@ defmodule AlterneraProxy.SsrfProtection do
   answers with the addresses to dial.
 
   Returns:
-  - `{:ok, targets}` if the connection is safe. For a checked host these are
-    its IPv4 addresses, in resolver order: the ones `:gen_tcp.connect/4`
-    would walk for the name. Its IPv6 addresses are checked as well and are
-    not dialed, as before. For an allowlisted host it is the name, which is
-    not looked up here.
+  - `{:ok, targets}` if the connection is safe: the host's IPv4 addresses,
+    in resolver order, the ones `:gen_tcp.connect/4` would walk for the
+    name. Its IPv6 addresses are checked as well and are not dialed.
   - `{:error, reason}` if the connection should be blocked
 
-  Options: `:allowlist` (hosts that skip the check) and `:resolver`, a
+  A host an entry allows for the forward door on this port
+  (`SsrfAllowlist.allows?/4`) may be loopback or private; it is looked up
+  like any other and refused only for a link-local or metadata address.
+
+  Options: `:allowlist` (the entries) and `:resolver`, a
   `(charlist, :inet | :inet6 -> {:ok, [address]} | {:error, term})` that
   defaults to `:inet.getaddrs/2` (the unit tests pass their own).
 
@@ -94,9 +100,9 @@ defmodule AlterneraProxy.SsrfProtection do
   @spec resolve_connection(String.t(), :inet.port_number() | String.t(), keyword()) ::
           {:ok, [dial_target(), ...]} | {:error, atom()}
   def resolve_connection(host, port, opts \\ []) do
-    with :ok <- validate_port(port),
+    with {:ok, port} <- port_number(port),
          :ok <- refuse_reserved(host) do
-      resolve_targets(host, opts)
+      resolve_checked(host, port, :forward, opts)
     end
   end
 
@@ -129,31 +135,17 @@ defmodule AlterneraProxy.SsrfProtection do
   to dial.
 
   A site fronts whatever its tenant admin typed, so the upstream gets the
-  same check as a client's target, with two differences. An allowlisted host
-  is still looked up and is dialed at the addresses that were looked up, and
-  a link-local or metadata address among them refuses it: the allowlist is
-  how an installation fronts a service on loopback or a private network, and
-  nothing a site fronts lives on the metadata address. Takes the options of
-  `resolve_connection/3`.
+  same check as a client's target. What differs is which entries count:
+  those for the reverse door (`SsrfAllowlist.allows?/4`), which is how an
+  installation fronts a service on loopback or a private network. Takes the
+  options of `resolve_connection/3`.
   """
   @spec resolve_reverse_upstream(String.t(), :inet.port_number() | String.t(), keyword()) ::
           {:ok, [dial_target(), ...]} | {:error, atom()}
   def resolve_reverse_upstream(host, port, opts \\ []) do
-    with :ok <- validate_port(port),
+    with {:ok, port} <- port_number(port),
          :ok <- refuse_reserved(host) do
-      resolver = Keyword.get(opts, :resolver, &:inet.getaddrs/2)
-
-      case resolve_host(host, resolver) do
-        {:ok, ipv4_addrs, ipv6_addrs} ->
-          case first_refusal(ipv4_addrs ++ ipv6_addrs, reverse_upstream_check(host, opts)) do
-            :ok -> {:ok, ipv4_addrs}
-            error -> error
-          end
-
-        {:error, reason} ->
-          Logger.warning("Failed to resolve reverse upstream #{host}: #{inspect(reason)}")
-          {:error, :dns_resolution_failed}
-      end
+      resolve_checked(host, port, :reverse, opts)
     end
   end
 
@@ -163,12 +155,15 @@ defmodule AlterneraProxy.SsrfProtection do
   saved. A name passes here and is checked when it is dialed, since what it
   resolves to can change after the save; a name a plugin claims is refused.
   The address is read the way the dial reads it, so `127.1` is `127.0.0.1`.
+  `:port` is the upstream's port when the caller knows it; without one an
+  entry for the host on any port allows it here, and the dial asks again
+  with the port.
   """
   @spec check_reverse_upstream_literal(String.t(), keyword()) :: :ok | {:error, atom()}
   def check_reverse_upstream_literal(host, opts \\ []) when is_binary(host) do
     with :ok <- refuse_reserved(host) do
       case :inet.parse_address(String.to_charlist(host)) do
-        {:ok, ip} -> reverse_upstream_check(host, opts).(ip)
+        {:ok, ip} -> address_check(host, Keyword.get(opts, :port), :reverse, opts).(ip)
         {:error, _not_an_address} -> :ok
       end
     end
@@ -178,10 +173,6 @@ defmodule AlterneraProxy.SsrfProtection do
   defp refuse_reserved(host) do
     if ReservedUpstreams.reserved?(host), do: {:error, :reserved_upstream_name}, else: :ok
   end
-
-  # The dial target of an allowlisted host on the forward path: the name
-  # itself, resolved by the dial.
-  defp unchecked_target(host) when is_binary(host), do: [String.to_charlist(host)]
 
   @doc """
   `:gen_tcp.connect/4` over the targets `resolve_connection/3` answered with.
@@ -235,10 +226,6 @@ defmodule AlterneraProxy.SsrfProtection do
   defp time_left(:infinity), do: :infinity
   defp time_left(deadline), do: max(deadline - System.monotonic_time(:millisecond), 0)
 
-  defp validate_port(port) do
-    with {:ok, _port} <- port_number(port), do: :ok
-  end
-
   @doc """
   A dial's port as a number: an integer in 1..65535, or a string of digits
   that reads as one. `{:error, :invalid_port}` for anything else.
@@ -255,29 +242,25 @@ defmodule AlterneraProxy.SsrfProtection do
 
   def port_number(_), do: {:error, :invalid_port}
 
-  # The allowlist is consulted first (callers pass `:ssrf_connect_allowlist`;
-  # dev and test list loopback there). Everything else is looked up ONCE:
-  # the answers are checked, and the same answers are what the caller dials.
-  defp resolve_targets(host, opts) do
-    if allowed_by_config?(host, opts) do
-      {:ok, unchecked_target(host)}
-    else
-      resolver = Keyword.get(opts, :resolver, &:inet.getaddrs/2)
+  # The name is looked up ONCE: the answers are checked, and the same
+  # answers are what the caller dials. Every answer is checked, IPv6 too;
+  # the IPv4 answers are the ones a dial walks. An allowlisted host goes the
+  # same way with a narrower check (`address_check/4`), so what it resolves
+  # to is still what is dialed.
+  defp resolve_checked(host, port, door, opts) do
+    resolver = Keyword.get(opts, :resolver, &:inet.getaddrs/2)
 
-      case resolve_host(host, resolver) do
-        {:ok, ipv4_addrs, ipv6_addrs} ->
-          # Every answer is checked - if any is private, block the request.
-          # The IPv4 answers are the ones a dial walks.
-          case first_refusal(ipv4_addrs ++ ipv6_addrs, &validate_ip/1) do
-            :ok -> {:ok, ipv4_addrs}
-            error -> error
-          end
+    case resolve_host(host, resolver) do
+      {:ok, ipv4_addrs, ipv6_addrs} ->
+        case first_refusal(ipv4_addrs ++ ipv6_addrs, address_check(host, port, door, opts)) do
+          :ok -> {:ok, ipv4_addrs}
+          error -> error
+        end
 
-        {:error, reason} ->
-          Logger.warning("Failed to resolve host #{host}: #{inspect(reason)}")
-          # If we can't resolve the host, it's safer to block it
-          {:error, :dns_resolution_failed}
-      end
+      {:error, reason} ->
+        Logger.warning("Failed to resolve #{door} target #{host}: #{inspect(reason)}")
+        # If we can't resolve the host, it's safer to block it
+        {:error, :dns_resolution_failed}
     end
   end
 
@@ -290,28 +273,20 @@ defmodule AlterneraProxy.SsrfProtection do
     end)
   end
 
-  # The per-address check of a reverse upstream: the whole of `validate_ip/1`,
-  # or for an allowlisted host only its link-local and metadata refusals.
-  defp reverse_upstream_check(host, opts) do
-    if allowed_by_config?(host, opts),
-      do: &validate_allowlisted_upstream_ip/1,
+  # The per-address check of a dial: the whole of `validate_ip/1`, or for a
+  # host an entry allows at this door and port only its link-local and
+  # metadata refusals.
+  defp address_check(host, port, door, opts) do
+    if SsrfAllowlist.allows?(Keyword.get(opts, :allowlist, []), host, port, door),
+      do: &validate_allowlisted_ip/1,
       else: &validate_ip/1
   end
 
-  defp validate_allowlisted_upstream_ip(ip) do
+  defp validate_allowlisted_ip(ip) do
     case validate_ip(ip) do
       {:error, reason} when reason in [:link_local, :metadata_service] -> {:error, reason}
       _other -> :ok
     end
-  end
-
-  # Whether the host is on the allowlist, compared as written but without
-  # case: DNS names are case-insensitive, so `Mule.local` is the name a
-  # `mule.local` entry allows (the Admin → Allowed addresses page saves entries in
-  # lowercase), and an IP literal has no case to differ in.
-  defp allowed_by_config?(host, opts) do
-    host = String.downcase(host)
-    Enum.any?(Keyword.get(opts, :allowlist, []), &(String.downcase(&1) == host))
   end
 
   # Resolve hostname to IP addresses

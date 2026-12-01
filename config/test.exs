@@ -6,8 +6,8 @@ config :alternera_proxy,
   health_check_token: "test-health-token",
   # Tests proxy to local TestServer instances on the loopback range; allowlist
   # them so the SSRF guard on the streaming/CONNECT connect paths doesn't block
-  # them (mirrors config/dev.exs).
-  ssrf_connect_allowlist: ["localhost", "127.0.0.1"],
+  # them at both doors (mirrors config/dev.exs).
+  ssrf_connect_allowlist: ["localhost@both", "127.0.0.1@both"],
   # The licensable edition, licensed through configuration, so super admin
   # bypasses work. Tests scope either flag with `Licensing.put_test_override/2`.
   pro_edition: true,

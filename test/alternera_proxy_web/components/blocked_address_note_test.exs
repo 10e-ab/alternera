@@ -5,7 +5,10 @@ defmodule AlterneraProxyWeb.Components.BlockedAddressNoteTest do
   the host to allow, with the allowlist and the `SSRF_CONNECT_ALLOWLIST`
   line for the operator and neither for anyone else. With the `:multi_user`
   gate on, the operator's first fix is the Admin → System card and the line
-  (built from the configured list alone) is the alternative.
+  (built from the configured list alone) is the alternative. An entry
+  answers for one door, so "already allowed" is asked for the door of the
+  refusal, and the entry to add is `host@forward` for a forward target and
+  the bare host for a reverse site's upstream.
 
   `async: false`: the tests set the `:ssrf_connect_allowlist` app env and
   the VM-global saved-allowlist snapshot. The gate is off unless a test
@@ -105,7 +108,7 @@ defmodule AlterneraProxyWeb.Components.BlockedAddressNoteTest do
       assert text(doc, "#note-allowlist") =~ "localhost,127.0.0.1"
 
       assert String.trim(text(doc, "#note-env")) ==
-               "SSRF_CONNECT_ALLOWLIST=localhost,127.0.0.1,internal.example"
+               "SSRF_CONNECT_ALLOWLIST=localhost,127.0.0.1,internal.example@forward"
 
       assert text(doc, "#note") =~ "restart"
       refute has?(doc, "#note-ask")
@@ -115,7 +118,9 @@ defmodule AlterneraProxyWeb.Components.BlockedAddressNoteTest do
       Application.put_env(:alternera_proxy, :ssrf_connect_allowlist, [])
       doc = note(refused(), true)
 
-      assert String.trim(text(doc, "#note-env")) == "SSRF_CONNECT_ALLOWLIST=internal.example"
+      assert String.trim(text(doc, "#note-env")) ==
+               "SSRF_CONNECT_ALLOWLIST=internal.example@forward"
+
       assert text(doc, "#note-allowlist") =~ "empty"
     end
 
@@ -134,6 +139,7 @@ defmodule AlterneraProxyWeb.Components.BlockedAddressNoteTest do
     end
 
     test "a forward host already allowed is said to have been allowed since" do
+      Application.put_env(:alternera_proxy, :ssrf_connect_allowlist, ["localhost@both"])
       doc = note(refused(%{url: "http://localhost:4000/"}), true)
 
       assert text(doc, "#note-allowed") =~ "before it was added"
@@ -150,21 +156,21 @@ defmodule AlterneraProxyWeb.Components.BlockedAddressNoteTest do
       refute text(doc, "#note-allowlist") =~ "saved.lan"
 
       assert String.trim(text(doc, "#note-env")) ==
-               "SSRF_CONNECT_ALLOWLIST=localhost,127.0.0.1,internal.example"
+               "SSRF_CONNECT_ALLOWLIST=localhost,127.0.0.1,internal.example@forward"
     end
   end
 
   describe "the operator, with the multi_user gate" do
     setup do
       Licensing.put_test_override(:features, %{multi_user: true})
-      SsrfAllowlist.put_saved(["saved.lan"])
+      SsrfAllowlist.put_saved(["saved.lan@forward"])
       :ok
     end
 
     test "is pointed at the Allowed addresses page first, with the line as the alternative" do
       doc = note(refused(), true)
 
-      assert text(doc, "#note-card") =~ "internal.example"
+      assert text(doc, "#note-card") =~ "internal.example@forward"
       assert text(doc, "#note-card") =~ "applies at once"
 
       assert doc |> LazyHTML.query("#note-card-link") |> LazyHTML.attribute("href") ==
@@ -177,10 +183,10 @@ defmodule AlterneraProxyWeb.Components.BlockedAddressNoteTest do
     test "the allowlist shown is the effective one, the line the configured one" do
       doc = note(refused(), true)
 
-      assert text(doc, "#note-allowlist") =~ "localhost,127.0.0.1,saved.lan"
+      assert text(doc, "#note-allowlist") =~ "localhost,127.0.0.1,saved.lan@forward"
 
       assert String.trim(text(doc, "#note-env")) ==
-               "SSRF_CONNECT_ALLOWLIST=localhost,127.0.0.1,internal.example"
+               "SSRF_CONNECT_ALLOWLIST=localhost,127.0.0.1,internal.example@forward"
     end
 
     test "a host on the saved list counts as already allowed" do
@@ -197,6 +203,135 @@ defmodule AlterneraProxyWeb.Components.BlockedAddressNoteTest do
       assert has?(doc, "#note-ask")
       refute has?(doc, "#note-card")
       refute has?(doc, "#note-env")
+    end
+  end
+
+  describe "the door of the refusal" do
+    @host "internal.example"
+
+    defp allow(entries),
+      do: Application.put_env(:alternera_proxy, :ssrf_connect_allowlist, entries)
+
+    defp site_row(extra \\ %{}) do
+      refused(
+        Map.merge(
+          %{
+            reverse_site_id: Ash.UUID.generate(),
+            url: "https://shop.example/",
+            reverse_site_upstream_host: @host,
+            reverse_site_upstream_port: 8081
+          },
+          extra
+        )
+      )
+    end
+
+    test "a forward refusal is not allowed by a bare host, and the line adds host@forward" do
+      allow([@host])
+      doc = note(refused(), true)
+
+      refute has?(doc, "#note-allowed")
+      assert text(doc, "#note-allowlist") =~ "@forward"
+
+      assert String.trim(text(doc, "#note-env")) ==
+               "SSRF_CONNECT_ALLOWLIST=#{@host},#{@host}@forward"
+    end
+
+    test "a forward refusal is allowed by host@forward and by host@both" do
+      for entry <- ["#{@host}@forward", "#{@host}@both"] do
+        allow([entry])
+        doc = note(refused(), true)
+
+        assert has?(doc, "#note-allowed"), entry
+        refute has?(doc, "#note-env"), entry
+      end
+    end
+
+    test "a forward refusal on another port than the entry's is not allowed" do
+      allow(["#{@host}:9000@forward"])
+      refute has?(note(refused(), true), "#note-allowed")
+
+      allow(["#{@host}:8080@forward"])
+      assert has?(note(refused(), true), "#note-allowed")
+    end
+
+    test "a forward note names the entry for the port alone, an IPv6 one bracketed" do
+      assert text(note(refused(), true), "#note-port") =~ "#{@host}:8080@forward"
+
+      doc = note(refused(%{url: "http://[fd00::7]:8443/"}), true)
+      assert text(doc, "#note-port") =~ "[fd00::7]:8443@forward"
+      assert String.trim(text(doc, "#note-env")) =~ ~r/,fd00::7@forward$/
+    end
+
+    test "a reverse site's upstream is allowed by the bare host" do
+      allow([@host])
+      doc = note(site_row(), true)
+
+      assert text(doc, "#note-allowed") =~ "link-local"
+      refute has?(doc, "#note-env")
+    end
+
+    test "a reverse site's upstream is not allowed by host@forward, and the line adds the bare host" do
+      allow(["#{@host}@forward"])
+      doc = note(site_row(), true)
+
+      refute has?(doc, "#note-allowed")
+      refute has?(doc, "#note-port")
+
+      assert String.trim(text(doc, "#note-env")) ==
+               "SSRF_CONNECT_ALLOWLIST=#{@host}@forward,#{@host}"
+    end
+
+    test "a reverse site's upstream on another port than the entry's is not allowed" do
+      allow(["#{@host}:9000"])
+      refute has?(note(site_row(), true), "#note-allowed")
+
+      allow(["#{@host}:8081"])
+      assert has?(note(site_row(), true), "#note-allowed")
+    end
+
+    test "a request a pipeline sent elsewhere from a reverse site is a forward dial" do
+      allow(["db.internal"])
+      row = site_row(%{forwarded_url: "http://db.internal:5432/x"})
+
+      assert BlockedAddressNote.exchange_door(row) == :forward
+      assert BlockedAddressNote.exchange_port(row) == 5432
+
+      doc = note(row, true)
+      refute has?(doc, "#note-allowed")
+      assert String.trim(text(doc, "#note-env")) =~ ~r/,db\.internal@forward$/
+    end
+
+    test "an inbound connection is a forward dial on its target port" do
+      conn = %{close_reason: "ssrf_blocked", target_host: "10.1.2.3", target_port: 443}
+
+      allow(["10.1.2.3"])
+      refute has?(conn_note(conn, true), "#note-allowed")
+
+      allow(["10.1.2.3:443@forward"])
+      assert has?(conn_note(conn, true), "#note-allowed")
+    end
+
+    test "with its port unknown, only an entry for every port says it is allowed" do
+      conn = %{close_reason: "ssrf_blocked", target_host: "10.1.2.3"}
+
+      allow(["10.1.2.3:5432@forward"])
+      refute has?(conn_note(conn, true), "#note-allowed")
+
+      allow(["10.1.2.3@forward"])
+      assert has?(conn_note(conn, true), "#note-allowed")
+    end
+
+    test "env_line/3 and allow_entry/2,3 name the entry for the door" do
+      assert BlockedAddressNote.env_line(["a:1@both"], "h.lan", :forward) ==
+               "SSRF_CONNECT_ALLOWLIST=a:1@both,h.lan@forward"
+
+      assert BlockedAddressNote.env_line(["a:1@both"], "h.lan", :reverse) ==
+               "SSRF_CONNECT_ALLOWLIST=a:1@both,h.lan"
+
+      assert BlockedAddressNote.env_line(["a"], nil, :forward) == nil
+      assert BlockedAddressNote.allow_entry("h.lan", 8081, :reverse) == "h.lan:8081"
+      assert BlockedAddressNote.allow_entry("fd00::7", 443, :forward) == "[fd00::7]:443@forward"
     end
   end
 
@@ -327,8 +462,10 @@ defmodule AlterneraProxyWeb.Components.BlockedAddressNoteTest do
 
       row = refused(%{reverse_site_id: site.id})
 
-      assert BlockedAddressNote.put_reverse_site_upstream(row, user, tenant.id)
-             |> BlockedAddressNote.exchange_host() == "localhost"
+      read = BlockedAddressNote.put_reverse_site_upstream(row, user, tenant.id)
+      assert BlockedAddressNote.exchange_host(read) == "localhost"
+      assert BlockedAddressNote.exchange_port(read) == 8081
+      assert BlockedAddressNote.exchange_door(read) == :reverse
 
       # Nothing is read for another reason or a retargeted request.
       policy = %{row | termination_reason: :refused_policy}
@@ -344,7 +481,7 @@ defmodule AlterneraProxyWeb.Components.BlockedAddressNoteTest do
       doc = conn_note(%{close_reason: "ssrf_blocked", target_host: "10.1.2.3"}, true)
 
       assert String.trim(text(doc, "#note-env")) ==
-               "SSRF_CONNECT_ALLOWLIST=localhost,127.0.0.1,10.1.2.3"
+               "SSRF_CONNECT_ALLOWLIST=localhost,127.0.0.1,10.1.2.3@forward"
     end
 
     test "without a target host gets the note without a host or a line" do

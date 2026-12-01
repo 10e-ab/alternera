@@ -207,13 +207,15 @@ The target also has to be allowed to dial the suite's upstreams. The
 system and load suites start their mock servers beside the runner and ask
 the proxy for them as `localhost`, and every upstream dial goes through
 `SsrfProtection.resolve_connection/3`, which refuses loopback,
-private and link-local addresses unless the requested host name is in
+private and link-local addresses unless an entry in
 `:ssrf_connect_allowlist` or, with the `multi_user` gate, on the list saved
-on Admin → Allowed addresses. The match is on the name as written, ignoring case,
-before any resolution. `config/dev.exs` and `config/test.exs` list `localhost` and
-`127.0.0.1`; `config/config.exs` leaves the list empty, so a release
-target, the local target of a release included, needs
-`SSRF_CONNECT_ALLOWLIST=localhost,127.0.0.1`, read at boot by
+on Admin → Allowed addresses allows the requested host at that door and port
+(<<ssrf-allowlist-entries>>). The match is on the name as written, ignoring
+case, before any resolution. `config/dev.exs` and `config/test.exs` list
+`localhost@both` and `127.0.0.1@both`, since the suites reach their
+upstreams through both doors; `config/config.exs` leaves the list empty, so
+a release target, the local target of a release included, needs
+`SSRF_CONNECT_ALLOWLIST=localhost@both,127.0.0.1@both`, read at boot by
 `config/runtime.exs`. Nothing checks this before a system or load run:
 the requests come back as 502 "request blocked by SSRF protection", or
 as a 403 on a blind tunnel (<<inbound-lifecycle>>), and the tests fail one
