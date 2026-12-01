@@ -590,7 +590,11 @@ defmodule AlterneraProxy.Pipelines.Constructs.ForEachTest do
       result = Runner.run_request(Map.put(p, :deadline_ms, 150), @request)
       assert result.status == :error
       assert result.error.type == "deadline"
-      assert result.error.message =~ "element"
+      # A Script gets what is left of the deadline as its own limit, so a
+      # deadline that runs out inside an element's script (seen on CI at
+      # 30,000 steps an element) is reported as that script's limit; both
+      # mean the deadline stopped the run.
+      assert result.error.message =~ ~r/element|script ran past its 150 ms limit/
     end)
   end
 end

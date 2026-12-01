@@ -1185,38 +1185,8 @@ defmodule AlterneraProxy.Proxy.HttpProxyServer do
   defp tls_leg_require_password(ssl_socket, data, inbound_id, client_ip, entry, method) do
     case peek_request_headers(data) do
       {:ok, headers} ->
-        case tls_leg_password_check(headers, client_ip, entry) do
-          :ok ->
-            dispatch_cert_authenticated(
-              ssl_socket,
-              data,
-              inbound_id,
-              client_ip,
-              entry,
-              method
-            )
-
-          {:refuse, why} ->
-            Logger.warning(
-              "[SecureIngress] auth_match :all proxy user #{entry.proxy_user_id}: #{why}"
-            )
-
-            send_unauthenticated_streaming_response(ssl_socket, client_ip)
-            ProxyHelpers.close_connection(ssl_socket, inbound_id, :normal)
-
-          {:unchecked, why} ->
-            Logger.warning(
-              "[SecureIngress] auth_match :all proxy user #{entry.proxy_user_id}: #{why}"
-            )
-
-            send_unauthenticated_streaming_response(
-              ssl_socket,
-              client_ip,
-              :authentication_unavailable
-            )
-
-            ProxyHelpers.close_connection(ssl_socket, inbound_id, :normal)
-        end
+        verdict = tls_leg_password_check(headers, client_ip, entry)
+        act_on_tls_leg_password(verdict, ssl_socket, data, inbound_id, client_ip, entry, method)
 
       :incomplete ->
         # Genuinely incomplete only — a never-parseable head took the
@@ -1246,6 +1216,35 @@ defmodule AlterneraProxy.Proxy.HttpProxyServer do
         ProxyHelpers.send_error_response(ssl_socket, 431, "Request Header Fields Too Large")
         ProxyHelpers.close_connection(ssl_socket, inbound_id, :normal)
     end
+  end
+
+  defp act_on_tls_leg_password(:ok, ssl_socket, data, inbound_id, client_ip, entry, method),
+    do: dispatch_cert_authenticated(ssl_socket, data, inbound_id, client_ip, entry, method)
+
+  defp act_on_tls_leg_password(
+         {kind, why},
+         ssl_socket,
+         _data,
+         inbound_id,
+         client_ip,
+         entry,
+         _method
+       ) do
+    Logger.warning("[SecureIngress] auth_match :all proxy user #{entry.proxy_user_id}: #{why}")
+
+    case kind do
+      :refuse ->
+        send_unauthenticated_streaming_response(ssl_socket, client_ip)
+
+      :unchecked ->
+        send_unauthenticated_streaming_response(
+          ssl_socket,
+          client_ip,
+          :authentication_unavailable
+        )
+    end
+
+    ProxyHelpers.close_connection(ssl_socket, inbound_id, :normal)
   end
 
   # The verdict on the request's credentials, and for a refusal the reason

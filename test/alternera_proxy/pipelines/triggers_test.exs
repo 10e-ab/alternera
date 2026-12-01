@@ -171,12 +171,18 @@ defmodule AlterneraProxy.Pipelines.TriggersTest do
 
       assert %{outcome: :done, error: nil, exchange_id: id} = Run.run(trigger)
 
-      {:ok, %{rows: [[body]]}} =
-        TrafficRepo.query("SELECT response_text_body FROM http_exchanges WHERE id = $1", [
-          Ecto.UUID.dump!(id)
-        ])
+      # The exchange row is written after the run returns, as `rows/3` waits.
+      body = fn ->
+        {:ok, %{rows: rows}} =
+          TrafficRepo.query("SELECT response_text_body FROM http_exchanges WHERE id = $1", [
+            Ecto.UUID.dump!(id)
+          ])
 
-      assert body == "hello world"
+        rows
+      end
+
+      wait_until(fn -> body.() != [] end)
+      assert body.() == [["hello world"]]
     end
 
     # A secret input stays a reference through the run and is filled where

@@ -6,8 +6,11 @@ defmodule AlterneraProxy.Pipelines.PreviewUpstreamTest do
   response of the call.
 
   async: false — the sender is stubbed through the application env.
+  `DataCase` for a sandbox of its own: the preview reads the tenant's
+  variables, and without one that read borrowed whatever shared owner an
+  earlier test left, which on CI had exited mid-query.
   """
-  use ExUnit.Case, async: false
+  use AlterneraProxy.DataCase, async: false
 
   alias AlterneraProxy.PipelineFactory
   alias AlterneraProxy.Pipelines.Preview

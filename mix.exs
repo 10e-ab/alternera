@@ -307,8 +307,9 @@ defmodule AlterneraProxy.MixProject do
       ],
       # `credo --strict` runs BEFORE the tests: CI runs it only in the
       # nightly lint job (`.github/workflows/elixir.yml`), not on a PR, so a
-      # finding missed here shows the morning after it merged. The tests are `test.changed`, the files that
-      # reference the uncommitted changes; CI runs the whole suite.
+      # finding missed here shows the morning after it merged. The tests are
+      # `test.changed`, the files that reference the uncommitted changes; CI
+      # runs the whole suite.
       precommit: [
         "compile --warnings-as-errors",
         # No file may sit in a dependency cycle with a compile-time edge in
