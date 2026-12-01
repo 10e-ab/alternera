@@ -154,11 +154,11 @@ stream id and a token as the auth renewal does) and goes on to the next
 frame. A task that dies before it answers (a step's timeout killed it,
 <<pipeline-time>>) is noticed by its `:DOWN` (`decision_down/4`), not at
 the bound: the stream is answered as a decision that failed closed
-naming the step, through the paths an answering decision takes. Until
-2026-11-02 the decision ran inline, and a stream whose steps waited (a
-Request step's call, a large body, a cache flight) held every other
-stream behind it. While it is pending the stream has an entry in the
-stream table with `pending_decision` on it and a recording of the
+naming the step, through the paths an answering decision takes. Run
+inline, a stream whose steps wait (a Request step's call, a large body, a
+cache flight) would hold every other stream behind it. While it is
+pending the stream has an entry in the stream table with
+`pending_decision` on it and a recording of the
 request's head, so a client reset releases it as a mock's (its task
 killed, the late outcome ignored by its token, the row recorded with the
 reset), a body that contradicts its `content-length` is refused as it is
@@ -179,7 +179,7 @@ codec as the exchange's owner (`pipeline_owner` on the request,
 codec's pid, which outlives the task and releases it with the stream.
 
 [[h2-pending-phase]]
-The response side runs the same way since 2026-11-03: the response head's
+The response side runs the same way: the response head's
 steps (`response_head_through_steps/4`), a buffered response body's steps
 (`rewrite_buffered_response/6`) and On error for an upstream failure
 after promotion (`after_promotion_failure/6`) start a task through
@@ -187,7 +187,7 @@ after promotion (`after_promotion_failure/6`) start a task through
 stream's entry carries `pending_phase`: the task, a timer at the decision
 bound (`{:pipeline_task, token, :bound}`) and what to do with the answer, a
 function of the state and the answer as `PhaseTask.settle/3` gives it,
-which goes on where the loop used to go on after waiting. A matched
+which goes on where a loop that waited would go on. A matched
 pipeline with no response step to run (`PipelineHook.needs_phase?/2`)
 starts no task for the head. While the phase is pending, the stream's
 upstream events queue behind it in order: a holder's at
@@ -210,11 +210,10 @@ at most 4 MiB) bounds the queue; a bridge stream pauses its translator past
 (`signal_phase_flow/2`). A client reset, GOAWAY or close stops the task
 and drops its answer (`stop_pending_phase/2`). With
 `@max_pending_phases` (32) phases pending on the connection, a phase runs
-in a task the loop waits for (`PhaseTask.run/2`), as every one did
-before.
+in a task the loop waits for (`PhaseTask.run/2`).
 
 The request side's phases before the upstream is dialled take the same
-path since 2026-11-04: the pipelines again on a held body at END_STREAM
+path: the pipelines again on a held body at END_STREAM
 (`apply_pipelines_to_held_stream/5`), a held body's request steps
 (`rewrite_held_request_body/5`, whose held-bytes claim is released once
 they are done) and On error for a dial that failed
@@ -402,12 +401,12 @@ path `template` bakes `{:starts_with, prefix}`, the literal segments
 before its first parameter, and is never covered: the prefix is
 necessary, the template stays in the clause body.
 
-`Matching` is the union of the evaluator pipelines had and the one tests
-had. Where both accepted a condition and answered differently,
+`Matching` is one evaluator for pipelines and tests. Where a condition has
+a pipeline reading and a test reading that answer differently,
 `Matching.Conditions` gives the more tolerant answer, the OR of the two,
-and a `# DIVERGENCE:` comment at the clause says what each side answered
-and with which example; a few rows were decided instead. For pipelines and
-tests alike:
+and a `# DIVERGENCE:` comment at the clause says what each reading answers
+and with which example; a few rows take a decided answer instead. For
+pipelines and tests alike:
 
 * An unknown type, and a known type without the key its clause needs (a
   `method`, `protocol` or `port` without `value`, a `boolean` without
@@ -417,9 +416,8 @@ tests alike:
   types the pipelines list still labels as the header or query condition
   they name (`header_exists`, `header_equals`, `query_param_exists`,
   `user_agent` on `user-agent`, `content_type` on `content-type`).
-  Pipelines used to answer all of these `true`. Any other unknown type is
-  logged once per type per node at warning level, since it now turns its pipeline
-  off; `request_size` is one of them.
+  Any other unknown type is logged once per type per node at warning level,
+  since it turns its pipeline off; `request_size` is one of them.
 * `negate` (`true` or `"true"`) inverts the answer.
 * Path `equals` and `starts_with` compare raw, then with the leading `/`
   trimmed from both. `equals` ignores a `?query` on its pattern, and
@@ -644,8 +642,8 @@ Each condition goes through `Pipelines.Condition.changeset/2` on a write
 that changes the conditions (a pipeline's match conditions, and the
 match-type branch and catch conditions `FlowCheck` checks). Its operator
 must be one its type tells apart, as `Matching.Conditions.operators/1`
-lists them; any other was read as the type's default (equality) and
-never matched what its author meant (a path `ends_with`). `=` is taken
+lists them; any other would be read as the type's default (equality)
+and never match what its author means (a path `ends_with`). `=` is taken
 as `equals`; no operator takes the default; the body types and the
 legacy aliases are not checked (`:any`). Stored conditions are not
 checked again until a write changes them.
@@ -919,8 +917,8 @@ Migration `20261017072526_pipeline_before_implementation_after` adds `before`,
 `{:array, :map}` would make `jsonb[]`), fills them from the three old
 columns and drops `on_receive`, `on_send` and `continue`. The data step
 (`convert_pipelines/1`, which `FlowMigrationTest` runs) takes every
-pipeline whose three sections are still empty and writes the pivot that
-used to be implicit:
+pipeline whose three sections are still empty and writes the pivot the
+old columns left implicit:
 
 * `continue: true` gives Before `on_receive`, Implementation
   `[Continue]`, After `on_send`;
@@ -947,7 +945,7 @@ older (the importer, with the importing tenant's sites,
 pipeline, naming the row) and `Flow.version_changes/2` to a stored
 version, which keeps its old shape. Compiled versions are deleted with
 their status rows and proxy-user pins cleared, as for the sections
-migration, and `Matching.semantics_version/0` went to 2. `down` joins the
+migration. `down` joins the
 sections back: with a pivot, Before to `on_receive` and After to
 `on_send`, `continue` true for a Continue (a Try around the pivot is
 dropped with its catches, logged); without one, Before and the
@@ -983,8 +981,9 @@ but HTAB, or SP or HTAB at either end, and a header name that is not a
 lower-case token, and it resets the stream rather than dropping the
 change. The client's own request goes through the same validator when its
 stream arrives, before the pipelines, the mock match and the recording
-read it; a request a mock answered used to be checked nowhere. `Plugins.Rewrite.init/1` checks header
-names and paths, so a step that fails them is refused when it is saved. A
+read it, so a request a mock answers is checked too.
+`Plugins.Rewrite.init/1` checks header names and paths, so a step that
+fails them is refused when it is saved. A
 step stored before the check existed is loaded leniently when its pipeline
 is prepared (`load/1`, below): the rewrite that fails is skipped and the
 step's others run. The forwarder's checks hold the head to the grammar
@@ -1009,10 +1008,9 @@ pattern to the same limit in `Plugins.Transform.Regex`, which calls
 nothing of the proxy (it caches the compiled pattern in the SDK's
 `Provisional.Cache`), and is skipped, its value unchanged. That holds for the wildcard patterns too, which are
 compiled to regexes, and for a compiled pipelines module, whose regex host
-check calls `RegexCache.match_case_insensitive?/2` (a module compiled
-before that keeps calling `Regex.match?/2` until the tenant compiles
-again). The functions of `Regex` are not used for these: they run under
-the VM's default limit of 10,000,000, about 120 ms for one attempt of a
+check calls `RegexCache.match_case_insensitive?/2`. The functions of
+`Regex` are not used for these: they run under the VM's default limit
+of 10,000,000, about 120 ms for one attempt of a
 backtracking pattern, and report a match that ran past it as no match
 without saying so. `test/alternera_proxy/regex_call_sites_test.exs` fails
 on a `Regex` call in `lib/` whose pattern is neither a literal nor a
@@ -1057,7 +1055,7 @@ shipped plugins, `shipped/0`, are `Plugins.Rewrite` (xref:plugins.adoc#rewrite-p
 `Plugins.Request`, `Plugins.AnypointMq` (xref:plugins.adoc#anypoint-mq-plugin[Anypoint MQ]),
 `Plugins.Sqs` and `Plugins.Camel` (xref:plugins.adoc#camel-plugin[Camel]), in that order. The experimental ones,
 `Plugins.Map`, `Plugins.Command`, `Plugins.Javascript`, `Plugins.Lua54`
-and `Plugins.WasmModule` today, are in the code base with their tests but not
+and `Plugins.WasmModule`, are in the code base with their tests but not
 shipped: they are installed only while the application env key
 `:alternera_proxy, :experimental_plugins` is `true`, which
 `test/test_helper.exs` sets with `Application.put_env/3` and `config/dev.exs`
@@ -1093,8 +1091,8 @@ plugin contract's names (`init/1`, `describe/1`, `raises/1`, `editor/0`,
 `stoppable?/1`, `exchange?/1` and `calls/1`. `Pipelines.StepKinds` is
 what a surface that describes any step reads: `fetch/1` finds a
 construct, then a plugin; `all/0`, `available/0`, `shipped/0` and
-`documented/0` are the registry's lists with each construct placed where
-it stood when it was a plugin (Call, For each and Async after Fail, Close after
+`documented/0` are the registry's lists with each construct placed at a
+fixed spot (Call, For each and Async after Fail, Close after
 Response cache, Continue and Upstream after Request); `meta/1`,
 `licensed?/1` (a construct always is), `source/1`, `init/2`, `phases/1`,
 `extras/2`, `requirements/3`, `flag/4` and `streams/2` answer for either,
@@ -1260,18 +1258,17 @@ does not name `sdk:`.
   content type, and ignored when the target is not that body.
   `describe/1` reads `Rewrite (request): 1 rewrite`, `Transform
   (response): 2 actions`, `, as text/csv` appended for a content type. The ids
-  `request_transform` and `response_transform` of the two direction-split
-  plugins Rewrite and Transform replaced are not registered: a stored or
-  imported step naming one is an unknown plugin. Migration
-  `20261005180000` replaced each stored step of those in place by a
+  `request_transform` and `response_transform` are not registered: a
+  stored or imported step naming one is an unknown plugin. Migration
+  `20261005180000` replaces each stored step of those in place by a
   Rewrite step holding its head transformations as `rewrites` followed
   by a Transform step holding its body ones as `actions`, without their `"type":
   "body"`, both with the old step's direction, leaving out a side with
-  none (a step with no transformations became one empty Rewrite step),
-  and deleted compiled versions, which embed the plugin modules. The
-  migration before it, `20261005150000`, had split the single two-sided
-  Transform plugin of the time (`transform`, settings `request` and
-  `response`) into those two, one step per side.
+  none (a step with no transformations becomes one empty Rewrite step),
+  and deletes compiled versions, which embed the plugin modules.
+  Migration `20261005150000`, which runs before it, splits a step of the
+  two-sided `transform` plugin (settings `request` and `response`) into
+  those two, one step per side.
 * *Camel* (`camel`, shipped) and *Command* (`command`, experimental), no feature,
   call an operation of a plugin host the proxy supervises, a Camel route or
   any other program, over its port or its HTTP channel, the latter as the
@@ -1323,9 +1320,9 @@ does not name `sdk:`.
   with the compiler's reason when it does not compile; the directive
   keeps the strings, which the compiled pipeline embeds as literals). A
   list is a list of strings or one string, trimmed, blanks dropped, and
-  an empty one is no override. The 2025-10 vocabulary (`none`, `safe_methods`,
+  an empty one is no override. A legacy vocabulary (`none`, `safe_methods`,
   `http1_only`, `http2_only`, `http2_preferred`, and `prefer_http2`) is
-  mapped onto today's values; an unknown key or a value the parser cannot
+  mapped onto the values above; an unknown key or a value the parser cannot
   read makes `init/1` refuse the settings rather than guess, and `load/1`
   skip that key and keep the rest. `error_detail` (`none`, `pipeline`,
   `full`, parsed to atoms) stands in for the tenant's
@@ -1405,6 +1402,44 @@ does not name `sdk:`.
   (`Proxy.AuthRenewal.directive/2`), by which the door renews the token
   when the upstream answers 401 and sends the request again
   (<<streaming-path>>).
+* *Serve API docs* (`api_docs`, no feature) stands on the request side
+  only (`sides/0` is `[:request]`) and answers instead of the upstream
+  (`{:respond, …}`): a Swagger UI page (`Plugins.ApiDocs.Page`) of the
+  tenant's API definitions with their examples, showing the one whose
+  hosts hold the request's host and whose base path its path is under
+  (the longest base path when several are), else every one the step
+  holds with a picker; a request whose query names one of the page's
+  assets (`alternera-api-docs=<asset>`) gets that script or style sheet.
+  Its signature reads the URL's `path` and `host` and those two query
+  parameters, so it runs in the request head. `api_definitions` is
+  marked `api_definition: :documents`, so the proxy reads the
+  definitions when the pipeline is prepared and `init/1` gets the
+  documents; a step that holds only their names fails
+  `api_definitions_unread`
+  (xref:plugins.adoc#api-docs-plugin[Serve API docs]).
+* *Resource lookup* (`resource_lookup`, feature `resources`,
+  directional) reads one record of a resource (`resource` as
+  `<package>.<resource>`) by its lookup key, a template or a location
+  (which `signature/2` adds as a read), through the host's optional
+  `Plugin.Host.resource_get/3`, and writes the record as a map, its
+  `value` output, with `found`. A miss writes the `default` when the
+  settings hold one and otherwise fails `resource_not_found`; any other
+  failure is `resource_error`
+  (xref:plugins.adoc#resource-lookup-plugin[Resource lookup],
+  <<resource-packages>>).
+* *JavaScript* (`javascript`), *Lua 5.4* (`lua54`) and *WebAssembly
+  module* (`wasm_module`), experimental, no feature, are language steps
+  on `packages/alternera_plugin_wasm_framework`: every callback is
+  `PluginWasmFramework.Language`'s with the plugin's `language/0`, and
+  the editor is `PluginWasmFramework.StepEditor` behind the plugin's own
+  `Editor`. JavaScript and Lua 5.4 run the step's script in an
+  interpreter the package ships as one module (`priv/javascript.wasm`,
+  `priv/lua54.wasm`); a WebAssembly module step runs a module the user
+  uploads into the step (`step_module?: true`)
+  (xref:plugins.adoc#wasm-framework[The language framework],
+  xref:plugins.adoc#javascript-plugin[JavaScript],
+  xref:plugins.adoc#lua54-plugin[Lua 5.4],
+  xref:plugins.adoc#wasm-module-plugin[WebAssembly module]).
 
 `Pipelines.Changes.ValidateSections` runs on create and update when a
 section or On error changes, through `Pipelines.FlowCheck.check_with_warnings/3`
@@ -1463,9 +1498,9 @@ the changeset context, which keeps such a step as it came (logged at
 warning) so the pipeline lands whole, and skips the check that a call
 names an existing pipeline; the import preview warns about each one, as
 it does about a dropped unlicensed step. A stored step whose settings its
-plugin's `init/1` now refuses has the same exemption, logged at warning.
+plugin's `init/1` refuses has the same exemption, logged at warning.
 A write that changes neither list is not checked, so a pipeline holding a
-step its plugin no longer accepts can still be disabled.
+step its plugin does not accept can still be disabled.
 
 The exemptions compare a step's plugin and settings only
 (`Step.definition/1`, which leaves out the id, the description,
@@ -1928,8 +1963,11 @@ failure is logged with the pipeline, the step, the phase and the
 exchange, at the level the pipeline's `failure_log_level` names
 (`failure_level/2`: `debug` by default, nothing for `off`; `crashed`
 always at `error`, a fault of the proxy rather than the pipeline's
-outcome; an On error that fails or does not answer at its pipeline's
-level too), and emitted as the telemetry event `[:alternera_proxy,
+outcome; a pipeline test run's failures, `test_run?` on the exchange,
+at `debug` whatever the pipeline names, a crash included, since they are
+the test's result, shown where the test runs; an On error that fails or
+does not answer at its pipeline's level too), and emitted as the
+telemetry event `[:alternera_proxy,
 :pipelines, :step, :error]` (no handler in the application attaches to
 it). What follows is the step's policy (<<pipeline-errors>>): under
 `continue` it is recorded as `:failed` and the message goes on as it was
@@ -2135,7 +2173,7 @@ when a For each of a head phase runs such a step, whose body part never
 runs there. Moving every
 step after a body step into the body phase instead would keep the order
 on screen, but a step that cannot stream (a Request) would then hold a
-body a streaming Transform before it lets through today, so the runner
+body a streaming Transform before it lets through, so the runner
 leaves the order to the steps that need it (`follows?`, any-phase) and
 to the head runs of `checks_head` steps. `Prepare` reads this flag
 and the step's other traits (`stoppable?`, `run_in_task?`,
@@ -2326,7 +2364,10 @@ passes it once per call, as one attempt below
 `OutboundCall`'s `guarded/4` passes it through
 `CallAdapter.enter_all/2` before `ForwardCall.request/2` and reports what
 came back with `CallAdapter.leave_all/3`, waiting no longer than the
-call's time, which is the step's time left. `enter_all/2` enters the wrappers in the order of their
+call's time, which is the step's time left. A call whose time runs out
+waiting for its turn is not sent either: its passes are left
+`:not_sent` and it fails `timeout` with `sent: false` and `waited_us`,
+logged at warning. `enter_all/2` enters the wrappers in the order of their
 plugins' `exchange_opener/0` `rank`, so every breaker (1) before any
 throttle (2) and an open circuit refuses before a throttle spends a turn,
 with `per_call?: true` in the context, and on a refusal gives back what it
@@ -2356,14 +2397,14 @@ and keeps the map in `:persistent_term`. Before that, at compile time (the
 MCP tool descriptions list a container's fields) or in a task that does
 not start the application, the configured modules answer unchecked.
 
-The facade keeps its signatures, so the containers' checks and the
-editors call it as before: `setting_keys/1`, `setting_errors/2` and
+The containers' checks and the editors call the facade:
+`setting_keys/1`, `setting_errors/2` and
 `settings/2` dispatch on the kind; `default/1` and `limit/1` ask each
 kind for the key (the two kinds' keys are apart but for `name`, which has
 neither); `failure_kinds/0` and `default_failures/0` ask the breaker; and
 `refusal/2` asks the kind that refuses with the type (`throttled`,
-`circuit_open`). Its `enter/3`, `leave/2` and `refusal/2` are no longer
-on the traffic path, which enters the containers' plugins instead (above),
+`circuit_open`). Its `enter/3`, `leave/2` and `refusal/2` are not on
+the traffic path, which enters the containers' plugins instead (above),
 and keep the same order across the kinds: `enter/3` splits the guards by kind, asks the breaker's gate for every
 breaker first, so an open circuit refuses before a throttle spends a
 turn, then the throttle's gate for every throttle in the time left, and
@@ -2845,8 +2886,11 @@ it is recorded (`note_building/3`). When the request side ends,
 `building_answer/2` turns it into a `:respond` stop through
 `check_answer/1` (status 200 when none was written, the content type from
 its `Content-Type` header), with `pipeline_id` the pipeline and `step_id`
-that step; nothing written is an `Error` `no_response`, which goes to
-On error. On a dry run a Request whose rows write the response sends
+that step; nothing written is an `Error` `no_response`, and what was
+written but fails `check_answer/1` (a status outside 100..599, a body
+that is not a binary, a bad header, trailer or content type) is an
+`Error` `invalid_result`, logged at error; either goes to On error. On a
+dry run a Request whose rows write the response sends
 nothing, so it notes `would_write?` instead (`writes_response` in its
 `would_call` summary, `note_would_write/2`): with nothing written,
 `building_answer/2` returns `:would_write`, neither answer nor failure,
@@ -2956,8 +3000,8 @@ an On error step answered, and the row records
 start past the deadline and fail `deadline` without running, so the
 504 stands.
 
-The time left is enforced for every plugin (since 2026-11-02;
-`docs/STEP_TIMEOUT_ENFORCEMENT.md` is the decision record), in one of
+The time left is enforced for every plugin
+(`docs/STEP_TIMEOUT_ENFORCEMENT.md` is the decision record), in one of
 three ways. Script stops itself: its sandbox's wall clock is
 `time_left_ms` (`Plugins.Script.Sandbox`). A step whose
 `run_in_task?` flag is true (a plugin that declares `run_in_task: true`:
@@ -3022,7 +3066,7 @@ its recorded outcome (<<observability>>).
 
 Where the phases run, so that a kill never takes a client's connection:
 on HTTP/2 the request-phase decision is a task the codec does not wait
-for (<<h2-pending-decision>>), monitored since 2026-11-02; on HTTP/1.1
+for (<<h2-pending-decision>>) and monitors; on HTTP/1.1
 the connection process starts the decision in a task and waits for it
 (`H1PoolForwarder.decide_in_task/2`), since it has one request in flight
 and nothing to serve meanwhile. Both doors name the connection process as
@@ -3047,9 +3091,8 @@ timeout: it runs per chunk in the codec's send path and is only
 measured. The watchdog is also enabled in a pipeline test run's task
 (`Pipelines.TestRun`) and a background preview's; a preview that runs in
 the editor's own process is not armed, and there a step's overrun is
-discarded after the fact (`overrun/6`), as every inline step's was
-before. The `stoppable?` flag does not decide whether the editor shows
-the Timeout field: every step has one.
+discarded after the fact (`overrun/6`). The `stoppable?` flag does not
+decide whether the editor shows the Timeout field: every step has one.
 
 [[pipeline-calls]]
 ==== Pipeline calls
@@ -3476,7 +3519,8 @@ door gave it to `exchange/1`, never from the message a step returned; an
 exchange with none fails the step with `no_proxy_user`. That run carries
 `as_own_user: true`, and `ForwardCall.granted_user/1` then takes the user
 with `ProxyUser.fetch_active_proxy_user/2`: active, of the tenant, the
-tenant enabled, no grant. Only `AsyncRun` sets the flag;
+tenant enabled, no grant; a user that is not one fails the call
+`not_found`, logged at warning. Only `AsyncRun` sets the flag;
 `OutboundCall.request/3`, which every plugin's call goes through, builds
 its call map itself and never carries it.
 
@@ -3725,10 +3769,10 @@ candidates, no_bypass}`, nil on every client connection:
   message}`. `Pipelines.OutboundCall` hands a plugin's call, the Request
   step's among them, either as `{:error, type, message, details}`: the
   exchange's id when there is one, the time it waited at the guards
-  (`waited_us`) and, for a call the guards refused or whose time ran out
-  waiting, `sent: false` with the refusal's `status` and
-  `retry_after_ms`. Without a report, the response read to the close is
-  the result, whatever its status.
+  (`waited_us`) and, for a call the guards refused, `sent: false` with
+  the refusal's `status` and `retry_after_ms`; a call whose time ran out
+  waiting fails `timeout` with `sent: false` alone. Without a report,
+  the response read to the close is the result, whatever its status.
 * `release_candidate` is true for a call made by a release preview's
   pipeline: the forwarder puts it on the request, so the forward side
   runs the preview's pipelines too (<<release-preview>>).
@@ -3757,8 +3801,9 @@ target, which the exchange then holds as its body, the step's pipeline's
 `body_max_bytes` (the runner puts it in every step's context) when it is
 above 16 MiB, `:infinity` for 0; for a JSON path or a variable, which is
 read whole into memory, and for a pipeline without a larger limit,
-16 MiB. A response that stayed in memory is parsed whole as before. One read into a file has its head
-parsed from the file's first 128 KiB (`Body.read_prefix/2`) and its body
+16 MiB. A response that stayed in memory is parsed whole. One read into
+a file has its head parsed from the file's first 128 KiB
+(`Body.read_prefix/2`) and its body
 taken by its framing, a `content-length` range copied, a chunked body
 decoded through `H1ChunkedDecoder`, or the rest to the close, into a
 second spool (side `call`); the raw file is released either way. A body
@@ -4167,7 +4212,7 @@ The observations are unstamped before they are compared, and so is
 everything the result holds: a secret a step set compares as the
 reference the test saved, never as the run's stamped value.
 `Runner` logs a test run's step failures at debug, whatever the
-pipeline's `failure_log_level`, and its step-error telemetry carries
+pipeline's `failure_log_level`, a crash included, and its step-error telemetry carries
 `test_run: true`.
 
 *Call tests.* A test whose input has `kind` `"call"` (`TestRun.call?/1`)
@@ -4351,7 +4396,7 @@ actual value, and so is either side of a header assertion on a header
 the tenant masks; the rest reads as it is, as the preview shows a
 request after the pipeline, and a failing body's `paths` are kept. A
 stored run's failure, whose test is not read, gets the mask value and
-the masked note, as before. The Tests panel and the test tab show a
+the masked note. The Tests panel and the test tab show a
 masked viewer each expected and actual value whole as its token
 (`TestsPanel.result_detail/1` with `tenant_id`). Reads need membership, as reading
 tests does; a write, a run or a verdict asks `PipelineTest`'s create
@@ -5063,10 +5108,11 @@ is. One that holds a stamp is stripped only when a test is evaluated:
 `TestMatcher.find_matching_test_with_mode/3` as `prepare:`, which runs it
 only when the host no-match cache said nothing and the tenant's host index
 names a test for the request's host: both read the host alone, and a
-request whose host has no tests matches nothing, stripped or not. Measured under load before that
-(2026-10-14, a header and a query secret on every request of a tenant
-with no tests), the strip's allocation set the recorded test matching to
-about 150 µs at p50 against 2 µs for the same traffic without a secret. One that names a part is searched whole, not only there: the copies
+request whose host has no tests matches nothing, stripped or not. Run
+unconditionally under load (a header and a query secret on every request
+of a tenant with no tests), the strip's allocation sets the recorded test
+matching to about 150 µs at p50 against 2 µs for the same traffic without
+a secret. One that names a part is searched whole, not only there: the copies
 above make the parts a statement of where a step wrote, not of where its
 stamp ended up. A map that does not say (a tunnel's prepared request,
 `record_failed_exchange_async/7`'s, `run_test_executor/4`'s own
@@ -6059,8 +6105,16 @@ same to a document that still says `[private]`.
 ==== Evaluation
 
 `Pipelines.Engine.apply_pipelines/3` is called on the request's own
-process. It resolves the tenant's evaluation mode once
-(`Evaluator.get_evaluation_mode/2`, honouring a version pin) and hands it
+process. A caller that names the pipelines itself, with
+`:candidate_pipelines` in the options (a trigger's run,
+`Pipelines.Triggers.Run`, whose forward call carries them and which
+`H1PoolForwarder.pipeline_opts/1` passes on), gets `apply_given/3`: the
+pipelines it gave run interpreted, with no host check and no
+`Releases.preview/2`, whatever the request's host. Any other request
+goes through `Releases.preview/2` first (<<release-preview>>). It
+resolves the tenant's evaluation mode once
+(`Evaluator.get_evaluation_mode/2`, honouring a version pin) and hands
+it
 to the host check and to the evaluation. Its fast path asks whether *any* pipeline's host pattern matches
 this host; most requests to most hosts end here without evaluating a
 single condition, and carry the evaluation mode `:no_host_pipelines`
@@ -6160,7 +6214,7 @@ row instead raced a build that stored while the sweep ran.
 The others poll every 2 ms for the stored list, and one that waited
 2,000 ms takes the list last served to the tenant on this node, logged
 at warning, and only with none reads a list of its own and stores
-nothing (every waiter reading at once was the herd a slow build made); a
+nothing (every waiter reading at once would be the herd a slow build makes); a
 lock a builder left behind is taken over by the next waiter that finds the
 builder dead, and after 5,000 ms whatever the builder (one
 `:ets.select_replace/2` on the row seen, so one waiter takes it and logs
@@ -6170,9 +6224,9 @@ stand as "no pipelines" until the tenant's next write; the lock is freed,
 and the next waiter tries.
 
 With the database away a read waits out the pool's queue, seconds each
-time, and a request looks its tenant's list up more than once, so a
-request on a cold cache took 24-30 s before it ran on the list last
-served. Two bounds keep that to milliseconds (`Engine.read_pipelines/1`).
+time, and a request looks its tenant's list up more than once, so
+unbounded, a request on a cold cache takes 24-30 s before it runs on the
+list last served. Two bounds keep that to milliseconds (`Engine.read_pipelines/1`).
 A read with something to answer with besides, a list last served or a
 `{tenant_id, :pipelines_unread}` row from a read that failed, runs in a
 task given `@fallback_read_ms` (2,000 ms, the wait for another's build)
@@ -6718,7 +6772,7 @@ within the read timeout (504) or any other failure of the upstream
 (502). The stream entry's `head_sent?`, set where the codec sends a
 final head (`do_emit_response_headers/4`, the spy-buffer flush), tells
 the two apart: once the head is out nothing can answer in its place,
-and the stream is reset as before. A failure counts when `Termination`
+and the stream is reset. A failure counts when `Termination`
 classifies it `upstream_aborted`; its kind gives the error type
 (`upstream_timeout` is `timeout` 504, `upstream_tls_error` `tls` 502,
 the rest `connection` 502), and the bridge's `:no_capacity` and `:goaway`
@@ -6964,10 +7018,10 @@ does when a tenant is deleted (`{:tenant_deleted, tenant_id, node}` on
 list refuses the request, as for any failed read: the engine puts an
 error stop of type `pipelines_unavailable` (status 503) on the request
 (`Engine.refuse_unread/3`, `Runner.fail_closed_stop/2`), and the codec
-serves it as it serves a cascade's failure. Until 2026-11-02 such a
-request ran no pipelines, which let it past the tenant's auth and routing
-pipelines; `Engine.tenant_pipelines/1`, which pipeline calls read their
-callees from, still answers an empty list there. A read the database
+serves it as it serves a cascade's failure: a request that ran no
+pipelines would get past the tenant's auth and routing pipelines.
+`Engine.tenant_pipelines/1`, which pipeline calls read their callees
+from, answers an empty list there. A read the database
 refused rather than failed to answer (an `Ash.Error.Invalid` whose errors
 are all the query's own, `Ash.Error.Query.*`: an id that is no tenant's;
 `Releases.refused_query?/1`) is no failed read: `Releases.live_pipelines/1`
@@ -7118,7 +7172,11 @@ release would. Activating or deleting the release clears the field.
 A candidate request skips the host check, whose index is built from the
 live list, and reads the enabled rows for itself, so it sees every save and
 the release it is aimed at, and runs interpreted with
-`:candidate_pipelines` in the options. Preparing the rows is what costs
+`:candidate_pipelines` in the options (`Engine.apply_candidates/3`). When
+that read (`Releases.preview_set/1`) fails, logged by the read, the
+request runs the live list with `release_candidate` taken off it: a
+failed preview is no reason to run what nobody asked the request to
+test. Preparing the rows is what costs
 (about 100 ms for 92 pipelines), so `prepared_candidates/3` keeps each
 row's prepared form in `:pipelines_cache` under `{tenant_id,
 :candidates_prepared}`, by its id, its `updated_at` and a 32-bit hash of
@@ -8584,7 +8642,7 @@ at most the number, never the raised hold: on a body past it
 (`BodyRewrite.past_number?/2`) both codecs score the spy on no body and
 emit its truncated event, as for a body they did not hold
 (`H1PoolForwarder.spy_body/3`, `H2HolderCodec.spy_body/4`); within it a
-spooled body is read for the spy up to the spool threshold as before.
+spooled body is read for the spy up to the spool threshold.
 `stream_or_hold/6` decides by the number, so a refusing pipeline's
 streaming steps still hold the body to measure it. `rewrite/7` hands the
 runner the refusal a body over the number is (`run_body/6`'s `number:`,
@@ -8816,7 +8874,7 @@ the client without unstamping (`client_body/2`). In an exchange whose
 `secrets` name no part nothing is searched; in one that names any, the
 bytes are searched once for the marks (`WireSecrets.may_hold_stamp?/1`,
 a raw or percent-encoded `{{secret.`), and bytes with one stay in memory,
-where the codec resolves or unstamps them as before.
+where the codec resolves or unstamps them as it does any in-memory body.
 
 A coded body in a file is compressed again as it is read
 (`BodyRewrite`'s `encode/3`): the file, read 64 KiB at a time, goes
@@ -9023,7 +9081,7 @@ in a task of its own (`Runner.invoke/4`, the same
 `max_heap_size` of `Plugin.Provisional.StepHeap.max_words/1` (16 words
 per body byte, at least 16 Mi words) with `kill: true` and
 `include_shared_binaries: true`; a kill is the step error `memory_limit`,
-and the step's time left now stops it instead of being measured after it
+and the step's time left stops it rather than being measured after it
 returns. The size is `Body.size/1` of the step's body plus, for a
 response body step whose view carries the request body the exchange
 kept, that body's size (`heap_limit_words/3`), so a file-backed body is
@@ -9142,7 +9200,7 @@ is settled that way, so another body in its view (the request body a
 response step reads, the response an Implementation builds) is handed
 only when the step reads it alone at paths and never writes it
 (`Signature.path_read_bodies/1`, `path_read_bodies`, `view_handed?/3`);
-otherwise it is read for the step as before. A step whose plugin reads
+otherwise it is read for the step. A step whose plugin reads
 its own body through the body's JSON document for its settings
 (`json_doc: true` and `json_doc?/1`,
 xref:plugins.adoc#plugin-sdk-json-doc-steps[steps on a body's document];
@@ -9642,7 +9700,7 @@ the first step that holds marks the plan held and every later step is
 skipped. On the request side a response step that keeps the request body
 (`keep_request_body?/1`) holds the plan. The result is `{:stream, plan}`
 (`filters`, `outcomes`, `exchange`, `content_type`) or `{:hold, reason}`,
-and the codec then holds the body as before. `stream_start/1`,
+and the codec then holds the body. `stream_start/1`,
 `stream_chunk/2` and `stream_finish/1` run the filters;
 `stream_outcomes/2` adds each filter's summary, with the bytes it took and
 gave, to its outcome. `Runner.body_streaming/1` answers the same question
@@ -10364,10 +10422,9 @@ so compiled and interpreted evaluation apply and record the same; a step
 with nothing usable at compile time is embedded with its error and runs
 as `:unavailable`.
 
-The gain was measured, when pipelines were still called rules and
-matched the same way, on a tenant with 33 real ones, exact hosts and path
-prefixes: a request matching the last went from 47 µs interpreted to 1.7
-µs compiled, and a request matching none from 44 µs to 0.36 µs. The
+Measured on a tenant with 33 real pipelines, exact hosts and path
+prefixes, a request matching the last takes 47 µs interpreted and 1.7
+µs compiled, and a request matching none 44 µs and 0.36 µs. The
 interpreter is linear in the pipeline count, about 1.3 µs per pipeline;
 the compiled module is not.
 
@@ -10551,7 +10608,7 @@ The pipeline around both compilers is the same shape:
 . `Runtime` (or `TestsRuntime`) loads bytecode with `:code.load_binary/3`,
   so a new version is live with no restart. Each version has its own
   module name, so nothing is superseded and nothing is purged on load:
-  previously loaded versions stay resident in the code server until the
+  versions loaded earlier stay resident in the code server until the
   tenant's modules are explicitly unloaded, which is the only path that
   purges a current module. A module refused by the semantics check below is
   purged by `TestsRuntime` straight after the load; `Pipelines.Evaluator`
@@ -10675,8 +10732,8 @@ any host. A `url` condition pins a host only when its pattern is a
 literal URL, the rule `Matching.Heads` applies when it bakes a url host
 into a compiled clause head: a wildcard or regex URL parses to a "host"
 such as `*.example.com` or `api\.example\.com` that no request host
-equals, and reading one used to drop the test before evaluation and cache
-its host as empty. A bare
+equals, so reading one as a host would drop the test before evaluation
+and cache its host as empty. A bare
 `https://api.ex` prefix pins nothing either, since it is also a prefix of
 `https://api.example.com`, and neither does a pattern still carrying a
 `{{VARIABLE}}`, which is substituted only during the full match. A pinned
@@ -10772,9 +10829,7 @@ streamed path's and the overflow leg's terminator carries them
 (`chunked_terminator/1`), and the held path frames a rewritten body
 chunked rather than by its length when there are trailers to send
 (`buffered_payload/5`); an HTTP/1.0 client gets the length and no
-trailers. Until 2026-11-02 the streamed and held paths sent the
-terminator alone, and the trailers reached the recording but not the
-client.
+trailers.
 `H1Connection` hands the forwarder the upstream's header list with names
 lower-cased, so a head the H1 forwarder rebuilds (this one, a rewritten
 body's, or one a response step changed) takes each name the upstream sent
@@ -11200,8 +11255,8 @@ the request is forwarded normally, and the real response populates the
 test. Create is idempotent: a request that already matches an existing mock
 under the full matching logic is skipped, so a recording session can be
 re-run to add endpoints. The side effect fires from `AutoMockDispatch`
-after the recorder returns the exchange view; centralising it there fixed a
-bug where the bridged H1-to-H2 emit site silently never created mocks.
+after the recorder returns the exchange view, one place for every emit
+site, the bridged H1-to-H2 one included.
 Each of the three actions is a per-tenant toggle
 (`auto_mock_create_enabled` and its update and delete siblings, all on by
 default), checked in `AutoMockDispatch` before anything is scheduled: a
@@ -11228,7 +11283,7 @@ inserts a new test.
 
 `pipeline` among the header's types (spec 067) is split off in
 `AutoMockDispatch.dispatch_mutation/5`: `mock` and `spy` go to
-`AutoMockCreator` as before, `pipeline` to `PipelineTestCreator` in a task
+`AutoMockCreator`, `pipeline` to `PipelineTestCreator` in a task
 of its own, after the same client and tenant gates. CREATE applies the
 mock's URL and depth filters (`AutoMockCreator.capture_skip_reason/3`),
 reads the exchange and builds the test with
@@ -11428,8 +11483,8 @@ environment in the public ETS table `:variable_substitutor_cache`, which
 `Testing.Changes.InvalidateVariableCache` clears on every variable write
 and environment delete, on every node (below). A read that fails is
 logged and not cached: the caller runs without variables once and the
-next one asks again (until 2026-11-02 the empty map stood until the next
-write). `AuthProfile` binds a host pattern to a
+next one asks again, where a cached empty map would stand until the next
+write. `AuthProfile` binds a host pattern to a
 grant (OAuth2 client credentials, password, refresh token, or a static
 token); at send time `AuthHostMatcher` finds the best profile for the
 target URL, `AuthTokenCache` ensures a valid token, and `AuthHeaderWriter`
@@ -11608,11 +11663,11 @@ url condition but a Host field (`host_pattern`) or path or port conditions,
 the editor's split form, is matched on those, the host through
 `TestMatcher.host_pattern_matches?/2` as serving matches it (a legacy host
 condition is still read). A test with none of these is scored against any
-traffic and has no endpoint, so it gets no drift evidence: before the
-split form was read, such a test's URL pattern was `"*"`, every exchange
-scored 1.0 on path, and unrelated traffic through the proxy became its
-"drift". Each drift-pool entry carries `:via` (`:url`, `:url_template`,
-`:url_condition` or `:host_path`), and the finding stores it with the
+traffic and has no endpoint, so it gets no drift evidence: read as a URL
+pattern of `"*"`, it would score every exchange 1.0 on path and make
+unrelated traffic through the proxy its "drift". Each drift-pool entry
+carries `:via` (`:url`, `:url_template`, `:url_condition` or
+`:host_path`), and the finding stores it with the
 sample's URL without its query (`representative_via`,
 `representative_endpoint`) beside `representative_reason`, for the review
 to say why the sample is this endpoint's traffic.
@@ -11656,13 +11711,10 @@ test, whatever the id's origin: a live request without a test id satisfies
 it, a request that does carry one must still carry this one, evaluated by
 the serving-time rules. Only an `equals` condition on that header is set
 aside; one with any other operator is evaluated as written, and serving
-is unaffected. Until 2026-10 the gate told a minted id from an adopted one
-(`"generated" => true` stamped on the condition by `TestIdHeader`, with
-the `source_exchange_snapshot` request headers as the fallback) and
-enforced an adopted id as written, which left tests created with
-`ALTERNERA-PROXY-TEST-CREATE` without live samples; conditions stored or
-exported before then may still carry the key, and `Matching`,
-the compiler and the gate all ignore it.
+is unaffected. Enforcing an adopted id as written would leave tests
+created with `ALTERNERA-PROXY-TEST-CREATE` without live samples. A
+condition may carry `"generated" => true`, which `Matching`, the
+compiler and the gate all ignore.
 
 *A pipeline test's stubs* (spec 067) are checked the same way. Each
 stub is read as a mock by `Testing.StubView`, which takes the host

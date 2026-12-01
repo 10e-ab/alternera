@@ -294,8 +294,8 @@ traffic succeeded. `load_test.exs` computes its own verdict, the lowest
 proxy-side success rate across the scenarios numbered below five, which
 must be 100%, prints it, and halts 1 when it fails, so the exit code
 already carries it. `TestWorker.determine_load_test_status/3` recomputes
-the same rule from the parsed metrics, because for a period the script
-printed the verdict and still exited zero and such runs passed silently.
+the same rule from the parsed metrics, so a script that prints a failing
+verdict and still exits zero cannot pass silently.
 Scenarios five and above are the overload tier (the four under
 `load_test/scenarios/` are all in it) and their pass rate is reported but
 never fails a run: pushing past the knee is the point of them.
@@ -682,9 +682,9 @@ Seven of those headers have their own Search field —
 catalogue, mapped to header keys by `@load_test_tag_headers`. Each compiles to one jsonb `EXISTS` over
 `request_headers` only (a response never carries them), matching the key
 case-insensitively and the value exactly. `load_test_size` matches
-`x-load-test-payload` as well as `x-load-test-size`: the runner sent the
-former until the key was renamed to match the Observatory's own "Size"
-label, and exchanges recorded then are still findable. Like every other
+`x-load-test-payload` as well as `x-load-test-size`, so exchanges recorded
+under the older key, before it took the name of the Observatory's own
+"Size" label, stay findable. Like every other
 condition, a tag field runs inside the Search page's chunked scan.
 
 Both directions have a shortcut. `ObservatoryLive.ExchangeLink.build/6`
@@ -726,12 +726,12 @@ in `AlterneraProxy.Conformance`:
   grid of other servers.
 
 Most are Docker-only and some need a one-time prepare script. The
-findings the suites produced, what was fixed and what was waived with a
-reason, are kept in a numbered findings register, one entry per finding
-with its status; `Conformance.Waivers` encodes the waivers so a waived case reads as such
+findings the suites produce, fixed or waived with a reason, are kept in a
+numbered findings register, one entry per finding with its status;
+`Conformance.Waivers` encodes the waivers so a waived case reads as such
 in the matrix. Read the register before touching HTTP/1.1 request parsing
-or the HTTP/2 codec: as of late August 2026 all four HTTP/1.1 suites read
-zero failed, so any red there is new.
+or the HTTP/2 codec: every HTTP/1.1 finding is fixed or waived, so a red
+case in any of the four HTTP/1.1 suites is new.
 
 Conformance is the one run type that is local-only. `TestWorker` refuses a
 conformance run whose target is not the local instance, before the runner
@@ -897,9 +897,9 @@ endif::[]
 * Every completion goes through `TestWorker.complete_run/3`. When the
   `:complete` write fails, it logs the error and closes the run as
   `:error` with `failure_summary` "Could not record the run's result: …"
-  and no other fields. A completion that failed outright used to leave the
-  row `:running`, and the same-type gate below then dropped every later
-  trigger of that type until the 130-minute timeout.
+  and no other fields. A run left `:running` by a failed completion would
+  make the same-type gate below drop every later trigger of that type
+  until the 130-minute timeout.
 * `TestRun` and `TestResult` hold the history; a conformance run stores
   its per-case outcomes as results and a diff against the previous run of
   the same suite and target. `StuckRunCleanupWorker` fails runs pending
@@ -968,9 +968,8 @@ instance picks that `PullWorker` job up then pins the whole rest of the
 chain, `RestartWorker` and `TestWorker`, to its own private queue, started
 at boot, because the code under test was pulled and compiled on that
 instance's filesystem and it is that instance the restart reboots.
-Missing rows in the Observatory after a run have, in the past, meant a
-second instance took the job; the `attempted_by` column on the job says
-which.
+When rows are missing from the Observatory after a run, a second instance
+may have taken the job; the `attempted_by` column on the job says which.
 
 Whatever its type, one run executes at a time. Oban does not give this for
 free: manual runs from the tab are pinned to the instance queue while

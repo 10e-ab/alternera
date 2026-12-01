@@ -30,7 +30,10 @@ resources under `lib/alternera_proxy/proxy/` and `lib/alternera_proxy/ssl/`:
 
 | `ReverseProxy.Listener`
 | One module started twice, `mode: :plain` on 8080 and `mode: :tls` on
-  8443. Owns the listen socket and its accept workers.
+  8443. Owns the listen socket (`backlog: 128`) and its accept workers:
+  four per listener by default (`accept_workers` under
+  `config :alternera_proxy, :reverse_proxy`,
+  `ALTERNERA_REVERSE_PROXY_ACCEPT_WORKERS`).
 
 | `ReverseProxy.Ingress`
 | Reads the request head, enforces the wire contract, records the
@@ -209,7 +212,7 @@ continuation arrives as one), and asterisk-form with any method but
 OPTIONS are 400, and so is a method that is not a token, checked in
 `H1PoolForwarder` for both doors (`:erlang.decode_packet` splits the line
 on any whitespace and the forwarder on SP only, so a tab in the method
-made the two read different targets). A `Content-Length` or a chunk size
+would make the two read different targets). A `Content-Length` or a chunk size
 above 2^63 - 1 is refused as malformed framing: both are forwarded as
 written, and a next hop without an overflow check reads a different
 length. A malformed `HTTP-version` token is 400; a well-formed
@@ -220,8 +223,11 @@ The forward door is deliberately more lenient here; see <<streaming-path>>.
 
 Two budgets bound the read itself: the head may not exceed 64 KiB (431
 when the header fields grew, 400 when the request line did) and it must
-complete within thirty seconds overall, else 408, since a per-recv timeout
-alone would let a client trickling a byte at a time hold a handler open.
+complete within thirty seconds overall (`@head_deadline_ms`), else 408,
+since a per-recv timeout alone would let a client trickling a byte at a
+time hold a handler open. Each `recv` inside that deadline waits at
+most 15 s (`@head_timeout_ms`), or what is left of the deadline when
+that is less.
 A refusal at the head leaves any request body unread, so the ingress ends
 the connection with the bounded lingering close the codec uses
 (<<streaming-path>>), except after the 408, where lingering would give the
@@ -462,8 +468,14 @@ Every refusal is logged with client and host context, and counted. The
 listener emits an accept event before admission, so accepts and refusals
 always add up, a handshake event whose duration spans SNI resolution,
 certificate materialisation and the crypto, and a handshake-refusal event
-carrying the reason. The ingress emits its refusal counter from the one
-place the wire response is written, so a new refusal path cannot be added
+(`[:alternera_proxy, :reverse_proxy, :handshake_refused]`) carrying the
+reason: `:overloaded` and `:ip_limit` at admission on either listener;
+on the TLS listener `:hello_failed` (the paused hello failed),
+`:no_sni_match`, `:cert_unavailable` or `:client_ca_unavailable` (the
+matched site's certificate or client CA could not be loaded), and
+`:handshake_failed` (the continuation failed). The ingress emits its
+refusal counter from the one place the wire response is written, so a
+new refusal path cannot be added
 without being measured; the forwarder's per-request route check emits the
 same event, attributed to the pinned site, from
 `refuse_route/4`. Attribution follows what routing actually
@@ -538,7 +550,7 @@ WebSocket, the socket shut down on HTTP/1.1, and a kill for what is still
 alive five seconds later, the signals a disabled tenant's connections get
 (<<tenancy-and-auth>>). Without it a relayed WebSocket, which asks nothing
 of the table after its handshake, and an HTTP/2 client that sends no
-`:authority` went on being served by a site that had been disabled or
+`:authority` would go on being served by a site that has been disabled or
 deleted. A site leaves the table for any failed gating layer, so the same
 happens when the tenant's reverse switch, the installation flag or the
 licence goes off. Because it rides the reload, it reaches the node that
@@ -857,8 +869,10 @@ presented token signs in when:
   may sign in at the site, or the issuer has `accept_unmapped_subjects`.
 
 The scopes are the claim `scope_claim` names (`scope` by default), split on
-spaces when it is a string. A mapped caller's groups are its proxy user's,
-stamped later by `CallerGroups`; an unmapped one has no proxy user, its
+spaces when it is a string, or its string elements when it is a list; any
+other value gives no scopes (`JwtSignIn.scopes/1`). A mapped caller's
+groups are its proxy user's, stamped later by `CallerGroups`; an
+unmapped one has no proxy user, its
 `display_name` is the subject, and its groups are the list the issuer's
 `groups_claim` names, or none without the `client_auth` licence.
 
@@ -1037,12 +1051,14 @@ credentials endpoint (RFC 6749 §4.4). It reads only an
 `grant_type` must be `client_credentials`, and the client authenticates
 with HTTP Basic (each part form-decoded, RFC 6749 §2.3.1) or with
 `client_id` and `client_secret` in the body; both at once is
-`invalid_request`. A blocked address (`Proxy.AuthRateLimiter.blocked?/1`)
-gets 429 before anything is read, and every `invalid_client` counts as a
-failure against it. Every answer carries `Cache-Control: no-store`;
-`invalid_client` is 401 with `WWW-Authenticate: Basic realm="token"`,
-`access_denied` 403, `server_error` 500, the other errors 400, each logged with the address
-and never the secret. A tenant id that is no UUID is 404.
+`invalid_request`. The tenant id in the path is checked first: one that is
+no UUID is 404, from any address. A blocked address
+(`Proxy.AuthRateLimiter.blocked?/1`) then gets 429 before the body is
+read, and every `invalid_client` counts as a failure against it. Every
+answer carries `Cache-Control: no-store`; `invalid_client` is 401 with
+`WWW-Authenticate: Basic realm="token"`, `access_denied` 403,
+`server_error` 500, the other errors 400, each logged with the address
+and never the secret.
 
 `Proxy.AccessToken.issue/3` refuses with `unauthorized_client` without the
 `client_auth` licence. The secret is an API key resolved by
@@ -1451,9 +1467,9 @@ An entry is `host[:port][@forward|@reverse|@both]`
 (`SsrfAllowlist.parse_entry/1`): a host as a request names it, optionally
 one port, and the door it answers for. Without a door it answers for the
 reverse door alone, since a site's upstream is typed once by a tenant
-admin while a forward target is any proxy user's choice per request; one
-list used to answer for both, so allowing `127.0.0.1` for a site let every
-proxy user `CONNECT` to every port of it. The parser reads an IPv6 address
+admin while a forward target is any proxy user's choice per request. Were
+one entry to answer for both, allowing `127.0.0.1` for a site would let
+every proxy user `CONNECT` to every port of it. The parser reads an IPv6 address
 with a port in brackets, `[fd00::7]:8443`, but such an entry admits no
 dial: `resolve_host/2` looks a host up as IPv4 first and fails a name with
 no IPv4 address, an IPv6 literal included, as `:dns_resolution_failed`.

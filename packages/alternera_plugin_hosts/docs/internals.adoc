@@ -279,7 +279,23 @@ of the nodes that ran one.
 with its `slot` and `idle_ms`. A Host
 restarts its own OS process with a backoff and never exits because of it,
 so a host that crashes, hangs or sends bytes that are not a frame restarts
-nothing outside its Host. Each start hands the OS process a new random
+nothing outside its Host. Its tunables are `Host`'s `@defaults`, which an
+entry's `host_opts` overrides (`PluginHosts.pool_child/3` appends them to
+the pool's options, and `Pool` hands them to every member):
+`max_in_flight` 64 calls in flight, past which a call fails `:host_busy`
+at once; `max_frame_bytes` 16 MiB, past which a request fails
+`:too_large` and an incoming frame ends the process;
+`boot_timeout_ms` 60000 for the hello's answer, after which the start
+counts as failed; a ping every `ping_interval_ms` 5000, a host that
+misses its pong by `ping_timeout_ms` 5000 killed as stuck; a restart
+backoff that doubles from `backoff_min_ms` 500 to
+`backoff_max_ms` 30000; `max_failures` 5 failures in a row before the Host is
+`:unavailable`, the count cleared once it has been ready for
+`stable_after_ms` 30000; `drain_timeout_ms` 30000 for the calls in
+flight of a drain; `reload_timeout_ms` 60000
+(<<plugin-hosts-reload>>); and `stop_grace_ms` 5000, how long a stopping
+Host waits after closing the pipes before it sends `TERM`, and `KILL` a
+second later. Each start hands the OS process a new random
 token (`ALTERNERA_HOST_TOKEN`) and the entry's `protocol`
 (`ALTERNERA_HOST_PROTOCOL`); an entry naming any other value than the six
 protocols of `PluginHosts`, one that still says `size`, or one whose `pool`
@@ -364,7 +380,9 @@ call may have run. With no node that configures the host the caller gets
 node tried failed it
 `:remote_failed`; a step fails `unavailable` with that reason.
 `reload/3` reloads the tenant's host on every node that runs its key,
-this one too, and answers with the first error or else this node's catalogue; a
+this one too (the others by `:erpc.multicall/5` of `reload_here/3`,
+waiting up to 120 000 ms, `PluginHosts`' `@reload_timeout_ms`), and
+answers with the first error or else this node's catalogue; a
 node running no member (`min: 0`) answers `:not_running`, which counts
 only when no node ran one.
 `status/3` is this node's members only.

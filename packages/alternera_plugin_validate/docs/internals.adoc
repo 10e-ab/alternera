@@ -6,7 +6,7 @@
 depends on the SDK and the editor contract alone; its JSON Schema checks
 are the SDK's (<<validate-plugin-schema>>). The step is shown as "Validate
 JSON"; its id, `validate`, and its module name are what stored and compiled
-pipelines name, so neither changed when it was renamed and moved.
+pipelines name, so neither follows the name it is shown under.
 
 [[validate-plugin-step]]
 === The step
@@ -31,7 +31,11 @@ as given, plain data the compiler can embed. It is a `call/3` step
 side's body phase, `call/3` reads the body through `Inputs.read/2`, and
 `use … body_required: true` says the body is required; it is not
 `stoppable`. How the runner runs such a step when the body is not held is
-in xref:index.adoc#interception[Interception].
+in xref:index.adoc#interception[Interception]. Its `memory_factor/1`
+is 14 whatever the settings: measured with `Plugin.Provisional.HeapPeak`
+on 8 MB of JSON objects, a parse and a schema check peak at 11 times the
+body, and the runner claims the factor times the body before the step
+runs (xref:plugins.adoc#plugin-contract[The plugin contract]).
 
 It registers two outputs, `valid` and `errors` (`:value`, no default),
 takes a To list (`targets`) and `on_invalid`, `:fail` by default.

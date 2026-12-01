@@ -1513,8 +1513,8 @@ callback `Plugin.Host` declares.
   `Source.capabilities/2` keeps that `true` only when `extend/2` is
   exported (a source that declares it without one is logged). The proxy
   then receives with a short hold and extends it while the message waits
-  and runs. `empty_receive?/2` (added with the trigger's
-  `record_source_calls`) says whether a call's request and answer were a
+  and runs. `empty_receive?/2`, for the trigger's
+  `record_source_calls`, says whether a call's request and answer were a
   receive that brought nothing, which the forward side asks before it
   records the call at the `messages` level; `Source.empty_receive?/3`
   rescues it and answers `false`, record, for a source without it. The

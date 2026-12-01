@@ -69,7 +69,7 @@ is up.
 * Recording writes: UUID primary keys minted in process, per-session
   sequence numbers, plain inserts, `on_conflict: :nothing`.
 * Oban workers: single execution cluster-wide through the shared database.
-  Per-node GenServers that did rollups have been converted for this reason.
+  Rollups run as workers rather than per-node GenServers for this reason.
   The exception is deliberate: Observatory run-execution jobs are enqueued
   onto a queue named after this instance's id, which only this instance
   polls, because the run's broadcasts and its output stream are node-local

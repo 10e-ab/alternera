@@ -74,10 +74,10 @@ Generating a CA checks the key size (2048 to 4096 bits) and the validity
 key exists. Reverse-site, endpoint
 and upstream client keys are encrypted directly with the Cloak vault
 (AES-GCM, key from `CLOAK_KEY`), and so are tenant CA keys.
-`SSL.CertificateHelper.decrypt_private_key/2` still reads the older
-`secret_key_base`-derived envelope those rows used to carry, dispatching
-on Cloak's tag header, so a database written before the migration keeps
-working; `scripts/reencrypt_vault_rows.exs` moves them across. A key that
+`SSL.CertificateHelper.decrypt_private_key/2` also reads the older
+`secret_key_base`-derived envelope, dispatching on Cloak's tag header, so
+a row encrypted that way keeps working;
+`scripts/reencrypt_vault_rows.exs` moves such rows to the vault. A key that
 cannot be decrypted does not fail the connection — the tenant falls back
 to passthrough — so it raises a persistent `ca_key_undecryptable`
 notification rather than degrading quietly. A raw key crosses the API
@@ -107,9 +107,10 @@ changeset context the provisioner runs inline in the calling process, a
 failure becomes the create's error, and the sandbox is exercised: this is
 the mode `Seeds.default_tenant!/0` uses, because the seeding process
 exits before a spawned task would run, and the seeds also provision an
-already-existing tenant that has no active CA. A backfill exists for tenants created
-before this was true, which persists an *inactive* CA so it can be
-installed on clients before it starts signing. The invariant "an active
+already-existing tenant that has no active CA. A backfill
+(`SSL.TenantCaBackfill`) covers a tenant that has no certificate at all,
+and by default persists an *inactive* CA so it can be installed on clients
+before it starts signing. The invariant "an active
 tenant has an active CA" is what makes interception work by default, and
 its failure mode is visible: `SSL.CaNotifications` keeps a persistent
 warning on any tenant without an active CA, whose HTTPS traffic passes
@@ -118,8 +119,8 @@ through untouched. Activation is one path for every surface:
 `Changes.ActivateTenantCertificateExclusively`, whose before-action takes
 the tenant's activation advisory lock and then deactivates the tenant's
 other active row (the table has a partial unique index on active
-certificates per tenant, so without that the second activation raised,
-which is what the MCP tool and the JSON:API route used to do) and whose
+certificates per tenant, so without that the second activation would
+raise) and whose
 after-action materialises the CA files, refreshes the
 settings cache and reconciles the warning, best-effort and logged rather
 than fatal, since the row is the source of truth and the signing path
@@ -127,8 +128,8 @@ re-materialises on demand. The Domain certificates page (`tenants_tab=certificat
 tools, the JSON:API `activate` route and the provisioner therefore all get
 the same result from one `Ash.update`. The action also refuses an
 uploaded CA whose `ca_key_pem_encrypted` is `nil`: such a row can be
-listed and downloaded, but activating it used to clear the warning while
-every leaf request fell back to passthrough, because there was no key to
+listed and downloaded, but activating it would clear the warning while
+every leaf request fell back to passthrough, because there is no key to
 sign with.
 
 The lock is `SSL.CertificateActivationLock`, a Postgres transaction-scoped
@@ -159,9 +160,10 @@ hooks on it would either be skipped on the atomic path or, with
 `require_atomic? false`, break that bulk update; a notification is
 orthogonal to the strategy and is held until the transaction closes.
 `:destroy` does set `require_atomic? false`, for the refusal described
-below, and takes its cleanup from the same notifier. The certificates page used to do this itself and the MCP
-tools and the JSON:API routes did not do it at all, which left a
-deactivated CA in both caches, intercepting traffic it no longer had the
+below, and takes its cleanup from the same notifier. Because the cleanup
+hangs off the resource, the certificates page, the MCP tools and the
+JSON:API routes all get it; a surface that skipped it would leave a
+deactivated CA in both caches, intercepting traffic it no longer has the
 right to intercept, and a deleted CA's key material on disk. The
 activation's own bulk deactivation marks its changesets `ca_release: :skip`,
 since it is bookkeeping for a tenant that is about to have an active CA
@@ -171,8 +173,8 @@ the certificate expiry checker reconciles the warning as a safety net.
 
 `:destroy` refuses the tenant's *active* CA outright — deactivate it first.
 Destroying it would drop the tenant to full HTTPS passthrough without the
-warning a deactivation raises, which is why the certificates page has always
-hidden Delete on that row; the refusal is what tells the MCP tool and the
+warning a deactivation raises, which is why the certificates page hides
+Delete on that row; the refusal is what tells the MCP tool and the
 JSON:API route the same thing. `Changes.RefuseDestroyingActiveCertificate`
 re-reads the row inside the destroy's own transaction with `FOR UPDATE`
 rather than trusting the flag on the record the caller loaded: that flag is
@@ -243,7 +245,7 @@ the program a deadline (15 s; 60 s for generating a CA, whose RSA key
 search is the one slow step) and kills it when the deadline passes,
 returning `:timeout` in place of the exit status. A tenant's mints run one
 at a time, so a run that never ended would stop minting for that tenant.
-The case that made this real is a passphrase-protected CA key:
+The case this guards against is a passphrase-protected CA key:
 `openssl` prints a prompt and waits. The two signing calls therefore pass
 `-passin pass:`, which turns the prompt into a failed read, and the mint
 fails with `{:generation_failed, _}` like any other signing error. Such a
@@ -251,7 +253,7 @@ key is also refused at the door: `SSL.CaUploadValidation` checks an
 uploaded CA before it is stored (the certificate carries `CA:TRUE`; the
 key, when given, is unencrypted, RSA or EC, and the certificate's own).
 The Domain certificates page is the only way to upload a CA, so that is where the
-check runs; a row stored before it existed is what the deadline and
+check runs; a row that never went through it is what the deadline and
 `-passin` are for.
 
 Note what the cache key does not carry: leaves live on disk under the
@@ -398,8 +400,8 @@ stands as the peer's own only for the host in its row's `pinned_host`
 (set by the extract and import actions, normalised to lower case), or for
 a host its own names cover (`:public_key.pkix_verify_hostname/3` with the
 HTTPS match function), or when the tenant has hostname verification off.
-A CA above the peer is taken as before and the path under it gets OTP's
-own hostname check. It also has a sharp
+A CA above the peer is taken as an anchor without that test, and the path
+under it gets OTP's own hostname check. It also has a sharp
 edge: a tenant in custom mode with no uploaded rows still asks for
 `:verify_peer` but supplies no `cacerts`, so every dial fails rather than
 quietly falling back to the system store. The anchors are cached per
@@ -413,8 +415,7 @@ the entry alone. A failed read is logged and answered with the
 entry cached before, re-armed for five seconds, so a database problem
 keeps the anchors a tenant had; only a tenant with none cached lands in
 the same state as an empty trust store, and every dial for it fails
-closed until a read succeeds (until 2026-11-02 every fresh dial read the
-database, and every one failed during an outage).
+closed until a read succeeds.
 
 A pooled connection was verified under the rules in force when it was
 dialled, so a change of the rules retires the tenant's pools
@@ -794,8 +795,11 @@ how long an identity stays valid. `config :ssl,
 server_session_tickets_amount: 1` makes a handshake mint one ticket,
 because each embeds the client's leaf and is minted inline through that
 single tracker, and a resumed handshake mints a fresh one anyway. With
-`session_resumption: false` (`SECURE_INGRESS_SESSION_RESUMPTION`) the
-tracker is never started.
+`session_resumption: false` (`SECURE_INGRESS_SESSION_RESUMPTION`), or
+with `:secure_ingress` off in the boot snapshot
+(`Licensing.feature_enabled_at_boot?/1`), `init_tracker/1` starts no
+tracker. It never raises: a failure, of the config or licensing read
+included, is logged and the listener runs without resumption.
 
 The injection uses exported but undocumented `:ssl` functions. A failure
 in the stages that run before the socket is handed to an `:ssl` connection
@@ -805,7 +809,7 @@ internals costs resumption and never TLS. The latch is set only when the
 socket still answers (`:inet.port/1`). Every one of those stages touches
 the socket, and the handshake pool's fair-share reclaim closes a pending
 socket in exactly that window: a failure on a socket that is gone falls
-back for that connection alone, where it used to switch resumption off for
+back for that connection alone rather than switching resumption off for
 the node.
 
 Anti-replay is left off, and 0-RTT early data is never enabled anywhere:
@@ -848,8 +852,11 @@ notification for the active tenant certificates, upstream CAs, upstream
 identities and inbound client certificates, and, only when the reverse
 proxy is licensed, the reverse-site server certificates, expiring within
 30 days, plus one installation-scoped notification for the endpoint
-certificate, visible to super admins. The endpoint check follows the
-certificate the secure ingress serves, in the order
+certificate, visible to super admins. Each is a `:warning` until the
+certificate is within 7 days of expiry, or past it, and an `:error` from
+then on (`@error_threshold_days`, `@warning_threshold_days`). The
+endpoint check follows the certificate the secure ingress serves, in the
+order
 `SecureIngress.cert_paths/0` resolves it. With `SECURE_INGRESS_CERTFILE`
 and `KEYFILE` configured it reads the operator's file through
 `SecureIngress.certificate_expiry/1` on every run and raises
@@ -861,23 +868,23 @@ did not raise is resolved, so switching sources or rotating the file
 retires the old warning on the next run. A file that cannot be read or
 decoded is logged as an error and resolves nothing.
 
-`SSL.X509` is the one shared parser for the validation modules, extracted
-after two of them grew byte-identical copies that received fixes
-separately. It answers "what does this certificate say" and leaves policy,
-which failures are fatal and what they are called, to each validator.
-`SSL.TLSConfig` supplies the cipher suites and signature schemes for the
+`SSL.X509` is the one shared parser for the validation modules, so a fix
+to the parsing lands once rather than in separate copies. It answers
+"what does this certificate say" and leaves policy, which failures are
+fatal and what they are called, to each validator. `SSL.TLSConfig`
+supplies the cipher suites and signature schemes for the
 two front doors, the secure ingress and the reverse listener. Both take
 OTP's TLS 1.3 defaults minus the static-ECDH key exchanges and the SHA-1
 signature schemes. The doors then diverge on certificates: the secure
 ingress also pins `signature_algs_cert` to OTP's full list, SHA-1
 included, because it authenticates client certificates that may have been
-signed years ago. Before OTP 29.1.1 that list also fed the choice of
-handshake signature, so a client that narrowed its offer far enough was
-answered with SHA-224 there; since OTP 29.1.1
-the signature comes from `signature_algs` alone and the ingress refuses
-that offer with `insufficient_security`. The reverse listener sets the
-option only for a site that signs callers in with a client certificate
-and verifies none against a CA bundle of its own
+signed years ago. On OTP 29.1.1 and later the handshake signature comes
+from `signature_algs` alone, so a client that narrows its offer far
+enough is refused with `insufficient_security`. Earlier releases also
+fed `signature_algs_cert` into that choice and answered such a client
+with SHA-224. The reverse listener sets the option only for a site that
+signs callers in with a client certificate and verifies none against a
+CA bundle of its own
 (xref:reverse-ingress.adoc[reverse ingress]); such a certificate is then
 judged as the ingress judges it. Every other site leaves the option unset
 and refuses the same walk; a site that verifies against its bundle asks

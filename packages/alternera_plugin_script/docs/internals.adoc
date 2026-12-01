@@ -17,7 +17,7 @@ so a place it points at keeps
 what it had rather than becoming `{}`. A failed run carries none. The step registers `body` and the
 keyed `outputs` output; `Settings.init/1` parses a To list
 (`Targets.parse/3`) into its one `body` row, checked as the single
-`target` always was, and the `outputs` rows (`opts.outputs`); a list of
+`target` is, and the `outputs` rows (`opts.outputs`); a list of
 `outputs` rows only makes `target` nil, so the returned value is dropped
 and the step needs no body (its signature names no body), and a record script with
 `outputs` rows is refused. An empty list (`"targets": []`) makes
@@ -419,9 +419,9 @@ it depends on the step's other settings, so settings filled per request
 add no entries. It is a public ETS table owned by the application's
 `Script.Cache` (`Memo.create/0` on its start; a Cache under another
 name makes none) of at most 256 entries and 64 MiB, emptied when either
-is reached; without the table every call computes. For a pipeline test
-run, re-parsing a pipeline's scripts on every prepare was a large part
-of its time.
+is reached; without the table every call computes, and for a pipeline
+test run re-parsing a pipeline's scripts on every prepare is a large
+part of its time.
 
 `Plugins.Script.Cache` keeps one prepared state per hash in
 `:persistent_term`, under `{Script.Cache, table, hash}`, so a call reads it
@@ -678,9 +678,9 @@ fails as any table returned to a body does).
 `json.decode(s, {lazy = false})` and `merge` use the eager decode
 (`decode_to_lua/3`), which parses the text with Erlang's `:json` and
 builds each Luerl table in the parser's callbacks as its object or array closes, so the decoded value
-never exists as an Elixir term beside its tables (decoded first with
-Jason and converted, the term was about six times the text and stayed
-alive while the tables, about fourteen, were built). `:json` threads no
+never exists as an Elixir term beside its tables (decoding with Jason
+first and converting makes a term about six times the text, alive while
+the tables, about fourteen, are built). `:json` threads no
 state through its callbacks but the containers' own, so the Lua state
 they allocate in is kept in the process dictionary for the length of the
 call and taken back out whether the text parses or not. Text after the
@@ -696,8 +696,9 @@ private `json_shared` map, for both decodes and every level the lazy one
 builds, and go with the call's state; `obj` shares its key orders in the
 same map, keyed by the keys as it was given them, so a script that
 builds a record per element keeps one order per shape too. On 5,000
-records of ten fields the tables went from 13.3 times the text to 6.5. An object becomes a table of `{key, value}` entries,
-an array one of `{1, v1}, {2, v2}, …`, null the `json.null` sentinel
+records of ten fields the sharing takes the tables from 13.3 times the
+text to 6.5. An object becomes a table of `{key, value}` entries, an
+array one of `{1, v1}, {2, v2}, …`, null the `json.null` sentinel
 table. Each table gets a marker metatable (`json.object` or `json.array`)
 so `{}` and `[]` survive, and since Lua tables do not keep key order,
 each object's key order is kept beside the state with
@@ -1076,7 +1077,7 @@ it (`FlowState`'s `starter_due`) while its source is still the default.
 The Script API's behaviour is pinned as one list of cases,
 `AlterneraProxy.ScriptConformance` in `test/support/script_conformance.ex`,
 which `test/alternera_proxy/plugins/script_conformance_test.exs` runs once
-per engine in `engines/0`: today only `:luerl`. A case is a source, a body
+per engine in `engines/0`, which lists `:luerl` alone. A case is a source, a body
 and what the step gives back, run through `ScriptStep` as the runner runs
 a step. Where real Lua 5.4 gives something else, the case records it under
 `lua54:` with a `note:`, and `native:` says what a native Lua 5.4 engine

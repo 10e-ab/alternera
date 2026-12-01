@@ -31,6 +31,19 @@ test-mode flag, rather than by resource policies.
 | Plain controllers
 | `/api/system`, `/api/test`, `/api/webhooks`, `/export`, `/health`, `/up`
 | Operational endpoints that do not map to a resource action.
+
+| Tenant token endpoint
+| `POST /oauth/:tenant_id/token`
+| OAuth 2.0 client credentials (`TokenController`), minting the access
+  tokens a reverse site that accepts `tenant_token` signs callers in with
+  (<<tenant-tokens>>). Unauthenticated by session or key and outside every
+  router pipeline; the client authenticates with its client id and secret.
+
+| Caller-assertion keys
+| `GET /.well-known/alternera/:tenant_id/jwks.json`
+| The tenant's public JWKs an upstream verifies an `Alternera-Caller`
+  assertion with (`CallerKeysController`), outside every router pipeline;
+  an empty set for a tenant with no key or no such tenant.
 |===
 
 Most of these doors authenticate with an API key (<<tenancy-and-auth>>).
@@ -52,14 +65,12 @@ user clicking a link.
 === JSON:API
 
 `AlterneraProxyWeb.AshJsonApiRouter` lists the domains; each resource
-declares its own routes in a `json_api` block. Two conventions recur and
-both were learned the hard way:
+declares its own routes in a `json_api` block. Two conventions recur:
 
 * A create action should not accept `tenant_id`. Multitenancy fills it in,
   and accepting it turns it into a required body attribute in the
-  generated schema. The rule was learned on the SSL resources and holds
-  there and on `ReverseSite`; the older resources (`Pipeline`, `Test`,
-  `Scenario`, `Variable`, `ProxyUser`) still accept it. `Pipeline` and
+  generated schema. The SSL resources and `ReverseSite` follow the rule;
+  `Pipeline`, `Test`, `Scenario`, `Variable` and `ProxyUser` accept it. `Pipeline` and
   `Variable` also run a `SetTenantFromRoute` change that fills it from the
   path, ahead of anything the body says, and so does `ReverseSite`, which
   does not accept it.
@@ -72,10 +83,10 @@ The tenant itself is resolved in the router, before any action runs.
 `AshJsonApiRouter` overrides `call/2` and reads the segment after
 `tenants` out of `path_info`, because `forward/2` has already stripped
 `path_params` by the time this router is reached, casts it, and sets the
-canonical id as the Ash tenant. A segment that is not a UUID is answered
-400: a spelling the router did not recognise (it used a lower-case-only
-pattern) left a request with no tenant, so the checks below were skipped
-while Ash cast the same id and served the route. Two checks stand between
+canonical id as the Ash tenant. A segment that is not a UUID is
+answered 400: a spelling the router did not recognise would leave the
+request with no tenant, so the checks below would be skipped while Ash cast the
+same id and served the route. Two checks stand between
 the path and the action. An API-key
 request is pinned to the key's own tenant and refused for any other, super
 admin or not, so a leaked tenant key cannot be aimed elsewhere. Inside its
@@ -190,6 +201,18 @@ through `ash_ai`; the tool implementations are grouped by area under
 | `TestingTools` | Mocks, spies, probes and scenarios, including creating a test from an exchange.
 | `TestExploreTools`, `TestRefactorTools` | Every mock and spy at once: searching their text, finding what names a host, path, header, variable or label, linting them, and checking, replaying and saving changes to several in one transaction.
 | `PipelinesTools` | Pipelines, their executions, compilation and active versions; describing, validating, previewing and match-testing pipelines; running a step from the preview and keeping or dropping its output.
+| `PipelineExploreTools` | Every pipeline at once: `grep_pipelines`, `find_pipeline_references` and `lint_pipelines`.
+| `PipelinePerformanceTools` | What steps cost: `get_pipeline_performance`, `find_costly_exchanges` and `explain_exchange_performance`.
+| `PipelineRefactorTools` | Changes across pipelines: `check_pipeline_changes`, `save_pipeline_changes`, `rename_in_pipelines`, `replace_in_pipelines`, `extract_pipeline`, `inline_pipeline` and `create_pipeline_tests_from_traffic`.
+| `TriggerTools` | Pipeline triggers: listing, reading, saving and deleting them, and `run_pipeline_trigger_now`.
+| `ReviewTools` | Review sessions: joining and leaving one, listing and reading its items and changes, focusing an item, proposing and applying a verdict, and the dismissed changes.
+| `ApiDefinitionTools`, `ApiExampleTools` | API definitions (importing, inferring and generating one, saving, releasing, the active version, adding a pipeline, traffic checks, drift and drift fixes) and their examples.
+| `SchemaTools` | The schema registry: listing, reading, saving and deleting schemas, and `format_yaml`.
+| `UsagePlanTools` | Usage plans and per-caller usage: `get_caller_usage`, `reset_caller_usage`.
+| `StoreTools` | Stores: listing them and their keys, reading and deleting an entry, clearing a store, updating its configuration.
+| `ResourceTools` | Resource packages' records: listing resources, querying, reading, creating, updating and deleting records, their change history and `run_resource_calculation`.
+| `TrustStoreTools` | The trusted roots and blocked certificates, installation-wide and per tenant, and checking and applying a trusted-roots update.
+| `AssistantTools` | `assistant_permission` and `propose_form_values`, which only the assistant calls (<<assistant>>).
 | `SettingsTools` | Reading and updating tenant settings by group.
 | `CertificateTools`, `ReverseProxyTools` | Tenant CAs, upstream CAs, upstream identities, access certificates, reverse sites and server certificates; `CertificateTools` also carries the super-admin tenant CRUD tools.
 | `AdminTools` | Proxy users, memberships, users, variables and authorization profiles.
@@ -237,10 +260,9 @@ a tool therefore means two edits, not one, and `McpToolAllowlistTest`
 holds the two lists together: it fails while a declared tool is neither
 routed nor named in its `@unrouted` map with a reason, while the router
 lists a tool the domain does not declare, and while a tool is both routed
-and listed as unrouted. Today the domain declares 323 tools, two of them
-a plugin's, and routes every one of them. Before the test existed 22 sat unrouted, among them
-the whole `ReverseProxyTools` and `VersionTools` groups, with policies and
-tests but no client able to call them. A tool's description and arguments
+and listed as unrouted. Without it a tool can carry policies and tests
+with no client able to call it. The domain declares 323 tools, two of
+them a plugin's, and routes every one of them. A tool's description and arguments
 are written once, on the tool and its action:
 `UserDocs.Generated.McpTools` builds the user guide's tool reference from
 `AshAi.Info.tools/1` at compile time, leaving out the scenario tools and
@@ -262,7 +284,7 @@ the condition operators (`Matcher.match_vocabulary/0`, the
 `sides/0`), timeout behaviour and settings keys (`Pipelines.Catalogue`);
 only the explanations are written by hand. The pipeline tools take and
 give the sections `before`, `implementation` and `after` and
-`on_error` (the old `on_receive`, `on_send` and `continue` are gone);
+`on_error`;
 `create_pipeline` without an `implementation` gives the default of
 `Flow.default_implementation/1` for where the pipeline's host comes in
 (`SiteUpstream.site/3`: `[Upstream]` forward, `[Continue]` on a reverse
@@ -704,7 +726,11 @@ masked reader whether its row matched.
 The allowlist is also narrowed per request. `McpNormalizeInput`, the plug
 the router forwards to, drops the seven scenario tools from it while
 `Features.scenarios_enabled?/0` is false, and the thirteen Observatory
-tools while `Features.observatory_enabled?/0` is false, and a plugin's
+tools while `Features.observatory_enabled?/0` is false,
+`assistant_permission` and `propose_form_values` while the licence lacks
+`:assistant`, the eight resource tools (`ResourceTools.tools/0`) unless
+`Resources.available?/0` holds and `Resources.Registry.all/0` lists a
+resource, and a plugin's
 tools while the plugin is not installed, before handing the options to
 the MCP server. `tools/list` and `tools/call` both resolve
 through that list, so with a flag off its tools are neither listed nor
@@ -714,7 +740,12 @@ the assistant's conversation key loses the secret-returning tools and, at
 its tenant's `assistant_data_access` level `:config_only`, every traffic
 tool; every other key loses `assistant_permission` and
 `propose_form_values`, which are also gated on
-the `:assistant` gate (<<assistant>>). `list_tests` leaves probes out of its
+the `:assistant` gate (<<assistant>>). Last, the tools the request's
+tenant turned off on its Assistant context page leave the list for every
+key alike: `ContextOverrides.disabled_names(tenant_id, "tool:")`, read
+once per request, less `assistant_permission` and `propose_form_values`,
+which are never dropped (<<assistant-context-switches>>); a call to one
+is logged as refused. `list_tests` leaves probes out of its
 result while `Features.probes_enabled?/0` is false, whatever `type` it is
 asked for.
 
@@ -921,10 +952,10 @@ session must stick to one node.
   403 for every caller, super admin included; asked only after the caller
   is allowed in, it tells no outsider that the token exists. `Scenario` is
   attribute-multitenant, which is why the tenant has to be resolved before
-  the read at all; the earlier tenant-less read failed on every call, and
-  the loop that replaced it probed the token in every candidate tenant in
-  turn — for a super admin, every tenant in the installation, paid on
-  exactly the unknown-token probes the rate limiter exists to bound. A token that resolves
+  the read at all: a tenant-less read fails on every call, and probing
+  the token in every candidate tenant in turn would cost a super admin
+  every tenant in the installation, paid on exactly the unknown-token
+  probes the rate limiter exists to bound. A token that resolves
   nowhere is 404 whether it is unknown or another tenant's, and each such
   miss counts as a failed authentication for the client address in
   `AuthRateLimiter`, whose block is answered 429 before any lookup. That
@@ -1302,9 +1333,9 @@ session must stick to one node.
   the `:tenant_id` path segment, or `?tenant_id=` where the route carries
   only a certificate id — ahead of the caller's stored
   `current_tenant_id`, which is read only when the request names none: the navbar switcher sets `?tenant_id=` per browser
-  tab, so reading the stored default refused a tab its own certificates.
-  Access therefore follows `TenantAccess`, which lets a licensed super
-  admin reach any tenant where the old check demanded an exact match.
+  tab, and reading the stored default first would refuse a tab its own
+  certificates. Access follows `TenantAccess`, which lets a licensed super
+  admin reach any tenant rather than only an exact match.
   A refusal is a redirect with a flash for a request that negotiated
   HTML and JSON otherwise; `AuthorizeTenant` decides that on the
   negotiated format rather than on an action-name suffix, because the

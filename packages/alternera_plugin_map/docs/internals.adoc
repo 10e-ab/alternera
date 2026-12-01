@@ -25,7 +25,11 @@ empty is dropped too). `:in_place` puts the mapped list back at the
 `each` path; `:array` makes it the body. The result is encoded with
 `JsonPath.encode!/1`, the SDK's own writer. Skips are `:not_json`, `:each_not_an_array`
 and, without `each`, `:not_an_object`; the summary is `%{items: n}` with
-`each` and `%{}` without.
+`each` and `%{}` without. `Map.memory_factor/1` is 16 whatever the
+settings: measured with `Plugin.Provisional.HeapPeak` on 8 MB of JSON
+objects, a parse and a rebuild of the records peak at 13 times the body,
+and the runner claims the factor times the body before the step runs
+(xref:plugins.adoc#plugin-contract[The plugin contract]).
 
 With `each` inside the body the step says `json_doc?` (the plugin's
 `json_doc: true`, xref:plugins.adoc#plugin-sdk-json-doc-steps[steps on a
@@ -77,6 +81,6 @@ answers as the held path would: the scanner takes no element cap
 a body that is not an array is gathered and skipped `:each_not_an_array`
 or `:not_json` by decoding it at the finish, and a body that breaks off
 inside the array skips `:not_json` instead of failing the step. OTP's
-incremental `json` decoder was the first choice and is not used: its
+incremental `json` decoder is not used: its
 callbacks keep their accumulator inside an opaque state, so a mapped
 element could not be handed out between pieces.
