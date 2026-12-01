@@ -1101,7 +1101,14 @@ every timeout is not reset; what it can hold is bounded by the cap.
 The connection idle timeout is 30 seconds, or the tenant's
 `read_timeout_ms` when that is larger, since a tenant configured for
 long-poll or sparse-SSE upstreams must not have its connection reaped at
-30 seconds mid-exchange. A holder stream's only per-stream response
+30 seconds mid-exchange. It does not close a connection that still owes
+an answer the proxy bounds elsewhere: a decision or phase task
+(`tasks_pending?/1`), or a stream bridged to HTTP/1.1 that has no
+response head yet (`bridge_head_pending?/1`). The translator of such a
+stream sends the codec nothing while it waits for a pool worker, dials or
+waits for the head; the checkout wait, the connect timeout and the read
+timeout end each of those in an answer, and the checkout wait's default
+equals this timeout's. A holder stream's only per-stream response
 deadline is the head timer (`head_timer/4`: the tenant's `read_timeout_ms`,
 started when the client's request is complete), so a matched pipeline's
 `timeout_ms` override reaches HTTP/2 traffic in three places: that head
@@ -1311,9 +1318,12 @@ window.
 A bridge that cannot
 get an H1 pool worker
 synthesises a 503 with a two-second `Retry-After`. Its checkout wait is the
-tenant's `http1_pool_timeout_ms` when the tenant has set one and five
-seconds otherwise; it does not fall back to the global default of 30
-seconds that the HTTP/1.1 codec's own checkout uses. Cross-protocol exchanges
+one the HTTP/1.1 codec's own checkout uses (`Settings.get_pool_setting/2`):
+the tenant's `http1_pool_timeout_ms`, else the installation's default,
+`outbound_http1_pool_timeout_ms`, 30 seconds unless
+`ALTERNERA_PROXY_OUTBOUND_HTTP1_POOL_TIMEOUT_MS` says otherwise. The default
+is sized for this path, where many multiplexed streams wait for few
+HTTP/1.1 connections. Cross-protocol exchanges
 are recorded like any other, and both directions keep auto-mock and spy
 injection, so a bridged exchange behaves exactly like a same-protocol one.
 Where the work sits differs: the H1-to-H2 translator runs the spy

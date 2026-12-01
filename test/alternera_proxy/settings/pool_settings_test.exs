@@ -23,6 +23,21 @@ defmodule AlterneraProxy.Settings.PoolSettingsTest do
     :upstream_connect_timeout_ms
   ]
 
+  describe "the H2→H1 bridge's pool checkout wait" do
+    alias AlterneraProxy.Proxy.Streaming.Bridge.H2ToH1Translator
+
+    # The bridge and the H1 path wait the same time: a hard-coded fallback
+    # here made a tenant with no `http1_pool_timeout_ms` wait 5 s on one and
+    # the installation's default on the other.
+    test "is the installation's default for a tenant that sets none" do
+      default = Defaults.pool_defaults().http1_pool_timeout_ms
+
+      assert H2ToH1Translator.checkout_timeout_from(tenant_id: Ecto.UUID.generate()) == default
+      assert H2ToH1Translator.checkout_timeout_from([]) == default
+      assert default == Settings.get_pool_setting(nil, :http1_pool_timeout_ms)
+    end
+  end
+
   describe "pool_defaults/0" do
     test "returns a map with exactly the pool settings the proxy reads" do
       defaults = Defaults.pool_defaults()
