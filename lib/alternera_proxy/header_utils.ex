@@ -152,10 +152,12 @@ defmodule AlterneraProxy.HeaderUtils do
 
   @doc """
   Whether `text`, in any case, is `lower`, which the caller gives in lower
-  case: `downcase(text) == lower`, asked without lower-casing `text`. The
-  sizes are compared first, then the bytes one at a time with `A` to `Z`
-  folded, stopping at the first that differs; only a text with a byte past
-  127 is lower-cased whole, to give `downcase/1`'s answer.
+  case, asked without lower-casing `text`. For texts of the same size it is
+  `downcase(text) == lower`; texts of different sizes are never equal, even
+  where a Unicode lower-casing would make them so (below). The sizes are
+  compared first, then the bytes one at a time with `A` to `Z` folded,
+  stopping at the first that differs; only a text with a byte past 127 is
+  lower-cased whole, to give `downcase/1`'s answer.
 
   This is how a header name, or a value such as `keep-alive`, is compared
   wherever the text may be spelled as a client or a step wrote it (a raw

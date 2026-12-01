@@ -1627,6 +1627,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       _steps_or_deferred -> {:steps, request, opts}
     end
   catch
+    # Fails open, as the task path does (`run_pipeline_engine/4`): the error
+    # is logged and the stream goes on with no pipeline applied.
     kind, reason ->
       Logger.warning(
         "[H2HolderCodec] Pipelines.Engine error: " <>
