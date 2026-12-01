@@ -56,7 +56,7 @@ defmodule AlterneraProxy.BodyStorageContentTypeTest do
                  "application/x-amz-json-1.0",
                  Ecto.UUID.generate(),
                  nil,
-                 %{},
+                 nil,
                  "http://sqs.erp.test:9324/"
                )
     end

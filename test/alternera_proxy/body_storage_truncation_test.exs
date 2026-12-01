@@ -22,7 +22,7 @@ defmodule AlterneraProxy.BodyStorageTruncationTest do
       "application/json",
       Ecto.UUID.generate(),
       tenant.id,
-      %{"content-type" => "application/json"},
+      nil,
       "https://api.example.com/big",
       nil,
       false,
@@ -53,7 +53,7 @@ defmodule AlterneraProxy.BodyStorageTruncationTest do
                "application/octet-stream",
                Ecto.UUID.generate(),
                tenant.id,
-               %{"content-type" => "application/octet-stream"},
+               nil,
                "https://api.example.com/blob",
                nil,
                false,
@@ -112,7 +112,7 @@ defmodule AlterneraProxy.BodyStorageTruncationTest do
                "application/json",
                Ecto.UUID.generate(),
                tenant.id,
-               %{},
+               nil,
                "https://api.example.com/small"
              )
 
@@ -141,7 +141,7 @@ defmodule AlterneraProxy.BodyStorageTruncationTest do
         "text/plain",
         Ecto.UUID.generate(),
         tenant.id,
-        %{"content-type" => "text/plain"},
+        nil,
         "https://api.example.com/big",
         tenant,
         false,

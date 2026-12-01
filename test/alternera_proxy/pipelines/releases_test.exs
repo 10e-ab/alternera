@@ -724,6 +724,12 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
 
       refute redacted =~ ctx.token
       assert redacted =~ "keep=1"
+
+      # A name is told in any case (`HeaderUtils.lower?/2`).
+      for name <- ["referer", "REFERER"] do
+        assert %{^name => redacted} = DataRedactor.redact_headers(%{name => referer}, scope)
+        refute redacted =~ ctx.token
+      end
     end
 
     test "every casing of the header comes off", ctx do

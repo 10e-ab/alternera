@@ -82,16 +82,23 @@ defmodule AlterneraProxy.Plugin.StepOutputs do
 
   defp dig(_output, value, []), do: {:ok, value}
 
+  # A name in any case: the key as spelled first, then every key compared
+  # by its lower-case form.
   defp dig("headers", %{} = headers, [name | rest]) do
-    name = String.downcase(name)
+    case Map.fetch(headers, name) do
+      {:ok, value} -> JsonPath.dig(value, rest)
+      :error -> dig_header_any_case(headers, String.downcase(name), rest)
+    end
+  end
 
+  defp dig(_output, value, segments), do: JsonPath.dig(value, segments)
+
+  defp dig_header_any_case(headers, name, rest) do
     case Enum.find(headers, fn {key, _value} -> String.downcase(to_string(key)) == name end) do
       {_key, value} -> JsonPath.dig(value, rest)
       nil -> :error
     end
   end
-
-  defp dig(_output, value, segments), do: JsonPath.dig(value, segments)
 
   @doc """
   The values a step keeps of what it returned (`extras.values`): its

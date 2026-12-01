@@ -10,6 +10,7 @@ defmodule AlterneraProxy.Observatory.TestWorkerPipelineAxesTest do
 
   alias AlterneraProxy.Observatory
   alias AlterneraProxy.Observatory.TestWorker
+  alias AlterneraProxy.Testing.PipelineProfiles
 
   # The test config logs nothing (`level: :none`); TestWorker's warnings are
   # let through for the call.
@@ -93,6 +94,16 @@ defmodule AlterneraProxy.Observatory.TestWorkerPipelineAxesTest do
   test "pipeline-large runs the stress tables; the other presets the shared one" do
     for {name, preset} <- Observatory.presets() do
       assert Map.get(preset, "large_table") == if(name == "pipeline-large", do: "stress"), name
+    end
+  end
+
+  describe "pipeline_profiles/0" do
+    # A profile the load script installs but the Observatory does not list is
+    # dropped from a run as unknown (`pipeline_axes/1`), which then runs
+    # `none` in its place: `upstream` and `response_cache` never ran that way.
+    test "names every profile the load script installs, and no other" do
+      assert Enum.sort(Observatory.pipeline_profiles()) ==
+               Enum.sort(PipelineProfiles.profiles())
     end
   end
 

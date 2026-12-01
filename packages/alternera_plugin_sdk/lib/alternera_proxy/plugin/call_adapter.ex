@@ -476,10 +476,20 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   defp body_headers(_phase), do: nil
 
   defp content_type_write?({%{in: kind, name: name}, value}, kind)
-       when is_binary(name) and byte_size(name) == 12 and is_binary(value),
-       do: String.downcase(name) == "content-type"
+       when is_binary(name) and is_binary(value),
+       do: content_type_name?(name)
 
   defp content_type_write?(_write, _headers), do: false
+
+  # `Content-Type` in any case, its two usual spellings without
+  # lower-casing.
+  defp content_type_name?("content-type"), do: true
+  defp content_type_name?("Content-Type"), do: true
+
+  defp content_type_name?(name) when byte_size(name) == 12,
+    do: String.downcase(name) == "content-type"
+
+  defp content_type_name?(_name), do: false
 
   # `{:ok, writes, summary, extra}`: `extra` holds `outputs`, `directives`,
   # `calls`, `record` and `carry`, each optional, and nothing else.
@@ -1081,7 +1091,7 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
 
   defp start_writes([{%{in: kind, name: name}, value}])
        when kind in [:request_headers, :response_headers] and is_binary(name) do
-    if String.downcase(name) == "content-type",
+    if content_type_name?(name),
       do: {:ok, value},
       else: start_writes(:other)
   end

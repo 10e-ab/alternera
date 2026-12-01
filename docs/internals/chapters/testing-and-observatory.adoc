@@ -597,7 +597,10 @@ missing from it silently, crosses them with the payload sizes and, when
 the config names `doors`, `pipeline_profiles` or `modes`, with every door
 × profile × mode (`TestWorker.pipeline_axes/1`: profile `none` gets the
 interpreted mode only, and a reverse-door combination with a protocol the
-reverse listener does not take is not run), and creates one child
+reverse listener does not take is not run; a profile missing from
+`Observatory.pipeline_profiles/0` is dropped with a warning, and `none`
+runs in its place when none is left, so a test keeps that list equal to
+`Testing.PipelineProfiles.profiles/0`), and creates one child
 `TestRun` per combination, running them one after another and completing
 the parent from their aggregate. A pipeline child keeps its real
 `protocol` and carries the door, profile and mode in `TestRun` fields of
