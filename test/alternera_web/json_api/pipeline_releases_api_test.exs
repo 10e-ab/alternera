@@ -146,6 +146,48 @@ defmodule AlterneraWeb.JsonApi.PipelineReleasesApiTest do
                admin.() |> delete("#{base(ctx)}/#{other["id"]}") |> json_response(200)
     end
 
+    test "promotes, lists what each environment runs and rolls back", ctx do
+      admin = fn -> key_conn(build_conn(), ctx.tenant, :tenant_admin) end
+
+      made =
+        admin.()
+        |> post(base(ctx), body(%{name: "Next", pipeline_ids: [ctx.pipeline.id]}))
+        |> json_response(201)
+
+      # Without the environments licence the default one is the only one.
+      assert %{"state" => "active", "environment" => %{"id" => nil, "name" => "Live"}} =
+               admin.()
+               |> post("#{base(ctx)}/#{made["id"]}/promote", body(%{}))
+               |> json_response(201)
+
+      assert %{"environments" => [%{"id" => nil, "name" => "Live", "release" => release}]} =
+               admin.() |> get("#{base(ctx)}/environments") |> json_response(200)
+
+      assert release["id"] == made["id"]
+
+      assert %{"errors" => [_ | _]} =
+               admin.()
+               |> post("#{base(ctx)}/#{made["id"]}/promote", body(%{}))
+               |> json_response(400)
+
+      [%{"id" => first} | _] =
+        admin.()
+        |> get(base(ctx))
+        |> json_response(200)
+        |> Map.fetch!("releases")
+        |> Enum.reverse()
+
+      assert %{"state" => "active"} =
+               admin.()
+               |> post("#{base(ctx)}/#{first}/rollback", body(%{}))
+               |> json_response(201)
+
+      assert %{"errors" => [_ | _]} =
+               key_conn(build_conn(), ctx.tenant, :test_admin)
+               |> post("#{base(ctx)}/#{made["id"]}/promote", body(%{}))
+               |> json_response(403)
+    end
+
     test "the active release is the one activated last, not the highest number", ctx do
       admin = fn -> key_conn(build_conn(), ctx.tenant, :tenant_admin) end
 
@@ -270,7 +312,8 @@ defmodule AlterneraWeb.JsonApi.PipelineReleasesApiTest do
 
       for tool <- ~w(list_pipeline_releases create_pipeline_release activate_pipeline_release
                      discard_pipeline_release export_pipeline_release
-                     set_pipeline_release_control)a do
+                     set_pipeline_release_control promote_pipeline_release
+                     roll_back_pipeline_release list_environments)a do
         assert tool in tools
       end
 
@@ -287,10 +330,24 @@ defmodule AlterneraWeb.JsonApi.PipelineReleasesApiTest do
 
       assert {:ok, %{release_control: true}} =
                run(:set_pipeline_release_control, %{release_control: true}, ctx)
+
+      assert {:ok, %{environments: [%{name: "Live", release: %{id: active}}]}} =
+               run(:list_environments, %{}, ctx, :log_viewer)
+
+      assert active == ready.id
+      {:ok, next} = Releases.create(ctx.tenant.id, ctx.admin)
+
+      assert {:ok, %{environment: %{name: "Live"}}} =
+               run(:promote_pipeline_release, %{id: next.id}, ctx)
+
+      assert {:ok, %{state: "active"}} = run(:roll_back_pipeline_release, %{id: ready.id}, ctx)
     end
 
     test "a write needs a tenant admin", ctx do
       assert {:error, _forbidden} = run(:create_pipeline_release, %{}, ctx, :test_admin)
+
+      assert {:error, _forbidden} =
+               run(:promote_pipeline_release, %{id: Ash.UUID.generate()}, ctx, :test_admin)
 
       assert {:error, _forbidden} =
                run(:set_pipeline_release_control, %{release_control: false}, ctx, :test_admin)

@@ -1576,11 +1576,44 @@ defmodule Alternera.Mcp.PipelinesTools do
 
     action :activate_pipeline_release, :map do
       description """
-      Make a ready release live, over what is live now: traffic gets its revisions at once. Needs release control on the tenant. The same as POST /tenants/:tenant_id/pipeline-releases/:id/activate.
+      Make a release live, over what is live now: traffic gets its revisions at once. Without environment_id, in the default environment (requests in no environment), which needs release control on the tenant; with it, in that environment, which must take releases. The same as POST /tenants/:tenant_id/pipeline-releases/:id/activate.
       """
 
       argument :id, :uuid, allow_nil?: false, description: "The release"
+
+      argument :environment_id, :uuid, description: "An environment; the default one if omitted"
+
       run fn input, context -> ReleaseApi.activate(input.arguments, context) end
+    end
+
+    action :promote_pipeline_release, :map do
+      description """
+      Make a release live in the next environment, in the tenant's order, after the furthest one it is live in. Environments that follow saves are skipped; the default environment (Live) comes last and needs release control. Answers the release with environment, where it went. The same as POST /tenants/:tenant_id/pipeline-releases/:id/promote.
+      """
+
+      argument :id, :uuid, allow_nil?: false, description: "The release"
+      run fn input, context -> ReleaseApi.promote(input.arguments, context) end
+    end
+
+    action :roll_back_pipeline_release, :map do
+      description """
+      Go back to a release. With environment_id: in that environment, the set it served there when it was last made live in it. Without: in the default environment, as a new release with its set, which needs release control. The same as POST /tenants/:tenant_id/pipeline-releases/:id/rollback.
+      """
+
+      argument :id, :uuid, allow_nil?: false, description: "The release"
+
+      argument :environment_id, :uuid,
+        description: "An environment that takes releases; the default environment when omitted"
+
+      run fn input, context -> ReleaseApi.roll_back(input.arguments, context) end
+    end
+
+    action :list_environments, :map do
+      description """
+      The tenant's environments in order, the default one (id null, "Live") last, each with its source (saves, releases or default), the release it serves, whether it still follows the default one, and pipelines: pipeline id => the revision it runs there. The same as GET /tenants/:tenant_id/pipeline-releases/environments.
+      """
+
+      run fn input, context -> ReleaseApi.environments(input.arguments, context) end
     end
 
     action :discard_pipeline_release, :map do
@@ -1892,7 +1925,8 @@ defmodule Alternera.Mcp.PipelinesTools do
              :check_pipeline_text,
              :list_recipes,
              :list_pipeline_releases,
-             :export_pipeline_release
+             :export_pipeline_release,
+             :list_environments
            ]) do
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
     end
@@ -1901,6 +1935,8 @@ defmodule Alternera.Mcp.PipelinesTools do
     policy action([
              :create_pipeline_release,
              :activate_pipeline_release,
+             :promote_pipeline_release,
+             :roll_back_pipeline_release,
              :discard_pipeline_release,
              :set_pipeline_release_control,
              :create_pipeline,

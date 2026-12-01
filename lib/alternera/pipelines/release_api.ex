@@ -108,29 +108,8 @@ defmodule Alternera.Pipelines.ReleaseApi do
       when is_binary(environment_id) do
     with {:ok, tenant} <- tenant(context) do
       case EnvironmentReleases.activate(tenant.id, id, environment_id, context.actor) do
-        {:ok, activation} ->
-          {:ok, environment_view(activation, context)}
-
-        {:error, {:missing_variables, missing}} ->
-          {:error,
-           InvalidArgument.exception(
-             field: :variables,
-             message: "the release #{VariableManifest.missing_text(missing)}"
-           )}
-
-        {:error, reason} when reason in [:not_releases, :environment_not_found] ->
-          {:error,
-           InvalidArgument.exception(
-             field: :environment_id,
-             message:
-               if(reason == :not_releases,
-                 do: "the environment follows saves; it takes no release",
-                 else: "no such environment in the tenant"
-               )
-           )}
-
-        {:error, _error} = failed ->
-          failed
+        {:ok, activation} -> {:ok, environment_view(activation, context)}
+        {:error, reason} -> {:error, refusal(reason)}
       end
     end
   end
@@ -138,25 +117,8 @@ defmodule Alternera.Pipelines.ReleaseApi do
   def activate(%{id: id}, context) do
     with {:ok, tenant} <- controlled_tenant(context) do
       case Releases.activate(tenant, id, context.actor) do
-        {:ok, release} ->
-          {:ok, view(release, release.id, api_names(release.tenant_id))}
-
-        {:error, {:missing_variables, missing}} ->
-          {:error,
-           InvalidArgument.exception(
-             field: :variables,
-             message: "the release #{VariableManifest.missing_text(missing)}"
-           )}
-
-        {:error, {:trigger_kinds, clashes}} ->
-          {:error,
-           InvalidArgument.exception(
-             field: :triggers,
-             message: "the release cannot write its triggers: #{Transfer.clash_text(clashes)}"
-           )}
-
-        {:error, _error} = failed ->
-          failed
+        {:ok, release} -> {:ok, view(release, release.id, api_names(release.tenant_id))}
+        {:error, reason} -> {:error, refusal(reason)}
       end
     end
   end
@@ -179,6 +141,152 @@ defmodule Alternera.Pipelines.ReleaseApi do
         Map.put(environment, :id, activation.release_id)
     end
   end
+
+  @doc """
+  Makes a release live in the next environment in the tenant's order
+  (`EnvironmentReleases.promote/3`), answering the release with
+  `environment`, where it went (`id` nil for the default environment).
+  """
+  @spec promote(map(), map()) :: result()
+  def promote(%{id: id}, context) do
+    with {:ok, tenant} <- tenant(context) do
+      case EnvironmentReleases.promote(tenant, id, context.actor) do
+        {:ok, target} -> {:ok, with_environment(id, target, context)}
+        {:error, reason} -> {:error, refusal(reason)}
+      end
+    end
+  end
+
+  @doc """
+  Goes back to a release: in environment `environment_id`
+  (`EnvironmentReleases.roll_back/4`), or, without one, in the default
+  environment (`Releases.roll_back/4`, a new release with its set, which
+  needs release control).
+  """
+  @spec roll_back(map(), map()) :: result()
+  def roll_back(%{id: id, environment_id: environment_id}, context)
+      when is_binary(environment_id) do
+    with {:ok, tenant} <- tenant(context) do
+      case EnvironmentReleases.roll_back(tenant.id, id, environment_id, context.actor) do
+        {:ok, activation} -> {:ok, environment_view(activation, context)}
+        {:error, reason} -> {:error, refusal(reason)}
+      end
+    end
+  end
+
+  def roll_back(%{id: id}, context) do
+    with {:ok, tenant} <- controlled_tenant(context) do
+      case Releases.roll_back(tenant.id, id, context.actor) do
+        {:ok, release} -> {:ok, view(release, release.id, api_names(release.tenant_id))}
+        {:error, reason} -> {:error, refusal(reason)}
+      end
+    end
+  end
+
+  @doc """
+  What each environment runs (`EnvironmentReleases.overview/1`): in the
+  tenant's order, the default one (`id` nil, "Live") last; each with its
+  `source`, the release it serves, whether it still `follows_default`, and
+  `pipelines`, pipeline id => revision.
+  """
+  @spec environments(map(), map()) :: result()
+  def environments(_args, context) do
+    case EnvironmentReleases.overview(context.tenant) do
+      {:ok, columns} ->
+        {:ok, %{environments: Enum.map(columns, &column_view/1)}}
+
+      :error ->
+        {:error, "the environments could not be read"}
+    end
+  end
+
+  defp column_view(column) do
+    %{
+      id: environment_id(column),
+      name: column.name,
+      color: column.color,
+      source: column.source,
+      release: column.release && release_ref(column.release),
+      follows_default: column.follows_default,
+      activated_at: column.activated_at,
+      pipelines: column.items
+    }
+  end
+
+  defp environment_id(%{key: :default}), do: nil
+  defp environment_id(%{key: id}), do: id
+
+  defp release_ref(release),
+    do: %{id: release.id, number: release.number, version: release.version, name: release.name}
+
+  defp with_environment(id, target, context) do
+    environment = %{environment: %{id: environment_id(target), name: target.name}}
+
+    case list(%{}, context) do
+      {:ok, %{releases: releases}} ->
+        releases
+        |> Enum.find(%{id: id}, &(&1.id == id))
+        |> Map.merge(environment)
+
+      {:error, _logged} ->
+        Map.put(environment, :id, id)
+    end
+  end
+
+  # A refusal the caller can act on, as an argument error; anything else
+  # as it came.
+  defp refusal({:missing_variables, missing}),
+    do:
+      InvalidArgument.exception(
+        field: :variables,
+        message: "the release #{VariableManifest.missing_text(missing)}"
+      )
+
+  defp refusal({:trigger_kinds, clashes}),
+    do:
+      InvalidArgument.exception(
+        field: :triggers,
+        message: "the release cannot write its triggers: #{Transfer.clash_text(clashes)}"
+      )
+
+  defp refusal(:not_releases),
+    do:
+      InvalidArgument.exception(
+        field: :environment_id,
+        message: "the environment follows saves; it takes no release"
+      )
+
+  defp refusal(:environment_not_found),
+    do:
+      InvalidArgument.exception(
+        field: :environment_id,
+        message: "no such environment in the tenant"
+      )
+
+  defp refusal(:no_next_environment),
+    do:
+      InvalidArgument.exception(
+        field: :id,
+        message: "the release is live in the last environment already"
+      )
+
+  defp refusal(:release_control_off),
+    do:
+      InvalidArgument.exception(
+        field: :release_control,
+        message:
+          "the next environment is the default one, which needs release control, turned on " <>
+            "on the Releases tab or with set_pipeline_release_control"
+      )
+
+  defp refusal(:never_active_here),
+    do:
+      InvalidArgument.exception(
+        field: :environment_id,
+        message: "the release was never live in that environment"
+      )
+
+  defp refusal(other), do: other
 
   @doc "Deletes a ready release."
   @spec discard(map(), map()) :: result()

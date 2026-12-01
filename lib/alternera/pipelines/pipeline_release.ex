@@ -56,8 +56,11 @@ defmodule Alternera.Pipelines.PipelineRelease do
       route :get, "/", :api_list
       route :post, "/", :api_create
       route :post, "/control", :api_set_control
+      route :get, "/environments", :api_environments
       route :get, "/:id", :api_get
       route :post, "/:id/activate", :api_activate
+      route :post, "/:id/promote", :api_promote
+      route :post, "/:id/rollback", :api_roll_back
       route :get, "/:id/export", :api_export
       route :delete, "/:id", :api_discard
     end
@@ -106,6 +109,36 @@ defmodule Alternera.Pipelines.PipelineRelease do
           "An environment that takes releases (licensed): the release goes live there only"
 
       run fn input, context -> ReleaseApi.activate(input.arguments, context) end
+    end
+
+    action :api_promote, :map do
+      description "Make a release live in the next environment, in the tenant's order, after " <>
+                    "the furthest one it is live in; the default environment (Live) is last " <>
+                    "and needs release control. Environments that follow saves are skipped."
+
+      argument :id, :uuid, allow_nil?: false
+      run fn input, context -> ReleaseApi.promote(input.arguments, context) end
+    end
+
+    action :api_roll_back, :map do
+      description "Go back to a release. With environment_id, in that environment: the set " <>
+                    "the release served there when it was last made live in it. Without, " <>
+                    "for the default environment: a new release with its set, which needs " <>
+                    "release control."
+
+      argument :id, :uuid, allow_nil?: false
+
+      argument :environment_id, :uuid,
+        description: "An environment that takes releases (licensed); the default one without"
+
+      run fn input, context -> ReleaseApi.roll_back(input.arguments, context) end
+    end
+
+    action :api_environments, :map do
+      description "What each environment runs, in the tenant's order with the default one " <>
+                    "(Live) last: its release and its pipelines' revisions."
+
+      run fn input, context -> ReleaseApi.environments(input.arguments, context) end
     end
 
     action :api_discard, :map do
@@ -234,7 +267,7 @@ defmodule Alternera.Pipelines.PipelineRelease do
     end
 
     # The API's reads: a member of the tenant. The export is masked for it.
-    policy action([:api_list, :api_get, :api_export]) do
+    policy action([:api_list, :api_get, :api_export, :api_environments]) do
       authorize_if {Alternera.Checks.ActorTenantMembership,
                     roles: [:tenant_admin, :test_admin, :log_viewer]}
     end
@@ -242,6 +275,8 @@ defmodule Alternera.Pipelines.PipelineRelease do
     policy action([
              :api_create,
              :api_activate,
+             :api_promote,
+             :api_roll_back,
              :api_discard,
              :api_set_control
            ]) do

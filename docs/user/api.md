@@ -313,7 +313,19 @@ with an `environment_id` makes any release live in that
 [environment](variables-and-auth-profiles.md#environments) alone,
 with no release control needed, and answers the release with
 `environment_id`, `environment_items` (what the environment now runs)
-and `environment_activated_at`.
+and `environment_activated_at`. `POST …/:id/promote` makes a release
+live in the next environment after the furthest one it is live in,
+skipping those that follow saves, the default one last (which needs
+release control), and answers the release with `environment` (`id`,
+`name`; `id` null for the default one). `POST …/:id/rollback` goes back
+to a release: with an `environment_id`, in that environment, to the set
+it served there when it was last made live in it; without one, in the
+default environment, as a new release with its set, which needs release
+control. `GET …/environments` lists the environments in that order,
+each with `id`, `name`, `color`, `source` (`saves`, `releases` or
+`default`), `release` (`id`, `number`, `version`, `name`),
+`follows_default`, `activated_at` and `pipelines`, pipeline id =>
+revision it runs.
 `POST …/control` takes
 `release_control` and switches it as the tab's switch does; it answers
 it and the active release. Each release answers `api_versions`, the

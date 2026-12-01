@@ -15,6 +15,14 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
     * no environment, or no `environments` licence: the default
       environment, the tenant's live set (`Releases.live_pipelines/1`).
 
+  `overview/1` is what every environment runs, in the tenant's order with
+  the default environment last, as "Live": its requests are the ones in no
+  environment, which on one machine is production traffic. `promote/3`
+  makes a release live in the next environment after the furthest one it
+  is live in; `promote_pipeline/4` makes a release of one pipeline, at the
+  revision one environment runs, and promotes it from there. The order
+  guides and never blocks: `activate/4` reaches any environment.
+
   `activate/4` makes a release live in one environment: its selection over
   what the environment serves now, as `Changes.ApplyRelease` does for the
   default one, so releases made side by side do not undo each other.
@@ -26,6 +34,7 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
 
   require Logger
 
+  alias Alternera.Licensing
   alias Alternera.Pipelines.ApiDefinitions.ApiVersions
   alias Alternera.Pipelines.ApiDefinitions.DraftLinks
   alias Alternera.Pipelines.Changes.ApplyRelease
@@ -56,6 +65,374 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
           release: PipelineRelease.t(),
           items: %{String.t() => pos_integer()}
         }
+
+  @typedoc """
+  One environment as `overview/1` answers it. `key` is the environment's id,
+  or `:default` for the default environment (requests in none). `source`
+  is `:saves`, `:releases` or, for the default environment, `:default`.
+  `release` is the release it serves (nil for one that follows saves, or
+  before any release went live), `follows_default` true for an
+  environment that takes releases and has had none made live in it yet,
+  which serves the default environment's set. `items` is what it runs,
+  pipeline id => revision.
+  """
+  @type column :: %{
+          key: String.t() | :default,
+          name: String.t(),
+          color: String.t() | nil,
+          source: :saves | :releases | :default,
+          release: PipelineRelease.t() | nil,
+          activated_at: DateTime.t() | nil,
+          follows_default: boolean(),
+          items: %{String.t() => pos_integer()}
+        }
+
+  @default_name "Live"
+
+  @doc """
+  What each environment runs, in the tenant's order, the default
+  environment last: `{:ok, columns}` or `:error` (logged). Without the
+  `environments` licence only the default environment.
+  """
+  @spec overview(String.t()) :: {:ok, [column()]} | :error
+  def overview(tenant_id) do
+    with {:ok, environments} <- named_environments(tenant_id),
+         {:ok, newest} <- newest_activations(tenant_id),
+         {:ok, default} <- default_column(tenant_id),
+         {:ok, saved} <- saved_set(tenant_id),
+         {:ok, releases} <- releases_by_id(tenant_id, Enum.map(newest, & &1.release_id)) do
+      by_environment = Map.new(newest, &{&1.environment_id, &1})
+
+      named =
+        Enum.map(environments, fn environment ->
+          named_column(environment, Map.get(by_environment, environment.id), releases, %{
+            saved: saved,
+            default: default
+          })
+        end)
+
+      {:ok, named ++ [default]}
+    else
+      {:error, error} ->
+        Logger.error(
+          "Failed to read what tenant #{tenant_id}'s environments run: #{inspect(error)}"
+        )
+
+        :error
+    end
+  end
+
+  @doc """
+  The environment `promote/3` would make release `release_id` live in:
+  the next one after the furthest it is live in (from the start when it
+  is live in none) that takes releases, the default environment
+  included; `nil` when it is live in the last one already.
+  """
+  @spec promote_target([column()], String.t()) :: column() | nil
+  def promote_target(columns, release_id) do
+    furthest =
+      columns
+      |> Enum.with_index()
+      |> Enum.filter(fn {column, _index} -> live_here?(column, release_id) end)
+      |> Enum.map(&elem(&1, 1))
+      |> Enum.max(fn -> -1 end)
+
+    columns
+    |> Enum.drop(furthest + 1)
+    |> Enum.find(&(&1.source in [:releases, :default]))
+  end
+
+  @doc """
+  The environment after `key` in the order that takes releases, for a
+  pipeline promoted from it (`promote_pipeline/4`); nil when none.
+  """
+  @spec next_after([column()], String.t() | :default) :: column() | nil
+  def next_after(columns, key) do
+    columns
+    |> Enum.drop_while(&(&1.key != key))
+    |> Enum.drop(1)
+    |> Enum.find(&(&1.source in [:releases, :default]))
+  end
+
+  @doc """
+  The environments among `columns` that serve release `release_id` as
+  their own, in order: not one that only follows the default
+  environment's.
+  """
+  @spec live_in([column()], String.t()) :: [column()]
+  def live_in(columns, release_id), do: Enum.filter(columns, &live_here?(&1, release_id))
+
+  defp live_here?(%{release: %{id: id}, follows_default: false}, release_id), do: id == release_id
+  defp live_here?(_column, _release_id), do: false
+
+  @doc """
+  The named environments each release was ever made live in, release id
+  => environment ids: where `roll_back/4` can take it back to.
+  `{:ok, map}` or `:error` (logged).
+  """
+  @spec been_live_in(String.t()) :: {:ok, %{String.t() => MapSet.t(String.t())}} | :error
+  def been_live_in(tenant_id) do
+    case SQL.query(
+           Repo,
+           "SELECT DISTINCT release_id::text, environment_id::text " <>
+             "FROM pipeline_release_activations WHERE tenant_id = $1",
+           [Ecto.UUID.dump!(tenant_id)]
+         ) do
+      {:ok, %{rows: rows}} ->
+        {:ok,
+         Enum.reduce(rows, %{}, fn [release_id, environment_id], acc ->
+           Map.update(
+             acc,
+             release_id,
+             MapSet.new([environment_id]),
+             &MapSet.put(&1, environment_id)
+           )
+         end)}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read where tenant #{tenant_id}'s releases were live: #{inspect(error)}"
+        )
+
+        :error
+    end
+  end
+
+  @doc """
+  Makes release `release_id` live in the next environment
+  (`promote_target/2`): a named one through `activate/4`, the default
+  one through `Releases.activate/3`, which needs release control.
+  `{:ok, column}` names where it went; `{:error, :no_next_environment}`
+  when it is live in the last one.
+  """
+  @spec promote(Alternera.Accounts.Tenant.t(), String.t(), term()) ::
+          {:ok, column()} | {:error, term()}
+  def promote(tenant, release_id, actor) do
+    with {:ok, columns} <- overview_or_error(tenant.id) do
+      case promote_target(columns, release_id) do
+        nil ->
+          Logger.warning(
+            "Release #{release_id} of tenant #{tenant.id} not promoted: it is live in the " <>
+              "last environment"
+          )
+
+          {:error, :no_next_environment}
+
+        target ->
+          make_live(tenant, release_id, target, actor)
+      end
+    end
+  end
+
+  @doc """
+  Promotes one pipeline from environment `from` (an id, or `:default`):
+  a release of just it, at the revision `from` runs, made live in the
+  next environment (`next_after/2`). `{:ok, release, column}`;
+  `{:error, :not_in_environment}` when `from` does not run it.
+  """
+  @spec promote_pipeline(
+          Alternera.Accounts.Tenant.t(),
+          String.t(),
+          String.t() | :default,
+          term()
+        ) ::
+          {:ok, PipelineRelease.t(), column()} | {:error, term()}
+  def promote_pipeline(tenant, pipeline_id, from, actor) do
+    with {:ok, columns} <- overview_or_error(tenant.id),
+         {:ok, source} <- find_column(columns, from),
+         {:ok, revision} <- runs(source, pipeline_id),
+         {:ok, target} <- next_or_error(columns, from),
+         {:ok, release} <-
+           Releases.create(tenant.id, actor,
+             revisions: %{pipeline_id => revision},
+             name: "Promoted from #{source.name}"
+           ),
+         {:ok, column} <- make_live(tenant, release.id, target, actor) do
+      {:ok, release, column}
+    else
+      {:error, error} ->
+        Logger.warning(
+          "Pipeline #{pipeline_id} of tenant #{tenant.id} not promoted from " <>
+            "#{inspect(from)}: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
+  defp overview_or_error(tenant_id) do
+    case overview(tenant_id) do
+      {:ok, columns} -> {:ok, columns}
+      :error -> {:error, :unread}
+    end
+  end
+
+  defp find_column(columns, key) do
+    case Enum.find(columns, &(&1.key == key)) do
+      nil -> {:error, :environment_not_found}
+      column -> {:ok, column}
+    end
+  end
+
+  defp runs(%{items: items}, pipeline_id) do
+    case Map.fetch(items, pipeline_id) do
+      {:ok, revision} -> {:ok, revision}
+      :error -> {:error, :not_in_environment}
+    end
+  end
+
+  defp next_or_error(columns, from) do
+    case next_after(columns, from) do
+      nil -> {:error, :no_next_environment}
+      target -> {:ok, target}
+    end
+  end
+
+  defp make_live(tenant, release_id, %{key: :default} = target, actor) do
+    if Releases.control?(tenant.id) do
+      with {:ok, _release} <- Releases.activate(tenant, release_id, actor), do: {:ok, target}
+    else
+      Logger.warning(
+        "Release #{release_id} of tenant #{tenant.id} not made live: release control is off"
+      )
+
+      {:error, :release_control_off}
+    end
+  end
+
+  defp make_live(tenant, release_id, target, actor) do
+    with {:ok, _activation} <- activate(tenant.id, release_id, target.key, actor),
+         do: {:ok, target}
+  end
+
+  # The tenant's environments, in its order, with the licence (Pipelines
+  # does not depend on Testing, so the rows are read plainly).
+  defp named_environments(tenant_id) do
+    if Licensing.feature_enabled?(:environments) do
+      case SQL.query(
+             Repo,
+             "SELECT id::text, name, color, source FROM environments WHERE tenant_id = $1 " <>
+               "ORDER BY position, name",
+             [Ecto.UUID.dump!(tenant_id)]
+           ) do
+        {:ok, %{rows: rows}} ->
+          {:ok,
+           for [id, name, color, source] <- rows do
+             %{id: id, name: name, color: color, source: source_atom(source)}
+           end}
+
+        {:error, error} ->
+          {:error, error}
+      end
+    else
+      {:ok, []}
+    end
+  end
+
+  defp source_atom("saves"), do: :saves
+  defp source_atom(_releases), do: :releases
+
+  defp newest_activations(tenant_id) do
+    case SQL.query(
+           Repo,
+           "SELECT DISTINCT ON (environment_id) environment_id::text, release_id::text, " <>
+             "items, activated_at FROM pipeline_release_activations WHERE tenant_id = $1 " <>
+             "ORDER BY environment_id, activated_at DESC",
+           [Ecto.UUID.dump!(tenant_id)]
+         ) do
+      {:ok, %{rows: rows}} ->
+        {:ok,
+         for [environment_id, release_id, items, activated_at] <- rows do
+           %{
+             environment_id: environment_id,
+             release_id: release_id,
+             items: items,
+             activated_at: activated_at
+           }
+         end}
+
+      {:error, error} ->
+        {:error, error}
+    end
+  end
+
+  defp releases_by_id(_tenant_id, []), do: {:ok, %{}}
+
+  defp releases_by_id(tenant_id, ids) do
+    PipelineRelease
+    |> Ash.Query.filter(id in ^Enum.uniq(ids))
+    |> Ash.read(actor: SystemActor.new(), tenant: tenant_id)
+    |> case do
+      {:ok, releases} -> {:ok, Map.new(releases, &{&1.id, &1})}
+      {:error, error} -> {:error, error}
+    end
+  end
+
+  # The default environment: what release control makes live, its release
+  # the one activated last; without release control what is saved.
+  defp default_column(tenant_id) do
+    with {:ok, items} <- default_set(tenant_id),
+         {:ok, release} <- default_release(tenant_id) do
+      {:ok,
+       %{
+         key: :default,
+         name: @default_name,
+         color: nil,
+         source: :default,
+         release: release,
+         activated_at: release && release.activated_at,
+         follows_default: false,
+         items: items
+       }}
+    end
+  end
+
+  defp default_release(tenant_id) do
+    if Releases.control?(tenant_id) do
+      PipelineRelease
+      |> Ash.Query.filter(not is_nil(activated_at))
+      |> Ash.Query.sort(activated_at: :desc)
+      |> Ash.Query.limit(1)
+      |> Ash.read_one(actor: SystemActor.new(), tenant: tenant_id)
+    else
+      {:ok, nil}
+    end
+  end
+
+  defp saved_set(tenant_id) do
+    with {:ok, rows} <- pipeline_rows(tenant_id) do
+      {:ok, Map.new(rows, fn [id, revision, _released] -> {id, revision} end)}
+    end
+  end
+
+  defp named_column(environment, newest, releases, %{saved: saved, default: default}) do
+    base = %{
+      key: environment.id,
+      name: environment.name,
+      color: environment.color,
+      source: environment.source,
+      release: nil,
+      activated_at: nil,
+      follows_default: false,
+      items: %{}
+    }
+
+    case {environment.source, newest} do
+      {:saves, _newest} ->
+        %{base | items: saved}
+
+      {:releases, nil} ->
+        %{base | release: default.release, follows_default: true, items: default.items}
+
+      {:releases, newest} ->
+        %{
+          base
+          | release: Map.get(releases, newest.release_id),
+            activated_at: newest.activated_at,
+            items: newest.items
+        }
+    end
+  end
 
   @doc "What the environment `request` runs in serves (see the moduledoc)."
   @spec served(map() | nil) :: served()

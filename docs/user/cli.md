@@ -95,12 +95,12 @@ new username and password there.
 | `users` | accounts: list, get, create (a super admin key with no tenant) |
 | `members` | list, get, add, set-role, remove, by email |
 | `sites` | reverse sites: list, get, create, update, save, enable, disable, delete |
-| `envs` | environments |
+| `envs` | environments: list, get, create, update, save, delete, and `reorder NAME...` |
 | `vars` | variables: list, get, set, unset (`--env` for an environment's) |
 | `proxy-users` | proxy users; create prints the new password once |
 | `apis` | API definitions: list, get, import, update, release, releases, activate, delete |
 | `pipelines`, `tests` | list, get, create, update, save, delete |
-| `releases` | pipeline releases: list, get, create, activate, export, and `control on\|off` |
+| `releases` | pipeline releases: list, get, create, activate, promote, rollback, environments, export, and `control on\|off` |
 | `server-certs` | server certificates the reverse door presents |
 | `client-certs` | upstream client certificates; activate, deactivate |
 | `ca-certs` | upstream CA certificates the proxy trusts |
@@ -167,7 +167,16 @@ refused rather than guessed.
 Releases are read and made by a member of the tenant: a super admin's
 key works on them only where its user is a member (`members add`).
 Activating one needs release control on (`releases control on`);
-`releases create --activate` makes the new release the active one. A
+`releases create --activate` makes the new release the active one.
+With [environments](variables-and-auth-profiles.md#environments),
+`releases activate VERSION --env NAME` makes it live in one environment
+instead, `releases promote VERSION` in the next one after the furthest it
+is live in (skipping environments that follow saves, the default one
+last), and `releases rollback VERSION --env NAME` goes back to it there;
+without `--env`, `rollback` goes back in the default one.
+`releases environments` shows what each environment runs, in order.
+`envs reorder qa staging` puts those first, in that order, and keeps the
+rest after them: the order is the one promotion follows. A
 tenant is deleted only once it is disabled and empty; the answer names
 what is left.
 

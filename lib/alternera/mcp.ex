@@ -589,7 +589,29 @@ defmodule Alternera.Mcp do
          Alternera.Mcp.PipelinesTools,
          :activate_pipeline_release do
       description """
-      Make a ready release live, over what is live now: traffic gets its revisions at once. Needs release control on the tenant. The same as POST /tenants/:tenant_id/pipeline-releases/:id/activate.
+      Make a release live: traffic gets its revisions at once. In environment_id, else in the default environment (needs release control). The same as POST /tenants/:tenant_id/pipeline-releases/:id/activate.
+      """
+    end
+
+    tool :promote_pipeline_release,
+         Alternera.Mcp.PipelinesTools,
+         :promote_pipeline_release do
+      description """
+      Make a release live in the next environment after the furthest one it is live in, skipping environments that follow saves; the default environment (Live) is last and needs release control. The same as POST /tenants/:tenant_id/pipeline-releases/:id/promote.
+      """
+    end
+
+    tool :roll_back_pipeline_release,
+         Alternera.Mcp.PipelinesTools,
+         :roll_back_pipeline_release do
+      description """
+      Go back to a release, in environment_id or, without it, in the default environment (a new release with its set, which needs release control). The same as POST /tenants/:tenant_id/pipeline-releases/:id/rollback.
+      """
+    end
+
+    tool :list_environments, Alternera.Mcp.PipelinesTools, :list_environments do
+      description """
+      The environments in order, Live (the default) last: each one's release and pipeline revisions. The same as GET /tenants/:tenant_id/pipeline-releases/environments.
       """
     end
 

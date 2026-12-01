@@ -119,6 +119,12 @@ defmodule Alternera.Assistant.ToolScope do
     :update_tenant_triggers,
     # The cap on a tenant's async runs: likewise.
     :update_tenant_async,
+    # Releases per environment (listing them, promoting and rolling back):
+    # not offered until the tool budget (`Assistant.ContextBudget`) is
+    # raised for them. External MCP clients have them.
+    :list_environments,
+    :promote_pipeline_release,
+    :roll_back_pipeline_release,
     # Pipeline triggers: not offered until the tool budget
     # (`Assistant.ContextBudget`) is raised for them. External MCP clients
     # have them.
