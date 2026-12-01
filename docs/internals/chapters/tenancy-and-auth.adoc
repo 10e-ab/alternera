@@ -1238,7 +1238,7 @@ checks.
   active.
 
 | `compiled_proxy_users`
-| Pinning a proxy user to pipeline, mock and spy versions. Clearing a pin is
+| Pinning a proxy user to mock and spy versions. Clearing a pin is
   never gated (policy, proxy-users tab, MCP `clear_version_pins`).
 
 | `synchronized_store`

@@ -94,7 +94,6 @@ defmodule Alternera.Accounts.ProxyUser do
       :pipelines_may_act_as,
       :mock_version,
       :spy_version,
-      :compiled_pipelines_version,
       :environment_id,
       :inserted_at,
       :updated_at
@@ -187,7 +186,6 @@ defmodule Alternera.Accounts.ProxyUser do
         :pipelines_may_act_as,
         :mock_version,
         :spy_version,
-        :compiled_pipelines_version,
         :environment_id
       ]
 
@@ -258,7 +256,6 @@ defmodule Alternera.Accounts.ProxyUser do
         :pipelines_may_act_as,
         :mock_version,
         :spy_version,
-        :compiled_pipelines_version,
         :environment_id
       ]
 
@@ -354,8 +351,8 @@ defmodule Alternera.Accounts.ProxyUser do
       authorize_if always()
     end
 
-    # Compiled proxy-user version pinning (mock_version/spy_version/compiled_pipelines_version)
-    # is a licensed feature. `:create` and `:update` both accept these fields
+    # Compiled proxy-user version pinning (mock_version/spy_version) is a
+    # licensed feature. `:create` and `:update` both accept these fields
     # alongside free-tier fields (display_name, active, auth_methods,
     # auth_match), so this only engages when a pinned-version field is
     # actually changing to a non-default (non-nil) value — clearing a pin
@@ -363,8 +360,7 @@ defmodule Alternera.Accounts.ProxyUser do
     # EXTRA gate on top of the tenant-admin role policy below.
     policy [
       action_type([:create, :update]),
-      {Alternera.Policies.ChangingAnyAttribute,
-       attributes: [:mock_version, :spy_version, :compiled_pipelines_version]}
+      {Alternera.Policies.ChangingAnyAttribute, attributes: [:mock_version, :spy_version]}
     ] do
       forbid_unless {Alternera.Policies.FeatureEnabled, feature: :compiled_proxy_users}
       authorize_if always()
@@ -654,13 +650,6 @@ defmodule Alternera.Accounts.ProxyUser do
       public? true
 
       description "Override compiled spy version: nil=tenant default, 0=interpreted, N=specific version"
-    end
-
-    attribute :compiled_pipelines_version, :integer do
-      allow_nil? true
-      public? true
-
-      description "Override compiled pipeline version: nil=tenant default, 0=interpreted, N=specific version"
     end
 
     # A plain id, not a `belongs_to`: `Testing.Environment` sits in a

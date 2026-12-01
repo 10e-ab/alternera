@@ -66,6 +66,27 @@ defmodule Alternera.Proxy.RequestEnvironmentTest do
     |> Ash.update(actor: actor, authorize?: true, tenant: tenant.id)
   end
 
+  describe "put/2 for a replay's choice" do
+    test "the chosen environment wins over the site's; a chosen none is none", ctx do
+      site = site(ctx.tenant, %{environment_id: ctx.prod.id})
+
+      assert %{environment_id: qa} =
+               RequestEnvironment.put(%{chosen_environment: %{id: ctx.qa.id}}, site.id)
+
+      assert qa == ctx.qa.id
+
+      none = RequestEnvironment.put(%{chosen_environment: %{id: nil}}, site.id)
+      refute Map.has_key?(none, :environment_id)
+      assert RequestEnvironment.forget(none) == none
+    end
+
+    test "without the licence the choice gives none", ctx do
+      set_licence(false)
+      auth_info = RequestEnvironment.put(%{chosen_environment: %{id: ctx.qa.id}}, nil)
+      refute Map.has_key?(auth_info, :environment_id)
+    end
+  end
+
   describe "resolve/2" do
     test "the proxy user's environment wins over the site's", ctx do
       user = TestHelpers.create_proxy_user(ctx.tenant, %{environment_id: ctx.qa.id})

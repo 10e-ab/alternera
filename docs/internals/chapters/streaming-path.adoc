@@ -789,7 +789,7 @@ client that stops sending did nothing wrong.
 The one case that is *not* a 502 is a chunked-framing error in the
 client's own request body: invalid chunk size, missing CRLF, malformed
 trailer, or a field forbidden in a trailer section (RFC 9110 §6.5.1, plus
-the proxy's own `alternera-depth` and `alternera-release-preview`).
+the proxy's own `alternera-depth`).
 Those are answered 400. Blaming a named backend for bytes the
 client sent makes a client-side defect read as an infrastructure
 incident, and the 502 body would quote the upstream's address on a
@@ -1390,7 +1390,7 @@ line; the ten fields RFC 9110 §6.5.1 forbids in a trailer section, led by
 the framing fields `content-length` and `transfer-encoding`, which a
 lenient downstream would otherwise re-read as framing and desync on, and
 including `host`, `authorization` and the content-description fields;
-the proxy's own `alternera-depth` and `alternera-release-preview`,
+the proxy's own `alternera-depth`,
 which the door reads only from the header section and which must not reach
 an upstream; and
 any name or value carrying CR, LF or NUL, which would inject a line into

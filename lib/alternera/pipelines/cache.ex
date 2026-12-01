@@ -33,13 +33,10 @@ defmodule Alternera.Pipelines.Cache do
   Clears the pipelines cache for a specific tenant or all tenants.
 
   For one tenant it drops what `Pipelines.Engine` reads (`{tenant_id,
-  :pipelines}`, plus the bare `tenant_id` key older entries used), the
-  release preview's prepared rows (`{tenant_id, :candidates_prepared}`), each
+  :pipelines}`, plus the bare `tenant_id` key older entries used), each
   named environment's prepared set (`{tenant_id, :environment_pipelines,
-  id}`, `{tenant_id, :saved_pipelines}`), the
-  registry schemas test assertions resolved (`{tenant_id,
-  :assertion_schemas}`), the
-  lock of a list being built (`{tenant_id, :pipelines_storing}`) and the
+  id}`, `{tenant_id, :saved_pipelines}`), the registry schemas test
+  assertions resolved (`{tenant_id, :assertion_schemas}`), the lock of a list being built (`{tenant_id, :pipelines_storing}`) and the
   tenant's host index and per-host verdicts
   (`Evaluator.invalidate_host_pipelines_cache/1`, one scan of the table).
   The tenant's evaluation mode is left alone. `reason` names why, for the
@@ -63,8 +60,6 @@ defmodule Alternera.Pipelines.Cache do
     # A save reached the database: the next miss reads it, whatever the
     # last read did (`Engine.recently_unread/1`).
     :ets.delete(@pipelines_cache_table, {tenant_id, :pipelines_unread})
-    # The release preview's prepared rows (`Engine`'s `prepared_candidates/3`).
-    :ets.delete(@pipelines_cache_table, {tenant_id, :candidates_prepared})
     # Each environment's prepared set (`Engine`'s `environment_set/2`).
     :ets.match_delete(@pipelines_cache_table, {{tenant_id, :environment_pipelines, :_}, :_})
     # What is saved, prepared for the environments that follow saves

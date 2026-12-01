@@ -78,8 +78,7 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
 
   @pin_types [
     {"mock", "Mock", :mock_version},
-    {"spy", "Spy", :spy_version},
-    {"pipeline", "Pipeline", :compiled_pipelines_version}
+    {"spy", "Spy", :spy_version}
   ]
 
   # ---- Keys ------------------------------------------------------------------
@@ -1042,8 +1041,7 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
     versions = state.versions
 
     if state.licences.compiled_versions do
-      Enum.any?(versions.available_versions, fn {_type, list} -> list != [] end) or
-        versions.pipeline_available_versions != []
+      Enum.any?(versions.available_versions, fn {_type, list} -> list != [] end)
     else
       state.user != nil and ProxyUserForm.lapsed_version_pins(state.user, false) != []
     end
@@ -2014,11 +2012,7 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
     end
   end
 
-  defp available_versions(versions, "pipeline"), do: versions.pipeline_available_versions
   defp available_versions(versions, type), do: Map.get(versions.available_versions, type, [])
-
-  defp default_label(versions, "pipeline"),
-    do: "Tenant default" <> active_suffix(versions.pipeline_active_version)
 
   defp default_label(versions, type),
     do: "Tenant default" <> active_suffix(Map.get(versions.active_versions, type))

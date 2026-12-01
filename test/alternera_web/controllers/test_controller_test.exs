@@ -842,7 +842,7 @@ defmodule AlterneraWeb.TestControllerTest do
           auth_methods: [:ip],
           auth_match: :any,
           display_name: "Seeded IP User",
-          compiled_pipelines_version: 3
+          mock_version: 3
         })
 
       _ip = create_proxy_ip(proxy_user, tenant, "198.51.100.7")
@@ -861,7 +861,7 @@ defmodule AlterneraWeb.TestControllerTest do
       assert auth_info.method == "ip"
       assert auth_info.tenant_id == tenant.id
       assert auth_info.display_name == "Seeded IP User"
-      assert auth_info.compiled_pipelines_version == 3
+      assert auth_info.mock_version == 3
     end
 
     test "the reset drops cached entries so the next lookup reloads from the database",
@@ -963,8 +963,7 @@ defmodule AlterneraWeb.TestControllerTest do
           auth_methods: [:ip],
           auth_match: :any,
           mock_version: 4,
-          spy_version: 5,
-          compiled_pipelines_version: 6
+          spy_version: 5
         })
 
       _ip = create_proxy_ip(proxy_user, tenant, "203.0.113.41", %{active: false})
@@ -987,7 +986,7 @@ defmodule AlterneraWeb.TestControllerTest do
 
       # The entry has to carry everything a lookup reads, not just the three
       # fields the old hand-written tuple had: `authenticate/2` matches a
-      # nine-element tuple and resolves the user's methods and match policy
+      # eight-element tuple and resolves the user's methods and match policy
       # out of it.
       assert {:ok, user_id, info} = Authenticator.authenticate(%{}, "203.0.113.41")
       assert user_id == proxy_user.id
@@ -995,12 +994,11 @@ defmodule AlterneraWeb.TestControllerTest do
       assert info.tenant_id == tenant.id
       assert info.display_name == proxy_user.display_name
 
-      # The version pins decide which compiled mocks, spies and pipelines the
+      # The version pins decide which compiled mocks and spies the
       # exchange is served against, so an entry that reloaded without them
       # authenticates and then behaves as a different proxy user.
       assert info.mock_version == 4
       assert info.spy_version == 5
-      assert info.compiled_pipelines_version == 6
     end
 
     test "a seeded reload writes to the isolated table, not the application-wide one",

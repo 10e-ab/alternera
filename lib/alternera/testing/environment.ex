@@ -294,7 +294,7 @@ defmodule Alternera.Testing.Environment do
       What the requests that run in this environment get: `releases`, the
       release last made live in it (Promote, Activate in it), or what the
       tenant's default environment serves until one is; `saves`, every
-      pipeline as saved, as a release preview gets it.
+      pipeline as saved.
       """
     end
 

@@ -12,9 +12,9 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
 
   The parent passes `tenant_id`, `current_user`, `timezone` and
   `write_access`. Writes are checked in every `handle_event`, and carry the
-  user as the actor for the resources' policies. A new preview token is
-  held in the assigns until the next one: only its hash is stored, so this
-  render is the only time it is seen.
+  user as the actor for the resources' policies. With the `environments`
+  licence, Make live in… puts a ready release live in a named environment
+  that serves releases (`Pipelines.EnvironmentReleases`).
   """
   use AlterneraWeb, :live_component
 
@@ -25,10 +25,8 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
   import AlterneraWeb.NotificationHelpers,
     only: [notify_success: 2, notify_error: 2, notify_info: 2]
 
-  require Ash.Query
   require Logger
 
-  alias Alternera.Accounts.ProxyUser
   alias Alternera.Accounts.Tenant
   alias Alternera.ErrorMessage
   alias Alternera.ExportImport.Exporter
@@ -36,10 +34,12 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
   alias Alternera.MaskingAccess
   alias Alternera.Pipelines.ApiDefinitions.ApiVersions
   alias Alternera.Pipelines.ApiDefinitions.DraftLinks
+  alias Alternera.Pipelines.EnvironmentReleases
   alias Alternera.Pipelines.Releases
   alias Alternera.Pipelines.Semver
   alias Alternera.Pipelines.Triggers.Transfer
   alias Alternera.Pipelines.VariableManifest
+  alias Alternera.Testing.Environment
   alias Alternera.Testing.ManifestVariables
   alias AlterneraWeb.Components.VariableManifestForm
   alias AlterneraWeb.PipelineWriteAccess
@@ -52,7 +52,6 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
     {:ok,
      socket
      |> assign(:tenant_id, nil)
-     |> assign(:new_token, nil)
      |> assign(:chosen, MapSet.new())
      |> assign(:ready, [])
      |> assign(:add_to, nil)
@@ -61,7 +60,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
      |> assign(:variables_for, nil)
      |> assign(:added, [])
      |> assign(:call_graph, %{})
-     |> assign(:proxy_user_filter, "")
+     |> assign(:environments, [])
      |> assign(:version, nil)
      |> assign(:version_errors, [])
      |> assign(:refusal, nil)
@@ -414,118 +413,6 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
             </div>
           </.form>
         </.alternera_section>
-
-        <.alternera_section title="Preview">
-          <.form
-            for={%{}}
-            id="pipelines-releases-preview-target"
-            phx-change="set_preview_target"
-            phx-target={@myself}
-            class="mb-3 flex items-center gap-3 text-sm"
-          >
-            <label for="pipelines-releases-preview-choice" class="text-gray-600 dark:text-gray-300">
-              Preview traffic gets
-            </label>
-            <.input
-              type="select"
-              id="pipelines-releases-preview-choice"
-              name="release_id"
-              value={@tenant.release_preview_release_id || ""}
-              options={preview_options(@releases, @current_id)}
-              control_size="sm"
-              class="w-72"
-              disabled={!@can_write}
-            />
-          </.form>
-          <p class="text-sm text-gray-600 dark:text-gray-300 mb-3">
-            Every other request gets what is live. The token is removed before the request goes on.
-          </p>
-          <div :if={@new_token} class="mb-3 space-y-2">
-            <.callout kind={:info}>Copy the token now: it is not shown again.</.callout>
-            <.code_block id="pipelines-releases-token" phx-no-format>{Releases.header()}: {@new_token}</.code_block>
-          </div>
-          <div class="flex items-center gap-3 text-sm">
-            <span id="pipelines-releases-token-state" class="text-gray-600 dark:text-gray-300">
-              {token_state(@tenant, @timezone)}
-            </span>
-            <button
-              :if={@can_write}
-              type="button"
-              id="pipelines-releases-new-token"
-              phx-click="new_token"
-              phx-target={@myself}
-              class="alternera-btn alternera-btn-secondary alternera-btn-sm"
-            >
-              New token (30 days)
-            </button>
-            <button
-              :if={@can_write and @tenant.release_preview_expires_at}
-              type="button"
-              id="pipelines-releases-revoke-token"
-              phx-click="revoke_token"
-              phx-target={@myself}
-              class="alternera-btn alternera-btn-danger-outline alternera-btn-sm"
-            >
-              Revoke
-            </button>
-          </div>
-
-          <.form
-            :if={@proxy_users_licensed and @proxy_users != []}
-            for={%{}}
-            id="pipelines-releases-proxy-users"
-            phx-change="set_proxy_users"
-            phx-target={@myself}
-            class="mt-4"
-          >
-            <div class="text-sm font-medium text-gray-900 dark:text-gray-100 mb-1">
-              Proxy users who always get the preview
-            </div>
-            <input
-              type="text"
-              id="pipelines-releases-proxy-user-filter"
-              name="proxy_user_filter"
-              value={@proxy_user_filter}
-              phx-debounce="150"
-              autocomplete="off"
-              placeholder="Filter proxy users"
-              aria-label="Filter proxy users"
-              class="alternera-input-sm w-72 mb-2"
-            />
-            <%!-- Filtered rows are hidden, not left out: a checkbox that is
-                 not rendered would not post, and would lose its user. --%>
-            <div
-              id="pipelines-releases-proxy-user-list"
-              class="h-56 overflow-y-auto border border-gray-200 dark:border-gray-700 rounded-md divide-y divide-gray-100 dark:divide-gray-700"
-            >
-              <p
-                :if={not Enum.any?(@proxy_users, &matches_filter?(&1, @proxy_user_filter))}
-                id="pipelines-releases-proxy-users-none"
-                class="px-3 py-2 text-sm text-gray-500 dark:text-gray-300"
-              >
-                No proxy users match the filter.
-              </p>
-              <label
-                :for={user <- @proxy_users}
-                id={"pipelines-releases-proxy-user-#{user.id}"}
-                class={[
-                  "items-center gap-2 px-3 py-2 text-sm",
-                  if(matches_filter?(user, @proxy_user_filter), do: "flex", else: "hidden")
-                ]}
-              >
-                <input
-                  type="checkbox"
-                  class="alternera-check"
-                  name="proxy_user_ids[]"
-                  value={user.id}
-                  checked={user.id in @tenant.release_preview_proxy_user_ids}
-                  disabled={!@can_write}
-                />
-                {user.display_name}
-              </label>
-            </div>
-          </.form>
-        </.alternera_section>
       <% end %>
 
       <.alternera_section :if={@releases != []} title="Releases">
@@ -635,6 +522,31 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
                     Activate
                   </button>
                 <% end %>
+                <.actions_menu
+                  :if={status(release, @current_id) == :ready and @can_write and @environments != []}
+                  id={"release-make-live-in-#{release.id}"}
+                  palette_scope={Releases.label(release)}
+                  class="relative inline-block"
+                  trigger_class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+                  fixed
+                >
+                  <:trigger>Make live in…</:trigger>
+                  <:group>
+                    <button
+                      :for={environment <- @environments}
+                      type="button"
+                      id={"release-make-live-#{release.id}-#{environment.id}"}
+                      phx-click="make_live_in"
+                      phx-value-id={release.id}
+                      phx-value-environment={environment.id}
+                      phx-target={@myself}
+                      data-confirm={"#{environment.name} gets #{ref(release)}'s pipelines. Make it live there?"}
+                      class="alternera-menu-item"
+                    >
+                      {environment.name}
+                    </button>
+                  </:group>
+                </.actions_menu>
                 <button
                   type="button"
                   id={"release-export-#{release.id}"}
@@ -759,7 +671,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
 
       case result do
         {:ok, _tenant} ->
-          socket |> assign(:new_token, nil) |> assign(:control_refusal, nil) |> load()
+          socket |> assign(:control_refusal, nil) |> load()
 
         {:error, error} ->
           {_version, message} = refusal_messages(error)
@@ -962,13 +874,21 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
     end)
   end
 
-  def handle_event("set_preview_target", %{"release_id" => id}, socket) do
-    with_write(socket, "aim the preview", fn socket ->
-      %{tenant: tenant, current_user: user} = socket.assigns
+  # Only an environment the menu lists: one of the tenant's that takes
+  # releases, as read at the last load.
+  def handle_event("make_live_in", %{"id" => id, "environment" => environment_id}, socket) do
+    with_write(socket, "make a release live in an environment", fn socket ->
+      %{tenant_id: tenant_id, current_user: user, environments: environments} = socket.assigns
 
-      case Releases.set_preview_release(tenant, text(id), user) do
-        {:ok, tenant} -> assign(socket, :tenant, tenant)
-        {:error, _logged} -> notify_error(socket, "The preview could not be changed")
+      if Enum.any?(environments, &(&1.id == environment_id)) do
+        make_live_in(socket, id, environment_id)
+      else
+        Logger.warning(
+          "Refused to make release #{id} live in environment #{inspect(environment_id)} of " <>
+            "tenant #{tenant_id}: not one that takes releases (user #{user && user.id})"
+        )
+
+        notify_error(socket, "That environment does not take releases")
       end
     end)
   end
@@ -1005,53 +925,6 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
     end)
   end
 
-  def handle_event("new_token", _params, socket) do
-    with_write(socket, "create a preview token", fn socket ->
-      %{tenant: tenant, current_user: user} = socket.assigns
-
-      case Releases.new_preview_token(tenant, user) do
-        {:ok, token, tenant} -> socket |> assign(:tenant, tenant) |> assign(:new_token, token)
-        {:error, _logged} -> notify_error(socket, "The token could not be created")
-      end
-    end)
-  end
-
-  def handle_event("revoke_token", _params, socket) do
-    with_write(socket, "revoke the preview token", fn socket ->
-      %{tenant: tenant, current_user: user} = socket.assigns
-
-      case Releases.revoke_preview_token(tenant, user) do
-        {:ok, tenant} -> socket |> assign(:tenant, tenant) |> assign(:new_token, nil)
-        {:error, _logged} -> notify_error(socket, "The token could not be revoked")
-      end
-    end)
-  end
-
-  def handle_event(
-        "set_proxy_users",
-        %{"_target" => ["proxy_user_filter"], "proxy_user_filter" => filter},
-        socket
-      ) do
-    {:noreply, assign(socket, :proxy_user_filter, filter)}
-  end
-
-  def handle_event("set_proxy_users", params, socket) do
-    with_write(socket, "choose preview proxy users", fn socket ->
-      %{tenant: tenant, current_user: user} = socket.assigns
-      ids = params["proxy_user_ids"] || []
-
-      if Licensing.feature_enabled?(:compiled_proxy_users) do
-        case Releases.set_preview_proxy_users(tenant, ids, user) do
-          {:ok, tenant} -> assign(socket, :tenant, tenant)
-          {:error, _logged} -> notify_error(socket, "The proxy users could not be saved")
-        end
-      else
-        Logger.warning("[ReleasesTab] preview proxy users blocked: feature not licensed")
-        socket
-      end
-    end)
-  end
-
   defp with_write(socket, action, fun) do
     %{write_access: access, current_user: user, tenant_id: tenant_id} = socket.assigns
 
@@ -1077,8 +950,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
     |> assign_call_graph(tenant_id, user)
     |> assign_releases(list_or_empty(Releases.list(tenant_id, user)))
     |> assign_version_suggestion()
-    |> assign(:proxy_users_licensed, Licensing.feature_enabled?(:compiled_proxy_users))
-    |> assign(:proxy_users, proxy_users(tenant_id, user))
+    |> assign(:environments, release_environments(tenant_id, user))
     |> assign(:workbench?, Workbench.enabled?())
     |> assign_api_overview(tenant_id)
     |> assign_draft_links(tenant, unreleased)
@@ -1211,6 +1083,43 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
 
   defp refusal_messages(error), do: {[], sentence(ErrorMessage.human(error))}
 
+  # Only in that environment: the default one, its triggers and its
+  # compiled set stay as they are (`EnvironmentReleases.activate/4`).
+  defp make_live_in(socket, id, environment_id) do
+    %{tenant_id: tenant_id, current_user: user} = socket.assigns
+    name = environment_name(socket.assigns.environments, environment_id)
+
+    case EnvironmentReleases.activate(tenant_id, id, environment_id, user) do
+      {:ok, _activation} ->
+        socket |> notify_success("The release is live in #{name}") |> load()
+
+      {:error, {:missing_variables, missing}} ->
+        socket
+        |> refresh_check(id)
+        |> notify_error("The release #{VariableManifest.missing_text(missing)}")
+
+      {:error, %Ash.Error.Invalid{} = error} ->
+        Logger.warning(
+          "Release #{id} not made live in environment #{environment_id}: #{inspect(error)}"
+        )
+
+        {_version, message} = refusal_messages(error)
+        notify_error(socket, made_live_refused(name, message))
+
+      {:error, error} ->
+        Logger.warning(
+          "Release #{id} not made live in environment #{environment_id}: #{inspect(error)}"
+        )
+
+        notify_error(socket, "The release could not be made live in #{name}")
+    end
+  end
+
+  defp made_live_refused(name, nil), do: "The release could not be made live in #{name}"
+
+  defp made_live_refused(name, message),
+    do: "The release could not be made live in #{name}: " <> message
+
   defp activation_refused(nil), do: "The release could not be activated"
   defp activation_refused(message), do: "The release could not be activated: " <> message
 
@@ -1233,13 +1142,6 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
   # live at once, or before releases had versions, has none).
   defp ref(%{version: version}) when is_binary(version), do: "release #{version}"
   defp ref(%{number: number}), do: "release #{number}"
-
-  defp matches_filter?(user, filter) do
-    String.contains?(
-      String.downcase(user.display_name),
-      filter |> String.trim() |> String.downcase()
-    )
-  end
 
   defp assign_call_graph(socket, tenant_id, user) do
     case Releases.call_graph(tenant_id, user) do
@@ -1358,11 +1260,6 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
       end)
   end
 
-  defp preview_options(releases, current_id) do
-    ready = Enum.filter(releases, &(status(&1, current_id) == :ready))
-    [{"The saved pipelines", ""} | Enum.map(ready, &{Releases.label(&1), &1.id})]
-  end
-
   defp text(value) do
     case value |> to_string() |> String.trim() do
       "" -> nil
@@ -1388,25 +1285,27 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
     end
   end
 
-  defp proxy_users(tenant_id, user) do
-    query = ProxyUser |> Ash.Query.filter(tenant_id == ^tenant_id)
-
-    case Ash.read(query, actor: user, tenant: tenant_id) do
-      {:ok, users} ->
-        users
-
-      {:error, error} ->
-        Logger.error("Failed to read proxy users of #{tenant_id}: #{inspect(error)}")
-        []
+  defp environment_name(environments, id) do
+    case Enum.find(environments, &(&1.id == id)) do
+      %{name: name} -> name
+      nil -> "the environment"
     end
   end
 
-  defp token_state(%{release_preview_expires_at: nil}, _timezone), do: "No preview token."
+  # The environments a ready release can be made live in: those that take
+  # releases, with the `environments` licence (`EnvironmentReleases`).
+  defp release_environments(tenant_id, user) do
+    if Licensing.feature_enabled?(:environments) do
+      case Environment.by_tenant(tenant_id, actor: user, tenant: tenant_id) do
+        {:ok, environments} ->
+          Enum.filter(environments, &(&1.source == :releases))
 
-  defp token_state(%{release_preview_expires_at: expires_at}, timezone) do
-    verb =
-      if DateTime.compare(expires_at, DateTime.utc_now()) == :gt, do: "Expires", else: "Expired"
-
-    "#{verb} #{FormatHelpers.format_timestamp(expires_at, timezone)}."
+        {:error, error} ->
+          Logger.error("Failed to read the environments of #{tenant_id}: #{inspect(error)}")
+          []
+      end
+    else
+      []
+    end
   end
 end

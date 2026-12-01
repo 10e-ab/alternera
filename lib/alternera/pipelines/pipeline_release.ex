@@ -55,9 +55,7 @@ defmodule Alternera.Pipelines.PipelineRelease do
       base "/tenants/:tenant_id/pipeline-releases"
       route :get, "/", :api_list
       route :post, "/", :api_create
-      route :post, "/preview-token", :api_new_preview_token
       route :post, "/control", :api_set_control
-      route :delete, "/preview-token", :api_revoke_preview_token
       route :get, "/:id", :api_get
       route :post, "/:id/activate", :api_activate
       route :get, "/:id/export", :api_export
@@ -129,28 +127,12 @@ defmodule Alternera.Pipelines.PipelineRelease do
       run fn input, context -> ReleaseApi.export(input.arguments, context) end
     end
 
-    action :api_new_preview_token, :map do
-      description "A new preview token, replacing the one before; shown once. " <>
-                    "Needs release control."
-
-      argument :hours, :integer,
-        constraints: [min: 1, max: 720],
-        description: "Hours until it expires (default 720, 30 days)"
-
-      run fn input, context -> ReleaseApi.new_preview_token(input.arguments, context) end
-    end
-
     action :api_set_control, :map do
       description "Switch release control. Turning it on releases what is served, so " <>
                     "traffic does not change."
 
       argument :release_control, :boolean
       run fn input, context -> ReleaseApi.set_control(input.arguments, context) end
-    end
-
-    action :api_revoke_preview_token, :map do
-      description "Revoke the preview token."
-      run fn input, context -> ReleaseApi.revoke_preview_token(input.arguments, context) end
     end
 
     create :prepare do
@@ -261,8 +243,6 @@ defmodule Alternera.Pipelines.PipelineRelease do
              :api_create,
              :api_activate,
              :api_discard,
-             :api_new_preview_token,
-             :api_revoke_preview_token,
              :api_set_control
            ]) do
       forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}

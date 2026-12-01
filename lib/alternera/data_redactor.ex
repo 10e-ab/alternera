@@ -86,8 +86,7 @@ defmodule Alternera.DataRedactor do
   def redact_headers(headers, _tenant_id), do: headers
 
   # A `Referer` is a URL: the query params redacted in the request's own
-  # URL are redacted in it too, the release preview token among them
-  # (`Pipelines.Releases`).
+  # URL are redacted in it too.
   defp redact_referer(headers, scope) do
     Map.new(headers, fn {key, value} ->
       if is_binary(value) and HeaderUtils.lower?(to_string(key), "referer"),

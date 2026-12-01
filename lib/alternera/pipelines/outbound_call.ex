@@ -29,8 +29,8 @@ defmodule Alternera.Pipelines.OutboundCall do
   the trace the call joins, the secret token its stamped references resolve
   with, the auth-profile token fetch the exchange is (so a call does not wait
   on its own token), the signed-in caller the call is made for, and the
-  call's depth, the environment the exchange runs in, and whether the
-  exchange is a release preview, whose calls are previews too.
+  call's depth, and the environment the exchange runs in, which its calls
+  run in too.
   """
   @spec context_fields(map()) :: map()
   def context_fields(context) do
@@ -50,10 +50,7 @@ defmodule Alternera.Pipelines.OutboundCall do
       # The call runs in the exchange's environment, whichever proxy user it
       # is made as (`Proxy.RequestEnvironment.put/2`).
       environment_id: TenantVars.environment(request),
-      depth: Map.get(context, :call_depth, 0) + 1,
-      # A preview request's call is a preview too: it reaches the stored
-      # pipelines, as the request's Call steps do, not the released ones.
-      release_candidate: Map.get(context, :release_candidate?) == true
+      depth: Map.get(context, :call_depth, 0) + 1
     }
     |> with_record_exchange(request, context)
   end

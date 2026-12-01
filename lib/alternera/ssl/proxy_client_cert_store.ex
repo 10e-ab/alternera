@@ -57,7 +57,6 @@ defmodule Alternera.SSL.ProxyClientCertStore do
           reverse_site_ids: [binary()],
           valid_from: DateTime.t(),
           valid_until: DateTime.t(),
-          compiled_pipelines_version: integer() | nil,
           mock_version: integer() | nil,
           spy_version: integer() | nil
         }
@@ -409,7 +408,6 @@ defmodule Alternera.SSL.ProxyClientCertStore do
       auth_match: :any,
       all_reverse_sites: false,
       reverse_site_ids: [],
-      compiled_pipelines_version: nil,
       mock_version: nil,
       spy_version: nil
     }
@@ -423,7 +421,6 @@ defmodule Alternera.SSL.ProxyClientCertStore do
       auth_match: proxy_user.auth_match || :any,
       all_reverse_sites: proxy_user.all_reverse_sites == true,
       reverse_site_ids: proxy_user.reverse_site_ids || [],
-      compiled_pipelines_version: proxy_user.compiled_pipelines_version,
       mock_version: proxy_user.mock_version,
       spy_version: proxy_user.spy_version
     }

@@ -1,7 +1,7 @@
 defmodule Alternera.Pipelines.ReleasesTest do
   @moduledoc """
   Release control (`Pipelines.Releases`): what is live while a candidate is
-  saved, what a preview request gets, and that its token never goes on.
+  saved, and the releases that decide it.
   """
 
   use Alternera.DataCase, async: true
@@ -9,7 +9,6 @@ defmodule Alternera.Pipelines.ReleasesTest do
   import Alternera.TestHelpers
 
   alias Alternera.Accounts.TenantDeletion
-  alias Alternera.DataRedactor
   alias Alternera.Pipelines.Cache
   alias Alternera.Pipelines.CallTargets
   alias Alternera.Pipelines.Engine
@@ -75,45 +74,10 @@ defmodule Alternera.Pipelines.ReleasesTest do
     Map.new(pipelines, &{&1.id, &1.revision})
   end
 
-  defp request(headers \\ %{}, query \\ nil) do
-    %{
-      method: "GET",
-      host: @host,
-      path: "/",
-      url: "http://#{@host}/" <> if(query, do: "?" <> query, else: ""),
-      query_string: query,
-      headers: headers
-    }
-  end
-
-  defp applied_revisions(applied), do: Map.new(applied, &{&1.id, &1.revision})
-
   describe "with release control off" do
-    test "turning it off revokes the token", ctx do
-      tenant = turn_on!(ctx)
-      {:ok, _token, tenant} = Releases.new_preview_token(tenant, ctx.user)
-
-      {:ok, tenant} = Releases.turn_off(tenant, ctx.user)
-
-      refute tenant.release_control
-      assert tenant.release_preview_token_hash == nil
-      assert tenant.release_preview_expires_at == nil
-    end
-
     test "a save is live at once", ctx do
       updated = update!(ctx.pipeline, %{priority: 50}, ctx)
       assert live!(ctx.tenant.id) == %{updated.id => updated.revision}
-    end
-
-    test "a token is not redacted either", ctx do
-      assert DataRedactor.redact_headers(%{Releases.header() => "ordinary"}, ctx.tenant.id) ==
-               %{Releases.header() => "ordinary"}
-    end
-
-    test "a token is ordinary traffic and goes on as it came", ctx do
-      headers = %{Releases.header() => "anything"}
-      assert {:live, request} = Releases.preview(request(headers), ctx.tenant.id)
-      assert request.headers == headers
     end
   end
 
@@ -262,40 +226,6 @@ defmodule Alternera.Pipelines.ReleasesTest do
 
       assert {:ok, %{id: id}} = Releases.get(ctx.tenant.id, active.id, ctx.user)
       assert id == active.id
-    end
-
-    test "a preview aimed at it gets its revisions, not what was saved since", ctx do
-      pinned = update!(ctx.pipeline, %{priority: 50}, ctx)
-      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user)
-      newer = update!(pinned, %{priority: 60}, ctx)
-
-      {:ok, tenant} = Releases.set_preview_release(ctx.tenant, ready.id, ctx.user)
-      assert {:ok, [%{revision: revision}]} = Releases.preview_pipelines(tenant.id)
-      assert revision == pinned.revision
-
-      {:ok, tenant} = Releases.set_preview_release(tenant, nil, ctx.user)
-      assert {:ok, [%{revision: revision}]} = Releases.preview_pipelines(tenant.id)
-      assert revision == newer.revision
-    end
-
-    test "a change from a stale tenant keeps a token made since", ctx do
-      stale = ctx.tenant
-      {:ok, token, _fresh} = Releases.new_preview_token(ctx.tenant, ctx.user)
-
-      {:ok, tenant} = Releases.set_preview_release(stale, nil, ctx.user)
-
-      assert tenant.release_preview_token_hash
-      headers = %{Releases.header() => token}
-      assert {:candidate, _request} = Releases.preview(request(headers), ctx.tenant.id)
-    end
-
-    test "activating or deleting it ends a preview aimed at it", ctx do
-      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user)
-      {:ok, tenant} = Releases.set_preview_release(ctx.tenant, ready.id, ctx.user)
-
-      {:ok, _active} = Releases.activate(tenant, ready.id, ctx.user)
-
-      assert SettingsCache.get_setting(tenant.id, :release_preview_release_id, nil) == nil
     end
   end
 
@@ -586,217 +516,6 @@ defmodule Alternera.Pipelines.ReleasesTest do
     end
   end
 
-  describe "preview traffic" do
-    setup ctx do
-      tenant = turn_on!(ctx)
-      {:ok, token, tenant} = Releases.new_preview_token(tenant, ctx.user)
-      candidate = update!(ctx.pipeline, %{priority: 7}, ctx)
-      %{tenant: tenant, token: token, candidate: candidate}
-    end
-
-    test "a replay's pass works once, with no token, and goes no further", ctx do
-      {:ok, tenant} = Releases.revoke_preview_token(ctx.tenant, ctx.user)
-      headers = %{Releases.header() => Releases.replay_pass(tenant.id)}
-
-      assert {:candidate, seen} = Releases.preview(request(headers), tenant.id)
-      assert seen.headers == %{}
-
-      assert {:live, _request} = Releases.preview(request(headers), tenant.id)
-    end
-
-    test "a replay's pass is for its own tenant", ctx do
-      other = create_tenant()
-      headers = %{Releases.header() => Releases.replay_pass(other.id)}
-
-      assert {:live, seen} = Releases.preview(request(headers), ctx.tenant.id)
-      assert seen.headers == %{}
-    end
-
-    test "with the token a request runs the candidate, without it the release", ctx do
-      assert {:ok, _request, live} = Engine.apply_pipelines(request(), ctx.tenant.id)
-      assert applied_revisions(live) == %{ctx.pipeline.id => 1}
-
-      headers = %{"Alternera-Release-Preview" => ctx.token}
-      assert {:ok, seen, candidate} = Engine.apply_pipelines(request(headers), ctx.tenant.id)
-      assert applied_revisions(candidate) == %{ctx.pipeline.id => ctx.candidate.revision}
-      assert seen.headers == %{}
-    end
-
-    test "a row is prepared again only when it changed; a cache clear drops them all", ctx do
-      headers = %{"Alternera-Release-Preview" => ctx.token}
-      key = {ctx.tenant.id, :candidates_prepared}
-
-      assert {:ok, _seen, [_]} = Engine.apply_pipelines(request(headers), ctx.tenant.id)
-      assert [{^key, {nil, prepared}}] = :ets.lookup(:pipelines_cache, key)
-      assert [{{id, _stamp, _hash} = row, _pipeline}] = Map.to_list(prepared)
-      assert id == ctx.pipeline.id
-
-      # The next request takes the prepared form as it is kept.
-      :ets.insert(
-        :pipelines_cache,
-        {key, {nil, Map.update!(prepared, row, &Map.put(&1, :probe, true))}}
-      )
-
-      assert {:ok, _seen, [again]} = Engine.apply_pipelines(request(headers), ctx.tenant.id)
-      assert Map.get(again, :probe) == true
-
-      # A save is a new row: prepared afresh, and the old one is not kept.
-      saved = update!(ctx.candidate, %{priority: 8}, ctx)
-      assert {:ok, _seen, [fresh]} = Engine.apply_pipelines(request(headers), ctx.tenant.id)
-      assert fresh.revision == saved.revision
-      refute Map.has_key?(fresh, :probe)
-      assert [{^key, {nil, after_save}}] = :ets.lookup(:pipelines_cache, key)
-      assert map_size(after_save) == 1
-      refute Map.has_key?(after_save, row)
-
-      Cache.clear(ctx.tenant.id, :test)
-      assert :ets.lookup(:pipelines_cache, key) == []
-    end
-
-    test "a wrong token gets the release and is removed all the same", ctx do
-      headers = %{Releases.header() => "wrong"}
-      assert {:live, request} = Releases.preview(request(headers), ctx.tenant.id)
-      assert request.headers == %{}
-    end
-
-    test "the token is redacted from what is recorded, the tenant's lists or not", ctx do
-      scope = DataRedactor.scope(ctx.tenant.id)
-
-      assert DataRedactor.redact_headers(%{Releases.header() => ctx.token}, scope) ==
-               %{Releases.header() => DataRedactor.redacted_value()}
-
-      url = "https://a.test/p?#{Releases.query_param()}=#{ctx.token}&keep=1"
-      redacted = DataRedactor.redact_url_query(url, scope)
-      refute redacted =~ ctx.token
-      assert redacted =~ "keep=1"
-
-      params = DataRedactor.redact_query_params(%{Releases.query_param() => ctx.token}, scope)
-      assert params == %{Releases.query_param() => DataRedactor.redacted_value()}
-    end
-
-    test "the token leaves the URL when it came in the query", ctx do
-      query = "a=1&#{Releases.query_param()}=#{ctx.token}&b=2"
-      assert {:candidate, request} = Releases.preview(request(%{}, query), ctx.tenant.id)
-      assert request.query_string == "a=1&b=2"
-      assert request.url == "http://#{@host}/?a=1&b=2"
-    end
-
-    test "a Referer on the request's host carries the token, for a page's own files", ctx do
-      referer = "http://#{@host}:8443/docs?a=1&#{Releases.query_param()}=#{ctx.token}"
-
-      for headers <- [%{"Referer" => referer}, %{"referer" => referer}] do
-        assert {:candidate, request} = Releases.preview(request(headers), ctx.tenant.id)
-        assert Map.values(request.headers) == ["http://#{@host}:8443/docs?a=1"]
-      end
-
-      only = "http://#{@host}/docs?#{Releases.query_param()}=#{ctx.token}"
-
-      assert {:candidate, request} =
-               Releases.preview(request(%{"Referer" => only}), ctx.tenant.id)
-
-      assert request.headers == %{"Referer" => "http://#{@host}/docs"}
-
-      # The request's own token is the one that counts.
-      headers = %{Releases.header() => "wrong", "Referer" => only}
-      assert {:live, request} = Releases.preview(request(headers), ctx.tenant.id)
-      assert request.headers == %{"Referer" => "http://#{@host}/docs"}
-    end
-
-    test "a Referer on another host gives no token, and loses it all the same", ctx do
-      referer = "https://elsewhere.test/p?#{Releases.query_param()}=#{ctx.token}"
-
-      assert {:live, request} = Releases.preview(request(%{"Referer" => referer}), ctx.tenant.id)
-      assert request.headers == %{"Referer" => "https://elsewhere.test/p"}
-      assert request.release_token_stripped
-
-      # A Referer without it is left as it came.
-      plain = %{"Referer" => "http://#{@host}/docs?a=1"}
-      assert {:live, request} = Releases.preview(request(plain), ctx.tenant.id)
-      assert request == request(plain)
-    end
-
-    test "the token is redacted from a recorded Referer", ctx do
-      scope = DataRedactor.scope(ctx.tenant.id)
-      referer = "http://#{@host}/docs?#{Releases.query_param()}=#{ctx.token}&keep=1"
-
-      assert %{"Referer" => redacted} =
-               DataRedactor.redact_headers(%{"Referer" => referer}, scope)
-
-      refute redacted =~ ctx.token
-      assert redacted =~ "keep=1"
-
-      # A name is told in any case (`HeaderUtils.lower?/2`).
-      for name <- ["referer", "REFERER"] do
-        assert %{^name => redacted} = DataRedactor.redact_headers(%{name => referer}, scope)
-        refute redacted =~ ctx.token
-      end
-    end
-
-    test "every casing of the header comes off", ctx do
-      headers = %{"Alternera-Release-Preview" => "one", Releases.header() => "two"}
-
-      assert {:live, request} = Releases.preview(request(headers), ctx.tenant.id)
-      assert request.headers == %{}
-    end
-
-    test "a query value that is no token comes off the URL too", ctx do
-      for pair <- ["#{Releases.query_param()}=%zz", Releases.query_param()] do
-        query = "a=1&#{pair}"
-        assert {:live, request} = Releases.preview(request(%{}, query), ctx.tenant.id)
-        assert request.query_string == "a=1"
-        assert request.url == "http://#{@host}/?a=1"
-      end
-    end
-
-    test "a request that lost its token is never forwarded as received", ctx do
-      headers = %{Releases.header() => "wrong"}
-      other_host = %{request(headers) | host: "nothing-here.example.com"}
-
-      assert {:transformed, seen, []} = Engine.apply_with_decision(other_host, ctx.tenant.id)
-      assert seen.headers == %{}
-    end
-
-    test "the decision after the body keeps the answer", ctx do
-      headers = %{Releases.header() => ctx.token}
-      {:candidate, stripped} = Releases.preview(request(headers), ctx.tenant.id)
-
-      assert {:candidate, _again} = Releases.preview(stripped, ctx.tenant.id)
-    end
-
-    test "a token lasts 30 days unless it is revoked", ctx do
-      {:ok, _token, tenant} = Releases.new_preview_token(ctx.tenant, ctx.user)
-
-      days = DateTime.diff(tenant.release_preview_expires_at, DateTime.utc_now(), :day)
-      assert days in 29..30
-    end
-
-    test "an expired token gets the release", ctx do
-      {:ok, _token, tenant} = Releases.new_preview_token(ctx.tenant, ctx.user, hours: -1)
-      SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
-
-      assert {:live, _request} =
-               Releases.preview(request(%{Releases.header() => ctx.token}), ctx.tenant.id)
-    end
-
-    test "a revoked token gets the release", ctx do
-      {:ok, _tenant} = Releases.revoke_preview_token(ctx.tenant, ctx.user)
-
-      assert {:live, _request} =
-               Releases.preview(request(%{Releases.header() => ctx.token}), ctx.tenant.id)
-    end
-
-    test "a proxy user on the list gets the candidate", ctx do
-      id = Ecto.UUID.generate()
-      {:ok, _tenant} = Releases.set_preview_proxy_users(ctx.tenant, [id], ctx.user)
-
-      as_user = Map.put(request(), :auth_info, %{proxy_user_id: id})
-      as_other = Map.put(request(), :auth_info, %{proxy_user_id: Ecto.UUID.generate()})
-
-      assert {:candidate, _request} = Releases.preview(as_user, ctx.tenant.id)
-      assert {:live, _request} = Releases.preview(as_other, ctx.tenant.id)
-    end
-  end
-
   describe "Call steps" do
     test "a live call finds the released callee", ctx do
       turn_on!(ctx)
@@ -806,7 +525,7 @@ defmodule Alternera.Pipelines.ReleasesTest do
       assert callee.revision == 1
     end
 
-    test "a preview call finds the candidate", ctx do
+    test "a set run interpreted finds the saved callee", ctx do
       turn_on!(ctx)
       saved = update!(ctx.pipeline, %{priority: 7}, ctx)
 

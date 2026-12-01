@@ -1606,19 +1606,6 @@ defmodule Alternera.Mcp.PipelinesTools do
       run fn input, context -> ReleaseApi.export(input.arguments, context) end
     end
 
-    action :new_release_preview_token, :map do
-      description """
-      A new preview token, replacing the one before, with the header and query parameter that carry it. It is shown here and never again. Needs release control on the tenant. The same as POST /tenants/:tenant_id/pipeline-releases/preview-token.
-      """
-
-      argument :hours, :integer do
-        description "Hours until it expires (default 720, 30 days)"
-        constraints min: 1, max: 720
-      end
-
-      run fn input, context -> ReleaseApi.new_preview_token(input.arguments, context) end
-    end
-
     action :set_pipeline_release_control, :map do
       description """
       Switch release control, as the Releases tab's switch does. Turning it on releases what is served now; off, what is stored goes live. The same as POST /tenants/:tenant_id/pipeline-releases/control.
@@ -1627,14 +1614,6 @@ defmodule Alternera.Mcp.PipelinesTools do
       argument :release_control, :boolean, description: "On (true) or off (false)"
 
       run fn input, context -> ReleaseApi.set_control(input.arguments, context) end
-    end
-
-    action :revoke_release_preview_token, :map do
-      description """
-      Revoke the preview token. The same as DELETE /tenants/:tenant_id/pipeline-releases/preview-token.
-      """
-
-      run fn input, context -> ReleaseApi.revoke_preview_token(input.arguments, context) end
     end
 
     action :list_pipeline_tests, :map do
@@ -1923,8 +1902,6 @@ defmodule Alternera.Mcp.PipelinesTools do
              :create_pipeline_release,
              :activate_pipeline_release,
              :discard_pipeline_release,
-             :new_release_preview_token,
-             :revoke_release_preview_token,
              :set_pipeline_release_control,
              :create_pipeline,
              :create_pipeline_from_exchange,

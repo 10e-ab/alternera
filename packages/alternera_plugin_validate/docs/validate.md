@@ -54,7 +54,7 @@ The step reads the stored schema when its pipeline is prepared, together
 with every stored schema that one refers to. A save refuses a name the
 tenant has no schema of. A schema in draft 4 or 6 cannot refer to a
 stored one. With release control on, live traffic reads the version the
-active release holds, and preview traffic and pipeline tests the newest.
+active release holds, and traffic in an environment that follows saves and pipeline tests the newest.
 
 A reference can name a release of its namespace instead:
 `registry:orders/Order@^1.4` (see

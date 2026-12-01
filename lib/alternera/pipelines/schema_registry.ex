@@ -10,8 +10,8 @@ defmodule Alternera.Pipelines.SchemaRegistry do
   Which body a name stands for depends on who the pipeline is prepared
   for (`lookup/2`):
 
-  * `:newest`: the stored row. Preview traffic, pipeline tests and the
-    save checks read it, and so does live traffic without release control.
+  * `:newest`: the stored row. Traffic in an environment that follows
+    saves, pipeline tests and the save checks read it, and so does live traffic without release control.
   * `:live`: with release control on, the revision the active release
     pinned (`PipelineRelease.pinned_schemas`, every schema of the tenant at
     the moment the release was made), read from the schema's versions, so

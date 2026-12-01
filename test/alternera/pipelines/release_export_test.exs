@@ -197,7 +197,7 @@ defmodule Alternera.Pipelines.ReleaseExportTest do
     end
   end
 
-  test "it lands ready, is previewable, and is live once activated", ctx do
+  test "it lands ready, serves its pipelines once activated", ctx do
     pipeline!(ctx.dev, ctx.dev_user, "Moved", 10)
     {_release, yaml} = exported!(ctx)
 
@@ -213,8 +213,7 @@ defmodule Alternera.Pipelines.ReleaseExportTest do
     assert ready.activated_at == nil
     assert ready.imported_from["name"] == "Moved"
 
-    {:ok, prod} = Releases.set_preview_release(prod, ready.id, ctx.prod_user)
-    assert {:ok, [%{name: "Moved"}]} = Releases.preview_pipelines(prod.id)
+    assert {:ok, [%{name: "Moved"}], []} = Releases.served(prod.id, ready)
 
     {:ok, _active} = Releases.activate(prod, ready.id, ctx.prod_user)
     assert {:ok, [%{name: "Moved"}]} = Releases.live_pipelines(prod.id)

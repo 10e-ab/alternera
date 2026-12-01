@@ -4888,8 +4888,7 @@ on, for one tenant, a save or an [import](import-export.md) stays a
 it is activated. The switch is on the
 [**Releases**](app:/pipelines?pipelines_tab=releases) tab. Turning it on
 releases everything as stored, so traffic does not change; turning it
-off puts everything saved live, unreleased changes included, and
-revokes the preview token. While it is on, a save says it is not live
+off puts everything saved live, unreleased changes included. While it is on, a save says it is not live
 yet and the list marks the pipeline **Not released**. A release can
 also go live in one [environment](variables-and-auth-profiles.md#environments)
 alone, whether release control is on or not; the rest of this section
@@ -5015,38 +5014,25 @@ saved. Pipeline tests and the editor's preview run what is saved, and
 so do the pipelines they call, released or not; a
 [compile](#compiling-a-version) takes what is released.
 
-**Preview.** To try a release on real traffic, press **New token**
-under **Preview** and copy the token, shown once and valid 30 days
-unless revoked. Send it as the `ALTERNERA-RELEASE-PREVIEW` header, or the
-`alternera_release_preview` query parameter where a browser cannot set
-a header. A page opened with the query parameter takes its own files
-(scripts, styles, images on the same host) into the preview too: the
-browser names the page in `Referer`, and the token is read from there.
-**Preview traffic gets** chooses what that request runs: the
-saved pipelines, or a ready release (what is live with that release's
-pipelines over it, as activating it would serve). Its Call steps call
-the same set, and so do its Request steps' calls through the forward
-side, whichever proxy user they act as; every other request runs what
-is live. Activating or
-deleting the release sets the choice back to the saved pipelines. The
-token is removed before the request goes on, valid or not, from a
-`Referer` too, and redacted in the recording whatever the tenant's
-settings. It is read only from
-the header section and the query: as an HTTP/1.1 trailer, on any
-tenant, the request is refused with `400`, and an upstream response with
-that trailer becomes a `502`; over HTTP/2 the trailer is dropped. Only
-the request carrying it is previewed, not a page's images and scripts.
-[Replay](replay.md#replaying-from-a-pipeline) needs no token: its **Send
-as release preview** box does the same for its one request. A new token
-replaces the old one; **Revoke** ends it. Where the
-`compiled_proxy_users` licensing feature is on, you can also tick proxy
-users who always get the preview.
+**Trying a release first.** Requests in a named
+[environment](variables-and-auth-profiles.md#environments) run what that
+environment serves, not what is live here, so a release is tried by
+making it live in one before activating it. **Make live in…** on a ready
+release lists the environments that take releases, where licensing
+covers environments; picking one serves that release's pipelines over
+what the environment ran, to its requests alone, and the release stays
+**Ready** here. An environment that follows saves runs every pipeline as
+saved, released or not. Which environment a request runs in comes from
+its proxy user, else its reverse site, so a tester's proxy user or a
+second hostname for the site reaches it.
+[Replay](replay.md#replaying-from-a-pipeline) picks the environment for
+its one request. A release made live in an environment cannot be
+deleted.
 
-A preview request reads the pipelines from the database and runs them
-interpreted, so it is slower. It shares the tenant's
-[stores](caching-and-store.md#the-stores-tab), variables and upstreams
-with live traffic: a preview that writes to a store writes to the real
-one.
+A request in a named environment runs its pipelines interpreted, so it
+is slower than live traffic on a compiled tenant. It shares the tenant's
+[stores](caching-and-store.md#the-stores-tab) and upstreams with every
+other request: one that writes to a store writes to the real one.
 
 On a tenant with an active compiled version, turning release control on
 releases the revisions that version was built from, which is what the
@@ -5054,14 +5040,13 @@ tenant serves; a pipeline saved since shows as not released. An
 activation or rollback switches the tenant to interpreted at once, so it
 reaches traffic straight away, and a compile of the released pipelines
 starts in the background and activates when done (without the compile
-licence the tenant stays interpreted). A proxy user pinned to a version
-keeps it, and activating an older version by hand serves it whatever
-was released.
+licence the tenant stays interpreted). Activating an older version by
+hand serves it whatever was released.
 
 A program does the same through the [API](api.md)
 (`/tenants/:tenant_id/pipeline-releases`) or the [MCP
 tools](mcp.md#tools), with this tab's roles: list, create, activate,
-export, delete, the preview token and the **Release control** switch,
+export, delete and the **Release control** switch,
 so a tenant built by a
 script can end with a release live. Turning release control on that way
 releases what is served, as the switch here does.

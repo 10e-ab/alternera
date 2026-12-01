@@ -317,7 +317,6 @@ defmodule Alternera.Pipelines.Runner do
           optional(:budgets) => map(),
           optional(:call_depth) => non_neg_integer(),
           optional(:call_deadline) => integer() | nil,
-          optional(:release_candidate) => boolean(),
           optional(:error) => Error.t() | nil,
           optional(:stop) => map() | nil,
           optional(:secrets) => [ExchangeMetadata.secret_part()],
@@ -909,7 +908,6 @@ defmodule Alternera.Pipelines.Runner do
       budgets: %{},
       call_depth: 0,
       call_deadline: nil,
-      release_candidate: false,
       error: nil,
       stop: nil,
       secrets: [],
@@ -1007,9 +1005,6 @@ defmodule Alternera.Pipelines.Runner do
       # answer, the door says (`Proxy.ForwardCall`): no step's time left
       # reaches past it (`run_step/3`).
       call_deadline: Map.get(request, :call_deadline),
-      # A preview request (`Pipelines.Releases`): its Request steps' calls
-      # are previews too (`OutboundCall.context_fields/1`).
-      release_candidate: Map.get(request, :release_candidate) == true,
       error: nil,
       stop: nil,
       # The parts the steps left a stamped secret reference in so far: the
@@ -5205,7 +5200,6 @@ defmodule Alternera.Pipelines.Runner do
         provisional?: provisional?(frame),
         dry_run?: dry_run?,
         test_run?: Map.get(frame.ex, :test_run?) == true,
-        release_candidate?: Map.get(frame.ex, :release_candidate) == true,
         # The outputs a later step reads, or all of them for the step whose
         # body output is its pipeline's result: a step that must read a
         # body to give it as an output (Request's spooled response) reads
@@ -10684,8 +10678,8 @@ defmodule Alternera.Pipelines.Runner do
   # finds it (`callee/3`): the one the step carries (`CallHarness`: a call
   # test's or a preview's pipeline, which need not be stored), else among
   # `callees` (the ones its pipeline carries, `CallTargets.with_callees/2`:
-  # a release preview's candidates, a test run's pipelines, a preview's
-  # drafts; or the run's own), else the tenant's.
+  # a test run's pipelines, a preview's drafts; or the run's own), else
+  # the tenant's.
   defp needs_callee(%{opts: %{callee: %{} = callee}}, _callees), do: {:ok, callee}
 
   defp needs_callee(step, callees) do

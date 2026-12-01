@@ -1,13 +1,12 @@
 defmodule AlterneraWeb.JsonApi.PipelineReleasesApiTest do
   @moduledoc """
   Pipeline releases on the JSON:API and as MCP tools (`Pipelines.ReleaseApi`):
-  the same answers, the Releases tab's roles, and a preview token shown once.
+  the same answers and the Releases tab's roles.
   """
   use AlterneraWeb.ConnCase, async: true
 
   import Alternera.TestHelpers
 
-  alias Alternera.Assistant.ToolScope
   alias Alternera.MaskingFixtures
   alias Alternera.Mcp.PipelinesTools
   alias Alternera.Pipelines.ApiDefinition
@@ -190,13 +189,6 @@ defmodule AlterneraWeb.JsonApi.PipelineReleasesApiTest do
 
         assert conn.status == 403
       end
-
-      conn =
-        build_conn()
-        |> key_conn(ctx.tenant, :test_admin)
-        |> post("#{base(ctx)}/preview-token", body(%{}))
-
-      assert conn.status == 403
     end
 
     test "release control is switched", ctx do
@@ -256,35 +248,16 @@ defmodule AlterneraWeb.JsonApi.PipelineReleasesApiTest do
       assert conn.status in [403, 404]
     end
 
-    test "a token is shown once, opens a preview, and is revoked", ctx do
-      admin = fn -> key_conn(build_conn(), ctx.tenant, :tenant_admin) end
-
-      assert %{"token" => token, "header" => header} =
-               admin.()
-               |> post("#{base(ctx)}/preview-token", body(%{hours: 1}))
-               |> json_response(201)
-
-      request = %{headers: %{header => token}, query_string: nil}
-      assert {:candidate, _request} = Releases.preview(request, ctx.tenant.id)
-
-      assert %{"revoked" => true} =
-               admin.() |> delete("#{base(ctx)}/preview-token") |> json_response(200)
-
-      assert {:live, _request} = Releases.preview(request, ctx.tenant.id)
-    end
-
-    test "activating and a token need release control", ctx do
+    test "activating needs release control", ctx do
       {:ok, ready} = Releases.create(ctx.tenant.id, ctx.admin)
       {:ok, _tenant} = Releases.turn_off(ctx.tenant, ctx.admin)
 
-      for {path, _note} <- [{"#{ready.id}/activate", :a}, {"preview-token", :b}] do
-        conn =
-          build_conn()
-          |> key_conn(ctx.tenant, :tenant_admin)
-          |> post("#{base(ctx)}/#{path}", body(%{}))
+      conn =
+        build_conn()
+        |> key_conn(ctx.tenant, :tenant_admin)
+        |> post("#{base(ctx)}/#{ready.id}/activate", body(%{}))
 
-        assert conn.status in 400..499
-      end
+      assert conn.status in 400..499
 
       assert {:ok, %{activated_at: nil}} = Releases.get(ctx.tenant.id, ready.id, ctx.admin)
     end
@@ -293,10 +266,10 @@ defmodule AlterneraWeb.JsonApi.PipelineReleasesApiTest do
   describe "the MCP tools" do
     test "are registered, and answer as the routes do", ctx do
       tools = Alternera.Mcp |> AshAi.Info.tools() |> Enum.map(& &1.name)
+      refute :new_release_preview_token in tools
 
       for tool <- ~w(list_pipeline_releases create_pipeline_release activate_pipeline_release
                      discard_pipeline_release export_pipeline_release
-                     new_release_preview_token revoke_release_preview_token
                      set_pipeline_release_control)a do
         assert tool in tools
       end
@@ -311,8 +284,6 @@ defmodule AlterneraWeb.JsonApi.PipelineReleasesApiTest do
       assert yaml =~ "Released"
 
       assert {:ok, %{state: "active"}} = run(:activate_pipeline_release, %{id: ready.id}, ctx)
-      assert {:ok, %{token: _shown}} = run(:new_release_preview_token, %{}, ctx)
-      assert {:ok, %{revoked: true}} = run(:revoke_release_preview_token, %{}, ctx)
 
       assert {:ok, %{release_control: true}} =
                run(:set_pipeline_release_control, %{release_control: true}, ctx)
@@ -320,14 +291,9 @@ defmodule AlterneraWeb.JsonApi.PipelineReleasesApiTest do
 
     test "a write needs a tenant admin", ctx do
       assert {:error, _forbidden} = run(:create_pipeline_release, %{}, ctx, :test_admin)
-      assert {:error, _forbidden} = run(:new_release_preview_token, %{}, ctx, :log_viewer)
 
       assert {:error, _forbidden} =
                run(:set_pipeline_release_control, %{release_control: false}, ctx, :test_admin)
-    end
-
-    test "the assistant never gets the token", _ctx do
-      assert :new_release_preview_token in ToolScope.never_for_assistant()
     end
 
     test "a discard removes a ready release", ctx do

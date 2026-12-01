@@ -2,8 +2,9 @@
 
 Design note, 2026-11-29. Status: agreed in discussion; steps 1 and 2 built
 (5e6030230), step 3a (variables per environment) built (7f195356d), 3b
-(settings) built (2495b1fbd), 4a (releases per environment) built and
-uncommitted, 4b–4e and 5 not started. Read against `main` at 481577e2b.
+(settings) built (2495b1fbd), 4a (releases per environment) built
+(c202070e3), 4b (preview gives way to environments) built and
+uncommitted, 4c–4e and 5 not started. Read against `main` at 481577e2b.
 
 ## The problem
 
@@ -270,7 +271,14 @@ Each step is usable on its own.
      `environment_id`; UI in 4c.
    - **4b.** The preview token, preview proxy users, preview release,
      replay pass and `compiled_pipelines_version` pins give way to
-     environments.
+     environments. Built: the engine reads nothing of the request to
+     choose what runs; a replay through the forward door picks its
+     environment (None, or one of the tenant's) on a single-use
+     internal token; the Releases tab's "Make live in…" puts a ready release
+     live in a named environment that serves
+     releases; the mock and spy pins stay. Anonymous preview on the
+     live hostname is gone: a tester reaches an environment through
+     their proxy user or a reverse site.
    - **4c.** Header environment picker, a column per environment in the
      pipelines list, Promote, the Releases tab, API, MCP and CLI.
    - **4d.** Stores, the response cache, Throttle and the circuit

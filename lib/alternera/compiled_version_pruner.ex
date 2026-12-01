@@ -20,9 +20,11 @@ defmodule Alternera.CompiledVersionPruner do
     for pipelines, `test_compilation_status.active_versions[type]` for tests;
     `set_active_version` validates that the active version is listed in
     `available_versions`, so deleting it would wedge the status row;
-  * any version **pinned on a proxy user** — `proxy_users.compiled_pipelines_version`,
-    `mock_version`, `spy_version`; a pinned user routes through that exact
-    version and would silently lose its routing.
+  * any mock or spy version **pinned on a proxy user** —
+    `proxy_users.mock_version`, `spy_version`; a pinned user routes through
+    that exact version and would silently lose its routing. A proxy user
+    pins no pipeline version: its environment decides which pipelines it
+    runs.
 
   After deleting, the compilation-status `available_versions` (pipelines) /
   `available_versions_by_type` (tests) are re-derived from the surviving rows
@@ -74,7 +76,7 @@ defmodule Alternera.CompiledVersionPruner do
         {:ok, pins} ->
           pipelines =
             count_or_zero(
-              prune_pipelines(tenant_id, keep, pins.pipelines),
+              prune_pipelines(tenant_id, keep),
               tenant_id,
               "pipelines"
             )
@@ -141,23 +143,22 @@ defmodule Alternera.CompiledVersionPruner do
   end
 
   @doc """
-  Versions pinned on the tenant's proxy users, per kind:
-  `{:ok, %{pipelines: [..], mock: [..], spy: [..]}}`. `nil` (tenant default) and
-  `0` (interpreted) are not versions and are dropped.
+  Mock and spy versions pinned on the tenant's proxy users, per kind:
+  `{:ok, %{mock: [..], spy: [..]}}`. `nil` (tenant default) and `0`
+  (interpreted) are not versions and are dropped.
   """
   @spec pinned_versions(binary()) ::
-          {:ok, %{pipelines: [integer()], mock: [integer()], spy: [integer()]}} | {:error, term()}
+          {:ok, %{mock: [integer()], spy: [integer()]}} | {:error, term()}
   def pinned_versions(tenant_id) do
     query =
       ProxyUser
       |> Ash.Query.filter(tenant_id == ^tenant_id)
-      |> Ash.Query.select([:id, :compiled_pipelines_version, :mock_version, :spy_version])
+      |> Ash.Query.select([:id, :mock_version, :spy_version])
 
     case Ash.read(query, actor: Alternera.SystemActor.new(), tenant: tenant_id) do
       {:ok, users} ->
         {:ok,
          %{
-           pipelines: pins(users, :compiled_pipelines_version),
            mock: pins(users, :mock_version),
            spy: pins(users, :spy_version)
          }}

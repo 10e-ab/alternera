@@ -1,6 +1,6 @@
 defmodule AlterneraWeb.TenantShow.ProxyUsersTabVersionPinsTest do
   @moduledoc """
-  The per-row Mock / Spy / Pipeline version selectors were bare `<select
+  The per-row Mock / Spy version selectors were bare `<select
   phx-change>` elements outside any form. LiveView's client refuses a form
   event from an input that has no form ("form events require the input to be
   inside a form") and reads `phx-value-*` off the form, so a change threw in
@@ -9,6 +9,10 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTabVersionPinsTest do
 
   Driving the form with `form/3 |> render_change/1` sends what the browser
   serialises, so these tests fail on a selector that is not inside a form.
+
+  A proxy user pins no pipeline version (its environment decides which
+  pipelines it runs), so the row offers no Pipeline selector even when the
+  tenant has compiled pipeline versions.
 
   Rows arrive from an async Task, so row assertions poll.
   """
@@ -59,7 +63,7 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTabVersionPinsTest do
     {:ok, view, _html} = live(conn, tab_path(tenant))
     await_row(view, user)
 
-    for type <- ~w(mock spy pipeline) do
+    for type <- ~w(mock spy) do
       form = form_id(type, user)
       assert has_element?(view, "form#{form}[phx-change='update_user_version']")
       assert has_element?(view, "#{form} input[name='user-id'][value='#{user.id}']")
@@ -69,14 +73,16 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTabVersionPinsTest do
       assert has_element?(view, "#{form} select[name='version'] option[value='2']", "v2")
     end
 
+    # Compiled pipeline versions exist, but there is no pipeline pin.
+    refute has_element?(view, form_id("pipeline", user))
+
     # No selector is left outside a form.
     refute has_element?(view, "select[phx-change='update_user_version']")
   end
 
   for {type, attr} <- [
         {"mock", :mock_version},
-        {"spy", :spy_version},
-        {"pipeline", :compiled_pipelines_version}
+        {"spy", :spy_version}
       ] do
     test "pins and clears the #{type} version through the form", %{conn: conn, tenant: tenant} do
       type = unquote(type)
@@ -104,14 +110,13 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTabVersionPinsTest do
       # Only the named type on the named row was ever written.
       reloaded = reload(user, tenant)
 
-      for other_attr <- [:mock_version, :spy_version, :compiled_pipelines_version] -- [attr] do
+      for other_attr <- [:mock_version, :spy_version] -- [attr] do
         assert Map.fetch!(reloaded, other_attr) == nil
       end
 
       untouched = reload(other, tenant)
 
-      assert {untouched.mock_version, untouched.spy_version, untouched.compiled_pipelines_version} ==
-               {nil, nil, nil}
+      assert {untouched.mock_version, untouched.spy_version} == {nil, nil}
     end
   end
 end

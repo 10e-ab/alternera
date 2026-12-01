@@ -1692,7 +1692,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   defp decide_without_steps(state, decoded, end_stream?, arrival) do
     ids = stream_ids(arrival)
     request = pipeline_request_for(state, decoded, end_stream?, ids)
-    opts = pipeline_opts(state, ids)
+    opts = []
 
     with false <- is_map_key(arrival, :caller_limit_check),
          {:ok, {:head, decision}} <-
@@ -4529,10 +4529,9 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     decoded = entry.deferred_headers
     request = pipeline_request_for(state, decoded, false, ids)
     tenant_id = state.tenant_id
-    opts = pipeline_opts(state, ids)
     label = "[H2HolderCodec] the request steps on the held body of stream #{sid}"
 
-    {fn -> body_outcome(request, tenant_id, match_body, opts, decoded) end,
+    {fn -> body_outcome(request, tenant_id, match_body, [], decoded) end,
      &settle_request_pass(&1, request, decoded, label), label}
   end
 
@@ -4999,7 +4998,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
       pipeline_request,
       state.tenant_id,
       end_stream?,
-      pipeline_opts(state, ids),
+      [],
       decoded_headers
     )
   end
@@ -5056,7 +5055,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   defp pipelines_with_body(state, decoded_headers, end_stream?, match_body, ids) do
     state
     |> pipeline_request_for(decoded_headers, end_stream?, ids)
-    |> body_outcome(state.tenant_id, match_body, pipeline_opts(state, ids), decoded_headers)
+    |> body_outcome(state.tenant_id, match_body, [], decoded_headers)
   end
 
   # The rules on a request whose body is `match_body`, in whatever process
@@ -5103,19 +5102,6 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     |> Map.put(:trace_flags, Map.get(ids, :trace_flags))
     |> Map.put(:tracestate, Map.get(ids, :tracestate))
     |> Map.put(:auth_info, Map.get(ids, :auth_info) || Map.get(state, :auth_info))
-  end
-
-  # Per-proxy-user pipeline-version pin — parity with
-  # `H1PoolForwarder.run_pipeline_engine/2`: a proxy user with a pinned
-  # `compiled_pipelines_version` must resolve to that compiled version (or interpreted
-  # mode with `0`) on H2 inbound connections too, not just H1.
-  defp pipeline_opts(state, ids) do
-    auth_info = Map.get(ids, :auth_info) || state.auth_info || %{}
-
-    case get_in(auth_info, [:compiled_pipelines_version]) do
-      nil -> []
-      override -> [compiled_version_override: override]
-    end
   end
 
   defp pipeline_outcome({:unchanged, tracked, applied}, _decoded_headers, _original),

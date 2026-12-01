@@ -31,8 +31,8 @@ defmodule Alternera.Proxy.ForwardCall do
   comes this way with `upstream:` in place of `proxy_user_id`: the plugin's
   id, the `protocol` its processes speak (`:http1` or `:http2`) and
   `headers` written into the head as it leaves (a token, say). It acts as no
-  proxy user, so no proxy user's mocks, spies or pipeline pin apply, and it is
-  recorded under the plugin's name. While its target is still that name, the
+  proxy user, so no proxy user's mock or spy pins apply, and it is recorded
+  under the plugin's name. While its target is still that name, the
   handler dials it where the plugin says (`SsrfProtection.resolve_upstream/4`
   with `:reserved`), speaks that protocol whatever the tenant's outbound
   settings or a Configuration step say, and adds the headers, which no
@@ -54,9 +54,6 @@ defmodule Alternera.Proxy.ForwardCall do
       references the step wrote into the call are stamped with: the call's
       exchange takes it as its own, so they resolve at its upstream write
       (`Pipelines.WireSecrets`);
-    * `release_candidate` — that the exchange making the call is a release
-      preview (`Pipelines.Releases`): the call's request is one as well, so
-      the forward side runs the stored pipelines, not the released ones;
     * `no_bypass` — a source trigger's message run (`Pipelines.Triggers.MessageRun`):
       no pipeline of the call's exchange bypasses a body it cannot take, and
       none continues past such a refusal (`Pipelines.Runner`'s `no_bypass?`);
@@ -123,7 +120,6 @@ defmodule Alternera.Proxy.ForwardCall do
           optional(:send_traceparent?) => boolean(),
           optional(:secret_token) => String.t() | nil,
           optional(:on_behalf_of) => map() | nil,
-          optional(:release_candidate) => boolean(),
           optional(:depth) => non_neg_integer(),
           optional(:record_exchange) => boolean() | {:unless_empty_receive, module()},
           optional(:candidates) => [map()],
@@ -467,8 +463,7 @@ defmodule Alternera.Proxy.ForwardCall do
       display_name: user.display_name,
       proxy_user_id: user.id,
       mock_version: user.mock_version,
-      spy_version: user.spy_version,
-      compiled_pipelines_version: user.compiled_pipelines_version
+      spy_version: user.spy_version
     }
     |> with_environment(call)
     |> with_on_behalf_of(Map.get(call, :on_behalf_of))
@@ -545,8 +540,6 @@ defmodule Alternera.Proxy.ForwardCall do
         trace_flags: Map.get(call, :trace_flags),
         tracestate: Map.get(call, :tracestate),
         secret_token: Map.get(call, :secret_token),
-        # A preview's call is a preview (`Pipelines.Releases`).
-        release_candidate: Map.get(call, :release_candidate) == true,
         # The parts the call carries its caller's stamped references in
         # (`Pipelines.SecretParts.of_call/4`): the call's exchange starts
         # with them. A call that does not say (one not made by a Request

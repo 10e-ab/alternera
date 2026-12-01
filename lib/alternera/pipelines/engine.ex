@@ -137,14 +137,7 @@ defmodule Alternera.Pipelines.Engine do
       steps_possible!(opts)
       apply_given(request, tenant_id, opts)
     else
-      case Pipelines.Releases.preview(request, tenant_id) do
-        {:live, request} ->
-          apply_served(request, tenant_id, opts)
-
-        {:candidate, request} ->
-          steps_possible!(opts)
-          apply_candidates(request, tenant_id, opts)
-      end
+      apply_served(request, tenant_id, opts)
     end
     |> with_environment_settings()
   end
@@ -189,7 +182,7 @@ defmodule Alternera.Pipelines.Engine do
 
   # The caller named the pipelines (`:candidate_pipelines`, a trigger's
   # run, `Pipelines.Triggers.Run`): they run interpreted, with no host
-  # check and no release preview, whatever the request's host.
+  # check and no environment's set, whatever the request's host.
   defp apply_given(request, tenant_id, opts) do
     start_time = System.monotonic_time(:microsecond)
     opts = Keyword.put(opts, :evaluation_mode, :interpreted)
@@ -207,27 +200,10 @@ defmodule Alternera.Pipelines.Engine do
     end
   end
 
-  # A preview request: the stored pipelines, read for it alone and run
-  # interpreted, its Call steps finding the candidates too. There is no host
-  # check: its index is built from the released list.
-  defp apply_candidates(request, tenant_id, opts) do
-    case Pipelines.Releases.preview_set(tenant_id) do
-      {:ok, pipelines, api_versions} ->
-        prepared = prepared_candidates(pipelines, tenant_id, api_versions)
-        apply_prepared(request, tenant_id, prepared, opts)
-
-      :error ->
-        # Logged by the read. Everyone else's list stands; a failed preview
-        # is not a reason to run what nobody asked this request to test.
-        apply_live(Map.delete(request, :release_candidate), tenant_id, opts)
-    end
-  end
-
-  # A request in an environment that follows saves: what is stored, as a
-  # preview gets it with no release aimed at, prepared once per clear of
-  # the tenant's lists (`saved_set/1`). A failed read (logged) refuses the
-  # request: running another environment's set instead would be a release
-  # nobody made here.
+  # A request in an environment that follows saves: what is stored,
+  # prepared once per clear of the tenant's lists (`saved_set/1`). A failed
+  # read (logged) refuses the request: running another environment's set
+  # instead would be a release nobody made here.
   defp apply_saved(request, tenant_id, opts) do
     case saved_set(tenant_id) do
       {:ok, prepared} -> apply_prepared(request, tenant_id, prepared, opts)
@@ -288,9 +264,8 @@ defmodule Alternera.Pipelines.Engine do
   end
 
   # What is saved, prepared, for the environments that follow saves: kept
-  # under `{tenant_id, :saved_pipelines}` as an environment's set is, apart
-  # from a preview's rows (`prepared_candidates/3`), which are prepared for
-  # the API versions of the release a preview is aimed at.
+  # under `{tenant_id, :saved_pipelines}` as an environment's set is, with
+  # the Draft of every API definition (no release's versions).
   defp saved_set(tenant_id) do
     kept_set({tenant_id, :saved_pipelines}, fn ->
       with {:ok, pipelines} <- Pipelines.Releases.candidate_pipelines(tenant_id) do
@@ -346,65 +321,6 @@ defmodule Alternera.Pipelines.Engine do
         :error
     end
   end
-
-  # The rows are read for every preview request, so it sees each save and
-  # the release it is aimed at; preparing them is what costs (about 100 ms
-  # for 92 pipelines), so a row is prepared again only when it changed. The
-  # tenant's entry (`{tenant_id, :candidates_prepared}` in
-  # `:pipelines_cache`) holds each row's prepared form under its id, its
-  # `updated_at` and a 32-bit hash of the whole row (a save moves the
-  # first, so two versions of a row share a key only if they were stored
-  # in the same instant and hash alike), and keeps only the rows of the
-  # last read. It is written only when a row was prepared or one left, so
-  # a request that changed nothing copies the prepared rows out of the
-  # table, not back in. `Pipelines.Cache.clear/2` drops it with the live
-  # list, so what a pipeline change or a plugin's install clears there is
-  # prepared again here too.
-  @row_hash_range 4_294_967_296
-
-  # `api_versions`: those a preview aimed at a ready release reads, nil
-  # for the Draft (`Releases.preview_set/1`); the rows prepared for other
-  # versions are prepared again.
-  defp prepared_candidates(pipelines, tenant_id, api_versions) do
-    key = {tenant_id, :candidates_prepared}
-
-    known =
-      case :ets.lookup(:pipelines_cache, key) do
-        [{^key, {^api_versions, map}}] -> map
-        _other -> %{}
-      end
-
-    rows = Enum.map(pipelines, &{&1, candidate_row(&1)})
-
-    prepare = fn lookup ->
-      Enum.map(rows, fn {pipeline, row} ->
-        case Map.fetch(known, row) do
-          {:ok, prepared} -> {row, prepared, :known}
-          :error -> {row, compile_pipeline(pipeline, :newest, lookup, api_versions), :new}
-        end
-      end)
-    end
-
-    # The registry's bodies read once for the rows prepared again, and only
-    # when one of their steps names one (`SchemaRegistry.with_snapshot/3`);
-    # with none prepared again, nothing is set up to read them.
-    entries =
-      if Enum.all?(rows, fn {_pipeline, row} -> Map.has_key?(known, row) end),
-        do: prepare.(nil),
-        else: SchemaRegistry.with_snapshot(tenant_id, :newest, prepare)
-
-    if Enum.any?(entries, &(elem(&1, 2) == :new)) or length(entries) != map_size(known) do
-      :ets.insert(
-        :pipelines_cache,
-        {key, {api_versions, Map.new(entries, fn {row, prepared, _} -> {row, prepared} end)}}
-      )
-    end
-
-    Enum.map(entries, &elem(&1, 1))
-  end
-
-  defp candidate_row(pipeline),
-    do: {pipeline.id, Map.get(pipeline, :updated_at), :erlang.phash2(pipeline, @row_hash_range)}
 
   defp apply_live(request, tenant_id, opts) do
     host = request[:host]
@@ -468,11 +384,6 @@ defmodule Alternera.Pipelines.Engine do
           {:unchanged, map, [map]} | {:transformed, map, [map]}
   def apply_with_decision(request, tenant_id, opts \\ []) do
     case apply_pipelines(request, tenant_id, opts) do
-      # A request that lost its preview token must not go out as the bytes
-      # received, even with no pipeline applied.
-      {:ok, %{release_token_stripped: true} = transformed, applied_pipelines} ->
-        {:transformed, transformed, applied_pipelines}
-
       {:ok, transformed, applied_pipelines}
       when applied_pipelines == [] ->
         {:unchanged, transformed, []}
@@ -512,9 +423,7 @@ defmodule Alternera.Pipelines.Engine do
     :pipeline_result,
     # Which pipeline set evaluated the request (`Pipelines.AllowedMethods`).
     :pipeline_set,
-    # That it is preview traffic (`Pipelines.Releases`), and its callees.
-    :release_candidate,
-    :release_token_stripped,
+    # The callees of a set run interpreted (`apply_prepared/4`).
     :pipeline_call_targets
   ]
 
@@ -1308,7 +1217,8 @@ defmodule Alternera.Pipelines.Engine do
   ]
 
   # `schemas`: the registry bodies the steps read (`SchemaRegistry`):
-  # `:live` for the list everyone gets, `:newest` for preview traffic.
+  # `:live` for live traffic, `:newest` for an environment that follows
+  # saves.
   # `lookup`, when given, is those bodies read ahead for a whole list
   # (`SchemaRegistry.with_snapshot/3`).
   # `api_versions`: the API versions a step with no version of its own

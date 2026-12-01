@@ -16,9 +16,10 @@ defmodule Alternera.Pipelines.ApiDefinitions.StepSettings do
       `draft` the revision the traffic reads (the stored one, or the
       active release's pin, `ApiDefinitions.pinned/1`). With none, the
       step follows the definition's versions (`ApiDefinitions.ApiVersions`):
-      the Draft for preview traffic and pipeline tests (or the versions a
-      ready release aimed at by the preview recorded, `:api_versions` in
-      the identity), the Live version for live traffic. A pipeline release
+      the Draft for traffic in an environment that follows saves and
+      pipeline tests, the versions a named environment's release recorded
+      when it went live there (`:api_versions` in the identity), the Live
+      version for live traffic. A pipeline release
       refuses `draft`, and no version where the definition has no Active
       version (`ApiDefinitions.DraftLinks`).
       Its registry schemas come from the same lookup the step's own schema
@@ -434,9 +435,10 @@ defmodule Alternera.Pipelines.ApiDefinitions.StepSettings do
   end
 
   # What a step reads (see `ApiDefinitions.ApiVersions`): its own version
-  # when it gives one (a range, or `draft`); else the version a preview
-  # aimed at a ready release recorded, the Draft for other preview traffic
-  # and pipeline tests, and the Live version for live traffic. A definition
+  # when it gives one (a range, or `draft`); else the version recorded
+  # when a named environment's release went live there, the Draft for
+  # traffic in an environment that follows saves and pipeline tests, and
+  # the Live version for live traffic. A definition
   # with no such version reads what it read before versions were recorded
   # (`:draft`: the stored row, or the active release's pin).
   defp read_what(definition, version, identity, source) do

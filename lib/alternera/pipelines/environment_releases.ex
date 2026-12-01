@@ -8,7 +8,7 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   environment's `source` (`Testing.Environment`, read with its settings by
   `Pipelines.EnvironmentSettings.source/1`):
 
-    * `:saves`: every pipeline as saved, as a release preview gets it;
+    * `:saves`: every pipeline as saved;
     * `:releases`: the set of its newest activation
       (`PipelineReleaseActivation`), or, until a release is made live in
       it, what the tenant's default environment serves;

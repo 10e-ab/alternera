@@ -100,8 +100,6 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
       |> assign(:can_reset_usage, false)
       |> assign(:available_versions, %{})
       |> assign(:active_versions, %{})
-      |> assign(:pipeline_available_versions, [])
-      |> assign(:pipeline_active_version, nil)
       |> assign_compiled_versions_licensed()
       |> assign_secure_relay_licensed()
       |> assign(:can_grant_pipelines?, false)
@@ -1237,8 +1235,7 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
         # The Environment column.
         :environment_id,
         :mock_version,
-        :spy_version,
-        :compiled_pipelines_version
+        :spy_version
       ])
       |> Ash.Query.load(ip_addresses: Ash.Query.select(ProxyIpAddress, [:id, :ip_address]))
       # Registered-certificate indicator (029): ids only — cheap, and the
@@ -1824,16 +1821,12 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
   # The full selectors need the licence AND something to select. The licence is
   # read once per update into `@compiled_versions_licensed?` so every row of a
   # render agrees with `lapsed_version_pins/2`.
-  defp has_any_versions?(false, _available_versions, _rule_available_versions), do: false
+  defp has_any_versions?(false, _available_versions), do: false
 
-  defp has_any_versions?(true, available_versions, pipeline_available_versions)
-       when is_map(available_versions) do
-    Enum.any?(available_versions, fn {_type, versions} -> versions != [] end) or
-      pipeline_available_versions != []
-  end
+  defp has_any_versions?(true, available_versions) when is_map(available_versions),
+    do: Enum.any?(available_versions, fn {_type, versions} -> versions != [] end)
 
-  defp has_any_versions?(true, _, pipeline_available_versions),
-    do: pipeline_available_versions != []
+  defp has_any_versions?(true, _available_versions), do: false
 
   defp assign_compiled_versions_licensed(socket) do
     assign(

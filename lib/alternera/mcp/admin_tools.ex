@@ -12,7 +12,6 @@ defmodule Alternera.Mcp.AdminTools do
   alias Alternera.Accounts.User
   alias Alternera.Accounts.UserTenantMembership
   alias Alternera.Pipelines.Conventions
-  alias Alternera.Pipelines.Runtime, as: PipelinesRuntime
   alias Alternera.Proxy.CallerAssertion
   alias Alternera.Testing.AuthProfile
   alias Alternera.Testing.AuthTokenCache
@@ -58,8 +57,7 @@ defmodule Alternera.Mcp.AdminTools do
   # clear_version_pins argument atom -> ProxyUser attribute
   @version_pin_fields %{
     mock: :mock_version,
-    spy: :spy_version,
-    pipeline: :compiled_pipelines_version
+    spy: :spy_version
   }
 
   actions do
@@ -534,9 +532,9 @@ defmodule Alternera.Mcp.AdminTools do
       Update a proxy user's display name, active status, authentication
       methods, groups or the reverse sites its API keys sign in at.
 
-      Also pins the compiled mock/spy/pipeline version served to this proxy
-      user via mock_version/spy_version/compiled_pipelines_version (0 = interpreted, N =
-      that compiled version). Setting one of these to a non-nil value
+      Also pins the compiled mock/spy version served to this proxy user via
+      mock_version/spy_version (0 = interpreted, N = that compiled version).
+      Which pipelines it runs follows its environment, not a pin. Setting one of these to a non-nil value
       requires the compiled_proxy_users licence; this tool takes no version
       arguments to mean "leave unchanged", so clearing a pin back to the
       tenant default (nil) — always allowed, even unlicensed — is done via
@@ -655,25 +653,16 @@ defmodule Alternera.Mcp.AdminTools do
         """
       end
 
-      argument :compiled_pipelines_version, :integer do
-        description """
-        Pin the compiled pipeline version (0 = interpreted, N = that
-        version, omitted = leave unchanged). Requires the
-        compiled_proxy_users licence; use clear_version_pins to reset to
-        the tenant default.
-        """
-      end
-
       argument :clear_version_pins, {:array, :atom} do
         description """
-        Pins to reset to the tenant default (nil): any subset of mock,
-        spy, pipeline. Never gated by the compiled_proxy_users licence — an
+        Pins to reset to the tenant default (nil): any subset of mock and
+        spy. Never gated by the compiled_proxy_users licence — an
         absent argument and an explicit null are indistinguishable to this
         tool, so this is the only way to clear a pin (do not rely on
-        passing mock_version/spy_version/compiled_pipelines_version as null).
+        passing mock_version/spy_version as null).
         """
 
-        constraints items: [one_of: [:mock, :spy, :pipeline]]
+        constraints items: [one_of: [:mock, :spy]]
       end
 
       run fn input, context ->
@@ -693,7 +682,6 @@ defmodule Alternera.Mcp.AdminTools do
                       :proxy_user_id,
                       :mock_version,
                       :spy_version,
-                      :compiled_pipelines_version,
                       :clear_version_pins
                     ])
                     |> Map.reject(fn {k, v} -> is_nil(v) and k != :usage_plan_id end)
@@ -2423,9 +2411,9 @@ defmodule Alternera.Mcp.AdminTools do
 
   defp ensure_masking_access_enabled!(_view_unmasked), do: :ok
 
-  # Builds the {mock_version, spy_version, compiled_pipelines_version} attrs update_proxy_user
-  # should apply, from `clear_version_pins` (never gated — resets to nil) and
-  # the explicit mock_version/spy_version/compiled_pipelines_version arguments (gated: a
+  # Builds the {mock_version, spy_version} attrs update_proxy_user should
+  # apply, from `clear_version_pins` (never gated — resets to nil) and the
+  # explicit mock_version/spy_version arguments (gated: a
   # non-nil value requires :compiled_proxy_users). Mirrors the free/gated
   # split ProxyUsersTab.handle_event("update_user_version", ...) applies in
   # the LiveView. Returns {:ok, attrs} or {:error, message} on the first
@@ -2440,7 +2428,7 @@ defmodule Alternera.Mcp.AdminTools do
         end
       end)
 
-    [:mock_version, :spy_version, :compiled_pipelines_version]
+    [:mock_version, :spy_version]
     |> Enum.reduce_while({:ok, cleared}, fn attr, {:ok, acc} ->
       case Map.get(arguments, attr) do
         nil ->
@@ -2478,9 +2466,6 @@ defmodule Alternera.Mcp.AdminTools do
   defp eagerly_load_version_module(:spy_version, tenant_id, version),
     do: TestsRuntime.load_module(tenant_id, :spy, version)
 
-  defp eagerly_load_version_module(:compiled_pipelines_version, tenant_id, version),
-    do: PipelinesRuntime.load_module(tenant_id, version)
-
   # Formatters
 
   defp format_proxy_user(user) do
@@ -2502,7 +2487,6 @@ defmodule Alternera.Mcp.AdminTools do
       usage_plan_id: user.usage_plan_id,
       mock_version: user.mock_version,
       spy_version: user.spy_version,
-      compiled_pipelines_version: user.compiled_pipelines_version,
       inserted_at: user.inserted_at,
       updated_at: user.updated_at
     }

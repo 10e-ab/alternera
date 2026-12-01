@@ -541,7 +541,7 @@ priority order without duplicates, and `HEAD` is never implied.
 
 The list has to come from the pipelines the request was evaluated
 against, which differ between the two engines when a tenant edits
-pipelines without recompiling or runs a pinned version.
+pipelines without recompiling.
 `Pipelines.Evaluator.evaluate/4` puts `:pipeline_set` on the request
 before the cascade, the compiled module or `:interpreted` (an atom, so a
 request map stays JSON-encodable; `Engine`'s `@pipeline_meta_fields` keeps
@@ -3249,8 +3249,8 @@ test or a preview, whose pipeline need not be stored), else
 `CallTargets.find/3`, the lookup the run's `callee/3` makes too: the
 run's own targets, then its drafts, then `CallTargets.fetch/2`. The
 phase checks get no request, so a run that brings its own callees puts
-them on its pipelines as `:callees` (`CallTargets.with_callees/2`: a
-release preview's candidates in `Engine`'s `apply_candidates/3`, a
+them on its pipelines as `:callees` (`CallTargets.with_callees/2`: an
+environment's set in `Engine`'s `apply_prepared/4`, a
 pipeline test run's pipelines, a preview's drafts on the previewed
 pipeline and its way-out cascade). Each pipeline-level check starts a
 context from them (`needs_context/1`: the callees and a call depth of 0)
@@ -3295,8 +3295,9 @@ there (`Releases.control?/1`) it reads the saved pipelines
 (`Releases.candidate_pipelines/1`, one read per preview) and adds those
 its calls reach, at any depth (`CalledDrafts.reachable/3` over the saved
 set with the given drafts over it), to the drafts, behind any the caller
-gave (`with_saved_callees/3`); preview traffic's calls find the saved set
-the same way, through `:pipeline_call_targets`. A failed read (logged)
+gave (`with_saved_callees/3`); the calls of a request in an environment
+that follows saves find the saved set the same way, through
+`:pipeline_call_targets`. A failed read (logged)
 leaves the calls to the released list.
 
 A Call step's `inputs` (`Pipelines.CallInputs`, parsed by `Call.init/1`,
@@ -3842,8 +3843,8 @@ dial, the pool, the recording.
 
 The handler's `:forward_call` option is `%{exchange_id,
 parent_exchange_id, trace_id, trace_flags, tracestate, secret_token,
-secrets, release_candidate, reserved, report: {pid, ref}, deadline,
-candidates, no_bypass}`, nil on every client connection:
+secrets, reserved, report: {pid, ref}, deadline, candidates, no_bypass}`,
+nil on every client connection:
 
 * `exchange_id` is the id the call's exchange is recorded under, minted
   by `ForwardCall` and used by the first request of the connection
@@ -3888,9 +3889,6 @@ candidates, no_bypass}`, nil on every client connection:
   the refusal's `status` and `retry_after_ms`; a call whose time ran out
   waiting fails `timeout` with `sent: false` alone. Without a report,
   the response read to the close is the result, whatever its status.
-* `release_candidate` is true for a call made by a release preview's
-  pipeline: the forwarder puts it on the request, so the forward side
-  runs the preview's pipelines too (<<release-preview>>).
 * `deadline` is when the forward side's pipelines must be done
   (<<pipeline-time>>): the forwarder puts it on the request as
   `call_deadline`.
@@ -6254,11 +6252,10 @@ process. A caller that names the pipelines itself, with
 `:candidate_pipelines` in the options (a trigger's run,
 `Pipelines.Triggers.Run`, whose forward call carries them and which
 `H1PoolForwarder.pipeline_opts/1` passes on), gets `apply_given/3`: the
-pipelines it gave run interpreted, with no host check and no
-`Releases.preview/2`, whatever the request's host. Any other request
-goes through `Releases.preview/2` first (<<release-preview>>). It
-resolves the tenant's evaluation mode once
-(`Evaluator.get_evaluation_mode/2`, honouring a version pin) and hands
+pipelines it gave run interpreted, with no host check, whatever the
+request's host. Any other request resolves the tenant's evaluation mode
+once (`Evaluator.get_evaluation_mode/2`, honouring a
+`:compiled_version_override` option when a caller passes one) and hands
 it
 to the host check and to the evaluation. Its fast path asks whether *any* pipeline's host pattern matches
 this host; most requests to most hosts end here without evaluating a
@@ -6397,8 +6394,8 @@ and until then a miss takes the list last served at once without reading
 (`Engine.recently_unread/1`); a read that succeeds deletes it. During an
 outage one request per tenant every five seconds pays at most the two
 seconds. `Pipelines.Cache.clear/2` deletes the lock, then the row, the
-unread row (a save reached the database), the release preview's prepared
-rows and the resolved assertion schemas, then erases the tenant's keys. A builder checks its lock after it
+unread row (a save reached the database), the environments' kept sets
+(<<environment-releases>>) and the resolved assertion schemas, then erases the tenant's keys. A builder checks its lock after it
 has stored, and a lock gone means a clear came while it read: it deletes
 its row and erases its key, so a list read before a save never outlives
 the save's clear. A put of a new persistent term costs nothing more; an
@@ -6595,10 +6592,9 @@ good. The second is the day before the oldest partition the tenant
 still has of `http_exchanges`, `pipeline_executions`, `test_executions`,
 `pipeline_test_runs` and `pipeline_test_results`, since the partition
 cleanup runs on its own cadence and a drop can fail. The third is an
-hour before the oldest compiled pipeline version that can still run,
-the tenant's active one and those pinned on a proxy user, was stored: a
+hour before the tenant's active compiled pipeline version was stored: a
 compiled version runs the pipelines it was compiled from whether or not
-they were deleted since. A stored version that is neither does not
+they were deleted since. A stored version that is not active does not
 count. A disabled tenant keeps every version, because the partition
 cleanup does not visit it, and so does one whose partitions or compiled
 versions cannot be read.
@@ -7025,7 +7021,7 @@ before choosing a path. An answer a response step gives after the
 upstream answered (`answer_response/7`, `answer_in_place/4`) is not
 replaced.
 
-[[release-preview]]
+[[pipeline-releases]]
 ==== Releases
 
 `Pipelines.Releases` decides which saved state of a tenant's pipelines a
@@ -7063,8 +7059,7 @@ revision, pinned (`Revisions.pin/2`) with their tests frozen into
 `pinned_tests`, others taken out; it refuses an activated release and one it
 would leave empty; `revisions` pins an exact revision instead of the
 current one (`Revisions.whole_revisions/2` lists those a whole version
-holds). Nothing live moves, and a preview aimed at the release reads the
-new selection on its next request. `Releases.leave_out/5` takes single
+holds). Nothing live moves. `Releases.leave_out/5` takes single
 changes out and keeps them saved: a release holds whole revisions, so in
 one transaction it saves the revision the release holds with the picked
 changes undone as the live revision has them (`Pipelines.ChangeRevert`,
@@ -7083,7 +7078,7 @@ Workbench's `ReleaseCompareItem`: `:live` and `:saved` are
 `live_pipelines/1` and `candidate_pipelines/1`; `{:selected, ids}` is
 what is live with those pipelines' saved revisions over it, what a release
 of just them would serve; a ready release is what is
-live with its `selection` over it, as a preview aimed at it gets; an
+live with its `selection` over it, what activating it would serve; an
 activated one is its `items`, each read back with `Revisions.fetch_whole/3`,
 so a pipeline deleted since is still in it and one disabled at that
 revision is not. A revision no whole version holds is left out and named,
@@ -7096,7 +7091,7 @@ History draws on the canvas.
 `Pipelines.ReleaseApi` is the same operations for the JSON:API
 (`/tenants/:tenant_id/pipeline-releases`, `PipelineRelease`'s generic actions)
 and MCP (`Mcp.PipelinesTools`). A write needs a tenant admin. It refuses Activate
-and a new token without release control. `ReleaseApi.set_control/2`
+without release control. `ReleaseApi.set_control/2`
 (`POST …/control`, `set_pipeline_release_control`) switches release control as
 the tab's switch does, only when given and different. Each release it answers
 carries `api_versions`, the API versions it recorded by definition name
@@ -7117,44 +7112,26 @@ already running refuses the second request, so before activating it calls
 `pipeline_revisions` in the active version's metadata, which is what the
 tenant serves, and leaves that version active.
 
-`Engine.apply_pipelines/3` asks `Releases.preview/2` first. Only with
-release control on does it read anything of the request: it takes
-`alternera-release-preview` out of the headers and
-`alternera_release_preview` out of the query and out of every `Referer`,
-valid or not (a trailer section
-never carries it: `H1Grammar.forbidden_trailer_fields/0` refuses the name on the
-H1 -> H1 path, whatever the tenant's settings, and the H2 paths drop it), and compares the
-SHA-256 of the value with `release_preview_token_hash` and its expiry, both
-from `SettingsCache`, which is per node: every write of these settings
-broadcasts `{:release_settings_changed, tenant_id, node}` on `pipelines:releases`
-and each other node's `Pipelines.Engine` reads the tenant into its cache
-(`Releases.reload_settings/1`), so a revoked token does not wait for the
-periodic reload. The Pipelines page listens on the same topic for its own
-tenant: an open Releases tab reads its Release control switch again
-(`ReleasesTab.update/2` with `settings_changed: :settings`), and everything
-again on a release made live anywhere (`{:pipelines_released, tenant_id}`
-on `pipelines:<tenant_id>`, `settings_changed: :released`). The switch sends
+`Engine.apply_pipelines/3` reads nothing of the request to choose what
+runs: a caller that names the pipelines (`:candidate_pipelines`, a
+trigger's run) gets them interpreted, with no host check
+(`apply_given/3`), and every other request gets what the environment it
+runs in serves (<<environment-releases>>). Trying pipelines before they are
+live is a matter of running in another environment, chosen by the proxy
+user, the reverse site or a replay, not of a token on the request.
+`release_control` is read per request from `SettingsCache`, which is per
+node: every write of it broadcasts `{:release_settings_changed, tenant_id,
+node}` on `pipelines:releases` and each other node's `Pipelines.Engine`
+reads the tenant into its cache (`Releases.reload_settings/1`), so a
+switch does not wait for the periodic reload. The Pipelines page listens
+on the same topic for its own tenant: an open Releases tab reads its
+Release control switch again (`ReleasesTab.update/2` with
+`settings_changed: :settings`), and everything again on a release made
+live anywhere (`{:pipelines_released, tenant_id}` on
+`pipelines:<tenant_id>`, `settings_changed: :released`). The switch sends
 the state it asks for, which the handler compares with the tenant read
-afresh, so a switch drawn before the API or an agent turned control on does not
-make a second release. A `Referer` whose host is the request's (port dropped) supplies the
-token when neither the header nor the query does: a page previewed with
-the query parameter names its own scripts and styles without it, and the
-browser sends the page's URL in `Referer`. `DataRedactor.redact_headers/2`
-redacts the tenant's redacted query parameters, the token among them,
-inside a recorded `Referer`. A proxy user in `release_preview_proxy_user_ids`
-qualifies without a token, and so does a value from
-`Releases.replay_pass/1`: `replay.` and a single-use `InternalAuth` token
-marked `:release_preview`, which `ReplayModal` makes and `ReplayExecutor` puts
-in the header through either door, leaving it off a direct send. Replay needs it because only the
-hash of the tenant's token is stored. With release control off `preview/2` reads nothing of the request, so the
-name goes upstream as ordinary traffic, and `Releases.turn_off/2` revokes the
-token so that what a client still sends is no credential. A request that lost
-a token carries
-`:release_token_stripped`, and `apply_with_decision/3` answers
-`:transformed` for it even with no pipeline applied, because the
-byte-preserving path would otherwise send the token upstream. It also keeps
-`:release_candidate`, so the pass after the body was read gets the same
-answer from a request without a token.
+afresh, so a switch drawn before the API or an agent turned control on
+does not make a second release.
 
 A pinned revision has to read back after the pipeline's next save, and a
 version need not exist: a pipeline older than its versions has none for its
@@ -7314,63 +7291,20 @@ unstated and filling a default. What is kept stays in the file's order. A picked
 there is nothing to put back. A release with every pipeline left out is
 refused; a plain file may import none of its pipelines.
 
-The exchange records the client's URL and, on a head a pipeline changed,
-the client's head (`original_request`), both from before the token was
-taken out. `DataRedactor.Scope.build/2` therefore adds the header and the
-query parameter to the scope of a tenant with release control on, whatever
-its redaction lists and its `redaction_enabled` say, so every recorded copy
-holds the redaction marker. The names live in `Scope` because the kernel
-may not call up into `Pipelines`.
-
-A preview runs what is stored, unless `release_preview_release_id` aims it
-at a ready release: `Releases.preview_pipelines/1` then builds the live list
-with that release's `selection` over `released_revision`, read back from the
-versions as a released revision is, so it serves what activating the
-release would. Activating or deleting the release clears the field.
-
-A candidate request skips the host check, whose index is built from the
-live list, and reads the enabled rows for itself, so it sees every save and
-the release it is aimed at, and runs interpreted with
-`:candidate_pipelines` in the options (`Engine.apply_candidates/3`). When
-that read (`Releases.preview_set/1`) fails, logged by the read, the
-request runs the live list with `release_candidate` taken off it: a
-failed preview is no reason to run what nobody asked the request to
-test. Preparing the rows is what costs
-(about 100 ms for 92 pipelines), so `prepared_candidates/3` keeps each
-row's prepared form in `:pipelines_cache` under `{tenant_id,
-:candidates_prepared}`, by its id, its `updated_at` and a 32-bit hash of
-the whole row, and prepares a row again only when that key changed; each
-read keeps only its own rows and writes the entry only when a row was
-prepared or left, and `Pipelines.Cache.clear/2` drops the entry with the
-live list. Its Call
-steps find the candidates through `:pipeline_call_targets`, the field a
-pipeline test run sets. Its Request steps' calls are previews too:
-`Runner.exchange/1` keeps `release_candidate` on the exchange, the
-runner hands it to every step as `release_candidate?`,
-`OutboundCall.context_fields/1` puts it on the call, `ForwardCall`
-passes it in the handler's `:forward_call`, and the H1 forwarder puts
-`release_candidate: true` on the call's request, which
-`Releases.preview/2` takes as decided, whatever the call's proxy user. `allowed_methods` still resolves against the live
-list for such a request. A forward CONNECT decides its tunnel before the
-request head is visible, so the token cannot affect that decision.
-
 [[environment-releases]]
 ==== Releases per environment
 
 `Pipelines.EnvironmentReleases` decides what a request that runs in a
-named environment gets. `Engine.apply_pipelines/3` asks it once
-`Releases.preview/2` answered `:live` (a preview still wins):
-`served/1` reads the environment from the request's `auth_info`
+named environment gets. `Engine.apply_pipelines/3` asks it for every
+request whose caller did not name the pipelines: `served/1` reads the environment from the request's `auth_info`
 (`TenantVars.environment/1`) and its `source` from the cached row
 `Pipelines.EnvironmentSettings` already keeps for its settings
 (`EnvironmentSettings.source/1`, nil without the `environments`
 licence). `:default` (no environment, no licence) takes `apply_live/3`,
 the tenant's live list. `:saves` takes `apply_saved/3`: the enabled
 rows, prepared on the `:newest` registry source with no release's API
-versions, as a preview with no release aimed at gets them, and kept under
-`{tenant_id, :saved_pipelines}` (`saved_set/1`), apart from a preview's
-`{tenant_id, :candidates_prepared}` rows, which are prepared for the API
-versions of the release the preview is aimed at. `{:releases, id}` takes `apply_environment/4`: the set
+versions, and kept under `{tenant_id, :saved_pipelines}`
+(`saved_set/1`). `{:releases, id}` takes `apply_environment/4`: the set
 of the environment's newest `PipelineReleaseActivation`, or the live
 list while it has none. All but the live list run interpreted through
 `apply_prepared/4`, which sets `:pipeline_call_targets` from the same
@@ -7485,7 +7419,8 @@ refusal does.
 
 Which body a name stands for depends on what the pipeline is prepared for,
 `identity.schemas` (`SchemaRegistry.lookup/2`): `:newest` reads the stored
-row, and is what preview traffic (`Engine`'s candidates), pipeline tests,
+row, and is what an environment that follows saves (`Engine`'s
+`saved_set/1`), pipeline tests,
 the preview panel and `Validation` pass; `:live`, the default, is what the
 engine's list and the compiler get. Without release control `:live` reads
 the stored row too. With it, it reads the revision the active release (the
@@ -8176,10 +8111,9 @@ release's pin (`pinned/1`, `revision_snapshot/3`; a definition the
 release did not pin fails the step's preparation). With no version the
 step follows the definition's versions (`ApiDefinitions.ApiVersions`):
 `:newest` traffic reads the stored row (the Draft), or, when the identity
-carries `:api_versions` (a preview aimed at a ready release, which
-`Engine` takes from the same read of that release as its pipelines,
-`Releases.preview_set/1`, and keys its prepared candidates by), the
-release of the version recorded there; `:live` traffic reads the release
+carries `:api_versions` (a named environment's release, which `Engine`
+takes from the activation that made it live there), the release of the
+version recorded there; `:live` traffic reads the release
 of the version `ApiVersions.live/1` gives, the active pipeline release's
 `api_versions` under release control and the Active versions without.
 `Engine` reads that once per build of the live list and passes it in the
@@ -10857,10 +10791,10 @@ The pipeline around both compilers is the same shape:
   `:erlang.module_loaded/1`, so a purged module is never handed out.
 . `CompiledVersionPruner`, run by the data cleanup worker, keeps
   `compiled_versions_to_keep` versions per tenant *per kind*; `0`
-  disables pruning. The tenant's active version and any version pinned on
-  a proxy user are never deleted whatever the count says: deleting the
-  active one would wedge the compilation-status row, and deleting a pinned
-  one would silently reroute that user. Afterwards the status row's
+  disables pruning. The tenant's active version and any mock or spy
+  version pinned on a proxy user are never deleted whatever the count
+  says: deleting the active one would wedge the compilation-status row,
+  and deleting a pinned one would silently reroute that user. Afterwards the status row's
   available-version lists are re-derived so the pickers stop offering dead
   versions. It had no caller for a long time, and the accumulated versions
   eventually froze the page that listed them.
@@ -10913,12 +10847,16 @@ needed" badge on both pages and the `needs_recompile` field of
 `get_pipelines_compilation_status`. A deploy that bumps the version
 therefore runs every compiled tenant interpreted until it recompiles.
 
-A proxy user can be pinned to a pipeline, mock and spy version, and those
+A proxy user can be pinned to a mock and a spy version, and those
 versions travel in the authentication result of every request
-(`compiled_pipelines_version`, `mock_version`, `spy_version`), which is how
-two clients of one tenant can run against different pipeline sets at once. Compilation
-itself, and per-user pinning, are license-gated controls; interpreted
-evaluation runs everywhere.
+(`mock_version`, `spy_version`), which is how two clients of one tenant
+can run against different test sets at once. Pipelines are not pinned per
+user: every request evaluates the tenant's active compiled version (or
+interpreted), and which pipelines a proxy user's requests run follows its
+environment (`ProxyUser.environment_id`). The exchange still records the
+compiled version that served it (`compiled_pipelines_version`, nil when
+interpreted). Compilation itself, and per-user pinning, are license-gated
+controls; interpreted evaluation runs everywhere.
 
 === Tests
 

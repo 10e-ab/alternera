@@ -50,7 +50,6 @@ defmodule Alternera.Proxy.ReplayExecutor do
 
   require Logger
 
-  alias Alternera.DataRedactor.Scope
   alias Alternera.HeaderUtils
   alias Alternera.Proxy.HttpProxyServer
   alias Alternera.Proxy.InternalAuth
@@ -96,8 +95,9 @@ defmodule Alternera.Proxy.ReplayExecutor do
     attributed to (and whose rules/mocks apply)
   - `:trace_id` - `:proxy` mode only; the trace the replay is recorded in
     (`Proxy.TraceContext`), shared with a token fetch it needed.
-  - `:release_pass` - `Pipelines.Releases.replay_pass/1`'s value, which sends
-    it as release preview traffic; ignored in `:direct` mode
+  - `:environment` - `:proxy` mode only; `{:chosen, id | nil}`, the
+    environment the replay runs in (none for nil), whatever sign-in would
+    resolve. Through the reverse door the site's environment decides.
   - `:record_exchange` - `:proxy` mode only; persist the replay as a new
     exchange (default `true`)
 
@@ -127,7 +127,6 @@ defmodule Alternera.Proxy.ReplayExecutor do
         |> site_host_header(site)
 
       headers = trace_headers(mode, headers, Map.get(attrs, :trace_id))
-      headers = release_preview_headers(mode, headers, attrs)
       body = normalize_body(attrs.body)
 
       start_time = System.monotonic_time(:microsecond)
@@ -256,17 +255,6 @@ defmodule Alternera.Proxy.ReplayExecutor do
 
   defp trace_headers(_mode, headers, _trace_id), do: headers
 
-  # Through either door a replay can ask for the release preview. A direct
-  # send has no proxy to take the pass off it, so it would reach the upstream.
-  defp release_preview_headers(mode, headers, %{release_pass: pass})
-       when mode in [:proxy, :reverse] and is_binary(pass) do
-    name = Scope.release_token_header()
-    kept = Enum.reject(headers, fn {key, _value} -> HeaderUtils.lower?(key, name) end)
-    [{name, pass} | kept]
-  end
-
-  defp release_preview_headers(_mode, headers, _attrs), do: headers
-
   # `:proxy` mode mints a single-use token bound to the tenant + record
   # preference, sent to the proxy via Mint's `:proxy_headers`. `:direct` mode
   # talks to the upstream with no token.
@@ -277,11 +265,14 @@ defmodule Alternera.Proxy.ReplayExecutor do
     case Map.get(attrs, :tenant_id) do
       tenant_id when is_binary(tenant_id) and tenant_id != "" ->
         token =
-          InternalAuth.issue(tenant_id,
-            record_exchange: Map.get(attrs, :record_exchange, true),
-            # The trace the replay is recorded in, shared with the token
-            # fetch it needed (`Proxy.TraceContext`).
-            trace_id: Map.get(attrs, :trace_id)
+          InternalAuth.issue(
+            tenant_id,
+            [
+              record_exchange: Map.get(attrs, :record_exchange, true),
+              # The trace the replay is recorded in, shared with the token
+              # fetch it needed (`Proxy.TraceContext`).
+              trace_id: Map.get(attrs, :trace_id)
+            ] ++ chosen_environment(attrs)
           )
 
         {:ok, [{"proxy-authorization", "Internal " <> token}]}
@@ -290,6 +281,9 @@ defmodule Alternera.Proxy.ReplayExecutor do
         {:error, "Replaying through the proxy needs a tenant"}
     end
   end
+
+  defp chosen_environment(%{environment: {:chosen, id}}), do: [environment: id]
+  defp chosen_environment(_attrs), do: []
 
   defp run(
          mode,

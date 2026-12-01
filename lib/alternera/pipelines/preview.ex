@@ -1007,8 +1007,8 @@ defmodule Alternera.Pipelines.Preview do
   # the engine's), where a pipeline never released is missing and a changed
   # one is at its released revision: the saved pipelines its calls reach
   # (`CalledDrafts.reachable/3`) stand in as drafts, behind any draft an
-  # editor holds, as preview traffic's calls find the saved set
-  # (`Releases`). A failed read (logged) leaves the calls to the released
+  # editor holds, as the calls of a request in an environment that
+  # follows saves find the saved set (`Engine`). A failed read (logged) leaves the calls to the released
   # list. A pipeline that calls nothing reads nothing: the preview runs
   # after every edit.
   defp with_saved_callees(drafts, pipeline, tenant_id) do

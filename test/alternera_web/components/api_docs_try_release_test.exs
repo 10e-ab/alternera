@@ -1,9 +1,9 @@
 defmodule AlterneraWeb.Components.ApiDocsTryReleaseTest do
   @moduledoc """
-  Try it out in the API docs under release control
-  (`Components.ApiDocsTry`, `Components.ApiDocsPanel`): it goes as a
-  release preview, as a Replay sent from a pipeline does, unless the
-  reader turns that off, and the panel says what it runs.
+  Where Try it out in the API docs runs (`Components.ApiDocsTry`,
+  `Components.ApiDocsPanel`): in the environment the reader picks, as a
+  Replay sent from a pipeline does, starting on the first that follows
+  saves, and the panel says what it runs.
   """
 
   # async: false — release control is read from SettingsCache by the LiveView
@@ -14,8 +14,10 @@ defmodule AlterneraWeb.Components.ApiDocsTryReleaseTest do
   import Alternera.TestHelpers
   import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
 
+  alias Alternera.Licensing
   alias Alternera.Pipelines.ApiDefinition
   alias Alternera.Pipelines.Releases
+  alias Alternera.Testing.Environment
   alias AlterneraWeb.Components.ApiDocsTry
   alias AlterneraWeb.PipelinesLive.ApiDocsLive
 
@@ -24,6 +26,12 @@ defmodule AlterneraWeb.Components.ApiDocsTryReleaseTest do
 
   setup %{conn: conn} do
     raise_module_level(ApiDocsLive, :error)
+
+    Licensing.put_test_override(
+      :features,
+      Map.put(Map.new(Licensing.configured_features()), :environments, true)
+    )
+
     tenant = create_tenant()
     user = create_user(%{current_tenant_id: tenant.id})
 
@@ -51,40 +59,67 @@ defmodule AlterneraWeb.Components.ApiDocsTryReleaseTest do
     {:ok, conn: log_in_user(conn, user), user: user, tenant: tenant, definition: definition}
   end
 
-  test "without release control a Try carries no preview pass", ctx do
+  defp environment!(ctx, attrs) do
+    {:ok, environment} =
+      Environment
+      |> Ash.Changeset.for_create(:create, Map.put(attrs, :tenant_id, ctx.tenant.id))
+      |> Ash.create(authorize?: false, tenant: ctx.tenant.id)
+
+    environment
+  end
+
+  test "a Try carries the environment it was given, and none without a choice", ctx do
     assert {:ok, attrs} = ApiDocsTry.request(@params, @hosts, ctx.tenant.id)
-    refute Map.has_key?(attrs, :release_pass)
-    assert ApiDocsTry.runs_what(ctx.tenant.id, true) == "Try it out runs the saved pipelines."
+    refute Map.has_key?(attrs, :environment)
+
+    assert {:ok, %{environment: {:chosen, nil}}} =
+             ApiDocsTry.request(@params, @hosts, ctx.tenant.id, {:chosen, nil})
+
+    assert {:ok, %{environment: {:chosen, "e1"}}} =
+             ApiDocsTry.request(@params, @hosts, ctx.tenant.id, {:chosen, "e1"})
   end
 
-  test "under release control a Try is a preview unless turned off", ctx do
+  test "runs_what names what runs in Live and in an environment", ctx do
+    environments = [
+      %{id: "dev", name: "Dev", source: :saves},
+      %{id: "qa", name: "QA", source: :releases}
+    ]
+
+    assert ApiDocsTry.runs_what(ctx.tenant.id, environments, nil) ==
+             "Try it out runs the saved pipelines."
+
     {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
 
-    assert {:ok, %{release_pass: pass}} = ApiDocsTry.request(@params, @hosts, ctx.tenant.id)
-    assert is_binary(pass)
-    assert ApiDocsTry.runs_what(ctx.tenant.id, true) == "Try it out runs the saved pipelines."
+    assert ApiDocsTry.runs_what(ctx.tenant.id, environments, nil) ==
+             "Try it out runs what is live."
 
-    assert {:ok, attrs} = ApiDocsTry.request(@params, @hosts, ctx.tenant.id, false)
-    refute Map.has_key?(attrs, :release_pass)
-    assert ApiDocsTry.runs_what(ctx.tenant.id, false) == "Try it out runs what is live."
+    assert ApiDocsTry.runs_what(ctx.tenant.id, environments, "dev") ==
+             "Try it out runs the saved pipelines, as Dev follows saves."
+
+    assert ApiDocsTry.runs_what(ctx.tenant.id, environments, "qa") ==
+             "Try it out runs what QA serves."
+
+    assert ApiDocsTry.default_environment(environments) == "dev"
+    assert ApiDocsTry.default_environment([Enum.at(environments, 1)]) == nil
   end
 
-  test "the panel offers the choice under release control and says what runs", ctx do
+  test "the panel offers the environments, starts on one that follows saves", ctx do
     {:ok, view, _html} = live(ctx.conn, ApiDocsLive.path(ctx.definition.id))
-    refute has_element?(view, "#api-docs-page-release-preview")
+    refute has_element?(view, "#api-docs-page-environment")
     assert has_element?(view, "#api-docs-page-try-note", "runs the saved pipelines")
 
     {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+    dev = environment!(ctx, %{name: "Dev", source: :saves})
+
     {:ok, view, _html} = live(ctx.conn, ApiDocsLive.path(ctx.definition.id))
 
-    assert has_element?(view, "#api-docs-page-release-preview[checked]")
-    assert has_element?(view, "#api-docs-page-try-note", "runs the saved pipelines")
+    assert has_element?(view, ~s(#api-docs-page-environment option[value="#{dev.id}"][selected]))
+    assert has_element?(view, "#api-docs-page-try-note", "as Dev follows saves")
 
     view
-    |> form("#api-docs-page-release-preview-form")
-    |> render_change(%{"release_preview" => "false"})
+    |> form("#api-docs-page-environment-form")
+    |> render_change(%{"environment" => ""})
 
-    refute has_element?(view, "#api-docs-page-release-preview[checked]")
     assert has_element?(view, "#api-docs-page-try-note", "runs what is live")
   end
 end

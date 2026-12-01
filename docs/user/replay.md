@@ -61,11 +61,15 @@ warning says what the send does: a method other than GET, HEAD or
 OPTIONS **reaches the real upstream**, and the send runs the pipeline's
 saved revision, so save an open draft first or use Preview.
 
-On a tenant with [release control](pipelines.md#releases), **Send as
-release preview** beside **Record this replay** sends the request as
-preview traffic, with no token to make or paste. It starts on when you
-come from a pipeline and off from anywhere else; a direct send cannot use
-it.
+Where licensing covers
+[environments](variables-and-auth-profiles.md#environments),
+**Environment** beside **Record this replay** picks the environment the
+request runs in through the proxy: **None**, or one of the tenant's. It
+starts on the one the exchange ran in, and the pipeline warning says
+what that environment runs (the saved revision for one that follows
+saves). A token the request fetches for an auth profile is that
+environment's. A direct send runs no pipeline, and a reverse site's
+exchange goes back in through its site, which decides.
 
 After a recorded send through the proxy the **Response** column says
 what the pipeline did. Either a **Pipeline** section shows its revision,
@@ -177,8 +181,10 @@ against them, each check in words:
   header)**, on by default: it fetches a token and writes it over the
   recorded credential. Once unticked the box stays unticked while you
   edit the URL; a URL whose host no profile matches removes the option.
-  A replay has no environment, so `{{VARS}}` in the profile resolve from
-  global [variables](variables-and-auth-profiles.md#variables) only.
+  The token is fetched in the environment the replay runs in, so
+  `{{VARS}}` in the profile resolve from that environment's
+  [variables](variables-and-auth-profiles.md#variables) before the
+  global ones.
 
 ### Replacing a masked value
 

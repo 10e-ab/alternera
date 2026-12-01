@@ -274,13 +274,13 @@ activating no version stay open.
 ### `compiled_proxy_users` — Control only
 
 Gates only the per-proxy-user version-pinning selectors (assigning a specific
-compiled mock, spy or pipeline version to an individual proxy user). Proxy-user
-CRUD is ungated, and the per-user version attributes (`mock_version`,
-`spy_version`, `compiled_pipelines_version`) are honored at runtime
-unconditionally.
+compiled mock or spy version to an individual proxy user; which pipelines a
+proxy user runs follows its environment, not a pin). Proxy-user CRUD is ungated,
+and the per-user version attributes (`mock_version`, `spy_version`) are honored
+at runtime unconditionally.
 
 **Redundancy note:** the dropdown only appears when compiled versions exist, and
-those can only be created via `compiled_pipelines` or `compiled_tests`. With no compiled versions there is
+those can only be created via `compiled_tests`. With no compiled versions there is
 nothing to pin regardless, so this gate is largely secondary.
 
 **Free tier:** Proxy users work normally; per-user compiled-version dropdowns

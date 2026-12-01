@@ -607,27 +607,11 @@ defmodule Alternera.Mcp do
       """
     end
 
-    tool :new_release_preview_token,
-         Alternera.Mcp.PipelinesTools,
-         :new_release_preview_token do
-      description """
-      A new preview token, replacing the one before, with the header and query parameter that carry it. It is shown here and never again. Needs release control on the tenant. The same as POST /tenants/:tenant_id/pipeline-releases/preview-token.
-      """
-    end
-
     tool :set_pipeline_release_control,
          Alternera.Mcp.PipelinesTools,
          :set_pipeline_release_control do
       description """
       Switch release control on or off, as the Releases tab's switch does. Turning control on releases what is served now; off, what is stored goes live. The same as POST /tenants/:tenant_id/pipeline-releases/control.
-      """
-    end
-
-    tool :revoke_release_preview_token,
-         Alternera.Mcp.PipelinesTools,
-         :revoke_release_preview_token do
-      description """
-      Revoke the preview token. The same as DELETE /tenants/:tenant_id/pipeline-releases/preview-token.
       """
     end
 
@@ -1146,10 +1130,11 @@ defmodule Alternera.Mcp do
       description """
       Update a proxy user's display name, active status, auth mode, groups
       or the reverse sites its API keys sign in at.
-      Also pins the compiled mock/spy/pipeline version served to this user
-      (mock_version/spy_version/compiled_pipelines_version; setting a non-nil value
-      requires the compiled_proxy_users license) or clears pins back to
-      the tenant default via clear_version_pins, which is never gated.
+      Also pins the compiled mock/spy version served to this user
+      (mock_version/spy_version; setting a non-nil value requires the
+      compiled_proxy_users license) or clears pins back to the tenant
+      default via clear_version_pins (mock, spy), which is never gated.
+      Which pipelines it runs follows its environment, not a pin.
       """
     end
 

@@ -39,7 +39,6 @@ defmodule AlterneraWeb.Components.ApiDocsPanel do
   alias Alternera.Pipelines.ApiDefinitions.OpenApi
   alias Alternera.Pipelines.ApiDefinitions.StepSettings
   alias Alternera.Pipelines.ApiDefinitions.Versions
-  alias Alternera.Pipelines.Releases
   alias Alternera.Pipelines.Semver
   alias Alternera.Proxy.ReplayExecutor
   alias AlterneraWeb.Components.ApiDocsTry
@@ -69,7 +68,8 @@ defmodule AlterneraWeb.Components.ApiDocsPanel do
          versions: [],
          read_for: nil,
          can_try?: false,
-         release_preview?: true
+         environments: [],
+         environment: nil
        )}
 
   @impl true
@@ -97,7 +97,17 @@ defmodule AlterneraWeb.Components.ApiDocsPanel do
         versions = versions(socket.assigns.tenant_id, socket.assigns.definition_id)
         version = if socket.assigns.version in versions, do: socket.assigns.version
 
+        environments =
+          ApiDocsTry.environments(socket.assigns.tenant_id, socket.assigns.current_user)
+
+        environment =
+          if Enum.any?(environments, &(&1.id == socket.assigns.environment)),
+            do: socket.assigns.environment,
+            else: ApiDocsTry.default_environment(environments)
+
         assign(socket,
+          environments: environments,
+          environment: environment,
           versions: versions,
           version: version,
           read_for: {socket.assigns.definition_id, socket.assigns.revision},
@@ -110,6 +120,10 @@ defmodule AlterneraWeb.Components.ApiDocsPanel do
 
     {:ok, socket}
   end
+
+  # The environment a Try runs in, when there were environments to pick.
+  defp chosen_environment(%{environments: []}), do: nil
+  defp chosen_environment(%{environment: id}), do: {:chosen, id}
 
   # ---- Events ----------------------------------------------------------------
 
@@ -124,8 +138,20 @@ defmodule AlterneraWeb.Components.ApiDocsPanel do
     {:noreply, assign(socket, :version, version)}
   end
 
-  def handle_event("docs_release_preview", params, socket),
-    do: {:noreply, assign(socket, :release_preview?, params["release_preview"] == "true")}
+  # Only one of the environments the select lists; "" is Live.
+  def handle_event("docs_environment", %{"environment" => id}, socket) do
+    cond do
+      id == "" ->
+        {:noreply, assign(socket, :environment, nil)}
+
+      Enum.any?(socket.assigns.environments, &(&1.id == id)) ->
+        {:noreply, assign(socket, :environment, id)}
+
+      true ->
+        Logger.warning("#{@log} ignoring environment #{inspect(id)}: not one it lists")
+        {:noreply, socket}
+    end
+  end
 
   # The hook asks for the document it draws. The definition is read again by
   # id first, so a rename made elsewhere does not send it to the old name.
@@ -159,7 +185,7 @@ defmodule AlterneraWeb.Components.ApiDocsPanel do
       with :granted <- access,
            {:ok, definition} <- definition(id, tenant_id, user),
            {:ok, hosts} <- hosts(definition) do
-        ApiDocsTry.request(params, hosts, tenant_id, socket.assigns.release_preview?)
+        ApiDocsTry.request(params, hosts, tenant_id, chosen_environment(socket.assigns))
       else
         {:error, reason} ->
           {:error, reason}
@@ -276,29 +302,36 @@ defmodule AlterneraWeb.Components.ApiDocsPanel do
           <%= if @can_try? do %>
             Try it out sends through the proxy, recorded, to the definition's hosts only. {ApiDocsTry.runs_what(
               @tenant_id,
-              @release_preview?
+              @environments,
+              @environment
             )}
           <% else %>
             Try it out is for the roles that may replay requests.
           <% end %>
         </p>
         <form
-          :if={@can_try? and Releases.control?(@tenant_id)}
-          id={@id <> "-release-preview-form"}
-          phx-change="docs_release_preview"
+          :if={@can_try? and @environments != []}
+          id={@id <> "-environment-form"}
+          phx-change="docs_environment"
           phx-target={@myself}
+          class="flex items-center gap-2"
         >
-          <input type="hidden" name="release_preview" value="false" />
-          <label class="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300">
-            <input
-              id={@id <> "-release-preview"}
-              type="checkbox"
-              name="release_preview"
-              value="true"
-              checked={@release_preview?}
-              class="alternera-check"
-            /> Send as release preview
+          <label
+            for={@id <> "-environment"}
+            class="text-xs font-medium text-gray-700 dark:text-gray-300"
+          >
+            Run in
           </label>
+          <select id={@id <> "-environment"} name="environment" class="alternera-input-sm w-48">
+            <option value="" selected={is_nil(@environment)}>Live</option>
+            <option
+              :for={environment <- @environments}
+              value={environment.id}
+              selected={environment.id == @environment}
+            >
+              {environment.name}
+            </option>
+          </select>
         </form>
         <.link
           :if={@page_link}

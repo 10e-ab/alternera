@@ -42,7 +42,7 @@ defmodule Alternera.Plugins.ValidateApi do
   runs: `api_definition` is marked `api_definition: true`
   (`Alternera.Plugin.schema_field`), so the host hands `init/1` the
   definition compiled. With no `api_definition_version` (the usual case)
-  the step follows the definition's versions: preview traffic and
+  the step follows the definition's versions: traffic in an environment that follows saves and
   pipeline tests read the Draft (the definition as stored), live traffic
   the Live version (the Active version the active pipeline release
   recorded under release control, the Active version at once without; for
@@ -888,7 +888,7 @@ defmodule Alternera.Plugins.ValidateApi do
         configurable: false,
         api_definition: true,
         description:
-          "The name of an API definition on the APIs tab. Preview traffic and pipeline tests check against its draft (the definition as stored); live traffic against its Active version: under release control the one the active pipeline release recorded, without release control the Active version as soon as it is made active. api_definition_version overrides this."
+          "The name of an API definition on the APIs tab. Traffic in an environment that follows saves and pipeline tests check against its draft (the definition as stored); live traffic against its Active version: under release control the one the active pipeline release recorded, without release control the Active version as soon as it is made active. api_definition_version overrides this."
       },
       %{
         key: "api_definition_version",
@@ -896,7 +896,7 @@ defmodule Alternera.Plugins.ValidateApi do
         required: false,
         configurable: false,
         description:
-          "Rarely given: the step's own version of the API definition, in place of following its Active version. A version range (^1.4, ~1.4.2, 1.x, or an exact 1.4.0) picks the highest release it matches (under release control, live traffic picks among the releases made before the active pipeline release went live); draft reads the definition as it is stored, which a pipeline release refuses. Empty, the step follows the definition: its draft for preview traffic and pipeline tests, its Active version for live traffic."
+          "Rarely given: the step's own version of the API definition, in place of following its Active version. A version range (^1.4, ~1.4.2, 1.x, or an exact 1.4.0) picks the highest release it matches (under release control, live traffic picks among the releases made before the active pipeline release went live); draft reads the definition as it is stored, which a pipeline release refuses. Empty, the step follows the definition: its draft for traffic in an environment that follows saves and pipeline tests, its Active version for live traffic."
       },
       check("path", "On a request: the operation's path parameters."),
       check("query", "On a request: the operation's query parameters."),

@@ -86,7 +86,9 @@ that made it, whichever proxy user it is made as. A run with no request
 of its own, from a schedule or a queue consumer, reads the global
 variables and is recorded with no environment, even when it runs as a
 proxy user who has one; so does a request in no environment. An auth
-profile's token request runs in the environment whose token it fetches.
+profile's token request runs in the environment whose token it fetches,
+and a [replay](replay.md#replaying-from-a-pipeline) through the proxy in
+the one its **Environment** picks.
 
 **Runs** says which pipelines an environment's requests run:
 
@@ -94,17 +96,21 @@ profile's token request runs in the environment whose token it fetches.
   [release](pipelines.md#releases) last made live in the environment.
   Until one is, the environment runs what a request in no environment
   runs.
-- **What is saved**: every pipeline as last saved, as a release preview
-  runs them. Use it for a Dev environment that follows each save.
+- **What is saved**: every pipeline as last saved, released or not, with
+  the draft of each API definition. Use it for a Dev environment that
+  follows each save.
 
-A release is made live in an environment through the
-[API](api.md): `POST /tenants/:tenant_id/pipeline-releases/:id/activate`
-with an `environment_id`. It puts the release's pipelines over what the
+A ready release is made live in an environment with **Make live in…**
+on the [**Releases**](app:/pipelines?pipelines_tab=releases) tab, or
+through the [API](api.md):
+`POST /tenants/:tenant_id/pipeline-releases/:id/activate` with an
+`environment_id`. It puts the release's pipelines over what the
 environment runs and changes nothing anywhere else: a request in no
 environment, other environments, triggers and the release's state on
 the Releases tab stay as they were. It needs no release control, any
 release can go live in any environment, and the tenant's missing
-variables refuse it as they refuse Activate. A pipeline's Call steps
+variables refuse it as they refuse Activate. Such a release cannot be
+deleted afterwards. A pipeline's Call steps
 find the called pipeline in the same environment's set, and its API
 definitions, schemas and examples are those the release pinned. A run
 from a schedule or a queue consumer still runs what a request in no

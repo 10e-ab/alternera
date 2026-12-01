@@ -8,6 +8,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
 
   alias Alternera.Pipelines.ApiDefinition
   alias Alternera.Pipelines.ApiDefinitions.Versions
+  alias Alternera.Pipelines.EnvironmentReleases
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Releases
   alias Alternera.Repo
@@ -49,7 +50,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
     view = open(ctx.conn)
 
     view |> element("#pipelines-releases-control") |> render_click()
-    assert has_element?(view, "#pipelines-releases-new-token")
+    assert has_element?(view, ~s(#pipelines-releases-control[aria-checked="true"]))
     refute has_element?(view, "#pipelines-releases-row-#{ctx.pipeline.id}")
 
     ctx.pipeline
@@ -110,16 +111,10 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
     refute has_element?(view, "#release-activate-#{ready.id}")
   end
 
-  test "a ready release is previewed, exported and deleted", ctx do
+  test "a ready release is exported and deleted", ctx do
     {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
     {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, name: "Later")
     view = open(ctx.conn)
-
-    view
-    |> form("#pipelines-releases-preview-target", %{"release_id" => ready.id})
-    |> render_change()
-
-    assert has_element?(view, "#pipelines-releases-preview-choice option[selected]", "Later")
 
     view |> element("#release-export-#{ready.id}") |> render_click()
     assert_push_event(view, "download", %{filename: filename, content: content})
@@ -128,7 +123,50 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
 
     view |> element("#release-delete-#{ready.id}") |> render_click()
     refute has_element?(view, "#release-#{ready.id}")
-    refute has_element?(view, "#pipelines-releases-preview-choice option", "Later")
+  end
+
+  describe "Make live in…" do
+    setup ctx do
+      on_exit(fn -> Alternera.Licensing.delete_test_override(:features) end)
+
+      qa =
+        Alternera.Testing.Environment
+        |> Ash.Changeset.for_create(:create, %{name: "QA", source: :releases},
+          tenant: ctx.tenant.id
+        )
+        |> Ash.create!(authorize?: false)
+
+      %{qa: qa}
+    end
+
+    defp licence(enabled?) do
+      Alternera.Licensing.put_test_override(
+        :features,
+        Map.merge(Map.new(Alternera.Licensing.configured_features()), %{
+          environments: enabled?
+        })
+      )
+    end
+
+    test "makes a ready release live in an environment that takes releases", ctx do
+      licence(true)
+      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, name: "Later")
+      view = open(ctx.conn)
+
+      view |> element("#release-make-live-#{ready.id}-#{ctx.qa.id}") |> render_click()
+
+      assert {:ok, active} = EnvironmentReleases.active(ctx.tenant.id, ctx.qa.id)
+      assert active.activation.release_id == ready.id
+      # The default environment did not take it.
+      assert {:ok, %{activated_at: nil}} = Releases.get(ctx.tenant.id, ready.id, ctx.user)
+    end
+
+    test "is not offered without the licence", ctx do
+      licence(false)
+      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, name: "Later")
+
+      refute has_element?(open(ctx.conn), "#release-make-live-in-#{ready.id}")
+    end
   end
 
   test "the list marks a pipeline saved since the release", ctx do
@@ -143,16 +181,6 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
 
     {:ok, view, _html} = live(ctx.conn, "/pipelines?pipelines_view=table")
     assert has_element?(view, "#pipeline-not-released-#{ctx.pipeline.id}")
-  end
-
-  test "a new token is shown once", ctx do
-    {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
-    view = open(ctx.conn)
-
-    view |> element("#pipelines-releases-new-token") |> render_click()
-    assert has_element?(view, "#pipelines-releases-token-code")
-
-    refute has_element?(open(ctx.conn), "#pipelines-releases-token-code")
   end
 
   test "a Call outside the chosen pipelines is named and can be added", ctx do
@@ -200,32 +228,6 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
     |> render_submit(%{"pipeline_ids" => [to_string(caller.id), to_string(ctx.pipeline.id)]})
 
     assert map_size(newest(ctx).selection) == 2
-  end
-
-  test "filtering the proxy users hides rows and keeps who is chosen", ctx do
-    Alternera.Licensing.put_test_override(:features, [:compiled_proxy_users])
-    {:ok, tenant} = Releases.turn_on(ctx.tenant, ctx.user)
-    wanted = create_proxy_user(tenant, %{display_name: "Wanted"})
-    other = create_proxy_user(tenant, %{display_name: "Other"})
-    {:ok, _tenant} = Releases.set_preview_proxy_users(tenant, [other.id], ctx.user)
-
-    view = open(ctx.conn)
-
-    view
-    |> element("#pipelines-releases-proxy-users")
-    |> render_change(%{"_target" => ["proxy_user_filter"], "proxy_user_filter" => "want"})
-
-    assert has_element?(view, "#pipelines-releases-proxy-user-#{wanted.id}.flex")
-    assert has_element?(view, "#pipelines-releases-proxy-user-#{other.id}.hidden")
-
-    {:ok, tenant} = Ash.get(Alternera.Accounts.Tenant, tenant.id, authorize?: false)
-    assert tenant.release_preview_proxy_user_ids == [other.id]
-
-    view
-    |> element("#pipelines-releases-proxy-users")
-    |> render_change(%{"_target" => ["proxy_user_filter"], "proxy_user_filter" => "nobody"})
-
-    assert has_element?(view, "#pipelines-releases-proxy-users-none")
   end
 
   test "Activate offers the forms while a variable is missing", ctx do
@@ -443,7 +445,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
     view |> element("#pipelines-releases-control") |> render_click()
 
     refute has_element?(view, "#pipelines-releases-control-refusal")
-    assert has_element?(view, "#pipelines-releases-new-token")
+    assert has_element?(view, ~s(#pipelines-releases-control[aria-checked="true"]))
   end
 
   test "draft links are listed before a release as a refusal", ctx do

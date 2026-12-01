@@ -685,15 +685,19 @@ The client-side configuration — which flags to give `curl` — is on
 
 ## Pinning a version to one proxy user [pro]
 
-A tenant activates one compiled mock version, one spy version and one
-pipeline version, and every request uses them. A proxy user can
-override any of the three for its own traffic, which lets one client
-try a new version while everyone else stays on the current one — a
-canary, or a rollback for a single integration.
+A tenant activates one compiled mock version and one spy version, and
+every request uses them. A proxy user can override either for its own
+traffic, which lets one client try a new version while everyone else
+stays on the current one — a canary, or a rollback for a single
+integration.
+
+Pipelines are not pinned per proxy user: the user's **Environment**
+decides which pipelines its requests run (see
+[environments](variables-and-auth-profiles.md#environments)).
 
 The **Overrides** section of a [proxy user's](app:/tenants/{tenant}?tenants_tab=proxy)
-editor has a **Mock**, **Spy** and **Pipeline** select, shown only for
-the types that have compiled versions, and **Save** applies them; with
+editor has a **Mock** and a **Spy** select, shown only for the types
+that have compiled versions, and **Save** applies them; with
 the Workbench off they are selects in the user's row that apply at
 once. Each offers:
 

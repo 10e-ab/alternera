@@ -5,7 +5,7 @@ defmodule Alternera.Pipelines.ApiExamples do
   out with, for the traffic or the release it is written for.
 
     * `stored/2`: the definition's examples as they are stored now:
-      Download, preview traffic, pipeline tests, and live traffic without
+      Download, traffic in an environment that follows saves, pipeline tests, and live traffic without
       release control;
     * `live/2`: with release control on, the revisions the active pipeline
       release pinned (`PipelineRelease.pinned_examples`, every example of

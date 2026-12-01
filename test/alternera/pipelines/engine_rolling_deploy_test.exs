@@ -43,7 +43,7 @@ defmodule Alternera.Pipelines.EngineRollingDeployTest do
 
     Phoenix.PubSub.unsubscribe(Alternera.PubSub, "pipelines:changes")
     Phoenix.PubSub.subscribe(Alternera.PubSub, "pipelines:releases")
-    {:ok, _token, _tenant} = Releases.new_preview_token(reload(tenant), user)
+    {:ok, _tenant} = Releases.turn_off(reload(tenant), user)
 
     assert_receive {:release_settings_changed, ^tenant_id, _node}
   end

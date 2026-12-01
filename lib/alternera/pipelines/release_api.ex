@@ -12,15 +12,14 @@ defmodule Alternera.Pipelines.ReleaseApi do
     * **Roles.** As the tab: reading is for members of the tenant, every
       write for a tenant admin, and an API key needs that role too (the
       actions' policies, then the resources' through the actor).
-    * **Release control.** Activating and a preview token need it on, as the
-      tab offers them only then: without it a save is live already, and turning
-      it off revokes the token anyway. `set_control/2` switches it, as the
+    * **Release control.** Activating in the default environment needs it
+      on, as the tab offers it only then: without it a save is live already.
+      Activating in a named environment (`environment_id`) does not. `set_control/2` switches it, as the
       tab's switch does, so a tenant built by a script can end released;
       turning it on releases what is served first, so traffic does not
       change.
     * **Masking.** `export/2` holds recorded values, shown under the caller's
-      `MaskingAccess.scope/2`. The token is shown once, by `new_preview_token/2`;
-      only its hash is stored.
+      `MaskingAccess.scope/2`.
   """
 
   require Ash.Query
@@ -209,23 +208,6 @@ defmodule Alternera.Pipelines.ReleaseApi do
     end
   end
 
-  @doc "A new preview token, replacing the one before. It is shown here and never again."
-  @spec new_preview_token(map(), map()) :: result()
-  def new_preview_token(args, context) do
-    opts = args |> Map.take([:hours]) |> Map.reject(&is_nil(elem(&1, 1))) |> Map.to_list()
-
-    with {:ok, tenant} <- controlled_tenant(context),
-         {:ok, token, tenant} <- Releases.new_preview_token(tenant, context.actor, opts) do
-      {:ok,
-       %{
-         token: token,
-         expires_at: tenant.release_preview_expires_at,
-         header: Releases.header(),
-         query_param: Releases.query_param()
-       }}
-    end
-  end
-
   @doc """
   Switches release control (`Releases.turn_on/2`, `turn_off/2`) when
   `release_control` is given and differs from now. Answers the switch as
@@ -269,15 +251,6 @@ defmodule Alternera.Pipelines.ReleaseApi do
         )
 
         failed
-    end
-  end
-
-  @doc "Revokes the preview token."
-  @spec revoke_preview_token(map(), map()) :: result()
-  def revoke_preview_token(_args, context) do
-    with {:ok, tenant} <- tenant(context),
-         {:ok, _tenant} <- Releases.revoke_preview_token(tenant, context.actor) do
-      {:ok, %{revoked: true}}
     end
   end
 

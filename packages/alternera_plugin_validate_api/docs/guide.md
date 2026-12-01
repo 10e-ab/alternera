@@ -20,7 +20,7 @@ only the body's checks for the requests it matches (the Content-Type is
 the head's, so skip_body still refuses a type the definition does not
 list), and the execution summary then says checked, left_out and
 left_out_by; "skip" turns the step off. Set no "api_definition_version" as a rule:
-the step checks against the definition's draft for preview traffic and
+the step checks against the definition's draft for traffic in an environment that follows saves and
 pipeline tests and its Active version for live traffic (the one the
 active pipeline release took under release control); a range there is a
 rare override, and "draft" is refused by a pipeline release.

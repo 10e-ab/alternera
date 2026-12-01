@@ -315,7 +315,7 @@ defmodule Alternera.Proxy.AuthenticatorTest do
       assert Authenticator.ip_table_name()
              |> :ets.tab2list()
              |> Enum.any?(
-               &(is_tuple(&1) and tuple_size(&1) == 9 and elem(&1, 1) == proxy_user.id)
+               &(is_tuple(&1) and tuple_size(&1) == 8 and elem(&1, 1) == proxy_user.id)
              )
 
       assert {:ok, _, _} = Authenticator.authenticate(%{}, "192.168.1.100")
@@ -632,6 +632,27 @@ defmodule Alternera.Proxy.AuthenticatorTest do
       headers = %{"proxy-authorization" => "Internal " <> token}
 
       assert {:ok, nil, %{token_fetch: nil}} = Authenticator.authenticate(headers, "127.0.0.1")
+    end
+
+    test "carries the environment a replay chose into auth_info" do
+      environment_id = Ecto.UUID.generate()
+      token = InternalAuth.issue("tenant-from-token", environment: environment_id)
+      headers = %{"proxy-authorization" => "Internal " <> token}
+
+      assert {:ok, nil, %{chosen_environment: %{id: ^environment_id}}} =
+               Authenticator.authenticate(headers, "127.0.0.1")
+
+      token = InternalAuth.issue("tenant-from-token", environment: nil)
+      headers = %{"proxy-authorization" => "Internal " <> token}
+
+      assert {:ok, nil, %{chosen_environment: %{id: nil}}} =
+               Authenticator.authenticate(headers, "127.0.0.1")
+
+      token = InternalAuth.issue("tenant-from-token")
+      headers = %{"proxy-authorization" => "Internal " <> token}
+
+      assert {:ok, nil, %{chosen_environment: nil}} =
+               Authenticator.authenticate(headers, "127.0.0.1")
     end
 
     test "the token wins over loopback IP attribution", %{tenant: tenant} do

@@ -61,7 +61,6 @@ defmodule Alternera.SSL.ProxyClientCertStoreTest do
                 :auth_match,
                 # Per-user version pins ride in the entry so the accept path
                 # stays ETS-only (no DB read in handler processes).
-                :compiled_pipelines_version,
                 :mock_version,
                 :spy_version,
                 :valid_from,

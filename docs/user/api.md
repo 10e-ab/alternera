@@ -252,8 +252,8 @@ whichever way it points.
 
 Resources of a gated feature answer `403` without it: writes to
 environments (`environments`; a variable of an environment is refused as
-invalid instead), setting a proxy user's pinned versions
-(`compiled_proxy_users`; clearing one is always allowed) and version
+invalid instead), setting a proxy user's pinned mock or spy
+version (`compiled_proxy_users`; clearing one is always allowed) and version
 reads (`version_history`). A `DELETE` of an environment is never gated,
 only held to its usual role, because the rows block deleting the tenant.
 Gated tenant settings follow the rule under
@@ -314,8 +314,7 @@ with an `environment_id` makes any release live in that
 with no release control needed, and answers the release with
 `environment_id`, `environment_items` (what the environment now runs)
 and `environment_activated_at`.
-`POST …/preview-token` (`hours`, at most 720) answers the token, once,
-and `DELETE …/preview-token` revokes it. `POST …/control` takes
+`POST …/control` takes
 `release_control` and switches it as the tab's switch does; it answers
 it and the active release. Each release answers `api_versions`, the
 version of each API definition it recorded (`api_definition`, `version`). Members read and tenant admins

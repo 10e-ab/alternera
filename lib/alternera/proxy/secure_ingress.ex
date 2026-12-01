@@ -855,8 +855,7 @@ defmodule Alternera.Proxy.SecureIngress do
       display_name: resolved.display_name,
       proxy_user_id: resolved.proxy_user_id,
       mock_version: resolved.mock_version,
-      spy_version: resolved.spy_version,
-      compiled_pipelines_version: resolved.compiled_pipelines_version
+      spy_version: resolved.spy_version
     }
   end
 
@@ -1490,7 +1489,6 @@ defmodule Alternera.Proxy.SecureIngress do
       tenant_id: entry.tenant_id,
       display_name: entry.display_name,
       proxy_user_id: entry.proxy_user_id,
-      compiled_pipelines_version: entry.compiled_pipelines_version,
       mock_version: entry.mock_version,
       spy_version: entry.spy_version,
       inbound_connection_id: inbound_id

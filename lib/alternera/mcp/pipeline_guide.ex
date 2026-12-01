@@ -603,7 +603,8 @@ defmodule Alternera.Mcp.PipelineGuide do
     Version (here and in validate_api): name the API and give no version.
     Live traffic reads its Active version (make_api_definition_version_active;
     under release control the one the active pipeline release recorded),
-    preview traffic and pipeline tests the stored draft. A pipeline release
+    traffic in an environment that follows saves and pipeline tests the
+    stored draft. A pipeline release
     is refused while a step names an API with no Active version.
     "api_definition_version" is a rare override pinning one step: an exact
     release or a range ("^1.4"); "draft" is refused by a release.

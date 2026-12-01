@@ -57,7 +57,9 @@ defmodule Alternera.Proxy.RequestEnvironment do
   arrives with `inherited_environment: true` and keeps the environment of
   the request that made it; an auth profile's token fetch
   (`auth_info.token_fetch`, `Proxy.InternalAuth`) runs in the environment
-  whose token it fetches. A nil `auth_info` with none stays nil.
+  whose token it fetches, and a replay in the one its sender chose
+  (`auth_info.chosen_environment`, none for nil; only with the
+  `environments` licence). A nil `auth_info` with none stays nil.
 
   The pipeline reads it from there (`Pipelines.TenantVars.environment/1`),
   and the recording from the codecs' recording context.
@@ -67,6 +69,12 @@ defmodule Alternera.Proxy.RequestEnvironment do
 
   def put(%{token_fetch: %{environment_id: environment_id}} = auth_info, _site_id),
     do: Map.put(auth_info, :environment_id, environment_id)
+
+  def put(%{chosen_environment: %{id: environment_id}} = auth_info, _site_id) do
+    if environment_id && Licensing.feature_enabled?(:environments),
+      do: Map.put(auth_info, :environment_id, environment_id),
+      else: Map.delete(auth_info, :environment_id)
+  end
 
   def put(auth_info, site_id) do
     case resolve(proxy_user_id(auth_info), site_id) do
@@ -80,11 +88,12 @@ defmodule Alternera.Proxy.RequestEnvironment do
   a keep-alive connection calls it before reading the next head, so a
   request refused before `put/2` is not recorded in the last one's. An
   environment the connection itself carries (a Request step's call, a
-  token fetch) stays.
+  token fetch, a replay's choice) stays.
   """
   @spec forget(map() | nil) :: map() | nil
   def forget(%{inherited_environment: true} = auth_info), do: auth_info
   def forget(%{token_fetch: %{environment_id: _}} = auth_info), do: auth_info
+  def forget(%{chosen_environment: %{id: _}} = auth_info), do: auth_info
 
   def forget(%{environment_id: _} = auth_info) do
     case Map.delete(auth_info, :environment_id) do

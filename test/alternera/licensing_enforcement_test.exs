@@ -430,11 +430,11 @@ defmodule Alternera.LicensingEnforcementTest do
     test "MCP update_proxy_user sets a pin when licensed", %{tenant: tenant} do
       proxy_user = TestHelpers.create_proxy_user(tenant)
 
-      assert {:ok, %{compiled_pipelines_version: 5}} =
+      assert {:ok, %{mock_version: 5}} =
                run_mcp(
                  AdminTools,
                  :update_proxy_user,
-                 %{proxy_user_id: proxy_user.id, compiled_pipelines_version: 5},
+                 %{proxy_user_id: proxy_user.id, mock_version: 5},
                  tenant,
                  :tenant_admin
                )

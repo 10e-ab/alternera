@@ -127,8 +127,6 @@ defmodule Alternera.Assistant.ToolScope do
     :save_pipeline_trigger,
     :delete_pipeline_trigger,
     :run_pipeline_trigger_now,
-    # Returns the preview token, a secret that opens unreleased pipelines.
-    :new_release_preview_token,
     # The whole file of a release, recorded values with it.
     :export_pipeline_release,
     :fetch_auth_profile_token,
@@ -220,7 +218,6 @@ defmodule Alternera.Assistant.ToolScope do
     :create_pipeline_release,
     :activate_pipeline_release,
     :discard_pipeline_release,
-    :revoke_release_preview_token,
     :set_pipeline_release_control,
     :delete_pipeline_test,
     :pipeline_test_history,
@@ -570,7 +567,6 @@ defmodule Alternera.Assistant.ToolScope do
     # proxy answers, which compiled version serves traffic, which token an
     # auth profile sends upstream.
     trust: [
-      :revoke_release_preview_token,
       # Release control decides whether a save is live at once
       :set_pipeline_release_control,
       :update_proxy_user_api_key,

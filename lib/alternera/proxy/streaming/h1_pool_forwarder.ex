@@ -3265,9 +3265,6 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       # A Request step's call: when its pipelines must be done
       # (`Proxy.ForwardCall`), which bounds every step's time left.
       call_deadline: call_deadline(state),
-      # A preview's call is a preview: the engine runs the stored pipelines
-      # for it (`Pipelines.Releases.preview/2`) whatever its proxy user.
-      release_candidate: release_candidate?(state),
       # A source trigger's message run: its pipelines never bypass
       # (`Pipelines.Runner`'s `no_bypass?`).
       pipeline_no_bypass: match?(%{forward_call: %{no_bypass: true}}, state),
@@ -3284,9 +3281,6 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     do: deadline
 
   defp call_deadline(_state), do: nil
-
-  defp release_candidate?(%{forward_call: %{release_candidate: true}}), do: true
-  defp release_candidate?(_state), do: false
 
   defp client_cert_of(%{auth_info: %{client_cert: cert}}), do: cert
   defp client_cert_of(_state), do: nil
@@ -3853,23 +3847,12 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  # Per-proxy-user pipeline-version pin (`proxy_user.compiled_pipelines_version`):
-  # pin the compiled version this user resolves to, or force interpreted
-  # mode with `0`, by threading `auth_info.compiled_pipelines_version` into
-  # the engine as `:compiled_version_override`. Without this the pool
-  # always uses the tenant's active compiled version.
+  # A trigger's run (`Pipelines.Triggers.Run`) runs the pipelines it
+  # was given, never the ones its host matches.
   defp pipeline_opts(state) do
-    opts =
-      case get_in(state.auth_info || %{}, [:compiled_pipelines_version]) do
-        nil -> []
-        override -> [compiled_version_override: override]
-      end
-
-    # A trigger's run (`Pipelines.Triggers.Run`) runs the pipelines it
-    # was given, never the ones its host matches.
     case Map.get(state, :forward_call) do
-      %{candidates: [_ | _] = candidates} -> Keyword.put(opts, :candidate_pipelines, candidates)
-      _other -> opts
+      %{candidates: [_ | _] = candidates} -> [candidate_pipelines: candidates]
+      _other -> []
     end
   end
 

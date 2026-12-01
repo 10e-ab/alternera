@@ -652,11 +652,13 @@ list names the definition's hosts with its base path, as
 **Try it out** sends an operation's request as
 [Replay](replay.md) does: through the proxy, so the tenant's pipelines
 answer it, and recorded in the monitor. With
-[release control](pipelines.md#releases) on it goes as a release
-preview, as a Replay sent from a pipeline does, so it runs the saved
-pipelines (or the release the preview is aimed at) rather than what is
-live; turn off **Send as release preview** above the docs to try what
-callers get. The line above the docs says which runs. It goes only to the
+[environments](variables-and-auth-profiles.md#environments), **Run in**
+above the docs picks where it runs, as a Replay's **Environment** does:
+Live, or one of the tenant's environments that runs on this
+installation. It starts on the first environment that follows saves, so
+under [release control](pipelines.md#releases) a Try runs the saved
+pipelines rather than what is live; pick **Live** to try what callers
+get. The line above the docs says what runs. It goes only to the
 definition's hosts, takes a text body (no file uploads), and is there for
 the roles that may replay requests. The docs follow
 the app's light or dark theme. To publish the
@@ -825,8 +827,8 @@ same library: each release holds its own copy.
 One version of each definition is in use at a time. The APIs list shows
 three things per definition:
 
-- **Draft**: the definition as it is saved, being edited. Preview traffic
-  and pipeline tests check against it, so a new version can be tried
+- **Draft**: the definition as it is saved, being edited. Requests in an
+  environment that follows saves and pipeline tests check against it, so a new version can be tried
   before it is released. The list says when the draft has changes that
   are not in the Active version.
 - **Active**: one release, exactly (`3.0.1`), that you choose with

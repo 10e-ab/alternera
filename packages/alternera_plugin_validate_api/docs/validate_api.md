@@ -58,7 +58,7 @@ the definition when its pipeline is prepared, not on every request.
 
 The step names the definition and, as a rule, no version: the version
 is chosen on the definition, as its **Active** version (**Make active**
-on its **Releases** tab). Preview traffic and pipeline tests check
+on its **Releases** tab). Traffic in an environment that follows saves and pipeline tests check
 against the draft, the definition as it is stored, so a version being
 built can be tried before it is released; saving the definition makes
 the next request read it again. With release control on, a pipeline

@@ -98,7 +98,7 @@ The full list, with every argument, is generated from the code on
 | Saved searches            | `describe_search_fields`, `list_saved_searches`, `create_saved_search`, `run_saved_search` | Any tenant role; changes only your own searches |
 | Tests                     | `list_tests`, `get_test_guide`, `create_test`, `create_test_from_exchange`, `grep_tests`, `lint_tests`, `save_test_changes` | Writes need `test_admin` or above            |
 | Pipeline tests            | `list_pipeline_tests`, `create_pipeline_test`, `run_pipeline_tests`, `set_pipeline_test_schedule` | Reads any role; writes and runs `test_admin` or above |
-| Pipeline releases         | `list_pipeline_releases`, `create_pipeline_release`, `activate_pipeline_release`, `export_pipeline_release`, `discard_pipeline_release`, `new_release_preview_token`, `revoke_release_preview_token`, `set_pipeline_release_control` | Reads any role; writes `tenant_admin`   |
+| Pipeline releases         | `list_pipeline_releases`, `create_pipeline_release`, `activate_pipeline_release`, `export_pipeline_release`, `discard_pipeline_release`, `set_pipeline_release_control` | Reads any role; writes `tenant_admin`   |
 | Pipelines                 | `list_pipelines`, `grep_pipelines`, `find_pipeline_references`, `lint_pipelines`, `check_pipeline_changes`, `rename_in_pipelines`, `replace_in_pipelines`, `extract_pipeline`, `inline_pipeline`, `save_pipeline_changes`, `create_pipeline_tests_from_traffic`, `explain_exchange_performance`, `get_pipeline_performance`, `find_costly_exchanges`, `get_pipeline_guide`, `describe_pipelines`, `list_pipeline_plugins`, `get_pipeline_text`, `check_pipeline_text`, `validate_pipeline`, `preview_pipeline`, `match_test_pipelines`, `create_pipeline`, `save_pipeline_text`, `run_pipeline_step`, `compile_pipelines`, `list_recipes`, `save_recipe`, `delete_recipe` | Reads any role; writes and `run_pipeline_step` `tenant_admin` |
 | Stores                    | `list_stores`, `list_store_keys`, `get_store_entry`, `clear_store`, `update_store_config` | Reads any role; writes `tenant_admin`        |
 | Tenant settings           | `get_tenant_settings`, one `update_tenant_<group>` tool per settings group       | Reads any role; writes `tenant_admin`        |
@@ -149,12 +149,11 @@ version (`compiled_pipelines`), `add_tenant_member` and
 `update_member_role` (`multi_tenant`), the version tools
 (`version_history`), `create_user` (`multi_user`), and
 `update_proxy_user` with a
-`mock_version`, `spy_version` or `compiled_pipelines_version`
-(`compiled_proxy_users`). What undoes a gated feature stays open:
+`mock_version` or `spy_version` (`compiled_proxy_users`). What undoes a gated feature stays open:
 `deactivate_compiled_pipelines` and `activate_compiled_pipelines` with a
 null version, so a tenant can always return to interpreted matching;
 `update_proxy_user` with `clear_version_pins`, which unpins the named
-kinds (`mock`, `spy`, `pipeline`).
+kinds (`mock`, `spy`).
 
 The settings tools are the one exception: without `rate_limiting`,
 `update_tenant_rate_limits` is refused whenever it sets anything other

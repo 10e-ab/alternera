@@ -27,7 +27,7 @@ defmodule Alternera.Pipelines.ApiDefinitions.Versions do
 
   A range picks the highest release of the definition it matches. Which
   releases count depends on the traffic, as for schemas (`SchemaRegistry`):
-  every one for preview traffic, pipeline tests, the save checks and live
+  every one for traffic in an environment that follows saves, pipeline tests, the save checks and live
   traffic without release control; with release control on, live traffic
   sees only the releases made before the active pipeline release went live
   (`cutoff/2`), so a new definition release reaches it with the next

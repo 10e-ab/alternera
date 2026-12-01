@@ -51,7 +51,8 @@ name.
    settings group is listed there by name with its reason.
 7. On a target with [release control](pipelines.md#releases) on, the
    imported pipelines are not live yet: put them in a release, try it
-   with a preview token, then activate it. To carry a tested set rather
+   by [making it live in an environment](pipelines.md#releases) first,
+   then activate it. To carry a tested set rather
    than what happens to be saved,
    [move a release](#moving-a-release-to-another-environment) instead.
 8. Recreate what does not travel: variables, auth profiles,

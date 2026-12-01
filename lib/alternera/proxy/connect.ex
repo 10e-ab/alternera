@@ -1764,8 +1764,7 @@ defmodule Alternera.Proxy.Connect do
                 :display_name,
                 :proxy_user_id,
                 :inbound_connection_id,
-                # See plaintext path: BFF needs these for the rule engine.
-                :compiled_pipelines_version,
+                # See plaintext path: the mock/spy version selection.
                 :mock_version,
                 :spy_version,
                 # Internal-token replays may opt out of being recorded.
@@ -1778,6 +1777,8 @@ defmodule Alternera.Proxy.Connect do
                 # The token an auth-profile token fetch is fetching: a
                 # pipeline call must not wait for it (`Plugins.Request`).
                 :token_fetch,
+                # The environment a replay chose (`Proxy.RequestEnvironment`).
+                :chosen_environment,
                 # One of the assistant's own model calls (`Alternera.AssistantTraffic`).
                 :assistant_traffic
               ])

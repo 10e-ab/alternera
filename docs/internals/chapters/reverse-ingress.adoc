@@ -1370,7 +1370,13 @@ whichever proxy user it is made as. A trigger's call carries none, so it
 runs and is recorded in no environment. An auth profile's token fetch
 runs in the environment whose token it fetches, the
 `token_fetch.environment_id` `Proxy.InternalAuth` puts on its
-`auth_info`.
+`auth_info`. A replay through the forward door runs in the environment
+its Environment select chose (`ReplayModal`, `ReplayExecutor`): the
+single-use `InternalAuth` token carries `environment: %{id: id}`, the
+authenticator puts it on `auth_info` as `chosen_environment`, and
+`put/2` takes its id over the sign-in's, nil for None, and nil without
+the `environments` licence. The reverse door takes no internal token,
+so a replay there runs in the site's environment.
 
 The pipeline reads it from the request's `auth_info`
 (`TenantVars.environment/1`, <<interception>>), for its variables and

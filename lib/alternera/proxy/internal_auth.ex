@@ -43,7 +43,7 @@ defmodule Alternera.Proxy.InternalAuth do
           required(:record_exchange) => boolean(),
           required(:redact_credentials) => boolean(),
           optional(:trace_id) => String.t(),
-          optional(:release_preview) => true,
+          optional(:environment) => %{id: String.t() | nil},
           optional(:assistant_traffic) => true,
           optional(:token_fetch) => %{profile_id: String.t(), environment_id: String.t() | nil}
         }
@@ -70,8 +70,10 @@ defmodule Alternera.Proxy.InternalAuth do
       the token it fetches. A pipeline call on that exchange that needs the
       same token fails instead of waiting for it (`Plugins.Request`). Left
       out when nil.
-    * `:release_preview` — the token is a replay's pass into the release
-      preview (`Pipelines.Releases.replay_pass/1`), not a proxy credential.
+    * `:environment` — the environment id the request runs in, or nil for
+      none, chosen by whoever sends it (a replay, `Proxy.ReplayExecutor`)
+      over the one sign-in would resolve (`Proxy.RequestEnvironment.put/2`).
+      Left out when the option is not given.
     * `:assistant_traffic` — the request is one of the assistant's own model
       calls (`Alternera.AssistantTraffic`): recorded with the marker and
       its keys masked, and passed by the tenant's pipelines and mocks.
@@ -127,7 +129,7 @@ defmodule Alternera.Proxy.InternalAuth do
       }
       |> put_trace(Keyword.get(opts, :trace_id))
       |> put_token_fetch(Keyword.get(opts, :token_fetch))
-      |> put_release_preview(Keyword.get(opts, :release_preview))
+      |> put_environment(Keyword.fetch(opts, :environment))
       |> put_assistant_traffic(Keyword.get(opts, :assistant_traffic))
 
     :ets.insert(@table, {token, payload, expires_at})
@@ -186,8 +188,10 @@ defmodule Alternera.Proxy.InternalAuth do
 
   defp put_token_fetch(payload, _token_fetch), do: payload
 
-  defp put_release_preview(payload, true), do: Map.put(payload, :release_preview, true)
-  defp put_release_preview(payload, _release_preview), do: payload
+  defp put_environment(payload, {:ok, id}) when is_binary(id) or is_nil(id),
+    do: Map.put(payload, :environment, %{id: id})
+
+  defp put_environment(payload, _not_chosen), do: payload
 
   defp put_assistant_traffic(payload, true), do: Map.put(payload, :assistant_traffic, true)
   defp put_assistant_traffic(payload, _assistant_traffic), do: payload
