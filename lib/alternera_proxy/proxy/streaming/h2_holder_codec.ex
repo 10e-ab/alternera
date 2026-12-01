@@ -1596,9 +1596,44 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     do: decide_inline(state, sid, decoded, end_stream?, arrival)
 
   defp dispatch_admitted_stream(state, sid, decoded, end_stream?, arrival) do
-    if pending_decisions(state) < @max_pending_decisions,
-      do: start_decision(state, sid, decoded, end_stream?, arrival),
-      else: decide_inline(state, sid, decoded, end_stream?, arrival)
+    case decide_without_steps(state, decoded, end_stream?, arrival) do
+      {:ok, outcome} ->
+        continue_decided(state, sid, decoded, end_stream?, arrival, outcome)
+
+      {:steps, request, opts} ->
+        if pending_decisions(state) < @max_pending_decisions,
+          do: start_decision(state, sid, decoded, end_stream?, arrival, request, opts),
+          else: decide_inline(state, sid, decoded, end_stream?, arrival)
+    end
+  end
+
+  # The decision of a stream to a host no pipeline names, made here: it
+  # runs no step, so it cannot wait and there is nothing a task would be
+  # stopped for (`PipelineHook.decide_without_steps/4`), and most streams
+  # of a forward proxy are such. `{:steps, request, opts}` when a pipeline
+  # may match, with nothing matched or run, or when the stream has a
+  # deferred caller limits check, which the task makes: the request and
+  # the options the task then decides with.
+  defp decide_without_steps(state, decoded, end_stream?, arrival) do
+    ids = stream_ids(arrival)
+    request = pipeline_request_for(state, decoded, end_stream?, ids)
+    opts = pipeline_opts(state, ids)
+
+    with false <- is_map_key(arrival, :caller_limit_check),
+         {:ok, {:head, decision}} <-
+           PipelineHook.decide_without_steps(request, state.tenant_id, not end_stream?, opts) do
+      {:ok, pipeline_outcome(decision, decoded, request)}
+    else
+      _steps_or_deferred -> {:steps, request, opts}
+    end
+  catch
+    kind, reason ->
+      Logger.warning(
+        "[H2HolderCodec] Pipelines.Engine error: " <>
+          Exception.format(kind, reason, __STACKTRACE__)
+      )
+
+      {:ok, {:unchanged, empty_metadata()}}
   end
 
   # A caller limits check deferred to the decision (`limited_stream/6`),
@@ -1871,6 +1906,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp enter_task_context({pdict, metadata}) do
+    PhaseTask.roomy_heap()
     Enum.each(pdict, fn {key, value} -> Process.put(key, value) end)
     Logger.metadata(metadata)
   end
@@ -1882,11 +1918,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # (`Pipelines.StepWatchdog`): the bound is the net under both.
   defp decision_bound_ms, do: PhaseTask.bound_ms()
 
-  defp start_decision(state, sid, decoded, end_stream?, arrival) do
-    ids = stream_ids(arrival)
-    request = pipeline_request_for(state, decoded, end_stream?, ids)
+  defp start_decision(state, sid, decoded, end_stream?, arrival, request, opts) do
     tenant_id = state.tenant_id
-    opts = pipeline_opts(state, ids)
     token = make_ref()
     codec = self()
     context = task_context()

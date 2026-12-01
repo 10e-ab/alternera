@@ -147,8 +147,13 @@ response side.
 [[h2-pending-decision]]
 On HTTP/2 the first stage, the request-phase decision
 (`PipelineHook.decide/4`), does not run in the codec's event loop, which
-serves every stream of the connection: `dispatch_admitted_stream/5`
-starts it in a task (`start_decision/5`, under one of the phase task
+serves every stream of the connection, unless it can run no step:
+`dispatch_admitted_stream/5` first asks for the decision without steps
+(`H2HolderCodec.decide_without_steps/4`, `PipelineHook.decide_without_steps/4`,
+<<pipeline-time>>), which answers in the loop for a stream to a host no
+pipeline names and with no deferred caller limits check; such a decision
+is a few ETS reads and cannot wait. For any other stream it
+starts the decision in a task (`start_decision/5`, under one of the phase task
 supervisors, `PhaseTask.supervisor/0`, unlinked and monitored, answering
 by stream id and a token as the auth renewal does) and goes on to the
 next frame. A task that dies before it answers (a step's timeout killed it,
@@ -3036,6 +3041,13 @@ A request to a host no pipeline names runs no step, so there is nothing a
 task would be stopped for, and it is most of a forward proxy's traffic:
 starting the task, copying the request into it and the decision back,
 and its exit cost more than the decision. Only `:steps` starts the task.
+A task that runs a phase, and the unlinked task that builds a recorded
+row (`Proxy.RecordingTasks.start/1`), first sets its `min_heap_size` to
+4,096 words (`PhaseTask.roomy_heap/0`): from the VM's 233 words it grew
+its heap a step at a time, copying what was live at each, and a load run
+with a headers pipeline made 18.5 garbage collections a request, 12.0
+with the room. The connection and codec processes keep the default,
+since they would hold the room for as long as the connection lasts.
 The codecs' tasks have supervisors of their own, one `Task.Supervisor`
 per scheduler under the `PartitionSupervisor`
 `Proxy.Streaming.PhaseTask.Supervisors`, picked by the calling process's

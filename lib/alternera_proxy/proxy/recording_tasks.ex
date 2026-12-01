@@ -43,6 +43,8 @@ defmodule AlterneraProxy.Proxy.RecordingTasks do
   than hanging, so the symptom is visible instead of silent.
   """
 
+  alias AlterneraProxy.Proxy.Streaming.PhaseTask
+
   @table :recording_tasks_in_flight
 
   # Long enough that a writer mid-`insert_with_retry` (5 attempts, 1.6s of
@@ -89,6 +91,9 @@ defmodule AlterneraProxy.Proxy.RecordingTasks do
     # process, so the chain it captures is the same one the old direct
     # `Task.start/1` captured.
     Task.start(fn ->
+      # Room for the row it builds (`PhaseTask.roomy_heap/0`).
+      PhaseTask.roomy_heap()
+
       try do
         fun.()
       after
