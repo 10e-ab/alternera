@@ -16,6 +16,12 @@ defmodule AlterneraProxy.Pipelines.Runner.Result do
     * `outcomes` — one per step the walk visited, in execution order, each
       keyed by the step's `id` and its `path` in the tree.
     * `exchange` — the exchange as the steps left it (`Runner.exchange/1`).
+    * `header_names` — the lower-case form of each header name of `message`
+      that is not in lower case, `lower => name as spelled`
+      (`Plugin.Location.header_names/1`): the names a step wrote, each
+      lower-cased once when the step was prepared. A door takes a name's
+      lower-case form from here instead of lower-casing it again, and
+      sends the name as the step spelled it.
   """
 
   defstruct status: :cont,
@@ -26,7 +32,8 @@ defmodule AlterneraProxy.Pipelines.Runner.Result do
             error: nil,
             directives: %{},
             outcomes: [],
-            exchange: nil
+            exchange: nil,
+            header_names: %{}
 
   @type answer :: %{
           required(:status) => 100..599,
@@ -45,7 +52,8 @@ defmodule AlterneraProxy.Pipelines.Runner.Result do
           error: AlterneraProxy.Pipelines.Runner.Error.t() | nil,
           directives: map(),
           outcomes: [map()],
-          exchange: map() | nil
+          exchange: map() | nil,
+          header_names: %{optional(String.t()) => String.t()}
         }
 
   @doc "Whether the walk ended the exchange's steps (an answer or an uncaught error)."

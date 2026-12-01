@@ -90,20 +90,31 @@ defmodule AlterneraProxy.Proxy.Streaming.ResponsePipelineTransforms do
   # `status` is the response's status: the steps read it (a
   # `response_status` condition, the `response_status` location) and may
   # write it; `status/2` reads the one to send from the exchange.
-  @spec apply_recorded(h1_headers(), [map()], PipelineHook.exchange(), integer() | nil) ::
+  #
+  # `opts`: `lower_names: true` when every name of `h1_headers` is lower
+  # case already (a parsed head's list, HTTP/2's), so none is lower-cased
+  # here; a list in any case (a mock's headers) leaves it out.
+  # `step_spelling: true` sends a header a step added as the step spelled
+  # it (an HTTP/1.1 head); without it the name goes lower case, as an
+  # HTTP/2 head must carry it.
+  @spec apply_recorded(h1_headers(), [map()], PipelineHook.exchange(), integer() | nil, keyword()) ::
           {h1_headers(), %{optional(term()) => [map()]}, PipelineHook.exchange()}
-  def apply_recorded(h1_headers, applied_pipelines, exchange, status \\ nil)
+  def apply_recorded(h1_headers, applied_pipelines, exchange, status \\ nil, opts \\ [])
 
-  def apply_recorded(h1_headers, applied_pipelines, exchange, _status)
+  def apply_recorded(h1_headers, applied_pipelines, exchange, _status, _opts)
       when applied_pipelines == [],
       do: {h1_headers, %{}, exchange}
 
-  def apply_recorded(h1_headers, applied_pipelines, exchange, status)
+  def apply_recorded(h1_headers, applied_pipelines, exchange, status, opts)
       when is_list(applied_pipelines) do
+    lower? = Keyword.get(opts, :lower_names, false)
+
     cond do
       PipelineHook.needs_phase?(applied_pipelines, :response) ->
         started = System.monotonic_time(:microsecond)
-        {headers, outcomes, exchange} = run(h1_headers, applied_pipelines, exchange, status)
+
+        {headers, outcomes, exchange} =
+          run(h1_headers, applied_pipelines, exchange, status, opts)
 
         # What the phase cost the door, the steps and the header views
         # around them (`Pipelines.Runner.charge_phase/3`).
@@ -115,7 +126,7 @@ defmodule AlterneraProxy.Proxy.Streaming.ResponsePipelineTransforms do
          )}
 
       PipelineHook.uses_exchange?(applied_pipelines) ->
-        {_pairs, orig_map} = header_views(h1_headers)
+        {_triples, orig_map} = header_views(h1_headers, lower?)
 
         {h1_headers, %{},
          %{exchange | response: %{headers: orig_map, status: status, body: <<>>}}}
@@ -125,18 +136,24 @@ defmodule AlterneraProxy.Proxy.Streaming.ResponsePipelineTransforms do
     end
   end
 
-  # Pairs with stringified values, plus a first-wins downcased-key scalar
-  # map — the only view the transformer can consume.
-  defp header_views(h1_headers) do
-    orig_pairs =
-      Enum.map(h1_headers, fn {k, v} -> {to_string(k), header_value_to_string(v)} end)
-
-    orig_map =
-      Enum.reduce(orig_pairs, %{}, fn {k, v}, acc ->
-        Map.put_new(acc, HeaderUtils.downcase(k), v)
+  # `{name, lower-case name, value}` for each header, values stringified,
+  # plus a first-wins scalar map by lower-case name, the only view the
+  # transformer can consume. A list whose names are lower case already
+  # (`lower?`: a parsed head's, HTTP/2's) is taken as it is; another (a
+  # mock's headers, spelled as written) has each name lower-cased here
+  # once, and the walk in `run/5` reuses it.
+  defp header_views(h1_headers, lower?) do
+    triples =
+      Enum.map(h1_headers, fn {k, v} ->
+        name = to_string(k)
+        lower = if lower?, do: name, else: HeaderUtils.downcase(name)
+        {name, lower, header_value_to_string(v)}
       end)
 
-    {orig_pairs, orig_map}
+    orig_map =
+      Enum.reduce(triples, %{}, fn {_name, lower, v}, acc -> Map.put_new(acc, lower, v) end)
+
+    {triples, orig_map}
   end
 
   @doc """
@@ -147,41 +164,23 @@ defmodule AlterneraProxy.Proxy.Streaming.ResponsePipelineTransforms do
   def status(%{response: %{status: written}}, _status) when is_integer(written), do: written
   def status(_exchange, status), do: status
 
-  defp run(h1_headers, applied_pipelines, exchange, status) do
-    {orig_pairs, orig_map} = header_views(h1_headers)
+  defp run(h1_headers, applied_pipelines, exchange, status, opts) do
+    {orig_triples, orig_map} = header_views(h1_headers, Keyword.get(opts, :lower_names, false))
 
     # The body is not in memory in the head phase.
     response_map = %{headers: orig_map, status: status, body: <<>>}
 
-    {transformed, outcomes, exchange} =
-      try do
-        %{message: transformed, outcomes: per_pipeline, exchange: exchange} =
-          PipelineHook.run_response(applied_pipelines, response_map, exchange)
+    {transformed, outcomes, exchange, names} =
+      run_steps(applied_pipelines, response_map, exchange)
 
-        outcomes =
-          applied_pipelines
-          |> Enum.zip(per_pipeline)
-          |> Enum.reject(fn {_pipeline, outs} -> outs == [] end)
-          |> Map.new(fn {pipeline, outs} -> {PipelineHook.key(pipeline), outs} end)
-
-        {transformed, outcomes, exchange}
-      rescue
-        e ->
-          Logger.warning(
-            "[ResponsePipelineTransforms] response transformation error: " <>
-              Exception.format(:error, e, __STACKTRACE__)
-          )
-
-          {response_map, %{}, exchange}
-      end
+    {tmap, spelled} = written_map(transformed.headers || %{}, orig_map, names)
 
     tmap =
-      (transformed.headers || %{})
-      |> Enum.reduce(%{}, fn {k, v}, acc ->
-        Map.put(acc, HeaderUtils.downcase(to_string(k)), header_value_to_string(v))
-      end)
+      tmap
       |> pin_framing_headers(orig_map)
       |> unstamp_written(orig_map)
+
+    spelled = if Keyword.get(opts, :step_spelling, false), do: spelled, else: %{}
 
     # Keys the transform added or whose value it changed (vs the first-wins
     # `orig_map` value).
@@ -199,9 +198,7 @@ defmodule AlterneraProxy.Proxy.Streaming.ResponsePipelineTransforms do
     # one, breaking session management. Removed keys drop all instances;
     # untouched keys pass through.
     {rebuilt, _applied} =
-      Enum.flat_map_reduce(orig_pairs, MapSet.new(), fn {k, v}, applied ->
-        dk = HeaderUtils.downcase(k)
-
+      Enum.flat_map_reduce(orig_triples, MapSet.new(), fn {k, dk, v}, applied ->
         cond do
           dk in removed_keys ->
             {[], applied}
@@ -214,9 +211,58 @@ defmodule AlterneraProxy.Proxy.Streaming.ResponsePipelineTransforms do
         end
       end)
 
-    added_pairs = Enum.map(added_keys, fn k -> {k, Map.fetch!(changed, k)} end)
+    # A header a step added goes out as the step spelled it, when the head
+    # keeps spellings (`step_spelling`).
+    added_pairs =
+      Enum.map(added_keys, fn k -> {Map.get(spelled, k, k), Map.fetch!(changed, k)} end)
+
     {rebuilt ++ added_pairs, outcomes, exchange}
   end
+
+  # The response steps, with their outcomes by pipeline and the runner's
+  # index of the spelled header names (`Result`'s `header_names`). A crash
+  # leaves the response as it was.
+  defp run_steps(applied_pipelines, response_map, exchange) do
+    %{message: transformed, outcomes: per_pipeline, exchange: exchange} =
+      result = PipelineHook.run_response(applied_pipelines, response_map, exchange)
+
+    outcomes =
+      applied_pipelines
+      |> Enum.zip(per_pipeline)
+      |> Enum.reject(fn {_pipeline, outs} -> outs == [] end)
+      |> Map.new(fn {pipeline, outs} -> {PipelineHook.key(pipeline), outs} end)
+
+    {transformed, outcomes, exchange, Map.get(result, :header_names) || %{}}
+  rescue
+    e ->
+      Logger.warning(
+        "[ResponsePipelineTransforms] response transformation error: " <>
+          Exception.format(:error, e, __STACKTRACE__)
+      )
+
+      {response_map, %{}, exchange, %{}}
+  end
+
+  # The steps hand back the map they were given, with their changes: a key
+  # of `orig_map` is lower case already and is taken as it is. A name a step
+  # wrote its own way has the lower-case form its location worked out when
+  # the step was prepared, in the runner's index (`names`); only a name from
+  # neither is lower-cased here. Returns the map by lower-case name and the
+  # steps' spelling of each name they wrote otherwise.
+  defp written_map(headers, orig_map, names) do
+    known = Map.new(names, fn {lower, name} -> {name, lower} end)
+
+    Enum.reduce(headers, {%{}, %{}}, fn {k, v}, {acc, spelled} ->
+      name = to_string(k)
+      lower = written_lower(name, orig_map, known)
+      spelled = if lower == name, do: spelled, else: Map.put_new(spelled, lower, name)
+      {Map.put(acc, lower, header_value_to_string(v)), spelled}
+    end)
+  end
+
+  defp written_lower(name, orig_map, _known) when is_map_key(orig_map, name), do: name
+  defp written_lower(name, _orig_map, known) when is_map_key(known, name), do: known[name]
+  defp written_lower(name, _orig_map, _known), do: HeaderUtils.downcase(name)
 
   # The body is relayed with the framing the upstream's head announced. A
   # step that changed, removed or added `Content-Length` or

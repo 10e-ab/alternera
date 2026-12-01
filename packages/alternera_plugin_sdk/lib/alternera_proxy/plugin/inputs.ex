@@ -423,7 +423,9 @@ defmodule AlterneraProxy.Plugin.Inputs do
     :ok
   end
 
-  # A part entry (`name: :any`) covers every location of its kind.
+  # A part entry (`name: :any`) covers every location of its kind; a header
+  # location is the same with or without its lower-case name
+  # (`Location.same?/2`).
   defp covers?(%{in: kind, name: :any}, %{in: kind}), do: true
-  defp covers?(declared, location), do: declared == location
+  defp covers?(declared, location), do: Location.same?(declared, location)
 end

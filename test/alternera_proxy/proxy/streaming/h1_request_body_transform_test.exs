@@ -380,6 +380,33 @@ defmodule AlterneraProxy.Proxy.Streaming.H1RequestBodyTransformTest do
                recorded.rewritten
     end
 
+    # The head is rebuilt twice, by the header step and then for the new
+    # body, each time from the spelling map `put_request_head/3` keeps on
+    # `parsed`: the upstream gets the client's names as the client wrote
+    # them, and the step's as the step wrote it.
+    test "a header step and a body rewrite keep every name's spelling", %{tenant: tenant} do
+      create_pipeline(tenant, [path_condition("/orders")], [
+        %{"type" => "headers", "set" => %{"X-Step-Added" => "yes"}},
+        body_op("append", %{"value" => " world"}),
+        @holds
+      ])
+
+      tenant = allow_transformations(tenant)
+
+      raw =
+        "POST /orders HTTP/1.1\r\nHost: {upstream}\r\nX-Mixed-Case: 1\r\n" <>
+          "Content-Length: 5\r\nConnection: close\r\n\r\nhello"
+
+      assert request(tenant, raw) == "upstream"
+
+      {head, body} = split(upstream_request())
+      assert body == "hello world"
+      assert head =~ "\r\nX-Mixed-Case: 1"
+      assert head =~ "\r\nX-Step-Added: yes"
+      assert head =~ "\r\nContent-Length: 11"
+      refute head =~ "x-mixed-case"
+    end
+
     # F46: the head phase records a body step as skipped; the body phase's
     # outcome replaces that placeholder, so the execution says it ran.
     test "a body step that ran is recorded with the body phase's outcome", %{tenant: tenant} do

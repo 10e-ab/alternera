@@ -148,7 +148,7 @@ defmodule AlterneraProxy.Plugins.Rewrite do
     for key <- ~w(add set modify remove),
         name <- names(Map.get(rewrite, key)),
         not framing?(name),
-        do: {:write, %{in: kind, name: name}}
+        do: {:write, Location.header(kind, name)}
   end
 
   defp places(_rewrite, "response"), do: []
@@ -200,7 +200,7 @@ defmodule AlterneraProxy.Plugins.Rewrite do
 
     result =
       Enum.reduce_while(indexed, {:ok, inputs}, fn {rewrite, index}, {:ok, inputs} ->
-        with {:ok, writes} <- rewrite_writes(rewrite, index, inputs, direction),
+        with {:ok, writes} <- writes(rewrite, index, inputs, direction, opts),
              {:ok, inputs} <- scratch(inputs, writes) do
           {:cont, {:ok, inputs}}
         else
@@ -220,8 +220,69 @@ defmodule AlterneraProxy.Plugins.Rewrite do
   # as skipped; the door once kept the upstream's in silence.
   # Once, when the step is prepared: the rewrites with their places, and
   # the summary every run gives (the framing headers it leaves out).
-  defp prepared(opts, indexed),
-    do: Map.merge(opts, %{indexed: indexed, summary: framing_skipped(indexed)})
+  defp prepared(opts, indexed) do
+    Map.merge(opts, %{
+      indexed: indexed,
+      summary: framing_skipped(indexed),
+      header_places: header_places(indexed, opts.direction)
+    })
+  end
+
+  # Each header rewrite's places, by its index: `{key, name, location}` in
+  # the order the writes are made (add, set, remove, modify), the framing
+  # headers left out. Built here, when the step is prepared, so each
+  # header location carries its lower-case name (`Location.header/2`) and
+  # no run lower-cases a name again.
+  defp header_places(indexed, direction) do
+    kind = if direction == :response, do: :response_headers, else: :request_headers
+
+    for {%{"type" => "headers"} = rewrite, index} <- indexed, into: %{} do
+      places =
+        for key <- ~w(add set remove modify),
+            name <- header_names(rewrite, key),
+            location = Location.header(kind, name),
+            not framing_location?(location),
+            do: {key, name, location}
+
+      {index, places}
+    end
+  end
+
+  defp header_names(rewrite, "remove"), do: rewrite |> Map.get("remove") |> names()
+
+  defp header_names(rewrite, key) do
+    case Map.get(rewrite, key) do
+      %{} = values -> values |> Map.keys() |> Enum.map(&to_string/1)
+      _none -> []
+    end
+  end
+
+  defp framing_location?(%{lower: lower}), do: lower in @framing_headers
+
+  # A prepared step's header rewrite uses the places built for it; a step
+  # prepared before `header_places` existed builds them on the run.
+  defp writes(%{"type" => "headers"} = rewrite, index, inputs, direction, opts) do
+    places =
+      case opts do
+        %{header_places: %{^index => places}} ->
+          places
+
+        _unprepared ->
+          Map.get(header_places([{rewrite, index}], String.to_existing_atom(direction)), index)
+      end
+
+    value = &Inputs.resolve(inputs, ["rewrites", index, &1, &2])
+
+    {:ok,
+     Enum.map(places, fn
+       {"remove", _name, location} -> {location, :remove}
+       {"modify", name, location} -> {location, {:put_if_present, value.("modify", name)}}
+       {key, name, location} -> {location, value.(key, name)}
+     end)}
+  end
+
+  defp writes(rewrite, index, inputs, direction, _opts),
+    do: rewrite_writes(rewrite, index, inputs, direction)
 
   defp framing_skipped(indexed) do
     skipped =
@@ -235,9 +296,10 @@ defmodule AlterneraProxy.Plugins.Rewrite do
     if skipped == [], do: %{}, else: %{skipped: skipped}
   end
 
-  # The length rules out nearly every other name without a downcase.
+  # The length rules out nearly every other name without a downcase, and a
+  # name already in lower case is matched as it is.
   defp framing?(name) when byte_size(name) in [14, 17],
-    do: String.downcase(name) in @framing_headers
+    do: name in @framing_headers or String.downcase(name) in @framing_headers
 
   defp framing?(_name), do: false
 
@@ -250,18 +312,8 @@ defmodule AlterneraProxy.Plugins.Rewrite do
     end)
   end
 
-  # The writes of one rewrite, `{location, value | op}` (`Location.write/3`).
-  defp rewrite_writes(%{"type" => "headers"} = rewrite, index, inputs, direction) do
-    kind = if direction == "response", do: :response_headers, else: :request_headers
-    value = &Inputs.resolve(inputs, ["rewrites", index, &1, &2])
-
-    {:ok,
-     named(rewrite, "add", &{%{in: kind, name: &1}, value.("add", &1)}) ++
-       named(rewrite, "set", &{%{in: kind, name: &1}, value.("set", &1)}) ++
-       removed(rewrite, &{%{in: kind, name: &1}, :remove}) ++
-       named(rewrite, "modify", &{%{in: kind, name: &1}, {:put_if_present, value.("modify", &1)}})}
-  end
-
+  # The writes of one rewrite, `{location, value | op}` (`Location.write/3`);
+  # a header rewrite's are `writes/5`'s.
   defp rewrite_writes(%{"type" => "query"} = rewrite, index, inputs, _direction) do
     value = &Inputs.resolve(inputs, ["rewrites", index, &1, &2])
 

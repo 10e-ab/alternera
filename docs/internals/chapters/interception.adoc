@@ -962,7 +962,7 @@ What a pipeline step writes ends up in the head of a request on a pooled
 upstream connection, so three things are held to the grammar of that head.
 On HTTP/1.1 `H1PoolForwarder.pipeline_request_to_h1_parsed/3` rebuilds the
 head and applies them. Every rebuild of the request head goes through
-`put_request_head/3`: the decoded header list stays in lower case, as
+`put_request_head/4`: the decoded header list stays in lower case, as
 `Http1Head.parse_headers/1` made it, so the readers after it match a name
 without folding it, and the head sent upstream names a header the client
 sent as the client wrote it and one a step added as the step wrote it.
@@ -3810,7 +3810,7 @@ scrubs it from H2 requests and as hop-by-hop on the bridges. In a trailer
 section it is dropped as hop-by-hop on the H2 paths and refused on the
 H1 -> H1 path, which replays raw bytes (`H1Grammar.forbidden_trailer_fields/0`).
 A step that sets it has no effect: the H1 door drops it again in
-`put_request_head/3`, with a warning, because the early scrub ran before any
+`put_request_head/4`, with a warning, because the early scrub ran before any
 step, and the H2 scrub and the bridges run after the transforms.
 `run_request/2` fails a pipeline whose exchange starts at the cap with
 `depth_exceeded` before any step (`walk_request/2`), so a call that comes
@@ -4697,7 +4697,7 @@ The exchange is carried as follows:
   lower case on HTTP/2 (`lowercase_names: true`). The request side
   rebuilds the held head (`H1PoolForwarder.put_request_head_changes/2`,
   whose head names a header the client sent as the client wrote it,
-  `put_request_head/3`; the H2 request headers before the stream opens)
+  `put_request_head/4`; the H2 request headers before the stream opens)
   and keeps the original request; the response side changes the head it sends and the recorded
   headers (`Recording.put_response_header_changes/2`) and keeps the
   original response.
@@ -9556,10 +9556,10 @@ the returned ones, and the recorder stores them in
 changed the response head. The status is not kept, because no step
 changes it. `MaskApiResults` masks its headers on API reads.
 `H1Connection` hands the H1 pool forwarder the upstream's header list with
-names lower-cased; `recv_phase/4` keeps a map of the names as the raw head
-spells them (`response_header_case_map/1`), and both the recorded response
-headers and `original_response` take each name the upstream sent back from
-it (`restore_response_header_case/2`). A header a step added keeps the
+names lower-cased, and with it the map of the names as the upstream spelled
+them that the same parse built (its `response_header_case`); both the
+recorded response headers and `original_response` take each name the
+upstream sent back from it (`restore_response_header_case/2`). A header a step added keeps the
 transformer's lower-cased name. HTTP/2 names are lower-case by spec.
 
 [[streaming-steps]]

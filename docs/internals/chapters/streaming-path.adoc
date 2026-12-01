@@ -225,22 +225,47 @@ A head's names are lower-cased once, where it is parsed
 that list (`parsed.headers`, an upstream's response headers) is the
 lower-cased form every later reader matches on, with its names as they
 are. The spelling is kept beside it and never changed: the request's raw
-`headers_block` is what the upstream is sent, the response's
-`response_header_case` (lower-cased name to the name as the upstream
-wrote it, `H1PoolForwarder.response_header_case_map/1`) gives a changed
-response head its spelling back (`restore_response_header_case/2`), and a
-header a step sets goes out as the step spelled it. Code that reads a name
-spelled either way (a line of the raw block, a recorded head, a step's
-headers) compares it with `AlterneraProxy.HeaderUtils.lower?/2`,
-`lower_in?/2` or `lower_among/2`: the sizes are compared first, and a
-name that is lower case already is not lower-cased. Before, each helper
-that looked for one header lower-cased every name of the head, with
+`headers_block` is what the upstream is sent, and a header a step sets
+goes out as the step spelled it. The same parse builds each head's
+spelling map, lower-cased name to the name as it was sent
+(`Http1Head.parse_header_lines_with_case/1`): the request's is
+`parsed.request_header_case`, which `put_request_head/4` keeps in step
+with the block it rebuilds, and gives a rebuilt request head the client's
+spelling; the response's is kept on the upstream connection
+(`H1Connection`'s `response_header_case`) and gives a changed response
+head the upstream's spelling back (`restore_response_header_case/2`). The
+recording takes each name's lower-case form from the parse too: an
+HTTP/1.1 request's list is the parser's (`request_names_lower?`), and a
+response's names come with the parse's map
+(`Recording.put_response_names/2`), so the recorder lower-cases only a
+name a step or the door wrote. Code that reads a name spelled either way
+(a line of the raw block, a recorded head, a step's headers) compares it
+with `AlterneraProxy.HeaderUtils.lower?/2`, `lower_in?/2` or
+`lower_among/2`: the sizes are compared first, then the bytes one at a
+time with ASCII case folded, stopping at the first that differs, and no
+name is lower-cased; only a name with a byte past 127 is.
+A step's header names are lower-cased once too, when the step is
+prepared: its header locations carry the lower-case form
+(`Plugin.Location.header/2`), the runner keeps the head's index of
+spelled names across the steps, the pipelines and the phases, and hands
+it to the door with the result (`Runner.Result`'s `header_names`; the
+request's in its `pipeline_state`). `put_request_head/4` and
+`ResponsePipelineTransforms` take a step's name's lower-case form from
+it, and the recorder gets the response steps' names with the upstream's
+(`response_names/1`). `ResponsePipelineTransforms` takes the door's
+parsed list as it is (`lower_names: true`) and lower-cases the names of
+another list (a mock's) once. On the HTTP/1.1 door (`step_spelling:
+true`) a header a response step added goes out as the step spelled it;
+an HTTP/2 head carries it lower case. `restore_response_header_case/2` sends a
+name the upstream did not send as it stands. Before, each helper that
+looked for one header lower-cased every name of the head, with
 `String.downcase/1`, a code point at a time: about 300 lower-casings per
-request with no pipeline, some 5,000 calls. What remains is about 65: the
-two parses, the recording's map of each head (built over the spelling
-recorded), the response's spelling map and the names a comparison finds
-in another case. `test/alternera_proxy/proxy/header_name_case_test.exs`
-reads the proxy's sources and fails on a comparison of a lower-casing.
+request with no pipeline, some 5,000 calls. Now the names are
+lower-cased by the two parses alone, 18 calls a request, with or without
+a pipeline (about 160 on a headers pipeline before); about 6 more
+lower-case content-type values.
+`test/alternera_proxy/proxy/header_name_case_test.exs` reads the proxy's
+sources and fails on a comparison of a lower-casing.
 
 The outbound protocol is decided by two facts: the upstream scheme, and
 whether this exchange bridges. Bridging is on when the tenant sets

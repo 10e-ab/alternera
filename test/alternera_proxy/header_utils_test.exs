@@ -202,6 +202,36 @@ defmodule AlterneraProxy.HeaderUtilsTest do
       end
     end
 
+    # The comparison walks the two texts a byte at a time and hands a
+    # differing byte past 127 to `downcase/1`; on texts of one size its
+    # answer is a downcase and a comparison, multi-byte letters included.
+    test "agree with a downcase and a comparison on generated text of one size" do
+      :rand.seed(:exsss, {7, 8, 9})
+      bytes = Enum.concat([?a..?d, ?A..?D, [?-, 0xC3, 0x85, 0xA5, 255]])
+
+      for _ <- 1..20_000 do
+        length = :rand.uniform(8) - 1
+        a = for _ <- 1..length//1, into: <<>>, do: <<Enum.random(bytes)>>
+        b = for _ <- 1..length//1, into: <<>>, do: <<Enum.random(bytes)>>
+        lower_b = String.downcase(b)
+
+        if byte_size(lower_b) == byte_size(a) do
+          assert HeaderUtils.lower?(a, lower_b) == (String.downcase(a) == lower_b)
+        end
+
+        found = HeaderUtils.get_header_case_insensitive([{a, "v"}], b)
+        assert found == "v" == (String.downcase(a) == String.downcase(b))
+      end
+    end
+
+    test "get_header_case_insensitive/2 finds a name asked in any case" do
+      assert HeaderUtils.get_header_case_insensitive(%{"Content-Type" => "a"}, "CONTENT-type") ==
+               "a"
+
+      assert HeaderUtils.get_header_case_insensitive([{"x-id", 1}], "X-Id") == "1"
+      assert HeaderUtils.get_header_case_insensitive(%{"x-ids" => "a"}, "x-id") == nil
+    end
+
     test "a name only a Unicode lower-casing brings to the text is not it" do
       # U+212A, the Kelvin sign, lower-cases to "k".
       refute HeaderUtils.lower?("\u212Aeep-alive", "keep-alive")

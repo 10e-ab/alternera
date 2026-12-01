@@ -93,11 +93,52 @@ defmodule AlterneraProxy.Proxy.Streaming.Http1Head do
   @spec parse_header_lines([binary()]) :: [{binary(), binary()}]
   def parse_header_lines(lines) do
     Enum.flat_map(lines, fn line ->
-      case :binary.split(line, HeaderUtils.colon()) do
-        [k, v] -> [{HeaderUtils.downcase(H1Grammar.trim_ows(k)), H1Grammar.trim_ows(v)}]
-        _ -> []
+      case header_line(line) do
+        {_name, lower, value} -> [{lower, value}]
+        nil -> []
       end
     end)
+  end
+
+  # One field line: `{name_as_sent, lower_case_name, value}`, both sides
+  # OWS-trimmed, or nil for a line without a colon. The one place a line is
+  # cut and its name lower-cased, for both parses.
+  defp header_line(line) do
+    case :binary.split(line, HeaderUtils.colon()) do
+      [k, v] ->
+        name = H1Grammar.trim_ows(k)
+        {name, HeaderUtils.downcase(name), H1Grammar.trim_ows(v)}
+
+      _ ->
+        nil
+    end
+  end
+
+  @doc """
+  `parse_header_lines/1`, and the head's spelling map from the same pass:
+  `%{lower_case_name => name_as_sent}`, the first spelling winning when a
+  name comes more than once.
+
+  A head that is sent on, or recorded, in its own spelling needs this map,
+  and building it here is what keeps the lower-casing to one: the map takes
+  each name's lower-case form from the parse instead of lower-casing the raw
+  block's names a second time.
+  """
+  @spec parse_header_lines_with_case([binary()]) ::
+          {[{binary(), binary()}], %{optional(binary()) => binary()}}
+  def parse_header_lines_with_case(lines) do
+    {headers, case_map} =
+      Enum.reduce(lines, {[], %{}}, fn line, {headers, case_map} ->
+        case header_line(line) do
+          {name, lower, value} ->
+            {[{lower, value} | headers], Map.put_new(case_map, lower, name)}
+
+          nil ->
+            {headers, case_map}
+        end
+      end)
+
+    {Enum.reverse(headers), case_map}
   end
 
   @doc """

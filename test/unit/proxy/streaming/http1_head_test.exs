@@ -55,6 +55,21 @@ defmodule AlterneraProxy.Proxy.Streaming.Http1HeadTest do
     end
   end
 
+  describe "parse_header_lines_with_case/1" do
+    test "gives parse_header_lines/1's list and each name's spelling, first one winning" do
+      lines = ["Content-Type: a", "garbage", "X-Dup: 1", "x-DUP: 2", "accept: */*"]
+
+      assert {headers, case_map} = Http1Head.parse_header_lines_with_case(lines)
+      assert headers == Http1Head.parse_header_lines(lines)
+
+      assert case_map == %{
+               "content-type" => "Content-Type",
+               "x-dup" => "X-Dup",
+               "accept" => "accept"
+             }
+    end
+  end
+
   describe "http_versioned_request_line?/1" do
     test "requires the version token" do
       assert Http1Head.http_versioned_request_line?("GET /x HTTP/1.1")

@@ -152,9 +152,10 @@ defmodule AlterneraProxy.HeaderUtils do
 
   @doc """
   Whether `text`, in any case, is `lower`, which the caller gives in lower
-  case: `downcase(text) == lower`, asked without lower-casing `text` unless
-  the two are the same size and differ, so a text already in lower case is
-  never lower-cased here.
+  case: `downcase(text) == lower`, asked without lower-casing `text`. The
+  sizes are compared first, then the bytes one at a time with `A` to `Z`
+  folded, stopping at the first that differs; only a text with a byte past
+  127 is lower-cased whole, to give `downcase/1`'s answer.
 
   This is how a header name, or a value such as `keep-alive`, is compared
   wherever the text may be spelled as a client or a step wrote it (a raw
@@ -169,34 +170,55 @@ defmodule AlterneraProxy.HeaderUtils do
   """
   @spec lower?(binary(), binary()) :: boolean()
   def lower?(text, lower) when is_binary(text) and is_binary(lower),
-    do: byte_size(text) == byte_size(lower) and (text == lower or downcase(text) == lower)
+    do: byte_size(text) == byte_size(lower) and same_name?(text, lower)
 
   @doc """
   Whether `text`, in any case, is one of `lowers`, each given in lower
   case: `downcase(text) in lowers`, with `lower?/2`'s size test first.
   """
   @spec lower_in?(binary(), Enumerable.t()) :: boolean()
-  def lower_in?(text, lowers) when is_binary(text) do
-    size = byte_size(text)
-
-    Enum.any?(lowers, &(byte_size(&1) == size)) and
-      (text in lowers or downcase(text) in lowers)
-  end
+  def lower_in?(text, lowers) when is_binary(text), do: Enum.any?(lowers, &lower?(text, &1))
 
   @doc """
   `text` lower-cased when that is one of `lowers`, else nil: for a `case`
-  over the few names a caller tells apart, which lower-cases a name only
-  when its size is one of theirs (`lower_in?/2`).
+  over the few names a caller tells apart (`lower?/2` against each).
   """
   @spec lower_among(binary(), [binary()]) :: binary() | nil
-  def lower_among(text, lowers) when is_binary(text) do
-    size = byte_size(text)
+  def lower_among(text, lowers) when is_binary(text), do: Enum.find(lowers, &lower?(text, &1))
 
-    if Enum.any?(lowers, &(byte_size(&1) == size)) do
-      lower = if text in lowers, do: text, else: downcase(text)
-      if lower in lowers, do: lower
+  # Two texts of one size, equal when lower-cased, asked without
+  # lower-casing either: a byte at a time, A to Z folded, stopping at the
+  # first that differs, which for two different header names is nearly
+  # always the first or second. The walk decides only over ASCII: a byte
+  # past 127 sends the whole of both texts to `downcase/1` (a character's
+  # case, or a broken sequence's, is not a byte's), so the answer is always
+  # `downcase(a) == lower` for `same_name?/2`, whose second text is lower case
+  # already, and `downcase(a) == downcase(b)` for `same_name_any_case?/2`.
+  defp same_name?(text, lower) do
+    case fold_equal(text, lower, :first) do
+      :wide -> downcase(text) == lower
+      equal? -> equal?
     end
   end
+
+  defp same_name_any_case?(a, b) do
+    case fold_equal(a, b, :both) do
+      :wide -> downcase(a) == downcase(b)
+      equal? -> equal?
+    end
+  end
+
+  defp fold_equal(<<x, a::binary>>, <<y, b::binary>>, fold) when x < 128 and y < 128 do
+    cond do
+      x == y -> fold_equal(a, b, fold)
+      fold == :first and lower(x) == y -> fold_equal(a, b, fold)
+      fold == :both and lower(x) == lower(y) -> fold_equal(a, b, fold)
+      true -> false
+    end
+  end
+
+  defp fold_equal(<<>>, <<>>, _fold), do: true
+  defp fold_equal(_a, _b, _fold), do: :wide
 
   @doc """
   Looks up a header value by name, case-insensitively.
@@ -210,10 +232,8 @@ defmodule AlterneraProxy.HeaderUtils do
   def get_header_case_insensitive(nil, _name), do: nil
 
   def get_header_case_insensitive(headers, name) when is_map(headers) or is_list(headers) do
-    downcased = downcase(name)
-
     Enum.find_value(headers, fn {k, v} ->
-      if lower?(to_string(k), downcased), do: to_string(v)
+      if same_spelling_of?(to_string(k), name), do: to_string(v)
     end)
   end
 
@@ -236,13 +256,15 @@ defmodule AlterneraProxy.HeaderUtils do
   def put_header_case_insensitive(nil, name, value), do: %{name => value}
 
   def put_header_case_insensitive(headers, name, value) when is_map(headers) do
-    downcased = downcase(name)
-
     existing =
-      for {key, _value} <- headers, lower?(to_string(key), downcased), do: key
+      for {key, _value} <- headers, same_spelling_of?(to_string(key), name), do: key
 
     headers
     |> Map.drop(existing)
     |> Map.put(List.first(existing) || name, value)
   end
+
+  # Two names, either in any case, the same when lower-cased: sizes first,
+  # then `same_name_any_case?/2`, so neither is lower-cased.
+  defp same_spelling_of?(a, b), do: byte_size(a) == byte_size(b) and same_name_any_case?(a, b)
 end

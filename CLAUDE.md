@@ -183,12 +183,24 @@ DO NOT:
   matching, rules and comparison only.
 * A name spelled either way (a line of the raw block, a recorded head, a
   step's headers) is compared with `AlterneraProxy.HeaderUtils.lower?/2`,
-  `lower_in?/2` or `lower_among/2`: they test the size first and lower-case
-  nothing for a name that is lower case already. **Never** write
+  `lower_in?/2` or `lower_among/2`: they test the size first, then fold
+  ASCII case byte by byte, and lower-case nothing. **Never** write
   `String.downcase(name) == "host"` or `String.downcase(name) in names` in a
   loop over a head: that lower-cases every header to find one, and a request
   was lower-cased about 300 times that way.
   `test/alternera_proxy/proxy/header_name_case_test.exs` fails on it.
+* A step's header names are lower-cased **once, when the step is
+  prepared**: a header location from `Plugin.Location.parse/1` or
+  `Plugin.Location.header/2` carries `:lower`, and the runner keeps an
+  index of the names steps spelled, which reaches the doors three ways:
+  the request's `pipeline_state.header_names` (the H1 request rebuild),
+  the exchange's `request_header_names`/`response_header_names` (the next
+  phase, the recorder) and `Runner.Result`'s `header_names` (the response
+  transforms); `docs/internals/chapters/streaming-path.adoc` has the
+  detail. A plugin that builds header locations itself builds them with
+  `Location.header/2` in `init/1`/`load/1` (a constant name: a literal
+  `lower:`), **never** per call; compare locations with
+  `Location.same?/2`, not `==`.
 
 ## ⚠️ CRITICAL: Error Logging Requirements ⚠️
 

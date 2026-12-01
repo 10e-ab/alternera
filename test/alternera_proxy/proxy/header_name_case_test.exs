@@ -19,7 +19,8 @@ defmodule AlterneraProxy.Proxy.HeaderNameCaseTest do
     "lib/alternera_proxy/proxy/**/*.ex",
     "lib/alternera_proxy/body_storage.ex",
     "lib/alternera_proxy/assistant_traffic.ex",
-    "lib/alternera_proxy/http_utils.ex"
+    "lib/alternera_proxy/http_utils.ex",
+    "lib/alternera_proxy/pipelines/runner.ex"
   ]
 
   @comparison ~r/downcase(_ascii)?\(.*\)\s*(==|!=|in)\s|(==|!=)\s*(HeaderUtils|String)\.downcase\(/

@@ -1722,9 +1722,8 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
   def trailers_to_map(trailers) when is_list(trailers) do
     Enum.reduce(trailers, %{}, fn {k, v}, acc ->
       k = to_string(k)
-      lower = HeaderUtils.downcase(k)
 
-      case Enum.find(Map.keys(acc), fn ek -> HeaderUtils.lower?(ek, lower) end) do
+      case same_name_key(acc, k) do
         nil -> Map.put(acc, k, to_string(v))
         existing -> Map.update!(acc, existing, fn cur -> "#{cur}, #{v}" end)
       end
@@ -1732,6 +1731,30 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
   end
 
   def trailers_to_map(_), do: %{}
+
+  # The key of `map` that names the same field as `name`, or nil. The names
+  # come in either case: the parse's lower-cased list, HTTP/2's, or a
+  # pipeline answer's own. Compared size first, like `HeaderUtils.lower?/2`:
+  # the same spelling is found as it is, and `name` is lower-cased once,
+  # only when a key of its own size is there, so a list of distinct names
+  # lower-cases nothing. A trailer section holds a handful of fields, so
+  # the keys are searched rather than indexed.
+  defp same_name_key(map, name) do
+    if is_map_key(map, name) do
+      name
+    else
+      size = byte_size(name)
+
+      case Enum.filter(Map.keys(map), &(byte_size(&1) == size)) do
+        [] ->
+          nil
+
+        same_size ->
+          lower = HeaderUtils.downcase(name)
+          Enum.find(same_size, &HeaderUtils.lower?(&1, lower))
+      end
+    end
+  end
 
   defp format_error_body(error_reason) do
     formatted_reason = format_error_reason(error_reason)

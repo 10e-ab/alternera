@@ -349,9 +349,15 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
     end
   end
 
+  # The renewal hands back the list an Authorize step wrote, which may spell
+  # a name its own way: `parsed.headers` holds the names lower case, as
+  # every reader of it expects, and the block keeps the client's spelling.
   defp renewed_parsed(parsed, headers, block, directive) do
+    lower =
+      Enum.map(headers, fn {name, value} -> {HeaderUtils.downcase(to_string(name)), value} end)
+
     parsed
-    |> Map.merge(%{headers: headers, headers_block: block})
+    |> Map.merge(%{headers: lower, headers_block: block})
     |> put_renewal(:renewed)
     |> Map.update!(:metadata, fn meta ->
       %{meta | directives: Map.merge(meta.directives, directive)}

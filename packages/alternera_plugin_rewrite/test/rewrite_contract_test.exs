@@ -47,8 +47,10 @@ defmodule AlterneraProxy.Plugins.RewriteContractTest do
       })
 
     assert {:cont, _request, %{writes: writes}} = PluginTest.run_step(step, :request, @request)
-    assert {%{in: :request_headers, name: "X-Env"}, "staging"} in writes
-    assert {%{in: :request_headers, name: "X-Old"}, :remove} in writes
+    # Each header location carries its lower-case name, worked out when
+    # the step was prepared.
+    assert {%{in: :request_headers, name: "X-Env", lower: "x-env"}, "staging"} in writes
+    assert {%{in: :request_headers, name: "X-Old", lower: "x-old"}, :remove} in writes
   end
 
   test "a path rewrite writes the URL's path from the one it reads" do

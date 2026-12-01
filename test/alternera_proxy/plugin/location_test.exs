@@ -32,7 +32,7 @@ defmodule AlterneraProxy.Plugin.LocationTest do
                {:ok, %{in: :query, name: "page"}}
 
       assert Location.parse(%{"in" => "request_headers", "name" => " X-User-Id "}) ==
-               {:ok, %{in: :request_headers, name: "X-User-Id"}}
+               {:ok, %{in: :request_headers, name: "X-User-Id", lower: "x-user-id"}}
 
       assert Location.parse(%{"in" => "response_body"}) ==
                {:ok, %{in: :response_body, path: nil}}
@@ -131,6 +131,44 @@ defmodule AlterneraProxy.Plugin.LocationTest do
              "response body at a.0"
 
     assert Location.describe(parse!(%{"in" => "vars", "name" => "v"})) == "variable v"
+  end
+
+  # A step's header names are lower-cased once, when it is prepared.
+  describe "a header location's lower-case name" do
+    test "header/2 and parse/1 work it out; same?/2 leaves it out" do
+      built = Location.header(:response_headers, "X-Trace")
+      assert built == %{in: :response_headers, name: "X-Trace", lower: "x-trace"}
+      assert parse!(%{"in" => "response_headers", "name" => "X-Trace"}) == built
+
+      assert Location.same?(built, %{in: :response_headers, name: "X-Trace"})
+      refute Location.same?(built, %{in: :response_headers, name: "x-trace"})
+    end
+
+    test "a read and a write find the header by it; one without it still works" do
+      view = %{Location.empty_view() | request: %{headers: %{"x-trace" => "1"}}}
+
+      for location <- [
+            Location.header(:request_headers, "X-TRACE"),
+            %{in: :request_headers, name: "X-TRACE"}
+          ] do
+        assert Location.read(location, view) == {:ok, "1"}
+        assert {:ok, written} = Location.write(location, "2", view)
+        assert written.request.headers == %{"x-trace" => "2"}
+      end
+    end
+
+    test "a head indexed again takes a name's lower-case form from the index it carries" do
+      head = Location.with_header_names(%{headers: %{"X-A" => "1"}})
+      assert Location.header_names(head) == %{"x-a" => "X-A"}
+
+      # The index given is used as it stands: an entry is never worked out
+      # again, so a stand-in shows it was taken, not recomputed.
+      assert %{headers: %{"X-A" => "1"}}
+             |> Location.with_header_names(%{"stand-in" => "X-A"})
+             |> Location.header_names() == %{"stand-in" => "X-A"}
+
+      assert Location.header_names(%{headers: %{}}) == nil
+    end
   end
 
   describe "a path inside a variable" do
@@ -603,6 +641,11 @@ defmodule AlterneraProxy.Plugin.LocationTest do
 
       assert Location.headers(%{headers: %{"Cookie" => "a=1", "cookie" => "b=2", "X-A" => "1"}})
              |> Map.take(["cookie"]) == %{"cookie" => "a=1; b=2"}
+
+      # An indexed head (the runner's) whose key the index does not cover,
+      # an atom, is still found by its lower-case name.
+      indexed = Location.with_header_names(%{headers: %{:"Content-Type" => "a", "x-b" => "1"}})
+      assert Location.headers(indexed) == %{"content-type" => "a", "x-b" => "1"}
 
       v =
         %{Location.empty_view() | request: %{headers: %{"Cookie" => "a=1"}}}
