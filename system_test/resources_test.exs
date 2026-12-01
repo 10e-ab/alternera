@@ -1,6 +1,7 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 AlterneraProxy.SystemTest.Bootstrap.start()
+Code.require_file("system_test/support/proxy_probe.ex")
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
@@ -18,14 +19,18 @@ defmodule AlterneraProxy.SystemTest.ResourcesTest do
   - the System Test tenant and its key (`.system_test_api_key`).
 
   Point it at a playground with `PHOENIX_PORT` and `API_BASE_URL`. The test
-  removes the records it creates.
+  removes the records it creates. Against a proxy without the finance
+  package the file is skipped (`ProxyProbe.finance_skip/0`).
   """
 
   use ExUnit.Case, async: false
 
+  alias AlterneraProxy.SystemTest.ProxyProbe
+  alias AlterneraProxy.SystemTest.SystemTestHelper
+
   @moduletag :system_test
 
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  if reason = ProxyProbe.finance_skip(), do: @moduletag(skip: reason)
 
   @phoenix_port String.to_integer(System.get_env("PHOENIX_PORT", "4000"))
   @base_url System.get_env("API_BASE_URL", "http://localhost:#{@phoenix_port}")
