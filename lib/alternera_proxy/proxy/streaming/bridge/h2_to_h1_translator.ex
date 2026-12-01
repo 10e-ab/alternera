@@ -52,6 +52,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
 
   require Logger
 
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Proxy.AuthRenewal
   alias AlterneraProxy.Proxy.SiteCache
   alias AlterneraProxy.Proxy.StreamBudget
@@ -618,7 +619,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   defp take_expect_continue(h1_headers) do
     expects? =
       Enum.any?(h1_headers, fn {k, v} ->
-        String.downcase(k) == "expect" and
+        HeaderUtils.lower?(k, "expect") and
           v |> String.downcase() |> String.contains?("100-continue")
       end)
 
@@ -628,7 +629,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
       # above; the previous key-only reject dropped unrelated Expect values too).
       {true,
        Enum.reject(h1_headers, fn {k, v} ->
-         String.downcase(k) == "expect" and
+         HeaderUtils.lower?(k, "expect") and
            v |> String.downcase() |> String.contains?("100-continue")
        end)}
     else
@@ -788,7 +789,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   end
 
   defp declared_content_length(:content_length, h1_headers) do
-    case Enum.find(h1_headers, fn {k, _} -> String.downcase(k) == "content-length" end) do
+    case Enum.find(h1_headers, fn {k, _} -> HeaderUtils.lower?(k, "content-length") end) do
       {_, v} ->
         case Integer.parse(String.trim(v)) do
           {n, ""} -> n
@@ -1126,7 +1127,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
 
     cleaned =
       Enum.reject(h1_headers, fn {k, _} ->
-        String.downcase(k) in ["content-length", "transfer-encoding"]
+        HeaderUtils.lower_in?(k, ["content-length", "transfer-encoding"])
       end)
 
     # W8.15: only synthesize `content-length: 0` when the client sent a
@@ -1180,14 +1181,14 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
 
   defp rewrite_content_length(h1_headers, n) do
     Enum.map(h1_headers, fn {k, _v} = pair ->
-      if String.downcase(k) == "content-length",
+      if HeaderUtils.lower?(k, "content-length"),
         do: {k, Integer.to_string(n)},
         else: pair
     end)
   end
 
   defp content_length_values(h1_headers) do
-    for {k, v} <- h1_headers, String.downcase(k) == "content-length", do: v
+    for {k, v} <- h1_headers, HeaderUtils.lower?(k, "content-length"), do: v
   end
 
   # Parse a Content-Length to its canonical non-negative integer, or :error.
@@ -1203,7 +1204,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   end
 
   defp reframe_as_chunked(h1_headers) do
-    cleaned = Enum.reject(h1_headers, fn {k, _} -> String.downcase(k) == "content-length" end)
+    cleaned = Enum.reject(h1_headers, fn {k, _} -> HeaderUtils.lower?(k, "content-length") end)
     {:chunked, [{"transfer-encoding", "chunked"} | cleaned]}
   end
 

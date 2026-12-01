@@ -165,4 +165,52 @@ defmodule AlterneraProxy.Pipelines.MatcherPortTest do
       assert HttpUtils.extract_port_from_request(request_with_host_port) == 9000
     end
   end
+
+  # `matches?/3` on a target read once (`request_target/1`), as the
+  # interpreted cascade tests a tenant's pipelines, must agree with
+  # `matches?/2`, which reads the request per pipeline.
+  describe "matches?/3 on a request target read ahead" do
+    @patterns ["erp.local", "*.erp.local", "*", "other.local", "ERP.local", "", nil]
+
+    @requests [
+      %{host: "erp.local", scheme: "https", headers: %{"Host" => "erp.local"}, path: "/"},
+      %{host: "ERP.Local.", scheme: "http", headers: %{}, path: "/"},
+      %{host: "api.erp.local:8443", scheme: "https", headers: %{}, path: "/"},
+      %{host: "erp.local", port: 8080, scheme: "http", headers: %{}, path: "/"},
+      %{headers: %{"host" => "erp.local:9000"}, scheme: "http", path: "/"},
+      %{url: "https://api.erp.local/x", headers: %{}, path: "/x"},
+      %{host: "[::1]:8443", scheme: "https", headers: %{}, path: "/"},
+      %{headers: %{}, path: "/"}
+    ]
+
+    test "agrees with matches?/2 for every pattern, port condition and request" do
+      for pattern <- @patterns,
+          conditions <- [[], [port(443)], [port(8080)], [port(9000)]],
+          request <- @requests do
+        pipeline = %{host_pattern: pattern, conditions: conditions, name: "p"}
+        target = Pipelines.Matcher.request_target(request)
+
+        assert Pipelines.Matcher.matches?(pipeline, request, target) ==
+                 Pipelines.Matcher.matches?(pipeline, request),
+               "pattern #{inspect(pattern)}, conditions #{inspect(conditions)}, " <>
+                 "request #{inspect(request)}"
+      end
+    end
+
+    test "reads a prepared pipeline's parsed host and variables mark" do
+      prepared = %{
+        host_pattern: "erp.local",
+        parsed_host: Pipelines.Matcher.parse_host_pattern("erp.local"),
+        condition_variables?: false,
+        conditions: [port(443)],
+        name: "p"
+      }
+
+      request = %{host: "erp.local", scheme: "https", headers: %{}, path: "/"}
+      target = Pipelines.Matcher.request_target(request)
+
+      assert Pipelines.Matcher.matches?(prepared, request, target)
+      refute Pipelines.Matcher.matches?(prepared, %{request | scheme: "http"}, {"erp.local", 80})
+    end
+  end
 end

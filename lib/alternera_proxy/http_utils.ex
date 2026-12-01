@@ -4,6 +4,7 @@ defmodule AlterneraProxy.HttpUtils do
   Consolidates duplicate code patterns across the pipelines system.
   """
 
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Plugin.Variables
 
   @doc """
@@ -78,7 +79,7 @@ defmodule AlterneraProxy.HttpUtils do
   defp get_host_header(headers) when is_list(headers) do
     Enum.find_value(headers, fn
       {key, value} when is_binary(key) ->
-        if String.downcase(key) == "host", do: value
+        if HeaderUtils.lower?(key, "host"), do: value
 
       _ ->
         nil
@@ -147,13 +148,13 @@ defmodule AlterneraProxy.HttpUtils do
   """
   def normalize_headers(headers) when is_map(headers) do
     headers
-    |> Enum.map(fn {k, v} -> {String.downcase(to_string(k)), v} end)
+    |> Enum.map(fn {k, v} -> {HeaderUtils.downcase(to_string(k)), v} end)
     |> Map.new()
   end
 
   def normalize_headers(headers) when is_list(headers) do
     headers
-    |> Enum.map(fn {k, v} -> {String.downcase(to_string(k)), v} end)
+    |> Enum.map(fn {k, v} -> {HeaderUtils.downcase(to_string(k)), v} end)
     |> Map.new()
   end
 

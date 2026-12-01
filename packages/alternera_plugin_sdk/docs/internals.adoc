@@ -283,12 +283,34 @@ editor's draft check settings with `CallAdapter.init/2`.
 A write's value is what the location takes (`Location.write/3`), or an
 op on it. A header name is matched without regard to case, a query
 parameter's name exactly. A header that is there keeps its spelling, a
-new one is stored as the step spelled it. The runner indexes each head
-it hands a plugin by lower-case name (`Location.with_header_names/1`:
-lowered name to the key as spelled, for the keys not already in lower
-case, which both doors' are), `read/2` and `write/3` keep that index, and
-the runner drops it from what it hands back, so a header is found without
-downcasing any key and a plugin never sees or keeps the index. A head
+new one is stored as the step spelled it.
+
+A step's header names are lower-cased once, when the step is prepared,
+not on each run. A header location carries its name's lower-case form
+beside the name (`:lower`): `Location.parse/1` adds it to a stored one,
+and `Location.header/2` builds one with it, which is how a plugin makes
+the header locations it does not parse (Rewrite's, in its prepared
+settings). `read/2` and `write/3` find the header by `:lower`; a header
+location built without it still works, its name lower-cased at each use.
+Two locations are the same place with or without `:lower`
+(`Location.same?/2`), which is how a write is checked against the
+step's signature.
+
+The runner indexes each head it hands a plugin by lower-case name
+(`Location.with_header_names/1`: lowered name to the key as spelled, for
+the keys not already in lower case, which both doors' are), `read/2` and
+`write/3` keep that index (a new header's entry is its location's
+`:lower`), and a plugin never sees or keeps it. A head indexed again
+takes each name's lower-case form from the index it already carries, so
+a name a step wrote is not lower-cased again; the index goes from one
+pipeline of the cascade to the next in the request's state, from one
+phase to the next on the exchange (`request_header_names`,
+`response_header_names`), and to the doors in the result
+(`Runner.Result`'s `header_names`, `Location.header_names/1`), which take
+a step's name's lower-case form from it and send the name as the step
+spelled it. `Location.headers/1`, a whole head as one map by lower-case
+name, puts each key through `lower/1`, which hands a name already in
+lower case back as it is, so it covers a key the index does not. A head
 nobody indexed, one a plugin's own test builds, has its keys searched in
 any case instead.
 

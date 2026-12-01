@@ -37,6 +37,7 @@ defmodule AlterneraProxy.Plugins.AssertCaller do
       "Adds a short-lived JWT the tenant signs, naming the signed-in caller (proxy user or token subject, groups, scopes), for an upstream to check against the tenant's key set; fails with unauthenticated for an anonymous caller unless told to skip.",
     feature: :client_auth
 
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Provisional.Identity
 
   @keys ~w(audience lifetime_seconds header anonymous)
@@ -63,7 +64,15 @@ defmodule AlterneraProxy.Plugins.AssertCaller do
          {:ok, lifetime} <- lifetime(Map.get(settings, "lifetime_seconds")),
          {:ok, header} <- header(Map.get(settings, "header")),
          {:ok, anonymous} <- anonymous(Map.get(settings, "anonymous")) do
-      {:ok, %{audience: audience, lifetime: lifetime, header: header, anonymous: anonymous}}
+      # The header's location built here, once, with its lower-case name.
+      {:ok,
+       %{
+         audience: audience,
+         lifetime: lifetime,
+         header: header,
+         location: header_location(header),
+         anonymous: anonymous
+       }}
     else
       {:error, message} -> {:error, [message]}
     end
@@ -170,7 +179,7 @@ defmodule AlterneraProxy.Plugins.AssertCaller do
     %{derived | writes: derived.writes ++ [%{location: header_location(name), at: at}]}
   end
 
-  defp header_location(name), do: %{in: :request_headers, name: name}
+  defp header_location(name), do: Location.header(:request_headers, name)
 
   @impl true
   def call(_inputs, opts, context) do
@@ -187,7 +196,7 @@ defmodule AlterneraProxy.Plugins.AssertCaller do
   # The header the client sent goes whatever happens, every spelling of
   # it, so the upstream sees only the one the step writes, or none.
   defp assert(opts, context) do
-    header = header_location(opts.header)
+    header = opts.location
 
     case {Identity.caller(context, opts.audience, opts.lifetime), opts.anonymous} do
       {:anonymous, :skip} ->

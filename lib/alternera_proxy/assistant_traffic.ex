@@ -80,7 +80,7 @@ defmodule AlterneraProxy.AssistantTraffic do
   def marked?(_headers), do: false
 
   defp marker_name?(name) when is_binary(name) or is_atom(name),
-    do: String.downcase(to_string(name)) == @header
+    do: AlterneraProxy.HeaderUtils.lower?(to_string(name), @header)
 
   defp marker_name?(_name), do: false
 
@@ -92,7 +92,7 @@ defmodule AlterneraProxy.AssistantTraffic do
   def redact(headers) when is_map(headers) do
     if marked?(headers) do
       Map.new(headers, fn {name, value} ->
-        if String.downcase(to_string(name)) in @secret_headers,
+        if AlterneraProxy.HeaderUtils.lower_in?(to_string(name), @secret_headers),
           do: {name, @redacted_value},
           else: {name, value}
       end)

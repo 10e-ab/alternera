@@ -54,7 +54,8 @@ defmodule AlterneraProxy.Plugins.ResponseCache do
   alias AlterneraProxy.Plugin.Provisional.ResponseCache
 
   @default_statuses [200, 203, 204, 301, 404, 410]
-  @status_header %{in: :response_headers, name: "x-cache-status"}
+  # The lower-case form written out (`Location.header/2`).
+  @status_header %{in: :response_headers, name: "x-cache-status", lower: "x-cache-status"}
   # A bypass that says nothing at its Close: the cache does not apply.
   @quiet ~w(method unavailable test_run)
   @setting_keys ~w(key ttl store wait_ms skip_lookup_when store_when limits response on_miss)

@@ -181,13 +181,36 @@ defmodule AlterneraProxy.Testing.LoadTestProbe do
     end
   end
 
-  # A process can exit between `Process.list/0` and the info call; that is a
-  # `nil`, not an error, and it is dropped.
-  defp scan_processes do
-    for pid <- Process.list(),
-        info = Process.info(pid, [:message_queue_len, :memory]),
-        info != nil do
-      {pid, info[:message_queue_len], info[:memory]}
+  # The process table is walked with `:erlang.processes_iterator/0`, not
+  # listed with `Process.list/0`: the list is one consistent snapshot, and
+  # to take it the VM locks the process table against every spawn and every
+  # exit. A node under load starts and ends several processes per exchange,
+  # so with a sample every 250 ms its schedulers spent about a fifth of
+  # their busy time spinning on that lock (a native sample of a load run:
+  # `erts_ptab_delete_element` and `erts_ptab_new_element` waiting on
+  # `ptab_list_bif_engine`), and the run measured the probe. The iterator
+  # takes no such lock; it may miss a process that starts during the walk,
+  # which a ranking of the deepest mailboxes and largest heaps can afford.
+  #
+  # A process can exit between the walk and the info call; that is a `nil`,
+  # not an error, and it is dropped.
+  defp scan_processes, do: scan_processes(:erlang.processes_iterator(), [])
+
+  defp scan_processes(iterator, scanned) do
+    case :erlang.processes_next(iterator) do
+      {pid, iterator} ->
+        case Process.info(pid, [:message_queue_len, :memory]) do
+          nil ->
+            scan_processes(iterator, scanned)
+
+          info ->
+            scan_processes(iterator, [
+              {pid, info[:message_queue_len], info[:memory]} | scanned
+            ])
+        end
+
+      :none ->
+        scanned
     end
   end
 

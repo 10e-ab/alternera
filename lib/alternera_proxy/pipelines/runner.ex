@@ -1019,6 +1019,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
       path_params: Map.get(state, :path_params, %{}),
       context: Map.get(state, :context, %{}),
       cascade: Map.get(state, :cascade, []),
+      # The lower-case names of the request's headers its steps spelled
+      # otherwise (`with_state/2`), for the phases after it (`fresh_phase/1`).
+      request_header_names: Map.get(state, :header_names),
       # Each pipeline's own variables (spec 063 S3): `vars` holds the
       # pipeline whose steps run (`var_owner`), `var_scopes` the others'
       # (`enter_vars/1`).
@@ -1197,7 +1200,19 @@ defmodule AlterneraProxy.Pipelines.Runner do
     # which would hold every prepared pipeline it may call. It goes back on
     # the message for the next pipeline of the cascade.
     {runner_only, request} = Map.split(request, @runner_only_request_keys)
-    request = request |> Map.delete(:pipeline_state) |> index_header_names()
+    # The pipeline before this one in the cascade left the lower-case names
+    # it knew in the state (`with_state/2`): indexed with them, no name a
+    # step wrote is lower-cased again.
+    known =
+      case request do
+        %{pipeline_state: %{header_names: names}} -> names
+        _none -> nil
+      end
+
+    request =
+      request
+      |> Map.delete(:pipeline_state)
+      |> Location.with_header_names(known)
 
     frame =
       new_frame(pipeline, :request, :flow, exchange)
@@ -1211,14 +1226,17 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
     result = %Result{
       status: status,
+      header_names: header_names_of(frame.msg),
       message: request |> Map.merge(runner_only) |> unindexed(),
       directives: frame.directives,
       outcomes: Enum.reverse(frame.outcomes),
-      exchange: %{
-        frame.ex
-        | request: Map.drop(request, [:pipeline_vars, :pipeline_state, :header_names]),
-          vars: frame_vars(frame)
-      }
+      exchange:
+        %{
+          frame.ex
+          | request: Map.drop(request, [:pipeline_vars, :pipeline_state, :header_names]),
+            vars: frame_vars(frame)
+        }
+        |> keep_header_names(:request, frame.msg)
     }
 
     finish(result, status, value)
@@ -1307,6 +1325,10 @@ defmodule AlterneraProxy.Pipelines.Runner do
       if keep_var_owner?(frame.ex, request, state),
         do: Map.put(state, :var_owner, frame.ex.var_owner),
         else: state
+
+    # The lower-case names of the headers the steps spelled otherwise, for
+    # the next pipeline of the cascade (`run_request/2`) and the door.
+    state = put_nonempty(state, :header_names, Location.header_names(request))
 
     Map.put(request, :pipeline_state, state)
   end
@@ -1634,7 +1656,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp header_value(headers, name) do
     Enum.find_value(headers || %{}, fn {key, value} ->
-      if String.downcase(to_string(key)) == name, do: header_text(value)
+      if HeaderUtils.lower?(to_string(key), name), do: header_text(value)
     end)
   end
 
@@ -1888,9 +1910,30 @@ defmodule AlterneraProxy.Pipelines.Runner do
     %{
       exchange
       | stop: nil,
-        request: index_header_names(exchange.request),
-        response: index_header_names(exchange.response)
+        request:
+          Location.with_header_names(
+            exchange.request,
+            Map.get(exchange, :request_header_names)
+          ),
+        response:
+          Location.with_header_names(
+            exchange.response,
+            Map.get(exchange, :response_header_names)
+          )
     }
+  end
+
+  # The exchange's heads leave a phase without their index (`unindexed/1`);
+  # the lower-case names it held are kept beside them, so the next phase
+  # indexes the heads without lower-casing a name a step wrote again
+  # (`fresh_phase/1`).
+  defp keep_header_names(exchange, side, head) do
+    key = if side == :request, do: :request_header_names, else: :response_header_names
+
+    case Location.header_names(head) do
+      names when names in [nil, %{}] -> exchange
+      names -> Map.put(exchange, key, names)
+    end
   end
 
   @doc """
@@ -2356,15 +2399,19 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
     result = %Result{
       status: acc.status,
+      header_names: header_names_of(acc.msg),
       message: unindexed(acc.msg),
       body: acc.body,
       content_type: acc.content_type,
       outcomes: acc.per,
-      exchange: %{
-        acc.ex
-        | request: unindexed(acc.ex.request),
-          response: unindexed(acc.ex.response)
-      }
+      exchange:
+        %{
+          acc.ex
+          | request: unindexed(acc.ex.request),
+            response: unindexed(acc.ex.response)
+        }
+        |> keep_header_names(:request, acc.ex.request)
+        |> keep_header_names(:response, acc.ex.response)
     }
 
     case acc.status do
@@ -2519,14 +2566,18 @@ defmodule AlterneraProxy.Pipelines.Runner do
     per = Enum.map(indexed, fn {_pipeline, index} -> Enum.reverse(Map.get(st.per, index, [])) end)
     exchange = if phase == :response, do: %{st.ex | response: st.msg}, else: st.ex
 
-    exchange = %{
-      exchange
-      | request: unindexed(exchange.request),
-        response: unindexed(exchange.response)
-    }
+    exchange =
+      %{
+        exchange
+        | request: unindexed(exchange.request),
+          response: unindexed(exchange.response)
+      }
+      |> keep_header_names(:request, exchange.request)
+      |> keep_header_names(:response, exchange.response)
 
     result = %Result{
       status: st.status,
+      header_names: header_names_of(st.msg),
       message: unindexed(st.msg),
       body: st.body,
       content_type: st.content_type,
@@ -8421,7 +8472,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
           String.match?(value, ~r/[\x00-\x08\x0A-\x1F\x7F]/) ->
             {:halt, {:error, "header #{name} holds a line break or a control character"}}
 
-          String.downcase(to_string(name)) in ["content-length", "transfer-encoding"] ->
+          HeaderUtils.lower_in?(to_string(name), ["content-length", "transfer-encoding"]) ->
             {:halt, {:error, "header #{name} frames the body and is set by the proxy"}}
 
           true ->
@@ -10067,6 +10118,10 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp reindexed(new, _old), do: new
 
+  # The message's index of spelled header names, for the doors
+  # (`Result.header_names`).
+  defp header_names_of(message), do: Location.header_names(message) || %{}
+
   # The index stays inside the runner: what goes back to the door is the
   # message as the steps left it.
   defp unindexed(%{__struct__: _, private: %{header_names: _} = private} = message),
@@ -10081,9 +10136,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp follow_host(%{request: request} = view, writes, true) do
     wrote_host? =
       Enum.any?(writes, fn
+        {%{in: :request_headers, lower: "host"}, value} ->
+          value != nil
+
         {%{in: :request_headers, name: name}, value}
         when is_binary(name) and byte_size(name) == 4 and value != nil ->
-          String.downcase(name) == "host"
+          HeaderUtils.lower?(name, "host")
 
         _other ->
           false
@@ -10095,7 +10153,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
       # In the spelling the request has it. A Host the header cannot carry
       # fails the step as any refused write does.
       name = Location.header_key(request, "host")
-      Location.write(%{in: :request_headers, name: name}, authority(request), view)
+      location = %{in: :request_headers, name: name, lower: "host"}
+      Location.write(location, authority(request), view)
     end
   end
 

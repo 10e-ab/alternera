@@ -31,6 +31,7 @@ defmodule AlterneraProxy.Proxy.CredentialRedaction do
   require Logger
 
   alias AlterneraProxy.DataRedactor
+  alias AlterneraProxy.HeaderUtils
 
   # OAuth2 parameters that are credentials (RFC 6749 §2.3.1, §4.3.2, §5.1,
   # §6; OpenID Connect `id_token`; RFC 7521 client assertions; RFC 7662's
@@ -53,7 +54,7 @@ defmodule AlterneraProxy.Proxy.CredentialRedaction do
   @spec redact_headers(map()) :: map()
   def redact_headers(headers) when is_map(headers) do
     Map.new(headers, fn {name, value} ->
-      if String.downcase(to_string(name)) in @credential_headers,
+      if HeaderUtils.lower_in?(to_string(name), @credential_headers),
         do: {name, DataRedactor.redacted_value()},
         else: {name, value}
     end)
@@ -146,19 +147,19 @@ defmodule AlterneraProxy.Proxy.CredentialRedaction do
   defp identity_encoded?(headers) do
     case header(headers, "content-encoding") do
       nil -> true
-      value -> String.downcase(String.trim(value)) in ["", "identity"]
+      value -> HeaderUtils.lower_in?(HeaderUtils.trim(value), ["", "identity"])
     end
   end
 
   defp media_type(nil), do: nil
 
   defp media_type(ct) do
-    ct |> String.split(";") |> hd() |> String.trim() |> String.downcase()
+    ct |> String.split(";") |> hd() |> HeaderUtils.trim() |> HeaderUtils.downcase()
   end
 
   defp header(headers, name) do
     Enum.find_value(headers, fn {key, value} ->
-      if String.downcase(to_string(key)) == name, do: header_value(value)
+      if HeaderUtils.lower?(to_string(key), name), do: header_value(value)
     end)
   end
 

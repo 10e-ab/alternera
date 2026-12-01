@@ -12,6 +12,7 @@ defmodule AlterneraProxy.BodyStorage do
 
   alias AlterneraProxy.BinarySlice
   alias AlterneraProxy.ContentTypeDetector
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.HostPattern
   alias AlterneraProxy.Settings.Defaults
 
@@ -733,7 +734,7 @@ defmodule AlterneraProxy.BodyStorage do
   def held_file?(path), do: Regex.match?(@held_file, Path.basename(path))
 
   defp binary_content_type?(content_type) when is_binary(content_type) do
-    content_type = String.downcase(content_type)
+    content_type = HeaderUtils.downcase(content_type)
 
     Enum.any?(
       [
@@ -792,8 +793,8 @@ defmodule AlterneraProxy.BodyStorage do
       content_type
       |> String.split(";")
       |> List.first()
-      |> String.trim()
-      |> String.downcase()
+      |> HeaderUtils.trim()
+      |> HeaderUtils.downcase()
 
     Map.get(@content_type_extensions, main_type, ".dat")
   end
@@ -975,9 +976,9 @@ defmodule AlterneraProxy.BodyStorage do
     # an upstream sending e.g. `Content-encoding: gzip` would otherwise skip
     # storage-side decompression entirely.
     Enum.find_value(headers, fn {key, value} ->
-      if is_binary(key) and String.downcase(key) == "content-encoding" and
+      if is_binary(key) and HeaderUtils.lower?(key, "content-encoding") and
            is_binary(value) and value != "" do
-        String.downcase(value)
+        HeaderUtils.downcase(value)
       end
     end)
   end

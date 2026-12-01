@@ -13,6 +13,7 @@ defmodule AlterneraProxy.Plugins.RequestRunTest do
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.SavedStepOutputs
   alias AlterneraProxy.Plugin.CallAdapter
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugins.Request
   alias AlterneraProxy.Plugins.Transform
 
@@ -813,9 +814,11 @@ defmodule AlterneraProxy.Plugins.RequestRunTest do
         Request |> CallAdapter.signature(body_to(to), true, false) |> Map.fetch!(:writes)
       end
 
-      assert %{location: %{in: :response_headers, name: "Content-Type"}, at: []} in writes.(%{
-               "in" => "response_body"
-             })
+      assert Enum.any?(
+               writes.(%{"in" => "response_body"}),
+               &(&1.at == [] and
+                   Location.same?(&1.location, %{in: :response_headers, name: "Content-Type"}))
+             )
 
       refute Enum.any?(
                writes.(%{"in" => "vars", "name" => "price"}),

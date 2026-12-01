@@ -14,6 +14,7 @@ defmodule AlterneraProxy.Proxy.Streaming.ExchangeHeads do
   appended under the name the step gave it.
   """
 
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Proxy.Streaming.HeaderFold
 
   @typedoc "Headers a step wrote: `[{name, value}]`."
@@ -26,7 +27,7 @@ defmodule AlterneraProxy.Proxy.Streaming.ExchangeHeads do
 
     for {name, value} <- after_phase || %{},
         text = value_text(name, value),
-        Map.get(before, String.downcase(to_string(name))) != text,
+        Map.get(before, HeaderUtils.downcase(to_string(name))) != text,
         do: {to_string(name), text}
   end
 
@@ -43,12 +44,12 @@ defmodule AlterneraProxy.Proxy.Streaming.ExchangeHeads do
     lowercase? = Keyword.get(opts, :lowercase_names, false)
 
     Enum.reduce(changes, headers, fn {name, value}, acc ->
-      wanted = String.downcase(name)
+      wanted = HeaderUtils.downcase(name)
 
       {kept, found?} =
         Enum.flat_map_reduce(acc, false, fn {key, _old} = header, found? ->
           cond do
-            String.downcase(to_string(key)) != wanted -> {[header], found?}
+            not HeaderUtils.lower?(to_string(key), wanted) -> {[header], found?}
             found? -> {[], true}
             true -> {[{key, value}], true}
           end
@@ -66,7 +67,7 @@ defmodule AlterneraProxy.Proxy.Streaming.ExchangeHeads do
 
   defp index(headers) do
     Enum.reduce(headers, %{}, fn {name, value}, acc ->
-      lower = String.downcase(to_string(name))
+      lower = HeaderUtils.downcase(to_string(name))
       Map.put_new(acc, lower, value_text(lower, value))
     end)
   end

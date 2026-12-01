@@ -26,6 +26,6 @@ defmodule AlterneraProxy.Proxy.Streaming.HeaderFold do
   def join(name, existing, value), do: existing <> separator(name) <> value
 
   defp cookie?("cookie"), do: true
-  defp cookie?(name) when is_binary(name), do: String.downcase(name) == "cookie"
+  defp cookie?(name) when is_binary(name), do: AlterneraProxy.HeaderUtils.lower?(name, "cookie")
   defp cookie?(name), do: cookie?(to_string(name))
 end

@@ -34,6 +34,7 @@ defmodule AlterneraProxy.Proxy.Streaming.LocalAnswer do
   (`Pipelines.StepOutcomes.record_stop/2`).
   """
 
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.MediaType
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Proxy.ExchangeMetadata
@@ -138,7 +139,7 @@ defmodule AlterneraProxy.Proxy.Streaming.LocalAnswer do
 
     has_type? =
       Enum.any?(headers, fn {name, _value} ->
-        String.downcase(to_string(name)) == "content-type"
+        HeaderUtils.lower?(to_string(name), "content-type")
       end)
 
     headers =

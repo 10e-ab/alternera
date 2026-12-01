@@ -311,14 +311,18 @@ defmodule AlterneraProxy.Proxy.Streaming.H2MockWaitTest do
     usage_reaches(mock, %{active: 0, queued: 0})
   end
 
-  # The task executing this test's mock: the one under the task supervisor
-  # whose callers lead back to this test.
+  # The task executing this test's mock: the one under the codecs' task
+  # supervisors (`PhaseTask.supervisor/0`) whose callers lead back to this
+  # test.
   defp mock_task do
     test = self()
 
     [pid] =
-      AlterneraProxy.TaskSupervisor
-      |> Task.Supervisor.children()
+      AlterneraProxy.Proxy.Streaming.PhaseTask.Supervisors
+      |> PartitionSupervisor.which_children()
+      |> Enum.flat_map(fn {_partition, supervisor, _type, _modules} ->
+        Task.Supervisor.children(supervisor)
+      end)
       |> Enum.filter(fn pid ->
         case Process.info(pid, :dictionary) do
           {:dictionary, dict} -> test in Keyword.get(dict, :"$callers", [])

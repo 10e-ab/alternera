@@ -151,13 +151,60 @@ defmodule AlterneraProxy.Proxy.RecordingWatermark do
   restarting), reads as zero, which leaves the node-wide marks in force
   alone.
   """
-  @spec count_tenant_row(spec(), term(), integer()) :: non_neg_integer()
+  #
+  # A tenant's row holds an `:atomics` counter, not the count
+  # (`tenant_counter/2`, as `Proxy.StreamBudget` keeps a tenant's streams):
+  # every exchange of a tenant counted the one row up from its connection's
+  # process and the flusher counted it down, and under load the schedulers
+  # queued on the row's lock. A native sample of a load run with one busy
+  # tenant had about 15 % of the schedulers' busy time waiting there
+  # (`do_update_counter` under `write_lock_wait`). The row is written once
+  # and read by every count; the count moves in the counter without a lock.
+  @spec count_tenant_row(spec(), term(), integer()) :: integer()
   def count_tenant_row(%{tenant_rows: nil}, _tenant, _step), do: 0
 
   def count_tenant_row(%{tenant_rows: table}, tenant, step) do
-    :ets.update_counter(table, tenant, step, {tenant, 0})
+    :atomics.add_get(tenant_counter(table, tenant), 1, step)
   rescue
     ArgumentError -> 0
+  end
+
+  @doc """
+  The rows `table` (a buffer's `tenant_rows`) counts for `tenant`; zero for
+  a tenant it has no count for, and for a table that is not there.
+  """
+  @spec tenant_row_count(atom(), term()) :: integer()
+  def tenant_row_count(table, tenant) do
+    case :ets.lookup(table, tenant) do
+      [{_tenant, counter}] -> :atomics.get(counter, 1)
+      [] -> 0
+    end
+  rescue
+    ArgumentError -> 0
+  end
+
+  @doc """
+  Sets the rows `table` counts for `tenant`, for a test that puts a
+  buffer's rows in place by hand.
+  """
+  @spec put_tenant_row_count(atom(), term(), integer()) :: :ok
+  def put_tenant_row_count(table, tenant, count),
+    do: :atomics.put(tenant_counter(table, tenant), 1, count)
+
+  # The tenant's counter, made on its first row. Two first rows race to
+  # make it: `insert_new` keeps one, and both use it.
+  defp tenant_counter(table, tenant) do
+    case :ets.lookup(table, tenant) do
+      [{^tenant, counter}] ->
+        counter
+
+      [] ->
+        counter = :atomics.new(1, signed: true)
+
+        if :ets.insert_new(table, {tenant, counter}),
+          do: counter,
+          else: tenant_counter(table, tenant)
+    end
   end
 
   defp wait(spec, tenant, reason) do
@@ -247,10 +294,19 @@ defmodule AlterneraProxy.Proxy.RecordingWatermark do
 
   def resync_tenant_rows(spec) do
     if buffer_size(spec) == 0 and :ets.info(spec.tenant_rows, :size) not in [0, :undefined] do
-      :ets.delete_all_objects(spec.tenant_rows)
+      # The counters are set to zero, and the rows that hold them kept: a
+      # producer that has read its tenant's counter counts into the one the
+      # next reader finds, which a deleted row's would not be.
+      :ets.foldl(
+        fn {_tenant, counter}, :ok -> :atomics.put(counter, 1, 0) end,
+        :ok,
+        spec.tenant_rows
+      )
     end
 
     :ok
+  rescue
+    ArgumentError -> :ok
   end
 
   # When a held producer goes on. Both reasons end at low water. A tenant
@@ -273,7 +329,15 @@ defmodule AlterneraProxy.Proxy.RecordingWatermark do
   defp tenant_share(%{tenant_rows: nil} = spec), do: spec.high_water.()
 
   defp tenant_share(spec) do
-    tenants = :ets.select_count(spec.tenant_rows, [{{:_, :"$1"}, [{:>, :"$1", 0}], [true]}])
+    tenants =
+      :ets.foldl(
+        fn {_tenant, counter}, tenants ->
+          if :atomics.get(counter, 1) > 0, do: tenants + 1, else: tenants
+        end,
+        0,
+        spec.tenant_rows
+      )
+
     div(spec.high_water.(), max(tenants, 1))
   rescue
     ArgumentError -> spec.high_water.()
@@ -281,14 +345,7 @@ defmodule AlterneraProxy.Proxy.RecordingWatermark do
 
   defp tenant_rows(%{tenant_rows: nil}, _tenant), do: 0
 
-  defp tenant_rows(spec, tenant) do
-    case :ets.lookup(spec.tenant_rows, tenant) do
-      [{_tenant, count}] -> count
-      [] -> 0
-    end
-  rescue
-    ArgumentError -> 0
-  end
+  defp tenant_rows(spec, tenant), do: tenant_row_count(spec.tenant_rows, tenant)
 
   # `:ets.info/2` answers `:undefined` for a missing table; read as empty, so
   # a producer is never held on a table that is not there.

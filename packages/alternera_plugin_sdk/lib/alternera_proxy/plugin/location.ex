@@ -209,7 +209,12 @@ defmodule AlterneraProxy.Plugin.Location do
   `path` (JSON path segments, or nil for the whole body) for a body.
   """
   @type t ::
-          %{in: :query | :request_headers | :response_headers, name: String.t() | nil}
+          %{in: :query, name: String.t() | nil}
+          | %{
+              required(:in) => :request_headers | :response_headers,
+              required(:name) => String.t() | nil,
+              optional(:lower) => String.t()
+            }
           | %{
               required(:in) => :vars,
               required(:name) => String.t(),
@@ -547,11 +552,41 @@ defmodule AlterneraProxy.Plugin.Location do
 
   defp check_name(kind, name) when kind in [:request_headers, :response_headers] do
     if header_name?(name),
-      do: {:ok, %{in: kind, name: name}},
+      do: {:ok, header(kind, name)},
       else: {:error, "#{inspect(name)} is not a valid header name"}
   end
 
   defp check_name(:query, name), do: {:ok, %{in: :query, name: name}}
+
+  @doc """
+  The location of the header `name` on `kind`'s side, with its lower-case
+  form (`:lower`) worked out here, once: a step builds its header
+  locations when it is prepared (`parse/1` does this for a stored one),
+  and every read and write of the location then finds the header by
+  `:lower` without lower-casing `name` again. `name` keeps the step's
+  spelling, which a new header is sent with.
+
+  A header location built without `:lower` still works: its name is
+  lower-cased at each use.
+  """
+  @spec header(:request_headers | :response_headers, String.t()) :: t()
+  def header(kind, name)
+      when kind in [:request_headers, :response_headers] and is_binary(name),
+      do: %{in: kind, name: name, lower: lower(name)}
+
+  @doc """
+  Whether two locations name the same place: `:lower`, worked out from the
+  name, is left out of the comparison, so a header location built with it
+  and one built without are the same.
+  """
+  @spec same?(t(), t()) :: boolean()
+  def same?(a, a), do: true
+  def same?(a, b), do: Map.delete(a, :lower) == Map.delete(b, :lower)
+
+  # A header location's name in lower case: the one `header/2` worked out,
+  # else lower-cased here.
+  defp wanted(%{lower: lower}), do: lower
+  defp wanted(%{name: name}), do: lower(name)
 
   @doc """
   Whether `name` is a header field name as it stands: a non-empty RFC 9110
@@ -910,10 +945,11 @@ defmodule AlterneraProxy.Plugin.Location do
     end
   end
 
-  def read(%{in: kind, name: name}, view) when kind in [:request_headers, :response_headers] do
+  def read(%{in: kind, name: name} = location, view)
+      when kind in [:request_headers, :response_headers] and is_binary(name) do
     case head(view, kind) do
       nil -> {:error, "the #{side_word(kind)} is not available"}
-      head -> head |> header_values(name) |> joined(separator(lower(name)))
+      head -> read_header(head, wanted(location))
     end
   end
 
@@ -1130,13 +1166,54 @@ defmodule AlterneraProxy.Plugin.Location do
   """
   @spec with_header_names(map()) :: map()
   def with_header_names(%{headers: headers} = head) when is_map(headers) do
+    known = known_lower(head)
+
     spelled =
-      for {name, _value} <- headers, is_binary(name), upper?(name), do: {lower(name), name}
+      for {name, _value} <- headers, is_binary(name), upper?(name) do
+        {Map.get_lazy(known, name, fn -> lower(name) end), name}
+      end
 
     put_names(head, Map.new(spelled))
   end
 
   def with_header_names(head), do: head
+
+  @doc """
+  `with_header_names/1`, taking each name's lower-case form from `names`
+  (an index an earlier run of the head kept, `header_names/1`) where it
+  holds one: a head handed from one pipeline to the next is indexed
+  without lower-casing a name the one before already did.
+  """
+  @spec with_header_names(map(), %{optional(String.t()) => String.t()} | nil) :: map()
+  def with_header_names(head, names) when is_map(names) and names != %{} and is_map(head),
+    do: head |> put_names(names) |> with_header_names()
+
+  def with_header_names(head, _names), do: with_header_names(head)
+
+  @doc """
+  The index `with_header_names/1` gave `head`, as the steps left it:
+  lower-case name to the key as spelled, for the keys not in lower case
+  (`%{}` when none is, nil for a head nobody indexed). The runner hands it
+  to the doors with the message (`Pipelines.Runner.Result`'s
+  `header_names`), so the name a step wrote is sent as the step spelled it
+  and found by its lower-case form without lower-casing it again.
+  """
+  @spec header_names(map() | nil) :: %{optional(String.t()) => String.t()} | nil
+  def header_names(nil), do: nil
+  def header_names(head) when is_map(head), do: names(head)
+
+  # The lower-case names an index `head` already carries, by the key as
+  # spelled: a head indexed again after a step wrote to it (`write/3`
+  # keeps the index, the step's name with the lower-case form its location
+  # holds) has each of its names lower-cased once, not at every index.
+  # Every entry was made by lower-casing its key, so one whose key is still
+  # there is still true.
+  defp known_lower(head) do
+    case names(head) do
+      nil -> %{}
+      names -> Map.new(names, fn {lower, key} -> {key, lower} end)
+    end
+  end
 
   @doc """
   The key `head` keeps the header `name` under, in any spelling: its own
@@ -1145,9 +1222,18 @@ defmodule AlterneraProxy.Plugin.Location do
   @spec header_key(map(), String.t()) :: String.t()
   def header_key(head, name), do: key_of(head, lower(name))
 
-  defp upper?(<<c, _rest::binary>>) when c in ?A..?Z, do: true
-  defp upper?(<<_c, rest::binary>>), do: upper?(rest)
+  # Whether a name holds a capital, eight bytes a step: the runner asks it
+  # of every header of every head it hands a plugin.
+  defguardp no_capital(c) when c < ?A or c > ?Z
+
+  defp upper?(<<a, b, c, d, e, f, g, h, rest::binary>>)
+       when no_capital(a) and no_capital(b) and no_capital(c) and no_capital(d) and
+              no_capital(e) and no_capital(f) and no_capital(g) and no_capital(h),
+       do: upper?(rest)
+
+  defp upper?(<<c, rest::binary>>) when no_capital(c), do: upper?(rest)
   defp upper?(<<>>), do: false
+  defp upper?(_capital), do: true
 
   # Lowered name => the key as spelled, for the keys not in lower case. A
   # Response keeps it among its private fields.
@@ -1184,6 +1270,9 @@ defmodule AlterneraProxy.Plugin.Location do
   @spec headers(map() | nil) :: %{String.t() => String.t()}
   def headers(nil), do: %{}
 
+  # Each key through `lower/1`, which hands a name already in lower case
+  # back as it is, so a key of any kind (an atom too) is found by its
+  # lower-case name without trusting the index to cover it.
   def headers(head) do
     (Map.get(head, :headers) || %{})
     |> Enum.reduce(%{}, fn {name, value}, acc ->
@@ -1228,8 +1317,11 @@ defmodule AlterneraProxy.Plugin.Location do
   defp separator("cookie"), do: "; "
   defp separator(_name), do: ", "
 
-  defp header_values(head, name) do
-    case Map.fetch(Map.get(head, :headers) || %{}, key_of(head, lower(name))) do
+  defp read_header(head, wanted), do: head |> header_values(wanted) |> joined(separator(wanted))
+
+  # `wanted`: the name in lower case.
+  defp header_values(head, wanted) do
+    case Map.fetch(Map.get(head, :headers) || %{}, key_of(head, wanted)) do
       {:ok, value} -> List.wrap(value)
       :error -> []
     end
@@ -1317,11 +1409,12 @@ defmodule AlterneraProxy.Plugin.Location do
   @spec write(t(), term(), view()) :: {:ok, view()} | {:error, String.t()}
   def write(_location, nil, _view), do: {:error, "no value to write"}
 
-  def write(%{in: kind, name: name}, :remove, view)
+  def write(%{in: kind, name: name} = location, :remove, view)
       when kind in [:request_headers, :response_headers] and is_binary(name) do
-    with :ok <- check_not_framing(name),
+    wanted = wanted(location)
+
+    with :ok <- check_not_framing(name, wanted),
          {:ok, head} <- head_for_write(view, kind) do
-      wanted = lower(name)
       {:ok, put_head(view, kind, remove_header(head, wanted))}
     end
   end
@@ -1366,13 +1459,13 @@ defmodule AlterneraProxy.Plugin.Location do
 
   def write(%{in: kind, name: name} = location, {:append, value}, view)
       when kind in [:request_headers, :response_headers] and is_binary(name) do
-    with :ok <- check_not_framing(name),
+    with :ok <- check_not_framing(name, wanted(location)),
          {:ok, head} <- head_for_write(view, kind),
          {:ok, text} <- text(value),
          :ok <- check_header_value(text) do
       case read(location, view) do
         :missing -> write(location, text, view)
-        {:ok, _present} -> {:ok, put_head(view, kind, append_header(head, name, text))}
+        {:ok, _present} -> {:ok, put_head(view, kind, append_header(head, location, text))}
         {:error, reason} -> {:error, reason}
       end
     end
@@ -1440,13 +1533,13 @@ defmodule AlterneraProxy.Plugin.Location do
     end
   end
 
-  def write(%{in: kind, name: name}, value, view)
+  def write(%{in: kind, name: name} = location, value, view)
       when kind in [:request_headers, :response_headers] do
-    with :ok <- check_not_framing(name),
+    with :ok <- check_not_framing(name, wanted(location)),
          {:ok, head} <- head_for_write(view, kind),
          {:ok, text} <- text(value),
          :ok <- check_header_value(text) do
-      {:ok, put_head(view, kind, put_header(head, name, text))}
+      {:ok, put_head(view, kind, put_header(head, location, text))}
     end
   end
 
@@ -2034,9 +2127,9 @@ defmodule AlterneraProxy.Plugin.Location do
   # A header that is there keeps its spelling and its value's shape (a list
   # for a Response's headers); a new one is stored as the step spelled it,
   # the index following.
-  defp put_header(head, name, text) do
+  defp put_header(head, %{name: name} = location, text) do
     headers = head.headers || %{}
-    wanted = lower(name)
+    wanted = wanted(location)
     key = key_of(head, wanted)
 
     case Map.fetch(headers, key) do
@@ -2140,9 +2233,9 @@ defmodule AlterneraProxy.Plugin.Location do
   # more than once), else joined to the value with ", " (RFC 9110 §5.3),
   # or "; " for `Cookie` (RFC 9113 §8.2.3), except `Set-Cookie`, which is
   # never joined (RFC 6265 §3).
-  defp append_header(head, name, text) do
+  defp append_header(head, location, text) do
     headers = head.headers || %{}
-    wanted = lower(name)
+    wanted = wanted(location)
     key = key_of(head, wanted)
 
     value =
@@ -2353,8 +2446,9 @@ defmodule AlterneraProxy.Plugin.Location do
   defp bare_port(_host), do: nil
 
   # The forwarder frames the body it sends itself.
-  defp check_not_framing(name) do
-    if framing_name?(name),
+  # `wanted`: the name in lower case.
+  defp check_not_framing(name, wanted) do
+    if wanted in @framing_headers,
       do: {:error, "#{name} frames the body and is set by the proxy"},
       else: :ok
   end
@@ -2377,12 +2471,22 @@ defmodule AlterneraProxy.Plugin.Location do
     end
   end
 
-  defp lower(text), do: String.downcase(text)
+  # `String.downcase/1`, with a name that holds neither an ASCII capital
+  # nor a byte past 127 (nearly every header name) handed back as it is.
+  defp lower(text) do
+    if plain_lower?(text), do: text, else: String.downcase(text)
+  end
 
-  # `content-length` (14 bytes) or `transfer-encoding` (17) in any case: the
-  # length rules out nearly every other name without a downcase.
-  defp framing_name?(name) when byte_size(name) in [14, 17], do: lower(name) in @framing_headers
-  defp framing_name?(_name), do: false
+  defguardp plain_lower_byte(c) when c < ?A or (c > ?Z and c < 128)
+
+  defp plain_lower?(<<a, b, c, d, rest::binary>>)
+       when plain_lower_byte(a) and plain_lower_byte(b) and plain_lower_byte(c) and
+              plain_lower_byte(d),
+       do: plain_lower?(rest)
+
+  defp plain_lower?(<<c, rest::binary>>) when plain_lower_byte(c), do: plain_lower?(rest)
+  defp plain_lower?(<<>>), do: true
+  defp plain_lower?(_other), do: false
 
   # Whether `text` holds a control character (0x00..0x1F, 0x7F): a URL part
   # holds no space either (`space?`), a header value holds a tab.

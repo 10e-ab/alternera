@@ -103,6 +103,58 @@ defmodule AlterneraProxy.Pipelines.Matcher do
       conditions_match?(pipeline, request)
   end
 
+  @typedoc "A request's host and port as `request_target/1` reads them once."
+  @type request_target :: {String.t() | nil, HostPattern.port_number()}
+
+  @doc """
+  The host and port `host_matches?/2` compares a request by, read once: the
+  host normalised as `HostPattern.match?/3` does it (nil when the request
+  names none usable) and the request's port (its `:port`, else the one its
+  Host header, URL or scheme implies, else the one the host carries).
+
+  The interpreted cascade (`Pipelines.Evaluator`) tests every pipeline of
+  the tenant against one request, and reading these per pipeline, 27 times
+  for a tenant of 27, was most of what a pipeline that did not match cost.
+  It reads them once per request, and again after a matched pipeline's
+  steps, which may have changed them, then tests with `matches?/3`.
+  """
+  @spec request_target(map()) :: request_target()
+  def request_target(request) do
+    port = request[:port] || HttpUtils.extract_port_from_request(request)
+
+    case HostPattern.split_host(get_request_host(request)) do
+      {nil, _host_port} -> {nil, port}
+      {host, host_port} -> {host, port || host_port}
+    end
+  end
+
+  @doc """
+  `matches?/2` for a request whose `request_target/1` the caller holds.
+  """
+  @spec matches?(map(), map(), request_target()) :: boolean()
+  def matches?(pipeline, request, target) do
+    not Private.private?(pipeline) and target_matches?(pipeline, target) and
+      conditions_match?(pipeline, request)
+  end
+
+  # `host_matches?/2` on a target read ahead. A pipeline the engine prepared
+  # for its cache carries its pattern parsed (`:parsed_host`,
+  # `Engine.compile_pipeline/4`); any other is parsed here, memoised.
+  defp target_matches?(pipeline, {host, port}) do
+    parsed =
+      case pipeline do
+        %{parsed_host: parsed} -> parsed
+        %{host_pattern: pattern} -> parse_host_pattern(pattern)
+      end
+
+    case parsed do
+      {:ok, :any} -> true
+      {:ok, _parsed} when host == nil -> false
+      {:ok, parsed} -> HostPattern.match_normalized?(parsed, host, port)
+      {:error, _reason} -> false
+    end
+  end
+
   @doc """
   Matching entry point for compiled pipeline modules
   (`AlterneraProxy.Pipelines.Compiler`). Takes the pipeline's baked
@@ -186,7 +238,17 @@ defmodule AlterneraProxy.Pipelines.Matcher do
 
     # Conditions are stored as an array of condition objects
     if is_list(conditions) do
-      Matching.all?(conditions, request, variables: condition_variables(conditions, request))
+      # A pipeline the engine prepared says whether any condition names a
+      # `{{VARIABLE}}` (`:condition_variables?`, `Engine.compile_pipeline/4`),
+      # so the common pipeline with none does not scan its conditions for
+      # one on every request.
+      variables =
+        case pipeline do
+          %{condition_variables?: false} -> %{}
+          _ -> condition_variables(conditions, request)
+        end
+
+      Matching.all?(conditions, request, variables: variables)
     else
       # No conditions means it matches
       true

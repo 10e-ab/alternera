@@ -53,6 +53,7 @@ defmodule AlterneraProxy.Proxy.JwtSignIn do
 
   alias AlterneraProxy.Accounts.ProxyUserJwtSubject
   alias AlterneraProxy.Accounts.TrustedIssuer
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Licensing
   alias AlterneraProxy.Proxy.IntrospectionCache
   alias AlterneraProxy.Proxy.JwksCache
@@ -313,7 +314,7 @@ defmodule AlterneraProxy.Proxy.JwtSignIn do
       is_binary(header["typ"]) and media_type(header["typ"]) not in @header_types ->
         {:error, "typ #{inspect(header["typ"])} is not an access token"}
 
-      is_binary(claims["typ"]) and String.downcase(claims["typ"]) in @other_payload_types ->
+      is_binary(claims["typ"]) and HeaderUtils.lower_in?(claims["typ"], @other_payload_types) ->
         {:error, "payload typ #{inspect(claims["typ"])} is not an access token"}
 
       true ->

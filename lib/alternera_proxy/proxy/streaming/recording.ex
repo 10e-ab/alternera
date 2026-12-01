@@ -100,6 +100,10 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
   defmodule Accumulator do
     @moduledoc false
     defstruct request_headers: [],
+              # True when the door hands over the parser's list, whose names
+              # are lower case already (HTTP/1.1, `Http1Head`): the recorder
+              # folds on them as they are and lower-cases none.
+              request_names_lower?: false,
               request_body_tee: nil,
               request_url: nil,
               # Where the request was sent and the Host it was sent with,
@@ -134,6 +138,12 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
               request_last_byte_mono: nil,
               response_status: nil,
               response_headers: [],
+              # `%{name_as_the_upstream_sent_it => lower_case_name}` from the
+              # parse of its head (`put_response_names/2`): the recorder
+              # finds an upstream name's lower-case form here instead of
+              # lower-casing it again. A name not in it (one a step or the
+              # door wrote) is lower-cased.
+              response_names: %{},
               response_body_tee: nil,
               # The response body's first bytes as they came, kept apart
               # from the tee for a message source's empty-receive check
@@ -246,6 +256,9 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
        request to and the Host it sent, passed only for a request whose
        target or Host a pipeline changed; recorded when not the client's
        (`Proxy.ForwardedTarget`).
+    * `:request_names_lower?` — `true` when every name of
+       `:request_headers` is lower case already (the HTTP/1.1 parser's
+       list), so the recorder does not lower-case them again.
 
   Body-storage opts (all optional; pass them when the codec wants
   inline body bytes recorded for small bodies and a truncation marker
@@ -271,6 +284,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
       started_at: Keyword.get(opts, :started_at) || DateTime.utc_now(),
       started_mono: Keyword.get(opts, :started_mono) || System.monotonic_time(:microsecond),
       request_headers: Keyword.get(opts, :request_headers, []),
+      request_names_lower?: Keyword.get(opts, :request_names_lower?, false),
       request_url: Keyword.get(opts, :request_url) || Keyword.get(opts, :url),
       forwarded_url: Keyword.get(opts, :forwarded_url),
       forwarded_host: Keyword.get(opts, :forwarded_host),
@@ -357,6 +371,21 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
     if auto_mock_view_consumer?(request_headers),
       do: nil,
       else: AlterneraProxy.Settings.get_storage_setting(tenant_id, :body_max_size_bytes)
+  end
+
+  @doc """
+  The response head's names as the upstream sent them, each with its
+  lower-case form: `lower_case_name => name_as_sent`, the map the parse of
+  the head built (`Http1Head.parse_header_lines_with_case/1`). The
+  recorded names keep the upstream's spelling, and the recorder takes
+  their lower-case form from here instead of lower-casing them again.
+  """
+  @spec put_response_names(Accumulator.t(), %{optional(binary()) => binary()}) ::
+          Accumulator.t()
+  def put_response_names(%Accumulator{} = acc, case_map) when case_map == %{}, do: acc
+
+  def put_response_names(%Accumulator{} = acc, case_map) when is_map(case_map) do
+    %{acc | response_names: Map.new(case_map, fn {lower, name} -> {name, lower} end)}
   end
 
   @doc "Append more decoded request headers (e.g. trailing-headers block)."
@@ -470,7 +499,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
   def put_response_sent_headers(%Accumulator{} = acc, sent) when is_list(sent) do
     kept =
       Enum.reject(acc.response_headers, fn {k, _v} ->
-        String.downcase(to_string(k)) in @owned_response_headers
+        HeaderUtils.lower_in?(to_string(k), @owned_response_headers)
       end)
 
     %{acc | response_headers: kept ++ sent}
@@ -488,7 +517,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
     headers =
       Enum.map(acc.response_headers, fn
         {k, _v} = header ->
-          if String.downcase(to_string(k)) == "content-length",
+          if HeaderUtils.lower?(to_string(k), "content-length"),
             do: {k, Integer.to_string(length)},
             else: header
       end)
@@ -553,9 +582,9 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
   # "gzip, br") or multiple content-encoding header lines aren't handled —
   # return nil so we store raw rather than mis-decode.
   defp response_content_encoding(decoded) do
-    case Enum.filter(decoded, fn {k, _v} -> String.downcase(k) == "content-encoding" end) do
+    case Enum.filter(decoded, fn {k, _v} -> HeaderUtils.lower?(k, "content-encoding") end) do
       [{_k, v}] ->
-        value = v |> String.downcase() |> String.trim()
+        value = v |> HeaderUtils.downcase() |> HeaderUtils.trim()
         if String.contains?(value, ","), do: nil, else: value
 
       _ ->
@@ -620,7 +649,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
 
   defp extract_content_type(decoded) do
     Enum.find_value(decoded, fn {k, v} ->
-      if String.downcase(k) == "content-type", do: v
+      if HeaderUtils.lower?(k, "content-type"), do: v
     end)
   end
 
@@ -709,6 +738,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
       acc
       | response_status: nil,
         response_headers: [],
+        response_names: %{},
         response_body_tee: nil,
         response_trailers: [],
         response_decompressor: nil,
@@ -1005,7 +1035,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
       tenant_id: tenant_id_str,
       request_headers:
         regular
-        |> headers_to_map()
+        |> headers_to_map(request_names(acc))
         |> assistant_traffic_headers(ctx)
         |> DataRedactor.redact_headers(scope)
         |> redact_credential_headers(ctx),
@@ -1241,7 +1271,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
         nil
 
       value ->
-        case Integer.parse(String.trim(value)) do
+        case Integer.parse(HeaderUtils.trim(value)) do
           {n, ""} when n >= 0 -> n
           _ -> nil
         end
@@ -1563,7 +1593,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
     # the streaming path.
     request_headers_map =
       regular
-      |> headers_to_map()
+      |> headers_to_map(request_names(acc))
       |> assistant_traffic_headers(ctx)
       |> DataRedactor.redact_headers(scope)
       |> redact_credential_headers(ctx)
@@ -1571,7 +1601,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
     query_params = DataRedactor.redact_query_params(query_params, scope)
 
     {_resp_pseudo, resp_regular} =
-      Enum.split_with(acc.response_headers, fn {k, _} -> String.starts_with?(k, ":") end)
+      Enum.split_with(acc.response_headers, fn {k, _} -> match?(<<?:, _::binary>>, k) end)
 
     # Redacted here too: the async commit path re-redacts (idempotent), but
     # the synchronous thin view handed to auto-mock creation consumes this
@@ -1579,7 +1609,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
     # into mocks.
     response_headers_map =
       resp_regular
-      |> headers_to_map()
+      |> headers_to_map(acc.response_names)
       |> DataRedactor.redact_headers(scope)
       |> redact_credential_headers(ctx)
 
@@ -1772,7 +1802,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
         OriginalResponse.for_storage(meta.original_response, fn headers ->
           headers
           |> Enum.reject(fn {name, _value} -> String.starts_with?(name, ":") end)
-          |> headers_to_map()
+          |> headers_to_map(acc.response_names)
           |> DataRedactor.redact_headers(scope)
           |> redact_credential_headers(ctx)
         end)
@@ -1805,7 +1835,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
   # headers for downstream redaction.
   defp split_request_headers(request_headers) do
     {pseudo, regular} =
-      Enum.split_with(request_headers, fn {k, _} -> String.starts_with?(k, ":") end)
+      Enum.split_with(request_headers, fn {k, _} -> match?(<<?:, _::binary>>, k) end)
 
     path = pseudo_value(pseudo, ":path") || "/"
     {clean_path, query_params} = split_path_and_query(path)
@@ -1949,14 +1979,20 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
   # RFC 6265 §3: Set-Cookie MUST NOT be combined with comma folding (cookie
   # values legally contain commas — e.g. expires dates). For other headers,
   # RFC 7230 §3.2.2 allows comma-folding of duplicate field names.
-  defp headers_to_map(headers) do
+  #
+  # `names` gives each name's lower-case form without lower-casing it again
+  # (`request_names/1`, `Accumulator`'s `response_names`): `:lower` when the
+  # names are the parser's, lower case already, or a map from the spelling
+  # the upstream sent to the parse's lower-case form. Only a name it does not
+  # cover, one a step or the door wrote, is lower-cased here.
+  defp headers_to_map(headers, names) do
     # Thread a `lowercased-name => first-seen original key` index alongside the
     # accumulator so duplicate-name folding is O(1) per header. The previous
     # `Enum.find(Map.keys(...))` rescanned + re-downcased every prior key on
     # each header — O(n²) on the per-exchange recording path.
     {map, _index} =
       Enum.reduce(headers, {%{}, %{}}, fn {k, v}, {acc, index} ->
-        lower = String.downcase(k)
+        lower = lower_name(k, names)
         existing_key = Map.get(index, lower)
 
         cond do
@@ -1982,6 +2018,18 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
     map
   end
 
+  defp lower_name(name, :lower), do: name
+
+  defp lower_name(name, names) do
+    case names do
+      %{^name => lower} -> lower
+      _ -> HeaderUtils.downcase(name)
+    end
+  end
+
+  defp request_names(%Accumulator{request_names_lower?: true}), do: :lower
+  defp request_names(%Accumulator{}), do: %{}
+
   # Case-insensitive header lookup over an original-cased header map.
   defp header_value_ci(map, name) do
     HeaderUtils.get_header_case_insensitive(map, name)
@@ -2002,7 +2050,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
     recorded_host =
       authority ||
         Enum.find_value(regular, fn {name, value} ->
-          if String.downcase(name) == "host", do: value
+          if HeaderUtils.lower?(name, "host"), do: value
         end)
 
     {url, host} =
@@ -2080,7 +2128,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
 
   defp auto_mock_view_consumer?(headers) when is_list(headers) do
     Enum.any?(headers, fn {k, _v} ->
-      TestHook.control_header_key?(k) and String.downcase(k) in @auto_mock_header_names
+      TestHook.control_header_key?(k) and HeaderUtils.lower_in?(k, @auto_mock_header_names)
     end)
   end
 
@@ -2215,7 +2263,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
   # A body decompressed at capture time is plaintext although the head still
   # names its coding.
   defp decoded_headers(headers, %Accumulator{response_decompressed?: true}),
-    do: Map.reject(headers, fn {name, _} -> String.downcase(name) == "content-encoding" end)
+    do: Map.reject(headers, fn {name, _} -> HeaderUtils.lower?(name, "content-encoding") end)
 
   defp decoded_headers(headers, _acc), do: headers
 

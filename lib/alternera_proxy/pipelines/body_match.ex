@@ -60,6 +60,22 @@ defmodule AlterneraProxy.Pipelines.BodyMatch do
   end
 
   @doc """
+  `decide/4` for a request no pipeline can run a step for, made without
+  matching any: `{:ok, decision}`, what `decide/4` returns, when the
+  request ends on the engine's host check (no pipeline of the tenant names
+  its host); `:steps` when a pipeline may match, and then nothing was
+  matched or run and the caller decides with `decide/4`
+  (`Pipelines.Engine.no_steps_option/0`).
+  """
+  @spec decide_without_steps(map(), binary() | nil, boolean(), keyword()) ::
+          {:ok, {:head, decision()} | :read_body} | :steps
+  def decide_without_steps(request, tenant_id, body?, opts \\ []) do
+    {:ok, decide(request, tenant_id, body?, [Pipelines.Engine.no_steps_option() | opts])}
+  catch
+    :throw, :pipelines_may_run -> :steps
+  end
+
+  @doc """
   Applies the pipelines once the body has been read: `{:ok, decoded}` with the
   decoded body, or `:unavailable` when it could not be (over the cap, an
   unsupported coding), in which case body conditions fail.

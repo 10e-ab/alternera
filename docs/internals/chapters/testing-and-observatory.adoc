@@ -323,7 +323,15 @@ growth over the pre-scenario baseline, and again after socket cleanup. The
 probe lives in `lib/` because a closure from an `.exs` script cannot run on
 a remote node. It only reads. Its process scan is one `Process.info/2` per
 live process, a few milliseconds at ten thousand processes, so
-the interval is not shorter than that.
+the interval is not shorter than that. The scan walks the process table
+with `:erlang.processes_iterator/0`, not `Process.list/0`: listing takes
+one consistent snapshot, for which the VM locks the process table against
+every spawn and every exit, and a proxy under load starts and ends
+several processes per exchange. Sampled every 250 ms that way, a loaded
+node spent about a fifth of its schedulers' busy time spinning on the
+lock, and every CPU figure of a run (cores busy, CPU per request) and the
+throughput at saturation measured the probe. The iterator takes no such
+lock and may miss a process started during the walk.
 
 The probe also returns the node's cumulative CPU counters (reductions,
 `:scheduler_wall_time_all` for the normal and dirty-CPU schedulers, and OS

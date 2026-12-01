@@ -169,6 +169,39 @@ DO NOT:
 * You are allowed to run `mix compile` when needed (e.g., to verify changes compile correctly). Avoid `mix compile --force` unless necessary for a clean rebuild.
 * **Elixir style & idioms:** see `docs/ELIXIR_CODING_GUIDELINES.md` for project guidance on no-silent-errors/logging, tagged tuples vs. let-it-crash, when to use `with` vs `case`, pipe usage, assertive pattern matching, and the process dictionary.
 
+## Header names: lower-cased once, spelling kept
+
+* A head's names are lower-cased **once**, where the head is parsed
+  (`Proxy.Streaming.Http1Head.parse_header_lines/1`; HTTP/2 names arrive
+  lower case). That list (`parsed.headers`, an upstream's response headers)
+  **is** the lower-cased form: match its names as they are (`{"host", v}`,
+  `name == "content-length"`, `List.keyfind/3`). **Never** lower-case a name
+  of it again.
+* The spelling is **never changed**: the upstream and the client are sent a
+  header as it was received (the raw `headers_block`, the response's
+  `response_header_case`) or as a step set it. The lower-cased form is for
+  matching, rules and comparison only.
+* A name spelled either way (a line of the raw block, a recorded head, a
+  step's headers) is compared with `AlterneraProxy.HeaderUtils.lower?/2`,
+  `lower_in?/2` or `lower_among/2`: they test the size first, then fold
+  ASCII case byte by byte, and lower-case nothing. **Never** write
+  `String.downcase(name) == "host"` or `String.downcase(name) in names` in a
+  loop over a head: that lower-cases every header to find one, and a request
+  was lower-cased about 300 times that way.
+  `test/alternera_proxy/proxy/header_name_case_test.exs` fails on it.
+* A step's header names are lower-cased **once, when the step is
+  prepared**: a header location from `Plugin.Location.parse/1` or
+  `Plugin.Location.header/2` carries `:lower`, and the runner keeps an
+  index of the names steps spelled, which reaches the doors three ways:
+  the request's `pipeline_state.header_names` (the H1 request rebuild),
+  the exchange's `request_header_names`/`response_header_names` (the next
+  phase, the recorder) and `Runner.Result`'s `header_names` (the response
+  transforms); `docs/internals/chapters/streaming-path.adoc` has the
+  detail. A plugin that builds header locations itself builds them with
+  `Location.header/2` in `init/1`/`load/1` (a constant name: a literal
+  `lower:`), **never** per call; compare locations with
+  `Location.same?/2`, not `==`.
+
 ## ⚠️ CRITICAL: Error Logging Requirements ⚠️
 
 **ABSOLUTE RULE: EVERY error MUST be logged. NEVER silently swallow errors.**

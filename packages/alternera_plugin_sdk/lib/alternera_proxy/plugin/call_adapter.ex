@@ -76,6 +76,7 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.Inputs
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Provisional.Calls
   alias AlterneraProxy.Plugin.Provisional.Hold
   alias AlterneraProxy.Plugin.Signature
@@ -541,7 +542,8 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
 
   defp unwritten(routed, writes) do
     own = for {location, _value} <- writes, uniq: true, do: location
-    Enum.reject(routed, fn {location, _value} -> location in own end)
+
+    Enum.reject(routed, fn {location, _value} -> Enum.any?(own, &Location.same?(&1, location)) end)
   end
 
   defp extra_record(%{record: record}, more) when is_map(record) or is_nil(record),

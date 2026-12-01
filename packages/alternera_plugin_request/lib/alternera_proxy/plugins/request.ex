@@ -505,8 +505,13 @@ defmodule AlterneraProxy.Plugins.Request do
 
   defp writes_content_type?(_row, _location), do: false
 
-  defp content_type_location(:request_body), do: %{in: :request_headers, name: "Content-Type"}
-  defp content_type_location(:response_body), do: %{in: :response_headers, name: "Content-Type"}
+  # A constant name: its lower-case form written out (`Location.header/2`),
+  # so no call lower-cases it.
+  defp content_type_location(:request_body),
+    do: %{in: :request_headers, name: "Content-Type", lower: "content-type"}
+
+  defp content_type_location(:response_body),
+    do: %{in: :response_headers, name: "Content-Type", lower: "content-type"}
 
   defp response_bytes(%{body: {:file, _path, _size} = body}) do
     bytes = Body.read(body)

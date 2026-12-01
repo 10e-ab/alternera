@@ -29,6 +29,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   require Logger
 
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Proxy.Interceptors.PipelineHook
   alias AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld
   alias AlterneraProxy.Proxy.Streaming.Bridge.{HeaderTranslator, TrailerTranslator}
@@ -1953,7 +1954,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
           {h1_headers ++ [added], [added]}
 
         :chunked ->
-          if Enum.any?(h1_headers, fn {k, _} -> String.downcase(k) == "transfer-encoding" end) do
+          if Enum.any?(h1_headers, fn {k, _} -> HeaderUtils.lower?(k, "transfer-encoding") end) do
             {h1_headers, nil}
           else
             added = {"transfer-encoding", "chunked"}
@@ -2022,7 +2023,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     if http10_client?(state) do
       {:close,
        Enum.reject(h1_headers, fn {k, _} ->
-         String.downcase(k) in ["transfer-encoding", "connection", "keep-alive"]
+         HeaderUtils.lower_in?(k, ["transfer-encoding", "connection", "keep-alive"])
        end)}
     else
       {:chunked, h1_headers}
@@ -2060,7 +2061,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   defp verify_response_content_length(_state), do: :ok
 
   defp declared_content_length(:content_length, h1_headers) do
-    case Enum.find(h1_headers, fn {k, _} -> String.downcase(k) == "content-length" end) do
+    case Enum.find(h1_headers, fn {k, _} -> HeaderUtils.lower?(k, "content-length") end) do
       {_k, v} ->
         case Integer.parse(String.trim(v)) do
           {n, ""} when n >= 0 -> n
@@ -2253,7 +2254,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   defp put_caller_limit_fields(headers, %{caller_limit_fields: [_ | _] = fields}, status)
        when status >= 200 do
     names = Enum.map(fields, &elem(&1, 0))
-    Enum.reject(headers, &(String.downcase(elem(&1, 0)) in names)) ++ fields
+    Enum.reject(headers, &HeaderUtils.lower_in?(elem(&1, 0), names)) ++ fields
   end
 
   defp put_caller_limit_fields(headers, _state, _status), do: headers
@@ -2749,7 +2750,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   defp with_spool(hold, opts, h1_headers) do
     content_type =
       Enum.find_value(h1_headers, fn {k, v} ->
-        if String.downcase(to_string(k)) == "content-type", do: to_string(v)
+        if HeaderUtils.lower?(to_string(k), "content-type"), do: to_string(v)
       end)
 
     spool =
@@ -2767,7 +2768,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   defp refused_response(state, pipelines, hold, h1_headers) do
     content_type =
       Enum.find_value(h1_headers, fn {k, v} ->
-        if String.downcase(to_string(k)) == "content-type", do: to_string(v)
+        if HeaderUtils.lower?(to_string(k), "content-type"), do: to_string(v)
       end)
 
     {:unchanged, outcomes, exchange} =
@@ -2788,7 +2789,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   # answers from the stop.
   defp response_without_body(state, pipelines, reason, h1_headers, run) do
     content_type =
-      Enum.find_value(h1_headers, fn {k, v} -> if String.downcase(k) == "content-type", do: v end)
+      Enum.find_value(h1_headers, fn {k, v} -> if HeaderUtils.lower?(k, "content-type"), do: v end)
 
     case run.(pipelines, :response, reason, content_type, state.exchange) do
       {:skip, reason} ->
@@ -2822,7 +2823,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       event_stream?(h1_headers) ->
         Unheld.event_stream(
           Enum.find_value(h1_headers, fn {k, v} ->
-            if String.downcase(to_string(k)) == "content-type", do: to_string(v)
+            if HeaderUtils.lower?(to_string(k), "content-type"), do: to_string(v)
           end)
         )
 
@@ -2833,7 +2834,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   defp event_stream?(h1_headers) do
     Enum.any?(h1_headers, fn {k, v} ->
-      String.downcase(to_string(k)) == "content-type" and
+      HeaderUtils.lower?(to_string(k), "content-type") and
         v |> to_string() |> String.downcase() |> String.starts_with?("text/event-stream")
     end)
   end
@@ -2854,12 +2855,12 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   defp do_rewrite_buffered_body(state, h1_headers, body) do
     encoding =
       Enum.find_value(h1_headers, fn {k, v} ->
-        if String.downcase(to_string(k)) == "content-encoding", do: v
+        if HeaderUtils.lower?(to_string(k), "content-encoding"), do: v
       end)
 
     content_type =
       Enum.find_value(h1_headers, fn {k, v} ->
-        if String.downcase(to_string(k)) == "content-type", do: to_string(v)
+        if HeaderUtils.lower?(to_string(k), "content-type"), do: to_string(v)
       end)
 
     case BodyRewrite.rewrite(
@@ -3198,7 +3199,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
           {:ok, n} ->
             rewritten =
               Enum.map(h1_headers, fn {k, _v} = pair ->
-                if String.downcase(k) == "content-length",
+                if HeaderUtils.lower?(k, "content-length"),
                   do: {k, Integer.to_string(n)},
                   else: pair
               end)
@@ -3215,7 +3216,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   end
 
   defp content_length_values(h1_headers) do
-    for {k, v} <- h1_headers, String.downcase(k) == "content-length", do: v
+    for {k, v} <- h1_headers, HeaderUtils.lower?(k, "content-length"), do: v
   end
 
   # Parse a Content-Length to its canonical non-negative integer, or :error.
@@ -3230,7 +3231,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   # Strip Content-Length and fall back to chunked; `emit_response_head_immediately`
   # adds the `transfer-encoding: chunked` header for the :chunked framing.
   defp reframe_response_as_chunked(h1_headers) do
-    cleaned = Enum.reject(h1_headers, fn {k, _} -> String.downcase(k) == "content-length" end)
+    cleaned = Enum.reject(h1_headers, fn {k, _} -> HeaderUtils.lower?(k, "content-length") end)
     {:chunked, cleaned}
   end
 

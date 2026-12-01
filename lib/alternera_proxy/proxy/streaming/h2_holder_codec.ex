@@ -26,6 +26,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   require Logger
 
   alias AlterneraProxy.BodyStorage
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Proxy.Interceptors.PipelineHook
   alias AlterneraProxy.Proxy.Interceptors.TestHook
   alias AlterneraProxy.SSL.ClientIdentityStore
@@ -1595,9 +1596,46 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     do: decide_inline(state, sid, decoded, end_stream?, arrival)
 
   defp dispatch_admitted_stream(state, sid, decoded, end_stream?, arrival) do
-    if pending_decisions(state) < @max_pending_decisions,
-      do: start_decision(state, sid, decoded, end_stream?, arrival),
-      else: decide_inline(state, sid, decoded, end_stream?, arrival)
+    case decide_without_steps(state, decoded, end_stream?, arrival) do
+      {:ok, outcome} ->
+        continue_decided(state, sid, decoded, end_stream?, arrival, outcome)
+
+      {:steps, request, opts} ->
+        if pending_decisions(state) < @max_pending_decisions,
+          do: start_decision(state, sid, decoded, end_stream?, arrival, request, opts),
+          else: decide_inline(state, sid, decoded, end_stream?, arrival)
+    end
+  end
+
+  # The decision of a stream to a host no pipeline names, made here: it
+  # runs no step, so it cannot wait and there is nothing a task would be
+  # stopped for (`PipelineHook.decide_without_steps/4`), and most streams
+  # of a forward proxy are such. `{:steps, request, opts}` when a pipeline
+  # may match, with nothing matched or run, or when the stream has a
+  # deferred caller limits check, which the task makes: the request and
+  # the options the task then decides with.
+  defp decide_without_steps(state, decoded, end_stream?, arrival) do
+    ids = stream_ids(arrival)
+    request = pipeline_request_for(state, decoded, end_stream?, ids)
+    opts = pipeline_opts(state, ids)
+
+    with false <- is_map_key(arrival, :caller_limit_check),
+         {:ok, {:head, decision}} <-
+           PipelineHook.decide_without_steps(request, state.tenant_id, not end_stream?, opts) do
+      {:ok, pipeline_outcome(decision, decoded, request)}
+    else
+      _steps_or_deferred -> {:steps, request, opts}
+    end
+  catch
+    # Fails open, as the task path does (`run_pipeline_engine/4`): the error
+    # is logged and the stream goes on with no pipeline applied.
+    kind, reason ->
+      Logger.warning(
+        "[H2HolderCodec] Pipelines.Engine error: " <>
+          Exception.format(kind, reason, __STACKTRACE__)
+      )
+
+      {:ok, {:unchanged, empty_metadata()}}
   end
 
   # A caller limits check deferred to the decision (`limited_stream/6`),
@@ -1870,6 +1908,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp enter_task_context({pdict, metadata}) do
+    PhaseTask.roomy_heap()
     Enum.each(pdict, fn {key, value} -> Process.put(key, value) end)
     Logger.metadata(metadata)
   end
@@ -1881,11 +1920,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # (`Pipelines.StepWatchdog`): the bound is the net under both.
   defp decision_bound_ms, do: PhaseTask.bound_ms()
 
-  defp start_decision(state, sid, decoded, end_stream?, arrival) do
-    ids = stream_ids(arrival)
-    request = pipeline_request_for(state, decoded, end_stream?, ids)
+  defp start_decision(state, sid, decoded, end_stream?, arrival, request, opts) do
     tenant_id = state.tenant_id
-    opts = pipeline_opts(state, ids)
     token = make_ref()
     codec = self()
     context = task_context()
@@ -1913,7 +1949,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       send(codec, {:pipeline_decision, sid, token, outcome})
     end
 
-    case Task.Supervisor.start_child(AlterneraProxy.TaskSupervisor, decide) do
+    case Task.Supervisor.start_child(PhaseTask.supervisor(), decide) do
       {:ok, pid} ->
         timer = Process.send_after(self(), {:decision_timeout, sid, token}, decision_bound_ms())
         monitor = Process.monitor(pid)
@@ -2348,7 +2384,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       send(codec, {:mock_executed, sid, token, execute_matched_test(tenant, matched)})
     end
 
-    case Task.Supervisor.start_child(AlterneraProxy.TaskSupervisor, execute) do
+    case Task.Supervisor.start_child(PhaseTask.supervisor(), execute) do
       {:ok, pid} ->
         bound_ms = mock_execution_bound_ms(elem(matched, 0))
         timer = Process.send_after(self(), {:mock_overdue, sid, token}, bound_ms)
@@ -2914,7 +2950,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   defp open_streamed_request(state, sid, decoded, plan) do
     headers =
       decoded
-      |> Enum.reject(fn {name, _value} -> String.downcase(name) == "content-length" end)
+      |> Enum.reject(fn {name, _value} -> HeaderUtils.lower?(name, "content-length") end)
       |> BodyRewrite.put_content_type(plan.content_type)
 
     recorded_type = plan.content_type || h2_header_value(decoded, "content-type")
@@ -5539,7 +5575,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   defp begin_streamed_response(state, sid, decoded, plan) do
     typed =
       decoded
-      |> Enum.reject(fn {name, _value} -> String.downcase(name) == "content-length" end)
+      |> Enum.reject(fn {name, _value} -> HeaderUtils.lower?(name, "content-length") end)
       |> BodyRewrite.put_content_type(plan.content_type)
 
     case PipelineHook.stream_start(plan.filters) do
@@ -7045,7 +7081,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # the client sent. Untouched when the original request had none.
   defp restore_original_host_header(headers, original_decoded) do
     case Enum.find_value(original_decoded, fn {k, v} ->
-           if String.downcase(k) == "host", do: v
+           if HeaderUtils.lower?(k, "host"), do: v
          end) do
       nil -> headers
       original -> Map.put(headers, "host", original)
@@ -11484,7 +11520,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     proto = if state.inbound_transport == :tls, do: "https", else: "http"
 
     headers =
-      Enum.reject(headers, fn {k, _v} -> String.downcase(k) in @client_forwarded_fields end)
+      Enum.reject(headers, fn {k, _v} -> HeaderUtils.lower_in?(k, @client_forwarded_fields) end)
 
     forwarded =
       [{"x-forwarded-proto", proto}] ++
@@ -11508,7 +11544,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     headers =
       with true <- Map.get(reverse, :send_traceparent) == true,
            id when is_binary(id) <- meta.record_id,
-           false <- Enum.any?(headers, fn {k, _v} -> String.downcase(k) == "traceparent" end),
+           false <- Enum.any?(headers, fn {k, _v} -> HeaderUtils.lower?(k, "traceparent") end),
            {:ok, value} <- ReverseHeaders.traceparent(meta.trace_id, id) do
         headers ++ [{"traceparent", value}]
       else
@@ -11517,7 +11553,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
     case {Map.get(reverse, :send_request_start), meta.arrived_at} do
       {true, %DateTime{} = at} ->
-        Enum.reject(headers, fn {k, _v} -> String.downcase(k) == "x-request-start" end) ++
+        Enum.reject(headers, fn {k, _v} -> HeaderUtils.lower?(k, "x-request-start") end) ++
           [{"x-request-start", ReverseHeaders.request_start(at)}]
 
       _ ->
@@ -11561,7 +11597,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
         {":authority", target}
 
       {k, v} ->
-        if String.downcase(k) == "host", do: {k, target}, else: {k, v}
+        if HeaderUtils.lower?(k, "host"), do: {k, target}, else: {k, v}
     end)
   end
 
@@ -11658,7 +11694,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
   defp h2_header_value(headers, name) do
     Enum.find_value(headers, fn {k, v} ->
-      if String.downcase(k) == name, do: v
+      if HeaderUtils.lower?(k, name), do: v
     end)
   end
 

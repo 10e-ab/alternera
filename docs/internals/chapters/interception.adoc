@@ -147,11 +147,16 @@ response side.
 [[h2-pending-decision]]
 On HTTP/2 the first stage, the request-phase decision
 (`PipelineHook.decide/4`), does not run in the codec's event loop, which
-serves every stream of the connection: `dispatch_admitted_stream/5`
-starts it in a task (`start_decision/5`, under
-`AlterneraProxy.TaskSupervisor`, unlinked and monitored, answering by
-stream id and a token as the auth renewal does) and goes on to the next
-frame. A task that dies before it answers (a step's timeout killed it,
+serves every stream of the connection, unless it can run no step:
+`dispatch_admitted_stream/5` first asks for the decision without steps
+(`H2HolderCodec.decide_without_steps/4`, `PipelineHook.decide_without_steps/4`,
+<<pipeline-time>>), which answers in the loop for a stream to a host no
+pipeline names and with no deferred caller limits check; such a decision
+is a few ETS reads and cannot wait. For any other stream it
+starts the decision in a task (`start_decision/5`, under one of the phase task
+supervisors, `PhaseTask.supervisor/0`, unlinked and monitored, answering
+by stream id and a token as the auth renewal does) and goes on to the
+next frame. A task that dies before it answers (a step's timeout killed it,
 <<pipeline-time>>) is noticed by its `:DOWN` (`decision_down/4`), not at
 the bound: the stream is answered as a decision that failed closed
 naming the step, through the paths an answering decision takes. Run
@@ -955,7 +960,7 @@ What a pipeline step writes ends up in the head of a request on a pooled
 upstream connection, so three things are held to the grammar of that head.
 On HTTP/1.1 `H1PoolForwarder.pipeline_request_to_h1_parsed/3` rebuilds the
 head and applies them. Every rebuild of the request head goes through
-`put_request_head/3`: the decoded header list stays in lower case, as
+`put_request_head/4`: the decoded header list stays in lower case, as
 `Http1Head.parse_headers/1` made it, so the readers after it match a name
 without folding it, and the head sent upstream names a header the client
 sent as the client wrote it and one a step added as the step wrote it.
@@ -3069,7 +3074,32 @@ on HTTP/2 the request-phase decision is a task the codec does not wait
 for (<<h2-pending-decision>>) and monitors; on HTTP/1.1
 the connection process starts the decision in a task and waits for it
 (`H1PoolForwarder.decide_in_task/2`), since it has one request in flight
-and nothing to serve meanwhile. Both doors name the connection process as
+and nothing to serve meanwhile. It first asks for the decision in its own
+process (`PipelineHook.decide_without_steps/4`): `decide/4` with
+`Engine.no_steps_option/0`, under which `apply_pipelines/3` returns only
+for a request that ends on the host check (no pipeline of the tenant
+names its host, <<pipeline-evaluation>>) and throws before it would match
+a pipeline (a host with pipelines, a release preview, a trigger's given
+pipelines), which `BodyMatch.decide_without_steps/4` answers as `:steps`.
+A request to a host no pipeline names runs no step, so there is nothing a
+task would be stopped for, and it is most of a forward proxy's traffic:
+starting the task, copying the request into it and the decision back,
+and its exit cost more than the decision. Only `:steps` starts the task.
+A task that runs a phase, and the unlinked task that builds a recorded
+row (`Proxy.RecordingTasks.start/1`), first sets its `min_heap_size` to
+4,096 words (`PhaseTask.roomy_heap/0`): from the VM's 233 words it grew
+its heap a step at a time, copying what was live at each, and a load run
+with a headers pipeline made 18.5 garbage collections a request, 12.0
+with the room. The connection and codec processes keep the default,
+since they would hold the room for as long as the connection lasts.
+The codecs' tasks have supervisors of their own, one `Task.Supervisor`
+per scheduler under the `PartitionSupervisor`
+`Proxy.Streaming.PhaseTask.Supervisors`, picked by the calling process's
+pid (`PhaseTask.supervisor/0`): under the one
+`AlterneraProxy.TaskSupervisor` every start and every task's exit signal
+went through one process's signal queue, and a native sample of a loaded
+node had its schedulers spinning on that queue's lock
+(`erts_proc_sig_send_demonitor`, `send_gen_exit_signal`). Both doors name the connection process as
 the exchange's owner (`pipeline_owner` on the request), so a flight the
 decision leads, a cache step's or a response cache's, is led by the
 connection and outlives the task. The response-side phases (the response
@@ -3825,7 +3855,7 @@ scrubs it from H2 requests and as hop-by-hop on the bridges. In a trailer
 section it is dropped as hop-by-hop on the H2 paths and refused on the
 H1 -> H1 path, which replays raw bytes (`H1Grammar.forbidden_trailer_fields/0`).
 A step that sets it has no effect: the H1 door drops it again in
-`put_request_head/3`, with a warning, because the early scrub ran before any
+`put_request_head/4`, with a warning, because the early scrub ran before any
 step, and the H2 scrub and the bridges run after the transforms.
 `run_request/2` fails a pipeline whose exchange starts at the cap with
 `depth_exceeded` before any step (`walk_request/2`), so a call that comes
@@ -4712,7 +4742,7 @@ The exchange is carried as follows:
   lower case on HTTP/2 (`lowercase_names: true`). The request side
   rebuilds the held head (`H1PoolForwarder.put_request_head_changes/2`,
   whose head names a header the client sent as the client wrote it,
-  `put_request_head/3`; the H2 request headers before the stream opens)
+  `put_request_head/4`; the H2 request headers before the stream opens)
   and keeps the original request; the response side changes the head it sends and the recorded
   headers (`Recording.put_response_header_changes/2`) and keeps the
   original response.
@@ -6102,6 +6132,7 @@ column and turned every `[private]` host into `private: true` with `*` as
 the host (its `down` writes `[private]` back first). The importer does the
 same to a document that still says `[private]`.
 
+[[pipeline-evaluation]]
 ==== Evaluation
 
 `Pipelines.Engine.apply_pipelines/3` is called on the request's own
@@ -6179,9 +6210,24 @@ through the compiled module when one is active for the version the
 request is pinned to, or through the interpreter, and
 `apply_with_decision/3` returns one of two decisions: unchanged, or
 transformed, each with the list of pipelines that fired. The interpreter
-sorts by priority, tests each pipeline with `Pipelines.Matcher.matches?/2`
+takes the pipelines in priority order (the engine stores its list sorted,
+`Engine.read_now/1`, and `Evaluator.by_priority/1` sorts any other list),
+tests each pipeline with `Pipelines.Matcher.matches?/3`
 (its host pattern, then its conditions through `Matching.all?/3`) and runs a matched one's request phase through `Runner.cascade_step/2`
-before testing the next against the changed request; a pipeline whose
+before testing the next against the changed request. The request's host
+and port are read once per search (`Matcher.request_target/1`: the host
+normalised as `HostPattern.split_host/1` does it, the port from `:port`,
+the Host header, the URL or the scheme), at the start and again after a
+matched pipeline's steps, which may change them, and every pipeline of
+the search is tested against that pair (`HostPattern.match_normalized?/3`);
+`matches?/2` reads them per pipeline, for the callers that test one. A
+cached pipeline carries its host pattern parsed (`:parsed_host`) and
+whether any of its conditions names a `{{VARIABLE}}`
+(`:condition_variables?`), both put there by `Engine.compile_pipeline/4`,
+so a search over a tenant's 27 pipelines makes no ETS read and no scan of
+conditions for the 26 that do not match. The clock is read where a search
+starts and where it ends (a match, or the end of the list), not around
+each pipeline tried; a pipeline whose
 Implementation is not a Continue, or whose steps answered or failed,
 ends the cascade, and `Runner.finish_cascade/2` runs On error for a
 failure, makes an own Implementation's answer and puts the stop on the request as
@@ -9568,10 +9614,10 @@ the returned ones, and the recorder stores them in
 changed the response head. The status is not kept, because no step
 changes it. `MaskApiResults` masks its headers on API reads.
 `H1Connection` hands the H1 pool forwarder the upstream's header list with
-names lower-cased; `recv_phase/4` keeps a map of the names as the raw head
-spells them (`response_header_case_map/1`), and both the recorded response
-headers and `original_response` take each name the upstream sent back from
-it (`restore_response_header_case/2`). A header a step added keeps the
+names lower-cased, and with it the map of the names as the upstream spelled
+them that the same parse built (its `response_header_case`); both the
+recorded response headers and `original_response` take each name the
+upstream sent back from it (`restore_response_header_case/2`). A header a step added keeps the
 transformer's lower-cased name. HTTP/2 names are lower-case by spec.
 
 [[streaming-steps]]

@@ -13,6 +13,7 @@ defmodule AlterneraProxy.Proxy.ExchangeBufferWatermarkTest do
   use ExUnit.Case, async: false
 
   alias AlterneraProxy.Proxy.ExchangeBuffer
+  alias AlterneraProxy.Proxy.RecordingWatermark
 
   @table :exchange_buffer
   @tenant_rows :exchange_buffer_tenant_rows
@@ -68,10 +69,10 @@ defmodule AlterneraProxy.Proxy.ExchangeBufferWatermarkTest do
   test "a queued row counts for its tenant, and an empty buffer resets the counts", %{pid: pid} do
     assert :ok = ExchangeBuffer.record_exchange_async(%{id: make_ref()}, %{tenant_id: "t-1"}, [])
     assert :ok = ExchangeBuffer.record_exchange_async(%{id: make_ref()}, %{tenant_id: "t-1"}, [])
-    assert :ets.lookup(@tenant_rows, "t-1") == [{"t-1", 2}]
+    assert RecordingWatermark.tenant_row_count(@tenant_rows, "t-1") == 2
 
     drain(pid)
-    assert :ets.info(@tenant_rows, :size) == 0
+    assert RecordingWatermark.tenant_row_count(@tenant_rows, "t-1") == 0
   end
 
   test "stats/0 reports the held producers" do
@@ -152,7 +153,7 @@ defmodule AlterneraProxy.Proxy.ExchangeBufferWatermarkTest do
     |> Enum.each(fn [ref] -> :ets.delete(@table, {:filler, tenant, ref}) end)
 
     for _ <- 1..count//1, do: :ets.insert(@table, {{:filler, tenant, make_ref()}, :filler})
-    :ets.insert(@tenant_rows, {tenant, count})
+    RecordingWatermark.put_tenant_row_count(@tenant_rows, tenant, count)
     :ok
   end
 

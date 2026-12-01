@@ -17,6 +17,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Http1Head do
   the same reason rule matching shares `ConditionEvaluator`.
   """
 
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Proxy.Streaming.H1Grammar
 
   @doc """
@@ -62,19 +63,82 @@ defmodule AlterneraProxy.Proxy.Streaming.Http1Head do
   BEFORE `parse_header_lines/1` drops the colon-less ones.
   """
   @spec header_lines(binary()) :: [binary()]
-  def header_lines(bin), do: String.split(bin, "\r\n", trim: true)
+  def header_lines(bin), do: :binary.split(bin, HeaderUtils.crlf(), [:global, :trim_all])
 
   @doc """
   Parse already-split header lines. See `parse_headers/1`.
+
+  ## The names are lower case, and that is the one lower-casing
+
+  Every name of the list this returns is lower case. This is where a head's
+  names are lower-cased, once, and the list is the lower-cased form every
+  later reader uses: `parsed.headers` of a request, the headers of an
+  upstream's response head. A reader of that list **must match its names
+  as they are** (`{"host", value}`, `name == "content-length"`,
+  `List.keyfind/3`) and **must not lower-case them again**: a request head
+  was lower-cased about 300 times on its way through before this was held
+  to, by helpers that each lower-cased every name to find one.
+
+  The spelling the client sent is not lost and never changed: it stays in
+  the head's raw block (`headers_block`), which is what the upstream is
+  sent, and a header a step sets goes out as the step spelled it. Code
+  that reads a name spelled either way (a line of the raw block, a
+  recorded head, a step's headers) compares it with
+  `AlterneraProxy.HeaderUtils.lower?/2`, `lower_in?/2` or `lower_among/2`,
+  which lower-case nothing unless the sizes agree, and never by comparing
+  what `String.downcase/1` gives for it
+  (`test/alternera_proxy/proxy/header_name_case_test.exs` holds the proxy's
+  modules to that).
   """
   @spec parse_header_lines([binary()]) :: [{binary(), binary()}]
   def parse_header_lines(lines) do
     Enum.flat_map(lines, fn line ->
-      case String.split(line, ":", parts: 2) do
-        [k, v] -> [{String.downcase(H1Grammar.trim_ows(k)), H1Grammar.trim_ows(v)}]
-        _ -> []
+      case header_line(line) do
+        {_name, lower, value} -> [{lower, value}]
+        nil -> []
       end
     end)
+  end
+
+  # One field line: `{name_as_sent, lower_case_name, value}`, both sides
+  # OWS-trimmed, or nil for a line without a colon. The one place a line is
+  # cut and its name lower-cased, for both parses.
+  defp header_line(line) do
+    case :binary.split(line, HeaderUtils.colon()) do
+      [k, v] ->
+        name = H1Grammar.trim_ows(k)
+        {name, HeaderUtils.downcase(name), H1Grammar.trim_ows(v)}
+
+      _ ->
+        nil
+    end
+  end
+
+  @doc """
+  `parse_header_lines/1`, and the head's spelling map from the same pass:
+  `%{lower_case_name => name_as_sent}`, the first spelling winning when a
+  name comes more than once.
+
+  A head that is sent on, or recorded, in its own spelling needs this map,
+  and building it here is what keeps the lower-casing to one: the map takes
+  each name's lower-case form from the parse instead of lower-casing the raw
+  block's names a second time.
+  """
+  @spec parse_header_lines_with_case([binary()]) ::
+          {[{binary(), binary()}], %{optional(binary()) => binary()}}
+  def parse_header_lines_with_case(lines) do
+    {headers, case_map} =
+      Enum.reduce(lines, {[], %{}}, fn line, {headers, case_map} ->
+        case header_line(line) do
+          {name, lower, value} ->
+            {[{lower, value} | headers], Map.put_new(case_map, lower, name)}
+
+          nil ->
+            {headers, case_map}
+        end
+      end)
+
+    {Enum.reverse(headers), case_map}
   end
 
   @doc """
@@ -206,7 +270,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Http1Head do
   """
   @spec invalid_field_line?(binary()) :: boolean()
   def invalid_field_line?(line) do
-    case :binary.split(line, ":") do
+    case :binary.split(line, HeaderUtils.colon()) do
       [_no_colon] -> true
       [raw_name, raw_value] -> not token?(raw_name) or control_char_in_value?(raw_value)
     end

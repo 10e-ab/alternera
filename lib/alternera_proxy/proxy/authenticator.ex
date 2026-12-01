@@ -19,6 +19,7 @@ defmodule AlterneraProxy.Proxy.Authenticator do
   require Logger
   alias AlterneraProxy.Accounts.ProxyUser
   alias AlterneraProxy.Accounts.SignInMethods
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Proxy.ApiKeySignIn
   alias AlterneraProxy.Proxy.AuthRateLimiter
   alias AlterneraProxy.Proxy.CallerAssertion
@@ -556,7 +557,7 @@ defmodule AlterneraProxy.Proxy.Authenticator do
       auth when is_binary(auth) ->
         case String.split(auth, " ", parts: 2) do
           [scheme, token] ->
-            if String.downcase(scheme) == "internal", do: String.trim(token), else: nil
+            if HeaderUtils.lower?(scheme, "internal"), do: String.trim(token), else: nil
 
           _ ->
             nil

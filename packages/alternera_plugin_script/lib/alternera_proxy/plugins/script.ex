@@ -461,8 +461,13 @@ defmodule AlterneraProxy.Plugins.Script do
 
   defp type_write(_target, _access), do: []
 
-  defp content_type_header(:request_body), do: %{in: :request_headers, name: "Content-Type"}
-  defp content_type_header(:response_body), do: %{in: :response_headers, name: "Content-Type"}
+  # A constant name: its lower-case form written out (`Location.header/2`),
+  # so no call lower-cases it.
+  defp content_type_header(:request_body),
+    do: %{in: :request_headers, name: "Content-Type", lower: "content-type"}
+
+  defp content_type_header(:response_body),
+    do: %{in: :response_headers, name: "Content-Type", lower: "content-type"}
 
   # The variables and step outputs the script reads, as reads: a step
   # output it names by its id and output, any other use of `steps` and the

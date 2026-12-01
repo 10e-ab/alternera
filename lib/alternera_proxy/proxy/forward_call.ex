@@ -86,6 +86,7 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
   require Logger
 
   alias AlterneraProxy.Accounts.ProxyUser
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Proxy.BodySpool
   alias AlterneraProxy.Proxy.GrantedProxyUsers
@@ -385,7 +386,7 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
   defp check_not_overridden(headers, upstream_headers) do
     names = MapSet.new(upstream_headers, &elem(&1, 0))
 
-    case Enum.find(headers, fn {name, _value} -> String.downcase(name) in names end) do
+    case Enum.find(headers, fn {name, _value} -> HeaderUtils.lower_in?(name, names) end) do
       nil ->
         :ok
 
@@ -885,7 +886,7 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
             _ -> []
           end
 
-        {Enum.reject(headers, fn {name, _} -> String.downcase(name) in @trace_fields end),
+        {Enum.reject(headers, fn {name, _} -> HeaderUtils.lower_in?(name, @trace_fields) end),
          [{"traceparent", traceparent} | tracestate]}
     end
   end
@@ -904,7 +905,7 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
   def framing_headers, do: @framing_headers
 
   defp own_headers(headers) do
-    Enum.reject(headers, fn {name, _value} -> String.downcase(name) in @framing_headers end)
+    Enum.reject(headers, fn {name, _value} -> HeaderUtils.lower_in?(name, @framing_headers) end)
   end
 
   defp content_length(method, body) do
@@ -1192,7 +1193,7 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
   # `chunked` (RFC 9112 §6.3), not when the word appears in one.
   defp chunked?(headers) do
     headers
-    |> Enum.filter(fn {name, _value} -> String.downcase(name) == "transfer-encoding" end)
+    |> Enum.filter(fn {name, _value} -> HeaderUtils.lower?(name, "transfer-encoding") end)
     |> Enum.flat_map(fn {_name, value} -> String.split(value, ",") end)
     |> Enum.map(&(&1 |> String.trim() |> String.downcase()))
     |> Enum.reject(&(&1 == ""))
@@ -1204,7 +1205,7 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
   # are no length the body can be read by.
   defp content_length_of(headers) do
     lengths =
-      for {name, value} <- headers, String.downcase(name) == "content-length" do
+      for {name, value} <- headers, HeaderUtils.lower?(name, "content-length") do
         value |> String.split(",") |> Enum.map(&String.trim/1)
       end
       |> List.flatten()

@@ -1,4 +1,5 @@
 defmodule AlterneraProxy.Proxy.AuthRenewal do
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Proxy.Interceptors.TestHook
 
   @moduledoc """
@@ -249,7 +250,7 @@ defmodule AlterneraProxy.Proxy.AuthRenewal do
 
   defp authorization_line_name(line) do
     case :binary.split(line, ":") do
-      [name, _value] -> if String.downcase(String.trim(name)) == "authorization", do: name
+      [name, _value] -> if HeaderUtils.lower?(String.trim(name), "authorization"), do: name
       _other -> nil
     end
   end
@@ -258,7 +259,7 @@ defmodule AlterneraProxy.Proxy.AuthRenewal do
   @spec authorization(map() | [{String.t(), String.t()}]) :: String.t() | nil
   def authorization(headers) do
     Enum.find_value(headers, fn {name, value} ->
-      if String.downcase(to_string(name)) == "authorization", do: to_string(value)
+      if HeaderUtils.lower?(to_string(name), "authorization"), do: to_string(value)
     end)
   end
 

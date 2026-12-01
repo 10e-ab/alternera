@@ -104,4 +104,29 @@ defmodule AlterneraProxy.Pipelines.EngineFastPathTelemetryTest do
 
     refute_receive {:telemetry, [:alternera_proxy, :pipelines, :apply, _], _, _}, 50
   end
+
+  # `Engine.no_steps_option/0`: the decision a codec makes in its own
+  # process, without a task (`BodyMatch.decide_without_steps/4`).
+  describe "under the no-steps option" do
+    test "a host with no pipelines is decided, as without the option", %{tenant: tenant} do
+      assert {:ok, {:head, {:unchanged, request, []}}} =
+               Pipelines.BodyMatch.decide_without_steps(request("other.local"), tenant.id, false)
+
+      assert request.pipeline_evaluation_mode == :no_host_pipelines
+    end
+
+    test "a host with pipelines is refused before any pipeline is matched", %{tenant: tenant} do
+      assert Pipelines.BodyMatch.decide_without_steps(request("erp.local"), tenant.id, false) ==
+               :steps
+
+      # Nothing was evaluated: the apply pair is emitted past the host check.
+      refute_receive {:telemetry, [:alternera_proxy, :pipelines, :apply, _], _, _}, 50
+    end
+
+    test "pipelines the caller names are refused whatever the host", %{tenant: tenant} do
+      assert Pipelines.BodyMatch.decide_without_steps(request("other.local"), tenant.id, false,
+               candidate_pipelines: []
+             ) == :steps
+    end
+  end
 end

@@ -59,7 +59,9 @@ defmodule AlterneraProxy.Plugins.Authorize do
   # check), as it stands at the step.
   @target %{in: :upstream, name: "url"}
   @url_parts for part <- ~w(scheme host port path), do: %{in: :url, name: part}
-  @header %{in: :request_headers, name: "Authorization"}
+  # The lower-case form written out (`Location.header/2`), so no call
+  # lower-cases the name.
+  @header %{in: :request_headers, name: "Authorization", lower: "authorization"}
 
   # The token goes with the request the proxy sends upstream.
   @impl true

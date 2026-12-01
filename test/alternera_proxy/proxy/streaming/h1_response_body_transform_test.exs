@@ -349,6 +349,22 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
     refute Map.has_key?(headers, "content-type")
   end
 
+  # The recorder folds a repeated name on the lower-case form the parse
+  # gave it, under the first spelling the upstream used; Set-Cookie stays a
+  # list (RFC 6265 §3).
+  test "the recorded response folds a name the upstream repeated in two spellings", %{
+    tenant: tenant
+  } do
+    extra = "X-Dup: a\r\nx-DUP: b\r\nSet-Cookie: c=1\r\nset-cookie: d=2\r\n"
+    exchange(tenant, upstream_response(~s({"a":1}), extra))
+
+    {headers, nil} = await_response_heads(tenant.id)
+    assert headers["X-Dup"] == "a, b"
+    assert headers["Set-Cookie"] == ["c=1", "d=2"]
+    refute Map.has_key?(headers, "x-DUP")
+    refute Map.has_key?(headers, "set-cookie")
+  end
+
   test "a response a step changed records both heads in the upstream's casing", %{
     tenant: tenant
   } do
@@ -356,7 +372,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
       %{"type" => "headers", "set" => %{"X-Env" => "staging"}}
     ])
 
-    exchange(tenant, upstream_response(~s({"a":1}), "X-Custom-Header: yes\r\n"))
+    {head, _body} =
+      exchange(tenant, upstream_response(~s({"a":1}), "X-Custom-Header: yes\r\n"))
 
     {headers, %{"headers" => original}} = await_response_heads(tenant.id)
 
@@ -366,8 +383,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
       refute Map.has_key?(recorded, "x-custom-header")
     end
 
-    # A header the step added carries the transformer's (downcased) name.
-    assert headers["x-env"] == "staging"
+    # A header the step added goes out, and is recorded, as the step
+    # spelled it.
+    assert head =~ "\r\nX-Env: staging"
+    assert headers["X-Env"] == "staging"
+    refute Map.has_key?(headers, "x-env")
   end
 
   test "a response no step changed has no original headers", %{tenant: tenant} do

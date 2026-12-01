@@ -16,6 +16,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2cUpgrade do
   require Logger
   import Bitwise
 
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Proxy.Streaming.Bridge.HeaderTranslator
   alias AlterneraProxy.Proxy.Streaming.{H2HolderCodec, H2HpackCodecPair}
 
@@ -39,6 +40,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H2cUpgrade do
   Missing `HTTP2-Settings` means the request is NOT a valid h2c upgrade
   — the caller should refuse with 400 per the contract; this function
   returns false to signal "not an upgrade I can handle."
+
+  `headers` is a parsed list (`Http1Head.parse_header_lines/1`), whose
+  names are lower case: they are matched as they are, so a client's
+  `Upgrade` is found under `"upgrade"` without being lower-cased again.
   """
   @spec detect_upgrade?([{String.t(), String.t()}]) :: boolean()
   def detect_upgrade?(headers) when is_list(headers) do
@@ -50,9 +55,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H2cUpgrade do
     connection_value = header_value(headers, "connection")
 
     not is_nil(upgrade_value) and
-      String.downcase(upgrade_value) == "h2c" and
+      HeaderUtils.lower?(upgrade_value, "h2c") and
       not is_nil(connection_value) and
-      String.contains?(String.downcase(connection_value), "upgrade")
+      String.contains?(HeaderUtils.downcase(connection_value), "upgrade")
   end
 
   defp has_http2_settings?(headers) do
@@ -60,9 +65,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H2cUpgrade do
   end
 
   defp header_value(headers, name) do
-    Enum.find_value(headers, fn {k, v} ->
-      if String.downcase(k) == name, do: v
-    end)
+    case List.keyfind(headers, name, 0) do
+      {_name, value} -> value
+      nil -> nil
+    end
   end
 
   ## ── decode HTTP2-Settings ─────────────────────────────────────────────
@@ -229,11 +235,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H2cUpgrade do
     hop_set = HeaderTranslator.compute_hop_set(parsed_request.headers)
 
     # Strip upgrade-specific headers + the connection-scoped hop-by-hop set
-    # before translation (per contract).
+    # before translation (per contract). The parsed names are lower case
+    # already, as are the hop set's.
     filtered_headers =
       Enum.reject(parsed_request.headers, fn {k, _} ->
-        lower = String.downcase(k)
-        lower in ["upgrade", "http2-settings", "connection"] or lower in hop_set
+        k in ["upgrade", "http2-settings", "connection"] or k in hop_set
       end)
 
     # `:scheme` must reflect the UPSTREAM connection scheme (RFC 7540 §8.1.2.3):

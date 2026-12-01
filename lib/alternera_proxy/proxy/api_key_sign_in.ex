@@ -38,6 +38,7 @@ defmodule AlterneraProxy.Proxy.ApiKeySignIn do
   require Ash.Query
 
   alias AlterneraProxy.Accounts.ProxyUserApiKey
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Proxy.TtlCache
   alias AlterneraProxy.Settings.Defaults
 
@@ -133,7 +134,7 @@ defmodule AlterneraProxy.Proxy.ApiKeySignIn do
   @spec bearer_token(String.t()) :: String.t() | nil
   def bearer_token(value) do
     case String.split(value, " ", parts: 2) do
-      [scheme, token] -> if String.downcase(scheme) == "bearer", do: String.trim(token)
+      [scheme, token] -> if HeaderUtils.lower?(scheme, "bearer"), do: String.trim(token)
       _ -> nil
     end
   end

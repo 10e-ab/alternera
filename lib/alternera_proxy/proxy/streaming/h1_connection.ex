@@ -30,6 +30,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1Connection do
 
   require Logger
 
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Proxy.ConnectionRecorder
   alias AlterneraProxy.Proxy.Streaming.H1ChunkedDecoder
   alias AlterneraProxy.Proxy.Streaming.H1Grammar
@@ -82,6 +83,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H1Connection do
     # consumed by the caller (e.g. `H1PoolForwarder`) and fed into the
     # recording accumulator via `capture_response_trailers/2`.
     response_trailers: [],
+    # The most recent response head's spelling map, `%{lower_case_name =>
+    # name_as_the_upstream_sent_it}`, built by the parse that lower-cased
+    # the names (`Http1Head.parse_header_lines_with_case/1`). The forwarder
+    # spells a recorded or rebuilt head from it instead of lower-casing the
+    # raw head's names again.
+    response_header_case: %{},
     init_error: nil,
     # Monotonic ms timestamp of when this connection was last returned to
     # the pool (set on checkin). `nil` means "never pooled yet" — i.e. a
@@ -223,7 +230,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H1Connection do
     case read_headers_section(conn, timeout_ms) do
       {:ok, raw_headers, leftover, conn} ->
         case parse_response_head(raw_headers) do
-          {:ok, status, version, headers} ->
+          {:ok, status, version, headers, header_case} ->
+            conn = %{conn | response_header_case: header_case}
+
             case determine_response_body(status, headers) do
               {:error, reason} ->
                 # Refuse-what-we-cannot-faithfully-represent, response
@@ -1520,17 +1529,19 @@ defmodule AlterneraProxy.Proxy.Streaming.H1Connection do
   # "chunked" (e.g. a tracing/debug header quoting another request) must not
   # flip a body-less request to :chunked, which would append a stray
   # `0\r\n\r\n` and poison the pooled keep-alive connection.
+  @body_mode_headers ["transfer-encoding", "content-length"]
+
   defp scan_request_body_mode(headers) do
     headers
     |> IO.iodata_to_binary()
-    |> :binary.split("\r\n", [:global])
+    |> :binary.split(HeaderUtils.crlf(), [:global])
     |> Enum.reduce_while(:none, fn line, acc ->
-      case :binary.split(line, ":") do
+      case :binary.split(line, HeaderUtils.colon()) do
         [name, value] ->
-          case String.downcase(String.trim(name)) do
+          case HeaderUtils.lower_among(HeaderUtils.trim(name), @body_mode_headers) do
             "transfer-encoding" ->
               # chunked wins over any Content-Length (RFC 7230 §3.3.3)
-              if String.contains?(String.downcase(value), "chunked"),
+              if String.contains?(HeaderUtils.downcase(value), "chunked"),
                 do: {:halt, :chunked},
                 else: {:cont, acc}
 
@@ -1585,7 +1596,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1Connection do
   end
 
   defp parse_response_head(raw) do
-    case :binary.split(raw, "\r\n") do
+    case :binary.split(raw, HeaderUtils.crlf()) do
       [status_line, rest] ->
         case parse_status_line(status_line) do
           {:ok, status, version} ->
@@ -1610,7 +1621,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1Connection do
             if Enum.any?(lines, &Http1Head.invalid_field_line?/1) do
               {:error, {:invalid_response_framing, :invalid_field_line}}
             else
-              {:ok, status, version, Http1Head.parse_header_lines(lines)}
+              {headers, header_case} = Http1Head.parse_header_lines_with_case(lines)
+              {:ok, status, version, headers, header_case}
             end
 
           err ->
@@ -1645,8 +1657,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1Connection do
     tokens =
       headers
       |> Enum.filter(fn {k, _} -> k == "connection" end)
-      |> Enum.flat_map(fn {_, v} -> String.split(v, ",") end)
-      |> Enum.map(fn t -> t |> String.trim() |> String.downcase() end)
+      |> Enum.flat_map(fn {_, v} -> :binary.split(v, HeaderUtils.comma(), [:global]) end)
+      |> Enum.map(fn t -> t |> HeaderUtils.trim() |> HeaderUtils.downcase() end)
 
     cond do
       "close" in tokens -> false

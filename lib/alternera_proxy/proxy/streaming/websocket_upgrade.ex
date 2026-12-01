@@ -349,9 +349,15 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
     end
   end
 
+  # The renewal hands back the list an Authorize step wrote, which may spell
+  # a name its own way: `parsed.headers` holds the names lower case, as
+  # every reader of it expects, and the block keeps the client's spelling.
   defp renewed_parsed(parsed, headers, block, directive) do
+    lower =
+      Enum.map(headers, fn {name, value} -> {HeaderUtils.downcase(to_string(name)), value} end)
+
     parsed
-    |> Map.merge(%{headers: headers, headers_block: block})
+    |> Map.merge(%{headers: lower, headers_block: block})
     |> put_renewal(:renewed)
     |> Map.update!(:metadata, fn meta ->
       %{meta | directives: Map.merge(meta.directives, directive)}
@@ -705,7 +711,7 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
     transfer_encoding = find_header(headers, "transfer-encoding")
 
     if not is_nil(transfer_encoding) or
-         (not is_nil(content_length) and String.trim(content_length) != "0") do
+         (not is_nil(content_length) and HeaderUtils.trim(content_length) != "0") do
       {:error, :invalid_ws_request}
     else
       :ok
@@ -715,7 +721,7 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
   defp validate_ws_upgrade_header(headers) do
     upgrade = find_header(headers, "upgrade")
 
-    if is_nil(upgrade) or String.downcase(upgrade) != "websocket" do
+    if is_nil(upgrade) or not HeaderUtils.lower?(upgrade, "websocket") do
       {:error, :invalid_ws_request}
     else
       :ok
@@ -725,7 +731,7 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
   defp validate_ws_connection_header(headers) do
     connection = find_header(headers, "connection")
 
-    if is_nil(connection) or not String.contains?(String.downcase(connection), "upgrade") do
+    if is_nil(connection) or not String.contains?(HeaderUtils.downcase(connection), "upgrade") do
       {:error, :invalid_ws_request}
     else
       :ok
@@ -752,7 +758,7 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
   defp validate_ws_version_header(headers) do
     version = find_header(headers, "sec-websocket-version")
 
-    if is_nil(version) or String.trim(version) == "" do
+    if is_nil(version) or HeaderUtils.trim(version) == "" do
       {:error, :invalid_ws_request}
     else
       :ok
@@ -878,7 +884,7 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
         # element onward) so appended lines land before the terminator.
         {header_lines, tail} =
           parsed.headers_block
-          |> :binary.split("\r\n", [:global])
+          |> :binary.split(HeaderUtils.crlf(), [:global])
           |> Enum.split_while(&(&1 != ""))
 
         header_lines
@@ -1046,10 +1052,10 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
   # `lname` (case-insensitive); nil otherwise. Lines starting with SP/HT
   # are obs-fold continuations, never a header start.
   defp reverse_header_line_parts(<<c, _::binary>> = line, lname) when c != ?\s and c != ?\t do
-    case :binary.split(line, ":") do
+    case :binary.split(line, HeaderUtils.colon()) do
       [raw_key, raw_value] ->
-        if String.downcase(String.trim(raw_key)) == lname do
-          {raw_key, String.trim(raw_value)}
+        if HeaderUtils.lower?(HeaderUtils.trim(raw_key), lname) do
+          {raw_key, HeaderUtils.trim(raw_value)}
         end
 
       _ ->
@@ -1102,7 +1108,7 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
   defp origin_form_target(target) when is_binary(target) do
     case String.split(target, "://", parts: 2) do
       [scheme, _rest] ->
-        if String.downcase(scheme) in @absolute_form_schemes,
+        if HeaderUtils.lower_in?(scheme, @absolute_form_schemes),
           do: uri_path_and_query(target),
           else: target
 
@@ -1655,14 +1661,14 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
 
   defp chunked?(response_headers) do
     case header_value_ci(response_headers, "transfer-encoding") do
-      value when is_binary(value) -> String.contains?(String.downcase(value), "chunked")
+      value when is_binary(value) -> String.contains?(HeaderUtils.downcase(value), "chunked")
       _ -> false
     end
   end
 
   defp declared_length(response_headers) do
     with value when is_binary(value) <- header_value_ci(response_headers, "content-length"),
-         {length, ""} when length >= 0 <- Integer.parse(String.trim(value)) do
+         {length, ""} when length >= 0 <- Integer.parse(HeaderUtils.trim(value)) do
       length
     else
       _ -> nil
@@ -1678,25 +1684,25 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
   end
 
   defp parse_response_headers(head_bytes) do
-    case :binary.split(head_bytes, "\r\n") do
+    case :binary.split(head_bytes, HeaderUtils.crlf()) do
       [_status_line, rest] ->
         rest
-        |> String.split("\r\n", trim: true)
+        |> :binary.split(HeaderUtils.crlf(), [:global, :trim_all])
         |> Enum.reduce({%{}, nil}, fn line, {acc, last_key} ->
           # RFC 7230 §3.2.4 obs-fold: a line beginning with SP/HTAB is a
           # continuation of the previous header's value. Append it (rather
           # than dropping it via the fallback) so multi-line values like a
           # folded Sec-WebSocket-Extensions aren't silently truncated.
           if last_key != nil and String.match?(line, ~r/^[ \t]/) do
-            {fold_into_last(acc, last_key, String.trim(line)), last_key}
+            {fold_into_last(acc, last_key, HeaderUtils.trim(line)), last_key}
           else
-            case String.split(line, ":", parts: 2) do
+            case :binary.split(line, HeaderUtils.colon()) do
               [k, v] ->
                 # Preserve original key casing (first-seen casing wins),
                 # matching `headers_list_to_map/1` on the request side.
-                key = String.trim(k)
-                stored_key = ci_existing_key(acc, String.downcase(key)) || key
-                {put_response_header(acc, stored_key, String.trim(v)), stored_key}
+                key = HeaderUtils.trim(k)
+                stored_key = ci_existing_key(acc, HeaderUtils.downcase(key)) || key
+                {put_response_header(acc, stored_key, HeaderUtils.trim(v)), stored_key}
 
               _ ->
                 {acc, last_key}
@@ -1715,7 +1721,7 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
   # `HttpExchangeRecorder.normalize_response_headers/1` keeps list values
   # intact for set-cookie and joins them for everything else).
   defp put_response_header(acc, stored_key, value) do
-    set_cookie? = String.downcase(stored_key) == "set-cookie"
+    set_cookie? = HeaderUtils.lower?(stored_key, "set-cookie")
 
     case {Map.fetch(acc, stored_key), set_cookie?} do
       {:error, true} ->
@@ -1743,7 +1749,7 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
 
   defp response_pmd_negotiated?(headers_map) do
     case header_value_ci(headers_map, "sec-websocket-extensions") do
-      v when is_binary(v) -> String.contains?(String.downcase(v), "permessage-deflate")
+      v when is_binary(v) -> String.contains?(HeaderUtils.downcase(v), "permessage-deflate")
       _ -> false
     end
   end
@@ -1754,7 +1760,7 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
   defp headers_list_to_map(headers) do
     Enum.reduce(headers, %{}, fn {k, v}, acc ->
       k = to_string(k)
-      lower = String.downcase(k)
+      lower = HeaderUtils.downcase(k)
 
       case ci_existing_key(acc, lower) do
         nil -> Map.put(acc, k, v)
@@ -1764,7 +1770,7 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
   end
 
   defp ci_existing_key(map, lower_key) do
-    Enum.find(Map.keys(map), fn k -> String.downcase(k) == lower_key end)
+    Enum.find(Map.keys(map), fn k -> HeaderUtils.lower?(k, lower_key) end)
   end
 
   defp header_value_ci(map, name) do

@@ -278,6 +278,14 @@ defmodule AlterneraProxy.Application do
       # Task supervisor for background jobs (LiveView search/timeline queries,
       # async rule-compilation jobs from Pipelines.CompilationSupervisor)
       {Task.Supervisor, name: AlterneraProxy.TaskSupervisor},
+      # The tasks a codec runs pipeline phases in
+      # (`Proxy.Streaming.PhaseTask`): one or more per exchange, so they get
+      # supervisors of their own, one per scheduler, picked by the calling
+      # process. Under the one supervisor above every start, and every
+      # task's exit signal, went through one process's signal queue, and
+      # under load the schedulers spun on its lock.
+      {PartitionSupervisor,
+       child_spec: Task.Supervisor, name: AlterneraProxy.Proxy.Streaming.PhaseTask.Supervisors},
       # ProxyMonitor telemetry metrics
       AlterneraProxy.Telemetry.ProxyMonitorMetrics,
       # Instance liveness beacon (multi-instance orphan-sweep coordination).

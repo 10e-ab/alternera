@@ -8,6 +8,7 @@ defmodule AlterneraProxy.Proxy.Http2Handler do
   holder are closed with `refuse_connection/3`.
   """
 
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Proxy.Authenticator
   alias AlterneraProxy.Proxy.AuthRateLimiter
   alias AlterneraProxy.Proxy.ConnectionAdmission
@@ -1119,7 +1120,7 @@ defmodule AlterneraProxy.Proxy.Http2Handler do
 
   defp regular_header(headers, name) do
     Enum.find_value(headers, fn {k, v} ->
-      if String.downcase(k) == name, do: v
+      if HeaderUtils.lower?(k, name), do: v
     end)
   end
 

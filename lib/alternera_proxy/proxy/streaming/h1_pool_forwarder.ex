@@ -41,6 +41,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
   require Logger
 
+  alias AlterneraProxy.HeaderUtils
   alias Plug.Conn.Status
 
   alias AlterneraProxy.BodyStorage
@@ -2006,7 +2007,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # keep the client's case), with the Content-Type a step set. The client's
   # own framing still decides how its body is read (`body_mode`).
   defp put_streamed_request(state, parsed, plan) do
-    case_map = original_header_case_map(parsed.headers_block)
+    case_map = request_header_case(parsed)
 
     kept =
       parsed.headers
@@ -2351,7 +2352,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # client's case), and the parse fields the send path frames by follow.
   # The recording keeps the client's own body.
   defp put_rewritten_request_body(parsed, original_entity, new_entity, new_type) do
-    case_map = original_header_case_map(parsed.headers_block)
+    case_map = request_header_case(parsed)
     size = Body.size(Body.wrap(new_entity))
     length = Integer.to_string(size)
 
@@ -3340,7 +3341,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp full_path_for_url(_raw, clean_path, q), do: clean_path <> "?" <> q
 
   # `headers` is `parsed.headers`, or the recorded view of it: names in
-  # lower case (`put_request_head/3`).
+  # lower case (`put_request_head/4`).
   defp headers_list_to_map(headers) do
     Enum.reduce(headers, %{}, fn {key, v}, acc ->
       case Map.get(acc, key) do
@@ -3531,7 +3532,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   #
   # Header NAMES are lower case whether or not a pipeline fired, as the
   # case-sensitive JSONB lookups against the stored `request_headers` need:
-  # `parsed.headers` keeps them so through every rebuild (`put_request_head/3`),
+  # `parsed.headers` keeps them so through every rebuild (`put_request_head/4`),
   # while the wire case for the bytes sent UPSTREAM lives in `headers_block`.
   defp recorded_request_headers(parsed) do
     case Map.get(parsed, :original_host_header) do
@@ -3584,6 +3585,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
     Recording.start_stream(
       request_headers: pseudo ++ recorded_request_headers(parsed),
+      # `parsed.headers`: the parser's list, lower case already.
+      request_names_lower?: true,
       # Anchor to arrival, not to now: a mock's response delay was already
       # slept by the time this runs, and without these the exchange would be
       # stamped after the sleep and report only the tail.
@@ -3685,9 +3688,22 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     tenant_id = state.tenant_id
     opts = pipeline_opts(state)
 
-    case decide_in_task(pipeline_request, fn ->
-           PipelineHook.decide(pipeline_request, tenant_id, body?, opts)
-         end) do
+    # A request to a host no pipeline names runs no step, so its decision
+    # needs no task to be stopped in: it is made here
+    # (`PipelineHook.decide_without_steps/4`). A raise there is handled as
+    # one in the task is, by the `rescue` below.
+    decided =
+      case PipelineHook.decide_without_steps(pipeline_request, tenant_id, body?, opts) do
+        {:ok, _decision} = decided ->
+          decided
+
+        :steps ->
+          decide_in_task(pipeline_request, fn ->
+            PipelineHook.decide(pipeline_request, tenant_id, body?, opts)
+          end)
+      end
+
+    case decided do
       {:ok, {:head, decision}} -> handle_pipeline_decision(state, parsed, decision)
       {:ok, :read_body} -> {:read_body, parsed}
       {:failed, tracked} -> {:unchanged, put_engine_outcome(parsed, tracked, [])}
@@ -3749,8 +3765,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # decision that raised, logged, after which the request goes on as if
   # no pipeline matched, as it did when the decision ran inline.
   defp decide_in_task(request, decide) do
-    label =
+    # Built only when the decision fails (`PhaseTask.label/0`).
+    label = fn ->
       "[H1PoolForwarder] the pipeline decision of exchange #{inspect(Map.get(request, :id))}"
+    end
 
     case PhaseTask.run(decide, label) do
       {:ok, result} ->
@@ -3875,11 +3893,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     # lowercase too — so emitting either would downcase `User-Agent` →
     # `user-agent` at upstream. Recover the original-case name per header
     # from the raw `headers_block` (case_map), keyed by lowercase.
-    case_map = original_header_case_map(parsed.headers_block)
+    case_map = request_header_case(parsed)
 
     # Walk original headers in wire order; keep surviving headers (with their
     # original-case name), pick up mutated values by key, skip removed.
-    # `parsed.headers` names are lower case (`put_request_head/3`).
+    # `parsed.headers` names are lower case (`put_request_head/4`).
     {ordered_known, seen} =
       Enum.reduce(parsed.headers, {[], MapSet.new()}, fn {key, _orig_val}, {acc, seen} ->
         if MapSet.member?(seen, key) do
@@ -3909,7 +3927,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
     new_headers = Enum.reverse(ordered_known) ++ appended
 
-    base = put_request_head(parsed, new_headers, case_map)
+    base = put_request_head(parsed, new_headers, case_map, step_header_names(mutated_req))
 
     # A `rewrite_host` / `rewrite_url` rule transformation changes the upstream
     # CONNECTION target (host + port + scheme), not just the `Host` header. The
@@ -4068,9 +4086,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp drop_recased_framing_headers(headers) do
     Enum.reduce(Map.keys(headers), headers, fn key, acc ->
       name = to_string(key)
-      lower = String.downcase(name)
+      lower = HeaderUtils.lower_among(name, @framing_headers)
 
-      if lower in @framing_headers and name != lower do
+      if lower && name != lower do
         Logger.warning(
           "[H1PoolForwarder] rule wrote framing header #{name}; ignored (framing is " <>
             "derived from the original request and cannot be changed by a pipeline)"
@@ -4124,17 +4142,35 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp maybe_put_rewritten_scheme(parsed, nil), do: parsed
   defp maybe_put_rewritten_scheme(parsed, scheme), do: Map.put(parsed, :rewritten_scheme, scheme)
 
-  # Map of `lowercased_name => original_case_name` parsed from the raw
-  # header block, so the rule-rebuild path can restore each surviving
-  # header's wire case (first occurrence wins).
+  # The request head's spelling map, `lowercased_name => name_as_sent`
+  # (first occurrence wins), so a rebuilt head names each surviving header
+  # as the client wrote it. The parse built it (`parse_request_head/2`,
+  # `Http1Head.parse_header_lines_with_case/1`) and `put_request_head/4`
+  # keeps it in step with the block it rebuilds. The other writers of
+  # `headers_block` change values or drop lines (the proxy-control scrub,
+  # an `Expect` the proxy answered), never a name's spelling; the map is
+  # cut to the names `parsed.headers` still holds, so a header the proxy
+  # dropped and a step later writes goes out as the step spelled it. A
+  # `parsed` built elsewhere (a test, the WebSocket handshake) has none,
+  # and its map is read off the block.
+  defp request_header_case(parsed) do
+    case parsed do
+      %{request_header_case: %{} = case_map} ->
+        Map.take(case_map, Enum.map(parsed.headers, &elem(&1, 0)))
+
+      _ ->
+        original_header_case_map(parsed.headers_block)
+    end
+  end
+
   defp original_header_case_map(headers_block) do
     headers_block
-    |> String.split("\r\n", trim: true)
+    |> :binary.split(HeaderUtils.crlf(), [:global, :trim_all])
     |> Enum.reduce(%{}, fn line, acc ->
-      case String.split(line, ":", parts: 2) do
+      case :binary.split(line, HeaderUtils.colon()) do
         [k, _] ->
-          name = String.trim(k)
-          Map.put_new(acc, String.downcase(name), name)
+          name = HeaderUtils.trim(k)
+          Map.put_new(acc, HeaderUtils.downcase(name), name)
 
         _ ->
           acc
@@ -4208,31 +4244,64 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # sent as the client wrote it, taken from the current block (never
   # manipulate header case), and one a step added as the step wrote it.
   # `headers` may name a header in either case. `case_map` is the current
-  # block's (`original_header_case_map/1`), when the caller has it.
+  # block's (`request_header_case/1`), when the caller has it.
   #
   # The early scrub ran before any step, so the depth header is dropped again
   # here: every changed head passes through, and it never reaches an upstream.
-  defp put_request_head(parsed, headers, case_map \\ nil) do
-    case_map = case_map || original_header_case_map(parsed.headers_block)
+  defp put_request_head(parsed, headers, case_map \\ nil, known \\ %{}) do
+    case_map = case_map || request_header_case(parsed)
 
     {lower, wire} =
       headers
       |> drop_depth_header()
       |> Enum.map(fn {name, value} ->
         name = to_string(name)
-        key = String.downcase(name, :ascii)
+        key = request_header_key(name, case_map, known)
         {{key, value}, {Map.get(case_map, key, name), value}}
       end)
       |> Enum.unzip()
 
-    %{parsed | headers: lower, headers_block: rebuild_headers_block(wire)}
+    # The rebuilt block's own map: what `original_header_case_map/1` would
+    # read off it, taken from the names already in hand.
+    new_case_map =
+      Enum.reduce(Enum.zip(lower, wire), %{}, fn {{key, _}, {name, _}}, acc ->
+        Map.put_new(acc, key, name)
+      end)
+
+    parsed
+    |> Map.merge(%{headers: lower, headers_block: rebuild_headers_block(wire)})
+    |> Map.put(:request_header_case, new_case_map)
   end
+
+  # A request header name's lower-case form. A key of the spelling map is
+  # a lower-case name: one of `parsed.headers` is found as it is. A name a
+  # step wrote has the lower-case form its location worked out when the
+  # step was prepared, in `known` (`step_header_names/1`); only a name from
+  # neither is lower-cased here.
+  defp request_header_key(name, case_map, known \\ %{}) do
+    name = to_string(name)
+
+    cond do
+      is_map_key(case_map, name) -> name
+      is_map_key(known, name) -> Map.fetch!(known, name)
+      true -> HeaderUtils.downcase_ascii(name)
+    end
+  end
+
+  # The steps' spelled header names, each with its lower-case form: the
+  # index the runner kept while they ran, handed over in the request's
+  # state (`Pipelines.Runner`'s `with_state/2`), turned round to be looked
+  # up by the name as spelled.
+  defp step_header_names(%{pipeline_state: %{header_names: %{} = names}}),
+    do: Map.new(names, fn {lower, name} -> {name, lower} end)
+
+  defp step_header_names(_request), do: %{}
 
   defp drop_depth_header(headers) do
     depth_header = ForwardCall.depth_header()
 
     Enum.reject(headers, fn {name, _value} ->
-      dropped? = String.downcase(to_string(name), :ascii) == depth_header
+      dropped? = HeaderUtils.lower?(to_string(name), depth_header)
 
       if dropped? do
         Logger.warning(
@@ -4246,7 +4315,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   # A request header's value by its lower-case name; `parsed.headers` names
-  # are lower case (`put_request_head/3`).
+  # are lower case (`put_request_head/4`).
   defp request_header(%{headers: headers}, name) do
     case List.keyfind(headers, name, 0) do
       {_name, value} -> value
@@ -4343,7 +4412,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     exchange = exchange_of(parsed)
 
     run = fn ->
-      ResponsePipelineTransforms.apply_recorded(resp_headers, applied, exchange, status)
+      # `resp_headers`: the parser's list, lower case already; an HTTP/1.1
+      # head sends a header a step added as the step spelled it.
+      ResponsePipelineTransforms.apply_recorded(resp_headers, applied, exchange, status,
+        lower_names: true,
+        step_spelling: true
+      )
     end
 
     if applied == [],
@@ -4397,7 +4471,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp bodiless_status?(status), do: status in 100..199 or status in [204, 304]
 
   defp replace_status_line(head, status) do
-    [_status_line, rest] = :binary.split(head, "\r\n")
+    [_status_line, rest] = :binary.split(head, HeaderUtils.crlf())
     "HTTP/1.1 #{status} #{http_status_reason(status)}\r\n" <> rest
   end
 
@@ -4445,16 +4519,18 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     end)
   end
 
-  # `lowercased_name => original_case_name` for the upstream's response
-  # head (status line dropped). `H1Connection` hands the forwarder the
-  # header list with lowercased names, while the raw head keeps them as the
-  # upstream sent them; what the forwarder records from the list, and a
-  # head it rebuilds from it, take each name back from here. HTTP/1.1
-  # only: H2 names are lowercase by spec.
-  defp response_header_case_map(raw_resp_head) do
-    case :binary.split(raw_resp_head, "\r\n") do
-      [_status_line, block] -> original_header_case_map(block)
-      _ -> %{}
+  # The recorded response head's names with their lower-case forms: the
+  # upstream's from the parse (`response_header_case`), and the ones the
+  # response steps wrote, from the index the runner kept while they ran
+  # (`Pipelines.Runner`'s `response_header_names` on the exchange), so the
+  # recorder lower-cases neither.
+  defp response_names(parsed) do
+    case exchange_of(parsed) do
+      %{response_header_names: %{} = written} when written != %{} ->
+        Map.merge(written, parsed.response_header_case)
+
+      _none ->
+        parsed.response_header_case
     end
   end
 
@@ -4469,9 +4545,19 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         headers
 
       case_map ->
+        # A name of the parsed list is lower case already and is found as it
+        # is. Any other is one a step added, spelled as the step wrote it:
+        # a name the upstream sent stays the list's lower-case one through
+        # the steps (`Plugin.Location.write/3` writes to the key a header
+        # already has, `ResponsePipelineTransforms` keeps it), so a name
+        # not found is not the upstream's and is sent as it stands.
         Enum.map(headers, fn {k, v} ->
           name = to_string(k)
-          {Map.get(case_map, String.downcase(name), name), v}
+
+          case case_map do
+            %{^name => original} -> {original, v}
+            _other -> {name, v}
+          end
         end)
     end
   end
@@ -4485,7 +4571,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # header line early and inject headers/body (response splitting). Same
   # guard `SpyInjection.build_header_lines/4` applies to spy values.
   defp rebuild_resp_head(raw_resp_head, headers) do
-    [status_line | _] = :binary.split(raw_resp_head, "\r\n")
+    [status_line | _] = :binary.split(raw_resp_head, HeaderUtils.crlf())
 
     block =
       Enum.map_join(headers, "", fn {k, v} ->
@@ -4545,7 +4631,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # would instead evaluate matchers against the still-compressed bytes. The
   # wire body is forwarded verbatim regardless; this only affects inspection.
   defp encoding_atom(value) do
-    case String.downcase(value) do
+    case HeaderUtils.downcase(value) do
       "gzip" -> :gzip
       "x-gzip" -> :gzip
       "deflate" -> :deflate
@@ -4859,7 +4945,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     header_block =
       headers
       |> mock_resp_headers_list()
-      |> Enum.reject(fn {k, _} -> String.downcase(k) in own end)
+      |> Enum.reject(fn {k, _} -> HeaderUtils.lower_in?(k, own) end)
       |> Kernel.++(fields)
       |> reject_forbidden_octets()
       |> Enum.map_join("", fn {k, v} -> "#{k}: #{v}\r\n" end)
@@ -5354,11 +5440,14 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defdelegate malformed_first_line?(buffer), to: Http1Head
 
   defp parse_request_head(raw, inbound_transport) do
-    case :binary.split(raw, "\r\n") do
+    case :binary.split(raw, HeaderUtils.crlf()) do
       [request_line, rest] ->
         with {:ok, method, target, version} <- parse_request_line(request_line),
              :ok <- validate_request_line_syntax(request_line, method, target),
-             headers when is_list(headers) <- parse_headers(rest),
+             # Split once: the parse, the limits and the field syntax all read
+             # the same lines.
+             lines = Http1Head.header_lines(rest),
+             {headers, header_case} = Http1Head.parse_header_lines_with_case(lines),
              # F12. The header-bomb limits an operator configures
              # (`:max_header_count` / `:max_header_size_bytes`) were enforced
              # only by `HttpProxyServer.peek_request_headers/1`, which runs on
@@ -5367,8 +5456,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
              # 10,000 headers straight past them. Enforce where the head is
              # assembled, which is here, and which is also the reverse door's
              # path: both front doors now measure the same head the same way.
-             :ok <- Http1Head.validate_head_limits(Http1Head.header_lines(rest), headers),
-             :ok <- validate_request_field_syntax(rest) do
+             :ok <- Http1Head.validate_head_limits(lines, headers),
+             :ok <- validate_request_field_syntax(lines) do
           # Strip proxy-control headers BEFORE anything reads them so they
           # never reach the upstream: the proxy hop is the consumer of
           # `proxy-authorization` (carries the client's proxy credentials /
@@ -5402,6 +5491,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
                 extracted,
                 inbound_transport
               )
+              |> put_request_header_case(header_case)
               |> put_call_depth(call_depth)
               |> put_inbound_trace(inbound_trace)
 
@@ -5502,9 +5592,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # it recorded one request and forwarded a different one, or lost the
   # exchange to a poison row. Refusing loudly, with the offending bytes in the
   # log, shows the operator strictly more than silently forwarding did.
-  defp validate_request_field_syntax(headers_block) do
-    headers_block
-    |> Http1Head.header_lines()
+  defp validate_request_field_syntax(lines) do
+    lines
     |> Enum.find(&Http1Head.invalid_field_line?/1)
     |> case do
       nil -> :ok
@@ -5671,6 +5760,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
+  defp put_request_header_case({:ok, parsed}, case_map),
+    do: {:ok, Map.put(parsed, :request_header_case, case_map)}
+
   defp put_call_depth({:ok, parsed}, 0), do: {:ok, parsed}
   defp put_call_depth({:ok, parsed}, depth), do: {:ok, Map.put(parsed, :call_depth, depth)}
 
@@ -5702,94 +5794,115 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # Drop `@upstream_strip_request_headers` and the depth header from both the
   # parsed `{name, value}` list (names already lowercased) and the raw header
   # block, keeping the two in sync. The block is filtered line-by-line so
-  # surviving headers retain their original wire casing and order.
+  # surviving headers retain their original wire casing and order. The
+  # parsed list was made from this block, line for line, so a head whose
+  # list holds none of the names is left as it is without reading its lines.
   defp scrub_upstream_request_headers(headers, headers_block) do
     stripped = [ForwardCall.depth_header() | @upstream_strip_request_headers]
-    scrubbed_headers = Enum.reject(headers, fn {name, _value} -> name in stripped end)
 
-    scrubbed_block =
-      headers_block
-      |> :binary.split("\r\n", [:global])
-      |> Enum.reject(&header_line_named?(&1, stripped))
-      |> Enum.join("\r\n")
+    if Enum.any?(headers, fn {name, _value} -> name in stripped end) do
+      scrubbed_headers = Enum.reject(headers, fn {name, _value} -> name in stripped end)
 
-    {scrubbed_headers, scrubbed_block}
+      scrubbed_block =
+        headers_block
+        |> :binary.split(HeaderUtils.crlf(), [:global])
+        |> Enum.reject(&header_line_named?(&1, stripped))
+        |> Enum.join("\r\n")
+
+      {scrubbed_headers, scrubbed_block}
+    else
+      {headers, headers_block}
+    end
   end
 
-  # Drop the upgrade offer from the assembled wire block, at the last moment
-  # before the upstream send. Deliberately NOT done at parse time — the
-  # dispatch predicates read those headers; see
-  # `@upstream_strip_at_send_headers`. Operates on the block (not the parsed
-  # list) because this is the single point the forward verbatim path and the
-  # reverse rewrite path both funnel through.
-  defp strip_upgrade_offer_lines(headers_block) do
-    headers_block
-    |> :binary.split("\r\n", [:global])
-    |> Enum.reject(&header_line_named?(&1, @upstream_strip_at_send_headers))
-    |> Enum.join("\r\n")
-  end
-
-  # RFC 9110 §7.6.1: an intermediary removes `Connection`, every field it
-  # names, and the hop-by-hop `Keep-Alive`, before forwarding (finding F6).
-  # Stripped LATE, at the wire, like the upgrade offer: the parsed list keeps
-  # them, so the request's keep-alive decision (`keep_alive_from/2`), the
-  # dispatch predicates, pipeline matching and the recording all still read
-  # what the client sent. Without this a client's `Connection: close` reached
-  # the upstream and closed a connection the H1 pool meant to reuse.
+  # The hop's own fields, dropped from the wire block at the last moment
+  # before the upstream send, in one pass over its lines (each line's name
+  # read once):
+  #
+  #   * RFC 9110 §7.6.1: an intermediary removes `Connection`, every field
+  #     it names, and the hop-by-hop `Keep-Alive` (finding F6). Without
+  #     this a client's `Connection: close` reached the upstream and closed
+  #     a connection the H1 pool meant to reuse.
+  #   * The upgrade offer (`@upstream_strip_at_send_headers`).
+  #
+  # Late, at the wire, and not at parse time: the parsed list keeps them, so
+  # the request's keep-alive decision (`keep_alive_from/2`), the dispatch
+  # predicates, pipeline matching and the recording all still read what the
+  # client sent. On the block (not the parsed list) because this is the
+  # single point the forward verbatim path and the reverse rewrite path both
+  # funnel through. Before the reverse rewrite, which writes neither, so a
+  # client naming `X-Forwarded-For` removes its own copy and never the one
+  # reverse mode writes.
   #
   # A client naming a framing or routing field does not get it dropped:
   # `Host`, `Content-Length` and `Transfer-Encoding` describe the request this
   # proxy writes, and an upstream reading a body it was not told how to frame
   # would read it as the next request on a shared connection.
   @connection_strip_exempt ~w(host content-length transfer-encoding)
+  @hop_line_names ["connection", "keep-alive" | @upstream_strip_at_send_headers]
 
-  defp strip_connection_lines(headers_block) do
-    lines = :binary.split(headers_block, "\r\n", [:global])
+  defp strip_hop_lines(headers_block) do
+    lines = :binary.split(headers_block, HeaderUtils.crlf(), [:global])
+    fields = Enum.map(lines, &line_field/1)
 
-    case connection_named_fields(lines) do
+    case hop_named_fields(fields) do
       [] ->
         headers_block
 
       names ->
         lines
-        |> Enum.reject(&header_line_named?(&1, names))
-        |> Enum.join("\r\n")
+        |> Enum.zip(fields)
+        |> Enum.reject(fn {_line, field} -> field_named?(field, names) end)
+        |> Enum.map_join("\r\n", &elem(&1, 0))
     end
   end
 
-  # `[]` when the head has neither `Connection` nor `Keep-Alive`, so the
-  # common request leaves the block untouched.
-  defp connection_named_fields(lines) do
-    {connection?, named} =
-      Enum.reduce(lines, {false, []}, fn line, {connection?, named} ->
-        case :binary.split(line, ":") do
-          [name, value] ->
-            case String.downcase(String.trim(name)) do
-              "connection" -> {true, connection_tokens(value) ++ named}
-              "keep-alive" -> {true, named}
-              _ -> {connection?, named}
-            end
+  # A line's name, trimmed, and its value; nil for a line without a colon.
+  defp line_field(line) do
+    case :binary.split(line, HeaderUtils.colon()) do
+      [name, value] -> {HeaderUtils.trim(name), value}
+      _ -> nil
+    end
+  end
 
-          _ ->
-            {connection?, named}
-        end
+  defp field_named?({name, _value}, names), do: HeaderUtils.lower_in?(name, names)
+  defp field_named?(nil, _names), do: false
+
+  # `[]` when the head has none of `Connection`, `Keep-Alive` and the upgrade
+  # offer, so the common request leaves the block untouched.
+  defp hop_named_fields(fields) do
+    {connection?, upgrade?, named} =
+      Enum.reduce(fields, {false, false, []}, fn
+        {name, value}, {connection?, upgrade?, named} = acc ->
+          case HeaderUtils.lower_among(name, @hop_line_names) do
+            "connection" -> {true, upgrade?, connection_tokens(value) ++ named}
+            "keep-alive" -> {true, upgrade?, named}
+            nil -> acc
+            _upgrade_offer -> {connection?, true, named}
+          end
+
+        nil, acc ->
+          acc
       end)
 
-    if connection?,
-      do: ["connection", "keep-alive" | Enum.reject(named, &(&1 in @connection_strip_exempt))],
-      else: []
+    connection_names =
+      if connection?,
+        do: ["connection", "keep-alive" | Enum.reject(named, &(&1 in @connection_strip_exempt))],
+        else: []
+
+    if upgrade?, do: @upstream_strip_at_send_headers ++ connection_names, else: connection_names
   end
 
   defp connection_tokens(value) do
     value
-    |> String.split(",")
-    |> Enum.map(&(&1 |> String.trim() |> String.downcase()))
+    |> :binary.split(HeaderUtils.comma(), [:global])
+    |> Enum.map(&(&1 |> HeaderUtils.trim() |> HeaderUtils.downcase()))
     |> Enum.reject(&(&1 == ""))
   end
 
   defp header_line_named?(line, names) do
-    case :binary.split(line, ":") do
-      [name, _rest] -> String.downcase(String.trim(name)) in names
+    case :binary.split(line, HeaderUtils.colon()) do
+      [name, _rest] -> HeaderUtils.lower_in?(HeaderUtils.trim(name), names)
       _ -> false
     end
   end
@@ -5851,12 +5964,16 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
+  # `headers` here and in the two checks below is the list the parser made
+  # (`Http1Head.parse_header_lines/1`): its names ARE the lower-cased form
+  # of the head, made once, and are matched as they are. Do not lower-case
+  # a name of that list again.
   defp duplicate_host?(headers) do
-    Enum.count(headers, fn {k, _} -> String.downcase(k) == "host" end) > 1
+    Enum.count(headers, &match?({"host", _}, &1)) > 1
   end
 
   defp duplicate_transfer_encoding?(headers) do
-    Enum.count(headers, fn {k, _} -> String.downcase(k) == "transfer-encoding" end) > 1
+    Enum.count(headers, &match?({"transfer-encoding", _}, &1)) > 1
   end
 
   # True when the request's Content-Length is ambiguous or malformed: more than
@@ -5866,7 +5983,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # a different byte count than we stream → CL:CL request smuggling on the pooled
   # keep-alive connection. The caller rejects such requests (400 + close).
   defp invalid_content_length?(headers) do
-    case for {k, v} <- headers, String.downcase(k) == "content-length", do: v do
+    case for {"content-length", v} <- headers, do: v do
       [] -> false
       [v] -> not clean_content_length?(v)
       _ -> true
@@ -5885,7 +6002,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp keep_alive_from("HTTP/1.0", "keep-alive"), do: true
 
   defp keep_alive_from("HTTP/1.0", v) when is_binary(v) do
-    String.downcase(v) == "keep-alive"
+    HeaderUtils.lower?(v, "keep-alive")
   end
 
   defp keep_alive_from("HTTP/1.0", _), do: false
@@ -5893,7 +6010,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp keep_alive_from(_version, nil), do: true
 
   defp keep_alive_from(_version, v) when is_binary(v) do
-    String.downcase(v) != "close"
+    not HeaderUtils.lower?(v, "close")
   end
 
   # A WebSocket upgrade requires `Upgrade: websocket` AND a connection
@@ -5907,8 +6024,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp upgrade_from(_upgrade, nil), do: false
 
   defp upgrade_from(upgrade, conn) when is_binary(upgrade) and is_binary(conn) do
-    String.downcase(upgrade) == "websocket" and
-      String.contains?(String.downcase(conn), "upgrade")
+    HeaderUtils.lower?(upgrade, "websocket") and
+      String.contains?(HeaderUtils.downcase(conn), "upgrade")
   end
 
   # Match BFF's `websocket_upgrade?/1` (lines 290-298): a request only
@@ -5920,10 +6037,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # exercise).
   defp has_ws_handshake_headers?(headers) do
     Enum.any?(headers, fn {k, _} ->
-      String.downcase(to_string(k)) == "sec-websocket-key"
+      HeaderUtils.lower?(to_string(k), "sec-websocket-key")
     end) and
       Enum.any?(headers, fn {k, _} ->
-        String.downcase(to_string(k)) == "sec-websocket-version"
+        HeaderUtils.lower?(to_string(k), "sec-websocket-version")
       end)
   end
 
@@ -5993,7 +6110,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp host_from_value(host_value, default_port) do
-    case :binary.split(host_value, ":") do
+    case :binary.split(host_value, HeaderUtils.colon()) do
       [h, p] ->
         case Integer.parse(p) do
           {n, _} -> {h, n}
@@ -6130,7 +6247,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         # the terminator regardless of exact trailing shape.
         {header_lines, tail} =
           parsed.headers_block
-          |> :binary.split("\r\n", [:global])
+          |> :binary.split(HeaderUtils.crlf(), [:global])
           |> Enum.split_while(&(&1 != ""))
 
         header_lines
@@ -6266,7 +6383,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
           is_binary(value) and value != "",
           do: {name, value}
 
-    Enum.reject(headers, fn {name, _value} -> String.downcase(name) in dropped end) ++ stated
+    Enum.reject(headers, fn {name, _value} -> HeaderUtils.lower_in?(name, dropped) end) ++ stated
   end
 
   defp reverse_forwarded_header_list(headers, _state, _parsed, _reverse), do: headers
@@ -6445,7 +6562,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp replace_host_in_block(headers_block, authority) do
     {header_lines, tail} =
       headers_block
-      |> :binary.split("\r\n", [:global])
+      |> :binary.split(HeaderUtils.crlf(), [:global])
       |> Enum.split_while(&(&1 != ""))
 
     case replace_header_line_value(header_lines, "host", fn _old -> authority end) do
@@ -6473,10 +6590,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # `{raw_key_bytes, trimmed_value}` when `line` starts a header named
   # `lname` (case-insensitive); nil otherwise.
   defp reverse_header_line_parts(<<c, _::binary>> = line, lname) when c != ?\s and c != ?\t do
-    case :binary.split(line, ":") do
+    case :binary.split(line, HeaderUtils.colon()) do
       [raw_key, raw_value] ->
-        if String.downcase(String.trim(raw_key)) == lname do
-          {raw_key, String.trim(raw_value)}
+        if HeaderUtils.lower?(HeaderUtils.trim(raw_key), lname) do
+          {raw_key, HeaderUtils.trim(raw_value)}
         end
 
       _ ->
@@ -9013,20 +9130,19 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     # path re-enters here with the same `parsed`, recomputing an identical
     # block. Identity when `state.reverse` is nil.
     #
-    # Before it, the client's `Connection` and the fields it names are
-    # dropped (`strip_connection_lines/1`); otherwise the forward path sends
-    # the client's `parsed.headers_block` bytes as they came. First, so a
-    # client naming `X-Forwarded-For` removes its own copy and never the one
-    # reverse mode writes.
+    # Before it, the client's `Connection`, the fields it names and the
+    # upgrade offer are dropped (`strip_hop_lines/1`); otherwise the forward
+    # path sends the client's `parsed.headers_block` bytes as they came.
+    # First, so a client naming `X-Forwarded-For` removes its own copy and
+    # never the one reverse mode writes.
     reserved = reserved_headers(state, parsed)
 
     upstream_headers_block =
       state
       |> reverse_upstream_headers_block(%{
         parsed
-        | headers_block: strip_connection_lines(parsed.headers_block)
+        | headers_block: strip_hop_lines(parsed.headers_block)
       })
-      |> strip_upgrade_offer_lines()
       |> strip_reserved_lines(reserved)
 
     # The request leaves the proxy here: the secret references the
@@ -9777,8 +9893,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp on_response_head(state, conn, parsed, acc, status, resp_headers, raw_resp_head) do
     # `resp_headers` names are lowercased by the parse; the recording,
     # and a head rebuilt from them, take the upstream's own casing back
-    # from this map.
-    parsed = Map.put(parsed, :response_header_case, response_header_case_map(raw_resp_head))
+    # from the map that parse built (`H1Connection`'s
+    # `response_header_case`, `lowercased_name => name_as_sent`).
+    parsed = Map.put(parsed, :response_header_case, conn.response_header_case)
 
     # T102 (response side): apply rule response-header transformations
     # before capture so the recording AND every response path (spy
@@ -9804,6 +9921,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         |> Recording.capture_response_headers(
           status_pseudo(status) ++ restore_response_header_case(parsed, resp_headers)
         )
+        |> Recording.put_response_names(response_names(parsed))
 
       case PipelineHook.stop(exchange_of(parsed)) do
         nil ->
@@ -9946,14 +10064,22 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
   # The request with a renewed token: its `Authorization` replaced in the
   # head the door sends (`headers_block`) and in the one the steps and the
-  # recording read, and the directive moved to the new value.
+  # recording read, and the directive moved to the new value. The renewal
+  # hands back the list an Authorize step wrote, which may spell a name its
+  # own way; `parsed.headers` holds the names lower case, as the recording
+  # and every lookup expect, while the block keeps the client's spelling.
   defp with_renewed_token(parsed, headers, directive) do
     value = AuthRenewal.authorization(headers)
 
     parsed =
       case AuthRenewal.replace_in_block(parsed.headers_block, value) do
-        {:ok, block} -> %{parsed | headers: headers, headers_block: block}
-        :not_found -> put_request_head(parsed, headers)
+        {:ok, block} ->
+          case_map = request_header_case(parsed)
+          lower = Enum.map(headers, fn {name, v} -> {request_header_key(name, case_map), v} end)
+          %{parsed | headers: lower, headers_block: block}
+
+        :not_found ->
+          put_request_head(parsed, headers)
       end
 
     parsed
@@ -10204,7 +10330,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         {parsed, acc, raw_head}
 
       response_carries_body?(conn, status, parsed.method) ->
-        [status_line, block] = :binary.split(raw_head, "\r\n")
+        [status_line, block] = :binary.split(raw_head, HeaderUtils.crlf())
 
         block =
           Enum.reduce(
@@ -11219,7 +11345,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp event_stream?(headers) do
     case header_value(headers, "content-type") do
       nil -> false
-      value -> value |> String.downcase() |> String.starts_with?("text/event-stream")
+      value -> value |> HeaderUtils.downcase() |> String.starts_with?("text/event-stream")
     end
   end
 
@@ -11445,10 +11571,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       parsed
       |> restore_response_header_case(resp_headers)
       |> Enum.reject(fn {k, _} ->
-        dk = String.downcase(to_string(k))
+        name = to_string(k)
 
-        dk in ["content-length", "transfer-encoding", "connection"] or
-          String.starts_with?(dk, ":")
+        String.starts_with?(name, ":") or
+          HeaderUtils.lower_in?(name, ["content-length", "transfer-encoding", "connection"])
       end)
 
     block =
@@ -11828,6 +11954,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
     Recording.start_stream(
       request_headers: pseudo ++ recorded_request_headers(parsed),
+      # `parsed.headers`: the parser's list, lower case already.
+      request_names_lower?: true,
       # Same anchor as the mock path, so both kinds of exchange measure from
       # the same instant rather than from wherever their recording happened
       # to start.
@@ -11918,7 +12046,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp header_value(headers, name) do
     Enum.find_value(headers, fn {k, v} ->
-      if String.downcase(k) == name, do: v
+      if HeaderUtils.lower?(k, name), do: v
     end)
   end
 
@@ -11939,7 +12067,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp maybe_handle_100_continue(state, parsed) do
     case request_header(parsed, "expect") do
       value when is_binary(value) ->
-        if String.downcase(String.trim(value)) == "100-continue" do
+        if HeaderUtils.lower?(HeaderUtils.trim(value), "100-continue") do
           if parsed.version == "HTTP/1.0" do
             Logger.debug(
               "[H1PoolForwarder] ignoring Expect: 100-continue from an HTTP/1.0 client " <>
@@ -11971,18 +12099,28 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # that the decoded list dropped (which would let an `Expect:
   # 100-continue` survive on the wire even after we sent 100 inline).
   defp strip_header_line(block, name) do
-    lower = String.downcase(name) <> ":"
+    lower = HeaderUtils.downcase(name) <> ":"
     lower_len = byte_size(lower)
 
     block
-    |> :binary.split("\r\n", [:global])
+    |> :binary.split(HeaderUtils.crlf(), [:global])
     |> Enum.reject(fn line ->
       trimmed = String.trim_leading(line)
       prefix = binary_part(trimmed, 0, min(lower_len, byte_size(trimmed)))
-      String.downcase(prefix) == lower
+      HeaderUtils.lower?(prefix, lower)
     end)
     |> Enum.join("\r\n")
   end
+
+  # The path and query of an absolute-form target, `/` for none: what
+  # `URI.parse/1` reads as its `path` and `query`, put together again. The
+  # forward door's every request line is in absolute form, and its target
+  # was parsed this way about seven times on its way through, each time by
+  # the two regexes `URI.parse/1` runs; `after_authority/1` cuts the same
+  # text out of the target with two searches. Any other target (the callers
+  # send none) goes to `URI.parse/1`.
+  defp uri_path_and_query("http://" <> rest), do: after_authority(rest)
+  defp uri_path_and_query("https://" <> rest), do: after_authority(rest)
 
   defp uri_path_and_query(uri) do
     case URI.parse(uri) do
@@ -11990,6 +12128,31 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       %URI{path: nil, query: q} -> "/?" <> q
       %URI{path: p, query: nil} -> p
       %URI{path: p, query: q} -> p <> "?" <> q
+    end
+  end
+
+  # `rest` is the target after `scheme://`. The authority ends at the first
+  # `/`, `?` or `#`; a `#` ends what is left (the fragment is no part of the
+  # path or the query); an empty path reads as `/`.
+  defp after_authority(rest) do
+    case :binary.match(rest, HeaderUtils.pattern(:uri_authority_end, ["/", "?", "#"])) do
+      :nomatch ->
+        "/"
+
+      {at, 1} ->
+        tail = binary_part(rest, at, byte_size(rest) - at)
+
+        tail =
+          case :binary.match(tail, HeaderUtils.pattern(:uri_fragment, "#")) do
+            :nomatch -> tail
+            {fragment, 1} -> binary_part(tail, 0, fragment)
+          end
+
+        case tail do
+          "" -> "/"
+          "?" <> _query -> "/" <> tail
+          path_and_query -> path_and_query
+        end
     end
   end
 
@@ -12001,8 +12164,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # unwrap decoder to the capture fold when this is true.
   defp chunked_response?(resp_headers) do
     Enum.any?(resp_headers, fn {k, v} ->
-      String.downcase(k) == "transfer-encoding" and
-        String.contains?(String.downcase(v), "chunked")
+      HeaderUtils.lower?(k, "transfer-encoding") and
+        String.contains?(HeaderUtils.downcase(v), "chunked")
     end)
   end
 
@@ -12414,7 +12577,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp response_keep_alive?(_headers, 101), do: false
 
   defp response_keep_alive?(headers, _status) do
-    case Enum.find_value(headers, fn {k, v} -> if k == "connection", do: String.downcase(v) end) do
+    case Enum.find_value(headers, fn {k, v} ->
+           if k == "connection", do: HeaderUtils.downcase(v)
+         end) do
       "close" -> false
       _ -> true
     end
@@ -12998,7 +13163,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     names = Enum.map(reserved, &elem(&1, 0))
 
     headers_block
-    |> :binary.split("\r\n", [:global])
+    |> :binary.split(HeaderUtils.crlf(), [:global])
     |> Enum.reject(&header_line_named?(&1, names))
     |> Enum.join("\r\n")
   end
@@ -13008,7 +13173,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp with_reserved_headers(reserved, headers) do
     names = MapSet.new(reserved, &elem(&1, 0))
-    reserved ++ Enum.reject(headers, fn {name, _value} -> String.downcase(name) in names end)
+    reserved ++ Enum.reject(headers, fn {name, _value} -> HeaderUtils.lower_in?(name, names) end)
   end
 
   # A reverse request that dials its site's fixed upstream dials the origin

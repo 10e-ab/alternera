@@ -51,6 +51,7 @@ defmodule AlterneraProxy.Proxy.ReplayExecutor do
   require Logger
 
   alias AlterneraProxy.DataRedactor.Scope
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Proxy.HttpProxyServer
   alias AlterneraProxy.Proxy.InternalAuth
   alias AlterneraProxy.Proxy.ResponseBodyLimit
@@ -220,7 +221,7 @@ defmodule AlterneraProxy.Proxy.ReplayExecutor do
     end
   end
 
-  defp host_header?({name, _value}), do: String.downcase(name) == "host"
+  defp host_header?({name, _value}), do: HeaderUtils.lower?(name, "host")
 
   defp dial_port(:reverse, scheme, _uri) do
     config = Application.get_env(:alternera_proxy, :reverse_proxy, [])
@@ -244,7 +245,7 @@ defmodule AlterneraProxy.Proxy.ReplayExecutor do
   defp trace_headers(:reverse, headers, trace_id) when is_binary(trace_id) do
     case TraceContext.traceparent(trace_id, Uniq.UUID.uuid7(), 1) do
       {:ok, value} ->
-        kept = Enum.reject(headers, fn {name, _} -> String.downcase(name) == "traceparent" end)
+        kept = Enum.reject(headers, fn {name, _} -> HeaderUtils.lower?(name, "traceparent") end)
         [{"traceparent", value} | kept]
 
       :error ->
@@ -260,7 +261,7 @@ defmodule AlterneraProxy.Proxy.ReplayExecutor do
   defp release_preview_headers(mode, headers, %{release_pass: pass})
        when mode in [:proxy, :reverse] and is_binary(pass) do
     name = Scope.release_token_header()
-    kept = Enum.reject(headers, fn {key, _value} -> String.downcase(key) == name end)
+    kept = Enum.reject(headers, fn {key, _value} -> HeaderUtils.lower?(key, name) end)
     [{name, pass} | kept]
   end
 

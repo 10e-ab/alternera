@@ -190,6 +190,48 @@ defmodule AlterneraProxy.Pipelines.RunnerExchangeTest do
     assert exchange.response == response
   end
 
+  # A name a step spelled is lower-cased once, when the step is prepared:
+  # the runner's index of it goes from pipeline to pipeline in the
+  # request's state, from phase to phase on the exchange, and to the door
+  # in the Result. A stand-in entry shows a later run took the index it was
+  # handed instead of lower-casing the name again.
+  test "the index of spelled header names goes on to the next pipeline and phase" do
+    first = pipeline([copy("request", header("X-User"), header("X-Copied"))])
+    second = pipeline([copy("request", header("X-User"), header("X-Again"))])
+
+    %Result{message: request, header_names: names} = Runner.run_request(first, @request)
+    assert names == %{"x-user" => "X-User", "x-copied" => "X-Copied"}
+    assert request.pipeline_state.header_names == names
+
+    # The stand-in is trusted: a step of the second pipeline that read
+    # `X-Copied` would not find it.
+    handed =
+      put_in(request.pipeline_state.header_names, %{
+        "stand-in" => "X-Copied",
+        "x-user" => "X-User"
+      })
+
+    %Result{message: request, header_names: names} = Runner.run_request(second, handed)
+    assert request.headers["X-Again"] == "ann"
+    assert names["stand-in"] == "X-Copied"
+    refute Map.has_key?(names, "x-copied")
+
+    exchange = Runner.exchange(request)
+    assert exchange.request_header_names == names
+
+    response_phase =
+      pipeline([
+        copy("response", header("X-Again"), %{"in" => "response_headers", "name" => "X-Who"})
+      ])
+
+    %Result{header_names: response_names, exchange: exchange} =
+      Runner.run_response([response_phase], %{status: 200, headers: %{}}, exchange)
+
+    assert response_names == %{"x-who" => "X-Who"}
+    assert exchange.response_header_names == response_names
+    assert exchange.request_header_names["stand-in"] == "X-Copied"
+  end
+
   test "a response step may not write the request; the step fails and changes nothing" do
     steps = pipeline([copy("response", var("user"), header("X-User"))])
     exchange = %{Runner.exchange(@request) | vars: %{"user" => "bob"}}

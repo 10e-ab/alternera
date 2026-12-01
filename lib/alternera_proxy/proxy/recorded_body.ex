@@ -42,6 +42,7 @@ defmodule AlterneraProxy.Proxy.RecordedBody do
   require Logger
 
   alias AlterneraProxy.BodyStorage
+  alias AlterneraProxy.HeaderUtils
 
   @type side :: :request | :response
 
@@ -217,7 +218,7 @@ defmodule AlterneraProxy.Proxy.RecordedBody do
 
   defp encoded?(headers) when is_map(headers) do
     Enum.any?(headers, fn {name, value} ->
-      String.downcase(to_string(name)) == "content-encoding" and
+      HeaderUtils.lower?(to_string(name), "content-encoding") and
         String.downcase(String.trim(header_value(value))) not in ["", "identity"]
     end)
   end

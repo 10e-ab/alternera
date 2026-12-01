@@ -19,6 +19,7 @@ defmodule AlterneraProxy.Proxy.ForwardedTarget do
   forwarded, records neither either.
   """
 
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.HttpUtils
 
   @doc """
@@ -36,7 +37,7 @@ defmodule AlterneraProxy.Proxy.ForwardedTarget do
 
   defp host_header(request) do
     Enum.find_value(Map.get(request, :headers) || %{}, fn {name, value} ->
-      if String.downcase(to_string(name)) == "host", do: value
+      if HeaderUtils.lower?(to_string(name), "host"), do: value
     end)
   end
 
@@ -81,11 +82,11 @@ defmodule AlterneraProxy.Proxy.ForwardedTarget do
 
   defp target(url) do
     uri = URI.parse(url)
-    scheme = uri.scheme && String.downcase(uri.scheme)
+    scheme = uri.scheme && HeaderUtils.downcase(uri.scheme)
 
     {scheme,
      uri.host &&
-       uri.host |> String.downcase() |> String.trim_leading("[") |> String.trim_trailing("]"),
+       uri.host |> HeaderUtils.downcase() |> String.trim_leading("[") |> String.trim_trailing("]"),
      uri.port || (scheme && URI.default_port(scheme)), path(uri.path), uri.query || ""}
   end
 
@@ -109,7 +110,7 @@ defmodule AlterneraProxy.Proxy.ForwardedTarget do
   defp same_host?(_host, _other), do: false
 
   defp split_host(host) do
-    host = String.downcase(host)
+    host = HeaderUtils.downcase(host)
 
     case Regex.run(~r/^(\[[^\]]*\]|[^:]*)(?::(\d+))?$/, host) do
       [_, name] -> {name, nil}
