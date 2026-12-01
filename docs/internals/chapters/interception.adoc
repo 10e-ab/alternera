@@ -9504,9 +9504,9 @@ owner releases that name after `emit_bridge_recording/4`.
 `RewrittenBodies.store/5` renames the link into place (`File.rename/2`,
 no copy). Under body redaction a file no larger than
 `max_decompressed_body_bytes` is read, redacted and written instead, and
-a larger one keeps only its start (`truncated`, `reason`
-`too_large_to_redact`); a rename or
-read that fails is logged and stored as `capture_failed`. None is kept for an exchange recorded with credential
+a larger one is renamed and redacted in its file
+(`DataRedactor.StagedFile`); a rename, read or redaction that fails is
+logged and stored as `capture_failed`. None is kept for an exchange recorded with credential
 redaction. `Proxy.RewrittenBodies` is the one reader; it reads a file only
 inside the tenant's storage. The body before the pipelines is the
 exchange's own body, which the Changes panel (`Components.ExchangeChanges`)

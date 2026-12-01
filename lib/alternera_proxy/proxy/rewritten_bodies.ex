@@ -49,10 +49,13 @@ defmodule AlterneraProxy.Proxy.RewrittenBodies do
   A body held in a file (`Plugin.Body`, a spool the codec handed over)
   that is kept as a file is renamed into place: same storage directory, no
   copy. Under body redaction it is read, redacted and written instead; one
-  larger than `Defaults.max_decompressed_body_bytes/0` is never read whole,
-  so it keeps its start (`"reason" => "too_large_to_redact"`). An entry
-  stored as `"not_kept"` with either reason (before 2026-10-15) still reads
-  as not kept. Only the prefix
+  larger than `Defaults.max_decompressed_body_bytes/0` is never read whole:
+  it is renamed into place and redacted there (`DataRedactor.StagedFile`),
+  as the recorder does for an original past that size. One the redactor
+  cannot finish is not kept (`capture_failed`). An entry stored with
+  `"reason" => "too_large_to_redact"` (a truncated start, before
+  2026-12-01), or as `"not_kept"` with either reason (before 2026-10-15),
+  still reads as it did. Only the prefix
   of a held file that is truncated is read. A held file that is not renamed
   is released. One that cannot be renamed or read is logged and stored as
   `capture_failed`.
@@ -120,20 +123,17 @@ defmodule AlterneraProxy.Proxy.RewrittenBodies do
   end
 
   # A held file kept whole: renamed into place, or read and redacted under
-  # body redaction when it fits in memory.
+  # body redaction when it fits in memory, or else renamed and redacted in
+  # its file.
   defp store_file(held, size, content_type, where) do
     cond do
       not DataRedactor.Scope.active?(where.scope, where.side) ->
         rename(held, content_type, where)
 
       size > Defaults.max_decompressed_body_bytes() ->
-        Logger.warning(
-          "A rewritten body of #{size} bytes is too large to redact in memory; keeping its start"
-        )
-
         held
-        |> store_prefix(size, content_type, where)
-        |> with_reason("too_large_to_redact")
+        |> rename(content_type, where)
+        |> redact_in_file(where)
 
       true ->
         case read_held(held) do
@@ -245,6 +245,29 @@ defmodule AlterneraProxy.Proxy.RewrittenBodies do
         Map.put(base, "storage_type", "capture_failed")
     end
   end
+
+  # The renamed file redacted in place, never read whole. A file the
+  # redactor gives up is gone (`StagedFile.redact/2`), so the entry says the
+  # body could not be stored.
+  defp redact_in_file(%{"storage_type" => "file", "file_path" => path} = entry, where) do
+    patterns = DataRedactor.Scope.body_patterns(where.scope, where.side)
+
+    case DataRedactor.StagedFile.redact(path, patterns) do
+      {:ok, size} ->
+        %{entry | "size" => size}
+
+      {:error, reason} ->
+        Logger.error(
+          "Failed to redact a rewritten body at #{path}: #{inspect(reason)}; not keeping it"
+        )
+
+        entry
+        |> Map.delete("file_path")
+        |> Map.put("storage_type", "capture_failed")
+    end
+  end
+
+  defp redact_in_file(entry, _where), do: entry
 
   defp read_held({:file, path, _size} = held) do
     case File.read(path) do

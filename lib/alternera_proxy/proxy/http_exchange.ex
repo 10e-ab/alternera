@@ -868,7 +868,7 @@ defmodule AlterneraProxy.Proxy.HttpExchange do
     attribute :rewritten_bodies, :map do
       allow_nil? true
 
-      description ~s{The bodies a pipeline's body transformation rewrote, decoded, keyed "request" / "response": size, content_type, storage_type (inline_text, inline_binary, file, not_kept or capture_failed) and text, base64 or file_path; truncated when only the start was kept (a large body for a host off save_large_payload_to_file_domains, or with reason over_size_limit or too_large_to_redact; size is the whole body's); not_kept with one of those reasons on rows stored before 2026-10-15. Nil when no body was rewritten. The request_* / response_* body columns keep the bodies as the client and the upstream sent them.}
+      description ~s{The bodies a pipeline's body transformation rewrote, decoded, keyed "request" / "response": size, content_type, storage_type (inline_text, inline_binary, file, not_kept or capture_failed) and text, base64 or file_path; truncated when only the start was kept (a large body for a host off save_large_payload_to_file_domains, or with reason over_size_limit, or too_large_to_redact on rows stored before 2026-12-01; size is the whole body's); not_kept with one of those reasons on rows stored before 2026-10-15. Nil when no body was rewritten. The request_* / response_* body columns keep the bodies as the client and the upstream sent them.}
     end
 
     attribute :original_request, :map do

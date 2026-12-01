@@ -913,14 +913,16 @@ is stored by the rules an original is, in `RewrittenBodies.store/5`:
   `store/5` renames the link into place with `File.rename/2`, no copy,
   since both live under the storage root. Under body redaction (the
   scope has patterns for its side, as for the originals) it is read, redacted and written instead when it is
-  no larger than `max_decompressed_body_bytes`. A larger one keeps only
-  its start, redacted as above, with `reason` `too_large_to_redact`
-  (logged as a warning), and its link is released: unlike a spilled
-  original that size, which is stored unredacted, the copy after the
-  pipelines is not worth an unredacted file.
+  no larger than `max_decompressed_body_bytes`. A larger one is renamed
+  into place and redacted in its file by `DataRedactor.StagedFile.redact/2`,
+  as the recorder does for a spilled original that size; one the
+  redactor gives up is gone, and the entry is `capture_failed` (logged
+  as an error).
 
 An entry stored as `not_kept` with either reason, which only rows
-recorded before 2026-10-15 carry, reads as not kept. The reason of a truncated entry is
+recorded before 2026-10-15 carry, reads as not kept, and a truncated one
+with `reason` `too_large_to_redact`, the redacted start that only rows
+recorded before 2026-12-01 carry, reads as cut. The reason of a truncated entry is
 `RewrittenBodies.truncation_text/2`, which the warning on the body and
 the Changes panel's partial diff give.
 

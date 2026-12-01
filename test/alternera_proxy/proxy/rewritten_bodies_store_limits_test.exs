@@ -2,8 +2,9 @@ defmodule AlterneraProxy.Proxy.RewrittenBodiesStoreLimitsTest do
   @moduledoc """
   `RewrittenBodies.store/4` and the size limits: the redaction ceiling
   (`Defaults.max_decompressed_body_bytes/0`), past which a held file is
-  never read whole, so under body redaction it is not kept at all rather
-  than kept unredacted; and the recording size limit
+  never read whole, so under body redaction it is redacted in its file,
+  and not kept at all when that fails, rather than kept unredacted; and
+  the recording size limit
   (`body_max_size_bytes`), past which no body is kept.
   """
 
@@ -71,45 +72,83 @@ defmodule AlterneraProxy.Proxy.RewrittenBodiesStoreLimitsTest do
     )
   end
 
-  test "under body redaction, a held file over the ceiling is not kept", %{tenant: tenant} do
+  test "under body redaction, a held file over the ceiling is redacted in its file",
+       %{tenant: tenant} do
     tenant =
       update_tenant(tenant, :update_masking, %{
         redaction_enabled: true,
         redact_body_patterns: ["secret=\\w+"]
       })
 
-    {:file, source, size} = body = held_file(tenant, "secret=abc " <> :binary.copy("z", @ceiling))
+    tail = :binary.copy("z", @ceiling)
+    {:file, source, _size} = body = held_file(tenant, "secret=abc " <> tail <> " secret=def")
 
-    Logger.put_module_level(RewrittenBodies, :warning)
+    stored = store(tenant, body)
+
+    assert %{"request" => %{"storage_type" => "file", "file_path" => target, "size" => size}} =
+             stored
+
+    on_exit(fn -> File.rm(target) end)
+    refute File.exists?(source)
+    refute Map.has_key?(stored["request"], "truncated")
+
+    exchange = %{tenant_id: tenant.id, rewritten_bodies: stored}
+    assert {:ok, redacted, "text/plain"} = RewrittenBodies.read(exchange, :request)
+    refute redacted =~ "secret=abc"
+    refute redacted =~ "secret=def"
+    assert redacted =~ tail
+    assert size == byte_size(redacted)
+    assert RewrittenBodies.truncation_text(exchange, :request) == nil
+  end
+
+  test "a held file over the ceiling the redactor gives up is not kept", %{tenant: tenant} do
+    # A match that runs on past StagedFile's 8 MiB carry is given up. The
+    # body is over @limit, so the recording limit is raised for it.
+    Application.put_env(
+      :alternera_proxy,
+      :proxy_defaults,
+      Keyword.put(Application.get_env(:alternera_proxy, :proxy_defaults), :body_max_size_bytes, 0)
+    )
+
+    tenant =
+      update_tenant(tenant, :update_masking, %{
+        redaction_enabled: true,
+        redact_body_patterns: ["x[a-z]*"]
+      })
+
+    {:file, source, size} = body = held_file(tenant, "x" <> :binary.copy("q", 9 * 1_048_576))
+
+    Logger.put_module_level(RewrittenBodies, :error)
     on_exit(fn -> Logger.delete_module_level(RewrittenBodies) end)
 
     log =
       capture_log(fn ->
-        stored = store(tenant, body)
+        assert %{"request" => %{"storage_type" => "capture_failed", "size" => ^size} = entry} =
+                 store(tenant, body)
 
-        # Its start is kept, redacted, as a body cut for its host is.
-        assert %{
-                 "request" => %{
-                   "storage_type" => "inline_text",
-                   "truncated" => true,
-                   "reason" => "too_large_to_redact",
-                   "size" => ^size,
-                   "text" => text
-                 }
-               } = stored
-
-        refute text =~ "secret=abc"
-        assert byte_size(text) <= AlterneraProxy.BodyStorage.inline_threshold()
-
-        exchange = %{tenant_id: tenant.id, rewritten_bodies: stored}
-        assert RewrittenBodies.read(exchange, :request) == {:error, :truncated}
-
-        assert RewrittenBodies.truncation_text(exchange, :request) ==
-                 "it is too large for body redaction"
+        refute Map.has_key?(entry, "file_path")
       end)
 
-    assert log =~ "too large to redact"
+    assert log =~ "Failed to redact a rewritten body"
     refute File.exists?(source)
+  end
+
+  # Stored before 2026-12-01: the redacted start of a held file over the
+  # ceiling, still read as cut.
+  test "an entry kept as a start too large to redact still reads that way", %{tenant: tenant} do
+    entry = %{
+      "storage_type" => "inline_text",
+      "truncated" => true,
+      "reason" => "too_large_to_redact",
+      "size" => @ceiling + 1,
+      "text" => "start"
+    }
+
+    exchange = %{tenant_id: tenant.id, rewritten_bodies: %{"request" => entry}}
+    assert RewrittenBodies.read(exchange, :request) == {:error, :truncated}
+
+    assert RewrittenBodies.truncation_text(exchange, :request) ==
+             "it is too large for body redaction"
   end
 
   test "redaction without body patterns still renames a held file over the ceiling",
