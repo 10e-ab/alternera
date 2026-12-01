@@ -329,13 +329,21 @@ func TestStoreSettingsSaveBeforeAnythingWritesTheStore(t *testing.T) {
 	if len(got) != 1 || got[0].input["store"] != "outbox" || got[0].input["name"] != nil || got[0].input["kind"] != "persistent" {
 		t.Fatalf("calls: %+v", got)
 	}
+	// Named in the message, though the name went to the tool as `store`.
+	if !strings.Contains(errOut, " store outbox") {
+		t.Fatalf("message: %s", errOut)
+	}
 }
 
 func TestReleaseCreateActivatesWhatItMade(t *testing.T) {
 	f, run := setup(t)
-	code, _, errOut := run("releases", "create", "--name", "Built", "--activate")
+	code, out, errOut := run("releases", "create", "--name", "Built", "--activate", "-o", "json")
 	if code != 0 || !strings.Contains(errOut, "activated release 2.1") {
 		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	// It prints the release as activated, not as it was created.
+	if !strings.Contains(out, `"state": "active"`) {
+		t.Fatalf("printed: %s", out)
 	}
 	want := "POST /api/json/tenants/" + tenantID + "/pipeline-releases/r7/activate"
 	for _, req := range f.requests {

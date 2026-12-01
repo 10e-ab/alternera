@@ -44,6 +44,15 @@ type toolResource struct {
 	extra func(a *app, r toolResource, c *cobra.Command)
 }
 
+// noun is one of the kind, as the JSON:API kinds say theirs ("created
+// pipeline x"): the first alias is the singular.
+func (r toolResource) noun() string {
+	if len(r.aliases) > 0 {
+		return r.aliases[0]
+	}
+	return strings.TrimSuffix(r.use, "s")
+}
+
 var toolResources = []toolResource{
 	{
 		use: "auth-profiles", aliases: []string{"auth-profile", "auth"}, short: "Auth profiles: credentials the proxy signs outbound calls with",
@@ -257,6 +266,9 @@ func (a *app) toolResourceCommand(r toolResource) *cobra.Command {
 				return err
 			}
 		}
+		// Read before the key moves to keyArg: a store's name is gone from
+		// attrs[r.key] after it.
+		label := firstNonEmpty(cell(attrs[r.key]), name)
 		if r.keyArg != "" {
 			if v, ok := attrs[r.key]; ok {
 				delete(attrs, r.key)
@@ -278,7 +290,7 @@ func (a *app) toolResourceCommand(r toolResource) *cobra.Command {
 		if existing != nil {
 			verb = "updated"
 		}
-		fmt.Fprintf(a.stderr, "%s %s %s\n", verb, r.use, firstNonEmpty(cell(attrs[r.key]), name))
+		fmt.Fprintf(a.stderr, "%s %s %s\n", verb, r.noun(), label)
 		return nil
 	}
 

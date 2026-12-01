@@ -107,6 +107,8 @@ func (f *fakeInstall) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case f.refuseActivate && strings.HasSuffix(r.URL.Path, "/activate"):
 		w.WriteHeader(422)
 		w.Write([]byte(`{"error":"release control is off"}`))
+	case strings.HasSuffix(r.URL.Path, "/activate"):
+		json.NewEncoder(w).Encode(map[string]any{"id": "r7", "number": 7, "version": "2.1", "state": "active"})
 	case strings.HasPrefix(r.URL.Path, "/api/json/tenants/"+tenantID+"/pipeline-releases/"):
 		json.NewEncoder(w).Encode(map[string]any{"id": strings.TrimPrefix(r.URL.Path, "/api/json/tenants/"+tenantID+"/pipeline-releases/")})
 	case r.URL.Path == "/api/tenants/"+tenantID+"/members":
@@ -363,6 +365,16 @@ func TestExitCodes(t *testing.T) {
 	f, run := setup(t)
 	if code, _, _ := run("no-such-command"); code != exitUsage {
 		t.Errorf("unknown command: exit %d", code)
+	}
+	// A misspelt subcommand of a group is as wrong as a misspelt command.
+	for _, group := range []string{"tenants", "vars", "settings", "stores"} {
+		if code, _, errOut := run(group, "frobnicate"); code != exitUsage || !strings.Contains(errOut, "frobnicate") {
+			t.Errorf("%s frobnicate: exit %d: %s", group, code, errOut)
+		}
+	}
+	// Called bare, a group still shows its help.
+	if code, out, _ := run("tenants"); code != exitOK || !strings.Contains(out, "Available Commands") {
+		t.Errorf("tenants: exit %d: %s", code, out)
 	}
 	f.status = 401
 	code, _, errOut := run("sites", "list")
