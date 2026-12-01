@@ -225,24 +225,29 @@ defmodule Alternera.ExportImport.TenantResourcesImportTest do
     assert [%{upstream_port: 9443}] = read_all(ReverseSite, ctx.target)
   end
 
-  test "an environment's settings travel, and an update changes them", ctx do
+  test "an environment's settings and source travel, and an update changes them", ctx do
     [staging] = read_all(Environment, ctx.source)
 
     staging
-    |> Ash.Changeset.for_update(:update, %{settings: %{"error_detail" => "full"}},
+    |> Ash.Changeset.for_update(
+      :update,
+      %{settings: %{"error_detail" => "full"}, source: :saves},
       tenant: ctx.source.id
     )
     |> Ash.update!(authorize?: false)
 
     {:ok, docs} = TenantResources.export(ctx.source.id)
-    assert [%{"settings" => %{"error_detail" => "full"}}] = docs.environments
+
+    assert [%{"settings" => %{"error_detail" => "full"}, "source" => "saves"}] =
+             docs.environments
 
     {:ok, _} =
       Importer.apply_import(export!(ctx.source), ctx.target.id, :create_only,
         secrets: %{"TOKEN" => "x"}
       )
 
-    assert [%{settings: %{"error_detail" => "full"}}] = read_all(Environment, ctx.target)
+    assert [%{settings: %{"error_detail" => "full"}, source: :saves}] =
+             read_all(Environment, ctx.target)
 
     staging
     |> Ash.Changeset.for_update(:update, %{settings: %{"timeout_ms" => 60_000}},

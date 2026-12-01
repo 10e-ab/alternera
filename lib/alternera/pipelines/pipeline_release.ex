@@ -96,8 +96,17 @@ defmodule Alternera.Pipelines.PipelineRelease do
     end
 
     action :api_activate, :map do
-      description "Make a ready release live, over what is live now. Needs release control."
+      description "Make a ready release live, over what is live now. Needs release control. " <>
+                    "With environment_id, make it live in that environment instead: its " <>
+                    "selection over what the environment serves, any release, no release " <>
+                    "control needed."
+
       argument :id, :uuid, allow_nil?: false
+
+      argument :environment_id, :uuid,
+        description:
+          "An environment that takes releases (licensed): the release goes live there only"
+
       run fn input, context -> ReleaseApi.activate(input.arguments, context) end
     end
 

@@ -182,6 +182,7 @@ tenants:
       - {email: ops@example.com, role: tenant_admin}
     environments:
       - name: staging
+        source: releases
         settings: {error_detail: full, timeout_ms: 60000}
         variables:
           - {key: API_URL, value: https://staging.example.com}
@@ -206,7 +207,9 @@ and asks; `--dry-run` stops there. A secret takes its value from
 has none; where the tenant stores none (a new tenant, a new secret) the
 plan refuses it. Environments are created in the order they are
 listed, after those the tenant has; one it has keeps its place. An
-environment's `settings` are its
+environment's `source` is what it
+[runs](variables-and-auth-profiles.md#environments), `releases` or
+`saves`, and its `settings` are its
 [setting overrides](variables-and-auth-profiles.md#environments), keyed
 as on a Configuration step; stated, they replace the environment's
 whole set. Sites and

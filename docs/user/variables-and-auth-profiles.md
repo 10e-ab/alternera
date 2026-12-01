@@ -55,10 +55,11 @@ Staging, whose values override the global ones, and of settings that
 override the tenant's. The
 [**Environments**](app:/tenants/{tenant}?tenants_tab=environments) page
 lists them in their order, each with its **Color** dot, **Name**,
-**Description** and **Settings**, the number of settings it overrides
-(**Tenant's** for none). **New environment** and **Edit** open the same
-dialog: a **Name** (unique per tenant, up to 100 characters), an
-optional **Description**, a **Color** and the **Settings**. A new environment goes last; **Move
+**Description**, **Runs** and **Settings**, the number of settings it
+overrides (**Tenant's** for none). **New environment** and **Edit** open
+the same dialog: a **Name** (unique per tenant, up to 100 characters),
+an optional **Description**, a **Color**, **Runs** and the
+**Settings**. A new environment goes last; **Move
 up** and **Move down** change the order, which every list of
 environments follows. **Delete** warns "All variables in this
 environment will be deleted." and means it. Tenant admins and test
@@ -85,8 +86,29 @@ that made it, whichever proxy user it is made as. A run with no request
 of its own, from a schedule or a queue consumer, reads the global
 variables and is recorded with no environment, even when it runs as a
 proxy user who has one; so does a request in no environment. An auth
-profile's token request runs in the environment whose token it fetches. Every environment still
-runs the same pipeline revision.
+profile's token request runs in the environment whose token it fetches.
+
+**Runs** says which pipelines an environment's requests run:
+
+- **Releases made live in it**, the default: the set of the
+  [release](pipelines.md#releases) last made live in the environment.
+  Until one is, the environment runs what a request in no environment
+  runs.
+- **What is saved**: every pipeline as last saved, as a release preview
+  runs them. Use it for a Dev environment that follows each save.
+
+A release is made live in an environment through the
+[API](api.md): `POST /tenants/:tenant_id/pipeline-releases/:id/activate`
+with an `environment_id`. It puts the release's pipelines over what the
+environment runs and changes nothing anywhere else: a request in no
+environment, other environments, triggers and the release's state on
+the Releases tab stay as they were. It needs no release control, any
+release can go live in any environment, and the tenant's missing
+variables refuse it as they refuse Activate. A pipeline's Call steps
+find the called pipeline in the same environment's set, and its API
+definitions, schemas and examples are those the release pinned. A run
+from a schedule or a queue consumer still runs what a request in no
+environment runs.
 
 An environment's **Settings** are the fields of a pipeline's
 [Configuration step](pipelines.md#proxy-settings): retry policy,

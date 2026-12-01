@@ -34,6 +34,7 @@ defmodule AlterneraWeb.TenantShow.EnvironmentsTab do
 
   # Starts the id and name of every settings field of the form.
   @settings_prefix "environment-settings"
+  @source_options [{"Releases made live in it", "releases"}, {"What is saved", "saves"}]
 
   @impl true
   def mount(socket) do
@@ -46,6 +47,7 @@ defmodule AlterneraWeb.TenantShow.EnvironmentsTab do
       |> assign(:environment_settings, %{})
       |> assign(:environment_form_error, nil)
       |> assign(:settings_prefix, @settings_prefix)
+      |> assign(:source_options, @source_options)
 
     {:ok, socket}
   end
@@ -92,7 +94,8 @@ defmodule AlterneraWeb.TenantShow.EnvironmentsTab do
             |> assign(:environment_form, %{
               "name" => env.name || "",
               "description" => env.description || "",
-              "color" => env.color || @default_color
+              "color" => env.color || @default_color,
+              "source" => to_string(env.source || :releases)
             })
             |> assign(:environment_settings, env.settings || %{})
             |> assign(:environment_form_error, nil)
@@ -152,6 +155,7 @@ defmodule AlterneraWeb.TenantShow.EnvironmentsTab do
       name: params["name"],
       description: params["description"],
       color: params["color"],
+      source: params["source"] || "releases",
       settings: socket.assigns.environment_settings,
       tenant_id: tenant_id
     }
@@ -179,6 +183,7 @@ defmodule AlterneraWeb.TenantShow.EnvironmentsTab do
       name: params["name"],
       description: params["description"],
       color: params["color"],
+      source: params["source"] || "releases",
       settings: socket.assigns.environment_settings
     }
 
@@ -314,7 +319,11 @@ defmodule AlterneraWeb.TenantShow.EnvironmentsTab do
 
   def settings_summary(_settings), do: "Tenant's"
 
-  defp blank_form, do: %{"name" => "", "description" => "", "color" => @default_color}
+  defp blank_form,
+    do: %{"name" => "", "description" => "", "color" => @default_color, "source" => "releases"}
+
+  defp source_label(:saves), do: "What is saved"
+  defp source_label(_releases), do: "Releases"
 
   defp read_opts(socket),
     do: [tenant: socket.assigns.tenant.id, actor: socket.assigns.current_user]

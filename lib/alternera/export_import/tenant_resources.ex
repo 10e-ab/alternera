@@ -168,6 +168,7 @@ defmodule Alternera.ExportImport.TenantResources do
       "description" => env.description,
       "color" => env.color,
       "position" => env.position,
+      "source" => to_string(env.source || :releases),
       "settings" => env.settings || %{}
     }
     |> compact()
@@ -733,6 +734,7 @@ defmodule Alternera.ExportImport.TenantResources do
       stated(%{name: doc["name"]}, doc,
         description: doc["description"],
         color: doc["color"],
+        source: doc["source"],
         settings: doc["settings"]
       )
 

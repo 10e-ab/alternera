@@ -459,6 +459,20 @@ defmodule Alternera.Pipelines.SchemaRegistryTest do
       assert body(ctx, :live, "shop/Order") == @order
     end
 
+    test "an environment's release reads its own pins, whatever is live", ctx do
+      {:ok, schema} = create(ctx, "shop/Order", @order)
+      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user)
+      {:ok, _schema} = save(ctx, schema, %{body: %{"type" => "array"}})
+
+      # Release control is off: live traffic reads the newest.
+      assert body(ctx, :live, "shop/Order") == %{"type" => "array"}
+      assert body(ctx, {:release, ready}, "shop/Order") == @order
+
+      # A release made before schemas were pinned reads the newest.
+      assert body(ctx, {:release, %{ready | pinned_schemas: nil}}, "shop/Order") ==
+               %{"type" => "array"}
+    end
+
     test "a deleted schema's released revision stays live until a release", ctx do
       {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
       {:ok, schema} = create(ctx, "shop/Order", @order)

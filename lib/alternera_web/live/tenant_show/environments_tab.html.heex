@@ -31,6 +31,7 @@
             <th class="w-20"><span class="sr-only">Order</span></th>
             <th>Name</th>
             <th class="hidden md:table-cell">Description</th>
+            <th>Runs</th>
             <th>Settings</th>
             <th class="w-24"><span class="sr-only">Actions</span></th>
           </tr>
@@ -82,6 +83,12 @@
             </td>
             <td class="hidden md:table-cell text-gray-500 dark:text-gray-300">
               {env.description || "—"}
+            </td>
+            <td
+              id={"environment-source-#{env.id}"}
+              class="whitespace-nowrap text-gray-500 dark:text-gray-300"
+            >
+              {source_label(env.source)}
             </td>
             <td
               id={"environment-settings-summary-#{env.id}"}
@@ -179,6 +186,20 @@
               Used to identify this environment in the UI
             </span>
           </div>
+        </div>
+
+        <div>
+          <.input
+            id="environment_form_source"
+            type="select"
+            name="environment_form[source]"
+            value={@environment_form["source"]}
+            label="Runs"
+            options={@source_options}
+          />
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+            Which pipelines its requests run. Until a release is made live in it, an environment that takes releases runs what requests in no environment run.
+          </p>
         </div>
 
         <div id="environment-settings" class="space-y-2">

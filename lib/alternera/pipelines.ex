@@ -37,6 +37,7 @@ defmodule Alternera.Pipelines do
     resource Alternera.Pipelines.Pipeline
     resource Alternera.Pipelines.PipelineExecution
     resource Alternera.Pipelines.PipelineRelease
+    resource Alternera.Pipelines.PipelineReleaseActivation
     resource Alternera.Pipelines.PluginFile
     resource Alternera.Pipelines.CompilationStatus
     resource Alternera.Pipelines.StoreConfig

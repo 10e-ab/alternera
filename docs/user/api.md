@@ -308,7 +308,12 @@ edit the pipeline.
 JSON: `GET` the list, `POST` a ready release (`pipeline_ids`, `name`,
 `note`; every pipeline without `pipeline_ids`), `GET …/:id`,
 `POST …/:id/activate`, `GET …/:id/export` (the file as YAML, masked for
-the caller) and `DELETE …/:id` for a ready release.
+the caller) and `DELETE …/:id` for a ready release. `POST …/:id/activate`
+with an `environment_id` makes any release live in that
+[environment](variables-and-auth-profiles.md#environments) alone,
+with no release control needed, and answers the release with
+`environment_id`, `environment_items` (what the environment now runs)
+and `environment_activated_at`.
 `POST …/preview-token` (`hours`, at most 720) answers the token, once,
 and `DELETE …/preview-token` revokes it. `POST …/control` takes
 `release_control` and switches it as the tab's switch does; it answers

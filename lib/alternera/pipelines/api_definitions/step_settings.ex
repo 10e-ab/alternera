@@ -457,12 +457,14 @@ defmodule Alternera.Pipelines.ApiDefinitions.StepSettings do
   end
 
   # The list's versions when its builder read them once for it
-  # (`:api_versions` in the identity, `Engine`), else read here.
-  defp followed(definition, identity, :live) do
+  # (`:api_versions` in the identity, `Engine`), else read here: those
+  # live traffic reads, or those an environment's release recorded.
+  defp followed(definition, identity, source) do
     versions =
-      case Map.fetch(identity, :api_versions) do
-        {:ok, versions} -> {:ok, versions}
-        :error -> ApiVersions.live(definition.tenant_id)
+      case {Map.fetch(identity, :api_versions), source} do
+        {{:ok, versions}, _source} -> {:ok, versions}
+        {:error, {:release, release}} -> {:ok, release.api_versions}
+        {:error, :live} -> ApiVersions.live(definition.tenant_id)
       end
 
     case versions do
@@ -613,8 +615,8 @@ defmodule Alternera.Pipelines.ApiDefinitions.StepSettings do
 
   defp revision(definition, :newest), do: {:ok, stored(definition)}
 
-  defp revision(definition, :live) do
-    case ApiDefinitions.pinned(definition.tenant_id) do
+  defp revision(definition, source) do
+    case pins(definition, source) do
       {:ok, nil} ->
         {:ok, stored(definition)}
 
@@ -629,6 +631,9 @@ defmodule Alternera.Pipelines.ApiDefinitions.StepSettings do
         {:error, "the active release could not be read"}
     end
   end
+
+  defp pins(_definition, {:release, release}), do: {:ok, release.pinned_definitions}
+  defp pins(definition, :live), do: ApiDefinitions.pinned(definition.tenant_id)
 
   defp stored(definition),
     do: %{

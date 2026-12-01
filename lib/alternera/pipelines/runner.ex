@@ -380,7 +380,7 @@ defmodule Alternera.Pipelines.Runner do
           optional(:dry_run?) => boolean(),
           optional(:run_step_id) => String.t() | nil,
           optional(:step_outputs) => map() | nil,
-          optional(:schemas) => :newest | :live,
+          optional(:schemas) => :newest | :live | {:release, map()},
           optional(:schema_lookup) => (String.t() -> {:ok, map()} | :error)
         }
 

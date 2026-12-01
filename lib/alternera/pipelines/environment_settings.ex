@@ -23,6 +23,9 @@ defmodule Alternera.Pipelines.EnvironmentSettings do
   licence nothing applies, whatever is stored; unlike the Configuration
   step's keys, these do not need `configuration_plugin`.
 
+  `source/1` reads the environment's `source` with them, from the same
+  cached row, for `Pipelines.EnvironmentReleases`.
+
   An environment's settings are read once and cached (`Proxy.TtlCache`) for
   `auth_cache_ttl_ms`, as `Proxy.RequestEnvironment` caches which
   environment a request runs in. Writing or deleting an environment drops
@@ -74,15 +77,34 @@ defmodule Alternera.Pipelines.EnvironmentSettings do
   @doc "The directives of environment `environment_id`, `%{}` without the licence."
   @spec directives(String.t()) :: SettingOverrides.t()
   def directives(environment_id) when is_binary(environment_id) do
+    case read(environment_id) do
+      {:ok, %{directives: directives}} -> directives
+      _none -> %{}
+    end
+  end
+
+  @doc """
+  Which pipelines the requests of environment `environment_id` run
+  (`Testing.Environment`'s `source`, `Pipelines.EnvironmentReleases`):
+  `:releases` or `:saves`; nil without the licence, for an environment
+  that is gone, or when it could not be read (logged).
+  """
+  @spec source(String.t()) :: :releases | :saves | nil
+  def source(environment_id) when is_binary(environment_id) do
+    case read(environment_id) do
+      {:ok, %{source: source}} -> source
+      _none -> nil
+    end
+  end
+
+  # The environment's cached row, read through the cache, under the licence.
+  defp read(environment_id) do
     if Licensing.feature_enabled?(:environments) do
-      case TtlCache.fetch(@table, environment_id, Defaults.auth_cache_ttl_ms(), fn ->
-             load(environment_id)
-           end) do
-        {:ok, directives} -> directives
-        :unread -> %{}
-      end
+      TtlCache.fetch(@table, environment_id, Defaults.auth_cache_ttl_ms(), fn ->
+        load(environment_id)
+      end)
     else
-      %{}
+      :unlicensed
     end
   end
 
@@ -99,18 +121,29 @@ defmodule Alternera.Pipelines.EnvironmentSettings do
   defp load(environment_id) do
     case Ecto.UUID.dump(environment_id) do
       {:ok, raw} ->
-        case Alternera.Repo.query("SELECT settings FROM environments WHERE id = $1", [raw]) do
-          {:ok, %{rows: [[settings]]}} -> {:ok, parse(environment_id, settings)}
-          {:ok, %{rows: []}} -> {:ok, %{}}
-          {:error, error} -> unread(environment_id, error)
+        case Alternera.Repo.query(
+               "SELECT settings, source FROM environments WHERE id = $1",
+               [raw]
+             ) do
+          {:ok, %{rows: [[settings, source]]}} ->
+            {:ok, %{directives: parse(environment_id, settings), source: source_of(source)}}
+
+          {:ok, %{rows: []}} ->
+            {:ok, %{directives: %{}, source: nil}}
+
+          {:error, error} ->
+            unread(environment_id, error)
         end
 
       :error ->
-        {:ok, %{}}
+        {:ok, %{directives: %{}, source: nil}}
     end
   rescue
     error -> unread(environment_id, Exception.message(error))
   end
+
+  defp source_of("saves"), do: :saves
+  defp source_of(_releases), do: :releases
 
   defp parse(environment_id, settings) do
     {overrides, invalid} = SettingOverrides.parse(settings)

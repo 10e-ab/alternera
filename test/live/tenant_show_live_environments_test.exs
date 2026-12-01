@@ -179,6 +179,29 @@ defmodule AlterneraWeb.TenantShowLiveEnvironmentsTest do
     end
   end
 
+  test "Runs says which pipelines an environment's requests run", %{
+    conn: conn,
+    user: user,
+    tenant: tenant
+  } do
+    {:ok, env} = create_environment(tenant, %{name: "Dev"})
+    {:ok, view, _html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}#{@page}")
+
+    assert has_element?(view, "#environment-source-#{env.id}", "Releases")
+
+    view |> element("#edit-environment-#{env.id}") |> render_click()
+    assert has_element?(view, "#environment_form_source option[value='releases'][selected]")
+
+    view
+    |> form("#environment-form", %{"environment_form" => %{"name" => "Dev", "source" => "saves"}})
+    |> render_submit()
+
+    assert has_element?(view, "#environment-source-#{env.id}", "What is saved")
+
+    assert {:ok, %{source: :saves}} =
+             Ash.get(Environment, env.id, authorize?: false, tenant: tenant.id)
+  end
+
   describe "settings" do
     test "Edit shows the stored settings and saves new ones", %{
       conn: conn,

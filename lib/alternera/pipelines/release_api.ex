@@ -29,6 +29,7 @@ defmodule Alternera.Pipelines.ReleaseApi do
   alias Alternera.Accounts.Tenant
   alias Alternera.MaskingAccess
   alias Alternera.Pipelines.ApiDefinitions.ApiVersions
+  alias Alternera.Pipelines.EnvironmentReleases
   alias Alternera.Pipelines.Hooks
   alias Alternera.Pipelines.PipelineRelease
   alias Alternera.Pipelines.Releases
@@ -104,6 +105,37 @@ defmodule Alternera.Pipelines.ReleaseApi do
   it holds has the name of one here of the other kind, naming each.
   """
   @spec activate(map(), map()) :: result()
+  def activate(%{id: id, environment_id: environment_id}, context)
+      when is_binary(environment_id) do
+    with {:ok, tenant} <- tenant(context) do
+      case EnvironmentReleases.activate(tenant.id, id, environment_id, context.actor) do
+        {:ok, activation} ->
+          {:ok, environment_view(activation, context)}
+
+        {:error, {:missing_variables, missing}} ->
+          {:error,
+           InvalidArgument.exception(
+             field: :variables,
+             message: "the release #{VariableManifest.missing_text(missing)}"
+           )}
+
+        {:error, reason} when reason in [:not_releases, :environment_not_found] ->
+          {:error,
+           InvalidArgument.exception(
+             field: :environment_id,
+             message:
+               if(reason == :not_releases,
+                 do: "the environment follows saves; it takes no release",
+                 else: "no such environment in the tenant"
+               )
+           )}
+
+        {:error, _error} = failed ->
+          failed
+      end
+    end
+  end
+
   def activate(%{id: id}, context) do
     with {:ok, tenant} <- controlled_tenant(context) do
       case Releases.activate(tenant, id, context.actor) do
@@ -127,6 +159,25 @@ defmodule Alternera.Pipelines.ReleaseApi do
         {:error, _error} = failed ->
           failed
       end
+    end
+  end
+
+  # The release as it is after going live in the environment, read again;
+  # it went live whatever this read does, so a failed one (logged by
+  # `Releases.get/3`) answers the activation alone, under the release's id.
+  defp environment_view(activation, context) do
+    environment = %{
+      environment_id: activation.environment_id,
+      environment_items: activation.items,
+      environment_activated_at: activation.activated_at
+    }
+
+    case Releases.get(activation.tenant_id, activation.release_id, context.actor) do
+      {:ok, release} ->
+        release |> view(nil, api_names(activation.tenant_id)) |> Map.merge(environment)
+
+      {:error, _logged} ->
+        Map.put(environment, :id, activation.release_id)
     end
   end
 

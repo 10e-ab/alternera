@@ -216,7 +216,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorRequestTest do
     assert has_element?(
              view,
              "##{@card}-url-error",
-             "The scheme, host and port are fixed; only the path and query take ${…}"
+             "The scheme, host and port take no ${…} and no secret"
            )
 
     type_into(view, "#{@card}-url", "https://api.example.test/items/${var.id}")

@@ -139,7 +139,7 @@ defmodule Alternera.Pipelines.Engine do
     else
       case Pipelines.Releases.preview(request, tenant_id) do
         {:live, request} ->
-          apply_live(request, tenant_id, opts)
+          apply_served(request, tenant_id, opts)
 
         {:candidate, request} ->
           steps_possible!(opts)
@@ -196,34 +196,154 @@ defmodule Alternera.Pipelines.Engine do
     do_apply_pipelines_direct(request, tenant_id, start_time, opts)
   end
 
+  # What the environment the request runs in serves
+  # (`Pipelines.EnvironmentReleases`): the tenant's live list, what is
+  # saved, or the set of the release last made live in it.
+  defp apply_served(request, tenant_id, opts) do
+    case Pipelines.EnvironmentReleases.served(request) do
+      :default -> apply_live(request, tenant_id, opts)
+      :saves -> apply_saved(request, tenant_id, opts)
+      {:releases, environment_id} -> apply_environment(request, tenant_id, environment_id, opts)
+    end
+  end
+
   # A preview request: the stored pipelines, read for it alone and run
   # interpreted, its Call steps finding the candidates too. There is no host
   # check: its index is built from the released list.
   defp apply_candidates(request, tenant_id, opts) do
-    start_time = System.monotonic_time(:microsecond)
-
     case Pipelines.Releases.preview_set(tenant_id) do
       {:ok, pipelines, api_versions} ->
         prepared = prepared_candidates(pipelines, tenant_id, api_versions)
-        targets = Pipelines.Releases.call_targets(prepared, tenant_id)
-        request = Map.put(request, :pipeline_call_targets, targets)
-
-        # The phase checks get no request: the pipelines carry the
-        # candidates their Call steps find (`CallTargets.with_callees/2`).
-        opts =
-          opts
-          |> Keyword.put(:evaluation_mode, :interpreted)
-          |> Keyword.put(
-            :candidate_pipelines,
-            Pipelines.CallTargets.with_callees(prepared, %{targets: targets})
-          )
-
-        do_apply_pipelines_direct(request, tenant_id, start_time, opts)
+        apply_prepared(request, tenant_id, prepared, opts)
 
       :error ->
         # Logged by the read. Everyone else's list stands; a failed preview
         # is not a reason to run what nobody asked this request to test.
         apply_live(Map.delete(request, :release_candidate), tenant_id, opts)
+    end
+  end
+
+  # A request in an environment that follows saves: what is stored, as a
+  # preview gets it with no release aimed at, prepared once per clear of
+  # the tenant's lists (`saved_set/1`). A failed read (logged) refuses the
+  # request: running another environment's set instead would be a release
+  # nobody made here.
+  defp apply_saved(request, tenant_id, opts) do
+    case saved_set(tenant_id) do
+      {:ok, prepared} -> apply_prepared(request, tenant_id, prepared, opts)
+      :error -> refuse_unread(request, tenant_id, System.monotonic_time(:microsecond))
+    end
+  end
+
+  # A request in an environment that takes releases: the set of the
+  # release last made live in it, prepared once per activation
+  # (`environment_set/2`), or the tenant's live list until one is.
+  defp apply_environment(request, tenant_id, environment_id, opts) do
+    case environment_set(tenant_id, environment_id) do
+      {:ok, :default} ->
+        apply_live(request, tenant_id, opts)
+
+      {:ok, prepared} ->
+        apply_prepared(request, tenant_id, prepared, opts)
+
+      :error ->
+        refuse_unread(request, tenant_id, System.monotonic_time(:microsecond))
+    end
+  end
+
+  # A prepared list run interpreted, its Call steps finding their callees
+  # in the same list.
+  defp apply_prepared(request, tenant_id, prepared, opts) do
+    start_time = System.monotonic_time(:microsecond)
+    targets = Pipelines.Releases.call_targets(prepared, tenant_id)
+    request = Map.put(request, :pipeline_call_targets, targets)
+
+    # The phase checks get no request: the pipelines carry the
+    # candidates their Call steps find (`CallTargets.with_callees/2`).
+    opts =
+      opts
+      |> Keyword.put(:evaluation_mode, :interpreted)
+      |> Keyword.put(
+        :candidate_pipelines,
+        Pipelines.CallTargets.with_callees(prepared, %{targets: targets})
+      )
+
+    do_apply_pipelines_direct(request, tenant_id, start_time, opts)
+  end
+
+  # An environment's prepared set, kept in `:pipelines_cache` under
+  # `{tenant_id, :environment_pipelines, environment_id}` until the tenant's
+  # lists are cleared (`Pipelines.Cache.clear/2`: a save, a release made
+  # live anywhere, on every node). `:default` is kept too: the environment
+  # has no release of its own. A read marks the key `{:reading, ref}` with
+  # a ref of its own and keeps what it read only if the key still holds
+  # that mark, swapped in one step (`:ets.select_replace/2`): a clear
+  # deletes the mark, and a read begun after it puts its own, so a set read
+  # before a clear is never kept after it. `{:ok, prepared | :default}` or
+  # `:error` (logged), which is not kept.
+  defp environment_set(tenant_id, environment_id) do
+    kept_set({tenant_id, :environment_pipelines, environment_id}, fn ->
+      read_environment_set(tenant_id, environment_id)
+    end)
+  end
+
+  # What is saved, prepared, for the environments that follow saves: kept
+  # under `{tenant_id, :saved_pipelines}` as an environment's set is, apart
+  # from a preview's rows (`prepared_candidates/3`), which are prepared for
+  # the API versions of the release a preview is aimed at.
+  defp saved_set(tenant_id) do
+    kept_set({tenant_id, :saved_pipelines}, fn ->
+      with {:ok, pipelines} <- Pipelines.Releases.candidate_pipelines(tenant_id) do
+        SchemaRegistry.with_snapshot(tenant_id, :newest, fn lookup ->
+          # In priority order, as Live's list (`read_now/1`).
+          {:ok,
+           pipelines
+           |> Enum.map(&compile_pipeline(&1, :newest, lookup, nil))
+           |> Enum.sort_by(& &1.priority)}
+        end)
+      end
+    end)
+  end
+
+  defp kept_set(key, read) do
+    case :ets.lookup(:pipelines_cache, key) do
+      [{^key, {:set, set}}] ->
+        {:ok, set}
+
+      _missing_or_reading ->
+        mark = {:reading, make_ref()}
+        :ets.insert(:pipelines_cache, {key, mark})
+
+        with {:ok, set} <- read.() do
+          :ets.select_replace(:pipelines_cache, [
+            {{key, mark}, [], [{:const, {key, {:set, set}}}]}
+          ])
+
+          {:ok, set}
+        end
+    end
+  end
+
+  defp read_environment_set(tenant_id, environment_id) do
+    case Pipelines.EnvironmentReleases.active(tenant_id, environment_id) do
+      {:ok, nil} ->
+        {:ok, :default}
+
+      {:ok, active} ->
+        with {:ok, pipelines} <- Pipelines.EnvironmentReleases.pipelines(tenant_id, active) do
+          source = {:release, active.release}
+
+          SchemaRegistry.with_snapshot(tenant_id, source, fn lookup ->
+            # In priority order, as Live's list (`read_now/1`).
+            {:ok,
+             pipelines
+             |> Enum.map(&compile_pipeline(&1, source, lookup, active.release.api_versions))
+             |> Enum.sort_by(& &1.priority)}
+          end)
+        end
+
+      :error ->
+        :error
     end
   end
 

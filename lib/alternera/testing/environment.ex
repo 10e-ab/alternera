@@ -8,6 +8,9 @@ defmodule Alternera.Testing.Environment do
   every list shows and the one promotion will follow
   (`docs/ENVIRONMENTS_DESIGN.md`).
 
+  `source` says which pipelines its requests run: the release last made
+  live in it (`Pipelines.EnvironmentReleases`) or what is saved.
+
   `settings` replaces or adds to tenant settings for the requests that run
   in the environment: the Configuration step's keys, read by
   `Pipelines.SettingOverrides` on write
@@ -53,6 +56,7 @@ defmodule Alternera.Testing.Environment do
       :description,
       :color,
       :position,
+      :source,
       :settings,
       :tenant_id,
       :inserted_at,
@@ -100,6 +104,7 @@ defmodule Alternera.Testing.Environment do
         :name,
         :description,
         :color,
+        :source,
         :settings
       ]
 
@@ -136,6 +141,7 @@ defmodule Alternera.Testing.Environment do
         :name,
         :description,
         :color,
+        :source,
         :settings
       ]
 
@@ -276,6 +282,20 @@ defmodule Alternera.Testing.Environment do
       public? true
       constraints max_length: 7
       description "Optional color code for UI display (e.g., #22C55E)"
+    end
+
+    attribute :source, :atom do
+      allow_nil? false
+      default :releases
+      public? true
+      constraints one_of: [:releases, :saves]
+
+      description """
+      What the requests that run in this environment get: `releases`, the
+      release last made live in it (Promote, Activate in it), or what the
+      tenant's default environment serves until one is; `saves`, every
+      pipeline as saved, as a release preview gets it.
+      """
     end
 
     attribute :settings, :map do

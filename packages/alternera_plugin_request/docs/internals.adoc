@@ -13,8 +13,13 @@ A `request` step calls a service as a proxy user of the tenant. It is a
 with `stoppable`, `run_in_task`, `body_handles`, `exchange` and
 `writes_url`, and every port it reaches the proxy through is the SDK's
 (`Provisional.Outbound`, `Provisional.Credentials`, `Plugin.Host`). The
-URL's scheme, host and port are fixed at `init/1`; the path and query are
-resolved when it runs, its text and its references apart
+URL's scheme, host and port take no `${…}` and no secret at `init/1`,
+only a plain variable (`{{API_HOST}}`), so an environment names its own
+service; `opts.origin` keeps it as written. When the step runs,
+`split_origin/2` cuts the resolved `url` parts where the written origin
+ends, and `resolved_origin/2` refuses a value that is not a scheme, host
+and port (`invalid_request`: a path, `@` or a space). The path and query
+are resolved apart
 (`Inputs.resolve_each/2` on the `url` template, so each reference's value
 is encoded on its own, `resolve_path/2`), and a header value that holds a
 reference through `Inputs.resolve/2`. Its `signature/2` adds each header

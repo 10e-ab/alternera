@@ -1334,7 +1334,7 @@ The settings that take references:
 | Rewrite | header values, query values (Add, Modify) | yes | on the request only |
 | Transform | the values of Replace, Append, Prepend, Regex replace (its replacement), JSON set and JSON merge | yes | yes |
 | Set | a **Text** value | yes | yes |
-| Request | the URL's path and query, header values | yes | yes |
+| Request | the URL's path and query, header values; its host and port a plain variable only | yes | yes |
 | Respond | status, header values, body | yes | no |
 | Fail | message | yes | no |
 | Script | `tenant.var("NAME")`, `tenant.secret("NAME")` | yes | yes |
@@ -4890,7 +4890,10 @@ it is activated. The switch is on the
 releases everything as stored, so traffic does not change; turning it
 off puts everything saved live, unreleased changes included, and
 revokes the preview token. While it is on, a save says it is not live
-yet and the list marks the pipeline **Not released**. Members who may
+yet and the list marks the pipeline **Not released**. A release can
+also go live in one [environment](variables-and-auth-profiles.md#environments)
+alone, whether release control is on or not; the rest of this section
+is about the requests that run in none. Members who may
 write pipelines (tenant admins) make the changes on this tab; others see
 it read-only.
 
@@ -4935,7 +4938,9 @@ holds already moves to its saved revision. On a ready release:
   a release to another
   environment](import-export.md#moving-a-release-to-another-environment)
   covers the import. Any release can be exported.
-- **Delete** removes it; the saved pipelines stay.
+- **Delete** removes it; the saved pipelines stay. A release made live
+  in an environment cannot be deleted, since that environment would go
+  back to a set nobody chose.
 
 The release that went live last is **Active**, the ones before it
 **Earlier**; they stay as the log. **Roll back** on an earlier one makes

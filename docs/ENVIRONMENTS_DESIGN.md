@@ -2,7 +2,8 @@
 
 Design note, 2026-11-29. Status: agreed in discussion; steps 1 and 2 built
 (5e6030230), step 3a (variables per environment) built (7f195356d), 3b
-(settings) built and uncommitted, 4–5 not started. Read against `main` at 481577e2b.
+(settings) built (2495b1fbd), 4a (releases per environment) built and
+uncommitted, 4b–4e and 5 not started. Read against `main` at 481577e2b.
 
 ## The problem
 
@@ -248,14 +249,33 @@ Each step is usable on its own.
      Other tenant settings (recording mode and hosts, plugin settings)
      stay tenant-wide; `record_exchange: false` covers "don't record
      Prod".
-   - A Request step's URL takes variables in its path and query only, so
-     an upstream host that differs per environment is not a variable
-     today; a reverse site's upstream is fixed per site. Worth deciding
-     before step 4.
-4. **Revisions per environment.** Per-environment released revisions;
-   Promote; call targets, stores, cache, triggers and compiled sets per
-   environment; the pipelines list columns. Release control, preview proxy
-   users and version pins folded in.
+   - A Request step's URL takes a plain variable in its scheme, host and
+     port (`https://{{API_HOST}}/v2`), never a `${…}` or a secret, so an
+     environment names its own upstream (decided with step 4a); a value
+     that is not a host and port fails the step. A reverse site's
+     upstream is fixed per site.
+4. **Revisions per environment**, in five parts:
+   - **4a, releases per environment.** An environment's `source`
+     (`releases`, the default, or `saves`). A release goes live in one
+     environment (`PipelineReleaseActivation`, `EnvironmentReleases`):
+     its selection over what the environment serves, under the release
+     lock; going back is one more activation. Until it has one, an
+     environment that takes releases serves the default environment's
+     set, so existing environments did not change. The engine serves a
+     named environment's set interpreted, cached per environment, its
+     Call steps finding callees in the same set, its contracts read
+     from the release's pins (`{:release, release}` source). The
+     default environment (a request in none) is no row: release control
+     is its `source`. Reached through the API's activate with
+     `environment_id`; UI in 4c.
+   - **4b.** The preview token, preview proxy users, preview release,
+     replay pass and `compiled_pipelines_version` pins give way to
+     environments.
+   - **4c.** Header environment picker, a column per environment in the
+     pipelines list, Promote, the Releases tab, API, MCP and CLI.
+   - **4d.** Stores, the response cache, Throttle and the circuit
+     breaker per environment; the persistent store keyed by it.
+   - **4e.** Triggers and compiled sets per environment.
 5. **Git transport.** The file format, provenance, writing on promote,
    polling and import as ready, drift, writing back.
 

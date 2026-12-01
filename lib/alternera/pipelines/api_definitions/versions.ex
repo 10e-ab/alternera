@@ -636,8 +636,14 @@ defmodule Alternera.Pipelines.ApiDefinitions.Versions do
   traffic of `tenant_id` (see the moduledoc): `{:ok, nil}` when every
   release counts, `{:ok, time}`, or `:error` (logged).
   """
-  @spec cutoff(String.t(), :newest | :live) :: {:ok, DateTime.t() | nil} | :error
+  @spec cutoff(String.t(), :newest | :live | {:release, map()}) ::
+          {:ok, DateTime.t() | nil} | :error
   def cutoff(_tenant_id, :newest), do: {:ok, nil}
+
+  # An environment's release (`Pipelines.EnvironmentReleases`): the time
+  # it saw the API releases, as for the active release.
+  def cutoff(_tenant_id, {:release, release}),
+    do: {:ok, release.api_releases_as_of || release.inserted_at}
 
   def cutoff(tenant_id, :live) do
     if Releases.control?(tenant_id), do: active_cutoff(tenant_id), else: {:ok, nil}

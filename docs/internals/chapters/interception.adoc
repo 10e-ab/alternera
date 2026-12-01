@@ -7354,6 +7354,73 @@ passes it in the handler's `:forward_call`, and the H1 forwarder puts
 list for such a request. A forward CONNECT decides its tunnel before the
 request head is visible, so the token cannot affect that decision.
 
+[[environment-releases]]
+==== Releases per environment
+
+`Pipelines.EnvironmentReleases` decides what a request that runs in a
+named environment gets. `Engine.apply_pipelines/3` asks it once
+`Releases.preview/2` answered `:live` (a preview still wins):
+`served/1` reads the environment from the request's `auth_info`
+(`TenantVars.environment/1`) and its `source` from the cached row
+`Pipelines.EnvironmentSettings` already keeps for its settings
+(`EnvironmentSettings.source/1`, nil without the `environments`
+licence). `:default` (no environment, no licence) takes `apply_live/3`,
+the tenant's live list. `:saves` takes `apply_saved/3`: the enabled
+rows, prepared on the `:newest` registry source with no release's API
+versions, as a preview with no release aimed at gets them, and kept under
+`{tenant_id, :saved_pipelines}` (`saved_set/1`), apart from a preview's
+`{tenant_id, :candidates_prepared}` rows, which are prepared for the API
+versions of the release the preview is aimed at. `{:releases, id}` takes `apply_environment/4`: the set
+of the environment's newest `PipelineReleaseActivation`, or the live
+list while it has none. All but the live list run interpreted through
+`apply_prepared/4`, which sets `:pipeline_call_targets` from the same
+list, so a Call step's callee is the environment's own revision.
+
+`environment_set/2` keeps an environment's prepared set in
+`:pipelines_cache` under `{tenant_id, :environment_pipelines, id}`,
+`:default` included; `saved_set/1` keeps its set the same way
+(`kept_set/2`). A read writes `{:reading, ref}` there first, with a ref
+of its own, and swaps what it read in for that mark with
+`:ets.select_replace/2`, which writes only if the key still holds it:
+`Pipelines.Cache.clear/2` deletes every such key of the tenant and a read
+begun after it writes its own mark, so a set read before a clear is not
+kept after it. A set it cannot read (an activation or a revision,
+logged) is not kept, and the request is refused with
+`pipelines_unavailable` (`refuse_unread/3`); so is a request in a
+`:saves` environment whose rows cannot be read. A set is prepared with
+`SchemaRegistry.with_snapshot/3` on the source `{:release, release}`:
+the release's `pinned_schemas` (the newest bodies when nil), and the
+same source reaches `StepSettings` and `ApiExamples.for_traffic/3`
+through `identity.schemas`, which read `pinned_definitions` and
+`pinned_examples` and the activation's `api_versions`;
+`Versions.cutoff/2` answers its `api_releases_as_of`.
+
+`EnvironmentReleases.activate/4` refuses an environment that follows
+saves (`:not_releases`) and a release whose variables are missing
+(`Releases.variable_check/1`). Under the tenant's release lock
+(`ApplyRelease.lock/1`) it reads what the environment serves (its
+newest activation's `items`, or the default environment's set:
+`released_revision` under release control, `revision` without), puts
+the release's `selection` over it, drops pipelines deleted since,
+checks the selection's draft links (`DraftLinks.check/3`) with the
+release's recorded `api_versions` (the Active ones for a release made
+before they were recorded), pins the revisions (`Revisions.pin/2`) and
+inserts the row with `api_releases_as_of` now. `roll_back/4` inserts a
+row with the `items`, `api_versions` and `api_releases_as_of` of the
+release's newest row in the same environment (`:never_active_here`
+without one), dropping pipelines deleted since. After the
+commit, `ClearCacheAfterChange.announce/1` clears the tenant's lists on
+every node. Neither touches `pipelines.released_revision`, the
+release's own `activated_at`, its triggers or the compiled set: the
+default environment's release log stays `PipelineRelease`. The table's
+`environment_id` has its foreign key written into the migration by hand
+(`Pipelines` does not depend on `Testing`), so deleting an environment
+deletes its rows. A release with a row cannot be discarded:
+`Changes.GuardDiscard` asks `EnvironmentReleases.never_live/1` under the
+same lock, since its rows would go with it and the environment would
+fall back to an older set. `ReleaseApi.activate/2` takes `environment_id` for
+this path, with no release control needed.
+
 [[schema-registry]]
 ==== The schema registry
 

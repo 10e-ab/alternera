@@ -34,7 +34,9 @@ defmodule Alternera.Pipelines.Cache do
 
   For one tenant it drops what `Pipelines.Engine` reads (`{tenant_id,
   :pipelines}`, plus the bare `tenant_id` key older entries used), the
-  release preview's prepared rows (`{tenant_id, :candidates_prepared}`), the
+  release preview's prepared rows (`{tenant_id, :candidates_prepared}`), each
+  named environment's prepared set (`{tenant_id, :environment_pipelines,
+  id}`, `{tenant_id, :saved_pipelines}`), the
   registry schemas test assertions resolved (`{tenant_id,
   :assertion_schemas}`), the
   lock of a list being built (`{tenant_id, :pipelines_storing}`) and the
@@ -63,6 +65,11 @@ defmodule Alternera.Pipelines.Cache do
     :ets.delete(@pipelines_cache_table, {tenant_id, :pipelines_unread})
     # The release preview's prepared rows (`Engine`'s `prepared_candidates/3`).
     :ets.delete(@pipelines_cache_table, {tenant_id, :candidates_prepared})
+    # Each environment's prepared set (`Engine`'s `environment_set/2`).
+    :ets.match_delete(@pipelines_cache_table, {{tenant_id, :environment_pipelines, :_}, :_})
+    # What is saved, prepared for the environments that follow saves
+    # (`Engine`'s `saved_set/1`).
+    :ets.delete(@pipelines_cache_table, {tenant_id, :saved_pipelines})
     # The registry schemas test assertions resolved
     # (`Testing.AssertionSchemas`), which change with what a pipeline reads.
     :ets.delete(@pipelines_cache_table, {tenant_id, :assertion_schemas})
