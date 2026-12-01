@@ -57,14 +57,14 @@ off for 100 ms instead of accepting, and emits a throttle telemetry event.
 `:emfile` from the kernel backs off for a full second, any other accept
 error for 100 ms. `:econnaborted`, a client that reset its connection
 before it was accepted, says nothing about the listener and is retried at
-once; with the 100 ms pause a burst of resets parked every worker. On macOS
+once; a 100 ms pause there would let a burst of resets park every worker. On macOS
 the same reset arrives as `:einval`: `gen_tcp.accept` copies the listen
 socket's options onto the accepted socket, and setsockopt on a socket the
 peer has reset fails with `EINVAL`. It is retried at once as well. Under a
 load test that overflows the listen queue (macOS caps it at
-`kern.ipc.somaxconn`, 128 by default, whatever `backlog` asks for), the
-pause stopped every worker at once and turned the overflow into a cascade
-of resets.
+`kern.ipc.somaxconn`, 128 by default, whatever `backlog` asks for), such
+a pause would stop every worker at once and turn the overflow into a
+cascade of resets.
 
 An accepted socket then goes through the first admission gate.
 `ConnectionAdmission.request_admission/2`, given the client address and the
@@ -136,8 +136,13 @@ header before anything else and believes the source address it carries.
 Version 2, the binary form, is not parsed. `ProxyProtocol.read_header/1`
 reads the line a byte at a time, since what follows it belongs to the
 protocol detector, and gives up at the 107 bytes the protocol allows a v1
-line. The source is taken only when it parses strictly as an address of the
-family the line names (`TCP4` or `TCP6`), and is returned in the form
+line. It waits 100 ms for the six-byte `PROXY ` signature
+(`@signature_timeout_ms`) and then 1 s for each further byte
+(`@byte_timeout_ms`). A signature that times out counts as no header, and
+the socket's own address is used; bytes that arrive in its place are
+pushed back onto the socket for the detector. The source is taken only
+when it parses strictly as an address of the family the line names
+(`TCP4` or `TCP6`), and is returned in the form
 `:inet.ntoa/1` gives a socket's own peer address, because it becomes an ETS
 key, a log field and a recorded column. A line that is too long, ends
 wrongly or names no such address is not believed: the connection goes on
@@ -304,7 +309,10 @@ which closes the connection when it runs out, and the parse front door a
 (10 s) inside it and running out is answered 408. It is cleared once the
 head is complete. On the TLS leg `read_more_request_head_ssl/2` carries
 the same kind of deadline, as does `SecureIngress.read_connect_head/2` for
-a `CONNECT` head. The later heads of a keep-alive connection, on either leg, are
+a `CONNECT` head. That read is also capped in bytes: a `CONNECT` head that
+grows past 16,384 bytes (`@connect_head_cap_bytes`) without its blank line
+is answered 400, as a head that runs out of time or fails to parse is, and
+the connection is closed. The later heads of a keep-alive connection, on either leg, are
 `H1PoolForwarder`'s, which gives each one 30 seconds from its first byte
 and answers 408 when it runs out, or when a started head sends nothing for
 the tenant's `read_timeout_ms`; a connection idle that long with no byte of
@@ -703,7 +711,8 @@ two decisions.
 First, a *test header* on the `CONNECT`
 (`Interceptors.TestHook.check_test_header/1`) sends the tunnel to the mocked island, where the proxy terminates TLS with
 a certificate for the host and answers from the test instead of dialling
-anything. The island offers `http/1.1` alone in ALPN on both legs, since
+anything. The island's TLS handshake with the client has 10 s
+(`:ssl.handshake/3` in `Connect`). It offers `http/1.1` alone in ALPN on both legs, since
 a mock is answered over HTTP/1.1 only, and each request touches the
 connection's activity so that `ConnectionTracker.cleanup_stale/0` does
 not take a busy tunnel for an idle one. The answer needs no request body, but its bytes are still on the
@@ -725,10 +734,8 @@ blind tunnel. The rule is short and its order matters:
   keeps the assumption true by construction.
 . No tenant context means nothing to record against: never intercept.
 . Otherwise intercept every host the tenant has not listed in
-  `ignored_hosts`. This is a documented change from the earlier behaviour
-  of intercepting only hosts with routing rules (since replaced by
-  pipelines); tenants that want a
-  transparent tunnel add the host to the ignore list.
+  `ignored_hosts`, whether or not a pipeline matches it; tenants that want
+  a transparent tunnel add the host to the ignore list.
 
 The interception policy is a property of the tenant and host, never of the
 leg the request arrived on, which is why the function is public and the TLS
@@ -836,11 +843,12 @@ first byte that only looked like TLS, or a protocol the detection does
 not know and tries as TLS), `perform_ssl_handshake` records a certificate
 error against the tenant, evicts the leaf from the cache when the failure
 names the certificate file itself, and closes the connection with the
-reason `handshake_error`. The plain leg used to relay blind from there:
-the client has already been told the tunnel is established, the tenant
-asked for the host to be intercepted, and a client that failed the
-handshake on purpose got an unrecorded tunnel past the pipelines. Both legs
-now close, the TLS leg in `SecureIngress.mitm_inner_tls/7`. A protocol
+reason `handshake_error`. Both legs close, the TLS leg in
+`SecureIngress.mitm_inner_tls/7`. Relaying blind instead would be wrong
+even though the client has already been told the tunnel is established:
+the tenant asked for the host to be intercepted, and a client that failed
+the handshake on purpose would get an unrecorded tunnel past the
+pipelines. A protocol
 that is not TLS reaches a host through `CONNECT` only when the host is
 passed through (ignored, or not selected for recording), not when it is
 intercepted.
@@ -866,8 +874,8 @@ either leg and recorded by both as an exchange of its own,
 `Connect.record_refused_connect_exchange/5`: status `403`, that body, the
 URL `https://host:port`, and the termination
 `{:proxy_refused, :refused_address}`. The TLS leg also closes its inbound
-row with the reason `ssrf_blocked` and the target, which that row has had
-no way to know until now: it was opened at the handshake, before the
+row with the reason `ssrf_blocked` and the target, which that row has no
+other way to know: it was opened at the handshake, before the
 `CONNECT` named one. A failed dial closes it with its target too.
 
 The dial sets `nodelay`: the relay forwards each read as one write, so a
@@ -879,13 +887,12 @@ with `nodelay`). The client side inherits `nodelay` from the listener.
 That relay is one process, not three. The loop is transport-generic, so the
 same code carries a CONNECT tunnel established on the TLS leg, and both
 sockets run in `{:active, 100}` with byte counts as plain integer
-accumulators. The earlier shape, a process per direction plus a supervisor,
-cost measurable throughput to scheduler contention at a few thousand
-concurrent tunnels. Every data clause also refreshes the connection's
-`ConnectionTracker` row: before that the blind tunnel never touched it, so
-the stale sweeper hard-killed a busy passthrough five minutes after setup
-regardless of traffic, and the row closed as a kill rather than an idle
-timeout.
+accumulators. A process per direction plus a supervisor costs measurable
+throughput to scheduler contention at a few thousand concurrent tunnels.
+Every data clause also refreshes the connection's `ConnectionTracker`
+row: a tunnel that never touched it would be hard-killed by the stale
+sweeper five minutes after setup regardless of traffic, and its row would
+close as a kill rather than an idle timeout.
 
 A refused dial answers a fixed refusal response; a failed dial answers 502
 and records a *failed CONNECT exchange* so the attempt is visible in the
@@ -893,6 +900,11 @@ monitor even though no request body ever existed. A successful dial relays
 bytes in both directions in one loop and, without decrypting anything,
 captures the ClientHello and ServerHello so the connection row can carry
 the SNI, the negotiated version and the upstream's certificate.
+`capture_passthrough_tls_handshake/2` waits 5 s for each: a client that
+sends no ClientHello in that time gets the tunnel without the metadata,
+while a ServerHello that does not arrive, or a hello that cannot be
+forwarded, closes both sockets, since bytes already consumed cannot be
+put back.
 
 Checking the passthrough target at the dial and the intercepted target in
 the codec has a visible consequence for a tenant that intercepts. A

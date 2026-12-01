@@ -118,9 +118,26 @@ other versions) in `/tmp/alternera-guest-build`, so the output does not
 carry the checkout's path, into `priv/examples/json_fields.wasm` beside
 its SHA-256; the build is byte-identical from one run to the next.
 
+`guest/json-transform/` is the second example, built the same way by its
+own `build.sh` into `priv/examples/json_transform.wasm`. It transforms
+every JSON record of the body as it reads it, without building the body
+as a tree, so a body costs about twice its size in memory. Its
+configuration is an object whose keys are all optional: `records` (a
+dotted path to the array, else the body itself is the array or one
+object, and everything around the array is copied as it stands), `where`
+(conditions a record must all meet: `eq`, `ne`, `gt`, `gte`, `lt`, `lte`,
+`contains`, `exists`, `missing`), `keep`, `drop`, `rename`, `set` and
+`limit`; a key it does not know, or an empty configuration, is a check
+problem. A record's fields keep their order and their exact text. Like
+`json-fields` it makes no host calls, declares no parameters, leaves an
+empty body as it is and fails a body that is not JSON records with
+`invalid_body` (400 on the request, 502 on the response). It is the
+module of the `wasm:full` load profile (`Testing.PipelineProfiles`,
+configured `{"set": {"lt": "req"}}`).
+
 `test/guest/params/` builds `test/fixtures/params.wasm` the same way: its
 section declares store `sessions` (`get`, `put`), pipeline `enrich`,
 variable `region` and secret `api_key`, and its configuration
 `{"do": …}` picks one call to make, the undeclared name or operation to
-try, or an allocation loop. The tests check both files against their
-checksums.
+try, or an allocation loop. The tests check `json_fields.wasm` and
+`params.wasm` against their checksums.

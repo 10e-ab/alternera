@@ -76,7 +76,7 @@ flowchart LR
     end
 
     UP["Upstreams<br/>forward: whatever host the request names<br/>reverse: the site's fixed upstream"]
-    DB[("PostgreSQL<br/>four repos, partitioned traffic tables")]
+    DB[("PostgreSQL<br/>four repos (a fifth for resources),<br/>partitioned traffic tables")]
 
     C1 --> FWD --> CODECS
     C3 --> REV --> CODECS
@@ -170,8 +170,10 @@ One PostgreSQL database, reached through four Ecto repos with separate
 pools so one kind of load cannot starve another: `Repo` for the control
 plane, `TrafficRepo` for high-volume traffic inserts with asynchronous
 commit, `ObanRepo` for background jobs, and `SearchRepo` for search queries. A
-fifth, `AlterneraProxy.Resource.Repo`, starts only for resource packages
-and reaches that database or the one `RESOURCE_DATABASE_URL` names.
+fifth, `AlterneraProxy.Resource.Repo` (pool of 5 by default), starts only
+when a resource package is configured and the boot licence snapshot
+includes `:resources`; it reaches the same database, or a second one when
+`RESOURCE_DATABASE_URL` names it (<<resource-packages>>).
 Traffic tables are range-partitioned and swept by retention workers. Large
 bodies live on disk under the configured body-storage path, referenced from
 the exchange row. Secrets such as variables, authorization-profile tokens

@@ -60,7 +60,18 @@ The Observatory and conformance runners read their own set when a run starts:
 `OBSERVATORY_WARMUP_ROUNDS`, `OBSERVATORY_SCENARIOS`, `LOAD_TEST_MULTIPLIER`,
 `GIT_SSH_KEY_PATH`,
 `HOST_PROJECT_DIR`, `API_BASE_URL`, `MAVEN_IMAGE`, `AUTOBAHN_IMAGE` and
-`TESTSSL_IMAGE` (<<testing-and-observatory>>).
+`TESTSSL_IMAGE` (<<testing-and-observatory>>). Each conformance runner's
+`opts_from_env` also reads its suite's own variables (`CONFORMANCE_CASES`,
+`CONFORMANCE_EXCLUDE_CASES`, `CONFORMANCE_REVERSE_HTTP_PORT`,
+`CONFORMANCE_REVERSE_TLS_PORT`, `CONFORMANCE_FUZZINGSERVER_PORT`, `PROXY_PORT`,
+`TEST_API_KEY`, `TEST_TENANT_ID`, and the `H2SPEC*`, `AUTOBAHN_*`, `TESTSSL*`,
+`HTTP_GARDEN_*` and `HTTP11PROBE_*` binaries, ports and timeouts), and
+`LOAD_TEST_BRIDGE_H2_TO_H1=true` sets the load-test tenant's
+`streaming_bridge_h2_to_h1` to `:force_on` rather than `:auto`
+(`Testing.LoadTestSetup`). `config/dev.exs` reads a set of its own for a
+development checkout (`DB_*`, `CODE_RELOADER`, `SESSION_COOKIE_KEY`,
+`OBSERVATORY_PROXY_HOST`,
+`OBSERVATORY_PHOENIX_HOST`).
 
 [cols="1,3"]
 |===
@@ -70,7 +81,10 @@ The Observatory and conformance runners read their own set when a run starts:
 | `DATABASE_URL` (required in prod; the release refuses to boot without it). `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` are dev/test-only overrides. `POOL_SIZE`, `TRAFFIC_POOL_SIZE`, `SEARCH_POOL_SIZE`, `OBAN_POOL_SIZE`; `SEARCH_STATEMENT_TIMEOUT_MS` (search query timeout, default 30000); `ECTO_IPV6`.
 
 | Secrets
-| `SECRET_KEY_BASE`, `LIVE_VIEW_SIGNING_SALT`, `TOKEN_SIGNING_SECRET` (at least 32 bytes; an empty value is refused at boot, a shorter one is reported), `CLOAK_KEY`, `HEALTH_CHECK_TOKEN`.
+| `SECRET_KEY_BASE`, `LIVE_VIEW_SIGNING_SALT`, `TOKEN_SIGNING_SECRET` (at least 32 bytes; an empty value is refused at boot, a shorter one is reported), `CLOAK_KEY`, `HEALTH_CHECK_TOKEN`. Key rotation: `CLOAK_TAG` (the tag new ciphertexts carry, default `AES.GCM.V2`), `RETIRED_CLOAK_KEY` (decrypt-only key for older ciphertexts; outside dev and test it defaults to `CLOAK_KEY`) and `RETIRED_CLOAK_TAG` (default `AES.GCM.V1`); the boot refuses the two tags being equal.
+
+| Resource repo
+| Applied outside the test environment to `AlterneraProxy.Resource.Repo`, which otherwise uses `DATABASE_URL` with a pool of its own: `RESOURCE_DATABASE_URL` (another database for the resource data), `RESOURCE_REPO_POOL_SIZE` (default 5), `RESOURCE_REPO_QUEUE_TARGET` (ms, default 1000), `RESOURCE_REPO_TIMEOUT` (ms, Ecto's default 15000), `RESOURCE_REPO_SSL` (`true` or `1`: TLS to the database) and `RESOURCE_REPO_SSL_CACERTFILE` (a CA bundle; with it the server's certificate and host name are verified).
 
 | Web
 | `PHX_HOST`, `PHX_SERVER`, `PORT`, `WEB_BIND_ADDRESS`, `WEB_TRUSTED_PROXIES`, `SIGN_IN_THROTTLE_ENABLED`, `LIVE_DASHBOARD_ENABLED`, `OBAN_DASHBOARD_ENABLED`, `TEST_MODE_ENABLED`, `MCP_EXPORT_DIR`.
@@ -79,7 +93,7 @@ The Observatory and conformance runners read their own set when a run starts:
 | `ALTERNERA_PROXY_PORT`, `ALTERNERA_PROXY_ACCEPT_WORKERS`, `PROXY_PROTOCOL_ENABLED`, `ALTERNERA_PROXY_MAX_PENDING_HANDSHAKES`, `ALTERNERA_PROXY_MAX_TOTAL_CONNECTIONS`, `ALTERNERA_PROXY_MAX_CONNECTIONS_PER_IP`, `ALTERNERA_PROXY_MAX_HEADER_COUNT`, `ALTERNERA_PROXY_MAX_HEADER_SIZE_BYTES`, the `ALTERNERA_PROXY_INBOUND_*_TIMEOUT_MS` family, `ALTERNERA_PROXY_INBOUND_BODY_MIN_RATE_BYTES_PER_SEC`, `ALTERNERA_PROXY_INBOUND_HTTP2_MAX_CONCURRENT_STREAMS`, `ALTERNERA_PROXY_INBOUND_HTTP2_INITIAL_MAX_CONCURRENT_STREAMS`, `ALTERNERA_PROXY_CONNECTION_IDLE_TIMEOUT_S`, `ALTERNERA_PROXY_SHUTDOWN_DRAIN_SECONDS`, `ALTERNERA_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS`.
 
 | Authentication limits
-| `ALTERNERA_PROXY_FAILED_AUTH_MAX_ATTEMPTS`, `ALTERNERA_PROXY_FAILED_AUTH_BLOCK_DURATION_MS`, `ALTERNERA_PROXY_FAILED_AUTH_CLEANUP_INTERVAL_MS`, `ALTERNERA_PROXY_AUTH_CACHE_TTL_MS`, `ALTERNERA_PROXY_API_KEY_CACHE_TTL_MS`.
+| `ALTERNERA_PROXY_FAILED_AUTH_MAX_ATTEMPTS`, `ALTERNERA_PROXY_FAILED_AUTH_BLOCK_DURATION_MS`, `ALTERNERA_PROXY_FAILED_AUTH_CLEANUP_INTERVAL_MS`, `ALTERNERA_PROXY_AUTH_CACHE_TTL_MS`, `ALTERNERA_PROXY_API_KEY_CACHE_TTL_MS`. The reverse door's client sign-in: `ALTERNERA_PROXY_CLIENT_API_KEY_CACHE_TTL_MS` (how long another node keeps signing in a revoked API key, default 30000), `ALTERNERA_PROXY_CLIENT_JWKS_CACHE_TTL_MS` (how long `Proxy.JwksCache` uses a fetched key set before fetching it again, default 600000) and `ALTERNERA_PROXY_CLIENT_JWKS_MAX_STALE_MS` (how long after its last successful fetch a key set stays in use while fetches fail, default 3600000).
 
 | Caches and intervals
 | `ALTERNERA_PROXY_SETTINGS_REFRESH_MS`, `ALTERNERA_PROXY_STATS_FLUSH_INTERVAL_MS`.
@@ -91,16 +105,22 @@ The Observatory and conformance runners read their own set when a run starts:
 | `SECURE_INGRESS_CERTFILE`, `SECURE_INGRESS_KEYFILE`, `SECURE_INGRESS_HOSTNAMES`, `SECURE_INGRESS_PLAINTEXT`, `SECURE_INGRESS_SESSION_RESUMPTION`.
 
 | Reverse proxy
-| `ALTERNERA_REVERSE_PROXY_ENABLED`, `ALTERNERA_REVERSE_PROXY_TLS_PORT`, `ALTERNERA_REVERSE_PROXY_HTTP_PORT`, `ALTERNERA_REVERSE_PROXY_ACCEPT_WORKERS`. Each old name without the `ALTERNERA_` prefix is still read when the new one is unset.
+| `ALTERNERA_REVERSE_PROXY_ENABLED`, `ALTERNERA_REVERSE_PROXY_TLS_PORT`, `ALTERNERA_REVERSE_PROXY_HTTP_PORT`, `ALTERNERA_REVERSE_PROXY_ACCEPT_WORKERS`. Each name without the `ALTERNERA_` prefix is read when the prefixed one is unset.
 
 | Storage and bodies
-| `BODY_STORAGE_DIR`, `SSL_CERTS_DIR`, `CA_CERT_FILE`, `ALTERNERA_PROXY_BODY_INLINE_THRESHOLD_BYTES`, `ALTERNERA_PROXY_BODY_MAX_SIZE_BYTES`, `ALTERNERA_PROXY_WEBSOCKET_MAX_BODY_SIZE_BYTES`, `ALTERNERA_PROXY_WEBSOCKET_MAX_IN_MEMORY_SESSIONS`, `EXCHANGE_BUFFER_ENABLED`, `PIPELINE_EXECUTION_BUFFER_ENABLED`.
+| `BODY_STORAGE_DIR`, `SSL_CERTS_DIR`, `CA_CERT_FILE`, `ALTERNERA_PROXY_BODY_INLINE_THRESHOLD_BYTES`, `ALTERNERA_PROXY_BODY_MAX_SIZE_BYTES`, `ALTERNERA_PROXY_WEBSOCKET_MAX_BODY_SIZE_BYTES`, `ALTERNERA_PROXY_WEBSOCKET_MAX_IN_MEMORY_SESSIONS`, `EXCHANGE_BUFFER_ENABLED`, `PIPELINE_EXECUTION_BUFFER_ENABLED`. Bodies held for pipelines' body steps: `ALTERNERA_PROXY_HELD_MEMORY_BUDGET_BYTES` (`Proxy.HeldBytesBudget`'s limit, default a quarter of the system's memory at start, 0 turns it off), `ALTERNERA_PROXY_HELD_MEMORY_CLAIM_WAIT_MS` (the longest a claim waits for room, default 10000), `ALTERNERA_PROXY_HELD_MEMORY_CLAIM_QUEUE_MAX` (claims that may wait at once, default 100), `ALTERNERA_PROXY_HELD_BODY_MAX_BYTES` (one held body's ceiling, default 1 GiB) and `ALTERNERA_PROXY_HELD_DISK_BUDGET_BYTES` (`Proxy.HeldDiskBudget`'s limit on spool files, default half the body storage directory's free space at start, 0 turns it off). `ASSISTANT_DIR` (the assistant's working files, default `priv/assistant`).
 
 | Retention
 | `RETENTION_{MIN,MAX,DEFAULT}_{DAYS,WEEKS,MONTHS}` and the per-table `*_RETENTION_DEFAULT_WEEKS` variables.
 
 | Features and licensing
-| `ALTERNERA_PROXY_PRO` (`true` for the licensable edition; licenses nothing by itself, see <<tenancy-and-auth>>), `OBSERVATORY_ENABLED`, `OBSERVATORY_RUNNER_ROOT`, `PROBES_ENABLED`, `SCENARIOS_ENABLED`, `TEST_STALENESS_CRON`, `RECIPE_STALENESS_CRON`, `ALTERNERA_PROXY_SOCKET_MONITOR_NOTIFICATIONS`, `ALTERNERA_PROXY_SOCKET_{WARNING,CRITICAL}_THRESHOLD`, `ALTERNERA_PROXY_SOCKET_SUSTAINED_SAMPLES`.
+| `ALTERNERA_PROXY_PRO` (`true` for the licensable edition; licenses nothing by itself, see <<tenancy-and-auth>>), `OBSERVATORY_ENABLED`, `OBSERVATORY_RUNNER_ROOT`, `PROBES_ENABLED`, `SCENARIOS_ENABLED`, `WORKBENCH_ENABLED` (the Workbench is on by default; when the variable is set, any value but `true` turns it off), `TEST_STALENESS_CRON`, `RECIPE_STALENESS_CRON`, `ALTERNERA_PROXY_SOCKET_MONITOR_NOTIFICATIONS`, `ALTERNERA_PROXY_SOCKET_{WARNING,CRITICAL}_THRESHOLD`, `ALTERNERA_PROXY_SOCKET_SUSTAINED_SAMPLES`.
+
+| Assistant
+| Applied outside the test environment, each replacing the key stored under Admin → Assistant (`SystemSettings.assistant_api_key/1`): `ASSISTANT_PROVIDER_API_KEY` (read as `ASSISTANT_ANTHROPIC_API_KEY` when unset) and `ASSISTANT_CHAT_API_KEY` (read as `ASSISTANT_OPENAI_API_KEY` when unset). None is passed to a coding agent's environment. `ASSISTANT_DIR` is under Storage and bodies.
+
+| WebAssembly steps
+| Applied outside the test environment. The WebAssembly module plugin's uploads: `ALTERNERA_WASM_MODULE_UPLOADS_ENABLED` (default on, `false` turns them off), `ALTERNERA_WASM_MODULE_MAX_BYTES` (one module, default 8 MiB), `ALTERNERA_WASM_MODULE_UPLOADS_PER_MINUTE` (new modules a tenant compiles a minute on a node, default 10), `ALTERNERA_WASM_MODULE_TENANT_BYTES` (a tenant's stored modules, default 256 MiB). The framework: `ALTERNERA_WASM_UPLOADED_CACHE_BYTES` (compiled uploaded modules kept per node, default 256 MiB), `ALTERNERA_WASM_RUNTIME` (`wasmex`, the default, or `port`; any other value stops the boot), the port runtime's pool `ALTERNERA_WASM_PORT_MIN` (default the slot limit, `PluginWasmFramework.Slots.limit/0`), `ALTERNERA_WASM_PORT_MAX` (default four times the minimum) and `ALTERNERA_WASM_PORT_IDLE_MS` (default 60000), `ALTERNERA_WASM_HOST_PATH` (the host program, default the one under the framework's `priv/native/<target>/`; `PluginWasmFramework.Runtime.Port.Binary.path/0` also reads it directly) and `ALTERNERA_WASM_CACHE_DIR` (the port runtime's compiled modules, default the system's temporary directory). `mix alternera.wasm_host` reads `ALTERNERA_WASM_HOST_URL`, the base URL it fetches a prebuilt host program from.
 
 | Cluster and logging
 | `INSTANCE_ID`, `DNS_CLUSTER_QUERY`, `RELEASE_NAME`, `LOG_DIR`, `LOG_ROTATION_ENABLED`, `LOG_{DEBUG,INFO,ERROR}_MAX_{BYTES,FILES}`.
@@ -141,10 +161,27 @@ Where to look under `lib/alternera_proxy/`, by chapter.
 | `observatory/`, `conformance/`, `download/` | Scheduled runs, conformance runners, download verification | <<testing-and-observatory>>
 | `partition/` | Partition naming, periods, maintenance, file cleanup | <<recording>>
 | `search/` | Query building, timelines, the searchable types (`Search.Types`) and the scan cap | <<web-application>>
+| `editing/` | Editing sessions: one process per open document, its shared working copy, drafts, diffs, renames, the clients' tokens and `EndedDrafts` | <<web-editing-sessions>>
+| `review/` | Review sessions of a tenant's failing and stale tests | <<web-review-sessions>>
+| `changes/` | `Changes.Meta`, what a test or pipeline change event says about the write | <<web-application>>
+| `resources/` | Resource packages: registry, host, records, lookups cache, migrator, tenant cleanup and sweep | <<resource-packages>>
+| `licensing/` | The licence key, its store and the boot-time `Licensing.Loader` | <<tenancy-and-auth>>
+| `settings_cache/`, `ssrf_allowlist/` | `SettingsCache.Hooks`; `SsrfAllowlist.Loader`, the saved allowlist's snapshot | <<tenancy-and-auth>>
+| `matching/`, `host_pattern/` | Request matching (conditions, bodies, path templates, URLs) and the host-pattern index | <<interception>>
+| `data_redactor/`, `compression/` | Redaction scope and large-file redaction (`StagedFile`); zstd frame boundaries (`Compression.ZstdFrames`) | <<recording>>
+| `stream_buffer/` | `StreamBuffer.ClusterRelay` | <<observability>>
+| `email/` | Outbound mail's OAuth2 token cache and delivery errors | <<tenancy-and-auth>>
+| `logging/` | The rotating file handlers' format | <<observability>>
+| `ordered_map/` | `OrderedMap`'s `Ymlr.Encoder` (YAML) and `Enumerable` implementations | <<programmatic-surfaces>>
+| `application/` | The hook implementations and `SSLNotifierEffects` the composition root supplies | <<appendix-boundaries>>
 |===
 
-`lib/alternera_proxy_web/` holds the endpoint, router, plugs, controllers
-and the LiveViews under `live/`. Nothing under `lib/alternera_proxy/`
+`lib/alternera_proxy_web/` holds the endpoint, router, plugs (`plugs/`),
+controllers (`controllers/`), the LiveViews under `live/`, the function
+components under `components/`, the Workbench's items under `workbench/`,
+the user guide's build under `user_docs/`, the Search page's targets, layouts
+and result cache under `search/`, and the assistant panel's web helpers
+under `assistant/`. Nothing under `lib/alternera_proxy/`
 references it except `AlterneraProxy.Application`, which starts the
 endpoint, `AlterneraProxyWeb.Telemetry` and the search result cache. The
 core reaches the two web pieces it needs through modules of its own that

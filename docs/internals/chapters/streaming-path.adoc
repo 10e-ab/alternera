@@ -202,8 +202,8 @@ The request head is parsed by `H1PoolForwarder.parse_request_head/2`,
 which is the assembly point for the shared HTTP/1.1 grammar
 (`Streaming.H1Grammar`, `Streaming.Http1Head`). Both doors run all of it;
 the reverse ingress only keeps its own copy of the checks because it
-refuses before dispatch. The principle for what is refused was settled by
-the conformance work: refuse what cannot be represented faithfully (a line
+refuses before dispatch. The principle for what is refused is to refuse
+what cannot be represented faithfully (a line
 that would be dropped but forwarded, a byte that cannot be recorded, a
 field two hops read differently) and forward everything else untouched.
 The conformance findings register records every case and its decision
@@ -310,11 +310,11 @@ the caller waited in the pool's queue for a worker, from the
 `checkout_meta` its caller passes (`H1PoolForwarder` and
 `H2ToH1Translator` both do), once per transaction: the checkout after a
 `{:retry, _}` is not sampled. This is the Metrics tab's HTTP/1.1 Pool
-Checkout figure and the load-test report's "H1 pool checkout". It used to
-be emitted around `acquire/5`, the registry lookup, which read
-microseconds while requests waited hundreds of milliseconds for a worker
-of a full pool. A checkout that times out emits
-`[:alternera_proxy, :streaming, :h1_pool, :checkout_full]` instead, from
+Checkout figure and the load-test report's "H1 pool checkout". Timing
+`acquire/5`, the registry lookup, instead would read microseconds while
+requests wait hundreds of milliseconds for a worker of a full pool. A
+checkout that times out emits `[:alternera_proxy, :streaming,
+:h1_pool, :checkout_full]` instead, from
 the same place, so the bridge's timeouts count as the forwarder's do. A
 checkout whose wait a Request step's call shortened to its deadline (the
 `:deadline` option, recomputed per checkout) emits no `checkout_full` when
@@ -323,8 +323,8 @@ it times out: the deadline ended it, not a full pool.
 `transaction/3` checks out an `H1Connection` *struct*, not a process, and
 runs the caller's function in the caller's own process. Every operation on
 the connection is a plain function doing socket I/O. This is deliberate
-and measured: the first version wrapped each connection in a GenServer and
-paid five to seven call round-trips per request, about 17% of throughput.
+and measured: wrapping each connection in a GenServer costs five to seven
+call round-trips per request, about 17% of throughput.
 The response head is relayed to the client as the upstream wrote it, so
 a head this side would have to read leniently is not relayed at all and
 the exchange ends in a 502. The status has to be three digits. Every field
@@ -420,9 +420,9 @@ behind `:h1_eager_dial`, which ships off; with the flag off the dialer
 fleet is not even started (<<boot-and-supervision>>).
 
 When it is on, connections are dialled by `H1Dialer`, a fixed set of
-long-lived dial executors. They exist because of a crash: when the pool's
-async worker-init task dialled, owned the socket briefly, transferred it
-and exited, that owner-dies-right-after-transfer pattern coincided with
+long-lived dial executors. They exist because of a crash: a pool's async
+worker-init task that dials, owns the socket briefly, transfers it and
+exits, the owner-dies-right-after-transfer pattern, coincides with
 reproducible VM segfaults under load. Long-lived dialers keep every socket
 owner stable along the chain dialer, pool, caller, pool. The dialer count
 also caps concurrent eager dials node-wide, and a dial request that has
@@ -520,13 +520,14 @@ warning. One the dial deadline ended emits nothing and logs at info, since
 the called side answers and logs it.
 
 Two details are load-bearing. The rows are keyed by holder pid rather than
-counted in an `:atomics` counter, because the counter's release ran in an
-`after` block and `Process.exit(pid, :kill)` — which `H2HolderCodec` sends
-to bridge translators on teardown, exactly while one may be blocked in
-`:ssl.connect` — does no unwinding at all. The `after` never ran, the slot
-leaked, and 48 leaked slots meant every outbound TLS dial shed until the
-node restarted. With pid-keyed rows the waiters reclaim them: a caller that
-finds the gate saturated sweeps rows whose holder is no longer alive before
+counted in an `:atomics` counter, because a counter's release would run
+in an `after` block and `Process.exit(pid, :kill)` — which `H2HolderCodec`
+sends to bridge translators on teardown, exactly while one may be blocked
+in `:ssl.connect` — does no unwinding at all. The `after` would never run,
+the slot would leak, and 48 leaked slots would shed every outbound TLS
+dial until the node restarted. With pid-keyed rows the waiters reclaim
+them: a caller that finds the gate saturated sweeps rows whose holder is
+no longer alive before
 sleeping, which costs microseconds and only under contention.
 
 The sweep reads a snapshot of the table, and the snapshot goes stale while
@@ -536,11 +537,11 @@ A dead pid is therefore only a nomination. `:ets.take/2` decides: a process
 that exited normally removed its own row on the way out, so the take finds
 nothing and nothing is reclaimed; only a row still present for a dead pid
 was leaked. A sweep logs one warning with the number of slots it reclaimed,
-and nothing when it reclaimed none. It used to judge on aliveness alone and
-warn per row, from inside the path every saturated dial waits in, and the
-warning fed itself: each blocking log call let more of the snapshot go
-stale. A cold-dial herd with no kill anywhere logged a "dead holder" line
-for more rows than it had dials, and the waiters paid for each of them.
+and nothing when it reclaimed none. Judging on aliveness alone and
+warning per row would feed itself, from inside the path every saturated
+dial waits in: each blocking log call lets more of the snapshot go stale,
+so a cold-dial herd with no kill anywhere would log a "dead holder" line
+for more rows than it has dials, and the waiters would pay for each.
 
 The cap is node-wide because the supervisor it protects is; how the slots
 are divided is per tenant, and only while tenants compete. Each slot row
@@ -558,12 +559,12 @@ is a timestamp and not a count for the reason the slots are rows and not a
 counter: a waiter killed mid-wait leaves nothing to release, and its
 tenant stops counting as waiting when the stamp goes stale.
 
-The deadline is 20 seconds, not the 4 it started at. Shedding here surfaces
-to the client as a 503, while waiting only delays a request the client is
-still willing to wait for. Draining a full cold herd takes 15 to 25
-seconds, so a 4-second cutoff turned that transient into hundreds of 503s
-at every load-tier start — and each shed request landed on a still-cold
-worker and rejoined the herd. Waiting lets the herd converge into a one-off
+The deadline is 20 seconds. Shedding here surfaces to the client as
+a 503, while waiting only delays a request the client is still willing
+to wait for. Draining a full cold herd takes 15 to 25 seconds, so a
+cutoff of 4 seconds turns that transient into hundreds of 503s at every
+load-tier start, and each shed request lands on a still-cold worker and
+rejoins the herd. Waiting lets the herd converge into a one-off
 latency hump; genuine overload is still bounded upstream by StreamBudget
 admission.
 
@@ -1423,7 +1424,7 @@ long-running node leaked one slot per such kill.
 steps, summed over the instance rather than per tenant: a pipeline's
 `body_max_bytes` raises a hold past the tenant's cap, up to the
 instance's ceiling on one held body (1 GiB by default), so the tenant
-caps alone no longer bound a burst (<<body-hold>>). A codec
+caps alone do not bound a burst (<<body-hold>>). A codec
 claims the bytes a hold may keep in memory before it holds the body
 (`BodyRewrite.claim_hold/2`): the declared length or the cap, and for a
 hold that spools no more than its spool threshold, since the rest of the

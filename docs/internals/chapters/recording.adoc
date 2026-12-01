@@ -4,10 +4,9 @@
 Recording is the reason the proxy exists, and it has one policy that
 overrides every performance consideration: *nothing is dropped*. When
 recording cannot keep up, traffic slows down. When the database is
-unavailable, traffic stalls until it returns. The policy was settled in
-July 2026 after a sweep that inventoried every point where a row could be
-lost, from buffer shedding to silent rescue clauses, and closed each one;
-this chapter describes the pipeline as it stands.
+unavailable, traffic stalls until it returns. No point where a row could
+be lost is left open, from buffer shedding to silent rescue clauses; this
+chapter describes how each is closed.
 
 [cols="1,2"]
 |===
@@ -73,7 +72,15 @@ transaction, after the worker checkout and therefore after any inline dial,
 so a request that is still waiting for a worker or a TLS handshake has no
 pending row yet. It is built only when someone is watching the tenant's
 HTTP stream (`StreamBuffer.watched?/1`, <<observability>>); with no monitor
-open the call returns before any header is split or redacted. The pending
+open the call returns before any header is split or redacted. It is gated
+like `emit/2` but moves no counter: `RateLimitChecker.http_recording_admitted?/1`
+must admit the tenant (no manual pause, and the rate-limit window not
+exhausted), and `emit/2` owns the increment. No pending row is sent for an
+exchange with no tenant, with `record_exchange: false` in the context or in
+the directives the recording started with, or with
+`record_exchange: {:unless_empty_receive, source}`, a message source's call
+that may turn out an empty receive, which is not recorded and would leave a
+pending row nothing completes. The pending
 request goes to
 `StreamBuffer` on the `:http_exchanges` stream and appears in the monitor
 immediately, with no database write. (`HttpExchangeRecorder.broadcast_request/5`
@@ -188,8 +195,8 @@ in bounded, parallel batches against the `TrafficRepo` pool, drains again
 immediately while a backlog remains, and idles once caught up. It never
 copies the whole table. Each pass schedules the next (`:flush_tick`), and a
 chain that stops leaves every row parked in the table for good, never
-dropped and never written; a dev node once showed exactly that, with the
-process alive, no restart and nothing logged. So an independent interval
+dropped and never written, with the process alive, no restart and nothing
+logged. So an independent interval
 (`:watchdog`, every 5 seconds) checks when the last pass ran: after
 `ExchangeBuffer.stall_after_ms/1` without one (5 seconds by default: the
 largest of the watchdog interval, the retry back-off three times over and
@@ -210,8 +217,18 @@ mid-drain. Placement helps too: the buffers sit early in the recording
 island's chain and the island sits before the listener, so they are still
 ticking while the connection drain is producing its last exchanges, and
 the final flush then lands whatever those ticks left behind
-(<<boot-and-supervision>>). Rows are still only in ETS until a flush
-lands them, so a `SIGKILL` or a VM crash loses them; never-drop is a
+(<<boot-and-supervision>>). Recording writes run on unlinked processes
+(`RecordingTasks.start/1`) that the supervision tree does not wait for,
+so `RecordingDrainBarrier`, the last child of
+`RecordingAndCleanupSupervisor` and therefore the first to terminate,
+does nothing while the node runs and in its `terminate/2` waits for
+`RecordingTasks.in_flight/0` to reach zero (`RecordingTasks.await_drain/1`,
+for 15 seconds by default, `:recording_task_drain_ms`; its child spec's
+`shutdown:` is that budget plus one second). The writers' rows then reach
+the buffer tables before the buffers drain them; a writer still running
+at the deadline is logged at error level, since its rows are lost. Rows
+are still only in ETS until a flush lands them, so a `SIGKILL` or a VM
+crash loses them; never-drop is a
 policy about what the pipeline does, not durability across a hard kill.
 
 [cols="2,1,1,1,1"]
@@ -238,15 +255,15 @@ through `StreamBuffer.fresh?/1` first and skip the broadcast for an
 exchange that completed more than five seconds ago. A backlog draining
 after a burst, or a row that spent its retry ladder, is recorded and
 visible in history views but is not replayed into the live tail as news.
-The buffer sat behind a flag that defaulted off outside
-development for months, so released builds never buffered; it has been on
-by default since August 2026.
+`ExchangeBuffer` is on by default (`exchange_buffer_enabled`);
+`EXCHANGE_BUFFER_ENABLED=false` turns it off without a rebuild, and
+`HttpExchangeRecorder` then inserts each exchange inline.
 
 === Why the tables are owned elsewhere
 
-Each buffer used to create its ETS table in its own `init/1`. A crash in a
-flush loop therefore destroyed every buffered row with the process.
-`RecordingBufferTables` now starts before the buffers, creates every
+A buffer that created its ETS table in its own `init/1` would lose every
+buffered row with the process when its flush loop crashed.
+`RecordingBufferTables` therefore starts before the buffers, creates every
 table from each buffer's `ets_table_specs/0`, and then does nothing; table
 lifetime is tied to a process that has no logic to crash. The proxy's own
 buffers are listed in it, the two execution buffers come from
@@ -283,8 +300,7 @@ restarts drains whatever it finds in its table.
   After the window the row is quarantined loudly instead of pinning its
   batch forever, unless the salvage attempt itself meets a known-transient
   error, in which case the row keeps the exemption it had a moment
-  earlier. A header name containing a `0x85` byte once did exactly that,
-  once a second, until restart.
+  earlier.
 
 The split protects both directions. Without the bound, one misclassified
 poison row blocks a buffer until restart. Without the known-transient
@@ -519,8 +535,9 @@ decide it there.
 
 Forwarding is independent of the tee in every mode. Files live in a date
 tree, `{storage_dir}/tenants/{tenant_id}/[ws/]{YYYY}/{MM}/{DD}/`, and the
-row references the path. An older period tree, which nothing writes any
-more, is still swept by retention so existing installations reclaim it. The storage root is `BODY_STORAGE_DIR`, or
+row references the path. Retention also sweeps a second layout, the
+period tree, which nothing writes, so files an installation has there are
+reclaimed. The storage root is `BODY_STORAGE_DIR`, or
 `priv/body_storage` under the working directory when unset.
 
 The threshold itself is read from `:persistent_term`, cached there by
@@ -896,8 +913,8 @@ is stored by the rules an original is, in `RewrittenBodies.store/5`:
   original that size, which is stored unredacted, the copy after the
   pipelines is not worth an unredacted file.
 
-An entry stored as `not_kept` with either reason (rows recorded before
-2026-10-15) still reads as not kept. The reason of a truncated entry is
+An entry stored as `not_kept` with either reason, which only rows
+recorded before 2026-10-15 carry, reads as not kept. The reason of a truncated entry is
 `RewrittenBodies.truncation_text/2`, which the warning on the body and
 the Changes panel's partial diff give.
 
@@ -1076,7 +1093,7 @@ is validated on the resource: the feature must be on and the writer must
 pass `user_permits_unmasked?/2` in that tenant, so nobody grants what they
 do not have; clearing is never refused.
 `MaskingAccess.scope/2` turns the answer into the value every masking
-function takes where it used to take a tenant id: the tenant id, or
+function takes in place of a tenant id: the tenant id, or
 `:unmasked`. Under `:unmasked` the `DataMasker` functions return their
 input, `DataMasker.body_patterns/1` is empty and `MaskedSearch.config/1`
 is `nil`, so a permitted viewer's searches match the stored values
@@ -1310,13 +1327,13 @@ create and update action that accepts the four host lists, the TLS skip
 list included), so only rows stored before that rule can hold one.
 Entries are parsed on every call, without a cache: exact and suffix
 parsing is binary matching only.
-Until 044 a bare entry also matched the hosts below it. The data
-migration `20261009140000_twin_bare_host_entries.exs` kept the meaning
-of stored lists by writing a `*.x` twin beside each bare `x` with no
-`*` and no `:` that is not an IPv4 address, single labels such as
-`localhost` included. An entry with a port gets no twin: the old matcher
-compared entries with a port-free host, so it never matched, and a twin
-would widen it. Export format version 4 applies the
+Lists stored under the earlier rule, where a bare entry also matched the
+hosts below it, keep their meaning through the data migration
+`20261009140000_twin_bare_host_entries.exs`: it writes a `*.x` twin
+beside each bare `x` with no `*` and no `:` that is not an IPv4 address,
+single labels such as `localhost` included. An entry with a port gets no
+twin: the earlier matcher compared entries with a port-free host, so such an
+entry never matched, and a twin would widen it. Export format version 4 applies the
 same rule to an older document's `recording` section
 (`ExportImport.Format.twin_host_list/1`), and the default `ignored_hosts`
 in `config/config.exs` carry their twins. The "domain" buttons in the
@@ -1828,7 +1845,8 @@ table type it finds partitions older than that tenant's retention setting
 (`http_exchanges_retention`, `websocket_sessions_retention` and the rest,
 each bounded by the installation's minimum and maximum), drops them, which
 is instant, and deletes the matching body directories through
-`Partition.FileCleanup`. Only the period tree used to be swept, so every
-body the streaming path spilled survived retention forever; both trees are
-swept now, and today's directory is never touched. `DataCleanupWorker`
+`Partition.FileCleanup`. It sweeps both the date tree the streaming path
+writes and the period tree; sweeping one alone would let the other's
+bodies outlive retention, silently, since a missing directory is a
+successful no-op. Today's directory is never touched. `DataCleanupWorker`
 handles the non-partitioned leftovers.

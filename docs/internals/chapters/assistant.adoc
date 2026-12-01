@@ -128,8 +128,8 @@ turn stops), and stderr goes to a per-conversation file
 with the JSON on stdout. The turn notes the file's size when it starts and
 reads what it added, the last 20 lines, when the agent fails.
 
-The arguments (`Agent.Claude.argv/1`) were checked against the real CLI
-with `scripts/assistant_spike.sh`:
+The arguments (`Agent.Claude.argv/1`) are checked against the real CLI
+by `scripts/assistant_spike.sh`:
 
 * `-p --output-format stream-json --include-partial-messages --verbose
   --input-format stream-json`. The prompt is never positional: `--tools`,
@@ -229,12 +229,12 @@ with `scripts/assistant_spike.sh`:
   (`PipelineTextTools.needs_test/2`); a save with `tests` checks it
   itself, so `create_pipeline` behind it is not asked again. A private
   pipeline takes no request of its own, so no test can pass on it; the
-  rule leaves it out. It was
-  the compact profile's own refusal (`ToolProfile.refusal/2`) until it
-  became the tenant's rule, for every client of the MCP endpoint: a local
-  model that had checked its tests saved the text alone, and the pipeline
-  landed without them. The tenant's other rules reach the agent the same
-  way, as results rather than prompt: `get_pipeline_text`'s `note` ends
+  rule leaves it out. It is the tenant's rule rather than a refusal of the
+  compact profile (`ToolProfile.refusal/2`) so that it holds for every
+  client of the MCP endpoint: a model that has checked its tests can
+  otherwise save the text alone, and the pipeline lands without them.
+  The tenant's other rules reach the agent the same way, as results
+  rather than prompt: `get_pipeline_text`'s `note` ends
   with one line per rule on what the text it returns can add (a new
   pipeline: the name, description, labels, step ids and test names; a
   stored one: step ids and test names), "Pipeline names here: <message>,
@@ -272,8 +272,7 @@ with `scripts/assistant_spike.sh`:
   `extra_dirs`), set and checked on the installation's Assistant card, and
   count only in a super admin's conversations: they give the agent file and
   command tools on the proxy's machine, so `ConversationServer` passes none
-  for anyone else. They were a user setting until migration
-  `20261025125901`, which carried the oldest super admin's over. With no folder the
+  for anyone else. With no folder the
   agent runs in `<assistant_dir>/scratch`, empty. `Turn` checks the folder is there
   right before it opens the port and otherwise fails the turn
   (`{:spawn_failed, {:no_working_dir, cwd}}`): a `cd` into a folder that
@@ -646,9 +645,9 @@ The tenant page's Assistant group holds that card on its Settings entry
 (`tenants_tab=assistant`, `TenantShow.AssistantSection`), an edit-in-place
 form with the save bar that reports its unsaved count to the page as the
 settings pages do, and the tenant's conventions on its Conventions entry
-(`tenants_tab=assistant_conventions`). The old sub-tab links
-(`tenants_tab=assistant&assistant_tab=conventions`) are patched to the
-entry that took their place (`TenantShowLive.resolve_active_tab/3`). On
+(`tenants_tab=assistant_conventions`). A sub-tab link
+(`tenants_tab=assistant&assistant_tab=conventions`) is patched to that
+entry (`TenantShowLive.resolve_active_tab/3`). On
 Conventions a
 member reads them, a tenant admin adds, edits, orders, switches off and
 deletes them, and a "Try a value" box runs a value through the rules of
@@ -797,8 +796,8 @@ kind ran. A worker process runs the loop:
   from, and Ollama, or a provider that caches the prompt prefix, reads
   only the new messages after the first turn rather than the whole prompt
   again: some 45,000 tokens at the Configuration only level and 55,000 at
-  the traffic levels, the tool definitions nearly all of it (measured
-  2026-11-05; `ContextBudgetTest` holds it to a budget), which a local
+  the traffic levels, the tool definitions nearly all of it
+  (`ContextBudgetTest` holds it to a budget), which a local
   model on a cold cache reads for a minute or more. The budgets are
   `Assistant.ContextBudget`, a ratchet: today's size and a little room,
   lowered in the change that makes a part smaller. The system prompt has
@@ -1815,9 +1814,9 @@ context, a tenant switch, the idle stop and the sidebar's **New
 conversation** (`ConversationServer.leave_drafts/1`) leave them all
 through `Editing.ClientToken.release/1`, which decodes a token to its
 session and lease client and calls `Editing.Session.leave/2`; a session
-that is gone has nothing to leave. Without it the old agent stayed in
-the editor's list until its five-minute lease ran out, and a new
-conversation that joined the same draft showed up beside it. The agent
+that is gone has nothing to leave. Without it the previous agent would
+stay in the editor's list until its five-minute lease ran out, and a new
+conversation that joined the same draft would show up beside it. The agent
 calls the MCP endpoint of its own instance (`Paths.mcp_url/0`), so its
 joins are in that instance's sessions, where the server finds them.
 Navigating keeps the conversation's server running, so an answer continues

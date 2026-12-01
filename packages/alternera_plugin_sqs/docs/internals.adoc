@@ -204,6 +204,14 @@ and `Client.answer/2`:
   capabilities say `extend_hold: true`. A handle whose hold lapsed is
   refused, `sqs_failure`.
 
+Which of the calls the proxy records is the trigger's
+`record_source_calls` (`off` by default, none); for `messages`,
+`empty_receive?/2` names the receive that brought nothing: a request
+whose `x-amz-target` is `AmazonSQS.ReceiveMessage`, answered 2xx with no
+body, `{}` or an empty `Messages` (`Client.raw_messages/1` answers
+`{:ok, []}`). Any other answer, one that is not JSON among them, is
+recorded.
+
 `PluginRegistry.proxy_user_plugin_ids/0` lists every plugin whose schema
 has a `proxy_user_id` field, so `ValidateSections`, `Exporter` and
 `Importer` check, name and re-point this step's proxy user as they do a

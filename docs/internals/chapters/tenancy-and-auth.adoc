@@ -71,8 +71,9 @@ settings that the rest of the system reads.
   first 17 characters as `key_hint`. The create action returns the key
   once, in the metadata `:plaintext_key`.
   `active` and `expires_at` (none means never) can be changed later; a
-  change, and a delete, reaches `Authenticator.invalidate_proxy_user_cache/1`
-  through `InvalidateProxyUserAuthCache`.
+  create, a change and a delete each reach
+  `Authenticator.invalidate_proxy_user_cache/1` through
+  `InvalidateProxyUserAuthCache` (`on: [:create, :update, :destroy]`).
 
 | `SystemActor`
 | The actor for background jobs and internal calls. Bypasses
@@ -140,8 +141,10 @@ before the password check, which a throttled attempt never reaches. Two
 limits apply. An address that fails 20 times within 15 minutes is blocked
 for 15 minutes. An account that fails 5 times waits 1 second before its
 next attempt is looked at, doubling with each further failure up to 5
-minutes, and a success clears it. The account limit is a delay and never a
-lockout, because Free installations publish the `admin` username; a
+minutes; a success clears it, and so does an hour without a failure
+(`account_reset_ms`), after which the next failure counts from one. The
+account limit is a delay and never a lockout, because Free installations
+publish the `admin` username; a
 stranger failing once per window can still hold it at the 5-minute delay.
 Unknown identities are counted the same way (hashed, lower-cased), so the
 throttle reveals nothing about which accounts exist, and it answers with
@@ -190,12 +193,12 @@ The confirmation add-on lists `:update` in `auto_confirm_actions`, so the
 change applies at once instead of being held. That one form drives two
 actions — `:update` for the profile, `:update_preferences` for the
 display settings — so `UserShowLive` runs them inside `Ash.transact/3`:
-run unwrapped, a refusal from the second left the first committed, which
-reported a failed save that had in fact already moved a login address.
+run unwrapped, a refusal from the second would leave the first committed,
+reporting a failed save that had in fact already moved a login address.
 That page is gated on `super_admin_bypass`, so the route exists only on
 a licensed installation, and since the Edit affordance is offered on
-one's own account too — it used to be hidden there, which on a
-single-super-admin installation meant no route at all — `:update`
+one's own account too — hidden there, it would leave a
+single-super-admin installation no route at all — `:update`
 carries the same blank/`@`/control-character refusals, the same trim,
 and the same "already in use" pre-check as `:change_email`. What it does
 not carry is a password gate: a super admin with the bypass can already
@@ -431,8 +434,8 @@ Because `hashed_password` never changes on any OTHER `:update` action on
 this resource, `RevokeTokensOnPasswordChange` implements `atomic/3` as a
 no-op (`{:ok, changeset}`) whenever that attribute isn't changing, so
 `:record_sign_in`, `:update_preferences`, `:set_current_tenant` and the
-primary `:update` action run exactly as before. Every update action on the
-resource sets `require_atomic? false` today, so the callback matters only
+primary `:update` action are unaffected by it. Every update action on the
+resource sets `require_atomic? false`, so the callback matters only
 for an action added later: one that stays atomic keeps doing so, and one
 that changes `hashed_password` without setting `require_atomic? false` is
 forced non-atomic by it.
@@ -752,7 +755,7 @@ session plug and tools, and in the browser: the tenant switcher and its
 fallback query never list it, `TenantSwitchController` refuses to switch
 into it, the import page's access check ignores it, and the re-homing
 that picks a user a default tenant skips it. Those queries do not each
-spell the flag out any more — `UserTenantMembership` carries three read
+spell the flag out: `UserTenantMembership` carries three read
 actions (`enabled_for_user`, `enabled_for_user_and_tenant`,
 `enabled_in_enabled_tenants`, the last also excluding disabled tenants)
 and every surface picks the one it means, so a new caller cannot forget
@@ -778,8 +781,8 @@ row.
 A tenant that could not be read at all is the one case that does not
 re-home. `load_user_with_tenant/1` hands back a user whose
 `current_tenant` is still `%Ash.NotLoaded{}`, and the disabled check
-reads that as "not disabled", so a user parked on a disabled tenant kept
-mounting into it. Re-homing is not the answer either, because
+reads that as "not disabled", so a user parked on a disabled tenant would
+keep mounting into it. Re-homing is not the answer either, because
 `claim_enabled_tenant/3` persists its choice through
 `set_current_tenant`: one transient read failure would move a user off
 their own tenant for good. The mount gets no tenant instead, written as
@@ -857,7 +860,7 @@ and `UserTenantMembership` read the membership with
 `Checks.ActorTenantMembership`, and that check tests `disabled` too (the
 read is `EffectiveRole.membership?/3`, asked through `Checks.ActorRoles`).
 Creating a membership needs an enabled `tenant_admin` membership in that
-tenant; it was `actor_present()`, with the role left to the members tab.
+tenant.
 
 An actor is a `User` or the `SystemActor`, never a `Tenant`: only `User`
 has an authentication block, and an API key's actor is its user.
@@ -904,7 +907,7 @@ resources:
   `ServerCertificate`, `Variable`, `Environment`, `AuthProfile`) gate
   create and update (and read, where read was gated) but never
   `:destroy`, which keeps only its role policy: a delete moves toward the
-  free tier, and a gated destroy left a lapsed tenant undeletable.
+  free tier, and a gated destroy would leave a lapsed tenant undeletable.
 * `SuperAdminCheck` is true only for a super admin *on a licensed
   installation*. On the free tier a super admin is an ordinary tenant
   admin.
@@ -959,10 +962,9 @@ whether the stored default is still a live membership, which tenant to
 re-home to when it is not, and what the switcher's `:user_tenants` assign
 lists. The list is uncapped. The free tier's one-tenant limit applies to
 the switcher's list alone, at the assign; applying it in the loader
-instead — which is where it used to live, back when the loader served
-only the switcher — refuses a free-tier user every membership but the
-first, and a licence lapse leaves extra membership rows behind for
-exactly that to bite. That leaves a deliberate asymmetry on the free
+instead would refuse a free-tier user every membership but the first,
+and a licence lapse leaves extra membership rows behind for exactly that
+to bite. That leaves a deliberate asymmetry on the free
 tier: a second membership is reachable as a `?tenant_id=` tab context but
 cannot be made the stored default, because `TenantSwitchController` and
 the MCP `switch_tenant` tool gate the write on the feature. Reading a
@@ -992,9 +994,9 @@ search, monitor, tests, pipelines and tenant pages pass it from
 about the tenant the mount has just resolved), and pass the
 answers on to `ReplayModal` (`tenant_admin`, their `:can_create_pipeline`)
 and `TestsListTab` (`tenant_admin` and `masking_permitted`) rather than
-let the components read again. That takes a page's mount from one
-membership read per check (five on the monitor) to the one read the
-tenant was resolved from, and the role the page shows and the tenant it
+let the components read again. A page's mount therefore costs the one
+read the tenant was resolved from rather than one membership read per
+check (five on the monitor), and the role the page shows and the tenant it
 admitted come from the same row. The rule for the snapshot is the one
 above: event handlers and `handle_params` tenant switches pass nothing
 and read again, and between mounts `:access_changed` reloads the page
@@ -1083,10 +1085,11 @@ one JWT bearer auth uses, so on the JSON:API pipeline — where
 `:load_from_bearer` runs first — a session token also arrives at the
 caching plug as a key candidate. The plug therefore caches only when the
 `:current_user` assign was absent before the inner plug ran and present
-after. Caching on the assign's presence alone stored the JWT itself as if
-it were an API key, and a replay within the TTL then set the actor
-straight from the cache without re-verifying the token, so a revoked or
-expired session token kept working for the rest of that window.
+after. Caching on the assign's presence alone would store the JWT itself
+as if it were an API key, and a replay within the TTL would then set the
+actor straight from the cache without re-verifying the token, so a
+revoked or expired session token would keep working for the rest of that
+window.
 
 === Licensing
 
@@ -1303,6 +1306,16 @@ not enforcement; scheduled probes gate the cron worker, not manual runs.
 | The cron workers. Manual, webhook and API runs are free, and so are a
   pipeline test's runs from the editor and the Pipelines page.
 
+| `pipeline_triggers`
+| Running triggers. Saving and editing one is free.
+  `Pipelines.Triggers.running?/0` asks the feature (and
+  `:pipeline_triggers_enabled`, default true) live: while it is false
+  `Triggers.Coordinator` wants no runners and `Triggers.run_now/1` refuses,
+  so a lapse stops every trigger and a regained licence starts them again.
+  The Triggers tab and the trigger editor say a saved trigger runs only
+  where the feature is licensed, and the flow offers its triggers sheet
+  without it only to a pipeline that already has triggers.
+
 | `test_staleness`
 | Free by default: the kill switch for all staleness detection.
 
@@ -1343,6 +1356,32 @@ not enforcement; scheduled probes gate the cron worker, not manual runs.
   the tenant admin's view of recorded values are free. Unlicensed, a
   stored flag is kept and ignored, and every search matches stored values
   whatever the setting holds (<<recording>>).
+
+| `collaborative_editing`
+| More than one user editing or reviewing the same item at once.
+  Unlicensed, `Editing.Session` and `Review.Session` grant an `:edit`
+  client only while no other user holds one, on this instance or (read from
+  the session rows) another; anyone else is refused with
+  `{:editor_cap, names}` and can watch. The same user may edit from a
+  second tab, and an API-key actor is never capped in an editing session.
+
+| `assistant`
+| Free by default: the assistant sidebar and its turns
+  (`Assistant.Availability.licensed?/0`, read live), minting a
+  conversation's API key (`Assistant.ConversationKey.mint/2` refuses with
+  `:not_licensed`), and the `assistant_permission` and
+  `propose_form_values` MCP tools. Only a `:features` override turns it
+  off.
+
+| `resources`
+| Resource packages' records. The resource repo starts only when the
+  feature is on at boot (`Licensing.feature_enabled_at_boot?/1`), and
+  every surface (the page, the `/tenants/:tenant_id/resources/…` JSON:API
+  routes, which `FeatureFlagRoutes` answers 404, the MCP resource tools
+  and the lookup step) reads `Resources.available?/0` or `availability/0`:
+  the feature now and a running repo. A licence that gains the feature
+  after boot acts as unlicensed until a restart; one that loses it closes
+  them at once.
 |===
 
 `AlterneraProxy.Features` is a separate
@@ -1394,9 +1433,9 @@ climb the restart-intensity ladder into an application exit. It keeps
 serving whatever survived in the table and retries every five seconds
 instead of at the normal refresh interval until the database comes back.
 A read that returns an error is such a failed load, not an empty tenant
-list: a refresh deletes every cached tenant the list does not name, and
-until 2026-11-02 an error came back as `%{}` and emptied the cache at the
-first refresh of an outage (`SettingsCache.load_tenant_settings/1`). The
+list: a refresh deletes every cached tenant the list does not name, so an
+error read as `%{}` would empty the cache at the first refresh of an
+outage (`SettingsCache.load_tenant_settings/1`). The
 recording buffers read `database_outage_policy` off this cache while
 the database is away (<<recording.adoc#recording-outage-policy,a
 database outage, per tenant>>), which only works because the table
@@ -1412,8 +1451,8 @@ the map out of the table. Every other field is stored the same way, under
 `{:setting, tenant_id, key}` in that insert (a field a later save no longer
 has is deleted after it), and `SettingsCache.get_setting/3` reads one
 field without the map; the getters a proxied request uses read through it.
-A request used to copy the whole map about thirty times, a few
-microseconds each, to read one field each time.
+Reading through the map would copy the whole map about thirty times a
+request, a few microseconds each, to read one field each time.
 
 === Rate limits
 

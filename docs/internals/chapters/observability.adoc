@@ -51,11 +51,11 @@ fire per request, per WebSocket message or per database query are not:
 the handler counts them where it stands, in `MetricsAccumulator`'s public
 ETS table, and the aggregator drains that table into its windows whenever
 it is about to read or flush them, which includes its pool tick every five
-seconds. Those events used to be messages too, and on a saturated node a
-single process gets one scheduler slice among hundreds: under load its
-mailbox ran to 109,000 messages, and each database query event copied
-Ecto's whole metadata, bulk-insert parameters included, into it to read
-one integer.
+seconds. Sent as messages, those events would swamp it: on a saturated
+node a single process gets one scheduler slice among hundreds, under load
+its mailbox measured 109,000 messages, and each database query event
+copied Ecto's whole metadata, bulk-insert parameters included, into it to
+read one integer.
 
 In that table a counter is one `:ets.update_counter/4` and is exact: the
 drain removes rows with `:ets.take/2`, so an increment lands in this window
@@ -64,26 +64,24 @@ or the next. A per-request duration goes into a histogram
 to a doubling, holding the count and the sum of the values in it, taken by
 each drain like the other counters and added into the window. A count and
 an average are exact; a percentile, and the maximum, is the mean of the
-bucket it falls in, within about 19%. These were reservoir samples
-(Algorithm R, at most 10,000 a minute per series) until a reservoir sample,
-which inserts a row until its reservoir is full and then overwrites one at
-random, was measured to slow the table: under load one more reservoir
-series per request made every write to it about four times slower,
-counters included, where counters did not. The durations that come in by
-message (TLS handshakes, WebSocket upgrades, rare by nature) are kept as
+bucket it falls in, within about 19%. A reservoir sample (Algorithm R, at
+most 10,000 a minute per series), which inserts a row until its reservoir
+is full and then overwrites one at random, measures slower: under load one
+more reservoir series per request made every write to the table about
+four times slower, counters included, where one more counter did not.
+The durations that come in by message (TLS handshakes, WebSocket
+upgrades, rare by nature) are kept as
 sample lists.
 Every row is keyed by the writing scheduler as well, and the drain sums the
-shards: with one shared row per counter the schedulers queued on the same
-few bucket locks, which cost about 4% more scheduler time per request than
-the messages had. A telemetry handler that raises is detached by
+shards: with one shared row per counter the schedulers queue on the same
+few bucket locks, which costs about 4% more scheduler time per request than
+messages do. A telemetry handler that raises is detached by
 `:telemetry`, so the periodic flush re-attaches it if it has gone.
 
 Nothing on a hot path ever
 blocks on this process. The list of subscribed events is exposed as `subscribed_events/0`, so a
-test can hold the module to its contract. That contract
-was rebuilt from scratch: before the rework the aggregator subscribed to
-about 95 events of which six still had a live emitter, and carried
-about 70 permanently-zero columns behind the rest.
+test can hold the module to its contract: an event in the list with no
+live emitter would show as a permanently-zero column.
 
 Collection is gated twice. `:metrics` must be licensed, or the aggregator
 is not started at all and every read answers empty
@@ -611,9 +609,10 @@ each drain with `flush_concurrency` parallel inserts, 10 by default, and
 together that equals the default `TrafficRepo` pool of 20
 (`TRAFFIC_POOL_SIZE`), leaving no share for any other writer. Either the
 pool is raised or the per-flusher concurrency is lowered.
-`Pipelines.ExecutionBuffer` adds up to 4 more (its `flush_concurrency`),
-where its writes used to take a connection each, one task per exchange,
-with no cap at all.
+`Pipelines.ExecutionBuffer` adds up to 4 more (its `flush_concurrency`);
+with `pipeline_execution_buffer_enabled` off, each exchange's executions
+are written from a task of their own (`Pipelines.Engine`), one
+connection each.
 
 ==== Percentiles over a range
 
@@ -634,8 +633,16 @@ looking at.
 ==== The console report
 
 `PerformanceMetrics.report/0` prints the current in-memory window to
-standard output. `load_test/load_test.exs` calls it over distribution, and
-it can be run by hand against a named node:
+standard output. `load_test/load_test.exs` calls it over distribution,
+bracketing the run with `hold_metrics/0` and `release_metrics/0`: while
+held, every flush, periodic or `flush_to_db/0`, still writes its rows but
+does not reset the in-memory window, so the report covers the whole run
+rather than the last minute. Every public call goes through
+`ensure_started/0`, which answers `:disabled` without the `:metrics`
+licence and otherwise starts the aggregator if it is not running, with
+`GenServer.start/3`: an unsupervised, unlinked start, so a process started
+by an RPC call outlives the caller. The report can be run by hand against
+a named node:
 
 [source,bash]
 ----
@@ -758,10 +765,10 @@ only the UI.
 
 === System notifications
 
-`Monitoring.SystemNotifications` exists because three producers each
-hand-rolled the same upsert, sweep and broadcast with subtly different
-bugs. Its `upsert/5` returns `:created`, `:updated`, `:unchanged`,
-`:acknowledged` or `:error`; it deduplicates on a reference id, rescues
+`Monitoring.SystemNotifications` gives every producer one upsert, sweep
+and broadcast, so they cannot drift apart in their details. Its
+`upsert/5` returns `:created`, `:updated`, `:unchanged`, `:acknowledged`
+or `:error`; it deduplicates on a reference id, rescues
 the case where an operator already acknowledged the row, and broadcasts
 only when something visible (severity, title or message) changed, since
 metadata moves every tick. Rows are installation-scoped by default, with
@@ -952,11 +959,11 @@ because the window is frozen, or while the panel is collapsed. The tick
 carries its time so that a test can send one from the future instead of
 sleeping.
 
-Counting the stream in the page instead was built and removed. A row that
-completes around a database read is counted by both or by neither, rows the
-buffer drops never arrive, and rows that age out of a sliding range cannot be
-subtracted, so the page needed a correcting re-read anyway and was only ever
-approximately right between two of them.
+The page does not count the stream itself. A row that completes around a
+database read would be counted by both or by neither, rows the buffer
+drops never arrive, and rows that age out of a sliding range cannot be
+subtracted, so the page would need a correcting re-read anyway and would
+only be approximately right between two of them.
 
 The HTTP panel's aggregate is `ProxyMonitor.HttpTabStatistics.load/2`: one
 statement over the list's own filtered Ash query that counts the rows, counts
@@ -1015,15 +1022,24 @@ reads in a task, the others in the process. The other list tabs read their
 first page once too, in the process, after the connected mount's first
 reply (`ProxyMonitor.Shared.InitialLoad`, <<web-application>>). Measured on a frozen hour of
 1.26 million exchanges: navigating to the monitor from another page shows
-the tab about 55 ms sooner and the rows about 25 ms sooner, because the
-socket's reply no longer waits for the query and the rows; a full page load
+the tab about 55 ms sooner and the rows about 25 ms sooner than reading
+in the mount, because the socket's reply does not wait for the query and
+the rows; a full page load
 shows the rows about 70 ms later, after the socket connects instead of in the
 HTML.
 
 `Telemetry.RecordingBufferDepth` samples every recording buffer's ETS
-depth and mailbox every second, emits a telemetry event per buffer, tracks
-high-water marks and logs a throttled warning past a threshold. It is
-deliberately not a control mechanism: it is the measure-first step whose
-numbers sized the one watermark that exists, on `WebSocketMessageBuffer`
-(<<recording>>), and its warning is the tripwire for giving another
-buffer one.
+depth and mailbox every second: `ExchangeBuffer`, the two WebSocket
+buffers, and the two execution buffers it gets from
+`PipelineHook.recording_buffer/0` (the pipeline-execution buffer) and
+`TestHook.recording_buffer/0`. It emits
+`[:alternera_proxy, :recording_buffer, :depth]` per buffer
+(`PerformanceMetrics` keeps columns for the other four; the
+pipeline-execution buffer's event has no `@buffer_prefixes` entry and is
+ignored there), tracks
+high-water marks (`stats/0`, cleared by `reset/0`) and logs a warning once
+per excursion past a depth of 5,000. It is deliberately not a control
+mechanism: the watermarks that hold producers are the buffers' own, on
+`WebSocketMessageBuffer`, `ExchangeBuffer` and `Pipelines.ExecutionBuffer`
+(<<recording>>), and its warning is the tripwire for a buffer that falls
+behind.

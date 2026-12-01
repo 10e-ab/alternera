@@ -87,17 +87,19 @@ Tables and state created here, in order:
   whenever its installation flag is on, returns `:ignore` from `init/1`
   when the snapshot says the feature is unlicensed. The resource repo
   (`AlterneraProxy.Resource.Repo`) and `Resources.Cache` are inserted
-  right after the loader when a resource package is registered; the repo's
-  child returns `:ignore` when the snapshot lacks `:resources`, so a
-  licence that gains the feature later takes effect at the next boot
-  (<<resource-packages>>).
+  right after the loader. The repo's child is there only when a resource
+  package is registered and the repo's default dynamic repo is itself (in
+  the test suite its queries run on `Repo` and it has no pool to start),
+  and it returns `:ignore` when the snapshot lacks `:resources`, so a
+  licence that gains the feature later takes effect at the next boot.
+  `Resources.Cache` is inserted on every node (<<resource-packages>>).
 * File logging is configured (`logs/debug.log`, `logs/alternera_proxy.log`,
   `logs/error.log`).
 
 === The tree
 
-The application supervisor is `:one_for_one`. Its children fall into four
-groups: infrastructure, node-wide caches the proxy needs before accepting,
+The application supervisor is `:one_for_one`. In outline its children fall
+into four groups: infrastructure, node-wide caches the proxy needs before accepting,
 the proxy itself, and the web endpoint. The reverse proxy, when enabled, is
 appended as a sibling of the forward proxy, never as a child of it.
 
@@ -113,15 +115,15 @@ flowchart LR
     subgraph infra["1. Infrastructure"]
         direction LR
         A1["Telemetry<br/>Repo · TrafficRepo<br/>ObanRepo · SearchRepo"]
-        A2["Vault · Email.OAuthToken<br/>PubSub · SSL.CertificateManager<br/>Licensing.Loader · Oban · DNSCluster"]
-        A3["LiveViewRegistry<br/>TaskSupervisor<br/>ProxyMonitorMetrics"]
+        A2["Vault · assistant stored path<br/>Email.OAuthToken · ClusterRelay :pg<br/>PubSub · SSL.CertificateManager<br/>Licensing.Loader<br/>Resource.Repo (when a package) · Resources.Cache<br/>SsrfAllowlist.Loader · TrustStore.Loader<br/>Oban · DNSCluster"]
+        A3["LiveViewRegistry<br/>Editing / Review registries<br/>Editing.SessionSupervisor · EndedDrafts<br/>Assistant registry and supervisor<br/>TaskSupervisor · ProxyMonitorMetrics"]
         A4["Monitoring.<br/>InstanceHeartbeat"]
         A1 ~~~ A2 ~~~ A3 ~~~ A4
     end
 
     subgraph stores["2. Node-wide caches"]
         direction LR
-        CIS["SSL.ClientIdentityStore"] ~~~ PCS["SSL.ProxyClientCertStore"] ~~~ JWK["Proxy.JwksCache<br/>Proxy.IntrospectionCache"] ~~~ ECR["SSL.EndpointCertificate<br/>Reconciler"] ~~~ MCC["Testing.<br/>MockCompressionCache"] ~~~ MCL["Testing.<br/>MockConcurrency"] ~~~ SCR["Plugins.Script.<br/>Cache"] ~~~ SIT["Accounts.SignInThrottle"]
+        CIS["SSL.ClientIdentityStore"] ~~~ PCS["SSL.ProxyClientCertStore"] ~~~ JWK["Proxy.JwksCache<br/>Proxy.IntrospectionCache"] ~~~ ECR["SSL.EndpointCertificate<br/>Reconciler"] ~~~ MCC["Testing.<br/>MockCompressionCache"] ~~~ MCL["Testing.<br/>MockConcurrency"] ~~~ SCR["Plugins.Script.Cache<br/>ReaperTable · Reaper"] ~~~ SWD["Pipelines.<br/>StepWatchdog"] ~~~ SIT["Accounts.SignInThrottle"]
     end
 
     subgraph proxy["3. Proxy.Supervisor"]
@@ -131,7 +133,7 @@ flowchart LR
 
     subgraph web["4. Web"]
         direction LR
-        EP["AlterneraProxyWeb.Endpoint"] ~~~ AUTH["AshAuthentication.Supervisor"]
+        WBR["WorkbenchRegistry<br/>SavedWorkbenchHolders"] ~~~ EP["AlterneraProxyWeb.Endpoint"] ~~~ AUTH["AshAuthentication.Supervisor"]
     end
 
     subgraph rev["5. ReverseProxy.Supervisor"]
@@ -147,6 +149,49 @@ flowchart LR
 ....
 endif::[]
 
+The children, in start order:
+
+* Infrastructure: `AlterneraProxyWeb.Telemetry`, the four repos (`Repo`,
+  `TrafficRepo`, `ObanRepo`, `SearchRepo`), `Vault`, a one-shot `Task`
+  that runs `Assistant.Availability.apply_stored_path/0` (a coding-agent
+  path a super admin stored replaces what boot detection found, which
+  could read only the configuration and the `PATH`), `Email.OAuthToken`,
+  the `:pg` scope `StreamBuffer.ClusterRelay` joins
+  (`ClusterRelay.pg_child_spec/0`), `Phoenix.PubSub`,
+  `SSL.CertificateManager`, `Licensing.Loader`, the resource repo and
+  `Resources.Cache` (above), `SsrfAllowlist.Loader`,
+  `SSL.TrustStore.Loader`, Oban and `DNSCluster`.
+* Sessions: `LiveViewRegistry` (LiveView pause states), the
+  `Editing.SessionRegistry` and `Review.SessionRegistry` registries,
+  `Editing.SessionSupervisor` (a `DynamicSupervisor` of at most 200
+  `:transient` sessions, one per open document; review sessions, one per
+  tenant reviewing its failing and stale tests, start under it and share
+  its cap), `Editing.EndedDrafts` (an ETS table of how a new pipeline's
+  draft ended, created or discarded, kept for 24 hours so a client holding
+  the key of an ended draft is refused rather than handed a blank one),
+  `Assistant.ConversationRegistry` and `Assistant.ConversationSupervisor`
+  (a `DynamicSupervisor` of at most 100 `:temporary` conversation
+  servers, <<assistant>>). They sit here rather than under
+  `Proxy.Supervisor`, so an editing or assistant crash never restarts a
+  proxy child, and the other way round.
+* `TaskSupervisor`, `Telemetry.ProxyMonitorMetrics` and
+  `Monitoring.InstanceHeartbeat`.
+* Node-wide caches, each ahead of `Proxy.Supervisor`:
+  `SSL.ClientIdentityStore`, `SSL.ProxyClientCertStore`,
+  `Proxy.JwksCache`, `Proxy.IntrospectionCache`,
+  `SSL.EndpointCertificateReconciler`, `Testing.MockCompressionCache`,
+  `Testing.MockConcurrency`, `Plugins.Script.Cache`,
+  `Plugins.Script.ReaperTable`, `Plugins.Script.Reaper`,
+  `Pipelines.StepWatchdog` and `Accounts.SignInThrottle`.
+* `Proxy.Supervisor`.
+* Web: the `AlterneraProxyWeb.WorkbenchRegistry` registry (each browser
+  tab's Workbench, by its socket's transport pid) and the
+  `AlterneraProxyWeb.SavedWorkbenchHolders` registry (which Workbench
+  process shows each named Workbench), both before the endpoint whose
+  sockets register in them, then `AlterneraProxyWeb.Endpoint` and
+  `AshAuthentication.Supervisor`.
+* `ReverseProxy.Supervisor`, when the installation flag is on.
+
 Three placements in this tree are deliberate and worth calling out.
 
 `SSL.CertificateManager` is a child here, right after PubSub, and does not
@@ -154,11 +199,11 @@ own its leaf cache: `CertificateManager.init/0` creates `:ssl_cert_path_cache`
 in the application process before the tree starts. One process schedules
 the minting of the leaf for every intercepted `CONNECT` of every tenant
 (the mints themselves run in processes it monitors, <<tls>>), so it has to
-come back after a crash with the cached leaves still readable. Started outside
-the tree and owning the table, as it once was, a crash was never restarted
-(the application master ignores the exit of anything but its top
-supervisor) and took the table with it, after which every lookup raised
-and no tenant was intercepted until the node restarted. It sits after
+come back after a crash with the cached leaves still readable. A process
+started outside the tree is never restarted (the application master
+ignores the exit of anything but its top supervisor), and one that owned
+the table would take it along when it crashed, after which every lookup
+would raise and no tenant would be intercepted until the node restarted. It sits after
 PubSub because it subscribes there for other nodes' cache invalidations,
 and ahead of everything that can ask for a leaf (<<tls>>).
 
@@ -182,7 +227,7 @@ reads them.
 listener waits for. It returns `:ignore` from `init/1` unless this
 installation provisions its own endpoint certificate, and otherwise wakes
 every thirty seconds to rewrite this node's endpoint certificate files when
-they no longer match the active row (<<tls>>).
+they do not match the active row (<<tls>>).
 
 `Testing.MockCompressionCache` starts after it, also ahead of
 `Proxy.Supervisor`. It owns `:mock_compression_cache`, the table of
@@ -371,10 +416,10 @@ checks.
 `AlterneraProxy.Proxy.RecordingAndCleanupSupervisor` is a `:one_for_one`
 supervisor inside the proxy tree. Nothing on the data plane depends on its
 children being alive, so a crash there restarts one child and never the
-listener. The module documentation records why this exists: before the
-isolation, a `WebSocketRecorder` crash under database saturation cascaded
-through the parent's `:rest_for_one` to the listener, closed port 8888 and
-produced roughly 24,000 connection failures.
+listener. Without the island, a `WebSocketRecorder` crash under database
+saturation would cascade through the parent's `:rest_for_one` to the
+listener and close port 8888; the module documentation records the
+roughly 24,000 connection failures that cascade produced.
 
 Its children:
 
@@ -534,7 +579,7 @@ job is to make the shutdown visible to a load balancer. OTP stops children
 in reverse order and the web endpoint is listed after the proxy, so by the
 time the listener's `terminate/2` marks the node as shutting down, Phoenix
 has already stopped answering `GET /up`. A load balancer polling that route
-never saw a 503, only refused connections, and evicted the node abruptly.
+would see no 503, only refused connections, and evict the node abruptly.
 Marking the node as draining in `prep_stop/1` gives the balancer a window in
 which `GET /up` answers 503 while in-flight requests finish. The window is
 `shutdown_drain_hold_seconds`, zero by default and capped at 120: a hold
@@ -600,8 +645,8 @@ whatever is still alive 180 seconds into the stop; the application's own
 stop is bounded by design (the hold, the drain, every child's shutdown
 timeout), so this is a backstop. `+zhft 10000` bounds the halt that
 follows: it waits for every port to flush its queued output, and a socket
-whose peer stopped reading never does, which left a VM with nothing
-running that never exited. When the flush times out the VM exits with
+whose peer stopped reading never does, so without the bound a VM with
+nothing running would never exit. When the flush times out the VM exits with
 status 255 rather than 0. `Dockerfile.dev` passes the same two flags in
 `ELIXIR_ERL_OPTIONS`, because `mix phx.server` reads no `vm.args`; a node
 started by hand with `mix phx.server` or `iex -S mix phx.server` has

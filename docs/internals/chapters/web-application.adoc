@@ -19,10 +19,16 @@ about the patterns the pages share, not a tour of each page.
 | Monitor (`/`, `/monitor`) | `ProxyMonitorLive` with tab components for HTTP, WebSocket sessions and messages, connections, certificate errors, passthrough and metrics.
 | Search (`/search`) | `SearchLive`, generic over a traffic type: one `Search.Target` module per type, its id, label, resource, table and catalogue taken from the core's `AlterneraProxy.Search.Types` (`Search.Targets.HttpExchanges`, `Search.Targets.WebSocketSessions`, `Search.Targets.WebSocketMessages`, `Search.Targets.InboundConnections`, `Search.Targets.OutboundConnections`, `Search.Targets.SslErrors`, `Search.Targets.PipelineExecutions`) supplies the resource, the simple filters, the advanced field catalogue (`AlterneraProxy.Search.Fields.*`), the row loaders, the sort, tree and timeline choices and the row components; `Search.QueryBuilder` walks the condition tree and the timeline modules aggregate.
 | Tests (`/tests`) | `TestsLive`, with the editor under `tests_live/` and the list, executions and scenarios tabs under `tests/`.
-| Pipelines (`/pipelines`) | `PipelinesLive.Index`, with one step editor per plugin under `PipelinesLive.Plugins` (`TransformEditor`, `ConfigurationEditor`), each picked by the `{:builtin, id}` its plugin's `editor/0` returns (`PipelinesLive.Editor.StepBodies` maps id to module); a plugin that brings its own editor returns the LiveComponent module. `ConfigurationEditor` draws the proxy keys in a fieldset disabled without the `configuration_plugin` feature, and its Plugin settings group (`ConfigurationEditor.PluginSettingsGroup`) draws each chosen plugin's configurable fields (`Plugin.configurable_fields/1`) from their schema, stored under the step's `plugins` key, and its step defaults (<<step-defaults>>) under New steps in this pipeline; any step plugin may be chosen, Configuration, the pivots and the container plugins left out. The step editors mark the fields a Configuration step may fill with `Plugin.Editor.ByMatch`: a "From Configuration" placeholder, a first choice that leaves the key out (the default itself, picked, is then stored), a note under a required field left empty and a hint under an empty list. The placeholder and the choice name the effective value in brackets, from the editor's `configured` prop: the values the Configuration steps listed below set (`ByMatch.value_text/2`, an editor's `labels:` wording a stored choice), then the default unless one is `certain?`, a step of the edited pipeline at the top of Before, Implementation or After, outside any container (`ConfiguredBy.walk/1`'s fourth element), before a step that is not in On error (`ConfiguredBy.before/2`: On error runs after a failure that may come before it); `ByMatch.title/3` is the field's hover, each value with where it comes from (`ConfiguredByList.configured/3`), left out for a key the step sets itself. Each editor passes `ByMatch.context/3` (its plugin, `configured` and settings) to these, and spreads `ByMatch.field/3` on an input. Under the plugin's own editor, in the card editor (`Editor.StepBodies`) and the flow view's (`FlowStepEditor`), `PipelinesLive.ConfiguredByList` lists the Configuration steps that set the plugin's settings, key by key, with their pipeline's host, its conditions (`FlowGraph.conditions_text/2`) and an edit link (`Pipelines.ConfiguredBy`: enabled Configuration steps outside disabled containers, in enabled pipelines, `step_defaults` and empty values left out). The pipeline being edited comes first, from its draft, and only with the Configuration steps before the step in walk order (`ConfiguredBy.walk/1`, `before/2`), since `Runner.Fill` never fills a step from a later one. For a step on the request head, one in Before with no step before it that works on the request body (`Draft.head_step_ids/1`, `Draft.body_step?/3`), the other pipelines after the edited one in cascade order (`Nesting.order/1`, priority then name) are left out too (`ConfiguredBy.cut/2` with `head?`, the fourth argument of `for_plugin/4`): the request heads run outer to inner, so theirs run once this one is done. A private pipeline and one the edited pipeline calls (`Callers.call_targets/1`: a Call step's `pipeline_id`, a Script's literal `pipeline.call` name), directly or through the pipelines it calls (each entry's `called_by`, worked out by `by_plugin/1` from the stored calls), stay, since a call runs where its step is and the callee's directives merge into the caller's. The card editor cuts at the Priority and Name the form holds (`cascade_place/2`), the flow view at the pipeline as the flow draws it. The editor reads the other pipelines with its call targets (`ConfiguredBy.by_plugin/1`); the flow view reads them when a step of a plugin with configurable fields is opened, again for a step of another pipeline in the flow (`FlowEditing.other_configured_by/3`); both read them again when another pipeline of the tenant is saved or deleted (<<web-open-editors>>). A Configuration step of the edited pipeline that is `certain?` overrides what ran before it, so for the key it sets `for_plugin/4` leaves out the pipeline's earlier own steps and, given the `cut/2` (which now always carries the pipeline's `order` and `calls`, with `head?` marking a step on the request head), the pipelines before this one in cascade order, but a private one and one the pipeline calls. `Pipelines.UnfilledSettings` reads the pairs the wrapping pipelines set through `ConfiguredBy.in_lists/1`, and the pipeline's own and a calling pipeline's with a walk of its own over `ConfiguredBy.sets/1` that follows the pipeline's shape (a Choice's branches apart, an Async's inline steps an exchange of their own), so a Configuration step after the step, in another branch or outside its Async does not silence its warning; a calling pipeline counts before each of its steps that call this one in place (not an Async step).
-| Settings (`/settings`) | `SettingsLive`, the signed-in user's own settings, laid out as the tenant page is: a stat line (the user's email, API key count and tenant count) and a grouped side navigation whose entries are `?settings_tab=` ids: `preferences` and `assistant` (`Settings.UserTab`, one page each), `email` and `password` (`Settings.SecurityTab`, one page each; `email` only with `:multi_user`), `api` (`TenantShow.UserApiTab`) and `certificates`. `assistant` shows while `Assistant.Access.offered?/2` holds in the current tenant. The old ids `user` and `security` open Preferences and Password (`SettingsLive.legacy_page/1`); a resolved id replaces the URL's. `Settings.UserTab` saves both its pages on every change (`phx-change`), with a **Saved** note in the card's header instead of a Save button, and builds its fields from `Components.SettingRow`; the email and password forms keep a submit button, since each asks for the current password.
+| Pipelines (`/pipelines`) | `PipelinesLive.Index`, with one step editor per plugin under `PipelinesLive.Plugins` (`TransformEditor`, `ConfigurationEditor`), each picked by the `{:builtin, id}` its plugin's `editor/0` returns (`PipelinesLive.Editor.StepBodies` maps id to module); a plugin that brings its own editor returns the LiveComponent module. `ConfigurationEditor` draws the proxy keys in a fieldset disabled without the `configuration_plugin` feature, and its Plugin settings group (`ConfigurationEditor.PluginSettingsGroup`) draws each chosen plugin's configurable fields (`Plugin.configurable_fields/1`) from their schema, stored under the step's `plugins` key, and its step defaults (<<step-defaults>>) under New steps in this pipeline; any step plugin may be chosen, Configuration, the pivots and the container plugins left out. The step editors mark the fields a Configuration step may fill with `Plugin.Editor.ByMatch`: a "From Configuration" placeholder, a first choice that leaves the key out (the default itself, picked, is then stored), a note under a required field left empty and a hint under an empty list. The placeholder and the choice name the effective value in brackets, from the editor's `configured` prop: the values the Configuration steps listed below set (`ByMatch.value_text/2`, an editor's `labels:` wording a stored choice), then the default unless one is `certain?`, a step of the edited pipeline at the top of Before, Implementation or After, outside any container (`ConfiguredBy.walk/1`'s fourth element), before a step that is not in On error (`ConfiguredBy.before/2`: On error runs after a failure that may come before it); `ByMatch.title/3` is the field's hover, each value with where it comes from (`ConfiguredByList.configured/3`), left out for a key the step sets itself. Each editor passes `ByMatch.context/3` (its plugin, `configured` and settings) to these, and spreads `ByMatch.field/3` on an input. Under the plugin's own editor, in the card editor (`Editor.StepBodies`) and the flow view's (`FlowStepEditor`), `PipelinesLive.ConfiguredByList` lists the Configuration steps that set the plugin's settings, key by key, with their pipeline's host, its conditions (`FlowGraph.conditions_text/2`) and an edit link (`Pipelines.ConfiguredBy`: enabled Configuration steps outside disabled containers, in enabled pipelines, `step_defaults` and empty values left out). The pipeline being edited comes first, from its draft, and only with the Configuration steps before the step in walk order (`ConfiguredBy.walk/1`, `before/2`), since `Runner.Fill` never fills a step from a later one. For a step on the request head, one in Before with no step before it that works on the request body (`Draft.head_step_ids/1`, `Draft.body_step?/3`), the other pipelines after the edited one in cascade order (`Nesting.order/1`, priority then name) are left out too (`ConfiguredBy.cut/2` with `head?`, the fourth argument of `for_plugin/4`): the request heads run outer to inner, so theirs run once this one is done. A private pipeline and one the edited pipeline calls (`Callers.call_targets/1`: a Call step's `pipeline_id`, a Script's literal `pipeline.call` name), directly or through the pipelines it calls (each entry's `called_by`, worked out by `by_plugin/1` from the stored calls), stay, since a call runs where its step is and the callee's directives merge into the caller's. The card editor cuts at the Priority and Name the form holds (`cascade_place/2`), the flow view at the pipeline as the flow draws it. The editor reads the other pipelines with its call targets (`ConfiguredBy.by_plugin/1`); the flow view reads them when a step of a plugin with configurable fields is opened, again for a step of another pipeline in the flow (`FlowEditing.other_configured_by/3`); both read them again when another pipeline of the tenant is saved or deleted (<<web-open-editors>>). A Configuration step of the edited pipeline that is `certain?` overrides what ran before it, so for the key it sets `for_plugin/4` leaves out the pipeline's earlier own steps and, given the `cut/2` (which always carries the pipeline's `order` and `calls`, with `head?` marking a step on the request head), the pipelines before this one in cascade order, but a private one and one the pipeline calls. `Pipelines.UnfilledSettings` reads the pairs the wrapping pipelines set through `ConfiguredBy.in_lists/1`, and the pipeline's own and a calling pipeline's with a walk of its own over `ConfiguredBy.sets/1` that follows the pipeline's shape (a Choice's branches apart, an Async's inline steps an exchange of their own), so a Configuration step after the step, in another branch or outside its Async does not silence its warning; a calling pipeline counts before each of its steps that call this one in place (not an Async step).
+| Pipeline flow (`/pipelines/:id/flow`) | `PipelinesLive.Flow`, one pipeline's flow as a page: the diagram `PipelinesLive.FlowState` holds and `PipelinesLive.FlowComponents` draws, with edit mode (`FlowEditing`) for a member who may write pipelines and the Tests, Executions and History tabs (`?pipeline_tab=`). `/pipelines/new/flow` is a new pipeline's flow (`FlowState.new_pipeline/4`, seeded by `?from_exchange=`), `?revision=<n>` draws an earlier revision (`FlowState.read_revision/5`), and `?pipeline_layout=` picks the canvas or the editor's Parallel and Text layouts. It is the shareable address of the Workbench's `PipelineFlowItem`, and what the Flow links reach with the Workbench off.
+| API docs (`/pipelines/apis/:id/docs`) | `PipelinesLive.ApiDocsLive`, an API definition's docs (`Components.ApiDocsPanel`) without its editor, for everyone who may read the definition (<<web-api-docs-tab>>); with the Workbench on, its links open `Workbench.ApiDocsItem` instead.
+| Settings (`/settings`) | `SettingsLive`, the signed-in user's own settings, laid out as the tenant page is: a stat line (the user's email, API key count and tenant count) and a grouped side navigation whose entries are `?settings_tab=` ids: `preferences` and `assistant` (`Settings.UserTab`, one page each), `email` and `password` (`Settings.SecurityTab`, one page each; `email` only with `:multi_user`), `api` (`TenantShow.UserApiTab`) and `certificates`. `assistant` shows while `Assistant.Access.offered?/2` holds in the current tenant. The ids `user` and `security`, which older links carry, open Preferences and Password (`SettingsLive.legacy_page/1`); a resolved id replaces the URL's. `Settings.UserTab` saves both its pages on every change (`phx-change`), with a **Saved** note in the card's header instead of a Save button, and builds its fields from `Components.SettingRow`; the email and password forms keep a submit button, since each asks for the current password.
 | Tenant (`/tenants/:id`) | `TenantShowLive`: a header with a line of counts (`Components.StatLine`) and an Actions menu (system settings, export, import, disable and delete), and a grouped side navigation (`Components.SideNav`) whose entries, each a `?tenants_tab=` id, open members, API keys, history, proxy users, reverse sites, caller sign-in, usage plans, certificates of every kind, variables, authorization, storage, notifications, the assistant and the settings pages. The settings pages (`overview`, `settings`, `privacy`, `rate_limits`, `automock`, `performance`, the cards under `storage`, and `display`) are `TenantShow.SettingsTab`, one form per page edited in place: Save writes each changed section through its own `Tenant.update/3`, in the page's order, keeps a failed section's edits and error beside the others' saves, and tells the page how many fields are unsaved (`{:dirty, n}`), so picking another entry asks first in the page's save bar (`Components.SaveBar`, **Keep editing** / **Discard and leave**) and the `UnsavedGuard` hook asks the browser before a reload or another screen.
-| Admin (`/admin`) | `AdminLive`, super-admin only, laid out as the tenant page is: a stat line (tenants, users, pending installation notifications, licence state) and a grouped side navigation of `?admin_tab=` ids (`AdminLive.pages/0`): `tenants`, `users`, `trusted_roots`, `allowed_addresses` (`Admin.AllowedAddressesPage`), `email` (`Admin.EmailPage`), `assistant` (`Admin.AssistantCard`, <<assistant>>), `notifications`, `resource_packages` (`Admin.ResourcePackagesTab`) and `license` (the licensable edition only). `allowed_addresses`, `email` and `assistant` are the old System tab split in three (`AdminLive.system_pages/0`); `allowed_addresses` and `email` show with the `multi_user` feature, `assistant` while the `:assistant` gate is on, which it is on every installation unless the configuration turns it off. Each of them edits in place with `Components.SettingRow` and `Components.SaveBar`, reports its unsaved count to the page (`{:admin_page_dirty, n}`), and the side navigation asks before leaving, as on the tenant page. `?admin_tab=system` opens the first of them shown, and a page id that does not show lands on the first page that does; a resolved id replaces the URL's. A super admin without `super_admin_bypass` is admitted to those three pages alone when `:multi_user` and the `:assistant` gate are on (`AdminLive.system_only_offered?/1`); the top bar's Admin link takes them to their tenant's page, whose header's Actions menu carries the System settings link to them. Without `:multi_user` the one user is the super admin, and the tenant page's Assistant section (`TenantShow.AssistantSection`) renders `Admin.AssistantCard` in place of its own card, passing the tenant: that card is then the one Assistant card, keeps its save bar there, and saves the tenant's `assistant_data_access` too (`AlterneraProxyWeb.Assistant.DataAccess`). `Assistant.Access` ignores a tenant's own switch, backends and default without `:multi_user`.
+| Admin (`/admin`) | `AdminLive`, super-admin only, laid out as the tenant page is: a stat line (tenants, users, pending installation notifications, licence state) and a grouped side navigation of `?admin_tab=` ids (`AdminLive.pages/0`): `tenants`, `users`, `trusted_roots`, `allowed_addresses` (`Admin.AllowedAddressesPage`), `email` (`Admin.EmailPage`), `assistant` (`Admin.AssistantCard`, <<assistant>>), `notifications`, `resource_packages` (`Admin.ResourcePackagesTab`) and `license` (the licensable edition only). `allowed_addresses`, `email` and `assistant` are the system pages (`AdminLive.system_pages/0`); `allowed_addresses` and `email` show with the `multi_user` feature, `assistant` while the `:assistant` gate is on, which it is on every installation unless the configuration turns it off. Each of them edits in place with `Components.SettingRow` and `Components.SaveBar`, reports its unsaved count to the page (`{:admin_page_dirty, n}`), and the side navigation asks before leaving, as on the tenant page. `?admin_tab=system` opens the first of them shown, and a page id that does not show lands on the first page that does; a resolved id replaces the URL's. A super admin without `super_admin_bypass` is admitted to those three pages alone when `:multi_user` and the `:assistant` gate are on (`AdminLive.system_only_offered?/1`); the top bar's Admin link takes them to their tenant's page, whose header's Actions menu carries the System settings link to them. Without `:multi_user` the one user is the super admin, and the tenant page's Assistant section (`TenantShow.AssistantSection`) renders `Admin.AssistantCard` in place of its own card, passing the tenant: that card is then the one Assistant card, keeps its save bar there, and saves the tenant's `assistant_data_access` too (`AlterneraProxyWeb.Assistant.DataAccess`). `Assistant.Access` ignores a tenant's own switch, backends and default without `:multi_user`.
+| User (`/users/:id`) | `UserShowLive`, one user's details and tenant memberships edited in place: confirmation, password reset and set, super admin, disable, delete and each membership's disable. It mounts only for a super admin with `super_admin_bypass` licensed and redirects anyone else to `/`, although the read policy would also admit a tenant admin who shares a tenant, because every action on the page is a super-admin one.
+| Resources (`/resources`, `/resources/:resource`, `/resources/:package/pages/:page`) | `ResourcesLive`, the records of the resources the build's resource packages define, for the current tenant (<<resource-packages>>): the index lists the hosted resources (`Resources.Registry`) by package, `:show` draws a resource's records as a table (`ResourcesLive.Grid`, a `Search.TableLayouts` layout) or a tree (`ResourcesLive.Tree`) with a simple or advanced search (`ResourcesLive.Search`), or the resource's own `screen` LiveComponent, and `:page` a page a package declares. Every read and write goes through `Resources.Records` with `%{tenant_id, actor}`; the write controls show only to `can_write?/2` (the system actor or the tenant administrator role) and every write event checks it and the licence again; an action run on every matching record refuses a search matching more than 5000. On a node that does not serve resources the page reads nothing and refuses every event.
+| Export (`/export`) | `ExportLive`, the tenant's pipelines and tests in pick trees (`Components.PickTree`), recipes, registry schemas, API definitions and settings sections to tick, with what the ticked pipelines need from the environment; a pipeline a ticked one calls comes along, marked, and can be unticked (`ExportLive.Selection`). Download posts the ids to `ExportController.export_selection/2`, and `?select=pipelines`, `tests` or `everything` opens the page with those ticked.
+| User guide (`/docs`, `/docs/:slug`) | `DocsLive`, the compiled user guide (<<web-user-guide>>).
 | Observatory (`/observatory`) | `ObservatoryLive` and its run and compare views.
 | Import, setup, sign-in, password | `ImportLive`, `SetupLive`, `SignInLive`, `ChangePasswordLive`.
 |===
@@ -1269,8 +1275,8 @@ The draft line then offers Read it again (the stored test) or Keep my
 changes (the draft on the stored test, whose Save writes over it;
 `take_stored/4`). A flow tab shown again checks its open test the same
 way. In
-Configuration, which previews live (a separate Preview tab was folded
-into it: an older link's `view=preview` is ignored), the Match box and
+Configuration, which previews live (there is no Preview tab of its own,
+and a link's `view=preview` is ignored), the Match box and
 panel also show the dry
 run's match (`FlowState.dry_match/1`, `Preview`'s `match`): whether it
 held, each part, and `us`, the microseconds the gate took evaluated as
@@ -2177,7 +2183,7 @@ call and count against 20 calls a second, as in an editing session.
 *The licence.* Without `:collaborative_editing` a person's join is refused
 with `{:review_cap, names}` while another user reviews here or in a live
 row of another instance; agents are never counted. The refused page reviews
-alone, outside the session, as it did before sessions existed, with a
+alone, outside the session, with a
 callout naming who reviews; the guarded writes protect both.
 
 *Other instances.* A session with clients upserts their `Editing.Client`
@@ -2271,9 +2277,9 @@ tab's "does the window contain now" check all read the id clock.
 
 `RecordCache` is a shared TTL-bounded ETS cache for the short-lived
 memoisation that render paths need, such as resolving a proxy user's or
-pipeline's name for an expanded row. It replaced per-process dictionary caches
-that grew for the life of a LiveView and were never invalidated, so a
-renamed tenant kept its old name on screen.
+pipeline's name for an expanded row. It is shared and expires its entries
+because a process-dictionary cache grows for the life of a LiveView and is
+never invalidated, so a renamed tenant would keep its old name on screen.
 
 === URL state
 
@@ -2421,7 +2427,23 @@ navigates or patches itself, which would end it; `Workbench.navigate/3`
 asks its hook (`assets/js/hooks/workbench.js`) to move the page behind.
 It mounts with `on_mount {LiveSessionAuth, :default}` and a user check of
 its own, since a LiveView rendered outside the router runs no
-live_session hooks on its connected mount.
+live_session hooks on its connected mount. That check
+(`on_mount(:user, …)`) sets `active?` only for a signed-in user without
+`must_change_password` while the feature is on; an inactive Workbench
+renders a hidden placeholder, subscribes to nothing and never redirects,
+which would move the page it sits on. An active one subscribes to
+`"user_status:<user id>"`: on `:user_disabled` or `:sessions_revoked`
+it releases the named Workbench it shows, drops Scratch's kept tabs,
+closes every tab and pushes `workbench:clear`, on which the hook removes
+the tabs it keeps in sessionStorage, so nothing of the Workbench
+survives the move to sign-in. It also subscribes to the user's assistant
+topic (`ConversationServer.user_topic/1`): on
+`{:assistant_wrote, tenant_id}`, sent after a turn that wrote,
+`refresh_tabs/2` loads again each tab of that tenant that would close
+without asking (no unsaved changes, `Item.request_close/1`) and keeps the
+fresh state when the key is unchanged, so the tab shows the write. A flow
+tab is left alone, since it follows the pipeline's saves itself and holds
+an editing session, and a tab that no longer loads keeps what it showed.
 
 The tabs are plain data (`Workbench.Tabs`): opening a key that is open
 selects it, a new one goes in after the selected tab, closing selects a
@@ -2681,6 +2703,41 @@ A resource package's own Workbench item (`Workbench.ResourceUiItem`, keys
 and answers what it asks of its host from `handle_info/3`; the plugins
 book describes it
 (xref:plugins.adoc#resource-ui-workbench[Workbench items]).
+
+A pipeline trigger's editor (`Workbench.TriggerItem`) follows the same
+pattern under `pipeline-trigger:<tenant id>:<trigger id>`, or
+`pipeline-trigger:<tenant id>:new-schedule` and `:new-source` for a
+trigger not created yet, which takes the saved trigger's key
+(`{:rekey, key}`); either new key may end in `:<pipeline id>`, the
+pipeline already picked, as the flow's Triggers sheet opens it
+(`FlowComponents`). The Pipelines page's Triggers tab
+(`PipelinesLive.TriggersTab`) opens it with `tenant: :key`, and `load/2`
+reads the trigger, the tenant's pipelines and its proxy users as the
+signed-in user. A trigger's kind is fixed (`Trigger.kind/1`): a
+schedule's tab offers its modes, a source trigger's the message source,
+its settings drawn from `Triggers.Source.schema/1`. The tab's state is
+one form of strings merged on every change, so a field the current mode
+hides keeps its value, sent as `{:trigger_item, key, state, effects}`;
+Save writes it as the user and shows each refused field's message under
+the field.
+
+An API example (`Workbench.ExampleItem`) is a tab under
+`example:<tenant id>:<example id>`, or
+`example:<tenant id>:new:<definition id>:<operation>` (the operation
+URL-encoded) for one not created yet, which takes the saved example's
+key (`{:rekey, key}`). The definition's tab opens it from its Examples
+and Drift sub-tabs, a pipeline's API section from its examples, and an
+exchange's **Save as example** (`Components.SaveAsExample`) through
+`ExampleItem.open_from/4`, which finds the definition and operation for
+the recorded request and opens a new example filled in from it, unsaved.
+The tab holds the example's key and its YAML in the `LuaEditor` hook
+(`yaml` language), sent as `{:example_item, key, state, effects}`; Save
+writes with `expected_updated_at`, so a save made elsewhere since is
+refused, and **Try** opens the saved example's Replay tab
+(`"replay:example:<id>"`). An API definition's docs without its editor
+are `Workbench.ApiDocsItem` (`api-docs:<tenant id>:<definition id>`,
+optionally followed by `?operation=<METHOD /path>`), the Workbench twin
+of `PipelinesLive.ApiDocsLive` (<<web-api-docs-tab>>).
 
 A stored JSON Schema's editor (`Workbench.SchemaItem`) follows it under
 `schema:<tenant id>:<schema id>` and `schema:<tenant id>:new:<namespace>`
@@ -3511,8 +3568,8 @@ it turns `true`, so the overlay and the chart cannot disagree.
 
 The hook draws into a shadow root attached to its element, so the page's
 stylesheet never matches the chart's SVG nodes. A seven-day CPU graph is
-tens of thousands of nodes, and matching them against `app.css` was most
-of its draw time. ApexCharts puts its own stylesheet into the root when it
+tens of thousands of nodes, and matching them against `app.css` would be
+most of its draw time. ApexCharts puts its own stylesheet into the root when it
 finds itself in one, and every chart colour is an option rather than a
 page rule, so nothing the chart needs is left outside. The chart div sits
 inside a wrapper div because ApexCharts watches its element's parent for
@@ -4159,6 +4216,7 @@ layout, render the strip themselves. `SignInLive` is in the live session
 of `LiveUserAuth`. Dev and test have no cache manifest, so `static_changed?/1` is
 always false there.
 
+[[web-user-guide]]
 === The user guide
 
 `/docs` and `/docs/:slug` are `DocsLive`, and the pages it shows are
@@ -4173,8 +4231,8 @@ Free edition's unlinking, the search index). The written pages are a
 module of their own because the generators make `UserDocs` depend on most
 of the proxy core, so a core edit recompiles it; rendering the Markdown is
 most of the cost, and a core edit leaves `Written` alone. `UserDocs.Html`
-escapes attribute values as well as text; `Earmark.Transform`, which it
-replaces, did not (CVE-2026-48591). An external
+escapes attribute values as well as text; `Earmark.Transform` does not
+(CVE-2026-48591), so the guide does not render with it. An external
 resource only covers the files that existed when the module compiled, so
 `UserDocs.Written.__mix_recompile__?/0` compares the page list on disk with
 the compiled one and asks for a recompile when a page was added or removed. A
@@ -4249,7 +4307,28 @@ are not files: the generators under
 `AshAi.Info.tools/1` on the MCP domain, the JSON:API routes of the mounted
 domains, `Licensing.features/0` and `Pipelines.StepKinds.shipped/0`, and it goes
 through the same builder,
-so the reference cannot drift from the code. `UserDocs.Omitted` names the
+so the reference cannot drift from the code. Plugins and resource
+packages bring pages of their own, which `UserDocs` adds to the written
+and generated ones before the guide-wide pass.
+`UserDocs.PluginPages.pages/1` takes `StepKinds.documented()` and builds
+the page of each plugin whose `user_doc/0` returns Markdown (declared with
+`use AlterneraProxy.Plugin, docs: "…"`, so a plugin from another Mix
+project is documented the same way), slug `plugin-<id>`; the page must be
+in the Pipeline plugins section, and the plugin's `feature`, written into
+the front matter as `licensed:`, gates it, so a page that names another
+gate raises at compile time. `UserDocs.ResourcePages.pages/1` takes
+`Resources.Registry.domains()` and builds one page per package, slug
+`resource-<package id>`, in the Resource packages section and always
+gated by `resources` (a written page that names `licensed` itself
+raises): the package's written page when its domain declares one
+(`use AlterneraProxy.Resource.Domain, docs: "…"`, read from
+`__resource_package__/0`), else generated front matter, followed by a
+Reference generated from the definitions, an `h3` per resource with its
+fields, lookup key, identities, references, lookup cache, REST routes
+and MCP actions. `UserDocs.resource_path/1` links a resource's screen to
+the first heading of its label on that page; it lives in `UserDocs`,
+not `ResourcePages`, so the compile-time dependency runs one way.
+`UserDocs.Omitted` names the
 tools, tools modules, JSON:API resources and domains, and features the
 generators skip (the unfinished scenario and probe surfaces, and the
 Observatory); it depends on nothing, because the

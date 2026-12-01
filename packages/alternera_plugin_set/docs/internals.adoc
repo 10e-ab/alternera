@@ -17,6 +17,11 @@ header copied into a variable path (a header goes to a whole variable,
 which `header_vars` marks), and refuses a step that has a row on its own
 body and a row writing the query (request) or the response status
 (response), since a body phase runs after those are settled.
+`memory_factor/1` is 14 whatever the settings: measured with
+`Plugin.Provisional.HeapPeak` on 8 MB of JSON objects, a row on a body
+path parses the body at 12 times it, and the runner claims the factor
+times the body before the step runs
+(xref:plugins.adoc#plugin-contract[The plugin contract]).
 
 The schema's roles give the signature (`Plugin.Signature`): `to` is a
 `:target`, `from` a `:location`, `value` and `default` `:template`s,

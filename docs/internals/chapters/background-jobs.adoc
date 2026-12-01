@@ -5,7 +5,8 @@ Work that must happen once per cluster runs in Oban on `ObanRepo`, a
 dedicated repo so the queue polling and job counts stay out of the
 application's own database metrics. Because Oban coordinates through the
 shared database, a cron job runs *once per cluster*, not once per node,
-which is the reason several formerly per-node GenServers became workers.
+which is the reason work that must run once, such as rollups, is a worker
+rather than a per-node GenServer.
 Per-node tickers stay GenServers, because what they measure or maintain
 is one node's: the instance heartbeat, the socket monitor, the metrics
 flush, the H1 pool sweeper, and the `ConnectionCleanupWorker` and

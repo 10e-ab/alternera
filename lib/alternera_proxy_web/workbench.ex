@@ -36,7 +36,8 @@ defmodule AlterneraProxyWeb.Workbench do
   site's editor, `"reverse-site:<tenant id>:<site id>"` or
   `"reverse-site:<tenant id>:new"` (`Workbench.ReverseSiteItem`), and a
   pipeline trigger's editor, `"pipeline-trigger:<tenant id>:<trigger id>"`
-  or `"pipeline-trigger:<tenant id>:new"` (`Workbench.TriggerItem`), and
+  or `"pipeline-trigger:<tenant id>:new-<schedule|source>"`, with
+  `:<pipeline id>` after it when one is picked (`Workbench.TriggerItem`), and
   a stored JSON Schema's editor, `"schema:<tenant id>:<schema id>"` or
   `"schema:<tenant id>:new"` (`Workbench.SchemaItem`), and its history,
   `"schema-history:<tenant id>:<schema id>"` (`Workbench.SchemaHistoryItem`),

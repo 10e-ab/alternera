@@ -21,7 +21,13 @@ body; `init/1` refuses one the direction may not read or write
 request body, whose request line has gone by then. `load/1` skips an
 action `init/1` would refuse and names it, keeping the others at their
 stored places (`indexed`), the places their templates have in the
-signature.
+signature. `memory_factor/1` is 16 when any action is a JSON one (its
+`action` starts with `json_`) and 8 otherwise: measured with
+`Plugin.Provisional.HeapPeak` on 8 MB of JSON objects, actions on the
+bytes (`replace`, `regex_replace`, `append`, `prepend`) peak at 4 to 7
+times the body and a JSON action, which parses the body and encodes it
+again, at 14; the runner claims the factor times the body before the
+step runs (xref:plugins.adoc#plugin-contract[The plugin contract]).
 
 The signature reads `source` (role `:location`) and writes `target` (the
 To list's single-row form, role `:targets`); `signature/2` adds the
