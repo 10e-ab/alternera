@@ -7355,6 +7355,46 @@ same lock, since its rows would go with it and the environment would
 fall back to an older set. `ReleaseApi.activate/2` takes `environment_id` for
 this path, with no release control needed.
 
+`overview/1` answers what each environment runs, in the tenant's order
+(`position`, then `name`) with the default environment last as a column
+keyed `:default` and named "Live": for each, its `source`, the release it
+serves and `items`, pipeline id => revision. The environments and their
+newest activations (`DISTINCT ON (environment_id)`) are read with SQL, for
+the same dependency reason as the foreign key; without the `environments`
+licence only the default column comes back. A `:saves` column holds
+`revision` of every pipeline; a `:releases` one with no activation has
+`follows_default` true and the default column's release and items; the
+default column's release is the `PipelineRelease` with the newest
+`activated_at` under release control, none without.
+
+`promote/3` makes a release live in `promote_target/2`: after the last
+column whose own release it is (not one that only follows the default),
+the first column whose `source` is `:releases` or `:default`, so `:saves`
+environments are skipped and an unreleased release goes to the first that
+takes releases. A named target goes through `activate/4`; the default one
+through `Releases.activate/3`, refused with `:release_control_off` while
+release control is off. With no target it answers `:no_next_environment`.
+`promote_pipeline/4` reads the revision the pipeline runs in the column it
+is promoted from, makes a release of that pipeline alone at that revision
+(`Releases.create/3` with `revisions`, named "Promoted from <environment>"),
+and makes it live in `next_after/2`, the next column that takes releases.
+`been_live_in/1` answers, per release, the environments it has rows in:
+the Releases tab's Roll back in… lists those that serve another release
+now. `ReleaseApi` answers these as `POST …/:id/promote`,
+`POST …/:id/rollback` (`roll_back/4` with `environment_id`,
+`Releases.roll_back/4` without) and `GET …/environments`, and the MCP tools
+`promote_pipeline_release`, `roll_back_pipeline_release` and
+`list_environments` call them.
+
+`AlterneraWeb.EnvironmentPicker` is the header's picker: `LiveUserAuth`
+mounts it on every signed-in page, and with the licence and a tenant that
+has environments it assigns `:current_environment_id` from the
+`environment` URL parameter, an environment id of the tenant or `none` for
+the default environment, and follows it on every `handle_params` through
+an `attach_hook`. Nothing is stored: the parameter travels with the
+navigation links (`nav_query/1`), and it is the monitor HTTP tab's
+Environment filter parameter, so the two are one.
+
 [[schema-registry]]
 ==== The schema registry
 

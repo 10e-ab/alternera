@@ -175,6 +175,10 @@ defmodule AlterneraWeb.TenantShowLiveEnvironmentsTest do
 
       assert html =~ "New Name"
       assert html =~ "Updated description"
+      # The header's environment picker reads the environments again on the
+      # tab's notice to the page, a message after the save's own render.
+      html = render(view)
+      assert view |> element("#environment-picker") |> render() =~ "New Name"
       refute html =~ "Old Name"
     end
   end

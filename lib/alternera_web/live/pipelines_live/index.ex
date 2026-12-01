@@ -59,12 +59,14 @@ defmodule AlterneraWeb.PipelinesLive.Index do
   alias Alternera.Pipelines.Calculations.NeedsRecompile
   alias Alternera.Pipelines.CompilationStatus
   alias Alternera.Pipelines.{CompilationSupervisor, Pipeline, Runtime, Storage}
+  alias Alternera.Pipelines.EnvironmentReleases
   alias Alternera.Pipelines.Flow
   alias Alternera.Pipelines.Node
   alias Alternera.Pipelines.Private
   alias Alternera.Pipelines.SchemaRegistry
   alias Alternera.Pipelines.Step
   alias Alternera.Pipelines.StepKinds
+  alias Alternera.Pipelines.VariableManifest
   alias Alternera.Settings
   alias Alternera.StreamTypes
   alias Alternera.Testing.PipelineTests
@@ -233,6 +235,8 @@ defmodule AlterneraWeb.PipelinesLive.Index do
       |> assign(:enabled_pipelines_count, 0)
       |> assign(:pipeline_drafts, %{})
       |> assign(:pipeline_body_steps, %{})
+      |> assign(:environment_columns, [])
+      |> assign_new(:current_environment_id, fn -> nil end)
       # Filter and pagination assigns
       |> assign(:filters, initial_filters)
       |> assign(:active_filter_count, 0)
@@ -564,8 +568,12 @@ defmodule AlterneraWeb.PipelinesLive.Index do
           _all -> "all"
         end,
       # Hidden, and so ignored, while licensing does not cover environments.
+      # Without its own value it starts from the header picker's
+      # (`EnvironmentPicker`, the `environment` parameter).
       "environment" =>
-        EnvironmentTag.sanitize_filter(Map.get(params, "pipelines_environment", ""))
+        EnvironmentTag.sanitize_filter(
+          Map.get(params, "pipelines_environment") || Map.get(params, "environment", "")
+        )
     }
   end
 
@@ -576,6 +584,62 @@ defmodule AlterneraWeb.PipelinesLive.Index do
   # Only consume the pipeline_executions stream while the Executions tab is visible
   defp release_control?(tenant_id),
     do: Alternera.SettingsCache.get_setting(tenant_id, :release_control, false) == true
+
+  # What each environment runs, for the list's environment columns: with
+  # the licence and an environment besides the default one.
+  defp load_environment_columns(socket, tenant_id) do
+    columns =
+      with true <- EnvironmentTag.licensed?(),
+           {:ok, [_named, _default | _] = columns} <- EnvironmentReleases.overview(tenant_id) do
+        columns
+      else
+        # Unlicensed, no named environment, or a failed read (logged).
+        _none -> []
+      end
+
+    assign(socket, :environment_columns, columns)
+  end
+
+  defp environment_column_id(%{key: :default}), do: "default"
+  defp environment_column_id(%{key: id}), do: id
+
+  defp environment_column_class(column, current) do
+    if environment_column_current?(column, current),
+      do: "hidden md:block w-24 alternera-environment-current",
+      else: "hidden md:block w-24"
+  end
+
+  # The header picker's environment (`EnvironmentPicker`): "none" is the
+  # default one, nil none picked.
+  defp environment_column_current?(%{key: :default}, current), do: current == "none"
+  defp environment_column_current?(%{key: key}, current), do: key == current
+
+  # Where Promote takes a pipeline from this environment: the next one that
+  # takes releases, when it runs another revision there; the default one
+  # only under release control.
+  defp pipeline_promote_target(_columns, _column, _pipeline_id, nil, _release_control), do: nil
+
+  defp pipeline_promote_target(columns, column, pipeline_id, revision, release_control) do
+    case EnvironmentReleases.next_after(columns, column.key) do
+      nil -> nil
+      %{source: :default} when not release_control -> nil
+      next -> if Map.get(next.items, pipeline_id) == revision, do: nil, else: next
+    end
+  end
+
+  defp promote_refused({:missing_variables, missing}),
+    do: "The pipeline was not promoted: it #{VariableManifest.missing_text(missing)}"
+
+  defp promote_refused(:release_control_off),
+    do: "The pipeline was not promoted: Live needs release control on"
+
+  defp promote_refused(:no_next_environment),
+    do: "The pipeline was not promoted: there is no environment after this one"
+
+  defp promote_refused(%Ash.Error.Invalid{} = error),
+    do: "The pipeline was not promoted: " <> Alternera.ErrorMessage.human(error)
+
+  defp promote_refused(_reason), do: "The pipeline was not promoted"
 
   # Whether what is saved is more than everyone gets.
   defp not_released?(%{revision: same, released_revision: same}), do: false
@@ -704,6 +768,35 @@ defmodule AlterneraWeb.PipelinesLive.Index do
   def handle_event("toggle_enabled", %{"pipeline_id" => id}, socket) do
     with_pipeline_write(socket, "toggle_enabled", "enable or disable pipelines", fn ->
       toggle_pipeline_enabled(socket, id)
+    end)
+  end
+
+  # A pipeline's row Promote: the revision environment `from` runs, as a
+  # release of that pipeline alone, made live in the next environment
+  # (`EnvironmentReleases.promote_pipeline/4`). Only an environment the
+  # list shows.
+  def handle_event("promote_pipeline", %{"id" => id, "from" => from}, socket) do
+    with_pipeline_write(socket, "promote_pipeline", "promote pipelines", fn ->
+      %{current_user: user, tenant_id: tenant_id, environment_columns: columns} = socket.assigns
+      key = if from == "default", do: :default, else: from
+
+      with true <- Enum.any?(columns, &(&1.key == key)) || {:error, :environment_not_listed},
+           {:ok, tenant} <- Ash.get(Alternera.Accounts.Tenant, tenant_id, actor: user),
+           {:ok, _release, column} <-
+             EnvironmentReleases.promote_pipeline(tenant, id, key, user) do
+        {:noreply,
+         socket
+         |> notify_success("The pipeline is live in #{column.name}")
+         |> load_pipelines()}
+      else
+        {:error, reason} ->
+          Logger.warning(
+            "PipelinesLive: pipeline #{id} of tenant #{tenant_id} not promoted from " <>
+              "#{inspect(from)}: #{inspect(reason)}"
+          )
+
+          {:noreply, notify_error(socket, promote_refused(reason))}
+      end
     end)
   end
 
@@ -3510,6 +3603,7 @@ defmodule AlterneraWeb.PipelinesLive.Index do
     |> load_drafts()
     |> load_body_steps(paginated_pipelines)
     |> load_test_status(paginated_pipelines)
+    |> load_environment_columns(tenant_id)
     |> stream(:pipelines, expand_rows_for_stream(socket, paginated_pipelines), reset: true)
     |> assign(:page_pipeline_ids, MapSet.new(paginated_pipelines, &to_string(&1.id)))
     |> assign(:current_page, page)

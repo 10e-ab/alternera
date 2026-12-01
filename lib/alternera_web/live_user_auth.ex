@@ -212,6 +212,10 @@ defmodule AlterneraWeb.LiveUserAuth do
     # Save as test on a pipeline execution, wherever one is drawn.
     socket = SaveExecutionTestHook.attach(socket)
 
+    # The header's environment picker: the tab's `?environment=`, checked
+    # against the tenant's environments (licensed only).
+    socket = AlterneraWeb.EnvironmentPicker.mount(socket, params)
+
     {:cont, socket}
   end
 

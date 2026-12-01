@@ -533,6 +533,13 @@
     @apply border-blue-500 text-blue-600 dark:border-blue-500 dark:text-blue-400;
   }
 
+  /* The pipelines list's column of the environment the header picker
+   * chose (`Layouts.environment_picker/1`): a faint blue wash on its header
+   * and cells, as a column, not a status block. */
+  .alternera-environment-current {
+    @apply bg-blue-50/70 dark:bg-blue-400/10;
+  }
+
   /* An on/off switch: `alternera-switch` is the track, `alternera-switch-knob` the knob,
    * its sibling, laid over the track's left end by a `relative` parent. On
    * is a checked checkbox before them (`<.enabled_switch>`, a form field)

@@ -4,6 +4,7 @@
     current_scope={@current_scope}
     current_user={assigns[:current_user]}
     user_tenants={@user_tenants}
+    environment_picker={assigns[:environment_picker]}
     default_tenant_id={@default_tenant_id}
     static_changed?={@static_changed?}
     current_uri={@current_uri}
@@ -610,6 +611,85 @@
                     </span>
                 <% end %>
               </:col>
+              <%!-- One column per environment, in the tenant's order with the
+                 default one (Live) last (`EnvironmentReleases.overview/1`):
+                 the revision it runs, "saved" for one that follows saves.
+                 Only with the environments licence. The header picker's
+                 environment is highlighted. Literal spans: a stream row. --%>
+              <:col
+                :let={pipeline}
+                :for={column <- @environment_columns}
+                label={column.name}
+                class={environment_column_class(column, @current_environment_id)}
+              >
+                <% revision = Map.get(column.items, to_string(pipeline.id)) %>
+                <span
+                  id={"pipeline-env-#{pipeline.id}-#{environment_column_id(column)}"}
+                  class="inline-flex items-center gap-1 text-xs whitespace-nowrap"
+                  data-environment={environment_column_id(column)}
+                >
+                  <span
+                    class="w-2 h-2 rounded-full shrink-0"
+                    style={"background-color: #{column.color || "#6B7280"}"}
+                    aria-hidden="true"
+                  ></span>
+                  <%= cond do %>
+                    <% is_nil(revision) -> %>
+                      <span
+                        class="text-gray-400 dark:text-gray-500"
+                        title="Not in this environment"
+                      >
+                        —
+                      </span>
+                    <% column.source == :saves -> %>
+                      <span
+                        class="text-gray-700 dark:text-gray-200"
+                        title={"Follows saves: revision #{revision}"}
+                      >
+                        saved
+                      </span>
+                    <% revision < pipeline.revision -> %>
+                      <span
+                        class="font-mono text-gray-700 dark:text-gray-200"
+                        title={"Runs revision #{revision}; revision #{pipeline.revision} is saved"}
+                      >
+                        r{revision}
+                      </span>
+                      <span
+                        id={"pipeline-env-lags-#{pipeline.id}-#{environment_column_id(column)}"}
+                        class="alternera-pill alternera-pill-amber"
+                        title={"Revision #{pipeline.revision} is saved, not live here"}
+                      >
+                        behind
+                      </span>
+                    <% true -> %>
+                      <span class="font-mono text-gray-700 dark:text-gray-200">r{revision}</span>
+                  <% end %>
+                  <% next =
+                    pipeline_promote_target(
+                      @environment_columns,
+                      column,
+                      to_string(pipeline.id),
+                      revision,
+                      @release_control
+                    ) %>
+                  <button
+                    :if={@can_write_pipelines and next}
+                    type="button"
+                    id={"pipeline-promote-#{pipeline.id}-#{environment_column_id(column)}"}
+                    phx-click="promote_pipeline"
+                    phx-value-id={pipeline.id}
+                    phx-value-from={environment_column_id(column)}
+                    data-confirm={"#{next.name} gets #{pipeline.name} at revision #{revision}, as a release of this pipeline alone. Promote?"}
+                    data-no-expand
+                    title={"Promote revision #{revision} to #{next.name}"}
+                    aria-label={"Promote #{pipeline.name} revision #{revision} to #{next.name}"}
+                    class="alternera-icon-btn p-0.5"
+                  >
+                    <span class="hero-arrow-right-circle h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </span>
+              </:col>
               <%!-- The latest stored run of its tests and their pending
                  updates (spec 067), in a column of their own: in the name's
                  cell a long name cut them off. --%>
@@ -788,6 +868,7 @@
         current_user={@current_user}
         timezone={@timezone}
         write_access={@pipeline_write_access}
+        current_environment_id={@current_environment_id}
       />
     </div>
 

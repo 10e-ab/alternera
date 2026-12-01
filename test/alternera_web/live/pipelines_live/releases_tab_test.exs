@@ -165,7 +165,96 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
       licence(false)
       {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, name: "Later")
 
-      refute has_element?(open(ctx.conn), "#release-make-live-in-#{ready.id}")
+      view = open(ctx.conn)
+      refute has_element?(view, "#release-make-live-in-#{ready.id}")
+      refute has_element?(view, "#pipelines-releases-environments")
+      refute has_element?(view, "#release-promote-#{ready.id}")
+    end
+
+    test "the strip shows what each environment runs, Live last", ctx do
+      licence(true)
+      {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+      view = open(ctx.conn)
+
+      assert view |> element("#release-environment-#{ctx.qa.id}") |> render() =~ "Follows Live"
+      assert view |> element("#release-environment-default") |> render() =~ "Live"
+
+      assert [_qa, _live] =
+               view
+               |> render()
+               |> LazyHTML.from_fragment()
+               |> LazyHTML.query("#pipelines-releases-environments > li")
+               |> Enum.to_list()
+    end
+
+    test "the list has a column per environment and promotes a pipeline", ctx do
+      licence(true)
+      {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+
+      dev =
+        Alternera.Testing.Environment
+        |> Ash.Changeset.for_create(:create, %{name: "Dev", source: :saves},
+          tenant: ctx.tenant.id
+        )
+        |> Ash.create!(authorize?: false)
+
+      {:ok, _ids} =
+        Alternera.Testing.Environment
+        |> Ash.ActionInput.for_action(:reorder, %{ids: [dev.id, ctx.qa.id]},
+          tenant: ctx.tenant.id
+        )
+        |> Ash.run_action(authorize?: false)
+
+      saved = save_again(ctx, 7)
+      id = saved.id
+      {:ok, view, _html} = live(ctx.conn, "/pipelines?pipelines_view=table")
+
+      assert view |> element("#pipeline-env-#{id}-#{dev.id}") |> render() =~ "saved"
+      assert view |> element("#pipeline-env-#{id}-#{ctx.qa.id}") |> render() =~ "r1"
+      assert has_element?(view, "#pipeline-env-lags-#{id}-#{ctx.qa.id}")
+      assert view |> element("#pipeline-env-#{id}-default") |> render() =~ "r1"
+      # Live runs what QA runs: nothing to promote from QA.
+      refute has_element?(view, "#pipeline-promote-#{id}-#{ctx.qa.id}")
+
+      view |> element("#pipeline-promote-#{id}-#{dev.id}") |> render_click()
+
+      assert view |> element("#pipeline-env-#{id}-#{ctx.qa.id}") |> render() =~ "r2"
+      refute has_element?(view, "#pipeline-env-lags-#{id}-#{ctx.qa.id}")
+      assert has_element?(view, "#pipeline-promote-#{id}-#{ctx.qa.id}")
+    end
+
+    test "the list has no environment columns without the licence", ctx do
+      licence(false)
+      {:ok, view, _html} = live(ctx.conn, "/pipelines?pipelines_view=table")
+      refute has_element?(view, "#pipeline-env-#{ctx.pipeline.id}-default")
+    end
+
+    test "Promote walks a release to QA, then Live; Roll back in… goes back", ctx do
+      licence(true)
+      {:ok, tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+      first = newest(ctx)
+      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, name: "Next")
+      view = open(ctx.conn)
+
+      assert view |> element("#release-promote-#{ready.id}") |> render() =~ "Promote to QA"
+      view |> element("#release-promote-#{ready.id}") |> render_click()
+
+      assert has_element?(view, "#release-live-in-#{ready.id}")
+      assert view |> element("#release-promote-#{ready.id}") |> render() =~ "Promote to Live"
+      view |> element("#release-promote-#{ready.id}") |> render_click()
+
+      assert {:ok, %{activated_at: %DateTime{}}} = Releases.get(tenant.id, ready.id, ctx.user)
+      refute has_element?(view, "#release-promote-#{ready.id}")
+
+      # The first release, made live in QA before, can go back there.
+      {:ok, _} = EnvironmentReleases.activate(tenant.id, first.id, ctx.qa.id, ctx.user)
+      {:ok, _} = EnvironmentReleases.activate(tenant.id, ready.id, ctx.qa.id, ctx.user)
+      view = open(ctx.conn)
+
+      view |> element("#release-roll-back-#{first.id}-#{ctx.qa.id}") |> render_click()
+      assert {:ok, active} = EnvironmentReleases.active(tenant.id, ctx.qa.id)
+      assert active.activation.release_id == first.id
+      refute has_element?(view, "#release-roll-back-in-#{first.id}")
     end
   end
 

@@ -14,11 +14,16 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
   `write_access`. Writes are checked in every `handle_event`, and carry the
   user as the actor for the resources' policies. With the `environments`
   licence, Make live in… puts a ready release live in a named environment
-  that serves releases (`Pipelines.EnvironmentReleases`).
+  that serves releases (`Pipelines.EnvironmentReleases`), the Environments
+  strip shows what each environment runs in the tenant's order (the
+  default one, "Live", last), each release says where it is live, Promote
+  makes it live in the next environment, and Roll back in… goes back to it
+  in one it was live in before.
   """
   use AlterneraWeb, :live_component
 
   import AlterneraWeb.Components.EnabledSwitch, only: [switch_button: 1]
+  import AlterneraWeb.Components.EnvironmentTag, only: [environment_tag: 1]
 
   # A component's own flash reaches the page only with a redirect, so its
   # outcomes are toasts (which also set the flash).
@@ -61,6 +66,9 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
      |> assign(:added, [])
      |> assign(:call_graph, %{})
      |> assign(:environments, [])
+     |> assign(:overview, [])
+     |> assign(:current_environment_id, nil)
+     |> assign(:been_live, %{})
      |> assign(:version, nil)
      |> assign(:version_errors, [])
      |> assign(:refusal, nil)
@@ -109,6 +117,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
       |> assign(:write_access, assigns.write_access)
       |> assign(:can_write, PipelineWriteAccess.granted?(assigns.write_access))
       |> assign(:tenant_id, assigns.tenant_id)
+      |> assign(:current_environment_id, Map.get(assigns, :current_environment_id))
 
     {:ok, if(tenant_changed?, do: load(socket), else: socket)}
   end
@@ -415,6 +424,40 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
         </.alternera_section>
       <% end %>
 
+      <.alternera_section
+        :if={@overview != []}
+        title="Environments"
+        description="What each environment runs now, in the order Promote follows."
+      >
+        <:action><.help_link topic={:environment_promotion} /></:action>
+        <ol id="pipelines-releases-environments" class="flex flex-wrap items-stretch gap-2 text-sm">
+          <li
+            :for={column <- @overview}
+            id={"release-environment-#{column_id(column)}"}
+            class={[
+              "alternera-card px-3 py-2 min-w-40",
+              picked?(column, @current_environment_id) && "alternera-environment-current"
+            ]}
+            aria-current={picked?(column, @current_environment_id) && "true"}
+          >
+            <div class="flex items-center justify-between gap-2">
+              <.environment_tag environment={%{name: column.name, color: column.color}} />
+              <.alternera_badge
+                :if={picked?(column, @current_environment_id)}
+                id="release-environment-picked"
+                color="blue"
+                title="The environment the header's picker has chosen"
+              >
+                Picked
+              </.alternera_badge>
+            </div>
+            <div class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+              {column_runs(column)}
+            </div>
+          </li>
+        </ol>
+      </.alternera_section>
+
       <.alternera_section :if={@releases != []} title="Releases">
         <table class="alternera-table alternera-table-plain text-sm">
           <thead>
@@ -452,6 +495,18 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
                   class="text-xs text-gray-500 dark:text-gray-300"
                 >
                   APIs: {api_versions_text(release, @api_names)}
+                </div>
+                <% live_in = EnvironmentReleases.live_in(@overview, release.id) %>
+                <div
+                  :if={live_in != []}
+                  id={"release-live-in-#{release.id}"}
+                  class="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-gray-500 dark:text-gray-300"
+                >
+                  Live in
+                  <.environment_tag
+                    :for={column <- live_in}
+                    environment={%{name: column.name, color: column.color}}
+                  />
                 </div>
               </td>
               <td id={"release-status-#{release.id}"}>
@@ -522,6 +577,45 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
                     Activate
                   </button>
                 <% end %>
+                <% target = promote_target(@overview, release, @tenant) %>
+                <button
+                  :if={@can_write and target}
+                  type="button"
+                  id={"release-promote-#{release.id}"}
+                  phx-click="promote"
+                  phx-value-id={release.id}
+                  phx-target={@myself}
+                  data-confirm={promote_confirm(release, target, @variable_checks)}
+                  class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+                >
+                  Promote to {target.name}
+                </button>
+                <% back_in = roll_back_environments(@overview, @been_live, release) %>
+                <.actions_menu
+                  :if={@can_write and back_in != []}
+                  id={"release-roll-back-in-#{release.id}"}
+                  palette_scope={Releases.label(release)}
+                  class="relative inline-block"
+                  trigger_class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+                  fixed
+                >
+                  <:trigger>Roll back in…</:trigger>
+                  <:group>
+                    <button
+                      :for={column <- back_in}
+                      type="button"
+                      id={"release-roll-back-#{release.id}-#{column.key}"}
+                      phx-click="roll_back_in"
+                      phx-value-id={release.id}
+                      phx-value-environment={column.key}
+                      phx-target={@myself}
+                      data-confirm={"#{column.name} goes back to #{ref(release)}'s pipelines as they were when it was live there. Roll back?"}
+                      class="alternera-menu-item"
+                    >
+                      {column.name}
+                    </button>
+                  </:group>
+                </.actions_menu>
                 <.actions_menu
                   :if={status(release, @current_id) == :ready and @can_write and @environments != []}
                   id={"release-make-live-in-#{release.id}"}
@@ -893,6 +987,56 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
     end)
   end
 
+  def handle_event("promote", %{"id" => id}, socket) do
+    with_write(socket, "promote a release", fn socket ->
+      %{tenant: tenant, current_user: user} = socket.assigns
+
+      case EnvironmentReleases.promote(tenant, id, user) do
+        {:ok, column} ->
+          socket |> notify_success("The release is live in #{column.name}") |> load()
+
+        {:error, reason} ->
+          Logger.warning("Release #{id} of tenant #{tenant.id} not promoted: #{inspect(reason)}")
+          socket |> refresh_check(id) |> notify_error(promote_refused(reason))
+      end
+    end)
+  end
+
+  # Only an environment the menu lists: one that takes releases, as read
+  # at the last load; `roll_back/4` refuses one the release was never
+  # live in.
+  def handle_event("roll_back_in", %{"id" => id, "environment" => environment_id}, socket) do
+    with_write(socket, "roll back a release in an environment", fn socket ->
+      %{tenant_id: tenant_id, current_user: user, environments: environments} = socket.assigns
+
+      if Enum.any?(environments, &(&1.id == environment_id)) do
+        name = environment_name(environments, environment_id)
+
+        case EnvironmentReleases.roll_back(tenant_id, id, environment_id, user) do
+          {:ok, _activation} ->
+            socket |> notify_success("#{name} is back on the release") |> load()
+
+          {:error, reason} ->
+            Logger.warning(
+              "Release #{id} not rolled back in environment #{environment_id}: #{inspect(reason)}"
+            )
+
+            notify_error(
+              socket,
+              "#{name} could not go back to the release: #{reason_text(reason)}"
+            )
+        end
+      else
+        Logger.warning(
+          "Refused to roll release #{id} back in environment #{inspect(environment_id)} of " <>
+            "tenant #{tenant_id}: not one that takes releases (user #{user && user.id})"
+        )
+
+        notify_error(socket, "That environment does not take releases")
+      end
+    end)
+  end
+
   def handle_event("export", %{"id" => id}, socket) do
     %{tenant_id: tenant_id, current_user: user} = socket.assigns
     scope = MaskingAccess.scope(user, tenant_id)
@@ -951,6 +1095,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
     |> assign_releases(list_or_empty(Releases.list(tenant_id, user)))
     |> assign_version_suggestion()
     |> assign(:environments, release_environments(tenant_id, user))
+    |> assign_overview(tenant_id)
     |> assign(:workbench?, Workbench.enabled?())
     |> assign_api_overview(tenant_id)
     |> assign_draft_links(tenant, unreleased)
@@ -1114,6 +1259,91 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
         notify_error(socket, "The release could not be made live in #{name}")
     end
   end
+
+  # What each environment runs, with the `environments` licence and an
+  # environment besides the default one; and where each release was live.
+  defp assign_overview(socket, tenant_id) do
+    with true <- Licensing.feature_enabled?(:environments),
+         {:ok, [_named, _default | _] = columns} <- EnvironmentReleases.overview(tenant_id),
+         {:ok, been_live} <- EnvironmentReleases.been_live_in(tenant_id) do
+      socket |> assign(:overview, columns) |> assign(:been_live, been_live)
+    else
+      # Unlicensed, no named environment, or a failed read (logged).
+      _none -> socket |> assign(:overview, []) |> assign(:been_live, %{})
+    end
+  end
+
+  # The header picker's environment (`EnvironmentPicker`): "none" is the
+  # default one.
+  defp picked?(%{key: :default}, current), do: current == "none"
+  defp picked?(%{key: key}, current), do: key == current
+
+  defp column_id(%{key: :default}), do: "default"
+  defp column_id(%{key: id}), do: id
+
+  defp column_runs(%{source: :saves}), do: "Follows saves"
+  defp column_runs(%{follows_default: true}), do: "Follows Live"
+  defp column_runs(%{source: :default, release: nil}), do: "Saved pipelines"
+  defp column_runs(%{release: nil}), do: "—"
+  defp column_runs(%{release: release}), do: String.capitalize(ref(release))
+
+  # Promote's environment, while the release is ready or live somewhere;
+  # the default one only under release control.  defp promote_target([], _release, _tenant), do: nil
+
+  # An earlier release live nowhere is not offered: rolling back is how to
+  # go back to it.
+  defp promote_target(overview, release, tenant) do
+    live? = EnvironmentReleases.live_in(overview, release.id) != []
+
+    case EnvironmentReleases.promote_target(overview, release.id) do
+      _target when not is_nil(release.activated_at) and not live? -> nil
+      %{source: :default} when not tenant.release_control -> nil
+      target -> target
+    end
+  end
+
+  defp promote_confirm(release, target, checks) do
+    base = "#{target.name} gets #{ref(release)}'s pipelines."
+
+    case missing_count(checks, release) do
+      0 -> base <> " Promote?"
+      n -> base <> " " <> needs_text(n) <> " not defined yet, so it may be refused. Promote?"
+    end
+  end
+
+  # The environments that take releases that the release was live in
+  # before and that serve another now.
+  defp roll_back_environments([], _been_live, _release), do: []
+
+  defp roll_back_environments(overview, been_live, release) do
+    was = Map.get(been_live, release.id, MapSet.new())
+
+    Enum.filter(overview, fn column ->
+      column.source == :releases and MapSet.member?(was, column.key) and
+        not ((column.release && column.release.id == release.id) and not column.follows_default)
+    end)
+  end
+
+  defp promote_refused({:missing_variables, missing}),
+    do: "The release #{VariableManifest.missing_text(missing)}"
+
+  defp promote_refused(reason), do: "The release could not be promoted: #{reason_text(reason)}"
+
+  defp reason_text(:no_next_environment), do: "it is live in the last environment"
+  defp reason_text(:release_control_off), do: "Live needs release control on"
+  defp reason_text(:never_active_here), do: "it was never live there"
+  defp reason_text(:not_releases), do: "the environment follows saves"
+  defp reason_text({:missing_variables, missing}), do: VariableManifest.missing_text(missing)
+  defp reason_text({:trigger_kinds, clashes}), do: Transfer.clash_text(clashes)
+
+  defp reason_text(%Ash.Error.Invalid{} = error) do
+    case refusal_messages(error) do
+      {_version, nil} -> "it was refused"
+      {_version, message} -> message
+    end
+  end
+
+  defp reason_text(_logged), do: "see the error log"
 
   defp made_live_refused(name, nil), do: "The release could not be made live in #{name}"
 

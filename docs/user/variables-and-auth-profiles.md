@@ -110,7 +110,10 @@ environment, other environments, triggers and the release's state on
 the Releases tab stay as they were. It needs no release control, any
 release can go live in any environment, and the tenant's missing
 variables refuse it as they refuse Activate. Such a release cannot be
-deleted afterwards. A pipeline's Call steps
+deleted afterwards. **Roll back in…** on a release, or `POST
+…/pipeline-releases/:id/rollback` with an `environment_id`, takes an
+environment back to a release that was live in it before, with the
+pipelines and API versions it served then. A pipeline's Call steps
 find the called pipeline in the same environment's set, and its API
 definitions, schemas and examples are those the release pinned. A run
 from a schedule or a queue consumer still runs what a request in no
@@ -144,6 +147,42 @@ so no environment's settings apply, and none is created, changed or
 set on a proxy user or site; deleting one, or clearing a proxy user's or
 site's, still works. The environments and their variables are kept and come back with
 the licence.
+
+### Promoting through the environments [pro]
+
+The order of the environments is the order a release moves through
+them, and the default environment, the one a request in no environment
+runs in, comes after all of them as **Live**. **Promote to …** on a
+release on the [**Releases**](app:/pipelines?pipelines_tab=releases) tab
+makes it live in the next environment after the furthest one it is live
+in: a ready release goes to the first environment that takes releases,
+one live in QA to the environment after QA, and from the last one to
+Live, which is the same as **Activate** and needs release control on.
+Environments that follow saves are skipped, since no release goes live
+in them. The tab's **Environments** strip shows what each one runs now,
+in that order, and each release says where it is live.
+
+On the [**Pipelines**](app:/pipelines) list each
+environment has a column, Live last, with the revision of the pipeline
+it runs: **saved** for one that follows saves, **—** for one that does
+not have the pipeline, and **behind** where a newer revision is saved.
+The arrow beside a revision promotes that pipeline alone: it makes a
+release of the pipeline at that revision, named after the environment it
+came from, and makes it live in the next environment, so a fix tried in
+Dev reaches QA without releasing the rest. Through the
+[API](api.md#pipelines), `POST …/pipeline-releases/:id/promote`
+does the same as the release's button, and `GET
+…/pipeline-releases/environments` lists what each environment runs.
+
+The header's environment picker chooses the environment a browser tab
+looks at, beside the tenant switcher: an environment, **Live** for the
+default one, or **Any environment**. It is the `environment` parameter
+of the page's address, so each tab keeps its own and a link carries it,
+and it is the [**HTTP**](app:/monitor?monitor_tab=http) tab's
+**Environment** filter. The Executions tab's **Environment** filter
+starts from it, the Pipelines list shades its column and the Releases
+tab marks it **Picked**. An environment that follows saves is marked
+**saves** in the picker.
 
 ### Global and environment variables
 

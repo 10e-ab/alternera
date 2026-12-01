@@ -5027,7 +5027,11 @@ its proxy user, else its reverse site, so a tester's proxy user or a
 second hostname for the site reaches it.
 [Replay](replay.md#replaying-from-a-pipeline) picks the environment for
 its one request. A release made live in an environment cannot be
-deleted.
+deleted. **Promote to …** moves a release on to the next environment in
+the tenant's order, Live last, and **Roll back in…** takes an
+environment back to a release it ran before; the **Environments** strip
+above the list shows what each one runs
+([Promoting through the environments](variables-and-auth-profiles.md#promoting-through-the-environments)).
 
 A request in a named environment runs its pipelines interpreted, so it
 is slower than live traffic on a compiled tenant. It shares the tenant's

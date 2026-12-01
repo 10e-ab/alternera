@@ -3,8 +3,9 @@
 Design note, 2026-11-29. Status: agreed in discussion; steps 1 and 2 built
 (5e6030230), step 3a (variables per environment) built (7f195356d), 3b
 (settings) built (2495b1fbd), 4a (releases per environment) built
-(c202070e3), 4b (preview gives way to environments) built and
-uncommitted, 4c–4e and 5 not started. Read against `main` at 481577e2b.
+(c202070e3), 4b (preview gives way to environments) built (e52f0cd6c),
+4c (promotion, the overview, the list's columns and the header picker)
+built and uncommitted, 4d–4e and 5 not started. Read against `main` at 481577e2b.
 
 ## The problem
 
