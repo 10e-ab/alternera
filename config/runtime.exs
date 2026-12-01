@@ -25,6 +25,20 @@ env_int_or = fn env_var, default ->
   end
 end
 
+# An integer that may not be below `min`: a wait of 0 or less would not wait.
+env_int_min = fn env_var, min ->
+  case env_int.(env_var) do
+    nil ->
+      nil
+
+    val when val >= min ->
+      val
+
+    val ->
+      raise ArgumentError, "expected #{env_var} to be at least #{min}, got: #{val}"
+  end
+end
+
 env_float = fn env_var ->
   case System.get_env(env_var) do
     nil ->
@@ -677,7 +691,9 @@ if inbound_overrides != [], do: config(:alternera_proxy, :inbound, inbound_overr
 # ALTERNERA_PROXY_OUTBOUND_RESPONSE_TIMEOUT_MS: Wait for upstream server to respond
 outbound_overrides =
   [
-    if(val = env_int.("ALTERNERA_PROXY_OUTBOUND_HTTP1_POOL_TIMEOUT_MS"),
+    # The least a tenant's own `http1_pool_timeout_ms` may be: this value is
+    # the checkout wait of every tenant that sets none.
+    if(val = env_int_min.("ALTERNERA_PROXY_OUTBOUND_HTTP1_POOL_TIMEOUT_MS", 100),
       do: {:http1_pool_timeout_ms, val}
     ),
     if(val = env_int.("ALTERNERA_PROXY_OUTBOUND_HTTP1_IDLE_TIMEOUT_MS"),

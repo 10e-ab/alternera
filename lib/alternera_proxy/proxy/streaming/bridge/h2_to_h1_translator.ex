@@ -178,10 +178,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   defp run_transaction(pool_pid, scheme, opts, fun) do
     tenant_id = Keyword.get(opts, :tenant_id)
 
-    # Honor the tenant's `http1_pool_timeout_ms` for the bridge pool checkout,
-    # mirroring `H1PoolForwarder.tenant_pool_checkout_timeout_ms/1`. Without it
-    # the bridge always used `H1ConnectionPool`'s hardcoded 5s default, ignoring
-    # a tenant that tuned the checkout wait (the H1→H1 path already threads it).
+    # The wait `H1PoolForwarder` uses: the tenant's, else the installation's.
     checkout_timeout = checkout_timeout_from(opts)
 
     reacquire = fn ->
@@ -249,17 +246,20 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   # Single source of truth for the `H1ConnectionPool.acquire` options so the
   # initial checkout (`start/4`) and the `:noproc` re-acquire stay in lockstep
   # as new acquire options are added.
-  # Per-tenant H1 pool checkout timeout (`http1_pool_timeout_ms`). A tenant
-  # that sets none gets 5s here; the H1→H1
-  # `H1PoolForwarder.tenant_pool_checkout_timeout_ms/1` falls back to the
-  # global default instead (`Settings.get_pool_setting/2`, config
-  # `outbound_http1_pool_timeout_ms`, 30s). Read from the same
-  # `SettingsCache` map `acquire_opts_from/1` uses for the pool size.
-  defp checkout_timeout_from(opts) do
-    case AlterneraProxy.SettingsCache.get_settings(Keyword.get(opts, :tenant_id)) do
-      %{http1_pool_timeout_ms: ms} when is_integer(ms) and ms > 0 -> ms
-      _ -> 5_000
-    end
+  # The H1 pool checkout wait: the tenant's `http1_pool_timeout_ms`, and for
+  # a tenant that sets none the installation's default
+  # (`Settings.get_pool_setting/2`: `ALTERNERA_PROXY_OUTBOUND_HTTP1_POOL_TIMEOUT_MS`,
+  # else config `outbound_http1_pool_timeout_ms`), which is the wait
+  # `H1PoolForwarder` uses and the one the tenant's settings page shows. The
+  # default is sized for this path: many multiplexed streams wait for few
+  # HTTP/1.1 connections.
+  @doc false
+  @spec checkout_timeout_from(keyword()) :: pos_integer()
+  def checkout_timeout_from(opts) do
+    AlterneraProxy.Settings.get_pool_setting(
+      Keyword.get(opts, :tenant_id),
+      :http1_pool_timeout_ms
+    )
   end
 
   defp acquire_opts_from(opts) do

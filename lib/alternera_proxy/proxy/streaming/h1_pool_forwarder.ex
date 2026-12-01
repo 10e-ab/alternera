@@ -8732,8 +8732,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     H1ConnectionPool.transaction(
       pool,
       fn %H1Connection{} = conn -> do_proxy_exchange(state, conn, parsed) end,
-      # Honor the tenant's `http1_pool_timeout_ms` for the worker checkout
-      # (was always the 5s default).
+      # The tenant's `http1_pool_timeout_ms`, else the installation's.
       tenant_pool_checkout_timeout_ms(state.tenant_id),
       # The pool can be torn down between `acquire/5` and the checkout
       # (`stop_tenant/1` on a settings save); the pool re-acquires once
@@ -11521,17 +11520,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  # Per-tenant H1 pool checkout timeout (`http1_pool_timeout_ms`); 5s default.
-  defp tenant_pool_checkout_timeout_ms(nil), do: 5_000
-
-  defp tenant_pool_checkout_timeout_ms(tenant_id) do
-    case AlterneraProxy.Settings.get_pool_setting(tenant_id, :http1_pool_timeout_ms) do
-      ms when is_integer(ms) and ms > 0 -> ms
-      _ -> 5_000
-    end
-  rescue
-    _ -> 5_000
-  end
+  # The H1 pool checkout wait: the tenant's `http1_pool_timeout_ms`, else the
+  # installation's default (`Settings.get_pool_setting/2`), as the H2→H1
+  # bridge reads it (`H2ToH1Translator.checkout_timeout_from/1`).
+  defp tenant_pool_checkout_timeout_ms(tenant_id),
+    do: AlterneraProxy.Settings.get_pool_setting(tenant_id, :http1_pool_timeout_ms)
 
   # Resolve the tenant's `read_timeout_ms` once (at init). Falls back to the
   # 30s default when unset or on any lookup error.

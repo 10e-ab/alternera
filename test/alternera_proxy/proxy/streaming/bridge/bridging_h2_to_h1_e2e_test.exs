@@ -1211,4 +1211,97 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
       assert_receive {:codec_done, {:ok, _summary}}, 5_000
     end
   end
+
+  defmodule SlowPlug do
+    @behaviour Plug
+
+    @impl Plug
+    def init(opts), do: opts
+
+    @impl Plug
+    def call(conn, _opts) do
+      Process.sleep(4_000)
+      Plug.Conn.send_resp(conn, 200, "slow")
+    end
+  end
+
+  describe "a stream waiting for a pool worker" do
+    # The translator sends the codec nothing while it waits for a worker, so
+    # an idle timeout shorter than the checkout wait would close the
+    # connection before the stream had its answer.
+    test "keeps its quiet connection open until the checkout answers 503" do
+      Process.flag(:trap_exit, true)
+      {bandit_sup, upstream_port} = start_bandit_with(SlowPlug)
+
+      on_exit(fn ->
+        if Process.alive?(bandit_sup) do
+          try do
+            Supervisor.stop(bandit_sup, :normal, 1_000)
+          catch
+            :exit, _ -> :ok
+          end
+        end
+      end)
+
+      # HTTP/1.1 upstreams only, so the stream takes the bridge.
+      {:ok, tenant} =
+        AlterneraProxy.TestHelpers.create_tenant(%{
+          allowed_outbound_protocols: [:http1, :https1]
+        })
+        |> Ash.Changeset.for_update(:update_pool_settings, %{
+          streaming_h1_pool_size: 1,
+          http1_pool_timeout_ms: 1_500
+        })
+        |> Ash.update(authorize?: false)
+
+      AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+
+      request = fn sock, path ->
+        {:ok, block, _} =
+          H2HpackCodecPair.encode(H2HpackCodecPair.new(4096, 4096), [
+            {":method", "GET"},
+            {":scheme", "http"},
+            {":authority", "127.0.0.1:#{upstream_port}"},
+            {":path", path}
+          ])
+
+        :ok = :gen_tcp.send(sock, encode_frame(0x1, 0x1 ||| 0x4, 1, block))
+      end
+
+      # The first connection's request holds the pool's one worker.
+      {holder_sock, _holder_pid, _holder_ps, _} =
+        setup_codec_connection(upstream_port,
+          tenant_id: tenant.id,
+          client_ip: "127.0.0.1",
+          upstream_scheme: :http,
+          idle_timeout_ms: 10_000
+        )
+
+      request.(holder_sock, "/holds-the-worker")
+      Process.sleep(200)
+
+      # The second waits 1.5 s for a worker on a connection that idles out
+      # after 400 ms without a message.
+      {test_sock, _codec_pid, ps, _} =
+        setup_codec_connection(upstream_port,
+          tenant_id: tenant.id,
+          client_ip: "127.0.0.1",
+          upstream_scheme: :http,
+          idle_timeout_ms: 400
+        )
+
+      request.(test_sock, "/waits")
+
+      {{:headers, 1, _end?, true, response_block}, _ps} = recv_content_frame(test_sock, ps)
+
+      {:ok, decoded, _} =
+        H2HpackCodecPair.decode(H2HpackCodecPair.new(4096, 4096), response_block)
+
+      assert {":status", "503"} in decoded
+      assert Enum.any?(decoded, fn {k, _v} -> k == "retry-after" end)
+
+      :gen_tcp.close(test_sock)
+      :gen_tcp.close(holder_sock)
+    end
+  end
 end

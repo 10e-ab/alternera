@@ -1039,20 +1039,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
           {:cont, state}
         end
     after
-      state.idle_timeout_ms ->
-        # A delayed mock, a pipeline decision or a response-side phase in
-        # its task sends nothing while it waits, and the client is owed its
-        # answer; `mock_execution_bound_ms/1` and the decision bound
-        # (`PhaseTask.bound_ms/0`) bound the wait.
-        if tasks_pending?(state) do
-          {:cont, state}
-        else
-          Logger.warning(
-            "[H2HolderCodec] idle timeout — no traffic for #{state.idle_timeout_ms}ms"
-          )
-
-          {:cont, close(state, :idle_timeout)}
-        end
+      state.idle_timeout_ms -> {:cont, idle(state)}
     end
   catch
     kind, reason ->
@@ -1065,6 +1052,23 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       )
 
       {:halt, {:exit, state, {kind, reason}}}
+  end
+
+  # A delayed mock, a pipeline decision or a response-side phase in its task
+  # sends nothing while it waits, and the client is owed its answer;
+  # `mock_execution_bound_ms/1` and the decision bound (`PhaseTask.bound_ms/0`)
+  # bound the wait. So does a bridged stream whose translator waits for a pool
+  # worker, dials or waits for the upstream's head: the checkout wait, the
+  # connect timeout and the read timeout bound it, and each ends in an answer.
+  # A bridged client that stalls mid-body is the translator's `BodyRateFloor`
+  # business (408), not this timeout's.
+  defp idle(state) do
+    if tasks_pending?(state) or bridge_head_pending?(state) do
+      state
+    else
+      Logger.warning("[H2HolderCodec] idle timeout — no traffic for #{state.idle_timeout_ms}ms")
+      close(state, :idle_timeout)
+    end
   end
 
   defp close(state, reason) do
@@ -2305,6 +2309,18 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # A decision, a mock or a response-side phase in a task of its own.
   defp tasks_pending?(state),
     do: map_size(state.decision_monitors) > 0 or map_size(state.phase_monitors) > 0
+
+  # A stream bridged to an HTTP/1.1 upstream that has no response head yet.
+  # Its translator sends this process nothing until then.
+  defp bridge_head_pending?(state) do
+    Enum.any?(state.streams, fn
+      {_sid, %{bridge_translator: translator} = entry} when not is_nil(translator) ->
+        not Map.get(entry, :head_sent?, false)
+
+      _other ->
+        false
+    end)
+  end
 
   defp awaiting_mocks(state) do
     Enum.count(state.streams, fn
