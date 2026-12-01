@@ -1060,6 +1060,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # bound the wait. So does a bridged stream whose translator waits for a pool
   # worker, dials or waits for the upstream's head: the checkout wait, the
   # connect timeout and the read timeout bound it, and each ends in an answer.
+  # A bridged client that stalls mid-body is the translator's `BodyRateFloor`
+  # business (408), not this timeout's.
   defp idle(state) do
     if tasks_pending?(state) or bridge_head_pending?(state) do
       state
