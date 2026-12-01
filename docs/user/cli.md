@@ -182,6 +182,7 @@ tenants:
       - {email: ops@example.com, role: tenant_admin}
     environments:
       - name: staging
+        settings: {error_detail: full, timeout_ms: 60000}
         variables:
           - {key: API_URL, value: https://staging.example.com}
           - {key: TOKEN, secret: true, from_env: STAGING_TOKEN}
@@ -204,7 +205,11 @@ and asks; `--dry-run` stops there. A secret takes its value from
 `from_env`, `from_file` or `value`, and keeps the stored one when it
 has none; where the tenant stores none (a new tenant, a new secret) the
 plan refuses it. Environments are created in the order they are
-listed, after those the tenant has; one it has keeps its place. Sites and
+listed, after those the tenant has; one it has keeps its place. An
+environment's `settings` are its
+[setting overrides](variables-and-auth-profiles.md#environments), keyed
+as on a Configuration step; stated, they replace the environment's
+whole set. Sites and
 proxy users are written in the fields an export writes them in.
 
 A record is written in the fields the file states; a field it leaves

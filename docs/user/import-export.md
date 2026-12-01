@@ -355,7 +355,9 @@ travels without its value**, and a **proxy user without its
 credentials**: no username, password, API key or client certificate.
 An environment carries its place in the source tenant's order: the
 import creates new environments in that order, after the target's own,
-and an environment the target already has keeps its place.
+and an environment the target already has keeps its place. It carries
+its [settings](variables-and-auth-profiles.md#environments) too, and an
+update replaces the target environment's with them.
 
 It also carries the records of every [resource](resources.md) the
 build hosts, one JSON file per resource, `resources/finance.currency.json`

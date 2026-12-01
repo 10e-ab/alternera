@@ -8,8 +8,9 @@ defmodule Alternera.ExportImport.TenantResources do
   Every reference travels by name, never by id, since ids mean nothing in
   another tenant or install:
 
-    * an **environment** is `name`, `description`, `color` and `position`,
-      its place in the exporting tenant's order. The import creates new
+    * an **environment** is `name`, `description`, `color`, `settings`
+      (its setting overrides, `{}` for none) and `position`, its place in
+      the exporting tenant's order. The import creates new
       environments in that order, after the ones the target has; an
       environment the target already holds keeps its place there, so
       `position` is never compared nor written.
@@ -69,6 +70,7 @@ defmodule Alternera.ExportImport.TenantResources do
   alias Alternera.HostPattern
   alias Alternera.Proxy.ReverseSite
   alias Alternera.SSL.ServerCertificate
+  alias Alternera.Testing.Changes.NormalizeEnvironmentSettings
   alias Alternera.Testing.Environment
   alias Alternera.Testing.Variable
 
@@ -165,7 +167,8 @@ defmodule Alternera.ExportImport.TenantResources do
       "name" => env.name,
       "description" => env.description,
       "color" => env.color,
-      "position" => env.position
+      "position" => env.position,
+      "settings" => env.settings || %{}
     }
     |> compact()
   end
@@ -517,10 +520,25 @@ defmodule Alternera.ExportImport.TenantResources do
         _ -> {1, 0}
       end
     end)
-    |> Enum.map(&Map.delete(&1, "position"))
+    |> Enum.map(&(&1 |> Map.delete("position") |> canonical_settings()))
   end
 
   defp in_file_order(entries, _group), do: entries
+
+  # An environment's settings as the environment stores them
+  # (`NormalizeEnvironmentSettings.read/1`), so a file that spells a value
+  # another way (`"60000"`, `safe_methods`, a `default` entry) compares
+  # equal to what its last import stored. Settings with an unknown key or
+  # a value that cannot be read stay as written: the write refuses them,
+  # naming each.
+  defp canonical_settings(%{"settings" => settings} = doc) when is_map(settings) do
+    case NormalizeEnvironmentSettings.read(settings) do
+      {:ok, stored} -> Map.put(doc, "settings", stored)
+      {:error, _message} -> doc
+    end
+  end
+
+  defp canonical_settings(doc), do: doc
 
   defp plan_entry(acc, group, doc, existing, refs, mode, secrets, name) do
     supplied = Map.get(secrets, name)
@@ -712,7 +730,11 @@ defmodule Alternera.ExportImport.TenantResources do
 
   defp attrs(:environments, doc, _existing, _refs, _supplied) do
     attrs =
-      stated(%{name: doc["name"]}, doc, description: doc["description"], color: doc["color"])
+      stated(%{name: doc["name"]}, doc,
+        description: doc["description"],
+        color: doc["color"],
+        settings: doc["settings"]
+      )
 
     {:ok, attrs, []}
   end

@@ -3729,7 +3729,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       {:ok, {:head, decision}} -> handle_pipeline_decision(state, parsed, decision)
       {:ok, :read_body} -> {:read_body, parsed}
       {:failed, tracked} -> {:unchanged, put_engine_outcome(parsed, tracked, [])}
-      :error -> {:unchanged, parsed}
+      :error -> decision_errored(parsed, pipeline_request)
     end
   rescue
     e -> engine_error(parsed, e, __STACKTRACE__)
@@ -3748,11 +3748,18 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
          end) do
       {:ok, decision} -> handle_pipeline_decision(state, parsed, decision)
       {:failed, tracked} -> {:unchanged, put_engine_outcome(parsed, tracked, [])}
-      :error -> {:unchanged, parsed}
+      :error -> decision_errored(parsed, pipeline_request)
     end
   rescue
     e -> engine_error(parsed, e, __STACKTRACE__)
   end
+
+  # A decision that raised: the request goes on as if no pipeline matched,
+  # under the settings of the environment it runs in.
+  defp decision_errored(parsed, pipeline_request),
+    do:
+      {:unchanged,
+       put_engine_outcome(parsed, PipelineHook.decision_errored(pipeline_request), [])}
 
   # A raise while the request is built for the engine or its decision
   # applied, outside the task: logged, and the request goes on unchanged,

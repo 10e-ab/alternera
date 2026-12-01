@@ -123,7 +123,7 @@ Every feature falls into one of three categories:
 | `test_staleness` | Free detection | Kill switch for all staleness detection | Free: manual "Check Staleness" button + candidates + `update_available` |
 | `advanced_staleness` | Automation + tuning | The hourly cron fan-out + tuning of the five `staleness_*` tenant settings | Manual staleness checks with the default tuning only; no background scanning |
 | `metrics` | Fully gated | The collector engine (GenServer not started) + dashboard | No metrics collection, no Metrics tab |
-| `environments` | Config surface + runtime | `Environment` writes and `reorder` (destroy stays free), writes of a non-global `Variable`, setting `environment_id` on a `ProxyUser` or `ReverseSite` (clearing stays free), the Environments page and the environment selects and filters, the reading of an environment's variables (`VariableSubstitutor`) and the environment a request runs in (`RequestEnvironment`) | No environments: everything resolves the global variables only and requests run in none; stored environments, their variables and the users' and sites' choices stay and come back with the licence |
+| `environments` | Config surface + runtime | `Environment` writes and `reorder` (destroy stays free), writes of a non-global `Variable`, setting `environment_id` on a `ProxyUser` or `ReverseSite` (clearing stays free), the Environments page and the environment selects and filters, the reading of an environment's variables (`VariableSubstitutor`), the environment a request runs in (`RequestEnvironment`) and the applying of its settings (`EnvironmentSettings`) | No environments: everything resolves the global variables only and requests run in none, under the tenant's settings; stored environments, their variables and the users' and sites' choices stay and come back with the licence |
 | `secure_ingress` | Free (in `@free_features`) | TLS + client-certificate auth on the shared proxy port (`Proxy.SecureIngress`, `lib/alternera/proxy/secure_ingress.ex`); free so unlicensed installs are not pushed into sending `Proxy-Authorization` in cleartext | Free: TLS on the proxy port with password / IP / client-cert auth |
 | `secure_relay` | Fully gated | The companion relay's channel auth: `Proxy.SecureIngress` withholds the `rpsr/1` ALPN token from its offer when unlicensed (`alpn_offer/0`, boot snapshot), and the handshake path refuses an `rpsr/1` channel as a second line of defence | A relay still connects over `http/1.1` (per-request auth, no channel identity or real-client attribution) |
 | `version_history` | Read-gated (UI + MCP + JSON:API) | Reading paper-trail *version history* for settings, tests, and pipelines across every surface | History still recorded; UI hidden; MCP returns `feature_not_licensed`; JSON:API reads filter to empty |
@@ -393,7 +393,8 @@ the Metrics section of [the internals guide's Observability chapter](internals/c
 ### `environments` — Config surface + runtime
 
 Named environments in an order, each with variables that override the global
-ones. `forbid_unless {FeatureEnabled, feature: :environments}` precedes the
+ones and settings (the Configuration step's keys) that override the tenant's
+for the requests that run in it. `forbid_unless {FeatureEnabled, feature: :environments}` precedes the
 role policies on `Testing.Environment` for create, update and the generic
 `reorder`; destroy is never gated, so a lapsed installation can remove what it
 holds (environments are a `TenantDeletion` blocker). `Testing.Variable`
@@ -414,7 +415,9 @@ A proxy user and a reverse site name the environment their requests run in
 with `forbid_unless {FeatureEnabled, feature: :environments}`; clearing it
 back to none stays free. `Proxy.RequestEnvironment` answers none without the
 licence, whatever is stored, so a lapsed installation records its traffic
-under no environment.
+under no environment. `Pipelines.EnvironmentSettings` applies an
+environment's settings only with the licence too; they do not need
+`configuration_plugin`, which gates the same keys on a Configuration step.
 
 **Free tier:** No Environments page, no environment selects in the test editor,
 scenarios, Variables page, proxy user and reverse site forms, no Environment

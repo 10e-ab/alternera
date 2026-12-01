@@ -1,7 +1,7 @@
 <div id="environments-tab">
   <.alternera_section
     title="Environments"
-    description="Named environments, such as Development, Staging and Production, in their order. Each holds variables that override the global ones."
+    description="Named environments, such as Development, Staging and Production, in their order. Each holds variables that override the global ones, and settings that override the tenant's for the requests that run in it."
   >
     <:action>
       <.help_link topic={:environments} />
@@ -31,6 +31,7 @@
             <th class="w-20"><span class="sr-only">Order</span></th>
             <th>Name</th>
             <th class="hidden md:table-cell">Description</th>
+            <th>Settings</th>
             <th class="w-24"><span class="sr-only">Actions</span></th>
           </tr>
         </thead>
@@ -82,6 +83,12 @@
             <td class="hidden md:table-cell text-gray-500 dark:text-gray-300">
               {env.description || "—"}
             </td>
+            <td
+              id={"environment-settings-summary-#{env.id}"}
+              class="whitespace-nowrap text-gray-500 dark:text-gray-300"
+            >
+              {settings_summary(env.settings)}
+            </td>
             <td class="whitespace-nowrap">
               <span class="inline-flex items-center gap-1">
                 <button
@@ -123,7 +130,7 @@
     title={if @editing_environment, do: "Edit Environment", else: "New Environment"}
     on_cancel="hide_environment_modal"
     on_cancel_target={@myself}
-    size="sm"
+    size="lg"
   >
     <:body>
       <form
@@ -172,6 +179,19 @@
               Used to identify this environment in the UI
             </span>
           </div>
+        </div>
+
+        <div id="environment-settings" class="space-y-2">
+          <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">Settings</h4>
+          <p class="text-xs text-gray-500 dark:text-gray-300">
+            Replace the tenant's settings for the requests that run in this environment. A pipeline's Configuration step that sets the same one wins for the requests it matches; the redaction lists add to the tenant's and to each other.
+          </p>
+          <SettingOverridesFields.fieldset
+            prefix={@settings_prefix}
+            settings={@environment_settings}
+            scope={:environment}
+            on_change={nil}
+          />
         </div>
       </form>
     </:body>

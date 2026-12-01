@@ -8,6 +8,12 @@ defmodule Alternera.Testing.Environment do
   every list shows and the one promotion will follow
   (`docs/ENVIRONMENTS_DESIGN.md`).
 
+  `settings` replaces or adds to tenant settings for the requests that run
+  in the environment: the Configuration step's keys, read by
+  `Pipelines.SettingOverrides` on write
+  (`Changes.NormalizeEnvironmentSettings`) and applied beneath the
+  pipelines' own Configuration steps (`Pipelines.EnvironmentSettings`).
+
   Creating, changing and reordering need the `environments` licence;
   deleting does not, so a tenant whose licence lapsed can always remove
   one (`Alternera.Accounts.TenantDeletion` counts them as a blocker).
@@ -20,6 +26,7 @@ defmodule Alternera.Testing.Environment do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshJsonApi.Resource]
 
+  alias Alternera.Pipelines.EnvironmentSettings
   alias Alternera.Proxy.RequestEnvironment
 
   postgres do
@@ -46,6 +53,7 @@ defmodule Alternera.Testing.Environment do
       :description,
       :color,
       :position,
+      :settings,
       :tenant_id,
       :inserted_at,
       :updated_at
@@ -73,8 +81,9 @@ defmodule Alternera.Testing.Environment do
       # that named it; their cached copies would otherwise keep stamping it.
       change fn changeset, _context ->
         Ash.Changeset.after_transaction(changeset, fn
-          _changeset, {:ok, _} = result ->
+          _changeset, {:ok, environment} = result ->
             RequestEnvironment.clear()
+            EnvironmentSettings.forget(environment.id)
             result
 
           _changeset, result ->
@@ -90,8 +99,11 @@ defmodule Alternera.Testing.Environment do
         :tenant_id,
         :name,
         :description,
-        :color
+        :color,
+        :settings
       ]
+
+      change Alternera.Testing.Changes.NormalizeEnvironmentSettings
 
       # Extract tenant_id from route params for API requests
       change Alternera.Pipelines.Changes.SetTenantFromRoute
@@ -123,8 +135,24 @@ defmodule Alternera.Testing.Environment do
       accept [
         :name,
         :description,
-        :color
+        :color,
+        :settings
       ]
+
+      change Alternera.Testing.Changes.NormalizeEnvironmentSettings
+
+      # This node's cached copy would otherwise keep applying the old
+      # settings until its TTL ran out.
+      change fn changeset, _context ->
+        Ash.Changeset.after_transaction(changeset, fn
+          _changeset, {:ok, environment} = result ->
+            EnvironmentSettings.forget(environment.id)
+            result
+
+          _changeset, result ->
+            result
+        end)
+      end
     end
 
     action :reorder, {:array, :uuid} do
@@ -248,6 +276,24 @@ defmodule Alternera.Testing.Environment do
       public? true
       constraints max_length: 7
       description "Optional color code for UI display (e.g., #22C55E)"
+    end
+
+    attribute :settings, :map do
+      allow_nil? false
+      default %{}
+      public? true
+
+      description """
+      Overrides of tenant settings for the requests that run in this
+      environment, beneath the pipelines' Configuration steps: the
+      Configuration step's keys (`retry_policy`, `timeout_ms`,
+      `protocol_preference`, `spool_threshold_bytes`, `large_body_recording`,
+      `record_exchange`, `record_execution`, `response_decompression`,
+      `send_server_timing`, `pipeline_calls_send_traceparent`,
+      `redact_headers`, `redact_query_params`, `redact_request_body`,
+      `redact_response_body`, `error_detail`) and their values. An absent key
+      uses the tenant's setting; the redaction lists add to the tenant's.
+      """
     end
 
     create_timestamp :inserted_at, public?: true

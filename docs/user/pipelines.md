@@ -2454,9 +2454,10 @@ and `yes`/`no`, and a string of digits is read as a number.
   pipeline, the pipelines it calls, the pipelines after it and the After
   sections. It may be lower than the tenant's (a public pipeline on a
   tenant at **Full** can tell its callers nothing) or higher. A failure
-  before the step ran, or one not raised by a step (the pipelines could
-  not be read, an access block refused the caller), keeps the tenant's
-  level. A catch or On error reading `error.answer` sees the answer at
+  before the step ran keeps the level of the environment the request
+  runs in, if that sets one, else the tenant's; one not raised by a step
+  (the pipelines could not be read, an access block refused the caller)
+  keeps the tenant's level. A catch or On error reading `error.answer` sees the answer at
   this level.
 The four redaction lists apply whether the tenant's own redaction is on
 or off, and cover HTTP exchanges, not WebSocket sessions or messages.
@@ -2469,7 +2470,10 @@ to run wins, key by key: the later step in a pipeline, and the inner
 pipeline over the outer one, so a more specific pipeline overrides a
 general one around it. The redaction lists are combined instead: an
 inner pipeline can add a redaction but never drop one an outer pipeline
-asked for. A tenant running
+asked for. An [environment's settings](variables-and-auth-profiles.md#environments)
+are the same fields, beneath every step: a request that runs in the
+environment starts from them, and a step that sets a field replaces the
+environment's value for the requests its pipeline matches. A tenant running
 compiled pipelines must recompile before a change takes effect. The
 [Executions](app:/pipelines?pipelines_tab=executions) tab lists the
 overrides each step contributed to a request.

@@ -40,6 +40,7 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
   @callback decision_pdict_entries() :: [{term(), term()}]
   @callback stopped_decision(pid(), map()) :: {:ok, map()} | :none
   @callback decision_failed(map(), String.t(), String.t()) :: map()
+  @callback decision_errored(map()) :: map()
   @callback stopped_phase(pid(), exchange() | nil) :: {:ok, exchange()} | :none
   @callback phase_failed(exchange() | nil, String.t(), String.t()) :: exchange()
   @callback refused_phase(exchange() | nil, String.t(), String.t(), 100..599, keyword()) ::
@@ -208,6 +209,13 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
   """
   def decision_failed(request, type, message),
     do: impl().decision_failed(request, type, message)
+
+  @doc """
+  The request a decision that raised goes on with, as if no pipeline
+  matched: what the engine hands back for such a request, with the
+  settings of the environment it runs in as its directives.
+  """
+  def decision_errored(request), do: impl().decision_errored(request)
 
   @doc """
   The exchange a response-side phase that died answers with, when a

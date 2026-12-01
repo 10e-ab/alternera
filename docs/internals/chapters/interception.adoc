@@ -1297,7 +1297,7 @@ does not name `sdk:`.
   `describe/1` reads `Response: each of resultSet1 → 30 fields` and
   `Response: Lua, 12 lines`.
 * *Configuration* (`configuration`, in every edition) holds up to
-  fifteen proxy keys parsed by `Plugins.Configuration.Overrides` and the
+  fifteen proxy keys parsed by `Pipelines.SettingOverrides` and the
   `plugins` key. Five
   replace a forwarding or storage setting:
   `retry_policy` (`disabled`, `safe`, `idempotent`, `all_methods`),
@@ -1320,7 +1320,8 @@ does not name `sdk:`.
   pipelines run: the runner carries the directives set so far on the
   exchange (`exchange.directives`, kept across pipelines in
   `:pipeline_state`) and passes them as `context.directives`, so a call
-  made before the Configuration step runs follows the tenant.
+  made before the Configuration step runs follows the request's
+  environment's setting, else the tenant's.
   Four lists add to the tenant's redaction: `redact_headers` and
   `redact_query_params` (names), `redact_request_body` and
   `redact_response_body` (regexes, each compiled on `init/1` and refused
@@ -1338,11 +1339,44 @@ does not name `sdk:`.
   step's `Runner.Error` (`error.error_detail`, `with_error_detail/2`; an
   error already stamped keeps its level, so a called pipeline's failure
   keeps the level it failed under), and so does a refusal skipped to
-  After. A failure no step raised carries none. It is written as
+  After. A failure no step raised carries none; a step that fails before
+  any Configuration step ran is stamped with the request's environment's
+  level, when it sets one. It is written as
   `call/3` and its signature touches nothing, so it runs in the request
   head, its side's: it writes nothing and answers `{:ok, [], %{overrides:
   overrides}, %{directives: overrides}}`, which `Plugin.CallAdapter`
   passes to the runner as the phase's `directives`.
++
+[[environment-settings]]
+The same keys, read by the same parser, are an environment's `settings`
+(`Testing.Environment`, normalized on write by
+`Testing.Changes.NormalizeEnvironmentSettings`, which refuses an unknown
+key or an unreadable value and stores today's spellings). They are the
+lowest layer of an exchange's directives:
+`Pipelines.EnvironmentSettings.under/2` merges the directives of the
+environment on the request's `auth_info` (`TenantVars.environment/1`)
+beneath the given ones with `Runner.merge_directives/1`, so a step's key
+wins and the redaction lists are unioned, the environment's first.
+`Engine.apply_pipelines/3` applies it to the directives it hands the
+doors, also when no pipeline matched, and `Runner.exchange/1` starts
+`exchange.directives` from it, so `context.directives` and the
+`error_detail` stamp see it before any Configuration step runs (merging
+it again on every call changes nothing). A decision that could not be
+made takes them too: `ProxyHook.decision_failed/3` (and
+`stopped_decision/2`) puts them on the request it hands back, and
+`decision_errored/1` on the one a door goes on with after a decision
+raised. An error stop that no step stamped, a failed decision's, is
+answered at the environment's `error_detail` before the tenant's
+(`Runner.fail_closed_answer/3`). A run with no request
+(a trigger) has no environment and gets none. They need the
+`environments` feature. Each environment's
+parsed settings are read with one SQL query and cached in a `TtlCache`
+(`:pipelines_environment_settings_cache`) for `auth_cache_ttl_ms`;
+writing or deleting the environment drops its entry on that node
+(`EnvironmentSettings.forget/1`), and other nodes keep theirs until the
+TTL runs out. A failed read is logged and applies nothing for that
+request; a stored value the parser no longer reads is logged and
+skipped.
 * *Authorize* (`authorize`) stands on the
   request side only (`sides/0` is `[:request]`) and takes no settings:
   `init/1` accepts `%{}` and refuses anything else. It is written as

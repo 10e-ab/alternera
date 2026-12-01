@@ -140,7 +140,7 @@ plugin's guide as topic `migrate:<plugin id>/<slug>`
   build it from the constants their `init/1` checks against
   (`Map.Settings.directions/0`, `outputs/0` and `missing_modes/0`,
   `Script.Settings.directions/0` and `languages/0`, `Rewrite.types/1`, `Rewrite.protocols/0` and `path_actions/0`,
-  `Transform.Body.actions/0`, `Configuration.Overrides.values/1`,
+  `Transform.Body.actions/0`, `Pipelines.SettingOverrides.values/1`,
   `aliases/1` and `timeout_bounds/0`), and a test per plugin feeds every
   listed type, action and value to `init/1` and checks that a value
   outside the schema and a missing required field are refused. `use

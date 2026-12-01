@@ -51,12 +51,14 @@ resolve a secret through `{{NAME}}`.
 ### Environments [pro]
 
 An environment is a named set of variables, such as Development or
-Staging, whose values override the global ones. The
+Staging, whose values override the global ones, and of settings that
+override the tenant's. The
 [**Environments**](app:/tenants/{tenant}?tenants_tab=environments) page
-lists them in their order, each with its **Color** dot, **Name** and
-**Description**. **New environment** and **Edit** open the same dialog:
-a **Name** (unique per tenant, up to 100 characters), an optional
-**Description** and a **Color**. A new environment goes last; **Move
+lists them in their order, each with its **Color** dot, **Name**,
+**Description** and **Settings**, the number of settings it overrides
+(**Tenant's** for none). **New environment** and **Edit** open the same
+dialog: a **Name** (unique per tenant, up to 100 characters), an
+optional **Description**, a **Color** and the **Settings**. A new environment goes last; **Move
 up** and **Move down** change the order, which every list of
 environments follows. **Delete** warns "All variables in this
 environment will be deleted." and means it. Tenant admins and test
@@ -86,10 +88,31 @@ proxy user who has one; so does a request in no environment. An auth
 profile's token request runs in the environment whose token it fetches. Every environment still
 runs the same pipeline revision.
 
+An environment's **Settings** are the fields of a pipeline's
+[Configuration step](pipelines.md#proxy-settings): retry policy,
+timeout, protocol preference, spool threshold, large bodies, whether the
+exchange and its executions are recorded, response decompression,
+Server-Timing, pipeline call traceparent, the four redaction lists and
+the error answer detail. They apply to every request that runs in the
+environment, whether a pipeline matches it or not. Each field left at
+**Use Tenant Default**, or empty, keeps the tenant's setting (the
+site's, for Server-Timing). A Configuration step that sets the same
+field wins for the requests its pipeline matches; the redaction lists
+add to the tenant's, to the environment's and to each other, so a
+pipeline can add a redaction but not drop one. A value that cannot be
+read is refused on save and named in the dialog. A change applies at
+once on the node it was saved on and within five minutes on the others.
+Like the variables, the settings do not apply to a run from a schedule
+or a queue consumer, which uses the tenant's. Retention is not among
+them: what is kept, and for how long, is the tenant's
+[**Storage**](app:/tenants/{tenant}?tenants_tab=storage) setting for
+every environment.
+
 Environments are gated by the `environments` feature; variables are
-not. Without it the page is gone, environment variables are not
-substituted anywhere (a test that names an environment gets the global
-variables only), requests run in none, and none is created, changed or
+not. Without it the page is gone,
+environment variables are not substituted anywhere (a test that names
+an environment gets the global variables only), requests run in none,
+so no environment's settings apply, and none is created, changed or
 set on a proxy user or site; deleting one, or clearing a proxy user's or
 site's, still works. The environments and their variables are kept and come back with
 the licence.

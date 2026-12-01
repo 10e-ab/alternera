@@ -146,6 +146,19 @@ defmodule Alternera.Pipelines.Engine do
           apply_candidates(request, tenant_id, opts)
       end
     end
+    |> with_environment_settings()
+  end
+
+  # The settings of the environment the request runs in, beneath the
+  # matched pipelines' directives, also when none matched
+  # (`Pipelines.EnvironmentSettings`).
+  defp with_environment_settings({:ok, tracked, applied}) do
+    directives = Map.get(tracked, :directives) || %{}
+
+    case Pipelines.EnvironmentSettings.under(directives, tracked) do
+      ^directives -> {:ok, tracked, applied}
+      merged -> {:ok, Map.put(tracked, :directives, merged), applied}
+    end
   end
 
   @doc """

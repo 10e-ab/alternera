@@ -152,6 +152,7 @@ defmodule Alternera.Pipelines.Runner do
   alias Alternera.Pipelines.Constructs
   alias Alternera.Pipelines.Constructs.Pivot
   alias Alternera.Pipelines.Declarations
+  alias Alternera.Pipelines.EnvironmentSettings
   alias Alternera.Pipelines.ErrorAnswer
   alias Alternera.Pipelines.Guards
   alias Alternera.Pipelines.Matcher
@@ -1035,8 +1036,10 @@ defmodule Alternera.Pipelines.Runner do
       var_owner: Map.get(state, :var_owner),
       # The directives set so far, across the pipelines: the forwarder reads
       # the merged ones when the pipelines are done, a step that acts while
-      # they run reads these (`context.directives`).
-      directives: Map.get(state, :directives, %{}),
+      # they run reads these (`context.directives`). They start from the
+      # settings of the environment the request runs in
+      # (`EnvironmentSettings.under/2`, the same each time it is merged in).
+      directives: EnvironmentSettings.under(Map.get(state, :directives, %{}), request),
       # What the head runs of `checks_head: true` steps handed their body
       # runs (`put_carry/3`).
       carried: Map.get(state, :carried, %{}),
@@ -3402,7 +3405,10 @@ defmodule Alternera.Pipelines.Runner do
   (`Pipelines.ErrorAnswer`): at the level a Configuration step set for
   the exchange before the step failed (`error.error_detail`, stamped by
   `with_error_detail/2`; for a cause chain, the outermost error's), else
-  the `pipeline_error_detail` of the request's tenant, naming the
+  the one the environment the request runs in sets
+  (`EnvironmentSettings`; an error no step raised, such as a decision
+  that could not be made, is not stamped), else the
+  `pipeline_error_detail` of the request's tenant, naming the
   request's id (the exchange's record id), in `content_type`
   (`fail_closed_type/3`). Every error stop carries it as
   `fail_closed_answer`.
@@ -3410,7 +3416,11 @@ defmodule Alternera.Pipelines.Runner do
   @spec fail_closed_answer(Error.t(), map() | nil, String.t()) :: LocalAnswer.answer()
   def fail_closed_answer(%Error{} = error, request, content_type) do
     request = request || %{}
-    level = error.error_detail || Settings.get_pipeline_error_detail(Map.get(request, :tenant_id))
+
+    level =
+      error.error_detail || Map.get(EnvironmentSettings.for_request(request), :error_detail) ||
+        Settings.get_pipeline_error_detail(Map.get(request, :tenant_id))
+
     ErrorAnswer.build(error, level, Map.get(request, :id) || "", content_type)
   end
 
@@ -5587,8 +5597,8 @@ defmodule Alternera.Pipelines.Runner do
   defp body_refusal?(_error, _frame), do: false
 
   # The error answer's detail level the exchange's Configuration steps set
-  # so far (`error_detail`, the last to set it winning,
-  # `merge_directives/1`), stamped on a failing step's error so every
+  # so far, over the request's environment's (`error_detail`, the last to
+  # set it winning, `merge_directives/1`, `EnvironmentSettings`), stamped on a failing step's error so every
   # door's answer to it reads it
   # (`fail_closed_answer/3`). A failure that already carries one keeps it:
   # a called pipeline's step failing is stamped where it failed, then

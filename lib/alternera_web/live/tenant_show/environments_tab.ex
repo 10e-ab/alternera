@@ -4,6 +4,12 @@ defmodule AlterneraWeb.TenantShow.EnvironmentsTab do
   the list in the tenant's order, New environment, Edit, Delete, and Move
   up / Move down, which set the order through `Environment.reorder/2`.
 
+  The form holds the environment's settings too: the Configuration step's
+  fields (`Components.SettingOverridesFields`), each leaving the tenant's
+  setting when empty. The environment's write reads them
+  (`Testing.Changes.NormalizeEnvironmentSettings`) and refuses a value it
+  cannot read, which the form shows as its error.
+
   The list is not paginated: an order split across pages reads wrong, and a
   tenant keeps few environments.
 
@@ -22,8 +28,12 @@ defmodule AlterneraWeb.TenantShow.EnvironmentsTab do
 
   alias Alternera.ErrorMessage
   alias Alternera.Testing.Environment
+  alias AlterneraWeb.Components.SettingOverridesFields
 
   @default_color "#6B7280"
+
+  # Starts the id and name of every settings field of the form.
+  @settings_prefix "environment-settings"
 
   @impl true
   def mount(socket) do
@@ -33,7 +43,9 @@ defmodule AlterneraWeb.TenantShow.EnvironmentsTab do
       |> assign(:show_environment_modal, false)
       |> assign(:editing_environment, nil)
       |> assign(:environment_form, blank_form())
+      |> assign(:environment_settings, %{})
       |> assign(:environment_form_error, nil)
+      |> assign(:settings_prefix, @settings_prefix)
 
     {:ok, socket}
   end
@@ -62,6 +74,7 @@ defmodule AlterneraWeb.TenantShow.EnvironmentsTab do
         |> assign(:show_environment_modal, true)
         |> assign(:editing_environment, nil)
         |> assign(:environment_form, blank_form())
+        |> assign(:environment_settings, %{})
         |> assign(:environment_form_error, nil)
 
       {:noreply, socket}
@@ -81,6 +94,7 @@ defmodule AlterneraWeb.TenantShow.EnvironmentsTab do
               "description" => env.description || "",
               "color" => env.color || @default_color
             })
+            |> assign(:environment_settings, env.settings || %{})
             |> assign(:environment_form_error, nil)
 
           {:noreply, socket}
@@ -97,15 +111,25 @@ defmodule AlterneraWeb.TenantShow.EnvironmentsTab do
     {:noreply, assign(socket, :show_environment_modal, false)}
   end
 
-  def handle_event("update_environment_form", %{"environment_form" => params}, socket) do
-    {:noreply, assign(socket, :environment_form, params)}
+  # The form's change: its fields carry no change event of their own, so
+  # every change sends the whole form.
+  def handle_event("update_environment_form", params, socket) do
+    {:noreply,
+     socket
+     |> assign(
+       :environment_form,
+       Map.get(params, "environment_form", socket.assigns.environment_form)
+     )
+     |> assign(:environment_settings, settings_of(params, socket))}
   end
 
-  def handle_event("save_environment", %{"environment_form" => params}, socket) do
+  def handle_event("save_environment", %{"environment_form" => form} = params, socket) do
     guard_licensed(socket, fn ->
+      socket = assign(socket, :environment_settings, settings_of(params, socket))
+
       case socket.assigns.editing_environment do
-        nil -> create_environment(params, socket)
-        env -> update_environment(env, params, socket)
+        nil -> create_environment(form, socket)
+        env -> update_environment(env, form, socket)
       end
     end)
   end
@@ -128,6 +152,7 @@ defmodule AlterneraWeb.TenantShow.EnvironmentsTab do
       name: params["name"],
       description: params["description"],
       color: params["color"],
+      settings: socket.assigns.environment_settings,
       tenant_id: tenant_id
     }
 
@@ -153,7 +178,8 @@ defmodule AlterneraWeb.TenantShow.EnvironmentsTab do
     attrs = %{
       name: params["name"],
       description: params["description"],
-      color: params["color"]
+      color: params["color"],
+      settings: socket.assigns.environment_settings
     }
 
     case env
@@ -267,6 +293,26 @@ defmodule AlterneraWeb.TenantShow.EnvironmentsTab do
       {:noreply, socket}
     end
   end
+
+  # The settings as the form's fields left them.
+  defp settings_of(params, socket),
+    do:
+      SettingOverridesFields.settings_from_params(
+        socket.assigns.environment_settings,
+        params,
+        @settings_prefix
+      )
+
+  @doc "How many settings an environment overrides, as its row says it."
+  @spec settings_summary(map() | nil) :: String.t()
+  def settings_summary(settings) when map_size(settings) > 0 do
+    case map_size(settings) do
+      1 -> "1 setting"
+      n -> "#{n} settings"
+    end
+  end
+
+  def settings_summary(_settings), do: "Tenant's"
 
   defp blank_form, do: %{"name" => "", "description" => "", "color" => @default_color}
 

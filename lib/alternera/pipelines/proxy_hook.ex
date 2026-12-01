@@ -10,6 +10,7 @@ defmodule Alternera.Pipelines.ProxyHook do
   alias Alternera.Pipelines.BodyMatch
   alias Alternera.Pipelines.CompilationSupervisor
   alias Alternera.Pipelines.Engine
+  alias Alternera.Pipelines.EnvironmentSettings
   alias Alternera.Pipelines.Evaluator
   alias Alternera.Pipelines.ExecutionBuffer
   alias Alternera.Pipelines.OverLimitNotices
@@ -72,6 +73,10 @@ defmodule Alternera.Pipelines.ProxyHook do
   end
 
   @impl true
+  def decision_errored(request),
+    do: Map.put(request, :directives, EnvironmentSettings.for_request(request))
+
+  @impl true
   def stopped_phase(pid, exchange) do
     case StepWatchdog.verdict(pid) do
       nil ->
@@ -122,9 +127,14 @@ defmodule Alternera.Pipelines.ProxyHook do
 
   # The request as the engine hands one back whose cascade could not run
   # (`Evaluator`'s compiled failure): the stop in `:pipeline_result`, and
-  # the fields the exchange's metadata reads (`ExchangeMetadata.from_engine/3`).
+  # the fields the exchange's metadata reads (`ExchangeMetadata.from_engine/3`),
+  # the directives those of the environment the request runs in.
   defp failed_request(request, stop) do
-    Map.merge(request, %{pipeline_result: stop, record_execution: true, directives: %{}})
+    Map.merge(request, %{
+      pipeline_result: stop,
+      record_execution: true,
+      directives: EnvironmentSettings.for_request(request)
+    })
   end
 
   @impl true

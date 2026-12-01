@@ -37,6 +37,7 @@ defmodule Alternera.Application do
   alias Alternera.Observatory.LiveOutput
   alias Alternera.Observatory.LocalTargetSeeder
   alias Alternera.Observatory.TestRun, as: ObservatoryTestRun
+  alias Alternera.Pipelines.EnvironmentSettings
   alias Alternera.Pipelines.ExchangeCopyRefresh
   alias Alternera.Pipelines.Guards
   alias Alternera.Pipelines.OutsideWork
@@ -138,6 +139,9 @@ defmodule Alternera.Application do
 
     # Initialize variable substitutor cache
     VariableSubstitutor.init_cache()
+
+    # The settings of each environment a request runs in
+    EnvironmentSettings.init_cache()
 
     # Initialize host-bound authorization profile matcher cache
     AuthHostMatcher.init_cache()

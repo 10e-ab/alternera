@@ -179,6 +179,99 @@ defmodule AlterneraWeb.TenantShowLiveEnvironmentsTest do
     end
   end
 
+  describe "settings" do
+    test "Edit shows the stored settings and saves new ones", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      {:ok, env} =
+        create_environment(tenant, %{name: "QA", settings: %{"retry_policy" => "safe"}})
+
+      {:ok, view, _html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}#{@page}")
+
+      assert has_element?(view, "#environment-settings-summary-#{env.id}", "1 setting")
+
+      view |> element("#edit-environment-#{env.id}") |> render_click()
+
+      assert has_element?(
+               view,
+               "#environment-settings-retry-policy option[value='safe'][selected]"
+             )
+
+      view
+      |> form("#environment-form", %{
+        "environment_form" => %{"name" => "QA"},
+        "environment-settings-error-detail" => "full",
+        "environment-settings-redact-headers" => "x-a\nx-b"
+      })
+      |> render_submit()
+
+      refute has_element?(view, "#environment-form")
+      assert has_element?(view, "#environment-settings-summary-#{env.id}", "3 settings")
+
+      assert {:ok, %{settings: settings}} =
+               Ash.get(Environment, env.id, authorize?: false, tenant: tenant.id)
+
+      assert settings == %{
+               "retry_policy" => "safe",
+               "error_detail" => "full",
+               "redact_headers" => ["x-a", "x-b"]
+             }
+    end
+
+    test "a field's change goes through the form and keeps the name typed", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      {:ok, env} = create_environment(tenant, %{name: "QA"})
+      {:ok, view, _html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}#{@page}")
+      view |> element("#edit-environment-#{env.id}") |> render_click()
+
+      # A field with its own phx-change would send only itself, without the
+      # form's other fields.
+      refute has_element?(view, "#environment-settings-error-detail[phx-change]")
+
+      view
+      |> form("#environment-form", %{
+        "environment_form" => %{"name" => "QA renamed"},
+        "environment-settings-error-detail" => "full"
+      })
+      |> render_change(%{"_target" => ["environment-settings-error-detail"]})
+
+      assert has_element?(
+               view,
+               "#environment-settings-error-detail option[value='full'][selected]"
+             )
+
+      assert has_element?(view, "#environment-form input[value='QA renamed']")
+    end
+
+    test "a value the parser refuses keeps the dialog open with the error", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      {:ok, env} = create_environment(tenant, %{name: "QA"})
+      {:ok, view, _html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}#{@page}")
+
+      assert has_element?(view, "#environment-settings-summary-#{env.id}", "Tenant's")
+      view |> element("#edit-environment-#{env.id}") |> render_click()
+
+      html =
+        view
+        |> form("#environment-form", %{
+          "environment_form" => %{"name" => "QA"},
+          "environment-settings-timeout-ms" => "5"
+        })
+        |> render_submit()
+
+      assert has_element?(view, "#environment-form")
+      assert html =~ "timeout_ms=5"
+    end
+  end
+
   describe "deleting" do
     test "Delete warns about the variables and removes the environment", %{
       conn: conn,

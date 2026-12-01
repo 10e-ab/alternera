@@ -1,8 +1,8 @@
 # Environments
 
 Design note, 2026-11-29. Status: agreed in discussion; steps 1 and 2 built
-(5e6030230), step 3a (variables per environment) built and uncommitted,
-3b (settings) and 4–5 not started. Read against `main` at 481577e2b.
+(5e6030230), step 3a (variables per environment) built (7f195356d), 3b
+(settings) built and uncommitted, 4–5 not started. Read against `main` at 481577e2b.
 
 ## The problem
 
@@ -96,8 +96,9 @@ On the machine that runs it:
 
 - the release it serves (or the saves, for `source: :saves`);
 - its variables, over the tenant's global ones;
-- its settings, overriding the tenant's (recording, retention, timeouts,
-  error detail);
+- its settings, overriding the tenant's (recording, redaction, timeouts,
+  retries, error detail), the Configuration step's keys; retention stays
+  the tenant's (see step 3b);
 - its reverse sites;
 - its stores and response cache;
 - its traffic, recordings, executions and trigger runs.
@@ -234,7 +235,19 @@ Each step is usable on its own.
      release variables check still asks for the global value; the
      warning per environment was dropped (an environment without its own
      value falls back to the global one, so nothing is missing).
-   - **3b, settings.** Settings overrides per environment.
+   - **3b, settings.** An environment's `settings` are the Configuration
+     step's fifteen keys, read by the same parser (moved to
+     `Pipelines.SettingOverrides` so the environment can use it), and
+     applied as the lowest layer of the request's directives
+     (`Pipelines.EnvironmentSettings`): beneath every Configuration step,
+     also when no pipeline matched. The Environments dialog draws the
+     step editor's fields (`Components.SettingOverridesFields`); exports
+     and the CLI's `apply` carry them. Retention is left out: old data
+     goes by dropping a tenant's weekly partitions whole, and a shorter
+     retention for one environment would mean deleting rows inside them.
+     Other tenant settings (recording mode and hosts, plugin settings)
+     stay tenant-wide; `record_exchange: false` covers "don't record
+     Prod".
    - A Request step's URL takes variables in its path and query only, so
      an upstream host that differs per environment is not a variable
      today; a reverse site's upstream is fixed per site. Worth deciding

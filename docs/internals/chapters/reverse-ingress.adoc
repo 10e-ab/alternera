@@ -1373,7 +1373,9 @@ runs in the environment whose token it fetches, the
 `auth_info`.
 
 The pipeline reads it from the request's `auth_info`
-(`TenantVars.environment/1`, <<interception>>). The codecs pass it to the
+(`TenantVars.environment/1`, <<interception>>), for its variables and
+for the environment's settings, which go beneath the pipelines'
+directives (<<environment-settings>>). The codecs pass it to the
 recording as `environment` in the recording context
 (`RequestEnvironment.fetch/1`, `{:ok, id}` once set), and
 `Streaming.Recording` puts it on the prepared request.

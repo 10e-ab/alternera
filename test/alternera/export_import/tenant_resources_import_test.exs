@@ -225,6 +225,56 @@ defmodule Alternera.ExportImport.TenantResourcesImportTest do
     assert [%{upstream_port: 9443}] = read_all(ReverseSite, ctx.target)
   end
 
+  test "an environment's settings travel, and an update changes them", ctx do
+    [staging] = read_all(Environment, ctx.source)
+
+    staging
+    |> Ash.Changeset.for_update(:update, %{settings: %{"error_detail" => "full"}},
+      tenant: ctx.source.id
+    )
+    |> Ash.update!(authorize?: false)
+
+    {:ok, docs} = TenantResources.export(ctx.source.id)
+    assert [%{"settings" => %{"error_detail" => "full"}}] = docs.environments
+
+    {:ok, _} =
+      Importer.apply_import(export!(ctx.source), ctx.target.id, :create_only,
+        secrets: %{"TOKEN" => "x"}
+      )
+
+    assert [%{settings: %{"error_detail" => "full"}}] = read_all(Environment, ctx.target)
+
+    staging
+    |> Ash.Changeset.for_update(:update, %{settings: %{"timeout_ms" => 60_000}},
+      tenant: ctx.source.id
+    )
+    |> Ash.update!(authorize?: false)
+
+    {:ok, results} = Importer.apply_import(export!(ctx.source), ctx.target.id, :update_existing)
+    assert results.environments.updated == 1, inspect(results.environments)
+    assert [%{settings: %{"timeout_ms" => 60_000}}] = read_all(Environment, ctx.target)
+  end
+
+  test "settings written another way import Unchanged the second time", ctx do
+    {:ok, resources} = TenantResources.export(ctx.source.id)
+
+    resources =
+      Map.update!(resources, :environments, fn [doc] ->
+        [Map.put(doc, "settings", %{"timeout_ms" => "60000", "retry_policy" => "safe_methods"})]
+      end)
+
+    {:ok, zip} = Archive.create_archive([], [], ctx.source, tenant_resources: resources)
+
+    {:ok, _} =
+      Importer.apply_import(zip, ctx.target.id, :create_only, secrets: %{"TOKEN" => "x"})
+
+    assert [%{settings: %{"timeout_ms" => 60_000, "retry_policy" => "safe"}}] =
+             read_all(Environment, ctx.target)
+
+    {:ok, again} = Importer.apply_import(zip, ctx.target.id, :update_existing)
+    assert again.environments.unchanged == 1, inspect(again.environments)
+  end
+
   test "an include toggle leaves a group out", ctx do
     {:ok, results} =
       Importer.apply_import(export!(ctx.source), ctx.target.id, :create_only,

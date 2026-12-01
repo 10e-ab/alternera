@@ -5037,7 +5037,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
           Exception.format(kind, reason, __STACKTRACE__)
       )
 
-      {:unchanged, empty_metadata()}
+      decision_errored(pipeline_request)
   end
 
   # The rules again, for a stream held for its body: `match_body` is
@@ -5073,7 +5073,14 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
           Exception.format(:error, e, __STACKTRACE__)
       )
 
-      {:unchanged, empty_metadata()}
+      decision_errored(pipeline_request)
+  end
+
+  # A decision that raised: the stream goes on as if no pipeline matched,
+  # under the settings of the environment it runs in.
+  defp decision_errored(pipeline_request) do
+    tracked = PipelineHook.decision_errored(pipeline_request)
+    {:unchanged, ExchangeMetadata.from_engine(empty_metadata(), tracked, [])}
   end
 
   # `id` is the stream's exchange id (`do_dispatch_new_stream/4`): a failing
