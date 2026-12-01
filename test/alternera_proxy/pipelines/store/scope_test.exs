@@ -95,6 +95,7 @@ defmodule AlterneraProxy.Pipelines.Store.ScopeTest do
       assert :ets.match_object(Table.by_store(), {{s, :_, :_}, :_}) == []
       assert :ets.match_object(Table.by_tenant(), {{s, :_}, :_, :_}) == []
       assert :ets.match_object(Table.stats(), {{s, :_}, :_, :_, :_, :_, :_, :_, :_}) == []
+      assert :ets.match_object(Table.reads(), {{{s, :_}, :_}, :_, :_, :_}) == []
       assert {:ok, "live", _meta} = Store.get(t, ref(), "k")
     end
   end
