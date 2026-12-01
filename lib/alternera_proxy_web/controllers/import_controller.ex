@@ -22,18 +22,24 @@ defmodule AlterneraProxyWeb.ImportController do
 
   `leave_out_schemas` and `leave_out_api_definitions` take the names of
   the file's schemas and API definitions not to import, as `apply_import/2`
-  does: the preview still lists each, marked `left_out`.
+  does: the preview still lists each, marked `left_out`. The `include_*`
+  switches of `apply_import/2` leave a whole group out of the preview as
+  they do of the import: it is not checked or counted (the pipelines are
+  still listed), so a group the tenant would refuse does not make the
+  rest invalid.
 
   Answers 200 when the file is valid, 422 with the preview when it is not.
   """
   def validate(conn, %{"tenant_id" => tenant_id} = params) do
     with {:ok, mode} <- parse_mode(Map.get(params, "import_mode", "create_only")),
          {:ok, data} <- read_upload(params),
+         {:ok, includes} <- include_opts(params),
          {:ok, leave_outs} <- leave_out_opts(params),
          {:ok, secrets} <- secrets_param(params),
          :ok <- may_preview_secrets(conn.assigns[:current_user], tenant_id, secrets) do
       opts =
-        [actor: conn.assigns[:current_user], mode: mode, secrets: secrets] ++ leave_outs
+        [actor: conn.assigns[:current_user], mode: mode, secrets: secrets] ++
+          includes ++ leave_outs
 
       case Importer.validate(data, tenant_id, opts) do
         {:ok, %{valid: true} = preview} ->

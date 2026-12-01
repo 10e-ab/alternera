@@ -793,8 +793,12 @@ runner's queue counts), less 5 000 ms for
 the broker's clock and the source's rounding: a broker counts its longest hold from the
 receipt (SQS's 12 hours) and refuses a delay past it. A reject is settled as a
 retry and counted as rejected: the queue's redrive policy moves a message
-that keeps coming back (`Verdict.settle_as/4`). Its delay is the backoff
-alone, no `Retry-After`, with `retry_base_ms` and `retry_max_ms` raised to
+that keeps coming back (`Verdict.settle_as/4`). A source whose capabilities
+say `settles_reject` (Camel's) is handed the reject itself with the same
+delay, `{:reject, delay}`, and settles it at its broker, waiting the
+delay first only where the consumer would bring a failed message back.
+Either way the reject has the backoff
+alone as its delay, no `Retry-After`, with `retry_base_ms` and `retry_max_ms` raised to
 at least 1 000 ms: a rejected message does not count towards the pause
 below, so a delay of 0 would bring it straight back, again and again.
 

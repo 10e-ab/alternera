@@ -558,7 +558,11 @@ given back on its own and the session stays
 since it waits for the session's credit behind runs under way and a
 give-back would fail it unrun, and `maxParked` bounds how many wait. The
 proxy's next call answers `unknown_session`. `ack` and `reject` settle at the broker
-and complete the exchange; `retry` keeps it, unsettled, for its delay,
+and complete the exchange, except a reject whose kind says
+`rejectWaits` (a `GenericSource`: its consumer reads a failed exchange
+again unless the route sets it aside) and whose `delay_ms` is above 0,
+which is kept for its delay first, as a retry is, so a route with no
+`onException` does not read a rejected message again at once; `retry` keeps it, unsettled, for its delay,
 then requeues it (a delivery whose channel already closed is not kept,
 and one whose channel closes during the delay is not requeued: the broker
 took it back);
@@ -584,8 +588,8 @@ A `SourceKind` says how a component's delivery is settled.
 `GenericSource` for any other scheme, which settles by how the exchange
 completes, the one thing every consumer understands: an ack completes it
 as done (the exchange property `AlterneraSourceVerdict` set to `ack`), so
-the consumer commits it; a reject, a retry's requeue after its delay and a
-give-back complete it failed with a `SourceVerdictException` (public, for a
+the consumer commits it; a reject and a retry's requeue, each after its
+delay, and a give-back complete it failed with a `SourceVerdictException` (public, for a
 route's `onException`) and the property set to `reject`, `retry` or
 `given_back`, so the route's error handling and the consumer decide. A
 generic delivery is alive until it completes (there is no channel to
@@ -639,7 +643,9 @@ each handle. A 409 `unknown_session` is `session_lost` too, a 409
 step's calls' do. `empty_receive?/2`
 reads a 2xx answer to a `…/receive` path whose `messages` is empty. The
 capabilities are a batch of 100, a 20 000 ms wait, a hold of at most
-25 minutes and `extend_hold`, whatever the delivery.
+25 minutes, `extend_hold` and `settles_reject` (the runner hands it a
+reject as `{:reject, delay}`, not as a retry: `Verdict.settle_as/4`; the
+settle passes the delay as `delay_ms`), whatever the delivery.
 
 [[camel-push]]
 ===== Pushed deliveries

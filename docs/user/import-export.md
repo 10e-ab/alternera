@@ -681,7 +681,12 @@ definitions as `create`, `update` and `skip`. The **Include:**
 checkboxes are `include_tests`, `include_pipelines`,
 `include_settings`, `include_recipes`, `include_schemas` and
 `include_api_definitions`, `true` or `false` and `true` when omitted;
-any other value answers `400`. MCP's `import_apply` takes the same six.
+any other value answers `400`. Validate takes them too, as do the
+`include_environments`, `include_variables`, `include_reverse_sites`,
+`include_proxy_users` and `include_resources` of the other groups: a
+group left out is not checked or counted (the pipelines are still
+listed), so one the target would refuse does not make the rest invalid. MCP's `import_apply` takes the
+same six.
 The pick lists' unticked schemas and API definitions are
 `leave_out_schemas` and `leave_out_api_definitions`, each a list of the
 file's names. A multipart upload repeats the field

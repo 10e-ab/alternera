@@ -408,7 +408,9 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
 
         if @source_contract_broker do
           test "receives well-formed messages and settles each verdict" do
-            for verdict <- [:ack, {:retry, 0}, {:retry, 5_000}, :reject] do
+            for verdict <-
+                  [:ack, {:retry, 0}, {:retry, 5_000}, :reject] ++
+                    source_contract_reject_verdicts() do
               {session, module} = source_contract_open(:messages)
 
               assert {:ok, [_ | _] = messages} = module.receive(session, 10, 1_000, 30_000)
@@ -446,6 +448,19 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
       end
 
       if @source_contract_broker do
+        # A source that settles a reject itself is asked one with a delay
+        # too (`settles_reject`); its capabilities come from the first of
+        # the settings it accepts.
+        defp source_contract_reject_verdicts do
+          [settings | _] = @source_contract_settings
+          {:ok, opts} = PluginSource.init(@source_contract_source, settings)
+
+          case PluginSource.capabilities(@source_contract_source, opts) do
+            {:ok, %{settles_reject: true}} -> [{:reject, 0}, {:reject, 5_000}]
+            _other -> []
+          end
+        end
+
         defp source_contract_open(state) do
           module = @source_contract_source
           {settings, overrides} = apply(__MODULE__, @source_contract_broker, [state])

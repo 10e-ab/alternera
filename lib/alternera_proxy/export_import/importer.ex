@@ -145,6 +145,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
       parsed =
         parsed
+        |> drop_groups_left_out(opts)
         |> refuse_missing_definitions(left_out, tenant_id, opts)
         |> Map.put(:left_out, left_out)
         |> lend_schemas_previewed(left_out, tenant_id, mode, opts)
@@ -161,6 +162,24 @@ defmodule AlterneraProxy.ExportImport.Importer do
          |> put_release_api_versions(parsed, tenant_id)}
       end
     end
+  end
+
+  # A group the import leaves out whole (`include_tests: false`, ...) is
+  # neither checked nor counted, as Apply does not write it: one the tenant
+  # would refuse must not make the rest invalid. Schemas and API
+  # definitions are taken off by `leave_out_named/2`, which still lists
+  # them; the environments, variables, sites, proxy users and resource
+  # records by `build_preview/3`. The pipelines stay: the Import page lists
+  # them unticked, and `build_preview/3` leaves their errors out instead.
+  @group_includes [tests: :include_tests, recipes: :include_recipes]
+
+  defp drop_groups_left_out(parsed, opts) do
+    parsed =
+      Enum.reduce(@group_includes, parsed, fn {group, option}, acc ->
+        if Keyword.get(opts, option, true), do: acc, else: Map.put(acc, group, [])
+      end)
+
+    if Keyword.get(opts, :include_settings, true), do: parsed, else: %{parsed | settings: nil}
   end
 
   # `keep_access: true` as Apply writes it, so that the preview checks and
@@ -2448,7 +2467,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
         schema_errors ++
         definition_errors ++
         test_errors ++
-        pipeline_errors ++ file_errors ++ recipe_errors ++ context_read_errors(refused)
+        written_pipeline_errors(pipeline_errors ++ file_errors, opts) ++
+        recipe_errors ++ context_read_errors(refused)
 
     changes =
       resource_changes ++
@@ -2508,6 +2528,11 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
     {:ok, preview}
   end
+
+  # The pipelines' errors, none when the import leaves them out: they are
+  # still previewed (`drop_groups_left_out/2`), but not written.
+  defp written_pipeline_errors(errors, opts),
+    do: if(Keyword.get(opts, :include_pipelines, true), do: errors, else: [])
 
   # The kept entries' changes, then the left-out entries' (read by
   # `preview`, which answers as `preview_schemas/3` does), each marked and

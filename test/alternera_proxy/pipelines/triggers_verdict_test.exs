@@ -76,6 +76,29 @@ defmodule AlterneraProxy.Pipelines.TriggersVerdictTest do
     assert Enum.map([:ack, {:retry, 1}, :reject], &Verdict.name/1) == ["ack", "retry", "reject"]
   end
 
+  test "a source that settles a reject itself is handed the reject, with the run's delay" do
+    settles = Map.put(@capabilities, :settles_reject, true)
+
+    assert Verdict.settle_as(:reject, run(422, %{receive_count: 2}), @trigger, settles) ==
+             {:reject, 2_000}
+
+    # The floor holds: a consumer that reads a failed message again waits it.
+    zero = %{@trigger | retry_base_ms: 0, retry_max_ms: 0}
+    assert Verdict.settle_as(:reject, run(422), zero, settles) == {:reject, 1_000}
+
+    assert Verdict.settle_as(:ack, run(200), @trigger, settles) == :ack
+    assert Verdict.settle_as({:retry, 5}, run(500), @trigger, settles) == {:retry, 5}
+
+    # Declared false, it is a retry as for any other source.
+    assert {:retry, _delay} =
+             Verdict.settle_as(
+               :reject,
+               run(422),
+               @trigger,
+               Map.put(@capabilities, :settles_reject, false)
+             )
+  end
+
   test "a reject waits the backoff alone, never less than a second" do
     zero = %{retry_base_ms: 0, retry_max_ms: 0}
 

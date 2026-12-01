@@ -19,6 +19,9 @@ defmodule AlterneraProxy.Resources.Finance.Convert do
   alias AlterneraProxy.Resources.Finance.UnitOfMeasure
   alias Ash.Error.Action.InvalidArgument
 
+  # The significant digits `show_result/1` keeps.
+  @shown_digits 12
+
   @impl AlterneraProxy.Resource.UI.ActionHandler
   def handle_action(:convert, :resource, input, ctx) do
     UnitOfMeasure
@@ -26,7 +29,7 @@ defmodule AlterneraProxy.Resources.Finance.Convert do
     |> Ash.run_action()
     |> case do
       {:ok, %{amount: amount, from: from, to: to, result: result}} ->
-        {:ok, "#{show(amount)} #{from} = #{show(result)} #{to}"}
+        {:ok, "#{show(amount)} #{from} = #{show_result(result)} #{to}"}
 
       {:error, error} ->
         Logger.warning("Convert of #{inspect(input)} failed: #{inspect(error)}")
@@ -76,9 +79,33 @@ defmodule AlterneraProxy.Resources.Finance.Convert do
     end
   end
 
-  @doc "A decimal as the converter shows it: no trailing zeros, no exponent."
+  @doc "A decimal as it is: no trailing zeros, no exponent."
   @spec show(Decimal.t()) :: String.t()
   def show(decimal), do: decimal |> Decimal.normalize() |> Decimal.to_string(:normal)
+
+  @doc """
+  A unit conversion's result as the converter shows it: at most
+  #{@shown_digits} significant digits, but every digit before the point,
+  with no trailing zeros and no exponent. A division by a factor such as
+  453.59237 (G to LB) runs to Decimal's 28 digits, more than any reader
+  needs; an amount the reader typed is shown with `show/1`, as it is.
+  """
+  @spec show_result(Decimal.t()) :: String.t()
+  def show_result(decimal) do
+    precision = max(@shown_digits, whole_digits(decimal))
+
+    Decimal.Context.with(%{Decimal.Context.get() | precision: precision}, fn ->
+      decimal |> Decimal.apply_context() |> show()
+    end)
+  end
+
+  defp whole_digits(decimal) do
+    decimal
+    |> Decimal.abs()
+    |> Decimal.round(0, :down)
+    |> Decimal.to_string(:normal)
+    |> String.length()
+  end
 
   defp unit(opts, code) do
     code = String.upcase(String.trim(code))

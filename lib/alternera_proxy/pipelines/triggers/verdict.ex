@@ -23,10 +23,13 @@ defmodule AlterneraProxy.Pipelines.Triggers.Verdict do
   broker counts its longest hold from the receipt, SQS's 12 hours among
   them, and refuses a delay past it.
 
-  A reject is settled as a retry (`settle_as/4`): the queue's own redrive
-  policy moves a message that keeps coming back to its dead-letter queue.
-  It is counted as rejected all the same. Its delay is the backoff alone,
-  never a `Retry-After`, with a base and a cap of at least
+  A reject is settled as a retry (`settle_as/4`), and the queue's own
+  redrive policy moves a message that keeps coming back to its
+  dead-letter queue; it is counted as rejected all the same. A source
+  that settles a reject itself (`settles_reject` in its capabilities:
+  Camel) is asked `{:reject, delay}` instead, the delay for a consumer
+  that would bring a failed message back. Either delay is the backoff
+  alone, never a `Retry-After`, with a base and a cap of at least
   1 000 ms: rejects do not pause the consumer, so a delay of 0 would
   bring the same message back at once, again and again.
   """
@@ -98,9 +101,12 @@ defmodule AlterneraProxy.Pipelines.Triggers.Verdict do
 
   @doc """
   What the source is asked to do with a message given `verdict` for `run`:
-  a reject is a retry, the broker's redrive policy moving the message on,
-  after the trigger's backoff with a base and a cap of at least
-  #{@reject_floor_ms} ms and no `Retry-After`.
+  a reject goes to a source that settles one at its broker
+  (`settles_reject`) as `{:reject, delay}`, which it waits only where a
+  failed message would come back; to any other it is a retry, the
+  broker's redrive policy moving the message on. The delay is the
+  trigger's backoff with a base and a cap of at least #{@reject_floor_ms} ms
+  and no `Retry-After`.
   """
   @spec settle_as(t(), map(), map(), Source.capabilities()) :: Source.verdict()
   def settle_as(:reject, run, trigger, capabilities) do
@@ -110,7 +116,11 @@ defmodule AlterneraProxy.Pipelines.Triggers.Verdict do
         retry_max_ms: max(trigger.retry_max_ms, @reject_floor_ms)
     }
 
-    {:retry, delay(Map.delete(run, :retry_after_ms), backoff, capabilities)}
+    delay = delay(Map.delete(run, :retry_after_ms), backoff, capabilities)
+
+    if Map.get(capabilities, :settles_reject, false),
+      do: {:reject, delay},
+      else: {:retry, delay}
   end
 
   def settle_as(verdict, _run, _trigger, _capabilities), do: verdict

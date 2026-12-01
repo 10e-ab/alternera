@@ -143,6 +143,40 @@ defmodule AlterneraProxyWeb.ImportControllerTest do
     assert TestResource |> Ash.read!(authorize?: false, tenant: target.id) == []
   end
 
+  test "the preview leaves out the groups the include switches leave out", %{
+    conn: conn,
+    target: target,
+    full_zip: zip
+  } do
+    preview = fn extra ->
+      params = Map.merge(%{"data" => zip, "import_mode" => "create_only"}, extra)
+
+      conn
+      |> post("/api/tenants/#{target.id}/import/validate", params)
+      |> json_response(200)
+      |> Map.fetch!("data")
+    end
+
+    all = preview.(%{})
+    assert all["summary"]["tests"]["create"] == 1
+    assert all["summary"]["settings"]["update"] == 1
+    assert Enum.any?(all["changes"], &(&1["resource_type"] == "test"))
+
+    out = preview.(%{"include_tests" => "false", "include_settings" => false})
+    assert out["summary"]["tests"]["create"] == 0
+    assert out["summary"]["settings"]["update"] == 0
+    refute Enum.any?(out["changes"], &(&1["resource_type"] == "test"))
+
+    # The same refusal of a switch that is not a boolean as Apply's.
+    assert %{"error" => "Invalid include_tests" <> _} =
+             conn
+             |> post("/api/tenants/#{target.id}/import/validate", %{
+               "data" => zip,
+               "include_tests" => "maybe"
+             })
+             |> json_response(400)
+  end
+
   test "a tests-only archive changes no setting even with the defaults", %{
     conn: conn,
     target: target,

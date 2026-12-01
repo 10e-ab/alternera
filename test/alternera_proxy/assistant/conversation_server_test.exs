@@ -139,6 +139,24 @@ defmodule AlterneraProxy.Assistant.ConversationServerTest do
     end
   end
 
+  describe "the suggested next message after Clear context" do
+    test "is written from what was said since, not from the cleared rows", ctx do
+      server = open(ctx, "simple_text", suggest?: true)
+      {:ok, _snapshot} = ConversationServer.attach(server, self())
+
+      :ok = ConversationServer.send_message(server, "the forgotten topic", ctx.admin)
+      await_turn()
+      assert_receive {:assistant, _, {:suggestion, "Ask about the forgotten topic"}}, 5_000
+
+      :ok = ConversationServer.clear_context(server, ctx.admin)
+      assert_receive {:assistant, _, {:suggestion, nil}}, 1_000
+
+      :ok = ConversationServer.send_message(server, "something new", ctx.admin)
+      await_turn()
+      assert_receive {:assistant, _, {:suggestion, "Run the fake check again"}}, 5_000
+    end
+  end
+
   # A subagent left working in the background: the sidebars see it running,
   # its end is a line in the conversation, and the turn waits for it.
   test "a background agent: running while it works, its failure a system row", ctx do

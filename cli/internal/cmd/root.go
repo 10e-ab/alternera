@@ -108,6 +108,17 @@ func markUsageErrors(c *cobra.Command) {
 			return nil
 		}
 	}
+	// A group (`tenants`, `vars` ...) runs nothing itself: cobra printed its
+	// help and exited 0 for a subcommand it does not have, so a misspelt
+	// step in a setup script passed. Called bare it still prints its help.
+	if c.HasParent() && c.HasSubCommands() && !c.Runnable() {
+		c.RunE = func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return usagef("unknown command %q for %q", args[0], cmd.CommandPath())
+			}
+			return cmd.Help()
+		}
+	}
 	for _, sub := range c.Commands() {
 		markUsageErrors(sub)
 	}

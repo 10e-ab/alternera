@@ -95,6 +95,11 @@ func (a *app) releasesCommand() *cobra.Command {
 						out["version"], out["version"], err)
 				}
 				fmt.Fprintf(a.stderr, "activated release %v\n", out["version"])
+				// The release as it now stands, active, as `releases
+				// activate` prints it: `out` is it as created, still ready.
+				if len(active) > 0 {
+					out = active
+				}
 			}
 			return a.printOne(out)
 		},

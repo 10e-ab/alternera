@@ -214,8 +214,8 @@ how its exchange ends, which is what every Camel consumer understands:
 - a 2xx run ends the exchange as done, so the consumer commits the
   message: a file is moved or deleted as its `move` says, a Kafka offset
   committed, a JMS session committed;
-- a reject, a retry once its retry time is over, and a message the host
-  gives back unanswered end the exchange failed, with the exception
+- a reject and a retry, each once the trigger's retry time is over, and
+  a message the host gives back unanswered end the exchange failed, with the exception
   `alterneraproxy.pluginhost.SourceVerdictException` and the verdict
   (`reject`, `retry` or `given_back`) in the exchange property
   `AlterneraSourceVerdict`. The route's own error handling decides what

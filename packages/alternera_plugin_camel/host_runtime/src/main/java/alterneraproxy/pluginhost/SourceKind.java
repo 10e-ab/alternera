@@ -35,6 +35,16 @@ interface SourceKind {
     void requeue(Exchange exchange) throws Exception;
 
     /**
+     * Whether a reject may still bring the message back (a consumer settled
+     * by how its exchange completes reads a failed one again unless the route
+     * sets it aside), so the source waits the reject's delay first, as for a
+     * retry. RabbitMQ's reject is the broker's last word: it goes at once.
+     */
+    default boolean rejectWaits() {
+        return false;
+    }
+
+    /**
      * Ready it to complete unsettled, before the source completes it: for
      * RabbitMQ nothing (its channel's close delivers it again), for a
      * consumer settled by the exchange's outcome a failure, so it is not

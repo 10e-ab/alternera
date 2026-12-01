@@ -16,6 +16,9 @@ permissions:
 jobs:
   test:
     name: Vet and test the CLI
+    # Only a Credo or Sobelow failure fails a run, and so mails: this job's
+    # failure keeps its red check on the PR but leaves the run green.
+    continue-on-error: true
     runs-on: ubuntu-latest
     defaults:
       run:

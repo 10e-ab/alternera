@@ -162,7 +162,13 @@ defmodule AlterneraProxy.Resources.RecordsTest do
       {:ok, sek} = Records.create(currency, ctx, %{code: "SEK", name: "Krona"})
 
       assert {:error, error} = Records.create(currency, ctx, %{code: "sek", name: "Lower"})
-      assert [%{field: "code"} | _] = Records.field_errors(error)
+
+      assert [%{field: "code", message: "is not in the expected format"} | _] =
+               Records.field_errors(error)
+
+      # Given the resource, the message says what the format is.
+      assert [%{field: "code", message: "is not in the expected format: ISO 4217" <> _} | _] =
+               Records.field_errors(error, currency.module)
 
       # Uniqueness: the identity on the lookup key, per tenant.
       assert {:error, error} = Records.create(currency, ctx, %{code: "SEK", name: "Again"})
@@ -190,6 +196,55 @@ defmodule AlterneraProxy.Resources.RecordsTest do
 
       assert :ok = Records.delete(unit, ctx, g)
       assert :ok = Records.delete(unit, ctx, kg)
+    end
+
+    test "a refusal over many references names twenty and shows five", %{ctx: ctx, unit: unit} do
+      {:ok, kg} = Records.create(unit, ctx, %{code: "KG", name: "Kilogram"})
+
+      for n <- 1..22 do
+        code = "U" <> String.pad_leading("#{n}", 2, "0")
+
+        {:ok, _} =
+          Records.create(unit, ctx, %{code: code, name: code, base_unit_id: kg.id, factor: "2"})
+      end
+
+      assert {:error, {:referenced, [%{keys: keys, more?: true}]} = reason} =
+               Records.delete(unit, ctx, kg)
+
+      assert length(keys) == 20
+
+      assert [%{message: "still referenced by Units of measure: " <> names}] =
+               Records.field_errors(reason)
+
+      # The first in key order, the same each time.
+      assert names == "U01, U02, U03, U04, U05 and 15+ more"
+    end
+
+    test "a resource that refers to a record twice is named once, each record once", %{
+      ctx: ctx,
+      currency: currency
+    } do
+      rates = Registry.get("finance.exchange_rate")
+      {:ok, eur} = Records.create(currency, ctx, %{code: "EUR", name: "Euro"})
+      {:ok, sek} = Records.create(currency, ctx, %{code: "SEK", name: "Krona"})
+      {:ok, usd} = Records.create(currency, ctx, %{code: "USD", name: "Dollar"})
+
+      # EUR as the base of one rate and the quote of two.
+      for {base, quote_currency} <- [{eur, sek}, {sek, eur}, {usd, eur}] do
+        {:ok, _} =
+          Records.create(rates, ctx, %{
+            base_currency_id: base.id,
+            quote_currency_id: quote_currency.id,
+            rate_date: ~D[2026-11-30],
+            rate: "1.5"
+          })
+      end
+
+      assert {:error, {:referenced, [%{name: "finance.exchange_rate", keys: keys, more?: false}]}} =
+               Records.delete(currency, ctx, eur)
+
+      assert length(keys) == 3
+      assert keys == Enum.uniq(keys)
     end
 
     test "a member below tenant_admin is refused writes", %{ctx: ctx, currency: currency} do
@@ -353,10 +408,12 @@ defmodule AlterneraProxy.Resources.RecordsTest do
                181
              ]
 
-      # A constraint's message carries its values, not Ash's placeholders.
+      # A constraint's message carries no Ash placeholders, and a pattern's
+      # no regex: the field's description says what the format is.
       messages = for row <- preview.rows, error <- row.errors, do: error.message
-      assert "must match the pattern ~r/^[A-Z]{3}$/" in messages
-      refute Enum.any?(messages, &(&1 =~ "%{"))
+
+      assert "is not in the expected format: ISO 4217 alphabetic code, three upper-case letters (SEK)." in messages
+      refute Enum.any?(messages, &(&1 =~ "%{" or &1 =~ "~r/"))
 
       assert {:ok, %{count: 0}} = Records.list(currency, ctx)
 

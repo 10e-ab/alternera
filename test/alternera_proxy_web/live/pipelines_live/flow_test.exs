@@ -16,6 +16,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
   alias AlterneraProxy.Changes.Meta
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineExecution
+  alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.Workbench
   alias AlterneraProxyWeb.WorkbenchLive
 
@@ -807,6 +808,33 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
       meta = %Meta{action: :updated, via: :system, at: DateTime.utc_now()}
       send(view.pid, {:pipeline_changed, tenant.id, pipeline.id, meta})
       assert has_element?(view, "[id='pipeline-flow-node-on_error/0']", "answer")
+    end
+
+    # No draft session open (none was started, or it closed after the page
+    # drew the flow): a save made elsewhere is told. A nil draft once
+    # raised in the check for unsaved changes and took the page down.
+    test "a save made elsewhere with no draft open is told", %{
+      pipeline: pipeline,
+      tenant: tenant,
+      user: user
+    } do
+      state = FlowState.build(pipeline, user)
+      assert state.draft == nil
+
+      pipeline
+      |> Ash.Changeset.for_update(
+        :update,
+        %{on_error: [%{"id" => "answer", "plugin" => "fail", "settings" => %{}}]},
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.update!(tenant: tenant.id)
+
+      meta = %Meta{action: :updated, via: :assistant, at: DateTime.utc_now()}
+      fresh = FlowState.follow_saved(state, pipeline.id, meta, user)
+
+      assert fresh.edit_notice ==
+               {:info, "The assistant saved this pipeline: this is the saved version."}
     end
 
     test "an unknown pipeline goes back to the list", %{conn: conn} do

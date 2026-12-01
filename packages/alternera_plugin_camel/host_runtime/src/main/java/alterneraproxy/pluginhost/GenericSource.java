@@ -11,8 +11,8 @@ import org.apache.camel.Message;
  * exchange completes, which is what every Camel consumer understands. An
  * {@code ack} completes the exchange as done, so the consumer commits it (a
  * file is moved or deleted, a Kafka offset committed, a JMS session
- * committed); a {@code reject}, a {@code retry} once its delay is over and a
- * give-back complete it failed, with a {@link SourceVerdictException} and the
+ * committed); a {@code reject} and a {@code retry}, each once its delay is
+ * over, and a give-back complete it failed, with a {@link SourceVerdictException} and the
  * verdict in the exchange property {@value SourceVerdictException#PROPERTY},
  * so the route's error handling decides (a dead letter channel, a {@code
  * moveFailed}, a rollback). A delay is kept on the host, the exchange
@@ -58,6 +58,13 @@ final class GenericSource implements SourceKind {
     @Override
     public void reject(Exchange exchange) {
         fail(exchange, "reject", "the trigger's run rejected the message");
+    }
+
+    // A failed exchange is read again unless the route sets it aside: the
+    // reject waits its delay, so a route without that does not loop.
+    @Override
+    public boolean rejectWaits() {
+        return true;
     }
 
     @Override

@@ -28,12 +28,15 @@ done
 
 # The one-shot run for a suggested next message (`Agent.Claude.suggest/5`):
 # the prompt comes on stdin; the answer is fixed, and only given when the
-# conversation (its `<user>` tag) arrived there.
+# conversation (its `<user>` tag) arrived there. A conversation that still
+# holds the word "forgotten" gets an answer that says so.
 for arg in "$@"; do
   if [ "$arg" = "--no-session-persistence" ]; then
-    if grep -q "<user>"; then
-      echo "Run the fake check again"
-    fi
+    input=$(cat)
+    case "$input" in
+      *forgotten*) echo "Ask about the forgotten topic" ;;
+      *"<user>"*) echo "Run the fake check again" ;;
+    esac
     exit 0
   fi
 done
