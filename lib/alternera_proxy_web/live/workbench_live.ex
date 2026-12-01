@@ -172,8 +172,9 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
   # The pause after a draft or tab change before the callers' previews
   # follow (`schedule_called_drafts/1`). The field typed in has its own
   # debounce before the change arrives (500 ms in a code editor), so a
-  # caller's preview follows about a second after the last key.
-  @called_drafts_ms 500
+  # caller's preview follows about a second after the last key. Tests set
+  # it long and end the pause themselves (`:workbench_called_drafts_ms`).
+  @called_drafts_ms Application.compile_env(:alternera_proxy, :workbench_called_drafts_ms, 500)
 
   # The item types the pause settles drafts for: the flow tabs' called
   # drafts, and the pipeline test tabs' owner drafts

@@ -57,6 +57,12 @@ config :alternera_proxy, over_limit_notices: false
 # wait this out (`FlowStepEditorTest.settle/1`).
 config :alternera_proxy, flow_follow_draft_ms: 10
 
+# The Workbench's pause before callers' previews follow a called
+# pipeline's draft: long, so only a test's own `:workbench_called_drafts`
+# ends it (`WorkbenchCalledDraftsTest`); at 500 ms a slow runner saw it
+# end before the test asserted it had not.
+config :alternera_proxy, workbench_called_drafts_ms: 60_000
+
 # A save outside the flow runs the pipeline's tests off the saving process,
 # where a test's sandbox cannot follow.
 config :alternera_proxy, pipeline_tests_after_save: false
