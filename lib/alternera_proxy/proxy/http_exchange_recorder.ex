@@ -1042,11 +1042,14 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
          tenant
        ) do
     redaction = redaction(prepared_request)
+    # Looked up once: the decompression, the check below and the stored row
+    # all read it (`BodyStorage.content_encoding/1`).
+    encoding = BodyStorage.content_encoding(prepared_request.headers)
 
     {decompressed_body, was_decompressed} =
-      decompress_body(body, prepared_request.headers, tenant, redaction, :request)
+      decompress_body(body, encoding, tenant, redaction, :request)
 
-    if withheld_compressed?(was_decompressed, prepared_request.headers, redaction, :request) do
+    if withheld_compressed?(was_decompressed, encoding, redaction, :request) do
       capture_failed_storage_result(original_body_size)
     else
       redacted_body = DataRedactor.redact_body(decompressed_body, redaction, :request)
@@ -1059,7 +1062,7 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
              content_type,
              record_id,
              tenant_id,
-             prepared_request.headers,
+             encoding,
              prepared_request.url,
              tenant,
              was_decompressed,
@@ -1081,8 +1084,8 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
 
   # Body patterns override `enable_response_decompression`: they match nothing
   # in compressed bytes, so a body under them is inflated either way.
-  defp decompress_body(body, headers, tenant, redaction, side) do
-    BodyStorage.decompress_response_body(body, headers,
+  defp decompress_body(body, encoding, tenant, redaction, side) do
+    BodyStorage.decompress_response_body(body, encoding,
       enable_decompression:
         get_decompression_enabled(tenant) or
           DataRedactor.Scope.active?(DataRedactor.scope(redaction), side)
@@ -1093,11 +1096,11 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
   # body past the decode ceiling, a corrupt one or a coding we do not read.
   # Patterns match nothing in them while the values stay recoverable, so
   # under patterns they are not stored.
-  defp withheld_compressed?(true, _headers, _redaction, _side), do: false
+  defp withheld_compressed?(true, _encoding, _redaction, _side), do: false
 
-  defp withheld_compressed?(false, headers, redaction, side) do
+  defp withheld_compressed?(false, encoding, redaction, side) do
     withheld? =
-      BodyStorage.content_encoded?(headers) and
+      BodyStorage.content_encoded?(encoding) and
         DataRedactor.Scope.active?(DataRedactor.scope(redaction), side)
 
     if withheld? do
@@ -1334,6 +1337,11 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
         _ -> byte_size(body)
       end
 
+    # Looked up once, as for the request body. The storage result's copy of
+    # it is not written to the row (`convert_response_storage/1`), which
+    # keeps the head itself, redacted as its rules say.
+    encoding = BodyStorage.content_encoding(storage_context.normalized_headers)
+
     {decompressed_body, was_decompressed} =
       if storage_context.response_body_decompressed do
         # The streaming Recording path already decompressed at capture (the
@@ -1344,7 +1352,7 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
       else
         decompress_body(
           body,
-          storage_context.normalized_headers,
+          encoding,
           storage_context.tenant,
           storage_context.redaction,
           :response
@@ -1353,7 +1361,7 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
 
     if withheld_compressed?(
          was_decompressed,
-         storage_context.normalized_headers,
+         encoding,
          storage_context.redaction,
          :response
        ) do
@@ -1370,7 +1378,7 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
              content_type,
              storage_context.record_id,
              storage_context.tenant_id,
-             storage_context.headers,
+             encoding,
              storage_context.url,
              storage_context.tenant,
              was_decompressed,
@@ -1399,7 +1407,7 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
            content_type,
            record_id,
            tenant_id,
-           %{},
+           nil,
            url,
            tenant,
            false

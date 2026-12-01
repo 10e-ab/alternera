@@ -18,6 +18,7 @@ defmodule AlterneraProxy.Proxy.HeaderNameCaseTest do
   @sources [
     "lib/alternera_proxy/proxy/**/*.ex",
     "lib/alternera_proxy/body_storage.ex",
+    "lib/alternera_proxy/data_redactor.ex",
     "lib/alternera_proxy/assistant_traffic.ex",
     "lib/alternera_proxy/http_utils.ex",
     "lib/alternera_proxy/pipelines/runner.ex"

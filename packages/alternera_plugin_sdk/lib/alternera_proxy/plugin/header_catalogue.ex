@@ -226,6 +226,11 @@ defmodule AlterneraProxy.Plugin.HeaderCatalogue do
   @request_headers build.(@request)
   @response_headers build.(@response)
 
+  # Each side's values by the lower-case name, built once at compile time.
+  by_name = fn headers -> Map.new(headers, &{String.downcase(&1.name), &1.values}) end
+  @request_values by_name.(@request_headers)
+  @response_values by_name.(@response_headers)
+
   @doc """
   The headers of `side`, sorted by name ignoring case.
 
@@ -257,10 +262,9 @@ defmodule AlterneraProxy.Plugin.HeaderCatalogue do
 
   def values(side, name) when is_binary(name) do
     key = name |> String.trim() |> String.downcase()
-
-    case Enum.find(headers(side), &(String.downcase(&1.name) == key)) do
-      nil -> []
-      header -> header.values
-    end
+    Map.get(values_by_name(side), key, [])
   end
+
+  defp values_by_name(:request), do: @request_values
+  defp values_by_name(:response), do: @response_values
 end

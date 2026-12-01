@@ -134,7 +134,18 @@ defmodule AlterneraProxy.BodyStorage do
         }
 
   @doc """
-  Decompresses a response body based on content-encoding header.
+  The content coding a head's `headers` name, lower case, or nil.
+
+  Looked up once per body by the caller and handed to
+  `decompress_response_body/3`, `content_encoded?/1` and `store_body/10`,
+  which take it instead of the headers: each lookup walks the whole map,
+  whose keys keep the head's spelling.
+  """
+  @spec content_encoding(term()) :: String.t() | nil
+  def content_encoding(headers), do: get_content_encoding(headers)
+
+  @doc """
+  Decompresses a body by its content coding (`content_encoding/1`).
   Returns {decompressed_body, was_decompressed} tuple.
 
   This should be called by HttpExchangeRecorder to decompress responses
@@ -144,36 +155,30 @@ defmodule AlterneraProxy.BodyStorage do
   ## Options
   - `:enable_decompression` - Whether to decompress (default: true)
   """
-  @spec decompress_response_body(binary(), map(), keyword()) :: {binary(), boolean()}
-  def decompress_response_body(body, headers, opts \\ [])
-
-  def decompress_response_body(body, headers, opts)
-      when is_binary(body) and is_map(headers) do
+  @spec decompress_response_body(binary(), String.t() | nil, keyword()) :: {binary(), boolean()}
+  def decompress_response_body(body, encoding, opts \\ []) when is_binary(body) do
     if Keyword.get(opts, :enable_decompression, true) do
-      maybe_decompress_body(body, headers)
+      maybe_decompress_body(body, encoding)
     else
       {body, false}
     end
   end
 
-  def decompress_response_body(body, _headers, _opts) when is_binary(body) do
-    {body, false}
-  end
-
-  @doc "Whether `headers` name a content coding other than `identity`."
-  @spec content_encoded?(term()) :: boolean()
-  def content_encoded?(headers) do
-    AlterneraProxy.Compression.normalize_encoding(get_content_encoding(headers)) != "identity"
+  @doc "Whether a content coding (`content_encoding/1`) is one other than `identity`."
+  @spec content_encoded?(String.t() | nil) :: boolean()
+  def content_encoded?(encoding) do
+    AlterneraProxy.Compression.normalize_encoding(encoding) != "identity"
   end
 
   @doc """
-  Stores body content with headers and URL for better file naming.
+  Stores body content with its content coding (`content_encoding/1`) and URL
+  for better file naming.
   Tenant ID is required for proper folder organization.
   URL is required for meaningful file naming.
   Optionally accepts tenant settings to check for file storage domains.
 
   NOTE: This function now expects the body to ALREADY be decompressed if needed.
-  Call decompress_response_body/2 first if you need to decompress.
+  Call decompress_response_body/3 first if you need to decompress.
 
   Storage logic:
   - Bodies larger than the tenant's `body_max_size_bytes` (0 is no limit):
@@ -187,7 +192,7 @@ defmodule AlterneraProxy.BodyStorage do
           String.t(),
           String.t(),
           String.t() | nil,
-          map(),
+          String.t() | nil,
           String.t(),
           map() | nil,
           boolean(),
@@ -200,7 +205,7 @@ defmodule AlterneraProxy.BodyStorage do
         content_type,
         record_id,
         tenant_id,
-        headers,
+        content_encoding,
         url,
         tenant \\ nil,
         was_decompressed \\ false,
@@ -247,7 +252,7 @@ defmodule AlterneraProxy.BodyStorage do
           body_to_store,
           content_type,
           reported_size,
-          headers,
+          content_encoding,
           already_truncated,
           was_decompressed
         )
@@ -262,7 +267,7 @@ defmodule AlterneraProxy.BodyStorage do
           reported_size,
           url,
           was_decompressed,
-          get_content_encoding(headers),
+          content_encoding,
           already_truncated
         )
 
@@ -272,7 +277,14 @@ defmodule AlterneraProxy.BodyStorage do
         truncate_size = min(byte_size(body_to_store), threshold)
         truncated_body = binary_part(body_to_store, 0, truncate_size)
         # Pass original size and mark as truncated
-        store_inline(truncated_body, content_type, reported_size, headers, true, was_decompressed)
+        store_inline(
+          truncated_body,
+          content_type,
+          reported_size,
+          content_encoding,
+          true,
+          was_decompressed
+        )
     end
   end
 
@@ -491,7 +503,7 @@ defmodule AlterneraProxy.BodyStorage do
          body,
          content_type,
          original_size,
-         headers,
+         content_encoding,
          was_truncated_from_large,
          was_decompressed
        ) do
@@ -548,7 +560,7 @@ defmodule AlterneraProxy.BodyStorage do
       size: actual_size,
       is_truncated: is_truncated,
       was_decompressed: was_decompressed,
-      content_encoding: get_content_encoding(headers)
+      content_encoding: content_encoding
     }
 
     {:ok, result}
@@ -923,15 +935,13 @@ defmodule AlterneraProxy.BodyStorage do
 
   def should_store_to_file?(_url, _tenant), do: false
 
-  # Decompresses body content if it has content-encoding header.
+  # Decompresses body content by its content coding (`content_encoding/1`).
   # Returns {decompressed_body, was_decompressed} tuple.
   #
   # This is used to decompress responses before storing them in the database,
   # allowing full-text search while the original compressed body is recompressed
   # before being sent to clients.
-  defp maybe_decompress_body(body, headers) when is_binary(body) and is_map(headers) do
-    encoding = get_content_encoding(headers)
-
+  defp maybe_decompress_body(body, encoding) when is_binary(body) do
     case encoding do
       nil ->
         {body, false}

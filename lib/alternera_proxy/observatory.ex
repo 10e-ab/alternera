@@ -106,7 +106,7 @@ defmodule AlterneraProxy.Observatory do
                         lua54:full wasm:full javascript:trivial@port javascript:full@port
                         lua54:trivial@port lua54:full@port wasm:full@port
                         branching request_step secrets secrets:body
-                        large_body:request
+                        large_body:request upstream response_cache
                         json_index:auto json_index:off json_index:always json_write:auto
                         json_write:off validate:split validate:whole
                         script_json:decode script_json:json)

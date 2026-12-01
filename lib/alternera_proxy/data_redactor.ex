@@ -16,6 +16,7 @@ defmodule AlterneraProxy.DataRedactor do
 
   alias AlterneraProxy.BodyPatterns
   alias AlterneraProxy.DataRedactor.Scope
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Settings
   alias AlterneraProxy.SettingsCache
 
@@ -89,7 +90,7 @@ defmodule AlterneraProxy.DataRedactor do
   # (`Pipelines.Releases`).
   defp redact_referer(headers, scope) do
     Map.new(headers, fn {key, value} ->
-      if is_binary(value) and String.downcase(to_string(key)) == "referer",
+      if is_binary(value) and HeaderUtils.lower?(to_string(key), "referer"),
         do: {key, redact_url_query(value, scope)},
         else: {key, value}
     end)
