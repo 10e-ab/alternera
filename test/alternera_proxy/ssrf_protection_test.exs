@@ -277,16 +277,50 @@ defmodule AlterneraProxy.SsrfProtectionTest do
                SsrfProtection.resolve_connection("name.example", 80, resolver: stub_resolver([]))
     end
 
-    test "an allowlisted host is not looked up and is dialed by name" do
+    test "a host allowed at the forward door is looked up and dialed at those addresses" do
       resolver = stub_resolver(inet: [{127, 0, 0, 1}])
 
-      assert {:ok, [~c"localhost"]} =
+      assert {:ok, [{127, 0, 0, 1}]} =
                SsrfProtection.resolve_connection("localhost", 80,
-                 allowlist: ["localhost"],
+                 allowlist: ["localhost@forward"],
                  resolver: resolver
                )
 
-      refute_received {:lookup, _host, _family}
+      assert_received {:lookup, ~c"localhost", :inet}
+    end
+
+    test "an entry for the reverse door does not allow a forward target" do
+      resolver = stub_resolver(inet: [{127, 0, 0, 1}])
+
+      for entry <- ["localhost", "localhost@reverse"] do
+        assert {:error, :loopback_address} =
+                 SsrfProtection.resolve_connection("localhost", 80,
+                   allowlist: [entry],
+                   resolver: resolver
+                 )
+      end
+    end
+
+    test "an entry with a port allows that port alone" do
+      resolver = stub_resolver(inet: [{10, 0, 0, 7}])
+      opts = [allowlist: ["db.internal:5432@forward"], resolver: resolver]
+
+      assert {:ok, [{10, 0, 0, 7}]} = SsrfProtection.resolve_connection("db.internal", 5432, opts)
+
+      assert {:ok, [{10, 0, 0, 7}]} =
+               SsrfProtection.resolve_connection("db.internal", "5432", opts)
+
+      assert {:error, :private_ip} = SsrfProtection.resolve_connection("db.internal", 4369, opts)
+    end
+
+    test "an allowed forward host that resolves to a metadata address is refused" do
+      resolver = stub_resolver(inet: [{169, 254, 169, 254}])
+
+      assert {:error, :metadata_service} =
+               SsrfProtection.resolve_connection("meta.internal", 80,
+                 allowlist: ["meta.internal@both"],
+                 resolver: resolver
+               )
     end
 
     test "an invalid port is refused before any lookup" do

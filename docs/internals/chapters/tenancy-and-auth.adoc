@@ -250,15 +250,16 @@ snapshot while `Licensing.feature_enabled?(:multi_user)` is true. The gate
 is asked per dial rather than folded into the snapshot, so a licence that
 lapses or returns changes the answer with nothing to refresh, and the
 saved list stays in the row meanwhile. A save normalises the entries
-(`SsrfAllowlist.normalize/1`: lowercased, no scheme, port, path or
-brackets, and never a link-local or metadata address, read the way the
-dial reads it, so `2852039166` is `169.254.169.254`), writes the row,
+(`SsrfAllowlist.normalize/1`: lowercased, each one a host with an optional
+port and door as <<ssrf-allowlist-entries>> describes, no scheme or path,
+and never a link-local or metadata address, read the way the dial reads
+it, so `2852039166` is `169.254.169.254`), writes the row,
 replaces the saving node's snapshot and broadcasts on the
 `ssrf_allowlist` topic; `SsrfAllowlist.Loader` on every other node
 re-reads the row on that message and once a minute
 (`:ssrf_allowlist_reload_interval_ms`), which is what reaches instances
 that share the database without being clustered. The UI can only add
-hosts: the configured list always applies.
+entries: the configured list always applies.
 
 The authentication add-ons are compiled in, so switching email off changes
 what the senders do rather than removing the flows. The new-user

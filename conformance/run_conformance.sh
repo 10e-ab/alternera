@@ -499,11 +499,12 @@ doctor_forward() {
 
   echo
   echo "Cannot be verified from here — confirm by hand if a forward suite fails:"
-  echo "  · the proxy's SSRF allowlist must contain '$probe_name' and 'a'."
+  echo "  · the proxy's SSRF allowlist must allow '$probe_name' and 'a' at both doors."
   echo "    They resolve to loopback, so without it the proxy refuses the dial and"
   echo "    the suite reports a stream reset; the real cause appears only in the"
   echo "    proxy log as {:ssrf_blocked, :loopback_address}."
-  echo "    Set SSRF_CONNECT_ALLOWLIST=localhost,127.0.0.1,$probe_name,a and restart."
+  echo "    Set SSRF_CONNECT_ALLOWLIST=localhost@both,127.0.0.1@both,$probe_name@both,a@both"
+  echo "    and restart (an entry without @both is a reverse site's upstream only)."
   echo "  · TEST_TENANT_ID must name a tenant this API key can read."
 }
 

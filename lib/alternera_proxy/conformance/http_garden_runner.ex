@@ -1017,9 +1017,9 @@ defmodule AlterneraProxy.Conformance.HttpGardenRunner do
            "— check `#{forward_echo_ip()} #{HttpGardenCorpus.host()}` in the PROXY's /etc/hosts " <>
            "(a containerised proxy copies the host's file at creation — recreate it after " <>
            "an edit) and " <>
-           "`#{HttpGardenCorpus.host()}` in the SSRF allowlist " <>
+           "`#{HttpGardenCorpus.host()}@both` in the SSRF allowlist " <>
            "(config ssrf_connect_allowlist / SSRF_CONNECT_ALLOWLIST, then restart the proxy)." <>
-           SsrfAllowlist.admin_hint(HttpGardenCorpus.host())}
+           SsrfAllowlist.admin_hint("#{HttpGardenCorpus.host()}@both")}
 
       true ->
         {:error, "unexpected answer to the canary: #{inspect(String.slice(response, 0, 120))}"}

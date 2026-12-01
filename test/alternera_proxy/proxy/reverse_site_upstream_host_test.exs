@@ -111,6 +111,23 @@ defmodule AlterneraProxy.Proxy.ReverseSiteUpstreamHostTest do
       assert upstream_host_messages(error) == [@link_local]
     end
 
+    # An entry may allow one port of an address: moving the site to another
+    # is checked at save, not found out at the dial.
+    test "refuses a change of upstream_port the allowlist entry does not cover", %{
+      tenant: tenant
+    } do
+      previous = Application.get_env(:alternera_proxy, :ssrf_connect_allowlist, [])
+      Application.put_env(:alternera_proxy, :ssrf_connect_allowlist, ["10.0.0.7:8080"])
+      on_exit(fn -> Application.put_env(:alternera_proxy, :ssrf_connect_allowlist, previous) end)
+
+      assert {:ok, site} = create_site(tenant, "10.0.0.7")
+
+      assert {:error, error} = update_site(site, %{upstream_port: 4000})
+      assert [message] = upstream_host_messages(error)
+      assert message =~ "is a loopback, private or reserved address"
+      assert {:ok, _same_port} = update_site(site, %{name: "renamed"})
+    end
+
     test "leaves a site with a refused stored upstream editable and switchable", %{
       tenant: tenant
     } do

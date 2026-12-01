@@ -170,7 +170,12 @@ defmodule AlterneraProxyWeb.Admin.AllowedAddressesPage do
     |> assign(:form, to_form(%{"hosts" => text}, as: :ssrf_allowlist))
     |> assign(:errors, errors)
     |> assign(:changed, changed)
-    |> assign(:in_env, Enum.filter(SsrfAllowlist.entries(text), &(&1 in configured)))
+    # By meaning, not by spelling: `mule.local:8081` adds nothing to a
+    # configured `mule.local`.
+    |> assign(
+      :in_env,
+      Enum.filter(SsrfAllowlist.entries(text), &SsrfAllowlist.covered_by?(&1, configured))
+    )
   end
 
   # Line endings, blank lines and spacing are not changes; the entries are.

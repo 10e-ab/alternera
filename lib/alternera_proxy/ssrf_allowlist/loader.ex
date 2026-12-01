@@ -6,7 +6,9 @@ defmodule AlterneraProxy.SsrfAllowlist.Loader do
 
   Placed right after `AlterneraProxy.Licensing.Loader`, which has already
   waited for the database, and ahead of the proxy listeners, so the first
-  dial sees the saved list. `init/1` reads it once; if that fails the node
+  dial sees the saved list. `init/1` reads it once and logs what an operator
+  should hear about both lists (`SsrfAllowlist.boot_notes/2`: an entry that
+  does not read, and the entries without a door); if the read fails the node
   starts with the configured list alone and the periodic re-read, every
   `reload_interval_ms/0`, picks the saved one up. That re-read is also what
   carries a save to instances that share the database without being an
@@ -40,8 +42,33 @@ defmodule AlterneraProxy.SsrfAllowlist.Loader do
       )
     end
 
+    log_boot_notes()
     schedule_reload()
     {:ok, %{}}
+  end
+
+  # Once, when the node starts: the entries that do not read, and the ones
+  # that name no door (`SsrfAllowlist.boot_notes/2`). The periodic re-read
+  # says nothing; the page validates what it saves. The saved list is
+  # named only while the gate counts it: otherwise it allows nothing.
+  defp log_boot_notes do
+    configured =
+      case SsrfAllowlist.configured_source() do
+        :env -> "SSRF_CONNECT_ALLOWLIST"
+        :config -> "the configured allowlist (:ssrf_connect_allowlist)"
+      end
+
+    saved =
+      if SsrfAllowlist.saved_counts?(),
+        do: SsrfAllowlist.saved(),
+        else: []
+
+    notes =
+      SsrfAllowlist.boot_notes(SsrfAllowlist.configured(), configured) ++
+        SsrfAllowlist.boot_notes(saved, "the list saved on Admin → Allowed addresses")
+
+    for {level, message} <- notes, do: Logger.log(level, message)
+    :ok
   end
 
   @impl true

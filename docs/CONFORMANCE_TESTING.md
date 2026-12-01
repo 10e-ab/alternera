@@ -494,7 +494,7 @@ The forward suite needs, on the proxy host, in addition to the garden images:
 the relay's source address bound to a proxy user in `TEST_TENANT_ID`
 (`mix run system_test/setup_tenants.exs` binds `127.0.0.3` to the System
 Test tenant; macOS also needs `sudo ifconfig lo0 alias 127.0.0.3 up`),
-`172.31.244.10 a` in `/etc/hosts`, and `a` on the SSRF allowlist
+`172.31.244.10 a` in `/etc/hosts`, and `a@both` on the SSRF allowlist
 (`ssrf_connect_allowlist` in `config/dev.exs`, or `SSRF_CONNECT_ALLOWLIST`
 when starting the server). The suite sends one
 real request through the relay before starting any reference container and
@@ -563,11 +563,12 @@ sudo sh -c 'echo "127.0.0.5 http11probe   # Http11Probe conformance origin" >> /
 sudo ifconfig lo0 alias 127.0.0.5 up   # macOS; the relay's 127.0.0.3 too
 ```
 
-…and `http11probe` on the SSRF allowlist, which the running server
-reads at boot:
+…and `http11probe` on the SSRF allowlist at both doors (an entry without
+`@both` answers for a reverse site's upstream alone), which the running
+server reads at boot:
 
 ```bash
-SSRF_CONNECT_ALLOWLIST=localhost,127.0.0.1,http11probe PRO=True mix phx.server
+SSRF_CONNECT_ALLOWLIST=localhost@both,127.0.0.1@both,http11probe@both PRO=True mix phx.server
 ```
 
 The name is deliberately suffix-less. `.local` is reserved for multicast
@@ -704,9 +705,9 @@ somewhere else.
    proceed. Absence of a way to check is not a failed check.
 4. **`ALTERNERA_REVERSE_PROXY_ENABLED=true`** in `.env` — a boot-time flag, off by
    default, and the reverse suites' target (`:8443` *not reachable*).
-5. **`SSRF_CONNECT_ALLOWLIST=localhost,127.0.0.1,http11probe,a`** in
+5. **`SSRF_CONNECT_ALLOWLIST=localhost@both,127.0.0.1@both,http11probe@both,a@both`** in
    `.env` (the container reads `.env`, not a shell export). Without
-   `http11probe` the h2spec-forward preflight fails as *the proxy reset the
+   `http11probe@both` the h2spec-forward preflight fails as *the proxy reset the
    stream (0x2)*, and the only place that says why is the proxy log:
    `{:ssrf_blocked, :loopback_address}`. `a` is the HTTP Garden's.
 

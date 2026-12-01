@@ -111,10 +111,12 @@ this on a real production instance.
 upstreams on the machine that runs the suite and ask the proxy to reach
 them as `localhost`. A release blocks upstream dials to loopback, private
 and link-local addresses unless the *host name as requested* is on this
-comma-separated list, which is empty by default, so the target needs:
+comma-separated list, which is empty by default. An entry answers for a
+reverse site's upstream alone unless it ends in `@forward` or `@both`, and
+the suites reach their upstreams through both doors, so the target needs:
 
 ```
-SSRF_CONNECT_ALLOWLIST=localhost,127.0.0.1
+SSRF_CONNECT_ALLOWLIST=localhost@both,127.0.0.1@both
 ```
 
 Nothing checks this before a system or load run. Without it the run

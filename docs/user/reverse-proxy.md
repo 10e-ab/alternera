@@ -178,7 +178,8 @@ The **Upstream Host** is checked like a forward-proxy target. A name or
 address in public address space needs nothing. A loopback, private or
 otherwise reserved address is refused unless whoever runs the
 installation has allow-listed that host (`SSRF_CONNECT_ALLOWLIST`, a
-comma-separated list of the exact host strings, read at boot, or, with
+comma-separated list of the exact host strings, each optionally with
+`:port` to allow that port only, read at boot, or, with
 `multi_user`, the
 [**Allowed upstream addresses**](admin-users-and-tenants.md#allowed-upstream-addresses)
 page on Admin, which applies at once). A

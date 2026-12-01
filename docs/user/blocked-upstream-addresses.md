@@ -67,11 +67,18 @@ exchange with the outcome **proxy refused** and the reason **refused
 address** (see [the HTTP tab](recording.md#the-http-tab)). Its details
 carry a note naming the host that would need allowing:
 
-- A super admin's note also shows the current allowlist and how to add
-  the host: on an installation licensed for `multi_user` the **Allowed
-  addresses** page on Admin, which applies at once,
-  then the `SSRF_CONNECT_ALLOWLIST` line and a restart as the
-  alternative; otherwise only the line.
+- A super admin's note also shows the current allowlist, entries as
+  written, and how to add the host: on an installation licensed for
+  `multi_user` the **Allowed addresses** page on Admin, which applies at
+  once, then the `SSRF_CONNECT_ALLOWLIST` line and a restart as the
+  alternative; otherwise only the line. The note names the
+  [entry](#allowing-a-host) to add: the host alone when a reverse site's
+  upstream was refused, `host@forward` for anything else, and for those
+  also the entry that allows the refused port alone, such as
+  `10.0.0.7:5432@forward`.
+- A host counts as already allowed only when an entry allows it for the
+  way this connection was made and for its port: a host listed alone, for
+  reverse sites, is not allowed as a forward-proxy target.
 - Everyone else's note says to ask whoever runs the installation.
 - For a link-local or cloud metadata address written as an address, such
   as `169.254.169.254`, every reader's note says the proxy never connects
@@ -84,35 +91,52 @@ note.
 
 ## Allowing a host
 
-Whoever runs the installation lists the hosts the guard lets through in
-the `SSRF_CONNECT_ALLOWLIST` environment variable, separated by commas,
-and restarts the proxy:
+Whoever runs the installation lists the entries the guard lets through
+in the `SSRF_CONNECT_ALLOWLIST` environment variable, separated by
+commas, and restarts the proxy:
 
 ```sh
-SSRF_CONNECT_ALLOWLIST=localhost,127.0.0.1,app.internal.example.com
+SSRF_CONNECT_ALLOWLIST=app.internal.example.com:8081,10.0.0.7:5432@forward,localhost@both
 ```
+
+An entry is a host, optionally with a port, optionally followed by which
+way the traffic flows:
+
+| Entry | Allows |
+| --- | --- |
+| `mule.internal` | a reverse site's upstream, on any port |
+| `mule.internal:8081` | a reverse site's upstream, on that port only |
+| `10.0.0.7:5432@forward` | a forward-proxy or `CONNECT` target, on that port only |
+| `localhost@both` | both, on any port |
+
+A host alone answers for reverse sites, and for a tenant's AI assistant
+base URL, which is checked the same way; `@reverse` says the same. The
+proxy connects to IPv4 addresses only, so an entry for an IPv6 address
+allows nothing. The two differ in who chooses the address: a reverse site's
+upstream is typed once by a tenant admin, while a forward-proxy target
+is chosen per request by every proxy user of every tenant. An entry with
+`@forward` and no port therefore opens every port of that host to all of
+them; name the port where one is enough. `@forward` also covers a
+tunnel, a WebSocket upgrade, a request a pipeline sent somewhere else
+(on a reverse site too), replay and certificate extraction.
 
 On an installation licensed for `multi_user`, a super admin can also add
 hosts without a restart on the Admin page's
 [**Allowed addresses**](app:/admin?admin_tab=allowed_addresses) page. The page
-applies them at once on every instance and lists the environment's hosts
-beside them; see
+applies them at once on every instance and lists the environment's
+entries beside them; see
 [allowed upstream addresses](admin-users-and-tenants.md#allowed-upstream-addresses).
 
 An entry is compared with the host exactly as the request or the site
 writes it, before any lookup: `app.internal.example.com` does not allow
 `10.0.0.7`, even when the name resolves there. Case does not matter.
-Development and test builds start with `localhost,127.0.0.1`; a release
-starts with an empty list.
+Development and test builds start with `localhost@both,127.0.0.1@both`;
+a release starts with an empty list.
 
-What an entry allows depends on which way the traffic flows:
-
-- A forward-proxy target, a tunnel, replay and certificate extraction
-  connect to an allowed host by name without checking its addresses at
-  all, so a name that resolves to a link-local or metadata address is
-  connected to there: refusing those addresses as entries does not cover
-  a name. Allow only names whose DNS you control.
-- A reverse site's upstream is still looked up and checked. An allowed
-  host may resolve to a loopback, private or reserved address, but a
-  link-local or metadata address is refused whether the host is allowed
-  or not: nothing a site fronts lives there.
+An allowed host is still looked up, whichever way the traffic flows, and
+the proxy connects to the addresses it looked up. The host may resolve
+to a loopback, private or reserved address, but a link-local or metadata
+address is refused whether the host is allowed or not, and such an
+address is refused as an entry: no entry can allow one. An allowed name
+is otherwise trusted wherever it resolves when the proxy connects, after
+a DNS change too, so allow only names whose DNS you control.

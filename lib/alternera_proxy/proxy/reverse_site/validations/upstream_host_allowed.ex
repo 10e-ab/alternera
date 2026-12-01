@@ -11,9 +11,10 @@ defmodule AlterneraProxy.Proxy.ReverseSite.Validations.UpstreamHostAllowed do
   because what it resolves to can change after the save and is checked
   when it is dialed.
 
-  Runs on `:create`, and on `:update` only when `upstream_host` is part of
-  the change. A site whose stored upstream would now be refused stays
-  editable in its other fields and can still be enabled and disabled.
+  Runs on `:create`, and on `:update` only when `upstream_host` or
+  `upstream_port` is part of the change (an allowlist entry may name one
+  port). A site whose stored upstream would now be refused stays editable
+  in its other fields and can still be enabled and disabled.
   """
   use Ash.Resource.Validation
 
@@ -31,7 +32,11 @@ defmodule AlterneraProxy.Proxy.ReverseSite.Validations.UpstreamHostAllowed do
     if is_binary(host) and checked?(changeset) do
       allowlist = SsrfProtection.allowlist()
 
-      case SsrfProtection.check_reverse_upstream_literal(host, allowlist: allowlist) do
+      # With the port, so an entry for one port of the address does not let a
+      # site be saved on another, only to be refused at every dial.
+      port = Ash.Changeset.get_attribute(changeset, :upstream_port)
+
+      case SsrfProtection.check_reverse_upstream_literal(host, allowlist: allowlist, port: port) do
         :ok ->
           :ok
 
@@ -51,7 +56,12 @@ defmodule AlterneraProxy.Proxy.ReverseSite.Validations.UpstreamHostAllowed do
   # Ash.Changeset.changing_attribute?/2 is true when the submitted value
   # differs from the stored one, so writing the same host back is not a change.
   defp checked?(%{action_type: :create}), do: true
-  defp checked?(changeset), do: Ash.Changeset.changing_attribute?(changeset, :upstream_host)
+  # The port too: an entry may allow one port of an address, and a site moved
+  # to another would be saved only to be refused at every dial.
+  defp checked?(changeset) do
+    Ash.Changeset.changing_attribute?(changeset, :upstream_host) or
+      Ash.Changeset.changing_attribute?(changeset, :upstream_port)
+  end
 
   defp message(reason) when reason in [:metadata_service, :link_local], do: @link_local
 

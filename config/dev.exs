@@ -19,8 +19,11 @@ config :alternera_proxy,
   pro: true,
   # Test mode exposes test API endpoints - only enable when running system/load tests
   test_mode_enabled: System.get_env("TEST_MODE_ENABLED") == "true",
-  # Allow CONNECT tunnels to localhost in dev (for system tests with TestServer)
-  ssrf_connect_allowlist: ["localhost", "127.0.0.1"],
+  # Loopback at both doors in dev: the system tests' TestServer upstreams are
+  # CONNECT and forward targets as well as reverse sites' upstreams. An entry
+  # without `@both` answers for the reverse door alone
+  # (`AlterneraProxy.SsrfAllowlist`).
+  ssrf_connect_allowlist: ["localhost@both", "127.0.0.1@both"],
   # Fixed dev-only token for the /health monitoring endpoint (prod reads
   # HEALTH_CHECK_TOKEN in runtime.exs; unset means fail closed)
   health_check_token: "dev-health-token",

@@ -30,7 +30,7 @@
 #     (macOS: sudo ifconfig lo0 alias 127.0.0.3 up);
 #   * the origin's alias is up (macOS: sudo ifconfig lo0 alias 127.0.0.5 up);
 #   * `127.0.0.5 http11probe` in the PROXY host's /etc/hosts;
-#   * `http11probe` on the SSRF allowlist (ssrf_connect_allowlist, or
+#   * `http11probe@both` on the SSRF allowlist (ssrf_connect_allowlist, or
 #     SSRF_CONNECT_ALLOWLIST — a config edit needs a proxy restart).
 #
 # Environment: as h2spec, plus
