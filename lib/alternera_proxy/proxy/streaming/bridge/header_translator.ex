@@ -33,7 +33,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.HeaderTranslator do
   # `http2-settings` belongs here with `upgrade`: it is the other half of an
   # h2c upgrade offer and is named by `Connection`, so it is connection-specific
   # and must not cross into H2. The H1 wire path drops both in
-  # `strip_upgrade_offer_lines/1`, but that operates on `headers_block`, which
+  # `H1PoolForwarder.strip_hop_lines/1`, but that operates on `headers_block`, which
   # this bridge never reads — it takes `parsed.headers`. Without it here, an
   # h2c request that fell through to bridging still carried HTTP2-Settings to
   # the H2 upstream. `ForwardCall.depth_header/0` goes the same way.

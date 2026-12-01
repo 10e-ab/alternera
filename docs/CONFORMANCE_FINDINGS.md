@@ -585,7 +585,9 @@ natural home. Low priority.
 
 ## F6 — `Connection` and `Keep-Alive` forwarded to the upstream — FIXED {#f6}
 
-**Fixed 2026-10-16.** `H1PoolForwarder.strip_connection_lines/1` drops
+**Fixed 2026-10-16.** `H1PoolForwarder.strip_connection_lines/1` (since
+2026-12-01 `strip_hop_lines/1`, which drops the upgrade offer in the same
+pass) drops
 `Connection`, `Keep-Alive` and every field `Connection` names from the
 upstream request block at the wire, before the reverse `Host` and
 forwarded-headers policies run, so it applies at both doors (the reverse

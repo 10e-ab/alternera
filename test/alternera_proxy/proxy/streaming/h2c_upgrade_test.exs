@@ -12,6 +12,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2cUpgradeTest do
 
   alias AlterneraProxy.Proxy.Streaming.H2cUpgrade
   alias AlterneraProxy.Proxy.Streaming.H2HpackCodecPair
+  alias AlterneraProxy.Proxy.Streaming.Http1Head
 
   # Split a raw H2 frame stream into {type, flags, payload} tuples.
   defp parse_frames(<<>>), do: []
@@ -33,12 +34,15 @@ defmodule AlterneraProxy.Proxy.Streaming.H2cUpgradeTest do
       assert H2cUpgrade.detect_upgrade?(headers)
     end
 
-    test "returns true regardless of header case (h2c convention is lowercase but H1 is case-insensitive)" do
-      headers = [
-        {"Connection", "Upgrade, HTTP2-Settings"},
-        {"Upgrade", "h2c"},
-        {"HTTP2-Settings", "AAMAAABk"}
-      ]
+    # H1 names are case-insensitive: the parse lower-cases them once, and
+    # the detection reads the parsed list it is given.
+    test "returns true for a head spelled in any case, once parsed" do
+      headers =
+        Http1Head.parse_header_lines([
+          "Connection: Upgrade, HTTP2-Settings",
+          "UPGRADE: h2c",
+          "Http2-Settings: AAMAAABk"
+        ])
 
       assert H2cUpgrade.detect_upgrade?(headers)
     end

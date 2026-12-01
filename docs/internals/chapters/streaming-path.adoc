@@ -179,7 +179,9 @@ as it stands, naming another host. `CONNECT` is not judged by it.
 `proxy-authorization` and `proxy-connection` are dropped: the proxy is
 their sole consumer. `Connection`, `Keep-Alive` and every field
 `Connection` names are dropped at the upstream write
-(`strip_connection_lines/1`, RFC 9110 §7.6.1), before the reverse
+(`strip_hop_lines/1`, RFC 9110 §7.6.1), with the upgrade offer
+(`Upgrade`, `HTTP2-Settings`) in the same pass over the head's lines,
+before the reverse
 `Host` and forwarded-headers policies run, so a client naming
 `X-Forwarded-For` drops its own copy and never the proxy's. They are
 dropped late, not at parse: the parsed list keeps them, so the client's

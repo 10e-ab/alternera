@@ -5794,82 +5794,103 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # Drop `@upstream_strip_request_headers` and the depth header from both the
   # parsed `{name, value}` list (names already lowercased) and the raw header
   # block, keeping the two in sync. The block is filtered line-by-line so
-  # surviving headers retain their original wire casing and order.
+  # surviving headers retain their original wire casing and order. The
+  # parsed list was made from this block, line for line, so a head whose
+  # list holds none of the names is left as it is without reading its lines.
   defp scrub_upstream_request_headers(headers, headers_block) do
     stripped = [ForwardCall.depth_header() | @upstream_strip_request_headers]
-    scrubbed_headers = Enum.reject(headers, fn {name, _value} -> name in stripped end)
 
-    scrubbed_block =
-      headers_block
-      |> :binary.split(HeaderUtils.crlf(), [:global])
-      |> Enum.reject(&header_line_named?(&1, stripped))
-      |> Enum.join("\r\n")
+    if Enum.any?(headers, fn {name, _value} -> name in stripped end) do
+      scrubbed_headers = Enum.reject(headers, fn {name, _value} -> name in stripped end)
 
-    {scrubbed_headers, scrubbed_block}
+      scrubbed_block =
+        headers_block
+        |> :binary.split(HeaderUtils.crlf(), [:global])
+        |> Enum.reject(&header_line_named?(&1, stripped))
+        |> Enum.join("\r\n")
+
+      {scrubbed_headers, scrubbed_block}
+    else
+      {headers, headers_block}
+    end
   end
 
-  # Drop the upgrade offer from the assembled wire block, at the last moment
-  # before the upstream send. Deliberately NOT done at parse time — the
-  # dispatch predicates read those headers; see
-  # `@upstream_strip_at_send_headers`. Operates on the block (not the parsed
-  # list) because this is the single point the forward verbatim path and the
-  # reverse rewrite path both funnel through.
-  defp strip_upgrade_offer_lines(headers_block) do
-    headers_block
-    |> :binary.split(HeaderUtils.crlf(), [:global])
-    |> Enum.reject(&header_line_named?(&1, @upstream_strip_at_send_headers))
-    |> Enum.join("\r\n")
-  end
-
-  # RFC 9110 §7.6.1: an intermediary removes `Connection`, every field it
-  # names, and the hop-by-hop `Keep-Alive`, before forwarding (finding F6).
-  # Stripped LATE, at the wire, like the upgrade offer: the parsed list keeps
-  # them, so the request's keep-alive decision (`keep_alive_from/2`), the
-  # dispatch predicates, pipeline matching and the recording all still read
-  # what the client sent. Without this a client's `Connection: close` reached
-  # the upstream and closed a connection the H1 pool meant to reuse.
+  # The hop's own fields, dropped from the wire block at the last moment
+  # before the upstream send, in one pass over its lines (each line's name
+  # read once):
+  #
+  #   * RFC 9110 §7.6.1: an intermediary removes `Connection`, every field
+  #     it names, and the hop-by-hop `Keep-Alive` (finding F6). Without
+  #     this a client's `Connection: close` reached the upstream and closed
+  #     a connection the H1 pool meant to reuse.
+  #   * The upgrade offer (`@upstream_strip_at_send_headers`).
+  #
+  # Late, at the wire, and not at parse time: the parsed list keeps them, so
+  # the request's keep-alive decision (`keep_alive_from/2`), the dispatch
+  # predicates, pipeline matching and the recording all still read what the
+  # client sent. On the block (not the parsed list) because this is the
+  # single point the forward verbatim path and the reverse rewrite path both
+  # funnel through. Before the reverse rewrite, which writes neither, so a
+  # client naming `X-Forwarded-For` removes its own copy and never the one
+  # reverse mode writes.
   #
   # A client naming a framing or routing field does not get it dropped:
   # `Host`, `Content-Length` and `Transfer-Encoding` describe the request this
   # proxy writes, and an upstream reading a body it was not told how to frame
   # would read it as the next request on a shared connection.
   @connection_strip_exempt ~w(host content-length transfer-encoding)
+  @hop_line_names ["connection", "keep-alive" | @upstream_strip_at_send_headers]
 
-  defp strip_connection_lines(headers_block) do
+  defp strip_hop_lines(headers_block) do
     lines = :binary.split(headers_block, HeaderUtils.crlf(), [:global])
+    fields = Enum.map(lines, &line_field/1)
 
-    case connection_named_fields(lines) do
+    case hop_named_fields(fields) do
       [] ->
         headers_block
 
       names ->
         lines
-        |> Enum.reject(&header_line_named?(&1, names))
-        |> Enum.join("\r\n")
+        |> Enum.zip(fields)
+        |> Enum.reject(fn {_line, field} -> field_named?(field, names) end)
+        |> Enum.map_join("\r\n", &elem(&1, 0))
     end
   end
 
-  # `[]` when the head has neither `Connection` nor `Keep-Alive`, so the
-  # common request leaves the block untouched.
-  defp connection_named_fields(lines) do
-    {connection?, named} =
-      Enum.reduce(lines, {false, []}, fn line, {connection?, named} ->
-        case :binary.split(line, HeaderUtils.colon()) do
-          [name, value] ->
-            case HeaderUtils.lower_among(HeaderUtils.trim(name), ["connection", "keep-alive"]) do
-              "connection" -> {true, connection_tokens(value) ++ named}
-              "keep-alive" -> {true, named}
-              _ -> {connection?, named}
-            end
+  # A line's name, trimmed, and its value; nil for a line without a colon.
+  defp line_field(line) do
+    case :binary.split(line, HeaderUtils.colon()) do
+      [name, value] -> {HeaderUtils.trim(name), value}
+      _ -> nil
+    end
+  end
 
-          _ ->
-            {connection?, named}
-        end
+  defp field_named?({name, _value}, names), do: HeaderUtils.lower_in?(name, names)
+  defp field_named?(nil, _names), do: false
+
+  # `[]` when the head has none of `Connection`, `Keep-Alive` and the upgrade
+  # offer, so the common request leaves the block untouched.
+  defp hop_named_fields(fields) do
+    {connection?, upgrade?, named} =
+      Enum.reduce(fields, {false, false, []}, fn
+        {name, value}, {connection?, upgrade?, named} = acc ->
+          case HeaderUtils.lower_among(name, @hop_line_names) do
+            "connection" -> {true, upgrade?, connection_tokens(value) ++ named}
+            "keep-alive" -> {true, upgrade?, named}
+            nil -> acc
+            _upgrade_offer -> {connection?, true, named}
+          end
+
+        nil, acc ->
+          acc
       end)
 
-    if connection?,
-      do: ["connection", "keep-alive" | Enum.reject(named, &(&1 in @connection_strip_exempt))],
-      else: []
+    connection_names =
+      if connection?,
+        do: ["connection", "keep-alive" | Enum.reject(named, &(&1 in @connection_strip_exempt))],
+        else: []
+
+    if upgrade?, do: @upstream_strip_at_send_headers ++ connection_names, else: connection_names
   end
 
   defp connection_tokens(value) do
@@ -9109,20 +9130,19 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     # path re-enters here with the same `parsed`, recomputing an identical
     # block. Identity when `state.reverse` is nil.
     #
-    # Before it, the client's `Connection` and the fields it names are
-    # dropped (`strip_connection_lines/1`); otherwise the forward path sends
-    # the client's `parsed.headers_block` bytes as they came. First, so a
-    # client naming `X-Forwarded-For` removes its own copy and never the one
-    # reverse mode writes.
+    # Before it, the client's `Connection`, the fields it names and the
+    # upgrade offer are dropped (`strip_hop_lines/1`); otherwise the forward
+    # path sends the client's `parsed.headers_block` bytes as they came.
+    # First, so a client naming `X-Forwarded-For` removes its own copy and
+    # never the one reverse mode writes.
     reserved = reserved_headers(state, parsed)
 
     upstream_headers_block =
       state
       |> reverse_upstream_headers_block(%{
         parsed
-        | headers_block: strip_connection_lines(parsed.headers_block)
+        | headers_block: strip_hop_lines(parsed.headers_block)
       })
-      |> strip_upgrade_offer_lines()
       |> strip_reserved_lines(reserved)
 
     # The request leaves the proxy here: the secret references the
