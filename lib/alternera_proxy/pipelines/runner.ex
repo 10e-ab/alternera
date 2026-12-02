@@ -4310,7 +4310,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
     if is_nil(tenant) or is_nil(ref) do
       cache_decided(node, frame, {:bypass, "unavailable"}, %{key: nil})
     else
-      case CacheKey.resolve(node.key, key_data(node, frame, tenant)) do
+      case CacheKey.resolve(node.key_template, key_data(node, frame, tenant)) do
         :unresolved ->
           unless cache_dry_run?(node, frame), do: Store.count_bypass(store_tenant, ref)
           cache_decided(node, frame, {:bypass, "key_unresolved"}, %{key: nil})
@@ -4513,7 +4513,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
       path_params: frame_path_params(frame),
       body: if(node.waits?, do: frame.body),
       tenant_vars:
-        if(String.contains?(node.key, "{{"),
+        if(CacheKey.tenant_vars?(node.key_template),
           do: TenantVars.scope(tenant, TenantVars.environment(frame.pipeline))
         )
     }

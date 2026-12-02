@@ -2,7 +2,8 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Rate do
   @moduledoc """
   A usage plan's rate, counted per key with the generic cell rate algorithm
   (GCRA): one integer per key, the theoretical arrival time (TAT) of the
-  next request, in a public ETS table this process owns.
+  next request, in an `:atomics` cell that the key's row of a public ETS
+  table this process owns holds (`{key, cell}`).
 
   For a rate of `requests` per `per_seconds` with a `burst`, the emission
   interval is `T = per_seconds / requests` and the tolerance
@@ -12,9 +13,22 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Rate do
   changes nothing, and waits `TAT − τ − now`.
 
   Times are monotonic microseconds, so a key's state never leaves the node
-  that counts it. The write is a compare-and-swap (`:ets.select_replace/2`
-  on the TAT read), retried when another process moved the key in between,
-  so concurrent callers of one key never pass more than the rate allows.
+  that counts it. A key whose TAT is ahead of `now` (one that is being
+  used) is moved by adding `T` to the cell (`:atomics.add_get/3`): every
+  caller moves it once, none can lose a race, and the TAT it took is the
+  sum less `T`. One the TAT refuses takes its `T` back, so for that
+  instant a concurrent request can see the key one interval further on
+  and be refused too, which errs towards refusing. A key whose TAT is in
+  the past starts again at `now`, a compare-and-swap of the cell
+  (`:atomics.compare_exchange/4`) retried when another process moved it
+  in between. So concurrent callers of one key never pass more than the
+  rate allows.
+
+  Why the cell: as a row value written by `:ets.select_replace/2`, every
+  request of one key queued on the row's lock and lost most races. Measured
+  2026-12-01 with 18 schedulers checking one key at a rate never reached:
+  8,100 checks a second where one key per scheduler made 4.4 million, and
+  14 to 27% of them refused after sixteen lost races in a row.
 
   In a cluster each key is counted on one owner node (`check_owned/2`): the
   member the pipeline store's ring names (`PipelineHook.ring_owner/1`, which
@@ -31,7 +45,9 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Rate do
   their new owner. Without distribution every key is this node's.
 
   A key whose TAT is in the past is the same as no key, so the sweep every
-  minute deletes those rows.
+  minute deletes those rows. A request that read a row's cell just before
+  the sweep deleted it moves a cell no row holds any more: that request is
+  not counted, on a key that had a full burst anyway.
   """
 
   use GenServer
@@ -44,6 +60,7 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Rate do
   @unreachable :caller_limit_rate_unreachable
   @sweep_ms 60_000
   @max_attempts 16
+  @never -(2 ** 63)
   @owner_timeout_ms 50
   @unreachable_ms 5_000
 
@@ -186,27 +203,44 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Rate do
   end
 
   defp attempt(table, key, interval, tolerance, burst, now, attempts) do
-    stored = lookup(table, key)
-    tat = max(stored || now, now)
+    cell = cell(table, key)
+    stored = :atomics.get(cell, 1)
+    tat = max(stored, now)
 
-    if tat - tolerance > now do
-      retry_us = tat - tolerance - now
+    cond do
+      tat - tolerance > now ->
+        retry_us = tat - tolerance - now
+        {:refuse, max(ceil_div(retry_us, 1000), 1), state(tat, now, interval, tolerance, burst)}
+
+      stored >= now ->
+        took(cell, :atomics.add_get(cell, 1, interval), interval, tolerance, burst, now)
+
+      :atomics.compare_exchange(cell, 1, stored, tat + interval) == :ok ->
+        {:ok, state(tat + interval, now, interval, tolerance, burst)}
+
+      true ->
+        retry(table, key, interval, tolerance, burst, now, attempts)
+    end
+  end
+
+  # A key in use moved by `interval`: `new_tat` less it is the TAT this
+  # request took, and one past the tolerance gives its interval back.
+  defp took(cell, new_tat, interval, tolerance, burst, now) do
+    if new_tat - interval - tolerance > now do
+      :atomics.sub(cell, 1, interval)
+      retry_us = new_tat - interval - tolerance - now
+      tat = new_tat - interval
       {:refuse, max(ceil_div(retry_us, 1000), 1), state(tat, now, interval, tolerance, burst)}
     else
-      new_tat = tat + interval
-
-      if swap(table, key, stored, new_tat) do
-        {:ok, state(new_tat, now, interval, tolerance, burst)}
-      else
-        retry(table, key, interval, tolerance, burst, now, attempts)
-      end
+      {:ok, state(new_tat, now, interval, tolerance, burst)}
     end
   end
 
   defp retry(table, key, interval, tolerance, burst, now, attempts) when attempts > 1,
     do: attempt(table, key, interval, tolerance, burst, now, attempts - 1)
 
-  # Sixteen lost races in a row: a key this hot is over its rate anyway.
+  # Sixteen lost races in a row: only a key whose TAT keeps falling behind
+  # `now` races at all, so this is a key restarted by every caller at once.
   # Logged at debug: a caller flooding one key would otherwise write a
   # warning per request; the refusal itself is counted by `CallerLimits`.
   defp retry(_table, key, interval, tolerance, burst, now, _attempts) do
@@ -216,18 +250,27 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Rate do
      state(now + interval, now, interval, tolerance, burst)}
   end
 
-  defp lookup(table, key) do
+  # The key's cell, made on its first request. A new cell holds the least
+  # integer, a TAT before any `now`.
+  defp cell(table, key) do
     case :ets.lookup(table, key) do
-      [{^key, tat}] -> tat
-      [] -> nil
+      [{^key, cell}] ->
+        cell
+
+      [] ->
+        cell = :atomics.new(1, signed: true)
+        :atomics.put(cell, 1, @never)
+
+        if :ets.insert_new(table, {key, cell}),
+          do: cell,
+          else: :ets.lookup_element(table, key, 2)
     end
   end
 
-  defp swap(table, key, nil, new_tat), do: :ets.insert_new(table, {key, new_tat})
-
-  defp swap(table, key, old_tat, new_tat) do
-    :ets.select_replace(table, [{{key, old_tat}, [], [{{{:const, key}, new_tat}}]}]) == 1
-  end
+  @doc "Each key of `table` with its TAT (`{key, tat}`), as the cells hold them now."
+  @spec rows(:ets.table()) :: [{term(), integer()}]
+  def rows(table \\ @table),
+    do: for({key, cell} <- :ets.tab2list(table), do: {key, :atomics.get(cell, 1)})
 
   # How many more could pass now, and how long until a full burst again.
   defp state(tat, now, interval, tolerance, burst) do
@@ -255,7 +298,11 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Rate do
   @doc "Deletes the rows of `table` whose TAT is before `now`: they hold a full burst."
   @spec sweep(:ets.table(), integer()) :: non_neg_integer()
   def sweep(table \\ @table, now) do
-    :ets.select_delete(table, [{{:_, :"$1"}, [{:<, :"$1", now}], [true]}])
+    table
+    |> :ets.tab2list()
+    |> Enum.count(fn {_key, cell} = row ->
+      :atomics.get(cell, 1) < now and :ets.delete_object(table, row)
+    end)
   end
 
   @impl GenServer

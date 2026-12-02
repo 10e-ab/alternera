@@ -59,6 +59,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   alias AlterneraProxy.Pipelines.StepAnalysis
   alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.Pipelines.Store.CacheKey
+  alias AlterneraProxy.Pipelines.Store.ResponseLookup
   alias AlterneraProxy.Pipelines.TenantVars
   alias AlterneraProxy.Pipelines.VarRefs
   alias AlterneraProxy.Plugin.CallAdapter
@@ -631,6 +632,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   # decides whether the upstream's response is kept (`record_pivot/3`).
   defp response_cache(node, path, identity) do
     node = Node.with_settings_inline(node)
+    key = node_get(node, "key") || CacheKey.default()
     response = node_get(node, "response") || %{}
     get = fn key, atom, default -> Map.get(response, key, Map.get(response, atom, default)) end
 
@@ -640,7 +642,8 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
       path: path,
       disabled: Node.disabled?(node),
       waits?: false,
-      key: node_get(node, "key") || CacheKey.default(),
+      key: key,
+      key_template: ResponseLookup.key_template(key),
       ttl: integer_setting(node_get(node, "ttl")),
       store: node_get(node, "store"),
       skip_lookup_when: List.wrap(node_get(node, "skip_lookup_when")),
@@ -1069,6 +1072,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
        disabled: Node.disabled?(node),
        waits?: waits?,
        key: key,
+       key_template: CacheKey.compile(key),
        ttl: integer_setting(node_get(node, "ttl")),
        store: node_get(node, "store"),
        skip_lookup_when: List.wrap(node_get(node, "skip_lookup_when")),

@@ -45,8 +45,8 @@ defmodule AlterneraProxy.Proxy.CallerLimits.FlusherTest do
     # a had nothing pending, so it reads b's counts back.
     :ok = Flusher.flush(fa)
 
-    assert [{_, 0, 7}] = :ets.tab2list(a)
-    assert [{_, 0, 7}] = :ets.tab2list(b)
+    assert [{_, 0, 7}] = Quota.rows(a)
+    assert [{_, 0, 7}] = Quota.rows(b)
     assert {:ok, %{remaining: 3}} = Quota.peek(a, key, @limit, @now)
 
     assert %{rows: [[7]]} =
@@ -63,7 +63,7 @@ defmodule AlterneraProxy.Proxy.CallerLimits.FlusherTest do
     for _ <- 1..2, do: {:ok, _} = Quota.count(a, key, @limit, @now)
 
     :ok = Flusher.flush(fa)
-    assert [{_, 2, 0}] = :ets.tab2list(a)
+    assert [{_, 2, 0}] = Quota.rows(a)
   end
 
   test "an ended window is dropped once flushed; old rows are swept", %{tenant: tenant} do
@@ -71,7 +71,7 @@ defmodule AlterneraProxy.Proxy.CallerLimits.FlusherTest do
     key = {tenant.id, "forward", "user:u"}
     {:ok, _} = Quota.count(a, key, @limit, ~U[2026-11-03 23:00:00Z])
     :ok = Flusher.flush(fa)
-    assert :ets.tab2list(a) == []
+    assert Quota.rows(a) == []
 
     assert Flusher.sweep(~U[2027-02-02 00:00:00Z], 90) == 0
     assert Flusher.sweep(~U[2027-02-03 00:00:01Z], 90) == 1

@@ -7,6 +7,7 @@ defmodule AlterneraProxy.Pipelines.Store.CacheKeyTest do
   use ExUnit.Case, async: true
 
   alias AlterneraProxy.Pipelines.Store.CacheKey
+  alias AlterneraProxy.Pipelines.Store.ResponseLookup
 
   defp key(template, headers, extra \\ %{}) do
     data = Map.merge(%{request: %{method: "GET", path: "/r", headers: headers}}, extra)
@@ -61,6 +62,61 @@ defmodule AlterneraProxy.Pipelines.Store.CacheKeyTest do
   test "a value JSON cannot hold leaves the key unresolved" do
     assert CacheKey.resolve("k:${var.v}", %{request: %{}, vars: %{"v" => {:a, :tuple}}}) ==
              :unresolved
+  end
+
+  describe "a template parsed once (compile/1)" do
+    test "makes the keys its text makes, request after request" do
+      template = "${header.a}:${var.v.n}:${steps.s.out}:${path}?${query}"
+      compiled = CacheKey.compile(template)
+
+      for {headers, n} <- [{%{"a" => "x:y"}, 1}, {%{"a" => "%"}, 2}, {%{}, 3}] do
+        data = %{
+          request: %{method: "GET", path: "/r", query_string: "q=1", headers: headers},
+          vars: %{"v" => %{"n" => n}},
+          steps: %{"s" => %{"out" => "o"}}
+        }
+
+        assert CacheKey.resolve(compiled, data) == CacheKey.resolve(template, data)
+      end
+
+      assert key(compiled, %{"a" => "x:y"}) == :unresolved
+    end
+
+    test "finds a header whatever its spelling, and joins a repeated one" do
+      compiled = CacheKey.compile("${header.X-Tenant}:${path}")
+
+      assert key(compiled, [{"X-TENANT", "t1"}]) == {:ok, "t1:/r"}
+      assert key(compiled, [{"x-tenant", "a"}, {"X-Tenant", "b"}]) == {:ok, "a, b:/r"}
+      assert key(compiled, [{"x-tenants", "t1"}]) == :unresolved
+    end
+
+    test "expands tenant variables per request" do
+      compiled = CacheKey.compile("{{PREFIX}}:${path}")
+      assert CacheKey.tenant_vars?(compiled)
+      refute CacheKey.tenant_vars?(CacheKey.compile(CacheKey.default()))
+
+      for prefix <- ["a", "b"] do
+        scope = %{
+          tenant_id: "t",
+          environment: nil,
+          values: %{"PREFIX" => prefix},
+          secret_keys: MapSet.new()
+        }
+
+        assert key(compiled, %{}, %{tenant_vars: scope}) == {:ok, prefix <> ":/r"}
+      end
+    end
+
+    test "a placeholder outside the grammar never resolves" do
+      assert key(CacheKey.compile("k:${nope}"), %{}) == :unresolved
+      assert key(CacheKey.compile("k:${steps.only_id}"), %{}) == :unresolved
+    end
+
+    @tag :capture_log
+    test "a key that is not text compiles to one that never resolves" do
+      assert key(CacheKey.compile(5), %{}) == :unresolved
+      assert key(ResponseLookup.key_template(nil), %{}) == :unresolved
+    end
   end
 
   test "two placeholders need text between them" do

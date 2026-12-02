@@ -267,8 +267,8 @@ defmodule AlterneraProxy.Proxy.CallerLimits do
 
   defp merge_pending(stored, tenant_id, caller_key, starts) do
     pending =
-      for {{^tenant_id, bucket, ^caller_key, period, start}, pending, _shared} <-
-            :ets.tab2list(Quota.table()),
+      for {{_tenant, bucket, _caller, period, start}, pending, _shared} <-
+            Quota.rows(Quota.table(), {tenant_id, :_, caller_key, :_, :_}),
           starts[period] == start,
           reduce: %{} do
         acc -> Map.update(acc, {bucket, period}, pending, &(&1 + pending))
@@ -456,15 +456,13 @@ defmodule AlterneraProxy.Proxy.CallerLimits do
   # What this node counted since its last flush for the keys starting with
   # `prefix`, in the window starting at `start`, as `usage/3` adds it.
   defp pending_by_key(tenant_id, prefix, period, start) do
-    Quota.table()
-    |> :ets.select([
-      {{{tenant_id, :_, :"$1", Atom.to_string(period), start}, :"$2", :_}, [{:>, :"$2", 0}],
-       [{{:"$1", :"$2"}}]}
-    ])
-    |> Enum.filter(fn {key, _pending} -> String.starts_with?(key, prefix) end)
-    |> Enum.reduce(%{}, fn {key, pending}, acc ->
-      Map.update(acc, key, pending, &(&1 + pending))
-    end)
+    for {{_tenant, _bucket, key, _period, _start}, pending, _shared} <-
+          Quota.rows(Quota.table(), {tenant_id, :_, :_, Atom.to_string(period), start}),
+        pending > 0,
+        String.starts_with?(key, prefix),
+        reduce: %{} do
+      acc -> Map.update(acc, key, pending, &(&1 + pending))
+    end
   end
 
   @doc """

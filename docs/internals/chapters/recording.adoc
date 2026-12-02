@@ -193,7 +193,18 @@ the ingest path, so ingest can never queue behind database work.
 `ExchangeBuffer` is the *flusher*: on a short interval it drains the table
 in bounded, parallel batches against the `TrafficRepo` pool, drains again
 immediately while a backlog remains, and idles once caught up. It never
-copies the whole table. Each pass schedules the next (`:flush_tick`), and a
+copies the whole table, and it copies no row at all: a pass selects up to
+5000 ids, and each chunk's task looks its own rows up, inserts them and,
+once they are durable, deletes them, broadcasts them and queues their
+executions. The chunks hold disjoint ids, so no two tasks touch one row;
+a failed chunk comes back to the flusher with its rows for the salvage.
+The flusher selects ids only because a row is about 17 KB: a flusher that
+selects the rows copies each one twice, out of the table and into a task,
+and one that does the post-insert work does it for every row in one
+process. Under a cached GET load of over 20,000 requests a second on one
+machine, such a flusher is busy half the time with that alone and drains
+about 9,700 rows a second; this one drains about 28,000. Each pass
+schedules the next (`:flush_tick`), and a
 chain that stops leaves every row parked in the table for good, never
 dropped and never written, with the process alive, no restart and nothing
 logged. So an independent interval
@@ -358,8 +369,9 @@ reports `held_producers`. Who the producer is differs:
   whole connection. The marks sit under the message buffer's because an
   exchange row carries its headers and a preview of each body.
 * `Pipelines.ExecutionBuffer`: whoever calls `enqueue/1`, after its
-  insert, which in the normal path is `ExchangeBuffer`'s flusher in the
-  drain pass that made the exchange rows durable (200,000 and 100,000
+  insert, which in the normal path is the `ExchangeBuffer` flush task
+  whose chunk made the exchange rows durable; the flusher waits for its
+  pass's tasks, so a held task stops the drain (200,000 and 100,000
   rows, `config :alternera_proxy, :pipeline_execution_buffer`). A held
   producer is an exchange buffer that stops draining, grows to its own
   high mark and holds the connection processes in turn: the chain ends at

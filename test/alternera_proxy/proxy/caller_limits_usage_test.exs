@@ -47,7 +47,8 @@ defmodule AlterneraProxy.Proxy.CallerLimitsUsageTest do
 
   defp pending(ctx, caller_key, n) do
     row_key = {ctx.tenant, "site:s", caller_key, "day", ctx.start}
-    :ets.insert(Quota.table(), {row_key, n, 0})
+    # Pending as a flush whose write failed leaves it.
+    Quota.return_pending(Quota.table(), row_key, n)
     on_exit(fn -> :ets.delete(Quota.table(), row_key) end)
   end
 end

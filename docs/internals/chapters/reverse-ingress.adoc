@@ -1221,13 +1221,23 @@ answers `:unlimited`, `{:ok, fields}` or `{:refuse, :rate_limited |
 :quota_exceeded, retry_after_ms, fields}`.
 
 * The rate (`CallerLimits.Rate`) is the generic cell rate algorithm: one
-  theoretical arrival time per key in monotonic microseconds, in the ETS
-  table `:caller_limit_rate`. A request passes when the TAT less the
+  theoretical arrival time per key in monotonic microseconds, in an
+  `:atomics` cell that the key's row of the ETS table `:caller_limit_rate`
+  holds. A request passes when the TAT less the
   tolerance `T × (burst − 1)` is not after now, `T` being
   `rate_per_seconds / rate_requests`, and moves the TAT on by `T`; a
-  refusal moves nothing and waits until that holds. The write is a
-  compare-and-swap (`:ets.select_replace/2`), retried up to 16 times when
-  another request moved the key in between, then refused. A sweep every
+  refusal moves nothing and waits until that holds. A key whose TAT is
+  ahead of now is moved by adding `T` to the cell, which no request can
+  lose; one the TAT it took refuses takes its `T` back, so for that
+  instant another request can be refused too. A key whose TAT has passed
+  starts again at now by a compare-and-swap of the cell, retried up to 16
+  times when another request moved it in between, then refused. The TAT is
+  a cell and not the row's value because a row written by
+  `:ets.select_replace/2` queues every request of one key on the row's
+  lock and loses most races: 18 schedulers checking one key at a rate
+  never reached make 8,100 checks a second that way and refuse 14 to 27%
+  of them after sixteen lost races; on the cell, 9.4 million and none. A
+  sweep every
   minute drops keys whose TAT has passed, which hold a full burst. In a
   cluster each key is counted on one owner (`Rate.check_owned/2`), the
   member the pipeline store's ring names for `{tenant_id, "caller_limits/"
@@ -1236,12 +1246,21 @@ answers `:unlimited`, `{:ok, fields}` or `{:refuse, :rate_limited |
   <<multi-instance-caller-limits,the cluster section>> has the fallback.
 * The quota (`CallerLimits.Quota`) counts in the ETS table
   `:caller_limit_quota`, a row per tenant, bucket, caller key, period and
-  window start holding what this node counted since its last flush and the
-  total the database held then. A request passes while the two together
-  are under the quota; a refused one counts nothing and waits until the
-  window ends.
+  window start holding an `:atomics` array of two: what this node counted
+  since its last flush and the total the database held then. A request
+  adds one to the first and passes while the two together are under the
+  quota; a refused one takes its one back, counts nothing and waits until
+  the window ends. Only `Quota` touches the arrays (`Quota.rows/2` reads
+  them as `{key, pending, shared}`). The counts are an array and not two
+  counters in the row because `:ets.update_counter/4` queues every request
+  of one caller on the row's lock: 63,000 counts a second from 18
+  schedulers that way, against 1.9 million on the array. A row dropped
+  (an ended window, a reset) carries a count that landed while it was
+  being dropped into the key's new row.
 * `CallerLimits.Flusher` owns the quota table. Every
-  `caller_limits_flush_ms` (5,000) it takes each row's pending count out,
+  `caller_limits_flush_ms` (5,000) it takes each row's pending count out
+  into its total (`Quota.take/3`, the total first, so for that instant the
+  count is seen twice, which errs towards refusing),
   adds them to `caller_quota_usage` in one upsert per 500 rows (`used =
   used + EXCLUDED.used ... RETURNING`), and sets each row's total to what
   came back; rows with nothing pending are read back with one `SELECT`. A

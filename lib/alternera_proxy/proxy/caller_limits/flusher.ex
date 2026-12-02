@@ -82,7 +82,7 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Flusher do
   defp run(state) do
     started = System.monotonic_time()
     now = state.clock.()
-    rows = :ets.tab2list(state.table)
+    rows = Quota.rows(state.table)
     {pending, idle} = Enum.split_with(rows, fn {_key, pending, _shared} -> pending > 0 end)
 
     taken = take(state.table, pending)
@@ -102,15 +102,15 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Flusher do
   end
 
   # Takes each row's pending count out of the table, leaving what was
-  # counted since the read, and moves it into the shared total in the same
-  # update, so the requests in flight to the database still count against
-  # the quota until the write answers with the new total. Clamped at 0: a
+  # counted since the read, and moves it into the shared total
+  # (`Quota.take/3`), so the requests in flight to the database still count
+  # against the quota until the write answers with the new total. Clamped at 0: a
   # refused request's take-back (`Quota.count/4`) between the read and
   # this update would otherwise leave -1 and hide the next real request;
   # clamped, that one request is counted once too many, towards refusing.
   defp take(table, rows) do
     for {key, pending, _shared} <- rows do
-      :ets.update_counter(table, key, [{2, -pending, 0, 0}, {3, pending}])
+      :ok = Quota.take(table, key, pending)
       {key, pending}
     end
   end
@@ -123,7 +123,7 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Flusher do
     |> Enum.reduce(0, fn chunk, written ->
       case upsert(chunk, now) do
         {:ok, totals} ->
-          Enum.each(totals, fn {key, used} -> set_shared(table, key, used) end)
+          Enum.each(totals, fn {key, used} -> Quota.set_shared(table, key, used) end)
           written + length(chunk)
 
         {:error, error} ->
@@ -136,19 +136,12 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Flusher do
           # here but committed is counted twice next flush, which errs
           # towards refusing.
           Enum.each(chunk, fn {key, pending} ->
-            restore(table, key, pending)
+            Quota.return_pending(table, key, pending)
           end)
 
           written
       end
     end)
-  end
-
-  defp restore(table, key, pending) do
-    :ets.update_counter(table, key, [{2, pending}, {3, -pending}])
-  rescue
-    # The row went (its window ended and was dropped): count it afresh.
-    ArgumentError -> :ets.update_counter(table, key, {2, pending}, {key, 0, 0})
   end
 
   defp upsert(chunk, now) do
@@ -198,7 +191,7 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Flusher do
     |> Enum.reduce(0, fn chunk, read ->
       case select(chunk) do
         {:ok, totals} ->
-          Enum.each(totals, fn {key, used} -> set_shared(table, key, used) end)
+          Enum.each(totals, fn {key, used} -> Quota.set_shared(table, key, used) end)
           read + length(totals)
 
         {:error, error} ->
@@ -252,22 +245,11 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Flusher do
   defp to_datetime(%DateTime{} = dt), do: dt
   defp to_datetime(%NaiveDateTime{} = ndt), do: DateTime.from_naive!(ndt, "Etc/UTC")
 
-  defp set_shared(table, key, used) do
-    case :ets.lookup(table, key) do
-      [{^key, _pending, _shared}] -> :ets.update_element(table, key, {3, used})
-      [] -> :ets.insert(table, {key, 0, used})
-    end
-  end
-
   # A row of an ended window with nothing pending is of no further use.
   defp drop_ended(table, now) do
-    for {{_tenant, _bucket, _caller, period, window_start} = key, 0, _shared} <-
-          :ets.tab2list(table),
-        ended?(period, window_start, now) do
-      :ets.delete_object(table, {key, 0, :ets.lookup_element(table, key, 3)})
-    end
-  rescue
-    ArgumentError -> :ok
+    Quota.drop_flushed(table, fn {_tenant, _bucket, _caller, period, window_start} ->
+      ended?(period, window_start, now)
+    end)
   end
 
   defp ended?(period, window_start, now) do

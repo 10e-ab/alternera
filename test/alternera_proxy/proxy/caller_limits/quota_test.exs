@@ -21,7 +21,7 @@ defmodule AlterneraProxy.Proxy.CallerLimits.QuotaTest do
              Quota.count(t, @key, @limit, now)
 
     assert {:refuse, 60_000, _} = Quota.peek(t, @key, @limit, now)
-    assert [{{_, _, _, "day", ~U[2026-11-04 00:00:00Z]}, 5, 0}] = :ets.tab2list(t)
+    assert [{{_, _, _, "day", ~U[2026-11-04 00:00:00Z]}, 5, 0}] = Quota.rows(t)
 
     assert {:ok, %{remaining: 4}} = Quota.count(t, @key, @limit, ~U[2026-11-05 00:00:01Z])
   end
@@ -29,12 +29,31 @@ defmodule AlterneraProxy.Proxy.CallerLimits.QuotaTest do
   test "the shared total counts with the pending one; peek counts nothing", %{table: t} do
     now = ~U[2026-11-04 12:00:00Z]
     {:ok, _} = Quota.count(t, @key, @limit, now)
-    [{row_key, 1, 0}] = :ets.tab2list(t)
-    :ets.update_element(t, row_key, {3, 3})
+    [{row_key, 1, 0}] = Quota.rows(t)
+    Quota.set_shared(t, row_key, 3)
 
     assert {:ok, %{remaining: 1}} = Quota.peek(t, @key, @limit, now)
     assert {:ok, %{remaining: 0}} = Quota.count(t, @key, @limit, now)
     assert {:refuse, _, _} = Quota.peek(t, @key, @limit, now)
+  end
+
+  test "concurrent callers of one key pass exactly the quota", %{table: t} do
+    now = ~U[2026-11-04 12:00:00Z]
+    limit = %{requests: 1_000, period: :day}
+    callers = System.schedulers_online() * 2
+
+    passed =
+      1..callers
+      |> Task.async_stream(
+        fn _ ->
+          Enum.count(1..200, fn _ -> match?({:ok, _}, Quota.count(t, @key, limit, now)) end)
+        end,
+        max_concurrency: callers
+      )
+      |> Enum.reduce(0, fn {:ok, n}, acc -> acc + n end)
+
+    assert passed == 1_000
+    assert [{_, 1_000, 0}] = Quota.rows(t)
   end
 
   test "a month window ends at the first of the next month", %{table: t} do
