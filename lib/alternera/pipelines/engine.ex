@@ -182,11 +182,68 @@ defmodule Alternera.Pipelines.Engine do
 
   # The caller named the pipelines (`:candidate_pipelines`, a trigger's
   # run, `Pipelines.Triggers.Run`): they run interpreted, with no host
-  # check and no environment's set, whatever the request's host.
+  # check, whatever the request's host. Their Call steps find their
+  # callees in the set the request's environment serves (`served_set/2`).
   defp apply_given(request, tenant_id, opts) do
     start_time = System.monotonic_time(:microsecond)
     opts = Keyword.put(opts, :evaluation_mode, :interpreted)
+    request = with_environment_targets(request, tenant_id)
     do_apply_pipelines_direct(request, tenant_id, start_time, opts)
+  end
+
+  defp with_environment_targets(%{pipeline_call_targets: _targets} = request, _tenant_id),
+    do: request
+
+  defp with_environment_targets(request, tenant_id) do
+    case Pipelines.TenantVars.environment(request) do
+      nil ->
+        request
+
+      environment_id ->
+        case served_set(tenant_id, environment_id) do
+          {:ok, prepared} ->
+            Map.put(
+              request,
+              :pipeline_call_targets,
+              Pipelines.Releases.call_targets(prepared, tenant_id)
+            )
+
+          # The tenant's live list, which `CallTargets.fetch/2` reads; an
+          # unread set fails the callees there, as a request would.
+          _default_or_unread ->
+            request
+        end
+    end
+  end
+
+  @doc """
+  The prepared pipelines environment `environment_id` of `tenant_id`
+  serves (`Pipelines.EnvironmentReleases.served/1`): `{:ok, prepared}`
+  for one that follows saves or has a release of its own, `:default` for
+  Live (nil) and for one that serves Live's list (no release of its own
+  yet, unlicensed, or deleted), and `:error` (logged) when the set could
+  not be read. A trigger's run in an environment finds its pipeline here
+  (`Pipelines.Triggers.Run`).
+  """
+  @spec served_set(String.t(), String.t() | nil) :: {:ok, [map()]} | :default | :error
+  def served_set(_tenant_id, nil), do: :default
+
+  def served_set(tenant_id, environment_id) do
+    request = %{auth_info: %{environment_id: environment_id}}
+
+    case Pipelines.EnvironmentReleases.served(request) do
+      :default ->
+        :default
+
+      :saves ->
+        saved_set(tenant_id)
+
+      {:releases, id} ->
+        case environment_set(tenant_id, id) do
+          {:ok, :default} -> :default
+          other -> other
+        end
+    end
   end
 
   # What the environment the request runs in serves

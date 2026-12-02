@@ -1,6 +1,7 @@
 defmodule Alternera.Pipelines.TriggerState do
   @moduledoc """
-  What changes as a `Pipelines.Trigger` runs, one row per trigger, kept
+  What changes as a `Pipelines.Trigger` runs, one row per trigger and
+  environment it runs in (`Triggers.Unit`; Live's is the nil UUID), kept
   apart from the trigger's settings so that a run never writes the row an
   export, a release or a compare reads, and a write here never restarts
   the trigger.
@@ -84,6 +85,16 @@ defmodule Alternera.Pipelines.TriggerState do
     attribute :trigger_id, :uuid do
       primary_key? true
       allow_nil? false
+      public? true
+    end
+
+    # The environment the trigger ran in (`Triggers.Unit`), the nil UUID
+    # for Live: a key column cannot be null, so it has no foreign key, and
+    # an environment's destroy deletes its rows.
+    attribute :environment_id, :uuid do
+      primary_key? true
+      allow_nil? false
+      default "00000000-0000-0000-0000-000000000000"
       public? true
     end
 

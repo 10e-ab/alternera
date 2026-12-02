@@ -10,8 +10,9 @@ defmodule Alternera.Pipelines.Triggers.Source do
   comes from here:
 
     * its settings with every tenant variable reference (`{{NAME}}`)
-      resolved in the tenant's scope (`WireSecrets.scope/1`) when it is
-      opened, except in its `reveal: true` fields, whose one
+      resolved in the scope of the environment the trigger runs in
+      (`Triggers.Unit`, `WireSecrets.scope/1`) when it is opened, so each
+      environment can name its own queue, except in its `reveal: true` fields, whose one
       `{{secret.NAME}}` the source reveals itself
       (`Plugin.Secret.reveal/3`, which reads the context's tenant). A
       variable changed later reaches the source when it is opened again;
@@ -32,6 +33,8 @@ defmodule Alternera.Pipelines.Triggers.Source do
 
   alias Alternera.Pipelines.PluginRegistry
   alias Alternera.Pipelines.TenantVars
+  alias Alternera.Pipelines.Trigger
+  alias Alternera.Pipelines.Triggers.Unit
   alias Alternera.Pipelines.WireSecrets
   alias Alternera.Plugin.Provisional.Source, as: Contract
 
@@ -207,7 +210,8 @@ defmodule Alternera.Pipelines.Triggers.Source do
     reveal = Contract.reveal_keys(module)
 
     result =
-      with {:ok, settings} <- resolve(spec.source_settings || %{}, reveal, spec.tenant_id),
+      with {:ok, settings} <-
+             resolve(spec.source_settings || %{}, reveal, {spec.tenant_id, environment(spec)}),
            {:ok, opts} <- init_failure(module, settings, label),
            {:ok, capabilities} <- capabilities_failure(module, opts, label),
            {:ok, session} <-
@@ -261,6 +265,9 @@ defmodule Alternera.Pipelines.Triggers.Source do
   def context(spec, plugin, reveal_keys, capabilities) do
     %{
       tenant_id: spec.tenant_id,
+      # The environment the trigger runs in (`Triggers.Unit`): a revealed
+      # secret and the source's calls are its.
+      environment_id: environment(spec),
       proxy_user_id: spec.proxy_user_id,
       reveal_keys: reveal_keys,
       plugin: plugin,
@@ -336,10 +343,15 @@ defmodule Alternera.Pipelines.Triggers.Source do
 
   defp with_trace(context, _spec), do: context
 
+  # A trigger carries its environment in its metadata (`Triggers.Unit`); a
+  # spec that is a plain map may name one.
+  defp environment(%Trigger{} = trigger), do: Unit.environment(trigger)
+  defp environment(spec), do: Map.get(spec, :environment_id)
+
   # Every text in the settings with its tenant variables resolved, the
   # `reveal` fields left as written.
-  defp resolve(settings, reveal, tenant_id) when is_map(settings) do
-    scope = WireSecrets.scope(tenant_id)
+  defp resolve(settings, reveal, tenant_and_environment) when is_map(settings) do
+    scope = WireSecrets.scope(tenant_and_environment)
 
     Enum.reduce_while(settings, {:ok, %{}}, fn {key, value}, {:ok, acc} ->
       if key in reveal do

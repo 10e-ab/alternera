@@ -844,6 +844,8 @@
         id="pipelines-triggers-tab-component"
         tenant_id={@tenant_id}
         current_user={@current_user}
+        environment_picker={assigns[:environment_picker]}
+        current_environment_id={@current_environment_id}
         timezone={@timezone}
         write_access={@pipeline_write_access}
       />

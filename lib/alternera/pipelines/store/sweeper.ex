@@ -140,33 +140,53 @@ defmodule Alternera.Pipelines.Store.Sweeper do
   def handle_info(_other, state), do: {:noreply, state}
 
   @doc """
-  Runs `sweep_versions/2` for the tenants that hold cache containers' own
-  entries (`:all`) or those given, each against the list its engine has
-  loaded; no database read here. A pipeline test run's scope
-  (`Store.Scope`) is never swept: its entries belong to the version the run
-  prepared, which need not be the one the engine holds, and the run drops
-  them itself when it ends.
+  Runs `sweep_versions/2` for the store keys that hold cache containers'
+  own entries (`:all`), or those of the tenants given, each against the
+  list of pipelines it serves: a tenant's own key against the list its
+  engine has loaded (no database read), an environment's
+  (`Store.Scope.environment/2`) against the set that environment serves
+  (`Engine.served_set/2`, Live's loaded list for one that serves Live's;
+  a set not read is logged there and skipped here). A pipeline test run's
+  scope (`Store.Scope`) is never swept: its entries belong to the version
+  the run prepared, which need not be the one the engine holds, and the
+  run drops them itself when it ends.
   """
   @spec sweep_loaded_versions(:all | [binary()]) :: :ok
   def sweep_loaded_versions(tenants) do
-    tenants =
-      if tenants == :all,
-        do:
-          Table.stats()
-          |> :ets.select([
-            {{{:"$1", {:private, :_, :_, :_}}, :_, :_, :_, :_, :_, :_, :_}, [], [:"$1"]}
-          ])
-          |> Enum.uniq(),
-        else: tenants
+    keys =
+      Table.stats()
+      |> :ets.select([
+        {{{:"$1", {:private, :_, :_, :_}}, :_, :_, :_, :_, :_, :_, :_}, [], [:"$1"]}
+      ])
+      |> Enum.uniq()
+      |> Enum.reject(&Scope.scoped?/1)
 
-    for tenant <- tenants, not Scope.scoped?(tenant) do
-      case Engine.cached_pipelines(tenant) do
-        pipelines when is_list(pipelines) -> sweep_versions(tenant, pipelines)
+    keys =
+      if tenants == :all,
+        do: keys,
+        else:
+          (tenants ++ keys)
+          |> Enum.uniq()
+          |> Enum.filter(&(Scope.config_tenant(&1) in tenants and not Scope.scoped?(&1)))
+
+    for key <- keys do
+      case served_pipelines(Scope.split(key)) do
+        pipelines when is_list(pipelines) -> sweep_versions(key, pipelines)
         _miss -> :ok
       end
     end
 
     :ok
+  end
+
+  defp served_pipelines({tenant, nil}), do: Engine.cached_pipelines(tenant)
+
+  defp served_pipelines({tenant, environment}) do
+    case Engine.served_set(tenant, environment) do
+      {:ok, pipelines} -> pipelines
+      :default -> Engine.cached_pipelines(tenant)
+      :error -> :miss
+    end
   end
 
   @doc "How old a run's scope must be before `drop_stale_scopes/1` drops it."

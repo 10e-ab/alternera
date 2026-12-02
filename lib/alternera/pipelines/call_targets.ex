@@ -176,6 +176,22 @@ defmodule Alternera.Pipelines.CallTargets do
   end
 
   @doc """
+  The pipeline of id `pipeline_id` among `pipelines`, as
+  `by_id_and_name/2` holds it, or nil: one lookup that prepares that
+  pipeline alone, for a caller that wants a single one each time (a
+  trigger's run in an environment, `Triggers.Run`).
+  """
+  @spec by_id([map()], String.t(), String.t()) :: map() | nil
+  def by_id(pipelines, tenant_id, pipeline_id) do
+    wanted = to_string(pipeline_id)
+
+    case Enum.find(pipelines, &(to_string(pipeline_id(&1)) == wanted)) do
+      nil -> nil
+      pipeline -> prepare(Map.put_new(pipeline, :tenant_id, tenant_id))
+    end
+  end
+
+  @doc """
   `by_id_and_name/2` for a pipeline test run, which hands every enabled
   pipeline of the tenant in stored form and whose request calls two or
   three: each is prepared when a call first finds it (`find/3`), once for

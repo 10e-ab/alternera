@@ -62,7 +62,8 @@ an optional **Description**, a **Color**, **Runs** and the
 **Settings**. A new environment goes last; **Move
 up** and **Move down** change the order, which every list of
 environments follows. **Delete** warns "All variables and stores of
-this environment will be deleted." and means it. Tenant admins and test
+this environment will be deleted." and means it; the triggers that ran
+in it stop running there. Tenant admins and test
 admins create, edit, reorder and delete environments.
 
 A request can run in an environment. A proxy user's **Environment**
@@ -82,10 +83,12 @@ key the environment does not set falls back to the global value. That
 holds for step settings, match conditions, secrets (the value written to
 the upstream is the environment's) and the auth-profile token a step
 asks for. A Request step's call runs in the environment of the request
-that made it, whichever proxy user it is made as. A run with no request
-of its own, from a schedule or a queue consumer, reads the global
-variables and is recorded with no environment, even when it runs as a
-proxy user who has one; so does a request in no environment. An auth
+that made it, whichever proxy user it is made as. A run from a
+[trigger](pipeline-triggers.md#where-a-trigger-runs) runs in the place
+it was started for, Live or an environment the trigger lists, whatever
+its proxy user's environment; a run in Live, like a request in no
+environment, reads the global variables and is recorded with no
+environment. An auth
 profile's token request runs in the environment whose token it fetches,
 and a [replay](replay.md#replaying-from-a-pipeline) through the proxy in
 the one its **Environment** picks.
@@ -119,9 +122,8 @@ deleted afterwards. **Roll back in…** on a release, or `POST
 environment back to a release that was live in it before, with the
 pipelines and API versions it served then. A pipeline's Call steps
 find the called pipeline in the same environment's set, and its API
-definitions, schemas and examples are those the release pinned. A run
-from a schedule or a queue consumer still runs what a request in no
-environment runs.
+definitions, schemas and examples are those the release pinned. A
+trigger's run in the environment calls the pipeline of that set too.
 
 An environment's **Settings** are the fields of a pipeline's
 [Configuration step](pipelines.md#proxy-settings): retry policy,
@@ -137,8 +139,8 @@ add to the tenant's, to the environment's and to each other, so a
 pipeline can add a redaction but not drop one. A value that cannot be
 read is refused on save and named in the dialog. A change applies at
 once on the node it was saved on and within five minutes on the others.
-Like the variables, the settings do not apply to a run from a schedule
-or a queue consumer, which uses the tenant's. Retention is not among
+They apply to a trigger's run in the environment as well; a run in Live
+uses the tenant's. Retention is not among
 them: what is kept, and for how long, is the tenant's
 [**Storage**](app:/tenants/{tenant}?tenants_tab=storage) setting for
 every environment.
@@ -148,8 +150,8 @@ not. Without it the page is gone,
 environment variables are not substituted anywhere (a test that names
 an environment gets the global variables only), requests run in none,
 so no environment's settings apply, and none is created, changed or
-set on a proxy user or site; deleting one, or clearing a proxy user's or
-site's, still works. The environments and their variables are kept and come back with
+set on a proxy user or site, and triggers run in Live alone; deleting
+one, or clearing a proxy user's or site's, still works. The environments and their variables are kept and come back with
 the licence.
 
 ### Promoting through the environments [pro]
@@ -185,7 +187,9 @@ of the page's address, so each tab keeps its own and a link carries it,
 and it is the [**HTTP**](app:/monitor?monitor_tab=http) tab's
 **Environment** filter. The Executions tab's **Environment** filter
 starts from it, the Pipelines list shades its column and the Releases
-tab marks it **Picked**. An environment that follows saves is marked
+tab marks it **Picked**. The
+[**Triggers**](app:/pipelines?pipelines_tab=triggers) tab shows each
+trigger's runs and counts there. An environment that follows saves is marked
 **saves** in the picker.
 
 ### Global and environment variables

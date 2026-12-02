@@ -16,10 +16,13 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabTest do
 
   require Ash.Query
 
+  alias Alternera.Licensing
   alias Alternera.Pipelines.Trigger
   alias Alternera.Pipelines.Triggers
+  alias Alternera.Pipelines.Triggers.State
   alias Alternera.Pipelines.TriggerState
   alias Alternera.Repo
+  alias Alternera.Testing.Environment
   alias AlterneraWeb.PipelinesLive.TriggersTab
   alias AlterneraWeb.Workbench.TriggerItem
   alias AlterneraWeb.WorkbenchLive
@@ -48,6 +51,11 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabTest do
      user: user,
      proxy_user: proxy_user,
      pipeline: pipeline}
+  end
+
+  defp put_features(overrides) do
+    features = Map.new(Licensing.configured_features())
+    Licensing.put_test_override(:features, Enum.into(overrides, features))
   end
 
   defp trigger!(ctx, attrs \\ %{}) do
@@ -126,6 +134,12 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabTest do
   end
 
   defp row(trigger), do: "[data-row-id='#{trigger.id}'] > .main-row-content"
+
+  defp environment!(ctx, name) do
+    Environment
+    |> Ash.Changeset.for_create(:create, %{name: name}, tenant: ctx.tenant.id)
+    |> Ash.create!(authorize?: false)
+  end
 
   describe "the tab" do
     test "is a tab of the Pipelines page, with its help link and an empty state", ctx do
@@ -508,6 +522,62 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabTest do
     end
   end
 
+  describe "the tab in an environment" do
+    test "shows the picked environment's state and says where a trigger runs", ctx do
+      put_features(environments: true)
+      qa = environment!(ctx, "QA")
+      trigger = trigger!(ctx, %{environment_ids: [qa.id]})
+      at = DateTime.utc_now()
+
+      pending =
+        State.empty()
+        |> State.add_started()
+        |> State.add_run(%{
+          outcome: :failed,
+          at: at,
+          duration_ms: 1,
+          error: "only in QA",
+          exchange_id: nil
+        })
+
+      :ok =
+        State.flush(
+          {trigger.id, qa.id},
+          ctx.tenant.id,
+          pending,
+          1,
+          0
+        )
+
+      {:ok, view, _html} = live(ctx.conn, @tab_path <> "&environment=#{qa.id}")
+      note = view |> element("#pipelines-trigger-places-#{trigger.id}") |> render()
+      assert note =~ "Runs in Live, QA"
+      assert note =~ "shown: QA"
+      assert has_element?(view, "#{row(trigger)} [data-col-id=last-run] [data-outcome=failed]")
+
+      {:ok, live_view, _html} = live(ctx.conn, @tab_path <> "&environment=none")
+      refute has_element?(live_view, "#{row(trigger)} [data-col-id=last-run] [data-outcome]")
+    end
+
+    test "says a trigger does not run in the picked environment", ctx do
+      put_features(environments: true)
+      qa = environment!(ctx, "QA")
+      trigger = trigger!(ctx)
+
+      {:ok, view, _html} = live(ctx.conn, @tab_path <> "&environment=#{qa.id}")
+
+      assert view |> element("#pipelines-trigger-places-#{trigger.id}") |> render() =~
+               "Not run in QA"
+    end
+
+    test "names no places without the environments licence", ctx do
+      put_features(environments: false)
+      trigger = trigger!(ctx)
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+      refute has_element?(view, "#pipelines-trigger-places-#{trigger.id}")
+    end
+  end
+
   describe "the editor" do
     setup do
       set_feature_flag(:workbench_enabled, true)
@@ -673,6 +743,55 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabTest do
       assert updated.cron == "0 6 * * *"
       assert updated.timezone == "Europe/Stockholm"
       assert updated.timeout_ms == 30_000
+    end
+
+    test "Runs in picks the environments, with the licence only", ctx do
+      put_features(environments: true)
+      qa = environment!(ctx, "QA")
+      trigger = trigger!(ctx, %{name: "places"})
+      view = mount_workbench(ctx.conn, TriggerItem.key(ctx.tenant.id, trigger.id))
+
+      assert has_element?(view, "#p0-trigger-runs-in-live[checked]")
+      refute has_element?(view, "#p0-trigger-runs-in-#{qa.id}[checked]")
+
+      change(view, %{"runs_in_live" => "false", "environment_ids" => ["", qa.id]})
+      view |> element("#wb-trigger-save") |> render_click()
+
+      updated = reload(trigger)
+      refute updated.runs_in_live
+      assert updated.environment_ids == [qa.id]
+    end
+
+    test "Runs in in another order than the boxes' is no change", ctx do
+      put_features(environments: true)
+      qa = environment!(ctx, "QA")
+      dev = environment!(ctx, "Dev")
+      # A pipeline without inputs: a blank optional input posted is a change
+      # of its own.
+      plain = insert_pipeline(%{tenant_id: ctx.tenant.id, name: "Plain", private: true})
+
+      trigger =
+        trigger!(ctx, %{
+          pipeline_id: plain.id,
+          inputs: %{},
+          environment_ids: Enum.sort([qa.id, dev.id], :desc)
+        })
+
+      view = mount_workbench(ctx.conn, TriggerItem.key(ctx.tenant.id, trigger.id))
+
+      change(view, %{"runs_in_live" => "true", "environment_ids" => ["", qa.id, dev.id]})
+      refute has_element?(view, "#wb-trigger-discard:not([disabled])")
+      change(view, %{"runs_in_live" => "true", "environment_ids" => ["", dev.id, qa.id]})
+      refute has_element?(view, "#wb-trigger-discard:not([disabled])")
+    end
+
+    test "Runs in is not drawn without the environments licence", ctx do
+      put_features(environments: false)
+      environment!(ctx, "QA")
+      trigger = trigger!(ctx)
+      view = mount_workbench(ctx.conn, TriggerItem.key(ctx.tenant.id, trigger.id))
+      assert has_element?(view, "#p0-trigger-form")
+      refute has_element?(view, "#p0-trigger-runs-in")
     end
 
     test "creates a source trigger from the editor, and reopens it with every value", ctx do

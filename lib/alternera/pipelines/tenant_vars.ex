@@ -81,11 +81,14 @@ defmodule Alternera.Pipelines.TenantVars do
 
   @doc """
   `environment/1` for a step's plugin context: the request of its view,
-  else the runner's `exchange_request`.
+  else the runner's `exchange_request`, else the context's own
+  `environment_id` (a trigger's message source, `Triggers.Source`, runs
+  outside any exchange).
   """
   @spec context_environment(map()) :: String.t() | nil
   def context_environment(%{view: %{request: %{} = request}}), do: environment(request)
   def context_environment(%{exchange_request: %{} = request}), do: environment(request)
+  def context_environment(%{environment_id: id}) when is_binary(id), do: id
   def context_environment(_context), do: nil
 
   @doc """

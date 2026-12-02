@@ -26,6 +26,7 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
   alias Alternera.Pipelines.Triggers.Settler
   alias Alternera.Pipelines.Triggers.State
   alias Alternera.Pipelines.Triggers.Transfer
+  alias Alternera.Pipelines.Triggers.Unit
   alias Alternera.Pipelines.TriggerState
   alias Alternera.Plugin.Test.MemorySource
   alias Alternera.Repo
@@ -302,10 +303,26 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
 
     defp runner_state(pid), do: :sys.get_state(pid)
 
-    defp stored(trigger_id), do: Ash.get!(TriggerState, trigger_id, authorize?: false)
+    defp stored(trigger_id),
+      do:
+        Ash.get!(
+          TriggerState,
+          %{
+            trigger_id: trigger_id,
+            environment_id: Unit.live_uuid()
+          },
+          authorize?: false
+        )
 
     defp by_node(trigger_id) do
-      case Ash.get(TriggerState, trigger_id, authorize?: false) do
+      case Ash.get(
+             TriggerState,
+             %{
+               trigger_id: trigger_id,
+               environment_id: Unit.live_uuid()
+             },
+             authorize?: false
+           ) do
         {:ok, state} -> state.in_row_by_node
         {:error, _none_yet} -> %{}
       end
@@ -314,7 +331,14 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
     defp answer(run, status), do: send(run, {:answer, status})
 
     defp by_error(trigger_id) do
-      case Ash.get(TriggerState, trigger_id, authorize?: false) do
+      case Ash.get(
+             TriggerState,
+             %{
+               trigger_id: trigger_id,
+               environment_id: Unit.live_uuid()
+             },
+             authorize?: false
+           ) do
         {:ok, state} -> state.last_consumer_error || ""
         {:error, _none_yet} -> ""
       end
@@ -1242,7 +1266,7 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
           timeout_ms: 600_000
         })
 
-      assert {:ok, :free} = Lease.acquire(trigger.id, ctx.tenant.id, :gone@host)
+      assert {:ok, :free} = Lease.acquire({trigger.id, nil}, ctx.tenant.id, :gone@host)
 
       Repo.query!(
         "UPDATE pipeline_trigger_states SET lease_expires_at = now() - interval '1 second' " <>
@@ -1264,7 +1288,14 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
   end
 
   defp stored_polls(trigger_id) do
-    case Ash.get(TriggerState, trigger_id, authorize?: false) do
+    case Ash.get(
+           TriggerState,
+           %{
+             trigger_id: trigger_id,
+             environment_id: Unit.live_uuid()
+           },
+           authorize?: false
+         ) do
       {:ok, state} -> state.polls
       _none -> 0
     end
@@ -1357,7 +1388,13 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
 
     defp state(trigger_id) do
       TriggerState
-      |> Ash.get!(trigger_id, authorize?: false)
+      |> Ash.get!(
+        %{
+          trigger_id: trigger_id,
+          environment_id: Unit.live_uuid()
+        },
+        authorize?: false
+      )
     end
 
     test "a consumer's counters add over flushes, as two nodes would write them", ctx do
@@ -1380,9 +1417,9 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
         |> State.add_consumer_error("an older error", first)
 
       refute State.empty?(node_a)
-      assert State.flush(ctx.trigger.id, ctx.tenant.id, node_a, 0, 0) == :ok
+      assert State.flush({ctx.trigger.id, nil}, ctx.tenant.id, node_a, 0, 0) == :ok
       # The slower node writes after: the counts add, the newer times win.
-      assert State.flush(ctx.trigger.id, ctx.tenant.id, node_b, 0, 0) == :ok
+      assert State.flush({ctx.trigger.id, nil}, ctx.tenant.id, node_b, 0, 0) == :ok
 
       state = state(ctx.trigger.id)
       assert state.received == 5
@@ -1400,7 +1437,7 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
       later = ~U[2026-11-14 10:05:00.000000Z]
 
       pending = State.empty() |> State.add_poll(1, first) |> State.add_poll(0, later)
-      assert State.flush(ctx.trigger.id, ctx.tenant.id, pending, 0, 0) == :ok
+      assert State.flush({ctx.trigger.id, nil}, ctx.tenant.id, pending, 0, 0) == :ok
 
       state = state(ctx.trigger.id)
       assert state.last_received_at == first
@@ -1436,7 +1473,13 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
       assert Exception.message(error) =~ "a schedule trigger stays one"
 
       # Between the schedule modes the counts stay.
-      assert State.flush(continuous.id, ctx.tenant.id, State.add_skipped(State.empty()), 0, 0) ==
+      assert State.flush(
+               {continuous.id, nil},
+               ctx.tenant.id,
+               State.add_skipped(State.empty()),
+               0,
+               0
+             ) ==
                :ok
 
       continuous
@@ -1483,7 +1526,7 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
           verdict: :ack
         })
 
-      assert State.flush(ctx.trigger.id, ctx.tenant.id, pending, 0, 0) == :ok
+      assert State.flush({ctx.trigger.id, nil}, ctx.tenant.id, pending, 0, 0) == :ok
 
       assert [%{"message_id" => "m-1", "receive_count" => 2, "verdict" => "ack"}] =
                state(ctx.trigger.id).last_runs

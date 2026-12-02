@@ -25,6 +25,7 @@ defmodule Alternera.Pipelines.TriggersSqsConsumeTest do
   alias Alternera.Accounts.UsagePlan
   alias Alternera.Pipelines.Trigger
   alias Alternera.Pipelines.Triggers.Runner
+  alias Alternera.Pipelines.Triggers.Unit
   alias Alternera.Pipelines.TriggerState
   alias Alternera.Proxy.CallerLimits
   alias Alternera.Proxy.CallerLimits.Plans
@@ -198,7 +199,14 @@ defmodule Alternera.Pipelines.TriggersSqsConsumeTest do
   end
 
   defp state(trigger_id) do
-    case Ash.get(TriggerState, trigger_id, authorize?: false) do
+    case Ash.get(
+           TriggerState,
+           %{
+             trigger_id: trigger_id,
+             environment_id: Unit.live_uuid()
+           },
+           authorize?: false
+         ) do
       {:ok, state} -> state
       {:error, _not_yet} -> %{acked: 0}
     end

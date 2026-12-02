@@ -1,6 +1,6 @@
 defmodule Alternera.Pipelines.Triggers.Runner do
   @moduledoc """
-  Runs one trigger on this node: starts its runs (`Triggers.Run`) in
+  Runs one trigger in one environment (`Triggers.Unit`) on this node: starts its runs (`Triggers.Run`) in
   tasks, counts them, and writes what they did (`Triggers.State`).
 
   `Triggers.Coordinator` starts it, gives it new settings in place
@@ -130,7 +130,9 @@ defmodule Alternera.Pipelines.Triggers.Runner do
   alias Alternera.Pipelines.Triggers.Settler
   alias Alternera.Pipelines.Triggers.State
   alias Alternera.Pipelines.Triggers.Timing
+  alias Alternera.Pipelines.Triggers.Unit
   alias Alternera.Pipelines.Triggers.Verdict
+  alias Alternera.Testing.Environment
 
   @registry Alternera.Pipelines.Triggers.Registry
 
@@ -145,22 +147,22 @@ defmodule Alternera.Pipelines.Triggers.Runner do
   # of the loop's next one (`after_run/2`).
   @empty_run_floor_ms 1_000
 
-  @doc "The registry runners register in, by trigger id."
+  @doc "The registry runners register in, by unit (`Triggers.Unit`)."
   @spec registry() :: atom()
   def registry, do: @registry
 
-  @doc "This node's runner of `trigger_id`, or nil."
-  @spec whereis(String.t()) :: pid() | nil
-  def whereis(trigger_id) do
-    case Registry.lookup(@registry, trigger_id) do
+  @doc "This node's runner of `unit` (`Triggers.Unit`), or nil."
+  @spec whereis(Unit.t()) :: pid() | nil
+  def whereis(unit) do
+    case Registry.lookup(@registry, unit) do
       [{pid, _value} | _] -> pid
       [] -> nil
     end
   end
 
-  @doc "Whether this node has a runner of `trigger_id` still ending its runs after a stop."
-  @spec stopping?(String.t()) :: boolean()
-  def stopping?(trigger_id), do: Registry.lookup(@registry, {:stopping, trigger_id}) != []
+  @doc "Whether this node has a runner of `unit` still ending its runs after a stop."
+  @spec stopping?(Unit.t()) :: boolean()
+  def stopping?(unit), do: Registry.lookup(@registry, {:stopping, unit}) != []
 
   @doc "Starts a runner of `trigger` with `loops` (its share, for a spread trigger)."
   @spec start_link({Trigger.t(), pos_integer()}) :: GenServer.on_start()
@@ -187,8 +189,8 @@ defmodule Alternera.Pipelines.Triggers.Runner do
   @impl true
   def init({trigger, loops}) do
     Process.flag(:trap_exit, true)
-    {:ok, _owner} = Registry.register(@registry, trigger.id, nil)
-    {failures_in_row, message_failures_in_row} = State.in_row(trigger.id)
+    {:ok, _owner} = Registry.register(@registry, Unit.of(trigger), nil)
+    {failures_in_row, message_failures_in_row} = State.in_row(Unit.of(trigger))
 
     state = %{
       trigger: trigger,
@@ -277,7 +279,7 @@ defmodule Alternera.Pipelines.Triggers.Runner do
         not leased?(trigger) ->
           # Spread: no lease. One this node held is given up; its renewal
           # stops at its next turn (`handle_info(:renew, _)`).
-          if leased?(old), do: Lease.release(trigger.id)
+          if leased?(old), do: Lease.release(Unit.of(trigger))
           %{state | holding?: true}
 
         true ->
@@ -290,8 +292,8 @@ defmodule Alternera.Pipelines.Triggers.Runner do
   def handle_cast(:stop, %{stopping?: true} = state), do: {:noreply, state}
 
   def handle_cast(:stop, state) do
-    Registry.unregister(@registry, state.trigger.id)
-    {:ok, _owner} = Registry.register(@registry, {:stopping, state.trigger.id}, nil)
+    Registry.unregister(@registry, Unit.of(state.trigger))
+    {:ok, _owner} = Registry.register(@registry, {:stopping, Unit.of(state.trigger)}, nil)
     state = %{state | stopping?: true} |> cancel_tick() |> release_queued()
     maybe_finish(state)
   end
@@ -360,7 +362,7 @@ defmodule Alternera.Pipelines.Triggers.Runner do
 
   def handle_info({:DOWN, ref, :process, _pid, reason}, %{poll: ref} = state) do
     Logger.error(
-      "[Triggers.Runner] Trigger #{state.trigger.id}'s poll crashed: #{inspect(reason)}"
+      "[Triggers.Runner] Trigger #{label(state.trigger)}'s poll crashed: #{inspect(reason)}"
     )
 
     polled(%{state | poll: nil}, {:poll_failed, state.source, "the poll crashed"})
@@ -377,7 +379,7 @@ defmodule Alternera.Pipelines.Triggers.Runner do
   def handle_info({:DOWN, ref, :process, _pid, reason}, %{releasing: releasing} = state)
       when is_map_key(releasing, ref) do
     Logger.error(
-      "[Triggers.Runner] A release of trigger #{state.trigger.id}'s messages crashed: " <>
+      "[Triggers.Runner] A release of trigger #{label(state.trigger)}'s messages crashed: " <>
         inspect(reason)
     )
 
@@ -393,7 +395,7 @@ defmodule Alternera.Pipelines.Triggers.Runner do
   def handle_info({:DOWN, ref, :process, _pid, reason}, %{messages: messages} = state)
       when is_map_key(messages, ref) do
     Logger.error(
-      "[Triggers.Runner] A message run of trigger #{state.trigger.id} crashed: " <>
+      "[Triggers.Runner] A message run of trigger #{label(state.trigger)} crashed: " <>
         inspect(reason)
     )
 
@@ -417,7 +419,7 @@ defmodule Alternera.Pipelines.Triggers.Runner do
   def handle_info({:DOWN, ref, :process, _pid, reason}, %{in_flight: in_flight} = state)
       when is_map_key(in_flight, ref) do
     Logger.error(
-      "[Triggers.Runner] A run of trigger #{state.trigger.id} crashed: #{inspect(reason)}"
+      "[Triggers.Runner] A run of trigger #{label(state.trigger)} crashed: #{inspect(reason)}"
     )
 
     result = %{
@@ -442,7 +444,7 @@ defmodule Alternera.Pipelines.Triggers.Runner do
   # it finds it under the same name (`Settler.settle_all/3`).
   def handle_info({:EXIT, pid, reason}, %{settler: pid} = state) do
     Logger.error(
-      "[Triggers.Runner] Trigger #{state.trigger.id}'s settler crashed: #{inspect(reason)}"
+      "[Triggers.Runner] Trigger #{label(state.trigger)}'s settler crashed: #{inspect(reason)}"
     )
 
     state = ensure_settler(%{state | settler: nil})
@@ -458,12 +460,12 @@ defmodule Alternera.Pipelines.Triggers.Runner do
     state = state |> release_queued() |> await_runs(25_000)
     Consumer.close(state.source, reason)
     flush(state)
-    State.leave(state.trigger.id, state.trigger.tenant_id)
-    if leased?(state.trigger), do: Lease.release(state.trigger.id)
+    State.leave(Unit.of(state.trigger), state.trigger.tenant_id)
+    if leased?(state.trigger), do: Lease.release(Unit.of(state.trigger))
 
     # Gone from the registry first, so the coordinator's reconcile sees no
     # stopping runner and may start the trigger again here.
-    Registry.unregister(@registry, {:stopping, state.trigger.id})
+    Registry.unregister(@registry, {:stopping, Unit.of(state.trigger)})
 
     case Process.whereis(Alternera.Pipelines.Triggers.Coordinator) do
       nil -> :ok
@@ -480,7 +482,7 @@ defmodule Alternera.Pipelines.Triggers.Runner do
     state = %{state | renew: Process.send_after(self(), :renew, Lease.renew_every_ms())}
     %{trigger: trigger} = state
 
-    case Lease.acquire(trigger.id, trigger.tenant_id) do
+    case Lease.acquire(Unit.of(trigger), trigger.tenant_id) do
       # A runner already holding keeps its timer: a lease row released or
       # reset under it answers `:free`, and re-arming would start an
       # interval trigger's run early.
@@ -515,13 +517,13 @@ defmodule Alternera.Pipelines.Triggers.Runner do
   end
 
   defp renew_held(%{trigger: trigger} = state) do
-    case Lease.acquire(trigger.id, trigger.tenant_id) do
+    case Lease.acquire(Unit.of(trigger), trigger.tenant_id) do
       {:ok, :renewed} ->
         %{state | renew: Process.send_after(self(), :renew, Lease.renew_every_ms())}
 
       {:ok, :free} ->
         # Taken back by `acquire/3`; given up again at once.
-        Lease.release(trigger.id)
+        Lease.release(Unit.of(trigger))
         lost_lease(state, :released)
 
       other ->
@@ -531,7 +533,7 @@ defmodule Alternera.Pipelines.Triggers.Runner do
 
   defp lost_lease(state, answer) do
     Logger.warning(
-      "[Triggers.Runner] Trigger #{state.trigger.id}'s stopping runner could not keep its " <>
+      "[Triggers.Runner] Trigger #{label(state.trigger)}'s stopping runner could not keep its " <>
         "lease (#{inspect(answer)}) while #{map_size(state.in_flight)} run(s) end"
     )
 
@@ -595,7 +597,9 @@ defmodule Alternera.Pipelines.Triggers.Runner do
       arm_tick(state, max(DateTime.diff(at, DateTime.utc_now(), :millisecond), 0))
     else
       _none ->
-        Logger.warning("[Triggers.Runner] Trigger #{state.trigger.id}'s cron never fires again")
+        Logger.warning(
+          "[Triggers.Runner] Trigger #{label(state.trigger)}'s cron never fires again"
+        )
 
         state
     end
@@ -738,7 +742,7 @@ defmodule Alternera.Pipelines.Triggers.Runner do
   end
 
   defp ensure_settler(%{settler: nil} = state),
-    do: %{state | settler: start_settler(state.trigger.id, 20)}
+    do: %{state | settler: start_settler(label(state.trigger), 20)}
 
   defp ensure_settler(state), do: state
 
@@ -804,7 +808,7 @@ defmodule Alternera.Pipelines.Triggers.Runner do
     limit = div(asked, 2)
 
     Logger.warning(
-      "[Triggers.Runner] Trigger #{state.trigger.id}'s poll of #{asked} messages was " <>
+      "[Triggers.Runner] Trigger #{label(state.trigger)}'s poll of #{asked} messages was " <>
         "answered with more than its source's call reads; asking for #{limit} from now on"
     )
 
@@ -1251,7 +1255,7 @@ defmodule Alternera.Pipelines.Triggers.Runner do
   # them per poll, and say nothing new.
   defp note_served(%{unserved_logged?: false, trigger: trigger} = state, %{unserved: true}) do
     Logger.warning(
-      "[Triggers.Runner] Trigger #{trigger.id} (#{trigger.name}) in tenant #{trigger.tenant_id} " <>
+      "[Triggers.Runner] Trigger #{label(trigger)} (#{trigger.name}) in tenant #{trigger.tenant_id} " <>
         "cannot run pipeline #{trigger.pipeline_id}: it is disabled, not served (under " <>
         "releases, a pipeline runs only at a released revision), or no longer exists; " <>
         "its runs fail until it is served"
@@ -1347,7 +1351,7 @@ defmodule Alternera.Pipelines.Triggers.Runner do
       %{trigger: trigger} = state
 
       case State.flush(
-             trigger.id,
+             Unit.of(trigger),
              trigger.tenant_id,
              state.pending,
              state.failures_in_row,
@@ -1364,12 +1368,16 @@ defmodule Alternera.Pipelines.Triggers.Runner do
       reference(trigger),
       :warning,
       "Trigger failing",
-      "Trigger #{trigger.name} failed #{failures} times in a row.",
+      "Trigger #{trigger.name}#{in_environment(trigger)} failed #{failures} times in a row.",
       tenant_id: trigger.tenant_id,
       category: :system,
       link: "/pipelines?pipelines_tab=triggers",
       link_text: "View triggers",
-      metadata: %{"trigger_id" => trigger.id, "trigger_name" => trigger.name}
+      metadata: %{
+        "trigger_id" => trigger.id,
+        "trigger_name" => trigger.name,
+        "environment_id" => Unit.environment(trigger)
+      }
     )
   end
 
@@ -1381,7 +1389,33 @@ defmodule Alternera.Pipelines.Triggers.Runner do
   def resolve_notice(trigger),
     do: SystemNotifications.resolve(reference(trigger), tenant_id: trigger.tenant_id)
 
-  defp reference(trigger), do: "pipeline_trigger_failing:" <> trigger.id
+  # One notice per environment the trigger runs in; Live's keeps the
+  # reference it always had.
+  defp reference(trigger), do: trigger |> Unit.of() |> Unit.notice_reference()
+
+  defp in_environment(trigger) do
+    case Unit.environment(trigger) do
+      nil -> ""
+      environment_id -> " in environment #{environment_name(trigger.tenant_id, environment_id)}"
+    end
+  end
+
+  defp environment_name(tenant_id, environment_id) do
+    case Ash.get(Environment, environment_id, tenant: tenant_id, authorize?: false) do
+      {:ok, environment} ->
+        environment.name
+
+      {:error, error} ->
+        Logger.warning(
+          "[Triggers.Runner] Could not read environment #{environment_id}: #{inspect(error)}"
+        )
+
+        environment_id
+    end
+  end
+
+  # The trigger in a log line, with its environment (`Triggers.Unit`).
+  defp label(trigger), do: trigger |> Unit.of() |> Unit.label()
 
   ## Helpers
 

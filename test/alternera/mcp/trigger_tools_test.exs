@@ -178,7 +178,7 @@ defmodule Alternera.Mcp.TriggerToolsTest do
         |> State.add_run(%{outcome: :empty, at: at, duration_ms: n, error: nil, exchange_id: nil})
       end)
 
-    :ok = State.flush(saved.id, ctx.tenant.id, pending, 0, 0)
+    :ok = State.flush({saved.id, nil}, ctx.tenant.id, pending, 0, 0)
 
     assert {:ok, %{count: 1, triggers: [listed], running: false}} =
              run(ctx, :list_pipeline_triggers, %{})
@@ -187,6 +187,38 @@ defmodule Alternera.Mcp.TriggerToolsTest do
 
     assert {:ok, %{empty: 3, last_runs: [_, _, _]}} =
              run(ctx, :get_pipeline_trigger, %{trigger_id: saved.id})
+  end
+
+  test "save takes the environments it runs in; get and list read an environment's state",
+       ctx do
+    features = Map.new(Alternera.Licensing.configured_features())
+
+    Alternera.Licensing.put_test_override(
+      :features,
+      Map.put(features, :environments, true)
+    )
+
+    qa =
+      Alternera.Testing.Environment
+      |> Ash.Changeset.for_create(:create, %{name: "QA"}, tenant: ctx.tenant.id)
+      |> Ash.create!(authorize?: false)
+
+    saved = create!(ctx, %{runs_in_live: false, environment_ids: [qa.id]})
+    assert saved.environment_ids == [qa.id]
+    refute saved.runs_in_live
+
+    :ok = State.flush({saved.id, qa.id}, ctx.tenant.id, State.add_started(State.empty()), 0, 0)
+
+    assert {:ok, %{started: 1}} =
+             run(ctx, :get_pipeline_trigger, %{trigger_id: saved.id, environment_id: qa.id})
+
+    assert {:ok, %{triggers: [listed]}} =
+             run(ctx, :list_pipeline_triggers, %{environment_id: qa.id})
+
+    assert listed.started == 1
+
+    assert {:ok, %{triggers: [live]}} = run(ctx, :list_pipeline_triggers, %{})
+    refute live[:started] == 1
   end
 
   test "delete removes it", ctx do

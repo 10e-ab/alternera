@@ -30,6 +30,14 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
   announces: a lease that lapsed, the next cron run.
   Every write is checked with `PipelineWriteAccess` and carries the user
   as the actor for the resource's policies.
+
+  A trigger runs in each place it lists (`Triggers.Unit`): Live, and the
+  environments in `environment_ids`, each with a state of its own. The
+  parent also passes the header picker's `environment_picker` and
+  `current_environment_id`; the counters, last runs and lease shown are
+  that environment's (Live's for none or no picker), Run now runs there,
+  and a trigger that runs in more than one place says where under its
+  name, as does one that does not run in the picked place.
   """
   use AlterneraWeb, :live_component
 
@@ -70,6 +78,8 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
      |> assign(:tenant_id, :unset)
      |> assign(:triggers, [])
      |> assign(:states, %{})
+     |> assign(:environment_id, nil)
+     |> assign(:environment_names, %{})
      |> assign(:pipeline_names, %{})
      |> assign(:pipeline_bodies, %{})
      |> assign(:upcoming, %{})
@@ -93,7 +103,12 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
   def update(%{refresh: {:states, ids}}, socket), do: {:ok, load_states_of(socket, ids)}
 
   def update(assigns, socket) do
-    tenant_changed? = assigns.tenant_id != socket.assigns.tenant_id
+    environment_id = picked_environment_id(assigns)
+
+    tenant_changed? =
+      assigns.tenant_id != socket.assigns.tenant_id or
+        environment_id != socket.assigns.environment_id
+
     timezone = Map.get(assigns, :timezone) || "Etc/UTC"
     timezone_changed? = timezone != socket.assigns[:timezone]
     access = assigns.write_access
@@ -105,6 +120,8 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
       |> assign(:write_access, access)
       |> assign(:can_write, PipelineWriteAccess.granted?(access))
       |> assign(:tenant_id, assigns.tenant_id)
+      |> assign(:environment_id, environment_id)
+      |> assign(:environment_names, environment_names(assigns))
 
     socket =
       cond do
@@ -124,6 +141,25 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
         else: socket
 
     {:ok, socket}
+  end
+
+  # The environment the header picker names; nil for Live, no choice or
+  # no picker.
+  defp picked_environment_id(assigns) do
+    case {Map.get(assigns, :environment_picker), Map.get(assigns, :current_environment_id)} do
+      {%{environments: environments}, id} when is_binary(id) ->
+        Enum.find_value(environments, &(&1.id == id && id))
+
+      _none ->
+        nil
+    end
+  end
+
+  defp environment_names(assigns) do
+    case Map.get(assigns, :environment_picker) do
+      %{environments: environments} -> Map.new(environments, &{&1.id, &1.name})
+      _none -> %{}
+    end
   end
 
   defp trigger_tick(socket) do
@@ -246,9 +282,15 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
   end
 
   defp run_now(socket, trigger) do
-    case Triggers.run_now(trigger) do
+    environment_id = socket.assigns.environment_id
+
+    case Triggers.run_now(trigger, environment_id) do
       :ok ->
-        socket |> assign(:error, nil) |> notify_success("#{trigger.name} starts a run")
+        where = place_name(socket.assigns.environment_names, environment_id)
+
+        socket
+        |> assign(:error, nil)
+        |> notify_success("#{trigger.name} starts a run in #{where}")
 
       {:error, message} ->
         Logger.warning("#{@log} Run now of #{trigger.id} refused: #{message}")
@@ -305,7 +347,7 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
 
     socket
     |> assign(:triggers, triggers)
-    |> assign(:states, load_states(tenant_id, user, socket.assigns.states))
+    |> assign(:states, load_states(socket))
     |> assign(:pipeline_names, pipeline_names(tenant_id, user, triggers))
     |> assign(:pipeline_bodies, pipeline_bodies(tenant_id, user, triggers))
     |> put_upcoming()
@@ -350,9 +392,14 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
        do: socket
 
   defp load_states_of(socket, ids) do
-    %{tenant_id: tenant_id, current_user: user, states: states} = socket.assigns
+    %{tenant_id: tenant_id, current_user: user, states: states, environment_id: environment} =
+      socket.assigns
 
-    case Triggers.states(tenant_id, actor: user, trigger_ids: ids) do
+    case Triggers.states(tenant_id,
+           actor: user,
+           trigger_ids: ids,
+           environment_id: environment
+         ) do
       {:ok, changed} ->
         assign(socket, :states, Map.merge(states, changed))
 
@@ -366,8 +413,11 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
     end
   end
 
-  defp load_states(tenant_id, user, previous) do
-    case Triggers.states(tenant_id, actor: user) do
+  defp load_states(socket) do
+    %{tenant_id: tenant_id, current_user: user, environment_id: environment} = socket.assigns
+    previous = socket.assigns.states
+
+    case Triggers.states(tenant_id, actor: user, environment_id: environment) do
       {:ok, states} ->
         states
 
@@ -428,6 +478,31 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
 
           %{}
       end
+    end
+  end
+
+  # -- places -----------------------------------------------------------------
+
+  defp place_name(_names, nil), do: "Live"
+  defp place_name(names, id), do: Map.get(names, id, "(deleted environment)")
+
+  # Under a trigger's name, while environments are licensed (a picker): where
+  # it runs when that is more than one place, or that it does not run in
+  # the picked one; nil otherwise.
+  defp places_note(_trigger, _picked, names) when names == %{}, do: nil
+
+  defp places_note(trigger, picked, names) do
+    places =
+      if(trigger.runs_in_live, do: [nil], else: []) ++
+        Enum.map(trigger.environment_ids || [], &to_string/1)
+
+    listed = Enum.map_join(places, ", ", &place_name(names, &1))
+
+    cond do
+      picked not in places and places == [] -> "Runs nowhere"
+      picked not in places -> "Not run in #{place_name(names, picked)}: runs in #{listed}"
+      length(places) > 1 -> "Runs in #{listed}; shown: #{place_name(names, picked)}"
+      true -> nil
     end
   end
 
@@ -523,6 +598,13 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
             title={row.trigger.description}
           >
             {row.trigger.description}
+          </div>
+          <div
+            :if={places_note(row.trigger, @environment_id, @environment_names)}
+            id={"pipelines-trigger-places-" <> row.trigger.id}
+            class="text-xs text-gray-500 dark:text-gray-300 truncate"
+          >
+            {places_note(row.trigger, @environment_id, @environment_names)}
           </div>
         </:col>
         <:col :let={row} label="Pipeline">

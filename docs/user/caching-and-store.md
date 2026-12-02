@@ -62,8 +62,9 @@ environment too.
 
 The [Stores tab](#the-stores-tab) shows the entries of the environment
 the header's environment picker names, and the MCP store tools take an
-`environment_id`. A run from a schedule or a queue consumer uses the
-tenant's own stores, and a pipeline test its private one. Deleting an
+`environment_id`. A [trigger's](pipeline-triggers.md#where-a-trigger-runs)
+run uses the stores of the environment it runs in (the tenant's own in
+Live), and a pipeline test its private one. Deleting an
 environment deletes its entries, persistent ones included. Without the
 environments licence every request runs in no environment, and the
 environments' entries stay where they are until the environment is

@@ -5540,7 +5540,11 @@ to remove the rows whose time has passed. On the same pass, and 2 s
 after a `"pipelines:changes"` message for a tenant, it drops the cache
 containers' own stores whose pipeline version is not the one the engine
 has loaded (<<cache-container>>), with their counters (`Store.drop_store/2`);
-a tenant whose list the engine has not loaded waits for a later pass. A
+a tenant whose list the engine has not loaded waits for a later pass. An
+environment's key (below) is compared with the set that environment
+serves (`Engine.served_set/2`, the tenant's loaded list for one that
+serves Live's), so the pass after a promotion drops what the old release
+left; a set the engine cannot read is logged and the key waits. A
 pipeline test run's scope is never swept this way
 (`Sweeper.sweep_loaded_versions/1` skips a `Scope.scoped?/1` key): the
 run prepared its pipelines at a version the engine need not hold, and it
@@ -5611,11 +5615,9 @@ Unlike a run's scope, an environment's key is a full store key:
 their ring owners and a persistent store writes rows with the
 environment in their key; the sweeper's scope pass leaves it alone. Its
 limits and the tenant's caps are counted for each key apart, so each
-environment may hold as much as the tenant's own key. The engine's
-pipeline lists are the tenant's, so `sweep_loaded_versions/1` finds none
-for an environment's key and leaves its cache containers' entries of an
-old version to their lifetime and eviction. Deleting an environment runs
-`Store.drop_environment/2` (`Testing.Environment`'s destroy): its key's
+environment may hold as much as the tenant's own key. Deleting an
+environment runs `Triggers.forget_environment/2` (<<pipeline-triggers>>)
+and then `Store.drop_environment/2` (`Testing.Environment`'s destroy): its key's
 entries and counters on every node, and its persistent rows, deleted
 even when a node could not be reached, since nothing else would delete
 them before the sweeper's next hourly pass.

@@ -33,6 +33,7 @@ defmodule Alternera.Testing.Environment do
 
   alias Alternera.Pipelines.EnvironmentSettings
   alias Alternera.Pipelines.Store
+  alias Alternera.Pipelines.Triggers
   alias Alternera.Proxy.RequestEnvironment
 
   postgres do
@@ -86,14 +87,16 @@ defmodule Alternera.Testing.Environment do
 
       # The foreign keys clear `environment_id` on the proxy users and sites
       # that named it; their cached copies would otherwise keep stamping it.
-      # Its stores go too (`Store.drop_environment/2`): no foreign key
-      # reaches the persistent store's rows.
+      # Its stores go too (`Store.drop_environment/2`), and its place in
+      # the triggers and their states (`Triggers.forget_environment/2`): no
+      # foreign key reaches the persistent store's rows, a trigger's list
+      # of environments or a trigger state's environment.
       change fn changeset, _context ->
         Ash.Changeset.after_transaction(changeset, fn
           _changeset, {:ok, environment} = result ->
             RequestEnvironment.clear()
             EnvironmentSettings.forget(environment.id)
-            __MODULE__.drop_stores(environment)
+            __MODULE__.clean_up(environment)
             result
 
           _changeset, result ->
@@ -345,7 +348,10 @@ defmodule Alternera.Testing.Environment do
 
   @doc false
   # A failure leaves entries no request can reach any more; it is logged.
-  def drop_stores(environment) do
+  def clean_up(environment) do
+    # Logged there.
+    Triggers.forget_environment(environment.tenant_id, environment.id)
+
     case Store.drop_environment(environment.tenant_id, environment.id) do
       :ok ->
         :ok

@@ -48,8 +48,9 @@ defmodule Alternera.Pipelines.OutboundCall do
       token_fetch: token_fetch(request),
       on_behalf_of: CallerAssertion.on_behalf_of(Map.get(request, :auth_info)),
       # The call runs in the exchange's environment, whichever proxy user it
-      # is made as (`Proxy.RequestEnvironment.put/2`).
-      environment_id: TenantVars.environment(request),
+      # is made as (`Proxy.RequestEnvironment.put/2`); a message source's
+      # context, which has no exchange, names its trigger's own.
+      environment_id: TenantVars.environment(request) || Map.get(context, :environment_id),
       depth: Map.get(context, :call_depth, 0) + 1
     }
     |> with_record_exchange(request, context)

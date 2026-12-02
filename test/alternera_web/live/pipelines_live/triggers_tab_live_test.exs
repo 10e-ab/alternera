@@ -16,6 +16,7 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabLiveTest do
 
   alias Alternera.Pipelines.Trigger
   alias Alternera.Pipelines.Triggers.State
+  alias Alternera.Pipelines.Triggers.Unit
   alias Alternera.Pipelines.TriggerState
   alias AlterneraWeb.PipelinesLive.TriggersTab
   alias AlterneraWeb.PipelinesLive.TriggerUpdates
@@ -69,7 +70,7 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabLiveTest do
     trigger = trigger!(ctx)
     Phoenix.PubSub.subscribe(Alternera.PubSub, State.topic(ctx.tenant.id))
 
-    assert State.flush(trigger.id, ctx.tenant.id, failed_run(), 1, 0) == :ok
+    assert State.flush({trigger.id, nil}, ctx.tenant.id, failed_run(), 1, 0) == :ok
     assert_receive {:trigger_state_changed, tenant_id, trigger_id}
     assert {tenant_id, trigger_id} == {ctx.tenant.id, trigger.id}
   end
@@ -80,7 +81,7 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabLiveTest do
 
     assert has_element?(view, "#{row(trigger)} [data-col-id=last-run]", "Never")
 
-    :ok = State.flush(trigger.id, ctx.tenant.id, failed_run(), 1, 0)
+    :ok = State.flush({trigger.id, nil}, ctx.tenant.id, failed_run(), 1, 0)
 
     assert_eventually(
       fn -> assert has_element?(view, "#{row(trigger)} [data-outcome=failed]") end,
@@ -238,7 +239,14 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabLiveTest do
     end
 
     defp state_of(trigger) do
-      case Ash.get(TriggerState, trigger.id, authorize?: false) do
+      case Ash.get(
+             TriggerState,
+             %{
+               trigger_id: trigger.id,
+               environment_id: Unit.live_uuid()
+             },
+             authorize?: false
+           ) do
         {:ok, state} -> state
         {:error, _none} -> nil
       end
@@ -295,7 +303,7 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabLiveTest do
       last_runs: [%{"outcome" => "failed", "at" => "2026-11-15T09:00:00Z"}]
     })
 
-    :ok = State.flush(written.id, ctx.tenant.id, failed_run(), 1, 0)
+    :ok = State.flush({written.id, nil}, ctx.tenant.id, failed_run(), 1, 0)
 
     assert_eventually(
       fn -> assert has_element?(view, "#{row(written)} [data-outcome=failed]") end,

@@ -9,6 +9,12 @@ defmodule Alternera.Pipelines.Trigger do
   exchange on the forward side made as `proxy_user_id`
   (`Pipelines.Triggers.Run`). `Pipelines.Triggers` runs the triggers.
 
+  It runs in Live (`runs_in_live`, the default environment) and in each
+  of `environment_ids`, each place on its own (`Triggers.Unit`): that
+  environment's served pipeline, variables, stores and settings, and a
+  state of its own. The named environments need the `environments`
+  licence; without it a trigger runs in Live only, if at all.
+
   This row holds the settings only. What changes as a trigger runs (the
   lease, the counters, the last runs) is its `Pipelines.TriggerState`, so
   that a run never writes the row a release, an export or a compare reads.
@@ -50,7 +56,9 @@ defmodule Alternera.Pipelines.Trigger do
     :retry_max_ms,
     :batch_size,
     :poll_wait_ms,
-    :record_source_calls
+    :record_source_calls,
+    :runs_in_live,
+    :environment_ids
   ]
 
   @doc """
@@ -387,6 +395,22 @@ defmodule Alternera.Pipelines.Trigger do
       constraints one_of: [:off, :messages, :all]
 
       description "source mode: which of the source's own calls to the broker are recorded as exchanges, made as the trigger's proxy user in a trace whose id is the trigger's id: off (default, none), messages (every receive that brought messages and every settle call: delete, visibility change, nack) or all (every call, empty polls too: one row per long poll while idle, about 4,320 a day for a source that waits 20 s, as Amazon SQS and Anypoint MQ do). Calls count towards the proxy user's usage plan whatever this says."
+    end
+
+    attribute :runs_in_live, :boolean do
+      allow_nil? false
+      default true
+      public? true
+
+      description "Whether it runs in Live, the default environment (requests in no environment). On by default."
+    end
+
+    attribute :environment_ids, {:array, :uuid} do
+      allow_nil? false
+      default []
+      public? true
+
+      description "The named environments it also runs in, each with that environment's pipelines, variables, stores and state (the environments licence). Empty by default."
     end
 
     create_timestamp :inserted_at, public?: true

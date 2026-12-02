@@ -6,7 +6,8 @@ Design note, 2026-11-29. Status: agreed in discussion; steps 1 and 2 built
 (c202070e3), 4b (preview gives way to environments) built (e52f0cd6c),
 4c (promotion, the overview, the list's columns and the header picker)
 built (41d950704, d1fe42729), 4d (stores, caches and gates per
-environment) built and uncommitted, 4e and 5 not started. Read against `main` at 481577e2b.
+environment) built (24dafff03, 87a22ea5c), 4e (triggers per environment)
+built, 4f and 5 not started. Read against `main` at 481577e2b.
 
 ## The problem
 
@@ -130,9 +131,13 @@ hostname. The environment is stamped on the exchange.
 - **Settings:** the environment's overrides over the tenant's.
 - **Stores and cache:** keyed by environment, so QA's counters never touch
   Prod's.
-- **Triggers:** a schedule or consumer runs in each environment its release is
-  active in. A release active in two environments runs its triggers twice;
-  the Schedules tab says so.
+- **Triggers:** a schedule or consumer lists the environments it runs in
+  (Live, and named ones), and runs in each on its own, with the pipeline
+  that environment serves. A trigger listed in two places runs twice; the
+  Triggers tab says so. (The earlier idea, a trigger running wherever its
+  release is active, was dropped in 4e: an environment that follows saves
+  has no release, and a release's frozen trigger cannot be switched off in
+  one place.)
 
 ### Compiled modules
 
@@ -296,7 +301,22 @@ Each step is usable on its own.
      4e: schedules and consumers run in the default environment, and the
      sweeper drops old cache-container versions only for the tenant's own
      key, since the engine's lists are per tenant.
-   - **4e.** Triggers and compiled sets per environment.
+   - **4e.** Triggers per environment. A trigger lists where it runs:
+     `runs_in_live` (default true) and `environment_ids`; each place is a
+     unit `{trigger_id, environment_id}` (`Triggers.Unit`) with a runner,
+     lease and state row of its own (`pipeline_trigger_states` keyed by
+     `(trigger_id, environment_id)`, the nil UUID for Live). A run in an
+     environment calls the pipeline that environment serves
+     (`Engine.served_set/2`), resolves variables there and records its
+     exchange there; `max_trigger_runs` counts `max_parallel` once per
+     place. Deleting an environment takes it off every trigger and deletes
+     its state rows. Exports name environments; an import matches names
+     and drops the unknown ones. The Triggers tab follows the header
+     picker; the trigger tools take `environment_id`. The sweeper drops
+     old cache-container versions in environment stores too, against the
+     set that environment serves.
+   - **4f.** Compiled module sets per environment that runs releases;
+     named environments run interpreted until then.
 5. **Git transport.** The file format, provenance, writing on promote,
    polling and import as ready, drift, writing back.
 

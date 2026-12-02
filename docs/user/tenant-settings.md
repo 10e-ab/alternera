@@ -745,7 +745,7 @@ card on the **Performance** page caps the tenant's
 
 | Field | Range | Default | What it bounds |
 |-------|-------|---------|----------------|
-| **Trigger runs in flight** | 0 to 1,000 | 20 | The sum of the parallel runs (the loops, for a continuous trigger) over the tenant's triggers that are on. |
+| **Trigger runs in flight** | 0 to 1,000 | 20 | The sum of the parallel runs (the loops, for a continuous trigger) over the tenant's triggers that are on, counted once for each place a trigger runs in. |
 
 The cap is checked when a trigger is saved or switched on: a save or a
 switch that would take the sum past it is refused with a message saying

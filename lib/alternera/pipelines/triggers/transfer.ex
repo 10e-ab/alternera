@@ -15,19 +15,31 @@ defmodule Alternera.Pipelines.Triggers.Transfer do
   environments reading the same queue must not both start consuming because
   one imported the other's file. One that exists takes the document's
   settings and keeps its own `enabled`.
+
+  Where a trigger runs travels by name: `runs_in_live` and
+  `environments`, the names of its environments (`Triggers.Unit`). A
+  created trigger takes them, each name that is an environment here (and
+  none without the `environments` licence); one that exists keeps its own,
+  as it keeps `enabled`: where a trigger runs is the machine's choice.
   """
 
   require Ash.Query
   require Logger
 
   alias Alternera.Accounts.ProxyUser
+  alias Alternera.Licensing
   alias Alternera.Pipelines.Trigger
   alias Alternera.SystemActor
+  alias Alternera.Testing.Environment
 
   # The settings a document carries, besides its proxy user. Read at run
   # time: a module attribute would make this module depend on `Trigger` at
   # compile time, and `Releases` calls it.
-  defp settings, do: Trigger.writable_fields() -- [:pipeline_id, :proxy_user_id]
+  # Where it runs is carried apart, by environment name (`places/2`).
+  defp settings,
+    do:
+      Trigger.writable_fields() --
+        [:pipeline_id, :proxy_user_id, :runs_in_live, :environment_ids]
 
   @type document :: %{String.t() => term()}
 
@@ -60,10 +72,11 @@ defmodule Alternera.Pipelines.Triggers.Transfer do
 
       {:ok, triggers} ->
         users = users || user_names(tenant_id)
+        names = environment_names(tenant_id)
 
         triggers
         |> Enum.group_by(&to_string(&1.pipeline_id))
-        |> Map.new(fn {id, list} -> {id, Enum.map(list, &document(&1, users))} end)
+        |> Map.new(fn {id, list} -> {id, Enum.map(list, &document(&1, users, names))} end)
 
       {:error, error} ->
         Logger.error("Failed to read the triggers of tenant #{tenant_id}: #{inspect(error)}")
@@ -71,20 +84,39 @@ defmodule Alternera.Pipelines.Triggers.Transfer do
     end
   end
 
-  @doc "One trigger as a document, its proxy user named from `users` (id => name)."
-  @spec document(Trigger.t(), %{String.t() => String.t()}) :: document()
-  def document(%Trigger{} = trigger, users) do
+  @doc """
+  One trigger as a document, its proxy user named from `users` (id =>
+  name) and the environments it runs in from `environments` (id => name):
+  `runs_in_live: false` when it does not run in Live, and `environments`,
+  the names sorted, when it runs in any. A trigger that runs in Live only
+  has neither, so its document is what it was before environments.
+  """
+  @spec document(Trigger.t(), %{String.t() => String.t()}, %{String.t() => String.t()}) ::
+          document()
+  def document(%Trigger{} = trigger, users, environments \\ %{}) do
     user_id = to_string(trigger.proxy_user_id)
 
     settings()
     |> Map.new(&{Atom.to_string(&1), plain(Map.get(trigger, &1))})
     |> Map.put("proxy_user_id", user_id)
+    |> with_places(trigger, environments)
     |> then(fn doc ->
       case Map.get(users, user_id) do
         nil -> doc
         name -> Map.put(doc, "proxy_user_name", name)
       end
     end)
+  end
+
+  defp with_places(doc, trigger, environments) do
+    names =
+      (trigger.environment_ids || [])
+      |> Enum.flat_map(&List.wrap(Map.get(environments, to_string(&1))))
+      |> Enum.sort()
+
+    doc
+    |> then(&if(trigger.runs_in_live == false, do: Map.put(&1, "runs_in_live", false), else: &1))
+    |> then(&if(names == [], do: &1, else: Map.put(&1, "environments", names)))
   end
 
   defp plain(value) when is_atom(value) and value not in [nil, true, false],
@@ -117,7 +149,10 @@ defmodule Alternera.Pipelines.Triggers.Transfer do
       Trigger
       |> Ash.Changeset.for_create(
         :create,
-        attrs |> Map.put(:tenant_id, tenant_id) |> Map.put(:enabled, false),
+        attrs
+        |> Map.merge(places(doc, tenant_id))
+        |> Map.put(:tenant_id, tenant_id)
+        |> Map.put(:enabled, false),
         actor: actor,
         tenant: tenant_id
       )
@@ -268,6 +303,39 @@ defmodule Alternera.Pipelines.Triggers.Transfer do
 
       {:error, error} ->
         Logger.error("Failed to read the triggers of tenant #{tenant_id}: #{inspect(error)}")
+        %{}
+    end
+  end
+
+  # Where a created trigger runs: the document's Live flag, and its
+  # environments by name among the tenant's (a name not here is left out).
+  # Without the environments licence, Live's flag only.
+  defp places(doc, tenant_id) do
+    ids =
+      if Licensing.feature_enabled?(:environments) do
+        by_name = tenant_id |> environment_names() |> Map.new(fn {id, name} -> {name, id} end)
+
+        doc
+        |> Map.get("environments", [])
+        |> List.wrap()
+        |> Enum.flat_map(&List.wrap(by_name[&1]))
+      else
+        []
+      end
+
+    %{runs_in_live: Map.get(doc, "runs_in_live", true) != false, environment_ids: ids}
+  end
+
+  defp environment_names(tenant_id) do
+    Environment
+    |> Ash.Query.select([:id, :name])
+    |> Ash.read(tenant: tenant_id, authorize?: false)
+    |> case do
+      {:ok, environments} ->
+        Map.new(environments, &{to_string(&1.id), &1.name})
+
+      {:error, error} ->
+        Logger.error("Failed to read the environments of tenant #{tenant_id}: #{inspect(error)}")
         %{}
     end
   end
