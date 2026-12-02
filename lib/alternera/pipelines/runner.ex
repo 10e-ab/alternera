@@ -177,6 +177,7 @@ defmodule Alternera.Pipelines.Runner do
   alias Alternera.Pipelines.Store.Flight
   alias Alternera.Pipelines.Store.ResponseFill
   alias Alternera.Pipelines.Store.ResponseLookup
+  alias Alternera.Pipelines.Store.Scope
   alias Alternera.Pipelines.TenantVars
   alias Alternera.Pipelines.WireSecrets
   alias Alternera.Plugin.Body
@@ -979,6 +980,10 @@ defmodule Alternera.Pipelines.Runner do
       # the pipelines it calls too. Under it a dry run writes, into the
       # scope (`store_dry_run?/2`).
       store_scope: Map.get(request, :pipeline_store_scope),
+      # The environment whose stores, response caches and gates the
+      # exchange uses (`Store.Scope.environment/2`), in the pipelines it
+      # calls too; nil for the default one. A test run's scope wins.
+      store_environment: TenantVars.environment(request),
       # A pipeline test run (spec 067): every step that reaches outside is
       # answered from the test's stubs, one per call in order
       # (`recorded_output/3`, `call_ordinals`), or fails `no_stub`; its
@@ -8858,20 +8863,35 @@ defmodule Alternera.Pipelines.Runner do
     end
   end
 
-  # The tenant whose store a read or write uses: a pipeline test run's
-  # scoped tenant (spec 067, `Store.Scope`), else the tenant's own.
-  defp store_tenant(ex, tenant), do: Map.get(ex, :store_scope) || tenant
+  # The store key a read or write uses: a pipeline test run's scoped
+  # tenant (spec 067, `Store.Scope`), else the exchange's environment's
+  # (`Store.Scope.environment/2`), the tenant's own for the default one.
+  defp store_tenant(ex, tenant),
+    do: Map.get(ex, :store_scope) || Scope.environment(tenant, Map.get(ex, :store_environment))
 
   # Whether a store write is skipped: a dry run's is, unless the run has a
   # private store of its own to write to (a pipeline test run).
   defp store_dry_run?(ex, dry_run?), do: dry_run? and is_nil(Map.get(ex, :store_scope))
 
-  # A step of a pipeline test run reads and writes the run's private store
-  # (`Plugins.Store`, Lua `store.*`).
+  # A step reads and writes the store key `store_tenant/2` picks
+  # (`Plugins.Store`, Lua `store.*`, a Response cache step): a pipeline
+  # test run's private store, marked `store_private?` (a dry run writes
+  # there), else its environment's. The context of the default
+  # environment's steps carries neither, and they use the tenant's own.
   defp with_store_scope(context, ex) do
-    case Map.get(ex, :store_scope) do
-      nil -> context
-      scoped -> Map.put(context, :store_tenant, scoped)
+    case {Map.get(ex, :store_scope), Map.get(ex, :store_environment)} do
+      {nil, nil} ->
+        context
+
+      {nil, environment_id} ->
+        tenant = Map.get(context, :tenant_id)
+
+        if is_binary(tenant),
+          do: Map.put(context, :store_tenant, Scope.environment(tenant, environment_id)),
+          else: context
+
+      {scoped, _environment_id} ->
+        context |> Map.put(:store_tenant, scoped) |> Map.put(:store_private?, true)
     end
   end
 

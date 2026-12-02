@@ -29,7 +29,10 @@ defmodule Alternera.Testing.Environment do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshJsonApi.Resource]
 
+  require Logger
+
   alias Alternera.Pipelines.EnvironmentSettings
+  alias Alternera.Pipelines.Store
   alias Alternera.Proxy.RequestEnvironment
 
   postgres do
@@ -83,11 +86,14 @@ defmodule Alternera.Testing.Environment do
 
       # The foreign keys clear `environment_id` on the proxy users and sites
       # that named it; their cached copies would otherwise keep stamping it.
+      # Its stores go too (`Store.drop_environment/2`): no foreign key
+      # reaches the persistent store's rows.
       change fn changeset, _context ->
         Ash.Changeset.after_transaction(changeset, fn
           _changeset, {:ok, environment} = result ->
             RequestEnvironment.clear()
             EnvironmentSettings.forget(environment.id)
+            __MODULE__.drop_stores(environment)
             result
 
           _changeset, result ->
@@ -335,5 +341,20 @@ defmodule Alternera.Testing.Environment do
 
   identities do
     identity :unique_name_per_tenant, [:tenant_id, :name]
+  end
+
+  @doc false
+  # A failure leaves entries no request can reach any more; it is logged.
+  def drop_stores(environment) do
+    case Store.drop_environment(environment.tenant_id, environment.id) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error(
+          "Could not drop the stores of deleted environment #{environment.id} " <>
+            "(tenant #{environment.tenant_id}): #{inspect(reason)}"
+        )
+    end
   end
 end

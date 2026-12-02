@@ -20,6 +20,15 @@
     </div>
   </div>
 
+  <p
+    :if={@environment_picker}
+    id="pipelines-stores-environment"
+    class="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300"
+  >
+    Entries of <EnvironmentTag.environment_tag environment={@environment} none="Live" />
+    <span>(the header's environment; settings are shared by every environment)</span>
+  </p>
+
   <%!-- Tenant totals on this instance --%>
   <div
     id="pipelines-stores-tenant-totals"

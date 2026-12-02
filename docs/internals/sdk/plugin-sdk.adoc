@@ -1306,7 +1306,8 @@ callback `Plugin.Host` declares.
   info}` (not looked up). It reads the whole exchange through
   `Inputs.view/1`, since the key is a template of the cache's own grammar
   (the step's signature `reads_any`), and the context's `cache_version`,
-  `owner`, `store_tenant`, `test_run?` and `ignore_cache?`. `keep/3`, in
+  `owner`, `store_tenant`, `store_private?`, `test_run?` and
+  `ignore_cache?`. `keep/3`, in
   `leave/3` at the Close, checks the response rules and `store_when`
   against the exchange there and answers a `Plugin.BodyObserver` of the
   host's that stores the response when its body ends, or `{:bypass,

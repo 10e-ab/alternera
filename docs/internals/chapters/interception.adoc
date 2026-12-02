@@ -5429,7 +5429,11 @@ not under `$cache/`, and `clear/2`, `entries/3`, `list_keys/3`,
 `delete_prefix/3`, `lifetime_ms/3` and the entry and byte counts of
 `stats/2`, to `Store.Persistent`, which runs SQL on `Repo` against
 `pipeline_store_entries` (`Pipelines.StoreEntry`, primary key
-`(tenant_id, store, key)`, rows deleted with their tenant). The writers
+`(tenant_id, environment_id, store, key)`, rows deleted with their
+tenant). `environment_id` is the environment of the store key
+(`Scope.split/1`, below), the nil UUID for the tenant's own key: a key
+column cannot be null, so it has no foreign key, and an environment's
+destroy deletes its rows (`Store.drop_environment/2`). The writers
 take no part: the database serialises a key.
 
 * A value is stored as `:erlang.term_to_binary/1` and read with
@@ -5457,7 +5461,12 @@ take no part: the database serialises a key.
   evictions.
 * Reads skip expired rows. With the licence on, `Store.Sweeper` deletes
   them in each pass, 1 000 at a time and at most 10 batches
-  (`Persistent.sweep_expired/0`); `config/test.exs` turns that off
+  (`Persistent.sweep_expired/0`). Once at start and every 60 minutes
+  after, it also deletes the rows of environments that no longer exist,
+  in the same batches (`Persistent.sweep_deleted_environments/0`): a
+  request still running when its environment was deleted can write one
+  after the destroy's delete. That query reads the whole table, hence the
+  longer interval. `config/test.exs` turns both off
   (`sweep_persistent: false`), since the sweeper has no sandbox
   connection.
 * Every statement has a 2 000 ms timeout. An error is logged and answered
@@ -5537,8 +5546,13 @@ releases the file when it is replaced, evicted, expired, deleted or
 cleared. When the sweeper starts it removes every `tenants/*/cache`
 directory under the body storage root: the files of entries that died
 with the previous run. Tenant deletion runs `Store.drop_tenant/1`
-(`Accounts.TenantDeletion.invalidate_caches/2`), and the database
-cascade removes the tenant's StoreConfig rows.
+(`Accounts.TenantDeletion.invalidate_caches/2`), which drops its
+environments' keys on every node too (`drop_environments_here/1`: the
+keys of the stats, by-tenant and read-cache tables whose
+`Scope.config_tenant/1` is the tenant, each node dropping its own read
+copies), and the database cascade removes the tenant's StoreConfig rows.
+Each part runs whatever another answered, and the first error is
+returned.
 
 *A pipeline test run's private store (spec 067).* A test run must not
 depend on what this instance happens to hold, nor change it, so it uses
@@ -5571,6 +5585,36 @@ A seed is written with `put/5`'s `:age_ms`, which back-dates
 `Store.drop_tenant/1` on its scope. The sweeper's pass also drops any
 scope made more than 10 minutes ago (`Sweeper.drop_stale_scopes/1`,
 logged as a warning): only a crashed run leaves one behind.
+
+*An environment's stores.* A request that runs in an environment
+(<<request-environment>>) uses the store key
+`"<tenant_id>@env-<environment_id>"` (`Store.Scope.environment/2`); the
+default environment keeps the tenant's own key. `Runner.exchange/1` keeps
+the request's environment (`TenantVars.environment/1`) as
+`store_environment`, and `store_tenant/2` picks the run's scope first,
+then that key, for the cache containers and the response cache. A step's
+context carries the key as `store_tenant` (`with_store_scope/2`), which
+the Store step, Script, the WebAssembly languages and the Response cache
+step read, and the exchange's environment as `environment_id`. Only a
+run's scope sets `store_private?`, the flag under which a dry run writes
+and a pipeline test's Response cache step looks up: an environment's key
+is not a private store, so a dry run in an environment still writes
+nothing.
+
+Unlike a run's scope, an environment's key is a full store key:
+`Limits.mode/2` reads the tenant's StoreConfig rows for it
+(`Scope.config_tenant/1`), so a synchronized store keeps its entries on
+their ring owners and a persistent store writes rows with the
+environment in their key; the sweeper's scope pass leaves it alone. Its
+limits and the tenant's caps are counted for each key apart, so each
+environment may hold as much as the tenant's own key. The engine's
+pipeline lists are the tenant's, so `sweep_loaded_versions/1` finds none
+for an environment's key and leaves its cache containers' entries of an
+old version to their lifetime and eviction. Deleting an environment runs
+`Store.drop_environment/2` (`Testing.Environment`'s destroy): its key's
+entries and counters on every node, and its persistent rows, deleted
+even when a node could not be reached, since nothing else would delete
+them before the sweeper's next hourly pass.
 
 *Store steps and Lua.* The Store step resolves its key and value as
 templates. In a dry run (`context.dry_run?`) without a private store it
@@ -6113,7 +6157,7 @@ the step's context, which `Prepare.context/5` gives the pipeline's
 live under `{:private, pipeline id, version, step id}` as a container's
 do. The key reads the view (the request, the variables and the step's
 scope outputs). A pipeline test without a store of its own bypasses
-(`test_run`), a test with one reads and writes it (`store_tenant`), and a
+(`test_run`), a test with one reads and writes it (`store_private?`), and a
 dry run without one, and a preview with `ignore_cache?` in its context
 (`with_ignore_cache/2`), only looks. A dry run looks with `Store.peek/3`
 and counts no hit, miss or bypass, so a preview, or the hover of a

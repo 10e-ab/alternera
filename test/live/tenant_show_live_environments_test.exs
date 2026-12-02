@@ -311,7 +311,7 @@ defmodule AlterneraWeb.TenantShowLiveEnvironmentsTest do
 
       assert has_element?(
                view,
-               "#delete-environment-#{env.id}[data-confirm*='All variables in this environment will be deleted.']"
+               "#delete-environment-#{env.id}[data-confirm*='All variables and stores of this environment will be deleted.']"
              )
 
       view |> element("#delete-environment-#{env.id}") |> render_click()

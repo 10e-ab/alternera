@@ -1,6 +1,7 @@
 defmodule Alternera.Pipelines.Store.Scope do
   @moduledoc """
-  The private store of a pipeline test run (spec 067, research R4).
+  The store keys that are not a tenant's own: a pipeline test run's
+  private store (spec 067, research R4) and an environment's stores.
 
   A run's Store steps, Lua `store.*`, cache containers and response cache
   use the real store under a **scoped tenant key**,
@@ -18,9 +19,24 @@ defmodule Alternera.Pipelines.Store.Scope do
   A run drops its scope when it ends (`Store.drop_tenant/1`);
   `Store.Sweeper` drops a scope a crashed run left behind once it is older
   than #{10} minutes (`created_ms/1`).
+
+  An environment's stores use the key `"<tenant_id>@env-<environment_id>"`
+  (`environment/2`), so a request in an environment reads and writes its
+  own entries and counters and never the default environment's or another
+  environment's. Unlike a run's, an environment's key is a full store key:
+  synchronized stores keep its entries on their ring owners, persistent
+  stores write its rows (with the environment in the row's key,
+  `Store.Persistent`), and the sweeper leaves it alone. Its limits and
+  settings are the tenant's (`config_tenant/1`), counted for each
+  environment apart. The default environment keeps the tenant's own key.
+  A pipeline test run's scope is always made from the tenant's own key
+  (`Pipelines.TestRun`), and where a run has one it wins over the
+  environment (`Pipelines.Runner`); `split/1` and `config_tenant/1` also
+  read a scope made from an environment's key.
   """
 
   @marker "#run-"
+  @environment_marker "@env-"
 
   @doc "A new scoped tenant key for a run in `tenant_id`."
   @spec new(binary(), integer()) :: binary()
@@ -34,14 +50,42 @@ defmodule Alternera.Pipelines.Store.Scope do
   def scoped?(tenant) when is_binary(tenant), do: String.contains?(tenant, @marker)
   def scoped?(_tenant), do: false
 
-  @doc "The tenant whose settings and limits apply: the tenant itself, unless scoped."
-  @spec config_tenant(binary() | nil) :: binary() | nil
-  def config_tenant(tenant) when is_binary(tenant) do
-    case :binary.split(tenant, @marker) do
-      [base, _rest] -> base
-      [base] -> base
+  @doc """
+  The store key of environment `environment_id` in `tenant_id`: the
+  tenant's own key for the default environment (`nil`).
+  """
+  @spec environment(binary() | nil, binary() | nil) :: binary() | nil
+  def environment(tenant_id, nil), do: tenant_id
+  def environment(nil, _environment_id), do: nil
+
+  def environment(tenant_id, environment_id)
+      when is_binary(tenant_id) and is_binary(environment_id),
+      do: tenant_id <> @environment_marker <> environment_id
+
+  @doc """
+  The tenant and environment a store key belongs to, `{tenant_id,
+  environment_id | nil}`; a run's scope gives the key it was made from.
+  """
+  @spec split(binary()) :: {binary(), binary() | nil}
+  def split(tenant) when is_binary(tenant) do
+    [base | _run] = :binary.split(tenant, @marker)
+
+    case :binary.split(base, @environment_marker) do
+      [tenant_id, environment_id] -> {tenant_id, environment_id}
+      [tenant_id] -> {tenant_id, nil}
     end
   end
+
+  @doc "The environment id of a store key, nil for the default environment."
+  @spec environment_id(binary()) :: binary() | nil
+  def environment_id(tenant) when is_binary(tenant), do: tenant |> split() |> elem(1)
+
+  @doc """
+  The tenant whose settings and limits apply: the tenant itself, for its
+  own key, a run's scope and an environment's key alike.
+  """
+  @spec config_tenant(binary() | nil) :: binary() | nil
+  def config_tenant(tenant) when is_binary(tenant), do: tenant |> split() |> elem(0)
 
   def config_tenant(tenant), do: tenant
 

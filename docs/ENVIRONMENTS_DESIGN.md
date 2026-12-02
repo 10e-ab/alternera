@@ -5,7 +5,8 @@ Design note, 2026-11-29. Status: agreed in discussion; steps 1 and 2 built
 (settings) built (2495b1fbd), 4a (releases per environment) built
 (c202070e3), 4b (preview gives way to environments) built (e52f0cd6c),
 4c (promotion, the overview, the list's columns and the header picker)
-built and uncommitted, 4d–4e and 5 not started. Read against `main` at 481577e2b.
+built (41d950704, d1fe42729), 4d (stores, caches and gates per
+environment) built and uncommitted, 4e and 5 not started. Read against `main` at 481577e2b.
 
 ## The problem
 
@@ -283,7 +284,18 @@ Each step is usable on its own.
    - **4c.** Header environment picker, a column per environment in the
      pipelines list, Promote, the Releases tab, API, MCP and CLI.
    - **4d.** Stores, the response cache, Throttle and the circuit
-     breaker per environment; the persistent store keyed by it.
+     breaker per environment; the persistent store keyed by it. Built as
+     a store key per environment, `"<tenant_id>@env-<environment_id>"`
+     (`Store.Scope.environment/2`), with the tenant's store settings and
+     limits counted per environment; persistent rows carry
+     `environment_id` in their primary key, the nil UUID for the default
+     environment (an Ash key column cannot be null, so no foreign key:
+     the environment's destroy deletes them). Gates are keyed
+     `{tenant_id, environment_id, name}`. The Stores tab follows the
+     header picker; the MCP store tools take `environment_id`. Left for
+     4e: schedules and consumers run in the default environment, and the
+     sweeper drops old cache-container versions only for the tenant's own
+     key, since the engine's lists are per tenant.
    - **4e.** Triggers and compiled sets per environment.
 5. **Git transport.** The file format, provenance, writing on promote,
    polling and import as ready, drift, writing back.

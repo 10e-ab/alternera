@@ -1437,13 +1437,15 @@ defmodule Alternera.Plugins.Script do
   end
 
   # A pipeline test run's script uses the run's private store, and writes
-  # to it (spec 067, `Store.Scope`).
+  # to it (`store_private?`); a request in an environment uses that
+  # environment's stores (`store_tenant`); a preview or a dry run writes
+  # nothing.
   defp store_access(context) do
-    scoped = Map.get(context, :store_tenant)
+    private? = Map.get(context, :store_private?) == true
 
-    case scoped || Map.get(context, :tenant_id) do
+    case Map.get(context, :store_tenant) || Map.get(context, :tenant_id) do
       tenant when is_binary(tenant) ->
-        %{tenant_id: tenant, dry_run?: Map.get(context, :dry_run?) == true and is_nil(scoped)}
+        %{tenant_id: tenant, dry_run?: Map.get(context, :dry_run?) == true and not private?}
 
       _none ->
         nil

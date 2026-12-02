@@ -14,6 +14,8 @@ defmodule AlterneraWeb.EnvironmentPickerTest do
   import Phoenix.LiveViewTest
 
   alias Alternera.Licensing
+  alias Alternera.Pipelines.Store
+  alias Alternera.Pipelines.Store.Scope
   alias Alternera.Testing.Environment
 
   setup %{conn: conn} do
@@ -86,5 +88,28 @@ defmodule AlterneraWeb.EnvironmentPickerTest do
     licence(false)
     {:ok, view, _html} = live(ctx.conn, "/pipelines?environment=#{ctx.qa.id}")
     refute has_element?(view, "#environment-picker")
+  end
+
+  test "the Stores tab shows the picked environment's entries", ctx do
+    qa_key = Scope.environment(ctx.tenant.id, ctx.qa.id)
+    :ok = Store.put(qa_key, {:named, "qa-only"}, "k", 1)
+    :ok = Store.put(ctx.tenant.id, {:named, "live-only"}, "k", 1)
+
+    on_exit(fn ->
+      Store.drop_tenant(qa_key)
+      Store.drop_tenant(ctx.tenant.id)
+    end)
+
+    {:ok, view, _html} =
+      live(ctx.conn, "/pipelines?pipelines_tab=stores&environment=#{ctx.qa.id}")
+
+    assert has_element?(view, "#pipelines-stores-environment", "QA")
+    assert render(view) =~ "qa-only"
+    refute render(view) =~ "live-only"
+
+    {:ok, view, _html} = live(ctx.conn, "/pipelines?pipelines_tab=stores&environment=none")
+    assert has_element?(view, "#pipelines-stores-environment", "Live")
+    assert render(view) =~ "live-only"
+    refute render(view) =~ "qa-only"
   end
 end

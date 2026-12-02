@@ -833,6 +833,8 @@
         current_user={@current_user}
         return_to={@current_uri}
         write_access={@pipeline_write_access}
+        environment_picker={assigns[:environment_picker]}
+        current_environment_id={@current_environment_id}
       />
 
       <%!-- Triggers Tab: pipelines that run on their own --%>

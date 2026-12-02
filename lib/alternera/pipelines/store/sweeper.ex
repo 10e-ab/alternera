@@ -24,7 +24,9 @@ defmodule Alternera.Pipelines.Store.Sweeper do
       does not own (`Store.drop_unowned/2`): keys the ring moved away, and
       a `:local` fallback's rows once their owner answers again.
     * While the `persistent_store` licence is on, it deletes the expired
-      rows of persistent stores (`Store.Persistent.sweep_expired/0`). Every
+      rows of persistent stores (`Store.Persistent.sweep_expired/0`), and
+      once at start and every #{60} minutes the rows of environments that
+      no longer exist (`Store.Persistent.sweep_deleted_environments/0`). Every
       node does; two at once only race on rows both would delete. The test
       suite turns this off (`sweep_persistent: false`): the sweeper's
       process has no sandbox connection.
@@ -47,6 +49,7 @@ defmodule Alternera.Pipelines.Store.Sweeper do
   @batch 1_000
   @after_change_ms 2_000
   @stale_scope_ms 10 * 60_000
+  @orphans_interval_ms 60 * 60_000
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
@@ -112,7 +115,7 @@ defmodule Alternera.Pipelines.Store.Sweeper do
     sweep_loaded_versions(:all)
     drop_stale_scopes(System.system_time(:millisecond))
     drop_unowned()
-    sweep_persistent()
+    state = sweep_persistent(state)
     schedule()
     {:noreply, state}
   end
@@ -226,16 +229,34 @@ defmodule Alternera.Pipelines.Store.Sweeper do
     :ok
   end
 
-  defp sweep_persistent do
+  defp sweep_persistent(state) do
     config = Application.get_env(:alternera, __MODULE__, [])
 
     if Keyword.get(config, :sweep_persistent, true) and
          Licensing.feature_enabled?(:persistent_store) do
       # An error is logged where it happens.
       Persistent.sweep_expired()
+      sweep_orphans(state)
+    else
+      state
     end
+  end
 
-    :ok
+  # The rows of a deleted environment that its destroy missed (a request
+  # that wrote after it), once at start and every #{60} minutes after: the
+  # query reads the whole table.
+  defp sweep_orphans(state) do
+    now = System.monotonic_time(:millisecond)
+
+    case Map.get(state, :orphans_swept_at) do
+      at when is_integer(at) and now - at < @orphans_interval_ms ->
+        state
+
+      _never_or_due ->
+        # An error is logged where it happens.
+        Persistent.sweep_deleted_environments()
+        Map.put(state, :orphans_swept_at, now)
+    end
   end
 
   defp schedule, do: Process.send_after(self(), :sweep, @interval_ms)

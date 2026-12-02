@@ -474,10 +474,65 @@ defmodule Alternera.Pipelines.Store do
     nodes = if Scope.scoped?(tenant), do: [node()], else: Ring.members()
 
     # A persistent store's rows go with the tenant's row (a foreign key);
-    # the nodes' read copies are dropped here.
-    with :ok <- nodes |> on_nodes(:call, [tenant, {:drop_tenant, tenant}]) |> all_ok() do
-      ReadCache.drop_tenant(tenant)
-    end
+    # the nodes' read copies are dropped here. A tenant's own key takes its
+    # environments' keys with it (`Store.Scope`): its environments are
+    # deleted with it, by the database, and no environment's destroy runs.
+    # Each part runs whatever the others answer, so a node that cannot be
+    # reached leaves only its own copies behind; the first error is returned.
+    dropped = nodes |> on_nodes(:call, [tenant, {:drop_tenant, tenant}]) |> all_ok()
+    environments = drop_environment_keys(tenant)
+    ReadCache.drop_tenant(tenant)
+    first_error([dropped, environments])
+  end
+
+  defp first_error(results), do: Enum.find(results, :ok, &(&1 != :ok))
+
+  defp drop_environment_keys(tenant) do
+    if Scope.split(tenant) == {tenant, nil} and not Scope.scoped?(tenant),
+      do: Ring.members() |> on_nodes(:drop_environments_here, [tenant]) |> all_ok(),
+      else: :ok
+  end
+
+  @doc false
+  # This node's entries, counters and read copies of every environment of
+  # `tenant_id` (`drop_tenant/1`), each from its own writer. It runs on
+  # every node, so each drops its own read copies and tells no other.
+  def drop_environments_here(tenant_id) do
+    stats = :ets.select(Table.stats(), [{{{:"$1", :_}, :_, :_, :_, :_, :_, :_, :_}, [], [:"$1"]}])
+    indexed = :ets.select(Table.by_tenant(), [{{{:"$1", :_}, :_, :_}, [], [:"$1"]}])
+
+    (stats ++ indexed ++ ReadCache.tenants_here())
+    |> Enum.uniq()
+    |> Enum.filter(fn key ->
+      key != tenant_id and not Scope.scoped?(key) and Scope.config_tenant(key) == tenant_id
+    end)
+    |> Enum.map(fn key ->
+      dropped = call(key, {:drop_tenant, key})
+      ReadCache.drop_tenant_here(key)
+      dropped
+    end)
+    |> all_ok()
+  end
+
+  @doc """
+  Removes every store of environment `environment_id` in `tenant_id`
+  (`Store.Scope.environment/2`): its entries and counters on every node
+  and its persistent rows. Called when the environment is deleted.
+  """
+  @spec drop_environment(tenant(), binary()) :: :ok | {:error, error()}
+  def drop_environment(tenant_id, environment_id) do
+    key = Scope.environment(tenant_id, environment_id)
+
+    # The rows go whatever the nodes answer: nothing else would delete them.
+    dropped = drop_tenant(key)
+
+    rows =
+      case Persistent.drop_environment(key) do
+        {:ok, _count} -> :ok
+        error -> error
+      end
+
+    first_error([dropped, rows])
   end
 
   @doc """

@@ -61,8 +61,8 @@ the same dialog: a **Name** (unique per tenant, up to 100 characters),
 an optional **Description**, a **Color**, **Runs** and the
 **Settings**. A new environment goes last; **Move
 up** and **Move down** change the order, which every list of
-environments follows. **Delete** warns "All variables in this
-environment will be deleted." and means it. Tenant admins and test
+environments follows. **Delete** warns "All variables and stores of
+this environment will be deleted." and means it. Tenant admins and test
 admins create, edit, reorder and delete environments.
 
 A request can run in an environment. A proxy user's **Environment**
@@ -89,6 +89,10 @@ proxy user who has one; so does a request in no environment. An auth
 profile's token request runs in the environment whose token it fetches,
 and a [replay](replay.md#replaying-from-a-pipeline) through the proxy in
 the one its **Environment** picks.
+
+Each environment also has [stores of its own](caching-and-store.md#stores-in-environments):
+a request in QA counts, caches and throttles apart from Prod and from
+requests in no environment.
 
 **Runs** says which pipelines an environment's requests run:
 

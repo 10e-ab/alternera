@@ -119,6 +119,26 @@ defmodule Alternera.Pipelines.Store.ReadCache do
     broadcast({:tenant, tenant})
   end
 
+  @doc "Drops every key of `tenant` on this node only."
+  @spec drop_tenant_here(binary()) :: :ok
+  def drop_tenant_here(tenant), do: drop_here({:tenant, tenant})
+
+  @doc "The tenant keys this node holds read copies or counts of."
+  @spec tenants_here() :: [binary()]
+  def tenants_here do
+    entries =
+      if table?(@entries),
+        do: :ets.select(@entries, [{{{:"$1", :_, :_}, :_, :_}, [], [:"$1"]}]),
+        else: []
+
+    counts =
+      if table?(@counts),
+        do: :ets.select(@counts, [{{{:"$1", :_}, :_, :_}, [], [:"$1"]}]),
+        else: []
+
+    Enum.uniq(entries ++ counts)
+  end
+
   @doc "The counts of a store read within the last #{@counts_ms} ms, or `:miss`."
   @spec counts({binary(), String.t()}) :: {:ok, map()} | :miss
   def counts(store) do
