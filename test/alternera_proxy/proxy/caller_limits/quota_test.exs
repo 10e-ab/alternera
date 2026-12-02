@@ -41,12 +41,15 @@ defmodule AlterneraProxy.Proxy.CallerLimits.QuotaTest do
     now = ~U[2026-11-04 12:00:00Z]
     limit = %{requests: 1_000, period: :day}
     callers = System.schedulers_online() * 2
+    # Twice the quota in all, whatever the core count: with a fixed 200
+    # each, a 2-core runner offered only 800.
+    each = div(2 * limit.requests, callers) + 1
 
     passed =
       1..callers
       |> Task.async_stream(
         fn _ ->
-          Enum.count(1..200, fn _ -> match?({:ok, _}, Quota.count(t, @key, limit, now)) end)
+          Enum.count(1..each, fn _ -> match?({:ok, _}, Quota.count(t, @key, limit, now)) end)
         end,
         max_concurrency: callers
       )
