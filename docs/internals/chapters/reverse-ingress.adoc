@@ -1248,13 +1248,14 @@ answers `:unlimited`, `{:ok, fields}` or `{:refuse, :rate_limited |
   `:caller_limit_quota`, a row per tenant, bucket, caller key, period and
   window start holding an `:atomics` array of two: what this node counted
   since its last flush and the total the database held then. A request
-  adds one to the first and passes while the two together are under the
-  quota; a refused one takes its one back, counts nothing and waits until
-  the window ends. Only `Quota` touches the arrays (`Quota.rows/2` reads
+  passes while the two together are under the quota and adds one to the
+  first by compare-and-swap, so one that lost a race reads again rather
+  than being refused; a refused one counts nothing and waits until the
+  window ends. Only `Quota` touches the arrays (`Quota.rows/2` reads
   them as `{key, pending, shared}`). The counts are an array and not two
   counters in the row because `:ets.update_counter/4` queues every request
   of one caller on the row's lock: 63,000 counts a second from 18
-  schedulers that way, against 1.9 million on the array. A row dropped
+  schedulers that way, against 2.7 million on the array. A row dropped
   (an ended window, a reset) carries a count that landed while it was
   being dropped into the key's new row.
 * `CallerLimits.Flusher` owns the quota table. Every

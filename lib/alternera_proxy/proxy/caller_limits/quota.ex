@@ -18,10 +18,11 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Quota do
   schedulers counting one caller: 63,000 counts a second where one caller
   per scheduler made 2 million. An atomic add takes no lock.
 
-  Counting adds one and takes it back when the sum went over, so under a
-  burst of concurrent requests at the limit one that would pass can be
-  refused for that instant; the quota errs towards refusing and never lets
-  more through than it allows.
+  Counting adds one by compare-and-swap, only while the sum is under the
+  quota, so on one node the quota passes exactly what it allows: none
+  more, and none refused that would pass. A flush moving pending into
+  shared shows the count twice for an instant, which errs towards
+  refusing.
 
   So the quota is exact on one node and, in a cluster, behind by what the
   other nodes counted since the last flush (5 seconds by default). A node
@@ -80,17 +81,26 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Quota do
           {:ok, state()} | {:refuse, pos_integer(), state()}
   def count(table \\ @table, key, limit, now) do
     {row_key, window_end} = row_key(key, limit.period, now)
-    counts = counts(table, row_key)
-    used = :atomics.add_get(counts, @pending, 1) + :atomics.get(counts, @shared)
+    add_one(counts(table, row_key), limit.requests, window_end, now)
+  end
 
-    if used > limit.requests do
-      # Clamped at 0: a flush between the count and this take-back has
-      # already moved the one into `shared`, and a negative pending would
-      # hide the next real request from the database.
-      take_pending(counts, 1)
-      answer(used - 1, limit.requests, window_end, now)
-    else
-      {:ok, state(limit.requests - used, window_end, now)}
+  # Adds one to pending only while the sum is under the quota, by
+  # compare-and-swap: a request that lost the race reads again rather than
+  # adding and taking back, which refused passing requests by the hundred
+  # when callers were descheduled between the add and the take-back.
+  defp add_one(counts, quota, window_end, now) do
+    pending = :atomics.get(counts, @pending)
+    used = pending + :atomics.get(counts, @shared)
+
+    cond do
+      used >= quota ->
+        answer(used, quota, window_end, now)
+
+      :atomics.compare_exchange(counts, @pending, pending, pending + 1) == :ok ->
+        {:ok, state(quota - used - 1, window_end, now)}
+
+      true ->
+        add_one(counts, quota, window_end, now)
     end
   end
 
@@ -154,8 +164,7 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Quota do
   flush that is about to write it does (`CallerLimits.Flusher`), so the
   requests on their way to the database still count. The shared total
   grows first, so for that instant a request sees the count twice, which
-  errs towards refusing. Pending is clamped at 0, as `count/4`'s take-back
-  is.
+  errs towards refusing. Pending is clamped at 0.
   """
   @spec take(:ets.table(), tuple(), non_neg_integer()) :: :ok
   def take(table, key, pending) do
