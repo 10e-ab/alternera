@@ -167,7 +167,12 @@ defmodule Alternera.Pipelines.OutboundCall do
   # never left says so (`sent: false`), with the refusal's status and pause.
   defp guarded(call, guards, context, cap) do
     started = System.monotonic_time(:microsecond)
-    guard_context = %{tenant_id: Map.get(context, :tenant_id), time_left_ms: call.timeout_ms}
+    # A gate keeps its state per environment (`environment_id`).
+    guard_context = %{
+      tenant_id: Map.get(context, :tenant_id),
+      environment_id: Map.get(context, :environment_id),
+      time_left_ms: call.timeout_ms
+    }
 
     case CallAdapter.enter_all(guards, guard_context) do
       {:ok, passes} ->

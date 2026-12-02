@@ -60,7 +60,7 @@ defmodule Alternera.Plugins.CircuitBreaker.Server do
   end
 
   defp call(guard, message, retried? \\ false) do
-    pid = Gate.whereis({guard.tenant_id, guard.name})
+    pid = Gate.whereis({guard.tenant_id, Map.get(guard, :environment_id), guard.name})
     GenServer.call(pid, message, 5_000)
   catch
     :exit, {reason, _call} when reason in [:noproc, :normal] and not retried? ->
@@ -79,10 +79,11 @@ defmodule Alternera.Plugins.CircuitBreaker.Server do
   ## Server
 
   @impl true
-  def init({tenant_id, name}) do
+  def init({tenant_id, environment_id, name}) do
     {:ok,
      %{
        tenant_id: tenant_id,
+       environment_id: environment_id,
        name: name,
        settings: nil,
        state: :closed,
@@ -225,7 +226,7 @@ defmodule Alternera.Plugins.CircuitBreaker.Server do
 
   defp open(state, why) do
     Logger.warning(
-      "[CircuitBreaker] #{state.name} (tenant #{state.tenant_id}) opened for #{state.settings.open_ms} ms: #{why}"
+      "[CircuitBreaker] #{state.name} (#{where(state)}) opened for #{state.settings.open_ms} ms: #{why}"
     )
 
     state
@@ -234,12 +235,12 @@ defmodule Alternera.Plugins.CircuitBreaker.Server do
   end
 
   defp close(state) do
-    Logger.info("[CircuitBreaker] #{state.name} (tenant #{state.tenant_id}) closed")
+    Logger.info("[CircuitBreaker] #{state.name} (#{where(state)}) closed")
     state |> changed(:closed) |> Map.merge(%{open_until: nil, failures: 0})
   end
 
   defp half_open_when_due(%{state: :open, open_until: until} = state, now) when now >= until do
-    Logger.info("[CircuitBreaker] #{state.name} (tenant #{state.tenant_id}) half open")
+    Logger.info("[CircuitBreaker] #{state.name} (#{where(state)}) half open")
     changed(state, :half_open)
   end
 
@@ -249,7 +250,13 @@ defmodule Alternera.Plugins.CircuitBreaker.Server do
     :telemetry.execute(
       [:alternera, :pipelines, :circuit_breaker, :state],
       %{count: 1},
-      %{tenant_id: state.tenant_id, name: state.name, from: state.state, to: to}
+      %{
+        tenant_id: state.tenant_id,
+        environment_id: state.environment_id,
+        name: state.name,
+        from: state.state,
+        to: to
+      }
     )
 
     %{state | state: to}
@@ -265,4 +272,10 @@ defmodule Alternera.Plugins.CircuitBreaker.Server do
   defp reply({:reply, value, state}), do: {:reply, value, state, @idle_ms}
 
   defp now, do: System.monotonic_time(:millisecond)
+
+  # Whose state it is, for a log line.
+  defp where(%{environment_id: nil} = state), do: "tenant #{state.tenant_id}"
+
+  defp where(state),
+    do: "tenant #{state.tenant_id}, environment #{state.environment_id}"
 end

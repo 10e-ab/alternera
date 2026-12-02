@@ -5211,6 +5211,9 @@ defmodule Alternera.Pipelines.Runner do
         # it only then.
         outputs_read: outputs_read(step),
         guards: Map.get(frame.ex, :guards, []),
+        # The exchange's environment, nil for the default one: a gate
+        # (Throttle, Circuit breaker) keeps its state per environment.
+        environment_id: Map.get(frame.ex, :store_environment),
         owner: flight_owner(frame),
         exchange_request: exchange_request(frame),
         plugin: Map.get(step, :module),

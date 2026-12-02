@@ -27,7 +27,9 @@ It takes the container's settings:
 - **Name** (`name`): steps and containers with the same name share their
   turns across the tenant's pipelines, so a partner reached through a whole
   exchange and through a Request step elsewhere sees one limit. A step
-  without a name counts its own exchanges. The field suggests the names
+  without a name counts its own exchanges. Each
+  [environment](variables-and-auth-profiles.md#environments) has its own turns under a name:
+  requests in QA never wait for Prod's. The field suggests the names
   throttles already use, in this pipeline and the tenant's others, each
   saying where, so a step joins a throttle without misspelling its name.
 

@@ -17,6 +17,7 @@ defmodule Alternera.Pipelines.EnvironmentStoresTest do
   alias Alternera.Pipelines.Store.ReadCache
   alias Alternera.Pipelines.Store.Scope
   alias Alternera.Pipelines.StoreConfig
+  alias Alternera.Plugins.Throttle.Gate
   alias Alternera.Repo
   alias Alternera.TestHelpers
   alias Alternera.Testing.Environment
@@ -177,6 +178,30 @@ defmodule Alternera.Pipelines.EnvironmentStoresTest do
       assert :miss = Store.get(gone, @ref, "k")
       assert {:ok, "qa", _meta} = Store.get(Scope.environment(tenant, qa.id), @ref, "k")
       assert {:ok, "live", _meta} = Store.get(tenant, @ref, "k")
+    end
+  end
+
+  describe "a Throttle step in an environment" do
+    test "takes its turn from its environment's gate", %{tenant: tenant, qa: qa, staging: staging} do
+      name = "env-#{System.unique_integer([:positive])}"
+
+      throttle = %{
+        "id" => "t",
+        "plugin" => "throttle",
+        "settings" => %{"name" => name, "max_concurrent" => 1, "max_wait_ms" => 0}
+      }
+
+      # Each holds its turn to the end of the exchange; one gate would
+      # refuse the second.
+      assert run_steps(tenant, [throttle], qa.id).status == :cont
+      assert run_steps(tenant, [throttle], staging.id).status == :cont
+
+      environments =
+        Gate.list(tenant)
+        |> Enum.filter(&(&1.name == name))
+        |> Enum.map(& &1.environment_id)
+
+      assert Enum.sort(environments) == Enum.sort([qa.id, staging.id])
     end
   end
 
