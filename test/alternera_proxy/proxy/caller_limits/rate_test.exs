@@ -42,6 +42,54 @@ defmodule AlterneraProxy.Proxy.CallerLimits.RateTest do
     assert passed == 50
   end
 
+  test "a hot key under its rate refuses nothing, however many callers race", %{table: t} do
+    limit = %{requests: 1_000_000, per_seconds: 1, burst: 1_000_000}
+    callers = System.schedulers_online() * 2
+
+    refused =
+      1..callers
+      |> Task.async_stream(
+        fn _ ->
+          Enum.count(1..2_000, fn _ -> match?({:refuse, _, _}, Rate.check(t, :hot, limit, 5)) end)
+        end,
+        max_concurrency: callers
+      )
+      |> Enum.reduce(0, fn {:ok, n}, acc -> acc + n end)
+
+    assert refused == 0
+  end
+
+  # A refused request adds its interval before it gives it back, so for
+  # that moment a request due its slot can see the key one interval on.
+  # Flooded far over its rate, the key must still pass its rate.
+  test "a hot key flooded over its rate still passes its rate", %{table: t} do
+    # 10,000 a second: one per 100 µs, a burst of 10.
+    limit = %{requests: 10_000, per_seconds: 1, burst: 10}
+    clock = :atomics.new(1, signed: true)
+    callers = System.schedulers_online() * 2
+    calls = 4_000
+
+    passed =
+      1..callers
+      |> Task.async_stream(
+        fn _ ->
+          Enum.count(1..calls, fn _ ->
+            # Every call is 1 µs after the one before, across all callers.
+            now = :atomics.add_get(clock, 1, 1)
+            match?({:ok, _}, Rate.check(t, :hot, limit, now))
+          end)
+        end,
+        max_concurrency: callers
+      )
+      |> Enum.reduce(0, fn {:ok, n}, acc -> acc + n end)
+
+    elapsed_us = :atomics.get(clock, 1)
+    allowed = 10 + div(elapsed_us, 100)
+
+    assert passed <= allowed + 1
+    assert passed >= allowed * 0.98, "passed #{passed} of the #{allowed} the rate allows"
+  end
+
   test "sweep drops keys back at a full burst; forget drops by key", %{table: t} do
     limit = %{requests: 1, per_seconds: 1, burst: 1}
     {:ok, _} = Rate.check(t, {"t", "b", "c1"}, limit, 0)

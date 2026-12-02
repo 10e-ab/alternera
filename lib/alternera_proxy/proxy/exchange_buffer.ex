@@ -375,44 +375,48 @@ defmodule AlterneraProxy.Proxy.ExchangeBuffer do
       :error
   end
 
-  # Drain up to `max_rows` from the buffer in bounded parallel batches. Only the
-  # DB round-trips run in Tasks; all ETS row deletes / post-insert work / salvage
-  # stay in this process so the never-drop accounting is race-free. Rows leave
-  # the buffer table ONLY on durable success; a failed or crashed chunk leaves
-  # its rows for the next pass.
+  # Drain up to `max_rows` from the buffer in bounded parallel batches. This
+  # process only picks the ids; each chunk's task reads its own rows, inserts
+  # them and, once they are durable, deletes them and does their post-insert
+  # work (`flush_chunk/1`). The chunks hold disjoint ids, so no two tasks touch
+  # one row. A failed chunk comes back here with its rows for the salvage
+  # (`RecordingRetry.handle_failed_batch/4`); a crashed one leaves its rows
+  # for the next pass. Rows leave the buffer table ONLY on durable success or
+  # as quarantined poison.
+  #
+  # Why the tasks do the row work: with this process selecting the rows and
+  # handing each chunk to its task, every pass copied up to `max_rows_per_tick`
+  # rows of about 17 KB twice (out of the table, then into the tasks) and ran
+  # every row's broadcast and execution enqueue one after another. Sampled
+  # 2026-12-01 under a 20,000+ req/s cached GET load, this process was busy
+  # half the time doing that alone while the database waited.
   defp drain(state, max_rows) do
-    # Skip any row that isn't the expected `{id, {db_record, exchange, opts, ts}}`
-    # shape — a malformed row must never crash a flush task or block its batch.
-    rows = Enum.filter(select_batch(max_rows), &match?({_, {_, _, _, _}}, &1))
-
-    case rows do
+    case select_ids(max_rows) do
       [] ->
         {0, state}
 
-      rows ->
+      ids ->
         concurrency =
           max(Map.get(state.config, :flush_concurrency, default_flush_concurrency()), 1)
 
-        results =
-          rows
-          |> Enum.chunk_every(state.config.flush_batch_size)
-          |> Task.async_stream(
-            fn batch ->
-              start = System.monotonic_time(:microsecond)
-              db_records = Enum.map(batch, fn {_id, {db_record, _e, _o, _t}} -> db_record end)
-              result = RecordingRetry.insert_classified("http_exchanges", db_records)
-              duration = System.monotonic_time(:microsecond) - start
-              {batch, result, duration, execution_records(batch, result)}
-            end,
-            max_concurrency: concurrency,
-            ordered: false,
-            timeout: :infinity
-          )
-          |> Enum.to_list()
+        ids
+        |> Enum.chunk_every(state.config.flush_batch_size)
+        |> Task.async_stream(&flush_chunk/1,
+          max_concurrency: concurrency,
+          ordered: false,
+          timeout: :infinity
+        )
+        |> Enum.reduce({0, state}, fn
+          {:ok, {:flushed, 0}}, acc ->
+            acc
 
-        Enum.reduce(results, {0, state}, fn
-          {:ok, {batch, result, duration, executions}}, {total, acc} ->
-            {flushed, acc} = apply_flush_result(batch, result, duration, executions, acc)
+          {:ok, {:flushed, count}}, {total, acc} ->
+            {total + count, %{acc | flushes: acc.flushes + 1}}
+
+          {:ok, {:failed, batch, class, e}}, {total, acc} ->
+            flushed =
+              RecordingRetry.handle_failed_batch(class, e, retry_rows(batch), retry_ctx(batch))
+
             {total + flushed, acc}
 
           {:exit, reason}, {total, acc} ->
@@ -424,6 +428,42 @@ defmodule AlterneraProxy.Proxy.ExchangeBuffer do
             {total, acc}
         end)
     end
+  end
+
+  # One chunk, in its task: `{:flushed, count}`, or `{:failed, batch, class,
+  # exception}` with the rows still in the table.
+  defp flush_chunk(ids) do
+    case lookup_rows(ids) do
+      [] ->
+        {:flushed, 0}
+
+      batch ->
+        start = System.monotonic_time(:microsecond)
+        db_records = Enum.map(batch, fn {_id, {db_record, _e, _o, _t}} -> db_record end)
+
+        case RecordingRetry.insert_classified("http_exchanges", db_records) do
+          {:ok, _inserted} ->
+            {:flushed, flushed(batch, System.monotonic_time(:microsecond) - start)}
+
+          {:error, class, e} ->
+            {:failed, batch, class, e}
+        end
+    end
+  end
+
+  # The chunk's rows that are still there and have the expected `{id,
+  # {db_record, exchange, opts, ts}}` shape: a malformed row must never crash
+  # a flush task or block its batch. Only a chunk's own task deletes its rows,
+  # so every id is still there; the lookup skips a missing one regardless.
+  defp lookup_rows(ids) do
+    for id <- ids,
+        row <- :ets.lookup(@buffer_table, id),
+        match?({_, {_, _, _, _}}, row),
+        do: row
+  rescue
+    ArgumentError ->
+      Logger.error("[ExchangeBuffer] buffer table missing on lookup; chunk skipped")
+      []
   end
 
   # Drain repeatedly until a pass makes no progress (buffer empty, or only
@@ -439,72 +479,58 @@ defmodule AlterneraProxy.Proxy.ExchangeBuffer do
     end
   end
 
-  # Select up to `max_rows` `{id, value}` objects — bounded, never the whole table.
-  defp select_batch(max_rows) do
-    case :ets.select(@buffer_table, [{{:"$1", :"$2"}, [], [{{:"$1", :"$2"}}]}], max_rows) do
-      {rows, _continuation} -> rows
+  # Up to `max_rows` ids, bounded, never the whole table; the rows stay in it
+  # until a chunk's task reads them (`lookup_rows/1`).
+  defp select_ids(max_rows) do
+    case :ets.select(@buffer_table, [{{:"$1", :_}, [], [:"$1"]}], max_rows) do
+      {ids, _continuation} -> ids
       :"$end_of_table" -> []
     end
   rescue
     ArgumentError ->
-      Logger.error("[ExchangeBuffer] buffer table missing on select_batch; returning empty batch")
+      Logger.error("[ExchangeBuffer] buffer table missing on select_ids; returning no ids")
       []
   end
 
-  # The execution records of the batch's exchanges, built in the chunk's
-  # task (`Pipelines.Engine.build_execution_records/3`: redaction, ids), so
-  # this process only queues them once the exchange rows are durable. Nothing
-  # is built for a batch that failed: its rows go to the salvage, and each
-  # durable one has its records built in a task of their own
-  # (`Pipelines.Engine.save_pipeline_executions/4`).
-  defp execution_records(batch, {:ok, _inserted}) do
-    for {id, {_db_record, exchange, opts, _ts}} <- batch,
-        rows = Keyword.get(opts, :matching_pipelines, []),
-        rows != [],
-        into: %{},
-        do:
-          {id,
-           rows
-           |> PipelineHook.build_execution_records(
-             exchange.id,
-             exchange.tenant_id,
-             Keyword.get(opts, :redaction)
-           )
-           |> PipelineHook.put_exchange_outcome(exchange)}
+  # An exchange's execution records, built in its chunk's task once its row
+  # is durable (`Pipelines.Engine.build_execution_records/3`: redaction, ids);
+  # nil when no pipeline ran. A row the salvage finds durable has its records
+  # built in a task of their own (`Pipelines.Engine.save_pipeline_executions/4`).
+  defp execution_records(exchange, opts) do
+    case Keyword.get(opts, :matching_pipelines, []) do
+      [] ->
+        nil
+
+      rows ->
+        rows
+        |> PipelineHook.build_execution_records(
+          exchange.id,
+          exchange.tenant_id,
+          Keyword.get(opts, :redaction)
+        )
+        |> PipelineHook.put_exchange_outcome(exchange)
+    end
   end
 
-  defp execution_records(_batch, _failed), do: %{}
-
-  # Apply one chunk's insert RESULT — the DB round-trip already ran in the Task.
-  # Rows leave the buffer table only when durably inserted or quarantined.
-  defp apply_flush_result(batch, insert_result, duration, executions, state) do
+  # A durable chunk, in its task: its rows leave the table and get their
+  # post-insert work. Returns how many there were.
+  defp flushed(batch, duration) do
     batch_size = length(batch)
+    now = System.monotonic_time(:millisecond)
 
-    buffer_latencies =
-      Enum.map(batch, fn {_id, {_db_record, _exchange, _opts, ts}} ->
-        System.monotonic_time(:millisecond) - ts
+    {sum, max} =
+      Enum.reduce(batch, {0, 0}, fn {_id, {_db_record, _exchange, _opts, ts}}, {sum, max} ->
+        {sum + (now - ts), max(max, now - ts)}
       end)
 
-    avg_buffer_latency = Enum.sum(buffer_latencies) / max(batch_size, 1)
-    max_buffer_latency = Enum.max(buffer_latencies, fn -> 0 end)
+    Enum.each(batch, fn {id, {_db_record, exchange, opts, _ts}} ->
+      delete_row(id, exchange)
+      handle_post_insert(exchange, opts, execution_records(exchange, opts))
+    end)
 
-    case insert_result do
-      {:ok, _inserted} ->
-        Enum.each(batch, fn {id, {_db_record, exchange, opts, _ts}} ->
-          delete_row(id, exchange)
-          handle_post_insert(exchange, opts, Map.get(executions, id))
-        end)
-
-        emit_insert_telemetry(:bulk, batch_size, duration)
-        emit_flush_telemetry(batch_size, avg_buffer_latency, max_buffer_latency)
-
-        {batch_size, %{state | flushes: state.flushes + 1}}
-
-      {:error, class, e} ->
-        # The retry/salvage/quarantine policy is shared by every recording
-        # buffer — see RecordingRetry.handle_failed_batch/4.
-        {RecordingRetry.handle_failed_batch(class, e, retry_rows(batch), retry_ctx(batch)), state}
-    end
+    emit_insert_telemetry(:bulk, batch_size, duration)
+    emit_flush_telemetry(batch_size, sum / batch_size, max)
+    batch_size
   end
 
   # Rows leave the buffer table only when durably inserted or discarded.

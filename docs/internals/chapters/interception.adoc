@@ -5206,8 +5206,16 @@ tables outlive the processes that write them:
   sets) index the rows by `{tenant_id, store_ref, seq}` and
   `{tenant_id, seq}`, oldest first.
 * `:pipeline_store_stats` (set) counts entries, bytes, disk bytes and
-  evictions per store and per tenant (the Stores tab's totals), and hits,
-  misses and bypasses per store.
+  evictions per store and per tenant (the Stores tab's totals). A store
+  that was only read has a row of zeros, which is how the sweeps and the
+  Stores tab find it.
+* `:pipeline_store_reads` (set) counts hits, misses and bypasses per store
+  and scheduler, `{{{tenant_id, store_ref}, scheduler_id}, hits, misses,
+  bypasses}`; `Store.Table.read_stats/1` adds the rows up. Every read
+  bumps one, and one shared row per store made every scheduler serving a
+  cached route wait on its lock: a GET-only `response_cache` load run did
+  1,830 to 9,246 requests a second at 1.7 to 7.7 ms of CPU each with it,
+  and 22,548 to 33,956 at 0.6 to 0.9 ms with a row per scheduler.
 
 *Reads* run in the caller's process: one ETS lookup, with the expiry
 checked inline, so an entry is absent from the moment it expires. A read
@@ -5630,6 +5638,19 @@ and `y:z` would. Tenant variables are expanded in the literal text only,
 so a variable's value is never read as a placeholder; one that expands to
 nothing between two placeholders leaves the key unresolved, as does a
 value JSON cannot encode.
+The template is parsed once, when the pipeline is prepared
+(`CacheKey.compile/1`, kept as the node's `key_template`; a cache around
+Upstream and the Response cache step keep theirs with the
+`${accept_encoding}` suffix, `ResponseLookup.key_template/1`, the step
+through `Plugin.Host.response_cache_key_template/1`): its parts, what
+each placeholder reads, a header's name lower-cased, and, when its text
+holds no tenant variable, the characters a value is escaped for. A
+request then only reads the values and escapes the few that hold one of
+those characters: the default key with its suffix costs about 1,600
+reductions per request when parsed each time, and about 200 parsed once. A
+key that is not text, one that skipped the save check, is logged and
+compiles to a template that never resolves, so its cache bypasses
+(`key_unresolved`) instead of its pipeline failing to prepare.
 `FlowCheck` refuses a placeholder outside the grammar and a secret
 reference, and warns when the key reads a variable no earlier node writes
 (`VarRefs.writes/1`).

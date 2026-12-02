@@ -113,14 +113,25 @@ defmodule AlterneraProxy.Pipelines.Store.ResponseLookup do
       path_params: Map.get(request, :path_params) || %{},
       body: nil,
       tenant_vars:
-        if(String.contains?(cache.key, "{{"),
+        if(CacheKey.tenant_vars?(cache.key_template),
           do: TenantVars.scope(facts.tenant, Map.get(facts, :environment))
         )
     }
 
     encodings = accept_encoding(Map.get(request, :headers) || %{})
-    CacheKey.resolve(cache.key <> "\n${accept_encoding}", data, %{"accept_encoding" => encodings})
+    CacheKey.resolve(cache.key_template, data, %{"accept_encoding" => encodings})
   end
+
+  @doc """
+  A response cache's key template, parsed once (`CacheKey.compile/1`):
+  `key` followed by a line break and `${accept_encoding}`, which `decide/3`
+  fills with the codings the request accepts (`key/3`).
+  """
+  @spec key_template(String.t()) :: CacheKey.t()
+  def key_template(key) when is_binary(key), do: CacheKey.compile(key <> "\n${accept_encoding}")
+
+  # Not text (one that skipped the save check): a template that never resolves.
+  def key_template(key), do: CacheKey.compile(key)
 
   # The codings a client accepts, in a stable form: lower case, each with
   # its parameters, sorted.

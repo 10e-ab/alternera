@@ -4,17 +4,25 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Quota do
   per key on this node and summed over every node through the database.
 
   Each row of the node's table is
-  `{{tenant_id, bucket, caller_key, period, window_start}, pending, shared}`:
-  `pending`, what this node counted since its last flush; `shared`, the
-  total the database held at that flush, every node's counts included
-  (`CallerLimits.Flusher`). A request passes while `shared + pending` is
-  below the quota, and adds one to `pending`. A refused request adds
-  nothing.
+  `{{tenant_id, bucket, caller_key, period, window_start}, counts}`, where
+  `counts` is an `:atomics` array of two: `pending`, what this node counted
+  since its last flush; `shared`, the total the database held at that
+  flush, every node's counts included (`CallerLimits.Flusher`). A request
+  passes while `shared + pending` is below the quota, and adds one to
+  `pending`. A refused request adds nothing. `rows/2` reads the rows as
+  `{key, pending, shared}`; only this module touches the arrays.
 
-  Counting adds one and takes it back when the sum went over, so under a
-  burst of concurrent requests at the limit one that would pass can be
-  refused for that instant; the quota errs towards refusing and never lets
-  more through than it allows.
+  Why an array and not two counters in the row: every request of one
+  caller adds to its row, and `:ets.update_counter/4` on one row queues
+  every scheduler on that row's lock. Measured 2026-12-01 with 18
+  schedulers counting one caller: 63,000 counts a second where one caller
+  per scheduler made 2 million. An atomic add takes no lock.
+
+  Counting adds one by compare-and-swap, only while the sum is under the
+  quota, so on one node the quota passes exactly what it allows: none
+  more, and none refused that would pass. A flush moving pending into
+  shared shows the count twice for an instant, which errs towards
+  refusing.
 
   So the quota is exact on one node and, in a cluster, behind by what the
   other nodes counted since the last flush (5 seconds by default). A node
@@ -28,6 +36,8 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Quota do
   alias AlterneraProxy.RateLimiting.RateLimitCounter
 
   @table :caller_limit_quota
+  @pending 1
+  @shared 2
 
   @typedoc "A quota: `requests` per `period`."
   @type limit :: %{requests: pos_integer(), period: :day | :month}
@@ -52,7 +62,13 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Quota do
           {:ok, state()} | {:refuse, pos_integer(), state()}
   def peek(table \\ @table, key, limit, now) do
     {row_key, window_end} = row_key(key, limit.period, now)
-    used = used(table, row_key)
+
+    used =
+      case :ets.lookup(table, row_key) do
+        [{^row_key, counts}] -> :atomics.get(counts, @pending) + :atomics.get(counts, @shared)
+        [] -> 0
+      end
+
     answer(used, limit.requests, window_end, now)
   end
 
@@ -65,17 +81,26 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Quota do
           {:ok, state()} | {:refuse, pos_integer(), state()}
   def count(table \\ @table, key, limit, now) do
     {row_key, window_end} = row_key(key, limit.period, now)
-    pending = :ets.update_counter(table, row_key, {2, 1}, {row_key, 0, 0})
-    used = pending + shared(table, row_key)
+    add_one(counts(table, row_key), limit.requests, window_end, now)
+  end
 
-    if used > limit.requests do
-      # Clamped at 0: a flush between the count and this take-back has
-      # already moved the one into `shared`, and a negative pending would
-      # hide the next real request from the database.
-      :ets.update_counter(table, row_key, {2, -1, 0, 0})
-      answer(used - 1, limit.requests, window_end, now)
-    else
-      {:ok, state(limit.requests - used, window_end, now)}
+  # Adds one to pending only while the sum is under the quota, by
+  # compare-and-swap: a request that lost the race reads again rather than
+  # adding and taking back, which refused passing requests by the hundred
+  # when callers were descheduled between the add and the take-back.
+  defp add_one(counts, quota, window_end, now) do
+    pending = :atomics.get(counts, @pending)
+    used = pending + :atomics.get(counts, @shared)
+
+    cond do
+      used >= quota ->
+        answer(used, quota, window_end, now)
+
+      :atomics.compare_exchange(counts, @pending, pending, pending + 1) == :ok ->
+        {:ok, state(quota - used - 1, window_end, now)}
+
+      true ->
+        add_one(counts, quota, window_end, now)
     end
   end
 
@@ -97,18 +122,97 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Quota do
     {{tenant_id, bucket, caller_key, Atom.to_string(period), window_start}, window_end}
   end
 
-  defp used(table, row_key) do
+  # The row's counts, made on its first request.
+  defp counts(table, row_key) do
     case :ets.lookup(table, row_key) do
-      [{^row_key, pending, shared}] -> pending + shared
-      [] -> 0
+      [{^row_key, counts}] ->
+        counts
+
+      [] ->
+        counts = :atomics.new(2, signed: true)
+
+        if :ets.insert_new(table, {row_key, counts}),
+          do: counts,
+          else: :ets.lookup_element(table, row_key, 2)
     end
   end
 
-  defp shared(table, row_key) do
-    case :ets.lookup(table, row_key) do
-      [{^row_key, _pending, shared}] -> shared
-      [] -> 0
+  # Takes up to `n` from pending, never below 0; answers what it took.
+  defp take_pending(counts, n) do
+    pending = :atomics.get(counts, @pending)
+    left = max(pending - n, 0)
+
+    case :atomics.compare_exchange(counts, @pending, pending, left) do
+      :ok -> pending - left
+      _moved -> take_pending(counts, n)
     end
+  end
+
+  @doc """
+  The rows of `table` whose key matches `key_pattern` (an `:ets` match
+  pattern, `:_` for all), as `{key, pending, shared}` at the moment each
+  is read.
+  """
+  @spec rows(:ets.table(), term()) :: [{tuple(), integer(), integer()}]
+  def rows(table \\ @table, key_pattern \\ :_) do
+    for {key, counts} <- :ets.match_object(table, {key_pattern, :_}),
+        do: {key, :atomics.get(counts, @pending), :atomics.get(counts, @shared)}
+  end
+
+  @doc """
+  Moves `pending` of `key`'s pending count into its shared total, as a
+  flush that is about to write it does (`CallerLimits.Flusher`), so the
+  requests on their way to the database still count. The shared total
+  grows first, so for that instant a request sees the count twice, which
+  errs towards refusing. Pending is clamped at 0.
+  """
+  @spec take(:ets.table(), tuple(), non_neg_integer()) :: :ok
+  def take(table, key, pending) do
+    case :ets.lookup(table, key) do
+      [{^key, counts}] ->
+        :atomics.add(counts, @shared, pending)
+        take_pending(counts, pending)
+        :ok
+
+      [] ->
+        :ok
+    end
+  end
+
+  @doc """
+  Gives `pending` back to `key`'s pending count and takes it from the
+  shared total: a flush whose write failed. A row forgotten meanwhile
+  starts again with that pending count alone.
+  """
+  @spec return_pending(:ets.table(), tuple(), non_neg_integer()) :: :ok
+  def return_pending(table, key, pending) do
+    case :ets.lookup(table, key) do
+      [{^key, counts}] ->
+        :atomics.add(counts, @pending, pending)
+        :atomics.sub(counts, @shared, pending)
+
+      [] ->
+        :atomics.add(counts(table, key), @pending, pending)
+    end
+
+    :ok
+  end
+
+  @doc "Sets `key`'s shared total to `used`, what the database holds."
+  @spec set_shared(:ets.table(), tuple(), non_neg_integer()) :: :ok
+  def set_shared(table, key, used), do: :atomics.put(counts(table, key), @shared, used)
+
+  @doc """
+  Drops the rows of `table` that `ended?` (given the row key) picks and
+  that have nothing pending: a window that is over, flushed.
+  """
+  @spec drop_flushed(:ets.table(), (tuple() -> boolean())) :: non_neg_integer()
+  def drop_flushed(table, ended?) do
+    table
+    |> :ets.tab2list()
+    |> Enum.count(fn {key, counts} = row ->
+      ended?.(key) and :atomics.get(counts, @pending) == 0 and delete(table, row, 0)
+    end)
   end
 
   @doc """
@@ -120,8 +224,24 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Quota do
   def forget(table \\ @table, match?) do
     table
     |> :ets.tab2list()
-    |> Enum.count(fn {key, _pending, _shared} = row ->
-      match?.(key) and :ets.delete_object(table, row)
+    |> Enum.count(fn {key, counts} = row ->
+      match?.(key) and delete(table, row, :atomics.get(counts, @pending))
     end)
+  end
+
+  # Deletes a row whose pending count read `seen`. The row holds the same
+  # array whatever it counts, so the delete cannot tell a request counted
+  # since the read; one that was is carried into the key's new row rather
+  # than lost with the old. Only a request that read the row before the
+  # delete and adds after the second read below still goes uncounted.
+  defp delete(table, {key, counts} = row, seen) do
+    :ets.delete_object(table, row)
+
+    case :atomics.get(counts, @pending) - seen do
+      late when late > 0 -> :atomics.add(counts(table, key), @pending, late)
+      _none -> :ok
+    end
+
+    true
   end
 end

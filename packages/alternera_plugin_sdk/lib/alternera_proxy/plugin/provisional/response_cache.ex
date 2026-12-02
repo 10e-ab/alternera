@@ -46,7 +46,10 @@ defmodule AlterneraProxy.Plugin.Provisional.ResponseCache do
   `max_value_bytes`, `max_bytes`, `max_body_bytes`,
   `spill_threshold_bytes`). `id`, `path` and `version` are left as
   `new_config/1` sets them: `look_up/3` names the cache by the step's
-  place and the pipeline's `cache_version`.
+  place and the pipeline's `cache_version`. `key_template` is `key` as
+  the host parsed it once, when the config was built
+  (`Plugin.Host.response_cache_key_template/1`), so a lookup does not
+  parse the key again.
   """
   @type config :: %{
           type: :cache,
@@ -55,6 +58,7 @@ defmodule AlterneraProxy.Plugin.Provisional.ResponseCache do
           disabled: false,
           waits?: false,
           key: String.t(),
+          key_template: term(),
           ttl: non_neg_integer() | nil,
           store: String.t() | nil,
           skip_lookup_when: [map()],
@@ -129,10 +133,16 @@ defmodule AlterneraProxy.Plugin.Provisional.ResponseCache do
   @doc """
   A config: `fields` merged over the defaults (`key` `default_key/0`, no
   ttl, store, wait or limits, `on_miss` `"run"`, and response rules that keep
-  none of authorized requests, Set-Cookie or the status header).
+  none of authorized requests, Set-Cookie or the status header), with the
+  key parsed by the host (`key_template`).
   """
   @spec new_config(map()) :: config()
   def new_config(fields) when is_map(fields) do
+    config = defaults(fields)
+    Map.put(config, :key_template, Host.impl().response_cache_key_template(config.key))
+  end
+
+  defp defaults(fields) do
     Map.merge(
       %{
         type: :cache,

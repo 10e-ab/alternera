@@ -1287,7 +1287,9 @@ callback `Plugin.Host` declares.
   (xref:plugins.adoc#response-cache-plugin[Response cache]).
 * `Provisional.ResponseCache` is the host's response cache, for a
   holding step that caches the response of the rest of the exchange: the
-  config type its `init/1` builds (`new_config/1`, with `default_key/0`),
+  config type its `init/1` builds (`new_config/1`, with `default_key/0`;
+  the config keeps the key as the host parsed it once,
+  `response_cache_key_template/1`, so a lookup does not parse it again),
   `cache_settings/1`, by which the proxy knows such a step and reads its
   key and store, and three capabilities, each a `Plugin.Host` callback.
   `look_up/3`, in `call/3`, answers `{:hit, answer, info}`, `{:fill, fill,

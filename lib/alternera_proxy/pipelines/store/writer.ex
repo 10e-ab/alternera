@@ -105,7 +105,7 @@ defmodule AlterneraProxy.Pipelines.Store.Writer do
     |> :ets.select([{{{tenant, store_ref, :_}, :"$1"}, [], [:"$1"]}])
     |> Enum.each(&remove({tenant, store_ref, &1}, :deleted))
 
-    :ets.delete(Table.stats(), {tenant, store_ref})
+    Table.delete_stats({tenant, store_ref})
     {:reply, :ok, state}
   end
 
@@ -114,7 +114,7 @@ defmodule AlterneraProxy.Pipelines.Store.Writer do
     |> :ets.select([{{{tenant, :_}, :"$1", :"$2"}, [], [{{:"$1", :"$2"}}]}])
     |> Enum.each(fn {store_ref, key} -> remove({tenant, store_ref, key}, :deleted) end)
 
-    :ets.select_delete(Table.stats(), [{{{tenant, :_}, :_, :_, :_, :_, :_, :_, :_}, [], [true]}])
+    Table.delete_tenant_stats(tenant)
     {:reply, :ok, state}
   end
 

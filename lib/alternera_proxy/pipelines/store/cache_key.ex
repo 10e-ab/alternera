@@ -40,6 +40,9 @@ defmodule AlterneraProxy.Pipelines.Store.CacheKey do
   value is never read as a placeholder.
   """
 
+  require Logger
+
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.HttpUtils
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.TenantVars
@@ -59,6 +62,22 @@ defmodule AlterneraProxy.Pipelines.Store.CacheKey do
   @dotted Regex.compile!("\\A(#{Enum.join(@kinds, "|")})\\.(.+)\\z", "s")
   @named ~r/\A#{@name}/
   @step_named ~r/\A#{@name}\.#{@name}/
+  @simple_refs Map.new(@simple, &{&1, String.to_atom(&1)})
+
+  @typedoc """
+  A key template parsed once (`compile/1`), what a prepared cache keeps:
+  its parts in order, each placeholder with the reference it reads, and,
+  when its text holds no tenant variable, the characters a value is
+  escaped for and whether its placeholders are apart (`resolve/3`).
+  """
+  @type t :: %__MODULE__{
+          template: String.t(),
+          parts: [{:text, String.t()} | {:placeholder, String.t(), term()}],
+          tenant_vars?: boolean(),
+          reserved: {[String.t()], MapSet.t(String.t())} | nil,
+          separated?: boolean() | nil
+        }
+  defstruct [:template, :parts, :reserved, :separated?, tenant_vars?: false]
 
   @doc """
   The key a container uses when it sets none: the request with its origin
@@ -145,17 +164,61 @@ defmodule AlterneraProxy.Pipelines.Store.CacheKey do
   def vars(_template), do: []
 
   @doc """
-  The key `template` makes on `data`: `%{request, vars, steps, input,
-  path_params, body, tenant_vars}` (a body handle or text; nil when the
-  body is not there). `overrides` give placeholders a value of their own
-  (`"path" => "/a"`), what a Store step's invalidate passes. `{:ok, key}`
-  or `:unresolved`.
+  `template` parsed once, for `resolve/3` to make keys from without
+  parsing it again: a prepared cache keeps it (`Runner.Prepare`). The
+  template is not checked (`error/1` is); a placeholder outside the
+  grammar never resolves, and neither does a key that is not text (one
+  that skipped the save check), so its cache bypasses rather than its
+  pipeline failing to prepare.
   """
-  @spec resolve(String.t(), map(), %{String.t() => String.t()}) ::
+  @spec compile(String.t() | term()) :: t()
+  def compile(template) when not is_binary(template) do
+    Logger.error("Cache key is not text, so it never resolves: #{inspect(template)}")
+    invalid = [{:placeholder, "", :invalid}]
+    %__MODULE__{template: template, parts: invalid, reserved: reserved([]), separated?: true}
+  end
+
+  def compile(template) when is_binary(template) do
+    parts =
+      @placeholder
+      |> Regex.split(template, include_captures: true)
+      |> Enum.map(fn part ->
+        case Regex.run(@placeholder, part) do
+          [^part, inner] -> {:placeholder, inner, reference(inner)}
+          _text -> {:text, part}
+        end
+      end)
+
+    if Enum.any?(parts, fn
+         {:text, text} -> TenantVars.references?(text)
+         _placeholder -> false
+       end) do
+      # The text is known only once the tenant's variables are.
+      %__MODULE__{template: template, parts: parts, tenant_vars?: true}
+    else
+      %__MODULE__{
+        template: template,
+        parts: parts,
+        reserved: reserved(parts),
+        separated?: separated?(parts)
+      }
+    end
+  end
+
+  @doc """
+  The key `template` (a template, or one `compile/1` parsed) makes on
+  `data`: `%{request, vars, steps, input, path_params, body, tenant_vars}`
+  (a body handle or text; nil when the body is not there). `overrides`
+  give placeholders a value of their own (`"path" => "/a"`), what a Store
+  step's invalidate passes. `{:ok, key}` or `:unresolved`.
+  """
+  @spec resolve(t() | String.t(), map(), %{String.t() => String.t()}) ::
           {:ok, String.t()} | :unresolved
-  def resolve(template, data, overrides \\ %{}) do
-    with {:ok, parts} <- literal_parts(template, data) do
-      reserved = reserved(parts)
+  def resolve(template, data, overrides \\ %{})
+
+  def resolve(%__MODULE__{} = template, data, overrides) do
+    with {:ok, parts, {chars, set}} <- literal_parts(template, data) do
+      reserved = {:binary.compile_pattern(chars), set}
 
       parts
       |> Enum.reduce_while([], &resolve_part(&1, &2, data, overrides, reserved))
@@ -166,47 +229,65 @@ defmodule AlterneraProxy.Pipelines.Store.CacheKey do
     end
   end
 
-  # The template split into `{:text, text}` (tenant variables expanded)
-  # and `{:placeholder, inner}`.
-  defp literal_parts(template, data) do
-    @placeholder
-    |> Regex.split(template, include_captures: true)
-    |> Enum.reduce_while({:ok, []}, fn part, {:ok, acc} ->
-      case Regex.run(@placeholder, part) do
-        [^part, inner] ->
-          {:cont, {:ok, [{:placeholder, inner} | acc]}}
+  def resolve(template, data, overrides) when is_binary(template),
+    do: resolve(compile(template), data, overrides)
 
-        _text ->
-          case resolve_tenant_vars(part, data) do
-            {:ok, text} -> {:cont, {:ok, [{:text, text} | acc]}}
-            :unresolved -> {:halt, :unresolved}
-          end
-      end
+  @doc "Whether `template`'s text reads a tenant variable (`{{NAME}}`)."
+  @spec tenant_vars?(t()) :: boolean()
+  def tenant_vars?(%__MODULE__{tenant_vars?: tenant_vars?}), do: tenant_vars?
+
+  # The parts with tenant variables expanded, and the characters a value
+  # may not hold as they are. A template without tenant variables has both
+  # from `compile/1`.
+  defp literal_parts(%__MODULE__{tenant_vars?: false} = template, _data) do
+    if template.separated?,
+      do: {:ok, template.parts, template.reserved},
+      else: :unresolved
+  end
+
+  defp literal_parts(%__MODULE__{parts: parts}, data) do
+    parts
+    |> Enum.reduce_while({:ok, []}, fn
+      {:text, text}, {:ok, acc} ->
+        case resolve_tenant_vars(text, data) do
+          {:ok, text} -> {:cont, {:ok, [{:text, text} | acc]}}
+          :unresolved -> {:halt, :unresolved}
+        end
+
+      placeholder, {:ok, acc} ->
+        {:cont, {:ok, [placeholder | acc]}}
     end)
     |> case do
-      {:ok, parts} -> parts |> Enum.reverse() |> separated()
-      :unresolved -> :unresolved
+      {:ok, parts} ->
+        parts = Enum.reverse(parts)
+        if separated?(parts), do: {:ok, parts, reserved(parts)}, else: :unresolved
+
+      :unresolved ->
+        :unresolved
     end
   end
 
   # `error/1` refuses two placeholders with nothing between them; a tenant
   # variable that expands to nothing can still leave them so. Such a key
   # does not resolve: two requests could otherwise make the same one.
-  defp separated(parts) do
-    adjacent? =
-      parts
-      |> Enum.reject(&match?({:text, ""}, &1))
-      |> Enum.chunk_every(2, 1, :discard)
-      |> Enum.any?(&match?([{:placeholder, _}, {:placeholder, _}], &1))
-
-    if adjacent?, do: :unresolved, else: {:ok, parts}
+  defp separated?(parts) do
+    not (parts
+         |> Enum.reject(&match?({:text, ""}, &1))
+         |> Enum.chunk_every(2, 1, :discard)
+         |> Enum.any?(&match?([{:placeholder, _, _}, {:placeholder, _, _}], &1)))
   end
 
   # The characters a value may not hold as they are: the literal text's,
-  # and `%`, the escape itself.
+  # and `%`, the escape itself. Kept twice: as a list, compiled into a byte
+  # pattern once per key (`resolve/3`) for the one search most values need
+  # (`escape/2`), and as a set for the values that hold one. Not the
+  # compiled pattern itself: a prepared pipeline is written into a compiled
+  # module's source as a literal, and a pattern is a reference.
   defp reserved(parts) do
-    for({:text, text} <- parts, char <- String.codepoints(text), into: MapSet.new(), do: char)
-    |> MapSet.put("%")
+    chars =
+      Enum.uniq(["%" | for({:text, text} <- parts, char <- String.codepoints(text), do: char)])
+
+    {chars, MapSet.new(chars)}
   end
 
   # One piece of the split template: text as it is, a placeholder by its
@@ -214,14 +295,23 @@ defmodule AlterneraProxy.Pipelines.Store.CacheKey do
   # key.
   defp resolve_part({:text, text}, acc, _data, _overrides, _reserved), do: {:cont, [text | acc]}
 
-  defp resolve_part({:placeholder, inner}, acc, data, overrides, reserved) do
-    case placeholder_value(inner, data, overrides) do
+  defp resolve_part({:placeholder, inner, reference}, acc, data, overrides, reserved) do
+    case placeholder_value(inner, reference, data, overrides) do
       {:ok, value} -> {:cont, [escape(value, reserved) | acc]}
       :error -> {:halt, :unresolved}
     end
   end
 
-  defp escape(value, reserved) do
+  # Most values hold none of the reserved characters and go in as they are.
+  # UTF-8 never holds one character's bytes inside another's, so a byte
+  # match finds exactly the characters.
+  defp escape(value, {pattern, chars}) do
+    if :binary.match(value, pattern) == :nomatch,
+      do: value,
+      else: escape_chars(value, chars)
+  end
+
+  defp escape_chars(value, reserved) do
     value
     |> String.codepoints()
     |> Enum.map(fn char ->
@@ -244,10 +334,10 @@ defmodule AlterneraProxy.Pipelines.Store.CacheKey do
     end)
   end
 
-  defp placeholder_value(inner, data, overrides) do
+  defp placeholder_value(inner, reference, data, overrides) do
     case Map.fetch(overrides, inner) do
       {:ok, value} -> {:ok, value}
-      :error -> value(inner, data)
+      :error -> value(reference, data)
     end
   end
 
@@ -276,34 +366,68 @@ defmodule AlterneraProxy.Pipelines.Store.CacheKey do
     end
   end
 
-  defp value("method", data), do: {:ok, HttpUtils.request_fact(:method, request(data))}
-  defp value("path", data), do: {:ok, HttpUtils.request_fact(:path, request(data))}
-  defp value("client_ip", data), do: {:ok, HttpUtils.request_fact(:client_ip, request(data))}
-  defp value("query", data), do: {:ok, query(request(data))}
-  defp value("host", data), do: {:ok, to_string(Map.get(request(data), :host) || "")}
-  defp value("scheme", data), do: {:ok, scheme(request(data))}
-  defp value("port", data), do: {:ok, port(request(data))}
+  # What a placeholder reads, parsed once (`compile/1`): a bare fact as
+  # an atom, a dotted one as a tuple; `:invalid` never resolves.
+  defp reference(inner) do
+    case Map.fetch(@simple_refs, inner) do
+      {:ok, fact} ->
+        fact
 
-  defp value("body", data) do
+      :error ->
+        case Regex.run(@dotted, inner) do
+          [_, kind, rest] -> dotted_reference(kind, rest)
+          _other -> :invalid
+        end
+    end
+  end
+
+  defp dotted_reference("header", name), do: {:header, String.downcase(name)}
+  defp dotted_reference("path", name), do: {:path_param, name}
+  defp dotted_reference("body", path), do: {:body, JsonPath.segments(path)}
+
+  defp dotted_reference("steps", rest) do
+    case String.split(rest, ".", parts: 3) do
+      [id, output | path] -> {:steps, id, output, JsonPath.segments(Enum.join(path))}
+      _other -> :invalid
+    end
+  end
+
+  defp dotted_reference("var", rest), do: named_reference(:var, rest)
+  defp dotted_reference("input", rest), do: named_reference(:input, rest)
+  defp dotted_reference(_kind, _rest), do: :invalid
+
+  defp named_reference(kind, rest) do
+    {name, path} = split(rest)
+    {kind, name, JsonPath.segments(path)}
+  end
+
+  defp value(:method, data), do: {:ok, HttpUtils.request_fact(:method, request(data))}
+  defp value(:path, data), do: {:ok, HttpUtils.request_fact(:path, request(data))}
+  defp value(:client_ip, data), do: {:ok, HttpUtils.request_fact(:client_ip, request(data))}
+  defp value(:query, data), do: {:ok, query(request(data))}
+  defp value(:host, data), do: {:ok, to_string(Map.get(request(data), :host) || "")}
+  defp value(:scheme, data), do: {:ok, scheme(request(data))}
+  defp value(:port, data), do: {:ok, port(request(data))}
+
+  defp value(:body, data) do
     case body(data) do
       nil -> :error
       text -> {:ok, text}
     end
   end
 
-  defp value(inner, data) do
-    case Regex.run(@dotted, inner) do
-      [_, kind, rest] -> dotted(kind, rest, data)
-      _other -> :error
-    end
-  end
+  defp value({:header, lower}, data), do: header(request(data), lower)
+  defp value({:var, name, path}, data), do: named(Map.get(data, :vars) || %{}, name, path)
+  defp value({:input, name, path}, data), do: input(Map.get(data, :input), name, path)
 
-  defp dotted("header", name, data), do: header(request(data), name)
-  defp dotted("var", rest, data), do: named(Map.get(data, :vars) || %{}, rest)
-  defp dotted("input", rest, data), do: input(Map.get(data, :input), rest)
-  defp dotted("steps", rest, data), do: step(Map.get(data, :steps) || %{}, rest)
-  defp dotted("path", name, data), do: present(Map.get(Map.get(data, :path_params) || %{}, name))
-  defp dotted("body", path, data), do: body_at(data, path)
+  defp value({:steps, id, output, path}, data),
+    do: step(Map.get(data, :steps) || %{}, id, output, path)
+
+  defp value({:path_param, name}, data),
+    do: present(Map.get(Map.get(data, :path_params) || %{}, name))
+
+  defp value({:body, path}, data), do: body_at(data, path)
+  defp value(:invalid, _data), do: :error
 
   defp request(data), do: Map.get(data, :request) || %{}
 
@@ -345,14 +469,14 @@ defmodule AlterneraProxy.Pipelines.Store.CacheKey do
     end
   end
 
-  defp header(request, name) do
-    wanted = String.downcase(name)
-
+  # `lower` is lower case already (`compile/1`); the request's names are
+  # compared as they are spelled.
+  defp header(request, lower) do
     values =
-      (Map.get(request, :headers) || [])
-      |> Enum.flat_map(fn {key, value} ->
-        if String.downcase(to_string(key)) == wanted, do: List.wrap(value), else: []
-      end)
+      for {key, value} <- Map.get(request, :headers) || [],
+          HeaderUtils.lower?(to_string(key), lower),
+          value <- List.wrap(value),
+          do: value
 
     case values do
       [] -> :error
@@ -360,36 +484,26 @@ defmodule AlterneraProxy.Pipelines.Store.CacheKey do
     end
   end
 
-  defp named(map, rest) do
-    {name, path} = split(rest)
-
+  defp named(map, name, path) do
     with {:ok, value} <- Map.fetch(map, name),
-         {:ok, value} <- JsonPath.dig(value, JsonPath.segments(path)) do
+         {:ok, value} <- JsonPath.dig(value, path) do
       text(value)
     else
       _missing -> :error
     end
   end
 
-  defp input(inputs, rest) do
-    {name, path} = split(rest)
-
-    case CallInputs.fetch(inputs, name, JsonPath.segments(path)) do
+  defp input(inputs, name, path) do
+    case CallInputs.fetch(inputs, name, path) do
       {:ok, value} -> text(value)
       _missing -> :error
     end
   end
 
-  defp step(scope, rest) do
-    case String.split(rest, ".", parts: 3) do
-      [id, output | path] ->
-        case StepOutputs.fetch(scope, {id, output}, JsonPath.segments(Enum.join(path))) do
-          {:ok, value} -> text(value)
-          :error -> :error
-        end
-
-      _other ->
-        :error
+  defp step(scope, id, output, path) do
+    case StepOutputs.fetch(scope, {id, output}, path) do
+      {:ok, value} -> text(value)
+      :error -> :error
     end
   end
 
@@ -407,7 +521,7 @@ defmodule AlterneraProxy.Pipelines.Store.CacheKey do
         :error
 
       text ->
-        case JsonPath.dig(text, JsonPath.segments(path)) do
+        case JsonPath.dig(text, path) do
           {:ok, value} -> text(value)
           :error -> :error
         end

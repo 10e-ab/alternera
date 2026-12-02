@@ -310,6 +310,11 @@ defmodule AlterneraProxy.Plugin.Test.Host do
   @impl true
   def cache_key_reads_body?(_key), do: false
 
+  # The test host looks entries up by method and URL
+  # (`response_cache_look_up/3`), not by the key: the key stays as it is.
+  @impl true
+  def response_cache_key_template(key), do: key
+
   @doc false
   def put_tenant_vars(vars) when is_map(vars), do: Process.put({__MODULE__, :tenant_vars}, vars)
 

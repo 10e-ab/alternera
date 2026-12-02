@@ -117,6 +117,7 @@ defmodule AlterneraProxy.Plugin.Host do
               | {:error, String.t()}
               | {:error, String.t(), non_neg_integer()}
   @callback caller_claims(map(), String.t(), pos_integer()) :: {:ok, map()} | :anonymous
+  @callback response_cache_key_template(String.t()) :: term()
   @callback response_cache_look_up(map(), map(), map()) ::
               {:hit, map(), map()}
               | {:fill, term(), map()}

@@ -12,6 +12,8 @@ defmodule AlterneraProxy.Proxy.CallerLimits.PlansTest do
   alias AlterneraProxy.Accounts.UsagePlan
   alias AlterneraProxy.Proxy.CallerLimits
   alias AlterneraProxy.Proxy.CallerLimits.Plans
+  alias AlterneraProxy.Proxy.CallerLimits.Quota
+  alias AlterneraProxy.Proxy.CallerLimits.Rate
   alias AlterneraProxy.ReverseProxyTestHelpers, as: RP
   alias AlterneraProxy.TestHelpers
 
@@ -133,7 +135,7 @@ defmodule AlterneraProxy.Proxy.CallerLimits.PlansTest do
 
     assert {"retry-after", "60"} in fields
     # The refusal took nothing of the quota.
-    assert [{_, 1, 0}] = :ets.tab2list(tables[:quota])
+    assert [{_, 1, 0}] = Quota.rows(tables[:quota])
 
     # The forward door is a bucket of its own.
     assert {:ok, _} = CallerLimits.check(tenant.id, :forward, auth, "10.0.0.1", opts)
@@ -198,12 +200,12 @@ defmodule AlterneraProxy.Proxy.CallerLimits.PlansTest do
     auth = %{proxy_user_id: user.id}
 
     assert {:ok, _} = CallerLimits.check(tenant.id, scope(site, :required), auth, nil, opts)
-    [{_, tat_after_one}] = :ets.tab2list(tables[:rate])
+    [{_, tat_after_one}] = Rate.rows(tables[:rate])
 
     assert {:refuse, :quota_exceeded, 3_600_000, fields} =
              CallerLimits.check(tenant.id, scope(site, :required), auth, nil, opts)
 
     assert {"retry-after", "3600"} in fields
-    assert [{_, ^tat_after_one}] = :ets.tab2list(tables[:rate])
+    assert [{_, ^tat_after_one}] = Rate.rows(tables[:rate])
   end
 end

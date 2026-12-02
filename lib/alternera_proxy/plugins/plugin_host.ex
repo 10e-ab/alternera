@@ -353,6 +353,9 @@ defmodule AlterneraProxy.Plugins.PluginHost do
   @impl true
   defdelegate cache_key_reads_body?(key), to: CacheKey, as: :reads_body?
 
+  @impl true
+  defdelegate response_cache_key_template(key), to: ResponseLookup, as: :key_template
+
   # A Response cache step's lookup (`Plugin.Provisional.ResponseCache`),
   # the one a cache around Upstream does (`Store.ResponseLookup`): the
   # cache is named by the step's place and the pipeline's cache version,

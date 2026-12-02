@@ -6,6 +6,7 @@ defmodule AlterneraProxy.Pipelines.StoreTest do
 
   alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Pipelines.Store.Limits
+  alias AlterneraProxy.Pipelines.Store.Table
 
   setup do
     %{tenant: Ecto.UUID.generate(), limits: Limits.new(%{})}
@@ -340,6 +341,29 @@ defmodule AlterneraProxy.Pipelines.StoreTest do
       Store.get(t, ref(), "k")
       Store.get(t, ref(), "nope")
       assert %{hits: 2, misses: 1} = Store.stats(t, ref())
+    end
+
+    test "reads counted on every scheduler add up, and a store only read is listed",
+         %{tenant: t} do
+      # Readers at once land on several schedulers, each bumping its own row.
+      readers = 4 * :erlang.system_info(:schedulers)
+
+      1..readers
+      |> Enum.map(fn _ -> Task.async(fn -> Store.get(t, ref("read-only"), "k") end) end)
+      |> Task.await_many()
+
+      assert %{misses: ^readers, hits: 0, entries: 0} = Store.stats(t, ref("read-only"))
+      assert [%{ref: {:named, "read-only"}}] = Store.list_stores(t)
+
+      :miss = Store.get(t, ref("dropped"), "k")
+      :ok = Store.drop_store(t, ref("dropped"))
+      assert %{misses: 0} = Store.stats(t, ref("dropped"))
+      assert :ets.match_object(Table.reads(), {{{t, ref("dropped")}, :_}, :_, :_, :_}) == []
+      assert [%{ref: {:named, "read-only"}}] = Store.list_stores(t)
+
+      :ok = Store.drop_tenant(t)
+      assert %{misses: 0} = Store.stats(t, ref("read-only"))
+      assert :ets.match_object(Table.reads(), {{{t, :_}, :_}, :_, :_, :_}) == []
     end
   end
 
