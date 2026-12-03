@@ -28,8 +28,10 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   default one, so releases made side by side do not undo each other.
   Going back (`roll_back/4`) is one more activation with the set an earlier
   one served. Neither touches the default environment, its triggers or its
-  compiled set. The engine serves an environment's set interpreted, its
-  Call steps finding their callees in the same set (`Pipelines.Engine`).
+  compiled set. Each starts a compile of the environment's new set
+  (`Pipelines.EnvironmentCompiles`); the engine serves the set interpreted
+  until it is compiled, its Call steps finding their callees in the same
+  set either way (`Pipelines.Engine`).
   """
 
   require Logger
@@ -39,6 +41,7 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   alias Alternera.Pipelines.ApiDefinitions.DraftLinks
   alias Alternera.Pipelines.Changes.ApplyRelease
   alias Alternera.Pipelines.Changes.ClearCacheAfterChange
+  alias Alternera.Pipelines.EnvironmentCompiles
   alias Alternera.Pipelines.EnvironmentSettings
   alias Alternera.Pipelines.PipelineRelease
   alias Alternera.Pipelines.PipelineReleaseActivation
@@ -84,7 +87,19 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
           release: PipelineRelease.t() | nil,
           activated_at: DateTime.t() | nil,
           follows_default: boolean(),
-          items: %{String.t() => pos_integer()}
+          items: %{String.t() => pos_integer()},
+          compile: compile() | nil
+        }
+
+  @typedoc """
+  How a named environment that takes releases runs its own release
+  (`EnvironmentCompiles`): nil state before any compile (interpreted),
+  `:compiling`, `:compiled` with its version, or `:failed` with why.
+  """
+  @type compile :: %{
+          state: :compiling | :compiled | :failed | nil,
+          version: pos_integer() | nil,
+          error: String.t() | nil
         }
 
   @default_name "Live"
@@ -336,18 +351,20 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
     case SQL.query(
            Repo,
            "SELECT DISTINCT ON (environment_id) environment_id::text, release_id::text, " <>
-             "items, activated_at FROM pipeline_release_activations WHERE tenant_id = $1 " <>
+             "items, activated_at, compile_state, compiled_version, compile_error " <>
+             "FROM pipeline_release_activations WHERE tenant_id = $1 " <>
              "ORDER BY environment_id, activated_at DESC",
            [Ecto.UUID.dump!(tenant_id)]
          ) do
       {:ok, %{rows: rows}} ->
         {:ok,
-         for [environment_id, release_id, items, activated_at] <- rows do
+         for [environment_id, release_id, items, activated_at, state, version, error] <- rows do
            %{
              environment_id: environment_id,
              release_id: release_id,
              items: items,
-             activated_at: activated_at
+             activated_at: activated_at,
+             compile: %{state: compile_state(state), version: version, error: error}
            }
          end}
 
@@ -355,6 +372,11 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
         {:error, error}
     end
   end
+
+  defp compile_state("compiling"), do: :compiling
+  defp compile_state("compiled"), do: :compiled
+  defp compile_state("failed"), do: :failed
+  defp compile_state(nil), do: nil
 
   defp releases_by_id(_tenant_id, []), do: {:ok, %{}}
 
@@ -382,7 +404,8 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
          release: release,
          activated_at: release && release.activated_at,
          follows_default: false,
-         items: items
+         items: items,
+         compile: nil
        }}
     end
   end
@@ -414,7 +437,8 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
       release: nil,
       activated_at: nil,
       follows_default: false,
-      items: %{}
+      items: %{},
+      compile: nil
     }
 
     case {environment.source, newest} do
@@ -429,7 +453,8 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
           base
           | release: Map.get(releases, newest.release_id),
             activated_at: newest.activated_at,
-            items: newest.items
+            items: newest.items,
+            compile: newest.compile
         }
     end
   end
@@ -662,6 +687,8 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
         # Every node's lists of the tenant, so the environment's next
         # request reads its new set (`Engine`, `Pipelines.Cache.clear/2`).
         ClearCacheAfterChange.announce(tenant_id)
+        # Interpreted until its set is compiled (`EnvironmentCompiles`).
+        EnvironmentCompiles.after_activation(tenant_id, environment_id)
         {:ok, activation}
 
       {:error, error} ->

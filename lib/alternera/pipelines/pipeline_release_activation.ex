@@ -11,9 +11,19 @@ defmodule Alternera.Pipelines.PipelineReleaseActivation do
   The tenant's default environment (a request in none) keeps its pointer in
   `pipelines.released_revision` and its log in `PipelineRelease` itself;
   rows here are for named environments only. The rows are the log, never
-  changed; written by `Pipelines.EnvironmentReleases.activate/4`. The
-  environment is a plain column (Pipelines does not depend on Testing): the
-  database deletes its rows with it.
+  changed but for their compile; written by
+  `Pipelines.EnvironmentReleases.activate/4`.
+
+  `compile_state`, `compiled_version` and `compile_error` say how the
+  environment runs the set: nil before any compile (interpreted, as
+  without the `compiled_pipelines` licence), `:compiling`, `:compiled`
+  with the version it runs (`Pipelines.CompiledModule`, shared with every
+  environment whose set compiles the same), or `:failed` with why. Only
+  the system writes them (`Pipelines.EnvironmentCompiles`, in SQL), and
+  only on an environment's newest row.
+
+  The environment is a plain column (Pipelines does not depend on
+  Testing): the database deletes its rows with it.
   """
 
   use Ash.Resource,
@@ -107,6 +117,22 @@ defmodule Alternera.Pipelines.PipelineReleaseActivation do
       allow_nil? false
       public? true
       description "Its traffic picks among the API definition releases made by then."
+    end
+
+    attribute :compile_state, :atom do
+      public? true
+      constraints one_of: [:compiling, :compiled, :failed]
+      description "How the set is compiled: nil before any compile (interpreted)."
+    end
+
+    attribute :compiled_version, :integer do
+      public? true
+      description "The compiled version the environment runs, while compile_state is compiled."
+    end
+
+    attribute :compile_error, :string do
+      public? true
+      description "Why the compile failed, while compile_state is failed."
     end
 
     create_timestamp :activated_at, public?: true

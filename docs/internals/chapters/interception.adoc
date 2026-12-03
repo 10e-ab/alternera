@@ -7356,11 +7356,22 @@ rows, prepared on the `:newest` registry source with no release's API
 versions, and kept under `{tenant_id, :saved_pipelines}`
 (`saved_set/1`). `{:releases, id}` takes `apply_environment/4`: the set
 of the environment's newest `PipelineReleaseActivation`, or the live
-list while it has none. All but the live list run interpreted through
+list while it has none. The saved set runs interpreted through
 `apply_prepared/4`, which sets `:pipeline_call_targets` from the same
-list, so a Call step's callee is the environment's own revision.
+list, so a Call step's callee is the environment's own revision. An
+environment's set does too until its activation records a compiled
+version (<<environment-compiles>>); with one, `apply_compiled/5` resolves
+it through `Evaluator.get_evaluation_mode/2` (a module that cannot be
+used answers `:interpreted`, and the set runs through `apply_prepared/4`),
+answers `:no_host_pipelines` when the module's `has_pipelines_for_host?/1`
+says no, and otherwise evaluates the module with
+`:pipeline_call_targets` from the prepared set; the applied pipelines
+carry the same targets under `:callees`
+(`CallTargets.with_callees/2`) for the phase checks.
 
-`environment_set/2` keeps an environment's prepared set in
+`environment_set/2` keeps an environment's prepared set, as
+`%{pipelines: prepared, compiled_version: version}` (the version only
+while the activation's `compile_state` is `compiled`), in
 `:pipelines_cache` under `{tenant_id, :environment_pipelines, id}`,
 `:default` included; `saved_set/1` keeps its set the same way
 (`kept_set/2`). A read writes `{:reading, ref}` there first, with a ref
@@ -7394,8 +7405,10 @@ row with the `items`, `api_versions` and `api_releases_as_of` of the
 release's newest row in the same environment (`:never_active_here`
 without one), dropping pipelines deleted since. After the
 commit, `ClearCacheAfterChange.announce/1` clears the tenant's lists on
-every node. Neither touches `pipelines.released_revision`, the
-release's own `activated_at`, its triggers or the compiled set: the
+every node and `EnvironmentCompiles.after_activation/2` starts the
+environment's compile (<<environment-compiles>>). Neither touches
+`pipelines.released_revision`, the release's own `activated_at`, its
+triggers or the tenant's compiled set: the
 default environment's release log stays `PipelineRelease`. The table's
 `environment_id` has its foreign key written into the migration by hand
 (`Pipelines` does not depend on `Testing`), so deleting an environment
@@ -7415,7 +7428,81 @@ licence only the default column comes back. A `:saves` column holds
 `revision` of every pipeline; a `:releases` one with no activation has
 `follows_default` true and the default column's release and items; the
 default column's release is the `PipelineRelease` with the newest
-`activated_at` under release control, none without.
+`activated_at` under release control, none without. A `:releases` column
+with an activation carries `compile`, the activation's `compile_state`,
+`compiled_version` and `compile_error`; every other column nil.
+
+[[environment-compiles]]
+==== Compiled sets per environment
+
+`Pipelines.EnvironmentCompiles` compiles the set a named environment
+that takes releases serves. After the commit, `activate/4` and
+`roll_back/4` call `after_activation/2`, which starts `compile/2` under
+`Alternera.TaskSupervisor` while both the `environments` and the
+`compiled_pipelines` licences are on and the `:environment_compiles`
+application setting is not false (the test suite sets it false, so a
+compile never outlives its test). `compile/2` runs inside
+`:global.trans/2` on `{EnvironmentCompiles, tenant_id, environment_id}`,
+so one environment compiles one set at a time on every node. It reads the
+newest activation (`:none` without one), marks it `compiling`, reads its
+pipelines at their revisions (`EnvironmentReleases.pipelines/2`), and
+computes the share key (`key/2`): a SHA-256 of the activation's `items`,
+the release's `pinned_schemas`, `pinned_definitions` and
+`pinned_examples`, the activation's `api_versions`, the count and newest
+`inserted_at` of the tenant's `api_definition_releases` at or before its
+`api_releases_as_of`, `Matching.semantics_version/0` and
+`Plugin.sdk_version/0`. A `compiled_pipeline_modules` row whose
+`metadata->>'share_key'` matches is taken without building, the newest
+first; otherwise `CompilationSupervisor.compile_set/3` builds one. A
+taken version is read again before it is written: one the pruner deleted
+since the lookup (it protects a version only once an activation records
+it) is built again instead.
+
+`compile_set/3` allocates the next version and stores it through the
+same `compile_and_store_with_retry` as `compile_tenant/2`, with
+`schemas: {:release, release}` and the activation's `api_versions`
+handed to `Compiler.compile_pipelines/3` (which puts them in each step's
+identity, as the interpreted set's `compile_pipeline/4` does) and
+`share_key` and `environment_id` added to the metadata. It does not write
+the tenant's compilation status: `active_version`, `available_versions`
+and the status's `status` describe the tenant's own compiles.
+
+The result is written with one `UPDATE` whose `WHERE` matches the
+activation only while it is the environment's newest (`activated_at`
+order), so a compile overtaken by a newer activation writes nothing and
+answers `:superseded`. `compiled` with the version resolves the notice
+`environment_compile_failed:<environment_id>` and calls
+`ClearCacheAfterChange.announce/1`, which clears every node's lists so
+the next request reads the version. A failure (an unread set, a compile
+error) is logged, written as `failed` with `compile_error`, raised as
+that notice, and announced the same way so the Releases tab shows it;
+the environment runs interpreted. The Releases tab's environment strip
+shows "Compiling…", "Compiled vN" (", shared with …" when another
+column's version is the same) or "Not compiled: runs interpreted" with
+the error as its title.
+
+`recover/1` compiles again, for one tenant, every environment whose
+newest activation is not `compiled` (never compiled, `compiling`, or
+`failed`) or names a version whose `compiled_pipeline_modules` row is
+gone or whose metadata's `semantics_version` or `plugin_sdk_version`
+differs from the running code's (a module the engine would refuse, so
+the environment would run interpreted under "Compiled vN"). Each one goes
+through `:global.trans/4` on the same lock with no retries: an
+environment whose compile holds the lock on any node is left to it,
+which is how a `compiling` row whose node stopped is told from one in
+progress. Inside the lock the environment is read again and compiled
+only if still undone, so two nodes recovering at once compile it once.
+It answers `{:ok, count}` of those now compiled, `{:ok, 0}` without the
+licences. `recover_all/0` does the same for every tenant; each node
+starts it in a task at boot (`Alternera.Application`), which
+catches a compile cut short by a stop and every environment an upgrade
+of the semantics or the SDK major left stale. `DataCleanupWorker` runs
+`recover/1` on each tenant's cleanup, after the compiled-version prune,
+which catches a licence added since the activation and a version pruned
+in the race above. Both callers check `background?/0`, the licences and
+the `:environment_compiles` setting, so neither runs in the test suite.
+A `failed` set is tried again on each of those runs, and its notice
+stays until one succeeds.
 
 `promote/3` makes a release live in `promote_target/2`: after the last
 column whose own release it is (not one that only follows the default),
@@ -10881,12 +10968,19 @@ The pipeline around both compilers is the same shape:
   `:erlang.module_loaded/1`, so a purged module is never handed out.
 . `CompiledVersionPruner`, run by the data cleanup worker, keeps
   `compiled_versions_to_keep` versions per tenant *per kind*; `0`
-  disables pruning. The tenant's active version and any mock or spy
-  version pinned on a proxy user are never deleted whatever the count
-  says: deleting the active one would wedge the compilation-status row,
-  and deleting a pinned one would silently reroute that user. Afterwards the status row's
-  available-version lists are re-derived so the pickers stop offering dead
-  versions. It had no caller for a long time, and the accumulated versions
+  disables pruning. The pipeline versions environments' compiles built
+  (a `share_key` in their metadata) count apart from the tenant's own:
+  the newest N of each are kept, so promotions never push the tenant's
+  own versions out of its picker. The tenant's active version, the version each named
+  environment's newest activation records as `compiled`
+  (<<environment-compiles>>; an unread list fails the pipelines' prune)
+  and any mock or spy version pinned on a proxy user are never deleted
+  whatever the count says: deleting the active one would wedge the
+  compilation-status row, one an environment runs would drop it to
+  interpreted, and deleting a pinned one would silently reroute that user.
+  Afterwards the status row's available-version lists are re-derived so
+  the pickers stop offering dead versions; a version with a `share_key`
+  in its metadata, an environment's, is left out of the pipelines' list. It had no caller for a long time, and the accumulated versions
   eventually froze the page that listed them.
 
 Stored bytecode outlives the code that generated it, so a module built

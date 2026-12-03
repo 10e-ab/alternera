@@ -32,6 +32,11 @@ config :alternera,
 config :alternera,
   assistant_executable: Path.expand("../test/support/fake_agent/fake_agent.sh", __DIR__)
 
+# No compile in the background after an environment's activation
+# (`Pipelines.EnvironmentCompiles`): it would outlive its test. Tests that
+# want one call `EnvironmentCompiles.compile/2`.
+config :alternera, environment_compiles: false
+
 # No suggested next message after a test's turns (an extra request or agent
 # run each); the tests of it open their server with `suggest?: true`.
 config :alternera, assistant_suggest_next: false

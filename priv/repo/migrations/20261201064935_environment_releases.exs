@@ -78,7 +78,9 @@ defmodule Alternera.Repo.Migrations.EnvironmentReleases do
                        :tenant_id,
                        :environment_id,
                        :activated_at
-                     ], name: "pipeline_release_activations_newest_index")
+                     ],
+                     name: "pipeline_release_activations_newest_index"
+                   )
 
     drop constraint(
            :pipeline_release_activations,

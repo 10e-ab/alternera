@@ -125,6 +125,31 @@ find the called pipeline in the same environment's set, and its API
 definitions, schemas and examples are those the release pinned. A
 trigger's run in the environment calls the pipeline of that set too.
 
+### Compiled environments
+
+Where licensing covers compiled pipelines, every release made live in an
+environment that takes releases, or rolled back to there, is
+[compiled](pipelines.md#compiling-a-version) in the background: its
+pipelines at the revisions the environment runs, with the API
+definitions, schemas and examples the release pinned. Until the compile
+is done the environment's requests run interpreted, then they run the
+compiled version; nothing else changes, and Live's own compiled version
+is not touched. The **Environments** strip on the
+[**Releases**](app:/pipelines?pipelines_tab=releases) tab says
+**Compiling…**, **Compiled v12**, or **Not compiled: runs interpreted**
+with the reason when you point at it; a failed compile also raises a
+notice. Environments that run the same pipelines share one version
+("Compiled v12, shared with Prod"), so promoting a release from QA to
+Prod costs no second compile, and rolling back reuses the version built
+the first time. A compile that did not finish, because the proxy
+stopped during it or the licence came later, or that failed, is tried
+again when the proxy starts and at each storage cleanup; so is one an
+upgrade made unusable, which runs interpreted until then. These versions
+are not offered as Live's versions, and old ones are cleaned up with the
+others, never one an environment still runs; they count apart from
+Live's, so promotions do not push Live's own versions out. A trigger's run in an environment runs interpreted, as it does in
+Live. An environment that follows saves always runs interpreted.
+
 An environment's **Settings** are the fields of a pipeline's
 [Configuration step](pipelines.md#proxy-settings): retry policy,
 timeout, protocol preference, spool threshold, large bodies, whether the

@@ -324,8 +324,12 @@ default environment, as a new release with its set, which needs release
 control. `GET …/environments` lists the environments in that order,
 each with `id`, `name`, `color`, `source` (`saves`, `releases` or
 `default`), `release` (`id`, `number`, `version`, `name`),
-`follows_default`, `activated_at` and `pipelines`, pipeline id =>
-revision it runs.
+`follows_default`, `activated_at`, `pipelines`, pipeline id =>
+revision it runs, and `compile`: for an environment that runs a release
+of its own, `state` (null before any compile, `compiling`, `compiled` or
+`failed`), `version` and `error`
+([compiled environments](variables-and-auth-profiles.md#compiled-environments));
+null for the others.
 `POST …/control` takes
 `release_control` and switches it as the tab's switch does; it answers
 it and the active release. Each release answers `api_versions`, the

@@ -241,7 +241,8 @@ defmodule Alternera.Pipelines.Engine do
       {:releases, id} ->
         case environment_set(tenant_id, id) do
           {:ok, :default} -> :default
-          other -> other
+          {:ok, %{pipelines: prepared}} -> {:ok, prepared}
+          :error -> :error
         end
     end
   end
@@ -270,17 +271,57 @@ defmodule Alternera.Pipelines.Engine do
 
   # A request in an environment that takes releases: the set of the
   # release last made live in it, prepared once per activation
-  # (`environment_set/2`), or the tenant's live list until one is.
+  # (`environment_set/2`), or the tenant's live list until one is. A set
+  # compiled for it (`Pipelines.EnvironmentCompiles`) runs its module;
+  # one that is not, or whose module cannot be used, runs interpreted.
   defp apply_environment(request, tenant_id, environment_id, opts) do
     case environment_set(tenant_id, environment_id) do
       {:ok, :default} ->
         apply_live(request, tenant_id, opts)
 
-      {:ok, prepared} ->
+      {:ok, %{pipelines: prepared, compiled_version: version}} when is_integer(version) ->
+        case Pipelines.Evaluator.get_evaluation_mode(tenant_id, version) do
+          {:compiled, _module, _version} = mode ->
+            apply_compiled(request, tenant_id, prepared, mode, opts)
+
+          :interpreted ->
+            apply_prepared(request, tenant_id, prepared, opts)
+        end
+
+      {:ok, %{pipelines: prepared}} ->
         apply_prepared(request, tenant_id, prepared, opts)
 
       :error ->
         refuse_unread(request, tenant_id, System.monotonic_time(:microsecond))
+    end
+  end
+
+  # An environment's set run by its compiled module: the module's own host
+  # check, and its Call steps finding their callees in the environment's
+  # set, as an interpreted request there does. The applied pipelines carry
+  # those callees for the phase checks, which get no request
+  # (`CallTargets.with_callees/2`).
+  defp apply_compiled(request, tenant_id, prepared, {:compiled, module, _version} = mode, opts) do
+    start_time = System.monotonic_time(:microsecond)
+    targets = Pipelines.Releases.call_targets(prepared, tenant_id)
+    request = Map.put(request, :pipeline_call_targets, targets)
+    opts = Keyword.put(opts, :evaluation_mode, mode)
+
+    if function_exported?(module, :has_pipelines_for_host?, 1) and
+         not module.has_pipelines_for_host?(request[:host]) do
+      evaluation_time = System.monotonic_time(:microsecond) - start_time
+      emit_fast_path_telemetry(request, tenant_id, evaluation_time)
+
+      {:ok,
+       Map.merge(request, %{
+         compiled_pipelines_version: nil,
+         pipeline_evaluation_time_us: evaluation_time,
+         pipeline_evaluation_mode: :no_host_pipelines,
+         record_execution: true
+       }), []}
+    else
+      {:ok, tracked, applied} = do_apply_pipelines_direct(request, tenant_id, start_time, opts)
+      {:ok, tracked, Pipelines.CallTargets.with_callees(applied, %{targets: targets})}
     end
   end
 
@@ -304,15 +345,18 @@ defmodule Alternera.Pipelines.Engine do
     do_apply_pipelines_direct(request, tenant_id, start_time, opts)
   end
 
-  # An environment's prepared set, kept in `:pipelines_cache` under
+  # An environment's prepared set, with the compiled version its activation
+  # records (`%{pipelines: prepared, compiled_version: version | nil}`),
+  # kept in `:pipelines_cache` under
   # `{tenant_id, :environment_pipelines, environment_id}` until the tenant's
   # lists are cleared (`Pipelines.Cache.clear/2`: a save, a release made
-  # live anywhere, on every node). `:default` is kept too: the environment
-  # has no release of its own. A read marks the key `{:reading, ref}` with
-  # a ref of its own and keeps what it read only if the key still holds
-  # that mark, swapped in one step (`:ets.select_replace/2`): a clear
-  # deletes the mark, and a read begun after it puts its own, so a set read
-  # before a clear is never kept after it. `{:ok, prepared | :default}` or
+  # live anywhere, a finished compile of an environment, on every node).
+  # `:default` is kept too: the environment has no release of its own. A
+  # read marks the key `{:reading, ref}` with a ref of its own and keeps
+  # what it read only if the key still holds that mark, swapped in one
+  # step (`:ets.select_replace/2`): a clear deletes the mark, and a read
+  # begun after it puts its own, so a set read before a clear is never kept
+  # after it. `{:ok, set | :default}` or
   # `:error` (logged), which is not kept.
   defp environment_set(tenant_id, environment_id) do
     kept_set({tenant_id, :environment_pipelines, environment_id}, fn ->
@@ -356,6 +400,13 @@ defmodule Alternera.Pipelines.Engine do
     end
   end
 
+  # The version a compile recorded on the activation, while it is compiled.
+  defp compiled_version(%{compile_state: :compiled, compiled_version: version})
+       when is_integer(version),
+       do: version
+
+  defp compiled_version(_activation), do: nil
+
   defp read_environment_set(tenant_id, environment_id) do
     case Pipelines.EnvironmentReleases.active(tenant_id, environment_id) do
       {:ok, nil} ->
@@ -368,9 +419,13 @@ defmodule Alternera.Pipelines.Engine do
           SchemaRegistry.with_snapshot(tenant_id, source, fn lookup ->
             # In priority order, as Live's list (`read_now/1`).
             {:ok,
-             pipelines
-             |> Enum.map(&compile_pipeline(&1, source, lookup, active.release.api_versions))
-             |> Enum.sort_by(& &1.priority)}
+             %{
+               pipelines:
+                 pipelines
+                 |> Enum.map(&compile_pipeline(&1, source, lookup, active.release.api_versions))
+                 |> Enum.sort_by(& &1.priority),
+               compiled_version: compiled_version(active.activation)
+             }}
           end)
         end
 

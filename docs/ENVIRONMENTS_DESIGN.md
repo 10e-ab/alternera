@@ -7,7 +7,8 @@ Design note, 2026-11-29. Status: agreed in discussion; steps 1 and 2 built
 4c (promotion, the overview, the list's columns and the header picker)
 built (41d950704, d1fe42729), 4d (stores, caches and gates per
 environment) built (24dafff03, 87a22ea5c), 4e (triggers per environment)
-built, 4f and 5 not started. Read against `main` at 481577e2b.
+built (4fc872e30), 4f (compiled sets per environment) built and
+uncommitted, 5 not started. Read against `main` at 481577e2b.
 
 ## The problem
 
@@ -315,8 +316,27 @@ Each step is usable on its own.
      picker; the trigger tools take `environment_id`. The sweeper drops
      old cache-container versions in environment stores too, against the
      set that environment serves.
-   - **4f.** Compiled module sets per environment that runs releases;
-     named environments run interpreted until then.
+   - **4f.** Compiled module sets per environment that runs releases.
+     Built: every activation (and rollback) starts a background compile
+     of the environment's set (`Pipelines.EnvironmentCompiles`) while the
+     tenant holds the environments and compiled-pipelines licences; no
+     setting. The result is recorded on the activation row
+     (`compile_state`, `compiled_version`, `compile_error`), written only
+     while it is still the environment's newest. The compiler takes the
+     release's view (`{:release, release}` schemas, the activation's API
+     versions). Sets that compile the same share a version through a
+     share key in the version's metadata, so QA and Prod running one
+     release, and a rollback, cost no second compile. The engine runs the
+     version, with callees from the environment's set, and falls back to
+     interpreted until then or when the module cannot be used. The pruner
+     keeps the versions environments run, gives environment builds a
+     keep count of their own, and leaves them out of Live's version
+     list. A compile left undone (a stop during it, a licence added
+     later, a failure, a version pruned or made stale by an upgrade) is
+     tried again at boot and on each tenant's cleanup
+     (`EnvironmentCompiles.recover/1`). The Releases tab's environment strip says "Compiled
+     vN, shared with …", "Compiling…" or "Not compiled". Trigger runs and
+     environments that follow saves stay interpreted.
 5. **Git transport.** The file format, provenance, writing on promote,
    polling and import as ready, drift, writing back.
 

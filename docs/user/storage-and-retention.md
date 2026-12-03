@@ -40,9 +40,12 @@ after lowering a retention. The job drops every partition the retention
 has expired, with its stored bodies, exactly as the partition cleanup
 worker below would; sweeps acknowledged and resolved notifications older
 than 30 days; and prunes compiled pipeline, mock and spy versions past the
-**Compiled versions to keep** setting, keeping the active version and
-any a proxy user is pinned to. When it finishes, the page says what it
-removed and reloads the figures, or says what failed. A click while a
+**Compiled versions to keep** setting, keeping the active version, the
+version each [environment](variables-and-auth-profiles.md#compiled-environments)
+runs and any a proxy user is pinned to; environments' versions are
+counted apart from Live's. It also compiles again any environment whose
+compile did not finish. When it finishes, the page says what it removed
+and reloads the figures, or says what failed. A click while a
 cleanup is still waiting or running starts no second one and says so.
 The `trigger_data_cleanup` MCP tool queues the same job. **Refresh Stats** on this card reloads the database
 figures only, without re-analysing the tables, so a stale estimate

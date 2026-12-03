@@ -186,8 +186,11 @@ defmodule Alternera.Pipelines.ReleaseApi do
   @doc """
   What each environment runs (`EnvironmentReleases.overview/1`): in the
   tenant's order, the default one (`id` nil, "Live") last; each with its
-  `source`, the release it serves, whether it still `follows_default`, and
-  `pipelines`, pipeline id => revision.
+  `source`, the release it serves, whether it still `follows_default`,
+  `pipelines`, pipeline id => revision, and `compile`: how a named
+  environment runs its own release (`state` nil before any compile,
+  `compiling`, `compiled` with its `version`, or `failed` with its `error`),
+  nil for the others.
   """
   @spec environments(map(), map()) :: result()
   def environments(_args, context) do
@@ -209,7 +212,8 @@ defmodule Alternera.Pipelines.ReleaseApi do
       release: column.release && release_ref(column.release),
       follows_default: column.follows_default,
       activated_at: column.activated_at,
-      pipelines: column.items
+      pipelines: column.items,
+      compile: column.compile
     }
   end
 

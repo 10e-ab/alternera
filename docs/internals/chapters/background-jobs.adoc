@@ -66,7 +66,8 @@ pinned to it (<<boot-and-supervision>>).
   (<<assistant>>), then enqueues one job per tenant. The per-tenant job deletes acknowledged and
   recovered notifications older than 30 days, prunes the tenant's
   `pipeline_metric_snapshots` past its performance-metrics retention and
-  its old compiled module versions, removes the expired versions of deleted pipelines,
+  its old compiled module versions, compiles again the environment sets whose compile was
+  left undone (`EnvironmentCompiles.recover/1`, <<interception>>), removes the expired versions of deleted pipelines,
   mocks and spies (`DeletedVersionPruner`, <<interception>>), then removes
   the uploaded step files (`plugin_files`) nothing refers to any more and
   stored over 24 hours ago (`PluginFileCleanup`: no pipeline, pipeline

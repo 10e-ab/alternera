@@ -298,7 +298,8 @@ defmodule Alternera.Pipelines.CompilationSupervisor do
 
     with {:ok, _status} <- Storage.set_compiling(tenant_id),
          {:ok, pipelines} <- fetch_tenant_pipelines(tenant_id),
-         {:ok, version} <- compile_and_store_with_retry(tenant_id, pipelines, compiler_options),
+         {:ok, version} <-
+           compile_and_store_with_retry(tenant_id, pipelines, live_build(compiler_options)),
          :ok <-
            activate_unless_released(
              tenant_id,
@@ -346,6 +347,39 @@ defmodule Alternera.Pipelines.CompilationSupervisor do
     end
   end
 
+  @doc """
+  Compiles `pipelines` (stored pipelines, each at the revision it runs) into
+  a new version of the tenant's compiled modules, stored and not made
+  active: a named environment's set (`Pipelines.EnvironmentCompiles`).
+  The version takes the next number, as a compile of the tenant's own set
+  does, and leaves the tenant's compilation status alone, so its version
+  pickers do not list it. `opts`: `:schemas` and `:api_versions`, what the
+  steps read (`Compiler.compile_pipelines/3`), `:compiler_options`, and
+  `:metadata`, kept with the version. `{:ok, version}` or `{:error, reason}`
+  (logged).
+  """
+  @spec compile_set(String.t(), [map()], keyword()) :: {:ok, pos_integer()} | {:error, term()}
+  def compile_set(tenant_id, pipelines, opts) do
+    build = %{
+      compiler_options: Keyword.get(opts, :compiler_options, %{}),
+      compile: Keyword.take(opts, [:schemas, :api_versions]),
+      metadata: Keyword.get(opts, :metadata, %{}),
+      record_status?: false
+    }
+
+    case compile_and_store_with_retry(tenant_id, Enum.map(pipelines, &pipeline_to_map/1), build) do
+      {:ok, version} ->
+        {:ok, version}
+
+      {:error, reason} ->
+        Logger.error("Failed to compile a set of tenant #{tenant_id}: #{inspect(reason)}")
+        {:error, reason}
+    end
+  end
+
+  defp live_build(compiler_options),
+    do: %{compiler_options: compiler_options, compile: [], metadata: %{}, record_status?: true}
+
   defp pipeline_to_map(pipeline) do
     %{
       "id" => pipeline.id,
@@ -380,11 +414,10 @@ defmodule Alternera.Pipelines.CompilationSupervisor do
   # compile won the insert) is retried; get_next_version/compile failures and
   # genuine store failures (e.g. DB down) propagate unchanged. Returns
   # `{:ok, version}` for the version that was actually stored.
-  defp compile_and_store_with_retry(tenant_id, pipelines, compiler_options, attempt \\ 1) do
+  defp compile_and_store_with_retry(tenant_id, pipelines, build, attempt \\ 1) do
     with {:ok, version} <- get_next_version(tenant_id),
-         {:ok, compiled} <-
-           compile_pipelines_with_timeout(tenant_id, pipelines, version, compiler_options) do
-      case store_compiled_module(tenant_id, version, compiled, pipelines, compiler_options) do
+         {:ok, compiled} <- compile_pipelines_with_timeout(tenant_id, pipelines, version, build) do
+      case store_compiled_module(tenant_id, version, compiled, pipelines, build) do
         :ok ->
           {:ok, version}
 
@@ -395,7 +428,7 @@ defmodule Alternera.Pipelines.CompilationSupervisor do
                 "(cross-node) compile — retrying (attempt #{attempt}/#{@version_conflict_max_attempts})"
             )
 
-            compile_and_store_with_retry(tenant_id, pipelines, compiler_options, attempt + 1)
+            compile_and_store_with_retry(tenant_id, pipelines, build, attempt + 1)
           else
             {:error, reason}
           end
@@ -424,13 +457,14 @@ defmodule Alternera.Pipelines.CompilationSupervisor do
     end
   end
 
-  defp compile_pipelines_with_timeout(tenant_id, pipelines, version, compiler_options) do
+  defp compile_pipelines_with_timeout(tenant_id, pipelines, version, build) do
     task =
       Task.async(fn ->
         # Include compiler options in the compilation
         options =
           [version: version, include_source: true, optimize: true]
-          |> Keyword.put(:compiler_options, compiler_options)
+          |> Keyword.put(:compiler_options, build.compiler_options)
+          |> Keyword.merge(build.compile)
 
         # Use the pipelines compiler for optimized pattern matching
         Pipelines.Compiler.compile_pipelines(tenant_id, pipelines, options)
@@ -449,7 +483,9 @@ defmodule Alternera.Pipelines.CompilationSupervisor do
     end
   end
 
-  defp store_compiled_module(tenant_id, version, compiled, pipelines, compiler_options) do
+  defp store_compiled_module(tenant_id, version, compiled, pipelines, build) do
+    compiler_options = build.compiler_options
+
     # Add compiler options to metadata, and the revision of every pipeline
     # compiled (id => revision): which saved states the version runs, kept
     # with the version row (the pruner deletes old ones), read by none of
@@ -458,6 +494,7 @@ defmodule Alternera.Pipelines.CompilationSupervisor do
       compiled.metadata
       |> Map.put(:compiler_options, compiler_options)
       |> Map.put(:pipeline_revisions, Map.new(pipelines, &{&1["id"], &1["revision"]}))
+      |> Map.merge(build.metadata)
 
     Logger.debug(
       "[store_compiled_module] tenant=#{tenant_id} version=#{version} compiler_options=#{inspect(compiler_options)} metadata_with_options=#{inspect(metadata_with_options)}"
@@ -472,12 +509,7 @@ defmodule Alternera.Pipelines.CompilationSupervisor do
              compiled[:source],
              metadata_with_options
            ),
-         {:ok, _status} <-
-           Storage.record_successful_compilation(
-             tenant_id,
-             version,
-             compiled.metadata.compilation_time_us
-           ) do
+         {:ok, _status} <- record_status(tenant_id, version, compiled, build) do
       :ok
     else
       {:error, error} ->
@@ -485,6 +517,19 @@ defmodule Alternera.Pipelines.CompilationSupervisor do
         {:error, "Failed to store compiled module: #{inspect(error)}"}
     end
   end
+
+  # The tenant's status records its own compiles; a named environment's
+  # set is recorded on its activation (`Pipelines.EnvironmentCompiles`).
+  defp record_status(tenant_id, version, compiled, %{record_status?: true}),
+    do:
+      Storage.record_successful_compilation(
+        tenant_id,
+        version,
+        compiled.metadata.compilation_time_us
+      )
+
+  defp record_status(_tenant_id, _version, _compiled, %{record_status?: false}),
+    do: {:ok, :not_recorded}
 
   # A release while this compile ran: what it built is no longer what
   # everyone gets, and the release's own compile was refused as a second

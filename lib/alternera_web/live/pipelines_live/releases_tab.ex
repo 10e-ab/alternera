@@ -454,6 +454,14 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
             <div class="mt-1 text-xs text-gray-500 dark:text-gray-300">
               {column_runs(column)}
             </div>
+            <div
+              :if={compile_text(column, @overview)}
+              id={"release-environment-compile-#{column_id(column)}"}
+              class="text-xs text-gray-500 dark:text-gray-300"
+              title={column.compile.error}
+            >
+              {compile_text(column, @overview)}
+            </div>
           </li>
         </ol>
       </.alternera_section>
@@ -1286,6 +1294,25 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
   defp column_runs(%{source: :default, release: nil}), do: "Saved pipelines"
   defp column_runs(%{release: nil}), do: "—"
   defp column_runs(%{release: release}), do: String.capitalize(ref(release))
+
+  # How a named environment runs its own release (`EnvironmentCompiles`);
+  # nil while it runs interpreted with no compile to speak of.
+  defp compile_text(%{compile: %{state: :compiling}}, _overview), do: "Compiling…"
+
+  defp compile_text(%{compile: %{state: :failed}}, _overview),
+    do: "Not compiled: runs interpreted"
+
+  defp compile_text(%{compile: %{state: :compiled, version: version}} = column, overview) do
+    case Enum.filter(overview, &(&1.key != column.key and compiled_version(&1) == version)) do
+      [] -> "Compiled v#{version}"
+      others -> "Compiled v#{version}, shared with #{Enum.map_join(others, ", ", & &1.name)}"
+    end
+  end
+
+  defp compile_text(_column, _overview), do: nil
+
+  defp compiled_version(%{compile: %{state: :compiled, version: version}}), do: version
+  defp compiled_version(_column), do: nil
 
   # Promote's environment, while the release is ready or live somewhere;
   # the default one only under release control.  defp promote_target([], _release, _tenant), do: nil

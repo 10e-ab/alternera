@@ -8,6 +8,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
 
   alias Alternera.Pipelines.ApiDefinition
   alias Alternera.Pipelines.ApiDefinitions.Versions
+  alias Alternera.Pipelines.EnvironmentCompiles
   alias Alternera.Pipelines.EnvironmentReleases
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Releases
@@ -185,6 +186,41 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
                |> LazyHTML.from_fragment()
                |> LazyHTML.query("#pipelines-releases-environments > li")
                |> Enum.to_list()
+    end
+
+    test "the strip says how each environment runs its release, and what it shares", ctx do
+      licence(true)
+      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, name: "Later")
+
+      prod =
+        Alternera.Testing.Environment
+        |> Ash.Changeset.for_create(:create, %{name: "Prod", source: :releases},
+          tenant: ctx.tenant.id
+        )
+        |> Ash.create!(authorize?: false)
+
+      {:ok, _} = EnvironmentReleases.activate(ctx.tenant.id, ready.id, ctx.qa.id, ctx.user)
+      view = open(ctx.conn)
+      # Not compiled yet: nothing to say.
+      refute has_element?(view, "#release-environment-compile-#{ctx.qa.id}")
+
+      {:ok, version} =
+        EnvironmentCompiles.compile(ctx.tenant.id, ctx.qa.id)
+
+      {:ok, _} = EnvironmentReleases.activate(ctx.tenant.id, ready.id, prod.id, ctx.user)
+
+      {:ok, ^version} =
+        EnvironmentCompiles.compile(ctx.tenant.id, prod.id)
+
+      view = open(ctx.conn)
+
+      assert view |> element("#release-environment-compile-#{ctx.qa.id}") |> render() =~
+               "Compiled v#{version}, shared with Prod"
+
+      assert view |> element("#release-environment-compile-#{prod.id}") |> render() =~
+               "shared with QA"
+
+      refute has_element?(view, "#release-environment-compile-default")
     end
 
     test "the list has a column per environment and promotes a pipeline", ctx do

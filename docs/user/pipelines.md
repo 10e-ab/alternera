@@ -5033,8 +5033,13 @@ environment back to a release it ran before; the **Environments** strip
 above the list shows what each one runs
 ([Promoting through the environments](variables-and-auth-profiles.md#promoting-through-the-environments)).
 
-A request in a named environment runs its pipelines interpreted, so it
-is slower than live traffic on a compiled tenant. It shares the tenant's
+A request in an environment that follows saves runs its pipelines
+interpreted, so it is slower than live traffic on a compiled tenant. In
+an environment that takes releases, each release made live there is
+compiled in the background where licensing covers compiled pipelines;
+its requests run interpreted until the compile is done, then compiled
+([Compiled environments](variables-and-auth-profiles.md#compiled-environments)).
+A request in a named environment shares the tenant's
 [stores](caching-and-store.md#the-stores-tab) and upstreams with every
 other request: one that writes to a store writes to the real one.
 
