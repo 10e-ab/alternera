@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.DropRateLimitEvents do
+defmodule Alternera.Repo.Migrations.DropRateLimitEvents do
   @moduledoc """
   Drops `rate_limit_events`, whose resource and only writer were removed.
 

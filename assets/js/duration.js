@@ -1,5 +1,5 @@
 // How the browser prints a measured time: the same scale as the server's
-// `AlterneraProxyWeb.Components.Duration`, so a chart axis and the table
+// `AlterneraWeb.Components.Duration`, so a chart axis and the table
 // under it read alike. The unit steps up with the figure:
 //   840 µs · 4.2 ms · 866 ms · 1.24 s · 12.4 s · 2 min 5 s · 1 h 4 min
 // Keep the two in step.

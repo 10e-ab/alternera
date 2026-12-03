@@ -80,7 +80,7 @@
 ### 1. SQL Injection / Query Vulnerabilities
 
 **LIKE Pattern Injection in Search**
-- **File:** `lib/alternera_proxy_web/live/search_live.ex:2702`
+- **File:** `lib/alternera_web/live/search_live.ex:2702`
 - **Issue:** URL filter parameter directly interpolated into ILIKE pattern without escaping
 - **Vulnerable Code:**
   ```elixir
@@ -116,18 +116,18 @@
 ### 3. Authentication & Authorization
 
 **Missing Tenant Isolation in API Router**
-- **File:** `lib/alternera_proxy_web/ash_json_api_router.ex:28-43`
+- **File:** `lib/alternera_web/ash_json_api_router.ex:28-43`
 - **Issue:** Tenant ID extracted from URL path without verifying user membership
 - **Risk:** Authenticated user could access any tenant's resources by changing tenant_id in URL
 
 **Unauthenticated Webhook Endpoint** - FIXED
-- **File:** `lib/alternera_proxy_web/controllers/webhook_controller.ex`
+- **File:** `lib/alternera_web/controllers/webhook_controller.ex`
 - **Issue:** Token lookup without rate limiting and without tenant scoping (any tenant's API key plus a known token ran the scenario). The lookup was also tenant-less against an attribute-multitenant resource, so it failed on every call.
 - **Risk:** Token enumeration, brute force, cross-tenant scenario triggering
 - **Fix:** The route stays in the `:api` pipeline (API key required). The token is looked up only inside the tenants the caller may act in; unknown or foreign tokens count as failed authentication attempts against the client IP through `AuthRateLimiter` and a blocked IP is answered `429`. The response carries the real `ScenarioExecution` id(s).
 
 **Certificate Downloads Without Proper Auth** - FIXED
-- **File:** `lib/alternera_proxy_web/router.ex:45-59`
+- **File:** `lib/alternera_web/router.ex:45-59`
 - **Issue:** Certificate routes outside authenticated session block
 - **Risk:** Users could download other tenants' certificates
 - **Fix:** Created `RequireAuthenticatedUser` plug and moved tenant-specific certificate routes to `browser_authenticated` pipeline. Public CA cert download remains accessible without login.
@@ -138,7 +138,7 @@
 - **Remediation Phases:**
 
   **Phase 1: SystemActor Pattern (COMPLETE)**
-  - Created `AlterneraProxy.SystemActor` struct for internal operations
+  - Created `Alternera.SystemActor` struct for internal operations
   - Added `bypass actor_attribute_equals(:system, true)` to resources
   - Replaced all `actor: :system, authorize?: false` with `actor: SystemActor.new()`
   - Files: `test_executor.ex`, `tests_runtime.ex`, `test_matcher.ex`, etc.
@@ -164,7 +164,7 @@
 
   **Phase 4: MCP Tools Tenant Actor Policies (COMPLETE)**
   - MCP tools use API key authentication where the actor is a `Tenant` struct
-  - Added `actor_attribute_equals(:__struct__, AlterneraProxy.Accounts.Tenant)` bypass policies to all MCP-accessed resources
+  - Added `actor_attribute_equals(:__struct__, Alternera.Accounts.Tenant)` bypass policies to all MCP-accessed resources
   - Policy explicitly checks `tenant_id == ^actor(:id)` ensuring API keys can only access their own tenant's data
   - This is MORE secure than `authorize?: false` - it enforces tenant isolation at the policy level
   - Resources updated:
@@ -207,8 +207,8 @@
   falling back.
 
 **Auth-Profile Token Fetches Recorded in Cleartext** - FIXED
-- **Files:** `lib/alternera_proxy/testing/auth_token_fetcher.ex`,
-  `lib/alternera_proxy/proxy/credential_redaction.ex`
+- **Files:** `lib/alternera/testing/auth_token_fetcher.ex`,
+  `lib/alternera/proxy/credential_redaction.ex`
 - **Finding:** `AuthTokenFetcher` issues its internal token with
   `record_exchange: true`, so the token fetch is recorded like any other
   exchange. For an OAuth2 client-credentials or password grant the request body
@@ -284,7 +284,7 @@
 ### 6. File Operations
 
 **TOCTOU Race Condition in Temp Files**
-- **File:** `lib/alternera_proxy/ssl/certificate_helper.ex:14-17`
+- **File:** `lib/alternera/ssl/certificate_helper.ex:14-17`
 - **Issue:** Timestamp-only temp directory naming allows race conditions
 - **Vulnerable Code:**
   ```elixir
@@ -300,26 +300,26 @@
 - **Fix:** Added `Logger.warning` for failed file operations (non-critical cleanup)
 
 **Path Traversal Risk**
-- **File:** `lib/alternera_proxy/body_storage.ex:495`
+- **File:** `lib/alternera/body_storage.ex:495`
 - **Issue:** Accepts any binary as tenant_id without validation
 - **Fix:** Validate tenant_id format before path construction
 
 ### 7. Race Conditions & Concurrency
 
 **Certificate Serial File Race**
-- **File:** `lib/alternera_proxy/ssl/certificate_manager.ex:839-851`
+- **File:** `lib/alternera/ssl/certificate_manager.ex:839-851`
 - **Issue:** Serial file read/write not atomic during concurrent certificate signing
 - **Risk:** Duplicate serial numbers breaking SSL chain validation
 - **Fix:** Add file-based lock or use database sequence
 - **Status (2026-09-06):** resolved differently — the serial file no longer exists; each leaf gets a random 128-bit serial, so there is nothing to lock
 
 **ETS Table Creation Race** - FIXED (Dead code removed)
-- **File:** `lib/alternera_proxy/proxy/protocol_upgrader.ex:244-265`
+- **File:** `lib/alternera/proxy/protocol_upgrader.ex:244-265`
 - **Issue:** Check-then-create pattern for ETS tables
 - **Fix:** Removed dead code (`protocol_upgrader.ex`, `protocol_tracking_enhancement.ex`, `protocol_stats_component.ex`) - never integrated into proxy flow
 
 **GenServer State Accumulation** - ALREADY FIXED
-- **File:** `lib/alternera_proxy/proxy/routing_rule_engine.ex:88-91`
+- **File:** `lib/alternera/proxy/routing_rule_engine.ex:88-91`
 - **Issue:** `request_rules` map grows to 50,000 entries without TTL
 - **Fix:** Already implemented: TTL-based cleanup (10 min), size limit (50K), oldest-first eviction (10%), periodic cleanup (5 min)
 

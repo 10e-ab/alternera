@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.RenameTestTypes do
+defmodule Alternera.Repo.Migrations.RenameTestTypes do
   use Ecto.Migration
 
   def up do

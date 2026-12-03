@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddProtocolControlFields do
+defmodule Alternera.Repo.Migrations.AddProtocolControlFields do
   @moduledoc """
   Adds per-tenant protocol control fields and populates them from legacy fields.
 

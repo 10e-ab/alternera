@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.DropForwardingMode do
+defmodule Alternera.Repo.Migrations.DropForwardingMode do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

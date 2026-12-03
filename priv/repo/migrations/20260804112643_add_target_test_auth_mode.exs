@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddTargetTestAuthMode do
+defmodule Alternera.Repo.Migrations.AddTargetTestAuthMode do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

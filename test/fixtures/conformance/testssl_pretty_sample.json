@@ -358,7 +358,7 @@
                            },{
                                 "id"           : "cert_caIssuers",
                                 "severity"     : "INFO",
-                                "finding"      : "localhost (AlterneraProxy)"
+                                "finding"      : "localhost (Alternera)"
                            },{
                                 "id"           : "intermediate_cert_badOCSP",
                                 "severity"     : "OK",

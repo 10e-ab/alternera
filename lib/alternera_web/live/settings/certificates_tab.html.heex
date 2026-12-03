@@ -1,0 +1,941 @@
+<div class="space-y-8">
+  <div data-palette-section="Certificates to install">
+    <%!-- A card, not a heading above the page, so that the page lines up
+    with the side navigation. --%>
+    <.alternera_section title="Certificates to install" class="mb-4">
+      <:action><.help_link topic={:settings_certificates} /></:action>
+      <p class="text-sm text-gray-600 dark:text-gray-300">
+        Download your tenant's CA certificate and install it in your browser or system
+        trust store to enable HTTPS interception through the proxy. Each tenant uses its
+        own CA — there is no shared application CA.
+      </p>
+    </.alternera_section>
+
+    <%!-- Active tenant CA certificate --%>
+    <%= if @active_ca do %>
+      <div class="border border-gray-200 dark:border-gray-700 rounded-lg p-4 sm:p-6 mb-4 bg-white dark:bg-gray-800">
+        <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+          <div class="flex-1 min-w-0">
+            <div class="flex flex-wrap items-center gap-2 mb-2">
+              <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">
+                {@active_ca.name}
+              </h3>
+              <span class="alternera-pill alternera-pill-green">
+                Active CA
+              </span>
+            </div>
+            <p class="text-sm text-gray-600 dark:text-gray-300 mb-3">
+              Your tenant's active CA. All HTTPS interception for this tenant is signed
+              by this certificate — install it as a trusted root on your clients.
+            </p>
+            <div class="text-xs text-gray-500 dark:text-gray-300 space-y-1">
+              <%= if @active_ca.valid_until do %>
+                <div>
+                  Valid Until: {Calendar.strftime(@active_ca.valid_until, "%Y-%m-%d")}
+                </div>
+              <% end %>
+              <div class="font-mono break-all">
+                Fingerprint: {if @active_ca.fingerprint,
+                  do: String.slice(@active_ca.fingerprint, 0..31) <> "...",
+                  else: "N/A"}
+              </div>
+            </div>
+          </div>
+          <div class="flex flex-col gap-2" data-palette-section="Actions">
+            <a
+              href={
+                ~p"/api/certificates/tenant/#{@active_ca.id}/download?tenant_id=#{@current_tenant.id}"
+              }
+              aria-label="Download tenant CA certificate"
+              class="alternera-btn alternera-btn-primary self-start whitespace-nowrap"
+            >
+              <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
+              <span class="hidden sm:inline ml-1">
+                Download CA
+              </span>
+            </a>
+          </div>
+        </div>
+      </div>
+    <% else %>
+      <.callout kind={:warning} class="mb-4">
+        <:title>No active CA — HTTPS interception disabled</:title>
+        <p>
+          This tenant has no active CA certificate, so HTTPS traffic is tunneled
+          through untouched (blind passthrough) and cannot be recorded or modified.
+          A tenant administrator creates and activates one on the tenant's
+          <.link
+            :if={@current_tenant}
+            id="no-active-ca-certificates-link"
+            navigate={"/tenants/#{@current_tenant.id}?tenants_tab=certificates"}
+            class="font-semibold underline text-blue-600 dark:text-blue-400"
+          >
+            Certificates tab
+          </.link>
+          <span :if={!@current_tenant}>Certificates tab</span>; then download and install it here.
+        </p>
+      </.callout>
+    <% end %>
+
+    <%!-- How to Install Certificate Guide --%>
+    <div class="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden mb-4">
+      <button
+        phx-click="toggle_install_guide"
+        phx-target={@myself}
+        class="w-full flex items-center justify-between p-4 text-left bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+        aria-expanded={to_string(@show_install_guide)}
+      >
+        <div class="flex items-center gap-2">
+          <.icon name="hero-book-open" class="w-5 h-5 text-gray-500 dark:text-gray-300" />
+          <span class="text-sm font-medium text-gray-900 dark:text-gray-100">
+            How to Install the Certificate
+          </span>
+        </div>
+        <.icon
+          name="hero-chevron-down"
+          class={
+            "w-4 h-4 text-gray-400 flex-shrink-0 transition-transform duration-150 " <>
+              if(@show_install_guide, do: "rotate-180", else: "")
+          }
+        />
+      </button>
+      <%= if @show_install_guide do %>
+        <div class="border-t border-gray-200 dark:border-gray-700">
+          <%!-- Tab bar --%>
+          <.alternera_tabs
+            id="cert-install-tabs"
+            size="sm"
+            active={@install_tab}
+            on_change="select_install_tab"
+            target={@myself}
+            nav_label="Install guide"
+            class="bg-white dark:bg-gray-800 px-4 pt-2"
+          >
+            <:tab
+              :for={
+                {id, label} <- [
+                  {"macos", "macOS"},
+                  {"ubuntu", "Ubuntu/Debian"},
+                  {"rhel", "RHEL/Fedora"},
+                  {"windows", "Windows"},
+                  {"java", "Java"},
+                  {"chrome", "Chrome (Linux)"},
+                  {"firefox", "Firefox"},
+                  {"android", "Android"},
+                  {"ios", "iOS"}
+                ]
+              }
+              id={id}
+              label={label}
+            />
+          </.alternera_tabs>
+          <%!-- Tab content --%>
+          <div class="p-5 bg-gray-50 dark:bg-gray-800/50 space-y-3">
+            <p class="text-xs text-gray-500 dark:text-gray-300">
+              After downloading the certificate above, follow these steps to add it to your system's trusted roots.
+            </p>
+            <%= cond do %>
+              <% @install_tab == "macos" -> %>
+                <p class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                  Option 1 — GUI (Keychain Access):
+                </p>
+                <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
+                  <li>Download the CA certificate using the button above.</li>
+                  <li>
+                    Double-click
+                    <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">
+                      {@ca_filename}
+                    </code>
+                    — Keychain Access opens and adds it to your login keychain.
+                  </li>
+                  <li>
+                    In Keychain Access, find <strong>{@ca_display_name}</strong>
+                    and double-click it.
+                  </li>
+                  <li>
+                    Expand <strong>Trust</strong>
+                    → set <em>When using this certificate</em>
+                    to <strong>Always Trust</strong>.
+                    <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
+                      This is the quick path — it trusts the CA for every use.
+                      The proxy only intercepts HTTPS, so the minimal (and more
+                      secure) alternative is to leave <em>When using this certificate</em>
+                      on <strong>Use Custom Settings</strong>
+                      and set <strong>Secure Sockets Layer (SSL)</strong>
+                      and <strong>X.509 Basic Policy</strong>
+                      to <strong>Always Trust</strong>
+                      — leave the rest
+                      (S/MIME, EAP, IPsec, Code Signing, Time Stamping) at <strong>Never Trust</strong>. SSL is the server-cert check
+                      and X.509 Basic Policy is the baseline chain validation;
+                      together they're all that HTTPS interception needs.
+                    </p>
+                  </li>
+                  <li>Close the window and enter your password to confirm.</li>
+                  <li>Restart your browser.</li>
+                </ol>
+                <p class="text-sm font-medium text-gray-700 dark:text-gray-300 pt-1">
+                  Option 2 — Terminal (one step, sets trust immediately):
+                </p>
+                <.code_block id="copy-install-macos" phx-no-format>sudo security add-trusted-cert -d -r trustRoot \
+  -k /Library/Keychains/System.keychain \
+  ~/Downloads/{@ca_filename}</.code_block>
+                <p class="text-xs text-gray-500 dark:text-gray-300">
+                  Adjust the path if you saved the file elsewhere. Restart your browser after installing.
+                </p>
+              <% @install_tab == "ubuntu" -> %>
+                <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
+                  <li>Download the CA certificate using the button above.</li>
+                  <li>Open <strong>Terminal</strong> and run:</li>
+                </ol>
+                <.code_block id="copy-install-ubuntu" phx-no-format>sudo cp ~/Downloads/{@ca_filename} \
+  /usr/local/share/ca-certificates/Alternera-CA.crt
+sudo update-ca-certificates</.code_block>
+                <p class="text-xs text-gray-500 dark:text-gray-300">
+                  Restart your browser and any other applications after installing.
+                </p>
+              <% @install_tab == "rhel" -> %>
+                <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
+                  <li>Download the CA certificate using the button above.</li>
+                  <li>Open <strong>Terminal</strong> and run:</li>
+                </ol>
+                <.code_block id="copy-install-rhel" phx-no-format>sudo cp ~/Downloads/{@ca_filename} \
+  /etc/pki/ca-trust/source/anchors/Alternera-CA.crt
+sudo update-ca-trust</.code_block>
+                <p class="text-xs text-gray-500 dark:text-gray-300">
+                  Restart your browser and any other applications after installing.
+                </p>
+              <% @install_tab == "windows" -> %>
+                <p class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                  Option 1 — Double-click (recommended):
+                </p>
+                <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
+                  <li>
+                    Download the CA certificate and rename it from
+                    <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">.pem</code>
+                    to <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">.crt</code>.
+                  </li>
+                  <li>
+                    Double-click the
+                    <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">.crt</code>
+                    file — the Certificate Import Wizard opens.
+                  </li>
+                  <li>
+                    Click <strong>Install Certificate…</strong>
+                    → select <strong>Local Machine</strong>
+                    → <strong>Next</strong>.
+                  </li>
+                  <li>
+                    Choose <strong>Place all certificates in the following store</strong>
+                    → click <strong>Browse…</strong>
+                  </li>
+                  <li>
+                    Select <strong>Trusted Root Certification Authorities</strong>
+                    → <strong>OK</strong>
+                    → <strong>Next</strong>
+                    → <strong>Finish</strong>.
+                  </li>
+                </ol>
+                <p class="text-sm font-medium text-gray-700 dark:text-gray-300 pt-1">
+                  Option 2 — PowerShell (Admin):
+                </p>
+                <.code_block id="copy-install-windows" phx-no-format>Import-Certificate `
+  -FilePath "$env:USERPROFILE\Downloads\{@ca_filename_crt}" `
+  -CertStoreLocation Cert:\LocalMachine\Root</.code_block>
+              <% @install_tab == "java" -> %>
+                <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
+                  <li>Download the CA certificate using the button above.</li>
+                  <li>
+                    Ensure
+                    <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">
+                      JAVA_HOME
+                    </code>
+                    is set, then run:
+                  </li>
+                </ol>
+                <.code_block id="copy-install-java" phx-no-format>keytool -importcert \
+  -trustcacerts \
+  -keystore "$JAVA_HOME/lib/security/cacerts" \
+  -storepass changeit \
+  -alias Alternera-CA \
+  -file ~/Downloads/{@ca_filename} \
+  -noprompt</.code_block>
+                <p class="text-xs text-gray-500 dark:text-gray-300">
+                  The default keystore password is <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">changeit</code>. On Windows use
+                  <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">
+                    %JAVA_HOME%\lib\security\cacerts
+                  </code>
+                  and run as Administrator.
+                </p>
+              <% @install_tab == "chrome" -> %>
+                <p class="text-sm text-gray-700 dark:text-gray-300">
+                  On <strong>macOS</strong>
+                  and <strong>Windows</strong>, Chrome uses the system trust store — follow the macOS or Windows tab instead.
+                  On <strong>Linux</strong>, Chrome uses its own NSS database:
+                </p>
+                <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
+                  <li>Download the CA certificate using the button above.</li>
+                  <li>
+                    Install
+                    <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">
+                      certutil
+                    </code>
+                    if not already installed:
+                  </li>
+                </ol>
+                <.code_block id="copy-install-chrome-certutil" phx-no-format>sudo apt-get install -y libnss3-tools</.code_block>
+                <p class="text-sm text-gray-700 dark:text-gray-300">
+                  3. Add the certificate to Chrome's NSS database:
+                </p>
+                <.code_block id="copy-install-chrome-add" phx-no-format>certutil -d sql:$HOME/.pki/nssdb \
+  -A -t "C,," \
+  -n "Alternera-CA" \
+  -i ~/Downloads/{@ca_filename}</.code_block>
+                <p class="text-xs text-gray-500 dark:text-gray-300">Restart Chrome to apply.</p>
+              <% @install_tab == "firefox" -> %>
+                <p class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                  Option 1 — GUI (all platforms):
+                </p>
+                <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
+                  <li>Download the CA certificate using the button above.</li>
+                  <li>Open Firefox → Menu (☰) → <strong>Settings</strong>.</li>
+                  <li>Search <em>cert</em>, then click <strong>View Certificates…</strong></li>
+                  <li>
+                    Go to the <strong>Authorities</strong> tab → click <strong>Import…</strong>
+                  </li>
+                  <li>
+                    Select the downloaded
+                    <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">
+                      {@ca_filename}
+                    </code>
+                    file.
+                  </li>
+                  <li>
+                    Check <strong>Trust this CA to identify websites</strong>
+                    → click <strong>OK</strong>.
+                  </li>
+                </ol>
+                <p class="text-sm font-medium text-gray-700 dark:text-gray-300 pt-1">
+                  Option 2 — Terminal (Linux/macOS):
+                </p>
+                <.code_block id="copy-install-firefox" phx-no-format>certutil -d sql:$HOME/.mozilla/firefox/*.default-release \
+  -A -t "C,," \
+  -n "Alternera-CA" \
+  -i ~/Downloads/{@ca_filename}</.code_block>
+                <p class="text-xs text-gray-500 dark:text-gray-300">
+                  Replace
+                  <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">
+                    *.default-release
+                  </code>
+                  with your actual Firefox profile folder name if needed.
+                </p>
+              <% @install_tab == "android" -> %>
+                <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
+                  <li>Download the CA certificate to your device.</li>
+                  <li>
+                    Go to <strong>Settings</strong>
+                    → <strong>Security</strong>
+                    → <strong>Encryption &amp; Credentials</strong>
+                    (exact path varies by Android version and manufacturer).
+                  </li>
+                  <li>
+                    Tap <strong>Install a certificate</strong> → <strong>CA certificate</strong>.
+                  </li>
+                  <li>
+                    Accept the warning and select the downloaded
+                    <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">
+                      {@ca_filename}
+                    </code>
+                    file.
+                  </li>
+                </ol>
+                <.callout kind={:warning} size={:sm}>
+                  <p>
+                    <strong>Android 7+ limitation:</strong>
+                    user-installed CAs are only trusted for browser traffic. API calls from apps are not intercepted unless the app explicitly trusts user CAs or the device is managed via MDM.
+                  </p>
+                </.callout>
+              <% true -> %>
+                <%!-- iOS --%>
+                <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
+                  <li>
+                    Open this page in <strong>Safari</strong>
+                    on your iPhone/iPad and tap <strong>Download CA</strong>
+                    above.
+                  </li>
+                  <li>
+                    Go to <strong>Settings</strong>
+                    → <strong>General</strong>
+                    → <strong>VPN & Device Management</strong>.
+                  </li>
+                  <li>
+                    Tap the profile under <strong>Downloaded Profile</strong>
+                    and tap <strong>Install</strong>.
+                  </li>
+                  <li>
+                    After installing, go to <strong>Settings</strong>
+                    → <strong>General</strong>
+                    → <strong>About</strong>
+                    → <strong>Certificate Trust Settings</strong>.
+                  </li>
+                  <li>
+                    Enable <strong>Full Trust</strong>
+                    for {@ca_display_name} and tap <strong>Continue</strong>.
+                  </li>
+                </ol>
+                <.callout kind={:warning} size={:sm}>
+                  <p>
+                    Step 4 is required — without enabling full trust, iOS installs the certificate but does not trust it for HTTPS.
+                  </p>
+                </.callout>
+            <% end %>
+            <%!-- Bundle note --%>
+            <.callout
+              :if={@bundles?}
+              kind={:info}
+              size={:sm}
+              icon="hero-document-duplicate"
+              class="mt-2"
+            >
+              <p>
+                <strong>Installing a bundle?</strong>
+                Domain certificate bundles (downloaded with the <em>Bundle</em>
+                button) contain multiple certificates in one
+                <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded">.pem</code>
+                file.
+                On macOS and Linux the same commands above work — just substitute the bundle filename.
+                On Windows, double-click works if your tool supports multi-cert PEM files; otherwise split and import each certificate separately.
+                In Java, each certificate in the bundle must be imported individually with <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded">keytool</code>.
+              </p>
+            </.callout>
+          </div>
+        </div>
+      <% end %>
+    </div>
+
+    <%!-- Configure Your Tool to Use the Proxy --%>
+    <div class="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden mb-4">
+      <button
+        phx-click="toggle_proxy_guide"
+        phx-target={@myself}
+        class="w-full flex items-center justify-between p-4 text-left bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+        aria-expanded={to_string(@show_proxy_guide)}
+      >
+        <div class="flex items-center gap-2">
+          <.icon
+            name="hero-arrow-path-rounded-square"
+            class="w-5 h-5 text-gray-500 dark:text-gray-300"
+          />
+          <span class="text-sm font-medium text-gray-900 dark:text-gray-100">
+            Configure Your Tool to Use the Proxy
+          </span>
+        </div>
+        <.icon
+          name="hero-chevron-down"
+          class={
+            "w-4 h-4 text-gray-400 flex-shrink-0 transition-transform duration-150 " <>
+              if(@show_proxy_guide, do: "rotate-180", else: "")
+          }
+        />
+      </button>
+      <%= if @show_proxy_guide do %>
+        <div class="border-t border-gray-200 dark:border-gray-700">
+          <%!-- Tool tab bar --%>
+          <.alternera_tabs
+            id="cert-proxy-tool-tabs"
+            size="sm"
+            active={@proxy_tool}
+            on_change="select_proxy_tool"
+            target={@myself}
+            nav_label="Proxy tool guide"
+            class="bg-white dark:bg-gray-800 px-4 pt-2"
+          >
+            <:tab
+              :for={
+                {id, label} <- [
+                  {"postman", "Postman"},
+                  {"readyapi", "ReadyAPI"},
+                  {"soapui", "SoapUI"},
+                  {"insomnia", "Insomnia"},
+                  {"curl", "curl"},
+                  {"terminal", "Terminal"},
+                  {"java", "Java"},
+                  {"nodejs", "Node.js"},
+                  {"npm", "npm"},
+                  {"maven", "Maven"},
+                  {"gradle", "Gradle"},
+                  {"intellij", "IntelliJ"},
+                  {"chrome", "Chrome"}
+                ]
+              }
+              id={id}
+              label={label}
+            />
+          </.alternera_tabs>
+          <%!-- Tool tab content --%>
+          <div class="p-5 bg-gray-50 dark:bg-gray-800/50 space-y-3">
+            <div class="flex items-center gap-3 text-xs text-gray-500 dark:text-gray-300">
+              <span>Proxy address:</span>
+              <code class="px-2 py-0.5 bg-gray-200 dark:bg-gray-700 rounded font-mono text-gray-800 dark:text-gray-200">
+                localhost:8888
+              </code>
+            </div>
+            <%= cond do %>
+              <% @proxy_tool == "postman" -> %>
+                <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
+                  <li>
+                    Open Postman → <strong>Settings</strong>
+                    (gear icon) → <strong>Proxy</strong>
+                    tab.
+                  </li>
+                  <li>Enable <strong>Use Custom Proxy Configuration</strong>.</li>
+                  <li>
+                    Set <strong>Proxy Server</strong>
+                    to
+                    <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">
+                      localhost
+                    </code>
+                    and <strong>Port</strong>
+                    to <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">8888</code>.
+                  </li>
+                  <li>
+                    Check both <strong>HTTP</strong> and <strong>HTTPS</strong> under Proxy Type.
+                  </li>
+                  <li>Click <strong>Save</strong> and restart Postman.</li>
+                </ol>
+                <p class="text-xs text-gray-500 dark:text-gray-300">
+                  Postman also has a built-in proxy capture feature (Capture requests &amp; cookies). The proxy settings above route outgoing Postman requests through Alternera.
+                </p>
+                <.callout kind={:info} size={:sm}>
+                  <p>
+                    <strong>CA certificate:</strong>
+                    Postman v10+ on macOS/Windows reads from the system trust store, so the CA cert is trusted after OS installation. On Linux or with older versions, add it explicitly via
+                    <strong>Settings → Certificates → CA Certificates</strong>
+                    → select the downloaded <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded">{@ca_filename}</code>.
+                  </p>
+                </.callout>
+              <% @proxy_tool == "readyapi" -> %>
+                <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
+                  <li>Open ReadyAPI → <strong>File</strong> → <strong>Preferences</strong>.</li>
+                  <li>Go to the <strong>Proxy</strong> tab.</li>
+                  <li>Check <strong>Enable Proxy</strong>.</li>
+                  <li>
+                    Set <strong>Host</strong>
+                    to
+                    <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">
+                      localhost
+                    </code>
+                    and <strong>Port</strong>
+                    to <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">8888</code>.
+                  </li>
+                  <li>Click <strong>OK</strong> to save.</li>
+                </ol>
+                <p class="text-xs text-gray-500 dark:text-gray-300">
+                  ReadyAPI applies the proxy to all HTTP/HTTPS requests made by test cases and services.
+                </p>
+                <.callout kind={:warning} size={:sm}>
+                  <p>
+                    <strong>CA certificate required:</strong>
+                    ReadyAPI is Java-based and does not use the OS trust store. You must also install the CA certificate into the Java trust store — see
+                    <em>How to Install the Certificate → Java</em>
+                    above.
+                  </p>
+                </.callout>
+              <% @proxy_tool == "soapui" -> %>
+                <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
+                  <li>
+                    Open SoapUI → <strong>File</strong>
+                    → <strong>Preferences</strong>
+                    → <strong>Proxy Settings</strong>
+                    tab.
+                  </li>
+                  <li>
+                    Set <strong>Host</strong>
+                    to
+                    <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">
+                      localhost
+                    </code>
+                    and <strong>Port</strong>
+                    to <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">8888</code>.
+                  </li>
+                  <li>Leave <strong>Excludes</strong> blank (or add hosts to bypass).</li>
+                  <li>Click <strong>OK</strong>.</li>
+                </ol>
+                <p class="text-xs text-gray-500 dark:text-gray-300">
+                  SoapUI's proxy settings apply globally to all requests. You can also override per-project via the project's WSS settings.
+                </p>
+                <.callout kind={:warning} size={:sm}>
+                  <p>
+                    <strong>CA certificate required:</strong>
+                    SoapUI is Java-based and does not use the OS trust store. You must also install the CA certificate into the Java trust store — see
+                    <em>How to Install the Certificate → Java</em>
+                    above.
+                  </p>
+                </.callout>
+              <% @proxy_tool == "java" -> %>
+                <p class="text-sm text-gray-700 dark:text-gray-300">
+                  Pass as JVM system properties at launch:
+                </p>
+                <.code_block id="copy-proxy-java-jvm" phx-no-format>-Dhttp.proxyHost=localhost \
+-Dhttp.proxyPort=8888 \
+-Dhttps.proxyHost=localhost \
+-Dhttps.proxyPort=8888</.code_block>
+                <p class="text-sm text-gray-700 dark:text-gray-300">
+                  Or set programmatically at startup:
+                </p>
+                <.code_block id="copy-proxy-java-code" phx-no-format>System.setProperty("http.proxyHost", "localhost");
+System.setProperty("http.proxyPort", "8888");
+System.setProperty("https.proxyHost", "localhost");
+System.setProperty("https.proxyPort", "8888");</.code_block>
+                <.callout kind={:warning} size={:sm}>
+                  <p>
+                    <strong>CA certificate required:</strong>
+                    This is a Java-based tool and does not use the OS trust store. You must also install the CA certificate into the Java trust store — see
+                    <em>How to Install the Certificate → Java</em>
+                    above.
+                  </p>
+                </.callout>
+              <% @proxy_tool == "terminal" -> %>
+                <p class="text-sm text-gray-700 dark:text-gray-300">
+                  Add to your shell session or
+                  <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">~/.zshrc</code>
+                  / <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">~/.bashrc</code>:
+                </p>
+                <.code_block id="copy-proxy-terminal" phx-no-format>export http_proxy=http://localhost:8888
+export https_proxy=http://localhost:8888
+export HTTP_PROXY=http://localhost:8888
+export HTTPS_PROXY=http://localhost:8888</.code_block>
+                <p class="text-xs text-gray-500 dark:text-gray-300">
+                  Most CLI tools (curl, wget, npm, pip, etc.) respect these environment variables automatically.
+                  To bypass the proxy for specific hosts, set <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">no_proxy=127.0.0.1,localhost</code>.
+                </p>
+              <% @proxy_tool == "maven" -> %>
+                <p class="text-sm text-gray-700 dark:text-gray-300">
+                  Add a proxy entry to <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">~/.m2/settings.xml</code>:
+                </p>
+                <.code_block id="copy-proxy-maven-xml" phx-no-format phx-no-curly-interpolation>&lt;settings&gt;
+  &lt;proxies&gt;
+    &lt;proxy&gt;
+      &lt;active&gt;true&lt;/active&gt;
+      &lt;protocol&gt;https&lt;/protocol&gt;
+      &lt;host&gt;localhost&lt;/host&gt;
+      &lt;port&gt;8888&lt;/port&gt;
+    &lt;/proxy&gt;
+  &lt;/proxies&gt;
+&lt;/settings&gt;</.code_block>
+                <.callout kind={:warning} size={:sm}>
+                  <p>
+                    <strong>CA certificate required:</strong>
+                    This is a Java-based tool and does not use the OS trust store. You must also install the CA certificate into the Java trust store — see
+                    <em>How to Install the Certificate → Java</em>
+                    above.
+                  </p>
+                </.callout>
+              <% @proxy_tool == "insomnia" -> %>
+                <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
+                  <li>
+                    Open Insomnia → <strong>Application</strong>
+                    menu → <strong>Preferences</strong>
+                    (or <kbd class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">⌘,</kbd>).
+                  </li>
+                  <li>Go to the <strong>Proxy</strong> tab.</li>
+                  <li>Enable <strong>Use proxy</strong>.</li>
+                  <li>
+                    Set <strong>HTTP Proxy</strong>
+                    and <strong>HTTPS Proxy</strong>
+                    to <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">http://localhost:8888</code>.
+                  </li>
+                  <li>Click <strong>Done</strong>.</li>
+                </ol>
+                <.callout kind={:warning} size={:sm}>
+                  <p>
+                    <strong>CA certificate required:</strong>
+                    Insomnia does not use the OS trust store. Add the CA cert via
+                    <strong>Preferences → Security → CA Certificates</strong>
+                    → select the downloaded <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded">{@ca_filename}</code>.
+                  </p>
+                </.callout>
+              <% @proxy_tool == "curl" -> %>
+                <p class="text-sm text-gray-700 dark:text-gray-300">Per-request flag:</p>
+                <.code_block id="copy-proxy-curl-flag" phx-no-format>curl --proxy http://localhost:8888 https://example.com</.code_block>
+                <p class="text-sm text-gray-700 dark:text-gray-300">
+                  Or point curl to the CA cert explicitly (useful if cert is not in the system trust store yet):
+                </p>
+                <.code_block id="copy-proxy-curl-cacert" phx-no-format>curl --proxy http://localhost:8888 \
+  --cacert ~/Downloads/{@ca_filename} \
+  https://example.com</.code_block>
+                <p class="text-xs text-gray-500 dark:text-gray-300">
+                  curl also respects the
+                  <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">
+                    HTTPS_PROXY
+                  </code>
+                  environment variable — see the Terminal tab.
+                </p>
+              <% @proxy_tool == "nodejs" -> %>
+                <.callout kind={:warning} size={:sm}>
+                  <p>
+                    <strong>CA certificate required:</strong>
+                    Node.js bundles its own CA list and does not use the OS trust store. The
+                    <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded">
+                      NODE_EXTRA_CA_CERTS
+                    </code>
+                    step below is required for HTTPS interception to work.
+                  </p>
+                </.callout>
+                <p class="text-sm text-gray-700 dark:text-gray-300">
+                  Set the CA cert path so Node trusts the proxy's certificates:
+                </p>
+                <.code_block id="copy-proxy-node-cert" phx-no-format>export NODE_EXTRA_CA_CERTS=~/Downloads/{@ca_filename}</.code_block>
+                <p class="text-sm text-gray-700 dark:text-gray-300">
+                  Most Node.js HTTP libraries (<code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">axios</code>, <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">node-fetch</code>, <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">got</code>) also respect the
+                  <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">
+                    HTTPS_PROXY
+                  </code>
+                  env var. For per-request config with <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">axios</code>:
+                </p>
+                <.code_block id="copy-proxy-node-axios" phx-no-format phx-no-curly-interpolation>import { HttpsProxyAgent } from 'https-proxy-agent';
+
+const agent = new HttpsProxyAgent('http://localhost:8888');
+axios.get('https://example.com', { httpsAgent: agent });</.code_block>
+              <% @proxy_tool == "npm" -> %>
+                <.code_block id="copy-proxy-npm" phx-no-format>npm config set proxy http://localhost:8888
+npm config set https-proxy http://localhost:8888
+npm config set cafile ~/Downloads/{@ca_filename}</.code_block>
+                <p class="text-sm text-gray-700 dark:text-gray-300">
+                  To restore defaults when done:
+                </p>
+                <.code_block id="copy-proxy-npm-clear" phx-no-format>npm config delete proxy
+npm config delete https-proxy
+npm config delete cafile</.code_block>
+                <.callout kind={:warning} size={:sm}>
+                  <p>
+                    <strong>CA certificate required:</strong>
+                    npm (and Node.js) does not use the OS trust store. The
+                    <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded">cafile</code>
+                    setting above is required for HTTPS requests to succeed through the proxy. The same applies to
+                    <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded">yarn</code>
+                    (<code class="px-1 bg-gray-200 dark:bg-gray-700 rounded">yarn config set cafile ...</code>) and <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded">pnpm</code>.
+                  </p>
+                </.callout>
+              <% @proxy_tool == "gradle" -> %>
+                <p class="text-sm text-gray-700 dark:text-gray-300">
+                  Add to <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">~/.gradle/gradle.properties</code>:
+                </p>
+                <.code_block id="copy-proxy-gradle" phx-no-format>systemProp.http.proxyHost=localhost
+systemProp.http.proxyPort=8888
+systemProp.https.proxyHost=localhost
+systemProp.https.proxyPort=8888</.code_block>
+                <.callout kind={:warning} size={:sm}>
+                  <p>
+                    <strong>CA certificate required:</strong>
+                    This is a Java-based tool and does not use the OS trust store. You must also install the CA certificate into the Java trust store — see
+                    <em>How to Install the Certificate → Java</em>
+                    above.
+                  </p>
+                </.callout>
+              <% @proxy_tool == "intellij" -> %>
+                <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
+                  <li>
+                    Open <strong>Settings</strong>
+                    → <strong>Appearance &amp; Behavior</strong>
+                    → <strong>System Settings</strong>
+                    → <strong>HTTP Proxy</strong>.
+                  </li>
+                  <li>Select <strong>Manual proxy configuration</strong>.</li>
+                  <li>
+                    Set <strong>Host</strong>
+                    to
+                    <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">
+                      localhost
+                    </code>
+                    and <strong>Port</strong>
+                    to <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">8888</code>.
+                  </li>
+                  <li>
+                    Add
+                    <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">
+                      127.0.0.1,localhost
+                    </code>
+                    to <strong>No proxy for</strong>
+                    to avoid looping local requests.
+                  </li>
+                  <li>Click <strong>OK</strong>.</li>
+                </ol>
+                <p class="text-sm text-gray-700 dark:text-gray-300 pt-1">
+                  To trust the CA certificate inside IntelliJ:
+                </p>
+                <ol
+                  class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside"
+                  start="6"
+                >
+                  <li>
+                    Go to <strong>Settings</strong>
+                    → <strong>Tools</strong>
+                    → <strong>Server Certificates</strong>.
+                  </li>
+                  <li>
+                    Click <strong>+</strong>, select the downloaded <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">{@ca_filename}</code>, and click <strong>OK</strong>.
+                  </li>
+                </ol>
+                <p class="text-xs text-gray-500 dark:text-gray-300">
+                  Applies to all JetBrains IDEs: Rider, PyCharm, WebStorm, GoLand, etc.
+                </p>
+              <% true -> %>
+                <%!-- Chrome --%>
+                <p class="text-sm text-gray-700 dark:text-gray-300">
+                  Launch Chrome with a proxy flag from the command line:
+                </p>
+                <p class="text-xs font-medium text-gray-500 dark:text-gray-300">macOS:</p>
+                <.code_block id="copy-proxy-chrome-macos" phx-no-format>open -a "Google Chrome" --args --proxy-server="localhost:8888"</.code_block>
+                <p class="text-xs font-medium text-gray-500 dark:text-gray-300">Linux:</p>
+                <.code_block id="copy-proxy-chrome-linux" phx-no-format>google-chrome --proxy-server="localhost:8888"</.code_block>
+                <p class="text-xs font-medium text-gray-500 dark:text-gray-300">Windows:</p>
+                <.code_block id="copy-proxy-chrome-windows" phx-no-format>chrome.exe --proxy-server="localhost:8888"</.code_block>
+                <p class="text-xs text-gray-500 dark:text-gray-300">
+                  Alternatively, set the system proxy in macOS Network Settings or Windows Internet Options — Chrome will use it automatically without a flag.
+                  On Linux, also install the CA cert into Chrome's NSS database (see
+                  <em>How to Install the Certificate → Chrome (Linux)</em>
+                  above).
+                </p>
+            <% end %>
+          </div>
+        </div>
+      <% end %>
+    </div>
+
+    <%!-- Tenant-Specific Certificates --%>
+    <%= if length(@tenant_certificates) > 0 do %>
+      <div class="space-y-4">
+        <h3 class="text-base font-medium text-gray-900 dark:text-gray-100">
+          Tenant Certificates
+        </h3>
+        <%= for cert <- @tenant_certificates do %>
+          <div class="border border-gray-200 dark:border-gray-700 rounded-lg p-4 sm:p-6 bg-white dark:bg-gray-800">
+            <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+              <div class="flex-1 min-w-0">
+                <div class="flex flex-wrap items-center gap-2 mb-2">
+                  <h4 class="text-base font-semibold text-gray-900 dark:text-gray-100">
+                    {cert.name}
+                  </h4>
+                  <%= if cert.active do %>
+                    <span class="alternera-pill alternera-pill-green">
+                      Active
+                    </span>
+                  <% end %>
+                </div>
+                <%= if cert.description do %>
+                  <p class="text-sm text-gray-600 dark:text-gray-300 mb-3">
+                    {cert.description}
+                  </p>
+                <% end %>
+                <div class="text-xs text-gray-500 dark:text-gray-300 space-y-1">
+                  <div>
+                    Type: {cert.cert_type}
+                  </div>
+                  <div>
+                    Valid: {format_date(cert.valid_from)} - {format_date(cert.valid_until)}
+                  </div>
+                  <div class="font-mono break-all">
+                    Fingerprint: {if cert.fingerprint,
+                      do: String.slice(cert.fingerprint, 0..31) <> "...",
+                      else: "N/A"}
+                  </div>
+                </div>
+              </div>
+              <div class="flex flex-col gap-2" data-palette-section="Actions">
+                <a
+                  href={
+                    ~p"/api/certificates/tenant/#{cert.id}/download?tenant_id=#{@current_tenant.id}"
+                  }
+                  aria-label={"Download #{cert.name} Certificate"}
+                  class="alternera-btn alternera-btn-primary self-start whitespace-nowrap"
+                >
+                  <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
+                  <span class="hidden sm:inline ml-1">
+                    Download CA
+                  </span>
+                </a>
+                <%= if Map.get(@cert_domain_counts, cert.id, 0) > 0 do %>
+                  <a
+                    href={
+                      ~p"/api/certificates/tenant/#{@current_tenant.id}/cert/#{cert.id}/bundle"
+                    }
+                    aria-label={"Download #{cert.name} Bundle"}
+                    class="alternera-btn alternera-btn-success self-start whitespace-nowrap"
+                  >
+                    <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
+                    <span class="hidden sm:inline ml-1">
+                      Bundle ({Map.get(@cert_domain_counts, cert.id, 0)})
+                    </span>
+                  </a>
+                <% end %>
+              </div>
+            </div>
+          </div>
+        <% end %>
+      </div>
+    <% end %>
+
+    <%!-- Domain Certificate Bundle (Record Selected Mode) --%>
+    <%= if @current_tenant && @current_tenant.recording_mode == :record_selected && length(@current_tenant.recorded_hosts) > 0 do %>
+      <div class="mt-6">
+        <h3 class="text-base font-medium text-gray-900 dark:text-gray-100 mb-4">
+          Domain Certificate Bundle
+        </h3>
+        <div class="border border-gray-200 dark:border-gray-700 border-l-4 border-l-blue-500 bg-white dark:bg-gray-900/60 rounded-lg p-6">
+          <div class="flex items-start justify-between">
+            <div class="flex-1">
+              <div class="flex items-center gap-2 mb-2">
+                <h4 class="text-base font-semibold text-gray-900 dark:text-gray-100">
+                  Recorded Hosts Bundle
+                </h4>
+                <span class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded">
+                  Recommended for Record Selected Mode
+                </span>
+              </div>
+              <p class="text-sm text-gray-600 dark:text-gray-300 mb-3">
+                A bundle containing certificates only for your recorded hosts. This follows the principle of least privilege - you only trust the domains you need.
+              </p>
+              <div class="mt-3">
+                <p class="text-xs font-medium text-gray-700 dark:text-gray-300 mb-2">
+                  Included Domains:
+                </p>
+                <div class="flex flex-wrap gap-2">
+                  <%= for host <- Enum.take(@current_tenant.recorded_hosts, 10) do %>
+                    <span class="px-2 py-1 text-xs bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700 rounded">
+                      {host}
+                    </span>
+                  <% end %>
+                  <%= if length(@current_tenant.recorded_hosts) > 10 do %>
+                    <span class="px-2 py-1 text-xs text-gray-500 dark:text-gray-300">
+                      +{length(@current_tenant.recorded_hosts) - 10} more...
+                    </span>
+                  <% end %>
+                </div>
+              </div>
+            </div>
+            <a
+              href={~p"/api/certificates/tenant/#{@current_tenant.id}/domain-bundle"}
+              aria-label="Download Domain Certificate Bundle"
+              class="alternera-btn alternera-btn-primary ml-4"
+            >
+              <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
+              <span class="hidden sm:inline ml-1">
+                Download Bundle
+              </span>
+            </a>
+          </div>
+        </div>
+      </div>
+    <% end %>
+
+    <%!-- Bundle Note: only with a bundle on the page to download. --%>
+    <.callout :if={@bundles?} kind={:warning} size={:sm} class="mt-6">
+      <p>
+        <strong>Note:</strong>
+        Domain certificate bundles only include certificates for hosts already accessed through the proxy.
+        If new hosts are visited after download, their certificates will not be included.
+        Download again to get updated certificates.
+      </p>
+    </.callout>
+  </div>
+</div>

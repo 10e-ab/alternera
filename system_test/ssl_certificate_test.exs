@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.SSLCertificateTest do
+defmodule Alternera.SystemTest.SSLCertificateTest do
   @moduledoc """
   System tests for SSL/TLS certificate handling and error recording.
   Tests certificate verification, error classification, and error recording.
@@ -25,10 +25,10 @@ defmodule AlterneraProxy.SystemTest.SSLCertificateTest do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.Proxy.CertificateError
-  alias AlterneraProxy.SystemTest.SystemTestHelper
-  alias AlterneraProxy.SystemTest.TrafficBound
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.Proxy.CertificateError
+  alias Alternera.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.TrafficBound
   alias Ash.Resource.Info
 
   setup_all do

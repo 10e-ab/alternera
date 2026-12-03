@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.SystemTest.Case do
+defmodule Alternera.SystemTest.Case do
   @moduledoc """
   ExUnit case template for system tests.
 
@@ -13,7 +13,7 @@ defmodule AlterneraProxy.SystemTest.Case do
   ## Usage
 
       defmodule MySystemTest do
-        use AlterneraProxy.SystemTest.Case
+        use Alternera.SystemTest.Case
 
         test "records exchange correctly", %{tenant: tenant} do
           TestServer.add("/api/test",
@@ -32,16 +32,16 @@ defmodule AlterneraProxy.SystemTest.Case do
 
   use ExUnit.CaseTemplate
 
-  alias AlterneraProxy.SystemTest.DbVerifier
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.DbVerifier
+  alias Alternera.SystemTest.SystemTestHelper
 
   using do
     quote do
-      import AlterneraProxy.SystemTest.Case
-      import AlterneraProxy.SystemTest.DbVerifier
-      import AlterneraProxy.SystemTest.MockUpstream
+      import Alternera.SystemTest.Case
+      import Alternera.SystemTest.DbVerifier
+      import Alternera.SystemTest.MockUpstream
 
-      alias AlterneraProxy.SystemTest.SystemTestHelper
+      alias Alternera.SystemTest.SystemTestHelper
     end
   end
 

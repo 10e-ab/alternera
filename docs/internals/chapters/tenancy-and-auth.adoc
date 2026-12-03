@@ -114,7 +114,7 @@ revokes for every authenticated resource and raises on `Tenant`, which
 has no token resource. A failed revocation is logged and the sign-out
 still completes. `GET /sign-out` is the library's confirmation page, so
 the navbar link sends the DELETE itself. The session lives in the
-`_alternera_proxy_key` cookie, signed and encrypted, with a `max_age` of 14
+`_alternera_key` cookie, signed and encrypted, with a `max_age` of 14
 days (the session token's lifetime) and `secure` in production
 (`:secure_session_cookie`, compile-time): signed alone, the cookie let
 anyone holding it read the session token out and present it as a bearer
@@ -123,7 +123,7 @@ instances on `localhost` overwrite each other's session and a sign-in fails
 its CSRF check. The cookie's name is therefore read at runtime
 (`Endpoint.session_options/0`, `:session_cookie_key`), which the endpoint's
 `session` plug and the LiveView socket both call, and in dev an instance on
-a `PORT` other than 4000 gets `_alternera_proxy_key_<port>`
+a `PORT` other than 4000 gets `_alternera_key_<port>`
 (`config/dev.exs`; `SESSION_COOKIE_KEY` names it outright). The tokens are HS256 JWTs signed with
 `TOKEN_SIGNING_SECRET`; the release refuses to boot without it or with
 it empty, and `Accounts.SigningSecretCheck` logs and raises an
@@ -230,7 +230,7 @@ tab and the members tab, drop the resend action and reword their next
 reset mail as a reset rather than an invite.
 
 Whether any of this mail is sent is an installation setting, not
-configuration. `AlterneraProxy.SystemSettings` reads the email columns of
+configuration. `Alternera.SystemSettings` reads the email columns of
 the single-row `installation_settings` table (`email_enabled`, the SMTP
 relay, port, username, a Vault-encrypted password, TLS and SSL modes, and
 the sender name and address), written from the Admin *System* tab. There
@@ -238,7 +238,7 @@ are no SMTP environment variables; a row that was never saved means email
 is off, and `SystemSettings.email_enabled?/0` also requires the
 `multi_user` gate. The read is uncached, one row per call, so a save
 applies on the next send on every instance sharing the database. All three
-senders deliver through `AlterneraProxy.Email.deliver/1`, which hands the
+senders deliver through `Alternera.Email.deliver/1`, which hands the
 stored SMTP settings to Swoosh per call and returns
 `{:error, :email_disabled}` when email is off.
 
@@ -283,12 +283,12 @@ The stored settings' `smtp_auth` column picks between two SMTP
 authentication methods: `:password` (plain SMTP AUTH) and
 `:oauth2_client_credentials`. The second exists because several hosted
 relays (Microsoft 365 among them) have retired plain SMTP AUTH in favour of
-OAuth2. `AlterneraProxy.Email.OAuthToken`, a small per-instance GenServer
+OAuth2. `Alternera.Email.OAuthToken`, a small per-instance GenServer
 started right after `Vault` in the supervision tree, fetches an access
 token from the stored `oauth_token_url` with a client-credentials grant
 (`client_id`/`client_secret`/`scope` in the POST body, over a plain `Req`
 call — this never rides the proxy, unlike `AuthTokenFetcher`'s test-profile
-tokens) and hands `AlterneraProxy.Email` the token to send as the SMTP
+tokens) and hands `Alternera.Email` the token to send as the SMTP
 password. `gen_smtp` (`gen_smtp_client:do_AUTH_each/5`) implements AUTH
 XOAUTH2 itself, base64-encoding `user=<username>^Aauth=Bearer
 <token>^A^A`; its mechanism preference is fixed at CRAM-MD5, LOGIN, PLAIN,
@@ -306,7 +306,7 @@ a system clock step can never misjudge it. A fetch retries up to 3 times,
 timeout); a non-2xx response from the token endpoint is not retried —
 retrying the same bad client secret would just fail again. On an SMTP AUTH
 failure with the cached token (`gen_smtp`'s `permanent_failure` reason
-`:auth_failed`), `AlterneraProxy.Email` invalidates it and retries delivery
+`:auth_failed`), `Alternera.Email` invalidates it and retries delivery
 exactly once with a fresh one, covering the common case of a revoked token
 or a rotated secret; a second auth failure is returned as-is. A stored
 `oauth2_client_credentials` configuration with no client secret fails
@@ -320,7 +320,7 @@ attempted, but a username with no stored password gives
 password.
 
 Certificate verification on the SMTP connection itself is not automatic:
-`gen_smtp` performs none by default, and `AlterneraProxy.Email` sets
+`gen_smtp` performs none by default, and `Alternera.Email` sets
 `tls_options` (STARTTLS, the default) or `sockopts` (implicit TLS,
 `ssl: true`) with `verify: :verify_peer` and the OS trust store from
 `:public_key.cacerts_get/0`, falling back to no verification — logged — if
@@ -346,7 +346,7 @@ decides at mount what the user may see and do and does not ask again, so
 who made the change is not told, so the page they saved it on stays.
 
 Recovery in Free mode is the server console, not email:
-`AlterneraProxy.Admin.reset_admin_password/0` prints a new password, and
+`Alternera.Admin.reset_admin_password/0` prints a new password, and
 its `console_reset_password` action refuses any invocation carrying an
 actor, so no actor-bearing surface can reach it. Because that password was
 printed, the action sets `must_change_password`, which gates everything
@@ -573,7 +573,7 @@ case differs per cache:
 
 | IP authentication
 | `auth_cache_ttl_ms` under `:cache_ttls`, five minutes by default
-  (`ALTERNERA_PROXY_AUTH_CACHE_TTL_MS`). Each entry carries that expiry and
+  (`ALTERNERA_AUTH_CACHE_TTL_MS`). Each entry carries that expiry and
   an expired entry triggers the reload.
 
 | Client certificates
@@ -591,13 +591,13 @@ case differs per cache:
 | Reverse-site API keys, trusted issuers and token subjects
   (`Proxy.ApiKeySignIn`, `Proxy.JwtSignIn`)
 | `client_api_key_cache_ttl_ms` under `:cache_ttls`, thirty seconds by
-  default (`ALTERNERA_PROXY_CLIENT_API_KEY_CACHE_TTL_MS`).
+  default (`ALTERNERA_CLIENT_API_KEY_CACHE_TTL_MS`).
 
 | Trusted issuers' key sets (`Proxy.JwksCache`)
 | `client_jwks_cache_ttl_ms` under `:cache_ttls`, ten minutes by default
-  (`ALTERNERA_PROXY_CLIENT_JWKS_CACHE_TTL_MS`); while fetching fails, the
+  (`ALTERNERA_CLIENT_JWKS_CACHE_TTL_MS`); while fetching fails, the
   set stays in use for `client_jwks_max_stale_ms` after its last good
-  fetch, an hour by default (`ALTERNERA_PROXY_CLIENT_JWKS_MAX_STALE_MS`).
+  fetch, an hour by default (`ALTERNERA_CLIENT_JWKS_MAX_STALE_MS`).
 
 | Introspection answers (`Proxy.IntrospectionCache`)
 | The issuer's `introspection_cache_s`, thirty seconds by default, at most
@@ -888,7 +888,7 @@ is not found; reading a tenant's exchanges is no more than its
 the action with the key's user as actor, behind the tool's own
 `ApiKeyRole` clause for `tenant_admin`.
 
-In the web application `AlterneraProxyWeb.TestWriteAccess` asks the same
+In the web application `AlterneraWeb.TestWriteAccess` asks the same
 question of `EffectiveRole.fetch/2`, with the three outcomes of
 `PipelineWriteAccess`. The Tests page, the monitor, Search and the import
 page read it at mount and on a tenant switch and leave the create
@@ -899,7 +899,7 @@ without an id, `create_mock`, `create_assertion`, `create_probe`, the
 import page's `toggle_include` and `apply_import`), logs a refusal and
 answers with `refusal_message/2`.
 
-Four policy checks under `lib/alternera_proxy/policies/` recur across the
+Four policy checks under `lib/alternera/policies/` recur across the
 resources:
 
 * `FeatureEnabled` forbids an action unless a named license feature is on.
@@ -941,7 +941,7 @@ the token is unset, so the endpoint never falls open by accident.
 [[tenant-context-web]]
 === Tenant context in the web application
 
-`AlterneraProxyWeb.LiveUserAuth` resolves the tenant on every LiveView
+`AlterneraWeb.LiveUserAuth` resolves the tenant on every LiveView
 mount. A `?tenant_id=` parameter selects the tenant *for that browser
 tab*, overriding the user's stored default, so two tabs can show two
 tenants. It overrides it by rewriting `current_tenant_id` on the
@@ -1112,9 +1112,9 @@ there, never from a CDN: a script on that page can act as the user.
 
 === Licensing
 
-`AlterneraProxy.Licensing` is the one place that knows whether a feature
+`Alternera.Licensing` is the one place that knows whether a feature
 is on. `feature_enabled?/1` accepts only the atoms in `@valid_features`
-and raises on anything else; each reads `config :alternera_proxy,
+and raises on anything else; each reads `config :alternera,
 :features` and falls back to `pro?()`, except the entries in
 `@free_features`, which fall back to `true`. Secure ingress is free on
 purpose: gating it would push unlicensed installations into sending proxy
@@ -1128,9 +1128,9 @@ tick writes it into the snapshot at its current value; the loader is the
 snapshot's single writer, keeping the `persistent_term` update cost off
 the connection paths that read it.
 
-Everything below is behind one switch, `config :alternera_proxy,
+Everything below is behind one switch, `config :alternera,
 :pro_edition`: `false` in `config.exs`, `true` in the test config,
-and in a release or in dev set by `ALTERNERA_PROXY_PRO=true` in
+and in a release or in dev set by `ALTERNERA_PRO=true` in
 `runtime.exs`. It says whether the installation may hold a licence at
 all and licenses nothing by itself (`Licensing.pro_edition?/0`). With it
 off — the Free edition — `pro?()` is `false`, `license/0` is `nil` and
@@ -1146,7 +1146,7 @@ asks for no key, and the user guide is shown without its gated sections
 override apply in both editions.
 
 In the licensable edition `pro?()` is true on either of two grounds. The
-compile-time flag `config :alternera_proxy, :pro` is `false` in
+compile-time flag `config :alternera, :pro` is `false` in
 `config.exs` and `true` in the dev and test configs; no environment
 variable sets it in a release. The other ground is a licence key, and
 there is no environment variable for that either: the key is entered in
@@ -1403,7 +1403,7 @@ not enforcement; scheduled probes gate the cron worker, not manual runs.
   them at once.
 |===
 
-`AlterneraProxy.Features` is a separate
+`Alternera.Features` is a separate
 set of plain on-off toggles for probes, scenarios, the Observatory and
 the Workbench, read from the same configuration key, and is not licensing.
 
@@ -1441,7 +1441,7 @@ whose `section/1` backs the masking and redaction cards' "Fill in the
 defaults" buttons, and a tenant value outside the bounds is refused at
 write time.
 
-The data plane never reads the tenant row. `AlterneraProxy.Settings` is a
+The data plane never reads the tenant row. `Alternera.Settings` is a
 facade of typed getters over `SettingsCache`, an ETS table with read
 concurrency whose GenServer serves only writes. The table is created by
 the application process at boot so a cache restart reloads into the last
@@ -1507,7 +1507,7 @@ by the next request's own re-check.
 
 === Secrets, history and deletion
 
-`AlterneraProxy.Vault` is a Cloak vault (AES-GCM-256, key from
+`Alternera.Vault` is a Cloak vault (AES-GCM-256, key from
 `CLOAK_KEY`) used by every resource that stores a secret: variables,
 certificate keys, auth-profile grants, Observatory target keys. Selected
 resources record version history through AshPaperTrail, and

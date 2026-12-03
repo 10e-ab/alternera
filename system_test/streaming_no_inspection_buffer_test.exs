@@ -1,11 +1,11 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
 Code.require_file("system_test/support/remote_telemetry.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.StreamingNoInspectionBufferTest do
+defmodule Alternera.SystemTest.StreamingNoInspectionBufferTest do
   @moduledoc """
   When the proxy reads a request body before matching a test, and when it
   streams from the first byte instead.
@@ -14,7 +14,7 @@ defmodule AlterneraProxy.SystemTest.StreamingNoInspectionBufferTest do
   a body condition on `/orders`. A request body is read before matching only
   when the tenant has `body_matching_enabled` on AND the request's head
   already satisfies the test with the body condition
-  (`AlterneraProxy.Testing.BodyMatch`):
+  (`Alternera.Testing.BodyMatch`):
 
     * setting off (the default): nothing is read, even on `/orders`.
     * setting on, a path no body test can match: nothing is read.
@@ -32,9 +32,9 @@ defmodule AlterneraProxy.SystemTest.StreamingNoInspectionBufferTest do
 
   require Logger
 
-  alias AlterneraProxy.SystemTest.RemoteTelemetry
-  alias AlterneraProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.RemoteTelemetry
+  alias Alternera.SystemTest.StreamingRawUpstreamHelper, as: BF
+  alias Alternera.SystemTest.SystemTestHelper
 
   @tenant_id BF.system_test_tenant_id()
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
@@ -136,8 +136,8 @@ defmodule AlterneraProxy.SystemTest.StreamingNoInspectionBufferTest do
     RemoteTelemetry.attach(
       handler_id,
       [
-        [:alternera_proxy, :streaming, :body_inspection, :buffered],
-        [:alternera_proxy, :streaming, :body_inspection, :skipped]
+        [:alternera, :streaming, :body_inspection, :buffered],
+        [:alternera, :streaming, :body_inspection, :skipped]
       ]
     )
 
@@ -185,7 +185,7 @@ defmodule AlterneraProxy.SystemTest.StreamingNoInspectionBufferTest do
     assert response =~ ~s({"mock":"body"}), "expected the body mock, got: #{inspect(response)}"
 
     buffered =
-      for {[:alternera_proxy, :streaming, :body_inspection, :buffered], _, meta} <-
+      for {[:alternera, :streaming, :body_inspection, :buffered], _, meta} <-
             RemoteTelemetry.drain(500),
           to_string(meta[:tenant_id]) == @tenant_id,
           do: meta
@@ -231,8 +231,8 @@ defmodule AlterneraProxy.SystemTest.StreamingNoInspectionBufferTest do
 
     relevant =
       Enum.filter(events, fn
-        {[:alternera_proxy, :streaming, :body_inspection, :buffered], _, _} -> true
-        {[:alternera_proxy, :streaming, :body_inspection, :skipped], _, _} -> true
+        {[:alternera, :streaming, :body_inspection, :buffered], _, _} -> true
+        {[:alternera, :streaming, :body_inspection, :skipped], _, _} -> true
         _ -> false
       end)
 

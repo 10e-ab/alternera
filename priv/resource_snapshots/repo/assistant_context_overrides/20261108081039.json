@@ -138,7 +138,7 @@
     "global": false,
     "strategy": "attribute"
   },
-  "repo": "Elixir.AlterneraProxy.Repo",
+  "repo": "Elixir.Alternera.Repo",
   "schema": null,
   "table": "assistant_context_overrides",
   "temporal": null

@@ -1,10 +1,10 @@
-# Working Docker Compose setup for AlterneraProxy
+# Working Docker Compose setup for Alternera
 # This runs both PostgreSQL and the Elixir app in containers
 
 services:
   postgres:
     image: postgres:18-alpine
-    container_name: alternera_proxy_postgres
+    container_name: alternera_postgres
     # 500: a dev server, a playground instance on its own database and a test
     # run (four BEAMs under `mix test.parallel`) share this server, and 200 ran
     # out with all three up (2026-10-16: 84 dev + 44 playground + 37 test +
@@ -13,7 +13,10 @@ services:
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: alternera_proxy_dev
+      # Only read when the volume is first created: a volume made before the
+      # rename to "Alternera" holds alternera_proxy_dev instead (rename:keep).
+      # Rename it once with PSQL="docker exec -i alternera_postgres psql" scripts/rename_dev_databases.sh
+      POSTGRES_DB: alternera_dev
       # NO PGDATA override on purpose. The cluster sits at the image default,
       # /var/lib/postgresql/18/docker, which is INSIDE the single volume below.
       # Overriding PGDATA to a subpath is what created the mess this replaced:
@@ -49,7 +52,7 @@ services:
         USER_UID: ${USER_UID:-1000}
         USER_GID: ${USER_GID:-1000}
         DOCKER_GID: ${DOCKER_GID:-989}
-    container_name: alternera_proxy_app
+    container_name: alternera_app
     restart: unless-stopped
     # Graceful shutdown window. Docker sends SIGTERM, waits up to this long for
     # the app to exit cleanly, then SIGKILLs. Budget breakdown:
@@ -57,7 +60,7 @@ services:
     #   - Bandit HTTP server drain (port 4000): up to 5s
     #   - Proxy connection drain (port 8888): up to shutdown_drain_seconds + 3s
     #   - Other OTP children: ~2s
-    # If you raise ALTERNERA_PROXY_SHUTDOWN_DRAIN_SECONDS, raise this too.
+    # If you raise ALTERNERA_SHUTDOWN_DRAIN_SECONDS, raise this too.
     stop_grace_period: 30s
     depends_on:
       postgres:
@@ -80,12 +83,12 @@ services:
       MIX_ENV: dev
       # Database configuration - localhost since we use host networking
       # The postgres container exposes port 5432 on the host
-      DATABASE_URL: ecto://postgres:postgres@127.0.0.1:5432/alternera_proxy_dev
+      DATABASE_URL: ecto://postgres:postgres@127.0.0.1:5432/alternera_dev
       DB_HOST: 127.0.0.1
       DB_PORT: 5432
       DB_USER: postgres
       DB_PASSWORD: postgres
-      DB_NAME: alternera_proxy_dev
+      DB_NAME: alternera_dev
       # Phoenix configuration
       PHX_HOST: localhost
       PORT: 4000
@@ -95,11 +98,11 @@ services:
       #   nudge + HTTP/2 GOAWAY / WebSocket Close drain. Tune upward if you
       #   serve large uploads, long-polling, or SSE. If you raise this,
       #   raise `stop_grace_period` above by the same amount.
-      ALTERNERA_PROXY_SHUTDOWN_DRAIN_SECONDS: "10"
+      ALTERNERA_SHUTDOWN_DRAIN_SECONDS: "10"
       # Docker-outside-of-Docker: the host path this checkout lives at, so
       # containers this app spawns via the host daemon (conformance suites)
       # can bind-mount files this process wrote under /app. See
-      # AlterneraProxy.Conformance.docker_mount_path/1.
+      # Alternera.Conformance.docker_mount_path/1.
       HOST_PROJECT_DIR: ${PWD}
     volumes:
       # Mount source code for hot reload

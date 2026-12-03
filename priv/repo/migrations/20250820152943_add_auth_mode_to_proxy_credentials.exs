@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddAuthModeToProxyCredentials do
+defmodule Alternera.Repo.Migrations.AddAuthModeToProxyCredentials do
   use Ecto.Migration
 
   def change do

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddMultitenancyToResources do
+defmodule Alternera.Repo.Migrations.AddMultitenancyToResources do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

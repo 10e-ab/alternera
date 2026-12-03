@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.ValidateApiContractTest do
+defmodule Alternera.Plugins.ValidateApiContractTest do
   @moduledoc """
   The Validate API definition step keeps the plugin contract, checked with
   the SDK's own kit and no proxy around
@@ -7,11 +7,11 @@ defmodule AlterneraProxy.Plugins.ValidateApiContractTest do
   compiles.
   """
   use ExUnit.Case, async: true
-  use AlterneraProxy.Plugin.Test.Contract
+  use Alternera.Plugin.Test.Contract
 
-  alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugin.Test, as: PluginTest
-  alias AlterneraProxy.Plugins.ValidateApi
+  alias Alternera.Plugin.Location
+  alias Alternera.Plugin.Test, as: PluginTest
+  alias Alternera.Plugins.ValidateApi
 
   @order %{
     "$schema" => "https://json-schema.org/draft/2020-12/schema",

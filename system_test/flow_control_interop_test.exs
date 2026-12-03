@@ -1,6 +1,6 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Load protocol helpers
 Code.require_file("system_test/support/protocol_assertion.ex")
@@ -8,7 +8,7 @@ Code.require_file("system_test/support/protocol_assertion.ex")
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.FlowControlInteropTest do
+defmodule Alternera.SystemTest.FlowControlInteropTest do
   @moduledoc """
   System tests for flow control interoperability between HTTP/1.1 and HTTP/2.
 
@@ -48,8 +48,8 @@ defmodule AlterneraProxy.SystemTest.FlowControlInteropTest do
   # which doesn't hold on byte-faithful capture (FR-007/FR-009).
   # Tests stay tagged until either bridging lands or they're rewritten
   # for streaming semantics.
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.{ProtocolAssertion, SystemTestHelper}
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.{ProtocolAssertion, SystemTestHelper}
   setup_all do
     case SystemTestHelper.ResourceTracker.start_link() do
       {:ok, _pid} -> :ok

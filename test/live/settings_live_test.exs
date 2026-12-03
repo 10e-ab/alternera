@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.SettingsLiveTest do
+defmodule AlterneraWeb.SettingsLiveTest do
   @moduledoc """
   Tests for the Settings LiveView.
   Tests user preferences and tenant configuration management.
@@ -7,11 +7,11 @@ defmodule AlterneraProxyWeb.SettingsLiveTest do
   from what was expected in the test specifications.
   """
 
-  use AlterneraProxyWeb.ConnCase, async: true
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
-  import AlterneraProxy.TestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.SSL.TenantCertificate
+  alias Alternera.SSL.TenantCertificate
 
   setup do
     unique_id = System.unique_integer([:positive])
@@ -91,7 +91,7 @@ defmodule AlterneraProxyWeb.SettingsLiveTest do
 
       # Verify user was updated
       updated_user =
-        AlterneraProxy.Accounts.User
+        Alternera.Accounts.User
         |> Ash.get!(user.id, authorize?: false)
 
       assert updated_user.timezone == "US/Eastern"
@@ -111,7 +111,7 @@ defmodule AlterneraProxyWeb.SettingsLiveTest do
       |> form("#settings-preferences-form", %{"form" => %{"auto_pause_on_expand" => "true"}})
       |> render_change()
 
-      assert Ash.get!(AlterneraProxy.Accounts.User, user.id, authorize?: false).auto_pause_on_expand
+      assert Ash.get!(Alternera.Accounts.User, user.id, authorize?: false).auto_pause_on_expand
 
       assert has_element?(view, "#settings-auto-pause-on-expand[checked]")
     end
@@ -200,7 +200,7 @@ defmodule AlterneraProxyWeb.SettingsLiveTest do
   describe "API keys tab pagination" do
     # The control used to be gated in the template on a hardcoded
     # `total_count > 10`; it is now driven by the page count the shared
-    # `AlterneraProxyWeb.Live.Shared.Pagination` helper computes.
+    # `AlterneraWeb.Live.Shared.Pagination` helper computes.
 
     test "a table that exactly fills one page renders no pagination control", %{
       conn: conn,
@@ -397,5 +397,5 @@ defmodule AlterneraProxyWeb.SettingsLiveTest do
 
   defp names_shown(html, names), do: Enum.filter(names, &String.contains?(html, &1))
 
-  # Helper functions are provided by AlterneraProxy.TestHelpers
+  # Helper functions are provided by Alternera.TestHelpers
 end

@@ -1,16 +1,16 @@
-defmodule AlterneraProxyWeb.RangeSteppingTest do
+defmodule AlterneraWeb.RangeSteppingTest do
   @moduledoc """
   The time range's ‹ › on every page that has one — see
-  `AlterneraProxyWeb.Periods`. Each steps This week back to the week before,
+  `AlterneraWeb.Periods`. Each steps This week back to the week before,
   carries it in the URL as `time_at`, and steps forward to the current week
   again. Search has its own test (`SearchPeriodRangeTest`).
   """
-  use AlterneraProxyWeb.ConnCase, async: true
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
-  import AlterneraProxy.TestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxyWeb.Periods
+  alias AlterneraWeb.Periods
 
   @tz "UTC"
 

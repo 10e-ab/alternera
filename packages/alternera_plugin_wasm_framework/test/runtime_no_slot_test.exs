@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.PluginWasmFramework.RuntimeNoSlotTest do
+defmodule Alternera.PluginWasmFramework.RuntimeNoSlotTest do
   @moduledoc """
   A call that gets no slot before its deadline ends as `:timeout`, with
   no guest time, rather than crashing (`Runtime.Wasmex`).
@@ -7,11 +7,11 @@ defmodule AlterneraProxy.PluginWasmFramework.RuntimeNoSlotTest do
   # which every other call on the node would wait behind.
   use ExUnit.Case, async: false
 
-  alias AlterneraProxy.PluginWasmFramework.Frame
-  alias AlterneraProxy.PluginWasmFramework.Modules
-  alias AlterneraProxy.PluginWasmFramework.Runtime
-  alias AlterneraProxy.PluginWasmFramework.Runtime.Wasmex, as: WasmexRuntime
-  alias AlterneraProxy.PluginWasmFramework.Slots
+  alias Alternera.PluginWasmFramework.Frame
+  alias Alternera.PluginWasmFramework.Modules
+  alias Alternera.PluginWasmFramework.Runtime
+  alias Alternera.PluginWasmFramework.Runtime.Wasmex, as: WasmexRuntime
+  alias Alternera.PluginWasmFramework.Slots
 
   @wasm_path Path.expand("fixtures/test_guest.wasm", __DIR__)
 

@@ -1,7 +1,7 @@
-defmodule AlterneraProxy.Repo.Migrations.RestrictHostPatterns do
+defmodule Alternera.Repo.Migrations.RestrictHostPatterns do
   @moduledoc """
   Rewrites every pipeline's and test's host into the restricted Host field
-  (`AlterneraProxy.HostPattern.Upgrade`): a `:port` becomes a Port
+  (`Alternera.HostPattern.Upgrade`): a `:port` becomes a Port
   condition, a regular expression spelling one host becomes that host, and
   a `host` condition moves into the Host field. A row already in that form
   is not touched.
@@ -28,7 +28,7 @@ defmodule AlterneraProxy.Repo.Migrations.RestrictHostPatterns do
 
   require Logger
 
-  alias AlterneraProxy.HostPattern.Upgrade
+  alias Alternera.HostPattern.Upgrade
 
   @chunk 500
 

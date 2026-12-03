@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.SystemTest.PipelineClient do
+defmodule Alternera.SystemTest.PipelineClient do
   @moduledoc """
   One request through either door of the proxy, for the pipeline system
   tests' door × mode × protocol matrix.
@@ -36,10 +36,10 @@ defmodule AlterneraProxy.SystemTest.PipelineClient do
   says the body did not go out whole.
   """
 
-  alias AlterneraProxy.SystemTest.BodyGen
-  alias AlterneraProxy.SystemTest.RequestHeaders
-  alias AlterneraProxy.SystemTest.ReverseSite
-  alias AlterneraProxy.SystemTest.TestIdentity
+  alias Alternera.SystemTest.BodyGen
+  alias Alternera.SystemTest.RequestHeaders
+  alias Alternera.SystemTest.ReverseSite
+  alias Alternera.SystemTest.TestIdentity
 
   @test_id_header "x-test-request-id"
   @recv_timeout 60_000

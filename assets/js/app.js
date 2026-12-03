@@ -20,7 +20,7 @@ import "phoenix_html";
 // Establish Phoenix Socket and LiveView configuration.
 import { Socket } from "phoenix";
 import { LiveSocket } from "phoenix_live_view";
-import { hooks as colocatedHooks } from "phoenix-colocated/alternera_proxy";
+import { hooks as colocatedHooks } from "phoenix-colocated/alternera";
 // The plugin packages' colocated hooks (generated: `mix alternera.plugin_assets`).
 import { pluginHooks } from "./plugin_hooks";
 import { rowLabel } from "./row_label";
@@ -108,8 +108,8 @@ window.addEventListener("error", (event) => {
 // userAgentData is the modern API (Chromium 90+); navigator.platform is the deprecated
 // fallback for Firefox/Safari. Both return "MacIntel" on Apple Silicon, so the broad
 // .includes("MAC") check is intentional.
-window.AlterneraProxy = window.AlterneraProxy || {};
-window.AlterneraProxy.isMac = (navigator.userAgentData?.platform || navigator.platform).toUpperCase().includes("MAC");
+window.Alternera = window.Alternera || {};
+window.Alternera.isMac = (navigator.userAgentData?.platform || navigator.platform).toUpperCase().includes("MAC");
 
 // Register commandPalette as an Alpine component via the alpine:init event,
 // which Alpine fires before starting — immune to loading-order changes.
@@ -1284,7 +1284,7 @@ const NotificationHook = {
     // grows, as live-editing changes do); `persist` keeps it until it is
     // dismissed, by its ✕ or by "notification-dismiss" {id}; `action`
     // {label, selector} adds a button that scrolls to an element of the
-    // page and flashes it (AlterneraProxyWeb.EditingFeedback).
+    // page and flashes it (AlterneraWeb.EditingFeedback).
     this.handleEvent("notification", (payload) => {
       if (typeof payload.message === "string") notePushedToast(payload.message);
       this.showNotification(payload.type, payload.message, payload.persist === true, payload.link, payload.link_text, payload.duration, payload.id, payload.action);
@@ -2373,7 +2373,7 @@ topbar.config({
   },
   shadowColor: "rgba(0, 0, 0, .3)",
 });
-// The "new version" strip's Reload — see AlterneraProxyWeb.StaticVersion.
+// The "new version" strip's Reload — see AlterneraWeb.StaticVersion.
 window.addEventListener("rp:reload", () => window.location.reload());
 window.addEventListener("phx:page-loading-start", (_info) => topbar.show(300));
 window.addEventListener("phx:page-loading-stop", (_info) => topbar.hide());

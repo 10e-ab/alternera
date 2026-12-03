@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.SynchronizedStoreKind do
+defmodule Alternera.Repo.Migrations.SynchronizedStoreKind do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

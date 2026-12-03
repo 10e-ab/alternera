@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.CheckGenerated do
+defmodule Alternera.Repo.Migrations.CheckGenerated do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.JsonApiEndpointsTest do
+defmodule Alternera.SystemTest.JsonApiEndpointsTest do
   @moduledoc """
   System tests for all JSON:API endpoints.
 
@@ -25,13 +25,13 @@ defmodule AlterneraProxy.SystemTest.JsonApiEndpointsTest do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.SystemTestHelper
 
   @phoenix_port String.to_integer(System.get_env("PHOENIX_PORT", "4000"))
   @base_url "http://localhost:#{@phoenix_port}"
 
   # Scenarios are off by default (`SCENARIOS_ENABLED`, see
-  # `AlterneraProxy.Features`): while the flag is off the JSON:API scenario
+  # `Alternera.Features`): while the flag is off the JSON:API scenario
   # routes are unreachable and answer 404. Export SCENARIOS_ENABLED=true for
   # the test run when the server under test has it on.
   @scenarios_enabled System.get_env("SCENARIOS_ENABLED") == "true"

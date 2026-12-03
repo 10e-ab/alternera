@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.MemoryQueuePlugin do
+defmodule Alternera.MemoryQueuePlugin do
   @moduledoc """
   A plugin that offers only a message source, `Plugin.Test.MemorySource`,
   for the tests of source triggers. It is not installed:
@@ -11,5 +11,5 @@ defmodule AlterneraProxy.MemoryQueuePlugin do
   def __plugin__, do: %{id: "memory_queue", name: "Memory queue"}
 
   @doc false
-  def source, do: AlterneraProxy.Plugin.Test.MemorySource
+  def source, do: Alternera.Plugin.Test.MemorySource
 end

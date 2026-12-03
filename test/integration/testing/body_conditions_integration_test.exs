@@ -1,11 +1,11 @@
-defmodule AlterneraProxy.Integration.Testing.BodyConditionsIntegrationTest do
-  use AlterneraProxy.DataCase, async: true
+defmodule Alternera.Integration.Testing.BodyConditionsIntegrationTest do
+  use Alternera.DataCase, async: true
 
-  import AlterneraProxy.TestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.Accounts.UserTenantMembership
-  alias AlterneraProxy.Testing
-  alias AlterneraProxy.Testing.TestMatcher
+  alias Alternera.Accounts.UserTenantMembership
+  alias Alternera.Testing
+  alias Alternera.Testing.TestMatcher
 
   setup do
     # Create test tenant and user using helpers

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddApiExamplePosition do
+defmodule Alternera.Repo.Migrations.AddApiExamplePosition do
   @moduledoc """
   Adds `position` to the API examples, the order of an operation's examples
   set by hand, and gives the stored ones the order they had (by key).

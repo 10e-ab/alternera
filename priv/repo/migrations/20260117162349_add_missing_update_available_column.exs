@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddMissingUpdateAvailableColumn do
+defmodule Alternera.Repo.Migrations.AddMissingUpdateAvailableColumn do
   use Ecto.Migration
 
   def change do

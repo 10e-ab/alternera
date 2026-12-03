@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.ProxyMonitorValidationTest do
+defmodule AlterneraWeb.ProxyMonitorValidationTest do
   @moduledoc """
   Tests for filter validation across all proxy monitor tabs.
 
@@ -10,9 +10,9 @@ defmodule AlterneraProxyWeb.ProxyMonitorValidationTest do
   - Errors clear when valid values are entered
   """
 
-  use AlterneraProxyWeb.ConnCase, async: true
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
-  import AlterneraProxy.TestHelpers
+  import Alternera.TestHelpers
 
   setup do
     tenant = create_tenant()

@@ -6,7 +6,7 @@
 # from the proxy over distribution, once per interval, for exactly the length
 # of the measured phase.
 #
-# Each sample is one RPC to `AlterneraProxy.Testing.LoadTestProbe.snapshot/1`.
+# Each sample is one RPC to `Alternera.Testing.LoadTestProbe.snapshot/1`.
 # When the node is unreachable, or runs a build that predates the probe, the
 # sampler reports itself unavailable once and every call becomes a no-op: a
 # load test never fails because it could not be observed.
@@ -26,7 +26,7 @@
 # reductions per request leave such work out says so and says how much.
 
 defmodule LoadTest.ProxySampler do
-  @probe AlterneraProxy.Testing.LoadTestProbe
+  @probe Alternera.Testing.LoadTestProbe
   @rpc_timeout_ms 5_000
   @default_interval_ms 250
   @mib 1_048_576

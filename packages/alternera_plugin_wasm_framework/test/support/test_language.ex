@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.PluginWasmFramework.TestLanguage do
+defmodule Alternera.PluginWasmFramework.TestLanguage do
   @moduledoc """
   A language plugin over the package's test guest (`test/guest/test_guest.c`,
   built into `test/fixtures/test_guest.wasm`), for the package's own tests
@@ -6,7 +6,7 @@ defmodule AlterneraProxy.PluginWasmFramework.TestLanguage do
   "source" picks one fixed behaviour instead of being a program.
   """
 
-  use AlterneraProxy.Plugin,
+  use Alternera.Plugin,
     id: "wasm_framework_test_language",
     directional: true,
     stoppable: true,
@@ -16,10 +16,10 @@ defmodule AlterneraProxy.PluginWasmFramework.TestLanguage do
     description: "A language step over the framework's test guest, for its tests.",
     feature: nil
 
-  @behaviour AlterneraProxy.Plugin.Provisional.Analysis
-  @behaviour AlterneraProxy.Plugin.Provisional.Editing
+  @behaviour Alternera.Plugin.Provisional.Analysis
+  @behaviour Alternera.Plugin.Provisional.Editing
 
-  alias AlterneraProxy.PluginWasmFramework.Language
+  alias Alternera.PluginWasmFramework.Language
 
   @language %Language{
     plugin: __MODULE__,
@@ -27,8 +27,8 @@ defmodule AlterneraProxy.PluginWasmFramework.TestLanguage do
     module_path: Path.expand("../fixtures/test_guest.wasm", __DIR__),
     editor_mode: "plain",
     starter: %{request: "body request", response: "body response"},
-    editor: AlterneraProxy.PluginWasmFramework.TestLanguage.Editor,
-    help: &AlterneraProxy.PluginWasmFramework.TestLanguage.Editor.help/1,
+    editor: Alternera.PluginWasmFramework.TestLanguage.Editor,
+    help: &Alternera.PluginWasmFramework.TestLanguage.Editor.help/1,
     format_worker: "/assets/js/js_format_worker.js"
   }
 
@@ -62,21 +62,21 @@ defmodule AlterneraProxy.PluginWasmFramework.TestLanguage do
   @impl true
   def raises(settings), do: Language.raises(@language, settings)
 
-  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  @impl Alternera.Plugin.Provisional.Analysis
   def produces_response?(settings), do: Language.produces_response?(settings)
 
-  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  @impl Alternera.Plugin.Provisional.Analysis
   def pipelines_called(settings), do: Language.pipelines_called(settings)
 
-  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  @impl Alternera.Plugin.Provisional.Analysis
   def tenant_vars_unseen?(settings), do: Language.tenant_vars_unseen?(settings)
 
-  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  @impl Alternera.Plugin.Provisional.Analysis
   def own_heap?, do: true
 
-  @impl AlterneraProxy.Plugin.Provisional.Editing
+  @impl Alternera.Plugin.Provisional.Editing
   def initial_settings(side), do: Language.initial_settings(@language, side)
 
-  @impl AlterneraProxy.Plugin.Provisional.Editing
+  @impl Alternera.Plugin.Provisional.Editing
   def configuration_toggle?, do: true
 end

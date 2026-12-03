@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.LicenseFixtures do
+defmodule Alternera.LicenseFixtures do
   @moduledoc """
   Signs licence keys with a throwaway Ed25519 pair for tests. Nothing here
   can produce a key the production public key accepts.
@@ -45,12 +45,12 @@ defmodule AlterneraProxy.LicenseFixtures do
   """
   def load(token, public_key) do
     pause_loader()
-    Application.put_env(:alternera_proxy, :licensing_public_key, public_key)
-    AlterneraProxy.Licensing.activate(token)
+    Application.put_env(:alternera, :licensing_public_key, public_key)
+    Alternera.Licensing.activate(token)
 
     ExUnit.Callbacks.on_exit(fn ->
-      Application.delete_env(:alternera_proxy, :licensing_public_key)
-      AlterneraProxy.Licensing.activate(nil)
+      Application.delete_env(:alternera, :licensing_public_key)
+      Alternera.Licensing.activate(nil)
     end)
 
     :ok
@@ -72,7 +72,7 @@ defmodule AlterneraProxy.LicenseFixtures do
   # that just ended) has exited dies, and its supervisor starts a new one:
   # the suspend then exits with it, so it is tried again on the new one.
   def pause_loader(attempts \\ 5) do
-    case Process.whereis(AlterneraProxy.Licensing.Loader) do
+    case Process.whereis(Alternera.Licensing.Loader) do
       nil ->
         :ok
 

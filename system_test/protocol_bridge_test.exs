@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.ProtocolBridgeTest do
+defmodule Alternera.SystemTest.ProtocolBridgeTest do
   @moduledoc """
   System tests for outbound protocol restrictions and bridge policy enforcement.
 
@@ -25,8 +25,8 @@ defmodule AlterneraProxy.SystemTest.ProtocolBridgeTest do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.SystemTestHelper
 
   @all_inbound [:http1, :https1, :h2c, :h2, :ws, :wss]
   @all_outbound [:http1, :https1, :h2c, :h2]

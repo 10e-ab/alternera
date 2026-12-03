@@ -1,6 +1,6 @@
 # Storage Configuration
 
-AlterneraProxy allows you to configure where certificates, large request/response bodies and MCP exports are stored. By default, these are stored under the `priv` directory, but you can customize the locations for production deployments.
+Alternera allows you to configure where certificates, large request/response bodies and MCP exports are stored. By default, these are stored under the `priv` directory, but you can customize the locations for production deployments.
 
 ## Configuration Options
 
@@ -11,23 +11,23 @@ Storage paths can be configured in two ways:
 In your `config/config.exs` or `config/runtime.exs`:
 
 ```elixir
-config :alternera_proxy,
+config :alternera,
   storage_paths: [
     # Reverse-proxy server certificates and keys are materialised under
     # <ssl_certs_dir>/reverse. Keep it inside the SSL base directory.
-    ssl_certs_dir: "/var/lib/alternera_proxy/ssl/certs",
+    ssl_certs_dir: "/var/lib/alternera/ssl/certs",
 
     # SSL base directory anchor. Only its DIRECTORY is used: tenant CAs,
     # per-tenant leaf certificates and the endpoint certificate are all
     # materialised under Path.dirname(ca_cert_file). No file is written at
     # this path itself.
-    ca_cert_file: "/var/lib/alternera_proxy/ssl/ca-cert.pem",
+    ca_cert_file: "/var/lib/alternera/ssl/ca-cert.pem",
 
     # Directory for storing large request/response bodies
-    body_storage_dir: "/var/lib/alternera_proxy/body_storage",
+    body_storage_dir: "/var/lib/alternera/body_storage",
 
     # Root for MCP `save_to_file` exports (client paths are resolved inside it)
-    mcp_export_dir: "/var/lib/alternera_proxy/mcp_exports"
+    mcp_export_dir: "/var/lib/alternera/mcp_exports"
   ]
 ```
 
@@ -44,10 +44,10 @@ There is no CA serial file: leaf certificates get a random 128-bit serial.
 
 Example:
 ```bash
-export SSL_CERTS_DIR="/data/alternera_proxy/ssl/certs"
-export CA_CERT_FILE="/data/alternera_proxy/ssl/ca-cert.pem"
-export BODY_STORAGE_DIR="/data/alternera_proxy/bodies"
-export MCP_EXPORT_DIR="/data/alternera_proxy/mcp_exports"
+export SSL_CERTS_DIR="/data/alternera/ssl/certs"
+export CA_CERT_FILE="/data/alternera/ssl/ca-cert.pem"
+export BODY_STORAGE_DIR="/data/alternera/bodies"
+export MCP_EXPORT_DIR="/data/alternera/mcp_exports"
 ```
 
 ## Default Paths
@@ -86,7 +86,7 @@ If not configured, the following defaults are used:
 ### Body Storage Directory
 - Must be writable by the application
 - Stores request/response bodies larger than the inline threshold
-  (`ALTERNERA_PROXY_BODY_INLINE_THRESHOLD_BYTES`, default 64 KiB) when the
+  (`ALTERNERA_BODY_INLINE_THRESHOLD_BYTES`, default 64 KiB) when the
   domain is listed in the tenant's large-payload file storage setting;
   otherwise the stored body is truncated at the threshold
 - Recorded traffic is organized by tenant and date:
@@ -114,8 +114,8 @@ For production deployments:
 5. **Docker/Kubernetes**: Mount volumes for storage directories to persist data across container restarts. The paths on the right are whatever the configuration above names:
    ```yaml
    volumes:
-     - /host/path/ssl:/var/lib/alternera_proxy/ssl
-     - /host/path/bodies:/var/lib/alternera_proxy/body_storage
+     - /host/path/ssl:/var/lib/alternera/ssl
+     - /host/path/bodies:/var/lib/alternera/body_storage
    ```
 
 ## Migration from Default Paths
@@ -137,13 +137,13 @@ stored as files have to be uploaded again.
 Example:
 ```bash
 # Stop the application
-systemctl stop alternera_proxy
+systemctl stop alternera
 
 # Copy existing data
-cp -r priv/ssl /var/lib/alternera_proxy/
-cp -r priv/body_storage /var/lib/alternera_proxy/
+cp -r priv/ssl /var/lib/alternera/
+cp -r priv/body_storage /var/lib/alternera/
 
 # Update configuration (see above)
 # Restart the application
-systemctl start alternera_proxy
+systemctl start alternera
 ```

@@ -162,7 +162,7 @@
     "global": true,
     "strategy": "attribute"
   },
-  "repo": "Elixir.AlterneraProxy.Repo",
+  "repo": "Elixir.Alternera.Repo",
   "schema": null,
   "table": "proxy_ip_addresses"
 }

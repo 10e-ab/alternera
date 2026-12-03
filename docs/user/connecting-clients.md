@@ -66,7 +66,7 @@ The JVM does not use the OS trust store; import the CA into the JDK's
 
 ```bash
 keytool -importcert -trustcacerts -keystore "$JAVA_HOME/lib/security/cacerts" \
-  -storepass changeit -alias AlterneraProxy-CA -file Acme-CA.pem -noprompt
+  -storepass changeit -alias Alternera-CA -file Acme-CA.pem -noprompt
 ```
 
 Maven reads `~/.m2/settings.xml` instead of the system properties: add a
@@ -172,11 +172,11 @@ the connection's first request. Selecting the certificate method under
 **All** is how to require TLS to the proxy for a user.
 
 A request no method admits gets `407 Proxy Authentication Required` with
-`Proxy-Authenticate: Basic realm="AlterneraProxy"`, and the connection
+`Proxy-Authenticate: Basic realm="Alternera"`, and the connection
 is closed. After 10 failures from one address the proxy answers
 `429 Too Many Requests` for 60 seconds before looking at credentials at
-all (`ALTERNERA_PROXY_FAILED_AUTH_MAX_ATTEMPTS`,
-`ALTERNERA_PROXY_FAILED_AUTH_BLOCK_DURATION_MS`); a refused certificate
+all (`ALTERNERA_FAILED_AUTH_MAX_ATTEMPTS`,
+`ALTERNERA_FAILED_AUTH_BLOCK_DURATION_MS`); a refused certificate
 counts as a failure. A request the proxy could not check, because its
 database did not answer, gets the same 407 but does not count, so a
 database outage does not block clients once it is over.
@@ -228,7 +228,7 @@ operator either provides one (`SECURE_INGRESS_CERTFILE` and
 a self-signed one on first boot for the host names in
 `SECURE_INGRESS_HOSTNAMES` (`localhost` by default). Any signed-in user
 can download a generated certificate from
-`/api/certificates/endpoint/download` as `alternera-proxy-endpoint.pem`;
+`/api/certificates/endpoint/download` as `alternera-endpoint.pem`;
 with an operator-supplied file there is nothing to download, so use the
 file you configured. A generated certificate is valid for 365 days and
 renews itself in its last 30 days with the same key pair: a client that
@@ -236,7 +236,7 @@ pins the public key (`curl --pinnedpubkey`) keeps working, while one
 that trusts the certificate file, as below, has to download it again.
 
 ```bash
-curl -x https://localhost:8888 --proxy-cacert alternera-proxy-endpoint.pem \
+curl -x https://localhost:8888 --proxy-cacert alternera-endpoint.pem \
   --proxy-user 'proxy_user_0123456789abcdef:secret' \
   --cacert Acme-CA.pem https://example.com/
 ```
@@ -303,7 +303,7 @@ See [access certificates](members-and-proxy-users.md#access-certificates).
    Rejected** (`proxy_client_cert_rejected`).
 
 ```bash
-curl -x https://localhost:8888 --proxy-cacert alternera-proxy-endpoint.pem \
+curl -x https://localhost:8888 --proxy-cacert alternera-endpoint.pem \
   --proxy-cert client.pem --proxy-key client.key \
   --cacert Acme-CA.pem https://example.com/
 ```
@@ -316,7 +316,7 @@ names) are stripped before a request goes upstream, so a client's
 `Connection: close` closes only its own connection to the proxy, never
 the proxy's pooled connection to the server. The monitor still shows
 them as the client sent them. Nothing is added on the forward path. The
-one header the proxy keeps to itself is `Alternera-Proxy-Depth`, which
+one header the proxy keeps to itself is `Alternera-Depth`, which
 counts how deep a pipeline's Request and Call steps have nested; it is
 read at the door and never reaches the upstream.
 

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Resource.Repo.Migrations.VatCodeActive do
+defmodule Alternera.Resource.Repo.Migrations.VatCodeActive do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

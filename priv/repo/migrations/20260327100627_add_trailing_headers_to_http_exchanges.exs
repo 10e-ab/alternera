@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddTrailingHeadersToHttpExchanges do
+defmodule Alternera.Repo.Migrations.AddTrailingHeadersToHttpExchanges do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

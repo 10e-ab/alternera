@@ -23,7 +23,7 @@
 {:ok, _} = Application.ensure_all_started(:req)
 {:ok, _} = Application.ensure_all_started(:bandit)
 
-alias AlterneraProxy.Conformance.{Fixtures, OkUpstream}
+alias Alternera.Conformance.{Fixtures, OkUpstream}
 
 log = &IO.puts/1
 key = File.read!(".system_test_api_key") |> String.trim()

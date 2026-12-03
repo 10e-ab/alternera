@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.HTTP1InboundTest do
+defmodule Alternera.SystemTest.HTTP1InboundTest do
   @moduledoc """
   System tests for inbound HTTP/1.1 protocol support.
   Tests HTTP/1.1 client connections to the proxy (client -> proxy).
@@ -19,8 +19,8 @@ defmodule AlterneraProxy.SystemTest.HTTP1InboundTest do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.SystemTestHelper
 
   setup_all do
     # Start the resource tracker

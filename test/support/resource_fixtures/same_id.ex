@@ -1,6 +1,6 @@
-defmodule AlterneraProxy.ResourceFixtures.SameId do
+defmodule Alternera.ResourceFixtures.SameId do
   @moduledoc "A resource package whose id the finance package holds (registry tests)."
-  use AlterneraProxy.Resource.Domain, id: "finance"
+  use Alternera.Resource.Domain, id: "finance"
 
   resources do
   end

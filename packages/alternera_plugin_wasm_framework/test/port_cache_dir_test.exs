@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.PluginWasmFramework.PortCacheDirTest do
+defmodule Alternera.PluginWasmFramework.PortCacheDirTest do
   @moduledoc """
   The port runtime's cache directory (`Compiler.make_dir_in/1`): made
   fresh with mode 0700, and the stale directories of earlier nodes
@@ -6,7 +6,7 @@ defmodule AlterneraProxy.PluginWasmFramework.PortCacheDirTest do
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.PluginWasmFramework.Runtime.Port.Compiler
+  alias Alternera.PluginWasmFramework.Runtime.Port.Compiler
 
   @moduletag :tmp_dir
 

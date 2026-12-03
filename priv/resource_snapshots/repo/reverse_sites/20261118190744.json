@@ -466,7 +466,7 @@
     "global": false,
     "strategy": "attribute"
   },
-  "repo": "Elixir.AlterneraProxy.Repo",
+  "repo": "Elixir.Alternera.Repo",
   "schema": null,
   "table": "reverse_sites",
   "temporal": null

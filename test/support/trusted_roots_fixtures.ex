@@ -1,11 +1,11 @@
-defmodule AlterneraProxy.SSL.TrustedRootsFixtures do
+defmodule Alternera.SSL.TrustedRootsFixtures do
   @moduledoc """
   Sample roots for the trust store's tests, read from the CA bundle the
   `castore` dependency ships, and Mozilla's list of removed roots built from
-  them (`AlterneraProxy.SSL.MozillaRemovedRoots.t()`).
+  them (`Alternera.SSL.MozillaRemovedRoots.t()`).
   """
 
-  alias AlterneraProxy.SSL.RootCertificate
+  alias Alternera.SSL.RootCertificate
 
   @doc "Real root certificates, each described as the store describes it, with its DER."
   def sample_roots do

@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.PipelineBodyStreamingTest do
+defmodule Alternera.SystemTest.PipelineBodyStreamingTest do
   @moduledoc """
   Body steps that stream instead of holding (spec 047, T064: B-24…B-27),
   in every door × evaluation mode × HTTP/1.1, h2c and HTTP/2:
@@ -40,18 +40,18 @@ defmodule AlterneraProxy.SystemTest.PipelineBodyStreamingTest do
   Run with: ./system_test/run_system_test.sh system_test/pipeline_body_streaming_test.exs
   """
 
-  alias AlterneraProxy.SystemTest.PipelineMatrix
+  alias Alternera.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1, :h2c, :http2])
 
-  alias AlterneraProxy.SystemTest.BodyGen
-  alias AlterneraProxy.SystemTest.PipelineClient
-  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias AlterneraProxy.SystemTest.PipelineUpstream
-  alias AlterneraProxy.SystemTest.ProxyProbe
-  alias AlterneraProxy.SystemTest.TestIdentity
+  alias Alternera.SystemTest.BodyGen
+  alias Alternera.SystemTest.PipelineClient
+  alias Alternera.SystemTest.PipelineScenarioHelper, as: H
+  alias Alternera.SystemTest.PipelineUpstream
+  alias Alternera.SystemTest.ProxyProbe
+  alias Alternera.SystemTest.TestIdentity
 
   @moduletag :system_test
 
@@ -60,7 +60,7 @@ defmodule AlterneraProxy.SystemTest.PipelineBodyStreamingTest do
   # Map is installed only with the proxy's `:experimental_plugins` on.
   @map_skip (case ProxyProbe.available?() do
                :ok ->
-                 if ProxyProbe.call!(AlterneraProxy.Pipelines.PluginRegistry, :fetch, ["map"]) == :error,
+                 if ProxyProbe.call!(Alternera.Pipelines.PluginRegistry, :fetch, ["map"]) == :error,
                    do: "the Map plugin is not installed on the proxy (experimental_plugins off)"
 
                {:skip, reason} ->

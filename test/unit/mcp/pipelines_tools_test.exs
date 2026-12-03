@@ -1,17 +1,17 @@
-defmodule AlterneraProxy.Mcp.PipelinesToolsTest do
+defmodule Alternera.Mcp.PipelinesToolsTest do
   @moduledoc """
   Pipelines replaced routing rules without a compatibility layer, so the MCP
   surface carries only the new tool names, `create_pipeline` and
   `update_pipeline` take the sections, `on_error` and `deadline_ms`, and the
   create description names every installed plugin.
   """
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
 
-  alias AlterneraProxy.Mcp.PipelineGuide
-  alias AlterneraProxy.Mcp.PipelinesTools
-  alias AlterneraProxy.Pipelines.StepKinds
-  alias AlterneraProxy.Settings.Defaults
-  alias AlterneraProxy.TestHelpers
+  alias Alternera.Mcp.PipelineGuide
+  alias Alternera.Mcp.PipelinesTools
+  alias Alternera.Pipelines.StepKinds
+  alias Alternera.Settings.Defaults
+  alias Alternera.TestHelpers
 
   @new ~w(
     list_pipelines get_pipeline create_pipeline update_pipeline delete_pipeline
@@ -27,7 +27,7 @@ defmodule AlterneraProxy.Mcp.PipelinesToolsTest do
     set_active_rule_version deactivate_rules get_compilation_status
   )a
 
-  defp tool_names, do: AlterneraProxy.Mcp |> AshAi.Info.tools() |> Enum.map(& &1.name)
+  defp tool_names, do: Alternera.Mcp |> AshAi.Info.tools() |> Enum.map(& &1.name)
 
   defp run(action, args, tenant) do
     actor = TestHelpers.member_with_key(tenant, :tenant_admin)
@@ -342,7 +342,7 @@ defmodule AlterneraProxy.Mcp.PipelinesToolsTest do
              run(:update_pipeline, %{pipeline_id: id, priority: 50}, tenant)
 
     {:ok, stored} =
-      Ash.get(AlterneraProxy.Pipelines.Pipeline, id, authorize?: false, tenant: tenant.id)
+      Ash.get(Alternera.Pipelines.Pipeline, id, authorize?: false, tenant: tenant.id)
 
     assert stored.labels == %{"team" => "search", "env" => "staging"}
   end
@@ -357,7 +357,7 @@ defmodule AlterneraProxy.Mcp.PipelinesToolsTest do
     {:ok, _} = run(:update_pipeline, %{pipeline_id: id, priority: 42}, tenant)
 
     version_tool = fn action, args ->
-      AlterneraProxy.Mcp.VersionTools
+      Alternera.Mcp.VersionTools
       |> Ash.ActionInput.for_action(action, args, actor: actor, tenant: tenant.id)
       |> Ash.run_action()
     end
@@ -393,7 +393,7 @@ defmodule AlterneraProxy.Mcp.PipelinesToolsTest do
     value = if tenant.pipeline_executions_retention == min, do: min + 1, else: min
 
     assert {:ok, _} =
-             AlterneraProxy.Mcp.SettingsTools
+             Alternera.Mcp.SettingsTools
              |> Ash.ActionInput.for_action(
                :update_tenant_retention,
                %{pipeline_executions_retention: value},
@@ -402,13 +402,13 @@ defmodule AlterneraProxy.Mcp.PipelinesToolsTest do
              )
              |> Ash.run_action()
 
-    {:ok, stored} = Ash.get(AlterneraProxy.Accounts.Tenant, tenant.id, authorize?: false)
+    {:ok, stored} = Ash.get(Alternera.Accounts.Tenant, tenant.id, authorize?: false)
     assert stored.pipeline_executions_retention == value
   end
 
   describe "create_pipeline_from_exchange" do
     defp exchange!(tenant) do
-      AlterneraProxy.Proxy.HttpExchange
+      Alternera.Proxy.HttpExchange
       |> Ash.Changeset.for_create(:create, %{
         tenant_id: tenant.id,
         method: "GET",
@@ -439,7 +439,7 @@ defmodule AlterneraProxy.Mcp.PipelinesToolsTest do
       assert created.on_error == []
 
       {:ok, stored} =
-        Ash.get(AlterneraProxy.Pipelines.Pipeline, created.id,
+        Ash.get(Alternera.Pipelines.Pipeline, created.id,
           authorize?: false,
           tenant: tenant.id
         )

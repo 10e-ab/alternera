@@ -1,6 +1,6 @@
-defmodule AlterneraProxy.ResourceFixtures.GadgetScreen do
-  @moduledoc "The custom screen of `AlterneraProxy.ResourceFixtures.Gadget` (Resources UI tests)."
-  use AlterneraProxy.Resource.UI, :surface
+defmodule Alternera.ResourceFixtures.GadgetScreen do
+  @moduledoc "The custom screen of `Alternera.ResourceFixtures.Gadget` (Resources UI tests)."
+  use Alternera.Resource.UI, :surface
 
   @impl true
   def render(assigns) do

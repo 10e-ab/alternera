@@ -627,7 +627,7 @@ follows is `review_removed/3` (`POST /trusted-roots/review`,
 through `PATCH /tenants/:tenant_id/trusted-roots/options` or the
 `set_tenant_trust_options` tool.
 
-The SMTP connection (`AlterneraProxy.Email`) does not use the trust store;
+The SMTP connection (`Alternera.Email`) does not use the trust store;
 it verifies against the operating system's roots.
 
 `:ssl.connect` answers an option it refuses with the option's value

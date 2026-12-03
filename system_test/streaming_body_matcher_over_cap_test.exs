@@ -1,11 +1,11 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
 Code.require_file("system_test/support/remote_telemetry.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.StreamingBodyMatcherOverCapTest do
+defmodule Alternera.SystemTest.StreamingBodyMatcherOverCapTest do
   @moduledoc """
   T022 — Acceptance Scenario 8b (spec § 023-streaming-proxy).
 
@@ -25,11 +25,11 @@ defmodule AlterneraProxy.SystemTest.StreamingBodyMatcherOverCapTest do
   @moduletag :system_test
   @moduletag :streaming
 
-  alias AlterneraProxy.Proxy.HttpExchange
-  alias AlterneraProxy.SystemTest.RemoteTelemetry
-  alias AlterneraProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
-  alias AlterneraProxy.SystemTest.SystemTestHelper
-  alias AlterneraProxy.SystemTest.TrafficBound
+  alias Alternera.Proxy.HttpExchange
+  alias Alternera.SystemTest.RemoteTelemetry
+  alias Alternera.SystemTest.StreamingRawUpstreamHelper, as: BF
+  alias Alternera.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.TrafficBound
 
   @tenant_id BF.system_test_tenant_id()
   # 5 MB JSON: a single key whose value is a large filler string. JSON-valid
@@ -98,8 +98,8 @@ defmodule AlterneraProxy.SystemTest.StreamingBodyMatcherOverCapTest do
     RemoteTelemetry.attach(
       handler_id,
       [
-        [:alternera_proxy, :streaming, :body_inspection, :skipped],
-        [:alternera_proxy, :streaming, :body_inspection, :buffered]
+        [:alternera, :streaming, :body_inspection, :skipped],
+        [:alternera, :streaming, :body_inspection, :buffered]
       ]
     )
 
@@ -156,12 +156,12 @@ defmodule AlterneraProxy.SystemTest.StreamingBodyMatcherOverCapTest do
 
     skipped =
       Enum.filter(events, fn
-        {[:alternera_proxy, :streaming, :body_inspection, :skipped], _, _} -> true
+        {[:alternera, :streaming, :body_inspection, :skipped], _, _} -> true
         _ -> false
       end)
 
     assert skipped != [],
-           "Expected at least one [:alternera_proxy, :streaming, :body_inspection, :skipped] " <>
+           "Expected at least one [:alternera, :streaming, :body_inspection, :skipped] " <>
              "event for this exchange, got events: #{inspect(events)}"
 
     {_event, _measurements, metadata} = hd(skipped)
@@ -251,7 +251,7 @@ defmodule AlterneraProxy.SystemTest.StreamingBodyMatcherOverCapTest do
 
     inspection =
       Enum.filter(events, fn
-        {[:alternera_proxy, :streaming, :body_inspection, _], _, _} -> true
+        {[:alternera, :streaming, :body_inspection, _], _, _} -> true
         _ -> false
       end)
 

@@ -12,8 +12,8 @@ export ERL_FLAGS="+sbt ts"
 
 # Start the observer on the running server
 echo "Starting LoadTestObserver on server..."
-elixir --name debug@127.0.0.1 --cookie alternera_proxy_secret -e '
-  :rpc.call(:"alternera_proxy@127.0.0.1", AlterneraProxy.Telemetry.LoadTestObserver, :start_link, [[]])
+elixir --name debug@127.0.0.1 --cookie alternera_secret -e '
+  :rpc.call(:"alternera@127.0.0.1", Alternera.Telemetry.LoadTestObserver, :start_link, [[]])
 ' 2>/dev/null || echo "Note: Could not start observer (server may not be running with distributed mode)"
 
 # Run the load test
@@ -23,8 +23,8 @@ echo "Running load test..."
 # Get final stats and stop observer
 echo ""
 echo "Final observer stats:"
-elixir --name debug2@127.0.0.1 --cookie alternera_proxy_secret -e '
-  stats = :rpc.call(:"alternera_proxy@127.0.0.1", AlterneraProxy.Telemetry.LoadTestObserver, :get_stats, [])
+elixir --name debug2@127.0.0.1 --cookie alternera_secret -e '
+  stats = :rpc.call(:"alternera@127.0.0.1", Alternera.Telemetry.LoadTestObserver, :get_stats, [])
   IO.inspect(stats, label: "Stats", limit: :infinity)
-  :rpc.call(:"alternera_proxy@127.0.0.1", AlterneraProxy.Telemetry.LoadTestObserver, :stop, [])
+  :rpc.call(:"alternera@127.0.0.1", Alternera.Telemetry.LoadTestObserver, :stop, [])
 ' 2>/dev/null || echo "Note: Could not get final stats"

@@ -10,7 +10,7 @@ against a *live* proxy and are what the Observatory schedules and records.
 | Tier | Where | Question
 
 | Unit and contract
-| `test/alternera_proxy`, `test/alternera_proxy_web`, `test/unit`, `test/contract`
+| `test/alternera`, `test/alternera_web`, `test/unit`, `test/contract`
 | Does this module or resource do what its contract says?
 
 | Integration
@@ -56,7 +56,7 @@ reason or gone, so the list only shrinks.
 
 Most serial modules are serial because they `Application.put_env/3` a key
 that concurrent tests read. Code that reads a key through
-`AlterneraProxy.ScopedEnv.get/2` instead lets a test call
+`Alternera.ScopedEnv.get/2` instead lets a test call
 `ScopedEnv.put_test_override/2`, which only the test process and processes
 listing it in `$callers` see; `Licensing.put_test_override/2` does the same
 for `:features` and `:pro`. Both are compiled in only when
@@ -139,10 +139,10 @@ and replay files that go through a door), about two thirds of
 in the default suite. `:network` marks the few tests that reach the
 public internet, which nothing runs by default.
 
-Feature tests under `test/alternera_proxy_web/features/` drive the list
+Feature tests under `test/alternera_web/features/` drive the list
 pages through `PhoenixTest` the way a user does: a field found by its
 label, a button by its text, and the rows and URL read back.
-`AlterneraProxyWeb.FeatureCase` sets them up. Its `assert_url/3` renders
+`AlterneraWeb.FeatureCase` sets them up. Its `assert_url/3` renders
 the view and takes the last pending patch before asserting on the path,
 because a component's request to its parent to patch arrives after the
 action has returned, and PhoenixTest records only the first of several
@@ -271,9 +271,9 @@ VM and both ends compare SHA-256 digests.
 
 The large-body files need to see inside the proxy: the held-bytes budget,
 the spool files a pipeline keeps on disk, memory. `ProxyProbe` calls
-`AlterneraProxy.Testing.PipelineProbe` on the proxy node over distributed
+`Alternera.Testing.PipelineProbe` on the proxy node over distributed
 Erlang, so the proxy must run as a named node (`PROXY_NODE`, by default
-`alternera_proxy@127.0.0.1`). The reads are always allowed; lowering the
+`alternera@127.0.0.1`). The reads are always allowed; lowering the
 budget for one test, forcing the held-file sweep and killing the one
 process that holds a body claim are refused unless `:test_mode_enabled`
 is on. The holder is found through its `HeldBytesBudget` claim, because no
@@ -725,7 +725,7 @@ somebody else's assertions about a protocol, the interesting output is the
 per-case matrix and how it moved since the last run, and a red case is a
 finding to triage rather than a gate. Ten suites exist under
 `conformance/suites/`, each a thin `mix run` script around a runner module
-in `AlterneraProxy.Conformance`:
+in `Alternera.Conformance`:
 
 * `h2spec-reverse` and `h2spec-forward` for HTTP/2 at both doors;
 * `autobahn-server` and `autobahn-client` for WebSocket in both directions;
@@ -787,7 +787,7 @@ separate run type with a verdict rather than a matrix, and only failing
 artifacts become result rows, classified `missing` (direct only),
 `unexpected` (proxied only) or `hash_mismatch`, with both hashes.
 
-`AlterneraProxy.Download` is the facade. `Download.MavenRunner`
+`Alternera.Download` is the facade. `Download.MavenRunner`
 orchestrates, in a fixed order: prerequisites, mint a credential,
 configure the tenant, run Maven twice, verify, write the report, restore
 the tenant from an `after` block so it happens on every exit path.

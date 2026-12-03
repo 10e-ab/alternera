@@ -505,13 +505,13 @@ cost and lower latency everywhere.
 ## 5. Step 1: what was built
 
 - **Telemetry.** `Assistant.Turn.Api` emits these events:
-  `[:alternera_proxy, :assistant, :turn, :start | :stop]`,
+  `[:alternera, :assistant, :turn, :start | :stop]`,
   `[..., :model_request, :stop | :exception]` and
   `[..., :tool_call, :stop]`. They carry the prefix size, the tokens read,
   cached and written, the time to the first text, tool errors and cut
   results. The internals chapter describes them under "Telemetry and the
   eval".
-- **Budgets.** `test/alternera_proxy/assistant/context_budget_test.exs`
+- **Budgets.** `test/alternera/assistant/context_budget_test.exs`
   holds these to today's size plus a little room:
   - the offered tool list at both data-access levels (count and bytes);
   - the system prompt;
@@ -614,7 +614,7 @@ What this shows:
   entry, 0.4–8.8 KB) or `vocabulary` (16.8 KB). With neither it still
   returns all 88 KB, for clients that use it.
 - **A Script brief.** `get_pipeline_guide(topic: "script")` adds
-  `lib/alternera_proxy/plugins/script/docs/brief.md`: the step's JSON, the
+  `lib/alternera/plugins/script/docs/brief.md`: the step's JSON, the
   rules a model gets wrong (strings only, `json.encode`, `nil` leaves a
   target), and three examples. `test/unit/mcp/script_brief_test.exs` runs
   the step and the examples, so the brief cannot drift from the plugin.
@@ -749,7 +749,7 @@ warning, and set its conditions with `update_test`.
   1,000 bytes or more except the last four is replaced by a note naming
   the tool and saying to call it again. It happens in one go and the
   cleared history is saved, so the requests after it share a prefix
-  again. Telemetry: `[:alternera_proxy, :assistant, :context,
+  again. Telemetry: `[:alternera, :assistant, :context,
   :cleared]`.
 - **A brief for mocks and spies.** `get_test_guide`
   (`Mcp.TestGuide.brief/0`), the counterpart of the Script brief: the
@@ -1421,7 +1421,7 @@ rather than the model:
 
 - **A mock from an exchange answers no ordinary request.** Both failures
   called `create_test_from_exchange`, the right tool, and the mock it
-  made carries a third condition, `ALTERNERA-PROXY-TEST-ID` equals a
+  made carries a third condition, `ALTERNERA-TEST-ID` equals a
   freshly minted UUID (`TestIdHeader.resolve/1`; the recorded request
   sent none). By design the mock stays inert until a client sends that
   header, and the create-from-exchange modal tells the operator so; the
@@ -1816,7 +1816,7 @@ The add-only rule of `docs/ASSISTANT_CONTEXT_ANALYSIS.md` §4 was reversed:
 every part a model reads (the system prompt, the guide's core and
 topics, each tool's description) can be replaced per tenant
 (`Assistant.ContextOverride`), a plugin brings a guide topic and
-recipes (`use AlterneraProxy.Plugin, guide:, recipes:`; the four
+recipes (`use Alternera.Plugin, guide:, recipes:`; the four
 extracted packages each carry one), and a tenant recipe saved under a
 shipped recipe's slug now wins (`RecipeIndex.fetch/2` tenant-first,
 shadowed shipped entries left out of a search).

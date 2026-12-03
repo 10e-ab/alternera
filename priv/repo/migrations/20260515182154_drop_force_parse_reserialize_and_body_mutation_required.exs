@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.DropForceParseReserializeAndBodyMutationRequired do
+defmodule Alternera.Repo.Migrations.DropForceParseReserializeAndBodyMutationRequired do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

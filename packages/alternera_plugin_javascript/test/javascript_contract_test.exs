@@ -1,14 +1,14 @@
-defmodule AlterneraProxy.Plugins.JavascriptContractTest do
+defmodule Alternera.Plugins.JavascriptContractTest do
   @moduledoc """
   The JavaScript plugin keeps the SDK's plugin contract and the framework's
   language contract, with no proxy around
   (`cd packages/alternera_plugin_javascript && mix test`).
   """
   use ExUnit.Case, async: true
-  use AlterneraProxy.Plugin.Test.Contract
-  use AlterneraProxy.PluginWasmFramework.Test
+  use Alternera.Plugin.Test.Contract
+  use Alternera.PluginWasmFramework.Test
 
-  alias AlterneraProxy.Plugins.Javascript
+  alias Alternera.Plugins.Javascript
 
   plugin_contract(Javascript,
     settings: [
@@ -68,7 +68,7 @@ defmodule AlterneraProxy.Plugins.JavascriptContractTest do
   test "the committed module is the one its checksum names" do
     path = Javascript.module_path()
     [sum | _] = path |> Kernel.<>(".sha256") |> File.read!() |> String.split()
-    assert AlterneraProxy.PluginWasmFramework.Modules.digest(File.read!(path)) == sum
+    assert Alternera.PluginWasmFramework.Modules.digest(File.read!(path)) == sum
   end
 
   test "Body × starts at 12, the multiple a JavaScript run of a JSON body needs" do

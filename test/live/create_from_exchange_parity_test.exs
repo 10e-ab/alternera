@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.CreateFromExchangeParityTest do
+defmodule AlterneraWeb.CreateFromExchangeParityTest do
   @moduledoc """
   The same exchange, created through all four surfaces, must produce the same
   test.
@@ -18,15 +18,15 @@ defmodule AlterneraProxyWeb.CreateFromExchangeParityTest do
   JSON:API action and the MCP tool write directly.
   """
 
-  use AlterneraProxyWeb.ConnCase, async: true
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
-  import AlterneraProxy.TestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.CreateFromExchangeDriver
-  alias AlterneraProxy.Mcp.TestingTools
-  alias AlterneraProxy.Testing.Test
-  alias AlterneraProxyWeb.ProxyMonitor.HttpTab
+  alias Alternera.CreateFromExchangeDriver
+  alias Alternera.Mcp.TestingTools
+  alias Alternera.Testing.Test
+  alias AlterneraWeb.ProxyMonitor.HttpTab
 
   # Everything the four surfaces are expected to agree on. `name` and
   # `description` are in here deliberately: Search used to prefix the type and
@@ -57,8 +57,8 @@ defmodule AlterneraProxyWeb.CreateFromExchangeParityTest do
   @request_headers %{
     "host" => "api.example.com",
     "user-agent" => "curl/8.4.0",
-    "alternera-proxy-test-id" => "cart-42",
-    "ALTERNERA-PROXY-TEST-SEQ" => "3"
+    "alternera-test-id" => "cart-42",
+    "ALTERNERA-TEST-SEQ" => "3"
   }
 
   setup do
@@ -73,7 +73,7 @@ defmodule AlterneraProxyWeb.CreateFromExchangeParityTest do
       })
 
     exchange =
-      AlterneraProxy.Proxy.HttpExchange
+      Alternera.Proxy.HttpExchange
       |> Ash.Changeset.for_create(:create, %{
         tenant_id: tenant.id,
         method: "GET",
@@ -167,7 +167,7 @@ defmodule AlterneraProxyWeb.CreateFromExchangeParityTest do
         |> Ash.ActionInput.for_action(
           :create_test_from_exchange,
           %{exchange_id: ctx.exchange.id, type: Atom.to_string(type)},
-          actor: AlterneraProxy.SystemActor.new(),
+          actor: Alternera.SystemActor.new(),
           tenant: ctx.tenant.id
         )
         |> Ash.run_action()

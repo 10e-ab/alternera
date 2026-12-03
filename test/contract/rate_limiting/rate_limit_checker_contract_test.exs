@@ -1,8 +1,8 @@
-defmodule AlterneraProxy.RateLimiting.RateLimitCheckerContractTest do
-  use AlterneraProxy.DataCase, async: true
+defmodule Alternera.RateLimiting.RateLimitCheckerContractTest do
+  use Alternera.DataCase, async: true
 
-  alias AlterneraProxy.Accounts.Tenant
-  alias AlterneraProxy.RateLimiting.{RateLimitChecker, RateLimitManager}
+  alias Alternera.Accounts.Tenant
+  alias Alternera.RateLimiting.{RateLimitChecker, RateLimitManager}
 
   describe "check_http_limit/1 - contract validation" do
     setup do
@@ -22,7 +22,7 @@ defmodule AlterneraProxy.RateLimiting.RateLimitCheckerContractTest do
         )
 
       # Update settings cache with new tenant (synchronously)
-      AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+      Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
       %{tenant: tenant, server: server}
     end
@@ -76,7 +76,7 @@ defmodule AlterneraProxy.RateLimiting.RateLimitCheckerContractTest do
       {:ok, tenant} = Tenant.update(tenant, %{rate_limit_enabled: false}, authorize?: false)
 
       # Update settings cache with new tenant (synchronously)
-      AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+      Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
       # Should always allow recording
       for _ <- 1..20 do
@@ -102,7 +102,7 @@ defmodule AlterneraProxy.RateLimiting.RateLimitCheckerContractTest do
         )
 
       # Update settings cache with new tenant (synchronously)
-      AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+      Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
       %{tenant: tenant, server: server}
     end
@@ -144,7 +144,7 @@ defmodule AlterneraProxy.RateLimiting.RateLimitCheckerContractTest do
         )
 
       # Update settings cache with new tenant (synchronously)
-      AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+      Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
       %{tenant: tenant, server: server}
     end
@@ -181,7 +181,7 @@ defmodule AlterneraProxy.RateLimiting.RateLimitCheckerContractTest do
         Tenant.update(tenant, %{rate_limit_enabled: false}, authorize?: false)
 
       # Update settings cache with new tenant (synchronously)
-      AlterneraProxy.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
+      Alternera.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
 
       stats = RateLimitChecker.get_current_stats(updated_tenant.id, :http)
 

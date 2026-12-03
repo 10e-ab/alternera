@@ -64,7 +64,7 @@ driver (container) ──► host.docker.internal:18888   LoopbackRelay (runner 
 | manual prerequisite (#3) | operator binds an alias | **this is what the relay reduces to** — and the alias is already a system-test prerequisite |
 | customer-tenant attribution (#4) | none | that tenant has 33 enabled pipelines **(verified via MCP)** — a naive run would measure *those* |
 
-### 2.2 `AlterneraProxy.Conformance.LoopbackRelay`
+### 2.2 `Alternera.Conformance.LoopbackRelay`
 
 Pure `:gen_tcp`, ~100 lines, unit-tested against a local echo:
 
@@ -114,7 +114,7 @@ failures, a preflight makes one.
 `rule_request_to_h1_parsed/2` walks `parsed.headers` (the **parsed** pairs,
 colon-less lines already dropped), re-emits them with original casing and
 **rebuilds `headers_block`** (`rebuild_headers_block/1`) **(verified,
-[h1_pool_forwarder.ex:1389](../lib/alternera_proxy/proxy/streaming/h1_pool_forwarder.ex#L1389))**.
+[h1_pool_forwarder.ex:1389](../lib/alternera/proxy/streaming/h1_pool_forwarder.ex#L1389))**.
 `rewrite_host` always changes the `Host` value, so it is always
 `:transformed`. On the wire, for every case:
 

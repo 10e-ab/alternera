@@ -1,9 +1,9 @@
-defmodule AlterneraProxy.Compression.ZstdFramesTest do
+defmodule Alternera.Compression.ZstdFramesTest do
   use ExUnit.Case, async: true
 
   import Bitwise
 
-  alias AlterneraProxy.Compression.ZstdFrames
+  alias Alternera.Compression.ZstdFrames
 
   @magic <<0x28, 0xB5, 0x2F, 0xFD>>
 

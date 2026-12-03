@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.ListHelpers do
+defmodule AlterneraWeb.ListHelpers do
   @moduledoc """
   Helpers for testing the filterable tables in the monitor, search, tests and
   pipelines pages.
@@ -15,7 +15,7 @@ defmodule AlterneraProxyWeb.ListHelpers do
     * `settle_filters/2` waits out the server-side filter debounce.
 
   Rows are addressed through the `data-row-id` attribute that both table
-  components stamp on every row — `AlterneraProxyWeb.AlterneraExpandableTable`
+  components stamp on every row — `AlterneraWeb.AlterneraExpandableTable`
   and `alternera_simple_table` — so any list in the app reads the same way and
   no production markup exists purely for the tests.
   """
@@ -61,7 +61,7 @@ defmodule AlterneraProxyWeb.ListHelpers do
       session |> click_button("Search") |> await_rows("#http-exchanges-stream", [a.id])
   """
   def await_rows(subject, container, expected, opts \\ []) do
-    AlterneraProxy.TestHelpers.assert_eventually(
+    Alternera.TestHelpers.assert_eventually(
       fn -> assert visible_row_ids(subject, container) == expected end,
       timeout: Keyword.get(opts, :timeout, 5_000)
     )
@@ -73,7 +73,7 @@ defmodule AlterneraProxyWeb.ListHelpers do
   Sends `messages` to `view` as one `StreamBuffer` batch of `stream_type`.
 
   This is how the proxy delivers live rows: the recorder hands messages to
-  `AlterneraProxy.StreamBuffer`, which batches them and sends a single
+  `Alternera.StreamBuffer`, which batches them and sends a single
   `{:stream_batch, stream_type, batch}` to each subscribed LiveView. Tests
   that call the tab's filter predicate directly instead will keep passing
   when the wiring around the predicate breaks, which is where the bug
@@ -123,7 +123,7 @@ defmodule AlterneraProxyWeb.ListHelpers do
   end
 
   defp assert_eventually_no_spinner(view, timeout) do
-    AlterneraProxy.TestHelpers.assert_eventually(
+    Alternera.TestHelpers.assert_eventually(
       fn ->
         refute has_element?(view, ~s(#http-tab[data-loading])),
                "filter debounce did not settle: the tab is still loading"

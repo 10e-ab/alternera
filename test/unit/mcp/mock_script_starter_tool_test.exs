@@ -1,16 +1,16 @@
-defmodule AlterneraProxy.Mcp.MockScriptStarterToolTest do
+defmodule Alternera.Mcp.MockScriptStarterToolTest do
   @moduledoc """
   `get_test` and `create_test_from_exchange` return a mock without a
   script with `response_script_starter`, the mock editor's *Convert to
   script* (`Testing.MockScriptStarter`), built from the test as the caller
   sees it: a body masking changed is left out of the script.
   """
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
 
-  import AlterneraProxy.TestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.Mcp.TestingTools
-  alias AlterneraProxy.Testing.Test
+  alias Alternera.Mcp.TestingTools
+  alias Alternera.Testing.Test
 
   setup do
     tenant =
@@ -20,7 +20,7 @@ defmodule AlterneraProxy.Mcp.MockScriptStarterToolTest do
         mask_body_patterns: ["\"token\":\\s*\"[^\"]*\""]
       })
 
-    AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+    Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
     %{tenant: tenant}
   end
 
@@ -31,7 +31,7 @@ defmodule AlterneraProxy.Mcp.MockScriptStarterToolTest do
   end
 
   defp exchange(tenant, body) do
-    AlterneraProxy.Proxy.HttpExchange
+    Alternera.Proxy.HttpExchange
     |> Ash.Changeset.for_create(:create, %{
       tenant_id: tenant.id,
       method: "GET",
@@ -51,7 +51,7 @@ defmodule AlterneraProxy.Mcp.MockScriptStarterToolTest do
     tenant: tenant
   } do
     exchange = exchange(tenant, ~s({"id": 123, "name": "Ann"}))
-    actor = AlterneraProxy.SystemActor.new()
+    actor = Alternera.SystemActor.new()
 
     assert {:ok, mock} =
              run(

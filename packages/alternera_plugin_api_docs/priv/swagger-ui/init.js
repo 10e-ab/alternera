@@ -1,5 +1,5 @@
 // Starts the API docs a Serve API docs step answers with
-// (AlterneraProxy.Plugins.ApiDocs.Page). What to show is in the page as
+// (Alternera.Plugins.ApiDocs.Page). What to show is in the page as
 // data: #alternera-api-docs-config. The picker, when the page shows more
 // than one definition, switches between them and keeps the pick in the
 // URL as ?api=<name>, so a link opens the same one.

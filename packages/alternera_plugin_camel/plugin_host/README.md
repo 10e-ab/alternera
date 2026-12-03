@@ -1,11 +1,11 @@
 # Camel plugin host
 
 A Camel plugin host: a JVM, or a GraalVM native image, that the proxy starts
-through a port (`AlterneraProxy.PluginHosts.Host`) and calls operations on.
+through a port (`Alternera.PluginHosts.Host`) and calls operations on.
 Every Camel route that starts at `direct:<name>` is the operation `<name>`.
 
 This is an ordinary Maven project: the host runtime
-(`alterneraproxy:alternera-camel-host`, `../host_runtime`) and the
+(`alternera:alternera-camel-host`, `../host_runtime`) and the
 components, drivers and logger this host uses, every one of them in
 `pom.xml`. It has no parent pom. To start a host of your own, copy this
 directory and edit its dependencies; the protocol, the arguments and the
@@ -27,7 +27,7 @@ runtime from the local repository, so after the runtime's source changes,
 install it again, or the host keeps the one installed before.
 
 `mvn package` empties `target/lib/` and copies the runtime and every
-dependency there: the host entry's default `classpath`. `AlterneraProxy.Plugins.Camel.HostSpec.spec/1`
+dependency there: the host entry's default `classpath`. `Alternera.Plugins.Camel.HostSpec.spec/1`
 builds the command line.
 
 ## Components
@@ -88,8 +88,8 @@ paths that need it, then rebuild. Trade-offs and measurements:
 `docs/EXTERNAL_PLUGINS_RESEARCH.md`, "Start-up".
 
 `PLUGIN_HOST_NATIVE=1` runs the proxy's Camel host tests against the image
-(`test/alternera_proxy/plugins/camel_*_test.exs`,
-`test/alternera_proxy/plugin_hosts/`); the database ones need H2 in the
+(`test/alternera/plugins/camel_*_test.exs`,
+`test/alternera/plugin_hosts/`); the database ones need H2 in the
 image, `build_native.sh --with-test-lib` after `mvn package -Ph2`, an image
 for the tests only (they skip without it).
 

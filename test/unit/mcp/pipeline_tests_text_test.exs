@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Mcp.PipelineTestsTextTest do
+defmodule Alternera.Mcp.PipelineTestsTextTest do
   @moduledoc """
   A pipeline's tests as text in the pipeline text tools
   (`Mcp.PipelineTestsText`): `check_pipeline_text` runs them on the
@@ -7,13 +7,13 @@ defmodule AlterneraProxy.Mcp.PipelineTestsTextTest do
   what the text leaves out, `get_pipeline_text` returns them as text that
   reads back, and a test that does not read is refused on its line.
   """
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
 
-  alias AlterneraProxy.Mcp.PipelinesTools
-  alias AlterneraProxy.Mcp.PipelineTestsText
-  alias AlterneraProxy.Pipelines.Pipeline
-  alias AlterneraProxy.TestHelpers
-  alias AlterneraProxy.Testing.PipelineTest
+  alias Alternera.Mcp.PipelinesTools
+  alias Alternera.Mcp.PipelineTestsText
+  alias Alternera.Pipelines.Pipeline
+  alias Alternera.TestHelpers
+  alias Alternera.Testing.PipelineTest
 
   @tagged """
   name: orders api
@@ -395,7 +395,7 @@ defmodule AlterneraProxy.Mcp.PipelineTestsTextTest do
                PipelineTestsText.read("""
                - name: one
                  request:
-                   url: http://a.example/?token=#{AlterneraProxy.DataMasker.mask_value()}
+                   url: http://a.example/?token=#{Alternera.DataMasker.mask_value()}
                """)
 
       assert message =~ "line 3: A value shown as ********** cannot be saved back"
@@ -418,7 +418,7 @@ defmodule AlterneraProxy.Mcp.PipelineTestsTextTest do
         |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
 
       exchange =
-        AlterneraProxy.ListFixtures.create_http_exchange(ctx.tenant, %{
+        Alternera.ListFixtures.create_http_exchange(ctx.tenant, %{
           url: "http://parts.example/parts/1",
           direction: :reverse,
           request_headers: %{"accept" => "application/json", "authorization" => @secret},
@@ -435,7 +435,7 @@ defmodule AlterneraProxy.Mcp.PipelineTestsTextTest do
         pipeline: pipeline,
         exchange: exchange,
         tester: TestHelpers.member_with_key(ctx.tenant, :test_admin),
-        token: AlterneraProxy.MaskToken.token(ctx.tenant.id, @secret)
+        token: Alternera.MaskToken.token(ctx.tenant.id, @secret)
       }
     end
 
@@ -475,7 +475,7 @@ defmodule AlterneraProxy.Mcp.PipelineTestsTextTest do
       [answer] = result.exchange.answers
       assert answer.status_code == 200
       assert answer.body =~ ~s("partNo":"1")
-      assert answer.body =~ AlterneraProxy.MaskToken.token(ctx.tenant.id, "t0p-secret")
+      assert answer.body =~ Alternera.MaskToken.token(ctx.tenant.id, "t0p-secret")
 
       # The Script step's starter for the recorded JSON body: its keys,
       # never its values; a request without a body gives none.
@@ -508,7 +508,7 @@ defmodule AlterneraProxy.Mcp.PipelineTestsTextTest do
 
     test "a list body gets the Full body starter, and the Stream one when it is large", ctx do
       exchange =
-        AlterneraProxy.ListFixtures.create_http_exchange(ctx.tenant, %{
+        Alternera.ListFixtures.create_http_exchange(ctx.tenant, %{
           url: "http://parts.example/parts",
           direction: :reverse,
           request_headers: %{"accept" => "application/json"},
@@ -531,7 +531,7 @@ defmodule AlterneraProxy.Mcp.PipelineTestsTextTest do
         |> Ash.Changeset.for_update(:update, %{body_inspect_max_bytes: 64}, authorize?: false)
         |> Ash.update!(authorize?: false)
 
-      AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+      Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
       assert {:ok, result} = as_tester(ctx, :get_pipeline_text, %{exchange_id: exchange.id})
       assert %{mode: "stream", source: source} = result.script_starters.response
@@ -576,7 +576,7 @@ defmodule AlterneraProxy.Mcp.PipelineTestsTextTest do
 
     test "a token the tests and their exchanges do not hold is refused on its line", ctx do
       {text, id} = pipeline_text(ctx, "")
-      stranger = AlterneraProxy.MaskToken.token(ctx.tenant.id, "a value never shown")
+      stranger = Alternera.MaskToken.token(ctx.tenant.id, "a value never shown")
 
       assert {:error, _} =
                result =

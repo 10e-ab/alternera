@@ -1,26 +1,26 @@
-defmodule AlterneraProxy.Integration.PipelineScopedVarsH2Test do
+defmodule Alternera.Integration.PipelineScopedVarsH2Test do
   @moduledoc """
   Each pipeline's own variables at the HTTP/2 reverse door (spec 063 S3,
   V8), the twin of `PipelineScopedVarsH1Test` on the pipelines of
-  `AlterneraProxy.ScopedVarsPipelines`. The frame helpers are the ones
+  `Alternera.ScopedVarsPipelines`. The frame helpers are the ones
   `PipelineFlowH2Test` uses.
   """
 
   # async: false — shared-mode sandbox so the listener's processes can reach
   # Repo + TrafficRepo.
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
   @moduletag :integration
   @moduletag :use_traffic_repo
   @moduletag timeout: 120_000
 
   import Bitwise
-  import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
+  import Alternera.PipelineFactory, only: [insert_pipeline: 1]
 
-  alias AlterneraProxy.Pipelines
-  alias AlterneraProxy.Proxy.Streaming.H2FrameRouter
-  alias AlterneraProxy.Proxy.Streaming.H2HpackCodecPair
-  alias AlterneraProxy.ReverseProxyTestHelpers, as: RP
+  alias Alternera.Pipelines
+  alias Alternera.Proxy.Streaming.H2FrameRouter
+  alias Alternera.Proxy.Streaming.H2HpackCodecPair
+  alias Alternera.ReverseProxyTestHelpers, as: RP
 
   @h2_preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
 
@@ -40,7 +40,7 @@ defmodule AlterneraProxy.Integration.PipelineScopedVarsH2Test do
 
     %{tls_port: tls_port} = RP.start_reverse_listeners!()
 
-    for attrs <- AlterneraProxy.ScopedVarsPipelines.all() do
+    for attrs <- Alternera.ScopedVarsPipelines.all() do
       insert_pipeline(Map.merge(%{tenant_id: tenant.id, host_pattern: host}, attrs))
     end
 

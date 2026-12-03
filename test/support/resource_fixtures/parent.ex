@@ -1,7 +1,7 @@
-defmodule AlterneraProxy.ResourceFixtures.Parent do
-  @moduledoc "The referenced resource of `AlterneraProxy.ResourceFixtures.Ordering`."
-  use AlterneraProxy.Resource,
-    domain: AlterneraProxy.ResourceFixtures.Ordering,
+defmodule Alternera.ResourceFixtures.Parent do
+  @moduledoc "The referenced resource of `Alternera.ResourceFixtures.Ordering`."
+  use Alternera.Resource,
+    domain: Alternera.ResourceFixtures.Ordering,
     id: "parent",
     table: "parents"
 

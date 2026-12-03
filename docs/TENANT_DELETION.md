@@ -1,9 +1,9 @@
 # Tenant deletion
 
 Deleting a tenant is deliberately **hard but possible**. The rules live in the
-`Tenant` `:destroy` action (`AlterneraProxy.Accounts.Validations.TenantDeletable`
-and `AlterneraProxy.Accounts.Changes.CascadeTenantDeletion`, both built on
-`AlterneraProxy.Accounts.TenantDeletion`), so the admin UI, the MCP
+`Tenant` `:destroy` action (`Alternera.Accounts.Validations.TenantDeletable`
+and `Alternera.Accounts.Changes.CascadeTenantDeletion`, both built on
+`Alternera.Accounts.TenantDeletion`), so the admin UI, the MCP
 `delete_tenant` tool and the JSON:API behave identically. Only super admins
 (with the `super_admin_bypass` licensed feature) can delete tenants.
 

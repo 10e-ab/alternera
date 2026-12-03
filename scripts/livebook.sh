@@ -1,16 +1,16 @@
 #!/bin/bash
 
-# Script to run Livebook in attached mode with AlterneraProxy
+# Script to run Livebook in attached mode with Alternera
 
 set -e
 
-echo "AlterneraProxy Livebook Setup"
+echo "Alternera Livebook Setup"
 echo "============================"
 echo ""
 
 # Set node configuration
-NODE_NAME="${NODE_NAME:-alternera_proxy@127.0.0.1}"
-COOKIE="${COOKIE:-alternera_proxy_secret}"
+NODE_NAME="${NODE_NAME:-alternera@127.0.0.1}"
+COOKIE="${COOKIE:-alternera_secret}"
 
 echo "Prerequisites:"
 echo "  Start your Phoenix app with a node name in another terminal:"

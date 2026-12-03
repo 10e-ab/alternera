@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.RenameOutboundSchemeToConnectionType do
+defmodule Alternera.Repo.Migrations.RenameOutboundSchemeToConnectionType do
   use Ecto.Migration
 
   def up do

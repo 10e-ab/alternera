@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddIsTruncatedToWebsocketMessages do
+defmodule Alternera.Repo.Migrations.AddIsTruncatedToWebsocketMessages do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

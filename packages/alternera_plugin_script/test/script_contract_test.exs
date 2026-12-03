@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.ScriptContractTest do
+defmodule Alternera.Plugins.ScriptContractTest do
   @moduledoc """
   The Script step keeps the plugin contract, checked with the SDK's own kit
   and no proxy around (`cd packages/alternera_plugin_script && mix test`).
@@ -7,12 +7,12 @@ defmodule AlterneraProxy.Plugins.ScriptContractTest do
   codecs.
   """
   use ExUnit.Case, async: false
-  use AlterneraProxy.Plugin.Test.Contract
+  use Alternera.Plugin.Test.Contract
 
-  alias AlterneraProxy.Plugin.CallAdapter
-  alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugin.Test, as: PluginTest
-  alias AlterneraProxy.Plugins.Script
+  alias Alternera.Plugin.CallAdapter
+  alias Alternera.Plugin.Location
+  alias Alternera.Plugin.Test, as: PluginTest
+  alias Alternera.Plugins.Script
 
   @each """
   function each(record)

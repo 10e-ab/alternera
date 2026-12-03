@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Fixtures do
+defmodule Alternera.Fixtures do
   @moduledoc """
   Helper functions for loading test fixtures.
   """
@@ -52,7 +52,7 @@ defmodule AlterneraProxy.Fixtures do
     # Generate unique name if not provided
     tenant_name = name || "Test Tenant #{System.unique_integer([:positive])}"
 
-    AlterneraProxy.Accounts.Tenant
+    Alternera.Accounts.Tenant
     |> Ash.Changeset.for_create(:create, %{name: tenant_name})
     |> Ash.create!(authorize?: false)
   end

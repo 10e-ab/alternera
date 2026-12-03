@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.SystemTest.ProtocolTestServer do
+defmodule Alternera.SystemTest.ProtocolTestServer do
   @moduledoc """
   Protocol-aware test server for system testing.
 

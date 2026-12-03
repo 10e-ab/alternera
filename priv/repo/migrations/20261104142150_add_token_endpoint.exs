@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddTokenEndpoint do
+defmodule Alternera.Repo.Migrations.AddTokenEndpoint do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

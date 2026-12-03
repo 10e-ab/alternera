@@ -39,7 +39,7 @@ defmodule LoadTest.Common do
       telemetry node, and defaulting to the local node would report the WRONG
       server's telemetry for a remote target
     * `PROXY_NODE` unset, standalone invocation → the historical default
-      `:"alternera_proxy@127.0.0.1"` so manual dev usage is unchanged
+      `:"alternera@127.0.0.1"` so manual dev usage is unchanged
   """
   def proxy_node do
     case System.get_env("PROXY_NODE") do
@@ -47,7 +47,7 @@ defmodule LoadTest.Common do
         if System.get_env("LOAD_TEST_RUN_ID") do
           nil
         else
-          :"alternera_proxy@127.0.0.1"
+          :"alternera@127.0.0.1"
         end
 
       "none" ->
@@ -141,7 +141,7 @@ defmodule LoadTest.Common do
   Seven of these are searchable by name on the proxy's Search page —
   `x-load-test-run-id`, `-protocol`, `-size`, `-scenario`, and for a
   pipeline run `-door`, `-pipeline-profile` and `-pipeline-mode` map to the
-  `load_test_*` fields in `AlterneraProxy.Search.QueryBuilder`.
+  `load_test_*` fields in `Alternera.Search.QueryBuilder`.
   Renaming a context key here silently drops its field's matches for
   every run that follows, so change both ends together.
   """

@@ -27,7 +27,7 @@ const PHX_VALUE_PREFIX = "phx-value-";
 // know the platform, and because a tooltip advertising a modifier is only ever
 // true when this hook is running: no JS, no recursive collapse, no hint.
 //
-// Read at mount, NOT at module load. `window.AlterneraProxy.isMac` is assigned
+// Read at mount, NOT at module load. `window.Alternera.isMac` is assigned
 // in app.js's own body, and ES module bodies all run before the body of the
 // module that imported them — a top-level `const` here would read `undefined`
 // and say "Alt" on every platform, Macs included.
@@ -38,7 +38,7 @@ let hints = null;
 // true for it.
 function modifierHints() {
   if (hints === null) {
-    const modifier = window.AlterneraProxy?.isMac ? "Option" : "Alt";
+    const modifier = window.Alternera?.isMac ? "Option" : "Alt";
 
     hints = {
       group: `${modifier}-click to collapse everything below, or open one more level`,

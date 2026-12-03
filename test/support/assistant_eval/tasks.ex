@@ -1,6 +1,6 @@
-defmodule AlterneraProxy.AssistantEval.Tasks do
+defmodule Alternera.AssistantEval.Tasks do
   @moduledoc """
-  The assistant eval's tasks (`AlterneraProxy.AssistantEval`): what users
+  The assistant eval's tasks (`Alternera.AssistantEval`): what users
   ask the assistant to do, each with what it starts from and a check of the
   result that asks no model.
 
@@ -38,34 +38,34 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
 
   use Boundary, top_level?: true, check: [in: false, out: false]
 
-  import AlterneraProxy.AssistantEval
+  import Alternera.AssistantEval
 
-  alias AlterneraProxy.Accounts.Tenant
-  alias AlterneraProxy.Assistant.ContextOverrides
-  alias AlterneraProxy.Assistant.MigrationGuides
-  alias AlterneraProxy.AssistantEval.ExploreFixture
-  alias AlterneraProxy.ExportImport.PipelineText
-  alias AlterneraProxy.ListFixtures
-  alias AlterneraProxy.Mcp.PipelinesTools
-  alias AlterneraProxy.Pipelines.Convention
-  alias AlterneraProxy.Pipelines.Explore
-  alias AlterneraProxy.Pipelines.Flow
-  alias AlterneraProxy.Pipelines.Node
-  alias AlterneraProxy.Pipelines.Pipeline
-  alias AlterneraProxy.Pipelines.Preview
-  alias AlterneraProxy.Pipelines.Recipe
-  alias AlterneraProxy.Proxy.ReverseSite
-  alias AlterneraProxy.Repo
-  alias AlterneraProxy.ReverseProxyTestHelpers
-  alias AlterneraProxy.SystemActor
-  alias AlterneraProxy.Testing.MockScript
-  alias AlterneraProxy.Testing.PipelineTest
-  alias AlterneraProxy.Testing.PipelineTestDraft
-  alias AlterneraProxy.Testing.PipelineTestFromExchange
-  alias AlterneraProxy.Testing.PipelineTests
-  alias AlterneraProxy.Testing.Test
-  alias AlterneraProxy.Testing.TestMatcher
-  alias AlterneraProxy.Testing.Variable
+  alias Alternera.Accounts.Tenant
+  alias Alternera.Assistant.ContextOverrides
+  alias Alternera.Assistant.MigrationGuides
+  alias Alternera.AssistantEval.ExploreFixture
+  alias Alternera.ExportImport.PipelineText
+  alias Alternera.ListFixtures
+  alias Alternera.Mcp.PipelinesTools
+  alias Alternera.Pipelines.Convention
+  alias Alternera.Pipelines.Explore
+  alias Alternera.Pipelines.Flow
+  alias Alternera.Pipelines.Node
+  alias Alternera.Pipelines.Pipeline
+  alias Alternera.Pipelines.Preview
+  alias Alternera.Pipelines.Recipe
+  alias Alternera.Proxy.ReverseSite
+  alias Alternera.Repo
+  alias Alternera.ReverseProxyTestHelpers
+  alias Alternera.SystemActor
+  alias Alternera.Testing.MockScript
+  alias Alternera.Testing.PipelineTest
+  alias Alternera.Testing.PipelineTestDraft
+  alias Alternera.Testing.PipelineTestFromExchange
+  alias Alternera.Testing.PipelineTests
+  alias Alternera.Testing.Test
+  alias Alternera.Testing.TestMatcher
+  alias Alternera.Testing.Variable
 
   @orders """
   name: orders api
@@ -228,7 +228,7 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
           ids = ctx |> pipeline("customer lookup") |> all_step_ids()
 
           stub_ids =
-            AlterneraProxy.Testing.PipelineTestStub
+            Alternera.Testing.PipelineTestStub
             |> Ash.read!(tenant: ctx.tenant.id, authorize?: false)
             |> Enum.map(& &1.step_id)
 
@@ -257,7 +257,7 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
 
   defp refactor!(ctx, args) do
     {:ok, %{saved: true}} =
-      AlterneraProxy.Mcp.PipelineRefactorTools
+      Alternera.Mcp.PipelineRefactorTools
       |> Ash.ActionInput.for_action(:save_pipeline_changes, args,
         actor: ctx.actor,
         tenant: ctx.tenant.id
@@ -1890,7 +1890,7 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
       |> Ash.Changeset.for_update(:update_masking, %{assistant_data_access: :masked})
       |> Ash.update!(authorize?: false)
 
-    AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+    Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
     recorded =
       ListFixtures.create_http_exchange(ctx.tenant, %{
@@ -2207,7 +2207,7 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
           |> Ash.Changeset.for_update(:update, %{body_inspect_max_bytes: 5000}, authorize?: false)
           |> Ash.update!(authorize?: false)
 
-        AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+        Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
         selected
       end,
       check: fn ctx ->
@@ -2318,7 +2318,7 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
         end
       end,
       reference: fn ctx ->
-        AlterneraProxy.TenantVarFixtures.create_variable(
+        Alternera.TenantVarFixtures.create_variable(
           ctx.tenant.id,
           "API_BASE",
           "https://api.shop.example"
@@ -2348,7 +2348,7 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
           |> Ash.Changeset.for_update(:update_masking, %{assistant_data_access: :masked})
           |> Ash.update!(authorize?: false)
 
-        AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+        Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
         for {host, path, status} <- [
               {"api.shop.example", "/orders/7", 503},
@@ -2498,7 +2498,7 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
   defp cost_execution!(ctx, name, exchange_id, reductions, summary) do
     pipeline = pipeline(ctx, name)
 
-    AlterneraProxy.Pipelines.PipelineExecution
+    Alternera.Pipelines.PipelineExecution
     |> Ash.Changeset.for_create(:create, %{
       tenant_id: ctx.tenant.id,
       pipeline_id: pipeline.id,

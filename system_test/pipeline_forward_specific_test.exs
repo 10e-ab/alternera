@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.PipelineForwardSpecificTest do
+defmodule Alternera.SystemTest.PipelineForwardSpecificTest do
   @moduledoc """
   What pipelines do only at the forward door (spec 047, T059), in both
   evaluation modes:
@@ -22,14 +22,14 @@ defmodule AlterneraProxy.SystemTest.PipelineForwardSpecificTest do
   Run with: ./system_test/run_system_test.sh system_test/pipeline_forward_specific_test.exs
   """
 
-  alias AlterneraProxy.SystemTest.PipelineMatrix
+  alias Alternera.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(doors: [:forward], protocols: [:https1])
 
-  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.PipelineScenarioHelper, as: H
+  alias Alternera.SystemTest.SystemTestHelper
 
   @moduletag :system_test
 

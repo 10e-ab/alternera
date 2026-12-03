@@ -1,18 +1,18 @@
-defmodule AlterneraProxy.AssistantEval.ReferenceTest do
+defmodule Alternera.AssistantEval.ReferenceTest do
   @moduledoc """
   The assistant eval's checks, checked without a model: for every task with
-  a reference solution (`AlterneraProxy.AssistantEval.Tasks`), the check
+  a reference solution (`Alternera.AssistantEval.Tasks`), the check
   fails on what the task starts from and passes once the reference is
   made. A check that cannot fail would score every model as right; one a
   right answer cannot pass would score every model as wrong. Runs with the
   suite, so a product change that breaks a task shows here, not in a
   model run.
   """
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
 
-  alias AlterneraProxy.AssistantEval
-  alias AlterneraProxy.AssistantEval.Tasks
-  alias AlterneraProxy.TestHelpers
+  alias Alternera.AssistantEval
+  alias Alternera.AssistantEval.Tasks
+  alias Alternera.TestHelpers
 
   setup do
     tenant = TestHelpers.create_tenant()

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddHttp2RetryTenantSettings do
+defmodule Alternera.Repo.Migrations.AddHttp2RetryTenantSettings do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

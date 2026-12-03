@@ -51,7 +51,7 @@ if [ -n "$ERLANG_COOKIE" ]; then
 
   # NODE_NAME defaults to loopback — sufficient for local RPC/hot-reload.
   # Override for multi-node clustering or remote IEx from outside the container.
-  NODE_NAME="${NODE_NAME:-alternera_proxy@127.0.0.1}"
+  NODE_NAME="${NODE_NAME:-alternera@127.0.0.1}"
   # NODE_NAME must be in the form name@host
   case "$NODE_NAME" in
     *@*) ;;

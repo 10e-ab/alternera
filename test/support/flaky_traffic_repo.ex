@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.FlakyTrafficRepo do
+defmodule Alternera.FlakyTrafficRepo do
   @moduledoc """
   A stand-in for the traffic repo that fails its first N `insert_all/3` calls
   with a pool error and then delegates to the sandboxed `Repo`.
@@ -6,14 +6,14 @@ defmodule AlterneraProxy.FlakyTrafficRepo do
   Writers reached from an unlinked `Task` resolve their repo through the
   `:traffic_repo` app env (see `Pipelines.Engine.traffic_repo/0`), which makes
   that indirection the only seam a test has for provoking a transient database
-  failure in one. Delegating to `AlterneraProxy.Repo` rather than `TrafficRepo`
+  failure in one. Delegating to `Alternera.Repo` rather than `TrafficRepo`
   keeps the write on the connection the test env already points that indirection
   at, so the rows stay visible to the test.
 
   Attempts are counted in a named Agent the test owns:
 
-      {:ok, _} = Agent.start_link(fn -> 0 end, name: AlterneraProxy.FlakyTrafficRepo)
-      AlterneraProxy.FlakyTrafficRepo.fail_next(2)
+      {:ok, _} = Agent.start_link(fn -> 0 end, name: Alternera.FlakyTrafficRepo)
+      Alternera.FlakyTrafficRepo.fail_next(2)
   """
 
   @failures_key {__MODULE__, :failures}
@@ -45,7 +45,7 @@ defmodule AlterneraProxy.FlakyTrafficRepo do
     if attempt != :not_counted and attempt <= :persistent_term.get(@failures_key, 0) do
       raise DBConnection.ConnectionError, "queue timeout (simulated)"
     else
-      AlterneraProxy.Repo.insert_all(table, records, opts)
+      Alternera.Repo.insert_all(table, records, opts)
     end
   end
 

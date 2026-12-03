@@ -1,11 +1,11 @@
-defmodule AlterneraProxy.Plugin.Provisional.ReductionsOutsideTest do
+defmodule Alternera.Plugin.Provisional.ReductionsOutsideTest do
   @moduledoc """
   The work outside the BEAM a step notes beside its reductions: added up,
   its names merged, taken once, and given back to an enclosing step.
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Plugin.Provisional.Reductions
+  alias Alternera.Plugin.Provisional.Reductions
 
   test "nothing noted takes nil" do
     assert Reductions.take_outside() == nil

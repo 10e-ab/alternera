@@ -6,7 +6,7 @@
 // step's routes written here (`"camel_yaml"`, on the same hook). CodeMirror is
 // ~120 KB gzipped, so it is not bundled into app.js; the LuaEditor hook
 // (hooks/lua_editor.js) injects this script the first time an editor
-// mounts. It publishes `window.AlterneraProxyLuaEditor.create` for the hook.
+// mounts. It publishes `window.AlterneraLuaEditor.create` for the hook.
 //
 // The editor is a view of the hook's textarea, which stays the source of
 // truth for the form: see hooks/lua_editor.js for the sync model.
@@ -698,7 +698,7 @@ const remoteCarets = StateField.define({
   provide: (field) => EditorView.decorations.from(field),
 });
 
-// The Text layouts' marks (AlterneraProxyWeb.EditingTextMarks): where the
+// The Text layouts' marks (AlterneraWeb.EditingTextMarks): where the
 // others are and what an agent changed, a tinted line in the client's colour
 // (`css`) and a flag at its end, mapped through the document's changes as the
 // carets are. A "changed" flag is a button: a click is its Seen (`onSeen`).
@@ -1159,7 +1159,7 @@ function create({
     // The source formatted in place, as an edit of the user's (it reaches
     // the textarea and the server, and undo takes it back): a JSON body
     // template pretty-printed here, Lua by StyLua in a worker, YAML by the
-    // server (`formatYaml`, AlterneraProxy.YamlFormat, which keeps its
+    // server (`formatYaml`, Alternera.YamlFormat, which keeps its
     // comments); the result of those two is a promise. The outcome: "done"
     // (a blank source included, which has nothing to format), "invalid"
     // (it does not parse: a template once its placeholders are set aside),
@@ -1476,4 +1476,4 @@ function readOnlyExtension(flag) {
   return [EditorState.readOnly.of(flag), EditorView.editable.of(!flag)];
 }
 
-window.AlterneraProxyLuaEditor = { create };
+window.AlterneraLuaEditor = { create };

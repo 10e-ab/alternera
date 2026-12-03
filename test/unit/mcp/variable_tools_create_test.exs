@@ -1,16 +1,16 @@
-defmodule AlterneraProxy.Mcp.VariableToolsCreateTest do
+defmodule Alternera.Mcp.VariableToolsCreateTest do
   @moduledoc """
   The MCP `create_variable` tool documented `is_global` as defaulting to true
   while the attribute defaulted to false, so a call with only a key and a
   value was refused for its missing environment. The default now follows
   whether an environment was given.
   """
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
 
-  alias AlterneraProxy.Mcp.AdminTools
-  alias AlterneraProxy.TestHelpers
-  alias AlterneraProxy.Testing.Environment
-  alias AlterneraProxy.Testing.Variable
+  alias Alternera.Mcp.AdminTools
+  alias Alternera.TestHelpers
+  alias Alternera.Testing.Environment
+  alias Alternera.Testing.Variable
 
   defp run(args, tenant), do: run(:create_variable, args, tenant)
 

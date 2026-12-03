@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Contract.PipelinesApi.ValidatePipelineTest do
+defmodule Alternera.Contract.PipelinesApi.ValidatePipelineTest do
   @moduledoc """
   `POST /api/tenants/:tenant_id/pipelines/validate` checks a pipeline as a
   save would and writes nothing: `valid`, `errors` keyed by field, section
@@ -6,11 +6,11 @@ defmodule AlterneraProxy.Contract.PipelinesApi.ValidatePipelineTest do
   would store them. Any member of the
   tenant may call it, a log viewer included; a stranger may not.
   """
-  use AlterneraProxyWeb.ConnCase, async: true
+  use AlterneraWeb.ConnCase, async: true
 
   require Ash.Query
 
-  alias AlterneraProxy.Pipelines.Pipeline
+  alias Alternera.Pipelines.Pipeline
 
   @header %{
     "plugin" => "rewrite",
@@ -19,7 +19,7 @@ defmodule AlterneraProxy.Contract.PipelinesApi.ValidatePipelineTest do
 
   defp api_key(user, role) do
     {:ok, key} =
-      AlterneraProxy.Accounts.ApiKey
+      Alternera.Accounts.ApiKey
       |> Ash.Changeset.for_create(
         :create,
         %{
@@ -36,8 +36,8 @@ defmodule AlterneraProxy.Contract.PipelinesApi.ValidatePipelineTest do
   end
 
   defp member(tenant, role) do
-    user = AlterneraProxy.TestHelpers.create_user()
-    AlterneraProxy.TestHelpers.create_membership(user, tenant, Atom.to_string(role))
+    user = Alternera.TestHelpers.create_user()
+    Alternera.TestHelpers.create_membership(user, tenant, Atom.to_string(role))
     user
   end
 
@@ -55,7 +55,7 @@ defmodule AlterneraProxy.Contract.PipelinesApi.ValidatePipelineTest do
   end
 
   setup do
-    tenant = AlterneraProxy.TestHelpers.create_tenant()
+    tenant = Alternera.TestHelpers.create_tenant()
     {:ok, tenant: tenant}
   end
 
@@ -138,7 +138,7 @@ defmodule AlterneraProxy.Contract.PipelinesApi.ValidatePipelineTest do
   end
 
   test "a user of another tenant may not", %{conn: conn, tenant: tenant} do
-    other = AlterneraProxy.TestHelpers.create_tenant()
+    other = Alternera.TestHelpers.create_tenant()
     key = api_key(member(other, :tenant_admin), :tenant_admin)
     conn = post_validate(conn, key, tenant.id, %{name: "v", host_pattern: "a.example.com"})
     assert conn.status == 403

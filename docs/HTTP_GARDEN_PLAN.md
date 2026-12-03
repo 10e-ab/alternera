@@ -76,7 +76,7 @@ ours, and both are documented in the report.
 
 ## 2. What a case is
 
-**Corpus** — `AlterneraProxy.Conformance.HttpGardenCorpus` (Elixir, so ids
+**Corpus** — `Alternera.Conformance.HttpGardenCorpus` (Elixir, so ids
 and bytes are unit-tested and the driver is corpus-agnostic; the runner
 writes it to JSON for the container, the Autobahn `fuzzingclient_spec`
 pattern):
@@ -150,7 +150,7 @@ worker's selection-aware diff holds without change.
 ## 3. Topology: external transducer, containerized driver, containerized echo
 
 ```
- garden-tools container ──driver.py──► host.docker.internal:8080 ──► AlterneraProxy reverse listener
+ garden-tools container ──driver.py──► host.docker.internal:8080 ──► Alternera reverse listener
  (compose network, docker.sock)   │                                        │ site "a", fixed_upstream
                                   ├──► haproxy:80 ─┐ (each has its own      ▼
                                   ├──► nginx_proxy ├─ in-container echo)  127.0.0.1:56062 ◄── echo container
@@ -159,7 +159,7 @@ worker's selection-aware diff holds without change.
 
 - **`external-services.yml`** gets one entry, written by the runner into
   the vendored checkout (gitignored):
-  `alternera_proxy: {x-props: {role: transducer, address: host.docker.internal, port: 8080, timeout: 1.0}}`.
+  `alternera: {x-props: {role: transducer, address: host.docker.internal, port: 8080, timeout: 1.0}}`.
   `x-props.address` bypasses the bridge-IP lookup and nothing in `tools/`
   touches `.container` **(verified)**, so an external service is fully
   functional. `timeout` is the garden's per-recv silence window (default
@@ -279,7 +279,7 @@ A SHA bump is a deliberate re-baseline, like a testssl image bump.
 
 ## 6. Runner shape
 
-- `AlterneraProxy.Conformance.HttpGardenRunner` — `opts_from_env/1`
+- `Alternera.Conformance.HttpGardenRunner` — `opts_from_env/1`
   (`HTTP_GARDEN_REFS`, `HTTP_GARDEN_ECHO_PORT` 56062,
   `HTTP_GARDEN_TIMEOUT_MS` 15 min, `HTTP_GARDEN_VENDOR_DIR`,
   `CONFORMANCE_REVERSE_HTTP_PORT`, the usual API/tenant vars); preflight
@@ -295,11 +295,11 @@ A SHA bump is a deliberate re-baseline, like a testssl image bump.
   `AutobahnRunner.run_docker/4`; admission/error-log observations before
   and after; read `results.json`; write the report. Local target only
   (`conformance_requires_local_target` stays).
-- `AlterneraProxy.Conformance.HttpGardenReport` — pure: driver results →
+- `Alternera.Conformance.HttpGardenReport` — pure: driver results →
   cases with the §2 rule, canary poisoning, skip attribution, summary,
   `observations` (our quirks, each reference's quirks, reference mutual
   agreement count, canary failures, garden SHA).
-- `AlterneraProxy.Conformance.HttpGardenCorpus` — the payloads, ids, groups,
+- `Alternera.Conformance.HttpGardenCorpus` — the payloads, ids, groups,
   upstream risk ratings, and the `selection` filter.
 - `conformance/http_garden/driver.py` — ~150 lines, imports from
   `/garden/tools`: loads corpus JSON; probes quirks for every transducer
@@ -490,7 +490,7 @@ the repo and every fixture was torn down (§11.6).
 |---|---|
 | Does the garden build on Apple silicon? | **Yes.** `http-garden-soil` (clang-19 + gcc-14 + ASan/UBSan, aarch64 alternatives resolved cleanly), then `haproxy`, `nginx_proxy` and `pound` from source, all three green, **zero build errors**, ~20 min wall clock total for all four images. Sizes: soil 1.89 GB, pound 2.01 GB, nginx_proxy 2.28 GB, haproxy 2.7 GB (shared base). |
 | Does the REPL/driver work in a container? | **Yes**, with one required flag — see §11.2. `targets.py` enumerated `haproxy 172.23.0.2:80`, `nginx_proxy 172.23.0.3:80`, `pound 172.23.0.4:80` by bridge IP from inside the network. |
-| Does an external transducer work? | **Yes.** `external-services.yml` with `address: host.docker.internal, port: 8080` put AlterneraProxy in `TRANSDUCER_DICT` alongside the built ones and round-tripped on the first try. Nothing in `tools/` needed patching. |
+| Does an external transducer work? | **Yes.** `external-services.yml` with `address: host.docker.internal, port: 8080` put Alternera in `TRANSDUCER_DICT` alongside the built ones and round-tripped on the first try. Nothing in `tools/` needed patching. |
 | Is the measurement what §4 assumed? | **Yes.** Site `a` → fixed upstream `127.0.0.1:56062` (echo in a container, published on loopback). The echo returns the raw received bytes as the body, so `GET / HTTP/1.1\r\nHost: a\r\n\r\n` came back as our emitted `GET / HTTP/1.1 / Host: a / X-Forwarded-For: 127.0.0.1 / X-Forwarded-Proto: http / X-Forwarded-Host: a`. |
 | `python:3.13-slim` for `garden-tools`? | **Yes** — 226 MB, `docker` 7.2.0 + `pyyaml` + `tqdm`, no compiler. Confirms pyproject's `requires-python >=3.13` over the README's stale "3.12+". |
 | Can quirks be probed for *transducers*? | **Yes** — `probe_quirks`'s helpers are generic over `Server`; only its CLI is origin-only, as §2 predicted. Real output in §11.4. |
@@ -515,7 +515,7 @@ parser cannot read as HTTP**. `categorize_discrepancy([], [])` iterates
 **`OK`**. Verified directly:
 
 ```
-alternera_proxy:  raw = b'POST / HTTP/1.1\r\nHost: a\r\n...\r\n\r\n+5\r\nhello\r\n0\r\n\r\n'
+alternera:  raw = b'POST / HTTP/1.1\r\nHost: a\r\n...\r\n\r\n+5\r\nhello\r\n0\r\n\r\n'
                  parsed = 0 request(s), leftovers=146B
 haproxy:         raw = b'HTTP/1.1 400 Bad request\r\n...'
                  parsed = 0 request(s), leftovers=207B
@@ -604,7 +604,7 @@ which is a mix of trophies and benign probes.
 ### 11.4 Probed quirks — the machine-written description of our leniency
 
 ```
-alternera_proxy  added=[X-Forwarded-Proto, X-Forwarded-Host, X-Forwarded-For]
+alternera  added=[X-Forwarded-Proto, X-Forwarded-Host, X-Forwarded-For]
                 removed=[X-Forwarded-Host, X-Forwarded-For]   trashed=[]
                 joins_dup=False   allows_missing_host=False
 haproxy         added=[]  removed=[connection]  trashed=[]
@@ -696,13 +696,13 @@ this section is only where the build differed from the plan.
 
 | piece | file |
 |---|---|
-| corpus (53 cases) | `lib/alternera_proxy/conformance/http_garden_corpus.ex` |
-| verdict | `lib/alternera_proxy/conformance/http_garden_report.ex` |
-| orchestration | `lib/alternera_proxy/conformance/http_garden_runner.ex` |
+| corpus (53 cases) | `lib/alternera/conformance/http_garden_corpus.ex` |
+| verdict | `lib/alternera/conformance/http_garden_report.ex` |
+| orchestration | `lib/alternera/conformance/http_garden_runner.ex` |
 | driver | `conformance/http_garden/driver.py` + `Dockerfile` |
 | one-time prepare | `conformance/http_garden_prepare.sh` |
 | suite script | `conformance/suites/http-garden-reverse.exs` |
-| tests (77) | `test/alternera_proxy/conformance/http_garden_{corpus,report,runner}_test.exs` |
+| tests (77) | `test/alternera/conformance/http_garden_{corpus,report,runner}_test.exs` |
 
 Registry entry, `run_conformance.sh` case and a `.gitignore` for
 `conformance/vendor/` as planned. The Observatory picks the suite up from

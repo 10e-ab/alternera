@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.WidenTestsNameToText do
+defmodule Alternera.Repo.Migrations.WidenTestsNameToText do
   @moduledoc """
   Widens `tests.name` from `varchar(255)` to `text`.
 
@@ -19,7 +19,7 @@ defmodule AlterneraProxy.Repo.Migrations.WidenTestsNameToText do
   TAIL, so a cut would collapse sibling mocks onto one name. The three sibling
   columns with the same drift and a prefix-carried meaning — `user_agent`,
   `request_content_type`, `response_content_type` — are capped in code instead
-  (`AlterneraProxy.Testing.Test.cap_metadata/1`).
+  (`Alternera.Testing.Test.cap_metadata/1`).
 
   ## Why this is hand-written rather than `mix ash.codegen`
 

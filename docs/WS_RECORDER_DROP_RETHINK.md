@@ -56,7 +56,7 @@ fixed; the numbers are the labels the code uses.
   recorder's in-memory session map. The session context rides every
   `record_message` from `WebSocketUpgrade` through the frame recorder, and
   a message that still cannot be attributed is logged and emits
-  `[:alternera_proxy, :websocket_recorder, :message_unattributable]`. The
+  `[:alternera, :websocket_recorder, :message_unattributable]`. The
   in-memory session limit bounds only the stats cache.
 - **L1.2 Gap visibility.** An oversized message skips that message only,
   counted on `websocket_sessions.messages_recording_skipped`; the stream
@@ -145,7 +145,7 @@ The design:
 
 **The message buffer.** `WebSocketMessageBuffer` holds its producers above
 200,000 rows until the drain reaches 100,000 (`high_water_rows`,
-`low_water_rows` under `config :alternera_proxy,
+`low_water_rows` under `config :alternera,
 :websocket_message_buffer`), with an unbounded wait. Between the marks
 the room is divided per tenant: a tenant that holds more than its share
 of the high mark (the mark divided by the tenants with rows buffered) is
@@ -203,7 +203,7 @@ tests at every tier landed every row, so their watermark machinery is
 built only if a real deployment shows the queues growing. The tripwire is
 `Telemetry.RecordingBufferDepth`: a one-second sampler over all four
 recording buffers (ETS depth and mailbox length), emitting
-`[:alternera_proxy, :recording_buffer, :depth]`, tracking high-water maxima
+`[:alternera, :recording_buffer, :depth]`, tracking high-water maxima
 and logging a throttled warning past a depth of 5,000. It observes only. A
 deployment that logs that warning repeatedly under sustained load, not
 bursts, is the trigger; size the watermark from the numbers below.

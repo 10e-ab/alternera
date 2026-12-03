@@ -86,7 +86,7 @@ naming the step and the digest.
 [[wasm-module-plugin-removal]]
 ==== Removal
 
-`AlterneraProxy.PluginFileCleanup` removes a tenant's stored files that
+`Alternera.PluginFileCleanup` removes a tenant's stored files that
 nothing refers to and that were stored more than 24 hours ago: no row of
 the tenant's pipelines, pipeline versions, releases, editing drafts (the
 log included) or recipes' `pipeline_text` holds the digest's 64 hex

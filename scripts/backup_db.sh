@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Backup the AlterneraProxy database, excluding traffic/partition data.
+# Backup the Alternera database, excluding traffic/partition data.
 #
 # Traffic tables (http_exchanges, websocket_sessions, etc.) are partitioned
 # and can contain millions of rows. This script backs up schema + non-traffic data
@@ -17,9 +17,9 @@ TIMESTAMP=$(date -u +%Y%m%d_%H%M%S)
 DB_HOST="${PGHOST:-${DB_HOST:-localhost}}"
 DB_PORT="${PGPORT:-${DB_PORT:-5432}}"
 DB_USER="${PGUSER:-${DB_USER:-postgres}}"
-DB_NAME="${PGDATABASE:-${DB_NAME:-alternera_proxy_dev}}"
+DB_NAME="${PGDATABASE:-${DB_NAME:-alternera_dev}}"
 DB_PASSWORD="${PGPASSWORD:-${DB_PASSWORD:-postgres}}"
-CONTAINER="${PG_CONTAINER:-alternera_proxy_postgres}"
+CONTAINER="${PG_CONTAINER:-alternera_postgres}"
 
 SCHEMA_FILE="backup_${TIMESTAMP}_schema.sql"
 DATA_FILE="backup_${TIMESTAMP}_data.sql"

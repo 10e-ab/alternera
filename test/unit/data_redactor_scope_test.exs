@@ -1,15 +1,15 @@
-defmodule AlterneraProxy.DataRedactorScopeTest do
+defmodule Alternera.DataRedactorScopeTest do
   @moduledoc """
   A redaction scope is the tenant's lists (when its redaction is on) plus
   what a pipeline's Configuration step adds (always), per body side. Every
   `DataRedactor` entry point takes a scope where it takes a tenant id, and
   a tenant id still means the tenant's settings alone.
   """
-  use AlterneraProxy.DataCase, async: true
-  import AlterneraProxy.TestHelpers
+  use Alternera.DataCase, async: true
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.DataRedactor
-  alias AlterneraProxy.DataRedactor.Scope
+  alias Alternera.DataRedactor
+  alias Alternera.DataRedactor.Scope
 
   @marker DataRedactor.redacted_value()
 
@@ -22,7 +22,7 @@ defmodule AlterneraProxy.DataRedactorScopeTest do
         redact_body_patterns: ["tenant=\\w+"]
       })
 
-    AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+    Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
     {:ok, tenant: tenant}
   end
 

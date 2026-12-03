@@ -535,7 +535,7 @@ jobs:
     - name: Test the plugin on its own
       run: runuser -u ci -- sh -c "cd examples/my_script && mix deps.get && mix test --warnings-as-errors"
     - name: Name the plugin in the plugins file
-      run: runuser -u ci -- sh -c "cp examples/my_script/plugins.exs config/plugins.exs && cp examples/my_script/proxy_test/my_script_proxy_test.exs test/alternera_proxy/"
+      run: runuser -u ci -- sh -c "cp examples/my_script/plugins.exs config/plugins.exs && cp examples/my_script/proxy_test/my_script_proxy_test.exs test/alternera/"
     - name: Install dependencies
       run: runuser -u ci -- mix deps.get
     - name: The build changes no tracked file
@@ -543,7 +543,7 @@ jobs:
     - name: Set up database
       run: runuser -u ci -- sh -c "mix ecto.create && mix ecto.migrate"
     - name: Run it in the proxy
-      run: runuser -u ci -- mix test test/alternera_proxy/my_script_proxy_test.exs
+      run: runuser -u ci -- mix test test/alternera/my_script_proxy_test.exs
 
   # Credo and Sobelow read the source, not a database, so they run beside
   # the build from the start, in the nightly run only: `mix precommit` runs

@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.SecurityHardeningTest do
+defmodule Alternera.SystemTest.SecurityHardeningTest do
   @moduledoc """
   System tests for pre-authentication security hardening.
 
@@ -31,7 +31,7 @@ defmodule AlterneraProxy.SystemTest.SecurityHardeningTest do
   # failed-auth rate limiting by IP) — ip-auth-only (FR-053)
   @moduletag :requires_ip_auth
 
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.SystemTestHelper
 
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
   # Forward-proxy destination — honors PROXY_HOST for non-loopback targets (027)

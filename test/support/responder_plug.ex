@@ -1,7 +1,7 @@
-defmodule AlterneraProxy.ResponderPlug do
+defmodule Alternera.ResponderPlug do
   @moduledoc """
   A plug that answers every request with the function it is given:
-  `Bandit.start_link(plug: {AlterneraProxy.ResponderPlug, fn conn -> … end})`.
+  `Bandit.start_link(plug: {Alternera.ResponderPlug, fn conn -> … end})`.
   """
   @behaviour Plug
 

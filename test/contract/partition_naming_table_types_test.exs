@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Contract.PartitionNamingTableTypesTest do
+defmodule Alternera.Contract.PartitionNamingTableTypesTest do
   @moduledoc """
   Contract for the table-agnostic `Partition.Naming` functions, over every
   partitioned table type.
@@ -10,7 +10,7 @@ defmodule AlterneraProxy.Contract.PartitionNamingTableTypesTest do
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Partition.Naming
+  alias Alternera.Partition.Naming
 
   @tenant_id "88db662f-f514-439a-b1cc-11c0c67085bb"
 

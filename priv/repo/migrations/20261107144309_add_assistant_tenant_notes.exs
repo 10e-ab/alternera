@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddAssistantTenantNotes do
+defmodule Alternera.Repo.Migrations.AddAssistantTenantNotes do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

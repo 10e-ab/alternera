@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.RecreateTrafficTableIndexes do
+defmodule Alternera.Repo.Migrations.RecreateTrafficTableIndexes do
   @moduledoc """
   Recreates indexes on traffic tables that were dropped by the
   DROP TABLE CASCADE in the UUIDv7 repartition migration.

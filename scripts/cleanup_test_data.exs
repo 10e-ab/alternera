@@ -81,7 +81,7 @@ defmodule TestDataCleanup do
       hostname: "localhost",
       username: "postgres",
       password: "postgres",
-      database: "alternera_proxy_dev",
+      database: "alternera_dev",
       port: 5432
     ]
     

@@ -710,7 +710,7 @@ fi
 # Always start with distribution enabled so we can connect to Phoenix for tenant configuration
 # Cookie matches the dev server default; override with PROXY_COOKIE when the
 # target node uses a different one (see PROXY_NODE in support/common.exs).
-PROXY_COOKIE="${PROXY_COOKIE:-alternera_proxy_secret}"
+PROXY_COOKIE="${PROXY_COOKIE:-alternera_secret}"
 #
 # Platform-specific output handling:
 # - Linux: `tee` works correctly — pipe closes when elixir exits.

@@ -41,7 +41,7 @@ same commits:
 - `max_connections_per_ip` now defaults to **1000** (was 5000). If the instance
   runs load or system tests from loopback aliases, watch for
   `:ip_limit_exceeded` before concluding a suite regression is a proxy bug.
-  Override with `ALTERNERA_PROXY_MAX_CONNECTIONS_PER_IP`.
+  Override with `ALTERNERA_MAX_CONNECTIONS_PER_IP`.
 - `/api/system/*` now enforces tenant access. Local scripts driving those
   endpoints with a tenant-scoped key against a *different* tenant will get 403.
 
@@ -59,7 +59,7 @@ Rotating the key in place does **not** work. Cloak selects a cipher for
 decryption by the tag embedded in the ciphertext, so reusing the `AES.GCM.V1`
 tag with a new key still selects that cipher and then fails the AEAD check —
 surfacing as the atom `:error`, not an exception (see
-`AlterneraProxy.Vault.safe_decrypt/1`). Hence a second cipher: `V2` for new
+`Alternera.Vault.safe_decrypt/1`). Hence a second cipher: `V2` for new
 writes, `V1` retained decrypt-only, then a migration pass.
 
 ---
@@ -70,7 +70,7 @@ writes, `V1` retained decrypt-only, then a migration pass.
 - [ ] You can restart the instance.
 - [ ] Distributed Erlang is enabled, so the migration script can reach the node
       over RPC. `scripts/start_server.sh` already does this
-      (`--name alternera_proxy@127.0.0.1 --cookie alternera_proxy_secret`). A
+      (`--name alternera@127.0.0.1 --cookie alternera_secret`). A
       server started as a bare `mix phx.server` has no node name and the script
       cannot connect.
 - [ ] `psql`/`pg_dump` access to the instance's database.
@@ -172,8 +172,8 @@ Do this **before** migrating. It is the check that catches step 3 or 4 having
 gone wrong.
 
 ```bash
-elixir --name chk@127.0.0.1 --cookie alternera_proxy_secret -e '
-cfg = :rpc.call(:"alternera_proxy@127.0.0.1", Application, :get_env, [:alternera_proxy, AlterneraProxy.Vault])
+elixir --name chk@127.0.0.1 --cookie alternera_secret -e '
+cfg = :rpc.call(:"alternera@127.0.0.1", Application, :get_env, [:alternera, Alternera.Vault])
 Keyword.get(cfg, :ciphers) |> Enum.each(fn {label, {_mod, opts}} ->
   sha = :crypto.hash(:sha256, opts[:key]) |> Base.encode16(case: :lower) |> String.slice(0, 12)
   IO.puts("#{label}: tag=#{inspect(opts[:tag])} key_sha=#{sha}")
@@ -200,10 +200,10 @@ inherited. For a native instance you can also confirm inside the node:
 Dry run first; it writes nothing.
 
 ```bash
-elixir --name mig@127.0.0.1 --cookie alternera_proxy_secret \
+elixir --name mig@127.0.0.1 --cookie alternera_secret \
   scripts/reencrypt_vault_rows.exs
 
-elixir --name mig@127.0.0.1 --cookie alternera_proxy_secret \
+elixir --name mig@127.0.0.1 --cookie alternera_secret \
   scripts/reencrypt_vault_rows.exs --apply
 ```
 
@@ -412,33 +412,33 @@ Back up `tenant_certificates` first, the same way as step 1.
 ### Dev instance (Mix, distributed node)
 
 The server must be running *with* a node name — `scripts/start_server.sh` passes
-`--name alternera_proxy@127.0.0.1 --cookie alternera_proxy_secret`. A bare
+`--name alternera@127.0.0.1 --cookie alternera_secret`. A bare
 `mix phx.server` has no node name and the script cannot connect.
 
 ```bash
-elixir --name recover@127.0.0.1 --cookie alternera_proxy_secret \
+elixir --name recover@127.0.0.1 --cookie alternera_secret \
   scripts/recover_tenant_ca_keys.exs            # dry run
-elixir --name recover@127.0.0.1 --cookie alternera_proxy_secret \
+elixir --name recover@127.0.0.1 --cookie alternera_secret \
   scripts/recover_tenant_ca_keys.exs --apply
 ```
 
 ### Production release
 
 A release ships **no `scripts/` directory**. Outside a cluster `rel/env.sh.eex`
-names the node `alternera_proxy@127.0.0.1` and binds epmd and the distribution
+names the node `alternera@127.0.0.1` and binds epmd and the distribution
 port to loopback, with the cookie baked into `releases/COOKIE` rather than the
 development one, so the scripts above cannot be used. Drive the same code
 through the release instead:
 
 ```bash
 docker compose -f docker-compose.prod.yml exec app \
-  /app/bin/alternera_proxy rpc "AlterneraProxy.Release.ca_key_status()"
+  /app/bin/alternera_server rpc "Alternera.Release.ca_key_status()"
 
 docker compose -f docker-compose.prod.yml exec app \
-  /app/bin/alternera_proxy rpc "AlterneraProxy.Release.recover_tenant_ca_keys()"
+  /app/bin/alternera_server rpc "Alternera.Release.recover_tenant_ca_keys()"
 
 docker compose -f docker-compose.prod.yml exec app \
-  /app/bin/alternera_proxy rpc "AlterneraProxy.Release.recover_tenant_ca_keys(apply: true)"
+  /app/bin/alternera_server rpc "Alternera.Release.recover_tenant_ca_keys(apply: true)"
 ```
 
 `recover_tenant_ca_keys/1` raises when any row was refused, so a scripted run

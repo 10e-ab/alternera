@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.ForwardProxyErrorAnswersTest do
+defmodule Alternera.Integration.ForwardProxyErrorAnswersTest do
   @moduledoc """
   Answers the forward door gives on its own, checked on the wire.
 
@@ -17,12 +17,12 @@ defmodule AlterneraProxy.Integration.ForwardProxyErrorAnswersTest do
 
   # async: false — starts the forward listener (its bound port is a global
   # :persistent_term).
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  import AlterneraProxy.SecureIngressTestHelpers
-  import AlterneraProxy.TestHelpers
+  import Alternera.SecureIngressTestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.Proxy.Streaming.H2AlpnCache
+  alias Alternera.Proxy.Streaming.H2AlpnCache
 
   @moduletag :integration
   @moduletag :use_traffic_repo

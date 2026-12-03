@@ -25,7 +25,7 @@ PARTITIONS="${PARTITIONS:-4}"
 SCHEDULERS="${SCHEDULERS:-3}"
 HTTP_PORT_BASE="${HTTP_PORT_BASE:-18080}"
 TLS_PORT_BASE="${TLS_PORT_BASE:-18443}"
-OUT_DIR="${OUT_DIR:-$(mktemp -d -t alternera_proxy_tests)}"
+OUT_DIR="${OUT_DIR:-$(mktemp -d -t alternera_tests)}"
 
 usage() {
   cat <<USAGE

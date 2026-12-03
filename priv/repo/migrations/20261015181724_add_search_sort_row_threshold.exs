@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddSearchSortRowThreshold do
+defmodule Alternera.Repo.Migrations.AddSearchSortRowThreshold do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

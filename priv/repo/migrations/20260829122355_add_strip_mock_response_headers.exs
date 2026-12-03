@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddStripMockResponseHeaders do
+defmodule Alternera.Repo.Migrations.AddStripMockResponseHeaders do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

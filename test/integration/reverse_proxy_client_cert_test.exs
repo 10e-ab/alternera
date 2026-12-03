@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.ReverseProxyClientCertTest do
+defmodule Alternera.Integration.ReverseProxyClientCertTest do
   @moduledoc """
   A reverse site that asks for client certificates (F20 of the Alternera
   Store simulation): the TLS listener verifies the chain against the
@@ -8,14 +8,14 @@ defmodule AlterneraProxy.Integration.ReverseProxyClientCertTest do
 
   # async: false — shared-mode sandbox so listener/recorder processes can reach
   # Repo + TrafficRepo, and the site cache and TLS listener are global.
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
-  import AlterneraProxy.ReverseProxyTestHelpers
+  import Alternera.PipelineFactory, only: [insert_pipeline: 1]
+  import Alternera.ReverseProxyTestHelpers
 
-  alias AlterneraProxy.Pipelines
-  alias AlterneraProxy.Proxy.SiteCache
-  alias AlterneraProxy.Repo
+  alias Alternera.Pipelines
+  alias Alternera.Proxy.SiteCache
+  alias Alternera.Repo
   alias X509.Certificate.Extension
 
   @moduletag :integration

@@ -28,7 +28,7 @@ like this:
 ```json
 {
   "mcpServers": {
-    "alternera_proxy": {
+    "alternera": {
       "type": "http",
       "url": "http://localhost:4000/mcp",
       "headers": {"Authorization": "Bearer apikey_..."}

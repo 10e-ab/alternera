@@ -1,16 +1,16 @@
-defmodule AlterneraProxy.Proxy.AuthenticatorTest do
+defmodule Alternera.Proxy.AuthenticatorTest do
   @moduledoc """
   Unit tests for the Authenticator module.
   Tests authentication logic, caching, and the unified auth model
   (auth_methods + auth_match, Phase 3.5b amendment of feature 029).
   """
 
-  use AlterneraProxy.DataCase, async: true
-  import AlterneraProxy.TestHelpers
+  use Alternera.DataCase, async: true
+  import Alternera.TestHelpers
   import Ash.Query
 
-  alias AlterneraProxy.Accounts.ProxyIpAddress
-  alias AlterneraProxy.Proxy.Authenticator
+  alias Alternera.Accounts.ProxyIpAddress
+  alias Alternera.Proxy.Authenticator
 
   setup do
     # Create isolated cache tables for this test process
@@ -341,7 +341,7 @@ defmodule AlterneraProxy.Proxy.AuthenticatorTest do
       # changes, this node's ETS entry does not. Going through Ash would
       # fire the local invalidation hook and mask the bug entirely.
       {1, _} =
-        AlterneraProxy.Repo.update_all(
+        Alternera.Repo.update_all(
           from(u in "proxy_users", where: u.id == type(^proxy_user.id, :binary_id)),
           set: [active: false]
         )
@@ -572,7 +572,7 @@ defmodule AlterneraProxy.Proxy.AuthenticatorTest do
   end
 
   describe "internal token auth" do
-    alias AlterneraProxy.Proxy.InternalAuth
+    alias Alternera.Proxy.InternalAuth
 
     test "a valid token on loopback authenticates to the token's tenant" do
       token = InternalAuth.issue("tenant-from-token", record_exchange: true)
@@ -678,7 +678,7 @@ defmodule AlterneraProxy.Proxy.AuthenticatorTest do
   end
 
   describe "internal token auth — security boundary" do
-    alias AlterneraProxy.Proxy.InternalAuth
+    alias Alternera.Proxy.InternalAuth
 
     @loopback_ips ["127.0.0.1", "127.0.0.5", "::1", "::ffff:127.0.0.1"]
     # Public/remote + IPs crafted to slip past a naive prefix check.
@@ -804,7 +804,7 @@ defmodule AlterneraProxy.Proxy.AuthenticatorTest do
       import Ecto.Query
 
       {1, _} =
-        AlterneraProxy.Repo.update_all(
+        Alternera.Repo.update_all(
           from(t in "tenants", where: t.id == type(^tenant.id, Ecto.UUID)),
           set: [disabled: true]
         )

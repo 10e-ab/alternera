@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddNotificationResolvedAt do
+defmodule Alternera.Repo.Migrations.AddNotificationResolvedAt do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

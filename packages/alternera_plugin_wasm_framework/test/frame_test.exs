@@ -1,7 +1,7 @@
-defmodule AlterneraProxy.PluginWasmFramework.FrameTest do
+defmodule Alternera.PluginWasmFramework.FrameTest do
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.PluginWasmFramework.Frame
+  alias Alternera.PluginWasmFramework.Frame
 
   defp field(bytes), do: [<<byte_size(bytes)::little-32>>, bytes]
 

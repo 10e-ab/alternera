@@ -1,15 +1,15 @@
-defmodule AlterneraProxyWeb.BannerCapTest do
+defmodule AlterneraWeb.BannerCapTest do
   @moduledoc """
   The banner rendered one bar per pending notification with no limit, so a
   handful of expiring certificates pushed the page below the fold. It now
   shows three and an overflow line counting the rest.
   """
-  use AlterneraProxyWeb.ConnCase, async: true
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
-  import AlterneraProxy.TestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.Accounts.Notification
+  alias Alternera.Accounts.Notification
 
   defp create_notification(tenant, n) do
     Notification
@@ -21,7 +21,7 @@ defmodule AlterneraProxyWeb.BannerCapTest do
       message: "Row #{n}.",
       reference_id: "banner_cap_test_#{n}"
     })
-    |> Ash.create!(actor: AlterneraProxy.SystemActor.new(), tenant: tenant.id)
+    |> Ash.create!(actor: Alternera.SystemActor.new(), tenant: tenant.id)
   end
 
   test "more than three pending rows collapse into an overflow line", %{conn: conn} do

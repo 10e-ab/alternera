@@ -3,9 +3,9 @@
 # copy the interception path materialised on disk and re-encrypting under the
 # Cloak vault.
 #
-# All of the logic lives in `AlterneraProxy.SSL.TenantCaKeyMigration`, which is
+# All of the logic lives in `Alternera.SSL.TenantCaKeyMigration`, which is
 # compiled into the application and therefore also reachable from a production
-# release (see `AlterneraProxy.Release.recover_tenant_ca_keys/1`). This script is
+# release (see `Alternera.Release.recover_tenant_ca_keys/1`). This script is
 # only the dev-instance driver: one implementation writes CA keys, not two.
 #
 # DRY RUN unless --apply is given.
@@ -13,23 +13,23 @@
 # Run over RPC against the LIVE container — never via host `mix`, which writes
 # the shared _build volume and takes the running server down:
 #
-#   elixir --name recover@127.0.0.1 --cookie alternera_proxy_secret \
+#   elixir --name recover@127.0.0.1 --cookie alternera_secret \
 #     scripts/recover_tenant_ca_keys.exs [--apply]
 #
 # On a production release there is no `scripts/` directory and no distribution
 # under this node name; use instead:
 #
-#   bin/alternera_proxy rpc "AlterneraProxy.Release.recover_tenant_ca_keys()"
-#   bin/alternera_proxy rpc "AlterneraProxy.Release.recover_tenant_ca_keys(apply: true)"
+#   bin/alternera_server rpc "Alternera.Release.recover_tenant_ca_keys()"
+#   bin/alternera_server rpc "Alternera.Release.recover_tenant_ca_keys(apply: true)"
 
-node = :"alternera_proxy@127.0.0.1"
+node = :"alternera@127.0.0.1"
 apply? = "--apply" in System.argv()
 
 IO.puts(if apply?, do: "=== APPLY MODE (writes) ===", else: "=== DRY RUN (no writes) ===")
 IO.puts("node cwd: #{inspect(:rpc.call(node, File, :cwd, []))}\n")
 
 summary =
-  :rpc.call(node, AlterneraProxy.SSL.TenantCaKeyMigration, :recover, [[apply: apply?]])
+  :rpc.call(node, Alternera.SSL.TenantCaKeyMigration, :recover, [[apply: apply?]])
 
 case summary do
   %{rows: rows} ->
@@ -64,7 +64,7 @@ case summary do
     Could not reach #{node}: #{inspect(reason)}
 
     The server must be running WITH a node name — scripts/start_server.sh passes
-    --name alternera_proxy@127.0.0.1 --cookie alternera_proxy_secret. A bare
+    --name alternera@127.0.0.1 --cookie alternera_secret. A bare
     `mix phx.server` has no node name and cannot be reached.
     """)
 

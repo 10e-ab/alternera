@@ -1,10 +1,10 @@
-defmodule AlterneraProxy.Proxy.CertificateErrorTest do
-  use AlterneraProxy.DataCase, async: true
+defmodule Alternera.Proxy.CertificateErrorTest do
+  use Alternera.DataCase, async: true
 
-  alias AlterneraProxy.Accounts.Tenant
-  alias AlterneraProxy.InstanceIdentity
-  alias AlterneraProxy.Proxy.CertificateError
-  alias AlterneraProxy.Proxy.UpstreamFailure
+  alias Alternera.Accounts.Tenant
+  alias Alternera.InstanceIdentity
+  alias Alternera.Proxy.CertificateError
+  alias Alternera.Proxy.UpstreamFailure
   alias Ash.Resource.Info
 
   describe "classify_ssl_error/1" do

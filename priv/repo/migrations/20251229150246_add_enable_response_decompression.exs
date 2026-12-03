@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddEnableResponseDecompression do
+defmodule Alternera.Repo.Migrations.AddEnableResponseDecompression do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

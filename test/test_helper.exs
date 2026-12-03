@@ -19,18 +19,18 @@ ExUnit.configure(
   assert_receive_timeout: 500
 )
 
-# Install the experimental plugins (AlterneraProxy.Plugins, @experimental: the
+# Install the experimental plugins (Alternera.Plugins, @experimental: the
 # Map and External plugins) so their tests keep running. Set here rather than in
 # config/test.exs because no build ships them: compile-time readers, such as
 # the generated reference-plugins page, never see them, and only the runtime
 # registry (all/0, fetch/1, available/0) does.
-Application.put_env(:alternera_proxy, :experimental_plugins, true)
+Application.put_env(:alternera, :experimental_plugins, true)
 
 # The boot installed the host suffixes before the flag was on, so an
 # experimental plugin's claim (Camel's `.camel.internal`, Command's
 # `.command.internal`) is not in the table; install them again as a build
 # with the flag would at boot.
-AlterneraProxy.ReservedUpstreams.install(AlterneraProxy.Pipelines.PluginRegistry.all())
+Alternera.ReservedUpstreams.install(Alternera.Pipelines.PluginRegistry.all())
 
 ExUnit.start()
 
@@ -39,15 +39,15 @@ ExUnit.start()
 # per-test `put_module_level`/`delete_module_level` pair races between those
 # files: one file's on_exit lowered the level while another's LiveView was
 # logging, so its warning never reached `capture_log`. Set once, never reset.
-Logger.put_module_level(AlterneraProxyWeb.Live.Shared.ViewerModalParam, :warning)
+Logger.put_module_level(AlterneraWeb.Live.Shared.ViewerModalParam, :warning)
 
 # A module asserted on from more than one async file raises its level with
 # `LogLevelHelpers.raise_module_level/2`, which keeps it raised until the
 # last of those tests exits.
-AlterneraProxy.LogLevelHelpers.start()
+Alternera.LogLevelHelpers.start()
 
 # Only set sandbox mode if the Repos are started (not for --no-start)
-if Process.whereis(AlterneraProxy.Repo) do
+if Process.whereis(Alternera.Repo) do
   # Pre-create shared fixtures that require DDL (committed immediately in auto-commit mode)
   # before the sandbox is switched to :manual mode.
   # This allows connection_recorder_test.exs to run with async: true — no need for
@@ -57,15 +57,15 @@ if Process.whereis(AlterneraProxy.Repo) do
   # look it up rather than failing with a duplicate name constraint.
   import Ecto.Query, only: [from: 2]
 
-  if Process.whereis(AlterneraProxy.TrafficRepo) do
+  if Process.whereis(Alternera.TrafficRepo) do
     conn_rec_tenant_id =
-      case AlterneraProxy.Repo.one(
+      case Alternera.Repo.one(
              from t in "tenants",
                where: t.name == ^"ConnRecorder Test Shared",
                select: type(t.id, :string)
            ) do
         nil ->
-          tenant = AlterneraProxy.TestHelpers.create_tenant(%{name: "ConnRecorder Test Shared"})
+          tenant = Alternera.TestHelpers.create_tenant(%{name: "ConnRecorder Test Shared"})
           tenant.id
 
         existing_id ->
@@ -83,7 +83,7 @@ if Process.whereis(AlterneraProxy.Repo) do
     # exhausts max_locks_per_transaction.
     drop_orphaned_partitions = fn drop_orphaned_partitions ->
       %{rows: rows} =
-        AlterneraProxy.TrafficRepo.query!(
+        Alternera.TrafficRepo.query!(
           """
           SELECT c.relname
           FROM pg_inherits i
@@ -104,7 +104,7 @@ if Process.whereis(AlterneraProxy.Repo) do
             ~s(EXECUTE 'DROP TABLE IF EXISTS "#{name}" CASCADE';)
           end)
 
-        AlterneraProxy.TrafficRepo.query!("DO $$ BEGIN #{drops} END $$;", [], timeout: 60_000)
+        Alternera.TrafficRepo.query!("DO $$ BEGIN #{drops} END $$;", [], timeout: 60_000)
         drop_orphaned_partitions.(drop_orphaned_partitions)
       end
     end
@@ -120,10 +120,10 @@ if Process.whereis(AlterneraProxy.Repo) do
     # an exact moved-count against the default partition. Sandboxed rows are
     # rolled back and the shared committed tenants are live, so an orphan-only
     # delete cannot remove a legitimate row.
-    for table_type <- AlterneraProxy.Partition.Naming.table_types() do
-      default = AlterneraProxy.Partition.Naming.default_partition(table_type)
+    for table_type <- Alternera.Partition.Naming.table_types() do
+      default = Alternera.Partition.Naming.default_partition(table_type)
 
-      case AlterneraProxy.TrafficRepo.query(
+      case Alternera.TrafficRepo.query(
              "DELETE FROM #{default} WHERE tenant_id NOT IN (SELECT id FROM tenants)",
              [],
              timeout: 60_000
@@ -142,16 +142,16 @@ if Process.whereis(AlterneraProxy.Repo) do
 
     # Partition tables use IF NOT EXISTS, so this is safe to call on every run.
     for table_type <- [:inbound_connections, :outbound_connections] do
-      AlterneraProxy.Partition.Manager.create_tenant_partition(table_type, conn_rec_tenant_id)
-      AlterneraProxy.Partition.Manager.create_default_partition(table_type, conn_rec_tenant_id)
-      AlterneraProxy.Partition.Manager.ensure_future_partitions(table_type, conn_rec_tenant_id, 1)
+      Alternera.Partition.Manager.create_tenant_partition(table_type, conn_rec_tenant_id)
+      Alternera.Partition.Manager.create_default_partition(table_type, conn_rec_tenant_id)
+      Alternera.Partition.Manager.ensure_future_partitions(table_type, conn_rec_tenant_id, 1)
     end
 
-    Application.put_env(:alternera_proxy, :connection_recorder_test_tenant_id, conn_rec_tenant_id)
+    Application.put_env(:alternera, :connection_recorder_test_tenant_id, conn_rec_tenant_id)
 
     # Clean up the shared connection recorder tenant after the entire suite finishes.
     ExUnit.after_suite(fn _results ->
-      if tenant_id = Application.get_env(:alternera_proxy, :connection_recorder_test_tenant_id) do
+      if tenant_id = Application.get_env(:alternera, :connection_recorder_test_tenant_id) do
         # Drop whatever the recording buffers still hold BEFORE the sandbox
         # goes :auto. Rows recorded by tests without a TrafficRepo checkout
         # failed with DBConnection.OwnershipError, which RecordingRetry keeps
@@ -161,10 +161,10 @@ if Process.whereis(AlterneraProxy.Repo) do
         # belt to this suspender). Every retained row belongs to a rolled-back
         # test tenant, so nothing legitimate is lost.
         for module <- [
-              AlterneraProxy.Proxy.ExchangeBuffer,
-              AlterneraProxy.Proxy.WebSocketMessageBuffer,
-              AlterneraProxy.Proxy.WebSocketSessionBuffer,
-              AlterneraProxy.Testing.TestExecutionBuffer
+              Alternera.Proxy.ExchangeBuffer,
+              Alternera.Proxy.WebSocketMessageBuffer,
+              Alternera.Proxy.WebSocketSessionBuffer,
+              Alternera.Testing.TestExecutionBuffer
             ],
             {table, _opts} <- module.ets_table_specs(),
             :ets.whereis(table) != :undefined do
@@ -181,7 +181,7 @@ if Process.whereis(AlterneraProxy.Repo) do
         # the newest row is NOT reliably last). The supervisor may restart it;
         # the fresh process arms its first flush a full interval out, long
         # after the VM is gone.
-        if pid = Process.whereis(AlterneraProxy.Telemetry.PerformanceMetrics) do
+        if pid = Process.whereis(Alternera.Telemetry.PerformanceMetrics) do
           try do
             GenServer.stop(pid, :normal, 5_000)
           catch
@@ -189,22 +189,22 @@ if Process.whereis(AlterneraProxy.Repo) do
           end
         end
 
-        Ecto.Adapters.SQL.Sandbox.mode(AlterneraProxy.Repo, :auto)
-        Ecto.Adapters.SQL.Sandbox.mode(AlterneraProxy.TrafficRepo, :auto)
+        Ecto.Adapters.SQL.Sandbox.mode(Alternera.Repo, :auto)
+        Ecto.Adapters.SQL.Sandbox.mode(Alternera.TrafficRepo, :auto)
 
         dumped_id = Ecto.UUID.dump!(tenant_id)
 
-        AlterneraProxy.TrafficRepo.query!(
+        Alternera.TrafficRepo.query!(
           "DELETE FROM inbound_connections WHERE tenant_id = $1",
           [dumped_id]
         )
 
-        AlterneraProxy.TrafficRepo.query!(
+        Alternera.TrafficRepo.query!(
           "DELETE FROM outbound_connections WHERE tenant_id = $1",
           [dumped_id]
         )
 
-        case AlterneraProxy.Accounts.Tenant.get_by_id(%{id: tenant_id}, authorize?: false) do
+        case Alternera.Accounts.Tenant.get_by_id(%{id: tenant_id}, authorize?: false) do
           {:ok, tenant} ->
             try do
               # Tenant deletion refuses enabled tenants (TenantDeletable); the
@@ -241,18 +241,18 @@ if Process.whereis(AlterneraProxy.Repo) do
       # cached an empty pipeline list and stored nothing). The shared
       # recorder tenant is still gone in a later run, so the tests that use
       # it fail there.
-      Ecto.Adapters.SQL.Sandbox.mode(AlterneraProxy.Repo, :manual)
-      Ecto.Adapters.SQL.Sandbox.mode(AlterneraProxy.TrafficRepo, :manual)
+      Ecto.Adapters.SQL.Sandbox.mode(Alternera.Repo, :manual)
+      Ecto.Adapters.SQL.Sandbox.mode(Alternera.TrafficRepo, :manual)
     end)
 
-    Ecto.Adapters.SQL.Sandbox.mode(AlterneraProxy.TrafficRepo, :manual)
+    Ecto.Adapters.SQL.Sandbox.mode(Alternera.TrafficRepo, :manual)
   end
 
-  Ecto.Adapters.SQL.Sandbox.mode(AlterneraProxy.Repo, :manual)
+  Ecto.Adapters.SQL.Sandbox.mode(Alternera.Repo, :manual)
 end
 
-if Process.whereis(AlterneraProxy.ObanRepo) do
-  Ecto.Adapters.SQL.Sandbox.mode(AlterneraProxy.ObanRepo, :manual)
+if Process.whereis(Alternera.ObanRepo) do
+  Ecto.Adapters.SQL.Sandbox.mode(Alternera.ObanRepo, :manual)
 end
 
 # SearchRepo was the one repo left in `:auto`, and `:auto` does not refuse an
@@ -270,6 +270,6 @@ end
 # `Repo` in this env, so nothing should need SearchRepo directly. A test that
 # genuinely does — `HealthCheck` pings all four repos by design — opts in with
 # `@moduletag :use_search_repo`.
-if Process.whereis(AlterneraProxy.SearchRepo) do
-  Ecto.Adapters.SQL.Sandbox.mode(AlterneraProxy.SearchRepo, :manual)
+if Process.whereis(Alternera.SearchRepo) do
+  Ecto.Adapters.SQL.Sandbox.mode(Alternera.SearchRepo, :manual)
 end

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Resource.VerifiersTest do
+defmodule Alternera.Resource.VerifiersTest do
   @moduledoc """
   One test per contract rule (data-model.md § Validation rules 1–8): a
   resource that breaks it fails to compile, naming the resource and the rule.
@@ -8,10 +8,10 @@ defmodule AlterneraProxy.Resource.VerifiersTest do
 
   import ExUnit.CaptureIO
 
-  @domain AlterneraProxy.Resource.Sample
+  @domain Alternera.Resource.Sample
 
   defp compile_error(name, body) do
-    module = Module.concat(AlterneraProxy.Resource.Bad, name)
+    module = Module.concat(Alternera.Resource.Bad, name)
 
     source = """
     defmodule #{inspect(module)} do
@@ -34,7 +34,7 @@ defmodule AlterneraProxy.Resource.VerifiersTest do
   # A resource that keeps every rule, with `extra` added to it.
   defp valid(id, extra \\ "", section \\ nil) do
     """
-    use AlterneraProxy.Resource,
+    use Alternera.Resource,
       domain: #{inspect(@domain)},
       id: "#{id}",
       table: "#{id}s",
@@ -61,10 +61,10 @@ defmodule AlterneraProxy.Resource.VerifiersTest do
   end
 
   test "the valid baseline compiles" do
-    source = "defmodule AlterneraProxy.Resource.Bad.Fine do\n#{valid("fine")}\nend"
+    source = "defmodule Alternera.Resource.Bad.Fine do\n#{valid("fine")}\nend"
     {modules, _warnings} = with_io(:stderr, fn -> Code.compile_string(source) end)
-    assert {AlterneraProxy.Resource.Bad.Fine, _} = List.keyfind(modules, AlterneraProxy.Resource.Bad.Fine, 0)
-    assert AlterneraProxy.Resource.Verifiers.problems(AlterneraProxy.Resource.Bad.Fine) == []
+    assert {Alternera.Resource.Bad.Fine, _} = List.keyfind(modules, Alternera.Resource.Bad.Fine, 0)
+    assert Alternera.Resource.Verifiers.problems(Alternera.Resource.Bad.Fine) == []
   end
 
   test "rule 1: a resource without tenant scoping" do
@@ -73,7 +73,7 @@ defmodule AlterneraProxy.Resource.VerifiersTest do
       use Ash.Resource,
         domain: #{inspect(@domain)},
         validate_domain_inclusion?: false,
-        extensions: [AlterneraProxy.Resource.Extension]
+        extensions: [Alternera.Resource.Extension]
 
       alternera_resource do
         label "No tenant"
@@ -106,10 +106,10 @@ defmodule AlterneraProxy.Resource.VerifiersTest do
         domain: #{inspect(@domain)},
         validate_domain_inclusion?: false,
         data_layer: AshPostgres.DataLayer,
-        extensions: [AlterneraProxy.Resource.Extension]
+        extensions: [Alternera.Resource.Extension]
 
       postgres do
-        repo AlterneraProxy.Resource.Repo
+        repo Alternera.Resource.Repo
         table "no_policies"
       end
 

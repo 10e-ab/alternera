@@ -1,15 +1,15 @@
-defmodule AlterneraProxy.Plugins.CamelContractTest do
+defmodule Alternera.Plugins.CamelContractTest do
   @moduledoc """
   The Camel plugin keeps the SDK's contract, checked with the SDK's kit
   and no proxy around (`cd packages/alternera_plugin_camel && mix test`).
   The proxy's `plugin_contract_test` runs the same checks over its registry.
   Its message source (`Camel.Source`) keeps the source contract; what it does
-  with a host is `test/alternera_proxy/plugin_hosts/camel_source_test.exs`.
+  with a host is `test/alternera/plugin_hosts/camel_source_test.exs`.
   """
   use ExUnit.Case, async: true
-  use AlterneraProxy.Plugin.Test.Contract
+  use Alternera.Plugin.Test.Contract
 
-  alias AlterneraProxy.Plugins.Camel
+  alias Alternera.Plugins.Camel
 
   plugin_contract(Camel,
     settings: [

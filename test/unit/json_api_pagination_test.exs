@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.JsonApiPaginationTest do
+defmodule Alternera.JsonApiPaginationTest do
   @moduledoc """
   Every JSON:API route that returns a collection must paginate, with a default
   page size of 100.
@@ -23,7 +23,7 @@ defmodule AlterneraProxy.JsonApiPaginationTest do
   # Every domain that can carry a JSON:API resource. Read from config so a new
   # domain is covered the day it is added, not the day someone remembers this
   # file.
-  defp domains, do: Application.fetch_env!(:alternera_proxy, :ash_domains)
+  defp domains, do: Application.fetch_env!(:alternera, :ash_domains)
 
   defp collection_routes do
     for domain <- domains(),

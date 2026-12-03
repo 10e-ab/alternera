@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.TenantShowRedactionGatingTest do
+defmodule AlterneraWeb.TenantShowRedactionGatingTest do
   @moduledoc """
   Redaction patterns do nothing until `redaction_enabled` is ticked, but the
   form let you type headers and regexes into the fields regardless. A filled-in
@@ -11,12 +11,12 @@ defmodule AlterneraProxyWeb.TenantShowRedactionGatingTest do
   with the flag off would run parse_list_field/1 over a missing param and wipe
   patterns the tenant had already configured.
   """
-  use AlterneraProxyWeb.ConnCase, async: true
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
-  import AlterneraProxy.TestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxyWeb.TenantShow.SettingsTab
+  alias AlterneraWeb.TenantShow.SettingsTab
 
   describe "redaction_editable?/1" do
     test "false when the enable flag is unticked" do
@@ -122,7 +122,7 @@ defmodule AlterneraProxyWeb.TenantShowRedactionGatingTest do
       assert has_element?(view, "textarea[name='form[redact_headers]']", "authorization")
       assert has_element?(view, "textarea[name='form[redact_headers]']", "cookie")
 
-      updated = Ash.get!(AlterneraProxy.Accounts.Tenant, ctx.tenant.id, authorize?: false)
+      updated = Ash.get!(Alternera.Accounts.Tenant, ctx.tenant.id, authorize?: false)
       assert updated.mask_headers == ["x-other"]
       assert updated.redact_headers == ["authorization", "cookie"]
       assert updated.redact_query_params == ["token"]

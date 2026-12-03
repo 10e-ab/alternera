@@ -1,18 +1,18 @@
-defmodule AlterneraProxy.SSL.TenantCertificateActivateKeylessTest do
+defmodule Alternera.SSL.TenantCertificateActivateKeylessTest do
   @moduledoc """
   A CA uploaded without its private key cannot sign leaf certificates, yet it
   could be activated: the banner and notification cleared while every CONNECT
   fell back to passthrough. `:activate` now refuses it.
   """
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
 
-  alias AlterneraProxy.ErrorMessage
-  alias AlterneraProxy.Fixtures
-  alias AlterneraProxy.SSL.CertificateHelper
-  alias AlterneraProxy.SSL.TenantCertificate
-  alias AlterneraProxy.TestHelpers
+  alias Alternera.ErrorMessage
+  alias Alternera.Fixtures
+  alias Alternera.SSL.CertificateHelper
+  alias Alternera.SSL.TenantCertificate
+  alias Alternera.TestHelpers
 
-  defp system, do: AlterneraProxy.SystemActor.new()
+  defp system, do: Alternera.SystemActor.new()
 
   defp create!(tenant, attrs) do
     {:ok, cert} =

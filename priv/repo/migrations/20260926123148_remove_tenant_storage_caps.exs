@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.RemoveTenantStorageCaps do
+defmodule Alternera.Repo.Migrations.RemoveTenantStorageCaps do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

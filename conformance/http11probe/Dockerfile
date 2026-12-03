@@ -18,7 +18,7 @@
 #     conformance/vendor/http11probe
 #
 # `conformance/http11probe_prepare.sh` does exactly that, at the SHA
-# pinned in `lib/alternera_proxy/conformance/http11_probe_runner.ex`.
+# pinned in `lib/alternera/conformance/http11_probe_runner.ex`.
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 
 WORKDIR /src

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Suite.AssertEventuallyBodiesTest do
+defmodule Alternera.Suite.AssertEventuallyBodiesTest do
   @moduledoc """
   Every function given to `assert_eventually` asserts.
 
@@ -72,7 +72,7 @@ defmodule AlterneraProxy.Suite.AssertEventuallyBodiesTest do
       scan("""
       assert_eventually(fn -> count() == 1 end)
       TestHelpers.assert_eventually(fn -> not done?() end)
-      AlterneraProxy.TestHelpers.assert_eventually(fn -> ready?() end, timeout: 10)
+      Alternera.TestHelpers.assert_eventually(fn -> ready?() end, timeout: 10)
       assert_eventually(fn -> rows = q(); assert is_list(rows); rows == [1] end)
       assert_eventually(fn -> case q() do [] -> true; _ -> false end end)
       assert_eventually(fn -> assert r(); with {:ok, x} <- f() do x == 1 end end)

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Workers.CertificateExpiryCheckerTest do
+defmodule Alternera.Workers.CertificateExpiryCheckerTest do
   @moduledoc """
   T021 (028) — expiry-notification coverage for upstream mTLS client
   certificates (specs/028-upstream-mtls-client/tasks.md, contract test 7):
@@ -17,19 +17,19 @@ defmodule AlterneraProxy.Workers.CertificateExpiryCheckerTest do
   so soon-expiring material is generated here with a validity window
   ending 10 days out.
   """
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
 
   require Ash.Query
 
-  alias AlterneraProxy.Accounts.Notification
-  alias AlterneraProxy.Licensing
-  alias AlterneraProxy.Monitoring.SystemNotifications
-  alias AlterneraProxy.ReverseProxyTestHelpers
-  alias AlterneraProxy.SSL.EndpointCertificateProvisioner, as: Provisioner
-  alias AlterneraProxy.SSL.ProxyClientCertificate
-  alias AlterneraProxy.SSL.UpstreamClientCertificate
-  alias AlterneraProxy.TestHelpers
-  alias AlterneraProxy.Workers.CertificateExpiryChecker
+  alias Alternera.Accounts.Notification
+  alias Alternera.Licensing
+  alias Alternera.Monitoring.SystemNotifications
+  alias Alternera.ReverseProxyTestHelpers
+  alias Alternera.SSL.EndpointCertificateProvisioner, as: Provisioner
+  alias Alternera.SSL.ProxyClientCertificate
+  alias Alternera.SSL.UpstreamClientCertificate
+  alias Alternera.TestHelpers
+  alias Alternera.Workers.CertificateExpiryChecker
 
   setup do
     tenant = TestHelpers.create_tenant()
@@ -167,7 +167,7 @@ defmodule AlterneraProxy.Workers.CertificateExpiryCheckerTest do
     create_cert!(tenant, expiring_in_params(10))
     run_checker!()
 
-    Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, "notifications:#{tenant.id}")
+    Phoenix.PubSub.subscribe(Alternera.PubSub, "notifications:#{tenant.id}")
 
     run_checker!()
 
@@ -192,8 +192,8 @@ defmodule AlterneraProxy.Workers.CertificateExpiryCheckerTest do
       # only. This file is async, and the primary level is global: raising it
       # dumps every concurrently-running test's logs into the suite output.
       audible = [
-        AlterneraProxy.Workers.CertificateExpiryChecker,
-        AlterneraProxy.Monitoring.SystemNotifications
+        Alternera.Workers.CertificateExpiryChecker,
+        Alternera.Monitoring.SystemNotifications
       ]
 
       Enum.each(audible, &Logger.put_module_level(&1, :info))
@@ -393,7 +393,7 @@ defmodule AlterneraProxy.Workers.CertificateExpiryCheckerTest do
       # License lapses: the tab the link points at is hidden and the cert can
       # no longer be deleted, so the checker must stop reporting it — and
       # retire the warning it already wrote — rather than nag forever.
-      global = Application.get_env(:alternera_proxy, :features, %{})
+      global = Application.get_env(:alternera, :features, %{})
       Licensing.put_test_override(:features, Map.put(global, :reverse_proxy, false))
 
       run_checker!()
@@ -477,7 +477,7 @@ defmodule AlterneraProxy.Workers.CertificateExpiryCheckerTest do
       path = URI.parse(link).path
 
       assert %{route: _} =
-               Phoenix.Router.route_info(AlterneraProxyWeb.Router, "GET", path, "localhost"),
+               Phoenix.Router.route_info(AlterneraWeb.Router, "GET", path, "localhost"),
              "the expiry notification links to #{link}, whose path matches no route"
 
       assert URI.decode_query(URI.parse(link).query || "")["admin_tab"] == "notifications",
@@ -520,7 +520,7 @@ defmodule AlterneraProxy.Workers.CertificateExpiryCheckerTest do
     # This certificate fronts the port for every tenant, so a super admin
     # watching the banner must not have to reload to learn it is expiring.
     test "raising and resolving it announces on the installation topic" do
-      Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, SystemNotifications.topic())
+      Phoenix.PubSub.subscribe(Alternera.PubSub, SystemNotifications.topic())
 
       cert = create_endpoint_cert!(10)
       run_checker!()
@@ -571,9 +571,9 @@ defmodule AlterneraProxy.Workers.CertificateExpiryCheckerTest do
       certfile = Path.join(tmp_dir, "operator.pem")
       keyfile = Path.join(tmp_dir, "operator-key.pem")
 
-      AlterneraProxy.ScopedEnv.put_test_override(
+      Alternera.ScopedEnv.put_test_override(
         :secure_ingress,
-        Keyword.merge(Application.get_env(:alternera_proxy, :secure_ingress, []),
+        Keyword.merge(Application.get_env(:alternera, :secure_ingress, []),
           certfile: certfile,
           keyfile: keyfile
         )
@@ -689,7 +689,7 @@ defmodule AlterneraProxy.Workers.CertificateExpiryCheckerTest do
   end
 
   defp active_endpoint_certificate_exists? do
-    AlterneraProxy.SSL.EndpointCertificate
+    Alternera.SSL.EndpointCertificate
     |> Ash.Query.filter(active == true)
     |> Ash.read!(authorize?: false)
     |> Enum.any?()

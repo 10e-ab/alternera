@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Monitoring.SystemNotificationsTest do
+defmodule Alternera.Monitoring.SystemNotificationsTest do
   @moduledoc """
   Contract for the installation-scoped system-notification producer
   (`specs/034-critical-system-event/contracts/system_notifications.md` §1–2,
@@ -9,22 +9,22 @@ defmodule AlterneraProxy.Monitoring.SystemNotificationsTest do
   the edges: what a repeat call does, what an *acknowledged* row does, and
   what recovery must undo.
   """
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
   import ExUnit.CaptureLog
-  import AlterneraProxy.TestHelpers
+  import Alternera.TestHelpers
 
   require Ash.Query
 
-  alias AlterneraProxy.Accounts.Notification
-  alias AlterneraProxy.Monitoring.SystemNotifications
-  alias AlterneraProxy.Workers.DataCleanupWorker
+  alias Alternera.Accounts.Notification
+  alias Alternera.Monitoring.SystemNotifications
+  alias Alternera.Workers.DataCleanupWorker
   alias Ecto.Adapters.SQL
 
   @ref "system:test_condition"
   @topic "notifications:installation"
 
-  defp system, do: AlterneraProxy.SystemActor.new()
+  defp system, do: Alternera.SystemActor.new()
 
   defp fetch(ref \\ @ref) do
     Notification
@@ -54,7 +54,7 @@ defmodule AlterneraProxy.Monitoring.SystemNotificationsTest do
   end
 
   setup do
-    Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, @topic)
+    Phoenix.PubSub.subscribe(Alternera.PubSub, @topic)
     :ok
   end
 
@@ -328,8 +328,8 @@ defmodule AlterneraProxy.Monitoring.SystemNotificationsTest do
     test "the certificate and API-key stale sweeps leave :system rows alone" do
       assert :created = raise_condition()
 
-      Oban.Testing.perform_job(AlterneraProxy.Workers.CertificateExpiryChecker, %{}, repo: Repo)
-      Oban.Testing.perform_job(AlterneraProxy.Workers.ApiKeyExpiryChecker, %{}, repo: Repo)
+      Oban.Testing.perform_job(Alternera.Workers.CertificateExpiryChecker, %{}, repo: Repo)
+      Oban.Testing.perform_job(Alternera.Workers.ApiKeyExpiryChecker, %{}, repo: Repo)
 
       assert fetch() != nil
     end

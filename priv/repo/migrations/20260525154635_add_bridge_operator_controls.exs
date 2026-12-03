@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddBridgeOperatorControls do
+defmodule Alternera.Repo.Migrations.AddBridgeOperatorControls do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

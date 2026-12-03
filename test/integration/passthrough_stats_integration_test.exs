@@ -1,11 +1,11 @@
-defmodule AlterneraProxy.Proxy.PassthroughStatsIntegrationTest do
-  use AlterneraProxy.DataCase, async: true
+defmodule Alternera.Proxy.PassthroughStatsIntegrationTest do
+  use Alternera.DataCase, async: true
 
   # Aliases not needed since we use full module names
 
   setup do
     tenant =
-      AlterneraProxy.Accounts.Tenant
+      Alternera.Accounts.Tenant
       |> Ash.Changeset.for_create(:create, %{name: "Test Tenant #{System.unique_integer()}"})
       |> Ash.create!(authorize?: false)
 
@@ -37,7 +37,7 @@ defmodule AlterneraProxy.Proxy.PassthroughStatsIntegrationTest do
 
       # CREATE
       stats =
-        AlterneraProxy.Proxy.PassthroughStats
+        Alternera.Proxy.PassthroughStats
         |> Ash.Changeset.for_create(:create, stats_data)
         |> Ash.create!(authorize?: false, tenant: tenant.id)
 
@@ -51,7 +51,7 @@ defmodule AlterneraProxy.Proxy.PassthroughStatsIntegrationTest do
 
       # READ
       found_stats =
-        AlterneraProxy.Proxy.PassthroughStats
+        Alternera.Proxy.PassthroughStats
         |> Ash.get!(stats.id, authorize?: false, tenant: tenant.id)
 
       assert found_stats.id == stats.id
@@ -74,7 +74,7 @@ defmodule AlterneraProxy.Proxy.PassthroughStatsIntegrationTest do
 
       # Verify deletion
       assert_raise Ash.Error.Invalid, fn ->
-        AlterneraProxy.Proxy.PassthroughStats
+        Alternera.Proxy.PassthroughStats
         |> Ash.get!(stats.id, authorize?: false, tenant: tenant.id)
       end
     end
@@ -103,13 +103,13 @@ defmodule AlterneraProxy.Proxy.PassthroughStatsIntegrationTest do
 
       # Create first stats record
       _stats1 =
-        AlterneraProxy.Proxy.PassthroughStats
+        Alternera.Proxy.PassthroughStats
         |> Ash.Changeset.for_create(:create, stats_data)
         |> Ash.create!(authorize?: false, tenant: tenant.id)
 
       # Attempt to create duplicate should fail - Ash wraps the constraint violation
       assert {:error, _error} =
-               AlterneraProxy.Proxy.PassthroughStats
+               Alternera.Proxy.PassthroughStats
                |> Ash.Changeset.for_create(:create, stats_data)
                |> Ash.create(authorize?: false, tenant: tenant.id)
     end
@@ -127,7 +127,7 @@ defmodule AlterneraProxy.Proxy.PassthroughStatsIntegrationTest do
 
       # Should fail with invalid stats_type
       assert_raise Ash.Error.Invalid, fn ->
-        AlterneraProxy.Proxy.PassthroughStats
+        Alternera.Proxy.PassthroughStats
         |> Ash.Changeset.for_create(:create, stats_data)
         |> Ash.create!(authorize?: false, tenant: tenant.id)
       end
@@ -139,7 +139,7 @@ defmodule AlterneraProxy.Proxy.PassthroughStatsIntegrationTest do
 
       # Create HTTPS passthrough stats
       https_stats =
-        AlterneraProxy.Proxy.PassthroughStats
+        Alternera.Proxy.PassthroughStats
         |> Ash.Changeset.for_create(:create, %{
           tenant_id: tenant.id,
           period_start: period_start,
@@ -153,7 +153,7 @@ defmodule AlterneraProxy.Proxy.PassthroughStatsIntegrationTest do
 
       # Create fallback stats (different type, same period)
       fallback_stats =
-        AlterneraProxy.Proxy.PassthroughStats
+        Alternera.Proxy.PassthroughStats
         |> Ash.Changeset.for_create(:create, %{
           tenant_id: tenant.id,
           period_start: period_start,
@@ -176,7 +176,7 @@ defmodule AlterneraProxy.Proxy.PassthroughStatsIntegrationTest do
     test "stats are isolated by tenant", %{tenant: tenant1} do
       # Create a second tenant
       tenant2 =
-        AlterneraProxy.Accounts.Tenant
+        Alternera.Accounts.Tenant
         |> Ash.Changeset.for_create(:create, %{name: "Test Tenant 2 #{System.unique_integer()}"})
         |> Ash.create!(authorize?: false)
 
@@ -187,7 +187,7 @@ defmodule AlterneraProxy.Proxy.PassthroughStatsIntegrationTest do
 
       # Create stats for tenant1
       stats1 =
-        AlterneraProxy.Proxy.PassthroughStats
+        Alternera.Proxy.PassthroughStats
         |> Ash.Changeset.for_create(:create, %{
           tenant_id: tenant1.id,
           period_start: period_start,
@@ -200,7 +200,7 @@ defmodule AlterneraProxy.Proxy.PassthroughStatsIntegrationTest do
 
       # Create stats for tenant2 with same period/type (should be allowed)
       stats2 =
-        AlterneraProxy.Proxy.PassthroughStats
+        Alternera.Proxy.PassthroughStats
         |> Ash.Changeset.for_create(:create, %{
           tenant_id: tenant2.id,
           period_start: period_start,
@@ -215,7 +215,7 @@ defmodule AlterneraProxy.Proxy.PassthroughStatsIntegrationTest do
       require Ash.Query
 
       tenant1_stats =
-        AlterneraProxy.Proxy.PassthroughStats
+        Alternera.Proxy.PassthroughStats
         |> Ash.Query.filter(
           inserted_at >= ^since and period_start == ^period_start and
             stats_type == :https_passthrough
@@ -229,7 +229,7 @@ defmodule AlterneraProxy.Proxy.PassthroughStatsIntegrationTest do
 
       # Reading with tenant2 context should not see tenant1's stats
       tenant2_stats =
-        AlterneraProxy.Proxy.PassthroughStats
+        Alternera.Proxy.PassthroughStats
         |> Ash.Query.filter(
           inserted_at >= ^since and period_start == ^period_start and
             stats_type == :https_passthrough

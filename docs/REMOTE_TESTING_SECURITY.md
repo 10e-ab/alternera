@@ -12,13 +12,13 @@ The remote testing infrastructure adds HTTP API endpoints for test configuration
 
 ```elixir
 # config/config.exs (default)
-config :alternera_proxy, :test_mode_enabled, false
+config :alternera, :test_mode_enabled, false
 
 # config/dev.exs
-config :alternera_proxy, :test_mode_enabled, true
+config :alternera, :test_mode_enabled, true
 
 # config/test.exs
-config :alternera_proxy, :test_mode_enabled, true
+config :alternera, :test_mode_enabled, true
 ```
 
 **CRITICAL: Production Settings**
@@ -26,7 +26,7 @@ config :alternera_proxy, :test_mode_enabled, true
 ```elixir
 # config/runtime.exs or config/prod.exs
 # MUST be false in production
-config :alternera_proxy, :test_mode_enabled, false
+config :alternera, :test_mode_enabled, false
 ```
 
 If `test_mode_enabled` is false, all test API endpoints return 403 Forbidden.
@@ -50,7 +50,7 @@ curl -H "Authorization: Bearer <api-key>" \
 
 Authentication alone is not enough: the controllers behind `/api/test` and
 `/api/system` run with authorization bypassed, so
-`AlterneraProxyWeb.OperationalApiAccess` decides what a key may do. For every
+`AlterneraWeb.OperationalApiAccess` decides what a key may do. For every
 endpoint that names a tenant (the `:id` path segment or a `tenant_id`
 parameter):
 
@@ -189,7 +189,7 @@ These endpoints can modify tenant settings:
 grep -r "test_mode_enabled" config/
 
 # Expected result in config/runtime.exs or config/prod.exs:
-# config :alternera_proxy, :test_mode_enabled, false
+# config :alternera, :test_mode_enabled, false
 ```
 
 ### 2. Rotate API Keys Regularly
@@ -264,7 +264,7 @@ export TEST_API_KEY=$STAGING_TEST_API_KEY
 ```bash
 # Emergency fix
 # Update config/runtime.exs
-config :alternera_proxy, :test_mode_enabled, false
+config :alternera, :test_mode_enabled, false
 
 # Deploy
 mix release

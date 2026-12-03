@@ -2,7 +2,7 @@
 == The streaming forwarding path
 
 Everything that is forwarded, on either door, goes through the modules
-under `lib/alternera_proxy/proxy/streaming/`. The path is called
+under `lib/alternera/proxy/streaming/`. The path is called
 *streaming* because bodies are relayed as they arrive rather than parsed,
 buffered and re-serialised: the proxy reads a request head, decides where
 it goes, and then copies bytes with bounded buffering in both directions.
@@ -242,7 +242,7 @@ response's names come with the parse's map
 (`Recording.put_response_names/2`), so the recorder lower-cases only a
 name a step or the door wrote. Code that reads a name spelled either way
 (a line of the raw block, a recorded head, a step's headers) compares it
-with `AlterneraProxy.HeaderUtils.lower?/2`, `lower_in?/2` or
+with `Alternera.HeaderUtils.lower?/2`, `lower_in?/2` or
 `lower_among/2`: the sizes are compared first, then the bytes one at a
 time with ASCII case folded, stopping at the first that differs, and no
 name is lower-cased; only a name with a byte past 127 is.
@@ -266,7 +266,7 @@ request with no pipeline, some 5,000 calls. Now the names are
 lower-cased by the two parses alone, 18 calls a request, with or without
 a pipeline (about 160 on a headers pipeline before); about 6 more
 lower-case content-type values.
-`test/alternera_proxy/proxy/header_name_case_test.exs` reads the proxy's
+`test/alternera/proxy/header_name_case_test.exs` reads the proxy's
 sources and fails on a comparison of a lower-casing.
 
 The outbound protocol is decided by two facts: the upstream scheme, and
@@ -355,7 +355,7 @@ upstream closes it, a checkout finds it idle past the tenant's
 `http1_idle_timeout_ms` and replaces it, or `H1PoolSweeper` terminates the
 pool after 60 s without a checkout.
 
-`transaction/4` emits `[:alternera_proxy, :pool, :checkout]` with the time
+`transaction/4` emits `[:alternera, :pool, :checkout]` with the time
 the caller waited in the pool's queue for a worker, from the
 `checkout_meta` its caller passes (`H1PoolForwarder` and
 `H2ToH1Translator` both do), once per transaction: the checkout after a
@@ -363,7 +363,7 @@ the caller waited in the pool's queue for a worker, from the
 Checkout figure and the load-test report's "H1 pool checkout". Timing
 `acquire/5`, the registry lookup, instead would read microseconds while
 requests wait hundreds of milliseconds for a worker of a full pool. A
-checkout that times out emits `[:alternera_proxy, :streaming,
+checkout that times out emits `[:alternera, :streaming,
 :h1_pool, :checkout_full]` instead, from
 the same place, so the bridge's timeouts count as the forwarder's do. A
 checkout whose wait a Request step's call shortened to its deadline (the
@@ -565,7 +565,7 @@ deadline when that comes first: a Request step's call dials under its own
 deadline (`H1Connection.put_dial_deadline/2`), so its wait ends while the
 called side can still answer and record it. Only a wait that ran the gate's
 own 20 s counts as a shed: it emits
-`[:alternera_proxy, :streaming, :tls_connect_gate, :shed]` and logs a
+`[:alternera, :streaming, :tls_connect_gate, :shed]` and logs a
 warning. One the dial deadline ended emits nothing and logs at info, since
 the called side answers and logs it.
 
@@ -717,7 +717,7 @@ acted on it), and only for a request the door still has whole:
    streamed through steps) make it `:unreplayable`, as do trailers, and a
    final head that is not held drops it. `route_upstream_event/3` holds the
    401's events, and the token is renewed in a task under
-   `AlterneraProxy.TaskSupervisor` that reports
+   `Alternera.TaskSupervisor` that reports
    `{:auth_renewal, sid, token, result}` to the loop, which serves many
    streams and must not wait on a token endpoint; a task that cannot start
    passes the 401 on.
@@ -748,7 +748,7 @@ call whole and renews it itself.
 
 The exchange is recorded once, as the client's answer, with the fact
 `auth_renewal` (`:renewed`, `:failed` or `:unrenewable`) in its metadata.
-The outcome is reported once, as `[:alternera_proxy, :auth, :renewal]` with
+The outcome is reported once, as `[:alternera, :auth, :renewal]` with
 `outcome` and a log line: `AuthRenewal.renew/4` reports a renewal that got
 no token, the door `AuthRenewal.resent/2` once the request went out again
 with the new one, `AuthRenewal.not_resent/3` when it could not, or
@@ -789,7 +789,7 @@ client that stops sending did nothing wrong.
 The one case that is *not* a 502 is a chunked-framing error in the
 client's own request body: invalid chunk size, missing CRLF, malformed
 trailer, or a field forbidden in a trailer section (RFC 9110 §6.5.1, plus
-the proxy's own `alternera-proxy-depth` and `alternera-release-preview`).
+the proxy's own `alternera-depth` and `alternera-release-preview`).
 Those are answered 400. Blaming a named backend for bytes the
 client sent makes a client-side defect read as an infrastructure
 incident, and the 502 body would quote the upstream's address on a
@@ -1325,7 +1325,7 @@ line; the ten fields RFC 9110 §6.5.1 forbids in a trailer section, led by
 the framing fields `content-length` and `transfer-encoding`, which a
 lenient downstream would otherwise re-read as framing and desync on, and
 including `host`, `authorization` and the content-description fields;
-the proxy's own `alternera-proxy-depth` and `alternera-release-preview`,
+the proxy's own `alternera-depth` and `alternera-release-preview`,
 which the door reads only from the header section and which must not reach
 an upstream; and
 any name or value carrying CR, LF or NUL, which would inject a line into
@@ -1372,7 +1372,7 @@ synthesises a 503 with a two-second `Retry-After`. Its checkout wait is the
 one the HTTP/1.1 codec's own checkout uses (`Settings.get_pool_setting/2`):
 the tenant's `http1_pool_timeout_ms`, else the installation's default,
 `outbound_http1_pool_timeout_ms`, 30 seconds unless
-`ALTERNERA_PROXY_OUTBOUND_HTTP1_POOL_TIMEOUT_MS` says otherwise. The default
+`ALTERNERA_OUTBOUND_HTTP1_POOL_TIMEOUT_MS` says otherwise. The default
 is sized for this path, where many multiplexed streams wait for few
 HTTP/1.1 connections. Cross-protocol exchanges
 are recorded like any other, and both directions keep auto-mock and spy
@@ -1492,10 +1492,10 @@ to release. A claim that would pass the
 limit is refused and the pipelines record "held-bytes budget": a
 bypassing pipeline's body goes through untouched, a refusing pipeline's
 request is answered 503 with `Retry-After: 2` and its response 502;
-`[:alternera_proxy, :held_bytes_budget, :exhausted]` is emitted for every
+`[:alternera, :held_bytes_budget, :exhausted]` is emitted for every
 refusal and a warning is logged for at most one a second. The limit
 is the proxy setting `held_memory_budget_bytes`
-(`ALTERNERA_PROXY_HELD_MEMORY_BUDGET_BYTES`), by default a quarter of the
+(`ALTERNERA_HELD_MEMORY_BUDGET_BYTES`), by default a quarter of the
 system's memory read from `:memsup` when the process starts, 1 GiB when
 that reads zero; 0 turns it off. Claims are counted by the claiming
 process, the sum in an `:atomics` counter for the reason the stream
@@ -1563,7 +1563,7 @@ size are `claim_wait_ms/0` and `claim_queue_max/0`
 already holds its body, so when every byte held belongs to waiters the
 head waits for a deadline, not a release; a claim refused at its
 deadline gives the next its chance. The budget emits
-`[:alternera_proxy, :held_bytes_budget, :waited]` (`wait_ms`,
+`[:alternera, :held_bytes_budget, :waited]` (`wait_ms`,
 `requested_bytes`; `outcome: :granted | :timed_out`) as a claim leaves
 the line, the exhausted event carries a `reason` (`:refused`,
 `:timed_out`, `:line_full`), and `stats/1` counts both since start
@@ -1587,10 +1587,10 @@ budget", a refusing pipeline's request answered 503 with `Retry-After:
 kept for the recording alone stops writing and keeps its start, the
 bytes its file holds and has not claimed (a spill's start) counted all
 the same (`HeldDiskBudget.count/3`), since they are on disk.
-`[:alternera_proxy, :held_disk_budget, :exhausted]` is emitted for every
+`[:alternera, :held_disk_budget, :exhausted]` is emitted for every
 refusal and a warning is logged for at most one a second. The limit is
 the proxy setting `held_disk_budget_bytes`
-(`ALTERNERA_PROXY_HELD_DISK_BUDGET_BYTES`), by default half the free
+(`ALTERNERA_HELD_DISK_BUDGET_BYTES`), by default half the free
 space of the body storage directory read from `:disksup` when the
 process starts, off when that cannot be read; 0 turns it off. A claim is
 keyed by its file's path, the sum in an `:atomics` counter and each
@@ -1608,7 +1608,7 @@ two changes at once cannot lose one; a restart recreates the tables
 empty, so the files claimed before it go uncounted until they are
 removed, and claims made while the process is down succeed uncounted.
 `HeldDiskBudget.body_max_bytes/0` is the ceiling on one held body
-(`held_body_max_bytes`, `ALTERNERA_PROXY_HELD_BODY_MAX_BYTES`, 1 GiB by
+(`held_body_max_bytes`, `ALTERNERA_HELD_BODY_MAX_BYTES`, 1 GiB by
 default), which bounds every hold.
 
 `MemoryPressure` polls available RAM every five seconds and publishes an

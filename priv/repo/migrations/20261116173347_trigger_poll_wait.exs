@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.TriggerPollWait do
+defmodule Alternera.Repo.Migrations.TriggerPollWait do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

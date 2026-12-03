@@ -186,7 +186,7 @@
     "global": true,
     "strategy": "attribute"
   },
-  "repo": "Elixir.AlterneraProxy.Repo",
+  "repo": "Elixir.Alternera.Repo",
   "schema": null,
   "table": "tenant_certificate_distrusts",
   "temporal": null

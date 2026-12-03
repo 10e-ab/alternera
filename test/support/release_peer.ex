@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Pipelines.ReleasePeer do
+defmodule Alternera.Pipelines.ReleasePeer do
   @moduledoc """
   Boots what a request of a tenant under release control reads on a `:peer`
   node: the PubSub, a real `Repo` on the test database, `SettingsCache`, the
@@ -6,21 +6,21 @@ defmodule AlterneraProxy.Pipelines.ReleasePeer do
   because test modules are compiled in memory and a peer could not load one.
   """
 
-  alias AlterneraProxy.Pipelines.Cache
-  alias AlterneraProxy.Pipelines.Engine
-  alias AlterneraProxy.Repo
-  alias AlterneraProxy.SettingsCache
+  alias Alternera.Pipelines.Cache
+  alias Alternera.Pipelines.Engine
+  alias Alternera.Repo
+  alias Alternera.SettingsCache
 
   @apps ~w(logger telemetry crypto ssl phoenix_pubsub postgrex ecto_sql ash)a
 
   def boot(test_node, env) do
     true = Node.connect(test_node)
     Enum.each(@apps, &({:ok, _} = Application.ensure_all_started(&1)))
-    Application.put_all_env(alternera_proxy: env)
+    Application.put_all_env(alternera: env)
 
     # The test's pool is the sandbox; a peer reads what the test committed.
     Application.put_env(
-      :alternera_proxy,
+      :alternera,
       Repo,
       env
       |> Keyword.fetch!(Repo)
@@ -37,7 +37,7 @@ defmodule AlterneraProxy.Pipelines.ReleasePeer do
 
       {:ok, _supervisor} =
         Supervisor.start_link(
-          [{Phoenix.PubSub, name: AlterneraProxy.PubSub}, Repo, SettingsCache, Engine],
+          [{Phoenix.PubSub, name: Alternera.PubSub}, Repo, SettingsCache, Engine],
           strategy: :one_for_one
         )
 
@@ -55,7 +55,7 @@ defmodule AlterneraProxy.Pipelines.ReleasePeer do
   @doc "Tells `test_pid` when a broadcast on `topic` reaches this node: the cluster has joined."
   def echo(topic, test_pid) do
     spawn(fn ->
-      :ok = Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, topic)
+      :ok = Phoenix.PubSub.subscribe(Alternera.PubSub, topic)
 
       receive do
         :ping -> send(test_pid, :pong)

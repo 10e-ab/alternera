@@ -3,7 +3,7 @@ defmodule Mix.Tasks.Docs.VerifyReportTest do
 
   import ExUnit.CaptureIO
 
-  alias AlterneraProxyWeb.UserDocs
+  alias AlterneraWeb.UserDocs
   alias Mix.Tasks.Docs.VerifyReport
 
   test "--help prints usage" do

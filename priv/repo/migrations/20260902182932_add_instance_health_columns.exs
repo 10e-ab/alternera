@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddInstanceHealthColumns do
+defmodule Alternera.Repo.Migrations.AddInstanceHealthColumns do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

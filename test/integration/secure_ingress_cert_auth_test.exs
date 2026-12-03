@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.SecureIngressCertAuthTest do
+defmodule Alternera.Integration.SecureIngressCertAuthTest do
   @moduledoc """
   T010 — cert-authenticated connections on the shared forward-proxy port, per
   `specs/029-secure-forward-proxy/contracts/listener_behavior.md` §2 rows 5–6,
@@ -19,17 +19,17 @@ defmodule AlterneraProxy.Integration.SecureIngressCertAuthTest do
   refused dial can never be satisfied by a dead or cert-less listener.
   """
 
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
   import ExUnit.CaptureLog
-  import AlterneraProxy.SecureIngressTestHelpers
-  import AlterneraProxy.TestHelpers
+  import Alternera.SecureIngressTestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.Proxy.AuthRateLimiter
-  alias AlterneraProxy.Proxy.SecureIngress
-  alias AlterneraProxy.SSL.ProxyClientCertificate
-  alias AlterneraProxy.SSL.X509
-  alias AlterneraProxy.Test.MtlsFixtures
+  alias Alternera.Proxy.AuthRateLimiter
+  alias Alternera.Proxy.SecureIngress
+  alias Alternera.SSL.ProxyClientCertificate
+  alias Alternera.SSL.X509
+  alias Alternera.Test.MtlsFixtures
 
   @moduletag :integration
   @moduletag :secure_ingress
@@ -457,7 +457,7 @@ defmodule AlterneraProxy.Integration.SecureIngressCertAuthTest do
 
   # ── registration / store helpers ──────────────────────────────────────────
   # register_cert!/refresh_cert_store!/deactivate_registration! come from
-  # AlterneraProxy.SecureIngressTestHelpers (shared with the sibling suites).
+  # Alternera.SecureIngressTestHelpers (shared with the sibling suites).
 
   defp deactivate_proxy_user!(proxy_user, tenant) do
     proxy_user
@@ -516,5 +516,5 @@ defmodule AlterneraProxy.Integration.SecureIngressCertAuthTest do
 
   # Raw HTTP-over-TLS client helpers (absolute_get/request!/try_request/…)
   # and the hit-counting plain upstream come from
-  # AlterneraProxy.SecureIngressTestHelpers.
+  # Alternera.SecureIngressTestHelpers.
 end

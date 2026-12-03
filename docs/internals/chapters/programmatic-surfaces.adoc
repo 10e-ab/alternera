@@ -64,7 +64,7 @@ user clicking a link.
 
 === JSON:API
 
-`AlterneraProxyWeb.AshJsonApiRouter` lists the domains; each resource
+`AlterneraWeb.AshJsonApiRouter` lists the domains; each resource
 declares its own routes in a `json_api` block. Two conventions recur:
 
 * A create action should not accept `tenant_id`. Multitenancy fills it in,
@@ -188,9 +188,9 @@ per-tenant filter of its own to avoid cross-tenant reads.
 [[mcp]]
 === MCP
 
-`AlterneraProxy.Mcp` is an Ash domain whose actions are exposed as tools
+`Alternera.Mcp` is an Ash domain whose actions are exposed as tools
 through `ash_ai`; the tool implementations are grouped by area under
-`lib/alternera_proxy/mcp/`:
+`lib/alternera/mcp/`:
 
 [cols="1,2"]
 |===
@@ -327,7 +327,7 @@ built at compile time (`RecipeIndex.Source`): a slug from the heading as
 the guide's topics take theirs, the title, the first paragraph as the
 description, and a `category:` and a `labels: key=value, …` line in that
 paragraph, stripped from every text served. Its search scores with
-`AlterneraProxy.TextSearch`, which the user guide's search
+`Alternera.TextSearch`, which the user guide's search
 (`UserDocs.Search`) uses too: title 12, description 6, category and
 label words 6, the section's text 1 per word up to five, each query
 word matching a word it is a prefix of, common function words and
@@ -645,7 +645,7 @@ the tests it wrote (`PipelineTestDraft.save/5`), their answers moved from
 the run's id to the saved pipeline's; a test that then fails to save is
 reported beside the saved pipeline. Without `tests` a save runs no test.
 `get_test_guide` is the same for mocks and spies: `Mcp.TestGuide.brief/0`,
-the text of `lib/alternera_proxy/mcp/docs/test_brief.md` (the condition
+the text of `lib/alternera/mcp/docs/test_brief.md` (the condition
 rows, a mock's answer and its `response_script`, a spy's assertions),
 whose examples `TestBriefTest` saves through `create_test`, matches,
 serves and evaluates.
@@ -858,7 +858,7 @@ session must stick to one node.
   maintenance scripts: pool statistics, cache invalidation, rate-limit and
   connection-count resets, and `PATCH /api/system/tenants/:id`, which
   writes tenant settings with `authorize?: false`. No policy stands behind
-  these actions, so `AlterneraProxyWeb.OperationalApiAccess`, shared with
+  these actions, so `AlterneraWeb.OperationalApiAccess`, shared with
   `TestController`, is the whole check. The tenant's licence policies do
   not run either, so the `PATCH` gates itself: it passes its parameters
   through `Tenant.strip_unlicensed_settings/1`, which reads the same table
@@ -902,7 +902,7 @@ session must stick to one node.
   resets only what belongs to the tenant; `AuthRateLimiter` is keyed by
   client address, so a per-tenant reset deliberately leaves it alone.
   `health` needs only a valid key. It answers the application's
-  version (`Application.spec(:alternera_proxy, :vsn)`) beside its status,
+  version (`Application.spec(:alternera, :vsn)`) beside its status,
   which the command-line client compares with its own.
 * `TestController` under `/api/test` exposes test-mode configuration and
   data access for *remote* system tests and the Observatory runners,
@@ -951,7 +951,7 @@ session must stick to one node.
   must still carry an API key or a bearer token, and a caller with the
   token alone gets 401, not a run. The token then resolves its scenario's
   tenant in one lookup, and the caller must be allowed to act in that
-  tenant — `AlterneraProxyWeb.TenantAccess`, the same rule the JSON:API
+  tenant — `AlterneraWeb.TenantAccess`, the same rule the JSON:API
   router enforces: a tenant-bound key reaches its own tenant only, a
   personal key or session user needs an enabled membership, a super admin
   reaches every tenant under the licensed bypass. A disabled tenant is then
@@ -1317,7 +1317,7 @@ session must stick to one node.
   `POST /api/admin/api-keys`, behind `require_installation_key`, makes
   a key for the caller's own user in the tenant the request names, with
   the steps the password route uses after its sign-in, shared in
-  `AlterneraProxyWeb.ApiKeyMint` (`resolve_tenant/2`, `key_role/2`,
+  `AlterneraWeb.ApiKeyMint` (`resolve_tenant/2`, `key_role/2`,
   `mint/5`): a script that holds the console's super admin key gets a
   tenant's key without a password. A tenant is required there, so one
   super admin key never makes another. The new key's expiry is its own

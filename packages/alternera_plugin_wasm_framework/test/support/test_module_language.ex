@@ -1,11 +1,11 @@
-defmodule AlterneraProxy.PluginWasmFramework.TestModuleLanguage do
+defmodule Alternera.PluginWasmFramework.TestModuleLanguage do
   @moduledoc """
   A step-module language for the package's own tests: the shape of the
   WebAssembly module step (`step_module?: true`, a module uploaded into
   the step), with upload guards of its own.
   """
 
-  use AlterneraProxy.Plugin,
+  use Alternera.Plugin,
     id: "wasm_framework_test_module",
     directional: true,
     stoppable: true,
@@ -15,7 +15,7 @@ defmodule AlterneraProxy.PluginWasmFramework.TestModuleLanguage do
     description: "A step running a module uploaded into it, for the framework's tests.",
     feature: nil
 
-  alias AlterneraProxy.PluginWasmFramework.Language
+  alias Alternera.PluginWasmFramework.Language
 
   @doc "The language this plugin runs."
   def language do
@@ -25,7 +25,7 @@ defmodule AlterneraProxy.PluginWasmFramework.TestModuleLanguage do
       step_module?: true,
       editor_mode: "plain",
       starter: %{request: "", response: ""},
-      editor: AlterneraProxy.PluginWasmFramework.TestModuleLanguage.Editor
+      editor: Alternera.PluginWasmFramework.TestModuleLanguage.Editor
     }
   end
 

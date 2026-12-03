@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddMockConcurrencyLimit do
+defmodule Alternera.Repo.Migrations.AddMockConcurrencyLimit do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

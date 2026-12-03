@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.RemoveStatisticsFromRoutingRules do
+defmodule Alternera.Repo.Migrations.RemoveStatisticsFromRoutingRules do
   use Ecto.Migration
 
   def change do

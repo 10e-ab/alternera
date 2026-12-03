@@ -1,16 +1,16 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/remote_telemetry.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.BridgeH1ToH2SpyTest do
+defmodule Alternera.SystemTest.BridgeH1ToH2SpyTest do
   @moduledoc """
   T103 follow-up: spy result-header injection on the H1→H2 bridge path.
 
   The H1→H1 path (`H1PoolForwarder.maybe_inject_spy_headers/6` →
-  `Streaming.SpyInjection`) has always injected `alternera-proxy-test-*`
+  `Streaming.SpyInjection`) has always injected `alternera-test-*`
   headers when a spy matched. The bridge path
   (`Streaming.Bridge.H1ToH2Translator.handle_outbound_event({:headers, …})`)
   did NOT until this task — meaning a spy matched on an H1 inbound request
@@ -23,7 +23,7 @@ defmodule AlterneraProxy.SystemTest.BridgeH1ToH2SpyTest do
   supported via in-translator buffering up to the per-tenant
   `body_inspect_max_bytes` cap (mirrors `H1PoolForwarder.recv_spy_buffered_body/6`).
   Over-cap bodies fall back to evaluating against `<<>>` and emit the
-  shared `[:alternera_proxy, :streaming, :spy, :body_truncated]` telemetry
+  shared `[:alternera, :streaming, :spy, :body_truncated]` telemetry
   event — same name the H1→H1 path uses.
 
   Setup: H1 inbound client → tenant `outbound_protocol_preference: :http2`
@@ -37,15 +37,15 @@ defmodule AlterneraProxy.SystemTest.BridgeH1ToH2SpyTest do
   require Ash.Query
   require Logger
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.Settings
-  alias AlterneraProxy.SystemTest.{Bootstrap, RemoteTelemetry, SystemTestHelper, TrafficBound}
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.Settings
+  alias Alternera.SystemTest.{Bootstrap, RemoteTelemetry, SystemTestHelper, TrafficBound}
 
   @moduletag :system_test
   @moduletag :streaming
   @moduletag :bridge_h1_to_h2_spy
 
-  @proxy_node System.get_env("PROXY_NODE", "alternera_proxy@127.0.0.1") |> String.to_atom()
+  @proxy_node System.get_env("PROXY_NODE", "alternera@127.0.0.1") |> String.to_atom()
 
   setup_all do
     case SystemTestHelper.ResourceTracker.start_link() do
@@ -94,8 +94,8 @@ defmodule AlterneraProxy.SystemTest.BridgeH1ToH2SpyTest do
     handler_id = "bridge-h1-h2-spy-#{:erlang.unique_integer([:positive])}"
 
     RemoteTelemetry.attach(handler_id, [
-      [:alternera_proxy, :streaming, :bridge, :spy, :evaluated],
-      [:alternera_proxy, :streaming, :spy, :body_truncated]
+      [:alternera, :streaming, :bridge, :spy, :evaluated],
+      [:alternera, :streaming, :spy, :body_truncated]
     ])
 
     on_exit(fn -> RemoteTelemetry.detach(handler_id) end)
@@ -144,25 +144,25 @@ defmodule AlterneraProxy.SystemTest.BridgeH1ToH2SpyTest do
       assert response.status == 200, "bridge request should succeed"
       assert response.body == "h2-body", "upstream body must pass through"
 
-      assert find_header(response.headers, "alternera-proxy-test-executed") == "true",
-             "bridge spy must inject alternera-proxy-test-executed header"
+      assert find_header(response.headers, "alternera-test-executed") == "true",
+             "bridge spy must inject alternera-test-executed header"
 
-      assert find_header(response.headers, "alternera-proxy-test-type") == "spy",
-             "bridge spy must inject alternera-proxy-test-type=spy"
+      assert find_header(response.headers, "alternera-test-type") == "spy",
+             "bridge spy must inject alternera-test-type=spy"
 
-      assert find_header(response.headers, "alternera-proxy-test-id") == to_string(spy.id)
+      assert find_header(response.headers, "alternera-test-id") == to_string(spy.id)
 
-      assert find_header(response.headers, "alternera-proxy-test-result") == "success",
+      assert find_header(response.headers, "alternera-test-result") == "success",
              "passing status_code assertion should produce result=success"
 
-      assert find_header(response.headers, "alternera-proxy-test-failure-reason") == nil,
+      assert find_header(response.headers, "alternera-test-failure-reason") == nil,
              "success path should not emit failure-reason"
 
       # Telemetry: bridge spy evaluated event must fire.
       events = RemoteTelemetry.drain(500)
 
       assert Enum.any?(events, fn
-               {[:alternera_proxy, :streaming, :bridge, :spy, :evaluated], _meas, md} ->
+               {[:alternera, :streaming, :bridge, :spy, :evaluated], _meas, md} ->
                  md[:tenant_id] == tenant.id and md[:test_id] == spy.id
 
                _ ->
@@ -218,16 +218,16 @@ defmodule AlterneraProxy.SystemTest.BridgeH1ToH2SpyTest do
 
       assert response.status == 200
 
-      assert find_header(response.headers, "alternera-proxy-test-result") == "failure",
+      assert find_header(response.headers, "alternera-test-result") == "failure",
              "status assertion expecting 999 against actual 200 must yield failure"
 
-      failure_reason = find_header(response.headers, "alternera-proxy-test-failure-reason")
+      failure_reason = find_header(response.headers, "alternera-test-failure-reason")
 
       assert is_binary(failure_reason) and failure_reason != "",
              "bridged spy failure must emit a non-empty failure-reason header"
     end
 
-    test "spy echoes ALTERNERA-PROXY-TEST-SEQ on the response when request carries one",
+    test "spy echoes ALTERNERA-TEST-SEQ on the response when request carries one",
          %{tenant: tenant} do
       spy =
         create_spy(tenant.id, %{
@@ -264,13 +264,13 @@ defmodule AlterneraProxy.SystemTest.BridgeH1ToH2SpyTest do
       {response, _test_id} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/bridge-spy-seq"),
-          headers: [{"alternera-proxy-test-seq", seq_value}]
+          headers: [{"alternera-test-seq", seq_value}]
         )
 
       assert response.status == 200
 
-      assert find_header(response.headers, "alternera-proxy-test-seq") == seq_value,
-             "bridge spy must echo the request's ALTERNERA-PROXY-TEST-SEQ on the response"
+      assert find_header(response.headers, "alternera-test-seq") == seq_value,
+             "bridge spy must echo the request's ALTERNERA-TEST-SEQ on the response"
     end
 
     test "test_executions row is persisted for bridged spies (T098 parity)",
@@ -371,12 +371,12 @@ defmodule AlterneraProxy.SystemTest.BridgeH1ToH2SpyTest do
       assert response.body == "the-real-body",
              "upstream body must pass through unchanged after translator buffering"
 
-      assert find_header(response.headers, "alternera-proxy-test-executed") == "true"
+      assert find_header(response.headers, "alternera-test-executed") == "true"
 
-      assert find_header(response.headers, "alternera-proxy-test-result") == "success",
+      assert find_header(response.headers, "alternera-test-result") == "success",
              "body assertion matching the real body must yield result=success"
 
-      assert find_header(response.headers, "alternera-proxy-test-failure-reason") == nil,
+      assert find_header(response.headers, "alternera-test-failure-reason") == nil,
              "success path should not emit failure-reason"
 
       # Recording accounting: `summary.response_body_size` is set on the
@@ -433,10 +433,10 @@ defmodule AlterneraProxy.SystemTest.BridgeH1ToH2SpyTest do
       assert response.status == 200
       assert response.body == "actual-body", "upstream body must pass through unchanged"
 
-      assert find_header(response.headers, "alternera-proxy-test-result") == "failure",
+      assert find_header(response.headers, "alternera-test-result") == "failure",
              "body assertion that doesn't match the real body must yield result=failure"
 
-      assert is_binary(find_header(response.headers, "alternera-proxy-test-failure-reason"))
+      assert is_binary(find_header(response.headers, "alternera-test-failure-reason"))
     end
 
     test "over-cap body downgrades to <<>> eval + emits :body_truncated telemetry",
@@ -497,16 +497,16 @@ defmodule AlterneraProxy.SystemTest.BridgeH1ToH2SpyTest do
       assert byte_size(response.body) == byte_size(large_body),
              "over-cap path must still forward every upstream body byte to inbound"
 
-      assert find_header(response.headers, "alternera-proxy-test-executed") == "true"
+      assert find_header(response.headers, "alternera-test-executed") == "true"
 
       # Eval against `<<>>` — the `contains "needle-..."` assertion fails.
-      assert find_header(response.headers, "alternera-proxy-test-result") == "failure",
+      assert find_header(response.headers, "alternera-test-result") == "failure",
              "over-cap downgrade evaluates against <<>> → contains assertion must fail"
 
       events = RemoteTelemetry.drain(500)
 
       assert Enum.any?(events, fn
-               {[:alternera_proxy, :streaming, :spy, :body_truncated], meas, md} ->
+               {[:alternera, :streaming, :spy, :body_truncated], meas, md} ->
                  md[:tenant_id] == tenant.id and md[:cap_bytes] == cap and
                    meas[:buffered_bytes] > cap
 
@@ -521,7 +521,7 @@ defmodule AlterneraProxy.SystemTest.BridgeH1ToH2SpyTest do
 
   defp create_spy(tenant_id, attrs) do
     {:ok, spy} =
-      AlterneraProxy.Testing.Test
+      Alternera.Testing.Test
       |> Ash.Changeset.for_create(
         :create,
         Map.merge(attrs, %{
@@ -545,7 +545,7 @@ defmodule AlterneraProxy.SystemTest.BridgeH1ToH2SpyTest do
 
   defp cleanup_artifacts(tenant_id) do
     tests =
-      AlterneraProxy.Testing.Test
+      Alternera.Testing.Test
       |> Ash.Query.filter(tenant_id: tenant_id)
       |> Ash.read!(authorize?: false, tenant: tenant_id)
       |> Enum.filter(fn t -> String.starts_with?(t.name || "", "bridge-spy-") end)
@@ -567,7 +567,7 @@ defmodule AlterneraProxy.SystemTest.BridgeH1ToH2SpyTest do
   end
 
   defp do_wait(exchange_id, tenant_id, deadline, interval) do
-    case AlterneraProxy.Testing.TestExecution
+    case Alternera.Testing.TestExecution
          |> Ash.Query.filter(http_exchange_id == ^exchange_id)
          |> Ash.Query.filter(id >= ^TrafficBound.id_floor_for(exchange_id))
          |> Ash.read(authorize?: false, tenant: tenant_id) do

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.PipelineExecutionHelpers do
+defmodule Alternera.PipelineExecutionHelpers do
   @moduledoc """
   Reads what a codec recorded on a tenant's pipeline execution, and how
   its exchange ended. Executions are written from an unlinked Task through
@@ -19,7 +19,7 @@ defmodule AlterneraProxy.PipelineExecutionHelpers do
     key = Atom.to_string(side)
 
     result =
-      AlterneraProxy.Repo.query(
+      Alternera.Repo.query(
         "SELECT summary, success FROM pipeline_executions WHERE tenant_id = $1",
         [Ecto.UUID.dump!(tenant_id)]
       )
@@ -58,7 +58,7 @@ defmodule AlterneraProxy.PipelineExecutionHelpers do
   @spec await_termination(String.t(), non_neg_integer()) :: map()
   def await_termination(tenant_id, attempts \\ 150) do
     result =
-      AlterneraProxy.TrafficRepo.query(
+      Alternera.TrafficRepo.query(
         "SELECT termination, termination_phase, termination_reason FROM http_exchanges " <>
           "WHERE tenant_id = $1 AND termination IS NOT NULL LIMIT 1",
         [Ecto.UUID.dump!(tenant_id)]

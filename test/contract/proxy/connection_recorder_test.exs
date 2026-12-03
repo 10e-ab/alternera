@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Proxy.ConnectionRecorderTest do
+defmodule Alternera.Proxy.ConnectionRecorderTest do
   @moduledoc """
   Unit tests for ConnectionRecorder.
 
@@ -11,21 +11,21 @@ defmodule AlterneraProxy.Proxy.ConnectionRecorderTest do
   via DataCase; Task.start processes spawned by ConnectionRecorder inherit the
   sandbox connection via $callers propagation.
   """
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
 
   # Opt-in TrafficRepo sandbox: ConnectionRecorder writes via TrafficRepo,
   # and Task.start processes inherit the sandbox via $callers.
   @moduletag :use_traffic_repo
 
-  alias AlterneraProxy.Proxy.ConnectionRecorder
-  alias AlterneraProxy.TrafficRepo
+  alias Alternera.Proxy.ConnectionRecorder
+  alias Alternera.TrafficRepo
 
   import Ecto.Query
-  import AlterneraProxy.TestHelpers, only: [assert_eventually: 1, assert_eventually: 2]
+  import Alternera.TestHelpers, only: [assert_eventually: 1, assert_eventually: 2]
 
   setup do
     # Use the shared tenant pre-created in test_helper.exs (partitions already exist).
-    tenant_id = Application.fetch_env!(:alternera_proxy, :connection_recorder_test_tenant_id)
+    tenant_id = Application.fetch_env!(:alternera, :connection_recorder_test_tenant_id)
     %{tenant: %{id: tenant_id}}
   end
 

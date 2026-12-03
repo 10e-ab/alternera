@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Suite.SerialModulesTest do
+defmodule Alternera.Suite.SerialModulesTest do
   @moduledoc """
   Every test module that runs serially says why.
 

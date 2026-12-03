@@ -1,15 +1,15 @@
-defmodule AlterneraProxy.SettingsCacheBodyMatchingFlagTest do
+defmodule Alternera.SettingsCacheBodyMatchingFlagTest do
   @moduledoc """
   `SettingsCache.body_matching_enabled?/1` answers from an entry of its own,
   beside the tenant's settings map, so a request does not copy the map out
   of ETS to read one field. The entry must follow every write and delete of
   the settings.
   """
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
 
-  alias AlterneraProxy.Accounts.Tenant
-  alias AlterneraProxy.Settings
-  alias AlterneraProxy.SettingsCache
+  alias Alternera.Accounts.Tenant
+  alias Alternera.Settings
+  alias Alternera.SettingsCache
 
   setup do
     {:ok, tenant} =

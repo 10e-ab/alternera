@@ -9,9 +9,9 @@ config :test_server,
 
 # Development-specific configuration
 # Proxy defaults are in config.exs under :proxy_defaults
-config :alternera_proxy,
+config :alternera,
   # Development runs the Free edition, like a release (config.exs). Start
-  # the server with ALTERNERA_PROXY_PRO=true (config/runtime.exs) for the
+  # the server with ALTERNERA_PRO=true (config/runtime.exs) for the
   # licensable edition, which `pro` below then licenses without a key. Only
   # dev.exs and test.exs set `pro`; a release is licensed by a key entered
   # in the UI instead. Config is evaluated per start, so no recompile is
@@ -22,7 +22,7 @@ config :alternera_proxy,
   # Loopback at both doors in dev: the system tests' TestServer upstreams are
   # CONNECT and forward targets as well as reverse sites' upstreams. An entry
   # without `@both` answers for the reverse door alone
-  # (`AlterneraProxy.SsrfAllowlist`).
+  # (`Alternera.SsrfAllowlist`).
   ssrf_connect_allowlist: ["localhost@both", "127.0.0.1@both"],
   # Fixed dev-only token for the /health monitoring endpoint (prod reads
   # HEALTH_CHECK_TOKEN in runtime.exs; unset means fail closed)
@@ -50,12 +50,14 @@ config :alternera_proxy,
     log_alert: true
   ]
 
-# Configure your database
-config :alternera_proxy, AlterneraProxy.Repo,
+# Configure your database. A database made before the rename to "Alternera"
+# is still called alternera_proxy_dev (rename:keep): rename it once with
+# scripts/rename_dev_databases.sh.
+config :alternera, Alternera.Repo,
   username: System.get_env("DB_USER") || "postgres",
   password: System.get_env("DB_PASSWORD") || "postgres",
   hostname: System.get_env("DB_HOST") || "localhost",
-  database: System.get_env("DB_NAME") || "alternera_proxy_dev",
+  database: System.get_env("DB_NAME") || "alternera_dev",
   port: String.to_integer(System.get_env("DB_PORT") || "5432"),
   stacktrace: true,
   show_sensitive_data_on_connection_error: true,
@@ -67,11 +69,11 @@ config :alternera_proxy, AlterneraProxy.Repo,
 # The resource packages' repo (spec 069): the same database, a small pool of
 # its own (`RESOURCE_REPO_POOL_SIZE` in runtime.exs). Started only when the
 # licence includes resources and a package is configured.
-config :alternera_resource_sdk, AlterneraProxy.Resource.Repo,
+config :alternera_resource_sdk, Alternera.Resource.Repo,
   username: System.get_env("DB_USER") || "postgres",
   password: System.get_env("DB_PASSWORD") || "postgres",
   hostname: System.get_env("DB_HOST") || "localhost",
-  database: System.get_env("DB_NAME") || "alternera_proxy_dev",
+  database: System.get_env("DB_NAME") || "alternera_dev",
   port: String.to_integer(System.get_env("DB_PORT") || "5432"),
   stacktrace: true,
   show_sensitive_data_on_connection_error: true,
@@ -80,11 +82,11 @@ config :alternera_resource_sdk, AlterneraProxy.Resource.Repo,
   queue_interval: 5_000
 
 # TrafficRepo for high-throughput traffic inserts (synchronous_commit=off)
-config :alternera_proxy, AlterneraProxy.TrafficRepo,
+config :alternera, Alternera.TrafficRepo,
   username: System.get_env("DB_USER") || "postgres",
   password: System.get_env("DB_PASSWORD") || "postgres",
   hostname: System.get_env("DB_HOST") || "localhost",
-  database: System.get_env("DB_NAME") || "alternera_proxy_dev",
+  database: System.get_env("DB_NAME") || "alternera_dev",
   port: String.to_integer(System.get_env("DB_PORT") || "5432"),
   stacktrace: true,
   show_sensitive_data_on_connection_error: true,
@@ -95,11 +97,11 @@ config :alternera_proxy, AlterneraProxy.TrafficRepo,
 # SearchRepo for search queries (separate pool, higher statement_timeout)
 # Higher queue_target/interval so checkout waits for a free connection
 # instead of failing immediately when all 3 are busy with long queries.
-config :alternera_proxy, AlterneraProxy.SearchRepo,
+config :alternera, Alternera.SearchRepo,
   username: System.get_env("DB_USER") || "postgres",
   password: System.get_env("DB_PASSWORD") || "postgres",
   hostname: System.get_env("DB_HOST") || "localhost",
-  database: System.get_env("DB_NAME") || "alternera_proxy_dev",
+  database: System.get_env("DB_NAME") || "alternera_dev",
   port: String.to_integer(System.get_env("DB_PORT") || "5432"),
   stacktrace: true,
   show_sensitive_data_on_connection_error: true,
@@ -122,11 +124,11 @@ config :alternera_proxy, AlterneraProxy.SearchRepo,
 # Note the notifier does NOT come out of this pool — Oban.Notifiers.Postgres
 # opens its own connection and parks it on LISTEN forever, so what is
 # configured here is what Oban actually gets.
-config :alternera_proxy, AlterneraProxy.ObanRepo,
+config :alternera, Alternera.ObanRepo,
   username: System.get_env("DB_USER") || "postgres",
   password: System.get_env("DB_PASSWORD") || "postgres",
   hostname: System.get_env("DB_HOST") || "localhost",
-  database: System.get_env("DB_NAME") || "alternera_proxy_dev",
+  database: System.get_env("DB_NAME") || "alternera_dev",
   port: String.to_integer(System.get_env("DB_PORT") || "5432"),
   log: false,
   pool_size: 10,
@@ -141,7 +143,7 @@ config :alternera_proxy, AlterneraProxy.ObanRepo,
 # The watchers configuration can be used to run external
 # watchers to your application. For example, we can use it
 # to bundle .js and .css sources.
-config :alternera_proxy, AlterneraProxyWeb.Endpoint,
+config :alternera, AlterneraWeb.Endpoint,
   # Binding to all interfaces to allow Docker access
   http: [
     ip: {0, 0, 0, 0},
@@ -155,8 +157,8 @@ config :alternera_proxy, AlterneraProxyWeb.Endpoint,
   ],
   check_origin: false,
   # CODE_RELOADER=false turns off code reloading, the live-reload socket and
-  # the other dev-only plugs in AlterneraProxyWeb.Endpoint. The demo
-  # environment (alternera-proxy-launch/demo-env) sets it: it mounts this
+  # the other dev-only plugs in AlterneraWeb.Endpoint. The demo
+  # environment (alternera-launch/demo-env) sets it: it mounts this
   # checkout, and a recompile under the running demo shuts the app down.
   code_reloader: System.get_env("CODE_RELOADER") != "false",
   debug_errors: true,
@@ -164,14 +166,14 @@ config :alternera_proxy, AlterneraProxyWeb.Endpoint,
   # otherwise generated per checkout into .dev_secrets/. A literal here
   # would be a signing key shared by every clone of a public repository.
   watchers: [
-    esbuild: {Esbuild, :install_and_run, [:alternera_proxy, ~w(--sourcemap=inline --watch)]},
+    esbuild: {Esbuild, :install_and_run, [:alternera, ~w(--sourcemap=inline --watch)]},
     docs_esbuild: {Esbuild, :install_and_run, [:docs, ~w(--watch)]},
     lua_editor_esbuild: {Esbuild, :install_and_run, [:lua_editor, ~w(--watch)]},
     api_docs_esbuild: {Esbuild, :install_and_run, [:api_docs, ~w(--watch)]},
     swagger_ui_esbuild: {Esbuild, :install_and_run, [:swagger_ui, ~w()]},
     lua_format_worker_esbuild: {Esbuild, :install_and_run, [:lua_format_worker, ~w(--watch)]},
     js_format_worker_esbuild: {Esbuild, :install_and_run, [:js_format_worker, ~w(--watch)]},
-    tailwind: {Tailwind, :install_and_run, [:alternera_proxy, ~w(--watch)]}
+    tailwind: {Tailwind, :install_and_run, [:alternera, ~w(--watch)]}
   ]
 
 # ## SSL Support
@@ -204,33 +206,33 @@ config :alternera_proxy, AlterneraProxyWeb.Endpoint,
 # checkout's root keeps the other checkouts out.
 live_reload_root = Regex.escape(Path.expand("..", __DIR__))
 
-config :alternera_proxy, AlterneraProxyWeb.Endpoint,
+config :alternera, AlterneraWeb.Endpoint,
   live_reload: [
     web_console_logger: false,
     patterns: [
       ~r"^#{live_reload_root}/priv/static/(?!uploads/).*(js|css|png|jpeg|jpg|gif|svg)$",
       ~r"^#{live_reload_root}/priv/gettext/.*(po)$",
-      ~r"^#{live_reload_root}/lib/alternera_proxy_web/(?:controllers|live|components|router)/?.*\.(ex|heex)$"
+      ~r"^#{live_reload_root}/lib/alternera_web/(?:controllers|live|components|router)/?.*\.(ex|heex)$"
     ]
   ]
 
 # Enable dev routes for dashboard and mailbox. token_signing_secret is set in
 # config/runtime.exs alongside secret_key_base, for the same reason.
-config :alternera_proxy, dev_routes: true
+config :alternera, dev_routes: true
 
 # Cookies are scoped by host, not port: two dev instances on localhost
 # sharing one session cookie sign each other out. An instance on a port
 # other than 4000 (a worktree's server, a preview) therefore names its
 # cookie after its port; SESSION_COOKIE_KEY names it outright. Read at
-# runtime (`AlterneraProxyWeb.Endpoint.session_options/0`), so no rebuild.
+# runtime (`AlterneraWeb.Endpoint.session_options/0`), so no rebuild.
 session_cookie_key =
   case {System.get_env("SESSION_COOKIE_KEY", ""), System.get_env("PORT", "4000")} do
-    {"", "4000"} -> "_alternera_proxy_key"
-    {"", port} -> "_alternera_proxy_key_#{port}"
+    {"", "4000"} -> "_alternera_key"
+    {"", port} -> "_alternera_key_#{port}"
     {key, _port} -> key
   end
 
-config :alternera_proxy, :session_cookie_key, session_cookie_key
+config :alternera, :session_cookie_key, session_cookie_key
 
 # Configure logger
 # File handlers with rotation are configured in application.ex using Erlang's :logger_std_h
@@ -238,7 +240,7 @@ config :logger,
   level: :info
 
 # Disable debug.log file handler for performance testing
-config :alternera_proxy, :log_rotation, debug: [enabled: true]
+config :alternera, :log_rotation, debug: [enabled: true]
 
 # Console configuration
 config :logger, :console,
@@ -266,7 +268,7 @@ config :swoosh, :api_client, false
 # The experimental plugins (Map, Command, JavaScript, Lua 5.4, WebAssembly
 # module: `Pipelines.PluginRegistry`) are installed in dev; prod and the
 # release config leave them out.
-config :alternera_proxy, :experimental_plugins, true
+config :alternera, :experimental_plugins, true
 
 # The plugin host examples, for the Camel step and the experimental Command
 # step: EXTERNAL_PLUGINS_EXAMPLE=1 starts,
@@ -365,7 +367,7 @@ if System.get_env("EXTERNAL_PLUGINS_EXAMPLE") == "1" do
         args: [
           "-cp",
           "#{camel}/target/lib/*",
-          "alterneraproxy.pluginhost.PluginHost",
+          "alternera.pluginhost.PluginHost",
           "--routes",
           "file:#{examples}/routes/*.yaml"
         ],

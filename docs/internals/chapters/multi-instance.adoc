@@ -8,7 +8,7 @@ what is still open.
 
 === Instance identity
 
-`AlterneraProxy.InstanceIdentity` resolves a stable id once at boot, from
+`Alternera.InstanceIdentity` resolves a stable id once at boot, from
 `INSTANCE_ID` or else the node name, and caches it in a `persistent_term`.
 Every writer of an open connection or session row stamps it, and every
 sweep filters on it. The id must survive a restart of "the same" instance

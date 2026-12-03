@@ -1,6 +1,6 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Load WebSocket client and echo server helpers
 Code.require_file("system_test/support/websocket_client.ex")
@@ -9,7 +9,7 @@ Code.require_file("system_test/support/websocket_echo_server.ex")
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.WebSocketProxyTest do
+defmodule Alternera.SystemTest.WebSocketProxyTest do
   @moduledoc """
   System tests for WebSocket proxy functionality.
   Tests WebSocket session creation, message recording, and session lifecycle.
@@ -26,12 +26,12 @@ defmodule AlterneraProxy.SystemTest.WebSocketProxyTest do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.Proxy.WebSocketMessage
-  alias AlterneraProxy.Proxy.WebSocketSession
-  alias AlterneraProxy.SystemTest.SystemTestHelper
-  alias AlterneraProxy.SystemTest.TrafficBound
-  alias AlterneraProxy.SystemTest.WebSocketClient
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.Proxy.WebSocketMessage
+  alias Alternera.Proxy.WebSocketSession
+  alias Alternera.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.TrafficBound
+  alias Alternera.SystemTest.WebSocketClient
 
   setup_all do
     # Start the resource tracker
@@ -385,7 +385,7 @@ defmodule AlterneraProxy.SystemTest.WebSocketProxyTest do
     @tag :requires_loopback_aliases
     test "sessions are isolated between tenants", %{tenant: tenant1} do
       # Uses WebSocketEchoServer instead of TestServer to support concurrent connections
-      alias AlterneraProxy.SystemTest.WebSocketEchoServer
+      alias Alternera.SystemTest.WebSocketEchoServer
       {:ok, ws_port} = WebSocketEchoServer.start()
 
       on_exit(fn -> WebSocketEchoServer.stop() end)

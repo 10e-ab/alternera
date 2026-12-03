@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.SwitchObservatoryIdsToUuidv7 do
+defmodule Alternera.Repo.Migrations.SwitchObservatoryIdsToUuidv7 do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

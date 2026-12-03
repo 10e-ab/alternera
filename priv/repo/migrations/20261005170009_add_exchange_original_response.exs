@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddExchangeOriginalResponse do
+defmodule Alternera.Repo.Migrations.AddExchangeOriginalResponse do
   @moduledoc """
   Adds `http_exchanges.original_response`: the response headers as the
   upstream sent them, kept when a pipeline's response step changed them, so

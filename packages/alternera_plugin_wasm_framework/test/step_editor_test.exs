@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.PluginWasmFramework.StepEditorTest do
+defmodule Alternera.PluginWasmFramework.StepEditorTest do
   # The shared language step editor, without a LiveView around it: what it
   # shows (`render_component/2`, or `update/3` and `render/2` on a bare
   # socket for a language other than the test plugin's), and what it
@@ -8,12 +8,12 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditorTest do
 
   import Phoenix.LiveViewTest
 
-  alias AlterneraProxy.PluginWasmFramework.MemoryLimit
-  alias AlterneraProxy.PluginWasmFramework.StepEditor
-  alias AlterneraProxy.PluginWasmFramework.TestLanguage
-  alias AlterneraProxy.PluginWasmFramework.TestModuleLanguage
-  alias AlterneraProxy.PluginWasmFramework.Uses
-  alias AlterneraProxy.Plugin.Provisional.Files
+  alias Alternera.Plugin.Provisional.Files
+  alias Alternera.PluginWasmFramework.MemoryLimit
+  alias Alternera.PluginWasmFramework.StepEditor
+  alias Alternera.PluginWasmFramework.TestLanguage
+  alias Alternera.PluginWasmFramework.TestModuleLanguage
+  alias Alternera.PluginWasmFramework.Uses
 
   defmodule Endpoint do
     @moduledoc false
@@ -304,7 +304,7 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditorTest do
       lang = TestLanguage.language()
       source = "return x\n!bad"
       settings = Map.put(@request, "source", source)
-      outcome = AlterneraProxy.PluginWasmFramework.Language.check(lang, source)
+      outcome = Alternera.PluginWasmFramework.Language.check(lang, source)
       assert {:error, [_message]} = outcome
 
       {:noreply, socket} =
@@ -473,7 +473,7 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditorTest do
     end
 
     test "one binding row per declared parameter, each with its picker" do
-      AlterneraProxy.Plugin.Test.Host.put_tenant_vars(%{
+      Alternera.Plugin.Test.Host.put_tenant_vars(%{
         "region" => "eu",
         "secret.api_key" => "k"
       })

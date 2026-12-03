@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.TrustedRootsTest do
+defmodule Alternera.SystemTest.TrustedRootsTest do
   @moduledoc """
   The trust store end to end: a certificate taken out of a tenant's trust
   stops that tenant's upstream HTTPS traffic at once, including over a
@@ -25,7 +25,7 @@ defmodule AlterneraProxy.SystemTest.TrustedRootsTest do
 
   The harness holds tenant keys only, so it uses the tenant's own routes
   (`/tenants/:tenant_id/trusted-roots`); the installation's switches run
-  the same code (`AlterneraProxy.SSL.TrustStore`) and are covered by the
+  the same code (`Alternera.SSL.TrustStore`) and are covered by the
   unit and LiveView tests.
 
   Run with: ./system_test/run_system_test.sh system_test/trusted_roots_test.exs
@@ -37,8 +37,8 @@ defmodule AlterneraProxy.SystemTest.TrustedRootsTest do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.SystemTest.SystemTestHelper
-  alias AlterneraProxy.SystemTest.TestIdentity
+  alias Alternera.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.TestIdentity
 
   @phoenix_port String.to_integer(System.get_env("PHOENIX_PORT", "4000"))
   @api "http://127.0.0.1:#{@phoenix_port}/api"

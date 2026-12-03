@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.CallerUsage do
+defmodule Alternera.Repo.Migrations.CallerUsage do
   @moduledoc """
   Records who each exchange's caller was, for per-caller usage
   (`Proxy.RecordedCaller`): `caller_key` (the key usage plans count by),

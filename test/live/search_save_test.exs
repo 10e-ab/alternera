@@ -1,15 +1,15 @@
-defmodule AlterneraProxyWeb.SearchSaveTest do
+defmodule AlterneraWeb.SearchSaveTest do
   @moduledoc """
   Tests that saving searches works correctly, including tenant assignment.
   Regression test for: SavedSearch.create missing `tenant:` option in
   advanced_search_tab.ex LiveComponent.
   """
 
-  use AlterneraProxyWeb.ConnCase, async: true
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
-  import AlterneraProxy.TestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.Search.SavedSearch
+  alias Alternera.Search.SavedSearch
 
   setup do
     tenant = create_tenant()

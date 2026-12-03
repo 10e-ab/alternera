@@ -1,4 +1,4 @@
-# Development Dockerfile for AlterneraProxy
+# Development Dockerfile for Alternera
 # This provides a development environment with hot reload
 
 # The WebAssembly port runtime's host program, built as in `Dockerfile`'s

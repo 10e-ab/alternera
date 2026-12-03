@@ -1,10 +1,10 @@
-defmodule AlterneraProxy.Integration.Pipelines.WildcardMatchingTest do
-  use AlterneraProxy.DataCase, async: true
-  import AlterneraProxy.PipelineFactory
-  import AlterneraProxy.TestHelpers, only: [create_tenant: 0]
+defmodule Alternera.Integration.Pipelines.WildcardMatchingTest do
+  use Alternera.DataCase, async: true
+  import Alternera.PipelineFactory
+  import Alternera.TestHelpers, only: [create_tenant: 0]
 
-  alias AlterneraProxy.HostPattern
-  alias AlterneraProxy.Pipelines
+  alias Alternera.HostPattern
+  alias Alternera.Pipelines
 
   describe "wildcard pattern matching" do
     setup do

@@ -22,10 +22,10 @@ defmodule Mix.Tasks.Test.Changed.RoutesTest do
   end
 
   test "resolves paths to the LiveView or controller the router maps them to" do
-    assert Routes.modules_for(AlterneraProxyWeb.Router, ["/monitor", "/no/such/route"]) ==
-             [AlterneraProxyWeb.ProxyMonitorLive]
+    assert Routes.modules_for(AlterneraWeb.Router, ["/monitor", "/no/such/route"]) ==
+             [AlterneraWeb.ProxyMonitorLive]
 
-    assert AlterneraProxyWeb.SystemController in Routes.modules_for(AlterneraProxyWeb.Router, [
+    assert AlterneraWeb.SystemController in Routes.modules_for(AlterneraWeb.Router, [
              "/api/system/health"
            ])
   end

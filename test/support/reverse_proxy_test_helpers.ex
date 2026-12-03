@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.ReverseProxyTestHelpers do
+defmodule Alternera.ReverseProxyTestHelpers do
   @moduledoc """
   Shared helpers for the feature-026 reverse-proxy integration tests
   (T008 reverse_proxy_h1_test.exs, T009 reverse_proxy_tls_test.exs,
@@ -6,17 +6,17 @@ defmodule AlterneraProxy.ReverseProxyTestHelpers do
 
   This module is the single owner of the test-side API that the reverse-proxy
   implementation must satisfy. It deliberately references modules/actions that
-  do not exist yet (`AlterneraProxy.Proxy.ReverseSite`,
-  `AlterneraProxy.SSL.ServerCertificate`, the Tenant `:update_reverse_proxy`
-  action, `AlterneraProxy.Proxy.SiteCache.refresh/0`) — calls fail at
+  do not exist yet (`Alternera.Proxy.ReverseSite`,
+  `Alternera.SSL.ServerCertificate`, the Tenant `:update_reverse_proxy`
+  action, `Alternera.Proxy.SiteCache.refresh/0`) — calls fail at
   RUNTIME until the corresponding tasks land, which is the intended TDD state.
   Module atoms are only ever passed as values (to `Ash.Changeset`/`Ash` or via
   `apply/3`), so this file always compiles.
 
   Expectations baked into this helper (implementers must satisfy them):
 
-    * The listener supervisor `AlterneraProxy.ReverseProxy.Supervisor` reads
-      `Application.get_env(:alternera_proxy, :reverse_proxy)` (`:enabled`,
+    * The listener supervisor `Alternera.ReverseProxy.Supervisor` reads
+      `Application.get_env(:alternera, :reverse_proxy)` (`:enabled`,
       `:tls_port`, `:http_port`, `:accept_workers`) and has both listen
       sockets bound by the time `Supervisor.start_link/2` returns, so tests
       can connect immediately after `start_reverse_listeners!/1`.
@@ -63,7 +63,7 @@ defmodule AlterneraProxy.ReverseProxyTestHelpers do
   ephemeral ports (unless `:http_port`/`:tls_port` are given).
 
   Side effects (all restored via `on_exit`):
-    * `config :alternera_proxy, :reverse_proxy` gets `enabled: true` + ports
+    * `config :alternera, :reverse_proxy` gets `enabled: true` + ports
     * the `:reverse_proxy` licensing feature is enabled
       (skip with `license: false`)
     * the `AuthRateLimiter` is emptied, now and on exit: every harness
@@ -94,7 +94,7 @@ defmodule AlterneraProxy.ReverseProxyTestHelpers do
       accept_workers: Keyword.get(opts, :accept_workers, 2)
     )
 
-    case ExUnit.Callbacks.start_supervised(AlterneraProxy.ReverseProxy.Supervisor) do
+    case ExUnit.Callbacks.start_supervised(Alternera.ReverseProxy.Supervisor) do
       {:ok, supervisor} ->
         %{http_port: http_port, tls_port: tls_port, supervisor: supervisor}
 
@@ -105,7 +105,7 @@ defmodule AlterneraProxy.ReverseProxyTestHelpers do
         if attempts > 1 and own_ports? and address_in_use?(reason) do
           start_reverse_listeners!(opts, attempts - 1)
         else
-          raise "failed to start AlterneraProxy.ReverseProxy.Supervisor: #{inspect(reason)}"
+          raise "failed to start Alternera.ReverseProxy.Supervisor: #{inspect(reason)}"
         end
     end
   end
@@ -114,7 +114,7 @@ defmodule AlterneraProxy.ReverseProxyTestHelpers do
   # Proxy boundary.
   defp clear_auth_rate_limiter do
     # credo:disable-for-next-line Credo.Check.Refactor.Apply
-    apply(AlterneraProxy.Proxy.AuthRateLimiter, :clear_all, [])
+    apply(Alternera.Proxy.AuthRateLimiter, :clear_all, [])
   end
 
   defp address_in_use?(:eaddrinuse), do: true
@@ -156,44 +156,44 @@ defmodule AlterneraProxy.ReverseProxyTestHelpers do
   # ────────────────────────────────────────────────────────────────────
 
   @doc """
-  Merges `overrides` into `config :alternera_proxy, :reverse_proxy`,
+  Merges `overrides` into `config :alternera, :reverse_proxy`,
   restoring the original on test exit. Tests using this MUST be
   `async: false` (application env is global).
   """
   def put_reverse_proxy_config(overrides) when is_list(overrides) do
-    original = Application.get_env(:alternera_proxy, :reverse_proxy, [])
+    original = Application.get_env(:alternera, :reverse_proxy, [])
 
     ExUnit.Callbacks.on_exit(fn ->
-      Application.put_env(:alternera_proxy, :reverse_proxy, original)
+      Application.put_env(:alternera, :reverse_proxy, original)
     end)
 
-    Application.put_env(:alternera_proxy, :reverse_proxy, Keyword.merge(original, overrides))
+    Application.put_env(:alternera, :reverse_proxy, Keyword.merge(original, overrides))
     :ok
   end
 
   @doc """
-  Sets the `:reverse_proxy` entry of `config :alternera_proxy, :features`
+  Sets the `:reverse_proxy` entry of `config :alternera, :features`
   (the licensing override map) to `enabled?`, restoring the pre-call value
   on test exit. Safe to call repeatedly within a test to flip the license.
   """
   def put_reverse_proxy_feature(enabled?) when is_boolean(enabled?) do
-    original = Application.fetch_env(:alternera_proxy, :features)
+    original = Application.fetch_env(:alternera, :features)
 
     ExUnit.Callbacks.on_exit(fn ->
       case original do
-        {:ok, value} -> Application.put_env(:alternera_proxy, :features, value)
-        :error -> Application.delete_env(:alternera_proxy, :features)
+        {:ok, value} -> Application.put_env(:alternera, :features, value)
+        :error -> Application.delete_env(:alternera, :features)
       end
     end)
 
     features =
-      case Application.get_env(:alternera_proxy, :features, %{}) do
+      case Application.get_env(:alternera, :features, %{}) do
         map when is_map(map) -> map
         list when is_list(list) -> Map.new(list)
       end
 
     Application.put_env(
-      :alternera_proxy,
+      :alternera,
       :features,
       Map.put(features, :reverse_proxy, enabled?)
     )
@@ -211,7 +211,7 @@ defmodule AlterneraProxy.ReverseProxyTestHelpers do
     # reverse-proxy modules (see moduledoc); the arity is fixed, so Credo's
     # Apply check is suppressed here rather than obeyed.
     # credo:disable-for-next-line Credo.Check.Refactor.Apply
-    apply(AlterneraProxy.Proxy.SiteCache, :refresh, [])
+    apply(Alternera.Proxy.SiteCache, :refresh, [])
   end
 
   # ────────────────────────────────────────────────────────────────────
@@ -230,7 +230,7 @@ defmodule AlterneraProxy.ReverseProxyTestHelpers do
   """
   def create_reverse_tenant!(attrs \\ %{}) do
     tenant =
-      AlterneraProxy.TestHelpers.create_tenant(
+      Alternera.TestHelpers.create_tenant(
         Map.merge(
           %{name: "Reverse Proxy Tenant #{System.unique_integer([:positive])}"},
           attrs
@@ -254,14 +254,14 @@ defmodule AlterneraProxy.ReverseProxyTestHelpers do
       )
       |> Ash.update!(authorize?: false)
 
-    AlterneraProxy.SettingsCache.update_tenant_settings_sync(updated.id, updated)
+    Alternera.SettingsCache.update_tenant_settings_sync(updated.id, updated)
     updated
   end
 
   @doc """
   Generates a self-signed EC (prime256v1) server certificate for `hostname`
   with a matching subjectAltName, via openssl (project precedent:
-  `AlterneraProxy.SSL.CertificateHelper`).
+  `Alternera.SSL.CertificateHelper`).
 
   Returns `%{hostname:, cert_pem:, key_pem:, cert_der:, fingerprint_sha256:}`
   where `fingerprint_sha256` is the lowercase hex SHA-256 of the DER — the
@@ -335,7 +335,7 @@ defmodule AlterneraProxy.ReverseProxyTestHelpers do
   end
 
   @doc """
-  Creates a `AlterneraProxy.SSL.ServerCertificate` for the tenant from a
+  Creates a `Alternera.SSL.ServerCertificate` for the tenant from a
   self-signed fixture (generated for `opts[:hostname]` unless a prebuilt
   fixture is passed as `opts[:cert]`).
 
@@ -355,7 +355,7 @@ defmodule AlterneraProxy.ReverseProxyTestHelpers do
       |> maybe_put(:chain_pem, Keyword.get(opts, :chain_pem))
 
     record =
-      AlterneraProxy.SSL.ServerCertificate
+      Alternera.SSL.ServerCertificate
       |> Ash.Changeset.for_create(:create, attrs)
       |> Ash.create!(authorize?: false, tenant: tenant.id)
 
@@ -363,7 +363,7 @@ defmodule AlterneraProxy.ReverseProxyTestHelpers do
   end
 
   @doc """
-  Creates a `AlterneraProxy.Proxy.ReverseSite` for the tenant.
+  Creates a `Alternera.Proxy.ReverseSite` for the tenant.
 
   Required: `:upstream_port` and one of `:hostname` / `:hostnames`.
   `answer_only: true` instead of `:upstream_port` creates a site with no
@@ -389,7 +389,7 @@ defmodule AlterneraProxy.ReverseProxyTestHelpers do
       |> maybe_put(:server_certificate_id, Keyword.get(opts, :server_certificate_id))
       |> Map.merge(site_upstream(opts))
 
-    AlterneraProxy.Proxy.ReverseSite
+    Alternera.Proxy.ReverseSite
     |> Ash.Changeset.for_create(:create, attrs)
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
@@ -411,7 +411,7 @@ defmodule AlterneraProxy.ReverseProxyTestHelpers do
   pools that belong to a reverse site: `{:site, site_id, size}`.
   """
   def reverse_site_pool_classes(tenant_id) do
-    AlterneraProxy.Proxy.Streaming.H1PoolRegistry
+    Alternera.Proxy.Streaming.H1PoolRegistry
     |> Registry.select([
       {{{:"$1", :_, :_, :_, :"$2", :_, :_}, :_, :_}, [{:==, :"$1", tenant_id}], [:"$2"]}
     ])
@@ -437,7 +437,7 @@ defmodule AlterneraProxy.ReverseProxyTestHelpers do
 
   @doc "Re-reads a reverse site from the DB (for config-remains-stored asserts)."
   def reload_reverse_site!(site) do
-    Ash.get!(AlterneraProxy.Proxy.ReverseSite, site.id,
+    Ash.get!(Alternera.Proxy.ReverseSite, site.id,
       authorize?: false,
       tenant: site.tenant_id
     )

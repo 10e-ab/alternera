@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.SystemTest.Http2Client do
+defmodule Alternera.SystemTest.Http2Client do
   @moduledoc """
   HTTP/2 client helper for system tests.
   Uses Mint directly to make true HTTP/2 requests through the proxy.
@@ -16,7 +16,7 @@ defmodule AlterneraProxy.SystemTest.Http2Client do
       # response is a map with :status, :headers, :body
   """
 
-  alias AlterneraProxy.SystemTest.TestIdentity
+  alias Alternera.SystemTest.TestIdentity
 
   # Environment variable support for remote testing
   @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.TenantPipelineCallsSendTraceparent do
+defmodule Alternera.Repo.Migrations.TenantPipelineCallsSendTraceparent do
   @moduledoc """
   Adds the tenant setting `pipeline_calls_send_traceparent` (default false).
   """

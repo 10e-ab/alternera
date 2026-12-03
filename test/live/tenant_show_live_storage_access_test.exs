@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.TenantShowLiveStorageAccessTest do
+defmodule AlterneraWeb.TenantShowLiveStorageAccessTest do
   @moduledoc """
   Manual Cleanup, Retention Policies and partition drop/truncate used to be
   gated on the `is_super_admin` assign, which is `current_user.is_super_admin
@@ -14,25 +14,25 @@ defmodule AlterneraProxyWeb.TenantShowLiveStorageAccessTest do
   # parent table and the sandbox transaction holds it for the rest of the test,
   # blocking every other async test's queries against that table. Not async —
   # see `Partition.Manager.create_tenant_partition/2`.
-  use AlterneraProxyWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: false
 
   import Phoenix.LiveViewTest
-  import AlterneraProxy.TestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.Accounts.Tenant
-  alias AlterneraProxy.BodyStorage
-  alias AlterneraProxy.Partition.FileCleanup
-  alias AlterneraProxy.Partition.Manager
-  alias AlterneraProxy.Partition.Naming
-  alias AlterneraProxy.Partition.Period
-  alias AlterneraProxy.Repo
-  alias AlterneraProxy.Workers.DataCleanupWorker
-  alias AlterneraProxyWeb.TenantShow.StorageTab
+  alias Alternera.Accounts.Tenant
+  alias Alternera.BodyStorage
+  alias Alternera.Partition.FileCleanup
+  alias Alternera.Partition.Manager
+  alias Alternera.Partition.Naming
+  alias Alternera.Partition.Period
+  alias Alternera.Repo
+  alias Alternera.Workers.DataCleanupWorker
+  alias AlterneraWeb.TenantShow.StorageTab
 
   setup do
     # Free tier: the super-admin bypass is off, so is_super_admin is false for
     # everyone and only the tenant-admin path can reach these sections.
-    AlterneraProxy.Licensing.put_test_override(:features, %{super_admin_bypass: false})
+    Alternera.Licensing.put_test_override(:features, %{super_admin_bypass: false})
 
     unique_id = System.unique_integer([:positive])
     tenant = create_tenant(%{})
@@ -77,7 +77,7 @@ defmodule AlterneraProxyWeb.TenantShowLiveStorageAccessTest do
     |> Phoenix.Component.assign(:current_user, user)
     |> Phoenix.Component.assign(
       :advanced_retention,
-      AlterneraProxy.Licensing.feature_enabled?(:advanced_retention)
+      Alternera.Licensing.feature_enabled?(:advanced_retention)
     )
   end
 
@@ -119,7 +119,7 @@ defmodule AlterneraProxyWeb.TenantShowLiveStorageAccessTest do
       {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=storage")
 
       Phoenix.PubSub.broadcast(
-        AlterneraProxy.PubSub,
+        Alternera.PubSub,
         DataCleanupWorker.manual_cleanup_topic(tenant.id),
         {:manual_cleanup_finished, tenant.id,
          {:ok, %{partitions_dropped: 2, notifications_deleted: 0, compiled_versions_deleted: 1}}}

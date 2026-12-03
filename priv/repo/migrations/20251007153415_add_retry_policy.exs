@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddRetryPolicy do
+defmodule Alternera.Repo.Migrations.AddRetryPolicy do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

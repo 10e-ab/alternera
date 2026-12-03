@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.SystemTest.Http2TestClient do
+defmodule Alternera.SystemTest.Http2TestClient do
   @moduledoc """
   Low-level HTTP/2 test client for system tests that need raw frame control.
 

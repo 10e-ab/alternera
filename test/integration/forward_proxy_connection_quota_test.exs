@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.ForwardProxyConnectionQuotaTest do
+defmodule Alternera.Integration.ForwardProxyConnectionQuotaTest do
   @moduledoc """
   The per-tenant connection quota (`max_concurrent_connections`, enforced by
   `ConnectionAdmission.claim_tenant_slot/1`) on the PLAIN forward-proxy port.
@@ -16,15 +16,15 @@ defmodule AlterneraProxy.Integration.ForwardProxyConnectionQuotaTest do
 
   # async: false — starts the forward listener (its bound port is a global
   # :persistent_term) and asserts on the global ConnectionAdmission and IP-cache ETS.
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
   import Bitwise
-  import AlterneraProxy.SecureIngressTestHelpers
-  import AlterneraProxy.TestHelpers
+  import Alternera.SecureIngressTestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.Proxy.ConnectionAdmission
-  alias AlterneraProxy.Proxy.Streaming.H2HpackCodecPair
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.Proxy.ConnectionAdmission
+  alias Alternera.Proxy.Streaming.H2HpackCodecPair
 
   @moduletag :integration
   @moduletag :use_traffic_repo

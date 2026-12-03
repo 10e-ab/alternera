@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.PipelineSuggestionsSwitches do
+defmodule Alternera.Repo.Migrations.PipelineSuggestionsSwitches do
   @moduledoc """
   The switches of the pipeline editor's Suggest (the Text layout,
   `Assistant.Completion`): a tenant's (`assistant_tenant_settings`, set on

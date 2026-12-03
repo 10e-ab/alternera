@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.Integration.ReplayPipelineRunTest do
+defmodule AlterneraWeb.Integration.ReplayPipelineRunTest do
   @moduledoc """
   The Replay dialog from a pipeline's page, end to end against both doors: a
   reverse site's exchange is sent, the run is found, the dialog says so, and
@@ -6,18 +6,18 @@ defmodule AlterneraProxyWeb.Integration.ReplayPipelineRunTest do
   """
 
   # async: false — starts both doors (their ports are global).
-  use AlterneraProxyWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: false
 
-  import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
-  import AlterneraProxy.ReverseProxyTestHelpers
-  import AlterneraProxy.SecureIngressTestHelpers, only: [start_forward_proxy!: 0]
-  import AlterneraProxy.TestHelpers
+  import Alternera.PipelineFactory, only: [insert_pipeline: 1]
+  import Alternera.ReverseProxyTestHelpers
+  import Alternera.SecureIngressTestHelpers, only: [start_forward_proxy!: 0]
+  import Alternera.TestHelpers
   import Phoenix.LiveViewTest
 
-  alias AlterneraProxy.Pipelines.ExchangeSnapshot
-  alias AlterneraProxy.Proxy.HttpExchange
-  alias AlterneraProxy.Repo
-  alias AlterneraProxyWeb.Components.ReplayModal
+  alias Alternera.Pipelines.ExchangeSnapshot
+  alias Alternera.Proxy.HttpExchange
+  alias Alternera.Repo
+  alias AlterneraWeb.Components.ReplayModal
 
   @moduletag :integration
   @moduletag :reverse_proxy
@@ -26,7 +26,7 @@ defmodule AlterneraProxyWeb.Integration.ReplayPipelineRunTest do
 
   defmodule HostLive do
     @moduledoc false
-    use AlterneraProxyWeb, :live_view
+    use AlterneraWeb, :live_view
 
     @impl true
     def mount(_params, session, socket) do

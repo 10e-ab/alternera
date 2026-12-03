@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddPassthroughFieldsToInboundConnections do
+defmodule Alternera.Repo.Migrations.AddPassthroughFieldsToInboundConnections do
   @moduledoc """
   Adds server certificate fields to inbound_connections for passthrough TLS connections.
 

@@ -1,22 +1,22 @@
-defmodule AlterneraProxy.Contract.PipelinesApi.ListPipelinesTest do
-  use AlterneraProxyWeb.ConnCase, async: true
-  import AlterneraProxy.PipelineFactory
+defmodule Alternera.Contract.PipelinesApi.ListPipelinesTest do
+  use AlterneraWeb.ConnCase, async: true
+  import Alternera.PipelineFactory
 
   describe "GET /api/tenants/:tenant_id/pipelines" do
     setup %{conn: conn} do
       # Create tenant first
-      tenant = AlterneraProxy.TestHelpers.create_tenant()
+      tenant = Alternera.TestHelpers.create_tenant()
 
       # Create admin user to bypass authorization
       admin_user =
-        AlterneraProxy.TestHelpers.create_user(%{
+        Alternera.TestHelpers.create_user(%{
           is_super_admin: true,
           current_tenant_id: tenant.id
         })
 
       # Create API key for authentication
       {:ok, api_key} =
-        AlterneraProxy.Accounts.ApiKey
+        Alternera.Accounts.ApiKey
         |> Ash.Changeset.for_create(
           :create,
           %{
@@ -75,7 +75,7 @@ defmodule AlterneraProxy.Contract.PipelinesApi.ListPipelinesTest do
     end
 
     test "does not return pipelines from other tenants", %{conn: conn, tenant_id: tenant_id} do
-      other_tenant_id = AlterneraProxy.TestHelpers.create_tenant().id
+      other_tenant_id = Alternera.TestHelpers.create_tenant().id
 
       insert_pipeline(%{tenant_id: tenant_id, name: "My Pipeline"})
       insert_pipeline(%{tenant_id: other_tenant_id, name: "Other Tenant Pipeline"})

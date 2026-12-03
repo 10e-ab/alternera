@@ -1,8 +1,8 @@
-defmodule AlterneraProxy.PluginWasmFramework.SlotsTest do
+defmodule Alternera.PluginWasmFramework.SlotsTest do
   # Each test runs its own limit, apart from the node's.
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.PluginWasmFramework.Slots
+  alias Alternera.PluginWasmFramework.Slots
 
   setup do
     server = start_supervised!({Slots, name: nil, limit: 1})

@@ -1,6 +1,6 @@
-defmodule AlterneraProxy.Resource.UISample.Screen do
+defmodule Alternera.Resource.UISample.Screen do
   @moduledoc false
-  use AlterneraProxy.Resource.UI, :surface
+  use Alternera.Resource.UI, :surface
 
   @impl true
   # Counts deliveries, so a test sees a message arrive once.
@@ -54,9 +54,9 @@ defmodule AlterneraProxy.Resource.UISample.Screen do
   end
 end
 
-defmodule AlterneraProxy.Resource.UISample.Overview do
+defmodule Alternera.Resource.UISample.Overview do
   @moduledoc false
-  use AlterneraProxy.Resource.UI, :surface
+  use Alternera.Resource.UI, :surface
 
   @impl true
   def render(assigns) do
@@ -66,33 +66,33 @@ defmodule AlterneraProxy.Resource.UISample.Overview do
   end
 end
 
-defmodule AlterneraProxy.Resource.UISample.WeightCell do
+defmodule Alternera.Resource.UISample.WeightCell do
   @moduledoc false
-  use AlterneraProxy.Resource.UI, :slot
+  use Alternera.Resource.UI, :slot
 
   def render(assigns), do: ~H"<span>{@value} kg</span>"
 end
 
-defmodule AlterneraProxy.Resource.UISample.SummaryPanel do
+defmodule Alternera.Resource.UISample.SummaryPanel do
   @moduledoc false
-  use AlterneraProxy.Resource.UI, :component
+  use Alternera.Resource.UI, :component
 
   @impl true
   def render(assigns), do: ~H|<div id={@id}>{@record.name}</div>|
 end
 
-defmodule AlterneraProxy.Resource.UISample.CardsView do
+defmodule Alternera.Resource.UISample.CardsView do
   @moduledoc false
-  use AlterneraProxy.Resource.UI, :component
+  use Alternera.Resource.UI, :component
 
   @impl true
   def render(assigns),
     do: ~H|<div id={@id}><.card :for={r <- @records}>{r.code}</.card></div>|
 end
 
-defmodule AlterneraProxy.Resource.UISample.Stocktake do
+defmodule Alternera.Resource.UISample.Stocktake do
   @moduledoc false
-  use AlterneraProxy.Resource.UI, :handler
+  use Alternera.Resource.UI, :handler
 
   @impl true
   def handle_action(:stocktake, :resource, %{note: note} = input, ctx) do

@@ -26,7 +26,7 @@ child's environment itself, since the proxy never puts the values in a
 host's environment. A command host whose entry allows a reload
 (`reload: true`) is reloaded by a rolling restart
 (<<plugin-hosts-reload>>), so a program need not know the `reload`
-frame. The proxy's `test/alternera_proxy/plugins/command_run_test.exs`
+frame. The proxy's `test/alternera/plugins/command_run_test.exs`
 runs the Camel host's JVM as a command host over MessagePack.
 
 A host entry's `pool` (<<plugin-hosts>>) sets how many copies of the

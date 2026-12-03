@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddInstanceIdToTestRuns do
+defmodule Alternera.Repo.Migrations.AddInstanceIdToTestRuns do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

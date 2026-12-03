@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.ScheduleBatchSize do
+defmodule Alternera.Repo.Migrations.ScheduleBatchSize do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Contract.RetentionSettingsTest do
+defmodule Alternera.Contract.RetentionSettingsTest do
   @moduledoc """
   Contract test for Settings.Defaults retention week functions.
 
@@ -11,24 +11,24 @@ defmodule AlterneraProxy.Contract.RetentionSettingsTest do
 
   use ExUnit.Case, async: false
 
-  alias AlterneraProxy.Settings.Defaults
+  alias Alternera.Settings.Defaults
 
   # Save and restore Application config around tests
   setup do
     # Save original config
-    original_retention = Application.get_env(:alternera_proxy, :retention)
+    original_retention = Application.get_env(:alternera, :retention)
 
     on_exit(fn ->
       # Restore original config
       if original_retention do
-        Application.put_env(:alternera_proxy, :retention, original_retention)
+        Application.put_env(:alternera, :retention, original_retention)
       else
-        Application.delete_env(:alternera_proxy, :retention)
+        Application.delete_env(:alternera, :retention)
       end
     end)
 
     # Clear config for clean test state
-    Application.delete_env(:alternera_proxy, :retention)
+    Application.delete_env(:alternera, :retention)
 
     :ok
   end
@@ -39,7 +39,7 @@ defmodule AlterneraProxy.Contract.RetentionSettingsTest do
     end
 
     test "reads :min_weeks from Application config" do
-      Application.put_env(:alternera_proxy, :retention, min_weeks: 2)
+      Application.put_env(:alternera, :retention, min_weeks: 2)
       assert Defaults.retention_min() == 2
     end
   end
@@ -50,7 +50,7 @@ defmodule AlterneraProxy.Contract.RetentionSettingsTest do
     end
 
     test "reads :max_weeks from Application config" do
-      Application.put_env(:alternera_proxy, :retention, max_weeks: 52)
+      Application.put_env(:alternera, :retention, max_weeks: 52)
       assert Defaults.retention_max() == 52
     end
   end
@@ -61,7 +61,7 @@ defmodule AlterneraProxy.Contract.RetentionSettingsTest do
     end
 
     test "reads :default_weeks from Application config" do
-      Application.put_env(:alternera_proxy, :retention, default_weeks: 8)
+      Application.put_env(:alternera, :retention, default_weeks: 8)
       assert Defaults.retention_default() == 8
     end
   end

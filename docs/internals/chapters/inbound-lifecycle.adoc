@@ -91,7 +91,7 @@ connections cannot lock anyone else out: each silent connection on the
 reverse TLS listener holds its token for the 10 s ClientHello wait, so
 without the reclaim a single address could keep the pool full for every
 door. Each reclaim logs a warning and emits
-`[:alternera_proxy, :connection_admission, :reclaimed]`. An address is the
+`[:alternera, :connection_admission, :reclaimed]`. An address is the
 peer address as admission sees it, so clients behind one NAT, load balancer
 or PROXY-protocol front share one count. The guarantee is per address, not
 per attacker: a flood from many addresses gets one share each and can still
@@ -982,7 +982,7 @@ Inbound and outbound timeouts resolve in the same two steps.
 first, which is where the environment variable overrides land, and falls
 back to `:proxy_defaults` under the same key with an `inbound_` prefix, then
 to the caller's default. The outbound helper is identical with `outbound_`.
-So a `ALTERNERA_PROXY_INBOUND_*` variable always wins over the compiled
+So a `ALTERNERA_INBOUND_*` variable always wins over the compiled
 default, and a key present in neither list falls through to whatever the
 call site passed.
 

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddAuthProfilePortAndAllowHttp do
+defmodule Alternera.Repo.Migrations.AddAuthProfilePortAndAllowHttp do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

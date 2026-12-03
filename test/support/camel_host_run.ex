@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.CamelHostRun do
+defmodule Alternera.CamelHostRun do
   @moduledoc """
   How the Camel host tests run the host, from the environment:
 
@@ -45,10 +45,10 @@ defmodule AlterneraProxy.CamelHostRun do
   and does not carry its tenant to where it waits for it.
   """
   def key(kind, name) do
-    case Registry.select(AlterneraProxy.PluginHosts.registry(kind), [
+    case Registry.select(Alternera.PluginHosts.registry(kind), [
            {{{:pool_sup, {:"$1", name}}, :_, :_}, [], [:"$1"]}
          ]) do
-      [tenant_id] -> AlterneraProxy.PluginHosts.key(tenant_id, name)
+      [tenant_id] -> Alternera.PluginHosts.key(tenant_id, name)
       [] -> nil
     end
   end
@@ -56,7 +56,7 @@ defmodule AlterneraProxy.CamelHostRun do
   @doc "`PluginHosts.status/3` of this node's one pool of `kind`'s host `name` (`key/2`)."
   def status(kind, name) do
     case key(kind, name) do
-      {tenant_id, name} -> AlterneraProxy.PluginHosts.status(kind, name, tenant_id)
+      {tenant_id, name} -> Alternera.PluginHosts.status(kind, name, tenant_id)
       nil -> {:error, :not_found}
     end
   end

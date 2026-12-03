@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.PipelineTransformationsAdvancedTest do
+defmodule Alternera.SystemTest.PipelineTransformationsAdvancedTest do
   @moduledoc """
   Advanced system tests for pipeline transformations comparing
   compiled and interpreted modes.
@@ -30,8 +30,8 @@ defmodule AlterneraProxy.SystemTest.PipelineTransformationsAdvancedTest do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.SystemTestHelper
 
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
 

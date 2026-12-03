@@ -156,11 +156,11 @@ whether or not the web reset works:
 
 ```bash
 # source checkout — safe while the server runs
-mix alternera_proxy.reset_admin_password
-mix alternera_proxy.reset_admin_password --email admin@example.com
+mix alternera.reset_admin_password
+mix alternera.reset_admin_password --email admin@example.com
 
 # compiled release
-bin/alternera_proxy rpc "AlterneraProxy.Admin.reset_admin_password()"
+bin/alternera_server rpc "Alternera.Admin.reset_admin_password()"
 ```
 
 The command prints a fresh random password once, ends every session of
@@ -306,8 +306,8 @@ with a membership in a tenant:
   (`multi_tenant`). Use this when you hand the password over yourself.
 - **Invite by email** (only while [email is enabled](#email)). A super admin opens the tenant's
   **Members** page, enters the unknown address under **Add Member** and
-  picks the role. The person gets **You've been invited to Alternera
-  Proxy**, follows **Set Up Your Account** within three days and
+  picks the role. The person gets **You've been invited to
+  Alternera**, follows **Set Up Your Account** within three days and
   chooses a password
   ([adding or inviting a member](members-and-proxy-users.md#adding-or-inviting-a-member)).
   With email off an unknown address is refused instead, and the first
@@ -407,7 +407,7 @@ keys are likewise per tenant, under the tenant's
 ## The licence key
 
 Whether an installation can hold a licence key is decided when it
-starts. Started with `ALTERNERA_PROXY_PRO=true` it is licensable: the
+starts. Started with `ALTERNERA_PRO=true` it is licensable: the
 Admin page has a **License** page, the tenant page's **Overview**
 carries a licence card, and this guide describes the gated features.
 Started without it, it is the Free edition: there is nowhere to enter a
@@ -452,7 +452,7 @@ saved until you click Save license.", with the key's details), or
 **Save license** to install it. A key that does not verify is refused
 before anything is stored: it "does not start with RPL1-", "is not valid
 base64url", "is too short to hold a signature", its "signature does not
-match the AlterneraProxy signing key", or its "payload is malformed: …".
+match the Alternera signing key", or its "payload is malformed: …".
 **Remove license** appears once a key is stored; it asks "Remove the
 stored license key? Licensed features switch off at once on every
 instance." and returns the installation to free mode. Only a super admin
@@ -667,7 +667,7 @@ relay settings, under **Relay** and **Sign-in**:
 | **Password** | Password method only. Write-only: stored encrypted and never shown again. Leave it empty to keep the stored one ("A password is stored"); tick **Remove stored password** to delete it |
 | **TLS (STARTTLS)** | **Always**, **If available** or **Never** |
 | **Implicit SSL (SMTPS, usually port 465)** | Connect over TLS from the first byte instead of upgrading with STARTTLS |
-| **Sender name** | Display name of the From header, "Alternera Proxy" by default |
+| **Sender name** | Display name of the From header, "Alternera" by default |
 | **Sender address** | From address, required while email is enabled |
 
 **Save** in the bar validates and stores the page; a rejected field is marked in

@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.KeepaliveTest do
+defmodule Alternera.SystemTest.KeepaliveTest do
   @moduledoc """
   System tests for HTTP/1.1 keep-alive behavior.
 
@@ -25,16 +25,16 @@ defmodule AlterneraProxy.SystemTest.KeepaliveTest do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.SystemTestHelper
-  alias AlterneraProxy.SystemTest.TestIdentity
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.TestIdentity
 
   @proxy_host String.to_charlist(System.get_env("PROXY_HOST", "127.0.0.1"))
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
   # Identity-aware (027): binds 127.0.0.3 in ip mode; in basic mode there is
   # no source bind (:any lets the OS pick — requests authenticate via the
   # proxy-authorization line added in send_http_request/6 instead).
-  @client_ip AlterneraProxy.SystemTest.TestIdentity.client_ip(:primary) || :any
+  @client_ip Alternera.SystemTest.TestIdentity.client_ip(:primary) || :any
   @default_timeout 10_000
 
   setup_all do

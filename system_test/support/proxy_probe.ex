@@ -1,12 +1,12 @@
-defmodule AlterneraProxy.SystemTest.ProxyProbe do
+defmodule Alternera.SystemTest.ProxyProbe do
   @moduledoc """
-  Test-side wrapper around `AlterneraProxy.Testing.PipelineProbe` and
+  Test-side wrapper around `Alternera.Testing.PipelineProbe` and
   `LoadTestProbe` on the running proxy node: memory, the held-bytes budget,
   the spool files a pipeline keeps on disk, and the test-mode-only levers
   (a smaller budget for one test, a forced sweep, killing the one body
   holder).
 
-  Needs the proxy started as a named node (`--name alternera_proxy@127.0.0.1`,
+  Needs the proxy started as a named node (`--name alternera@127.0.0.1`,
   or `PROXY_NODE`) and, for the levers, `TEST_MODE_ENABLED=true`. When the
   node cannot be reached, `available?/0` says why and the large-body files
   skip the cases that need it.
@@ -16,15 +16,15 @@ defmodule AlterneraProxy.SystemTest.ProxyProbe do
 
   require Logger
 
-  alias AlterneraProxy.SystemTest.Bootstrap
+  alias Alternera.SystemTest.Bootstrap
 
-  @probe AlterneraProxy.Testing.PipelineProbe
-  @load_probe AlterneraProxy.Testing.LoadTestProbe
+  @probe Alternera.Testing.PipelineProbe
+  @load_probe Alternera.Testing.LoadTestProbe
 
   @doc "The proxy node the probe calls."
   def proxy_node do
     case System.get_env("PROXY_NODE") do
-      nil -> :"alternera_proxy@127.0.0.1"
+      nil -> :"alternera@127.0.0.1"
       value -> String.to_atom(value)
     end
   end
@@ -61,7 +61,7 @@ defmodule AlterneraProxy.SystemTest.ProxyProbe do
   proxy writes.
   """
   def storage_dir(tenant_id) do
-    AlterneraProxy.BodyStorage
+    Alternera.BodyStorage
     |> rpc!(:date_dir, [tenant_id, proxy_today()])
     |> Path.expand()
   end
@@ -169,7 +169,7 @@ defmodule AlterneraProxy.SystemTest.ProxyProbe do
   """
   def finance_skip do
     with :ok <- available?(),
-         nil <- rpc(AlterneraProxy.Resources.Registry, :get, ["finance.vat_code"]) do
+         nil <- rpc(Alternera.Resources.Registry, :get, ["finance.vat_code"]) do
       "the proxy does not register the finance resource package (config/plugins.exs)"
     else
       {:badrpc, reason} ->

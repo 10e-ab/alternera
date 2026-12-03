@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.SystemTest.ControllableMockServer do
+defmodule Alternera.SystemTest.ControllableMockServer do
   @moduledoc """
   A controllable HTTP/2 mock server for testing edge cases like:
   - Partial response sending with delays (simulate timeout scenarios)
@@ -338,7 +338,7 @@ defmodule AlterneraProxy.SystemTest.ControllableMockServer do
         timestamp: DateTime.utc_now()
       }
 
-      Agent.update(AlterneraProxy.SystemTest.ControllableMockServer.State, fn state ->
+      Agent.update(Alternera.SystemTest.ControllableMockServer.State, fn state ->
         %{state | requests: [request | state.requests]}
       end)
     end

@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.PipelineSecretsResponseTest do
+defmodule Alternera.SystemTest.PipelineSecretsResponseTest do
   @moduledoc """
   A secret reference a step writes toward the client goes out as the
   reference, never the value and never stamped with the exchange's token
@@ -25,15 +25,15 @@ defmodule AlterneraProxy.SystemTest.PipelineSecretsResponseTest do
   Run with: ./system_test/run_system_test.sh system_test/pipeline_secrets_response_test.exs
   """
 
-  alias AlterneraProxy.SystemTest.PipelineMatrix
+  alias Alternera.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1, :h2c, :http2])
 
-  alias AlterneraProxy.SystemTest.PipelineClient
-  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias AlterneraProxy.SystemTest.SecretVars
+  alias Alternera.SystemTest.PipelineClient
+  alias Alternera.SystemTest.PipelineScenarioHelper, as: H
+  alias Alternera.SystemTest.SecretVars
 
   @moduletag :system_test
 

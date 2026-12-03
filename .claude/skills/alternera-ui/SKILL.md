@@ -18,7 +18,7 @@ from memory. This skill is the **process** around them.
 - For anything without a named model, find the nearest existing screen
   that solves the same thing (a list with filters, a detail panel, an
   editor with a save bar) and follow it. `grep -rn` the component name
-  across `lib/alternera_proxy_web/` to see how other pages use it.
+  across `lib/alternera_web/` to see how other pages use it.
 - A mechanism with a global surface (banner, toast, notification, a new
   layout region) needs a check of where it renders and a question to the
   user before it is built.
@@ -34,7 +34,7 @@ from memory. This skill is the **process** around them.
 | Card with a titled header | `<.alternera_section>` | `components/alternera_core_components.ex` |
 | Plain card | `alternera-card` + padding/layout only | `assets/css/app.css` |
 | Button | `<.alternera_button>` / `alternera-btn` + one variant | `components/alternera_button.ex` |
-| Badge / pill | `<.alternera_badge color=…>` | `alternera_core_components.ex` → `AlterneraProxy.UIKit` |
+| Badge / pill | `<.alternera_badge color=…>` | `alternera_core_components.ex` → `Alternera.UIKit` |
 | Status block | `<.callout kind=…>` (never a tinted background) | `components/callout.ex` |
 | Key/value list | `<.alternera_detail_list layout=…>` | `alternera_core_components.ex` |
 | Table | `alternera-table` / `<.alternera_simple_table>` | `app.css` / `alternera_core_components.ex` |
@@ -49,7 +49,7 @@ from memory. This skill is the **process** around them.
 | Unsaved edits | `<.save_bar>` | `components/save_bar.ex` |
 | Form input | `<.input>` (`control_size="sm"`/`"xs"`) | `components/input_field.ex` |
 
-Paths are under `lib/alternera_proxy_web/`. Add only layout utilities
+Paths are under `lib/alternera_web/`. Add only layout utilities
 (padding, margin, width, flex/grid) beside a component class; if the look
 itself needs to change, change the component or the class in `app.css`,
 not the call site. Inside LiveView streams, follow the stream carve-outs in
@@ -63,7 +63,7 @@ Every new page, tab or settings group also needs a `UserDocs.Help` topic, a
 
 - **Outcomes must survive red-green colour blindness.** Never pass = green /
   fail = red. Use sky for a pass, orange for a failure, fuchsia for an
-  error (`AlterneraProxyWeb.ObservatoryLive.StatusColours`), and always say
+  error (`AlterneraWeb.ObservatoryLive.StatusColours`), and always say
   the outcome in words in the pill or next to it.
 - Colour is never the only signal: pair it with a word, an icon or a shape.
 - Text contrast: at least 4.5:1 for body text, 3:1 for large text and for

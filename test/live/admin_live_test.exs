@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.AdminLiveTest do
+defmodule AlterneraWeb.AdminLiveTest do
   @moduledoc """
   Tests for the Admin Panel LiveView.
   Tests user and tenant management functionality.
@@ -7,9 +7,9 @@ defmodule AlterneraProxyWeb.AdminLiveTest do
   authentication and resource management that's better tested with integration tests.
   """
 
-  use AlterneraProxyWeb.ConnCase, async: true
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
-  import AlterneraProxy.TestHelpers
+  import Alternera.TestHelpers
 
   setup do
     unique_id = System.unique_integer([:positive])
@@ -511,7 +511,7 @@ defmodule AlterneraProxyWeb.AdminLiveTest do
     end
   end
 
-  # Helper functions are provided by AlterneraProxy.TestHelpers
+  # Helper functions are provided by Alternera.TestHelpers
 
   # Both admin tables render through LiveView streams, whose rows carry
   # "<stream name>-<id>" DOM ids — counting those is how we tell a page of

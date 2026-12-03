@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddRuleExecutionsRequestIdIndex do
+defmodule Alternera.Repo.Migrations.AddRuleExecutionsRequestIdIndex do
   use Ecto.Migration
 
   def change do

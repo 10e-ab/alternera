@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.SecureIngressSessionResumptionTest do
+defmodule Alternera.Integration.SecureIngressSessionResumptionTest do
   @moduledoc """
   TLS 1.3 session-ticket resumption on the secure forward-proxy ingress
   (feature 029 rider — `Proxy.SecureIngress.SessionTickets`).
@@ -20,13 +20,13 @@ defmodule AlterneraProxy.Integration.SecureIngressSessionResumptionTest do
   across all listeners the node has ever talked to.
   """
 
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  import AlterneraProxy.SecureIngressTestHelpers
-  import AlterneraProxy.TestHelpers
+  import Alternera.SecureIngressTestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.Proxy.AuthRateLimiter
-  alias AlterneraProxy.Test.MtlsFixtures
+  alias Alternera.Proxy.AuthRateLimiter
+  alias Alternera.Test.MtlsFixtures
 
   @moduletag :integration
   @moduletag :secure_ingress
@@ -161,6 +161,6 @@ defmodule AlterneraProxy.Integration.SecureIngressSessionResumptionTest do
   end
 
   # Registration, raw-HTTP and upstream helpers come from
-  # AlterneraProxy.SecureIngressTestHelpers (shared with the sibling
+  # Alternera.SecureIngressTestHelpers (shared with the sibling
   # secure-ingress suites).
 end

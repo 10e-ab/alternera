@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddSearchTypeToSavedSearches do
+defmodule Alternera.Repo.Migrations.AddSearchTypeToSavedSearches do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

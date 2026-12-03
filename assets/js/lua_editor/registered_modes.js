@@ -8,7 +8,7 @@
 // proxy imports every package's hooks into app.js):
 //
 //     import { lua54 } from "./lua54_mode.js";
-//     const modes = (window.AlterneraProxyEditorModes ||= {});
+//     const modes = (window.AlterneraEditorModes ||= {});
 //     modes.lua54 = { parser: lua54, formatSyntax: "lua54" };
 //
 // `parser` is a CodeMirror stream parser: a plain object with `token(stream,
@@ -28,7 +28,7 @@
 // first, so a registration cannot change Script's editor or any other.
 
 // The registration for `language`, checked, or null: {parser, formatSyntax}.
-export function registeredMode(language, registry = globalThis.AlterneraProxyEditorModes) {
+export function registeredMode(language, registry = globalThis.AlterneraEditorModes) {
   if (!language || !registry || typeof registry !== "object") return null;
   if (!Object.prototype.hasOwnProperty.call(registry, language)) return null;
 

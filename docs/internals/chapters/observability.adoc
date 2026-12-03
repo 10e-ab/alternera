@@ -123,7 +123,7 @@ A third scope holds what each pipeline costs: the accumulator keys it by
 the tenants', flushing each to `pipeline_metric_snapshots`, one row per
 pipeline that applied or had an execution written in the minute, per
 node. Two events feed the pipeline figures. `Streaming.Recording` emits
-`[:alternera_proxy, :pipelines, :exchange]` next to the request event, so
+`[:alternera, :pipelines, :exchange]` next to the request event, so
 before the recording gate and only for an exchange a pipeline applied
 to, with the exchange's `pipeline_time` (<<recording>>) as measurements
 and each pipeline's own share in the metadata
@@ -150,7 +150,7 @@ pipeline's share, which leaves out
 the phase work around the steps: decoding a held body is the
 exchange's, shared by every pipeline that applied, and cannot be split
 between them. `Pipelines.Engine.execution_written/1` emits
-`[:alternera_proxy, :pipelines, :execution, :written]` wherever an
+`[:alternera, :pipelines, :execution, :written]` wherever an
 execution row becomes durable, from `Pipelines.ExecutionBuffer` or from
 the direct insert, so a row counts once it is in the table:
 `pipeline_executions_written` on the tenant row, `executions_written` on
@@ -170,7 +170,7 @@ its result discarded is recorded with an outcome of type `timeout`;
 step the watchdog killed has no outcome, since its outcomes died with the
 killed process, so the codec reports it where it turns the watchdog's
 verdict into the request's failure: `Pipelines.ProxyHook` emits
-`[:alternera_proxy, :pipelines, :step, :killed]` with the tenant,
+`[:alternera, :pipelines, :step, :killed]` with the tenant,
 pipeline, step, plugin and phase, counted as `killed`. That exchange's
 pipeline is in no exchange event, so a pipeline whose only trace in a
 minute is a kill gets a row with `matched` 0. Both are counters in the
@@ -185,7 +185,7 @@ Async steps (<<interception>>) add three counters to the pipeline row:
 `async_skipped`, the steps that found no slot free in
 `Pipelines.AsyncRuns` and failed with `async_full` or were skipped under
 `when_full: skip`. The runner emits
-`[:alternera_proxy, :pipelines, :async]` with the tenant, the pipeline
+`[:alternera, :pipelines, :async]` with the tenant, the pipeline
 and the outcome where each happens, so a pipeline at its cap shows on the
 Metrics tab without reading executions. The range read adds
 `async_full`, the sum of the two refusals. A dry run starts no run and
@@ -198,7 +198,7 @@ a cost only as `async_failed` when it failed, leaving it out of
 `matched`, `failed` and the time histograms, so a failing background
 run never reads as a failing request. A run of another pipeline is that
 pipeline's matched request, as before. Both come from the
-`[:alternera_proxy, :pipelines, :exchange]` event that
+`[:alternera, :pipelines, :exchange]` event that
 `Streaming.Recording` emits with the exchange's costs, so a run of a
 step with `record_runs: false` (`AsyncRun` passes `record_exchange:
 false`) is in neither: its failure is only `AsyncRun`'s logged warning,
@@ -330,7 +330,7 @@ million-process limit next to nine hundred processes flattens every line.
 
 `total_requests`, the per-second rate, the status-class counters and the
 latency samples all come from one event,
-`[:alternera_proxy, :hot_path, :total_request]`. `Streaming.Recording`
+`[:alternera, :hot_path, :total_request]`. `Streaming.Recording`
 emits it once per HTTP exchange, tagged with the *inbound* protocol, so
 `http1_requests` and `http2_requests` split by what the client spoke, not
 by what the upstream did. A WebSocket upgrade is a request as well.
@@ -359,7 +359,7 @@ in the live pool tables, which are bounded by the pools that exist, and
 the persisted pool columns are per tenant.
 
 The `overhead_test_matching` series samples the `duration` of every
-`[:alternera_proxy, :hot_path, :test_matching]` event, and a request can
+`[:alternera, :hot_path, :test_matching]` event, and a request can
 emit more than one. `TestExecutor` emits it once per answered match: from
 `execute/2` and `execute_matched/5`, or from `find_match_timed/2` on a
 miss. When `Testing.BodyMatch.decide/3` matches a request with a body on
@@ -380,22 +380,22 @@ event and its own columns, and they are never summed.
 | Handshake | Event | Columns | Table
 
 | Interception, with the client inside a CONNECT tunnel
-| `[:alternera_proxy, :ssl, :client_handshake]`
+| `[:alternera, :ssl, :client_handshake]`
 | `ssl_handshake_avg`, `_p95`, `_max`, `_samples`
 | tenant
 
 | Secure ingress
-| `[:alternera_proxy, :secure_ingress, :handshake]`
+| `[:alternera, :secure_ingress, :handshake]`
 | `secure_handshakes`, `secure_handshake_avg`, `_p95`
 | system
 
 | Reverse-proxy listener
-| `[:alternera_proxy, :reverse_proxy, :handshake]`
+| `[:alternera, :reverse_proxy, :handshake]`
 | `reverse_handshakes`, `reverse_handshake_avg`, `_p95`
 | tenant
 
 | Outbound, proxy to upstream
-| `[:alternera_proxy, :ssl, :upstream_handshake]`
+| `[:alternera, :ssl, :upstream_handshake]`
 | `upstream_handshake_avg`, `_p95`, `_samples`
 | tenant
 |===
@@ -646,8 +646,8 @@ a named node:
 
 [source,bash]
 ----
-elixir --name debug@127.0.0.1 --cookie alternera_proxy_secret \
-  -e ':rpc.call(:"alternera_proxy@127.0.0.1", AlterneraProxy.Telemetry.PerformanceMetrics, :report, [])'
+elixir --name debug@127.0.0.1 --cookie alternera_secret \
+  -e ':rpc.call(:"alternera@127.0.0.1", Alternera.Telemetry.PerformanceMetrics, :report, [])'
 ----
 
 `get_metrics_summary/0` returns the same figures as a JSON-safe map,
@@ -726,7 +726,7 @@ that belongs in `/health`, which an operator reads.
 === Logs
 
 `Application.start/2` installs three rotating OTP `:logger_std_h` handlers
-under `logs/`: `debug.log` (everything, 50 MB by 3), `alternera_proxy.log`
+under `logs/`: `debug.log` (everything, 50 MB by 3), `alternera.log`
 (info and above, 50 MB by 5) and `error.log` (errors only, 10 MB by 10,
 kept longest because they are what an incident is reconstructed from).
 Rotation and compression are the handlers' own; the directory, the sizes
@@ -1033,7 +1033,7 @@ depth and mailbox every second: `ExchangeBuffer`, the two WebSocket
 buffers, and the two execution buffers it gets from
 `PipelineHook.recording_buffer/0` (the pipeline-execution buffer) and
 `TestHook.recording_buffer/0`. It emits
-`[:alternera_proxy, :recording_buffer, :depth]` per buffer
+`[:alternera, :recording_buffer, :depth]` per buffer
 (`PerformanceMetrics` keeps columns for the other four; the
 pipeline-execution buffer's event has no `@buffer_prefixes` entry and is
 ignored there), tracks

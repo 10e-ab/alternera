@@ -1,7 +1,7 @@
-defmodule AlterneraProxy.Repo.Migrations.PrivatePipelineSwitch do
+defmodule Alternera.Repo.Migrations.PrivatePipelineSwitch do
   @moduledoc """
   A private pipeline is a switch of its own (`pipelines.private`,
-  `AlterneraProxy.Pipelines.Private`) instead of the `[private]` host, so it
+  `Alternera.Pipelines.Private`) instead of the `[private]` host, so it
   keeps a real host: the list groups it there, and the host says which
   site it belongs to.
 

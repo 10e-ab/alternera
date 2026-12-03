@@ -1,6 +1,6 @@
-defmodule AlterneraProxy.SSL.ClientIdentityStoreBootTest do
+defmodule Alternera.SSL.ClientIdentityStoreBootTest do
   @moduledoc """
-  Boot-load contract for `AlterneraProxy.SSL.ClientIdentityStore`.
+  Boot-load contract for `Alternera.SSL.ClientIdentityStore`.
 
   Bug being pinned (observed live 2026-08-13): `init/1` created the ETS
   table EMPTY and scheduled only the first periodic reload
@@ -20,27 +20,27 @@ defmodule AlterneraProxy.SSL.ClientIdentityStoreBootTest do
   restart in the whole file — repeated bounces trip the supervisor's
   restart intensity and escalate.
   """
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  alias AlterneraProxy.SSL.ClientIdentityStore
-  alias AlterneraProxy.SSL.UpstreamClientCertificate
-  alias AlterneraProxy.Test.MtlsFixtures
-  alias AlterneraProxy.TestHelpers
+  alias Alternera.SSL.ClientIdentityStore
+  alias Alternera.SSL.UpstreamClientCertificate
+  alias Alternera.Test.MtlsFixtures
+  alias Alternera.TestHelpers
 
-  @store AlterneraProxy.SSL.ClientIdentityStore
-  @config_key AlterneraProxy.SSL.ClientIdentityStore
+  @store Alternera.SSL.ClientIdentityStore
+  @config_key Alternera.SSL.ClientIdentityStore
   @table :upstream_client_identities
 
   setup do
     fx = MtlsFixtures.fixtures()
     tenant = TestHelpers.create_tenant()
 
-    prev = Application.get_env(:alternera_proxy, @config_key)
+    prev = Application.get_env(:alternera, @config_key)
 
     on_exit(fn ->
       case prev do
-        nil -> Application.delete_env(:alternera_proxy, @config_key)
-        val -> Application.put_env(:alternera_proxy, @config_key, val)
+        nil -> Application.delete_env(:alternera, @config_key)
+        val -> Application.put_env(:alternera, @config_key, val)
       end
     end)
 
@@ -91,7 +91,7 @@ defmodule AlterneraProxy.SSL.ClientIdentityStoreBootTest do
 
     # Periodic tick far beyond this test's lifetime: if the selection
     # appears after the restart, it came from the BOOT load.
-    Application.put_env(:alternera_proxy, @config_key, refresh_interval_ms: 600_000)
+    Application.put_env(:alternera, @config_key, refresh_interval_ms: 600_000)
 
     old_pid = Process.whereis(@store)
     if old_pid, do: GenServer.stop(old_pid, :shutdown)

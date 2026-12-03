@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.PluginWasmFramework.PortClaimsTest do
+defmodule Alternera.PluginWasmFramework.PortClaimsTest do
   @moduledoc """
   `Runtime.Port` claims a guest's growth past the free floor against the
   application's held-bytes budget (`claim: true`), in steps, gives it back
@@ -10,14 +10,14 @@ defmodule AlterneraProxy.PluginWasmFramework.PortClaimsTest do
   """
   use ExUnit.Case, async: false
 
-  alias AlterneraProxy.Plugin.Test, as: PluginTest
-  alias AlterneraProxy.PluginWasmFramework.ClaimingHost
-  alias AlterneraProxy.PluginWasmFramework.Frame
-  alias AlterneraProxy.PluginWasmFramework.Modules
-  alias AlterneraProxy.PluginWasmFramework.Runtime
-  alias AlterneraProxy.PluginWasmFramework.Runtime.Port
-  alias AlterneraProxy.PluginWasmFramework.Runtime.Port.Binary
-  alias AlterneraProxy.PluginWasmFramework.TestLanguage
+  alias Alternera.Plugin.Test, as: PluginTest
+  alias Alternera.PluginWasmFramework.ClaimingHost
+  alias Alternera.PluginWasmFramework.Frame
+  alias Alternera.PluginWasmFramework.Modules
+  alias Alternera.PluginWasmFramework.Runtime
+  alias Alternera.PluginWasmFramework.Runtime.Port
+  alias Alternera.PluginWasmFramework.Runtime.Port.Binary
+  alias Alternera.PluginWasmFramework.TestLanguage
 
   if not Binary.available?() do
     @moduletag skip: "the WebAssembly host program is not built"

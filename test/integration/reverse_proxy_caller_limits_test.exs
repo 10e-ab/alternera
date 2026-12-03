@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.ReverseProxyCallerLimitsTest do
+defmodule Alternera.Integration.ReverseProxyCallerLimitsTest do
   @moduledoc """
   Usage plans at a reverse site over HTTP/1.1 (`Proxy.CallerLimits`,
   `H1PoolForwarder.limited_request/3`): a caller over its rate or quota is
@@ -11,20 +11,20 @@ defmodule AlterneraProxy.Integration.ReverseProxyCallerLimitsTest do
   """
 
   # async: false — shared reverse listeners, the global :features env and the named plan table.
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
   @moduletag :integration
   @moduletag :reverse_proxy
   @moduletag :use_traffic_repo
   @moduletag timeout: 120_000
 
-  import AlterneraProxy.ReverseProxyTestHelpers
-  import AlterneraProxy.TestHelpers, only: [assert_eventually: 1, create_proxy_user: 2]
+  import Alternera.ReverseProxyTestHelpers
+  import Alternera.TestHelpers, only: [assert_eventually: 1, create_proxy_user: 2]
 
-  alias AlterneraProxy.Accounts.ProxyUserApiKey
-  alias AlterneraProxy.Accounts.UsagePlan
-  alias AlterneraProxy.Proxy.CallerLimits.Plans
-  alias AlterneraProxy.TrafficRepo
+  alias Alternera.Accounts.ProxyUserApiKey
+  alias Alternera.Accounts.UsagePlan
+  alias Alternera.Proxy.CallerLimits.Plans
+  alias Alternera.TrafficRepo
 
   setup do
     put_client_auth_feature()
@@ -213,17 +213,17 @@ defmodule AlterneraProxy.Integration.ReverseProxyCallerLimitsTest do
   end
 
   defp put_client_auth_feature do
-    original = Application.fetch_env(:alternera_proxy, :features)
+    original = Application.fetch_env(:alternera, :features)
 
     on_exit(fn ->
       case original do
-        {:ok, value} -> Application.put_env(:alternera_proxy, :features, value)
-        :error -> Application.delete_env(:alternera_proxy, :features)
+        {:ok, value} -> Application.put_env(:alternera, :features, value)
+        :error -> Application.delete_env(:alternera, :features)
       end
     end)
 
-    features = Map.new(Application.get_env(:alternera_proxy, :features, %{}))
-    Application.put_env(:alternera_proxy, :features, Map.put(features, :client_auth, true))
+    features = Map.new(Application.get_env(:alternera, :features, %{}))
+    Application.put_env(:alternera, :features, Map.put(features, :client_auth, true))
   end
 
   defp mint_key!(user, tenant) do

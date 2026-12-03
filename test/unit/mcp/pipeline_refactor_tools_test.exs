@@ -1,19 +1,19 @@
-defmodule AlterneraProxy.Mcp.PipelineRefactorToolsTest do
+defmodule Alternera.Mcp.PipelineRefactorToolsTest do
   @moduledoc """
   `check_pipeline_changes`, `rename_in_pipelines`, `replace_in_pipelines`,
   `save_pipeline_changes` (`Mcp.PipelineRefactorTools`) and
   `lint_pipelines`, on the assistant eval's tenant of a hundred pipelines
   (`AssistantEval.ExploreFixture`) where they reach across it.
   """
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
 
-  alias AlterneraProxy.AssistantEval
-  alias AlterneraProxy.AssistantEval.ExploreFixture
-  alias AlterneraProxy.Mcp.PipelineExploreTools
-  alias AlterneraProxy.Mcp.PipelineRefactorTools
-  alias AlterneraProxy.Pipelines.Pipeline
-  alias AlterneraProxy.TestHelpers
-  alias AlterneraProxy.Testing.PipelineTestStub
+  alias Alternera.AssistantEval
+  alias Alternera.AssistantEval.ExploreFixture
+  alias Alternera.Mcp.PipelineExploreTools
+  alias Alternera.Mcp.PipelineRefactorTools
+  alias Alternera.Pipelines.Pipeline
+  alias Alternera.TestHelpers
+  alias Alternera.Testing.PipelineTestStub
 
   setup do
     tenant = TestHelpers.create_tenant()
@@ -38,7 +38,7 @@ defmodule AlterneraProxy.Mcp.PipelineRefactorToolsTest do
 
   defp shop_text(ctx) do
     {:ok, %{text: text}} =
-      AlterneraProxy.Mcp.PipelinesTools
+      Alternera.Mcp.PipelinesTools
       |> Ash.ActionInput.for_action(:get_pipeline_text, %{pipeline: "shop"},
         actor: ctx.actor,
         tenant: ctx.tenant.id
@@ -204,7 +204,7 @@ defmodule AlterneraProxy.Mcp.PipelineRefactorToolsTest do
       refute Enum.any?(findings, &(&1.check == "stale_mock"))
 
       {:ok, %{text: lookup}} =
-        AlterneraProxy.Mcp.PipelinesTools
+        Alternera.Mcp.PipelinesTools
         |> Ash.ActionInput.for_action(:get_pipeline_text, %{pipeline: "customer lookup"},
           actor: ctx.actor,
           tenant: ctx.tenant.id
@@ -454,7 +454,7 @@ defmodule AlterneraProxy.Mcp.PipelineRefactorToolsTest do
       assert {:ok, %{undo: undo}} = run(ctx, :save_pipeline_changes, %{extract: args})
 
       {:ok, %{text: text}} =
-        AlterneraProxy.Mcp.PipelinesTools
+        Alternera.Mcp.PipelinesTools
         |> Ash.ActionInput.for_action(:get_pipeline_text, %{pipeline: "shop"},
           actor: ctx.actor,
           tenant: ctx.tenant.id
@@ -528,12 +528,12 @@ defmodule AlterneraProxy.Mcp.PipelineRefactorToolsTest do
 
       for region <- ["eu", "us"] do
         exchange =
-          AlterneraProxy.ListFixtures.create_http_exchange(ctx.tenant, %{
+          Alternera.ListFixtures.create_http_exchange(ctx.tenant, %{
             url: "https://shop.example/cart",
             request_headers: %{"x-region" => region}
           })
 
-        AlterneraProxy.Pipelines.PipelineExecution
+        Alternera.Pipelines.PipelineExecution
         |> Ash.Changeset.for_create(:create, %{
           tenant_id: ctx.tenant.id,
           pipeline_id: shop.id,
@@ -705,7 +705,7 @@ defmodule AlterneraProxy.Mcp.PipelineRefactorToolsTest do
   end
 
   describe "lint's own checks" do
-    alias AlterneraProxy.Pipelines.Explore.Lint
+    alias Alternera.Pipelines.Explore.Lint
 
     defp lint(ctx, checks, extra \\ %{}) do
       {:ok, %{findings: findings}} =
@@ -874,7 +874,7 @@ defmodule AlterneraProxy.Mcp.PipelineRefactorToolsTest do
       pipeline = stored(ctx, "sampled")
 
       for _ <- 1..Lint.min_sample() do
-        AlterneraProxy.Pipelines.PipelineExecution
+        Alternera.Pipelines.PipelineExecution
         |> Ash.Changeset.for_create(:create, %{
           tenant_id: ctx.tenant.id,
           pipeline_id: pipeline.id,
@@ -931,12 +931,12 @@ defmodule AlterneraProxy.Mcp.PipelineRefactorToolsTest do
       shop = stored(ctx, "shop")
 
       exchange =
-        AlterneraProxy.ListFixtures.create_http_exchange(ctx.tenant, %{
+        Alternera.ListFixtures.create_http_exchange(ctx.tenant, %{
           url: "https://shop.example/cart",
           applied_pipeline_ids: [shop.id]
         })
 
-      AlterneraProxy.Pipelines.PipelineExecution
+      Alternera.Pipelines.PipelineExecution
       |> Ash.Changeset.for_create(:create, %{
         tenant_id: ctx.tenant.id,
         pipeline_id: shop.id,

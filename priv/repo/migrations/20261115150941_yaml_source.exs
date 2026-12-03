@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.YamlSource do
+defmodule Alternera.Repo.Migrations.YamlSource do
   @moduledoc """
   Schemas and API definitions keep their text as YAML (`source`). A row
   saved before has none: it gets its map written as YAML
@@ -8,7 +8,7 @@ defmodule AlterneraProxy.Repo.Migrations.YamlSource do
 
   use Ecto.Migration
 
-  alias AlterneraProxy.Pipelines.YamlSource
+  alias Alternera.Pipelines.YamlSource
 
   @tables [{"pipeline_schemas", "body"}, {"api_definitions", "document"}]
 

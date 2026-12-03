@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddProtocolAndHotPathMetrics do
+defmodule Alternera.Repo.Migrations.AddProtocolAndHotPathMetrics do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

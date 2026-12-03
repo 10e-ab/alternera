@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddSearchPerformanceIndexes do
+defmodule Alternera.Repo.Migrations.AddSearchPerformanceIndexes do
   use Ecto.Migration
 
   def change do

@@ -1,7 +1,7 @@
-defmodule AlterneraProxy.Repo.Migrations.PrivateCalleePipelines do
+defmodule Alternera.Repo.Migrations.PrivateCalleePipelines do
   @moduledoc """
   Makes the pipelines that stood in for private ones private
-  (`AlterneraProxy.Pipelines.Private`): before `[private]` existed, a
+  (`Alternera.Pipelines.Private`): before `[private]` existed, a
   pipeline meant only to be called was given a host under `callee.invalid`
   (`erp-sapi.callee.invalid`) that no client sends. Those hosts become
   `[private]`, which matches no request at all.

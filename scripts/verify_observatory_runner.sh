@@ -6,13 +6,13 @@
 #   4. load-test Mix.install resolves entirely from the pre-warmed cache
 #
 # Usage: scripts/verify_observatory_runner.sh [--skip-build]
-#   --skip-build  reuse existing local tags (alternera-proxy:027-runner/-slim)
+#   --skip-build  reuse existing local tags (alternera:027-runner/-slim)
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-FULL_TAG=alternera-proxy:027-runner
-SLIM_TAG=alternera-proxy:027-slim
+FULL_TAG=alternera:027-runner
+SLIM_TAG=alternera:027-slim
 SKIP_BUILD=false
 [ "${1:-}" = "--skip-build" ] && SKIP_BUILD=true
 

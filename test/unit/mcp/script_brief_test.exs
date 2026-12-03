@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Mcp.ScriptBriefTest do
+defmodule Alternera.Mcp.ScriptBriefTest do
   @moduledoc """
   The Script brief (`Plugins.Script.brief/0`, the `script` topic of
   `get_pipeline_guide`) is what a small model copies from, so its step and
@@ -7,9 +7,9 @@ defmodule AlterneraProxy.Mcp.ScriptBriefTest do
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Pipelines.Runner
-  alias AlterneraProxy.Plugins.Script
-  alias AlterneraProxy.ScriptStep
+  alias Alternera.Pipelines.Runner
+  alias Alternera.Plugins.Script
+  alias Alternera.ScriptStep
 
   @context %{
     tenant_id: "00000000-0000-0000-0000-000000000000",

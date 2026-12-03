@@ -1,6 +1,6 @@
-defmodule AlterneraProxy.SystemTest.Bootstrap do
-  @compile {:no_warn_undefined, AlterneraProxy.SystemTest.SystemTestHelper}
-  @compile {:no_warn_undefined, AlterneraProxy.SystemTest.TestIdentity}
+defmodule Alternera.SystemTest.Bootstrap do
+  @compile {:no_warn_undefined, Alternera.SystemTest.SystemTestHelper}
+  @compile {:no_warn_undefined, Alternera.SystemTest.TestIdentity}
   @moduledoc """
   Bootstrap module for system tests.
 
@@ -10,12 +10,12 @@ defmodule AlterneraProxy.SystemTest.Bootstrap do
   Usage at the top of each test file:
 
       Code.require_file("system_test/support/system_test_bootstrap.ex")
-      AlterneraProxy.SystemTest.Bootstrap.start()
+      Alternera.SystemTest.Bootstrap.start()
   """
 
   require Logger
 
-  alias AlterneraProxy.SystemTest.TestIdentity
+  alias Alternera.SystemTest.TestIdentity
 
   @system_test_tenant_id "b2512db0-3bef-42ec-a13f-02925c297063"
   @system_test_2_tenant_id "c3623ec1-4cf0-53fd-b24a-13a36d3a8174"
@@ -55,14 +55,14 @@ defmodule AlterneraProxy.SystemTest.Bootstrap do
     # The dev server already has its own pool, we just need a small one for test queries
     repo_opts = [pool_size: 2]
 
-    case AlterneraProxy.Repo.start_link(repo_opts) do
+    case Alternera.Repo.start_link(repo_opts) do
       {:ok, _pid} -> :ok
       {:error, {:already_started, _pid}} -> :ok
       {:error, reason} -> raise "Failed to start Repo: #{inspect(reason)}"
     end
 
     # Start PubSub (needed for pipeline cache clearing)
-    case Phoenix.PubSub.Supervisor.start_link(name: AlterneraProxy.PubSub) do
+    case Phoenix.PubSub.Supervisor.start_link(name: Alternera.PubSub) do
       {:ok, _pid} -> :ok
       {:error, {:already_started, _pid}} -> :ok
       {:error, reason} -> Logger.warning("Could not start PubSub: #{inspect(reason)}")
@@ -92,7 +92,7 @@ defmodule AlterneraProxy.SystemTest.Bootstrap do
     # passthrough mode, SSL skip hosts, etc.) from bleeding into the current file.
     reset_tenant_defaults()
 
-    # The suites that drive tests through the ALTERNERA-PROXY-TEST-* headers
+    # The suites that drive tests through the ALTERNERA-TEST-* headers
     # need their proxy users opted in before the first request, whether or
     # not the file ever asks the helper for the user.
     opt_in_proxy_users()
@@ -144,7 +144,7 @@ defmodule AlterneraProxy.SystemTest.Bootstrap do
   end
 
   defp reset_tenant_defaults do
-    alias AlterneraProxy.SystemTest.SystemTestHelper
+    alias Alternera.SystemTest.SystemTestHelper
 
     # Reset primary and secondary test tenants to clean baseline state.
     # This prevents rate limit counters, protocol settings, SSL skip hosts,
@@ -156,7 +156,7 @@ defmodule AlterneraProxy.SystemTest.Bootstrap do
   end
 
   defp opt_in_proxy_users do
-    alias AlterneraProxy.SystemTest.SystemTestHelper
+    alias Alternera.SystemTest.SystemTestHelper
 
     SystemTestHelper.opt_in_system_test_proxy_users()
   end
@@ -170,7 +170,7 @@ defmodule AlterneraProxy.SystemTest.Bootstrap do
       false ->
         # Generate a unique node name for this test run
         node_name = :"system_test_#{:rand.uniform(100_000)}@127.0.0.1"
-        cookie = :alternera_proxy_secret
+        cookie = :alternera_secret
 
         case Node.start(node_name, :longnames) do
           {:ok, _pid} ->
@@ -181,7 +181,7 @@ defmodule AlterneraProxy.SystemTest.Bootstrap do
             # 024 worktree (rp024@127.0.0.1) is reachable.
             proxy_node =
               case System.get_env("PROXY_NODE") do
-                nil -> :"alternera_proxy@127.0.0.1"
+                nil -> :"alternera@127.0.0.1"
                 val -> String.to_atom(val)
               end
 

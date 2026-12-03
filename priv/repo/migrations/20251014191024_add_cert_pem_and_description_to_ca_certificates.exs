@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddCertPemAndDescriptionToCaCertificates do
+defmodule Alternera.Repo.Migrations.AddCertPemAndDescriptionToCaCertificates do
   use Ecto.Migration
 
   def change do

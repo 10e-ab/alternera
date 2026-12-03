@@ -3,7 +3,7 @@
 #
 #     MIX_ENV=dev mix run --no-deps-check --no-start download_test/run_download.exs --protocol http1
 #
-# Everything interesting lives in AlterneraProxy.Download.MavenRunner
+# Everything interesting lives in Alternera.Download.MavenRunner
 # (compiled, unit-tested); this file only maps the runner environment
 # (TestWorker.build_runner_env/3 contract) onto its options.
 #
@@ -22,7 +22,7 @@
 {:ok, _} = Application.ensure_all_started(:ssl)
 {:ok, _} = Application.ensure_all_started(:req)
 
-alias AlterneraProxy.Download.MavenRunner
+alias Alternera.Download.MavenRunner
 
 protocol =
   case System.argv() do
@@ -31,8 +31,8 @@ protocol =
     [] -> System.get_env("DOWNLOAD_PROTOCOL", "http1")
   end
 
-unless AlterneraProxy.Download.protocol?(protocol) do
-  IO.puts("ERROR: --protocol must be one of #{Enum.join(AlterneraProxy.Download.protocols(), ", ")}")
+unless Alternera.Download.protocol?(protocol) do
+  IO.puts("ERROR: --protocol must be one of #{Enum.join(Alternera.Download.protocols(), ", ")}")
   System.halt(2)
 end
 

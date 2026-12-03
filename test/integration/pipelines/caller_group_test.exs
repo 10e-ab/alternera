@@ -1,17 +1,17 @@
-defmodule AlterneraProxy.Integration.Pipelines.CallerGroupTest do
+defmodule Alternera.Integration.Pipelines.CallerGroupTest do
   @moduledoc """
   A pipeline with a `caller_group` condition applies to the requests of a
   proxy user in that group: `Pipelines.Engine.apply_pipelines/3` stamps the
   caller's groups before it matches (`Proxy.CallerGroups`).
   """
   # async: false — creates and drops the tenant's pipeline_executions partitions (DDL).
-  use AlterneraProxy.DataCase, async: false
-  import AlterneraProxy.PipelineFactory
-  import AlterneraProxy.TestHelpers, only: [create_tenant: 0, create_proxy_user: 2]
+  use Alternera.DataCase, async: false
+  import Alternera.PipelineFactory
+  import Alternera.TestHelpers, only: [create_tenant: 0, create_proxy_user: 2]
 
-  alias AlterneraProxy.Licensing
-  alias AlterneraProxy.Partition.{Manager, Naming}
-  alias AlterneraProxy.Pipelines
+  alias Alternera.Licensing
+  alias Alternera.Partition.{Manager, Naming}
+  alias Alternera.Pipelines
 
   setup do
     tenant_id = create_tenant().id
@@ -22,7 +22,7 @@ defmodule AlterneraProxy.Integration.Pipelines.CallerGroupTest do
 
     on_exit(fn ->
       partition_name = Naming.tenant_partition_name(:pipeline_executions, tenant_id)
-      AlterneraProxy.Repo.query!("DROP TABLE IF EXISTS \"#{partition_name}\" CASCADE")
+      Alternera.Repo.query!("DROP TABLE IF EXISTS \"#{partition_name}\" CASCADE")
     end)
 
     insert_pipeline(%{

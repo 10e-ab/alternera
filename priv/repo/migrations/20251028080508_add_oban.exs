@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddOban do
+defmodule Alternera.Repo.Migrations.AddOban do
   use Ecto.Migration
 
   def up do

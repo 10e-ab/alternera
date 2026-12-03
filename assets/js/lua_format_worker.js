@@ -2,7 +2,7 @@
 // page: StyLua, a Lua formatter written in Rust, built to WebAssembly.
 //
 // It is a dedicated Web Worker on purpose. The admin pages' Content
-// Security Policy (AlterneraProxyWeb.Plugs.PutCspHeaders) has no
+// Security Policy (AlterneraWeb.Plugs.PutCspHeaders) has no
 // 'wasm-unsafe-eval', so a page may not compile WebAssembly. A worker
 // loaded from a URL follows the policy its own script was served with
 // (CSP Level 3), and /assets/ comes from Plug.Static in the endpoint, before

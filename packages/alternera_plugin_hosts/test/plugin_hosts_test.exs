@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.PluginHostsTest do
+defmodule Alternera.PluginHostsTest do
   @moduledoc """
   Two kinds of plugin host keep their hosts apart: their own configuration,
   registries, supervisor and suffix, so each may have a host of the same
@@ -7,9 +7,9 @@ defmodule AlterneraProxy.PluginHostsTest do
   """
   use ExUnit.Case, async: false
 
-  alias AlterneraProxy.PluginHosts
-  alias AlterneraProxy.PluginHosts.Endpoint
-  alias AlterneraProxy.PluginHosts.Starter
+  alias Alternera.PluginHosts
+  alias Alternera.PluginHosts.Endpoint
+  alias Alternera.PluginHosts.Starter
 
   defmodule KindA do
     @moduledoc false
@@ -110,7 +110,7 @@ defmodule AlterneraProxy.PluginHostsTest do
     for {min, max} <- [{3, 2}, {0, 0}, {-1, 1}, {1, :many}] do
       assert {:error, {{%ArgumentError{message: message}, _stack}, _child}} =
                start_supervised(
-                 {AlterneraProxy.PluginHosts.Pool,
+                 {Alternera.PluginHosts.Pool,
                   name: "p", min: min, max: max, spec: %{log_path: "p.log"}}
                )
 
@@ -178,7 +178,7 @@ defmodule AlterneraProxy.PluginHostsTest do
     for {key, value} <- [idle_ms: 0, grow_at: 0, grow_at: :many] do
       assert {:error, {{%ArgumentError{message: message}, _stack}, _child}} =
                start_supervised(
-                 {AlterneraProxy.PluginHosts.Pool,
+                 {Alternera.PluginHosts.Pool,
                   [name: "p", spec: %{log_path: "p.log"}] ++ [{key, value}]}
                )
 

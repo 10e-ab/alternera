@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.DropParseReserializeEnum do
+defmodule Alternera.Repo.Migrations.DropParseReserializeEnum do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

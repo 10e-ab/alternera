@@ -6,7 +6,7 @@
       "runtimeExecutable": "bash",
       "runtimeArgs": [
         "-c",
-        "export PATH=$HOME/.asdf/shims:/opt/homebrew/bin:$PATH && mix deps.get --only dev && npm install --prefix assets && ALTERNERA_PROXY_PORT=8890 ALTERNERA_REVERSE_PROXY_HTTP_PORT=18080 ALTERNERA_REVERSE_PROXY_TLS_PORT=18443 ALTERNERA_PROXY_PRO=true mix phx.server"
+        "export PATH=$HOME/.asdf/shims:/opt/homebrew/bin:$PATH && mix deps.get --only dev && npm install --prefix assets && ALTERNERA_PROXY_PORT=8890 ALTERNERA_REVERSE_PROXY_HTTP_PORT=18080 ALTERNERA_REVERSE_PROXY_TLS_PORT=18443 ALTERNERA_PRO=true mix phx.server"
       ],
       "port": 4009,
       "autoPort": true
@@ -16,7 +16,7 @@
       "runtimeExecutable": "bash",
       "runtimeArgs": [
         "-c",
-        "export PATH=$HOME/.asdf/shims:/opt/homebrew/bin:$PATH && mix deps.get --only dev && npm install --prefix assets && ALTERNERA_PROXY_PORT=8890 ALTERNERA_REVERSE_PROXY_HTTP_PORT=18080 ALTERNERA_REVERSE_PROXY_TLS_PORT=18443 ALTERNERA_PROXY_PRO=true TEST_MODE_ENABLED=true ALTERNERA_REVERSE_PROXY_ENABLED=true mix phx.server"
+        "export PATH=$HOME/.asdf/shims:/opt/homebrew/bin:$PATH && mix deps.get --only dev && npm install --prefix assets && ALTERNERA_PROXY_PORT=8890 ALTERNERA_REVERSE_PROXY_HTTP_PORT=18080 ALTERNERA_REVERSE_PROXY_TLS_PORT=18443 ALTERNERA_PRO=true TEST_MODE_ENABLED=true ALTERNERA_REVERSE_PROXY_ENABLED=true mix phx.server"
       ],
       "port": 4009,
       "autoPort": true
@@ -36,7 +36,7 @@
       "runtimeExecutable": "bash",
       "runtimeArgs": [
         "-c",
-        "export PATH=$HOME/.asdf/shims:/opt/homebrew/bin:$PATH && mix deps.get --only dev && npm install --prefix assets && PORT=4011 ALTERNERA_PROXY_PORT=8892 ALTERNERA_REVERSE_PROXY_HTTP_PORT=18085 ALTERNERA_REVERSE_PROXY_TLS_PORT=18448 ALTERNERA_PROXY_PRO=true mix phx.server"
+        "export PATH=$HOME/.asdf/shims:/opt/homebrew/bin:$PATH && mix deps.get --only dev && npm install --prefix assets && PORT=4011 ALTERNERA_PROXY_PORT=8892 ALTERNERA_REVERSE_PROXY_HTTP_PORT=18085 ALTERNERA_REVERSE_PROXY_TLS_PORT=18448 ALTERNERA_PRO=true mix phx.server"
       ],
       "port": 4011,
       "autoPort": false
@@ -46,7 +46,7 @@
       "runtimeExecutable": "bash",
       "runtimeArgs": [
         "-c",
-        "export PATH=$HOME/.asdf/shims:/opt/homebrew/bin:$PATH && PORT=4023 ALTERNERA_PROXY_PORT=8903 REVERSE_PROXY_HTTP_PORT=18096 REVERSE_PROXY_TLS_PORT=18459 ALTERNERA_PROXY_PRO=true EXTERNAL_PLUGINS_EXAMPLE=1 mix phx.server"
+        "export PATH=$HOME/.asdf/shims:/opt/homebrew/bin:$PATH && PORT=4023 ALTERNERA_PROXY_PORT=8903 REVERSE_PROXY_HTTP_PORT=18096 REVERSE_PROXY_TLS_PORT=18459 ALTERNERA_PRO=true EXTERNAL_PLUGINS_EXAMPLE=1 mix phx.server"
       ],
       "port": 4023,
       "autoPort": false

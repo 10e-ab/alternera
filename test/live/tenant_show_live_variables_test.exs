@@ -1,14 +1,14 @@
-defmodule AlterneraProxyWeb.TenantShowLiveVariablesTest do
+defmodule AlterneraWeb.TenantShowLiveVariablesTest do
   @moduledoc """
   Tests for the Variables section in Tenant Settings.
   Tests variable CRUD operations including global and environment-specific variables.
   """
 
-  use AlterneraProxyWeb.ConnCase, async: true
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
-  import AlterneraProxy.TestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.Testing.{Environment, Variable}
+  alias Alternera.Testing.{Environment, Variable}
 
   setup do
     unique_id = System.unique_integer([:positive])
@@ -388,7 +388,7 @@ defmodule AlterneraProxyWeb.TenantShowLiveVariablesTest do
   describe "global variables pagination" do
     # The control used to be gated in the template on a hardcoded
     # `total_count > 10`; it is now driven by the page count the shared
-    # `AlterneraProxyWeb.Live.Shared.Pagination` helper computes.
+    # `AlterneraWeb.Live.Shared.Pagination` helper computes.
 
     test "a table that exactly fills one page renders no pagination control", %{
       conn: conn,

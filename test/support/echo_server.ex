@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Test.EchoServer do
+defmodule Alternera.Test.EchoServer do
   @moduledoc """
   A simple HTTP echo server for integration testing.
   Uses Bandit which is already included in the project dependencies.

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.CreateRoutingRules do
+defmodule Alternera.Repo.Migrations.CreateRoutingRules do
   use Ecto.Migration
 
   def change do

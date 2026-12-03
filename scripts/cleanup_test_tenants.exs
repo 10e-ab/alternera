@@ -2,7 +2,7 @@
 # Script to delete test tenants and their partition tables
 #
 # Usage:
-#   elixir --name cleanup@127.0.0.1 --cookie alternera_proxy_secret scripts/cleanup_test_tenants.exs [--dry-run]
+#   elixir --name cleanup@127.0.0.1 --cookie alternera_secret scripts/cleanup_test_tenants.exs [--dry-run]
 #
 # Or connect to running node:
 #   This script connects to the running Phoenix server via RPC
@@ -13,12 +13,12 @@
 require Logger
 
 # Connect to running node
-node = :"alternera_proxy@127.0.0.1"
+node = :"alternera@127.0.0.1"
 
 unless Node.connect(node) do
   IO.puts("ERROR: Cannot connect to #{node}")
   IO.puts("Make sure the Phoenix server is running with:")
-  IO.puts("  iex --name alternera_proxy@127.0.0.1 --cookie alternera_proxy_secret -S mix phx.server")
+  IO.puts("  iex --name alternera@127.0.0.1 --cookie alternera_secret -S mix phx.server")
   System.halt(1)
 end
 

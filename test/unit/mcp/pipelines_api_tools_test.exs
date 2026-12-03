@@ -1,18 +1,18 @@
-defmodule AlterneraProxy.Mcp.PipelinesApiToolsTest do
+defmodule Alternera.Mcp.PipelinesApiToolsTest do
   @moduledoc """
   The MCP tools that give a program what the pipeline editor gives a
   person (FR-083 to FR-088): each runs the same `Pipelines.ApiActions`
   function as its JSON:API route, so the two answer alike, and each is a
   read any role may call.
   """
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
 
-  alias AlterneraProxy.Mcp.PipelinesTools
-  alias AlterneraProxy.Pipelines.ApiActions
-  alias AlterneraProxy.Pipelines.Catalogue
-  alias AlterneraProxy.Pipelines.Pipeline
-  alias AlterneraProxy.Proxy.HttpExchange
-  alias AlterneraProxy.TestHelpers
+  alias Alternera.Mcp.PipelinesTools
+  alias Alternera.Pipelines.ApiActions
+  alias Alternera.Pipelines.Catalogue
+  alias Alternera.Pipelines.Pipeline
+  alias Alternera.Proxy.HttpExchange
+  alias Alternera.TestHelpers
 
   @header %{
     "plugin" => "rewrite",
@@ -27,7 +27,7 @@ defmodule AlterneraProxy.Mcp.PipelinesApiToolsTest do
     |> Ash.run_action()
   end
 
-  defp tool_names, do: AlterneraProxy.Mcp |> AshAi.Info.tools() |> Enum.map(& &1.name)
+  defp tool_names, do: Alternera.Mcp |> AshAi.Info.tools() |> Enum.map(& &1.name)
 
   setup do
     {:ok, tenant: TestHelpers.create_tenant()}

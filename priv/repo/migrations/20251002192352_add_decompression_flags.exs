@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddDecompressionFlags do
+defmodule Alternera.Repo.Migrations.AddDecompressionFlags do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

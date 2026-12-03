@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.ApiDefinitionBasePath do
+defmodule Alternera.Repo.Migrations.ApiDefinitionBasePath do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

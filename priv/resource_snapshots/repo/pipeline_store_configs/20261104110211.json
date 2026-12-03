@@ -210,7 +210,7 @@
     "global": false,
     "strategy": "attribute"
   },
-  "repo": "Elixir.AlterneraProxy.Repo",
+  "repo": "Elixir.Alternera.Repo",
   "schema": null,
   "table": "pipeline_store_configs",
   "temporal": null

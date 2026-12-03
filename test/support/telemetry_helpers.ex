@@ -1,24 +1,24 @@
-defmodule AlterneraProxy.TelemetryHelpers do
+defmodule Alternera.TelemetryHelpers do
   @moduledoc """
   Shared helpers for telemetry emission tests.
 
   Wraps the `:telemetry_test.attach_event_handlers/2` +
   `assert_receive {event, ref, measurements, metadata}` + detach-on-exit
   pattern that every emission test in the tree repeats by hand (model:
-  `test/alternera_proxy/proxy/stream_budget_test.exs`).
+  `test/alternera/proxy/stream_budget_test.exs`).
 
   ## Usage
 
-      use AlterneraProxy.DataCase, async: false
-      import AlterneraProxy.TelemetryHelpers
+      use Alternera.DataCase, async: false
+      import Alternera.TelemetryHelpers
 
       test "emits the thing" do
-        ref = attach([[:alternera_proxy, :hot_path, :total_request]])
+        ref = attach([[:alternera, :hot_path, :total_request]])
 
         do_the_thing()
 
         assert {measurements, metadata} =
-                 assert_event(ref, [:alternera_proxy, :hot_path, :total_request])
+                 assert_event(ref, [:alternera, :hot_path, :total_request])
 
         assert metadata.protocol == :http1
       end

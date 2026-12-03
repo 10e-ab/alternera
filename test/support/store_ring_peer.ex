@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Pipelines.StoreRingPeer do
+defmodule Alternera.Pipelines.StoreRingPeer do
   @moduledoc """
   Boots the pipeline store (its tables, writers, `:pg` scope and ring), and
   no other part of the application, on a `:peer` node, for the synchronized
@@ -10,10 +10,10 @@ defmodule AlterneraProxy.Pipelines.StoreRingPeer do
   every write.
   """
 
-  alias AlterneraProxy.Pipelines.Store
-  alias AlterneraProxy.Pipelines.Store.Limits
-  alias AlterneraProxy.Pipelines.Store.Ring
-  alias AlterneraProxy.Pipelines.Store.Table
+  alias Alternera.Pipelines.Store
+  alias Alternera.Pipelines.Store.Limits
+  alias Alternera.Pipelines.Store.Ring
+  alias Alternera.Pipelines.Store.Table
 
   def boot(test_node) do
     true = Node.connect(test_node)
@@ -22,7 +22,7 @@ defmodule AlterneraProxy.Pipelines.StoreRingPeer do
     {:ok, _} = Application.ensure_all_started(:telemetry)
     {:ok, _} = Application.ensure_all_started(:phoenix_pubsub)
     {:ok, _} = Application.ensure_all_started(:ex_hash_ring)
-    Application.put_env(:alternera_proxy, :features, %{synchronized_store: true})
+    Application.put_env(:alternera, :features, %{synchronized_store: true})
 
     # Everything is owned by this spawned process: the caller is an `:erpc`
     # process, which ends with the call and would take a table and a link with it.
@@ -35,7 +35,7 @@ defmodule AlterneraProxy.Pipelines.StoreRingPeer do
       {:ok, _supervisor} =
         Supervisor.start_link(
           [
-            {Phoenix.PubSub, name: AlterneraProxy.PubSub},
+            {Phoenix.PubSub, name: Alternera.PubSub},
             Store.writers_child_spec(),
             Ring.pg_child_spec(),
             Ring

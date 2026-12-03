@@ -1,10 +1,10 @@
-defmodule AlterneraProxy.Repo.Migrations.AddRoutingRulesTenantFk do
+defmodule Alternera.Repo.Migrations.AddRoutingRulesTenantFk do
   @moduledoc """
   Gives `routing_rules.tenant_id` the foreign key the resource has always
   declared but no migration ever created.
 
   Routing rules are a tenant-deletion BLOCKER
-  (`AlterneraProxy.Accounts.TenantDeletion`), and until now the only thing
+  (`Alternera.Accounts.TenantDeletion`), and until now the only thing
   enforcing that was a `COUNT` inside the destroy transaction: a rule created
   between the count and the tenant-row delete survived as an orphan pointing
   at a tenant that no longer exists. `ON DELETE RESTRICT` makes Postgres

@@ -1,23 +1,23 @@
-defmodule AlterneraProxy.Contract.EnvironmentsApi.UpdateTest do
+defmodule Alternera.Contract.EnvironmentsApi.UpdateTest do
   @moduledoc """
   Contract tests for PATCH /api/tenants/:tenant_id/environments/:id
 
   Verifies the API contract from specs/015-add-environments-and/contracts/environments-api.yaml
   """
-  use AlterneraProxyWeb.ConnCase, async: true
+  use AlterneraWeb.ConnCase, async: true
 
   describe "PATCH /api/tenants/:tenant_id/environments/:id" do
     setup %{conn: conn} do
-      tenant = AlterneraProxy.TestHelpers.create_tenant()
+      tenant = Alternera.TestHelpers.create_tenant()
 
       admin_user =
-        AlterneraProxy.TestHelpers.create_user(%{
+        Alternera.TestHelpers.create_user(%{
           is_super_admin: true,
           current_tenant_id: tenant.id
         })
 
       {:ok, api_key} =
-        AlterneraProxy.Accounts.ApiKey
+        Alternera.Accounts.ApiKey
         |> Ash.Changeset.for_create(
           :create,
           %{
@@ -37,7 +37,7 @@ defmodule AlterneraProxy.Contract.EnvironmentsApi.UpdateTest do
         |> put_req_header("authorization", "Bearer #{plaintext_key}")
 
       {:ok, env} =
-        AlterneraProxy.Testing.Environment
+        Alternera.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Original"}, tenant: tenant.id)
         |> Ash.create(authorize?: false, tenant: tenant.id)
 
@@ -106,7 +106,7 @@ defmodule AlterneraProxy.Contract.EnvironmentsApi.UpdateTest do
 
     test "validates unique name on update", %{conn: conn, tenant_id: tenant_id, env: env} do
       {:ok, _other} =
-        AlterneraProxy.Testing.Environment
+        Alternera.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Taken"}, tenant: tenant_id)
         |> Ash.create(authorize?: false, tenant: tenant_id)
 

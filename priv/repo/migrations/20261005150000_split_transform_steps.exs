@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.SplitTransformSteps do
+defmodule Alternera.Repo.Migrations.SplitTransformSteps do
   @moduledoc """
   Replaces the Transform plugin with two: every stored step
   `%{"plugin" => "transform", "settings" => %{"request" => r, "response" => s}}`

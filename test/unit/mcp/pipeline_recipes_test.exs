@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Mcp.PipelineRecipesTest do
+defmodule Alternera.Mcp.PipelineRecipesTest do
   @moduledoc """
   The guide's recipes (`Pipelines.RecipeIndex`, topics `recipes` and
   `recipe:<slug>`) are what a small model copies, so each must be a
@@ -7,12 +7,12 @@ defmodule AlterneraProxy.Mcp.PipelineRecipesTest do
   A recipe with a helper (three blocks: the helper, the caller, its
   tests) saves the helper first.
   """
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
 
-  alias AlterneraProxy.Mcp.PipelineGuide
-  alias AlterneraProxy.Mcp.PipelinesTools
-  alias AlterneraProxy.Pipelines.RecipeIndex
-  alias AlterneraProxy.TestHelpers
+  alias Alternera.Mcp.PipelineGuide
+  alias Alternera.Mcp.PipelinesTools
+  alias Alternera.Pipelines.RecipeIndex
+  alias Alternera.TestHelpers
 
   defp blocks(text) do
     ~r/```yaml\n(.*?)```/s
@@ -29,7 +29,7 @@ defmodule AlterneraProxy.Mcp.PipelineRecipesTest do
   setup do
     tenant = TestHelpers.create_tenant()
     # The settings a running proxy holds for the tenant: body steps run.
-    AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+    Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
     %{tenant: tenant, actor: TestHelpers.member_with_key(tenant, :tenant_admin)}
   end
 

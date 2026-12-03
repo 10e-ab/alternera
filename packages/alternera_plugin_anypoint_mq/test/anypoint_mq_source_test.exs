@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.AnypointMqSourceTest do
+defmodule Alternera.Plugins.AnypointMqSourceTest do
   @moduledoc """
   The Anypoint MQ queue as a message source (`AnypointMq.Source`), checked
   with the SDK's source contract and a stub that plays the broker
@@ -6,13 +6,13 @@ defmodule AlterneraProxy.Plugins.AnypointMqSourceTest do
   `Plugin.Test.stub_authorization/1`.
   """
   use ExUnit.Case, async: true
-  use AlterneraProxy.Plugin.Test.Contract
+  use Alternera.Plugin.Test.Contract
 
-  alias AlterneraProxy.Plugin.Provisional.Source, as: Contract
-  alias AlterneraProxy.Plugin.Test, as: PluginTest
-  alias AlterneraProxy.Plugins.AnypointMq
-  alias AlterneraProxy.Plugins.AnypointMq.Source
-  alias AlterneraProxy.Plugins.AnypointMq.Wire
+  alias Alternera.Plugin.Provisional.Source, as: Contract
+  alias Alternera.Plugin.Test, as: PluginTest
+  alias Alternera.Plugins.AnypointMq
+  alias Alternera.Plugins.AnypointMq.Source
+  alias Alternera.Plugins.AnypointMq.Wire
 
   @broker "https://mq-us-east-1.anypoint.mulesoft.com/api/v1"
   @messages "#{@broker}/organizations/org-1/environments/env-1/destinations/orders/messages"
@@ -387,9 +387,9 @@ defmodule AlterneraProxy.Plugins.AnypointMqSourceTest do
 
   describe "Wire.body_text/1" do
     test "a body the broker sent as a value is its JSON, null included" do
-      assert AlterneraProxy.Plugins.AnypointMq.Wire.body_text("text") == "text"
-      assert AlterneraProxy.Plugins.AnypointMq.Wire.body_text(%{"a" => 1}) == ~s({"a":1})
-      assert AlterneraProxy.Plugins.AnypointMq.Wire.body_text(nil) == "null"
+      assert Alternera.Plugins.AnypointMq.Wire.body_text("text") == "text"
+      assert Alternera.Plugins.AnypointMq.Wire.body_text(%{"a" => 1}) == ~s({"a":1})
+      assert Alternera.Plugins.AnypointMq.Wire.body_text(nil) == "null"
     end
   end
 

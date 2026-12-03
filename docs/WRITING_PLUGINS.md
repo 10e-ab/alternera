@@ -31,13 +31,13 @@ Inside a proxy build these resolve to the proxy's own copies.
 
 ```elixir
 defmodule MyPlugin do
-  use AlterneraProxy.Plugin,
+  use Alternera.Plugin,
     sdk: 1,
     id: "my_plugin",
     name: "My plugin",
     description: "Copies one place of the exchange to another."
 
-  alias AlterneraProxy.Plugin.{Inputs, Location}
+  alias Alternera.Plugin.{Inputs, Location}
 
   @impl true
   def settings_schema,
@@ -75,8 +75,8 @@ end
 
 `sdk:` is required. It is the major version of the contract the plugin was
 written against, and the proxy refuses to boot on another one.
-`AlterneraProxy.Plugin` documents the callbacks, and
-`AlterneraProxy.Plugin.Editor` the step editor. An editor is a LiveComponent.
+`Alternera.Plugin` documents the callbacks, and
+`Alternera.Plugin.Editor` the step editor. An editor is a LiveComponent.
 
 ## Inputs in, writes out
 
@@ -92,7 +92,7 @@ What the roles cannot say about how the step runs, you state as `use` options,
 each `true` or `false` (the default):
 
 ```elixir
-use AlterneraProxy.Plugin, ..., any_phase: true, stoppable: true
+use Alternera.Plugin, ..., any_phase: true, stoppable: true
 ```
 
 - `any_phase:` the step runs wherever the pipeline reaches it, a body phase
@@ -139,7 +139,7 @@ A step with outputs (`outputs/0`: what later steps read as
 values}}`, every name one `outputs/0` registers. It never writes its own To
 rows: put the list in the schema with `Targets.schema_field/2`, and the
 proxy writes each row from the outputs, and from a failure's `outputs` picks
-what the rows name. `AlterneraProxy.Plugins.Validate` is written this way.
+what the rows name. `Alternera.Plugins.Validate` is written this way.
 
 A template is resolved by where it sits in the settings, not by its text:
 `Inputs.resolve(inputs, ["values", 0, "value"])`. A field with `secrecy:
@@ -155,7 +155,7 @@ result.
 
 In tests (`config :alternera_plugin_sdk, :strict_inputs, true`) a read or
 a write at a place the signature does not declare raises, so a schema that
-under-declares shows up in your own suite. `AlterneraProxy.Plugins.Set` is
+under-declares shows up in your own suite. `Alternera.Plugins.Set` is
 written this way.
 
 ## Holding the rest of the exchange
@@ -169,7 +169,7 @@ out of a dry run and a pipeline test (`previews: :enter` runs it there too) and
 answers `sides/0`.
 
 ```elixir
-  use AlterneraProxy.Plugin, ..., refuses: %{"throttled" => 429}
+  use Alternera.Plugin, ..., refuses: %{"throttled" => 429}
 
   @impl true
   def call(_inputs, opts, context), do: {:hold, take(opts, context.time_left_ms)}
@@ -181,21 +181,21 @@ answers `sides/0`.
 `leave/3` reads the exchange as it stands at the Close through
 `context.inputs`, as `call/3` reads its inputs. It may also answer
 `{:observe_body, {module, state}, summary}` to see the response body as it
-goes to the client: `module` implements `AlterneraProxy.Plugin.BodyObserver`
+goes to the client: `module` implements `Alternera.Plugin.BodyObserver`
 (`open/2` with the head that goes out, if it wants it, then `chunk/2`, and
 once either `finish/2` or `abort/2`, the abort also when the exchange ended
 before any body went out). The Throttle and Circuit breaker packages are written this way;
 the proxy's Throttle and Circuit breaker containers call the same plugins
 around each outbound call inside them.
 
-`AlterneraProxy.Plugin.Test.step!/2` and `run_step/4` run a step as the proxy
+`Alternera.Plugin.Test.step!/2` and `run_step/4` run a step as the proxy
 does, and `release/3` gives back what it held.
 
 Three optional files go beside the module, each a path relative to the
 plugin's file, read at compile time and embedded in it:
 
 ```elixir
-  use AlterneraProxy.Plugin,
+  use Alternera.Plugin,
     ...,
     docs: "docs/my_plugin.md",
     guide: "docs/guide.md",
@@ -210,21 +210,21 @@ plugin's file, read at compile time and embedded in it:
   settings mean and how the step is paired or placed; the Validate and
   Throttle packages under `packages/` have one each.
 - `recipes:` is whole pipelines with their tests, in the format of
-  `lib/alternera_proxy/mcp/docs/pipeline_recipes.md`: a `#####` heading,
+  `lib/alternera/mcp/docs/pipeline_recipes.md`: a `#####` heading,
   a one-line description with `category:` and `labels:` lines, a pipeline
   in a `yaml` block and its tests in another. The proxy indexes them as
   `recipe:<plugin id>/<slug>`, finds them by a query beside its own, and
   runs each through its save check in CI; the Assistant tab's Recipes
-  sub-tab lists them with the plugin's id. `AlterneraProxy.Plugin.Recipes`
+  sub-tab lists them with the plugin's id. `Alternera.Plugin.Recipes`
   reads the file, and a file it cannot index fails the build naming the
   recipe. The SDK's contract test checks both files.
 
 ## Streaming a body
 
 A plugin that can work on a body as it passes is declared with
-`use AlterneraProxy.Plugin, streams: true`, and its `call/3` answers
+`use Alternera.Plugin, streams: true`, and its `call/3` answers
 `{:stream, first, {MyFilter, state}, writes}`. `MyFilter` implements
-`AlterneraProxy.Plugin.BodyFilter`: `chunk/2` for each piece, `finish/1` with
+`Alternera.Plugin.BodyFilter`: `chunk/2` for each piece, `finish/1` with
 `{:ok, last, summary}`, or `{:skip, last, reason}` when the step took no part,
 and an optional `abort/2` that frees what the filter holds when the stream ends
 early. `first` goes out before the body, and `writes` may set only the
@@ -256,23 +256,23 @@ so its processes are up before any pipeline runs a step. The proxy has no
 callback for a plugin's children and needs none.
 
 A plugin whose processes serve its steps over HTTP on this node claims a host
-suffix under `.internal` (`AlterneraProxy.Plugin.Provisional.Upstream`): the
+suffix under `.internal` (`Alternera.Plugin.Provisional.Upstream`): the
 SSRF guard then refuses those names to everyone, and the plugin's own calls
-(`AlterneraProxy.Plugin.Provisional.Outbound` with `upstream:`) reach its
+(`Alternera.Plugin.Provisional.Outbound` with `upstream:`) reach its
 processes where it says, recorded as exchanges of their own.
 
 ## Testing it
 
-The SDK runs with no proxy around. `AlterneraProxy.Plugin.Test` holds a context
-and a way to run a step, `AlterneraProxy.Plugin.Test.Contract` checks the
-contract, and `AlterneraProxy.Plugin.Test.Host` answers what would ask the proxy,
+The SDK runs with no proxy around. `Alternera.Plugin.Test` holds a context
+and a way to run a step, `Alternera.Plugin.Test.Contract` checks the
+contract, and `Alternera.Plugin.Test.Host` answers what would ask the proxy,
 with no setup. An outbound call goes to the function
-`AlterneraProxy.Plugin.Test.stub_outbound/1` set; nothing leaves the test.
+`Alternera.Plugin.Test.stub_outbound/1` set; nothing leaves the test.
 
 ```elixir
 defmodule MyPluginTest do
   use ExUnit.Case, async: true
-  use AlterneraProxy.Plugin.Test.Contract
+  use Alternera.Plugin.Test.Contract
 
   plugin_contract MyPlugin,
     settings: [
@@ -291,9 +291,9 @@ Create `config/plugins.exs` in your checkout of the proxy. It is git-ignored.
 ```elixir
 import Config
 
-config :alternera_proxy, :plugins, [MyPlugin]
+config :alternera, :plugins, [MyPlugin]
 
-config :alternera_proxy, :plugin_deps, [
+config :alternera, :plugin_deps, [
   {:my_plugin, git: "https://example.com/my_plugin.git", tag: "v1.0.0"}
 ]
 ```
@@ -316,17 +316,17 @@ dependency needs build secrets. The dev image builds without plugins.
 
 `examples/my_script` is a complete plugin: a small language in Gleam, a thin
 Elixir module for the contract, a store write and a pipeline call through
-`AlterneraProxy.Plugin.Provisional`, and an editor. Another BEAM language goes
+`Alternera.Plugin.Provisional`, and an editor. Another BEAM language goes
 the same way. A Gleam package exports its compiled Erlang with `gleam export
 hex-tarball`, so building the proxy needs no Gleam compiler.
 
 ## What is promised
 
-- **Stable:** the `AlterneraProxy.Plugin` behaviour and `t:AlterneraProxy.Plugin.context/0`:
+- **Stable:** the `Alternera.Plugin` behaviour and `t:Alternera.Plugin.context/0`:
   `call/3` and its results, `signature/2`, the `use` options, the schema's roles and
-  `AlterneraProxy.Plugin.Inputs`, and `leave/3` for a step that holds. Its
+  `Alternera.Plugin.Inputs`, and `leave/3` for a step that holds. Its
   "Compatibility" section says what may change.
-- **Provisional:** everything under `AlterneraProxy.Plugin.Provisional`, such as
+- **Provisional:** everything under `Alternera.Plugin.Provisional`, such as
   the tenant's stores (`Store`), pipeline calls (`Calls`), a cache for what a
   plugin compiled (`Cache`), HTTP calls out of the proxy (`Outbound`), host
   names a plugin claims (`Upstream`), named inputs (`Inputs`), what a played

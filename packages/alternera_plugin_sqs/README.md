@@ -9,7 +9,7 @@ through `Plugin.Provisional.Outbound` as a proxy user of the tenant, and
 the secret access key is a tenant secret revealed with
 `Plugin.Secret.reveal/3`.
 
-It is shipped: `PluginRegistry` lists `AlterneraProxy.Plugins.Sqs` in
+It is shipped: `PluginRegistry` lists `Alternera.Plugins.Sqs` in
 `@shipped`. `test/` checks the signer against the AWS SigV4 test-suite
 vectors, the contract and the calls with the SDK's kit (`mix test`), and,
 tagged `elasticmq`, a real round trip against ElasticMQ:

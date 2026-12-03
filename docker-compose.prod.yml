@@ -1,4 +1,4 @@
-# Production deployment for AlterneraProxy (mix release image).
+# Production deployment for Alternera (mix release image).
 #
 # Usage:
 #   docker compose -f docker-compose.prod.yml build
@@ -19,7 +19,7 @@
 services:
   postgres:
     image: postgres:18-alpine
-    container_name: alternera_proxy_prod_postgres
+    container_name: alternera_prod_postgres
     restart: unless-stopped
     # max_locks_per_transaction raised for partition management (many tables
     # touched in one transaction); matches the dev compose setup.
@@ -48,11 +48,11 @@ services:
         # (the Dockerfile default) to bake the runner for compiled-mode
         # system/load tests — costs ~1 GB image size and a longer build.
         OBSERVATORY_RUNNER: "0"
-    image: alternera_proxy:prod
-    container_name: alternera_proxy_prod_app
+    image: alternera:prod
+    container_name: alternera_prod_app
     restart: unless-stopped
     # Graceful shutdown window: Phoenix socket drainers + Bandit drain +
-    # proxy connection drain (ALTERNERA_PROXY_SHUTDOWN_DRAIN_SECONDS + 3s).
+    # proxy connection drain (ALTERNERA_SHUTDOWN_DRAIN_SECONDS + 3s).
     stop_grace_period: 30s
     depends_on:
       postgres:
@@ -83,7 +83,7 @@ services:
     # which would resolve the relative storage paths (priv/ssl, logs) to
     # /app/bin/... off the mounted volumes. Start from /app instead.
     working_dir: /app
-    command: ["/app/bin/alternera_proxy", "start"]
+    command: ["/app/bin/alternera_server", "start"]
     volumes:
       # All cwd-relative storage (priv/ssl certificates, priv/body_storage)
       - app_priv:/app/priv
@@ -99,7 +99,7 @@ services:
   # certificate or DNS name is available, update deploy/Caddyfile.
   caddy:
     image: caddy:2-alpine
-    container_name: alternera_proxy_prod_caddy
+    container_name: alternera_prod_caddy
     restart: unless-stopped
     network_mode: host
     volumes:

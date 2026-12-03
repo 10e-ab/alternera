@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.ApiDocsContractTest do
+defmodule Alternera.Plugins.ApiDocsContractTest do
   @moduledoc """
   The Serve API docs step keeps the plugin contract, checked with the
   SDK's own kit and no proxy around
@@ -6,12 +6,12 @@ defmodule AlterneraProxy.Plugins.ApiDocsContractTest do
   runs the step through the runner, with the documents the host reads.
   """
   use ExUnit.Case, async: true
-  use AlterneraProxy.Plugin.Test.Contract
+  use Alternera.Plugin.Test.Contract
 
-  alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugin.Test, as: PluginTest
-  alias AlterneraProxy.Plugins.ApiDocs
-  alias AlterneraProxy.Plugins.ApiDocs.Page
+  alias Alternera.Plugin.Location
+  alias Alternera.Plugin.Test, as: PluginTest
+  alias Alternera.Plugins.ApiDocs
+  alias Alternera.Plugins.ApiDocs.Page
 
   defp document(title, description) do
     %{

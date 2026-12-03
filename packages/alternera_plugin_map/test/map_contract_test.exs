@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.MapContractTest do
+defmodule Alternera.Plugins.MapContractTest do
   @moduledoc """
   The Map plugin keeps the plugin contract, checked with the SDK's own kit
   and no proxy around (`cd packages/alternera_plugin_map && mix test`). The
@@ -6,10 +6,10 @@ defmodule AlterneraProxy.Plugins.MapContractTest do
   behavioural tests.
   """
   use ExUnit.Case, async: true
-  use AlterneraProxy.Plugin.Test.Contract
+  use Alternera.Plugin.Test.Contract
 
-  alias AlterneraProxy.Plugin.Test, as: PluginTest
-  alias AlterneraProxy.Plugins.Map, as: MapPlugin
+  alias Alternera.Plugin.Test, as: PluginTest
+  alias Alternera.Plugins.Map, as: MapPlugin
 
   plugin_contract(MapPlugin,
     settings: [

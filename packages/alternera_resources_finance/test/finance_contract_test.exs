@@ -1,19 +1,19 @@
-defmodule AlterneraProxy.Resources.FinanceContractTest do
-  use AlterneraProxy.Resource.Test.Contract
-  use AlterneraProxy.Resource.UI.Test
+defmodule Alternera.Resources.FinanceContractTest do
+  use Alternera.Resource.Test.Contract
+  use Alternera.Resource.UI.Test
 
-  resource_package_contract AlterneraProxy.Resources.Finance,
+  resource_package_contract Alternera.Resources.Finance,
     samples: %{
       # An exchange rate needs two currencies, so each gets a code of its own.
-      AlterneraProxy.Resources.Finance.Currency => &__MODULE__.currency_sample/0,
-      AlterneraProxy.Resources.Finance.VatCode => %{
+      Alternera.Resources.Finance.Currency => &__MODULE__.currency_sample/0,
+      Alternera.Resources.Finance.VatCode => %{
         code: "SE25",
         country_code: "SE",
         rate: Decimal.new("25")
       }
     }
 
-  resource_ui_contract AlterneraProxy.Resources.Finance
+  resource_ui_contract Alternera.Resources.Finance
 
   @doc false
   def currency_sample do

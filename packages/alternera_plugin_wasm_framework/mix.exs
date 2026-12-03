@@ -17,7 +17,7 @@ defmodule AlterneraPluginWasmFramework.MixProject do
   # when its package starts (`PluginWasmFramework.Modules.load/2`).
   def application do
     [
-      mod: {AlterneraProxy.PluginWasmFramework.Application, []},
+      mod: {Alternera.PluginWasmFramework.Application, []},
       extra_applications: [:logger, :crypto]
     ]
   end

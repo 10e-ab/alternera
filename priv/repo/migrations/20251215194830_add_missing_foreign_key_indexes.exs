@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddMissingForeignKeyIndexes do
+defmodule Alternera.Repo.Migrations.AddMissingForeignKeyIndexes do
   use Ecto.Migration
 
   @disable_ddl_transaction true

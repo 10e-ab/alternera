@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.McpRpc do
+defmodule AlterneraWeb.McpRpc do
   @moduledoc """
   One JSON-RPC request to the proxy's MCP endpoint from a `ConnCase` test,
   answered decoded: AshAi answers JSON, or a single SSE `data:` frame,
@@ -7,7 +7,7 @@ defmodule AlterneraProxyWeb.McpRpc do
 
   import Phoenix.ConnTest, only: [post: 3]
 
-  @endpoint AlterneraProxyWeb.Endpoint
+  @endpoint AlterneraWeb.Endpoint
 
   @doc "Posts `method` with `params` to `/mcp` on `conn` and decodes the answer."
   def rpc(conn, method, params) do

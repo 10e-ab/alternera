@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.SSLMitmTest do
+defmodule Alternera.SystemTest.SSLMitmTest do
   @moduledoc """
   System tests for SSL/TLS MITM (Man-in-the-Middle) certificate functionality.
 
@@ -28,10 +28,10 @@ defmodule AlterneraProxy.SystemTest.SSLMitmTest do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SSL.CertificateManager
-  alias AlterneraProxy.SSL.HostnameMatcher
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SSL.CertificateManager
+  alias Alternera.SSL.HostnameMatcher
+  alias Alternera.SystemTest.SystemTestHelper
 
   setup_all do
     # Start the resource tracker

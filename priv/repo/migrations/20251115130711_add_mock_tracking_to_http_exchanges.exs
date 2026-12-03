@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddMockTrackingToHttpExchanges do
+defmodule Alternera.Repo.Migrations.AddMockTrackingToHttpExchanges do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

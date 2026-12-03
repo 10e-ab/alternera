@@ -1,11 +1,11 @@
-defmodule AlterneraProxy.Monitoring.HealthCheckTest do
+defmodule Alternera.Monitoring.HealthCheckTest do
   @moduledoc """
   Contract for the shared health-check logic
   (`specs/034-critical-system-event/contracts/health_self_check.md` §1).
 
   This is deliberately shallow. The per-dependency behavior — thresholds,
   timeouts, every branch of every probe — stays pinned by
-  `AlterneraProxyWeb.HealthControllerTest`, which exercises the same code
+  `AlterneraWeb.HealthControllerTest`, which exercises the same code
   through the endpoint and is the extraction's behavior guarantee. What
   matters here is the shape the *worker* consumes: a stable, ordered set of
   keyed dependencies and a worst-of aggregate.
@@ -15,13 +15,13 @@ defmodule AlterneraProxy.Monitoring.HealthCheckTest do
   a test per assertion put avoidable pressure on the shared sandbox pool for
   no extra coverage.
   """
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
   # `HealthCheck` pings all four repos; without this the search repo has no
   # sandbox owner and honestly reports DOWN.
   @moduletag :use_search_repo
 
-  alias AlterneraProxy.Monitoring.HealthCheck
+  alias Alternera.Monitoring.HealthCheck
 
   @expected_keys [:database, :os, :beam, :oban, :proxy_listener, :recording_buffers]
   @statuses ["UP", "DEGRADED", "DOWN"]

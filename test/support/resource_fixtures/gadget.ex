@@ -1,11 +1,11 @@
-defmodule AlterneraProxy.ResourceFixtures.Gadget do
+defmodule Alternera.ResourceFixtures.Gadget do
   @moduledoc """
   A resource with an attribute of each type the record form maps, one it
   cannot edit (a map, an array) and a `screen` (Resources UI tests).
   Registered nowhere: the tests build its entry with `Registry.entries/1`.
   """
-  use AlterneraProxy.Resource,
-    domain: AlterneraProxy.ResourceFixtures.Gadgets,
+  use Alternera.Resource,
+    domain: Alternera.ResourceFixtures.Gadgets,
     id: "gadget",
     table: "gadgets"
 
@@ -13,7 +13,7 @@ defmodule AlterneraProxy.ResourceFixtures.Gadget do
     label("Gadgets")
     list_fields([:code, :size])
     lookup_key(:code)
-    screen(AlterneraProxy.ResourceFixtures.GadgetScreen)
+    screen(Alternera.ResourceFixtures.GadgetScreen)
   end
 
   attributes do

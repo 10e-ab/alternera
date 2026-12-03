@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.ReplayReverseSiteTest do
+defmodule Alternera.Integration.ReplayReverseSiteTest do
   @moduledoc """
   A replay of a reverse site's exchange goes back in by the door it came
   through. Through the forward door the site's pipelines ran as forward
@@ -7,16 +7,16 @@ defmodule AlterneraProxy.Integration.ReplayReverseSiteTest do
   """
 
   # async: false — starts both doors (their ports are global).
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
-  import AlterneraProxy.ReverseProxyTestHelpers
-  import AlterneraProxy.SecureIngressTestHelpers, only: [start_forward_proxy!: 0]
-  import AlterneraProxy.TestHelpers, only: [assert_eventually: 1]
+  import Alternera.PipelineFactory, only: [insert_pipeline: 1]
+  import Alternera.ReverseProxyTestHelpers
+  import Alternera.SecureIngressTestHelpers, only: [start_forward_proxy!: 0]
+  import Alternera.TestHelpers, only: [assert_eventually: 1]
 
-  alias AlterneraProxy.Proxy.ReplayExecutor
-  alias AlterneraProxy.TrafficRepo
-  alias AlterneraProxyWeb.PipelinesLive.ReplayRequest
+  alias Alternera.Proxy.ReplayExecutor
+  alias Alternera.TrafficRepo
+  alias AlterneraWeb.PipelinesLive.ReplayRequest
 
   @moduletag :integration
   @moduletag :reverse_proxy

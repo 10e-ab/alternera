@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddLastSignedInAtToUsers do
+defmodule Alternera.Repo.Migrations.AddLastSignedInAtToUsers do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

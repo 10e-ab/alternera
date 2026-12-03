@@ -82,7 +82,7 @@ defmodule StreamBufferLoadTest do
 
   defp check_preconditions do
     # Check if StreamBuffer is running
-    case Process.whereis(AlterneraProxy.StreamBuffer) do
+    case Process.whereis(Alternera.StreamBuffer) do
       nil ->
         IO.puts("❌ StreamBuffer is not running!")
         IO.puts("   Please start the Phoenix server first: mix phx.server")
@@ -93,7 +93,7 @@ defmodule StreamBufferLoadTest do
     end
 
     # Check if StreamBufferMetrics is running
-    case Process.whereis(AlterneraProxy.Telemetry.StreamBufferMetrics) do
+    case Process.whereis(Alternera.Telemetry.StreamBufferMetrics) do
       nil ->
         IO.puts("⚠️  StreamBufferMetrics not running (metrics may be limited)")
 
@@ -103,7 +103,7 @@ defmodule StreamBufferLoadTest do
   end
 
   defp collect_baseline_metrics do
-    stream_buffer_pid = Process.whereis(AlterneraProxy.StreamBuffer)
+    stream_buffer_pid = Process.whereis(Alternera.StreamBuffer)
 
     # Get StreamBuffer process info
     [{:memory, sb_memory}, {:message_queue_len, sb_queue}] =
@@ -117,7 +117,7 @@ defmodule StreamBufferLoadTest do
     scheduler_usage = :scheduler.sample_all()
 
     # Get StreamBuffer stats
-    stats = AlterneraProxy.StreamBuffer.get_stats(:all)
+    stats = Alternera.StreamBuffer.get_stats(:all)
 
     %{
       timestamp: System.monotonic_time(:millisecond),
@@ -152,7 +152,7 @@ defmodule StreamBufferLoadTest do
     receive do
       {:subscribe, parent_pid} ->
         # Subscribe to all stream types
-        :ok = AlterneraProxy.StreamBuffer.subscribe(@stream_types, self(), active_tab: "recorded", paused: false)
+        :ok = Alternera.StreamBuffer.subscribe(@stream_types, self(), active_tab: "recorded", paused: false)
         send(parent_pid, {:subscribed, id, self()})
         subscriber_loop(id, received_batches)
 
@@ -173,7 +173,7 @@ defmodule StreamBufferLoadTest do
         subscriber_loop(id, received_batches)
 
       :stop ->
-        AlterneraProxy.StreamBuffer.unsubscribe(self())
+        Alternera.StreamBuffer.unsubscribe(self())
         :ok
     end
   end
@@ -197,7 +197,7 @@ defmodule StreamBufferLoadTest do
         for _ <- 1..messages_per_batch do
           stream_type = Enum.random(@stream_types)
           message = {:test_message, count, System.monotonic_time(:millisecond)}
-          AlterneraProxy.StreamBuffer.add_message(stream_type, message)
+          Alternera.StreamBuffer.add_message(stream_type, message)
         end
 
         # Sleep to maintain ~1000 msg/sec
@@ -285,7 +285,7 @@ defmodule StreamBufferLoadTest do
   end
 
   defp collect_sample_metrics do
-    stream_buffer_pid = Process.whereis(AlterneraProxy.StreamBuffer)
+    stream_buffer_pid = Process.whereis(Alternera.StreamBuffer)
 
     [{:memory, sb_memory}, {:message_queue_len, sb_queue}] =
       Process.info(stream_buffer_pid, [:memory, :message_queue_len])
@@ -309,7 +309,7 @@ defmodule StreamBufferLoadTest do
   defp measure_batch_latencies do
     # Subscribe temporarily to measure latency
     test_pid = spawn(fn ->
-      :ok = AlterneraProxy.StreamBuffer.subscribe(@stream_types, self())
+      :ok = Alternera.StreamBuffer.subscribe(@stream_types, self())
 
       latencies = for _ <- 1..10 do
         receive do
@@ -323,7 +323,7 @@ defmodule StreamBufferLoadTest do
       end
       |> Enum.reject(&is_nil/1)
 
-      AlterneraProxy.StreamBuffer.unsubscribe(self())
+      Alternera.StreamBuffer.unsubscribe(self())
       send(self(), {:latencies, latencies})
     end)
 

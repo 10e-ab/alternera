@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddExchangeUpstreamOutcome do
+defmodule Alternera.Repo.Migrations.AddExchangeUpstreamOutcome do
   @moduledoc """
   Adds `http_exchanges.upstream` and `http_exchanges.on_error`.
 

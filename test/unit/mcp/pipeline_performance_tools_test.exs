@@ -1,16 +1,16 @@
-defmodule AlterneraProxy.Mcp.PipelinePerformanceToolsTest do
+defmodule Alternera.Mcp.PipelinePerformanceToolsTest do
   @moduledoc """
   `explain_exchange_performance`, `get_pipeline_performance` and
   `find_costly_exchanges` (`Mcp.PipelinePerformanceTools`), and the step
   walk under them (`Pipelines.Explore.StepCosts`).
   """
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
 
-  alias AlterneraProxy.AssistantEval
-  alias AlterneraProxy.Mcp.PipelinePerformanceTools
-  alias AlterneraProxy.Pipelines.Explore.StepCosts
-  alias AlterneraProxy.Pipelines.PipelineExecution
-  alias AlterneraProxy.TestHelpers
+  alias Alternera.AssistantEval
+  alias Alternera.Mcp.PipelinePerformanceTools
+  alias Alternera.Pipelines.Explore.StepCosts
+  alias Alternera.Pipelines.PipelineExecution
+  alias Alternera.TestHelpers
 
   # A front pipeline: a script, a Call to `back` (two steps of its own), and
   # a Request step whose call went through the proxy as `outbound_id`.
@@ -199,7 +199,7 @@ defmodule AlterneraProxy.Mcp.PipelinePerformanceToolsTest do
     end
 
     defp exchange(tenant, url),
-      do: AlterneraProxy.ListFixtures.create_http_exchange(tenant, %{url: url})
+      do: Alternera.ListFixtures.create_http_exchange(tenant, %{url: url})
 
     defp execution!(ctx, name, exchange_id, summary, reductions, step_time) do
       pipeline = AssistantEval.pipeline(ctx, name)
@@ -370,7 +370,7 @@ defmodule AlterneraProxy.Mcp.PipelinePerformanceToolsTest do
       front = AssistantEval.pipeline(ctx, "front")
       at = DateTime.add(DateTime.utc_now(), -60, :second)
 
-      AlterneraProxy.Telemetry.PipelineMetricSnapshot
+      Alternera.Telemetry.PipelineMetricSnapshot
       |> Ash.Changeset.for_create(:create, %{
         pipeline_id: front.id,
         node: to_string(Node.self()),
@@ -387,7 +387,7 @@ defmodule AlterneraProxy.Mcp.PipelinePerformanceToolsTest do
       })
       |> Ash.Changeset.force_change_attribute(
         :id,
-        AlterneraProxy.UUIDv7TestHelper.uuid7_from_datetime(at)
+        Alternera.UUIDv7TestHelper.uuid7_from_datetime(at)
       )
       |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
 

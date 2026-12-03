@@ -10,7 +10,7 @@ then answers per $SPIKE_ANSWER:
   deny        {"behavior":"deny","message":"Denied by the spike"} as JSON text
   allow_obj   the allow map as structuredContent plus the JSON text
 
-Not shipped behaviour: the production tool is AlterneraProxy.Mcp.AssistantTools.
+Not shipped behaviour: the production tool is Alternera.Mcp.AssistantTools.
 """
 import json
 import os

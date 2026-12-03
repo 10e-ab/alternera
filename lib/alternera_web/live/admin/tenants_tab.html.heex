@@ -1,0 +1,177 @@
+<div>
+  <%!-- Search Box --%>
+  <.alternera_filter_panel
+    id="tenants-filter-form"
+    collapsed={@filters_collapsed}
+    active_filter_count={if @tenant_search != "", do: 1, else: 0}
+    displayed_count={@displayed_count}
+    total_count={@total_count}
+    item_type="tenants"
+    filter_description="Search tenants by name"
+    toggle_event="toggle_filters"
+    clear_event="clear_tenant_filters"
+    filter_event="search_tenants"
+    target={@myself}
+    grid_class="grid-cols-1"
+  >
+    <.alternera_filter_text_input
+      label="Search Tenants"
+      name="tenant_search"
+      value={@tenant_search}
+      placeholder="Search tenants by name..."
+      phx-keyup="search_tenants"
+      phx-target={@myself}
+      phx-debounce="300"
+    />
+
+    <:action>
+      <%!-- In the panel, not a row above it, so that the panel lines up
+      with the side navigation. --%>
+      <.help_link topic={:admin_tenants} />
+      <.alternera_button
+        type="button"
+        variant="primary"
+        class="h-[38px]"
+        phx-click="show_create_tenant_modal"
+        phx-target={@myself}
+      >
+        <.icon name="hero-plus" class="w-4 h-4" />
+        <span class="hidden sm:inline ml-1">
+          New Tenant
+        </span>
+      </.alternera_button>
+    </:action>
+  </.alternera_filter_panel>
+
+  <%!-- Tenants Table --%>
+  <div data-palette-section="Tenants">
+    <.alternera_simple_table
+      id="admin-tenants-table"
+      rows={@streams.tenants}
+      empty_message={if @list_loading, do: "Loading tenants...", else: "No tenants found"}
+      timezone={@timezone}
+      sort_field={@tenant_sort_field}
+      sort_direction={@tenant_sort_direction}
+      sort_event="sort_tenants"
+      sort_target={@myself}
+      row_navigate={fn tenant -> "/tenants/#{tenant.id}#{@query_string}" end}
+      row_label={fn tenant -> tenant.name end}
+    >
+      <:col :let={tenant} label="Tenant" field={:name} sortable={true}>
+        <span class="text-sm font-medium text-gray-900 dark:text-white">
+          {tenant.name}
+        </span>
+      </:col>
+      <:col :let={tenant} label="Status" class="w-28">
+        <.alternera_badge color={if tenant.disabled, do: "red", else: "green"}>
+          {if tenant.disabled, do: "Disabled", else: "Active"}
+        </.alternera_badge>
+      </:col>
+      <:col :let={tenant} label="Members" class="hidden sm:block w-28">
+        {tenant.member_count}
+      </:col>
+      <:col
+        label="Created"
+        type="datetime"
+        field={:inserted_at}
+        sortable={true}
+        class="hidden md:block w-44"
+      />
+    </.alternera_simple_table>
+  </div>
+
+  <.alternera_pagination
+    current_page={@current_page}
+    total_pages={@total_pages}
+    total_count={@total_count}
+    per_page={@per_page}
+    page_event="page_change"
+    target={@myself}
+  />
+
+  <%!-- Create Tenant Modal --%>
+  <.alternera_modal
+    :if={@show_add_tenant_modal}
+    id="create-tenant-modal"
+    title="New Tenant"
+    on_cancel="hide_create_tenant_modal"
+    on_cancel_target={@myself}
+  >
+    <:body>
+      <form
+        id="create-tenant-form"
+        phx-submit="create_tenant"
+        phx-target={@myself}
+        class="space-y-4"
+      >
+        <.alternera_input
+          label="Tenant Name"
+          type="text"
+          name="tenant[name]"
+          value={@tenant_form["name"]}
+          placeholder="Enter tenant name"
+          required
+        />
+
+        <div :if={Alternera.Licensing.feature_enabled?(:advanced_retention)}>
+          <label
+            for="tenant_partition_interval"
+            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+          >
+            Partition Interval
+          </label>
+          <select
+            id="tenant_partition_interval"
+            name="tenant[partition_interval]"
+            class="alternera-input w-full"
+          >
+            <option
+              value="week"
+              selected={Map.get(@tenant_form, "partition_interval", "week") == "week"}
+            >
+              Weekly (default)
+            </option>
+            <option
+              value="day"
+              selected={Map.get(@tenant_form, "partition_interval") == "day"}
+            >
+              Daily (high-traffic tenants)
+            </option>
+            <option
+              value="month"
+              selected={Map.get(@tenant_form, "partition_interval") == "month"}
+            >
+              Monthly (low-traffic tenants)
+            </option>
+          </select>
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+            Controls how data is partitioned for retention and cleanup. Can be changed later in tenant settings.
+          </p>
+        </div>
+        <p
+          :if={!Alternera.Licensing.feature_enabled?(:advanced_retention)}
+          id="tenant-partition-interval-note"
+          class="text-xs text-gray-500 dark:text-gray-300"
+        >
+          Recorded traffic is partitioned weekly. Daily or monthly partitions are part of the
+          advanced retention feature.
+        </p>
+
+        <.callout :if={@tenant_error} kind={:error}>{@tenant_error}</.callout>
+      </form>
+    </:body>
+    <:actions>
+      <.alternera_button type="submit" variant="primary" form="create-tenant-form">
+        Create Tenant
+      </.alternera_button>
+      <.alternera_button
+        type="button"
+        variant="secondary"
+        phx-click="hide_create_tenant_modal"
+        phx-target={@myself}
+      >
+        Cancel
+      </.alternera_button>
+    </:actions>
+  </.alternera_modal>
+</div>

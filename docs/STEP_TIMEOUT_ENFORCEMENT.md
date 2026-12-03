@@ -67,7 +67,7 @@ if Map.get(step, :run_in_task?) == true or heap != nil or holds_file?(args),
 ```
 
 `invoke_in_task/5` is the only enforcement there is. It starts the call
-with `Task.Supervisor.async_nolink(AlterneraProxy.TaskSupervisor, …)`,
+with `Task.Supervisor.async_nolink(Alternera.TaskSupervisor, …)`,
 copying `SettingsCache.instance_pdict_entries/0` into the task and setting
 `max_heap_size` when `heap` is given, then `Task.yield(task,
 time_left_ms) || Task.shutdown(task, :brutal_kill)`. A task still running
@@ -135,7 +135,7 @@ All of them end in `invoke/4`, except the streaming filters.
   `PipelineHook.decision_pdict_entries/0` (the test's engine instance) and
   `Logger.metadata/0` into itself and sends `{:pipeline_decision, sid,
   token, outcome}` back). The codec arms one timer per decision at the
-  bound (`decision_bound_ms/0`: `config :alternera_proxy,
+  bound (`decision_bound_ms/0`: `config :alternera,
   :pipeline_decision_timeout_ms`, default `max_step_timeout_ms + 1_000`,
   601 s); at the bound `decision_timeout/3` kills the task, answers 502
   "the pipelines did not decide the request in time", resets the stream
@@ -224,26 +224,26 @@ and the tests encode them:
 
 Tests that pin these semantics:
 
-- `test/alternera_proxy/pipelines/budget_test.exs`: "a step that
+- `test/alternera/pipelines/budget_test.exs`: "a step that
   overruns its own timeout fails with timeout and its result is
   discarded" (an inline Sleeper of 40 ms under a 10 ms timeout: the
   moduledoc says "an in-process step is not interrupted"), "a deadline
   error under continue is recorded and the walk goes on", the
   `time_left_ms` arithmetic, and that the wait between phases is not
   charged.
-- `test/alternera_proxy/pipelines/runner_failure_test.exs`: "a step past
+- `test/alternera/pipelines/runner_failure_test.exs`: "a step past
   its timeout in its own process fails with timeout" (a large body, so a
   task), memory limit and crash reporting of task-run steps.
-- `test/alternera_proxy/pipelines/try_catch_test.exs`: catches by error
+- `test/alternera/pipelines/try_catch_test.exs`: catches by error
   type, `timeout` among them.
-- `test/alternera_proxy/pipelines/runner_error_test.exs`: the error
+- `test/alternera/pipelines/runner_error_test.exs`: the error
   catalogue's `timeout` entry ("step or upstream").
-- `test/alternera_proxy/plugins/script_test.exs`: a script stopped at
-  `time_left_ms`; `test/alternera_proxy/plugins/request_test.exs`: a
+- `test/alternera/plugins/script_test.exs`: a script stopped at
+  `time_left_ms`; `test/alternera/plugins/request_test.exs`: a
   call's `timeout` → 504.
-- `test/alternera_proxy/pipelines/test_run_test.exs`: a run stopped at
+- `test/alternera/pipelines/test_run_test.exs`: a run stopped at
   its cap.
-- `test/alternera_proxy/proxy/streaming/h2_pending_decision_test.exs`: a
+- `test/alternera/proxy/streaming/h2_pending_decision_test.exs`: a
   decision past its bound is stopped and the stream answered 502; the
   next stream is not held.
 - `packages/alternera_plugin_sdk/…/plugin/test/contract.ex`:
@@ -282,7 +282,7 @@ What the numbers say:
 
 - A task per decision on HTTP/1.1 costs about 6 µs over an inline
   decision when the pipeline is trivial, roughly 2.5× the decision
-  itself, through `AlterneraProxy.TaskSupervisor`, which is one process
+  itself, through `Alternera.TaskSupervisor`, which is one process
   per node that every `start_child` is a call into. A bare `spawn` is
   about half of that. Against what an HTTP/1.1 request costs end to end
   (a socket read, a parse, a dial or a pooled connection, the forward,
@@ -453,7 +453,7 @@ late. This is the semantic the tests already encode for task-run steps.
 
 **Costs.** About 14 µs per step, 9× an inline step, on every step of
 every request, every one of them a call into the one
-`AlterneraProxy.TaskSupervisor` process. The head view and context are
+`Alternera.TaskSupervisor` process. The head view and context are
 copied into the task and the result out; bodies are shared. A Script
 step would run its sandbox from a task: one more hop. A bare `spawn`
 with a monitor instead of the supervisor would roughly halve the cost
@@ -611,7 +611,7 @@ runs per chunk inside the codec's send path.
 Measured: the primitives and the synthetic decisions in the table above,
 in a bare VM on this Mac. Not measured: the end-to-end cost of an
 HTTP/1.1 request with the decision in a task (the load-test harness can
-give it against a dev server); `AlterneraProxy.TaskSupervisor` under
+give it against a dev server); `Alternera.TaskSupervisor` under
 concurrent load (every task on the node is a call into it); the size of
 a real `build_pipeline_request/2` map and of a real decision's result
 (a synthetic 25-header map stood in); whether any shipped core plugin
@@ -683,7 +683,7 @@ Option A, with these decisions taken while building:
   small exchange), where an overrun is still discarded after the fact;
   the HTTP/2 inline fallback past 32 pending decisions (decision 6,
   left as it was); streaming filters.
-- **Tests:** `test/alternera_proxy/pipelines/step_watchdog_test.exs`
+- **Tests:** `test/alternera/pipelines/step_watchdog_test.exs`
   (the runner under a disposable process), the HTTP/2
   `h2_pending_decision_test.exs` (request and response steps killed,
   the connection living on) and the new
@@ -707,7 +707,7 @@ cost of the decision task under load.
   steps that ran past their timeouts, per step, plugin, phase and how
   the step was stopped (`step_timeouts` on `pipeline_metric_snapshots`).
   A kill is reported by the codec that serves its failure
-  (`[:alternera_proxy, :pipelines, :step, :killed]`, from
+  (`[:alternera, :pipelines, :step, :killed]`, from
   `Pipelines.ProxyHook`), since the killed step's outcome is gone. A
   step that stopped itself is counted from its recorded outcome on the
   exchange event. The Metrics tab shows a **Timeouts** column in its

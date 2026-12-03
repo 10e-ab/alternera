@@ -1,6 +1,6 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 Code.require_file("system_test/support/protocol_request_helper.ex")
 Code.require_file("system_test/support/remote_telemetry.ex")
@@ -8,7 +8,7 @@ Code.require_file("system_test/support/http2_test_client.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.OperatorBridgeControlsTest do
+defmodule Alternera.SystemTest.OperatorBridgeControlsTest do
   @moduledoc """
   T113 (Feature 024 Phase H). End-to-end coverage for the three operator
   bridge-control settings shipped in T109–T111:
@@ -22,13 +22,13 @@ defmodule AlterneraProxy.SystemTest.OperatorBridgeControlsTest do
     1. `streaming_bridge_h2_to_h1: :force_on` — H2 inbound + H2 outbound
        preference (auto would pick H2 holder); :force_on routes via the
        H2→H1 translator anyway. Asserted via the
-       `[:alternera_proxy, :streaming, :bridge, :decided]` telemetry event
+       `[:alternera, :streaming, :bridge, :decided]` telemetry event
        carrying `bridge_key: :h2_https1` and `setting_source: :tenant_flag`.
 
     2. `streaming_bridge_h2_to_h1: :disabled` — H2 inbound + H1-only
        allowed outbound (auto would engage the bridge). :disabled refuses;
        a 502 lands on the inbound H2 stream and
-       `[:alternera_proxy, :streaming, :bridge, :refused]` fires with
+       `[:alternera, :streaming, :bridge, :refused]` fires with
        `action: :error`.
 
     3. `streaming_bridge_h1_to_h2: :force_on` — H1 inbound + H1 outbound
@@ -61,7 +61,7 @@ defmodule AlterneraProxy.SystemTest.OperatorBridgeControlsTest do
   @moduletag :streaming
   @moduletag :bridge_controls
 
-  alias AlterneraProxy.SystemTest.{
+  alias Alternera.SystemTest.{
     Bootstrap,
     Http2TestClient,
     ProtocolRequestHelper,
@@ -120,8 +120,8 @@ defmodule AlterneraProxy.SystemTest.OperatorBridgeControlsTest do
     handler_id = "operator-bridge-#{:erlang.unique_integer([:positive])}"
 
     RemoteTelemetry.attach(handler_id, [
-      [:alternera_proxy, :streaming, :bridge, :decided],
-      [:alternera_proxy, :streaming, :bridge, :refused]
+      [:alternera, :streaming, :bridge, :decided],
+      [:alternera, :streaming, :bridge, :refused]
     ])
 
     on_exit(fn -> RemoteTelemetry.detach(handler_id) end)
@@ -176,7 +176,7 @@ defmodule AlterneraProxy.SystemTest.OperatorBridgeControlsTest do
 
       decided =
         Enum.find(events, fn
-          {[:alternera_proxy, :streaming, :bridge, :decided], _, md} ->
+          {[:alternera, :streaming, :bridge, :decided], _, md} ->
             md[:setting_source] == :tenant_flag
 
           _ ->
@@ -246,7 +246,7 @@ defmodule AlterneraProxy.SystemTest.OperatorBridgeControlsTest do
 
       refused =
         Enum.find(events, fn
-          {[:alternera_proxy, :streaming, :bridge, :refused], _, md} ->
+          {[:alternera, :streaming, :bridge, :refused], _, md} ->
             md[:tenant_id] == tenant.id
 
           _ ->
@@ -318,7 +318,7 @@ defmodule AlterneraProxy.SystemTest.OperatorBridgeControlsTest do
 
       decided =
         Enum.find(events, fn
-          {[:alternera_proxy, :streaming, :bridge, :decided], _, md} ->
+          {[:alternera, :streaming, :bridge, :decided], _, md} ->
             md[:tenant_id] == tenant.id and md[:setting_source] == :tenant_flag
 
           _ ->
@@ -429,7 +429,7 @@ defmodule AlterneraProxy.SystemTest.OperatorBridgeControlsTest do
 
       retry_event =
         Enum.find(events, fn
-          {[:alternera_proxy, :streaming, :bridge, :refused], _, md} ->
+          {[:alternera, :streaming, :bridge, :refused], _, md} ->
             md[:action] == :retry_on_h1 and md[:tenant_id] == tenant.id
 
           _ ->

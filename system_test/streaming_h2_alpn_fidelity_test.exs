@@ -1,11 +1,11 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
 Code.require_file("system_test/support/h2_capture_upstream.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.StreamingH2AlpnFidelityTest do
+defmodule Alternera.SystemTest.StreamingH2AlpnFidelityTest do
   @moduledoc """
   Spec § 023-streaming-proxy Acceptance Scenario 3 (T016).
 
@@ -45,9 +45,9 @@ defmodule AlterneraProxy.SystemTest.StreamingH2AlpnFidelityTest do
   @moduletag :system_test
   @moduletag :streaming
 
-  alias AlterneraProxy.SystemTest.H2CaptureUpstream
-  alias AlterneraProxy.SystemTest.SystemTestHelper
-  alias AlterneraProxy.SystemTest.TestIdentity
+  alias Alternera.SystemTest.H2CaptureUpstream
+  alias Alternera.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.TestIdentity
 
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
   # Forward-proxy destination — honors PROXY_HOST for non-loopback targets (027)

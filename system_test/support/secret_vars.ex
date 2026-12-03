@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.SystemTest.SecretVars do
+defmodule Alternera.SystemTest.SecretVars do
   @moduledoc """
   Tenant variables for the spec-047 secrets and variables files: create
   them through the JSON:API, sweep them by key prefix, and the assertions
@@ -14,7 +14,7 @@ defmodule AlterneraProxy.SystemTest.SecretVars do
 
   require Logger
 
-  alias AlterneraProxy.SystemTest.PipelineScenarioHelper
+  alias Alternera.SystemTest.PipelineScenarioHelper
 
   @doc """
   Creates the variable `name` (global, `secret?` or plain) and registers its

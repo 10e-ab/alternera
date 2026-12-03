@@ -1,10 +1,10 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.WebsocketSessionRecordingTest do
+defmodule Alternera.SystemTest.WebsocketSessionRecordingTest do
   @moduledoc """
   WebSocket session recording contract — path-agnostic.
 
@@ -35,12 +35,12 @@ defmodule AlterneraProxy.SystemTest.WebsocketSessionRecordingTest do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.Proxy.HttpExchange
-  alias AlterneraProxy.Proxy.WebSocketMessage
-  alias AlterneraProxy.Proxy.WebSocketSession
-  alias AlterneraProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
-  alias AlterneraProxy.SystemTest.SystemTestHelper
-  alias AlterneraProxy.SystemTest.TrafficBound
+  alias Alternera.Proxy.HttpExchange
+  alias Alternera.Proxy.WebSocketMessage
+  alias Alternera.Proxy.WebSocketSession
+  alias Alternera.SystemTest.StreamingRawUpstreamHelper, as: BF
+  alias Alternera.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.TrafficBound
 
   @tenant_id BF.system_test_tenant_id()
 

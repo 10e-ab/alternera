@@ -1,10 +1,10 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.H1PoolInterceptionPortTest do
+defmodule Alternera.SystemTest.H1PoolInterceptionPortTest do
   @moduledoc """
   Phase G / T100–T101 — port-validation for `H1PoolForwarder` URL/header-only
   mock dispatch.
@@ -18,7 +18,7 @@ defmodule AlterneraProxy.SystemTest.H1PoolInterceptionPortTest do
   Requires distributed Erlang to attach to the proxy node for the cleanup
   RPCs. The proxy must be started with:
 
-      iex --name alternera_proxy@127.0.0.1 --cookie alternera_proxy_secret -S mix phx.server
+      iex --name alternera@127.0.0.1 --cookie alternera_secret -S mix phx.server
 
   (or the equivalent rp024 worktree node — `PROXY_NODE` env overrides).
   """
@@ -29,15 +29,15 @@ defmodule AlterneraProxy.SystemTest.H1PoolInterceptionPortTest do
   @moduletag :system_test
   @moduletag :streaming
 
-  alias AlterneraProxy.Proxy.HttpExchange
-  alias AlterneraProxy.SystemTest.Bootstrap
-  alias AlterneraProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
-  alias AlterneraProxy.SystemTest.SystemTestHelper
-  alias AlterneraProxy.SystemTest.TrafficBound
+  alias Alternera.Proxy.HttpExchange
+  alias Alternera.SystemTest.Bootstrap
+  alias Alternera.SystemTest.StreamingRawUpstreamHelper, as: BF
+  alias Alternera.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.TrafficBound
 
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
   @tenant_id BF.system_test_tenant_id()
-  @proxy_node System.get_env("PROXY_NODE", "alternera_proxy@127.0.0.1") |> String.to_atom()
+  @proxy_node System.get_env("PROXY_NODE", "alternera@127.0.0.1") |> String.to_atom()
 
   setup_all do
     {proxy_running, phoenix_running} = SystemTestHelper.verify_services_running()
@@ -51,7 +51,7 @@ defmodule AlterneraProxy.SystemTest.H1PoolInterceptionPortTest do
       Test requires distributed Erlang to attach to the proxy node. Start
       the proxy with:
 
-        iex --name alternera_proxy@127.0.0.1 --cookie alternera_proxy_secret -S mix phx.server
+        iex --name alternera@127.0.0.1 --cookie alternera_secret -S mix phx.server
       """
     end
 

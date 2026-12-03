@@ -2,7 +2,7 @@
 // (`workbench.js`, the Workbench hook, does both). Tested on its own with
 // `node --test assets/js/hooks/workbench_state.test.mjs`.
 //
-// The server holds the tabs (AlterneraProxyWeb.WorkbenchLive). The browser
+// The server holds the tabs (AlterneraWeb.WorkbenchLive). The browser
 // keeps only what a reload needs to ask for them again, in sessionStorage
 // under STORAGE_KEY:
 //
@@ -21,7 +21,7 @@
 //     focused:       the focused pane's index,
 //     pane_selected: each pane's selected key,
 //     workbench:     the named Workbench shown, {id, name}, or null for
-//                    Scratch (`AlterneraProxyWeb.Workbench.Saved`),
+//                    Scratch (`AlterneraWeb.Workbench.Saved`),
 //     scratch:       Scratch's tabs while a named Workbench shows (items to
 //                    pane_selected as above, no user), or null
 //   }

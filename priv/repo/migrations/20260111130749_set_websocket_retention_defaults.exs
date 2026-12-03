@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.SetWebsocketRetentionDefaults do
+defmodule Alternera.Repo.Migrations.SetWebsocketRetentionDefaults do
   @moduledoc """
   Sets default values for websocket_sessions_retention_weeks column
   and makes it NOT NULL.

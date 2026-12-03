@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
+defmodule Alternera.Integration.ReverseProxyH2Test do
   @moduledoc """
   T010 — Reverse-proxy HTTP/2 ingress + bridging integration tests.
 
@@ -13,39 +13,39 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
     - Every proxied request → recorded `http_exchange` (FR-024).
 
   TDD (Phase 3.2): written BEFORE the reverse ingress exists. Fixture helpers
-  live in `AlterneraProxy.ReverseProxyTestHelpers` (authored concurrently in
+  live in `Alternera.ReverseProxyTestHelpers` (authored concurrently in
   test/support/). Until Phase 3.3 lands these tests are expected to FAIL at
   runtime — they must compile standalone and assert the final contract.
   """
 
   # async: false — the DataCase sandbox must run in SHARED mode so the reverse
   # listener's handler/recorder processes can reach Repo + TrafficRepo.
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
   @moduletag :integration
   @moduletag :use_traffic_repo
   @moduletag timeout: 120_000
 
   import Bitwise
-  import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
-  import AlterneraProxy.SecureIngressTestHelpers, only: [without_ssrf_allowlist: 1]
-  import AlterneraProxy.TestHelpers
+  import Alternera.PipelineFactory, only: [insert_pipeline: 1]
+  import Alternera.SecureIngressTestHelpers, only: [without_ssrf_allowlist: 1]
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.JwtTestHelpers
-  alias AlterneraProxy.Pipelines
-  alias AlterneraProxy.Pipelines.CallerLimitsRingPeer
-  alias AlterneraProxy.Pipelines.Store.Ring
-  alias AlterneraProxy.Proxy.AuthRateLimiter
-  alias AlterneraProxy.Proxy.CallerLimits
-  alias AlterneraProxy.Proxy.ConnectionTracker
-  alias AlterneraProxy.Proxy.JwtSignIn
-  alias AlterneraProxy.Proxy.Streaming.H2FrameRouter
-  alias AlterneraProxy.Proxy.Streaming.H2HpackCodecPair
-  alias AlterneraProxy.ReverseProxyTestHelpers, as: RP
-  alias AlterneraProxy.SecureIngressTestHelpers
-  alias AlterneraProxy.Test.MtlsFixtures
-  alias AlterneraProxy.Test.StubInternalHttpClient, as: Stub
-  alias AlterneraProxy.TrafficRepo
+  alias Alternera.JwtTestHelpers
+  alias Alternera.Pipelines
+  alias Alternera.Pipelines.CallerLimitsRingPeer
+  alias Alternera.Pipelines.Store.Ring
+  alias Alternera.Proxy.AuthRateLimiter
+  alias Alternera.Proxy.CallerLimits
+  alias Alternera.Proxy.ConnectionTracker
+  alias Alternera.Proxy.JwtSignIn
+  alias Alternera.Proxy.Streaming.H2FrameRouter
+  alias Alternera.Proxy.Streaming.H2HpackCodecPair
+  alias Alternera.ReverseProxyTestHelpers, as: RP
+  alias Alternera.SecureIngressTestHelpers
+  alias Alternera.Test.MtlsFixtures
+  alias Alternera.Test.StubInternalHttpClient, as: Stub
+  alias Alternera.TrafficRepo
 
   @h2_preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
 
@@ -215,8 +215,8 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
           {":scheme", "https"},
           {":authority", ctx.host_a},
           {":path", "/h2-ctl-create"},
-          {"alternera-proxy-test-id", "rev-client"},
-          {"alternera-proxy-test-create", "true"}
+          {"alternera-test-id", "rev-client"},
+          {"alternera-test-create", "true"}
         ])
 
       {status, _body, _ps, _pair} = read_response(sock, ps, pair, 1)
@@ -227,7 +227,7 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
       # have written follows within moments.
       Process.sleep(1_500)
 
-      assert Ash.read!(AlterneraProxy.Testing.Test, authorize?: false, tenant: ctx.tenant.id) ==
+      assert Ash.read!(Alternera.Testing.Test, authorize?: false, tenant: ctx.tenant.id) ==
                []
     end
   end
@@ -773,7 +773,7 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
       put_client_auth_feature()
 
       plan =
-        AlterneraProxy.Accounts.UsagePlan
+        Alternera.Accounts.UsagePlan
         |> Ash.Changeset.for_create(
           :create,
           %{
@@ -888,7 +888,7 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
         })
 
       key =
-        AlterneraProxy.Accounts.ProxyUserApiKey
+        Alternera.Accounts.ProxyUserApiKey
         |> Ash.Changeset.for_create(:create, %{
           proxy_user_id: user.id,
           tenant_id: ctx.tenant.id,
@@ -1045,7 +1045,7 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
     test "a caller over its usage plan's rate gets 429 on the stream; one under it the fields",
          ctx do
       plan =
-        AlterneraProxy.Accounts.UsagePlan
+        Alternera.Accounts.UsagePlan
         |> Ash.Changeset.for_create(
           :create,
           %{tenant_id: ctx.tenant.id, name: "h2 plan", rate_requests: 1, rate_per_seconds: 60},
@@ -1166,15 +1166,15 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
       {_user, key, _rate_key} = remote_planned_caller!(ctx, peer)
 
       # A wait long enough to see: inline, it would hold the stream after it.
-      limits = Application.get_env(:alternera_proxy, :caller_limits, [])
+      limits = Application.get_env(:alternera, :caller_limits, [])
 
       Application.put_env(
-        :alternera_proxy,
+        :alternera,
         :caller_limits,
         Keyword.put(limits, :rate_owner_timeout_ms, 1_500)
       )
 
-      on_exit(fn -> Application.put_env(:alternera_proxy, :caller_limits, limits) end)
+      on_exit(fn -> Application.put_env(:alternera, :caller_limits, limits) end)
 
       os_pid = :erpc.call(peer, :os, :getpid, [])
       signal_peer!(os_pid, "STOP")
@@ -1416,17 +1416,17 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
   end
 
   defp put_client_auth_feature do
-    original = Application.fetch_env(:alternera_proxy, :features)
+    original = Application.fetch_env(:alternera, :features)
 
     on_exit(fn ->
       case original do
-        {:ok, value} -> Application.put_env(:alternera_proxy, :features, value)
-        :error -> Application.delete_env(:alternera_proxy, :features)
+        {:ok, value} -> Application.put_env(:alternera, :features, value)
+        :error -> Application.delete_env(:alternera, :features)
       end
     end)
 
-    features = Map.new(Application.get_env(:alternera_proxy, :features, %{}))
-    Application.put_env(:alternera_proxy, :features, Map.put(features, :client_auth, true))
+    features = Map.new(Application.get_env(:alternera, :features, %{}))
+    Application.put_env(:alternera, :features, Map.put(features, :client_auth, true))
   end
 
   # ── recording helpers ────────────────────────────────────────────────────
@@ -1453,15 +1453,15 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
   # listener's processes are not this test's, so the licence goes in the
   # application env rather than `Licensing.put_test_override/2`.
   defp server_timing_with_step(ctx, value) do
-    features = Application.get_env(:alternera_proxy, :features, %{})
+    features = Application.get_env(:alternera, :features, %{})
 
     Application.put_env(
-      :alternera_proxy,
+      :alternera,
       :features,
       Map.put(Map.new(features), :configuration_plugin, true)
     )
 
-    on_exit(fn -> Application.put_env(:alternera_proxy, :features, features) end)
+    on_exit(fn -> Application.put_env(:alternera, :features, features) end)
 
     insert_pipeline(%{
       tenant_id: ctx.tenant.id,
@@ -1819,7 +1819,7 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
       end) || flunk("no caller lands on #{peer}")
 
     plan =
-      AlterneraProxy.Accounts.UsagePlan
+      Alternera.Accounts.UsagePlan
       |> Ash.Changeset.for_create(
         :create,
         %{tenant_id: ctx.tenant.id, name: "h2 remote", rate_requests: 1, rate_per_seconds: 60},
@@ -1890,7 +1890,7 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
 
   defp mint_api_key!(user, tenant) do
     key =
-      AlterneraProxy.Accounts.ProxyUserApiKey
+      Alternera.Accounts.ProxyUserApiKey
       |> Ash.Changeset.for_create(:create, %{
         proxy_user_id: user.id,
         tenant_id: tenant.id,

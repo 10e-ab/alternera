@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Resources.ResourceCachePeer do
+defmodule Alternera.Resources.ResourceCachePeer do
   @moduledoc """
   Boots what a resource lookup reads on a `:peer` node: the PubSub, a real
   `Repo` on the test database (the resource repo is routed to it in the
@@ -6,8 +6,8 @@ defmodule AlterneraProxy.Resources.ResourceCachePeer do
   test modules are compiled in memory and a peer could not load one.
   """
 
-  alias AlterneraProxy.Repo
-  alias AlterneraProxy.Resources.Cache
+  alias Alternera.Repo
+  alias Alternera.Resources.Cache
 
   @apps ~w(logger telemetry crypto ssl phoenix_pubsub postgrex ecto_sql ash)a
 
@@ -19,9 +19,9 @@ defmodule AlterneraProxy.Resources.ResourceCachePeer do
 
     # The test's pool is the sandbox; a peer reads what the test committed.
     Application.put_env(
-      :alternera_proxy,
+      :alternera,
       Repo,
-      :alternera_proxy
+      :alternera
       |> Application.fetch_env!(Repo)
       |> Keyword.merge(pool: DBConnection.ConnectionPool, pool_size: 2)
     )
@@ -32,7 +32,7 @@ defmodule AlterneraProxy.Resources.ResourceCachePeer do
 
     spawn(fn ->
       {:ok, _supervisor} =
-        Supervisor.start_link([{Phoenix.PubSub, name: AlterneraProxy.PubSub}, Repo, Cache],
+        Supervisor.start_link([{Phoenix.PubSub, name: Alternera.PubSub}, Repo, Cache],
           strategy: :one_for_one
         )
 
@@ -50,7 +50,7 @@ defmodule AlterneraProxy.Resources.ResourceCachePeer do
   @doc "Tells `test_pid` when a broadcast on `topic` reaches this node: the cluster has joined."
   def echo(topic, test_pid) do
     spawn(fn ->
-      :ok = Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, topic)
+      :ok = Phoenix.PubSub.subscribe(Alternera.PubSub, topic)
 
       receive do
         :ping -> send(test_pid, :pong)

@@ -5059,7 +5059,7 @@ configuration. A version active when a licence lapsed keeps serving
 ([after a licence lapse](#after-a-licence-lapse)).
 
 Compiled, the pipelines become one Elixir module per version, named
-`AlterneraProxy.CompiledPipelines.Tenant<id>_v<N>` (the tenant id
+`Alternera.CompiledPipelines.Tenant<id>_v<N>` (the tenant id
 without hyphens). Each pipeline is a function clause whose head carries
 what can be proved before any code runs (an exact host, an explicit
 port, a path equality or prefix, a single method, and header or query

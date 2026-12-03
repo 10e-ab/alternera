@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddCascadeDeleteToVariables do
+defmodule Alternera.Repo.Migrations.AddCascadeDeleteToVariables do
   use Ecto.Migration
 
   def up do

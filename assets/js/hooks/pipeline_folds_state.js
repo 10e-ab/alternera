@@ -16,7 +16,7 @@
 // Only what differs from the editor's first look is kept: a card or part
 // opened again, or a toggle put back to its kind's default, is dropped.
 // Cards and parts fold on the server, which pushes each change
-// (`pipeline_folds`, AlterneraProxyWeb.PipelinesLive.Editor.Folds); the
+// (`pipeline_folds`, AlterneraWeb.PipelinesLive.Editor.Folds); the
 // toggles fold in the browser, which records them itself.
 
 export const STORAGE_PREFIX = "alternera-pipeline-folds:";

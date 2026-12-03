@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AssistantAttachments do
+defmodule Alternera.Repo.Migrations.AssistantAttachments do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

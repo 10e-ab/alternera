@@ -1,19 +1,19 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/proxy_probe.ex")
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.ResourcesTest do
+defmodule Alternera.SystemTest.ResourcesTest do
   @moduledoc """
   Resource packages over REST and MCP against a live proxy (spec 069, T046;
   quickstart steps 8–9).
 
   Prerequisites:
   - a proxy built with the finance package registered
-    (`config :alternera_proxy, :resource_domains, [AlterneraProxy.Resources.Finance]`
+    (`config :alternera, :resource_domains, [Alternera.Resources.Finance]`
     in `config/plugins.exs`) and migrated (`mix alternera.resources.migrate`);
   - a licence that includes `resources`;
   - the System Test tenant and its key (`.system_test_api_key`).
@@ -25,8 +25,8 @@ defmodule AlterneraProxy.SystemTest.ResourcesTest do
 
   use ExUnit.Case, async: false
 
-  alias AlterneraProxy.SystemTest.ProxyProbe
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.ProxyProbe
+  alias Alternera.SystemTest.SystemTestHelper
 
   @moduletag :system_test
 

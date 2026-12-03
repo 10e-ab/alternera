@@ -41,7 +41,7 @@
 //
 // What another client changed arrives as "editing:flash" {targets: [{node,
 // field}], name, color}: each target rings for a moment and is labelled
-// "<name> changed this" (AlterneraProxyWeb.EditingFeedback).
+// "<name> changed this" (AlterneraWeb.EditingFeedback).
 //
 // The others' arrive as the push event "editing:cursor" {client_id, name,
 // kind, position, color} (color: a background class of the client's) and

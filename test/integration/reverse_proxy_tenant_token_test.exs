@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.ReverseProxyTenantTokenTest do
+defmodule Alternera.Integration.ReverseProxyTenantTokenTest do
   @moduledoc """
   A tenant's token endpoint (`TokenController`, `Proxy.AccessToken`) and
   sign-in at a reverse site with its tokens (`tenant_token`) over HTTP/1.1:
@@ -8,7 +8,7 @@ defmodule AlterneraProxy.Integration.ReverseProxyTenantTokenTest do
   """
 
   # async: false — shared reverse listeners, the global :features env and named sign-in caches.
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
   @moduletag :integration
   @moduletag :reverse_proxy
@@ -17,20 +17,20 @@ defmodule AlterneraProxy.Integration.ReverseProxyTenantTokenTest do
 
   import Phoenix.ConnTest
   import Plug.Conn, only: [put_req_header: 3, get_resp_header: 2]
-  import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
-  import AlterneraProxy.ReverseProxyTestHelpers
-  import AlterneraProxy.TestHelpers, only: [assert_eventually: 1, create_proxy_user: 2]
+  import Alternera.PipelineFactory, only: [insert_pipeline: 1]
+  import Alternera.ReverseProxyTestHelpers
+  import Alternera.TestHelpers, only: [assert_eventually: 1, create_proxy_user: 2]
 
-  alias AlterneraProxy.Accounts.ProxyUserApiKey
-  alias AlterneraProxy.Pipelines
-  alias AlterneraProxy.Proxy.AccessToken
-  alias AlterneraProxy.Proxy.ApiKeySignIn
-  alias AlterneraProxy.Proxy.CallerAssertion
-  alias AlterneraProxy.Proxy.JwtSignIn
-  alias AlterneraProxy.TestHelpers
-  alias AlterneraProxy.TrafficRepo
+  alias Alternera.Accounts.ProxyUserApiKey
+  alias Alternera.Pipelines
+  alias Alternera.Proxy.AccessToken
+  alias Alternera.Proxy.ApiKeySignIn
+  alias Alternera.Proxy.CallerAssertion
+  alias Alternera.Proxy.JwtSignIn
+  alias Alternera.TestHelpers
+  alias Alternera.TrafficRepo
 
-  @endpoint AlterneraProxyWeb.Endpoint
+  @endpoint AlterneraWeb.Endpoint
 
   setup do
     put_client_auth_feature(true)
@@ -87,17 +87,17 @@ defmodule AlterneraProxy.Integration.ReverseProxyTenantTokenTest do
   end
 
   defp put_client_auth_feature(enabled?) do
-    original = Application.fetch_env(:alternera_proxy, :features)
+    original = Application.fetch_env(:alternera, :features)
 
     on_exit(fn ->
       case original do
-        {:ok, value} -> Application.put_env(:alternera_proxy, :features, value)
-        :error -> Application.delete_env(:alternera_proxy, :features)
+        {:ok, value} -> Application.put_env(:alternera, :features, value)
+        :error -> Application.delete_env(:alternera, :features)
       end
     end)
 
-    features = Map.new(Application.get_env(:alternera_proxy, :features, %{}))
-    Application.put_env(:alternera_proxy, :features, Map.put(features, :client_auth, enabled?))
+    features = Map.new(Application.get_env(:alternera, :features, %{}))
+    Application.put_env(:alternera, :features, Map.put(features, :client_auth, enabled?))
   end
 
   defp token_request(tenant_id, form, headers \\ []) do

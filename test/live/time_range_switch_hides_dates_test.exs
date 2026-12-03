@@ -1,13 +1,13 @@
-defmodule AlterneraProxyWeb.TimeRangeSwitchHidesDatesTest do
+defmodule AlterneraWeb.TimeRangeSwitchHidesDatesTest do
   @moduledoc """
   Tests that switching from custom time range to a preset (e.g. 7 days) hides the
   From/To date fields and clears any validation errors — in both collapsed and expanded mode,
   across all views that use the time range filter.
   """
 
-  use AlterneraProxyWeb.ConnCase, async: true
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
-  import AlterneraProxy.TestHelpers
+  import Alternera.TestHelpers
 
   setup do
     tenant = create_tenant()

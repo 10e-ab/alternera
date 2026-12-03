@@ -1,10 +1,10 @@
-defmodule AlterneraProxy.PluginHosts.HostTest do
+defmodule Alternera.PluginHosts.HostTest do
   # async: false — starts real JVMs (plugin_host, built with
   # `mvn package`); skipped when the host is not built.
   use ExUnit.Case, async: false
 
-  alias AlterneraProxy.PluginHosts.Host
-  alias AlterneraProxy.Plugins.Camel.HostSpec
+  alias Alternera.PluginHosts.Host
+  alias Alternera.Plugins.Camel.HostSpec
 
   @root Path.expand("../plugin_host", __DIR__)
   @routes "file:" <> Path.join(@root, "examples/routes") <> "/*.yaml"
@@ -156,19 +156,19 @@ defmodule AlterneraProxy.PluginHosts.HostTest do
   test "an entry whose classpath leaves out the runtime is warned about by name" do
     log =
       ExUnit.CaptureLog.capture_log(fn ->
-        AlterneraProxy.Plugins.Camel.host_spec(%{name: "erp", tenant: "t", root: @root, classpath: ["/opt/x/*"]})
+        Alternera.Plugins.Camel.host_spec(%{name: "erp", tenant: "t", root: @root, classpath: ["/opt/x/*"]})
       end)
 
     assert log =~ ~s(Camel host "erp": no alternera-camel-host jar on its classpath)
 
     assert ExUnit.CaptureLog.capture_log(fn ->
-             AlterneraProxy.Plugins.Camel.host_spec(%{name: "erp", tenant: "t", root: @root})
+             Alternera.Plugins.Camel.host_spec(%{name: "erp", tenant: "t", root: @root})
            end) == ""
   end
 
   test "an entry's log_path is the host's log file; with none, the default under logs/" do
     spec =
-      AlterneraProxy.Plugins.Camel.host_spec(%{
+      Alternera.Plugins.Camel.host_spec(%{
         name: "erp",
         tenant: "t",
         root: @root,
@@ -177,7 +177,7 @@ defmodule AlterneraProxy.PluginHosts.HostTest do
 
     assert spec.log_path == "/var/log/alternera/camel-erp.log"
 
-    assert AlterneraProxy.Plugins.Camel.host_spec(%{name: "erp", tenant: "t", root: @root}).log_path ==
+    assert Alternera.Plugins.Camel.host_spec(%{name: "erp", tenant: "t", root: @root}).log_path ==
              "logs/plugin-host-camel-t-erp.log"
   end
 
@@ -507,7 +507,7 @@ defmodule AlterneraProxy.PluginHosts.HostTest do
     # The code paths of the modules the script runs, wherever this suite is
     # built (the package alone or the proxy).
     paths =
-      for module <- [AlterneraProxy.PluginHosts.Host, Jason, Msgpax],
+      for module <- [Alternera.PluginHosts.Host, Jason, Msgpax],
           do: module |> :code.which() |> to_string() |> Path.dirname()
 
     spec =
@@ -519,10 +519,10 @@ defmodule AlterneraProxy.PluginHosts.HostTest do
       )
 
     script = """
-    {:ok, h} = AlterneraProxy.PluginHosts.Host.start_link(name: "orphan", spec: #{inspect(spec)})
-    wait = fn wait -> if AlterneraProxy.PluginHosts.Host.status(h).status == :ready, do: :ok, else: (Process.sleep(50); wait.(wait)) end
+    {:ok, h} = Alternera.PluginHosts.Host.start_link(name: "orphan", spec: #{inspect(spec)})
+    wait = fn wait -> if Alternera.PluginHosts.Host.status(h).status == :ready, do: :ok, else: (Process.sleep(50); wait.(wait)) end
     wait.(wait)
-    IO.puts("OS_PID=" <> Integer.to_string(AlterneraProxy.PluginHosts.Host.status(h).os_pid))
+    IO.puts("OS_PID=" <> Integer.to_string(Alternera.PluginHosts.Host.status(h).os_pid))
     Process.sleep(:infinity)
     """
 

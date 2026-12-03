@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddObservatoryTargetsAndSchedules do
+defmodule Alternera.Repo.Migrations.AddObservatoryTargetsAndSchedules do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

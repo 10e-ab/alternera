@@ -1,9 +1,9 @@
-defmodule AlterneraProxy.ResourceFixtures.Ordering do
+defmodule Alternera.ResourceFixtures.Ordering do
   @moduledoc "A child resource listed before the parent it references (tenant cleanup tests)."
-  use AlterneraProxy.Resource.Domain, id: "ordering"
+  use Alternera.Resource.Domain, id: "ordering"
 
   resources do
-    resource AlterneraProxy.ResourceFixtures.Child
-    resource AlterneraProxy.ResourceFixtures.Parent
+    resource Alternera.ResourceFixtures.Child
+    resource Alternera.ResourceFixtures.Parent
   end
 end

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddWebsocketEnabled do
+defmodule Alternera.Repo.Migrations.AddWebsocketEnabled do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

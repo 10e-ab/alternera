@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.ValidateContractTest do
+defmodule Alternera.Plugins.ValidateContractTest do
   @moduledoc """
   The Validate JSON step keeps the plugin contract, checked with the SDK's
   own kit and no proxy around
@@ -6,12 +6,12 @@ defmodule AlterneraProxy.Plugins.ValidateContractTest do
   runs the step through the runner and the doors.
   """
   use ExUnit.Case, async: true
-  use AlterneraProxy.Plugin.Test.Contract
+  use Alternera.Plugin.Test.Contract
 
-  alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugin.Test, as: PluginTest
-  alias AlterneraProxy.Plugins.Validate
-  alias AlterneraProxy.Plugin.Provisional.JsonSchema
+  alias Alternera.Plugin.Location
+  alias Alternera.Plugin.Provisional.JsonSchema
+  alias Alternera.Plugin.Test, as: PluginTest
+  alias Alternera.Plugins.Validate
 
   @schema %{
     "type" => "object",

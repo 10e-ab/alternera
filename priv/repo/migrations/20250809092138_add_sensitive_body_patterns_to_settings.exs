@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddSensitiveBodyPatternsToSettings do
+defmodule Alternera.Repo.Migrations.AddSensitiveBodyPatternsToSettings do
   use Ecto.Migration
 
   def change do

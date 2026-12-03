@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.SystemTest.PipelineScenarioHelper do
+defmodule Alternera.SystemTest.PipelineScenarioHelper do
   @moduledoc """
   Shared plumbing for the pipeline system tests of feature 043
   (`pipeline_respond_test.exs`, `pipeline_on_error_test.exs`,
@@ -13,9 +13,9 @@ defmodule AlterneraProxy.SystemTest.PipelineScenarioHelper do
 
   require Logger
 
-  alias AlterneraProxy.Accounts.ProxyUser
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.SystemTestHelper
 
   @restored_settings [
     :allowed_inbound_protocols,

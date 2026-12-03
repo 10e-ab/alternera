@@ -8,7 +8,7 @@ nothing of the proxy. It is written in the plugin model, `call/3`: its
 signature comes from its settings schema's roles, and a step on its own body
 streams through `Plugins.Transform.Filter` (`Plugin.BodyFilter`).
 
-The plugin keeps its module name, `AlterneraProxy.Plugins.Transform`, which
+The plugin keeps its module name, `Alternera.Plugins.Transform`, which
 compiled pipelines name. It is shipped: `PluginRegistry` lists it in
 `@shipped`.
 

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.FilterGenerators do
+defmodule Alternera.FilterGenerators do
   @moduledoc """
   `StreamData` generators for the monitor's filterable rows and filter sets.
 
@@ -14,7 +14,7 @@ defmodule AlterneraProxy.FilterGenerators do
 
   use ExUnitProperties
 
-  alias AlterneraProxy.Partition.UUIDv7
+  alias Alternera.Partition.UUIDv7
 
   @doc """
   `max_runs` for a filter-oracle property: `ci_runs` on CI (GitHub Actions
@@ -71,7 +71,7 @@ defmodule AlterneraProxy.FilterGenerators do
   @doc """
   Generates the attribute map for one HTTP exchange row.
 
-  Returned as a plain map for `AlterneraProxy.ListFixtures.create_http_exchange/2`.
+  Returned as a plain map for `Alternera.ListFixtures.create_http_exchange/2`.
   """
   def exchange_gen do
     gen all(

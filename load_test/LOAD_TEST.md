@@ -14,7 +14,7 @@
 
 ## Overview
 
-The AlterneraProxy load test suite is a comprehensive performance testing framework that tests the proxy's throughput across multiple protocols. It measures both direct connections to mock servers and connections through the proxy to quantify the overhead of request recording, SSL handling, and real-time updates.
+The Alternera load test suite is a comprehensive performance testing framework that tests the proxy's throughput across multiple protocols. It measures both direct connections to mock servers and connections through the proxy to quantify the overhead of request recording, SSL handling, and real-time updates.
 
 ## What It Covers
 
@@ -171,15 +171,15 @@ it is *bounded*: a fast upstream feeding a slow client completes correctly
 whether the proxy held 64 KiB or 600 MiB to do it. Backpressure is judged on
 the proxy's own memory, so every proxy phase is sampled (every 250 ms by
 default) over distribution, through
-`AlterneraProxy.Testing.LoadTestProbe.snapshot/1`, and reported under the
+`Alternera.Testing.LoadTestProbe.snapshot/1`, and reported under the
 result table (figures here are illustrative):
 
 ```
    Proxy node (14 samples, baseline 412.0 MB)
      memory peak      655.1 MB total (+243.1), binary 301.7 MB (+266.2), processes 96.0 MB, ets 61.3 MB
      after cleanup    418.4 MB total (+6.4 vs baseline), deepest mailbox 0
-     deepest mailbox  4000  (AlterneraProxy.Proxy.Streaming.H2ConnectionHolder.init/1)
-     largest process  18.2 MB  (AlterneraProxy.Proxy.ExchangeBuffer)
+     deepest mailbox  4000  (Alternera.Proxy.Streaming.H2ConnectionHolder.init/1)
+     largest process  18.2 MB  (Alternera.Proxy.ExchangeBuffer)
      peaks            600 connections, 2412 processes, run queue 9
      recording queue  exchange_buffer 12000 rows
 ```
@@ -551,12 +551,12 @@ If the Phoenix server is running with distributed Erlang:
 
 ```bash
 # Start server with distributed node name
-iex --name alternera_proxy@127.0.0.1 --cookie alternera_proxy_secret -S mix phx.server
+iex --name alternera@127.0.0.1 --cookie alternera_secret -S mix phx.server
 
 # Setup tenant via RPC
-elixir --name setup@127.0.0.1 --cookie alternera_proxy_secret -e '
-  Node.connect(:"alternera_proxy@127.0.0.1")
-  :rpc.call(:"alternera_proxy@127.0.0.1", AlterneraProxy.Testing.LoadTestSetup, :ensure_setup, [])
+elixir --name setup@127.0.0.1 --cookie alternera_secret -e '
+  Node.connect(:"alternera@127.0.0.1")
+  :rpc.call(:"alternera@127.0.0.1", Alternera.Testing.LoadTestSetup, :ensure_setup, [])
 '
 ```
 
@@ -721,7 +721,7 @@ The Phoenix server isn't running on port 8888.
 ```bash
 ./scripts/start_server.sh
 # or
-iex --name alternera_proxy@127.0.0.1 --cookie alternera_proxy_secret -S mix phx.server
+iex --name alternera@127.0.0.1 --cookie alternera_secret -S mix phx.server
 ```
 
 ### "Could not connect to Phoenix server"
@@ -730,7 +730,7 @@ The server wasn't started with distributed Erlang.
 
 ```bash
 # Use the start script or start manually with:
-iex --name alternera_proxy@127.0.0.1 --cookie alternera_proxy_secret -S mix phx.server
+iex --name alternera@127.0.0.1 --cookie alternera_secret -S mix phx.server
 ```
 
 ### Viewing Load Test Traffic

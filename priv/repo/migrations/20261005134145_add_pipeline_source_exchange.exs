@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddPipelineSourceExchange do
+defmodule Alternera.Repo.Migrations.AddPipelineSourceExchange do
   @moduledoc """
   Adds `pipelines.source_exchange_id`, the recorded exchange a pipeline was
   made from (the editor's preview runs against it). No foreign key:

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Pipelines.CallerLimitsRingPeer do
+defmodule Alternera.Pipelines.CallerLimitsRingPeer do
   @moduledoc """
   Boots what the caller limits' rate needs in a cluster, and nothing else
   of the application, on a `:peer` node: the pipeline store's `:pg` scope
@@ -7,10 +7,10 @@ defmodule AlterneraProxy.Pipelines.CallerLimitsRingPeer do
   the test because a peer cannot load a module compiled in memory.
   """
 
-  alias AlterneraProxy.Pipelines.ProxyHook
-  alias AlterneraProxy.Pipelines.Store.Ring
-  alias AlterneraProxy.Proxy.CallerLimits.Rate
-  alias AlterneraProxy.Proxy.Interceptors.PipelineHook
+  alias Alternera.Pipelines.ProxyHook
+  alias Alternera.Pipelines.Store.Ring
+  alias Alternera.Proxy.CallerLimits.Rate
+  alias Alternera.Proxy.Interceptors.PipelineHook
 
   def boot(test_node) do
     true = Node.connect(test_node)
@@ -29,7 +29,7 @@ defmodule AlterneraProxy.Pipelines.CallerLimitsRingPeer do
       {:ok, _supervisor} =
         Supervisor.start_link(
           [
-            {Phoenix.PubSub, name: AlterneraProxy.PubSub},
+            {Phoenix.PubSub, name: Alternera.PubSub},
             Ring.pg_child_spec(),
             Ring,
             Rate

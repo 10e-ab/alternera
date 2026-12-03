@@ -1,10 +1,10 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.StreamingHttpsKeepAliveTest do
+defmodule Alternera.SystemTest.StreamingHttpsKeepAliveTest do
   @moduledoc """
   T050 / FR-010 over HTTPS: a client opens an HTTPS-via-CONNECT-MITM tunnel
   and sends multiple HTTP/1.1 requests inside it. Per the 1:1 invariant,
@@ -20,8 +20,8 @@ defmodule AlterneraProxy.SystemTest.StreamingHttpsKeepAliveTest do
   @moduletag :system_test
   @moduletag :streaming
 
-  alias AlterneraProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.StreamingRawUpstreamHelper, as: BF
+  alias Alternera.SystemTest.SystemTestHelper
 
   setup_all do
     {proxy_running, _phoenix_running} = SystemTestHelper.verify_services_running()

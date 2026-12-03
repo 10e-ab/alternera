@@ -1,11 +1,11 @@
-defmodule AlterneraProxy.Repo.Migrations.BackfillHostlessTestHosts do
+defmodule Alternera.Repo.Migrations.BackfillHostlessTestHosts do
   @moduledoc """
   Gives a host to the tests that have none but whose conditions name one:
   mocks and spies created from an exchange after `BackfillTestHostPattern`
   ran, before the seed filled `host_pattern` itself.
 
   Only rows whose `host_pattern` is `NULL` are read, and each gets
-  `AlterneraProxy.Testing.TestHost.derived_pattern/1` of its conditions:
+  `Alternera.Testing.TestHost.derived_pattern/1` of its conditions:
   the host of its first enabled `host` condition, else of its first
   literal `url` condition, with the port when it is not the scheme's
   default. A test whose conditions name no host stays any host.
@@ -24,7 +24,7 @@ defmodule AlterneraProxy.Repo.Migrations.BackfillHostlessTestHosts do
 
   require Logger
 
-  alias AlterneraProxy.Testing.TestHost
+  alias Alternera.Testing.TestHost
 
   @chunk 500
 

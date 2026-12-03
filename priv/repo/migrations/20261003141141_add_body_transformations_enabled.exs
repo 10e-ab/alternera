@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddBodyTransformationsEnabled do
+defmodule Alternera.Repo.Migrations.AddBodyTransformationsEnabled do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

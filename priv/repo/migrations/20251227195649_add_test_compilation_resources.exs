@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddTestCompilationResources do
+defmodule Alternera.Repo.Migrations.AddTestCompilationResources do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

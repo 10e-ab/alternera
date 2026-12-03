@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.DataCase do
+defmodule Alternera.DataCase do
   @moduledoc """
   This module defines the setup for tests requiring
   access to the application's data layer.
@@ -10,37 +10,37 @@ defmodule AlterneraProxy.DataCase do
   we enable the SQL sandbox, so changes done to the database
   are reverted at the end of every test. If you are using
   PostgreSQL, you can even run database tests asynchronously
-  by setting `use AlterneraProxy.DataCase, async: true`, although
+  by setting `use Alternera.DataCase, async: true`, although
   this option is not recommended for other databases.
   """
 
   # Test support reaches across the boundaries, so it is a boundary of its
-  # own that is not checked (see `AlterneraProxy.MaskingFixtures`).
+  # own that is not checked (see `Alternera.MaskingFixtures`).
   use Boundary, top_level?: true, check: [in: false, out: false]
 
   use ExUnit.CaseTemplate
 
-  alias AlterneraProxy.Pipelines
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.RateLimiting.RateLimitManager
-  alias AlterneraProxy.SettingsCache
-  alias AlterneraProxy.StreamBuffer
+  alias Alternera.Pipelines
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.RateLimiting.RateLimitManager
+  alias Alternera.SettingsCache
+  alias Alternera.StreamBuffer
   alias Ecto.Adapters.SQL.Sandbox
 
   using do
     quote do
-      alias AlterneraProxy.Repo
+      alias Alternera.Repo
 
       import Ecto
       import Ecto.Changeset
       import Ecto.Query
-      import AlterneraProxy.DataCase
-      import AlterneraProxy.Factory
+      import Alternera.DataCase
+      import Alternera.Factory
     end
   end
 
   setup tags do
-    AlterneraProxy.DataCase.setup_sandbox(tags)
+    Alternera.DataCase.setup_sandbox(tags)
 
     # For async tests, start isolated instances of singletons
     if tags[:async] do
@@ -106,7 +106,7 @@ defmodule AlterneraProxy.DataCase do
   #   :use_traffic_repo — writes that go through `TrafficRepo` from a process
   #     the test does not own (e.g. ConnectionRecorder's `Task.start`).
   #   :use_oban_repo    — reads or writes against `oban_jobs`, including
-  #     `use Oban.Testing, repo: AlterneraProxy.ObanRepo`. Oban itself needs
+  #     `use Oban.Testing, repo: Alternera.ObanRepo`. Oban itself needs
   #     nothing here: test env runs `testing: :inline`, whose engine executes
   #     jobs in-process and never touches the database.
   #   :use_search_repo  — code that reaches `SearchRepo` directly. Application
@@ -115,13 +115,13 @@ defmodule AlterneraProxy.DataCase do
   #     `Timeline.repo/0` read them from application env, which every process
   #     sees.
   def setup_sandbox(tags) do
-    pid = Sandbox.start_owner!(AlterneraProxy.Repo, shared: not tags[:async])
+    pid = Sandbox.start_owner!(Alternera.Repo, shared: not tags[:async])
 
     optional =
       for {tag, repo} <- [
-            use_traffic_repo: AlterneraProxy.TrafficRepo,
-            use_oban_repo: AlterneraProxy.ObanRepo,
-            use_search_repo: AlterneraProxy.SearchRepo
+            use_traffic_repo: Alternera.TrafficRepo,
+            use_oban_repo: Alternera.ObanRepo,
+            use_search_repo: Alternera.SearchRepo
           ],
           tags[tag],
           do: Sandbox.start_owner!(repo, shared: not tags[:async])

@@ -2,7 +2,7 @@ defmodule Mix.Tasks.Assistant.Eval do
   @shortdoc "Runs the assistant's tasks against a real model and summarises the results"
 
   @moduledoc """
-  Gives the assistant eval's tasks (`AlterneraProxy.AssistantEval.Tasks`)
+  Gives the assistant eval's tasks (`Alternera.AssistantEval.Tasks`)
   to a real model through the assistant, and summarises how it did: which
   tasks it got right, and what each cost in model calls, tool calls,
   tokens and time. Research and method: `docs/LOCAL_AI_ASSISTANT_RESEARCH.md`.
@@ -53,7 +53,7 @@ defmodule Mix.Tasks.Assistant.Eval do
   changing what it answers.
   """
 
-  use Boundary, classify_to: AlterneraProxy
+  use Boundary, classify_to: Alternera
 
   use Mix.Task
 

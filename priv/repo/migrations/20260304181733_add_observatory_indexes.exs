@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddObservatoryIndexes do
+defmodule Alternera.Repo.Migrations.AddObservatoryIndexes do
   use Ecto.Migration
 
   def change do

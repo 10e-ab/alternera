@@ -1,10 +1,10 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.PipelineCompiledParityTest do
+defmodule Alternera.SystemTest.PipelineCompiledParityTest do
   @moduledoc """
   Compiled and interpreted pipeline evaluation produce the same result end
   to end, through the live proxy.
@@ -32,8 +32,8 @@ defmodule AlterneraProxy.SystemTest.PipelineCompiledParityTest do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.SystemTestHelper
 
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
   @name_prefix "Test: Parity"

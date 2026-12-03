@@ -1,7 +1,7 @@
-defmodule AlterneraProxy.LicensingFeaturesTest do
+defmodule Alternera.LicensingFeaturesTest do
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Licensing
+  alias Alternera.Licensing
 
   # Calls go through apply/3 where a literal call would let the compiler
   # infer the answer and flag the assertion as always true.

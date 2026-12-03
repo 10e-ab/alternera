@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddPauseOnFocusLost do
+defmodule Alternera.Repo.Migrations.AddPauseOnFocusLost do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

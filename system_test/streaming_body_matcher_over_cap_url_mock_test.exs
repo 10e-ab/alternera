@@ -1,11 +1,11 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
 Code.require_file("system_test/support/remote_telemetry.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.StreamingBodyMatcherOverCapUrlMockTest do
+defmodule Alternera.SystemTest.StreamingBodyMatcherOverCapUrlMockTest do
   @moduledoc """
   Over-cap body with a URL-only mock match.
 
@@ -32,9 +32,9 @@ defmodule AlterneraProxy.SystemTest.StreamingBodyMatcherOverCapUrlMockTest do
   @moduletag :system_test
   @moduletag :streaming
 
-  alias AlterneraProxy.SystemTest.RemoteTelemetry
-  alias AlterneraProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.RemoteTelemetry
+  alias Alternera.SystemTest.StreamingRawUpstreamHelper, as: BF
+  alias Alternera.SystemTest.SystemTestHelper
 
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
   @tenant_id BF.system_test_tenant_id()
@@ -104,8 +104,8 @@ defmodule AlterneraProxy.SystemTest.StreamingBodyMatcherOverCapUrlMockTest do
     RemoteTelemetry.attach(
       handler_id,
       [
-        [:alternera_proxy, :streaming, :body_inspection, :skipped],
-        [:alternera_proxy, :streaming, :body_inspection, :buffered]
+        [:alternera, :streaming, :body_inspection, :skipped],
+        [:alternera, :streaming, :body_inspection, :buffered]
       ]
     )
 
@@ -199,7 +199,7 @@ defmodule AlterneraProxy.SystemTest.StreamingBodyMatcherOverCapUrlMockTest do
     skipped_event = await_skipped_telemetry(2_000)
 
     assert skipped_event != nil,
-           "Expected exactly one [:alternera_proxy, :streaming, :body_inspection, :skipped] event"
+           "Expected exactly one [:alternera, :streaming, :body_inspection, :skipped] event"
 
     {_event, _measurements, metadata} = skipped_event
 
@@ -290,7 +290,7 @@ defmodule AlterneraProxy.SystemTest.StreamingBodyMatcherOverCapUrlMockTest do
     skipped_event = await_skipped_telemetry(2_000)
 
     assert skipped_event != nil,
-           "Expected exactly one [:alternera_proxy, :streaming, :body_inspection, :skipped] event"
+           "Expected exactly one [:alternera, :streaming, :body_inspection, :skipped] event"
 
     {_event, _measurements, metadata} = skipped_event
 
@@ -437,7 +437,7 @@ defmodule AlterneraProxy.SystemTest.StreamingBodyMatcherOverCapUrlMockTest do
 
     skipped =
       Enum.find(events, fn
-        {[:alternera_proxy, :streaming, :body_inspection, :skipped], _, _} -> true
+        {[:alternera, :streaming, :body_inspection, :skipped], _, _} -> true
         _ -> false
       end)
 

@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.PipelineForEachTest do
+defmodule Alternera.SystemTest.PipelineForEachTest do
   @moduledoc """
   A For each through the live proxy, in every door × evaluation mode ×
   HTTP/1.1 and HTTP/2, looping over the JSON body the client sent. A loop
@@ -23,13 +23,13 @@ defmodule AlterneraProxy.SystemTest.PipelineForEachTest do
   Run with: ./system_test/run_system_test.sh system_test/pipeline_for_each_test.exs
   """
 
-  alias AlterneraProxy.SystemTest.PipelineMatrix
+  alias Alternera.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1, :http2])
 
-  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
+  alias Alternera.SystemTest.PipelineScenarioHelper, as: H
 
   @moduletag :system_test
 

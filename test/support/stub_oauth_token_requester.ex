@@ -1,14 +1,14 @@
-defmodule AlterneraProxy.Test.StubOAuthTokenRequester do
+defmodule Alternera.Test.StubOAuthTokenRequester do
   @moduledoc """
-  Test double for the HTTP call `AlterneraProxy.Email.OAuthToken` makes to a
+  Test double for the HTTP call `Alternera.Email.OAuthToken` makes to a
   configured OAuth2 token endpoint.
 
   Same pattern, and the same reason, as
-  `AlterneraProxy.Test.StubInternalHttpClient`: `OAuthToken` is a named
+  `Alternera.Test.StubInternalHttpClient`: `OAuthToken` is a named
   singleton GenServer, so its fetch does not run in the calling test's
   process tree and a process-scoped seam (`$callers`) would be invisible to
   it. The handler is held in a named Agent behind a global
-  `Application.put_env(:alternera_proxy, :oauth_token_requester, __MODULE__)`,
+  `Application.put_env(:alternera, :oauth_token_requester, __MODULE__)`,
   which makes installing it only safe in `async: false` modules.
 
   ## Usage
@@ -25,7 +25,7 @@ defmodule AlterneraProxy.Test.StubOAuthTokenRequester do
       end
   """
 
-  alias AlterneraProxy.Email.OAuthToken
+  alias Alternera.Email.OAuthToken
 
   @behaviour OAuthToken
 
@@ -49,11 +49,11 @@ defmodule AlterneraProxy.Test.StubOAuthTokenRequester do
       {:error, {:already_started, _pid}} -> Agent.update(@store, fn _ -> nil end)
     end
 
-    Application.put_env(:alternera_proxy, :oauth_token_requester, __MODULE__)
+    Application.put_env(:alternera, :oauth_token_requester, __MODULE__)
     OAuthToken.invalidate()
 
     ExUnit.Callbacks.on_exit(fn ->
-      Application.delete_env(:alternera_proxy, :oauth_token_requester)
+      Application.delete_env(:alternera, :oauth_token_requester)
       OAuthToken.invalidate()
     end)
 

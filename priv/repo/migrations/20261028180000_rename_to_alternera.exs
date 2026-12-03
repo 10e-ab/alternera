@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.RenameToAlternera do
+defmodule Alternera.Repo.Migrations.RenameToAlternera do
   @moduledoc """
   The stored data that still names the product as it was before the rename
   (`docs/RENAME_TO_ALTERNERA.md`). `scripts/rename_to_alternera.sh` leaves
@@ -18,6 +18,7 @@ defmodule AlterneraProxy.Repo.Migrations.RenameToAlternera do
   use Ecto.Migration
 
   @old %{module: "ReactiveProxy", name: "Reactive Proxy"}
+  # rename:keep (the names this migration wrote in October)
   @new %{module: "AlterneraProxy", name: "Alternera Proxy"}
 
   def up, do: rewrite(repo(), @old, @new)

@@ -1,10 +1,10 @@
-defmodule AlterneraProxy.Proxy.LingeringCloseTest do
+defmodule Alternera.Proxy.LingeringCloseTest do
   # A refusal written at the head leaves the request body unread. These pin
   # that the lingering close lets a client still writing a large upload
   # finish it and read the refusal, and that the drain stays bounded.
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Proxy.LingeringClose
+  alias Alternera.Proxy.LingeringClose
 
   @refusal "HTTP/1.1 413 Content Too Large\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
   @head "POST /upload HTTP/1.1\r\nhost: example.test\r\ncontent-length: 6291456\r\n\r\n"

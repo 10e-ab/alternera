@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddAssistantPermissionMode do
+defmodule Alternera.Repo.Migrations.AddAssistantPermissionMode do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

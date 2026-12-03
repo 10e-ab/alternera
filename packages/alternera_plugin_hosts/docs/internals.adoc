@@ -53,7 +53,7 @@ a monitored process of its own, so a slow database holds up neither the
 Starter nor the other entries. An entry not looked up is asked again after
 1 s, the wait doubling to 30 s. The packages start before the proxy's
 repo, so at boot the answer is usually `:not_started` (the proxy's
-`Plugins.PluginHost` answers so while `AlterneraProxy.Repo` is not
+`Plugins.PluginHost` answers so while `Alternera.Repo` is not
 running), logged at debug. A slug no tenant has is logged as a warning and
 a disabled tenant at info, each once until the answer changes, and asked
 again on the same schedule, so creating the tenant, giving it the slug or

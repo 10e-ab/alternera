@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddTestAssertionFailedField do
+defmodule Alternera.Repo.Migrations.AddTestAssertionFailedField do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

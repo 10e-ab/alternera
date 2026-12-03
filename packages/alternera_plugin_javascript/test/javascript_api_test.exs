@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.JavascriptApiTest do
+defmodule Alternera.Plugins.JavascriptApiTest do
   @moduledoc """
   What the JavaScript API promises beyond the framework's language
   contract (`docs/javascript.md`): cases as data, one runner. Each case is
@@ -8,8 +8,8 @@ defmodule AlterneraProxy.Plugins.JavascriptApiTest do
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Plugin.Test, as: PluginTest
-  alias AlterneraProxy.Plugins.Javascript
+  alias Alternera.Plugin.Test, as: PluginTest
+  alias Alternera.Plugins.Javascript
 
   @tenant "javascript-api-test"
   @got %{"in" => "vars", "name" => "got"}
@@ -125,10 +125,10 @@ defmodule AlterneraProxy.Plugins.JavascriptApiTest do
 
   test "the check answers the line and message for the editor" do
     language = Javascript.language()
-    assert :ok = AlterneraProxy.PluginWasmFramework.Language.check(language, "return 1")
+    assert :ok = Alternera.PluginWasmFramework.Language.check(language, "return 1")
 
     assert {:error, [line]} =
-             AlterneraProxy.PluginWasmFramework.Language.check(language, "return 1\n)")
+             Alternera.PluginWasmFramework.Language.check(language, "return 1\n)")
 
     assert line =~ ~r/^line 2: SyntaxError/
   end
@@ -140,7 +140,7 @@ defmodule AlterneraProxy.Plugins.JavascriptApiTest do
     language = Javascript.language()
 
     for source <- ["return 1\nreq.", "if (true) {\n  return 1"] do
-      assert {:error, [line]} = AlterneraProxy.PluginWasmFramework.Language.check(language, source)
+      assert {:error, [line]} = Alternera.PluginWasmFramework.Language.check(language, source)
       assert line =~ ~r/^line 2: SyntaxError/, "#{inspect(source)}: #{line}"
     end
   end

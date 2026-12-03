@@ -2,17 +2,17 @@
 # optionally, by return value. For answering "does this path ever run, and who
 # calls it?" on a running server instead of inferring it from a log line:
 #
-#     elixir --name "trace_$$@127.0.0.1" --cookie alternera_proxy_secret \
+#     elixir --name "trace_$$@127.0.0.1" --cookie alternera_secret \
 #       scripts/live_trace_calls.exs \
-#       AlterneraProxy.Proxy.Streaming.H2HolderCodec.kill_bridge_translator/1 \
-#       AlterneraProxy.Proxy.Streaming.H2ConnectionHolder.open_stream/3:return
+#       Alternera.Proxy.Streaming.H2HolderCodec.kill_bridge_translator/1 \
+#       Alternera.Proxy.Streaming.H2ConnectionHolder.open_stream/3:return
 #
 # Each argument is `Module.function/arity`. Private functions work (the trace
 # is local). Append `:return` to also count return values, reduced to their
 # tag: `{:ok, _}` counts as `:ok`, `{:error, reason}` as `{:error, reason}`.
 #
 #   TRACE_SECS    how long to trace (default 30). Start it, then start the load.
-#   PROXY_NODE    default alternera_proxy@127.0.0.1
+#   PROXY_NODE    default alternera@127.0.0.1
 #
 # This is how a warning that claimed thousands of "killed" processes was shown
 # to be false: the kill sites were traced during a run and were never called.
@@ -31,7 +31,7 @@
 #   * A `:return` trace disables tail-call optimisation for that function while
 #     the trace is on. Do not use it on a recursive loop function.
 
-node = String.to_atom(System.get_env("PROXY_NODE", "alternera_proxy@127.0.0.1"))
+node = String.to_atom(System.get_env("PROXY_NODE", "alternera@127.0.0.1"))
 secs = String.to_integer(System.get_env("TRACE_SECS", "30"))
 
 specs =

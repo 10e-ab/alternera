@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.SSLCertificatesAdvancedTest do
+defmodule Alternera.SystemTest.SSLCertificatesAdvancedTest do
   @moduledoc """
   Advanced system tests for SSL/TLS certificate functionality.
 
@@ -32,12 +32,12 @@ defmodule AlterneraProxy.SystemTest.SSLCertificatesAdvancedTest do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.Settings
-  alias AlterneraProxy.SSL.CertificateManager
-  alias AlterneraProxy.SSL.HostnameMatcher
-  alias AlterneraProxy.SSL.TLSConfig
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.Settings
+  alias Alternera.SSL.CertificateManager
+  alias Alternera.SSL.HostnameMatcher
+  alias Alternera.SSL.TLSConfig
+  alias Alternera.SystemTest.SystemTestHelper
 
   setup_all do
     # Start the resource tracker
@@ -319,7 +319,7 @@ defmodule AlterneraProxy.SystemTest.SSLCertificatesAdvancedTest do
         {"api.example.com", "*.example.com", true},
         {"example.com", "*.example.com", false},
         # A *.suffix wildcard matches every host below it at any depth
-        # (AlterneraProxy.HostPattern), never the suffix itself.
+        # (Alternera.HostPattern), never the suffix itself.
         {"sub.www.example.com", "*.example.com", true},
         {"example.com", "example.com", true},
         {"www.google.com", "*.example.com", false}

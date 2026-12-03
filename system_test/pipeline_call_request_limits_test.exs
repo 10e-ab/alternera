@@ -1,17 +1,17 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.PipelineCallRequestLimitsTest do
+defmodule Alternera.SystemTest.PipelineCallRequestLimitsTest do
   @moduledoc """
   The limits on Call and Request steps (spec 047, T055: FR-017), in every
   door × evaluation mode over HTTP/1.1:
 
     1. A chain of Call steps runs through.
-    2. A client's own `alternera-proxy-depth` header: at 8 or more the
+    2. A client's own `alternera-depth` header: at 8 or more the
        client's pipelines fail `depth_exceeded` before any step; below it
        nothing changes; the header never reaches the upstream.
     3. A Request step follows a same-origin redirect, and stops past 5
@@ -23,15 +23,15 @@ defmodule AlterneraProxy.SystemTest.PipelineCallRequestLimitsTest do
   Run with: ./system_test/run_system_test.sh system_test/pipeline_call_request_limits_test.exs
   """
 
-  alias AlterneraProxy.SystemTest.PipelineMatrix
+  alias Alternera.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1])
 
-  alias AlterneraProxy.Accounts.ProxyUser
-  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.Accounts.ProxyUser
+  alias Alternera.SystemTest.PipelineScenarioHelper, as: H
+  alias Alternera.SystemTest.SystemTestHelper
 
   @moduletag :system_test
 
@@ -82,16 +82,16 @@ defmodule AlterneraProxy.SystemTest.PipelineCallRequestLimitsTest do
   end
 
   test "2. a client's own depth header", ctx do
-    deep = PipelineMatrix.send!(ctx, path: "/lim-depth/echo", headers: [{"alternera-proxy-depth", "8"}])
+    deep = PipelineMatrix.send!(ctx, path: "/lim-depth/echo", headers: [{"alternera-depth", "8"}])
     assert deep.status == 508, "#{ctx.label}: #{deep.status} #{inspect(deep.error)}"
     assert deep.body == "depth_exceeded"
 
-    shallow = PipelineMatrix.send!(ctx, path: "/lim-depth/echo", headers: [{"alternera-proxy-depth", "3"}])
+    shallow = PipelineMatrix.send!(ctx, path: "/lim-depth/echo", headers: [{"alternera-depth", "3"}])
     assert shallow.status == 200, "#{ctx.label}: #{shallow.status} #{inspect(shallow.error)}"
 
     headers = Jason.decode!(shallow.body)["headers"]
     assert headers["x-ran"] == ["1"]
-    refute Map.has_key?(headers, "alternera-proxy-depth"), "the depth header reached the upstream"
+    refute Map.has_key?(headers, "alternera-depth"), "the depth header reached the upstream"
   end
 
   test "3. redirects: followed on the same origin, refused past 5 hops", ctx do

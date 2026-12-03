@@ -1,5 +1,5 @@
-defmodule AlterneraProxy.Contract.PipelinesApi.CompilationStatusTest do
-  use AlterneraProxyWeb.ConnCase, async: true
+defmodule Alternera.Contract.PipelinesApi.CompilationStatusTest do
+  use AlterneraWeb.ConnCase, async: true
 
   # Helper to extract the first compilation status from the array response
   defp get_compilation_status(json) do
@@ -13,11 +13,11 @@ defmodule AlterneraProxy.Contract.PipelinesApi.CompilationStatusTest do
   describe "GET /api/tenants/:tenant_id/pipeline-compilation-status" do
     setup %{conn: conn} do
       # Create tenant first
-      tenant = AlterneraProxy.TestHelpers.create_tenant()
+      tenant = Alternera.TestHelpers.create_tenant()
 
       # Create admin user to bypass authorization
       admin_user =
-        AlterneraProxy.TestHelpers.create_user(%{
+        Alternera.TestHelpers.create_user(%{
           is_super_admin: false,
           role: :tenant_admin,
           current_tenant_id: tenant.id
@@ -25,7 +25,7 @@ defmodule AlterneraProxy.Contract.PipelinesApi.CompilationStatusTest do
 
       # Create API key for authentication
       {:ok, api_key} =
-        AlterneraProxy.Accounts.ApiKey
+        Alternera.Accounts.ApiKey
         |> Ash.Changeset.for_create(
           :create,
           %{
@@ -78,7 +78,7 @@ defmodule AlterneraProxy.Contract.PipelinesApi.CompilationStatusTest do
 
     test "requires tenant access", %{conn: conn} do
       # Try to access status for a different tenant
-      other_tenant = AlterneraProxy.TestHelpers.create_tenant()
+      other_tenant = Alternera.TestHelpers.create_tenant()
 
       conn = get(conn, "/api/tenants/#{other_tenant.id}/pipeline-compilation-status")
 

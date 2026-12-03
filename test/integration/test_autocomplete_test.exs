@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.TestAutocompleteTest do
+defmodule Alternera.Integration.TestAutocompleteTest do
   @moduledoc """
   Integration test for test autocomplete after exchange deletion.
 
@@ -8,12 +8,12 @@ defmodule AlterneraProxy.Integration.TestAutocompleteTest do
   - Legacy test without snapshot shows empty gracefully
   """
 
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
 
-  alias AlterneraProxy.Accounts.Tenant
-  alias AlterneraProxy.Pipelines.ExchangeSnapshot
-  alias AlterneraProxy.Proxy.HttpExchange
-  alias AlterneraProxy.Testing.Test, as: ProxyTest
+  alias Alternera.Accounts.Tenant
+  alias Alternera.Pipelines.ExchangeSnapshot
+  alias Alternera.Proxy.HttpExchange
+  alias Alternera.Testing.Test, as: ProxyTest
 
   setup do
     tenant =

@@ -1,9 +1,9 @@
 # Free Mode
 
-"Free mode" is any installation where `AlterneraProxy.Licensing.pro?()` returns
+"Free mode" is any installation where `Alternera.Licensing.pro?()` returns
 `false`: no verified, unexpired licence key stored in the database (entered on
 the first-run setup page or the tenant page's Configuration tab), and the
-compile-time `config :alternera_proxy, :pro` flag at its release default of
+compile-time `config :alternera, :pro` flag at its release default of
 `false`. The flag is `true` only in the dev and test configs.
 
 ## Single user, username `admin`
@@ -20,9 +20,9 @@ Free mode is a single-user installation:
 - Entering the underlying email is deliberately **not** accepted in Free mode;
   `admin` is the only login. The attempt fails with the same generic
   authentication error as a wrong password
-  (`AlterneraProxy.Accounts.Preparations.FreeModeAdminSignIn`).
+  (`Alternera.Accounts.Preparations.FreeModeAdminSignIn`).
 - `admin` resolves to the super-admin user by role, not by a hard-coded email:
-  the oldest **enabled** super admin (`AlterneraProxy.Admin.super_admin/0` never
+  the oldest **enabled** super admin (`Alternera.Admin.super_admin/0` never
   returns a disabled account). It keeps working even if the stored email was
   changed at some point (e.g. an installation downgraded from PRO). Other users
   that may exist on a downgraded installation cannot sign in while in Free
@@ -35,7 +35,7 @@ Free mode is a single-user installation:
 
 PRO installations render the stock email + password form. `admin` stays
 accepted there while the super admin is still on the address
-`priv/repo/seeds.exs` seeds (`AlterneraProxy.Admin.seeded_email/0`): an
+`priv/repo/seeds.exs` seeds (`Alternera.Admin.seeded_email/0`): an
 installation set up without a key was never asked for an address, so
 licensing it would otherwise move the login to one nobody had been told.
 Every other identity goes to the normal email lookup, untouched. Once
@@ -48,7 +48,7 @@ confirm (the primary `:update` action). The second exists because the
 first cannot complete where no mail server is configured, which is the
 common case on an installation that has never been asked for one.
 
-The page itself is `AlterneraProxyWeb.SignInLive`, wired via
+The page itself is `AlterneraWeb.SignInLive`, wired via
 `sign_in_route live_view: ...` in the router. It renders the stock
 AshAuthentication component for PRO and the username form for Free mode.
 
@@ -77,21 +77,21 @@ owns the installation):
 ```bash
 # Dev / source checkout (safe to run while the server is running —
 # it starts only the repo, not the full application):
-mix alternera_proxy.reset_admin_password
+mix alternera.reset_admin_password
 
 # Compiled release, server running:
-bin/alternera_proxy rpc "AlterneraProxy.Admin.reset_admin_password()"
+bin/alternera_server rpc "Alternera.Admin.reset_admin_password()"
 
 # Compiled release, server stopped:
-bin/alternera_proxy eval "AlterneraProxy.Release.reset_admin_password()"
+bin/alternera_server eval "Alternera.Release.reset_admin_password()"
 
 # Docker:
-docker exec <container> bin/alternera_proxy rpc "AlterneraProxy.Admin.reset_admin_password()"
+docker exec <container> bin/alternera_server rpc "Alternera.Admin.reset_admin_password()"
 ```
 
 The command generates a fresh random password, prints it once to stdout, and
 revokes **all** of the user's existing sessions and tokens —
-`AlterneraProxy.Accounts.Changes.RevokeTokensOnPasswordChange`, a
+`Alternera.Accounts.Changes.RevokeTokensOnPasswordChange`, a
 resource-level change on `User` that calls the `log_out_everywhere`
 strategy directly whenever a password-changing action stages a new
 password hash (it does not rely on the `log_out_everywhere` add-on's own
@@ -118,5 +118,5 @@ a documented escape hatch before resetting — shell access already owns the
 installation, and a disabled sole admin must never be a permanent lockout.
 
 The Free-mode sign-in page shows a short hint pointing at
-`mix alternera_proxy.reset_admin_password` in place of the "Forgot your
+`mix alternera.reset_admin_password` in place of the "Forgot your
 password?" link.

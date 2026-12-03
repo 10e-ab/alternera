@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddTimestampsToUsers do
+defmodule Alternera.Repo.Migrations.AddTimestampsToUsers do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

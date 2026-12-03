@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.MetricsReworkSnapshots do
+defmodule Alternera.Repo.Migrations.MetricsReworkSnapshots do
   @moduledoc """
   Feature 033 — performance metrics rework (spec clarification 1).
 
@@ -11,7 +11,7 @@ defmodule AlterneraProxy.Repo.Migrations.MetricsReworkSnapshots do
 
     * The table is `PARTITION BY LIST (tenant_id)` with a `perf_metrics_default`
       DEFAULT partition and per-tenant RANGE sub-partitions minted by
-      `AlterneraProxy.Partition.Manager` (prefix `perf_metrics`, timestamp
+      `Alternera.Partition.Manager` (prefix `perf_metrics`, timestamp
       column `snapshot_at`). Dropping and re-adding ~60 columns across every
       existing partition is far more churn than recreating the parent, and
       leaves the sub-partitions holding rows in the old shape.

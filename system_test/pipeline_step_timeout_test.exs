@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.PipelineStepTimeoutTest do
+defmodule Alternera.SystemTest.PipelineStepTimeoutTest do
   @moduledoc """
   A step's `timeout_ms` enforced through the live proxy, in every door ×
   evaluation mode × HTTP/1.1, h2c and HTTP/2, in the three sections a step
@@ -35,18 +35,18 @@ defmodule AlterneraProxy.SystemTest.PipelineStepTimeoutTest do
 
   Run with: ./system_test/run_system_test.sh system_test/pipeline_step_timeout_test.exs
   Requires: the proxy as a named node (`PROXY_NODE`, default
-  alternera_proxy@127.0.0.1) with the `metrics` feature licensed, for the
+  alternera@127.0.0.1) with the `metrics` feature licensed, for the
   metric checks.
   """
 
-  alias AlterneraProxy.SystemTest.PipelineMatrix
+  alias Alternera.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1, :h2c, :http2])
 
-  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias AlterneraProxy.SystemTest.ProxyProbe
+  alias Alternera.SystemTest.PipelineScenarioHelper, as: H
+  alias Alternera.SystemTest.ProxyProbe
 
   @moduletag :system_test
 
@@ -192,7 +192,7 @@ defmodule AlterneraProxy.SystemTest.PipelineStepTimeoutTest do
 
   defp await_metric(ctx, step_id, stopped_by, deadline) do
     entries =
-      ProxyProbe.call!(AlterneraProxy.Telemetry.PerformanceMetrics, :get_pipeline_metrics, [
+      ProxyProbe.call!(Alternera.Telemetry.PerformanceMetrics, :get_pipeline_metrics, [
         ctx.tenant.id,
         [from: ctx.started_at]
       ])

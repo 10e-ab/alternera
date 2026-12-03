@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.CreateFromExchangeDriver do
+defmodule Alternera.CreateFromExchangeDriver do
   @moduledoc """
   Drives "Create Mock/Spy/Probe" on a recorded exchange the way an operator
   does: the row-menu click navigates to the test editor on a seeded, unsaved
@@ -14,7 +14,7 @@ defmodule AlterneraProxy.CreateFromExchangeDriver do
   import Phoenix.ConnTest
   import Phoenix.LiveViewTest
 
-  @endpoint AlterneraProxyWeb.Endpoint
+  @endpoint AlterneraWeb.Endpoint
 
   @editor_form "#test-editor-form"
 

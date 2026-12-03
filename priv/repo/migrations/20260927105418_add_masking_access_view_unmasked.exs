@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddMaskingAccessViewUnmasked do
+defmodule Alternera.Repo.Migrations.AddMaskingAccessViewUnmasked do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

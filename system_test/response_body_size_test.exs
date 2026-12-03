@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.ResponseBodySizeTest do
+defmodule Alternera.SystemTest.ResponseBodySizeTest do
   @moduledoc """
   System tests for verifying response body size is recorded correctly.
 
@@ -34,7 +34,7 @@ defmodule AlterneraProxy.SystemTest.ResponseBodySizeTest do
   from failed retry/fallback attempts.
 
   See: `setup_response_streaming/4` and `process_streaming_loop/3` in
-  `lib/alternera_proxy/proxy/http_proxy_server.ex`
+  `lib/alternera/proxy/http_proxy_server.ex`
 
   Run with: ./system_test/run_system_test.sh system_test/response_body_size_test.exs
   Requires: Proxy server running on port 8888
@@ -45,8 +45,8 @@ defmodule AlterneraProxy.SystemTest.ResponseBodySizeTest do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.SystemTestHelper
 
   # Test various sizes to catch size-dependent bugs
   # The bug was observed with ~40MB files, so we test multiple sizes

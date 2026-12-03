@@ -1,13 +1,13 @@
-defmodule AlterneraProxy.Integration.Pipelines.UpdateTest do
-  use AlterneraProxy.DataCase, async: true
+defmodule Alternera.Integration.Pipelines.UpdateTest do
+  use Alternera.DataCase, async: true
 
-  alias AlterneraProxy.Pipelines.Pipeline
+  alias Alternera.Pipelines.Pipeline
 
   describe "pipeline update with JSONB fields" do
     setup do
       # Create a real tenant for the test
       tenant =
-        AlterneraProxy.Accounts.Tenant
+        Alternera.Accounts.Tenant
         |> Ash.Changeset.for_create(:create, %{name: "Test Tenant #{System.unique_integer()}"})
         |> Ash.create!(authorize?: false)
 
@@ -20,7 +20,7 @@ defmodule AlterneraProxy.Integration.Pipelines.UpdateTest do
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
-          AlterneraProxy.PipelineFactory.with_steps(%{
+          Alternera.PipelineFactory.with_steps(%{
             tenant_id: tenant_id,
             name: "Test Pipeline",
             description: "Test pipeline for update verification",
@@ -44,15 +44,15 @@ defmodule AlterneraProxy.Integration.Pipelines.UpdateTest do
       assert pipeline.name == "Test Pipeline"
       assert pipeline.priority == 100
       assert length(pipeline.conditions) == 1
-      assert length(AlterneraProxy.PipelineFactory.request_transformations(pipeline)) == 1
-      assert length(AlterneraProxy.PipelineFactory.response_transformations(pipeline)) == 1
+      assert length(Alternera.PipelineFactory.request_transformations(pipeline)) == 1
+      assert length(Alternera.PipelineFactory.response_transformations(pipeline)) == 1
 
       # Now try to update the pipeline with different JSONB data
       updated_pipeline =
         pipeline
         |> Ash.Changeset.for_update(
           :update,
-          AlterneraProxy.PipelineFactory.with_steps(%{
+          Alternera.PipelineFactory.with_steps(%{
             name: "Updated Test Pipeline",
             description: "Updated description",
             priority: 50,
@@ -73,8 +73,8 @@ defmodule AlterneraProxy.Integration.Pipelines.UpdateTest do
       assert updated_pipeline.description == "Updated description"
       assert updated_pipeline.priority == 50
       assert length(updated_pipeline.conditions) == 2
-      assert length(AlterneraProxy.PipelineFactory.request_transformations(updated_pipeline)) == 1
-      assert AlterneraProxy.PipelineFactory.response_transformations(updated_pipeline) == []
+      assert length(Alternera.PipelineFactory.request_transformations(updated_pipeline)) == 1
+      assert Alternera.PipelineFactory.response_transformations(updated_pipeline) == []
 
       # Verify the first condition
       [cond1, cond2] = updated_pipeline.conditions
@@ -84,7 +84,7 @@ defmodule AlterneraProxy.Integration.Pipelines.UpdateTest do
       assert cond2["pattern"] == "/new/path/*"
 
       # Verify the request transformation
-      [transform] = AlterneraProxy.PipelineFactory.request_transformations(updated_pipeline)
+      [transform] = Alternera.PipelineFactory.request_transformations(updated_pipeline)
       assert transform["type"] == "headers"
       assert transform["add"]["X-Updated"] == "yes"
       assert transform["remove"] == ["X-Old"]

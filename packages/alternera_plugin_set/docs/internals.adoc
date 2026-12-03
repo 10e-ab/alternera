@@ -58,4 +58,4 @@ treat it as that header (`Pipelines.StepVars`).
 
 The package's own `test/` checks the contract with the SDK's kit; the
 behavioural tests run the step through the runner and stay in the
-proxy's `test/alternera_proxy/plugins/set_test.exs`.
+proxy's `test/alternera/plugins/set_test.exs`.

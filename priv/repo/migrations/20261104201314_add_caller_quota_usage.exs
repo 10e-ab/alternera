@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddCallerQuotaUsage do
+defmodule Alternera.Repo.Migrations.AddCallerQuotaUsage do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

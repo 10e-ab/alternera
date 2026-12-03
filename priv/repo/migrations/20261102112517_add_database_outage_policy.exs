@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddDatabaseOutagePolicy do
+defmodule Alternera.Repo.Migrations.AddDatabaseOutagePolicy do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

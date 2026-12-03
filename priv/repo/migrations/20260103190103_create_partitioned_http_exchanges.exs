@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.CreatePartitionedHttpExchanges do
+defmodule Alternera.Repo.Migrations.CreatePartitionedHttpExchanges do
   @moduledoc """
   Creates the partitioned http_exchanges table structure.
 

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddWebsocketSessionRecordingGapColumns do
+defmodule Alternera.Repo.Migrations.AddWebsocketSessionRecordingGapColumns do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

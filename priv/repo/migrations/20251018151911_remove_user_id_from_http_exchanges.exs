@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.RemoveUserIdFromHttpExchanges do
+defmodule Alternera.Repo.Migrations.RemoveUserIdFromHttpExchanges do
   use Ecto.Migration
 
   def up do

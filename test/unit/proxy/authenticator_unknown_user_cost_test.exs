@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Proxy.AuthenticatorUnknownUserCostTest do
+defmodule Alternera.Proxy.AuthenticatorUnknownUserCostTest do
   @moduledoc """
   A password that cannot match still costs a Bcrypt verification (finding
   FWD-6 of `docs/PROXY_SECURITY_REVIEW.md`).
@@ -11,11 +11,11 @@ defmodule AlterneraProxy.Proxy.AuthenticatorUnknownUserCostTest do
   A process is not sent its own trace, so a second one receives it and
   passes it on.
   """
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
 
-  import AlterneraProxy.TestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.Proxy.Authenticator
+  alias Alternera.Proxy.Authenticator
 
   setup do
     Authenticator.start_test_instance(self())

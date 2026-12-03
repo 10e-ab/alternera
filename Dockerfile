@@ -101,7 +101,7 @@ COPY priv priv
 
 COPY lib lib
 
-# The user guide is compiled into AlterneraProxyWeb.UserDocs; without the
+# The user guide is compiled into AlterneraWeb.UserDocs; without the
 # Markdown sources the release would carry an empty guide.
 COPY docs/user docs/user
 
@@ -272,7 +272,7 @@ RUN mkdir -p /app/priv /app/logs && chown nobody /app/priv /app/logs
 ENV MIX_ENV="prod"
 
 # Only copy the final release from the build stage
-COPY --from=builder --chown=nobody:root /app/_build/${MIX_ENV}/rel/alternera_proxy ./
+COPY --from=builder --chown=nobody:root /app/_build/${MIX_ENV}/rel/alternera_server ./
 
 USER nobody
 

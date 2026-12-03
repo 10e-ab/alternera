@@ -1,11 +1,11 @@
-defmodule AlterneraProxy.Plugins.Map.PathSuggestionsTest do
+defmodule Alternera.Plugins.Map.PathSuggestionsTest do
   @moduledoc """
   `Map.PathSuggestions`: the arrays Each may name and the paths a row's
   From may read, from the JSON paths of the previewed body.
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Plugins.Map.PathSuggestions
+  alias Alternera.Plugins.Map.PathSuggestions
 
   @paths [
     "$.items",

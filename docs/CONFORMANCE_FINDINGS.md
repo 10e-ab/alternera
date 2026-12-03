@@ -276,7 +276,7 @@ failure that is [N6](#n6), not a regression.
 
 Five of the eleven failures, and **one function**.
 
-**Where:** [`H1ChunkedDecoder.parse_chunk_size/1`](../lib/alternera_proxy/proxy/streaming/h1_chunked_decoder.ex#L226)
+**Where:** [`H1ChunkedDecoder.parse_chunk_size/1`](../lib/alternera/proxy/streaming/h1_chunked_decoder.ex#L226)
 
 ```elixir
 [hex_part | _] = String.split(line, ";", parts: 2)
@@ -378,7 +378,7 @@ Both cases now pass at **both** front doors.
 
 **Scope — wider than the reverse listener.** The same decoder parses
 **upstream response bodies** in
-[`H1Connection`](../lib/alternera_proxy/proxy/streaming/h1_connection.ex#L1399),
+[`H1Connection`](../lib/alternera/proxy/streaming/h1_connection.ex#L1399),
 so neither the old leniency nor the new strictness is confined to the request
 direction or to the reverse path: both apply to the forward proxy on `:8888`
 too, and to responses coming back from an upstream. The response-direction
@@ -404,7 +404,7 @@ in the file.
 ## F2 — `Transfer-Encoding` list parsing and duplicates — FIXED {#f2}
 
 **Fixed 2026-08-23.** The coding list is parsed in full by
-[`H1Grammar.transfer_codings/1`](../lib/alternera_proxy/proxy/streaming/h1_grammar.ex),
+[`H1Grammar.transfer_codings/1`](../lib/alternera/proxy/streaming/h1_grammar.ex),
 and a duplicate `Transfer-Encoding` header joins the duplicate-`Content-Length`
 rule in `validate_request_head_framing/2`. Both refuse with `400 + close`.
 Measured on `http-garden-reverse`: **both cases fixed, 0 new**.
@@ -418,7 +418,7 @@ answer regardless of which port the request arrived on.
 **Cases:** `trophy/09-comma-chunked` (`alone`),
 `trophy/25-te-te` (`alone-lenient`).
 
-**Where:** [`H1PoolForwarder.chunked_final_te?/1`](../lib/alternera_proxy/proxy/streaming/h1_pool_forwarder.ex#L2405)
+**Where:** [`H1PoolForwarder.chunked_final_te?/1`](../lib/alternera/proxy/streaming/h1_pool_forwarder.ex#L2405)
 
 ```elixir
 te |> String.downcase() |> String.split(",") |> List.last() |> String.trim() == "chunked"
@@ -442,7 +442,7 @@ runs, so it has evidently been fixed there since.
 one coding, `chunked` — an empty token is a parse error, not an ignorable
 element. Reject a request carrying more than one `Transfer-Encoding` header,
 alongside the existing duplicate-`Content-Length` and `TE`+`CL` rejections
-in [`validate_request_head_framing/2`](../lib/alternera_proxy/proxy/streaming/h1_pool_forwarder.ex#L2224)
+in [`validate_request_head_framing/2`](../lib/alternera/proxy/streaming/h1_pool_forwarder.ex#L2224)
 — that function is already the right home and already returns `400 + close`
 for this family.
 
@@ -494,11 +494,11 @@ emitted request invalid, which is why this case is tagged `[invalid]`
 rather than by cluster.
 
 **Where:** there is no guard on the verbatim H1→H1 path. `reject_forbidden_octets/1`
-([h1_pool_forwarder.ex:1606](../lib/alternera_proxy/proxy/streaming/h1_pool_forwarder.ex#L1606))
+([h1_pool_forwarder.ex:1606](../lib/alternera/proxy/streaming/h1_pool_forwarder.ex#L1606))
 only runs over header lists that the **rule engine rebuilt** (now the pipeline engine) — its own
 comment says "verbatim client headers never pass through here, so there is
 no fidelity cost", which is precisely the gap. The H1→H2 bridge *is*
-protected: [`HeaderTranslator.validate_regular_fields/1`](../lib/alternera_proxy/proxy/streaming/bridge/header_translator.ex#L141)
+protected: [`HeaderTranslator.validate_regular_fields/1`](../lib/alternera/proxy/streaming/bridge/header_translator.ex#L141)
 rejects the same octets. So the exposure is the H1→H1 verbatim path only.
 
 **Why it matters.** A CR in a value is a response-splitting / header-
@@ -577,7 +577,7 @@ one-line difference and because emitting a version we do not implement is
 gratuitous: we speak HTTP/1.1 to the upstream regardless.
 
 **Suggested fix.** Normalise the version in
-[`upstream_request_line/4`](../lib/alternera_proxy/proxy/streaming/h1_pool_forwarder.ex#L2338),
+[`upstream_request_line/4`](../lib/alternera/proxy/streaming/h1_pool_forwarder.ex#L2338),
 which already rewrites absolute-form targets to origin-form and is the
 natural home. Low priority.
 
@@ -633,7 +633,7 @@ in `observations.quirks`, and that is the interesting part.
 The probed quirks from the baseline run:
 
 ```
-alternera_proxy  added=[X-Forwarded-For, X-Forwarded-Host, X-Forwarded-Proto]
+alternera  added=[X-Forwarded-For, X-Forwarded-Host, X-Forwarded-Proto]
                 removed=[X-Forwarded-For, X-Forwarded-Host]
 haproxy         added=[]  removed=[connection]
 nginx_proxy     added=[]  removed=[connection]   trashed=[Host]
@@ -652,7 +652,7 @@ haproxy strips the standard tokens from `Connection` (and the header
 entirely when only those remain). Neither proxy strips the
 connection-*named* hop header, so that part is not a difference.
 
-**Where:** [`@upstream_strip_request_headers`](../lib/alternera_proxy/proxy/streaming/h1_pool_forwarder.ex#L84)
+**Where:** [`@upstream_strip_request_headers`](../lib/alternera/proxy/streaming/h1_pool_forwarder.ex#L84)
 is `~w(proxy-authorization proxy-connection)` — `connection` and
 `keep-alive` are not in it.
 
@@ -672,7 +672,7 @@ look.
    socket `H1ConnectionPool` intends to reuse. The likely outcome is
    connection churn rather than corruption — `H1Connection` reads the
    response's keep-alive state
-   ([`response_head_keep_alive?/2`](../lib/alternera_proxy/proxy/streaming/h1_connection.ex#L1290))
+   ([`response_head_keep_alive?/2`](../lib/alternera/proxy/streaming/h1_connection.ex#L1290))
    and the pool drops a worker whose socket closed — so this is probably
    waste, not a bug. It has not been measured. Do that before deciding how
    much it matters.
@@ -763,7 +763,7 @@ the wire that we drop and the origin honours has a header-injection
 primitive; `Content-Length : n` in particular is read as a length by us and
 as a junk line by a strict hop, which is a request-boundary disagreement.
 
-**Where.** `lib/alternera_proxy/proxy/streaming/http1_head.ex`
+**Where.** `lib/alternera/proxy/streaming/http1_head.ex`
 (`parse_header_lines/1`, `header_lines/1`) and the front-door
 `parse_peeked_head/1`. The strict grammar already exists in
 `ReverseProxy.Ingress` (via `:erlang.decode_packet`); the forward door
@@ -788,7 +788,7 @@ second half of the fix is a policy change worth knowing about:
    row-by-row` → one `QUARANTINED poison row`, 88 recorded, no loop.
 2. **Retry is now bounded for every recording buffer.** A row that keeps
    failing with a "transient" error for longer than
-   `config :alternera_proxy, :recording_retry, max_age_ms:` (default 10
+   `config :alternera, :recording_retry, max_age_ms:` (default 10
    minutes) is quarantined on its next failure, under its own log line and
    telemetry (`:bulk_insert_retry_exhausted`, `:retry_exhausted_quarantined`).
    This is the backstop for the next exception the classifier does not
@@ -820,7 +820,7 @@ salvage path that exists for `:poison` (row-by-row insert, quarantine the
 bad row, land the rest) is exactly what should run here; it is skipped
 because the exception is client-side and has no `pg_code`.
 
-**Where.** `lib/alternera_proxy/proxy/recording_retry.ex` (`classify/1`,
+**Where.** `lib/alternera/proxy/recording_retry.ex` (`classify/1`,
 `salvage_row_by_row/5` with `exhausted?`, `max_age_ms/0`) and the
 `:retriable` branch of each buffer (`ExchangeBuffer`,
 `WebSocketMessageBuffer`, `WebSocketSessionBuffer`, `TestExecutionBuffer`).
@@ -830,12 +830,12 @@ exchange with the `\x85` header is simply not recorded.
 
 **Verify with:** run `trophy/06` on the forward suite and watch
 `logs/debug.log` — one "rejected … salvaging row-by-row" line and one
-"QUARANTINED" line, then silence. Unit: `test/alternera_proxy/proxy/recording_retry_test.exs`.
+"QUARANTINED" line, then silence. Unit: `test/alternera/proxy/recording_retry_test.exs`.
 
 ## F9 — `421` where RFC 9112 requires `400` — FIXED {#f9}
 
 **Fixed 2026-08-23.** A `valid_host_field?/1` guard in
-[`Ingress.route_by_host/3`](../lib/alternera_proxy/reverse_proxy/ingress.ex)
+[`Ingress.route_by_host/3`](../lib/alternera/reverse_proxy/ingress.ex)
 runs before `SiteCache.match/1`; `421` now means only what it should — a
 well-formed authority naming a site we do not serve. Measured on
 `http11probe-reverse`: **8 cases fixed, 0 new** (137/22/54 → 145/14/54).
@@ -872,7 +872,7 @@ authority" — and it is what the reverse listener correctly returns for a
 `Host` naming a site it does not serve (the feature 026 ingress contract).
 
 The mechanism is a missing distinction rather than a wrong constant.
-[`Ingress.route_by_host/3`](../lib/alternera_proxy/reverse_proxy/ingress.ex)
+[`Ingress.route_by_host/3`](../lib/alternera/reverse_proxy/ingress.ex)
 asks `SiteCache.match/1` and answers `421` on `:no_match` — and a head
 with no `Host`, an empty one, or one that never parsed all arrive at that
 branch as "a host that matches no site". A client error is being reported
@@ -994,7 +994,7 @@ Continue` reads it as the response — with a status line it cannot match,
 and a second response still on the wire.
 
 `maybe_handle_100_continue/2` in
-[`h1_pool_forwarder.ex`](../lib/alternera_proxy/proxy/streaming/h1_pool_forwarder.ex)
+[`h1_pool_forwarder.ex`](../lib/alternera/proxy/streaming/h1_pool_forwarder.ex)
 emits the interim on seeing the expectation and strips the header, without
 consulting the request version. The fix is one guard on `parsed.version`
 — and RFC 9110 says to ignore the expectation, so the `Expect` header
@@ -1147,7 +1147,7 @@ codec `prefix_settings_acked: n`, so the replayed prefix SETTINGS are
 applied but not ACKed twice. Re-measured the same way: the raw probe sees
 `SETTINGS, WINDOW_UPDATE, SETTINGS+ACK`; h2spec `generic` through the
 relay is **44 / 44** with the origin answering 114 requests. Pinned by
-`test/alternera_proxy/proxy/http2_handler_peek_handshake_test.exs` and the
+`test/alternera/proxy/http2_handler_peek_handshake_test.exs` and the
 "prefix SETTINGS … not ACKed again" case in `H2HolderCodecTest`. What the
 fix deliberately leaves for the suite to measure: plan §3.3.
 
@@ -1318,11 +1318,11 @@ the TLS leg, CONNECT-MITM inner H2).
 ## F16 — A malformed request is refused with `INTERNAL_ERROR`, not `PROTOCOL_ERROR` — FIXED {#f16}
 
 **Fixed 2026-08-23.** Three clauses in `h2_internal_error_for/1`
-([h2_holder_codec.ex](../lib/alternera_proxy/proxy/streaming/h2_holder_codec.ex))
+([h2_holder_codec.ex](../lib/alternera/proxy/streaming/h2_holder_codec.ex))
 map `{:malformed_request, _}`, `{:content_length_overflow, _, _}` and
 `{:content_length_underflow, _, _}` to `PROTOCOL_ERROR`. All eight cases are
 green — and now answer in 2–6 ms instead of scoring as h2spec's 3 s timeout.
-Regression tests: `test/alternera_proxy/proxy/streaming/h2_holder_codec_protocol_error_test.exs`.
+Regression tests: `test/alternera/proxy/streaming/h2_holder_codec_protocol_error_test.exs`.
 
 **Cases:** `http2/8.1.2.3/1` (empty `:path`), `/2` (no `:method`), `/4`
 (no `:path`), `/5`, `/6`, `/7` (duplicated `:method` / `:scheme` /
@@ -1345,13 +1345,13 @@ sequence: `[H2ToH1Translator] exchange failed …
 {:malformed_request, :missing_pseudo_header}` followed by
 `[H2HolderCodec] bridge exchange failed sid=1`.
 
-**Where.** [`HeaderTranslator.validate_request_pseudo/1`](../lib/alternera_proxy/proxy/streaming/bridge/header_translator.ex#L66)
+**Where.** [`HeaderTranslator.validate_request_pseudo/1`](../lib/alternera/proxy/streaming/bridge/header_translator.ex#L66)
 already rejects all eight shapes (required pseudo-headers, duplicates,
 a `:path` that is not origin-form), and the translator's request-body
 framing catches the content-length mismatch
 (`{:content_length_overflow, declared, sent}`). The refusal reaches the
 codec as `{:exchange_failed, reason}` and is mapped by
-[`h2_internal_error_for/1`](../lib/alternera_proxy/proxy/streaming/h2_holder_codec.ex#L3701),
+[`h2_internal_error_for/1`](../lib/alternera/proxy/streaming/h2_holder_codec.ex#L3701),
 which knows `:no_capacity` / `:goaway` / `:pool_full` and sends
 `INTERNAL_ERROR` for everything else. (Since 2026-10-16 an upstream
 failure before the head is answered 502 there instead of reset,
@@ -1422,7 +1422,7 @@ static-table match for name *and* value may use the indexed form, and
 `:authority` with an empty value is exactly what a client sends when it
 has no authority to give.
 
-**Where.** [`H2HpackCodecPair.decode/2`](../lib/alternera_proxy/proxy/streaming/h2_hpack_codec_pair.ex#L37)
+**Where.** [`H2HpackCodecPair.decode/2`](../lib/alternera/proxy/streaming/h2_hpack_codec_pair.ex#L37)
 returns `HPAX`'s list as-is. The encode side of the same module already
 coerces non-binary values because `HPAX.encode/3` raises on them — the
 decode side has the mirror-image gap.
@@ -1497,10 +1497,10 @@ All five report "expected DATA Frame (length:1) … got HEADERS Frame
 (length:89)": we send the response HEADERS and then nothing, and the case
 times out waiting for the single byte the window allows.
 
-**Where.** [`try_send_data_chunks/4`](../lib/alternera_proxy/proxy/streaming/h2_holder_codec.ex#L4817)
+**Where.** [`try_send_data_chunks/4`](../lib/alternera/proxy/streaming/h2_holder_codec.ex#L4817)
 sizes each chunk as `min(byte_size(bytes), max_frame_size)` and asks
 `H2FlowControl.consume_send/3` for exactly that many bytes;
-[`consume_send/3`](../lib/alternera_proxy/proxy/streaming/h2_flow_control.ex#L77)
+[`consume_send/3`](../lib/alternera/proxy/streaming/h2_flow_control.ex#L77)
 answers `{:error, :insufficient_window}` whenever either the stream or
 the connection window is smaller than the request, and the whole chunk is
 queued in `pending_send` until a WINDOW_UPDATE arrives.
@@ -1552,7 +1552,7 @@ frame's rules.
 `http2/5.3.1/2` (PRIORITY that depends on its own stream) — both expected
 `PROTOCOL_ERROR`, got the normal response / timeout.
 
-**Where.** [`H2FrameRouter.decode_frame/4`](../lib/alternera_proxy/proxy/streaming/h2_frame_router.ex#L431):
+**Where.** [`H2FrameRouter.decode_frame/4`](../lib/alternera/proxy/streaming/h2_frame_router.ex#L431):
 
 ```elixir
 # ── PRIORITY (deprecated by RFC 9113) — silently skip ────────────────────
@@ -1593,7 +1593,7 @@ PRIORITY). Expected `GOAWAY(PROTOCOL_ERROR)`; got timeout, timeout and
 — for `6.2/1` — a SETTINGS ACK, which shows the connection carried on
 as if nothing happened.
 
-**Where.** [`H2FrameRouter.parse_loop/2`](../lib/alternera_proxy/proxy/streaming/h2_frame_router.ex#L190):
+**Where.** [`H2FrameRouter.parse_loop/2`](../lib/alternera/proxy/streaming/h2_frame_router.ex#L190):
 `parse_one/2` returns `{:skip, rest}` for PRIORITY and unknown types, and
 `parse_loop` consumes them **before** `integrate/2` — the function that
 holds the in-flight header block and refuses anything that is not a
@@ -1643,13 +1643,13 @@ path sees it. All nine cases green at both doors.
 | `http2/8.1/1` | a second HEADERS frame without END_STREAM | §8.1 |
 
 **Where.** Two places. The bridge's
-[`validate_request_pseudo/1`](../lib/alternera_proxy/proxy/streaming/bridge/header_translator.ex#L66)
+[`validate_request_pseudo/1`](../lib/alternera/proxy/streaming/bridge/header_translator.ex#L66)
 checks presence of `:method`/`:path`, duplicates, the method token, the
 path form, the authority and forbidden octets — and nothing in the table
 above. Trailers go through `handle_inbound_trailers/4` with no validation
 at all, and a second HEADERS is treated as trailers whether or not it
 carries END_STREAM. And on the direct H2→H2 path
-([`do_open_holder_stream/8`](../lib/alternera_proxy/proxy/streaming/h2_holder_codec.ex#L3425))
+([`do_open_holder_stream/8`](../lib/alternera/proxy/streaming/h2_holder_codec.ex#L3425))
 only the forbidden-octet check runs; the comment there calls it "the
 missing parity guard" for CR/LF/NUL — the rest of the validator is still
 missing there, so `http2/8.1.2.3/2` (no `:method`) would be *forwarded*
@@ -1700,7 +1700,7 @@ WINDOW_UPDATE lands while the stream is still tracked we answer
 `RST_STREAM(FLOW_CONTROL_ERROR)`, the wrong code, and once the stream is
 released it is ignored, which is what h2spec saw).
 
-**Where.** [`H2HolderCodec`](../lib/alternera_proxy/proxy/streaming/h2_holder_codec.ex)
+**Where.** [`H2HolderCodec`](../lib/alternera/proxy/streaming/h2_holder_codec.ex)
 knows two things about a stream: whether it is in `state.streams`, and
 `highest_inbound_sid`. The DATA handler's fall-through is "DATA on an
 unknown stream — likely already RST'd. Drop."; the WINDOW_UPDATE handler
@@ -1762,7 +1762,7 @@ even-stream-id case is a client claiming server-initiated streams.
 haproxy, nginx and pound all accept it and normalise the head to CRLF.
 
 **This is almost certainly correct as it stands.**
-[`Http1Head.malformed_first_line?/1`](../lib/alternera_proxy/proxy/streaming/http1_head.ex)
+[`Http1Head.malformed_first_line?/1`](../lib/alternera/proxy/streaming/http1_head.ex)
 refuses bare-LF heads deliberately, and its moduledoc explains why: the
 whole stack splits heads on `\r\n\r\n`, so an LF-only head would otherwise
 never complete and the client would wait out the full head deadline for a
@@ -1861,7 +1861,7 @@ CONNECT handling.
 **Decided 2026-08-24 (operator call): leave it unenforced, waive
 `http2/5.1.2/1` at BOTH doors, and expect to revisit.** The waiver lives in
 `@waived_cases` in
-[`Conformance.H2specRunner`](../lib/alternera_proxy/conformance/h2spec_runner.ex)
+[`Conformance.H2specRunner`](../lib/alternera/conformance/h2spec_runner.ex)
 and the reasoning is repeated at the code site that would implement it
 (the note above `open_upstream_stream/4` in `H2HolderCodec`).
 
@@ -1932,7 +1932,7 @@ case should not be read as one.
 * **Unit pins:** `test/support/h2_test_client.ex` drives `H2HolderCodec`
   over a loopback pair with hand-built frames — the place for a test per
   finding. Existing files to extend:
-  `test/alternera_proxy/proxy/streaming/h2_frame_router_test.exs` (F20,
+  `test/alternera/proxy/streaming/h2_frame_router_test.exs` (F20,
   F21), `h2_hpack_codec_pair_test.exs` (F17, F18),
   `h2_flow_control_test.exs` (F19), `h2_holder_codec_test.exs` and
   `h2_holder_codec_dispatch_test.exs` (F16, F22, F23),
@@ -1997,15 +1997,15 @@ Connection: close
 ```
 
 **Where.**
-[`ProxyHelpers.send_error_response/5`](../lib/alternera_proxy/proxy/proxy_helpers.ex#L206)
+[`ProxyHelpers.send_error_response/5`](../lib/alternera/proxy/proxy_helpers.ex#L206)
 hardcodes `Connection: keep-alive` on **every** error it emits, in both
 branches. Two forward-door callers then close the socket the very next line —
-[`http_proxy_server.ex:1560`](../lib/alternera_proxy/proxy/http_proxy_server.ex#L1560)
+[`http_proxy_server.ex:1560`](../lib/alternera/proxy/http_proxy_server.ex#L1560)
 (`{:error, :malformed_head}`) and
-[`:1964`](../lib/alternera_proxy/proxy/http_proxy_server.ex#L1964) (the generic
+[`:1964`](../lib/alternera/proxy/http_proxy_server.ex#L1964) (the generic
 parse-failure `400`) — as does the `431` head-bomb path beside them.
 `ReverseProxy.Ingress` sends `Connection: close` for the same class of failure
-([ingress.ex:643](../lib/alternera_proxy/reverse_proxy/ingress.ex#L643)).
+([ingress.ex:643](../lib/alternera/reverse_proxy/ingress.ex#L643)).
 
 RFC 9112 §9.6: a server that responds to a request it could not parse **ought
 to** close, because it cannot reliably locate the next message boundary — and
@@ -2347,7 +2347,7 @@ first, because the reverse door answers a GOAWAY — it does not.
 
 | door | what happens | h2spec sees |
 |---|---|---|
-| reverse (`:8443`, TLS + ALPN `h2`) | ALPN already declared HTTP/2, so `Ingress.read_h2_preface/1` fails and closes having sent **zero bytes** ([ingress.ex:108](../lib/alternera_proxy/reverse_proxy/ingress.ex#L108)) | "Connection closed" → **pass** |
+| reverse (`:8443`, TLS + ALPN `h2`) | ALPN already declared HTTP/2, so `Ingress.read_h2_preface/1` fails and closes having sent **zero bytes** ([ingress.ex:108](../lib/alternera/reverse_proxy/ingress.ex#L108)) | "Connection closed" → **pass** |
 | forward (`:8888`, plain h2c) | no preface, so `identify_protocol/1` correctly falls through to `:http1`, which answers **`400 Bad Request`** and closes | 71 bytes it parses as a frame header, then EOF → `unexpected EOF` → **fail** |
 
 On plain h2c the preface **is** the protocol detection:
@@ -2360,7 +2360,7 @@ and answering a malformed request head with `400` is precisely what
 
 **Decision (2026-08-24): waived, not fixed and not left red.** It is
 `@waived_cases` in
-[`H2specRunner`](../lib/alternera_proxy/conformance/h2spec_runner.ex), which
+[`H2specRunner`](../lib/alternera/conformance/h2spec_runner.ex), which
 turns it into a `skip` carrying this reason — so the suite keeps all 147 cases
 and stays comparable with the reverse baseline, the reason travels in the
 report, and the run status stops presenting a settled decision as a
@@ -2396,7 +2396,7 @@ the certificate checks that DO carry information stay visible.
 **What actually happens (reproduced 2026-08-24):**
 
 * The anchor written to the work dir and the certificate `:8888` serves are
-  byte-identical — SHA-256 `14AA30BA…D8D15A3`, `CN=localhost, O=AlterneraProxy`,
+  byte-identical — SHA-256 `14AA30BA…D8D15A3`, `CN=localhost, O=Alternera`,
   self-signed, `CA:FALSE`, one certificate on the wire.
 * Host `openssl verify -CAfile anchor.pem served.pem` → `OK`.
 * Inside the scanner's container, with testssl's own environment
@@ -2616,7 +2616,7 @@ $ ls /app/conformance/vendor/http-garden/tools   # empty — mtime 05:20, the ru
 
 The standalone echo container is unaffected because `with_echo/4` builds
 its `-v` through `Conformance.docker_mount_path/1`, which rewrites `/app/…`
-via `HOST_PROJECT_DIR` (`/home/deploy/alternera_proxy` in this container).
+via `HOST_PROJECT_DIR` (`/home/deploy/alternera` in this container).
 The compose path is simply missing the same translation — which is also
 why OUR side of the run looked healthy: we reached the echo container, the
 references could not reach theirs.
@@ -2624,7 +2624,7 @@ references could not reach theirs.
 **Confirmed by exclusion, 2026-08-25:** the same three services started
 from the HOST checkout answer `200` immediately (`haproxy` 172.19.0.2,
 `nginx_proxy`, `pound`), with the bind resolving to
-`/home/deploy/alternera_proxy/conformance/vendor/http-garden/tools`. The
+`/home/deploy/alternera/conformance/vendor/http-garden/tools`. The
 images and the configuration are fine; the project directory is the only
 difference between a valid run and this one.
 
@@ -2914,7 +2914,7 @@ produced. The last round of the RSA walk offers only what OTP cannot use
 (brainpool ECDSA, Ed25519/Ed448, RSA-PSS-PSS) plus `RSA+SHA224`,
 `RSA+SHA1`, `RSA+MD5` — and the server signed that one with
 **`rsa_pkcs1_sha1`**. Reproduced away from testssl with a hand-built
-ClientHello (`AlterneraProxy.RawTlsHello` in test/support): offer that same
+ClientHello (`Alternera.RawTlsHello` in test/support): offer that same
 set → SHA-1 signature; offer a modern set → SHA-512.
 
 **Why**, and why the option looked inert: `ssl_handshake:do_select_hashsign/3`
@@ -3065,7 +3065,7 @@ client that still sends one ahead of its first request).
 
 **Found 2026-08-29,** same sweep. `http-garden-reverse` recorded **0 / 53
 passed, 51 failed (+51 new)** — and every one of the 51 is `[poisoned]`,
-the driver having logged `CANARY FAILED: alternera_proxy` from case 1
+the driver having logged `CANARY FAILED: alternera` from case 1
 onward. Our canary never round-tripped once in seven minutes: we had no
 working backend for the whole run.
 
@@ -3161,9 +3161,9 @@ frame that breaks the count is withheld — bytes past the length, or an
 stream is reset with `PROTOCOL_ERROR`, an upstream stream still sending is
 reset too, and the row records `upstream_aborted / upstream_protocol_error`.
 The bridge's terms now classify to the same pair. Regression tests:
-`test/alternera_proxy/proxy/streaming/h2_holder_codec_content_length_test.exs`
+`test/alternera/proxy/streaming/h2_holder_codec_content_length_test.exs`
 and the two content-length cases in
-`test/alternera_proxy/proxy/streaming/bridge/h1_to_h2_bridge_termination_test.exs`.
+`test/alternera/proxy/streaming/bridge/h1_to_h2_bridge_termination_test.exs`.
 
 **The request direction had the same hole.** Only `H2ToH1Translator`
 counted requests, so an HTTP/2 request bridged to HTTP/1.1 was refused
@@ -3236,9 +3236,9 @@ the `Transfer-Encoding` line. Trailers are dropped from the wire, which
 `Connection` and framing that were sent.
 
 Regression tests: the "HTTP/1.0 client, chunked upstream (F38)" cases in
-`test/alternera_proxy/proxy/streaming/h1_pool_forwarder_test.exs`, and
+`test/alternera/proxy/streaming/h1_pool_forwarder_test.exs`, and
 "an HTTP/1.0 client over the hold gets it untouched, close-delimited" in
-`test/alternera_proxy/proxy/streaming/h1_response_body_transform_test.exs`.
+`test/alternera/proxy/streaming/h1_response_body_transform_test.exs`.
 The B-26 system test asserts the over-the-hold case end to end.
 
 ---

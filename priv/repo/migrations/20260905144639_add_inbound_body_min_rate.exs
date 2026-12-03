@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddInboundBodyMinRate do
+defmodule Alternera.Repo.Migrations.AddInboundBodyMinRate do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

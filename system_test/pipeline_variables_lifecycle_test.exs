@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.PipelineVariablesLifecycleTest do
+defmodule Alternera.SystemTest.PipelineVariablesLifecycleTest do
   @moduledoc """
   Tenant variables over their life, and where each kind may go (spec 047,
   T035: V-8, V-9, V-10, V-20, V-22, FR-026, FR-028), in every door ×
@@ -35,16 +35,16 @@ defmodule AlterneraProxy.SystemTest.PipelineVariablesLifecycleTest do
   Run with: ./system_test/run_system_test.sh system_test/pipeline_variables_lifecycle_test.exs
   """
 
-  alias AlterneraProxy.SystemTest.PipelineMatrix
+  alias Alternera.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1])
 
-  alias AlterneraProxy.SystemTest.PipelineClient
-  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias AlterneraProxy.SystemTest.PipelineUpstream
-  alias AlterneraProxy.SystemTest.SecretVars
+  alias Alternera.SystemTest.PipelineClient
+  alias Alternera.SystemTest.PipelineScenarioHelper, as: H
+  alias Alternera.SystemTest.PipelineUpstream
+  alias Alternera.SystemTest.SecretVars
 
   @moduletag :system_test
 

@@ -1,11 +1,11 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/websocket_echo_server.ex")
 Code.require_file("system_test/support/websocket_client.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.StreamingWebsocketSessionHttpTest do
+defmodule Alternera.SystemTest.StreamingWebsocketSessionHttpTest do
   @moduledoc """
   Spec § 021-implement-a-byte FR-019g/h/i/l + Acceptance Scenario 1b.
 
@@ -34,9 +34,9 @@ defmodule AlterneraProxy.SystemTest.StreamingWebsocketSessionHttpTest do
   @moduletag :system_test
   @moduletag :streaming
 
-  alias AlterneraProxy.SystemTest.SystemTestHelper
-  alias AlterneraProxy.SystemTest.WebSocketClient
-  alias AlterneraProxy.SystemTest.WebSocketEchoServer
+  alias Alternera.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.WebSocketClient
+  alias Alternera.SystemTest.WebSocketEchoServer
 
   @client_ip {127, 0, 0, 3}
 

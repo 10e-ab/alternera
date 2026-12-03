@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.ObservatoryPerformanceMetrics do
+defmodule Alternera.Repo.Migrations.ObservatoryPerformanceMetrics do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

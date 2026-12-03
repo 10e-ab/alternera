@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddRewrittenBodiesToHttpExchanges do
+defmodule Alternera.Repo.Migrations.AddRewrittenBodiesToHttpExchanges do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

@@ -1,0 +1,424 @@
+<Layouts.app
+  flash={@flash}
+  current_scope={@current_scope}
+  current_user={@current_user}
+  user_tenants={@user_tenants}
+  default_tenant_id={@default_tenant_id}
+  static_changed?={@static_changed?}
+  current_uri={@current_uri}
+  active_section={:search}
+  navbar_memory={@memory_usage}
+  navbar_hibernating={@woke_from_hibernation}
+  persistent_notifications={@persistent_notifications}
+>
+  <div phx-hook="PageVisibility" id="page-visibility"></div>
+  <div
+    phx-hook="Download"
+    id="search-download-hook"
+  >
+    <div class="mb-4">
+      <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
+        Search History <.help_link topic={:search} />
+      </h1>
+      <%!-- One guide link per type, matching the literal the coverage test
+            expects for each tab of the strip below. --%>
+      <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
+        {@target.subtitle()}
+        <.help_link :if={@search_type == "http"} topic={:search_http} />
+        <.help_link :if={@search_type == "websocket_sessions"} topic={:search_websocket_sessions} />
+        <.help_link :if={@search_type == "websocket_messages"} topic={:search_websocket_messages} />
+        <.help_link
+          :if={@search_type == "inbound_connections"}
+          topic={:search_inbound_connections}
+        />
+        <.help_link
+          :if={@search_type == "outbound_connections"}
+          topic={:search_outbound_connections}
+        />
+        <.help_link :if={@search_type == "ssl_errors"} topic={:search_ssl_errors} />
+        <.help_link
+          :if={@search_type == "pipeline_executions"}
+          topic={:search_pipeline_executions}
+        />
+      </p>
+    </div>
+
+    <%!-- Traffic type strip. Literal tabs on purpose: the user-guide coverage
+          test reads them from this template. Adding a type is one line here
+          plus its target module and an entry in Targets' @targets list. --%>
+    <div
+      data-palette-section="Navigation"
+      class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-4 px-6"
+    >
+      <.alternera_tabs
+        id="search-type-tabs"
+        nav_label="Traffic type"
+        active={@search_type}
+        on_change="switch_search_type"
+        class="border-none mb-0"
+      >
+        <:tab id="http" label="HTTP" />
+        <:tab id="websocket_sessions" label="WebSocket Sessions" />
+        <:tab id="websocket_messages" label="WebSocket Messages" />
+        <:tab id="inbound_connections" label="Inbound Connections" />
+        <:tab id="outbound_connections" label="Outbound Connections" />
+        <:tab id="ssl_errors" label="SSL Errors" />
+        <:tab id="pipeline_executions" label="Pipeline Executions" />
+      </.alternera_tabs>
+    </div>
+
+    <%!-- Timeline Chart --%>
+    <.timeline_chart
+      id="timeline-chart"
+      collapsed={@timeline_collapsed}
+      loading={@timeline_loading}
+      has_data={@timeline_has_data}
+      resolution={@timeline_resolution}
+      bucket_duration={@timeline_bucket_duration}
+      graph={@timeline_graph}
+      can_unzoom={@zoom_history != []}
+      graph_types={@target.timeline_graphs()}
+      outside_note={timeline_outside_note(@timeline_graph, @timeline_outside)}
+    />
+
+    <%!-- Conditional render based on search mode --%>
+    <%= if @search_mode == "simple" do %>
+      <.live_component
+        module={AlterneraWeb.Search.SimpleSearchTab}
+        id="simple-search-tab"
+        target={@target}
+        filters={@filters}
+        active_filter_count={@active_filter_count}
+        search_filters_collapsed={@search_filters_collapsed}
+        timezone={@timezone}
+        displayed_count={@displayed_count}
+        total_count={@total_count}
+        timeline_loading={@timeline_loading}
+        search_loading={@search_loading}
+        chunked_search_active={@chunked_search_active and not @whole_set_sort_active}
+        rows_scanned={
+          rows_scanned_estimate(%{
+            search_loading: @search_loading,
+            rows_scanned: @rows_scanned,
+            next_chunk_upper: @next_chunk_upper,
+            current_chunk_size: @current_chunk_size
+          })
+        }
+        accumulated_count={@accumulated_count}
+        scan_complete={@scan_complete}
+        search_elapsed_ms={@search_elapsed_ms}
+        timeline_elapsed_ms={@timeline_elapsed_ms}
+        timeline_pending={@timeline_pending_request != nil}
+        filter_errors={@filter_errors}
+      />
+    <% else %>
+      <.live_component
+        module={AlterneraWeb.Search.AdvancedSearchTab}
+        id="advanced-search-tab"
+        target={@target}
+        query_structure={@query_structure}
+        filters={@filters}
+        search_filters_collapsed={@search_filters_collapsed}
+        timezone={@timezone}
+        displayed_count={@displayed_count}
+        total_count={@total_count}
+        timeline_loading={@timeline_loading}
+        search_loading={@search_loading}
+        current_saved_search={@current_saved_search}
+        query_modified={@query_modified}
+        table_layout={@table_layout}
+        saved_searches={Enum.filter(@saved_searches, &(&1.search_type == @search_type))}
+        show_save_dialog={@show_save_dialog}
+        show_load_dialog={@show_load_dialog}
+        save_form={@save_form}
+        current_user={@current_user}
+        current_tenant_id={@current_tenant_id}
+        chunked_search_active={@chunked_search_active and not @whole_set_sort_active}
+        rows_scanned={
+          rows_scanned_estimate(%{
+            search_loading: @search_loading,
+            rows_scanned: @rows_scanned,
+            next_chunk_upper: @next_chunk_upper,
+            current_chunk_size: @current_chunk_size
+          })
+        }
+        accumulated_count={@accumulated_count}
+        scan_complete={@scan_complete}
+        search_elapsed_ms={@search_elapsed_ms}
+        timeline_elapsed_ms={@timeline_elapsed_ms}
+        timeline_pending={@timeline_pending_request != nil}
+        filter_errors={@filter_errors}
+      />
+    <% end %>
+
+    <%!-- View Mode Toggle & Organize By (tree mode) --%>
+    <div class="flex items-center justify-between mb-3" data-palette-section="View">
+      <%!-- Group-by key selector (tree view only) --%>
+      <div :if={@view_mode == :tree} class="flex items-center gap-2 flex-wrap">
+        <span class="text-sm text-gray-500 dark:text-gray-300">Organize by:</span>
+        <div id="search-group-by-keys" phx-hook="SortableGroupBy" class="flex items-center gap-2">
+          <div
+            :for={key <- @tree_group_keys}
+            class={[
+              "group-key-pill inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-full bg-blue-600 text-white",
+              length(@tree_group_keys) > 1 && "drag-handle cursor-grab"
+            ]}
+          >
+            <.icon
+              :if={length(@tree_group_keys) > 1}
+              name="hero-bars-2"
+              class="w-3 h-3 opacity-60"
+            />
+            {key}
+            <button
+              type="button"
+              id={"search-remove-group-key-#{key}"}
+              phx-click="remove_group_key"
+              phx-value-key={key}
+              class="hover:bg-blue-800 rounded-full p-0.5 cursor-pointer"
+              title={"Remove grouping by #{key}"}
+            >
+              <.icon name="hero-x-mark" class="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+        <% unused_keys =
+          Enum.reject(@target.tree_dimensions(), fn k -> k in @tree_group_keys end) %>
+        <%= if unused_keys != [] do %>
+          <form id="search-add-group-key-form" phx-change="add_group_key" class="inline">
+            <select
+              name="key"
+              aria-label="Add a grouping level"
+              class="alternera-input-xs"
+            >
+              <option value="">+ Add level</option>
+              <option :for={key <- unused_keys} value={key}>{key}</option>
+            </select>
+          </form>
+        <% end %>
+        <form
+          id="search-tree-sort-form"
+          phx-change="set_tree_sort"
+          class="inline-flex items-center gap-1.5 ml-2"
+        >
+          <span class="text-xs text-gray-500 dark:text-gray-300">Sort page by:</span>
+          <select
+            name="sort"
+            aria-label="Sort page by"
+            class="alternera-input-xs"
+          >
+            <option
+              :for={{sort, label} <- @target.tree_sorts()}
+              value={sort}
+              selected={@tree_sort == sort}
+            >
+              {label}
+            </option>
+          </select>
+          <button
+            type="button"
+            id="search-tree-sort-dir"
+            phx-click="toggle_tree_sort_dir"
+            title={
+              if @tree_sort_dir == :asc,
+                do: "Ascending — click for descending",
+                else: "Descending — click for ascending"
+            }
+            class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+          >
+            <.icon
+              name={
+                if(@tree_sort_dir == :asc, do: "hero-bars-arrow-up", else: "hero-bars-arrow-down")
+              }
+              class="w-3.5 h-3.5"
+            />
+          </button>
+        </form>
+        <%!-- Keyboard-reachable counterpart to Alt-clicking a chevron. Hidden
+             when nothing is expanded so it never offers a no-op. --%>
+        <button
+          :if={MapSet.size(@tree_expanded) > 0}
+          type="button"
+          id="search-tree-collapse-all"
+          phx-click="collapse_all_tree_nodes"
+          title="Collapse every group in the tree"
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs gap-1"
+        >
+          <.icon name="hero-chevron-double-up" class="w-3.5 h-3.5" /> Collapse all
+        </button>
+      </div>
+      <%!-- Table view: the Columns button, where the tree has its grouping. --%>
+      <div :if={@view_mode != :tree} class="flex items-center gap-2">
+        <.columns_button
+          :if={TableLayouts.available?(@target)}
+          table_layout={@table_layout}
+          modified={@table_layout_modified}
+        />
+        <.save_columns_button
+          :if={TableLayouts.available?(@target) and @table_layout_modified}
+          table_layout={@table_layout}
+          current_user={@current_user}
+        />
+      </div>
+
+      <div class="flex items-center gap-2">
+        <.view_toggle
+          mode={@view_mode}
+          tree_mode={:tree}
+          event="set_view_mode"
+          id_prefix="search-view-toggle"
+        />
+      </div>
+    </div>
+
+    <%!-- Tree view --%>
+    <%!-- data-collapsed-groups drives detail sub-group visibility via CSS,
+          same as on the table container below --%>
+    <div
+      :if={@view_mode == :tree}
+      id="search-tree-view"
+      data-palette-section="Tree View"
+      phx-hook="CollapseLabelContainer"
+      data-collapsed-groups={Enum.join(@details_collapsed_groups, " ")}
+    >
+      <div id="search-tree" phx-hook="TreeRecursiveToggle" class="space-y-1">
+        <%= if @tree_nodes == [] do %>
+          <.alternera_empty_state
+            variant="card"
+            icon="hero-magnifying-glass"
+            message={@error_message || @target.empty_message()}
+            description="Run a search to populate the tree view."
+          />
+        <% else %>
+          <.search_tree_nodes
+            target={@target}
+            entries={
+              tree_entries(
+                @tree_nodes,
+                @tree_expanded,
+                @tree_expanded_exchanges,
+                @tree_exchange_details,
+                @current_uri
+              )
+            }
+            depth={0}
+            timezone={@timezone}
+            masking_enabled={@masking_enabled}
+            peek={if(@masking_permitted, do: %{target: nil, values: @peeked})}
+            mask_headers={@mask_headers}
+            mask_query_params={@mask_query_params}
+            tenant_id={@current_tenant_id}
+            recording_mode={@recording_mode}
+            probes_enabled={@probes_enabled}
+            can_create_test={@can_create_test}
+            can_create_pipeline={@can_create_pipeline}
+            operator={@operator}
+            search_mode={@search_mode}
+          />
+        <% end %>
+      </div>
+
+      <%!-- Pagination Controls (tree pages at 1000/page) --%>
+      <.alternera_pagination
+        current_page={@current_page}
+        has_next_page={@has_more_pages}
+        displayed_count={@displayed_count}
+        prev_event="prev_page"
+        next_event="next_page"
+      />
+    </div>
+
+    <%!-- Table component. data-collapsed-groups drives group visibility in
+          expanded rows via CSS (see the target's row details component);
+          it must sit outside the stream. --%>
+    <div
+      :if={@view_mode == :table}
+      id="search-table-view"
+      data-palette-section="Tables"
+      data-palette-table
+      phx-hook="CollapseLabelContainer"
+      data-collapsed-groups={Enum.join(@details_collapsed_groups, " ")}
+    >
+      <.target_component
+        target={@target}
+        fun={:results_table}
+        stream={@streams.search_results}
+        timezone={@timezone}
+        displayed_count={@displayed_count}
+        empty_message={@error_message || @target.empty_message()}
+        search_mode={@search_mode}
+        recording_mode={@recording_mode}
+        masking_enabled={@masking_enabled}
+        peek={if(@masking_permitted, do: %{target: nil, values: @peeked})}
+        mask_headers={@mask_headers}
+        mask_query_params={@mask_query_params}
+        tenant_id={@current_tenant_id}
+        probes_enabled={@probes_enabled}
+        can_create_test={@can_create_test}
+        can_create_pipeline={@can_create_pipeline}
+        operator={@operator}
+        sort_field={@sort_field}
+        sort_direction={@sort_direction}
+        sort_restricted={@sort_restricted}
+        expanded_rows={@expanded_rows}
+        return_to={@current_uri}
+        table_layout={TableLayouts.layout_json(@target, @table_columns, @table_fit, @table_fill)}
+        column_widths_event={TableLayouts.available?(@target) && TableLayouts.widths_event()}
+      />
+
+      <%!-- Pagination Controls --%>
+      <.alternera_pagination
+        current_page={@current_page}
+        has_next_page={@has_more_pages}
+        displayed_count={@displayed_count}
+        prev_event="prev_page"
+        next_event="next_page"
+      />
+    </div>
+
+    <.columns_modal
+      :if={@show_columns_modal}
+      table_layouts={@table_layouts}
+      table_layout={@table_layout}
+      default_id={@table_layout_default_id}
+      modified={@table_layout_modified}
+      columns={TableLayouts.dialog_columns(@target, @table_columns, @table_builtin_shown)}
+      save_as={@columns_modal_save_as}
+      fit={@table_fit}
+      fill_key={TableLayouts.fill_key(@target, @table_columns, @table_fill, @table_builtin_shown)}
+      current_user={@current_user}
+      form={@table_layout_form}
+    />
+
+    <%!-- Pipeline executions modal: it keeps what it shows and follows
+          `pipeline_executions` in the URL (spec 066). --%>
+    <.live_component
+      module={AlterneraWeb.Components.PipelineExecutionsModal}
+      id="search-pipeline-executions-modal"
+      param={@url_params["pipeline_executions"]}
+      current_user={@current_user}
+      tenant_id={@current_tenant_id}
+      timezone={@timezone}
+      return_to={@current_uri}
+      relocate
+    />
+
+    <%!-- Save as pipeline test: the owner dialog, when several pipelines
+          ran on the exchange (SavePipelineTest). --%>
+    <SavePipelineTest.owner_choice_modal choice={@pipeline_test_owner_choice} />
+
+    <%!-- Replay modal, the page's while the Workbench is off --%>
+    <.live_component
+      :if={not Workbench.enabled?()}
+      module={AlterneraWeb.Components.ReplayModal}
+      id="search-replay-modal"
+      current_user={@current_user}
+      tenant_admin={@can_create_pipeline}
+      tenant_id={@current_tenant_id}
+      masking_enabled={@masking_enabled}
+      masking_permitted={@masking_permitted}
+      mask_headers={@mask_headers}
+      mask_query_params={@mask_query_params}
+    />
+  </div>
+</Layouts.app>

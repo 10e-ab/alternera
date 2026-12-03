@@ -6,11 +6,12 @@ summary: Sign in, point a client at the proxy, watch the first exchange arrive, 
 verified: "0.1.0"
 ---
 
-Alternera Proxy sits between your client and the services it talks to. It
-records every request and response, lets you inspect them live, and can
-rewrite, mock or replay traffic with pipelines and tests. This page signs
-you in, gets one request through the proxy and onto the monitor, shows how
-the application is laid out, and ends with the pages to read next.
+Alternera is an API and integration platform built around a proxy that sits
+between your client and the services it talks to. It records every request
+and response, lets you inspect them live, and can rewrite, mock or replay
+traffic with pipelines and tests. This page signs you in, gets one request
+through the proxy and onto the monitor, shows how the application is laid
+out, and ends with the pages to read next.
 
 ## What you need
 
@@ -46,7 +47,7 @@ account each further attempt waits longer, doubling up to 5 minutes; an
 address that fails 20 times in 15 minutes is refused for 15 minutes. The
 page then says "Too many sign-in attempts" without checking the password.
 Resetting the admin password from the console clears the wait. An
-installation that limits sign-in attempts in front of Alternera Proxy can
+installation that limits sign-in attempts in front of Alternera can
 switch this off with `SIGN_IN_THROTTLE_ENABLED=false`.
 
 ### Resetting the admin password
@@ -56,10 +57,10 @@ sign-in page names the command:
 
 ```bash
 # source checkout — safe while the server runs
-mix alternera_proxy.reset_admin_password
+mix alternera.reset_admin_password
 
 # compiled release
-bin/alternera_proxy rpc "AlterneraProxy.Admin.reset_admin_password()"
+bin/alternera_server rpc "Alternera.Admin.reset_admin_password()"
 ```
 
 It prints a fresh random password once, ends every session of the
@@ -82,7 +83,7 @@ and records both as one **exchange**. Open the monitor with the
 ```mermaid
 sequenceDiagram
     participant C as Client
-    participant P as Alternera Proxy
+    participant P as Alternera
     participant U as Upstream
     C->>P: GET http://www.example.com/
     P->>U: GET /

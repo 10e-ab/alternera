@@ -1,11 +1,11 @@
-defmodule AlterneraProxy.Integration.RateLimiting.PassthroughStatsDisplayIntegrationTest do
-  use AlterneraProxyWeb.ConnCase, async: false
+defmodule Alternera.Integration.RateLimiting.PassthroughStatsDisplayIntegrationTest do
+  use AlterneraWeb.ConnCase, async: false
 
   import Phoenix.LiveViewTest
-  import AlterneraProxy.TestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.Accounts.UserTenantMembership
-  alias AlterneraProxy.Proxy.PassthroughStatsCollector
+  alias Alternera.Accounts.UserTenantMembership
+  alias Alternera.Proxy.PassthroughStatsCollector
 
   setup do
     tenant =

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Proxy.CertificateErrorHandshakeTest do
+defmodule Alternera.Proxy.CertificateErrorHandshakeTest do
   @moduledoc """
   `classify_ssl_error/1` attributes `certificate_unknown` and `bad_record_mac`
   by reading OTP's free-text alert description. The unit tests pin that text
@@ -16,7 +16,7 @@ defmodule AlterneraProxy.Proxy.CertificateErrorHandshakeTest do
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Proxy.CertificateError
+  alias Alternera.Proxy.CertificateError
 
   # Record content types (RFC 8446 §5.1) and alert descriptions (§6).
   @alert 21

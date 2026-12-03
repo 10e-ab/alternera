@@ -20,7 +20,7 @@ defmodule AlterneraPluginCamel.MixProject do
   # pipeline calls them.
   def application do
     [
-      mod: {AlterneraProxy.Plugins.Camel.Application, []},
+      mod: {Alternera.Plugins.Camel.Application, []},
       extra_applications: [:logger]
     ]
   end

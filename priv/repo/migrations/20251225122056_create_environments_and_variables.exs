@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.CreateEnvironmentsAndVariables do
+defmodule Alternera.Repo.Migrations.CreateEnvironmentsAndVariables do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

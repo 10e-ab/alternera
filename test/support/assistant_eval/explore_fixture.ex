@@ -1,7 +1,7 @@
-defmodule AlterneraProxy.AssistantEval.ExploreFixture do
+defmodule Alternera.AssistantEval.ExploreFixture do
   @moduledoc """
   The tenant the assistant eval's `explore` tasks ask about
-  (`AlterneraProxy.AssistantEval.Tasks`): a shop of about a hundred pipelines,
+  (`Alternera.AssistantEval.Tasks`): a shop of about a hundred pipelines,
   large enough that reading every pipeline one at a time costs a model
   real time, with the relations an agent has to find across them, some
   only inside a Script's Lua, where `list_pipelines`' summary of a step
@@ -28,11 +28,11 @@ defmodule AlterneraProxy.AssistantEval.ExploreFixture do
 
   use Boundary, top_level?: true, check: [in: false, out: false]
 
-  import AlterneraProxy.AssistantEval, only: [pipeline!: 3, pipeline: 2]
+  import Alternera.AssistantEval, only: [pipeline!: 3, pipeline: 2]
 
-  alias AlterneraProxy.TestHelpers
-  alias AlterneraProxy.Testing.PipelineTestDraft
-  alias AlterneraProxy.Testing.Variable
+  alias Alternera.TestHelpers
+  alias Alternera.Testing.PipelineTestDraft
+  alias Alternera.Testing.Variable
 
   # Each written whole, as the stored pipeline reads back (a private
   # pipeline saved without an Implementation gets the Upstream one): a
@@ -533,7 +533,7 @@ defmodule AlterneraProxy.AssistantEval.ExploreFixture do
   # pipelines made so far.
   defp names(ctx) do
     ctx
-    |> AlterneraProxy.AssistantEval.pipelines()
+    |> Alternera.AssistantEval.pipelines()
     |> Map.new(&{&1.name, to_string(&1.id)})
   end
 

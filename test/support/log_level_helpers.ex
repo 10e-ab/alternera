@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.LogLevelHelpers do
+defmodule Alternera.LogLevelHelpers do
   @moduledoc """
   Raises one module's log level for the length of a test, safely from async
   files.

@@ -1,0 +1,792 @@
+<%!-- data-loading marks the window between a filter change and the reload
+     that answers it. The Refresh icon already shows it, but that control is
+     rendered twice (collapsed header, expanded panel) with only one present
+     at a time, and the page is full of `delayed-spinner` elements that carry
+     `animate-spin` permanently and are revealed by CSS — so the spinner is
+     not addressable on its own. --%>
+<div id="http-tab" data-loading={@loading && "true"} class="space-y-6">
+  <%!-- Statistics Panel --%>
+  <.statistics_panel
+    id="http_stats"
+    title="HTTP Statistics"
+    subtitle="Exchanges in the selected time range and filters"
+    collapsed={@stats_collapsed}
+    loading={@http_stats_loading}
+    grid_cols="4"
+    class="mb-6"
+  >
+    <%!-- Read from the database with each list load but a page turn, and
+         re-read on the parent's stats tick (every 30s at most); live rows do
+         not change them. A read runs in a task: the cards keep what they
+         show, dimmed, until it lands. @http_stats is nil before the first
+         read lands and when the last one failed, and the helpers then
+         answer "-". --%>
+    <:stat>
+      <.alternera_stat_card
+        id="http-stat-requests"
+        label="Requests"
+        {HttpTabStatistics.requests_card(@http_stats, @http_stats_cap_limit)}
+      />
+    </:stat>
+    <:stat>
+      <.alternera_stat_card
+        id="http-stat-errors"
+        label="Errors"
+        {HttpTabStatistics.errors_card(@http_stats)}
+      />
+    </:stat>
+    <:stat>
+      <.alternera_stat_card
+        id="http-stat-avg-response"
+        label="Avg response"
+        value={HttpTabStatistics.avg_response(@http_stats)}
+        unit="time to complete"
+      />
+    </:stat>
+    <:stat>
+      <.alternera_stat_card
+        id="http-stat-data"
+        label="Data transferred"
+        value={HttpTabStatistics.data_transferred(@http_stats)}
+        unit="request + response bodies"
+      />
+    </:stat>
+    <:alerts>
+      <.callout
+        :if={@rate_limit_stats.http_mode == :passthrough}
+        kind={:warning}
+        icon="hero-shield-exclamation"
+      >
+        <strong>HTTP rate limit exceeded</strong>
+        - Recording paused, traffic still proxied.
+        <%= if map_size(@rate_limit_stats.http) > 0 do %>
+          Current: {Enum.map_join(@rate_limit_stats.http, ", ", fn {window, stats} ->
+            if stats.count && stats.threshold do
+              "#{window}: #{stats.count}/#{stats.threshold}"
+            end
+          end)}
+        <% end %>
+      </.callout>
+      <.callout
+        :if={@rate_limit_stats.websocket_mode == :passthrough}
+        kind={:warning}
+        icon="hero-shield-exclamation"
+      >
+        <strong>WebSocket rate limit exceeded</strong>
+        - Recording paused, traffic still proxied.
+        <%= if map_size(@rate_limit_stats.websocket) > 0 do %>
+          Current: {Enum.map_join(@rate_limit_stats.websocket, ", ", fn {window, stats} ->
+            if stats.count && stats.threshold do
+              "#{window}: #{stats.count}/#{stats.threshold}"
+            end
+          end)}
+        <% end %>
+      </.callout>
+      <.callout
+        :if={@message_queue_len > 1000}
+        kind={:warning}
+        icon="hero-exclamation-circle"
+      >
+        Live list is behind - pause to let it catch up
+      </.callout>
+      <.callout
+        :if={@dropped_messages > 0 and !@paused}
+        kind={:warning}
+        icon="hero-information-circle"
+      >
+        {@dropped_messages} rows not shown in the live list (high load) - they are still recorded
+      </.callout>
+    </:alerts>
+  </.statistics_panel>
+
+  <%!-- Filter Panel --%>
+  <div
+    data-palette-section="Filters"
+    class={[
+      "alternera-card mb-6 transition-all",
+      if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
+    ]}
+  >
+    <%!-- Collapsed, the bar wraps instead of squeezing the toggle: below
+         `sm` the time range and the count take a line of their own. --%>
+    <div class={[
+      "flex items-center gap-2",
+      @filters_collapsed && "flex-wrap gap-y-2",
+      !@filters_collapsed && "mb-4"
+    ]}>
+      <.collapse_toggle
+        collapsed={@filters_collapsed}
+        title="Filters"
+        count={@active_filter_count}
+        subtitle="Filter HTTP exchanges with multiple criteria"
+        phx-click="toggle_filters"
+        phx-target={@myself}
+        data-palette-section="Actions"
+        data-palette-expand-filters={@filters_collapsed}
+        class={["flex-1", if(@filters_collapsed, do: "shrink-0", else: "min-w-0")]}
+      />
+      <.help_link topic={:exchange_filters} />
+      <div
+        :if={@filters_collapsed}
+        class="max-sm:order-last basis-full sm:basis-auto flex flex-wrap items-center gap-2 min-w-0"
+      >
+        <form
+          id="http-time-range-form"
+          phx-change="change_http_time_range"
+          phx-target={@myself}
+        >
+          <.range_select
+            compact
+            id="http-time-range-compact"
+            name="time_range"
+            range={@http_time_range}
+            anchor={@time_anchor}
+            date_from={@date_from}
+            date_to={@date_to}
+            timezone={@timezone}
+          />
+        </form>
+        <form
+          :if={@http_time_range == :custom}
+          id="http-date-range-form"
+          phx-change="change_date_range"
+          phx-target={@myself}
+          class="flex items-center gap-2"
+        >
+          <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">From</label>
+          <input
+            aria-label="From"
+            type="datetime-local"
+            name="date_from"
+            value={@date_from}
+            class={[
+              "alternera-input-xs",
+              Map.get(@filter_errors, :date_from) && "alternera-input-error"
+            ]}
+          />
+          <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">To</label>
+          <input
+            aria-label="To"
+            type="datetime-local"
+            name="date_to"
+            value={@date_to}
+            class={[
+              "alternera-input-xs",
+              Map.get(@filter_errors, :date_to) && "alternera-input-error"
+            ]}
+          />
+        </form>
+        <span class="text-sm text-gray-500 dark:text-gray-300 whitespace-nowrap">
+          <%!-- Keep the count text during reloads (the refresh icon already
+               spins) so the header row doesn't shift width. --%>
+          <%= if @loading && @displayed_count == 0 do %>
+            Loading...
+          <% else %>
+            Showing {@displayed_count} exchanges
+          <% end %>
+        </span>
+      </div>
+      <div
+        :if={@filters_collapsed}
+        data-palette-section="Actions"
+        class="flex items-center gap-1"
+      >
+        <.clear_filters_button
+          disabled={@active_filter_count == 0}
+          compact
+          phx-click="clear_filters"
+          phx-target={@myself}
+        />
+        <.pause_button paused={@paused} compact phx-click="toggle_pause" phx-target={@myself} />
+        <.refresh_button
+          disabled={map_size(@filter_errors) > 0}
+          loading={@loading}
+          compact
+          phx-click="refresh"
+          phx-target={@myself}
+        />
+      </div>
+    </div>
+
+    <%!-- A plain <form>, not <.form>: without an action `form/1` renders only
+          its attributes, fused into one dynamic that is re-sent whenever
+          anything inside the form changes. --%>
+    <form
+      :if={!@filters_collapsed}
+      phx-change="update_filters"
+      phx-target={@myself}
+      id="filter-form"
+    >
+      <div
+        class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8 gap-4 items-end"
+        id="filter-inputs"
+      >
+        <%!-- Method Filter --%>
+        <.alternera_filter_checkbox_group
+          label="Methods"
+          name="filters[methods][]"
+          options={["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD", "CONNECT"]}
+          selected={@filters["methods"] || []}
+        />
+        <%!-- URL Filter --%>
+        <.alternera_filter_text_input
+          label="URL"
+          name="filters[url]"
+          value={@filters["url"] || ""}
+          placeholder="orders|payments"
+          id="url-filter"
+        />
+        <%!-- Body Filter --%>
+        <div>
+          <%!-- Hand-rolled rather than <.alternera_filter_text_input> because of
+               the tooltip beside the label text, so the for/id wiring that the
+               component does has to be repeated here. --%>
+          <label
+            for="body-filter"
+            class={[
+              "flex items-center gap-1 text-sm font-medium mb-2",
+              if((@filters["body"] || "") != "",
+                do: "text-amber-500 dark:text-amber-400",
+                else: "text-gray-700 dark:text-gray-300"
+              )
+            ]}
+          >
+            <span>Body</span>
+            <span
+              class="text-gray-600 dark:text-gray-300 cursor-help"
+              title="Real-time filtering uses first 1KB of body. Refresh for full search."
+            >
+              <.icon name="hero-information-circle" class="w-3.5 h-3.5" />
+            </span>
+          </label>
+          <input
+            type="text"
+            name="filters[body]"
+            value={@filters["body"] || ""}
+            placeholder="error|success"
+            id="body-filter"
+            class="alternera-input w-full h-[38px] text-sm"
+          />
+        </div>
+        <%!-- Headers Filter --%>
+        <.alternera_filter_text_input
+          label="Headers"
+          name="filters[headers]"
+          value={@filters["headers"] || ""}
+          placeholder="json|xml"
+          id="headers-filter"
+        />
+        <%!-- Query Params Filter --%>
+        <.alternera_filter_text_input
+          label="Query Params"
+          name="filters[query_params]"
+          value={@filters["query_params"] || ""}
+          placeholder="user_id|api_key"
+          id="query-params-filter"
+        />
+        <%!-- Status Filter --%>
+        <.alternera_filter_text_input
+          label="Status"
+          name="filters[status]"
+          value={@filters["status"] || ""}
+          placeholder="200|404|5xx"
+          id="status-filter"
+        />
+        <%!-- Protocol Filter (Server) --%>
+        <.alternera_filter_select
+          label="Protocol (Server)"
+          name="filters[protocol]"
+          value={@filters["protocol"] || ""}
+          options={[
+            {"All", ""},
+            {"HTTP/1.x", "http1"},
+            {"HTTP/2", "http2"},
+            {"Unknown", "none"}
+          ]}
+          id="protocol-filter"
+        />
+        <%!-- Client Protocol Filter --%>
+        <.alternera_filter_select
+          label="Client Protocol"
+          name="filters[client_protocol]"
+          value={@filters["client_protocol"] || ""}
+          options={[
+            {"All", ""},
+            {"HTTP/1.x", "http1"},
+            {"HTTP/2", "http2"},
+            {"Unknown", "none"}
+          ]}
+          id="client-protocol-filter"
+        />
+        <%!-- Traffic Direction Filter (feature 026: reverse-proxy support).
+              Hidden unless the reverse-proxy ingress is switched on for this
+              installation — otherwise "Inbound (reverse)" could only ever
+              match zero exchanges. --%>
+        <.alternera_filter_select
+          :if={@reverse_proxy_enabled}
+          label="Direction"
+          name="filters[direction]"
+          value={@filters["direction"] || ""}
+          options={[
+            {"All", ""},
+            {"Outbound (forward)", "forward"},
+            {"Inbound (reverse)", "reverse"}
+          ]}
+          id="direction-filter"
+        />
+        <%!-- Termination Filter (feature 038). Always shown — every
+              installation records terminated exchanges. A NULL termination
+              means the exchange completed. --%>
+        <.alternera_filter_select
+          label="Termination"
+          name="filters[termination]"
+          value={@filters["termination"] || ""}
+          options={[
+            {"All", ""},
+            {"Completed", "completed"},
+            {"Client aborted", "client_aborted"},
+            {"Upstream aborted", "upstream_aborted"},
+            {"Proxy refused", "proxy_refused"},
+            {"Proxy error", "proxy_error"},
+            {"Terminated (any)", "terminated"}
+          ]}
+          id="termination-filter"
+        />
+        <%!-- Upstream Filter: what happened to the upstream
+              (`http_exchanges.upstream`). A row recorded before the column,
+              or ended by the client or the proxy, matches only All. --%>
+        <.alternera_filter_select
+          label="Upstream"
+          name="filters[upstream]"
+          value={@filters["upstream"] || ""}
+          options={[
+            {"All", ""},
+            {"Called", "called"},
+            {"Not called", "not_called"},
+            {"Failed", "failed"},
+            {"Replaced", "replaced"}
+          ]}
+          id="upstream-filter"
+        />
+        <%!-- On error Filter: whether a pipeline's On error ran
+              (`http_exchanges.on_error`), apart from whether the upstream
+              failed: it also runs on a step's error. --%>
+        <.alternera_filter_select
+          label="On error"
+          name="filters[on_error]"
+          value={@filters["on_error"] || ""}
+          options={[
+            {"All", ""},
+            {"Ran", "any"},
+            {"Answered", "answered"},
+            {"Ran, did not answer", "ran"}
+          ]}
+          id="on-error-filter"
+        />
+        <%!-- Response Time Min --%>
+        <.alternera_filter_text_input
+          label="Min Time (ms)"
+          name="filters[response_time_min]"
+          value={@filters["response_time_min"] || ""}
+          placeholder="0"
+          type="number"
+          id="min-time-filter"
+          min="0"
+        />
+        <%!-- Response Time Max --%>
+        <.alternera_filter_text_input
+          label="Max Time (ms)"
+          name="filters[response_time_max]"
+          value={@filters["response_time_max"] || ""}
+          placeholder="∞"
+          type="number"
+          id="max-time-filter"
+          min="0"
+        />
+
+        <%!-- Request Body Size Filter --%>
+        <.alternera_filter_text_input
+          label="Request Size"
+          name="filters[request_body_size]"
+          value={@filters["request_body_size"] || ""}
+          placeholder=">100&<1MB"
+          id="request-body-size-filter"
+          error={Map.get(@filter_errors, :request_body_size)}
+        />
+
+        <%!-- Response Body Size Filter --%>
+        <.alternera_filter_text_input
+          label="Response Size"
+          name="filters[response_body_size]"
+          value={@filters["response_body_size"] || ""}
+          placeholder=">100&<1MB"
+          id="response-body-size-filter"
+          error={Map.get(@filter_errors, :response_body_size)}
+        />
+
+        <%!-- Exchange ID Filter --%>
+        <.alternera_filter_text_input
+          label="Exchange ID"
+          name="filters[id]"
+          value={@filters["id"] || ""}
+          placeholder="UUID..."
+          id="id-filter"
+          error={Map.get(@filter_errors, :id)}
+        />
+
+        <%!-- Connection ID --%>
+        <.alternera_filter_text_input
+          label="Connection ID"
+          name="filters[connection_id]"
+          value={@filters["connection_id"] || ""}
+          placeholder="UUID..."
+          id="connection-id-filter"
+          error={Map.get(@filter_errors, :connection_id)}
+        />
+
+        <%!-- The "Calls of" filter has no field of its own (its chip sits
+              above the table); this carries it through a change of the
+              form, which replaces the tab's filters with the form's. --%>
+        <input
+          type="hidden"
+          name="filters[parent_exchange_id]"
+          value={@filters["parent_exchange_id"] || ""}
+        />
+        <%!-- The "Trace" filter, likewise. --%>
+        <input type="hidden" name="filters[trace_id]" value={@filters["trace_id"] || ""} />
+
+        <%!-- Time Range: two of the grid's columns, as one at xl (eight
+              of them) leaves the select too narrow for "Last 1 hour". --%>
+        <.range_select
+          id="time-range-filter"
+          class="col-span-2"
+          name="time_range"
+          range={@http_time_range}
+          anchor={@time_anchor}
+          date_from={@date_from}
+          date_to={@date_to}
+          timezone={@timezone}
+          phx-change="change_http_time_range"
+          phx-target={@myself}
+        />
+
+        <.alternera_filter_text_input
+          :if={@http_time_range == :custom}
+          label="From Date"
+          name="date_from"
+          value={@date_from}
+          type="datetime-local"
+          error={Map.get(@filter_errors, :date_from)}
+          phx-change="change_date_range"
+          phx-target={@myself}
+        />
+        <.alternera_filter_text_input
+          :if={@http_time_range == :custom}
+          label="To Date"
+          name="date_to"
+          value={@date_to}
+          type="datetime-local"
+          error={Map.get(@filter_errors, :date_to)}
+          phx-change="change_date_range"
+          phx-target={@myself}
+        />
+      </div>
+
+      <.alternera_filter_action_bar
+        active_filter_count={@active_filter_count}
+        pending_updates={@pending_updates}
+        show_pending={@paused && @pending_updates > 0}
+        clear_event="clear_filters"
+        clear_label="Clear Filters"
+        justify="between"
+        target={@myself}
+      >
+        <:left_content>
+          <%= if @loading && @displayed_count == 0 do %>
+            Loading...
+          <% else %>
+            Showing {@displayed_count} exchanges
+          <% end %>
+        </:left_content>
+        <:action>
+          <.pause_button paused={@paused} phx-click="toggle_pause" phx-target={@myself} />
+        </:action>
+        <:action>
+          <.refresh_button
+            disabled={map_size(@filter_errors) > 0}
+            loading={@loading}
+            phx-click="refresh"
+            phx-target={@myself}
+          />
+        </:action>
+      </.alternera_filter_action_bar>
+    </form>
+  </div>
+
+  <%!-- Scan cap indicator --%>
+  <div
+    :if={@scan_capped_from}
+    class="mb-2 flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400"
+  >
+    <.icon name="hero-exclamation-triangle-mini" class="w-4 h-4 flex-shrink-0" />
+    <span>
+      Filtered search limited to most recent {format_integer(@scan_cap_limit)} rows (from {format_scan_cap_time(
+        @scan_capped_from,
+        @timezone
+      )}).
+      Use
+      <.link
+        navigate={search_url_from_current_uri(@current_uri)}
+        class="underline hover:text-amber-700 dark:hover:text-amber-300"
+      >
+        Search
+      </.link>
+      for full history.
+    </span>
+  </div>
+
+  <%!-- The "Calls of" filter: the calls one exchange's pipeline made, set
+        by an expanded exchange's "N calls" link or the URL. --%>
+  <div
+    :if={(@filters["parent_exchange_id"] || "") != ""}
+    id="parent-exchange-filter-chip"
+    class="mb-2 inline-flex items-center gap-1.5 rounded-full border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-900/20 px-3 py-1 text-xs text-blue-800 dark:text-blue-200"
+    title={@filters["parent_exchange_id"]}
+  >
+    <.icon name="hero-funnel-mini" class="w-3.5 h-3.5" />
+    <span>
+      Calls of <code class="font-mono">{String.slice(@filters["parent_exchange_id"], 0, 8)}</code>
+    </span>
+    <span
+      :if={Map.get(@filter_errors, :parent_exchange_id)}
+      class="text-red-600 dark:text-red-400"
+    >
+      ({Map.get(@filter_errors, :parent_exchange_id)})
+    </span>
+    <button
+      type="button"
+      id="remove-parent-exchange-filter"
+      aria-label="Remove the Calls of filter"
+      phx-click="remove_parent_exchange_filter"
+      phx-target={@myself}
+      class="ml-0.5 rounded-full p-0.5 hover:bg-blue-100 dark:hover:bg-blue-800"
+    >
+      <.icon name="hero-x-mark-mini" class="w-3.5 h-3.5" />
+    </button>
+  </div>
+
+  <%!-- The "Trace" filter: one trace's exchanges, set by an expanded
+        exchange's trace panel or the URL. --%>
+  <div
+    :if={(@filters["trace_id"] || "") != ""}
+    id="trace-filter-chip"
+    class="mb-2 inline-flex items-center gap-1.5 rounded-full border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-900/20 px-3 py-1 text-xs text-blue-800 dark:text-blue-200"
+    title={@filters["trace_id"]}
+  >
+    <.icon name="hero-funnel-mini" class="w-3.5 h-3.5" />
+    <span>
+      Trace <code class="font-mono">{trace_chip_label(@filters["trace_id"])}</code>
+    </span>
+    <span
+      :if={Map.get(@filter_errors, :trace_id)}
+      id="trace-filter-error"
+      class="text-red-600 dark:text-red-400"
+    >
+      ({Map.get(@filter_errors, :trace_id)})
+    </span>
+    <button
+      type="button"
+      id="remove-trace-filter"
+      aria-label="Remove the Trace filter"
+      phx-click="remove_trace_filter"
+      phx-target={@myself}
+      class="ml-0.5 rounded-full p-0.5 hover:bg-blue-100 dark:hover:bg-blue-800"
+    >
+      <.icon name="hero-x-mark-mini" class="w-3.5 h-3.5" />
+    </button>
+  </div>
+
+  <%!-- HTTP Exchange Table --%>
+  <div data-palette-section="HTTP Exchanges">
+    <%!-- data-collapsed-groups drives group visibility in expanded rows via CSS
+          (see HttpExchangeComponents.http_exchange_details/1). It must sit
+          OUTSIDE the stream: stream rows don't
+          re-render on assign changes, this wrapper does. --%>
+    <div
+      id="http-details-groups"
+      phx-hook="CollapseLabelContainer"
+      data-collapsed-groups={Enum.join(@details_collapsed_groups, " ")}
+    >
+      <.http_exchange_table
+        stream={@streams.http_exchanges}
+        timezone={@timezone}
+        displayed_count={@displayed_count}
+        empty_message={
+          cond do
+            @error_message -> @error_message
+            @loading -> "Loading exchanges..."
+            true -> "No HTTP exchanges found"
+          end
+        }
+        show_ignore_buttons={true}
+        show_extract_cert_button={true}
+        show_file_storage_buttons={true}
+        show_filter_buttons={false}
+        recording_mode={@recording_mode}
+        masking_enabled={@masking_enabled}
+        mask_headers={@mask_headers}
+        mask_query_params={@mask_query_params}
+        peek={if(@masking_permitted, do: %{target: @myself, values: @peeked})}
+        tenant_id={@tenant_id}
+        return_to={@return_to}
+        probes_enabled={@probes_enabled}
+        can_create_test={@can_create_test}
+        can_create_pipeline={@can_create_pipeline}
+        operator={@operator}
+        call_links={true}
+        target={@myself}
+        expanded_rows={@expanded_rows}
+        group_toggle_event="toggle_details_group"
+      />
+    </div>
+
+    <%!-- New Messages Notification --%>
+    <div
+      :if={@http_page != 1 && @new_messages_count > 0}
+      class="bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-blue-500 rounded-lg p-4 mb-4 flex items-center justify-between"
+    >
+      <div class="flex items-center gap-3">
+        <.icon
+          name="hero-information-circle"
+          class="w-5 h-5 text-blue-600 dark:text-blue-400"
+        />
+        <div>
+          <p class="text-sm font-semibold text-blue-700 dark:text-blue-400">
+            {@new_messages_count} new {if @new_messages_count == 1,
+              do: "message",
+              else: "messages"} received
+          </p>
+          <p class="text-xs text-gray-700 dark:text-gray-300">
+            New messages are only shown on page 1
+          </p>
+        </div>
+      </div>
+      <.alternera_button
+        variant="outline"
+        size="sm"
+        phx-click="http_page_change"
+        phx-target={@myself}
+        phx-value-page="1"
+      >
+        Go to Page 1
+      </.alternera_button>
+    </div>
+
+    <%!-- Pagination Controls --%>
+    <.alternera_pagination
+      current_page={@http_page}
+      has_next_page={@has_next_page}
+      displayed_count={@displayed_count}
+      per_page={@http_per_page}
+      page_event="http_page_change"
+      target={@myself}
+    />
+  </div>
+
+  <%!-- Pipeline executions modal: it keeps what it shows and follows
+        `pipeline_executions` in the URL (spec 066). --%>
+  <.live_component
+    module={PipelineExecutionsModal}
+    id="http-pipeline-executions-modal"
+    param={@viewer_params["pipeline_executions"]}
+    current_user={@current_user}
+    tenant_id={@tenant_id}
+    timezone={@timezone}
+    return_to={@return_to}
+    relocate
+  />
+
+  <%!-- Trace modal (feature 054): opened from an expanded exchange's trace
+        panel, over the table, which it leaves as it was. Outside the
+        stream, so it re-renders on its own assign. --%>
+  <.alternera_modal
+    :if={@trace_modal}
+    id="trace-modal"
+    title={"Trace " <> String.slice(@trace_modal.trace_hex, 0, 8)}
+    size="full"
+    on_cancel="close_trace_modal"
+    on_cancel_target={@myself}
+    stack_key={"trace:#{@trace_modal.opened_from}"}
+    stack_title={"Trace · " <> String.slice(@trace_modal.trace_hex, 0, 8) <> "…"}
+    stack_param="trace"
+  >
+    <:body>
+      <%!-- A member's details open in the modal as the table's do, masked
+            and peeked at the same way. The modal leaves out what would act on
+            the table or open a modal over this one (see trace_modal_body/1). --%>
+      <.trace_modal_body
+        modal={@trace_modal}
+        timezone={@timezone}
+        target={@myself}
+        detail_attrs={
+          %{
+            show_ignore_buttons: true,
+            show_extract_cert_button: true,
+            show_file_storage_buttons: true,
+            masking_enabled: @masking_enabled,
+            mask_headers: @mask_headers,
+            mask_query_params: @mask_query_params,
+            peek: if(@masking_permitted, do: %{target: @myself, values: @peeked}),
+            tenant_id: @tenant_id,
+            return_to: @return_to,
+            probes_enabled: @probes_enabled,
+            can_create_test: @can_create_test,
+            can_create_pipeline: @can_create_pipeline,
+            operator: @operator
+          }
+        }
+      />
+    </:body>
+    <:actions>
+      <button
+        :if={Map.get(@trace_modal, :more?, false)}
+        type="button"
+        id="trace-modal-show-all"
+        phx-click="show_trace"
+        phx-value-trace={@trace_modal.trace_hex}
+        phx-target={@myself}
+        class="alternera-btn alternera-btn-primary w-full sm:w-auto"
+      >
+        <.icon name="hero-funnel" class="w-4 h-4 mr-1.5" />
+        Show all {@trace_modal.count} in the table
+      </button>
+      <button
+        type="button"
+        id="trace-modal-close"
+        phx-click="close_trace_modal"
+        phx-target={@myself}
+        class="alternera-btn alternera-btn-secondary w-full sm:w-auto"
+      >
+        Close
+      </button>
+    </:actions>
+  </.alternera_modal>
+
+  <%!-- Save as pipeline test: the owner dialog, when several pipelines
+        ran on the exchange (SavePipelineTest). --%>
+  <SavePipelineTest.owner_choice_modal choice={@pipeline_test_owner_choice} target={@myself} />
+
+  <%!-- Replay modal, the page's while the Workbench is off --%>
+  <.live_component
+    :if={not Workbench.enabled?()}
+    module={AlterneraWeb.Components.ReplayModal}
+    id="monitor-replay-modal"
+    current_user={@current_user}
+    tenant_admin={@can_create_pipeline}
+    tenant_id={@tenant_id}
+    masking_enabled={@masking_enabled}
+    masking_permitted={@masking_permitted}
+    mask_headers={@mask_headers}
+    mask_query_params={@mask_query_params}
+  />
+</div>

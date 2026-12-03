@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.ServeApiEditorTest do
+defmodule Alternera.Plugins.ServeApiEditorTest do
   # The editor's API definition and Own version fields, without a LiveView
   # around it: what it shows from the `api_definitions` prop
   # (`render_component/2`) and what it stores (`handle_event/3` on a bare
@@ -7,7 +7,7 @@ defmodule AlterneraProxy.Plugins.ServeApiEditorTest do
 
   import Phoenix.LiveViewTest
 
-  alias AlterneraProxy.Plugins.ServeApi.Editor
+  alias Alternera.Plugins.ServeApi.Editor
 
   @prefix "p"
 

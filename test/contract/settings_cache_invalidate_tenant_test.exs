@@ -1,8 +1,8 @@
-defmodule AlterneraProxy.SettingsCacheInvalidateTenantTest do
-  use AlterneraProxy.DataCase, async: true
+defmodule Alternera.SettingsCacheInvalidateTenantTest do
+  use Alternera.DataCase, async: true
 
-  alias AlterneraProxy.Accounts.Tenant
-  alias AlterneraProxy.SettingsCache
+  alias Alternera.Accounts.Tenant
+  alias Alternera.SettingsCache
 
   setup do
     {:ok, tenant} =

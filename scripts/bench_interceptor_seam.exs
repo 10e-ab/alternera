@@ -6,11 +6,11 @@
 # dispatch alone: `:persistent_term.get/1`, the dynamic call and the delegate.
 # Each pair runs the same function both ways; the difference is the seam.
 
-alias AlterneraProxy.Pipelines.Runner
-alias AlterneraProxy.Pipelines.WireSecrets
-alias AlterneraProxy.Proxy.Interceptors
-alias AlterneraProxy.Proxy.Interceptors.PipelineHook
-alias AlterneraProxy.Testing.TestMatcher
+alias Alternera.Pipelines.Runner
+alias Alternera.Pipelines.WireSecrets
+alias Alternera.Proxy.Interceptors
+alias Alternera.Proxy.Interceptors.PipelineHook
+alias Alternera.Testing.TestMatcher
 
 defmodule SeamBench do
   @iterations 5_000_000
@@ -91,12 +91,12 @@ SeamBench.run(
 
 SeamBench.run(
   "feed_fill(nil, bytes)",
-  fn -> AlterneraProxy.Pipelines.Store.ResponseFill.feed(nil, "bytes") end,
+  fn -> Alternera.Pipelines.Store.ResponseFill.feed(nil, "bytes") end,
   fn -> PipelineHook.feed_fill(nil, "bytes") end
 )
 
 SeamBench.run(
   "control_header_key?",
   fn -> TestMatcher.control_header_key?("content-type") end,
-  fn -> AlterneraProxy.Proxy.Interceptors.TestHook.control_header_key?("content-type") end
+  fn -> Alternera.Proxy.Interceptors.TestHook.control_header_key?("content-type") end
 )

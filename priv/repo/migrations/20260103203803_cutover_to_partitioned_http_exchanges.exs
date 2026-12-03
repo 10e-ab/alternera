@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.CutoverToPartitionedHttpExchanges do
+defmodule Alternera.Repo.Migrations.CutoverToPartitionedHttpExchanges do
   @moduledoc """
   Cutover migration: switches from old http_exchanges to partitioned table.
 
@@ -7,10 +7,10 @@ defmodule AlterneraProxy.Repo.Migrations.CutoverToPartitionedHttpExchanges do
   Migration sequence:
   1. Stop the application
   2. Run snapshot backfill (while old table still exists):
-     iex> AlterneraProxy.Testing.SnapshotBackfill.run()
+     iex> Alternera.Testing.SnapshotBackfill.run()
   3. Run this migration: mix ecto.migrate
   4. Run data migration (copies from legacy to partitioned):
-     iex> AlterneraProxy.Partition.Migration.run()
+     iex> Alternera.Partition.Migration.run()
   5. Start the application
 
   This migration:

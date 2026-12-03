@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.Pipelines.CallerScopeTest do
+defmodule Alternera.Integration.Pipelines.CallerScopeTest do
   @moduledoc """
   A pipeline with a `caller_scope` condition applies to the requests whose
   token, signed in at a reverse site (`Proxy.JwtSignIn`), carries the scope,
@@ -7,36 +7,36 @@ defmodule AlterneraProxy.Integration.Pipelines.CallerScopeTest do
   """
 
   # async: false — sets the global :features application env (client_auth).
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
   @moduletag :integration
   @moduletag :reverse_proxy
   @moduletag :use_traffic_repo
   @moduletag timeout: 120_000
 
-  import AlterneraProxy.JwtTestHelpers
-  import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
-  import AlterneraProxy.ReverseProxyTestHelpers
-  import AlterneraProxy.TestHelpers, only: [create_proxy_user: 2]
+  import Alternera.JwtTestHelpers
+  import Alternera.PipelineFactory, only: [insert_pipeline: 1]
+  import Alternera.ReverseProxyTestHelpers
+  import Alternera.TestHelpers, only: [create_proxy_user: 2]
 
-  alias AlterneraProxy.Pipelines
-  alias AlterneraProxy.Proxy.JwtSignIn
-  alias AlterneraProxy.Test.StubInternalHttpClient, as: Stub
+  alias Alternera.Pipelines
+  alias Alternera.Proxy.JwtSignIn
+  alias Alternera.Test.StubInternalHttpClient, as: Stub
 
   setup do
-    original = Application.fetch_env(:alternera_proxy, :features)
+    original = Application.fetch_env(:alternera, :features)
 
     on_exit(fn ->
       case original do
-        {:ok, value} -> Application.put_env(:alternera_proxy, :features, value)
-        :error -> Application.delete_env(:alternera_proxy, :features)
+        {:ok, value} -> Application.put_env(:alternera, :features, value)
+        :error -> Application.delete_env(:alternera, :features)
       end
 
       JwtSignIn.clear()
     end)
 
-    features = Map.new(Application.get_env(:alternera_proxy, :features, %{}))
-    Application.put_env(:alternera_proxy, :features, Map.put(features, :client_auth, true))
+    features = Map.new(Application.get_env(:alternera, :features, %{}))
+    Application.put_env(:alternera, :features, Map.put(features, :client_auth, true))
 
     Stub.install()
     key = signing_key()

@@ -1,11 +1,11 @@
-defmodule AlterneraProxy.JwtTestHelpers do
+defmodule Alternera.JwtTestHelpers do
   @moduledoc """
   Keys, tokens and trusted issuers for the reverse door's JWT sign-in tests
   (`Proxy.JwtSignIn`).
   """
 
-  alias AlterneraProxy.Accounts.ProxyUserJwtSubject
-  alias AlterneraProxy.Accounts.TrustedIssuer
+  alias Alternera.Accounts.ProxyUserJwtSubject
+  alias Alternera.Accounts.TrustedIssuer
 
   @doc "A fresh P-256 signing key with `kid`."
   def signing_key(kid \\ "k1") do

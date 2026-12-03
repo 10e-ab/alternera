@@ -18,7 +18,7 @@
 #   - `a` on the proxy's SSRF allowlist (ssrf_connect_allowlist / SSRF_CONNECT_ALLOWLIST)
 #   - NOT port 80 on the host: the echo owns 80 on a bridge of its own
 #
-# Everything interesting lives in AlterneraProxy.Conformance.HttpGardenRunner
+# Everything interesting lives in Alternera.Conformance.HttpGardenRunner
 # (compiled, unit-tested), including the environment mapping — see
 # `HttpGardenRunner.opts_from_env/2`.
 #
@@ -33,7 +33,7 @@
 
 {:ok, _} = Application.ensure_all_started(:req)
 
-alias AlterneraProxy.Conformance.HttpGardenRunner
+alias Alternera.Conformance.HttpGardenRunner
 
 case HttpGardenRunner.opts_from_env(:forward, log: &IO.puts/1) do
   {:ok, opts} ->

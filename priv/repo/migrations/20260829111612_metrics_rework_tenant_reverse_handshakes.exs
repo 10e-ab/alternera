@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.MetricsReworkTenantReverseHandshakes do
+defmodule Alternera.Repo.Migrations.MetricsReworkTenantReverseHandshakes do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

@@ -2,7 +2,7 @@
 # Walks the docker-compose.prod.yml first install on a release image against an
 # empty database: bin/migrate, bin/seed (twice), then the app's web port.
 #
-#   docker build --build-arg OBSERVATORY_RUNNER=0 -t alternera_proxy:prod .
+#   docker build --build-arg OBSERVATORY_RUNNER=0 -t alternera:prod .
 #   scripts/test_release_first_install.sh [image]
 #
 # Everything is throwaway: its own compose project, volumes and network, no
@@ -11,7 +11,7 @@
 # ports free on this machine. Removed again on exit.
 set -euo pipefail
 
-image="${1:-alternera_proxy:prod}"
+image="${1:-alternera:prod}"
 project="alternera-first-install-$$"
 work="$(mktemp -d)"
 cd "$(dirname "$0")/.."
@@ -19,7 +19,7 @@ cd "$(dirname "$0")/.."
 cat > "$work/env" <<ENV
 POSTGRES_USER=postgres
 POSTGRES_PASSWORD=$(openssl rand -hex 16)
-POSTGRES_DB=alternera_proxy
+POSTGRES_DB=alternera
 SECRET_KEY_BASE=$(openssl rand -base64 48 | tr -d '\n')
 LIVE_VIEW_SIGNING_SALT=$(openssl rand -base64 8)
 TOKEN_SIGNING_SECRET=$(openssl rand -base64 48 | tr -d '\n')
@@ -28,7 +28,7 @@ PHX_HOST=localhost
 ENV
 # shellcheck disable=SC1091
 . "$work/env"
-echo "DATABASE_URL=ecto://postgres:$POSTGRES_PASSWORD@postgres/alternera_proxy" >> "$work/env"
+echo "DATABASE_URL=ecto://postgres:$POSTGRES_PASSWORD@postgres/alternera" >> "$work/env"
 
 cat > "$work/override.yml" <<YML
 services:
@@ -56,7 +56,7 @@ cleanup() {
 trap cleanup EXIT
 
 psql() {
-  compose exec -T postgres psql -U postgres -d alternera_proxy -Atc "$1"
+  compose exec -T postgres psql -U postgres -d alternera -Atc "$1"
 }
 
 expect_clean_seed() {

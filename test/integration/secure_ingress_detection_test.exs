@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.SecureIngressDetectionTest do
+defmodule Alternera.Integration.SecureIngressDetectionTest do
   @moduledoc """
   T008 — protocol detection matrix on the shared forward-proxy port, per
   `specs/029-secure-forward-proxy/contracts/listener_behavior.md` §1.
@@ -15,11 +15,11 @@ defmodule AlterneraProxy.Integration.SecureIngressDetectionTest do
   satisfied by a dead listener.
   """
 
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  import AlterneraProxy.SecureIngressTestHelpers
+  import Alternera.SecureIngressTestHelpers
 
-  alias AlterneraProxy.Test.MtlsFixtures
+  alias Alternera.Test.MtlsFixtures
 
   @moduletag :integration
   @moduletag :secure_ingress

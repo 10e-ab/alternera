@@ -134,7 +134,7 @@ API_BASE_URL="${API_BASE_URL:-http://${PHOENIX_HOST}:${PHOENIX_PORT}}"
 cd "$PROJECT_DIR" || finish 2
 
 echo "=========================================="
-echo "  AlterneraProxy Download Test Suite"
+echo "  Alternera Download Test Suite"
 echo "=========================================="
 echo ""
 echo "  Proxy:    ${PROXY_HOST}:${PROXY_PORT}"

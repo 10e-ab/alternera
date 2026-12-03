@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.AnypointMqContractTest do
+defmodule Alternera.Plugins.AnypointMqContractTest do
   @moduledoc """
   The Anypoint MQ step keeps the plugin contract, checked with the SDK's
   own kit and no proxy around (`cd packages/alternera_plugin_anypoint_mq &&
@@ -6,12 +6,12 @@ defmodule AlterneraProxy.Plugins.AnypointMqContractTest do
   sets, the auth profile's token to `Plugin.Test.stub_authorization/1`'s.
   """
   use ExUnit.Case, async: true
-  use AlterneraProxy.Plugin.Test.Contract
+  use Alternera.Plugin.Test.Contract
 
-  alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugin.Test, as: PluginTest
-  alias AlterneraProxy.Plugins.AnypointMq
-  alias AlterneraProxy.Plugins.AnypointMq.Wire
+  alias Alternera.Plugin.Location
+  alias Alternera.Plugin.Test, as: PluginTest
+  alias Alternera.Plugins.AnypointMq
+  alias Alternera.Plugins.AnypointMq.Wire
 
   @user "0192f0c4-0000-7000-8000-000000000001"
   @broker "https://mq-us-east-1.anypoint.mulesoft.com/api/v1"
@@ -124,7 +124,7 @@ defmodule AlterneraProxy.Plugins.AnypointMqContractTest do
     end
 
     test "the broker, organization and environment are configurable; the rest is the step's" do
-      configurable = Enum.map(AlterneraProxy.Plugin.configurable_fields(AnypointMq), & &1.key)
+      configurable = Enum.map(Alternera.Plugin.configurable_fields(AnypointMq), & &1.key)
       assert Enum.sort(configurable) == ~w(broker_url environment_id organization_id)
     end
   end

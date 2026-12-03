@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.NotificationsNullsNotDistinct do
+defmodule Alternera.Repo.Migrations.NotificationsNullsNotDistinct do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

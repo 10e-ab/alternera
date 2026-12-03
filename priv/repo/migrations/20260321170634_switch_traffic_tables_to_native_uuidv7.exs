@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.SwitchTrafficTablesToNativeUuidv7 do
+defmodule Alternera.Repo.Migrations.SwitchTrafficTablesToNativeUuidv7 do
   @moduledoc """
   Switches all partitioned traffic tables from gen_random_uuid() to native PG18 uuidv7().
 

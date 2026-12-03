@@ -1,11 +1,11 @@
-defmodule AlterneraProxy.AssistantEval.WorkTest do
+defmodule Alternera.AssistantEval.WorkTest do
   @moduledoc """
   The eval's account of how the agent worked (`AssistantEval.work/1`):
   which pipeline saves a preview or a test run checked first.
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.AssistantEval
+  alias Alternera.AssistantEval
 
   test "a save with nothing before it is unchecked" do
     assert %{saves: 1, checked_saves: 0, tested_saves: 0} =

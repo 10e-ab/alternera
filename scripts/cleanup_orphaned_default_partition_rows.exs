@@ -20,7 +20,7 @@
 #   mix run --no-start scripts/cleanup_orphaned_default_partition_rows.exs --execute  # delete
 
 require Logger
-alias AlterneraProxy.Repo
+alias Alternera.Repo
 
 # Start only the Repo (idempotent if the app is already running).
 {:ok, _} = Application.ensure_all_started(:ecto_sql)

@@ -1,0 +1,200 @@
+defmodule Alternera.Pipelines.StepWatchdogTest do
+  @moduledoc """
+  An inline step that runs past its time left is stopped by a kill of the
+  process that runs it (`Pipelines.StepWatchdog`), when that process said
+  it may be killed (`StepWatchdog.enable/0`); the owner that monitors it
+  reads which step (`verdict/1`) and answers with `Runner.killed_step_stop/2`.
+  A process that did not enable it, a step that keeps its time and a step
+  that stops itself (`stoppable?`) are left alone.
+  """
+  use ExUnit.Case, async: true
+
+  alias Alternera.Pipelines.Runner
+  alias Alternera.Pipelines.StepWatchdog
+
+  defmodule Sleeper do
+    use Alternera.Plugin,
+      id: "test-watchdog-sleeper",
+      name: "Sleeper",
+      description: "Sleeps, then tags the message."
+
+    alias Alternera.Plugin.Signature
+
+    @impl true
+    def init(settings), do: {:ok, settings}
+
+    # It tags the head of the phase it runs in, either side's.
+    @impl true
+    def signature(_settings, derived),
+      do: %{
+        derived
+        | writes:
+            derived.writes ++
+              [Signature.part_entry(:request_headers), Signature.part_entry(:response_headers)]
+      }
+
+    @impl true
+    def call(_inputs, %{"ms" => ms, "tag" => tag}, context) do
+      Process.sleep(ms)
+      headers = if context.phase == :request, do: :request_headers, else: :response_headers
+      {:ok, [{%{in: headers, name: tag}, "1"}]}
+    end
+
+    @impl true
+    def editor, do: nil
+
+    @impl true
+    def describe(_settings), do: "sleeper"
+  end
+
+  @request %{method: "GET", host: "h", url: "http://h/", headers: %{}, id: "exch-wd"}
+
+  defp sleeper(ms, tag, extra \\ %{}),
+    do:
+      Map.merge(
+        %{
+          plugin: "test-watchdog-sleeper",
+          module: Sleeper,
+          opts: %{"ms" => ms, "tag" => tag},
+          error: nil,
+          id: tag,
+          # Either side's head: its signature names no side.
+          needs: [:request, :response]
+        },
+        extra
+      )
+
+  defp pipeline(on_receive, extra \\ %{}),
+    do:
+      Map.merge(
+        %{id: "p", name: "watched", tenant_id: "t", on_receive: on_receive},
+        extra
+      )
+
+  # Runs the decision in a process that may be killed, as a codec's
+  # decision task does, and waits for its result or its death.
+  defp decide(pipeline, request \\ @request) do
+    parent = self()
+
+    {pid, monitor} =
+      spawn_monitor(fn ->
+        StepWatchdog.enable()
+        send(parent, {:decided, Runner.run_request(pipeline, request)})
+      end)
+
+    receive do
+      {:decided, result} ->
+        Process.demonitor(monitor, [:flush])
+        {:ok, result}
+
+      {:DOWN, ^monitor, :process, ^pid, reason} ->
+        {:down, reason, StepWatchdog.verdict(pid)}
+    after
+      2_000 -> flunk("the decision neither answered nor died")
+    end
+  end
+
+  test "a step past its timeout is stopped with its process, and the owner reads which" do
+    started = System.monotonic_time(:millisecond)
+
+    # The kill is logged by the watchdog process, which `capture_log` does
+    # not see from here (it follows `$callers`); the verdict is the proof.
+    assert {:down, :killed, verdict} =
+             decide(pipeline([sleeper(1_000, "slow", %{timeout_ms: 50})]))
+
+    assert System.monotonic_time(:millisecond) - started < 800
+
+    assert %{
+             step_id: "slow",
+             plugin: "test-watchdog-sleeper",
+             pipeline_id: "p",
+             pipeline_name: "watched",
+             phase: :request,
+             time_left_ms: 50
+           } = verdict
+
+    stop = Runner.killed_step_stop(verdict, @request)
+    assert stop.status == :error
+    assert stop.error.type == "timeout"
+    assert stop.error.step_id == "slow"
+    assert stop.error.message =~ "50 ms"
+    # Every `timeout` fails closed as 502 (`Pipelines.ErrorAnswer.status/1`).
+    assert stop.fail_closed_answer.status == 504
+  end
+
+  test "the budget bounds the step when it is the smaller" do
+    assert {:down, :killed, %{time_left_ms: 30}} =
+             decide(pipeline([sleeper(1_000, "slow", %{timeout_ms: 5_000})], %{deadline_ms: 30}))
+  end
+
+  test "a step that keeps its time runs, and leaves nothing armed" do
+    assert {:ok, result} = decide(pipeline([sleeper(5, "quick", %{timeout_ms: 1_000})]))
+    assert result.status == :cont
+    assert result.message.headers["quick"] == "1"
+    assert :ets.select_count(StepWatchdog.table(), [{{:_, self(), :_}, [], [true]}]) == 0
+  end
+
+  test "a verdict is read once" do
+    assert {:down, :killed, %{step_id: "slow"}} =
+             decide(pipeline([sleeper(1_000, "slow", %{timeout_ms: 50})]))
+
+    # A second read of any killed pid finds nothing: the owner took it.
+    assert :ets.select_count(StepWatchdog.table(), [{{{:verdict, :_}, :_, :_}, [], [true]}]) ==
+             0
+  end
+
+  test "a step that stops itself is not armed: its late result is discarded as before" do
+    assert {:ok, result} =
+             decide(pipeline([sleeper(100, "slow", %{timeout_ms: 20, stoppable?: true})]))
+
+    assert result.status == :error
+    assert result.error.type == "timeout"
+    refute Map.has_key?(result.message.headers, "slow")
+  end
+
+  test "a process that did not enable the watchdog is never killed" do
+    result = Runner.run_request(pipeline([sleeper(100, "slow", %{timeout_ms: 20})]), @request)
+    assert result.status == :error
+    assert result.error.type == "timeout"
+  end
+
+  test "a kill in a later step leaves the pipeline's answer to the owner, not to continue" do
+    # The first step's write is lost with the process: the owner answers
+    # for the whole decision, the step's policy does not apply.
+    assert {:down, :killed, %{step_id: "slow"}} =
+             decide(
+               pipeline([
+                 sleeper(0, "first"),
+                 sleeper(1_000, "slow", %{timeout_ms: 50, policy: :continue}),
+                 sleeper(0, "never")
+               ])
+             )
+  end
+
+  test "a timer that fires for a process already gone leaves no verdict" do
+    # Killed from outside before it could disarm (as `PhaseTask` kills a
+    # task at the decision bound): the watchdog finds the row but no
+    # process, and writes no verdict for the dead pid.
+    parent = self()
+
+    {pid, monitor} =
+      spawn_monitor(fn ->
+        StepWatchdog.enable()
+        send(parent, {:running, self()})
+        Runner.run_request(pipeline([sleeper(1_000, "slow", %{timeout_ms: 50})]), @request)
+      end)
+
+    assert_receive {:running, ^pid}
+    Process.exit(pid, :kill)
+    assert_receive {:DOWN, ^monitor, :process, ^pid, :killed}
+
+    Process.sleep(150)
+    assert StepWatchdog.verdict(pid) == nil
+    assert :ets.select_count(StepWatchdog.table(), [{{:_, pid, :_}, [], [true]}]) == 0
+  end
+
+  test "disarming nil is a no-op and a verdict for an unknown pid is nil" do
+    assert :ok = StepWatchdog.disarm(nil)
+    assert StepWatchdog.verdict(self()) == nil
+  end
+end

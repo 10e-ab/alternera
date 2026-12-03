@@ -1,6 +1,6 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Load integrity helpers for SHA256 verification
 Code.require_file("system_test/support/integrity_helpers.ex")
@@ -8,7 +8,7 @@ Code.require_file("system_test/support/integrity_helpers.ex")
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.HTTP2FlowControlTest do
+defmodule Alternera.SystemTest.HTTP2FlowControlTest do
   @moduledoc """
   System tests for HTTP/2 flow control with the Mint fork.
 
@@ -36,9 +36,9 @@ defmodule AlterneraProxy.SystemTest.HTTP2FlowControlTest do
   # this module's tests speak h2c to the proxy, so they are ip-auth-only.
   @moduletag :requires_ip_auth
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.IntegrityHelpers
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.IntegrityHelpers
+  alias Alternera.SystemTest.SystemTestHelper
 
   @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
@@ -69,9 +69,9 @@ defmodule AlterneraProxy.SystemTest.HTTP2FlowControlTest do
     # With threshold=100KB and window=64KB, threshold can NEVER trigger normally.
     # Only flush_stream_pending_ack on {:done} can acknowledge the pending bytes.
     # Without the fix, requests will stall when window exhausts at 64KB.
-    original_config = Application.get_env(:alternera_proxy, :http2_flow_control, %{})
+    original_config = Application.get_env(:alternera, :http2_flow_control, %{})
 
-    Application.put_env(:alternera_proxy, :http2_flow_control, %{
+    Application.put_env(:alternera, :http2_flow_control, %{
       # 100KB > 64KB window!
       connection_window_update_threshold_bytes: 100_000,
       stream_window_update_threshold_bytes: 100_000
@@ -87,7 +87,7 @@ defmodule AlterneraProxy.SystemTest.HTTP2FlowControlTest do
 
     on_exit(fn ->
       # Restore original config
-      Application.put_env(:alternera_proxy, :http2_flow_control, original_config)
+      Application.put_env(:alternera, :http2_flow_control, original_config)
       Logger.info("Restored original flow control config")
 
       tenant = SystemTestHelper.get_system_test_tenant()

@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.HTTP2PoolRecoveryTest do
+defmodule Alternera.SystemTest.HTTP2PoolRecoveryTest do
   @moduledoc """
   System tests for HTTP/2 connection pool recovery after upstream server restarts.
 
@@ -32,8 +32,8 @@ defmodule AlterneraProxy.SystemTest.HTTP2PoolRecoveryTest do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.SystemTestHelper
 
   # Fixed port for our h2c mock server — must be stable across restarts
   @h2c_port 19_876

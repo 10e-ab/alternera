@@ -5,7 +5,7 @@
   # (e.g. on CertificateController.download/2). Independent of the `ignore`
   # list below — that filters whole check modules, not specific functions.
   skip: true,
-  router: "lib/alternera_proxy_web/router.ex",
+  router: "lib/alternera_web/router.ex",
   exit: "medium",
   threshold: "medium",
   format: "txt",

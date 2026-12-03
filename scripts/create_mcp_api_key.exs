@@ -1,7 +1,7 @@
 #!/usr/bin/env elixir
 # Script to create an API key for a specific user
 
-alias AlterneraProxy.Accounts.User
+alias Alternera.Accounts.User
 require Ash.Query
 
 # Get user email from command line argument or use default
@@ -60,7 +60,7 @@ attrs =
   end
 
 changeset =
-  AlterneraProxy.Accounts.ApiKey
+  Alternera.Accounts.ApiKey
   |> Ash.Changeset.for_create(:create, attrs)
 
 # Create the API key - it returns the key in metadata

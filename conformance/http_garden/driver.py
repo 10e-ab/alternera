@@ -1,4 +1,4 @@
-"""HTTP Garden driver for the AlterneraProxy HTTP Garden conformance suites.
+"""HTTP Garden driver for the Alternera HTTP Garden conformance suites.
 
 Runs INSIDE a container joined to the garden's compose network (the REPL
 addresses transducers by their bridge IP, which a macOS host cannot route
@@ -8,12 +8,12 @@ It does only what needs the garden's own code: send each corpus payload
 through every transducer, read back what each one EMITTED (the garden's
 echo answers with the raw received bytes), classify that, and record
 upstream's `diff.categorize_discrepancy` for every pair. The verdict is
-computed in Elixir by `AlterneraProxy.Conformance.HttpGardenReport`, where
+computed in Elixir by `Alternera.Conformance.HttpGardenReport`, where
 it is pure and unit-tested.
 
 Usage:
     python3 driver.py --corpus /work/corpus.json --out /work/results.json \
-        --us alternera_proxy --refs haproxy,nginx_proxy,pound
+        --us alternera --refs haproxy,nginx_proxy,pound
 
 Results are rewritten after EVERY case: a container that dies mid-run must
 not take the finished cases with it (the lesson from autobahn-client, which
@@ -165,7 +165,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--corpus", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--us", default="alternera_proxy")
+    ap.add_argument("--us", default="alternera")
     ap.add_argument("--refs", required=True)
     ap.add_argument("--garden-sha", default=None)
     ap.add_argument("--skip-quirks", action="store_true")

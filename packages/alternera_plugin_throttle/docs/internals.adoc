@@ -13,7 +13,7 @@ or leave without the other. The proxy enters the gate through the step
 plugin, a container's wrapper too, and reaches the rest of it (the
 settings vocabulary) through `Pipelines.Guards`, a behaviour it declares
 and a facade over the module
-the `:throttle` key of `config :alternera_proxy, :guards` names
+the `:throttle` key of `config :alternera, :guards` names
 (xref:index.adoc#guard-containers[the containers]); the package
 implements the callbacks without naming the behaviour, and the proxy
 checks them at boot.
@@ -56,7 +56,7 @@ with does not change the turns; the `Retry-After` of a 429 or 503 is read
 only by the Request step's own retry
 (`Plugin.Provisional.Outbound.retry_after_ms/2`, the SDK's). A caller that dies, waiting or out, is dropped on its
 `:DOWN`. Refusals are logged as one warning a second, with the count, and
-sent as `[:alternera_proxy, :pipelines, :throttle, :refused]`. A throttle
+sent as `[:alternera, :pipelines, :throttle, :refused]`. A throttle
 with nothing out, nobody waiting and no start inside the window stops
 after 60 s idle. `Gate.leave/2` gives back a throttle's passes and logs
 and skips anything else.
@@ -64,7 +64,7 @@ and skips anything else.
 [[throttle-step]]
 === The step
 
-`Plugins.Throttle` is a holding plugin (`use AlterneraProxy.Plugin,
+`Plugins.Throttle` is a holding plugin (`use Alternera.Plugin,
 refuses: %{"throttled" => 429}`,
 xref:plugins.adoc#plugin-sdk-around-shape[`call/3` and `leave/3`]), and
 the same plugin is both the step and a container's wrapper (a container
@@ -105,7 +105,7 @@ facade.
 
 The package's own suite (`cd packages/alternera_plugin_throttle && mix
 test`) checks the plugin with the SDK's contract kit and the gate on its
-own; the proxy's `test/alternera_proxy/pipelines/guards_test.exs` runs
+own; the proxy's `test/alternera/pipelines/guards_test.exs` runs
 the containers, the facade's order across the kinds and the steps
-through the runner, and `test/alternera_proxy/plugin/holding_container_test.exs`
+through the runner, and `test/alternera/plugin/holding_container_test.exs`
 the containers' order by rank.

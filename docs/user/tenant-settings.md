@@ -258,7 +258,7 @@ to everything that shows recorded data, for everyone who does not act
 as an Administrator of the tenant; see
 [who sees the recorded values](recording.md#who-sees-the-recorded-values).
 A body stored on disk (above the installation's inline threshold,
-`ALTERNERA_PROXY_BODY_INLINE_THRESHOLD_BYTES`) is masked whole before its
+`ALTERNERA_BODY_INLINE_THRESHOLD_BYTES`) is masked whole before its
 1 KB preview is cut.
 
 The switch **Allow filtering on masked data** decides whether a search
@@ -356,7 +356,7 @@ The **Large payload file storage** card on the
 [**Storage**](app:/tenants/{tenant}?tenants_tab=storage) page lists domain
 patterns, in the same syntax, whose bodies above the inline threshold
 (64 KB unless the installation sets
-`ALTERNERA_PROXY_BODY_INLINE_THRESHOLD_BYTES`) are written to files
+`ALTERNERA_BODY_INLINE_THRESHOLD_BYTES`) are written to files
 instead of being truncated at that size. A pipeline's
 [Configuration step](pipelines.md#the-configuration-plugin) can replace
 the list for the exchanges it matches (**Large bodies**), and can turn
@@ -668,7 +668,7 @@ upload below it while the proxy is waiting on the client is answered
 408 "Request timeout - request body arrived below the minimum rate").
 **Inbound concurrent streams** is rendered disabled with a
 "Planned" note; per-tenant enforcement is set installation-wide by
-`ALTERNERA_PROXY_INBOUND_HTTP2_MAX_CONCURRENT_STREAMS`. The legacy
+`ALTERNERA_INBOUND_HTTP2_MAX_CONCURRENT_STREAMS`. The legacy
 HTTP/1.1 pool size and the HTTP/2 call and queue timeouts, retries and
 back-off were retired: the columns remain for stored rows, but they are
 no longer shown, exported or read.
@@ -803,10 +803,10 @@ card's second help icon links here — set it with
 A connection meets two limits of the installation before the tenant's
 quota, and the forward proxy answers both with `503 Service Unavailable
 - Too many connections from your IP`. One source address may hold at
-most 1,000 open connections (`ALTERNERA_PROXY_MAX_CONNECTIONS_PER_IP`).
+most 1,000 open connections (`ALTERNERA_MAX_CONNECTIONS_PER_IP`).
 And connections that have not authenticated yet may fill at most half of
 the installation's connection limit
-(`ALTERNERA_PROXY_MAX_TOTAL_CONNECTIONS`): below that half nothing is
+(`ALTERNERA_MAX_TOTAL_CONNECTIONS`): below that half nothing is
 held back, and once it is full each address is admitted only while it
 holds less than its share of it, so a few addresses cannot keep everyone
 else out. An address that is registered for a proxy user is not held to
@@ -825,7 +825,7 @@ mock created from an exchange, matched case-insensitively at creation
 time only; `set-cookie` by default, because a recorded one would hand a
 captured session to whoever hits the mock. Spies keep every header. The
 three **Auto-mock headers** checkboxes, all on by default, allow the
-`ALTERNERA-PROXY-TEST-CREATE`, `-UPDATE` and `-DELETE` request headers;
+`ALTERNERA-TEST-CREATE`, `-UPDATE` and `-DELETE` request headers;
 a switched-off operation is skipped, not refused. They are the tenant's
 half of the permission: the headers also need a
 [proxy user](members-and-proxy-users.md#creating-a-proxy-user) with
@@ -849,7 +849,7 @@ five knobs of the **Staleness detection** card appear only when
 `advanced_staleness` is licensed; without it checks run on the defaults
 ([staleness settings](staleness.md#automatic-scanning)). The page ends
 with a **Test headers** card whose **More** lists every
-`ALTERNERA-PROXY-*` request header the proxy understands ([header-driven tests](tests.md#creating-tests-with-headers)).
+`ALTERNERA-*` request header the proxy understands ([header-driven tests](tests.md#creating-tests-with-headers)).
 Fields: [Testing](reference-settings.md#testing).
 
 ## Tree views

@@ -1,10 +1,10 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.StreamingNoInjectedHeadersTest do
+defmodule Alternera.SystemTest.StreamingNoInjectedHeadersTest do
   @moduledoc """
   Acceptance Scenario 2 (spec § 021-implement-a-byte): no `X-Forwarded-For`,
   `Via`, `X-Real-IP`, or `X-Forwarded-Proto` injected by the proxy on the
@@ -15,8 +15,8 @@ defmodule AlterneraProxy.SystemTest.StreamingNoInjectedHeadersTest do
   @moduletag :system_test
   @moduletag :streaming
 
-  alias AlterneraProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.StreamingRawUpstreamHelper, as: BF
+  alias Alternera.SystemTest.SystemTestHelper
 
   setup_all do
     {proxy_running, _phoenix_running} = SystemTestHelper.verify_services_running()

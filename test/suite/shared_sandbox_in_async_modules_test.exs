@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Suite.SharedSandboxInAsyncModulesTest do
+defmodule Alternera.Suite.SharedSandboxInAsyncModulesTest do
   @moduledoc """
   No async test module puts the SQL sandbox in shared mode.
 

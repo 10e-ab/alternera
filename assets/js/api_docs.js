@@ -1,7 +1,7 @@
 // An API definition's docs (Components.ApiDocsPanel): Swagger UI
 // (swagger-ui-dist), as its own script and style sheet so that app.js does
 // not carry it. The ApiDocs hook (hooks/api_docs.js) injects both the first
-// time docs are shown and calls window.AlterneraProxyApiDocs.render.
+// time docs are shown and calls window.AlterneraApiDocs.render.
 //
 // Try it out does not use the browser's network: the API's hosts are
 // reached through the proxy, and a call from the app's origin would be
@@ -24,7 +24,7 @@ let open = 0;
 let observer = null;
 const FOCUS_WAIT_MS = 3000;
 
-window.AlterneraProxyApiDocs = {
+window.AlterneraApiDocs = {
   attach() {
     open += 1;
     if (!observer) {
@@ -47,7 +47,7 @@ window.AlterneraProxyApiDocs = {
     node.innerHTML = "";
     SwaggerUIBundle({
       // The operation the docs open at (data-operation, "METHOD /path").
-      onComplete: () => window.AlterneraProxyApiDocs.focus(node, operation),
+      onComplete: () => window.AlterneraApiDocs.focus(node, operation),
       domNode: node,
       spec,
       deepLinking: false,

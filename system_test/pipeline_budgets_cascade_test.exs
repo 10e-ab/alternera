@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.PipelineBudgetsCascadeTest do
+defmodule Alternera.SystemTest.PipelineBudgetsCascadeTest do
   @moduledoc """
   Time budgets and the pipeline cascade (spec 047, T057: FR-019), in every
   door × evaluation mode × HTTP/1.1 and HTTP/2:
@@ -22,14 +22,14 @@ defmodule AlterneraProxy.SystemTest.PipelineBudgetsCascadeTest do
   Run with: ./system_test/run_system_test.sh system_test/pipeline_budgets_cascade_test.exs
   """
 
-  alias AlterneraProxy.SystemTest.PipelineMatrix
+  alias Alternera.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1, :http2])
 
-  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias AlterneraProxy.SystemTest.ReverseSite
+  alias Alternera.SystemTest.PipelineScenarioHelper, as: H
+  alias Alternera.SystemTest.ReverseSite
 
   @moduletag :system_test
 

@@ -19,7 +19,7 @@ defmodule AlterneraPluginJavascript.MixProject do
   # so the first step does not wait for it.
   def application do
     [
-      mod: {AlterneraProxy.Plugins.Javascript.Application, []},
+      mod: {Alternera.Plugins.Javascript.Application, []},
       extra_applications: [:logger]
     ]
   end

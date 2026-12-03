@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.PipelineSecretsSurfacesTest do
+defmodule Alternera.SystemTest.PipelineSecretsSurfacesTest do
   @moduledoc """
   Where a secret must not show up, and how it fails (spec 047, T034: V-6,
   V-7, V-11, V-19, V-23), in every door × evaluation mode over HTTP/1.1:
@@ -29,17 +29,17 @@ defmodule AlterneraProxy.SystemTest.PipelineSecretsSurfacesTest do
   Run with: ./system_test/run_system_test.sh system_test/pipeline_secrets_surfaces_test.exs
   """
 
-  alias AlterneraProxy.SystemTest.PipelineMatrix
+  alias Alternera.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1])
 
-  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias AlterneraProxy.SystemTest.PipelineUpstream
-  alias AlterneraProxy.SystemTest.ProxyProbe
-  alias AlterneraProxy.SystemTest.SecretVars
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.PipelineScenarioHelper, as: H
+  alias Alternera.SystemTest.PipelineUpstream
+  alias Alternera.SystemTest.ProxyProbe
+  alias Alternera.SystemTest.SecretVars
+  alias Alternera.SystemTest.SystemTestHelper
 
   @moduletag :system_test
 
@@ -91,7 +91,7 @@ defmodule AlterneraProxy.SystemTest.PipelineSecretsSurfacesTest do
     # Corrupt the stored ciphertext before any exchange loads it; the create
     # above invalidated the tenant's variable cache.
     {:ok, %{num_rows: 1}} =
-      AlterneraProxy.Repo.query(
+      Alternera.Repo.query(
         "UPDATE variables SET encrypted_value = $1 WHERE id = $2",
         [:crypto.strong_rand_bytes(48), Ecto.UUID.dump!(id)]
       )

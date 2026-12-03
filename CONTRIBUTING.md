@@ -1,4 +1,4 @@
-# Contributing to AlterneraProxy
+# Contributing to Alternera
 
 Thanks for looking at this. Bug reports, fixes and documentation corrections
 are welcome. Larger changes are welcome too, but open an issue first so the
@@ -6,7 +6,7 @@ design is agreed before the work is done.
 
 ## Licensing of contributions
 
-AlterneraProxy is source-available under the [Elastic License 2.0](LICENSE),
+Alternera is source-available under the [Elastic License 2.0](LICENSE),
 and 10:e AB also offers it under commercial licenses. To keep that possible,
 every contribution is accepted on these terms:
 

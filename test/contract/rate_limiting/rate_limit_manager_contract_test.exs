@@ -1,10 +1,10 @@
-defmodule AlterneraProxy.RateLimiting.RateLimitManagerContractTest do
-  use AlterneraProxy.DataCase, async: true
+defmodule Alternera.RateLimiting.RateLimitManagerContractTest do
+  use Alternera.DataCase, async: true
 
-  alias AlterneraProxy.Accounts.Tenant
-  alias AlterneraProxy.Proxy.Connect
-  alias AlterneraProxy.RateLimiting.RateLimitChecker
-  alias AlterneraProxy.RateLimiting.RateLimitManager
+  alias Alternera.Accounts.Tenant
+  alias Alternera.Proxy.Connect
+  alias Alternera.RateLimiting.RateLimitChecker
+  alias Alternera.RateLimiting.RateLimitManager
 
   setup do
     # DataCase starts an isolated RateLimitManager for async tests via start_test_instance/1
@@ -22,7 +22,7 @@ defmodule AlterneraProxy.RateLimiting.RateLimitManagerContractTest do
       )
 
     # Update settings cache with new tenant (synchronously)
-    AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+    Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
     %{tenant: tenant, server: server}
   end

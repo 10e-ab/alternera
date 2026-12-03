@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddInboundProxyUserAttribution do
+defmodule Alternera.Repo.Migrations.AddInboundProxyUserAttribution do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

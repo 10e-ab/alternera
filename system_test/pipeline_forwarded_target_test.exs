@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/protocol_request_helper.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.PipelineForwardedTargetTest do
+defmodule Alternera.SystemTest.PipelineForwardedTargetTest do
   @moduledoc """
   `http_exchanges.forwarded_url` and `forwarded_host` through the live
   proxy: an exchange records the client's URL in `url`, and, only when a
@@ -35,9 +35,9 @@ defmodule AlterneraProxy.SystemTest.PipelineForwardedTargetTest do
 
   require Logger
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.ProtocolRequestHelper
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.ProtocolRequestHelper
+  alias Alternera.SystemTest.SystemTestHelper
 
   @moduletag :system_test
 

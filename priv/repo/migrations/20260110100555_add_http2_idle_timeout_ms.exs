@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddHttp2IdleTimeoutMs do
+defmodule Alternera.Repo.Migrations.AddHttp2IdleTimeoutMs do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddRuleExecutionsRetentionWeeks do
+defmodule Alternera.Repo.Migrations.AddRuleExecutionsRetentionWeeks do
   @moduledoc """
   Adds rule_executions_retention_weeks column to tenants table
   and sets default values for existing rows.

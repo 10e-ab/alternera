@@ -64,7 +64,7 @@ key's owner still has to replace a temporary password (one set at setup,
 by an administrator or from the console), `/api`, `/mcp` and the export
 and import routes answer `403` `{"error":"Password change required"}`.
 Session cookies do not work on `/api`. An authenticated key is cached
-for a minute (`ALTERNERA_PROXY_API_KEY_CACHE_TTL_MS`), but revoking,
+for a minute (`ALTERNERA_API_KEY_CACHE_TTL_MS`), but revoking,
 re-roling or deleting it takes effect at once.
 
 ### Extending, regenerating, revoking and deleting a key
@@ -103,8 +103,8 @@ writes it to `mcp_api_key.txt` in the current directory.
 
 A super admin's key can also come from the server's console, printed
 once and valid for 30 days:
-`bin/alternera_proxy rpc "AlterneraProxy.Admin.mint_api_key()"` while the
-server runs, `bin/alternera_proxy eval "AlterneraProxy.Release.mint_api_key()"`
+`bin/alternera_server rpc "Alternera.Admin.mint_api_key()"` while the
+server runs, `bin/alternera_server eval "Alternera.Release.mint_api_key()"`
 while it is stopped. Both take the super admin's email when there is
 more than one, and the number of days (up to 365) after it.
 

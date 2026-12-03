@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.ExchangeTimingFirstByte do
+defmodule Alternera.Repo.Migrations.ExchangeTimingFirstByte do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

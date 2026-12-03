@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.RepartitionTrafficTablesByUuidv7 do
+defmodule Alternera.Repo.Migrations.RepartitionTrafficTablesByUuidv7 do
   @moduledoc """
   Repartitions all 10 traffic tables to use UUIDv7-based partitioning.
 
@@ -25,7 +25,7 @@ defmodule AlterneraProxy.Repo.Migrations.RepartitionTrafficTablesByUuidv7 do
     # Create a SQL helper function for computing UUIDv7 partition bounds.
     # NOTE: This function is a psql/migration-time utility only — it is NOT called
     # by any Elixir application code. All bound computation in the app uses
-    # AlterneraProxy.Partition.UUIDv7.from_date/1 instead.
+    # Alternera.Partition.UUIDv7.from_date/1 instead.
     execute """
     CREATE OR REPLACE FUNCTION uuidv7_from_timestamp(ts timestamptz)
     RETURNS uuid

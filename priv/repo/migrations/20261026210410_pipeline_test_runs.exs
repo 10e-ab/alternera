@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.PipelineTestRuns do
+defmodule Alternera.Repo.Migrations.PipelineTestRuns do
   @moduledoc """
   Stored runs of pipeline tests and their per-test results (spec 067 S4).
 

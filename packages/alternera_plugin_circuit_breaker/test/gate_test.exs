@@ -1,11 +1,11 @@
-defmodule AlterneraProxy.Plugins.CircuitBreaker.GateTest do
+defmodule Alternera.Plugins.CircuitBreaker.GateTest do
   @moduledoc """
   The Circuit breaker gate on its own (`Plugins.CircuitBreaker.Gate`,
   Alternera Store findings F15 and F33), with no proxy around
   (`cd packages/alternera_plugin_circuit_breaker && mix test`). The proxy's
   suite holds the containers, the order across throttles and breakers, the
   save checks and the steps through the runner
-  (`test/alternera_proxy/pipelines/guards_test.exs`).
+  (`test/alternera/pipelines/guards_test.exs`).
 
   Every test names its breakers apart (`unique/1`), so the processes of one
   test never serve another's calls.
@@ -13,8 +13,8 @@ defmodule AlterneraProxy.Plugins.CircuitBreaker.GateTest do
   # async: false: the timing assertions want the machine to themselves.
   use ExUnit.Case, async: false
 
-  alias AlterneraProxy.Plugins.CircuitBreaker.Gate
-  alias AlterneraProxy.Plugins.CircuitBreaker.Server
+  alias Alternera.Plugins.CircuitBreaker.Gate
+  alias Alternera.Plugins.CircuitBreaker.Server
 
   @tenant "tenant-breaker"
 

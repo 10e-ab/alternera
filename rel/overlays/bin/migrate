@@ -2,4 +2,4 @@
 set -eu
 
 cd -P -- "$(dirname -- "$0")"
-exec ./alternera_proxy eval AlterneraProxy.Release.migrate
+exec ./alternera_server eval Alternera.Release.migrate

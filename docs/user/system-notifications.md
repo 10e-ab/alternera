@@ -84,10 +84,10 @@ release:
 | Setting | Default | Environment variable |
 |---|---|---|
 | `socket_check_interval_ms` | 30 000 | — |
-| `socket_warning_threshold` | 500 | `ALTERNERA_PROXY_SOCKET_WARNING_THRESHOLD` |
-| `socket_critical_threshold` | 1 000 | `ALTERNERA_PROXY_SOCKET_CRITICAL_THRESHOLD` |
-| `socket_sustained_samples` | 20 | `ALTERNERA_PROXY_SOCKET_SUSTAINED_SAMPLES` |
-| `socket_monitor_notifications` | `true` | `ALTERNERA_PROXY_SOCKET_MONITOR_NOTIFICATIONS` |
+| `socket_warning_threshold` | 500 | `ALTERNERA_SOCKET_WARNING_THRESHOLD` |
+| `socket_critical_threshold` | 1 000 | `ALTERNERA_SOCKET_CRITICAL_THRESHOLD` |
+| `socket_sustained_samples` | 20 | `ALTERNERA_SOCKET_SUSTAINED_SAMPLES` |
+| `socket_monitor_notifications` | `true` | `ALTERNERA_SOCKET_MONITOR_NOTIFICATIONS` |
 
 Setting the last one to `false` keeps the log lines but stops the
 notification.
@@ -167,7 +167,7 @@ the usual `/health` shape, with a microsecond timestamp:
 ```json
 {
   "status": "DEGRADED",
-  "apiName": "alternera-proxy",
+  "apiName": "alternera",
   "timestamp": "2026-09-07T10:15:00.123456Z",
   "dependencies": [
     {"name": "Database", "status": "UP"},

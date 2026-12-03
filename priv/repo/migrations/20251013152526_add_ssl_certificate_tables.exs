@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddSslCertificateTables do
+defmodule Alternera.Repo.Migrations.AddSslCertificateTables do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

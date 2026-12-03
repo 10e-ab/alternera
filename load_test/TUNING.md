@@ -83,28 +83,28 @@ All parameters can be set via environment variables or in `config/runtime.exs`.
 | Environment Variable | Default | Description |
 |---------------------|---------|-------------|
 | `ALTERNERA_PROXY_PORT` | 8888 | Port the proxy listens on |
-| `ALTERNERA_PROXY_ACCEPT_WORKERS` | 10 | Number of concurrent accept workers |
-| `ALTERNERA_PROXY_MAX_PENDING_HANDSHAKES` | 500 | Max concurrent connections in TLS handshake phase |
-| `ALTERNERA_PROXY_MAX_TOTAL_CONNECTIONS` | 10000 | Max total connections across all tenants |
+| `ALTERNERA_ACCEPT_WORKERS` | 10 | Number of concurrent accept workers |
+| `ALTERNERA_MAX_PENDING_HANDSHAKES` | 500 | Max concurrent connections in TLS handshake phase |
+| `ALTERNERA_MAX_TOTAL_CONNECTIONS` | 10000 | Max total connections across all tenants |
 
 ### Inbound Timeouts (Client → Proxy)
 
 | Environment Variable | Default | Description |
 |---------------------|---------|-------------|
-| `ALTERNERA_PROXY_INBOUND_INITIAL_REQUEST_TIMEOUT_MS` | 30000 | Wait for client to send first bytes |
-| `ALTERNERA_PROXY_INBOUND_HEADERS_TIMEOUT_MS` | 10000 | Wait for client to send all headers |
-| `ALTERNERA_PROXY_INBOUND_BODY_TIMEOUT_MS` | 60000 | Wait for client to send full body |
-| `ALTERNERA_PROXY_INBOUND_TUNNEL_IDLE_TIMEOUT_MS` | 600000 | CONNECT tunnel idle timeout |
+| `ALTERNERA_INBOUND_INITIAL_REQUEST_TIMEOUT_MS` | 30000 | Wait for client to send first bytes |
+| `ALTERNERA_INBOUND_HEADERS_TIMEOUT_MS` | 10000 | Wait for client to send all headers |
+| `ALTERNERA_INBOUND_BODY_TIMEOUT_MS` | 60000 | Wait for client to send full body |
+| `ALTERNERA_INBOUND_TUNNEL_IDLE_TIMEOUT_MS` | 600000 | CONNECT tunnel idle timeout |
 
 ### Outbound Settings (Proxy → Backend)
 
 | Environment Variable | Default | Description |
 |---------------------|---------|-------------|
 | (tenant setting `streaming_h1_pool_size`) | 16 | HTTP/1.1 connections per tenant/host — Connection Pool Tuning card, no env var |
-| `ALTERNERA_PROXY_OUTBOUND_HTTP1_POOL_TIMEOUT_MS` | 5000 | Timeout to acquire connection from pool |
-| `ALTERNERA_PROXY_OUTBOUND_HTTP1_IDLE_TIMEOUT_MS` | 10000 | Idle connection timeout |
-| `ALTERNERA_PROXY_OUTBOUND_HTTP2_MAX_CONCURRENT_STREAMS` | 100 | Max concurrent HTTP/2 streams per connection |
-| `ALTERNERA_PROXY_OUTBOUND_RESPONSE_TIMEOUT_MS` | 30000 | Wait for upstream server to respond |
+| `ALTERNERA_OUTBOUND_HTTP1_POOL_TIMEOUT_MS` | 5000 | Timeout to acquire connection from pool |
+| `ALTERNERA_OUTBOUND_HTTP1_IDLE_TIMEOUT_MS` | 10000 | Idle connection timeout |
+| `ALTERNERA_OUTBOUND_HTTP2_MAX_CONCURRENT_STREAMS` | 100 | Max concurrent HTTP/2 streams per connection |
+| `ALTERNERA_OUTBOUND_RESPONSE_TIMEOUT_MS` | 30000 | Wait for upstream server to respond |
 
 ### Database Pools
 
@@ -165,7 +165,7 @@ saving it recreates the tenant's pools gracefully. There is no env var.
 HTTP/2 allows multiple concurrent streams per connection. Increase for high-throughput backends:
 
 ```bash
-export ALTERNERA_PROXY_OUTBOUND_HTTP2_MAX_CONCURRENT_STREAMS=200
+export ALTERNERA_OUTBOUND_HTTP2_MAX_CONCURRENT_STREAMS=200
 ```
 
 ### Accept Workers
@@ -173,7 +173,7 @@ export ALTERNERA_PROXY_OUTBOUND_HTTP2_MAX_CONCURRENT_STREAMS=200
 Increase accept workers for high connection rates:
 
 ```bash
-export ALTERNERA_PROXY_ACCEPT_WORKERS=20
+export ALTERNERA_ACCEPT_WORKERS=20
 ```
 
 ### Connection Admission Control
@@ -183,10 +183,10 @@ The proxy limits concurrent connections in the TLS handshake phase to prevent CP
 ```bash
 # Max concurrent connections in TLS handshake phase (default: 500)
 # Increase for high burst traffic, decrease if CPU is saturated
-export ALTERNERA_PROXY_MAX_PENDING_HANDSHAKES=500
+export ALTERNERA_MAX_PENDING_HANDSHAKES=500
 
 # Max total connections across all tenants (default: 10000)
-export ALTERNERA_PROXY_MAX_TOTAL_CONNECTIONS=10000
+export ALTERNERA_MAX_TOTAL_CONNECTIONS=10000
 ```
 
 **Load test findings:**
@@ -210,12 +210,12 @@ export TRAFFIC_POOL_SIZE=10
 
 For slow backends, increase response timeout:
 ```bash
-export ALTERNERA_PROXY_OUTBOUND_RESPONSE_TIMEOUT_MS=60000
+export ALTERNERA_OUTBOUND_RESPONSE_TIMEOUT_MS=60000
 ```
 
 For slow clients, increase inbound timeouts:
 ```bash
-export ALTERNERA_PROXY_INBOUND_BODY_TIMEOUT_MS=120000
+export ALTERNERA_INBOUND_BODY_TIMEOUT_MS=120000
 ```
 
 ## Monitoring Performance
@@ -229,7 +229,7 @@ http://localhost:4000/monitor
 
 ### PerformanceMetrics Module
 
-The `AlterneraProxy.Telemetry.PerformanceMetrics` module provides detailed performance analysis during load testing.
+The `Alternera.Telemetry.PerformanceMetrics` module provides detailed performance analysis during load testing.
 
 **Starting the Server for Performance Testing:**
 
@@ -239,13 +239,13 @@ Start with IEx to access PerformanceMetrics, and inline env vars for easy tuning
 ./scripts/start_server.sh iex
 
 # With custom parameters inline
-ALTERNERA_PROXY_ACCEPT_WORKERS=20 \
-iex --name alternera_proxy@127.0.0.1 --cookie alternera_proxy_secret -S mix phx.server
+ALTERNERA_ACCEPT_WORKERS=20 \
+iex --name alternera@127.0.0.1 --cookie alternera_secret -S mix phx.server
 
 # Example: a longer pool checkout wait (the pool size itself is the
 # tenant's streaming_h1_pool_size setting)
-ALTERNERA_PROXY_OUTBOUND_HTTP1_POOL_TIMEOUT_MS=10000 \
-iex --name alternera_proxy@127.0.0.1 --cookie alternera_proxy_secret -S mix phx.server
+ALTERNERA_OUTBOUND_HTTP1_POOL_TIMEOUT_MS=10000 \
+iex --name alternera@127.0.0.1 --cookie alternera_secret -S mix phx.server
 ```
 
 This allows you to:
@@ -257,7 +257,7 @@ This allows you to:
 
 Connect with a remote shell (recommended):
 ```bash
-iex --name debug@127.0.0.1 --cookie alternera_proxy_secret --remsh alternera_proxy@127.0.0.1
+iex --name debug@127.0.0.1 --cookie alternera_secret --remsh alternera@127.0.0.1
 ```
 
 This gives you a shell directly on the running node where you can run:
@@ -270,7 +270,7 @@ PerformanceMetrics.report()
 **Using PerformanceMetrics (in IEx):**
 
 ```elixir
-alias AlterneraProxy.Telemetry.PerformanceMetrics
+alias Alternera.Telemetry.PerformanceMetrics
 
 # Enable metrics collection (starts queue sampling)
 PerformanceMetrics.enable()
@@ -321,7 +321,7 @@ Queue depth is sampled every 100ms and kept for 60 seconds. This reveals:
 ### Log Files
 
 Performance-related logs are in:
-- `logs/alternera_proxy.log` - General info
+- `logs/alternera.log` - General info
 - `logs/debug.log` - Detailed debug info (disabled by default in dev)
 - `logs/error.log` - Errors only
 
@@ -339,7 +339,7 @@ config :logger, level: :info
 
 Debug file logging is disabled by default in dev for performance:
 ```elixir
-config :alternera_proxy, :log_rotation, debug: [enabled: false]
+config :alternera, :log_rotation, debug: [enabled: false]
 ```
 
 **Production:**

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.PipelineTriggers do
+defmodule Alternera.Repo.Migrations.PipelineTriggers do
   @moduledoc """
   Pipeline schedules become triggers: the tables, their keys and the
   columns that name them are renamed, and a trigger that consumed messages

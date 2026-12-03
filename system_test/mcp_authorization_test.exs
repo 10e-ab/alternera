@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.McpAuthorizationTest do
+defmodule Alternera.SystemTest.McpAuthorizationTest do
   @moduledoc """
   System tests for MCP authorization - verifying tenant isolation via MCP authentication.
 
@@ -26,7 +26,7 @@ defmodule AlterneraProxy.SystemTest.McpAuthorizationTest do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.SystemTestHelper
 
   @phoenix_port 4000
   @base_url "http://localhost:#{@phoenix_port}"

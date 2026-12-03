@@ -1,7 +1,7 @@
-defmodule AlterneraProxy.Repo.Migrations.IdPipelineSteps do
+defmodule Alternera.Repo.Migrations.IdPipelineSteps do
   @moduledoc """
   Gives every stored pipeline step a step id, `id`, by the rule a write
-  applies (`AlterneraProxy.Pipelines.Step.assign_ids/2`): each step without
+  applies (`Alternera.Pipelines.Step.assign_ids/2`): each step without
   one (no `id` key, or one that is not a string or is blank), in step
   order, gets `<plugin>-<n>`, `n` the smallest positive number for which no
   step of the pipeline has that id yet. Counted per plugin, so a pipeline

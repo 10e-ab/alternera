@@ -7,8 +7,8 @@ config :ash,
   policies: [no_filter_static_forbidden_reads?: false]
 
 config :alternera_resources_finance,
-  ecto_repos: [AlterneraProxy.Resource.Repo],
-  ash_domains: [AlterneraProxy.Resources.Finance]
+  ecto_repos: [Alternera.Resource.Repo],
+  ash_domains: [Alternera.Resources.Finance]
 
 # Codegen is told where to write with flags, not a `priv` here: Ecto resolves
 # a repo's `priv` against the SDK's app dir, so it would land in the SDK:

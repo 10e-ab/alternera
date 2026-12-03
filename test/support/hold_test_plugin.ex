@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.HoldTestPlugin do
+defmodule Alternera.HoldTestPlugin do
   @moduledoc """
   A step plugin for the tests of `Plugin.Provisional.Hold`: in Before it
   holds a term that names the exchange's owner, and `leave/3` tells that
@@ -10,16 +10,16 @@ defmodule AlterneraProxy.HoldTestPlugin do
   opens the rest of the exchange (`exchange_opener/0`) without a rank.
   """
 
-  use AlterneraProxy.Plugin,
+  use Alternera.Plugin,
     id: "hold_test",
     name: "Hold test",
     description: "Holds a term for the rest of the exchange, for the SDK's tests.",
     feature: nil,
     previews: :enter
 
-  @behaviour AlterneraProxy.Plugin.Provisional.Analysis
+  @behaviour Alternera.Plugin.Provisional.Analysis
 
-  alias AlterneraProxy.Plugin.Provisional.Hold
+  alias Alternera.Plugin.Provisional.Hold
 
   @impl true
   def init(settings), do: {:ok, settings || %{}}
@@ -44,7 +44,7 @@ defmodule AlterneraProxy.HoldTestPlugin do
   end
 
   # An opener without a rank: it is not ordered among the others.
-  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  @impl Alternera.Plugin.Provisional.Analysis
   def exchange_opener,
     do: %{
       close_does: "gives the test term back",

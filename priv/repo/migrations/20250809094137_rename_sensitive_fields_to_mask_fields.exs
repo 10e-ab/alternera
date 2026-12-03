@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.RenameSensitiveFieldsToMaskFields do
+defmodule Alternera.Repo.Migrations.RenameSensitiveFieldsToMaskFields do
   use Ecto.Migration
 
   def change do

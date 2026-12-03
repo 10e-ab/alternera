@@ -5,7 +5,7 @@ exists since 2026-10-28 (see "Spike results" at the end). Nothing is
 wired into the application. Since 2026-11-12 the plugin, the hosts and the
 Camel host are a package of their own, `packages/alternera_plugin_external`.
 Since 2026-11-13 that package is three: the runtime with no plugin,
-`packages/alternera_plugin_hosts` (`AlterneraProxy.PluginHosts.*`, the
+`packages/alternera_plugin_hosts` (`Alternera.PluginHosts.*`, the
 `ExternalPlugins.*` modules below), and two plugins built on it,
 `packages/alternera_plugin_camel` (the Camel step, with the Java host in its
 `plugin_host`) and `packages/alternera_plugin_command` (the Command step, for
@@ -18,10 +18,10 @@ supervised. Throughput matters less than robustness.
 
 ## What the plugin contract already gives us
 
-`AlterneraProxy.Plugin` (`lib/alternera_proxy/plugin.ex`) is the shape any
+`Alternera.Plugin` (`lib/alternera/plugin.ex`) is the shape any
 answer has to fit:
 
-- Plugins are compiled into the release and listed in `AlterneraProxy.Plugins`.
+- Plugins are compiled into the release and listed in `Alternera.Plugins`.
   "Plugins not compiled into the release" are explicitly outside the
   contract. So a foreign plugin enters through **one Elixir adapter plugin**,
   not by registering a new module at run time.
@@ -67,7 +67,7 @@ proxy starts and supervises) or a socket (a process something else starts).
 ### The process model
 
 ```
-AlterneraProxy.Application
+Alternera.Application
 └─ ExternalPlugins.Supervisor (one_for_one)
    ├─ ExternalPlugins.Registry      (host name → pid, operation catalogue)
    └─ ExternalPlugins.HostSupervisor (DynamicSupervisor)
@@ -140,7 +140,7 @@ which keeps a port write from blocking the Host for long.
 
 ### The adapter plugin
 
-One shipped plugin, say `AlterneraProxy.Plugins.External` (id `"external"`,
+One shipped plugin, say `Alternera.Plugins.External` (id `"external"`,
 behind a licence feature), with settings `{"host": "camel", "op":
 "customer.lookup", "input": …, "settings": {…}, "targets": […]}`.
 
@@ -622,7 +622,7 @@ statuses instead of typed step errors.
 
 What exists:
 
-- `AlterneraProxy.ExternalPlugins.Host` (`packages/alternera_plugin_external/lib/alternera_proxy/external_plugins/host.ex`):
+- `Alternera.ExternalPlugins.Host` (`packages/alternera_plugin_external/lib/alternera/external_plugins/host.ex`):
   the GenServer described above, with the stream-mode framing of
   `ExternalPlugins.Frame`, handshake, calls multiplexed by id, deadlines and
   cancel, the in-flight cap, pings, restart with backoff, `:unavailable`,
@@ -633,7 +633,7 @@ What exists:
   routes as operations, virtual threads per call, and `--debug-ops` for the
   tests. Examples: a `greet` route, SQL Server with a SQL login (Docker),
   and the same routes for Azure SQL with an Entra service principal.
-- `test/alternera_proxy/external_plugins/host_test.exs`: 14 tests against a
+- `test/alternera/external_plugins/host_test.exs`: 14 tests against a
   real JVM, about 10 s, skipped when the host is not built. Passed three
   runs in a row.
 
@@ -681,7 +681,7 @@ against.
 
 ## The External step (2026-10-28)
 
-`AlterneraProxy.Plugins.External` (`external`, experimental: installed only
+`Alternera.Plugins.External` (`external`, experimental: installed only
 with `:experimental_plugins`) is the adapter this document proposed:
 
     %{"host" => "erp", "operation" => "customer.lookup",
@@ -705,7 +705,7 @@ with `:experimental_plugins`) is the adapter this document proposed:
   change without the proxy knowing. The editor checks against the running
   host's catalogue instead.
 
-Tests: `test/alternera_proxy/plugins/external_test.exs` (settings) and
+Tests: `test/alternera/plugins/external_test.exs` (settings) and
 `external_run_test.exs` (the pipeline runner against a real Camel pool:
 a route call, a JSON answer from mixed inputs, the dry run's fingerprint,
 an unknown operation, a tenant not listed, a step timeout that cancels,
@@ -787,7 +787,7 @@ ships.
 
 ## Host pools (2026-10-28)
 
-`AlterneraProxy.ExternalPlugins.Pool` (`packages/alternera_plugin_external/lib/alternera_proxy/external_plugins/pool.ex`)
+`Alternera.ExternalPlugins.Pool` (`packages/alternera_plugin_external/lib/alternera/external_plugins/pool.ex`)
 serves one host name with N `Host` members, each with its own OS process
 from the same spec (each with its own log file, `host-1.log` …).
 
@@ -811,7 +811,7 @@ from the same spec (each with its own log file, `host-1.log` …).
   failure. `Pool.rolling_restart/2` does that to one member at a time and
   waits for each to be ready with a new OS pid before the next.
 
-Tests (`test/alternera_proxy/external_plugins/pool_test.exs`, real JVMs, 6
+Tests (`test/alternera/external_plugins/pool_test.exs`, real JVMs, 6
 tests; with the Host tests 20, about 18 s, passed four runs in a row):
 
 | Case | Result |
@@ -1129,7 +1129,7 @@ of two JVM members:
 | Upstream protocol | `HTTP/2` |
 | 20 concurrent calls | all 200; 4 connections per member, the calls multiplexed over them |
 
-Tests: `test/alternera_proxy/external_plugins/http_call_test.exs` (6, real
+Tests: `test/alternera/external_plugins/http_call_test.exs` (6, real
 JVMs): the call over HTTP/2 recorded as the child exchange without the token, a JSON answer decoded, an unknown operation `operation_failed`,
 a tenant the host does not list refused with no row, the dial refusing a
 port no member announced and an unknown host, and a guessed token

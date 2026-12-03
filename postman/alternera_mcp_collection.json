@@ -1,0 +1,2747 @@
+{
+  "info": {
+    "name": "Alternera MCP Tools",
+    "description": "MCP (Model Context Protocol) tools for Alternera. All requests use POST to /mcp with JSON-RPC 2.0 format.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:4000",
+      "type": "string"
+    },
+    {
+      "key": "tenant_id",
+      "value": "your-tenant-uuid-here",
+      "type": "string"
+    },
+    {
+      "key": "api_key",
+      "value": "your-api-key-here",
+      "type": "string"
+    },
+    {
+      "key": "rule_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "test_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "execution_id",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Examples - Mock Tests",
+      "description": "Example mock test configurations for common use cases",
+      "item": [
+        {
+          "name": "Mock - JSON Response",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/vnd.api+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/vnd.api+json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"data\": {\n    \"type\": \"test\",\n    \"attributes\": {\n      \"tenant_id\": \"{{tenant_id}}\",\n      \"name\": \"Mock User Profile API\",\n      \"description\": \"Returns a mock user profile response\",\n      \"type\": \"mock\",\n      \"enabled\": true,\n      \"priority\": 100,\n      \"conditions\": {\n        \"0\": {\"type\": \"method\", \"value\": \"GET\"},\n        \"1\": {\"type\": \"url\", \"operator\": \"regex\", \"pattern\": \"/api/v1/users/\\\\d+\"},\n        \"2\": {\"type\": \"header\", \"field\": \"accept\", \"operator\": \"equals\", \"value\": \"application/json\"}\n      },\n      \"status_code\": 200,\n      \"response_headers\": {\n        \"content-type\": \"application/json\",\n        \"x-mock-response\": \"true\"\n      },\n      \"response_text_body\": \"{\\\"id\\\": 123, \\\"name\\\": \\\"Test User\\\", \\\"email\\\": \\\"test@example.com\\\", \\\"created_at\\\": \\\"2024-01-01T00:00:00Z\\\"}\",\n      \"response_delay_ms\": 50\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/tenants/{{tenant_id}}/tests",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "tenants",
+                "{{tenant_id}}",
+                "tests"
+              ]
+            },
+            "description": "Mock test that returns a JSON user profile"
+          },
+          "response": []
+        },
+        {
+          "name": "Mock - Error Response (404)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/vnd.api+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/vnd.api+json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"data\": {\n    \"type\": \"test\",\n    \"attributes\": {\n      \"tenant_id\": \"{{tenant_id}}\",\n      \"name\": \"Mock 404 Not Found\",\n      \"description\": \"Simulates a 404 error for missing resources\",\n      \"type\": \"mock\",\n      \"enabled\": true,\n      \"priority\": 200,\n      \"conditions\": {\n        \"0\": {\"type\": \"method\", \"value\": \"GET\"},\n        \"1\": {\"type\": \"url\", \"operator\": \"equals\", \"pattern\": \"/api/v1/missing-resource\"}\n      },\n      \"status_code\": 404,\n      \"response_headers\": {\n        \"content-type\": \"application/json\"\n      },\n      \"response_text_body\": \"{\\\"error\\\": \\\"not_found\\\", \\\"message\\\": \\\"Resource not found\\\"}\",\n      \"response_delay_ms\": 0\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/tenants/{{tenant_id}}/tests",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "tenants",
+                "{{tenant_id}}",
+                "tests"
+              ]
+            },
+            "description": "Mock test that returns a 404 error response"
+          },
+          "response": []
+        },
+        {
+          "name": "Mock - Error Response (500)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/vnd.api+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/vnd.api+json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"data\": {\n    \"type\": \"test\",\n    \"attributes\": {\n      \"tenant_id\": \"{{tenant_id}}\",\n      \"name\": \"Mock 500 Server Error\",\n      \"description\": \"Simulates a 500 internal server error\",\n      \"type\": \"mock\",\n      \"enabled\": true,\n      \"priority\": 200,\n      \"conditions\": {\n        \"0\": {\"type\": \"method\", \"value\": \"POST\"},\n        \"1\": {\"type\": \"url\", \"operator\": \"equals\", \"pattern\": \"/api/v1/error-endpoint\"}\n      },\n      \"status_code\": 500,\n      \"response_headers\": {\n        \"content-type\": \"application/json\"\n      },\n      \"response_text_body\": \"{\\\"error\\\": \\\"internal_server_error\\\", \\\"message\\\": \\\"An unexpected error occurred\\\"}\",\n      \"response_delay_ms\": 0\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/tenants/{{tenant_id}}/tests",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "tenants",
+                "{{tenant_id}}",
+                "tests"
+              ]
+            },
+            "description": "Mock test that returns a 500 server error"
+          },
+          "response": []
+        },
+        {
+          "name": "Mock - Slow Response (2s delay)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/vnd.api+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/vnd.api+json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"data\": {\n    \"type\": \"test\",\n    \"attributes\": {\n      \"tenant_id\": \"{{tenant_id}}\",\n      \"name\": \"Mock Slow Response\",\n      \"description\": \"Simulates a slow API response with 2 second delay\",\n      \"type\": \"mock\",\n      \"enabled\": true,\n      \"priority\": 100,\n      \"conditions\": {\n        \"0\": {\"type\": \"method\", \"value\": \"GET\"},\n        \"1\": {\"type\": \"url\", \"operator\": \"equals\", \"pattern\": \"/api/v1/slow-endpoint\"}\n      },\n      \"status_code\": 200,\n      \"response_headers\": {\n        \"content-type\": \"application/json\"\n      },\n      \"response_text_body\": \"{\\\"status\\\": \\\"completed\\\", \\\"delayed\\\": true}\",\n      \"response_delay_ms\": 2000\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/tenants/{{tenant_id}}/tests",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "tenants",
+                "{{tenant_id}}",
+                "tests"
+              ]
+            },
+            "description": "Mock test with a 2-second delay to simulate slow responses"
+          },
+          "response": []
+        },
+        {
+          "name": "Mock - XML Response",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/vnd.api+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/vnd.api+json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"data\": {\n    \"type\": \"test\",\n    \"attributes\": {\n      \"tenant_id\": \"{{tenant_id}}\",\n      \"name\": \"Mock XML Response\",\n      \"description\": \"Returns a mock XML response\",\n      \"type\": \"mock\",\n      \"enabled\": true,\n      \"priority\": 100,\n      \"conditions\": {\n        \"0\": {\"type\": \"method\", \"value\": \"GET\"},\n        \"1\": {\"type\": \"url\", \"operator\": \"equals\", \"pattern\": \"/api/v1/data.xml\"}\n      },\n      \"status_code\": 200,\n      \"response_headers\": {\n        \"content-type\": \"application/xml\"\n      },\n      \"response_text_body\": \"<?xml version=\\\"1.0\\\" encoding=\\\"UTF-8\\\"?><response><status>success</status><data><id>123</id><name>Test</name></data></response>\",\n      \"response_delay_ms\": 0\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/tenants/{{tenant_id}}/tests",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "tenants",
+                "{{tenant_id}}",
+                "tests"
+              ]
+            },
+            "description": "Mock test that returns an XML response"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Examples - Assert Tests",
+      "description": "Example assertion test configurations for common validation scenarios",
+      "item": [
+        {
+          "name": "Assert - Status Code 200",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/vnd.api+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/vnd.api+json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"data\": {\n    \"type\": \"test\",\n    \"attributes\": {\n      \"tenant_id\": \"{{tenant_id}}\",\n      \"name\": \"Assert Health Check Returns 200\",\n      \"description\": \"Verifies that the health endpoint returns HTTP 200\",\n      \"type\": \"assert\",\n      \"enabled\": true,\n      \"priority\": 10,\n      \"conditions\": {\n        \"0\": {\"type\": \"method\", \"value\": \"GET\"},\n        \"1\": {\"type\": \"url\", \"operator\": \"equals\", \"pattern\": \"/health\"}\n      },\n      \"assertions\": {\n        \"rules\": [\n          {\n            \"id\": \"status-200\",\n            \"type\": \"status_code\",\n            \"operator\": \"equals\",\n            \"value\": 200,\n            \"enabled\": true,\n            \"description\": \"Health endpoint must return 200\"\n          }\n        ]\n      },\n      \"status_code\": 200\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/tenants/{{tenant_id}}/tests",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "tenants",
+                "{{tenant_id}}",
+                "tests"
+              ]
+            },
+            "description": "Assert test that verifies status code is 200"
+          },
+          "response": []
+        },
+        {
+          "name": "Assert - Response Time SLA",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/vnd.api+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/vnd.api+json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"data\": {\n    \"type\": \"test\",\n    \"attributes\": {\n      \"tenant_id\": \"{{tenant_id}}\",\n      \"name\": \"Assert API Response Time SLA\",\n      \"description\": \"Verifies API responses are under 1000ms\",\n      \"type\": \"assert\",\n      \"enabled\": true,\n      \"priority\": 20,\n      \"conditions\": {\n        \"0\": {\"type\": \"url\", \"operator\": \"regex\", \"pattern\": \"/api/.*\"}\n      },\n      \"assertions\": {\n        \"rules\": [\n          {\n            \"id\": \"response-time-sla\",\n            \"type\": \"response_time\",\n            \"operator\": \"less_than\",\n            \"value\": 1000,\n            \"enabled\": true,\n            \"description\": \"Response time must be under 1000ms\"\n          }\n        ]\n      },\n      \"status_code\": 200\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/tenants/{{tenant_id}}/tests",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "tenants",
+                "{{tenant_id}}",
+                "tests"
+              ]
+            },
+            "description": "Assert test that verifies response time is under 1000ms"
+          },
+          "response": []
+        },
+        {
+          "name": "Assert - CORS Headers Present",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/vnd.api+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/vnd.api+json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"data\": {\n    \"type\": \"test\",\n    \"attributes\": {\n      \"tenant_id\": \"{{tenant_id}}\",\n      \"name\": \"Assert CORS Headers Present\",\n      \"description\": \"Verifies that CORS headers are present in API responses\",\n      \"type\": \"assert\",\n      \"enabled\": true,\n      \"priority\": 30,\n      \"conditions\": {\n        \"0\": {\"type\": \"method\", \"value\": \"OPTIONS\"},\n        \"1\": {\"type\": \"url\", \"operator\": \"regex\", \"pattern\": \"/api/.*\"}\n      },\n      \"assertions\": {\n        \"rules\": [\n          {\n            \"id\": \"cors-origin\",\n            \"type\": \"response_header\",\n            \"operator\": \"exists\",\n            \"field\": \"access-control-allow-origin\",\n            \"enabled\": true,\n            \"description\": \"CORS origin header must be present\"\n          },\n          {\n            \"id\": \"cors-methods\",\n            \"type\": \"response_header\",\n            \"operator\": \"exists\",\n            \"field\": \"access-control-allow-methods\",\n            \"enabled\": true,\n            \"description\": \"CORS methods header must be present\"\n          }\n        ]\n      },\n      \"status_code\": 200\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/tenants/{{tenant_id}}/tests",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "tenants",
+                "{{tenant_id}}",
+                "tests"
+              ]
+            },
+            "description": "Assert test that verifies CORS headers are present"
+          },
+          "response": []
+        },
+        {
+          "name": "Assert - JSON Content-Type",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/vnd.api+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/vnd.api+json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"data\": {\n    \"type\": \"test\",\n    \"attributes\": {\n      \"tenant_id\": \"{{tenant_id}}\",\n      \"name\": \"Assert JSON Content-Type\",\n      \"description\": \"Verifies that API returns JSON content type\",\n      \"type\": \"assert\",\n      \"enabled\": true,\n      \"priority\": 40,\n      \"conditions\": {\n        \"0\": {\"type\": \"method\", \"value\": \"GET\"},\n        \"1\": {\"type\": \"url\", \"operator\": \"regex\", \"pattern\": \"/api/.*\"}\n      },\n      \"assertions\": {\n        \"rules\": [\n          {\n            \"id\": \"json-content-type\",\n            \"type\": \"response_header\",\n            \"operator\": \"contains\",\n            \"field\": \"content-type\",\n            \"value\": \"application/json\",\n            \"enabled\": true,\n            \"description\": \"Content-Type must contain application/json\"\n          }\n        ]\n      },\n      \"status_code\": 200\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/tenants/{{tenant_id}}/tests",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "tenants",
+                "{{tenant_id}}",
+                "tests"
+              ]
+            },
+            "description": "Assert test that verifies JSON content type header"
+          },
+          "response": []
+        },
+        {
+          "name": "Assert - Multiple Conditions",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/vnd.api+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/vnd.api+json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"data\": {\n    \"type\": \"test\",\n    \"attributes\": {\n      \"tenant_id\": \"{{tenant_id}}\",\n      \"name\": \"Assert Complete API Response\",\n      \"description\": \"Verifies status, response time, and headers\",\n      \"type\": \"assert\",\n      \"enabled\": true,\n      \"priority\": 50,\n      \"conditions\": {\n        \"0\": {\"type\": \"method\", \"value\": \"GET\"},\n        \"1\": {\"type\": \"url\", \"operator\": \"equals\", \"pattern\": \"/api/v1/users\"}\n      },\n      \"assertions\": {\n        \"rules\": [\n          {\n            \"id\": \"status-ok\",\n            \"type\": \"status_code\",\n            \"operator\": \"in_range\",\n            \"value\": \"200-299\",\n            \"enabled\": true,\n            \"description\": \"Status must be 2xx\"\n          },\n          {\n            \"id\": \"fast-response\",\n            \"type\": \"response_time\",\n            \"operator\": \"less_than\",\n            \"value\": 500,\n            \"enabled\": true,\n            \"description\": \"Response under 500ms\"\n          },\n          {\n            \"id\": \"json-type\",\n            \"type\": \"response_header\",\n            \"operator\": \"contains\",\n            \"field\": \"content-type\",\n            \"value\": \"application/json\",\n            \"enabled\": true,\n            \"description\": \"Must return JSON\"\n          },\n          {\n            \"id\": \"has-body\",\n            \"type\": \"response_body\",\n            \"operator\": \"contains\",\n            \"value\": \"id\",\n            \"enabled\": true,\n            \"description\": \"Body must contain id field\"\n          }\n        ]\n      },\n      \"status_code\": 200\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/tenants/{{tenant_id}}/tests",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "tenants",
+                "{{tenant_id}}",
+                "tests"
+              ]
+            },
+            "description": "Assert test with multiple assertion rules"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "MCP - Settings",
+      "description": "MCP tools for tenant settings management. Uses JSON-RPC over HTTP POST to /mcp endpoint.",
+      "item": [
+        {
+          "name": "Get Tenant Settings",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"get_tenant_settings\",\n    \"arguments\": {\n      \"input\": {}\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Read all tenant settings grouped by category"
+          },
+          "response": []
+        },
+        {
+          "name": "Update Tenant Basic",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"update_tenant_basic\",\n    \"arguments\": {\n      \"input\": {\n        \"name\": \"My Tenant\"\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Update basic tenant settings (name, disabled)"
+          },
+          "response": []
+        },
+        {
+          "name": "Update Tenant Recording",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"update_tenant_recording\",\n    \"arguments\": {\n      \"input\": {\n        \"ignored_hosts\": [\n          \"example.com\",\n          \"*.internal.local\"\n        ]\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Update recording mode and ignored/recorded hosts"
+          },
+          "response": []
+        },
+        {
+          "name": "Update Tenant Protocol (SSL Skip-List)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"update_tenant_protocol\",\n    \"arguments\": {\n      \"input\": {\n        \"ssl_skip_verification_hostnames\": [\n          \"*.example.com\",\n          \"self-signed.local\"\n        ]\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Update protocol preferences and SSL skip-list"
+          },
+          "response": []
+        },
+        {
+          "name": "Update Tenant Rate Limits",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"update_tenant_rate_limits\",\n    \"arguments\": {\n      \"input\": {\n        \"rate_limit_enabled\": true,\n        \"rate_limit_http_per_second\": 100,\n        \"rate_limit_http_per_minute\": 3000\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Update rate limiting configuration"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "MCP - Rule Compilation",
+      "description": "MCP tools for compiling and managing routing rule versions.",
+      "item": [
+        {
+          "name": "Compile Rules",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"compile_rules\",\n    \"arguments\": {\n      \"input\": {}\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Trigger rule compilation for faster evaluation"
+          },
+          "response": []
+        },
+        {
+          "name": "Get Compilation Status",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"get_compilation_status\",\n    \"arguments\": {\n      \"input\": {}\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Get current rule compilation status"
+          },
+          "response": []
+        },
+        {
+          "name": "Set Active Rule Version",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"set_active_rule_version\",\n    \"arguments\": {\n      \"input\": {\n        \"version\": 1\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Switch active compiled rule version"
+          },
+          "response": []
+        },
+        {
+          "name": "Deactivate Rules",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"deactivate_rules\",\n    \"arguments\": {\n      \"input\": {}\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Deactivate compiled rules, revert to interpreted mode"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "MCP - Traffic Search",
+      "description": "MCP tools for searching traffic data. All require date range (date_from/date_to), hours, or an ID.",
+      "item": [
+        {
+          "name": "Search HTTP Logs",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"search_http_proxy_logs\",\n    \"arguments\": {\n      \"input\": {\n        \"hours\": 1,\n        \"limit\": 20\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Search HTTP proxy traffic logs"
+          },
+          "response": []
+        },
+        {
+          "name": "Search HTTP Logs by Method",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"search_http_proxy_logs\",\n    \"arguments\": {\n      \"input\": {\n        \"hours\": 1,\n        \"methods\": [\n          \"GET\",\n          \"POST\"\n        ],\n        \"limit\": 10\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Filter by HTTP methods"
+          },
+          "response": []
+        },
+        {
+          "name": "Search HTTP Logs by URL",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"search_http_proxy_logs\",\n    \"arguments\": {\n      \"input\": {\n        \"hours\": 1,\n        \"url_contains\": \"api\",\n        \"limit\": 10\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Filter by URL content"
+          },
+          "response": []
+        },
+        {
+          "name": "Search HTTP Logs by Status",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"search_http_proxy_logs\",\n    \"arguments\": {\n      \"input\": {\n        \"hours\": 1,\n        \"status\": \"4xx\",\n        \"limit\": 10\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Filter by status code range"
+          },
+          "response": []
+        },
+        {
+          "name": "Get Exchange Body",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"get_http_exchange_body\",\n    \"arguments\": {\n      \"input\": {\n        \"exchange_id\": \"your-exchange-uuid\",\n        \"body_type\": \"response\"\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Download full body content"
+          },
+          "response": []
+        },
+        {
+          "name": "Search WebSocket Sessions",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"search_websocket_sessions\",\n    \"arguments\": {\n      \"input\": {\n        \"hours\": 24,\n        \"limit\": 20\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Search WebSocket sessions"
+          },
+          "response": []
+        },
+        {
+          "name": "Search WebSocket Sessions by Status",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"search_websocket_sessions\",\n    \"arguments\": {\n      \"input\": {\n        \"hours\": 24,\n        \"status\": \"closed\"\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Filter by connection status"
+          },
+          "response": []
+        },
+        {
+          "name": "Search WebSocket Messages",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"search_websocket_messages\",\n    \"arguments\": {\n      \"input\": {\n        \"hours\": 24,\n        \"limit\": 20\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Search WebSocket messages"
+          },
+          "response": []
+        },
+        {
+          "name": "Search WebSocket Messages by Direction",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"search_websocket_messages\",\n    \"arguments\": {\n      \"input\": {\n        \"hours\": 24,\n        \"direction\": \"client_to_server\"\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Filter by message direction"
+          },
+          "response": []
+        },
+        {
+          "name": "Search Rule Executions",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"search_rule_executions\",\n    \"arguments\": {\n      \"input\": {\n        \"hours\": 24,\n        \"limit\": 20\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Search rule execution history"
+          },
+          "response": []
+        },
+        {
+          "name": "Search Certificate Errors",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"search_certificate_errors\",\n    \"arguments\": {\n      \"input\": {\n        \"hours\": 24,\n        \"limit\": 20\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Search SSL/TLS certificate errors"
+          },
+          "response": []
+        },
+        {
+          "name": "Get Passthrough Stats",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"get_passthrough_stats\",\n    \"arguments\": {\n      \"input\": {\n        \"hours\": 24\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Get passthrough traffic statistics"
+          },
+          "response": []
+        },
+        {
+          "name": "Search Inbound Connections",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"search_inbound_connections\",\n    \"arguments\": {\n      \"input\": {\n        \"hours\": 24,\n        \"limit\": 20\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Search inbound connections"
+          },
+          "response": []
+        },
+        {
+          "name": "Search Inbound - Active Only",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"search_inbound_connections\",\n    \"arguments\": {\n      \"input\": {\n        \"hours\": 24,\n        \"status\": \"active\"\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Filter active connections"
+          },
+          "response": []
+        },
+        {
+          "name": "Search Outbound Connections",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"search_outbound_connections\",\n    \"arguments\": {\n      \"input\": {\n        \"hours\": 24,\n        \"limit\": 20\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Search outbound connections"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "MCP - Admin",
+      "description": "MCP tools for proxy user, membership, and variable management",
+      "item": [
+        {
+          "name": "List Proxy Users",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"list_proxy_users\",\n    \"arguments\": {\n      \"input\": {}\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "List proxy users for tenant"
+          },
+          "response": []
+        },
+        {
+          "name": "Create Proxy User",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"create_proxy_user\",\n    \"arguments\": {\n      \"input\": {\n        \"display_name\": \"New User\",\n        \"auth_mode\": \"basic\"\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Create proxy user (returns password)"
+          },
+          "response": []
+        },
+        {
+          "name": "Update Proxy User",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"update_proxy_user\",\n    \"arguments\": {\n      \"input\": {\n        \"proxy_user_id\": \"uuid-here\",\n        \"display_name\": \"Updated\"\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Update proxy user"
+          },
+          "response": []
+        },
+        {
+          "name": "Regenerate Proxy User",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"regenerate_proxy_user\",\n    \"arguments\": {\n      \"input\": {\n        \"proxy_user_id\": \"uuid-here\"\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Regenerate credentials"
+          },
+          "response": []
+        },
+        {
+          "name": "Delete Proxy User",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"delete_proxy_user\",\n    \"arguments\": {\n      \"input\": {\n        \"proxy_user_id\": \"uuid-here\"\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Delete proxy user"
+          },
+          "response": []
+        },
+        {
+          "name": "List Tenant Members",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"list_tenant_members\",\n    \"arguments\": {\n      \"input\": {}\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "List tenant members with roles"
+          },
+          "response": []
+        },
+        {
+          "name": "Add Tenant Member",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"add_tenant_member\",\n    \"arguments\": {\n      \"input\": {\n        \"user_id\": \"uuid-here\",\n        \"role\": \"log_viewer\"\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Add user to tenant"
+          },
+          "response": []
+        },
+        {
+          "name": "Update Member Role",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"update_member_role\",\n    \"arguments\": {\n      \"input\": {\n        \"membership_id\": \"uuid-here\",\n        \"role\": \"tenant_admin\"\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Change member role"
+          },
+          "response": []
+        },
+        {
+          "name": "Remove Tenant Member",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"remove_tenant_member\",\n    \"arguments\": {\n      \"input\": {\n        \"membership_id\": \"uuid-here\"\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Remove member from tenant"
+          },
+          "response": []
+        },
+        {
+          "name": "List Variables",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"list_variables\",\n    \"arguments\": {\n      \"input\": {}\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "List tenant variables"
+          },
+          "response": []
+        },
+        {
+          "name": "Create Variable",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"create_variable\",\n    \"arguments\": {\n      \"input\": {\n        \"key\": \"MY_VAR\",\n        \"value\": \"my_value\",\n        \"is_global\": true\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Create a variable"
+          },
+          "response": []
+        },
+        {
+          "name": "Update Variable",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"update_variable\",\n    \"arguments\": {\n      \"input\": {\n        \"variable_id\": \"uuid-here\",\n        \"value\": \"new_value\"\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Update variable value"
+          },
+          "response": []
+        },
+        {
+          "name": "Delete Variable",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"delete_variable\",\n    \"arguments\": {\n      \"input\": {\n        \"variable_id\": \"uuid-here\"\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Delete a variable"
+          },
+          "response": []
+        },
+        {
+          "name": "Create User",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"create_user\",\n    \"arguments\": {\n      \"input\": {\n        \"email\": \"newuser@example.com\",\n        \"password\": \"password123\",\n        \"name\": \"New User\",\n        \"is_super_admin\": false\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Create a new user account (super_admin only)"
+          },
+          "response": []
+        },
+        {
+          "name": "Update User Admin Status",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"update_user_admin_status\",\n    \"arguments\": {\n      \"input\": {\n        \"user_id\": \"{{user_id}}\",\n        \"is_super_admin\": false,\n        \"disabled\": false\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Toggle admin status or disable/enable user (super_admin only)"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "MCP - Certificates",
+      "description": "MCP tools for SSL certificate management",
+      "item": [
+        {
+          "name": "List Tenant Certificates",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"list_tenant_certificates\",\n    \"arguments\": {\n      \"input\": {}\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "List SSL certificates"
+          },
+          "response": []
+        },
+        {
+          "name": "Get Tenant Certificate",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"get_tenant_certificate\",\n    \"arguments\": {\n      \"input\": {\n        \"certificate_id\": \"uuid-here\"\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Get certificate details"
+          },
+          "response": []
+        },
+        {
+          "name": "Activate Certificate",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"activate_tenant_certificate\",\n    \"arguments\": {\n      \"input\": {\n        \"certificate_id\": \"uuid-here\"\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Activate a certificate"
+          },
+          "response": []
+        },
+        {
+          "name": "Deactivate Certificate",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"deactivate_tenant_certificate\",\n    \"arguments\": {\n      \"input\": {\n        \"certificate_id\": \"uuid-here\"\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Deactivate a certificate"
+          },
+          "response": []
+        },
+        {
+          "name": "List Upstream CA Certs",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"list_upstream_ca_certs\",\n    \"arguments\": {\n      \"input\": {}\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "List upstream CA certificates"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "MCP - Notifications",
+      "description": "MCP tools for notification management",
+      "item": [
+        {
+          "name": "List Notifications",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"list_notifications\",\n    \"arguments\": {\n      \"input\": {}\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "List pending notifications"
+          },
+          "response": []
+        },
+        {
+          "name": "Acknowledge Notification",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"acknowledge_notification\",\n    \"arguments\": {\n      \"input\": {\n        \"notification_id\": \"uuid-here\"\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Acknowledge a notification"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "MCP - Observatory",
+      "description": "MCP tools for system test and load test execution, run history, and metrics",
+      "item": [
+        {
+          "name": "List System Test Files",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"list_system_test_files\",\n    \"arguments\": {\n      \"input\": {}\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "List available system test files"
+          },
+          "response": []
+        },
+        {
+          "name": "Run System Tests - All",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"run_system_tests\",\n    \"arguments\": {\n      \"input\": {\n        \"mode\": \"all\"\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Run all system tests"
+          },
+          "response": []
+        },
+        {
+          "name": "Run System Tests - Failed",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"run_system_tests\",\n    \"arguments\": {\n      \"input\": {\n        \"mode\": \"failed\"\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Re-run files that failed in the last run"
+          },
+          "response": []
+        },
+        {
+          "name": "Run System Tests - Specific",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"run_system_tests\",\n    \"arguments\": {\n      \"input\": {\n        \"mode\": \"files\",\n        \"test_files\": [\n          \"system_test/proxy_flow_test.exs\"\n        ]\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Run specific test files"
+          },
+          "response": []
+        },
+        {
+          "name": "List Load Test Options",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"list_load_test_options\",\n    \"arguments\": {\n      \"input\": {}\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "List available protocols, scenarios, payloads, warmup options"
+          },
+          "response": []
+        },
+        {
+          "name": "Run Load Test",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"run_load_test\",\n    \"arguments\": {\n      \"input\": {\n        \"protocols\": [\n          \"http\",\n          \"https\"\n        ],\n        \"payloads\": [\n          \"small\"\n        ],\n        \"warmup\": \"1\",\n        \"multiplier\": \"1\"\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Run load tests with selected protocols and options"
+          },
+          "response": []
+        },
+        {
+          "name": "List Test Runs",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"list_test_runs\",\n    \"arguments\": {\n      \"input\": {\n        \"limit\": 10\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "List recent test runs"
+          },
+          "response": []
+        },
+        {
+          "name": "List Test Runs - System Only",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"list_test_runs\",\n    \"arguments\": {\n      \"input\": {\n        \"type\": \"system\",\n        \"limit\": 5\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "List system test runs"
+          },
+          "response": []
+        },
+        {
+          "name": "List Test Runs - Load Only",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"list_test_runs\",\n    \"arguments\": {\n      \"input\": {\n        \"type\": \"load\",\n        \"limit\": 5\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "List load test runs"
+          },
+          "response": []
+        },
+        {
+          "name": "Get Test Run",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"get_test_run\",\n    \"arguments\": {\n      \"input\": {\n        \"run_id\": \"{{test_run_id}}\"\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Get full details for a test run"
+          },
+          "response": []
+        },
+        {
+          "name": "Get Test Run Failures",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"get_test_run_failures\",\n    \"arguments\": {\n      \"input\": {\n        \"run_id\": \"{{test_run_id}}\"\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Get failures/errors with stacktraces"
+          },
+          "response": []
+        },
+        {
+          "name": "Get Test Run Metrics",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"get_test_run_metrics\",\n    \"arguments\": {\n      \"input\": {\n        \"run_id\": \"{{test_run_id}}\"\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Get performance metrics grouped by scenario (load tests only)"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "MCP - Metrics & Storage",
+      "description": "MCP tools for proxy pool metrics, memory stats, stream budgets, and storage management",
+      "item": [
+        {
+          "name": "Get Pool Stats",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"get_pool_stats\",\n    \"arguments\": {\n      \"input\": {}\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "HTTP/1 and HTTP/2 connection pool statistics"
+          },
+          "response": []
+        },
+        {
+          "name": "Get System Memory",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"get_system_memory\",\n    \"arguments\": {\n      \"input\": {}\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "System memory usage (free, used, total)"
+          },
+          "response": []
+        },
+        {
+          "name": "Get Stream Budget",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"get_stream_budget\",\n    \"arguments\": {\n      \"input\": {}\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "HTTP/2 stream budget configuration"
+          },
+          "response": []
+        },
+        {
+          "name": "Get Partition Stats",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"get_partition_stats\",\n    \"arguments\": {\n      \"input\": {}\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Estimated row counts per data table"
+          },
+          "response": []
+        },
+        {
+          "name": "Trigger Data Cleanup",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"trigger_data_cleanup\",\n    \"arguments\": {\n      \"input\": {}\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Queue manual data cleanup job (rate-limited 60s)"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "MCP - Session",
+      "description": "MCP tools for tenant session management",
+      "item": [
+        {
+          "name": "Get Current Tenant",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"get_current_tenant\",\n    \"arguments\": {\n      \"input\": {}\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Get active tenant"
+          },
+          "response": []
+        },
+        {
+          "name": "List My Tenants",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"list_my_tenants\",\n    \"arguments\": {\n      \"input\": {}\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "List accessible tenants"
+          },
+          "response": []
+        },
+        {
+          "name": "Switch Tenant",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"switch_tenant\",\n    \"arguments\": {\n      \"input\": {\n        \"tenant_id\": \"uuid-here\"\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Switch active tenant (super admin only)"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "MCP - Tests & Rules",
+      "description": "MCP tools for test and routing rule management",
+      "item": [
+        {
+          "name": "List Tests",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"list_tests\",\n    \"arguments\": {\n      \"input\": {}\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "List mocks and spies"
+          },
+          "response": []
+        },
+        {
+          "name": "Get Test",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"get_test\",\n    \"arguments\": {\n      \"input\": {\n        \"test_id\": \"uuid-here\"\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Get test details"
+          },
+          "response": []
+        },
+        {
+          "name": "Create Test",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"create_test\",\n    \"arguments\": {\n      \"input\": {\n        \"name\": \"My Mock\",\n        \"type\": \"mock\",\n        \"status_code\": 200\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Create a mock test"
+          },
+          "response": []
+        },
+        {
+          "name": "Delete Test",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"delete_test\",\n    \"arguments\": {\n      \"input\": {\n        \"test_id\": \"uuid-here\"\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Delete a test"
+          },
+          "response": []
+        },
+        {
+          "name": "List Rules",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"list_rules\",\n    \"arguments\": {\n      \"input\": {}\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "List routing rules"
+          },
+          "response": []
+        },
+        {
+          "name": "Get Rule",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"get_rule\",\n    \"arguments\": {\n      \"input\": {\n        \"rule_id\": \"uuid-here\"\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Get rule details"
+          },
+          "response": []
+        },
+        {
+          "name": "Create Rule",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"create_rule\",\n    \"arguments\": {\n      \"input\": {\n        \"name\": \"My Rule\",\n        \"host_pattern\": \"^.*example\\\\.com.*$\",\n        \"conditions\": [],\n        \"request_transformations\": [],\n        \"response_transformations\": []\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Create routing rule"
+          },
+          "response": []
+        },
+        {
+          "name": "Delete Rule",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{api_key}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"delete_rule\",\n    \"arguments\": {\n      \"input\": {\n        \"rule_id\": \"uuid-here\"\n      }\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Delete a rule"
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}

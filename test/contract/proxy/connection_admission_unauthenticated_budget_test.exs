@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Proxy.ConnectionAdmissionUnauthenticatedBudgetTest do
+defmodule Alternera.Proxy.ConnectionAdmissionUnauthenticatedBudgetTest do
   @moduledoc """
   Connections that have not authenticated may fill only part of the node
   (FWD-5 of `docs/PROXY_SECURITY_REVIEW.md`). Below the budget an address is
@@ -15,9 +15,9 @@ defmodule AlterneraProxy.Proxy.ConnectionAdmissionUnauthenticatedBudgetTest do
   # is registered to a proxy user, which reads the database when the address
   # cache is cold. Without an owner of its own that read rode on the previous
   # test's shared connection and died with it ("owner exited").
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  alias AlterneraProxy.Proxy.ConnectionAdmission
+  alias Alternera.Proxy.ConnectionAdmission
 
   @budget 4
 

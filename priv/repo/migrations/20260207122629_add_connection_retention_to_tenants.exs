@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddConnectionRetentionToTenants do
+defmodule Alternera.Repo.Migrations.AddConnectionRetentionToTenants do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

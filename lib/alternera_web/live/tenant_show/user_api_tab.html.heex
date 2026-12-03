@@ -1,0 +1,582 @@
+<div data-palette-section="Your API keys">
+  <.alternera_simple_table
+    id="user-api-keys-table"
+    rows={@api_keys}
+    empty_message="You have no API keys yet."
+    timezone={@timezone}
+    resizable={false}
+  >
+    <:col :let={api_key} label="Name" class="flex-1 min-w-[120px]">
+      <div>
+        <div class="font-medium text-gray-900 dark:text-gray-100">
+          {api_key.name || "Unnamed Key"}
+        </div>
+        <div class="text-gray-500 dark:text-gray-300 text-xs">
+          {Calendar.strftime(api_key.inserted_at, "%Y-%m-%d")}
+        </div>
+      </div>
+    </:col>
+    <:col :let={api_key} label="Client ID" class="w-80 hidden xl:block">
+      <div class="flex items-center gap-1">
+        <code class="alternera-pill alternera-pill-gray font-mono">
+          {api_key.id}
+        </code>
+        <.copy_button
+          id={"copy-user-client-id-#{api_key.id}"}
+          text={api_key.id}
+          title={"Copy Client ID for #{api_key.name || "Unnamed Key"}"}
+        />
+      </div>
+    </:col>
+    <:col
+      :let={api_key}
+      :if={Alternera.Licensing.feature_enabled?(:multi_tenant)}
+      label="Tenant"
+      class="w-36 hidden md:block"
+    >
+      <%= if api_key.tenant do %>
+        <span class="text-sm text-gray-900 dark:text-gray-100">{api_key.tenant.name}</span>
+      <% else %>
+        <.alternera_badge color="red" variant="small">Super Admin</.alternera_badge>
+      <% end %>
+    </:col>
+    <:col :let={api_key} label="Role" class="w-36 hidden md:block">
+      <.alternera_badge
+        color={
+          case api_key.role do
+            :super_admin -> "red"
+            :tenant_admin -> "purple"
+            :test_admin -> "blue"
+            _ -> "gray"
+          end
+        }
+        variant="small"
+      >
+        {Layouts.format_role(api_key.role)}
+      </.alternera_badge>
+      <.view_unmasked_mark
+        :if={@masking_access}
+        id={"user-api-key-view-unmasked-#{api_key.id}"}
+        role={api_key.role}
+        view_unmasked={api_key.view_unmasked}
+      />
+    </:col>
+    <:col label="Expires" class="w-40 hidden lg:block" type="datetime" field={:expires_at}></:col>
+    <:col :let={api_key} label="Status" class="w-24">
+      <%= cond do %>
+        <% api_key.disabled -> %>
+          <.alternera_badge color="yellow" variant="small">Disabled</.alternera_badge>
+        <% DateTime.compare(api_key.expires_at, DateTime.utc_now()) != :gt -> %>
+          <.alternera_badge color="red" variant="small">Expired</.alternera_badge>
+        <% true -> %>
+          <.alternera_badge color="green" variant="small">Valid</.alternera_badge>
+      <% end %>
+    </:col>
+    <:col :let={api_key} label="Actions" class="w-28">
+      <div class="flex items-center gap-2">
+        <button
+          type="button"
+          phx-click="edit_api_key"
+          phx-target={@myself}
+          phx-value-api-key-id={api_key.id}
+          class="text-gray-500 hover:text-indigo-600 dark:text-gray-300 dark:hover:text-indigo-400"
+          title="Edit"
+        >
+          <.icon name="hero-pencil-square" class="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          phx-click="show_regenerate_modal"
+          phx-target={@myself}
+          phx-value-api-key-id={api_key.id}
+          class="text-gray-500 hover:text-indigo-600 dark:text-gray-300 dark:hover:text-indigo-400"
+          title="Regenerate"
+        >
+          <.icon name="hero-arrow-path" class="w-4 h-4" />
+        </button>
+        <%= if not api_key.disabled do %>
+          <button
+            type="button"
+            phx-click="revoke_api_key"
+            phx-target={@myself}
+            phx-value-api-key-id={api_key.id}
+            data-confirm="Revoke this API key? It will be disabled but not deleted."
+            class="text-orange-500 hover:text-orange-700 dark:text-orange-400 dark:hover:text-orange-300"
+            title="Revoke"
+          >
+            <.icon name="hero-no-symbol" class="w-4 h-4" />
+          </button>
+        <% end %>
+        <button
+          type="button"
+          phx-click="delete_api_key"
+          phx-target={@myself}
+          phx-value-api-key-id={api_key.id}
+          data-confirm="Are you sure you want to delete this API key?"
+          class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
+          title="Delete"
+        >
+          <.icon name="hero-trash" class="w-4 h-4" />
+        </button>
+      </div>
+    </:col>
+  </.alternera_simple_table>
+
+  <.alternera_pagination
+    current_page={@api_keys_page}
+    total_pages={@api_keys_total_pages}
+    total_count={@api_keys_total_count}
+    per_page={Pagination.per_page()}
+    page_event="api_keys_page"
+    target={@myself}
+  />
+
+  <%!-- No heading above the table, so that it lines up with the side
+  navigation; the page's actions sit below it. --%>
+  <div class="mt-4 flex items-center justify-end gap-2">
+    <.help_link topic={:settings_api} />
+    <.alternera_button
+      type="button"
+      variant="primary"
+      phx-click="show_create_modal"
+      phx-target={@myself}
+      data-palette-section="Actions"
+      data-palette-action
+    >
+      <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Generate API Key
+    </.alternera_button>
+  </div>
+
+  <%!-- Edit API Key Modal --%>
+  <.alternera_modal
+    id="edit-user-api-key-modal"
+    show={not is_nil(@edit_api_key)}
+    title="Edit API Key"
+    on_cancel="cancel_edit_api_key"
+    on_cancel_target={@myself}
+    size="sm"
+  >
+    <:body>
+      <%= if @edit_api_key do %>
+        <div class="mb-4">
+          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+            Client ID
+          </label>
+          <div class="mt-1 flex items-center gap-2">
+            <code class="flex-1 block px-3 py-2 text-sm font-mono bg-gray-100 dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-md text-gray-700 dark:text-gray-300 select-all truncate">
+              {@edit_api_key.id}
+            </code>
+            <.copy_button
+              id={"copy-edit-client-id-#{@edit_api_key.id}"}
+              text={@edit_api_key.id}
+              title="Copy Client ID"
+            />
+          </div>
+        </div>
+        <form
+          phx-submit="update_api_key"
+          phx-change="edit_form_change"
+          phx-target={@myself}
+          id="edit-api-key-form"
+        >
+          <div class="space-y-4">
+            <%= if @edit_form_error do %>
+              <.callout kind={:error} size={:sm}>{@edit_form_error}</.callout>
+            <% end %>
+
+            <div>
+              <label
+                for="edit_api_key_name"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+              >
+                Key Name (Optional)
+              </label>
+              <input
+                type="text"
+                id="edit_api_key_name"
+                name="edit_api_key[name]"
+                value={@edit_api_key.name}
+                class="alternera-input mt-1 block w-full"
+                placeholder="e.g., Production API Key"
+              />
+            </div>
+
+            <%= if Alternera.Licensing.feature_enabled?(:multi_tenant) do %>
+              <div>
+                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                  Tenant
+                </label>
+                <p
+                  id="edit_api_key_tenant"
+                  class="mt-1 block w-full px-3 py-2 text-sm bg-gray-100 dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-md text-gray-700 dark:text-gray-300"
+                >
+                  {edit_tenant_label(@edit_api_key, @user_memberships)}
+                </p>
+                <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+                  A key's tenant cannot change; create a new key for another tenant.
+                </p>
+              </div>
+            <% end %>
+
+            <div>
+              <label
+                for="edit_api_key_role"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+              >
+                Role
+              </label>
+              <select
+                id="edit_api_key_role"
+                name="edit_api_key[role]"
+                class="alternera-input mt-1 block w-full"
+              >
+                <%= for {label, value} <- @edit_form_available_roles do %>
+                  <option value={value} selected={value == @edit_form_selected_role}>
+                    {label}
+                  </option>
+                <% end %>
+              </select>
+            </div>
+
+            <.view_unmasked_field
+              :if={@masking_access and @edit_form_may_grant}
+              id="edit-api-key-view-unmasked"
+              name="edit_api_key[view_unmasked]"
+              subject={:key}
+              checked={@edit_form_view_unmasked}
+              implied={UnmaskedAccess.implied_by_role?(@edit_form_selected_role)}
+              errors={@edit_form_flag_errors}
+            />
+
+            <%!-- Default tenant selector: only shown for super admin keys on PRO --%>
+            <%= if is_nil(@edit_form_selected_tenant_id) and @current_user.is_super_admin and Alternera.Licensing.feature_enabled?(:multi_tenant) do %>
+              <div>
+                <label
+                  for="edit_api_key_default_tenant"
+                  class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                >
+                  Default Tenant (Optional)
+                </label>
+                <select
+                  id="edit_api_key_default_tenant"
+                  name="edit_api_key[default_tenant_id]"
+                  class="alternera-input mt-1 block w-full"
+                >
+                  <option value="" selected={is_nil(@edit_api_key.default_tenant_id)}>
+                    None
+                  </option>
+                  <%= for membership <- @user_memberships do %>
+                    <option
+                      value={membership.tenant_id}
+                      selected={@edit_api_key.default_tenant_id == membership.tenant_id}
+                    >
+                      {membership.tenant.name}
+                    </option>
+                  <% end %>
+                </select>
+                <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+                  MCP clients using this key will default to this tenant context.
+                </p>
+              </div>
+            <% end %>
+          </div>
+        </form>
+      <% end %>
+    </:body>
+    <:actions>
+      <button
+        :if={@edit_api_key}
+        type="submit"
+        form="edit-api-key-form"
+        class="alternera-btn alternera-btn-primary"
+      >
+        Save
+      </button>
+      <button
+        :if={@edit_api_key}
+        type="button"
+        phx-click="cancel_edit_api_key"
+        phx-target={@myself}
+        class="alternera-btn alternera-btn-secondary"
+      >
+        Cancel
+      </button>
+    </:actions>
+  </.alternera_modal>
+
+  <%!-- Regenerate API Key Modal --%>
+  <%= if @regenerate_api_key_id do %>
+    <% regen_key = Enum.find(@all_api_keys, &(&1.id == @regenerate_api_key_id)) %>
+    <.alternera_modal
+      id="regenerate-user-api-key-modal"
+      show={true}
+      title="Regenerate API Key"
+      on_cancel="cancel_regenerate"
+      on_cancel_target={@myself}
+      size="sm"
+    >
+      <:body>
+        <form
+          id="regenerate-user-api-key-form"
+          phx-submit="confirm_regenerate"
+          phx-target={@myself}
+        >
+          <div class="space-y-4">
+            <p class="text-sm text-gray-600 dark:text-gray-300">
+              Regenerate <strong class="text-gray-900 dark:text-white">{regen_key && (regen_key.name || "Unnamed Key")}</strong>? The old key is deleted immediately.
+            </p>
+            <div>
+              <label
+                for="regen_expires_in_days"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+              >
+                Expires In
+              </label>
+              <select
+                id="regen_expires_in_days"
+                name="expires_in_days"
+                class="alternera-input mt-1 block w-full"
+              >
+                <option value="7">7 days</option>
+                <option value="30" selected>30 days</option>
+                <option value="90">90 days</option>
+                <option value="180">180 days</option>
+                <option value="365">1 year</option>
+              </select>
+            </div>
+          </div>
+        </form>
+      </:body>
+      <:actions>
+        <button
+          type="submit"
+          form="regenerate-user-api-key-form"
+          class="alternera-btn alternera-btn-primary"
+        >
+          Regenerate
+        </button>
+        <button
+          type="button"
+          phx-click="cancel_regenerate"
+          phx-target={@myself}
+          class="alternera-btn alternera-btn-secondary"
+        >
+          Cancel
+        </button>
+      </:actions>
+    </.alternera_modal>
+  <% end %>
+
+  <%!-- Create API Key Modal --%>
+  <.alternera_modal
+    id="create-api-key-modal"
+    show={@show_create_modal}
+    title="Generate API Key"
+    on_cancel="hide_create_modal"
+    on_cancel_target={@myself}
+    size="sm"
+  >
+    <:body>
+      <%= if @new_api_key_credentials do %>
+        <div class="space-y-4">
+          <div class="rounded-lg bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-emerald-500 p-4">
+            <h3 class="text-sm font-semibold text-emerald-700 dark:text-emerald-400 mb-2">
+              API Key Generated Successfully!
+            </h3>
+            <p class="text-sm text-gray-700 dark:text-gray-300 mb-3">
+              Save this API key now. You won't be able to see it again.
+            </p>
+            <div class="flex items-start gap-2">
+              <div class="flex-1 bg-white dark:bg-gray-900 p-3 rounded border border-gray-300 dark:border-gray-600">
+                <code class="block text-sm font-mono text-gray-900 dark:text-gray-100 break-all">
+                  {@new_api_key_credentials}
+                </code>
+              </div>
+              <.copy_button
+                id="copy-new-api-key"
+                text={@new_api_key_credentials}
+                title="Copy API key"
+              />
+            </div>
+          </div>
+        </div>
+      <% else %>
+        <form
+          phx-submit="create_api_key"
+          phx-change="create_form_change"
+          phx-target={@myself}
+          id="create-api-key-form"
+        >
+          <div class="space-y-4">
+            <%= if @create_form_error do %>
+              <.callout kind={:error} size={:sm}>{@create_form_error}</.callout>
+            <% end %>
+
+            <div>
+              <label
+                for="create_api_key_name"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+              >
+                Key Name (Optional)
+              </label>
+              <input
+                type="text"
+                id="create_api_key_name"
+                name="create_api_key[name]"
+                value={@create_form_name}
+                class="alternera-input mt-1 block w-full"
+                placeholder="e.g., Production API Key"
+              />
+            </div>
+
+            <%= if Alternera.Licensing.feature_enabled?(:multi_tenant) do %>
+              <div>
+                <label
+                  for="create_api_key_tenant"
+                  class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                >
+                  Tenant
+                </label>
+                <select
+                  id="create_api_key_tenant"
+                  name="create_api_key[tenant_id]"
+                  class="alternera-input mt-1 block w-full"
+                >
+                  <%= if @current_user.is_super_admin do %>
+                    <option value="">— No tenant (Super Admin key) —</option>
+                  <% end %>
+                  <%= for membership <- @user_memberships do %>
+                    <option
+                      value={membership.tenant_id}
+                      selected={@create_form_selected_tenant_id == membership.tenant_id}
+                    >
+                      {membership.tenant.name}
+                    </option>
+                  <% end %>
+                </select>
+              </div>
+            <% else %>
+              <input
+                type="hidden"
+                name="create_api_key[tenant_id]"
+                value={@current_user.current_tenant_id}
+              />
+            <% end %>
+
+            <div>
+              <label
+                for="create_api_key_role"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+              >
+                Role
+              </label>
+              <select
+                id="create_api_key_role"
+                name="create_api_key[role]"
+                class="alternera-input mt-1 block w-full"
+              >
+                <%= for {label, value} <- @create_form_available_roles do %>
+                  <option value={value} selected={value == @create_form_selected_role}>
+                    {label}
+                  </option>
+                <% end %>
+              </select>
+            </div>
+
+            <.view_unmasked_field
+              :if={@masking_access and @create_form_may_grant}
+              id="create-api-key-view-unmasked"
+              name="create_api_key[view_unmasked]"
+              subject={:key}
+              checked={@create_form_view_unmasked}
+              implied={UnmaskedAccess.implied_by_role?(@create_form_selected_role)}
+              errors={@create_form_flag_errors}
+            />
+
+            <%!-- Default tenant selector: only shown when creating a super admin key on PRO --%>
+            <%= if is_nil(@create_form_selected_tenant_id) and @current_user.is_super_admin and Alternera.Licensing.feature_enabled?(:multi_tenant) do %>
+              <div>
+                <label
+                  for="create_api_key_default_tenant"
+                  class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                >
+                  Default Tenant (Optional)
+                </label>
+                <select
+                  id="create_api_key_default_tenant"
+                  name="create_api_key[default_tenant_id]"
+                  class="alternera-input mt-1 block w-full"
+                >
+                  <option value="">None</option>
+                  <%= for membership <- @user_memberships do %>
+                    <option value={membership.tenant_id}>{membership.tenant.name}</option>
+                  <% end %>
+                </select>
+                <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+                  MCP clients using this key will default to this tenant context.
+                </p>
+              </div>
+            <% end %>
+
+            <div>
+              <label
+                for="create_api_key_expires"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+              >
+                Expires In
+              </label>
+              <select
+                id="create_api_key_expires"
+                name="create_api_key[expires_in_days]"
+                required
+                class="alternera-input mt-1 block w-full"
+              >
+                <option value="7" selected={@create_form_selected_expires == "7"}>7 days</option>
+                <option value="30" selected={@create_form_selected_expires == "30"}>
+                  30 days
+                </option>
+                <option value="90" selected={@create_form_selected_expires == "90"}>
+                  90 days
+                </option>
+                <option value="180" selected={@create_form_selected_expires == "180"}>
+                  180 days
+                </option>
+                <option value="365" selected={@create_form_selected_expires == "365"}>
+                  1 year
+                </option>
+              </select>
+            </div>
+          </div>
+        </form>
+      <% end %>
+    </:body>
+    <:actions>
+      <button
+        :if={@new_api_key_credentials}
+        type="button"
+        phx-click="hide_create_modal"
+        phx-target={@myself}
+        class="alternera-btn alternera-btn-primary w-full"
+      >
+        Close
+      </button>
+      <button
+        :if={!@new_api_key_credentials}
+        type="submit"
+        form="create-api-key-form"
+        class="alternera-btn alternera-btn-primary"
+      >
+        Generate API Key
+      </button>
+      <button
+        :if={!@new_api_key_credentials}
+        type="button"
+        phx-click="hide_create_modal"
+        phx-target={@myself}
+        class="alternera-btn alternera-btn-secondary"
+      >
+        Cancel
+      </button>
+    </:actions>
+  </.alternera_modal>
+</div>

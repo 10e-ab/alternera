@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddRequestBodyReceivedUs do
+defmodule Alternera.Repo.Migrations.AddRequestBodyReceivedUs do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

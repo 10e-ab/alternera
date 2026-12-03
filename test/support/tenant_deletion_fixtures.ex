@@ -1,15 +1,15 @@
-defmodule AlterneraProxy.TenantDeletionFixtures do
+defmodule Alternera.TenantDeletionFixtures do
   @moduledoc """
   Raw-row seeding for tenant-deletion tests.
 
-  `AlterneraProxy.Accounts.TenantDeletion` counts and purges by table, so the
+  `Alternera.Accounts.TenantDeletion` counts and purges by table, so the
   tests seed one minimal row per table with plain SQL instead of walking
   each resource's create action (several need PEM material or licensing).
-  Everything goes through `AlterneraProxy.Repo`, so rows stay inside the
+  Everything goes through `Alternera.Repo`, so rows stay inside the
   test's sandbox transaction.
   """
 
-  alias AlterneraProxy.Repo
+  alias Alternera.Repo
 
   @doc "Inserts one row into `table` for `tenant_id` with the given extra columns."
   @spec seed_row!(String.t(), String.t(), map()) :: :ok
@@ -157,7 +157,7 @@ defmodule AlterneraProxy.TenantDeletionFixtures do
 
   @doc "Process-scoped licensing override so a super admin passes SuperAdminCheck."
   def enable_super_admin_bypass! do
-    AlterneraProxy.Licensing.put_test_override(:pro, true)
-    AlterneraProxy.Licensing.put_test_override(:features, %{super_admin_bypass: true})
+    Alternera.Licensing.put_test_override(:pro, true)
+    Alternera.Licensing.put_test_override(:features, %{super_admin_bypass: true})
   end
 end

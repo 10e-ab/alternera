@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddDisabledFields do
+defmodule Alternera.Repo.Migrations.AddDisabledFields do
   use Ecto.Migration
 
   def change do

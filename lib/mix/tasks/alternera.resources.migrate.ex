@@ -3,23 +3,23 @@ defmodule Mix.Tasks.Alternera.Resources.Migrate do
 
   @moduledoc """
   Runs the migrations of every resource package under
-  `config :alternera_proxy, :resource_domains`, after the proxy's own: the
+  `config :alternera, :resource_domains`, after the proxy's own: the
   `ecto.migrate` alias runs this task after Ecto's (spec 069).
 
       mix alternera.resources.migrate [--quiet]
 
-  It runs on `AlterneraProxy.Resource.Repo`, or on the repo that one is
+  It runs on `Alternera.Resource.Repo`, or on the repo that one is
   routed to (the main repo, in the tests). With no package configured it
   does nothing.
   """
 
-  use Boundary, classify_to: AlterneraProxy
+  use Boundary, classify_to: Alternera
 
   use Mix.Task
 
-  alias AlterneraProxy.Resource.Repo, as: ResourceRepo
-  alias AlterneraProxy.Resources.Migrator
-  alias AlterneraProxy.Resources.Registry
+  alias Alternera.Resource.Repo, as: ResourceRepo
+  alias Alternera.Resources.Migrator
+  alias Alternera.Resources.Registry
 
   @requirements ["app.config"]
 

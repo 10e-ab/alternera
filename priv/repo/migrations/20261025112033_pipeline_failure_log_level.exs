@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.PipelineFailureLogLevel do
+defmodule Alternera.Repo.Migrations.PipelineFailureLogLevel do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

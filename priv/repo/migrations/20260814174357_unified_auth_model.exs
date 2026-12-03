@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.UnifiedAuthModel do
+defmodule Alternera.Repo.Migrations.UnifiedAuthModel do
   @moduledoc """
   Replaces `proxy_users.auth_mode` (:basic|:ip|:both) and
   `proxy_users.require_credentials_with_cert` (boolean) with the unified

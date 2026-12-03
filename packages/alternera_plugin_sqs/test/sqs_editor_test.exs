@@ -1,10 +1,10 @@
-defmodule AlterneraProxy.Plugins.SqsEditorTest do
+defmodule Alternera.Plugins.SqsEditorTest do
   # The editor's own storing of what is typed, without a LiveView around
   # it: `handle_event/3` on a bare socket, reading back its settings.
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Plugins.Sqs
-  alias AlterneraProxy.Plugins.Sqs.Editor
+  alias Alternera.Plugins.Sqs
+  alias Alternera.Plugins.Sqs.Editor
 
   @prefix "p"
   @release %{

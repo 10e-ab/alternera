@@ -15,7 +15,7 @@ defmodule AlterneraResourceSdk.MixProject do
   def application do
     [
       extra_applications: [:logger],
-      env: [host: AlterneraProxy.Resource.Test.Host]
+      env: [host: Alternera.Resource.Test.Host]
     ]
   end
 

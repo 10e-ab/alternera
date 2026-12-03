@@ -1,7 +1,7 @@
 # Streaming Tenant Settings
 
 Settings introduced by feature **023-streaming-proxy** that govern the streaming
-forwarding path. All live on `AlterneraProxy.Accounts.Tenant`.
+forwarding path. All live on `Alternera.Accounts.Tenant`.
 
 ## `body_inspect_max_bytes` *(operator-tunable)*
 
@@ -30,7 +30,7 @@ size crosses the threshold.
 
 Raise when:
 - Tests assert on request or response bodies larger than 1 MiB and operators
-  observe `[:alternera_proxy, :streaming, :body_inspection, :skipped]` telemetry
+  observe `[:alternera, :streaming, :body_inspection, :skipped]` telemetry
   with reason `:over_cap` more than they want.
 - Bridged exchanges are recorded with truncated response bodies.
 
@@ -62,14 +62,14 @@ rest is written to the body storage directory while the steps run, so for
 exchanges such a pipeline matches the per-buffer figure above is at most
 `spool_threshold_bytes`, plus the step's result, which is in memory (a step
 returns its rewritten body whole). No held body is larger than the
-`held_body_max_bytes` proxy setting (`ALTERNERA_PROXY_HELD_BODY_MAX_BYTES`,
+`held_body_max_bytes` proxy setting (`ALTERNERA_HELD_BODY_MAX_BYTES`,
 default 1 GiB), which a limit of 0 means: a body past it is refused (413 for a
 request, 502 for a response) whatever the pipeline's `over_limit` says. The
 instance-wide `held_memory_budget_bytes` proxy setting
-(`ALTERNERA_PROXY_HELD_MEMORY_BUDGET_BYTES`, default a quarter of system
+(`ALTERNERA_HELD_MEMORY_BUDGET_BYTES`, default a quarter of system
 memory, 0 = off) bounds the sum of the in-memory parts of those held bodies
 across all tenants, and `held_disk_budget_bytes`
-(`ALTERNERA_PROXY_HELD_DISK_BUDGET_BYTES`, default half the free space of the
+(`ALTERNERA_HELD_DISK_BUDGET_BYTES`, default half the free space of the
 body storage directory at start, 0 = off) the sum of their files: a hold
 that would pass either is not taken. A pipeline that bypasses then lets the
 body through untouched; one that refuses answers a request 503 with
@@ -98,8 +98,8 @@ body: the proxy buffers a request body, up to `body_match_max_bytes`, before
 running the pipelines, for a request whose method, host, path, headers and query
 already satisfy a pipeline or test that has a body condition (`request_body`,
 `request_body_json`, `request_body_xml`) and whose body decides which pipelines
-run (`AlterneraProxy.Pipelines.BodyMatch`) or which test matches
-(`AlterneraProxy.Testing.BodyMatch`). A body read for the pipelines is the one the
+run (`Alternera.Pipelines.BodyMatch`) or which test matches
+(`Alternera.Testing.BodyMatch`). A body read for the pipelines is the one the
 tests are matched on. When `false` (the default), no request body is buffered
 for matching and body conditions never match.
 
@@ -110,7 +110,7 @@ either way: an assertion runs
 after its test has already matched, and the codec captures that one
 exchange's body on demand (`capture_request_body_after_match/4`).
 
-A `AlterneraProxy.Testing.Test` create/update is validated
+A `Alternera.Testing.Test` create/update is validated
 (`Testing.Validations.BodyConditionNeedsOtherCondition`) so a mock or spy
 cannot be body-only: an enabled body condition needs at least one other
 enabled condition (method, host, path, header or query), so buffering only
@@ -138,12 +138,12 @@ recording on bridged exchanges, spy buffering and body assertions.
 **Default:** `false`
 
 When `true`, the body actions of a pipeline's Transform steps
-(`AlterneraProxy.Plugins.Transform`, `Plugins.Transform.Body`) are
+(`Alternera.Plugins.Transform`, `Plugins.Transform.Body`) are
 applied. The request or
 response a pipeline with one matched is held in memory, up to
 `body_inspect_max_bytes`, decoded (gzip, deflate, br, zstd), rewritten,
 re-compressed with its original coding and sent with a new `Content-Length`
-(`AlterneraProxy.Proxy.Streaming.BodyRewrite`). This is the most expensive
+(`Alternera.Proxy.Streaming.BodyRewrite`). This is the most expensive
 setting on this page: every such exchange loses streaming, and the upstream
 (for a request) or the client (for a response) sees nothing until the whole
 body has arrived.
@@ -171,12 +171,12 @@ If bridging itself is unwanted, set `streaming_bridge_h1_to_h2: :disabled`;
 protocol-mismatched requests then follow `bridge_refusal_action`.
 ## Telemetry
 
-- `[:alternera_proxy, :path_selector, :decision]` — emitted with `decision:`
+- `[:alternera, :path_selector, :decision]` — emitted with `decision:`
   `:streaming | :refuse` and a `reason:`; the `:refuse` reasons are
   `:h2c_upgrade_deferred` and `:protocol_mismatch`.
-- `[:alternera_proxy, :streaming, :body_inspection, :buffered]` — fires when an
+- `[:alternera, :streaming, :body_inspection, :buffered]` — fires when an
   inspection buffer completes (`:complete` outcome).
-- `[:alternera_proxy, :streaming, :body_inspection, :skipped]` — fires when a
+- `[:alternera, :streaming, :body_inspection, :skipped]` — fires when a
   body is not read, or an inspection buffer is abandoned mid-stream, with a
   reason (`:over_cap | :over_time | :encoding_unsupported`, and
   `:no_content_length` over HTTP/2).

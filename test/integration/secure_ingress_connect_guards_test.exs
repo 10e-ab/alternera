@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.SecureIngressConnectGuardsTest do
+defmodule Alternera.Integration.SecureIngressConnectGuardsTest do
   @moduledoc """
   Regression cover for the guards CONNECT-over-TLS must share with the plain
   CONNECT front door. The TLS leg was originally written as a parallel path
@@ -14,17 +14,17 @@ defmodule AlterneraProxy.Integration.SecureIngressConnectGuardsTest do
   all) that would otherwise look equally "closed".
   """
 
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  import AlterneraProxy.SecureIngressTestHelpers
-  import AlterneraProxy.TestHelpers
+  import Alternera.SecureIngressTestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.Proxy.AuthRateLimiter
-  alias AlterneraProxy.Proxy.ConnectionAdmission
-  alias AlterneraProxy.SSL.ProxyClientCertStore
-  alias AlterneraProxy.Test.MtlsFixtures
+  alias Alternera.Proxy.AuthRateLimiter
+  alias Alternera.Proxy.ConnectionAdmission
+  alias Alternera.SSL.ProxyClientCertStore
+  alias Alternera.Test.MtlsFixtures
 
-  alias AlterneraProxy.TrafficRepo
+  alias Alternera.TrafficRepo
 
   @moduletag :integration
   @moduletag :secure_ingress
@@ -349,7 +349,7 @@ defmodule AlterneraProxy.Integration.SecureIngressConnectGuardsTest do
     port
   end
 
-  # register_cert! comes from AlterneraProxy.SecureIngressTestHelpers.
+  # register_cert! comes from Alternera.SecureIngressTestHelpers.
 
   # The insert (at handshake) and the close are both written by spawned
   # writers, so poll rather than read once. Returns the newest row's

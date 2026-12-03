@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.TLSVerification502Test do
+defmodule Alternera.SystemTest.TLSVerification502Test do
   @moduledoc """
   System tests for TLS verification 502 error responses.
   Verifies that TLS verification failures produce clear 502 responses
@@ -20,8 +20,8 @@ defmodule AlterneraProxy.SystemTest.TLSVerification502Test do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.SystemTest.SystemTestHelper
-  alias AlterneraProxy.SystemTest.TestIdentity
+  alias Alternera.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.TestIdentity
 
   @proxy_host String.to_charlist(System.get_env("PROXY_HOST", "127.0.0.1"))
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
@@ -211,7 +211,7 @@ defmodule AlterneraProxy.SystemTest.TLSVerification502Test do
 
     # Query the certificate_errors table for recent errors for this tenant
     errors =
-      AlterneraProxy.Repo.query!(
+      Alternera.Repo.query!(
         """
         SELECT host, port, error_direction::text, error_type::text, error_message, occurred_at
         FROM certificate_errors

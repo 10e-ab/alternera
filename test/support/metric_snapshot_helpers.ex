@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.MetricSnapshotHelpers do
+defmodule Alternera.MetricSnapshotHelpers do
   @moduledoc """
   Finds the metric snapshot rows one `PerformanceMetrics` flush wrote.
 
@@ -21,9 +21,9 @@ defmodule AlterneraProxy.MetricSnapshotHelpers do
 
   import ExUnit.Assertions
 
-  alias AlterneraProxy.Proxy.TrafficQuery
-  alias AlterneraProxy.Telemetry.PerformanceMetricSnapshot
-  alias AlterneraProxy.Telemetry.SystemMetricSnapshot
+  alias Alternera.Proxy.TrafficQuery
+  alias Alternera.Telemetry.PerformanceMetricSnapshot
+  alias Alternera.Telemetry.SystemMetricSnapshot
 
   @doc "Every system snapshot row, in no particular order."
   def system_rows, do: Ash.read!(SystemMetricSnapshot, authorize?: false)

@@ -1,0 +1,196 @@
+defmodule Alternera.Assistant.ContextBudget do
+  @moduledoc """
+  What the assistant makes a model read before the user's first word, as
+  budgets in bytes of JSON as an API backend sends it (about four bytes
+  make a token of this text; `docs/LOCAL_AI_ASSISTANT_RESEARCH.md`).
+
+  `test/alternera/assistant/context_budget_test.exs` holds the
+  assistant to them, and the tenant page's Context view
+  (`Mcp.ContextReport`) shows each beside the part it limits. They
+  are a ratchet: today's size and a little room. When a change makes
+  something smaller, lower its budget in the same change so the saving
+  stays. Raise one only on purpose, saying why in the commit.
+  """
+
+  @budgets %{
+    # 168: save_recipe, step 4 of ASSISTANT_CONTEXT_PLAN (the assistant
+    # saves a tenant recipe behind a card); list_recipes and delete_recipe
+    # stay off its list. 170 and 206: grep_pipelines and
+    # find_pipeline_references, which answer a question about every
+    # pipeline in one call where list_pipelines and a read of each took
+    # up to 24 (`docs/PIPELINE_QUERY_RESEARCH.md`). 171 and 207:
+    # lint_pipelines and the four change-set tools in, the four JSON
+    # pipeline tools (get_pipeline, create_pipeline, update_pipeline,
+    # validate_pipeline) out, the text tools doing their work. 173 and
+    # 209: extract_pipeline and inline_pipeline, which build a change set
+    # an agent otherwise writes by hand across two pipelines and their
+    # mocks. 210 at masked: create_pipeline_tests_from_traffic, which saves
+    # a test from a recorded exchange (recorded values: masked and up) for
+    # each untested pipeline, where an agent read and saved them one by one.
+    # 176 and 213: explain_exchange_performance, get_pipeline_performance
+    # and find_costly_exchanges, which say which step costs the time and
+    # reductions; the execution tools give one total per exchange. 183
+    # and 221: the tests' explore and change-set tools (grep_tests,
+    # find_test_references, lint_tests, check_test_changes,
+    # rename_in_tests, replace_in_tests, save_test_changes, and at masked
+    # replay_test_changes), which answer a question about, or change,
+    # every mock and spy in one call where list_tests and a get_test or
+    # update_test of each took one call per test. 185 and 223:
+    # camel_check_route and camel_describe_host, the Camel plugin's tools
+    # (`Plugin.Provisional.Tools`), offered only where it is installed (the
+    # test suite installs it), which check a route written in a step and
+    # say what a host and its databases offer one, where an agent otherwise
+    # saved the pipeline to read the check and guessed at table names;
+    # about 1,350 bytes. 199 and 237 on 2026-11-16: the schema registry
+    # and API definition tools (list, get, versions, save and delete of
+    # each, the drift report, generate, import, add a pipeline), which
+    # the Schemas and APIs tabs had and the assistant did not; about
+    # 7,100 bytes. Their lists read no bodies and their drift report
+    # names agreeing facts without their values. 201 and 239 on
+    # 2026-11-16: list_api_definition_releases and release_api_definition,
+    # since a pipeline release refuses a step linked to an unreleased
+    # definition and the agent otherwise cannot release one; about 800
+    # bytes, with the version argument of create_pipeline_release. 204
+    # and 242 on 2026-11-17: get_, check_ and apply_api_definition_drift_
+    # fixes, the Fix drifts wizard's fixes, where the agent otherwise
+    # rewrote the document and the pipelines by hand from the drift
+    # report; about 1,150 bytes. 244 at masked on 2026-11-17:
+    # infer_api_definition and check_api_definition_traffic, the APIs
+    # tab's From traffic and the Drift tab's Check traffic (recorded
+    # traffic: masked and up), where the agent otherwise searched the
+    # exchanges and wrote the document, or matched them to operations, by
+    # hand; about 1,000 bytes, with their descriptions cut to the minimum.
+    # 205 and 245 on 2026-11-17: get_pipeline_responses, what a pipeline,
+    # its wrappers and the proxy may answer, which the editor's Possible
+    # responses list shows and the agent otherwise worked out from every
+    # outer pipeline's text and the sites' settings; about 500 bytes.
+    # 206 and 246 on 2026-11-17: set_pipeline_release_control, the
+    # Releases tab's switches then, so a tenant a script or an agent builds
+    # can end under release control;
+    # about 500 bytes. 207 and 247 on 2026-11-18: format_yaml, the
+    # schema and API definition editors' Format button, so a schema or a
+    # document the agent writes is saved laid out as a person's Format
+    # would leave it; about 250 bytes, with its descriptions cut to the
+    # minimum. 160,600 and 198,150 on 2026-11-18: create_reverse_site and
+    # update_reverse_site's upstream_pool_size and upstream_http2_connections,
+    # the connections a site keeps to its own upstream, which a site an
+    # agent builds otherwise leaves at the defaults; about 300 bytes, with
+    # their descriptions cut to the minimum. 162,200 and 199,750, 211 and
+    # 251 on 2026-11-19: list_api_examples, get_api_example,
+    # save_api_example and delete_api_example, a definition's Examples
+    # sub-tab, and the example keys in get_api_definition, so an agent can
+    # write the request-and-response scenarios Try sends and Serve API
+    # answers with; about 1,600 bytes, with their descriptions cut to the
+    # minimum. 162,500 and 200,050, 212 and 252 on 2026-11-19:
+    # generate_api_example, the text a new example's tab starts from (made
+    # from the operation's schemas), so an agent writes an example that
+    # fits rather than reading every schema the operation refers to; about
+    # 300 bytes. masked 200,100 on 2026-11-19: the staleness argument of
+    # update_pipeline_test (#785) and generate_api_example (#786) were each
+    # measured without the other and merged together 50 bytes over.
+    # 162,750 and 200,300, 213 and 253 on 2026-11-23:
+    # make_api_definition_version_active, the APIs tab's Make active,
+    # since a pipeline release refuses a step that names an API with no
+    # Active version and the agent otherwise cannot set one; about 250
+    # bytes, with its descriptions cut to the minimum.
+    # 166,000 and 203,500, 219 and 259 on 2026-11-24: the six resource
+    # tools of spec 069 (list_resources,
+    # query/get/create/update/delete_resource_record), so the assistant reads
+    # and edits a tenant's reference data; about 3,200 bytes with their
+    # descriptions cut to the minimum, listed only where a resource package
+    # is installed.
+    # 166,650/220 and 204,200/260 on 2026-11-24: list_resource_changes, so
+    # the assistant answers what changed in a resource's records and who
+    # changed it, from the history the Resources page shows; about 600
+    # bytes.
+    # 221 and 261 on 2026-11-26: run_resource_calculation, a resource's
+    # read-only actions (currency and unit conversion), so the assistant
+    # converts at the tenant's own rates and units instead of guessing;
+    # about 625 bytes: 167,300 and 204,850.
+    # 167,600 and 205,150 on 2026-12-03: list_reverse_sites says the
+    # tenant's own switch decides whether any site is served (an agent read
+    # `enabled: true` on a site that answered 421), and the protocol
+    # settings arguments list the values they take; about 280 bytes.
+    config_only: %{tools: 167_600, count: 221},
+    masked: %{tools: 205_150, count: 261},
+    # The compact profile (`Turn.ToolProfile`), at the masked level: 20
+    # tools and about 21 KB. A pipeline is read and written as YAML text
+    # there; the JSON tools for the same (get, create, update and
+    # validate_pipeline) are not offered to the assistant at all
+    # (`ToolScope.never_for_assistant/0`).
+    # 22 and 23,000 on 2026-11-10: grep_pipelines and
+    # find_pipeline_references in the core, which answer what a list and a
+    # read of each pipeline did (`docs/PIPELINE_QUERY_RESEARCH.md`).
+    compact: %{tools: 23_000, count: 22},
+    # The core plus the tools of the page's area (`ToolProfile.area/1`).
+    # 34,300 on 2026-11-18: the two reverse site upstream arguments above,
+    # in the Reverse sites tab's area.
+    compact_page: %{tools: 34_300},
+    # It names the small pieces below, so a model reads those and not
+    # the whole guide and catalogue. Measured with the user's name "Ada"
+    # (`reference_name/0`), as the budget test fills it in: a longer name
+    # is the user's, not the prompt's (`system_prompt_for/1`).
+    system_prompt: 5_300,
+    # The same with the tenant's notes at their cap
+    # (`Assistant.TenantSettings`, #{2_048} bytes) and the line that
+    # introduces them.
+    system_prompt_with_notes: 5_300 + 2_100,
+    largest_tool: 8_800,
+    # get_pipeline_guide without a topic: the core, which step for which
+    # change, and an index. Raised from 14,800 on 2026-11-14 for the
+    # anypoint_mq plugin's id in its plugin list (14,808 bytes measured).
+    guide_core: 14_900,
+    # Any one topic of it: a section, or a plugin's notes (script's
+    # carries the Lua brief).
+    guide_topic: 12_500,
+    # The recipes topic: the first recipes in full and one index line for
+    # each of the rest (`Pipelines.RecipeIndex`), so it keeps its size as
+    # recipes are added; a recipe:<slug> topic is any one topic. Raised
+    # from 6,000 on 2026-11-08 for the four plugin packages' recipes, one
+    # index line each (about 100 bytes a line; 6,017 bytes measured).
+    recipes_topic: 6_400,
+    # One migration guide (`Assistant.MigrationGuides`, topic
+    # migrate:<slug>), shipped, a plugin's or a tenant's, and a tenant's
+    # edit of a shipped one: the most bytes of its text. A guide is read
+    # whole when the model asks for it, as a guide topic is, so it is
+    # held under the topic's 12,500: 10 KB of text leaves 2,260 bytes for
+    # the closing line it is served with (about 270) and the JSON escaping
+    # of its newlines and quotes, one byte each: the shipped guides escape
+    # about one byte in a hundred, so a guide could escape one in six and
+    # still fit (`migration_guides_test`). They are 2–4 KB each, so a
+    # tenant's own has room for its platform's whole vocabulary.
+    migration_guide: 10_240,
+    # describe_pipelines with one plugin set. Configuration's is the
+    # largest (9.6 KB with its two body index fields).
+    plugin_entry: 9_700
+  }
+
+  @reference_name "Ada"
+
+  @doc """
+  The user's name the `system_prompt` budgets are measured with, which the
+  prompt's first line names ("…, working with Ada.").
+  """
+  @spec reference_name() :: String.t()
+  def reference_name, do: @reference_name
+
+  @doc """
+  The `system_prompt` budget for a prompt filled in for `user_name`: the
+  budget, and the bytes its name has beyond `reference_name/0`, so the
+  tenant page's Context view does not flag the shipped prompt for a viewer
+  with a long name.
+  """
+  @spec system_prompt_for(String.t() | nil) :: pos_integer()
+  def system_prompt_for(user_name) do
+    extra = byte_size(user_name || "") - byte_size(@reference_name)
+    @budgets.system_prompt + max(extra, 0)
+  end
+
+  @doc "Every budget, by name."
+  @spec all() :: map()
+  def all, do: @budgets
+
+  @doc "The budget `name`; a level's (`:config_only`, `:masked`) is a map of `tools` and `count`."
+  @spec get(atom()) :: pos_integer() | map()
+  def get(name), do: Map.fetch!(@budgets, name)
+end

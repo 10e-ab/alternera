@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.WebSocketSessionCleanupTest do
+defmodule Alternera.Integration.WebSocketSessionCleanupTest do
   @moduledoc """
   The stale-session sweep reads a PARTITIONED table, so its query must carry a
   bound `RequireTimeRange` accepts — `updated_at` alone is not one, and the
@@ -10,15 +10,15 @@ defmodule AlterneraProxy.Integration.WebSocketSessionCleanupTest do
   # parent table and the sandbox transaction holds it for the rest of the test,
   # blocking every other async test's queries against that table. Not async —
   # see `Partition.Manager.create_tenant_partition/2`.
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  import AlterneraProxy.TestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.Partition.Manager
-  alias AlterneraProxy.Proxy.WebSocketSession
-  alias AlterneraProxy.Proxy.WebSocketSessionCleanup
-  alias AlterneraProxy.Repo
-  alias AlterneraProxy.UUIDv7TestHelper
+  alias Alternera.Partition.Manager
+  alias Alternera.Proxy.WebSocketSession
+  alias Alternera.Proxy.WebSocketSessionCleanup
+  alias Alternera.Repo
+  alias Alternera.UUIDv7TestHelper
 
   setup do
     tenant = create_tenant(%{name: "WS Session Cleanup Test"})

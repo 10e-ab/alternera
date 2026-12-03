@@ -169,7 +169,7 @@ button is **Add/Invite Member**:
   [**Email**](app:/admin?admin_tab=email) page), an unknown address
   creates the account with a random password and sends two emails: the
   ordinary **Confirm your email address** message that every new account
-  gets, and **You've been invited to Alternera Proxy** with a **Set Up
+  gets, and **You've been invited to Alternera** with a **Set Up
   Your Account** link that is valid for three days. Following that link
   sets the password and confirms the address in one step. Creating an
   account is a super-admin action, so a tenant admin who is not a super
@@ -299,7 +299,7 @@ Three further switches, all off by default:
 
 - **Test-control headers** lets requests that authenticate as this user
   create, update and delete the tenant's tests with the
-  `ALTERNERA-PROXY-TEST-CREATE`, `-UPDATE` and `-DELETE` headers
+  `ALTERNERA-TEST-CREATE`, `-UPDATE` and `-DELETE` headers
   ([creating tests with headers](tests.md#creating-tests-with-headers));
   without it those are ordinary request headers. The tenant's
   **Auto-mock headers** switches (on the

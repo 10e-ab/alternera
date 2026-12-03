@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.ProxyAuthenticationTest do
+defmodule Alternera.SystemTest.ProxyAuthenticationTest do
   @moduledoc """
   System tests for proxy authentication mechanisms.
 
@@ -31,9 +31,9 @@ defmodule AlterneraProxy.SystemTest.ProxyAuthenticationTest do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.Accounts.Tenant
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.Accounts.Tenant
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.SystemTestHelper
 
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
   # Forward-proxy destination — honors PROXY_HOST for non-loopback targets (027)

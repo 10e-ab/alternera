@@ -107,7 +107,7 @@ The package's `test/` checks the contract with the SDK's kit and no proxy
 around (`plugin_contract/2`, the name and id, a match and a mismatch, what
 it writes). The behavioural tests run the step through the runner and the
 doors and stay in the proxy's `test/`, among them
-`test/alternera_proxy/plugins/validate_test.exs` and
-`test/alternera_proxy/proxy/streaming/validate_unheld_body_test.exs`.
-`test/alternera_proxy/plugin/sdk_dependencies_test.exs` checks that the
+`test/alternera/plugins/validate_test.exs` and
+`test/alternera/proxy/streaming/validate_unheld_body_test.exs`.
+`test/alternera/plugin/sdk_dependencies_test.exs` checks that the
 package calls only itself, the SDK and the editor contract.

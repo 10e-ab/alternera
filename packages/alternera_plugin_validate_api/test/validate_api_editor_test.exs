@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.ValidateApiEditorTest do
+defmodule Alternera.Plugins.ValidateApiEditorTest do
   # The editor's Version field, without a LiveView around it: what it
   # shows from the `api_definitions` prop (`render_component/2`) and what
   # it stores (`handle_event/3` on a bare socket, reading back its settings).
@@ -6,8 +6,8 @@ defmodule AlterneraProxy.Plugins.ValidateApiEditorTest do
 
   import Phoenix.LiveViewTest
 
-  alias AlterneraProxy.Plugins.ValidateApi
-  alias AlterneraProxy.Plugins.ValidateApi.Editor
+  alias Alternera.Plugins.ValidateApi
+  alias Alternera.Plugins.ValidateApi.Editor
 
   @prefix "p"
 

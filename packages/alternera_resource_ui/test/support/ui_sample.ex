@@ -1,23 +1,23 @@
-defmodule AlterneraProxy.Resource.UISample do
+defmodule Alternera.Resource.UISample do
   @moduledoc false
   # The package the UI kit's own tests run on: one resource with a screen,
   # a cell, a panel, a view, actions of each kind, and a package page.
-  use AlterneraProxy.Resource.Domain, id: "ui_sample"
+  use Alternera.Resource.Domain, id: "ui_sample"
 
   resources do
-    resource AlterneraProxy.Resource.UISample.Gadget
+    resource Alternera.Resource.UISample.Gadget
   end
 
   alternera_ui do
-    page :overview, "Overview", AlterneraProxy.Resource.UISample.Overview,
+    page :overview, "Overview", Alternera.Resource.UISample.Overview,
       description: "Every gadget at a glance."
   end
 end
 
-defmodule AlterneraProxy.Resource.UISample.Gadget do
+defmodule Alternera.Resource.UISample.Gadget do
   @moduledoc false
-  use AlterneraProxy.Resource,
-    domain: AlterneraProxy.Resource.UISample,
+  use Alternera.Resource,
+    domain: Alternera.Resource.UISample,
     id: "gadget",
     table: "gadgets"
 
@@ -27,18 +27,18 @@ defmodule AlterneraProxy.Resource.UISample.Gadget do
     lookup_key :code
 
     ui do
-      screen AlterneraProxy.Resource.UISample.Screen
-      cell :weight, AlterneraProxy.Resource.UISample.WeightCell
-      panel :summary, "Summary", AlterneraProxy.Resource.UISample.SummaryPanel,
+      screen Alternera.Resource.UISample.Screen
+      cell :weight, Alternera.Resource.UISample.WeightCell
+      panel :summary, "Summary", Alternera.Resource.UISample.SummaryPanel,
         description: "The gadget in a sentence."
-      view :cards, "Cards", AlterneraProxy.Resource.UISample.CardsView,
+      view :cards, "Cards", Alternera.Resource.UISample.CardsView,
         description: "The gadgets as cards."
 
       action :deactivate, "Deactivate" do
         run :deactivate
         description "Stops offering the gadget."
         confirm "The gadget stops being offered."
-        visible {AlterneraProxy.Resource.UISample.Gadget, :active?}
+        visible {Alternera.Resource.UISample.Gadget, :active?}
       end
 
       action :reweigh, "Reweigh" do
@@ -54,13 +54,13 @@ defmodule AlterneraProxy.Resource.UISample.Gadget do
 
       action :recount, "Recount" do
         on :resource
-        handler AlterneraProxy.Resource.UISample.Stocktake
+        handler Alternera.Resource.UISample.Stocktake
         description "Recounts the gadgets, and loses its way."
       end
 
       action :stocktake, "Stocktake" do
         on :resource
-        handler AlterneraProxy.Resource.UISample.Stocktake
+        handler Alternera.Resource.UISample.Stocktake
         read_only true
         description "Counts the gadgets."
         argument :note, :string, allow_nil?: false

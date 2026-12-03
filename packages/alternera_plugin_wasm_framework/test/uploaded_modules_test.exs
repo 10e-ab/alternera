@@ -1,10 +1,10 @@
-defmodule AlterneraProxy.PluginWasmFramework.UploadedModulesTest do
+defmodule Alternera.PluginWasmFramework.UploadedModulesTest do
   # Serial: the cache is the node's one table, and its budget is the
   # application environment.
   use ExUnit.Case, async: false
 
-  alias AlterneraProxy.PluginWasmFramework.Modules
-  alias AlterneraProxy.PluginWasmFramework.UploadedModules
+  alias Alternera.PluginWasmFramework.Modules
+  alias Alternera.PluginWasmFramework.UploadedModules
 
   defmodule Prepared do
     @moduledoc false

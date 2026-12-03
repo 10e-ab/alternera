@@ -1,11 +1,11 @@
-defmodule AlterneraProxy.Resource.ExtensionTest do
+defmodule Alternera.Resource.ExtensionTest do
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Resource.Info
-  alias AlterneraProxy.Resource.Sample.Part
-  alias AlterneraProxy.Resource.Sample.Thing
-  alias AlterneraProxy.Resource.Test
-  alias AlterneraProxy.Resource.Test.Host
+  alias Alternera.Resource.Info
+  alias Alternera.Resource.Sample.Part
+  alias Alternera.Resource.Sample.Thing
+  alias Alternera.Resource.Test
+  alias Alternera.Resource.Test.Host
 
   setup context, do: Test.checkout(context)
 
@@ -155,8 +155,8 @@ defmodule AlterneraProxy.Resource.ExtensionTest do
   test "a package id that breaks the format is refused" do
     assert_raise ArgumentError, ~r/package id "Bad-Id"/, fn ->
       Code.compile_string("""
-      defmodule AlterneraProxy.Resource.BadDomain do
-        use AlterneraProxy.Resource.Domain, id: "Bad-Id"
+      defmodule Alternera.Resource.BadDomain do
+        use Alternera.Resource.Domain, id: "Bad-Id"
       end
       """)
     end
@@ -171,8 +171,8 @@ defmodule AlterneraProxy.Resource.ExtensionTest do
     [{module, _}] =
       Code.compile_string(
         """
-        defmodule AlterneraProxy.Resource.DocsDomain do
-          use AlterneraProxy.Resource.Domain, id: "docs_sample", docs: "user.md"
+        defmodule Alternera.Resource.DocsDomain do
+          use Alternera.Resource.Domain, id: "docs_sample", docs: "user.md"
         end
         """,
         Path.join(dir, "domain.ex")
@@ -183,8 +183,8 @@ defmodule AlterneraProxy.Resource.ExtensionTest do
     assert_raise ArgumentError, ~r/docs: missing.md could not be read/, fn ->
       Code.compile_string(
         """
-        defmodule AlterneraProxy.Resource.MissingDocsDomain do
-          use AlterneraProxy.Resource.Domain, id: "docs_missing", docs: "missing.md"
+        defmodule Alternera.Resource.MissingDocsDomain do
+          use Alternera.Resource.Domain, id: "docs_missing", docs: "missing.md"
         end
         """,
         Path.join(dir, "domain.ex")

@@ -27,7 +27,7 @@ erl_crash.dump
 /tmp/
 
 # Ignore package tarball (built via "mix hex.build").
-alternera_proxy-*.tar
+alternera-*.tar
 
 # Ignore assets that are produced by build tools.
 /priv/static/assets/

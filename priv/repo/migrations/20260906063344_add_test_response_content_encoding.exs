@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddTestResponseContentEncoding do
+defmodule Alternera.Repo.Migrations.AddTestResponseContentEncoding do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

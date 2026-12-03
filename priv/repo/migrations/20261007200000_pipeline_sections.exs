@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.PipelineSections do
+defmodule Alternera.Repo.Migrations.PipelineSections do
   @moduledoc """
   A pipeline's flat `steps` list becomes three sections (043 phase 1):
   `on_receive`, `on_send` and `on_error`, each a list of nodes, plus

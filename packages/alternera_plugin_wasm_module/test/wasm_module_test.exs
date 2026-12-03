@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.WasmModuleTest do
+defmodule Alternera.Plugins.WasmModuleTest do
   @moduledoc """
   The WebAssembly module step end to end with no proxy around: the upload
   and its checks, the example JSON transformer run on a body, the
@@ -7,15 +7,15 @@ defmodule AlterneraProxy.Plugins.WasmModuleTest do
   live in the test process (`Plugin.Test.Host`).
   """
   use ExUnit.Case, async: true
-  use AlterneraProxy.Plugin.Test.Contract
+  use Alternera.Plugin.Test.Contract
 
-  alias AlterneraProxy.Plugin.Provisional.Files
-  alias AlterneraProxy.Plugin.Signature
-  alias AlterneraProxy.Plugin.Test, as: PluginTest
-  alias AlterneraProxy.Plugins.WasmModule
-  alias AlterneraProxy.PluginWasmFramework.Modules
-  alias AlterneraProxy.PluginWasmFramework.Upload
-  alias AlterneraProxy.PluginWasmFramework.UploadedModules
+  alias Alternera.Plugin.Provisional.Files
+  alias Alternera.Plugin.Signature
+  alias Alternera.Plugin.Test, as: PluginTest
+  alias Alternera.Plugins.WasmModule
+  alias Alternera.PluginWasmFramework.Modules
+  alias Alternera.PluginWasmFramework.Upload
+  alias Alternera.PluginWasmFramework.UploadedModules
 
   @tenant "wasm-module-test"
   @json_fields Path.expand("../priv/examples/json_fields.wasm", __DIR__)
@@ -115,7 +115,7 @@ defmodule AlterneraProxy.Plugins.WasmModuleTest do
 
       :telemetry.attach(
         id,
-        [:alternera_proxy, :wasm_module, :compile],
+        [:alternera, :wasm_module, :compile],
         fn _event, _m, meta, _c ->
           if meta[:tenant_id] == "stored", do: send(me, {ref, meta.reason})
         end,
@@ -144,7 +144,7 @@ defmodule AlterneraProxy.Plugins.WasmModuleTest do
 
       :telemetry.attach(
         id,
-        [:alternera_proxy, :wasm_module, :compile],
+        [:alternera, :wasm_module, :compile],
         fn _event, _m, meta, _c -> if meta[:tenant_id] == "full", do: send(me, {ref, meta}) end,
         nil
       )
@@ -271,7 +271,7 @@ defmodule AlterneraProxy.Plugins.WasmModuleTest do
              }
 
       assert {:ok, %{value: %{"n" => 1}}} =
-               AlterneraProxy.Plugin.Test.Host.store_get(@tenant, "checkout-sessions", "k")
+               Alternera.Plugin.Test.Host.store_get(@tenant, "checkout-sessions", "k")
     end
 
     test "an undeclared parameter and an undeclared operation are refused" do

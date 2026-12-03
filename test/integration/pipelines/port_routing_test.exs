@@ -1,12 +1,12 @@
-defmodule AlterneraProxy.Integration.Pipelines.PortRoutingTest do
-  use AlterneraProxy.DataCase, async: false
-  import AlterneraProxy.PipelineFactory
-  import AlterneraProxy.TestHelpers, only: [assert_eventually: 1, create_tenant: 0]
+defmodule Alternera.Integration.Pipelines.PortRoutingTest do
+  use Alternera.DataCase, async: false
+  import Alternera.PipelineFactory
+  import Alternera.TestHelpers, only: [assert_eventually: 1, create_tenant: 0]
 
-  alias AlterneraProxy.Partition.{Manager, Naming}
-  alias AlterneraProxy.Pipelines
-  alias AlterneraProxy.Pipelines.Pipeline
-  alias AlterneraProxy.Pipelines.PipelineExecution
+  alias Alternera.Partition.{Manager, Naming}
+  alias Alternera.Pipelines
+  alias Alternera.Pipelines.Pipeline
+  alias Alternera.Pipelines.PipelineExecution
 
   describe "port routing transformation" do
     setup do
@@ -25,7 +25,7 @@ defmodule AlterneraProxy.Integration.Pipelines.PortRoutingTest do
         partition_name = Naming.tenant_partition_name(:pipeline_executions, tenant_id)
         # partition_name is derived from a UUID so there is no injection risk,
         # but we document that here for future readers.
-        AlterneraProxy.Repo.query!("DROP TABLE IF EXISTS \"#{partition_name}\" CASCADE")
+        Alternera.Repo.query!("DROP TABLE IF EXISTS \"#{partition_name}\" CASCADE")
       end)
 
       # Create a pipeline that redirects from port 8082 to 8089
@@ -311,13 +311,13 @@ defmodule AlterneraProxy.Integration.Pipelines.PortRoutingTest do
         ]
       })
 
-      previous = Application.fetch_env(:alternera_proxy, :traffic_repo)
-      Application.put_env(:alternera_proxy, :traffic_repo, AlterneraProxy.TrafficRepo)
+      previous = Application.fetch_env(:alternera, :traffic_repo)
+      Application.put_env(:alternera, :traffic_repo, Alternera.TrafficRepo)
 
       on_exit(fn ->
         case previous do
-          {:ok, repo} -> Application.put_env(:alternera_proxy, :traffic_repo, repo)
-          :error -> Application.delete_env(:alternera_proxy, :traffic_repo)
+          {:ok, repo} -> Application.put_env(:alternera, :traffic_repo, repo)
+          :error -> Application.delete_env(:alternera, :traffic_repo)
         end
       end)
 
@@ -341,7 +341,7 @@ defmodule AlterneraProxy.Integration.Pipelines.PortRoutingTest do
 
       assert_eventually(fn ->
         %{rows: [[count]]} =
-          AlterneraProxy.TrafficRepo.query!(
+          Alternera.TrafficRepo.query!(
             "SELECT count(*) FROM pipeline_executions WHERE tenant_id = $1",
             [Ecto.UUID.dump!(tenant_id)]
           )

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.PartitionInboundConnections do
+defmodule Alternera.Repo.Migrations.PartitionInboundConnections do
   @moduledoc """
   Converts inbound_connections to a partitioned table using composite (tenant_id, week) strategy.
 

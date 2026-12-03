@@ -1,7 +1,7 @@
-defmodule AlterneraProxy.Plugin.Provisional.ChildEnvTest do
+defmodule Alternera.Plugin.Provisional.ChildEnvTest do
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Plugin.Provisional.ChildEnv
+  alias Alternera.Plugin.Provisional.ChildEnv
 
   @inherited %{
     "PATH" => "/usr/bin",

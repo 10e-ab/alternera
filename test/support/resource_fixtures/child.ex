@@ -1,7 +1,7 @@
-defmodule AlterneraProxy.ResourceFixtures.Child do
-  @moduledoc "The referencing resource of `AlterneraProxy.ResourceFixtures.Ordering`."
-  use AlterneraProxy.Resource,
-    domain: AlterneraProxy.ResourceFixtures.Ordering,
+defmodule Alternera.ResourceFixtures.Child do
+  @moduledoc "The referencing resource of `Alternera.ResourceFixtures.Ordering`."
+  use Alternera.Resource,
+    domain: Alternera.ResourceFixtures.Ordering,
     id: "child",
     table: "children"
 
@@ -15,7 +15,7 @@ defmodule AlterneraProxy.ResourceFixtures.Child do
   end
 
   relationships do
-    belongs_to :parent, AlterneraProxy.ResourceFixtures.Parent, public?: true
+    belongs_to :parent, Alternera.ResourceFixtures.Parent, public?: true
   end
 
   actions do

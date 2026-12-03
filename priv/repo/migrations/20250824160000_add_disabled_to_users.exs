@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddDisabledToUsers do
+defmodule Alternera.Repo.Migrations.AddDisabledToUsers do
   use Ecto.Migration
 
   def change do

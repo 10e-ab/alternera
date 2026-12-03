@@ -1,17 +1,17 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/protocol_request_helper.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.StreamingH2AutoMockDispatchTest do
+defmodule Alternera.SystemTest.StreamingH2AutoMockDispatchTest do
   @moduledoc """
   Pins the H2-inbound parity of the auto-mock dispatch.
 
   H1PoolForwarder's `do_emit_recording` and `emit_bridge_recording` have
   routed through `Testing.AutoMockDispatch` since `06c059be`+`8297462b`,
   but `H2HolderCodec.emit_recording/3` did not — meaning an H2 client
-  sending `ALTERNERA-PROXY-TEST-CREATE` would NOT trigger auto-mock
+  sending `ALTERNERA-TEST-CREATE` would NOT trigger auto-mock
   creation on the streaming H2 path. The existing
   `auto_mock_creation_test.exs` exercises HTTP/1.1 inbound only and
   wouldn't have caught this.
@@ -36,9 +36,9 @@ defmodule AlterneraProxy.SystemTest.StreamingH2AutoMockDispatchTest do
   @moduletag :requires_ip_auth
   @moduletag :streaming
 
-  alias AlterneraProxy.SystemTest.ProtocolRequestHelper
-  alias AlterneraProxy.SystemTest.SystemTestHelper
-  alias AlterneraProxy.Testing.Test
+  alias Alternera.SystemTest.ProtocolRequestHelper
+  alias Alternera.SystemTest.SystemTestHelper
+  alias Alternera.Testing.Test
 
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
 
@@ -72,7 +72,7 @@ defmodule AlterneraProxy.SystemTest.StreamingH2AutoMockDispatchTest do
   end
 
   describe "h2c inbound — H2HolderCodec.emit_recording auto-mock dispatch" do
-    test "ALTERNERA-PROXY-TEST-CREATE=true creates a mock from an h2c request",
+    test "ALTERNERA-TEST-CREATE=true creates a mock from an h2c request",
          %{tenant: tenant} do
       test_id = "h2c-auto-create-#{System.unique_integer([:positive])}"
 
@@ -89,8 +89,8 @@ defmodule AlterneraProxy.SystemTest.StreamingH2AutoMockDispatchTest do
           method: :get,
           url: url,
           headers: [
-            {"ALTERNERA-PROXY-TEST-ID", test_id},
-            {"ALTERNERA-PROXY-TEST-CREATE", "true"}
+            {"ALTERNERA-TEST-ID", test_id},
+            {"ALTERNERA-TEST-CREATE", "true"}
           ]
         )
 
@@ -113,7 +113,7 @@ defmodule AlterneraProxy.SystemTest.StreamingH2AutoMockDispatchTest do
       assert mock.response_text_body =~ "h2c"
     end
 
-    test "ALTERNERA-PROXY-TEST-CREATE=spy creates a spy from an h2c request",
+    test "ALTERNERA-TEST-CREATE=spy creates a spy from an h2c request",
          %{tenant: tenant} do
       test_id = "h2c-auto-create-spy-#{System.unique_integer([:positive])}"
 
@@ -134,8 +134,8 @@ defmodule AlterneraProxy.SystemTest.StreamingH2AutoMockDispatchTest do
           method: :get,
           url: url,
           headers: [
-            {"ALTERNERA-PROXY-TEST-ID", test_id},
-            {"ALTERNERA-PROXY-TEST-CREATE", "spy"}
+            {"ALTERNERA-TEST-ID", test_id},
+            {"ALTERNERA-TEST-CREATE", "spy"}
           ]
         )
 
@@ -202,13 +202,13 @@ defmodule AlterneraProxy.SystemTest.StreamingH2AutoMockDispatchTest do
   defp wait_for_auto_mock, do: Process.sleep(2_000)
 
   defp find_tests_by_test_id_header(tenant_id, test_id) do
-    tests = Ash.read!(Test, actor: AlterneraProxy.SystemActor.new(), tenant: tenant_id)
+    tests = Ash.read!(Test, actor: Alternera.SystemActor.new(), tenant: tenant_id)
 
     Enum.filter(tests, fn t ->
       conditions = t.conditions || %{}
 
       Enum.any?(conditions, fn {_key, c} ->
-        c["field"] == "ALTERNERA-PROXY-TEST-ID" and c["value"] == test_id
+        c["field"] == "ALTERNERA-TEST-ID" and c["value"] == test_id
       end)
     end)
   end

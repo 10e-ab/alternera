@@ -76,7 +76,7 @@ repositories"). Do them right after the visibility flip.
     so a `log_viewer` cannot. A `test_admin` still can, while reading
     recorded traffic masked.
   - Background: masking applies on every surface that shows recorded data
-    (`AlterneraProxy.MaskingAccess`); `tenant_admin`, or a membership/key with
+    (`Alternera.MaskingAccess`); `tenant_admin`, or a membership/key with
     `view_unmasked` under the `:masking_access` gate, sees values unmasked
     (PR #176). Not masked, by decision: binary bodies (the patterns are
     written for text), and the values `TestsCompiler` is handed, which the

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.EnforceSingleLocalTarget do
+defmodule Alternera.Repo.Migrations.EnforceSingleLocalTarget do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

@@ -1,12 +1,12 @@
-defmodule AlterneraProxy.MigrationGuideTestPlugin do
+defmodule Alternera.MigrationGuideTestPlugin do
   @moduledoc """
-  A plugin that ships a migration guide (`use AlterneraProxy.Plugin,
+  A plugin that ships a migration guide (`use Alternera.Plugin,
   migration_guides: "…"`), for the tests of `Assistant.MigrationGuides`.
   It is not installed: a test reads its guides with
   `MigrationGuides.plugin_guides/1`.
   """
 
-  use AlterneraProxy.Plugin,
+  use Alternera.Plugin,
     id: "guide_test",
     name: "Guide test",
     description: "Ships a migration guide, for the SDK's tests.",

@@ -15,7 +15,7 @@ it in a module attribute: `module_path/0` is
 the installation's path, which an attribute would fix at the build
 machine's. `Javascript.Application` loads the module when the package
 starts (`Modules.load/2`, about 0.5 s on a laptop), so the first step
-does not compile it, but only when `:alternera_proxy, :experimental_plugins`
+does not compile it, but only when `:alternera, :experimental_plugins`
 is set then: a node that does not install the plugin compiles nothing, and
 where the flag comes later the first call compiles it. A module that does
 not load is logged and fails each step, and the application starts
@@ -108,7 +108,7 @@ text as the check's JSON.
 ==== Colouring
 
 `Javascript.EditorMode` is a colocated hook whose module code registers
-`"javascript"` in `window.AlterneraProxyEditorModes` when app.js loads;
+`"javascript"` in `window.AlterneraEditorModes` when app.js loads;
 no element uses the hook. Its parser is CodeMirror's legacy JavaScript
 mode (`@codemirror/legacy-modes` 6.5.4), copied into the module with its
 MIT notice, because a package's hooks cannot import the proxy's npm

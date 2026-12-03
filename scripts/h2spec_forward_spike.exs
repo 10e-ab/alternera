@@ -31,7 +31,7 @@
 #   SPIKE_SECTIONS   e.g. "generic" or "http2/6.5"; empty = all 147
 #   SPIKE_TIMEOUT    h2spec -o seconds (default 3)
 {:ok, _} = Application.ensure_all_started(:ssl)
-alias AlterneraProxy.Conformance.{LoopbackRelay, ProbeUpstream}
+alias Alternera.Conformance.{LoopbackRelay, ProbeUpstream}
 
 port = String.to_integer(System.get_env("SPIKE_PORT", "18081"))
 gateway = System.get_env("SPIKE_GATEWAY", "192.168.65.254")

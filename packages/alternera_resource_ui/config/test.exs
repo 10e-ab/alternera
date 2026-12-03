@@ -1,10 +1,10 @@
 import Config
 
 config :alternera_resource_sdk,
-  ecto_repos: [AlterneraProxy.Resource.Repo],
-  ash_domains: [AlterneraProxy.Resource.UISample]
+  ecto_repos: [Alternera.Resource.Repo],
+  ash_domains: [Alternera.Resource.UISample]
 
-config :alternera_resource_sdk, AlterneraProxy.Resource.Repo,
+config :alternera_resource_sdk, Alternera.Resource.Repo,
   username: "postgres",
   password: "postgres",
   hostname: System.get_env("DATABASE_HOST") || System.get_env("DB_HOST") || "localhost",

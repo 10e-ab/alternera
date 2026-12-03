@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.SettingsCacheActiveCertificateTest do
+defmodule Alternera.SettingsCacheActiveCertificateTest do
   @moduledoc """
   Regression guard for the bug where `SettingsCache` resolved EVERY tenant's
   active certificate to `:no_active_cert` — because
@@ -10,14 +10,14 @@ defmodule AlterneraProxy.SettingsCacheActiveCertificateTest do
   This pins the contract the resolver depends on: the read REQUIRES `tenant:`
   and, given it, returns the tenant's active certificate.
   """
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
 
-  alias AlterneraProxy.SSL.TenantCertificate
+  alias Alternera.SSL.TenantCertificate
 
-  defp system, do: AlterneraProxy.SystemActor.new()
+  defp system, do: Alternera.SystemActor.new()
 
   setup do
-    tenant = AlterneraProxy.Fixtures.create_test_tenant()
+    tenant = Alternera.Fixtures.create_test_tenant()
 
     {:ok, cert} =
       TenantCertificate.create(
@@ -58,7 +58,7 @@ defmodule AlterneraProxy.SettingsCacheActiveCertificateTest do
   test "a tenant with no active cert reads as {:ok, nil} (not a NotFound error)" do
     # not_found_error?: false keeps the resolver quiet for the common
     # no-active-cert case instead of logging it as an error.
-    certless = AlterneraProxy.Fixtures.create_test_tenant()
+    certless = Alternera.Fixtures.create_test_tenant()
 
     assert {:ok, nil} =
              TenantCertificate.get_active_for_tenant(%{tenant_id: certless.id},

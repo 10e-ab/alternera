@@ -1,14 +1,14 @@
-defmodule AlterneraProxyWeb.TenantShowLiveEnvironmentsTest do
+defmodule AlterneraWeb.TenantShowLiveEnvironmentsTest do
   @moduledoc """
   Tests for the Environments tab in Tenant Settings.
   Tests environment CRUD operations and activation.
   """
 
-  use AlterneraProxyWeb.ConnCase, async: true
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
-  import AlterneraProxy.TestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.Testing.Environment
+  alias Alternera.Testing.Environment
 
   setup do
     unique_id = System.unique_integer([:positive])

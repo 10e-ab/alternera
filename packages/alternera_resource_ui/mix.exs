@@ -16,7 +16,7 @@ defmodule AlterneraResourceUi.MixProject do
   end
 
   def application do
-    [extra_applications: [:logger], env: [host: AlterneraProxy.Resource.UI.Test.Host]]
+    [extra_applications: [:logger], env: [host: Alternera.Resource.UI.Test.Host]]
   end
 
   defp elixirc_paths(:test), do: ["lib", "test/support"]

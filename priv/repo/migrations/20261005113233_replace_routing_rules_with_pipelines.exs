@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.ReplaceRoutingRulesWithPipelines do
+defmodule Alternera.Repo.Migrations.ReplaceRoutingRulesWithPipelines do
   @moduledoc """
   Replaces routing rules with pipelines (spec 040, research D11 to D14).
 

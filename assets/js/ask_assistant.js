@@ -1,4 +1,4 @@
-// A page's Ask the assistant (`AlterneraProxyWeb.Components.AskAssistant`):
+// A page's Ask the assistant (`AlterneraWeb.Components.AskAssistant`):
 // its button dispatches `alternera:ask-assistant` with `{text}`, a
 // question about what the user is looking at, and this puts it in the
 // assistant's message box for the user to read, change and send. Nothing

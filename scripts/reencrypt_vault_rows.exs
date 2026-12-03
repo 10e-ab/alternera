@@ -7,17 +7,17 @@
 # Run over RPC against the LIVE container — never via host `mix`, which writes
 # the shared _build volume and takes the running server down:
 #
-#   elixir --name mig@127.0.0.1 --cookie alternera_proxy_secret \
+#   elixir --name mig@127.0.0.1 --cookie alternera_secret \
 #     scripts/reencrypt_vault_rows.exs [--apply]
 #
 # Scope note: `tenant_certificates.ca_key_pem_encrypted` IS now covered, by a
 # second pass at the bottom of this script. Those rows may carry either format
 # — the retired `sha256("#{secret_key_base}:#{tenant_id}")` envelope from
-# `AlterneraProxy.SSL.CertificateHelper`, or a Cloak ciphertext — so they go
+# `Alternera.SSL.CertificateHelper`, or a Cloak ciphertext — so they go
 # through `CertificateHelper.decrypt_private_key/2`, which reads both, rather
 # than through `Vault.safe_decrypt/1` directly.
 
-node = :"alternera_proxy@127.0.0.1"
+node = :"alternera@127.0.0.1"
 apply? = "--apply" in System.argv()
 
 IO.puts(if apply?, do: "=== APPLY MODE (writes) ===", else: "=== DRY RUN (no writes) ===")
@@ -56,7 +56,7 @@ end
     query = "select id::text, #{col} from #{table} where #{col} is not null order by id"
 
     {:ok, %{rows: rows}} =
-      :rpc.call(node, Ecto.Adapters.SQL, :query, [AlterneraProxy.Repo, query, []])
+      :rpc.call(node, Ecto.Adapters.SQL, :query, [Alternera.Repo, query, []])
 
     Enum.reduce(rows, acc, fn [id, ciphertext], {migrated, skipped, failed} ->
       short = String.slice(id, 0, 8)
@@ -67,16 +67,16 @@ end
       else
         # Read BEFORE writing. A row that cannot be decrypted is reported and
         # left untouched — never overwritten with the result of a failed
-        # decrypt (see AlterneraProxy.Vault.safe_decrypt/1 for why that matters).
-        case :rpc.call(node, AlterneraProxy.Vault, :safe_decrypt, [ciphertext]) do
+        # decrypt (see Alternera.Vault.safe_decrypt/1 for why that matters).
+        case :rpc.call(node, Alternera.Vault, :safe_decrypt, [ciphertext]) do
           {:ok, plaintext} ->
-            new_ciphertext = :rpc.call(node, AlterneraProxy.Vault, :encrypt!, [plaintext])
+            new_ciphertext = :rpc.call(node, Alternera.Vault, :encrypt!, [plaintext])
 
             # Prove the replacement reads back identically and really is V2
             # before it goes anywhere near the database. Both of these are
             # assertions on purpose: a mismatch must abort, not warn.
             {:ok, ^plaintext} =
-              :rpc.call(node, AlterneraProxy.Vault, :safe_decrypt, [new_ciphertext])
+              :rpc.call(node, Alternera.Vault, :safe_decrypt, [new_ciphertext])
 
             "AES.GCM.V2" = cipher_tag.(new_ciphertext)
 
@@ -89,7 +89,7 @@ end
               # the select above.
               {:ok, %{num_rows: 1}} =
                 :rpc.call(node, Ecto.Adapters.SQL, :query, [
-                  AlterneraProxy.Repo,
+                  Alternera.Repo,
                   "update #{table} set #{col} = $1 where id::text = $2",
                   [new_ciphertext, id]
                 ])
@@ -121,7 +121,7 @@ ca_query =
     "where ca_key_pem_encrypted is not null order by id"
 
 {:ok, %{rows: ca_rows}} =
-  :rpc.call(node, Ecto.Adapters.SQL, :query, [AlterneraProxy.Repo, ca_query, []])
+  :rpc.call(node, Ecto.Adapters.SQL, :query, [Alternera.Repo, ca_query, []])
 
 {ca_migrated, ca_skipped, ca_failed} =
   Enum.reduce(ca_rows, {0, 0, 0}, fn [id, tenant_id, ciphertext], {m, s, f} ->
@@ -136,7 +136,7 @@ ca_query =
       IO.puts("SKIP     #{label} — already V2")
       {m, s + 1, f}
     else
-      case :rpc.call(node, AlterneraProxy.SSL.CertificateHelper, :decrypt_private_key, [
+      case :rpc.call(node, Alternera.SSL.CertificateHelper, :decrypt_private_key, [
              ciphertext,
              tenant_id
            ]) do
@@ -146,17 +146,17 @@ ca_query =
           # decrypted" non-key back over a CA key is total, so assert the shape.
           true = String.contains?(plaintext, "PRIVATE KEY")
 
-          new_ciphertext = :rpc.call(node, AlterneraProxy.Vault, :encrypt!, [plaintext])
+          new_ciphertext = :rpc.call(node, Alternera.Vault, :encrypt!, [plaintext])
 
           {:ok, ^plaintext} =
-            :rpc.call(node, AlterneraProxy.Vault, :safe_decrypt, [new_ciphertext])
+            :rpc.call(node, Alternera.Vault, :safe_decrypt, [new_ciphertext])
 
           "AES.GCM.V2" = cipher_tag.(new_ciphertext)
 
           if apply? do
             {:ok, %{num_rows: 1}} =
               :rpc.call(node, Ecto.Adapters.SQL, :query, [
-                AlterneraProxy.Repo,
+                Alternera.Repo,
                 "update tenant_certificates set ca_key_pem_encrypted = $1 where id::text = $2",
                 [new_ciphertext, id]
               ])

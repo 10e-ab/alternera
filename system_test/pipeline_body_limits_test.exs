@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.PipelineBodyLimitsTest do
+defmodule Alternera.SystemTest.PipelineBodyLimitsTest do
   @moduledoc """
   A pipeline's body limit (`body_max_bytes`, `over_limit`) against the
   tenant's cap through the live proxy (spec 047, T060: B-1…B-6), in every
@@ -40,17 +40,17 @@ defmodule AlterneraProxy.SystemTest.PipelineBodyLimitsTest do
   Run with: ./system_test/run_system_test.sh system_test/pipeline_body_limits_test.exs
   """
 
-  alias AlterneraProxy.SystemTest.PipelineMatrix
+  alias Alternera.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1, :h2c, :http2])
 
-  alias AlterneraProxy.SystemTest.BodyGen
-  alias AlterneraProxy.SystemTest.PipelineClient
-  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias AlterneraProxy.SystemTest.PipelineUpstream
-  alias AlterneraProxy.SystemTest.ProxyProbe
+  alias Alternera.SystemTest.BodyGen
+  alias Alternera.SystemTest.PipelineClient
+  alias Alternera.SystemTest.PipelineScenarioHelper, as: H
+  alias Alternera.SystemTest.PipelineUpstream
+  alias Alternera.SystemTest.ProxyProbe
 
   @moduletag :system_test
 
@@ -337,7 +337,7 @@ defmodule AlterneraProxy.SystemTest.PipelineBodyLimitsTest do
   end
 end
 
-defmodule AlterneraProxy.SystemTest.PipelineBodyLimitsSaveTest do
+defmodule Alternera.SystemTest.PipelineBodyLimitsSaveTest do
   @moduledoc """
   B-8: a pipeline that bypasses bodies over its limit takes any limit, one
   over 16 MiB included: the bypass prefix streams from the spool file, not
@@ -346,7 +346,7 @@ defmodule AlterneraProxy.SystemTest.PipelineBodyLimitsSaveTest do
 
   use ExUnit.Case, async: false
 
-  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
+  alias Alternera.SystemTest.PipelineScenarioHelper, as: H
 
   @moduletag :system_test
 

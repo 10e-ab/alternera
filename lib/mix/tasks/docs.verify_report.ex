@@ -16,11 +16,11 @@ defmodule Mix.Tasks.Docs.VerifyReport do
   version would fail every build until each page has been re-read.
   """
 
-  use Boundary, classify_to: AlterneraProxyWeb
+  use Boundary, classify_to: AlterneraWeb
 
   use Mix.Task
 
-  alias AlterneraProxyWeb.UserDocs
+  alias AlterneraWeb.UserDocs
 
   @impl Mix.Task
   def run(args) do

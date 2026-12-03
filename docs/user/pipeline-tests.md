@@ -92,15 +92,15 @@ value the client sent.
 A client can save pipeline tests as it runs, with the headers a mock is
 captured with ([creating tests with
 headers](tests.md#creating-tests-with-headers)):
-`ALTERNERA-PROXY-TEST-CREATE: pipeline` beside an
-`ALTERNERA-PROXY-TEST-ID`, alone or in a list with `mock` and `spy`. The
+`ALTERNERA-TEST-CREATE: pipeline` beside an
+`ALTERNERA-TEST-ID`, alone or in a list with `mock` and `spy`. The
 same proxy-user opt-in, tenant switches and `-INCLUDE-URL`,
 `-EXCLUDE-URL` and `-MAX-DEPTH` filters apply.
 
 The test is saved as **Save as pipeline test** saves one, owned by the
 innermost pipeline that applied, with the test id as its capture id
-(not as a header of its input) and every other `ALTERNERA-PROXY-*`
-header except `ALTERNERA-PROXY-DEPTH` as a label. Only the request
+(not as a header of its input) and every other `ALTERNERA-*`
+header except `ALTERNERA-DEPTH` as a label. Only the request
 entering the pipelines needs the header: its Request steps' calls
 become the stubs. A request no pipeline applied to saves nothing, and a
 test with the same owner, capture id and input is not saved twice, so a
@@ -108,12 +108,12 @@ run can be repeated. When a pipeline answered without the upstream,
 only the pipeline test is saved: a `mock` or `spy` in the same header
 has no upstream answer to build from.
 
-`ALTERNERA-PROXY-TEST-UPDATE: pipeline` refreshes the tests saved with
+`ALTERNERA-TEST-UPDATE: pipeline` refreshes the tests saved with
 that id for the same request (same owner, method, URL, headers and
 body): their recorded answers become the new exchange's and the new
 outcome their expectations, at once. A changed request matches none;
 send it with CREATE to save a new test.
-`ALTERNERA-PROXY-TEST-DELETE: pipeline` removes every pipeline test
+`ALTERNERA-TEST-DELETE: pipeline` removes every pipeline test
 saved with that id.
 
 ## Running tests

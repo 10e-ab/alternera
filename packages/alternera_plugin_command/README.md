@@ -1,10 +1,10 @@
 # alternera_plugin_command
 
-The Command pipeline plugin (`AlterneraProxy.Plugins.Command`): a step that
+The Command pipeline plugin (`Alternera.Plugins.Command`): a step that
 calls an operation of a command plugin host, a program in any language that
 speaks the plugin hosts' protocol. It is built on the plugin hosts'
 runtime, `alternera_plugin_hosts`, and is experimental: installed only
-while `:alternera_proxy, :experimental_plugins` is true.
+while `:alternera, :experimental_plugins` is true.
 
 Whoever runs the proxy configures the hosts, under the package's own
 application, with the program as given; each belongs to one tenant, named

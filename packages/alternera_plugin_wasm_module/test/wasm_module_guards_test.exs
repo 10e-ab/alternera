@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.WasmModuleGuardsTest do
+defmodule Alternera.Plugins.WasmModuleGuardsTest do
   @moduledoc """
   The upload's node guards: the off switch, the size cap and the rate a
   tenant compiles new modules at.
@@ -7,8 +7,8 @@ defmodule AlterneraProxy.Plugins.WasmModuleGuardsTest do
   # every test of the package reads.
   use ExUnit.Case, async: false
 
-  alias AlterneraProxy.Plugins.WasmModule
-  alias AlterneraProxy.PluginWasmFramework.Upload
+  alias Alternera.Plugins.WasmModule
+  alias Alternera.PluginWasmFramework.Upload
 
   @app :alternera_plugin_wasm_module
   @json_fields Path.expand("../priv/examples/json_fields.wasm", __DIR__)

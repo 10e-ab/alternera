@@ -331,7 +331,7 @@ flowchart TD
     RT1 --> RESP["upstream response"]
     AMF --> RESP
     RESP --> RT["response phase (pipelines),<br/>body phase held and rewritten"]
-    RT --> SI["SpyInjection: evaluate assertions,<br/>inject alternera-proxy-test-* headers"]
+    RT --> SI["SpyInjection: evaluate assertions,<br/>inject alternera-test-* headers"]
     SI --> OUT["forward response head verbatim, then body"]
 ....
 endif::[]
@@ -362,7 +362,7 @@ answer, or a pipeline's, is looked up on its own (<<spies-on-local-answers>>).
 === One condition evaluator
 
 A pipeline's match conditions and a mock's or spy's conditions have one
-meaning, `AlterneraProxy.Matching`, which the interpreted engines and the
+meaning, `Alternera.Matching`, which the interpreted engines and the
 compiled modules both call. `Matching.Conditions` holds one clause per
 condition type, `Matching.Operators` the string comparisons they share
 (`compare/3`, `wildcard?/2`, `glob?/2`, `paths_equal?/2`,
@@ -686,7 +686,7 @@ to the tenant's `body_match_max_bytes` (default 64 KiB, at most 1 MiB), and runs
 `TestExecutor` with the decoded body in place of the placeholder. A body
 that cannot be read is not matched on its content: the request is matched
 on its head with body conditions failing, a
-`[:alternera_proxy, :streaming, :body_inspection, :skipped]` event says
+`[:alternera, :streaming, :body_inspection, :skipped]` event says
 why, and the request is forwarded whole. That covers a declared length
 over the cap, a chunked or compressed body that passes it, and on H2 a
 body without a `content-length`, which the codec does not hold.
@@ -712,7 +712,7 @@ A `request_body_xml` condition needs xmerl's record tree for
 `:xmerl_xpath`, and `:xmerl_scan` cannot be given a body as it arrives: a
 `DOCTYPE` makes it read the path the document names, and every element
 name, attribute name, namespace URI and processing instruction target
-becomes an atom that is never collected. `AlterneraProxy.SafeXml.scan/2` is
+becomes an atom that is never collected. `Alternera.SafeXml.scan/2` is
 the only caller of `:xmerl_scan` on traffic. It reads the body first with
 `:xmerl_sax_parser`, which creates no atoms and is told to fetch nothing
 (`external_entities: :none`, `disallow_entities`), and passes it on only
@@ -844,7 +844,7 @@ names it within the pipeline: `before/2/branch:0/1`,
 `implementation/0/try/0`, `after/4/otherwise/0`, `on_error/1/catch:0/0` (`Node.path/2`,
 `Node.child_path/3`). Settings carry no `direction`: the side is the
 phase, and the runner gives a directional plugin (`use
-AlterneraProxy.Plugin, directional: true`: Rewrite, Transform, Set, Script,
+Alternera.Plugin, directional: true`: Rewrite, Transform, Set, Script,
 Map, Validate, Request and most of the others) the direction of its side
 when it prepares it:
 `request` in Before, `response` in After, and `answer` for the
@@ -1005,7 +1005,7 @@ the rest of the step's changes apply.
 
 A pattern in a pipeline, a test condition, an assertion or an ignore rule
 is the tenant's, and the value it is matched against is the client's or
-the upstream's. All of them are matched through `AlterneraProxy.RegexCache`
+the upstream's. All of them are matched through `Alternera.RegexCache`
 (`match?/2`, `match_compiled?/2`, `replace/3`), which runs `:re` with a
 match limit of 100,000 steps and logs a match that ran past it: such a
 match counts as no match. A Transform's `regex_replace` action holds its
@@ -1017,14 +1017,14 @@ check calls `RegexCache.match_case_insensitive?/2`. The functions of
 `Regex` are not used for these: they run under the VM's default limit
 of 10,000,000, about 120 ms for one attempt of a
 backtracking pattern, and report a match that ran past it as no match
-without saying so. `test/alternera_proxy/regex_call_sites_test.exs` fails
+without saying so. `test/alternera/regex_call_sites_test.exs` fails
 on a `Regex` call in `lib/` whose pattern is neither a literal nor a
 module attribute. Body masking is stricter and is described in
 <<recording>>.
 
 ==== Plugins
 
-`AlterneraProxy.Plugin` is the behaviour every plugin implements, in the
+`Alternera.Plugin` is the behaviour every plugin implements, in the
 SDK package `packages/alternera_plugin_sdk`. The contract (its callbacks,
 what each returns, the sides a step may stand on), the modules a step builds
 on, `Plugin.Host`, the provisional tier and the editor package are in
@@ -1062,7 +1062,7 @@ shipped plugins, `shipped/0`, are `Plugins.Rewrite` (xref:plugins.adoc#rewrite-p
 `Plugins.Map`, `Plugins.Command`, `Plugins.Javascript`, `Plugins.Lua54`
 and `Plugins.WasmModule`, are in the code base with their tests but not
 shipped: they are installed only while the application env key
-`:alternera_proxy, :experimental_plugins` is `true`, which
+`:alternera, :experimental_plugins` is `true`, which
 `test/test_helper.exs` sets with `Application.put_env/3` and `config/dev.exs`
 sets for every dev server; no other config sets it.
 `all/0` returns
@@ -1130,15 +1130,15 @@ or a pivot a walk reached outside the Implementation, which fails
 `pivot_misplaced` (`Constructs.Pivot.misplaced/1`) as the pipeline's
 error handling takes it.
 
-The application env key `:alternera_proxy, :plugins` lists plugin modules
+The application env key `:alternera, :plugins` lists plugin modules
 outside those two lists, for a plugin in another Mix project. `all/0`
 appends them last, `shipped/0` leaves them out, so the
 `reference-plugins` page and the MCP pipeline guide do not describe them.
 `PluginRegistry.check_configured!/0` runs at the top of `Application.start/2` and
 raises on a module without `__plugin__/0` or without one of the
 behaviour's required callbacks, on one whose `__plugin__/0`
-names another major of the contract than `AlterneraProxy.Plugin.sdk_version/0`
-(the `sdk:` option of `use AlterneraProxy.Plugin`, which defaults to the
+names another major of the contract than `Alternera.Plugin.sdk_version/0`
+(the `sdk:` option of `use Alternera.Plugin`, which defaults to the
 SDK the plugin compiles with), on one whose `editor/0` names a module
 that is no LiveComponent (no `__live__/0` and `render/1`), on one whose
 `editor/0` names a `{:builtin, id}` no built-in plugin returns, or on an
@@ -1151,7 +1151,7 @@ boot check refuses it first. The built-in plugins whose editors are in
 their packages (`Plugins.Map`, `Plugins.Validate`, `Plugins.Set`,
 `Plugins.Script` and most of the other packaged ones) do the same, and
 name no web module (Tailwind scans
-`lib/alternera_proxy_web` and, through the generated
+`lib/alternera_web` and, through the generated
 `assets/css/plugin_sources.css`, the packages). What such an
 editor tells the pipeline editor beyond its settings, and the editor
 package it builds on, are in
@@ -1175,12 +1175,12 @@ pages the compiled user guide holds; `PluginRegistry.check_build!/0`, run right
 after `check_configured!/0`, refuses to boot when the runtime value
 differs from the build's.
 
-A plugin documents itself. `use AlterneraProxy.Plugin, docs: "…"` embeds a
+A plugin documents itself. `use Alternera.Plugin, docs: "…"` embeds a
 Markdown file in `user_doc/0`, and
-`AlterneraProxyWeb.UserDocs.PluginPages` turns it into the page
+`AlterneraWeb.UserDocs.PluginPages` turns it into the page
 `plugin-<id>` in the Pipeline plugins section, gated by the plugin's `feature`.
 A resource package does the same through its domain's `docs:`
-(<<resource-packages>>): `AlterneraProxyWeb.UserDocs.ResourcePages` builds
+(<<resource-packages>>): `AlterneraWeb.UserDocs.ResourcePages` builds
 `resource-<package id>` in the Resource packages section, gated by
 `:resources`, from the embedded page (or front matter of its own when there
 is none) followed by a reference generated from the registry entries, and
@@ -1530,10 +1530,10 @@ MCP tool, an old export) that sends the nodes back without ids.
 A resource package contributes reference data (currencies, units of
 measure, VAT codes) as Ash resources, built on
 `packages/alternera_resource_sdk`. Its domain uses
-`AlterneraProxy.Resource.Domain` with an `id`, and each resource uses
-`AlterneraProxy.Resource`, which writes what the proxy relies on: the table
+`Alternera.Resource.Domain` with an `id`, and each resource uses
+`Alternera.Resource`, which writes what the proxy relies on: the table
 in the Postgres schema `resources_<package id>` on
-`AlterneraProxy.Resource.Repo`, attribute multitenancy on `tenant_id` with
+`Alternera.Resource.Repo`, attribute multitenancy on `tenant_id` with
 a unique `(tenant_id, <primary key>)` key, references matched on the tenant
 so no record can name another tenant's, the paper trail in `:snapshot` mode with a version on destroy
 and an `actor_id` on each version, and a policy prefix (a bypass for the
@@ -1542,29 +1542,29 @@ A resource with `cache` on (`true`, 60 000 ms, or `[ttl_ms: n]`) also gets a
 change that reports each committed write to the host
 (`Transformers.AddCacheChange`); one without it reads the database on every
 lookup. The contract's rules are ten. A package compiles before the proxy and names none of its modules;
-its checks ask `AlterneraProxy.Resource.Host`, which
+its checks ask `Alternera.Resource.Host`, which
 `config :alternera_resource_sdk, :host` sets to
-`AlterneraProxy.Resources.Host`. There a read needs an enabled membership
+`Alternera.Resources.Host`. There a read needs an enabled membership
 or an API key whose effective role is `tenant_admin`, `test_admin` or
 `log_viewer`, a write needs `tenant_admin`, and the licence is the
 `:resources` feature. The contract's rules
-(`AlterneraProxy.Resource.Verifiers`) run as a Spark persister, not as
+(`Alternera.Resource.Verifiers`) run as a Spark persister, not as
 verifiers, because Spark reports a verifier's error as a compile warning
 and a resource that breaks the contract must fail the build.
 
-`config :alternera_proxy, :resource_domains` lists the package domains.
+`config :alternera, :resource_domains` lists the package domains.
 `Resources.Registry` reads the list with `Application.compile_env/3` and
 builds one entry per resource (`all/0`, cached in `:persistent_term`). At the
 top of `Application.start/2`, after the plugin checks,
 `Registry.check_configured!/0` refuses a module that is not a package, one
-whose `sdk:` is not `AlterneraProxy.Resource.sdk_version/0`, and a package id
+whose `sdk:` is not `Alternera.Resource.sdk_version/0`, and a package id
 or resource name taken twice, and `Registry.check_build!/0` refuses a runtime
 list that differs from the build's. The first-party
 `alternera_resources_finance` package is a dependency of every build and is
 hosted only where the key lists it; `config/test.exs` does.
 
-`AlterneraProxy.Resource.Repo` has a configuration of its own
-(`config :alternera_resource_sdk, AlterneraProxy.Resource.Repo`): the main
+`Alternera.Resource.Repo` has a configuration of its own
+(`config :alternera_resource_sdk, Alternera.Resource.Repo`): the main
 database with a pool of its own (`RESOURCE_REPO_POOL_SIZE`, default 5)
 unless `RESOURCE_DATABASE_URL` names another, with `RESOURCE_REPO_SSL`,
 `RESOURCE_REPO_SSL_CACERTFILE`, `RESOURCE_REPO_QUEUE_TARGET` and
@@ -1573,17 +1573,17 @@ the application adds a child for it after `Licensing.Loader`, which reads the
 licence from the database; the child starts the repo when the boot snapshot
 includes `:resources` and answers `:ignore` otherwise, so a licence that gains
 the feature later starts it at the next boot. Until then every surface asks
-`AlterneraProxy.Resources.availability/0` (the live licence, then
+`Alternera.Resources.availability/0` (the live licence, then
 `TenantCleanup.repo_running?/0`) rather than the licence alone: the nav
 entry, the JSON:API routes and the MCP tools stay hidden, the SDK's
 `Checks.Licensed` refuses, a lookup answers `:unlicensed` with a log line
 naming the restart, and the Resources page shows a "Restart needed"
 callout. Its default dynamic repo is
 `config :alternera_resource_sdk, :dynamic_repo` at compile time;
-`config/test.exs` sets it to `AlterneraProxy.Repo`, so resource queries run
+`config/test.exs` sets it to `Alternera.Repo`, so resource queries run
 on the test's sandbox connection and the repo is not started there.
 `SeparateDatabaseTest` starts a named instance on
-`alternera_proxy_resources_test` and points its process at it.
+`alternera_resources_test` and points its process at it.
 
 Because the resource database may be another one, no foreign key runs from
 a resource table to `tenants`, in either setup; references between
@@ -1600,7 +1600,7 @@ created during the sweep out of the missing set.
 
 A package's migrations are the `priv/resource_repo/migrations` of its
 application. `Resources.Migrator.migrate_all/1` runs them in registry order
-through `AlterneraProxy.Resource.Migrations.migrate/3`, which creates the
+through `Alternera.Resource.Migrations.migrate/3`, which creates the
 package's schema and runs `Ecto.Migrator` with the schema as its prefix, so
 each package's `schema_migrations` lives inside its schema. A package that
 leaves the build keeps its schema and data; nothing drops it.
@@ -1663,7 +1663,7 @@ licence first.
   mounts a domain's page. A component's requests arrive in `handle_info/2`
   and are dropped, logged, unless their key is the mounted one's;
   `put_params` patches the URL with `ui_<key>` parameters, `flash` is the
-  app's toast, `subscribe` joins `AlterneraProxy.PubSub` through
+  app's toast, `subscribe` joins `Alternera.PubSub` through
   `Resources.UIHost`.
 * *REST.* `AshJsonApiRouter` and `OpenApiPlug` mount
   `Registry.domains/0`. Routes come from each resource's `expose api:`
@@ -1778,7 +1778,7 @@ A new tenant starts with `Conventions.default_rules/0`, the refusing
 `pipeline_needs_test` rule: the tenant's create runs
 `Accounts.Hooks.tenant_created/1` after its transaction, whose
 implementation calls `Conventions.seed_defaults/1` (a failure is logged
-and the tenant stays). `config :alternera_proxy, :seed_default_conventions`
+and the tenant stays). `config :alternera, :seed_default_conventions`
 turns that off; the test environment does, so a fixture tenant does not
 refuse every pipeline a test saves over MCP. The migration
 `SeedPipelineNeedsTestConvention` gave every tenant that existed before
@@ -1817,10 +1817,10 @@ creates at the same moment can pass it by a few.
 (<<background-jobs>>).
 
 `RecipeIndex` has three sources. `shipped/0` is the guide's two files,
-parsed at compile time by `AlterneraProxy.Plugin.Recipes` (the SDK's
+parsed at compile time by `Alternera.Plugin.Recipes` (the SDK's
 reader of the format, which `RecipeIndex.Source` wraps to mark each
 entry's `source`). `plugin_entries/0` reads, on each call, the recipes
-every installed plugin declares with `use AlterneraProxy.Plugin,
+every installed plugin declares with `use Alternera.Plugin,
 recipes: "…"` (`Source.plugin/1`: the file's text is embedded in the
 plugin's module as `recipes/0`, checked at the plugin's compile with
 `Plugin.Recipes.problems/1`), slugged `<plugin id>/<slug>` under the
@@ -1972,7 +1972,7 @@ outcome; a pipeline test run's failures, `test_run?` on the exchange,
 at `debug` whatever the pipeline names, a crash included, since they are
 the test's result, shown where the test runs; an On error that fails or
 does not answer at its pipeline's level too), and emitted as the
-telemetry event `[:alternera_proxy,
+telemetry event `[:alternera,
 :pipelines, :step, :error]` (no handler in the application attaches to
 it). What follows is the step's policy (<<pipeline-errors>>): under
 `continue` it is recorded as `:failed` and the message goes on as it was
@@ -2394,7 +2394,7 @@ exchange instead, below.
 `Pipelines.Guards` is a behaviour and a facade: each kind's gate lives in
 its own package with its step, `alternera_plugin_throttle`
 (`Plugins.Throttle.Gate`) and `alternera_plugin_circuit_breaker`
-(`Plugins.CircuitBreaker.Gate`), and `config :alternera_proxy, :guards`
+(`Plugins.CircuitBreaker.Gate`), and `config :alternera, :guards`
 is a map naming the module for each kind. The behaviour is per kind: the
 settings vocabulary (`setting_keys/0`, `setting_errors/1`, `default/1`,
 `limit/1`), `settings/1`, `enter/3`, `leave/2` and `refusal/2`, plus
@@ -3019,7 +3019,7 @@ Request, JavaScript, Lua 5.4, WASM module, Command, Camel, SQS, Anypoint
 MQ), a body step over the inline
 threshold and a step on a file-backed body are called in a task of their
 own (`invoke/4` → `invoke_in_task/5`: `Task.Supervisor.async_nolink/2`
-under `AlterneraProxy.TaskSupervisor`, awaited for `time_left_ms` by
+under `Alternera.TaskSupervisor`, awaited for `time_left_ms` by
 `await_step/3`, which waits as `Task.yield/2` does and answers the step's
 relayed `pipeline.call`s meanwhile, then `Task.shutdown(task,
 :brutal_kill)`): a task still
@@ -3070,7 +3070,7 @@ steps before it are lost with the process. A task that died with no
 verdict (the VM's heap kill, an exit from outside) fails the request
 closed as `crashed` the same way (`decision_failed/3`, `phase_failed/3`).
 A served exchange's kill is also counted for the Metrics tab: reading a
-verdict, `ProxyHook` emits `[:alternera_proxy, :pipelines, :step,
+verdict, `ProxyHook` emits `[:alternera, :pipelines, :step,
 :killed]`, and a step that stopped at its timeout itself is counted from
 its recorded outcome (<<observability>>).
 
@@ -3101,7 +3101,7 @@ The codecs' tasks have supervisors of their own, one `Task.Supervisor`
 per scheduler under the `PartitionSupervisor`
 `Proxy.Streaming.PhaseTask.Supervisors`, picked by the calling process's
 pid (`PhaseTask.supervisor/0`): under the one
-`AlterneraProxy.TaskSupervisor` every start and every task's exit signal
+`Alternera.TaskSupervisor` every start and every task's exit signal
 went through one process's signal queue, and a native sample of a loaded
 node had its schedulers spinning on that queue's lock
 (`erts_proc_sig_send_demonitor`, `send_gen_exit_signal`). Both doors name the connection process as
@@ -3117,7 +3117,7 @@ the loop waits for or runs itself. An On
 error stopped at a step's timeout answers nothing, and the proxy's own
 answer to the upstream failure stands. Every such task is bounded by the
 decision bound (`PhaseTask.bound_ms/0`:
-`config :alternera_proxy, :pipeline_decision_timeout_ms`, default the
+`config :alternera, :pipeline_decision_timeout_ms`, default the
 longest step timeout, `Runner.max_timeout_ms/0`, plus a second), the net
 under the watchdog: a phase past it is killed and the exchange fails
 closed with `timeout`. A streaming filter (its `chunk/2`, through
@@ -3562,10 +3562,10 @@ its call map itself and never carries it.
 `AsyncRuns` is one process per node (one of the pipelines' service
 children). `start/4` counts the tenant's runs in flight against
 `tenant_cap/1` (the tenant's `max_async_runs` setting through
-`Settings.max_async_runs/1`, default 50; `config :alternera_proxy,
+`Settings.max_async_runs/1`, default 50; `config :alternera,
 :max_async_runs` overrides it for every tenant, which the tests use) and
 the step's (keyed by pipeline and step id) against its `max_parallel`,
-starts the task under `AlterneraProxy.TaskSupervisor` with `$callers` set
+starts the task under `Alternera.TaskSupervisor` with `$callers` set
 to the exchange's process, and links and monitors it: the slot comes back
 on the task's `:DOWN`, however it ended. `AsyncRuns` traps exits, so a
 run's crash reaches it only as an `:EXIT` it ignores, while its own crash
@@ -3702,7 +3702,7 @@ exchanges under `AsyncRun.url_prefix/0`; **Traffic** leaves out both
 run prefixes.
 
 Each start, and each step that finds no slot, emits
-`[:alternera_proxy, :pipelines, :async]` (`Runner`'s `async_counted/2`)
+`[:alternera, :pipelines, :async]` (`Runner`'s `async_counted/2`)
 for the pipeline metrics' `async_started`, `async_refused` and
 `async_skipped` (<<observability>>).
 
@@ -3740,7 +3740,7 @@ claims (`upstream`, `Pipelines.OutboundCall`) has no grant: its `upstream` is
 checked instead, it acts as no proxy user, and the forwarder dials it where
 the plugin says
 (xref:plugins.adoc#plugin-sdk-outbound[Outbound calls and reserved names]). It then opens a listening
-socket on `127.0.0.1:0`, starts a task under `AlterneraProxy.TaskSupervisor`
+socket on `127.0.0.1:0`, starts a task under `Alternera.TaskSupervisor`
 that accepts the one connection and runs
 `H1PoolForwarder.handle_connection/2` on it, and writes the request to
 the other end in absolute form, with no `Connection` header: the handler
@@ -3848,7 +3848,7 @@ caller releases, a smaller one as a binary. A response over the cap is
 `unavailable`. The step's time left bounds the whole call; the runner's
 task kill is the backstop.
 
-The depth crosses the hop in the request header `alternera-proxy-depth`
+The depth crosses the hop in the request header `alternera-depth`
 (`ForwardCall.depth_header/0`), the caller's `call_depth` plus one. Both
 doors read it with `ForwardCall.call_depth/1` (a small non-negative
 integer, else 0): the H1 head parser before the scrub that drops it with
@@ -4388,7 +4388,7 @@ so a pipeline under two nodes runs once), or the tenant. A pair's key
 reads as the tree groups by it: `host` and `name` are the host pattern and
 the name, any other key a label, and a nil value is the tree's "(no key)"
 group, a pipeline without the key. `PipelinesLive.Index` runs a scope in
-`Task.Supervisor.async_nolink/2` under `AlterneraProxy.TaskSupervisor`, so
+`Task.Supervisor.async_nolink/2` under `Alternera.TaskSupervisor`, so
 neither a long run nor a crash reaches the page, and builds a node's pairs
 from the tree's root down to it, after the page's label filters
 (`PipelinesLive.TestStatus.node_pairs/2`).
@@ -6177,7 +6177,7 @@ this host; most requests to most hosts end here without evaluating a
 single condition, and carry the evaluation mode `:no_host_pipelines`
 (exchange rows recorded earlier hold `:no_host_rules`, which the monitor
 reads as the same). The fast path emits the same
-`[:alternera_proxy, :pipelines, :apply, :start]` and `:stop` pair as a full
+`[:alternera, :pipelines, :apply, :start]` and `:stop` pair as a full
 evaluation, with `evaluation_mode: :no_host_pipelines` in the metadata, so
 the pipelines stage-overhead series that `PerformanceMetrics` builds from
 `:stop` describes every request, not only those with candidate pipelines.
@@ -6193,7 +6193,7 @@ stored it) and that list's row is unchanged once the index is in
 withdrew because a save came while it read, may predate the save, and an index from it would
 skip a pipeline the save added until the tenant's next write. A per-host
 verdict is likewise written only from a kept index, and deleted again if
-the index is gone once it is in. The index has the tiers of `AlterneraProxy.HostPattern`: exact hosts and
+the index is gone once it is in. The index has the tiers of `Alternera.HostPattern`: exact hosts and
 `*.suffix` patterns are map lookups (a suffix walk that never tries the
 apex), an any-host pipeline (`*`, `.*`, `^.*$`) answers yes at once, and
 only glob and `^regex` patterns are a scan. A per-host verdict
@@ -7283,7 +7283,7 @@ order through `Jason`'s ordered objects; at most 524,288 bytes) and sets
 `body` from it, refusing a text that does not read under `source`. Before
 the text is mapped to terms, `YamlSource.keys_problem/1` refuses a key
 written twice, a key that is a list, a map or an alias, and aliases that
-expand past 1,000,000 values (`AlterneraProxy.YamlValues`, counted in the
+expand past 1,000,000 values (`Alternera.YamlValues`, counted in the
 same pass over the parser's tokens): the parser shares an aliased node
 but the mapping copies it, so a few hundred bytes of aliases of aliases
 would otherwise fill the node's memory. `OpenApi.parse/1` runs the same
@@ -8070,7 +8070,7 @@ YAML itself, only when asked, through `Plugin.Host.write_yaml/1`
 (`YamlSource.write/1` in the proxy). `editor_list/1` gives the
 step editors the tenant's ids, names, namespaces, base paths, operation
 keys and released versions (`api_definitions`,
-`AlterneraProxy.Plugin.Editor`), and `PipelinesLive.Editor.api_definitions/1`
+`Alternera.Plugin.Editor`), and `PipelinesLive.Editor.api_definitions/1`
 adds to each entry the APIs tab's path (`href`) and, with the Workbench
 on, the definition's tab key (`open_key`), so a definition with no
 releases links to itself (`Plugin.Editor.DefinitionVersion`). Since it
@@ -8656,7 +8656,7 @@ tenant's cap leaves the tenant's.
 
 No hold is larger than the instance's ceiling on one held body,
 `Proxy.HeldDiskBudget.body_max_bytes/0` (the `:held_body_max_bytes`
-proxy setting, `ALTERNERA_PROXY_HELD_BODY_MAX_BYTES`, 1 GiB by default).
+proxy setting, `ALTERNERA_HELD_BODY_MAX_BYTES`, 1 GiB by default).
 A limit of 0 holds up to it, and so does any limit at or above it
 (`within_ceiling/2`): the hold's cap is the ceiling, its `over_limit`
 `:refuse` whatever the pipelines say, and it carries `ceiling?: true`.
@@ -8822,7 +8822,7 @@ Request step's response), so partition and tenant cleanup take it with
 the recorded bodies and it never collides with the recorder's
 `-rewritten-` copies. It is written as it is fed, without a cipher,
 whatever the tenant's `save_large_payload_to_file_domains` say. The first
-spill emits `[:alternera_proxy, :body_spool, :spilled]` (measurement
+spill emits `[:alternera, :body_spool, :spilled]` (measurement
 `threshold`; metadata `record_id`, `path`, `tenant_id`). Whoever spooled a
 body releases it (`Body.release/1`) when the exchange is done, and a
 spool given up before that is `discard/1`ed; `TempFileCleanup` sweeps
@@ -8880,7 +8880,7 @@ send take the handle, and a document the step built over the bytes is
 put on the file (`JsonDoc.on_handle/2`), so nothing scans it again.
 
 The bytes are written in a task of their own under
-`AlterneraProxy.TaskSupervisor`, stopped at the step's time left as it
+`Alternera.TaskSupervisor`, stopped at the step's time left as it
 started (`held_step/4`'s deadline): a stopped write fails the step
 `timeout` and its partial file and claim go (`remove_partial/1`, by the
 record id). A refused claim or a failed write fails the step with the
@@ -9192,7 +9192,7 @@ size any of them reports, as `max_heap_size` with
 `include_shared_binaries` counts it, and the task's size when it
 returns. The collections of every metered process go to one process,
 `HeapPeak.Collector`, which the SDK's application starts
-(`AlterneraProxy.Plugin.Supervisor`) and which keeps one trace session
+(`Alternera.Plugin.Supervisor`) and which keeps one trace session
 for the node: a meter turns that session's trace on for its process and
 off again. The peak outlives a task killed
 at its limit, and the VM reports no collection for the one it kills at,
@@ -9650,7 +9650,7 @@ transformer's lower-cased name. HTTP/2 names are lower-case by spec.
 ==== Streaming steps
 
 A plugin declared `streams: true` says per step whether it can work on a
-body as it passes: `StepKinds.streams/2` asks `AlterneraProxy.Plugin.streams/2`,
+body as it passes: `StepKinds.streams/2` asks `Alternera.Plugin.streams/2`,
 which answers `true`, or `{:holds, reason}` when the plugin's optional
 `stream_hold/1` names a reason for these opts (`CallAdapter.streams/2`),
 and `{:holds, "not streamable"}` for a plugin not declared `streams:
@@ -9679,7 +9679,7 @@ raised, `script_error`; its time, `timeout`). `Runner.stream_start/1`,
 `stream_chunk/2` and `stream_finish/1` then fail the step: they build its
 `Runner.Error` from the step and pipeline the filter was planned for
 (`plan_filter/6` keeps them on the filter as `step`), log it with
-the pipeline's failure level and the `[:alternera_proxy, :pipelines, :step, :error]`
+the pipeline's failure level and the `[:alternera, :pipelines, :step, :error]`
 event exactly as a held step's failure is logged (`log_failure/2`), and
 return `{:error, %{key: key, error: error}}`. Neither On error nor the
 step's `continue` policy runs: what went out cannot be taken back.
@@ -9900,7 +9900,7 @@ applied.
 === The Map and Script plugins
 
 Map is an experimental plugin: `Pipelines.PluginRegistry` installs it only
-while `:alternera_proxy, :experimental_plugins` is `true`, which the test
+while `:alternera, :experimental_plugins` is `true`, which the test
 suite and the dev config set, so elsewhere a Map step
 is an unknown plugin's step. Its implementation, described below, stays in the code base with
 its tests until it ships.
@@ -10501,7 +10501,7 @@ interpreter is linear in the pipeline count, about 1.3 µs per pipeline;
 the compiled module is not.
 
 A generated pipeline module is named
-`AlterneraProxy.CompiledPipelines.Tenant<id>_v<N>`, the tenant id with its
+`Alternera.CompiledPipelines.Tenant<id>_v<N>`, the tenant id with its
 dashes removed, and exports `pipelines_metadata/0`, `match_definitions/0`,
 `record_execution?/0`, `has_pipelines_for_host?/1` and
 `evaluate_cascade/1`.
@@ -10525,7 +10525,7 @@ spy only when no mock matches, which is what the interpreted scan does
 too: it tries the mocks in priority order, then the spies.
 
 A generated test module is named per tenant, type and version:
-`AlterneraProxy.CompiledMocks.Tenant<id>_v<n>`, the tenant id with its
+`Alternera.CompiledMocks.Tenant<id>_v<n>`, the tenant id with its
 dashes removed, or `CompiledSpies` for spies. It exports `match_mock/8`
 (`match_spy/8` for spies), `tests_metadata/0`, `test_type/0`,
 `runtime_toggling?/0` and `has_tests_for_host?/1`. The last files each test
@@ -10705,10 +10705,10 @@ The pipeline around both compilers is the same shape:
 Stored bytecode outlives the code that generated it, so a module built
 before a matching rule changed would keep serving the old answers. Every
 generated module therefore exports `semantics_version/0`, the
-`AlterneraProxy.Matching.semantics_version/0` it was compiled under, and both
+`Alternera.Matching.semantics_version/0` it was compiled under, and both
 status rows record that number in `semantics_version` on each successful
 compile. A pipelines module also exports `plugin_sdk_version/0`, the
-`AlterneraProxy.Plugin.sdk_version/0` whose shapes its embedded prepared
+`Alternera.Plugin.sdk_version/0` whose shapes its embedded prepared
 settings have, kept in the stored metadata as `plugin_sdk_version`;
 `Pipelines.Evaluator` refuses a module whose pair of stamps differs from
 the running code's as `:stale_semantics`, the same way, and the
@@ -10739,7 +10739,7 @@ other unusable reasons. For tests it is a failed load, memoised in
 `failed_loads` until a load or an activation clears it, so mocks and spies
 fall back to interpreted matching. Version pins go through the same check.
 Each refusal logs one warning and emits
-`[:alternera_proxy, :matching, :stale_module]` (`stored`, `current`;
+`[:alternera, :matching, :stale_module]` (`stored`, `current`;
 `tenant_id`, `kind`, `version`) once per tenant (per type for tests) per
 node; the flag is an ETS entry (`{tenant_id, :stale_semantics_logged}` in
 `:pipelines_cache`, `{tenant_id, {:stale_semantics_logged, type}}` in
@@ -10766,7 +10766,7 @@ response can be served from that stored body, streamed from a file,
 delayed by `response_delay_ms` and held to a `concurrency_limit`
 (<<mock-concurrency-limit>>). Its stored response headers are filtered
 once, at creation, because whatever survives is what it will send: the
-names the proxy owns on the wire and the `alternera-proxy-*` control
+names the proxy owns on the wire and the `alternera-*` control
 headers go, so do values the redactor replaced with a placeholder, so do
 the names in the tenant's `strip_mock_response_headers` (`set-cookie` by
 default, since a recorded one would hand a captured session to whoever
@@ -10777,7 +10777,7 @@ as recorded: they are the reference the staleness differ compares live
 samples against, and any creation-time filtering would read as permanent
 drift.
 
-Matching is by conditions, or by the `ALTERNERA-PROXY-TEST-ID` header: a
+Matching is by conditions, or by the `ALTERNERA-TEST-ID` header: a
 test created from a recorded exchange is addressed by an id, the
 identifying condition is a header equality, and the same header is stored
 on the test's request so the editor shows what triggers it. If the recorded
@@ -10883,7 +10883,7 @@ A matched spy rides the real exchange: `SpyInjection.evaluate/4` runs the
 assertions against the response as the client receives it, after the
 pipelines' response steps (headers and, when held, body; see
 <<body-transformations>>), and its result is serialised
-into `alternera-proxy-test-*` header lines spliced into the response head
+into `alternera-test-*` header lines spliced into the response head
 before it is forwarded. The same evaluation is shared by the H1 codec, the
 H1-to-H2 translator and the H2 codec, so a spy means the same thing on
 every path. A spy that asserts only on the URL, headers or status costs
@@ -10956,9 +10956,9 @@ error paths; the holder codec's `score_answer_spy/5` in
 `serve_mock_stream/7`, which serves mocks and pipeline answers, and
 `maybe_apply_spy_headers/4` in `answer_response_stream/5`; the bridge's
 `answer_in_place/4` goes through its `evaluate_buffered_spy/4`. The
-`alternera-proxy-test-*` lines go on the wire head only; the recording
+`alternera-test-*` lines go on the wire head only; the recording
 keeps the answer's own headers, as it keeps the upstream's. On a mock's
-answer both the mock's `Alternera-Proxy-Test-*` headers and the spy's
+answer both the mock's `Alternera-Test-*` headers and the spy's
 lines are sent, the mock's first.
 
 The result travels to the recording as the forwarded path's does
@@ -11039,7 +11039,7 @@ which has one request at a time.
 The H2 holder codec serves every stream of a connection from one process,
 so a mock that can wait (`TestExecutor.mock_waits?/1`: a delay, a limit, or
 a response script, whose delay is known only when it runs) executes in a
-task of its own, unlinked, under `AlterneraProxy.TaskSupervisor`
+task of its own, unlinked, under `Alternera.TaskSupervisor`
 (`await_mock/5`). The limit therefore counts streams there, and the
 connection's other streams, PINGs and window updates go on during the wait.
 Every other test executes inline, because a task per request costs more
@@ -11095,7 +11095,7 @@ pipelines' response steps run on it and the exchange records it.
 
 The metadata carries `queue_wait_us`, measured, and `over_limit`, the
 reason. `prepare_response_headers/1` turns them into
-`Alternera-Proxy-Test-Queue-Ms` and `Alternera-Proxy-Test-Over-Limit`.
+`Alternera-Test-Queue-Ms` and `Alternera-Test-Over-Limit`.
 `subtract_response_delay/2` takes the wait out of the execution time, as
 it does the delay, and `match_context_map/1` stores both on the execution
 beside it. The exchange's time includes the wait, since the client spent
@@ -11165,7 +11165,7 @@ left to the size cap. A test without an id or an `updated_at` is
 compressed on every serve. An entry larger than `max_entry_bytes`
 (default 16 MiB) is not stored, and once the stored total passes
 `max_total_bytes` (default 256 MiB) the whole table is cleared; both
-come from `config :alternera_proxy, :mock_compression_cache`. A lookup
+come from `config :alternera, :mock_compression_cache`. A lookup
 while the table does not exist is a miss, so a crashed cache costs
 compressions and not responses. A file-backed body, which the executor
 otherwise streams from disk, is read whole for its first compression.
@@ -11283,7 +11283,7 @@ the same rule.
 A table's `delay` (0..60000 ms) goes into the response metadata as
 `response_delay_ms`, in place of the stored one. `TestExecutor` sleeps
 after the response is built, scripted and re-compressed, so it sleeps
-what the metadata says; `Alternera-Proxy-Test-Delay-Ms` reads the same
+what the metadata says; `Alternera-Test-Delay-Ms` reads the same
 key. `req.path_params` holds what the mock's enabled, not negated
 template path condition matched (`Pipelines.PathParams.extract/2`,
 whose `template/1` takes a mock's map of conditions in key order):
@@ -11322,7 +11322,7 @@ such a mock before Apply.
 ==== Creating mocks from traffic
 
 `AutoMockCreator` turns real exchanges into mocks on request. A client
-adds `ALTERNERA-PROXY-TEST-CREATE=true` or `-UPDATE=true` with a test id,
+adds `ALTERNERA-TEST-CREATE=true` or `-UPDATE=true` with a test id,
 the request is forwarded normally, and the real response populates the
 test. Create is idempotent: a request that already matches an existing mock
 under the full matching logic is skipped, so a recording session can be
@@ -11346,9 +11346,9 @@ deletes nothing and logs the attempt: the headers are ordinary request
 headers, forwarded and recorded, and such a request is matched against
 mocks like any other (`AutoMockDispatch.mutation?/4`, which both codecs
 ask with their reverse context and the connection's `auth_info`; the
-headers are looked at before the proxy user is). `ALTERNERA-PROXY-TEST-ID`
+headers are looked at before the proxy user is). `ALTERNERA-TEST-ID`
 still selects tests for every client on both doors. The work itself runs in a task under
-`AlterneraProxy.TaskSupervisor`, so the client's response never waits on
+`Alternera.TaskSupervisor`, so the client's response never waits on
 it, and the codec threads the original request map along, since without
 it the idempotency check has nothing to match against and every CREATE
 inserts a new test.
@@ -11384,9 +11384,9 @@ marked `upstream_failure`) is not captured at either door: a stub cannot
 hold the failure. A Request step's calls carry no test header, so they
 create nothing of their own: they become the test's stubs.
 
-`ALTERNERA-PROXY-*` headers ride through to the upstream unchanged (the
+`ALTERNERA-*` headers ride through to the upstream unchanged (the
 streaming path strips only `proxy-authorization`, `proxy-connection`,
-the hop-by-hop fields `Connection` names and `alternera-proxy-depth`, the
+the hop-by-hop fields `Connection` names and `alternera-depth`, the
 one name under the prefix that is the proxy's own),
 so an instrumented client's headers are visible to the backend it is
 testing. A created test stores the request headers as recorded, prefix
@@ -11394,11 +11394,11 @@ included. Two narrower rules apply instead: `TestFromExchange` never
 derives a condition from a creation-instruction header (`-CREATE`,
 `-UPDATE`, `-DELETE`, the URL and depth scopes, `-LABELS`, `-DELAY`, the
 assert-body pair), because a test conditioned on one could only match
-another creation request, while every other `alternera-proxy-*` header the
+another creation request, while every other `alternera-*` header the
 call carried becomes a header-equality condition; and a mock's stored
-*response* headers drop every `alternera-proxy-*` name, since the proxy
+*response* headers drop every `alternera-*` name, since the proxy
 writes those itself. Replay strips the prefix outright so a replayed
-exchange cannot re-trigger creation. Any `ALTERNERA-PROXY-*` header that is
+exchange cannot re-trigger creation. Any `ALTERNERA-*` header that is
 not one of the control headers below also becomes a label on the created
 test. The depth header is left out of both: `TestHook.control_header_key?/1`
 refuses it, so it is no label, and `creation_instruction_header?/1` counts
@@ -11427,42 +11427,42 @@ assertion is added to a spy.
 |===
 | Header | Meaning
 
-| `ALTERNERA-PROXY-TEST-ID`
+| `ALTERNERA-TEST-ID`
 | The test identifier. Required for every operation; it becomes the
   matching condition of the created test.
 
-| `ALTERNERA-PROXY-TEST-CREATE`, `-UPDATE`, `-DELETE`
+| `ALTERNERA-TEST-CREATE`, `-UPDATE`, `-DELETE`
 | `true`, `mock`, `spy`, `pipeline`, or a comma list of them. Forward
   normally and create or update the test from the real response, or
   delete the test with that id. `pipeline` acts on pipeline tests
   (`PipelineTestCreator`).
 
-| `ALTERNERA-PROXY-TEST-SEQ`
+| `ALTERNERA-TEST-SEQ`
 | Step number for multi-call scenarios, added as a condition so one id can
   answer differently per step. Dotted values (`22.1`) express nesting.
 
-| `ALTERNERA-PROXY-TEST-CREATE-INCLUDE-URL`, `-EXCLUDE-URL`, `-MAX-DEPTH`
+| `ALTERNERA-TEST-CREATE-INCLUDE-URL`, `-EXCLUDE-URL`, `-MAX-DEPTH`
 | Which calls get a test: URL regexes (exclude wins) and a cap on the
   nesting depth of the sequence. The regexes are a client's, so they are
   matched through `RegexCache.match_untrusted/2`: under the match limit,
   and never compiled into the cache, which has no eviction.
 
-| `ALTERNERA-PROXY-TEST-MOCK-URL`, `-SPY-URL`, `-SPY-SEQ`
+| `ALTERNERA-TEST-MOCK-URL`, `-SPY-URL`, `-SPY-SEQ`
 | When both types are requested, which calls become mocks and which spies,
   by URL regex or by exact sequence value.
 
-| `ALTERNERA-PROXY-TEST-COUNT-EXCLUDE-PATH`
+| `ALTERNERA-TEST-COUNT-EXCLUDE-PATH`
 | Read by the instrumenting client policy, not the proxy: calls whose path
   matches are sent no test headers at all.
 
-| `ALTERNERA-PROXY-TEST-DELAY`
+| `ALTERNERA-TEST-DELAY`
 | `real` or `auto` mirrors the observed upstream response time; an integer
   is milliseconds.
 
-| `ALTERNERA-PROXY-TEST-LABELS`
+| `ALTERNERA-TEST-LABELS`
 | `key:value` pairs applied to the created test.
 
-| `ALTERNERA-PROXY-TEST-ASSERT-REQUEST-BODY`, `-SKIP`
+| `ALTERNERA-TEST-ASSERT-REQUEST-BODY`, `-SKIP`
 | `auto` (default) pins the request body that was sent, JSON-normalised;
   `presence` asserts only whether one was sent; `off` asserts nothing.
   `-SKIP` names the test types exempted.
@@ -11474,7 +11474,7 @@ way: the call is deeper than `-MAX-DEPTH`, the URL matches
 `-EXCLUDE-URL`, the URL does not match `-INCLUDE-URL`, or a test of the
 type about to be created already matches the request.
 `AutoMockCreator.call_depth/1` reads the depth off
-`ALTERNERA-PROXY-TEST-SEQ` as the number of non-empty dot-separated
+`ALTERNERA-TEST-SEQ` as the number of non-empty dot-separated
 components: no seq is depth 0, `22` is 1 and `22.1` is 2. The proxy
 neither stamps nor validates that nesting. The instrumenting client has
 to extend the seq by one component per hop, and a request that uses the
@@ -11513,7 +11513,7 @@ operator is left as written. A test with no request-body assertion at all
 gains the generated one on an UPDATE whose mode is not `off`, and a test
 that already has one, whoever wrote it, does not get a second.
 
-An instrumented client answers with a `Alternera-Proxy-Test-Report` header
+An instrumented client answers with a `Alternera-Test-Report` header
 summarising its own outbound calls; the proxy folds the entry request's
 spy verdict into that report on the way back. The client wrote the report
 before the proxy evaluated the spy on the entry request, so
@@ -11524,11 +11524,11 @@ the header under its existing key. Only the first occurrence of the header
 is folded and a response without one is left alone. A value that is not a
 JSON object, or whose `calls` is not an object, passes through unchanged
 with a warning that states its size, never its content. A spy-matched exchange also
-carries the verdict in `Alternera-Proxy-Test-Result` alongside
+carries the verdict in `Alternera-Test-Result` alongside
 `-test-executed`, `-test-type`, `-test-id`, `-test-seq` when the request
 carried one, and, on failure, `-test-failure-reason`. A mock-served
 response is the recorded one plus its own set:
-`Alternera-Proxy-Test-Executed`, `-Test-Id`, `-Test-Type`,
+`Alternera-Test-Executed`, `-Test-Id`, `-Test-Type`,
 `-Test-Executed-At`, the test name, the seq and the configured delay, and
 `-Test-Result` when the mock has request assertions. Those metadata
 headers are merged *over* the stored ones, so a mock cannot serve a
@@ -11599,7 +11599,7 @@ reason becomes one fixed sentence, since the assertion modules write
 values into theirs. It is an allow-list, so a field a new assertion adds
 is withheld until it is listed. Matching and evaluation still run on the
 real bytes; the results are also redacted where they are evaluated, so
-the failure log and the `alternera-proxy-test-failure-reason` header carry
+the failure log and the `alternera-test-failure-reason` header carry
 no value either. On the spy path the mark rides on the map `execute_spy/3`
 returns, which every codec keeps whole until `SpyInjection.evaluate/4`.
 
@@ -11679,7 +11679,7 @@ step fails with `auth_failed`.
 `AuthTokenFetcher.fetch/4` normalises every failure to
 `%{type: :auth_token_fetch_failed, detail: detail}`, where the detail is
 readable and holds no secret or token, and emits
-`[:alternera_proxy, :auth_profile, :token_fetch, :start]` followed by
+`[:alternera, :auth_profile, :token_fetch, :start]` followed by
 `:stop` or `:failure`, the last two with a `duration` measurement, all
 with the tenant id, profile id and grant type as metadata.
 
@@ -11774,7 +11774,7 @@ two live samples that disagree on a value mark it volatile and suppress
 the diff instead of producing two candidates.
 
 The test-id condition is read differently by the gate. A
-`ALTERNERA-PROXY-TEST-ID equals <id>` condition names the mock that answers
+`ALTERNERA-TEST-ID equals <id>` condition names the mock that answers
 a request, not the request itself, and a request that carries a mock's id
 is answered by the mock, so it never reaches the upstream: the traffic
 that can show what the upstream returns today is the traffic that sends no
@@ -11784,7 +11784,7 @@ it, a request that does carry one must still carry this one, evaluated by
 the serving-time rules. Only an `equals` condition on that header is set
 aside; one with any other operator is evaluated as written, and serving
 is unaffected. Enforcing an adopted id as written would leave tests
-created with `ALTERNERA-PROXY-TEST-CREATE` without live samples. A
+created with `ALTERNERA-TEST-CREATE` without live samples. A
 condition may carry `"generated" => true`, which `Matching`, the
 compiler and the gate all ignore.
 

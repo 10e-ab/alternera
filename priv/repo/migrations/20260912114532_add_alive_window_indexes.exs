@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddAliveWindowIndexes do
+defmodule Alternera.Repo.Migrations.AddAliveWindowIndexes do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

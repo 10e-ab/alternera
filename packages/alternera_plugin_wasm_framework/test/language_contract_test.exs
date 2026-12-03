@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.PluginWasmFramework.LanguageContractTest do
+defmodule Alternera.PluginWasmFramework.LanguageContractTest do
   @moduledoc """
   The framework's step keeps the SDK's plugin contract and the kit's
   language contract, over the test guest. The guest picks a fixed
@@ -7,10 +7,10 @@ defmodule AlterneraProxy.PluginWasmFramework.LanguageContractTest do
   here and covered against the guest's own behaviours in `LanguageTest`.
   """
   use ExUnit.Case, async: true
-  use AlterneraProxy.Plugin.Test.Contract
-  use AlterneraProxy.PluginWasmFramework.Test
+  use Alternera.Plugin.Test.Contract
+  use Alternera.PluginWasmFramework.Test
 
-  alias AlterneraProxy.PluginWasmFramework.TestLanguage
+  alias Alternera.PluginWasmFramework.TestLanguage
 
   @no_program "the test guest is no interpreter; LanguageTest covers it"
 

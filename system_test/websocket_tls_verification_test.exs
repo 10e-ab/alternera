@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.WebSocketTLSVerificationTest do
+defmodule Alternera.SystemTest.WebSocketTLSVerificationTest do
   @moduledoc """
   System tests for WebSocket TLS certificate verification.
   Tests that per-tenant ssl_verification_mode and skip lists apply to WSS connections
@@ -25,7 +25,7 @@ defmodule AlterneraProxy.SystemTest.WebSocketTLSVerificationTest do
   # byte-faithful path only opens TLS to the upstream when the inbound
   # is TLS-via-CONNECT-MITM (FR-019b). Forward-mode plaintext→TLS
   # bridging stays on parse-reserialize.
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.SystemTestHelper
 
   @proxy_host String.to_charlist(System.get_env("PROXY_HOST", "127.0.0.1"))
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
@@ -73,7 +73,7 @@ defmodule AlterneraProxy.SystemTest.WebSocketTLSVerificationTest do
   # which uses CertificateVerifier for the upstream TLS connection.
   defp send_wss_upgrade_through_proxy(target_host, target_port, path) do
     # Identity-aware (027): source bind in ip mode, proxy-authorization in basic mode.
-    alias AlterneraProxy.SystemTest.TestIdentity
+    alias Alternera.SystemTest.TestIdentity
 
     tcp_opts = [:binary, active: false] ++ TestIdentity.bind_opts(:primary)
 

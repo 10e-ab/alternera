@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.ScriptStep do
+defmodule Alternera.ScriptStep do
   @moduledoc """
   Runs a Script step in a test the way the runner runs one: through
   `Plugin.CallAdapter` with the step's signature, its own body in the view's slot
@@ -15,9 +15,9 @@ defmodule AlterneraProxy.ScriptStep do
 
   use Boundary, top_level?: true, check: [in: false, out: false]
 
-  alias AlterneraProxy.Plugin.CallAdapter
-  alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugins.Script
+  alias Alternera.Plugin.CallAdapter
+  alias Alternera.Plugin.Location
+  alias Alternera.Plugins.Script
 
   @doc "Prepared settings, the settings kept beside them under `:settings`."
   def init(settings) do

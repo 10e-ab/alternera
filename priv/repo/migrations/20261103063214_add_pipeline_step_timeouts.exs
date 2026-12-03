@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddPipelineStepTimeouts do
+defmodule Alternera.Repo.Migrations.AddPipelineStepTimeouts do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

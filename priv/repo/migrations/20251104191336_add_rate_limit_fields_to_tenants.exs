@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddRateLimitFieldsToTenants do
+defmodule Alternera.Repo.Migrations.AddRateLimitFieldsToTenants do
   use Ecto.Migration
 
   def change do

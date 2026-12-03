@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.PipelineBodyIndex do
+defmodule Alternera.Repo.Migrations.PipelineBodyIndex do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

@@ -1,6 +1,6 @@
-defmodule AlterneraProxy.AssistantEval.Test do
+defmodule Alternera.AssistantEval.Test do
   @moduledoc """
-  The assistant eval with a real model (`AlterneraProxy.AssistantEval`).
+  The assistant eval with a real model (`Alternera.AssistantEval`).
   Excluded from the suite: run it with `mix assistant.eval`, which names
   the model and summarises the results. A task that fails is a result, not
   a broken build, so these tests pass whatever the model does; only a
@@ -21,8 +21,8 @@ defmodule AlterneraProxy.AssistantEval.Test do
   # of its own.
   use ExUnit.Case, async: false
 
-  alias AlterneraProxy.AssistantEval
-  alias AlterneraProxy.AssistantEval.Tasks
+  alias Alternera.AssistantEval
+  alias Alternera.AssistantEval.Tasks
   alias Ecto.Adapters.SQL.Sandbox
 
   @moduletag :assistant_eval
@@ -35,7 +35,7 @@ defmodule AlterneraProxy.AssistantEval.Test do
     end
 
   setup_all do
-    Sandbox.mode(AlterneraProxy.Repo, :auto)
+    Sandbox.mode(Alternera.Repo, :auto)
     :ok
   end
 

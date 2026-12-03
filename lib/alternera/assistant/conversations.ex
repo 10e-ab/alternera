@@ -1,0 +1,229 @@
+defmodule Alternera.Assistant.Conversations do
+  @moduledoc """
+  The assistant's conversations (spec 057): starting, listing and
+  deleting them, finding or starting a conversation's server, and the
+  retention sweep.
+
+  A conversation's server (`Alternera.Assistant.ConversationServer`)
+  runs while the sidebar shows it or a turn runs, registered by the
+  conversation id; `open/2` is lookup-or-start, as `Editing.Sessions.open/2`.
+  """
+
+  require Logger
+
+  alias Alternera.Assistant.Access
+  alias Alternera.Assistant.Conversation
+  alias Alternera.Assistant.ConversationKey
+  alias Alternera.Assistant.ConversationServer
+  alias Alternera.Assistant.ConversationSupervisor
+  alias Alternera.Assistant.Paths
+  alias Alternera.SystemActor
+
+  @registry Alternera.Assistant.ConversationRegistry
+
+  @doc "The running server of a conversation, or nil."
+  @spec lookup(String.t()) :: pid() | nil
+  def lookup(conversation_id) do
+    case Registry.lookup(@registry, conversation_id) do
+      [{pid, _value}] -> pid
+      [] -> nil
+    end
+  end
+
+  @doc """
+  Starts a conversation for `user` working in `tenant_id`, on the backend
+  `Assistant.Access.for_user/2` picks (kept for the conversation's life).
+  Refused unless the tenant lets the user use the assistant and a backend
+  is offered to them there (`Assistant.Access`).
+  """
+  @spec start(struct(), String.t()) :: {:ok, Conversation.t()} | {:error, term()}
+  def start(user, tenant_id) do
+    attrs =
+      case Access.for_user(user, tenant_id) do
+        nil -> %{tenant_id: tenant_id}
+        backend -> %{tenant_id: tenant_id, backend: backend}
+      end
+
+    case Conversation.start(attrs, actor: user) do
+      {:ok, conversation} ->
+        {:ok, conversation}
+
+      {:error, error} = result ->
+        Logger.warning(
+          "Assistant conversation for user #{user.id} not started: #{inspect(error)}"
+        )
+
+        result
+    end
+  end
+
+  @doc "The user's conversations, most recently used first."
+  @spec list_mine(struct()) :: [Conversation.t()]
+  def list_mine(user) do
+    case Conversation.mine(actor: user) do
+      {:ok, conversations} ->
+        conversations
+
+      {:error, error} ->
+        Logger.error("Assistant conversations of user #{user.id} not read: #{inspect(error)}")
+        []
+    end
+  end
+
+  @doc "One of the user's conversations, or an error."
+  @spec get(String.t(), struct()) :: {:ok, Conversation.t()} | {:error, term()}
+  def get(conversation_id, user) do
+    case Ash.get(Conversation, conversation_id, actor: user) do
+      {:ok, conversation} ->
+        {:ok, conversation}
+
+      {:error, error} = result ->
+        Logger.warning("Assistant conversation #{conversation_id} not read: #{inspect(error)}")
+        result
+    end
+  end
+
+  @doc """
+  The conversation's server, started when it is not running. `opts` go to
+  `ConversationServer.start_link/1` (tests pass timeouts and the agent).
+  """
+  @spec open(String.t(), keyword()) :: {:ok, pid()} | {:error, term()}
+  def open(conversation_id, opts \\ []), do: open(conversation_id, opts, 5)
+
+  # The registry forgets a stopped server a moment after it stopped: tried
+  # again a few times, 10 ms apart (the Editing.Sessions pattern).
+  defp open(conversation_id, opts, attempts) do
+    result =
+      case lookup(conversation_id) do
+        nil -> start_server(conversation_id, opts)
+        pid -> {:ok, pid}
+      end
+
+    case result do
+      {:ok, pid} when attempts > 1 ->
+        if Process.alive?(pid) do
+          result
+        else
+          Process.sleep(10)
+          open(conversation_id, opts, attempts - 1)
+        end
+
+      other ->
+        other
+    end
+  end
+
+  defp start_server(conversation_id, opts) do
+    # The opener's `$callers` and settings-cache instance go with the server:
+    # under the test sandbox they let it reach the opener's database
+    # connection and settings, and the licensing and availability test
+    # overrides (both read through `$callers`).
+    inherited = [
+      callers: [self() | Process.get(:"$callers", [])],
+      pdict: Alternera.SettingsCache.instance_pdict_entries()
+    ]
+
+    spec =
+      {ConversationServer,
+       opts
+       |> Keyword.merge(inherited)
+       |> Keyword.merge(
+         conversation_id: conversation_id,
+         name: {:via, Registry, {@registry, conversation_id}}
+       )}
+
+    case DynamicSupervisor.start_child(ConversationSupervisor, spec) do
+      {:ok, pid} ->
+        {:ok, pid}
+
+      {:error, {:already_started, pid}} ->
+        {:ok, pid}
+
+      {:error, reason} = error ->
+        Logger.error(
+          "Assistant server for conversation #{conversation_id} failed to start: #{inspect(reason)}"
+        )
+
+        error
+    end
+  end
+
+  @doc """
+  Deletes one of the user's conversations: stops its server, revokes its
+  key (so the auth cache forgets it at once), destroys it with its
+  messages, and removes an API backend's history files (`remove_history/1`).
+  """
+  @spec delete(String.t(), struct()) :: :ok | {:error, term()}
+  def delete(conversation_id, user) do
+    with {:ok, conversation} <- get(conversation_id, user) do
+      stop_server(conversation_id)
+
+      with :ok <- ConversationKey.revoke(conversation_id),
+           :ok <- Conversation.destroy(conversation, actor: user) do
+        remove_history(conversation_id)
+      else
+        {:error, error} = result ->
+          Logger.error("Assistant conversation #{conversation_id} not deleted: #{inspect(error)}")
+          result
+      end
+    end
+  end
+
+  @doc """
+  Removes every conversation last used before `cutoff`, with its key,
+  messages and history files, stopping a running server first. Returns how many went.
+  """
+  @spec sweep_stale(DateTime.t()) :: {:ok, non_neg_integer()} | {:error, term()}
+  def sweep_stale(cutoff) do
+    case Conversation.stale(cutoff, actor: SystemActor.new()) do
+      {:ok, conversations} ->
+        removed =
+          Enum.count(conversations, fn conversation ->
+            stop_server(conversation.id)
+
+            with :ok <- ConversationKey.revoke(conversation.id),
+                 :ok <- Conversation.destroy(conversation, actor: SystemActor.new()),
+                 :ok <- remove_history(conversation.id) do
+              true
+            else
+              {:error, error} ->
+                Logger.error(
+                  "Assistant conversation #{conversation.id} not swept: #{inspect(error)}"
+                )
+
+                false
+            end
+          end)
+
+        {:ok, removed}
+
+      {:error, error} = result ->
+        Logger.error("Assistant retention sweep could not list conversations: #{inspect(error)}")
+        result
+    end
+  end
+
+  # The messages an API backend kept for the conversation, tool results
+  # included (`Paths.history_dir/1`). A failure is logged; the conversation
+  # is already gone.
+  defp remove_history(conversation_id) do
+    case File.rm_rf(Paths.history_dir(conversation_id)) do
+      {:ok, _removed} ->
+        :ok
+
+      {:error, reason, path} ->
+        Logger.error(
+          "Assistant conversation #{conversation_id}: history #{path} not removed: #{inspect(reason)}"
+        )
+
+        :ok
+    end
+  end
+
+  defp stop_server(conversation_id) do
+    case lookup(conversation_id) do
+      nil -> :ok
+      pid -> DynamicSupervisor.terminate_child(ConversationSupervisor, pid)
+    end
+  end
+end

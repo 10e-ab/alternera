@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddTestSnapshotColumns do
+defmodule Alternera.Repo.Migrations.AddTestSnapshotColumns do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

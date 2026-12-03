@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.SecureIngressTlsAcceptTest do
+defmodule Alternera.Integration.SecureIngressTlsAcceptTest do
   @moduledoc """
   T009 — TLS accept path on the shared forward-proxy port, per
   `specs/029-secure-forward-proxy/contracts/listener_behavior.md` §2
@@ -12,14 +12,14 @@ defmodule AlterneraProxy.Integration.SecureIngressTlsAcceptTest do
   the TLS path simply not existing.
   """
 
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  import AlterneraProxy.SecureIngressTestHelpers
+  import Alternera.SecureIngressTestHelpers
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.RawTlsHello
-  alias AlterneraProxy.Test.MtlsFixtures
-  alias AlterneraProxy.TestHelpers
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.RawTlsHello
+  alias Alternera.Test.MtlsFixtures
+  alias Alternera.TestHelpers
 
   @moduletag :integration
   @moduletag :secure_ingress

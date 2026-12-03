@@ -1,18 +1,18 @@
-defmodule AlterneraProxy.Contract.TenantsApi.DeleteTest do
+defmodule Alternera.Contract.TenantsApi.DeleteTest do
   @moduledoc "DELETE /api/json/tenants/:id — same rules as the UI and MCP."
-  use AlterneraProxyWeb.ConnCase, async: true
+  use AlterneraWeb.ConnCase, async: true
 
-  import AlterneraProxy.TestHelpers
-  import AlterneraProxy.TenantDeletionFixtures
+  import Alternera.TestHelpers
+  import Alternera.TenantDeletionFixtures
 
-  alias AlterneraProxy.Accounts.Tenant
+  alias Alternera.Accounts.Tenant
 
   setup %{conn: conn} do
     enable_super_admin_bypass!()
     admin = create_user(%{is_super_admin: true})
 
     {:ok, api_key} =
-      AlterneraProxy.Accounts.ApiKey
+      Alternera.Accounts.ApiKey
       |> Ash.Changeset.for_create(
         :create,
         %{

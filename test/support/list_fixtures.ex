@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.ListFixtures do
+defmodule Alternera.ListFixtures do
   @moduledoc """
   Row fixtures for the filterable list pages.
 
@@ -9,12 +9,12 @@ defmodule AlterneraProxy.ListFixtures do
   removed as each file is next edited rather than in one sweep.
   """
 
-  alias AlterneraProxy.Proxy.CertificateError
-  alias AlterneraProxy.Proxy.HttpExchange
-  alias AlterneraProxy.Proxy.InboundConnection
-  alias AlterneraProxy.Proxy.OutboundConnection
-  alias AlterneraProxy.Proxy.WebSocketMessage
-  alias AlterneraProxy.Proxy.WebSocketSession
+  alias Alternera.Proxy.CertificateError
+  alias Alternera.Proxy.HttpExchange
+  alias Alternera.Proxy.InboundConnection
+  alias Alternera.Proxy.OutboundConnection
+  alias Alternera.Proxy.WebSocketMessage
+  alias Alternera.Proxy.WebSocketSession
 
   @doc """
   Inserts one HTTP exchange for `tenant` and returns the created record.
@@ -65,7 +65,7 @@ defmodule AlterneraProxy.ListFixtures do
   is what lets a test compare the live rows against the queried rows by id.
 
   Keep this a superset of every field the predicate reads, and in step with
-  the payload `AlterneraProxy.Proxy.ExchangeBuffer` actually broadcasts — a
+  the payload `Alternera.Proxy.ExchangeBuffer` actually broadcasts — a
   field missing here does not raise, it just makes the row silently fail a
   filter that the database would have matched.
   """
@@ -110,7 +110,7 @@ defmodule AlterneraProxy.ListFixtures do
   def delete_http_exchanges(tenant) do
     import Ecto.Query, only: [from: 2]
 
-    AlterneraProxy.Repo.delete_all(
+    Alternera.Repo.delete_all(
       from(e in "http_exchanges", where: e.tenant_id == type(^tenant_id(tenant), :binary_id))
     )
 
@@ -427,7 +427,7 @@ defmodule AlterneraProxy.ListFixtures do
   def delete_inbound_connections(tenant) do
     import Ecto.Query, only: [from: 2]
 
-    AlterneraProxy.Repo.delete_all(
+    Alternera.Repo.delete_all(
       from(c in "inbound_connections",
         where: c.tenant_id == type(^tenant_id(tenant), :binary_id)
       )
@@ -442,7 +442,7 @@ defmodule AlterneraProxy.ListFixtures do
   def delete_certificate_errors(tenant) do
     import Ecto.Query, only: [from: 2]
 
-    AlterneraProxy.Repo.delete_all(
+    Alternera.Repo.delete_all(
       from(e in "certificate_errors",
         where: e.tenant_id == type(^tenant_id(tenant), :binary_id)
       )
@@ -457,7 +457,7 @@ defmodule AlterneraProxy.ListFixtures do
   def delete_ws_sessions(tenant) do
     import Ecto.Query, only: [from: 2]
 
-    AlterneraProxy.Repo.delete_all(
+    Alternera.Repo.delete_all(
       from(s in "websocket_sessions",
         where: s.tenant_id == type(^tenant_id(tenant), :binary_id)
       )
@@ -472,7 +472,7 @@ defmodule AlterneraProxy.ListFixtures do
   def delete_ws_messages(tenant) do
     import Ecto.Query, only: [from: 2]
 
-    AlterneraProxy.Repo.delete_all(
+    Alternera.Repo.delete_all(
       from(m in "websocket_messages",
         where: m.tenant_id == type(^tenant_id(tenant), :binary_id)
       )

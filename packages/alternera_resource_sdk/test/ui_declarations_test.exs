@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Resource.UIDeclarationsTest do
+defmodule Alternera.Resource.UIDeclarationsTest do
   @moduledoc """
   The `ui` section of a resource and the `alternera_ui` section of a domain
   (`Info.ui/1`, `Info.package_ui/1`), and contract rule 10, which refuses a
@@ -9,14 +9,14 @@ defmodule AlterneraProxy.Resource.UIDeclarationsTest do
 
   import ExUnit.CaptureIO
 
-  alias AlterneraProxy.Resource.Info
+  alias Alternera.Resource.Info
 
-  @domain AlterneraProxy.Resource.Sample
+  @domain Alternera.Resource.Sample
 
   defp source(name, ui, opts) do
     """
-    defmodule AlterneraProxy.Resource.UIDecl.#{name} do
-      use AlterneraProxy.Resource,
+    defmodule Alternera.Resource.UIDecl.#{name} do
+      use Alternera.Resource,
         domain: #{inspect(@domain)},
         id: "#{Macro.underscore(name)}",
         table: "#{Macro.underscore(name)}s",
@@ -61,7 +61,7 @@ defmodule AlterneraProxy.Resource.UIDeclarationsTest do
     {_modules, _warnings} =
       with_io(:stderr, fn -> Code.compile_string(source(name, ui, opts)) end)
 
-    Module.concat(AlterneraProxy.Resource.UIDecl, name)
+    Module.concat(Alternera.Resource.UIDecl, name)
   end
 
   defp compile_error(name, ui, opts \\ []) do
@@ -113,14 +113,14 @@ defmodule AlterneraProxy.Resource.UIDeclarationsTest do
   end
 
   test "a resource without a ui section has an empty one" do
-    ui = Info.ui(AlterneraProxy.Resource.Sample.Thing)
+    ui = Info.ui(Alternera.Resource.Sample.Thing)
     assert %{screen: nil, form: nil, cells: %{}, actions: [], views: []} = ui
   end
 
   test "a package's pages and Workbench items" do
     source = """
-    defmodule AlterneraProxy.Resource.UIDecl.Package do
-      use AlterneraProxy.Resource.Domain, id: "uidecl_package"
+    defmodule Alternera.Resource.UIDecl.Package do
+      use Alternera.Resource.Domain, id: "uidecl_package"
 
       alternera_ui do
         page :overview, "Overview", My.Overview, description: "All of it."
@@ -130,7 +130,7 @@ defmodule AlterneraProxy.Resource.UIDeclarationsTest do
     """
 
     with_io(:stderr, fn -> Code.compile_string(source) end)
-    module = AlterneraProxy.Resource.UIDecl.Package
+    module = Alternera.Resource.UIDecl.Package
 
     assert %{
              pages: [%{id: :overview, kind: :page, module: My.Overview}],

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddIgnoredHostsToSettings do
+defmodule Alternera.Repo.Migrations.AddIgnoredHostsToSettings do
   use Ecto.Migration
 
   def change do

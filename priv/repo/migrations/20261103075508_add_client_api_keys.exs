@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddClientApiKeys do
+defmodule Alternera.Repo.Migrations.AddClientApiKeys do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

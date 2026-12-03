@@ -5,20 +5,20 @@
 # This will create an initial admin user and proxy user for new installations.
 
 # Get or create the default tenant first
-# Creation lives in AlterneraProxy.Seeds so it can be tested. It goes through
+# Creation lives in Alternera.Seeds so it can be tested. It goes through
 # the :create action, which applies the configured :default_settings — the
 # tenant must not be seeded with explicit empty masking lists.
-default_tenant = AlterneraProxy.Seeds.default_tenant!()
+default_tenant = Alternera.Seeds.default_tenant!()
 
 # Check if any users exist
 existing_users =
-  AlterneraProxy.Accounts.User
+  Alternera.Accounts.User
   |> Ash.read!(authorize?: false)
 
 if Enum.empty?(existing_users) do
   IO.puts("No users found. Creating initial admin user...")
 
-  email = AlterneraProxy.Admin.seeded_email()
+  email = Alternera.Admin.seeded_email()
 
   # First-run setup: no usable password is created. The first visit to the
   # web UI claims the installation by setting one (/setup, gated by
@@ -29,7 +29,7 @@ if Enum.empty?(existing_users) do
   # Seed the admin user using Ash.Seed - this bypasses actions and validations
   # including email sending, while still working within the Ash framework
   admin_user =
-    Ash.Seed.seed!(AlterneraProxy.Accounts.User, %{
+    Ash.Seed.seed!(Alternera.Accounts.User, %{
       email: email,
       hashed_password: hashed_password,
       confirmed_at: DateTime.utc_now(),
@@ -39,7 +39,7 @@ if Enum.empty?(existing_users) do
     })
 
   # Add admin user as tenant_admin of the default organization
-  Ash.Seed.seed!(AlterneraProxy.Accounts.UserTenantMembership, %{
+  Ash.Seed.seed!(Alternera.Accounts.UserTenantMembership, %{
     user_id: admin_user.id,
     tenant_id: default_tenant.id,
     role: :tenant_admin
@@ -65,7 +65,7 @@ end
 
 # Check if any proxy users exist
 existing_proxy_users =
-  AlterneraProxy.Accounts.ProxyUser
+  Alternera.Accounts.ProxyUser
   |> Ash.read!(authorize?: false)
 
 if Enum.empty?(existing_proxy_users) do
@@ -77,7 +77,7 @@ if Enum.empty?(existing_proxy_users) do
   username = "proxy_user_#{random_hex}"
 
   proxy_user =
-    Ash.Seed.seed!(AlterneraProxy.Accounts.ProxyUser, %{
+    Ash.Seed.seed!(Alternera.Accounts.ProxyUser, %{
       username: username,
       display_name: "Localhost Proxy User",
       auth_methods: [:ip],
@@ -89,7 +89,7 @@ if Enum.empty?(existing_proxy_users) do
 
   # Create IP address authorization for 127.0.0.1
   _ip_address =
-    Ash.Seed.seed!(AlterneraProxy.Accounts.ProxyIpAddress, %{
+    Ash.Seed.seed!(Alternera.Accounts.ProxyIpAddress, %{
       ip_address: "127.0.0.1",
       proxy_user_id: proxy_user.id,
       tenant_id: default_tenant.id,
@@ -99,7 +99,7 @@ if Enum.empty?(existing_proxy_users) do
 
   # Also add Docker bridge IP for container access
   _docker_ip =
-    Ash.Seed.seed!(AlterneraProxy.Accounts.ProxyIpAddress, %{
+    Ash.Seed.seed!(Alternera.Accounts.ProxyIpAddress, %{
       ip_address: "172.18.0.1",
       proxy_user_id: proxy_user.id,
       tenant_id: default_tenant.id,

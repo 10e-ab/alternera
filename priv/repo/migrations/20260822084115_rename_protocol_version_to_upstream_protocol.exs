@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.RenameProtocolVersionToUpstreamProtocol do
+defmodule Alternera.Repo.Migrations.RenameProtocolVersionToUpstreamProtocol do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

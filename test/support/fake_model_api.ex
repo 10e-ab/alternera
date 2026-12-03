@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.FakeModelApi do
+defmodule Alternera.FakeModelApi do
   @moduledoc """
   A fake model provider for the assistant's API backends (spec 059): a
   Bandit server answering `POST /v1/messages` (Anthropic) and
@@ -9,7 +9,7 @@ defmodule AlterneraProxy.FakeModelApi do
 
     * `{:text, text}` — an answer that ends the turn;
     * `{:tool, name, input}` — an answer that calls the proxy's tool `name`
-      (its MCP name, without the `mcp__alternera_proxy__` prefix);
+      (its MCP name, without the `mcp__alternera__` prefix);
     * `{:tool_without_id, name, input}` — the same, OpenAI-compatible only,
       with no id on the call, as some servers send it;
     * `{:tool_cut_off, name, partial_json}` — OpenAI-compatible only: a call

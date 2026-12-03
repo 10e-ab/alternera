@@ -68,13 +68,13 @@
 let loader = null;
 
 export function loadEditor(src) {
-  if (window.AlterneraProxyLuaEditor) return Promise.resolve(window.AlterneraProxyLuaEditor);
+  if (window.AlterneraLuaEditor) return Promise.resolve(window.AlterneraLuaEditor);
   if (loader) return loader;
 
   loader = new Promise((resolve, reject) => {
     const script = document.createElement("script");
     script.src = src;
-    script.onload = () => resolve(window.AlterneraProxyLuaEditor);
+    script.onload = () => resolve(window.AlterneraLuaEditor);
     script.onerror = () => {
       loader = null;
       reject(new Error(`failed to load ${src}`));

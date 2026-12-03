@@ -1,6 +1,6 @@
-defmodule AlterneraProxy.SSL.TenantCertificateReleaseTest do
+defmodule Alternera.SSL.TenantCertificateReleaseTest do
   @moduledoc """
-  Pins `AlterneraProxy.SSL.Notifiers.ReleaseTenantCertificate`: the node-local
+  Pins `Alternera.SSL.Notifiers.ReleaseTenantCertificate`: the node-local
   cleanup that used to live only in the certificates tab now rides the
   `:deactivate` and `:destroy` actions, so every caller gets it.
 
@@ -11,21 +11,21 @@ defmodule AlterneraProxy.SSL.TenantCertificateReleaseTest do
   in the settings cache, its minted leaves in the certificate cache, its key
   material on disk, and the "no active CA" notification unraised.
   """
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
   # `deactivate_tenant_certificate/1` reloads the settings cache synchronously,
   # which reads the active certificate inside SettingsCache itself.
   @moduletag :settings_cache_db
 
-  import AlterneraProxy.TestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.Accounts.Notification
-  alias AlterneraProxy.Settings
-  alias AlterneraProxy.SettingsCache
-  alias AlterneraProxy.SSL.CertificateManager
-  alias AlterneraProxy.SSL.Notifiers.ReleaseTenantCertificate
-  alias AlterneraProxy.SSL.TenantCaProvisioner
-  alias AlterneraProxy.SSL.TenantCertificate
-  alias AlterneraProxy.SystemActor
+  alias Alternera.Accounts.Notification
+  alias Alternera.Settings
+  alias Alternera.SettingsCache
+  alias Alternera.SSL.CertificateManager
+  alias Alternera.SSL.Notifiers.ReleaseTenantCertificate
+  alias Alternera.SSL.TenantCaProvisioner
+  alias Alternera.SSL.TenantCertificate
+  alias Alternera.SystemActor
 
   @test_ca_root "test/tmp/ssl"
   # The "no active CA — HTTPS is 100% passthrough" warning, as

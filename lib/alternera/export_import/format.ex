@@ -1,0 +1,357 @@
+defmodule Alternera.ExportImport.Format do
+  @moduledoc """
+  Export format versioning.
+
+  Manages format version constants and provides migration functions
+  to upgrade older format versions to the current version.
+
+  ## Versions
+
+    * 1 — pipelines, tests and settings.
+    * 2 — a Script step reads `req.body` / `res.body` and
+      `req.content_type` / `res.content_type`; the bare `body` and
+      `content_type` globals are gone (`Plugins.Script.Lua`). A version 1
+      document's scripts that name either get the first line the database
+      migration gives stored ones
+      (`local body, content_type = req.body, req.content_type`, `res.` on a
+      response step), so they import running as they were exported.
+    * 3 — a pipeline has sections (`on_receive`, `on_send`,
+      `on_error`, each a tree of nodes) and `deadline_ms` in place of the
+      flat `steps` list; a step's settings carry no `direction`; a call
+      step carries the called pipeline's `pipeline_name` next to its id.
+      A version 2 document's steps are split into sections by their
+      direction and marked `on_error: "continue"`, the rule the database
+      migration applies (`Pipelines.Sections.split_flat/2`).
+    * 4 — a bare entry in the tenant host lists (`ignored_hosts`,
+      `recorded_hosts`, `save_large_payload_to_file_domains`) matches only
+      that host; `*.x` covers the hosts below `x` (`HostPattern`). A
+      version 3 document's `recording` section gets the `*.` twin beside
+      each bare entry, as the database migration
+      (`20261009140000_twin_bare_host_entries.exs`) gives stored lists, so
+      the lists import meaning what they meant (`twin_host_list/1`). The
+      TLS skip list is left as it is.
+    * 5 — a pipeline's steps are in three sections, `before`,
+      `implementation` (a `continue` or `upstream` step, or the pipeline's
+      own steps) and `after`, plus `on_error`; `on_receive`, `on_send`
+      and `continue` are gone. A version 4 document's pipelines are
+      converted by the importer, not here: the rule needs the importing
+      tenant's reverse sites (`Pipelines.Flow.from_legacy/2`,
+      `Pipelines.SiteUpstream`), and the importer takes the old shape
+      whatever version a document claims.
+    * 6 — a pipeline step's settings are written `configuration`, the
+      editor's word, and a Request step carries its proxy user's
+      `proxy_user_name` next to `proxy_user_id`. The importer reads a
+      step's `settings` or `configuration` whatever version a document
+      claims, so a version 5 document needs nothing here.
+    * 7 — a pipeline may carry its pipeline tests (spec 067) under
+      `tests`: each test's input, stubs, expectations, ignore rules and
+      store seed (`Testing.PipelineTests.export_tests/2`). An older
+      document has none, and imports without touching a pipeline's tests.
+    * 8 — an archive carries the tenant's pipeline recipes
+      (`Pipelines.Recipe`) under `recipes/`: each one's title, slug,
+      description, category, labels, pipeline and tests texts, and
+      whether it was stale with the reason (`Exporter.export_recipe/1`).
+      A version 7 document has none: the importer's document gets an
+      empty `:recipes` list (`no_recipes/1`), whatever entries an older
+      archive happened to hold.
+    * 9 — the tenant settings carry an `assistant` section: the tenant's
+      own texts for parts of what the assistant reads
+      (`Assistant.ContextOverride`), by part, each with its text and the
+      hash of the shipped text it was written against. A version 8
+      document has no such section and the importer treats a missing
+      section as no statement, so nothing is converted.
+    * 10 — the tenant settings carry an `assistant_switches` section:
+      `off`, the items the tenant turned off in what the assistant reads
+      (`Assistant.ContextSwitch`), the whole set, which an import makes
+      the tenant's. A version 9 document has no such section and leaves
+      the tenant's switches as they are, so nothing is converted.
+    * 11 — the tenant settings carry an `assistant_guides` section: the
+      tenant's own guide topics (`Assistant.GuideTopic`, migration guides
+      so far), by slug, each with its kind, title, source platform, text
+      and whether it is on. A version 10 document has no such section, and
+      a missing section is no statement: nothing is converted.
+    * 12 — the tenant settings carry an `assistant_plugin_notes` section:
+      the tenant's notes for the assistant per plugin
+      (`Assistant.PluginNote`), by plugin id, each with its text. A
+      version 11 document has no such section, and a missing section is no
+      statement: nothing is converted.
+    * 13 — an archive carries the tenant's registry schemas
+      (`Pipelines.Schema`) under `schemas/`: each one's name, description,
+      labels, format and body, not its revision (`Exporter.export_schema/1`). A
+      version 12 document has none: the importer's document gets an empty
+      `:schemas` list (`no_schemas/1`), whatever entries an older archive
+      happened to hold.
+    * 14 — an archive carries the tenant's API definitions
+      (`Pipelines.ApiDefinition`) under `api_definitions/`: each one's
+      name, description, labels, namespace, document and hosts or reverse
+      site by name, not its revision (`ExportImport.ApiDefinitionImport`).
+      A version 13 document has none: the importer's document gets an
+      empty `:api_definitions` list (`no_api_definitions/1`).
+    * 15 — an API definition carries its examples (`Pipelines.ApiExample`)
+      under `examples`, each one's operation, key, labels and YAML source,
+      and each of its releases the examples it holds. A version 14
+      document has none: nothing to convert. An older definition whose
+      document still holds named examples has them taken out of it on
+      import, as `ApiDefinitions.Import` does (`ApiDefinitionImport`).
+    * 16 — the files a pipeline's steps pin (a WebAssembly module step's
+      module) travel with it, named by digest: `files/<plugin>/<digest>.<ext>`
+      in an archive, a top-level `files` list (plugin, digest, base64
+      bytes) in a single pipeline or release (`ExportImport.StepFiles`).
+      A version 15 document carries none: a pinned file must then be
+      stored in the tenant already.
+    * 17 — an archive carries the tenant's environments, variables,
+      reverse sites and proxy users under `environments/`, `variables/`,
+      `reverse_sites/` and `proxy_users/`, every reference by name and a
+      secret variable without its value (`ExportImport.TenantResources`).
+      A version 16 document has none: the importer's document gets an
+      empty list of each (`no_tenant_resources/1`).
+    * 18 — an archive carries the records of the resource packages the
+      build hosts, one file per resource,
+      `resources/<package_id>.<resource_id>.json` with
+      `"resource_type": "resource_records"`, each record's public
+      attributes and primary key (`ExportImport.ResourceRecords`). A
+      version 17 document has none: nothing to convert.
+  """
+
+  alias Alternera.Pipelines.Sections
+
+  @current_version 18
+
+  # A name `body` or `content_type` not preceded by a dot nor part of a
+  # longer name: what the old globals were read as.
+  @bare_global ~r/(^|[^.\w])(body|content_type)(?!\w)/
+  @binding_line ~r/\Alocal body, content_type = (req|res)\.body, (req|res)\.content_type\n/
+
+  @doc "Returns the current export format version."
+  def current_version, do: @current_version
+
+  @doc "Returns true if the given version is supported (≤ current)."
+  def supported?(version) when is_integer(version),
+    do: version >= 1 and version <= @current_version
+
+  def supported?(_), do: false
+
+  @doc """
+  Migrates data from the given version to the current version.
+  Returns `{:ok, data}` or `{:error, reason}`.
+  """
+  def migrate(data, version) when version == @current_version, do: {:ok, data}
+
+  def migrate(data, 1), do: data |> bind_script_globals() |> migrate(2)
+
+  def migrate(data, 2), do: data |> split_sections() |> migrate(3)
+
+  def migrate(data, 3), do: data |> twin_host_lists() |> migrate(4)
+
+  # The flow conversion is the importer's (see version 5 above).
+  def migrate(data, 4), do: migrate(data, 5)
+
+  # So is reading `configuration` (see version 6 above).
+  def migrate(data, 5), do: migrate(data, 6)
+
+  # A version 6 document has no tests: nothing to convert.
+  def migrate(data, 6), do: migrate(data, 7)
+
+  def migrate(data, 7), do: data |> no_recipes() |> migrate(8)
+
+  # A version 8 document has no `assistant` settings section: nothing to
+  # convert (see version 9 above).
+  def migrate(data, 8), do: migrate(data, 9)
+
+  # A version 9 document has no `assistant_switches` section: nothing to
+  # convert (see version 10 above).
+  def migrate(data, 9), do: migrate(data, 10)
+
+  # A version 10 document has no `assistant_guides` section: nothing to
+  # convert (see version 11 above).
+  def migrate(data, 10), do: migrate(data, 11)
+
+  # A version 11 document has no `assistant_plugin_notes` section: nothing
+  # to convert (see version 12 above).
+  def migrate(data, 11), do: migrate(data, 12)
+
+  def migrate(data, 12), do: data |> no_schemas() |> migrate(13)
+
+  def migrate(data, 13), do: data |> no_api_definitions() |> migrate(14)
+
+  # A version 14 definition has no `examples`: nothing to convert (see
+  # version 15 above).
+  def migrate(data, 14), do: migrate(data, 15)
+
+  # Version 16 adds the files a step pins (`StepFiles`), optional.
+  def migrate(data, 15), do: migrate(data, 16)
+
+  def migrate(data, 16), do: data |> no_tenant_resources() |> migrate(17)
+
+  # A version 17 document has no resource records: nothing to convert (see
+  # version 18 above).
+  def migrate(data, 17), do: migrate(data, 18)
+
+  def migrate(_data, version) when not is_integer(version) or version < 1 do
+    {:error, "Invalid format version: #{inspect(version)}"}
+  end
+
+  def migrate(_data, version) when version > @current_version do
+    {:error,
+     "Unsupported format version #{version}. This system supports up to version #{@current_version}. Please upgrade."}
+  end
+
+  # Version 7 → 8, on the importer's parsed document (the one map here
+  # with `:recipes`): a version 7 document has no recipes. Any other map
+  # comes back as it is.
+  defp no_recipes(%{recipes: _} = data), do: %{data | recipes: []}
+  defp no_recipes(data), do: data
+
+  # Version 12 → 13, on the importer's parsed document: a version 12
+  # document has no registry schemas. Any other map comes back as it is.
+  defp no_schemas(%{schemas: _} = data), do: %{data | schemas: []}
+  defp no_schemas(data), do: data
+
+  # Version 13 → 14, on the importer's parsed document: a version 13
+  # document has no API definitions. Any other map comes back as it is.
+  defp no_api_definitions(%{api_definitions: _} = data), do: %{data | api_definitions: []}
+  defp no_api_definitions(data), do: data
+
+  defp no_tenant_resources(%{tenant_resources: _} = data),
+    do: %{data | tenant_resources: %{}}
+
+  defp no_tenant_resources(data), do: data
+
+  @twinned_lists ["ignored_hosts", "recorded_hosts", "save_large_payload_to_file_domains"]
+
+  # Version 3 → 4, on the importer's parsed document (`:settings`, the
+  # tenant-settings map or nil) or on a tenant-settings map itself.
+  defp twin_host_lists(%{settings: settings} = data),
+    do: %{data | settings: twin_host_lists(settings)}
+
+  defp twin_host_lists(%{"recording" => recording} = settings) when is_map(recording) do
+    twinned =
+      Enum.reduce(@twinned_lists, recording, fn list, acc ->
+        case acc do
+          %{^list => entries} when is_list(entries) -> %{acc | list => twin_host_list(entries)}
+          _ -> acc
+        end
+      end)
+
+    %{settings | "recording" => twinned}
+  end
+
+  defp twin_host_lists(data), do: data
+
+  @doc """
+  A version 3 host list in version 4's meaning: every string entry
+  trimmed, lowercased and stripped of one trailing dot; each entry with no
+  `*`, no `:` and no all-digit last label followed by its `*.` twin, a
+  single label such as `localhost` included. An IPv4 address, an IPv6
+  literal and an entry with a port (which the old matcher never matched,
+  so a twin would widen it) get none. Duplicates are dropped after their
+  first place, empty entries dropped. The rule the database migration
+  applies to stored lists.
+
+      iex> Alternera.ExportImport.Format.twin_host_list(["MS.com.", "*.old.com", "localhost:9999"])
+      ["ms.com", "*.ms.com", "*.old.com", "localhost:9999"]
+  """
+  @spec twin_host_list([term()]) :: [term()]
+  def twin_host_list(entries) when is_list(entries) do
+    entries
+    |> Enum.flat_map(fn
+      entry when is_binary(entry) ->
+        case String.trim(entry) do
+          # A `^` entry is a regular expression the lists never accepted:
+          # kept as written apart from surrounding blanks, no twin (the
+          # migration does the same).
+          "^" <> _ = regex -> [regex]
+          _ -> entry |> normalize_entry() |> with_twin()
+        end
+
+      other ->
+        [other]
+    end)
+    |> Enum.uniq()
+  end
+
+  defp normalize_entry(entry) do
+    entry = entry |> String.trim() |> String.downcase()
+    if String.ends_with?(entry, "."), do: binary_part(entry, 0, byte_size(entry) - 1), else: entry
+  end
+
+  defp with_twin(""), do: []
+
+  defp with_twin(entry) do
+    if twin?(entry), do: [entry, "*." <> entry], else: [entry]
+  end
+
+  defp twin?(entry) do
+    not String.contains?(entry, "*") and not String.contains?(entry, ":") and
+      not Regex.match?(~r/(^|\.)[0-9]+$/, entry)
+  end
+
+  # Version 2 → 3, on the importer's parsed document (`:pipelines`) or on a
+  # single pipeline's map: the flat steps go into sections.
+  defp split_sections(%{pipelines: pipelines} = data) when is_list(pipelines),
+    do: %{data | pipelines: Enum.map(pipelines, &split_pipeline/1)}
+
+  defp split_sections(%{"steps" => _} = pipeline), do: split_pipeline(pipeline)
+  defp split_sections(data), do: data
+
+  @doc """
+  A pipeline's map with its flat `"steps"` moved into sections
+  (`Pipelines.Sections.split_flat/2`, every step `continue`). A map
+  without `"steps"` comes back as it is.
+  """
+  @spec split_pipeline(map()) :: map()
+  def split_pipeline(%{"steps" => steps} = pipeline) when is_list(steps) do
+    pipeline
+    |> Map.delete("steps")
+    |> Map.merge(Sections.split_flat(steps, continue: true))
+  end
+
+  def split_pipeline(%{"steps" => _other} = pipeline), do: Map.delete(pipeline, "steps")
+  def split_pipeline(pipeline), do: pipeline
+
+  # Version 1 → 2, on the importer's parsed document (`:pipelines`, each
+  # with string-keyed `"steps"`) or on a single pipeline's map.
+  defp bind_script_globals(%{pipelines: pipelines} = data) when is_list(pipelines),
+    do: %{data | pipelines: Enum.map(pipelines, &bind_pipeline/1)}
+
+  defp bind_script_globals(data), do: data
+
+  defp bind_pipeline(%{"steps" => steps} = pipeline) when is_list(steps),
+    do: %{pipeline | "steps" => Enum.map(steps, &bind_step/1)}
+
+  defp bind_pipeline(pipeline), do: pipeline
+
+  defp bind_step(%{"plugin" => "script", "settings" => %{"source" => source} = settings} = step)
+       when is_binary(source) do
+    if Regex.match?(@bare_global, source) and not Regex.match?(@binding_line, source) do
+      side = if settings["direction"] == "request", do: "req", else: "res"
+      line = "local body, content_type = #{side}.body, #{side}.content_type\n"
+      %{step | "settings" => %{settings | "source" => line <> source}}
+    else
+      step
+    end
+  end
+
+  defp bind_step(step), do: step
+
+  @doc """
+  Validates a format version from parsed YAML data.
+  Returns `{:ok, version}` or `{:error, reason}`.
+  """
+  def validate_version(%{"format_version" => version}) when is_integer(version) do
+    if supported?(version) do
+      {:ok, version}
+    else
+      {:error,
+       "Unsupported format version #{version}. This system supports up to version #{@current_version}. Please upgrade."}
+    end
+  end
+
+  def validate_version(%{"format_version" => version}) do
+    {:error, "Invalid format_version: expected integer, got #{inspect(version)}"}
+  end
+
+  def validate_version(_) do
+    {:error, "Missing format_version field"}
+  end
+end

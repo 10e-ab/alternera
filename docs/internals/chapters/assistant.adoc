@@ -38,8 +38,8 @@ shows; nothing that decides for a user asks it.
 |===
 | Module | Role
 
-| `Assistant.Availability` | Detection of the coding agent: `init/0` (called from `Application.start/2` beside `InstanceIdentity.init/0`) looks for the executable (`config :alternera_proxy, :assistant_executable`, else `claude` on `PATH`), runs it with `--version` and stores the outcome in `persistent_term`, with whether the proxy runs in a container (`in_container?/0`: `/.dockerenv` or `/run/.containerenv` exists). A path a super admin stored on the Admin Assistant page (`backends["claude_code"]["executable"]`) cannot be read before the Repo starts, so a one-shot task right after the Repo (`apply_stored_path/0`) detects again with it; the configuration's path wins over it. `redetect/0` detects again on demand (the Admin Assistant page's **Detect again**, and a saved path, which the page first checks with `detect/1`: it must be absolute and answer `--version`).
-| `Assistant.Conversation`, `Assistant.Message` | Ash resources of the `AlterneraProxy.Assistant` domain, tables `assistant_conversations` and `assistant_messages`. A conversation belongs to a user and works in one tenant; its messages are the transcript, one row per event, ordered by a per-conversation `seq` that `Changes.AssignSeq` assigns as the highest stored plus one (a unique index backs it).
+| `Assistant.Availability` | Detection of the coding agent: `init/0` (called from `Application.start/2` beside `InstanceIdentity.init/0`) looks for the executable (`config :alternera, :assistant_executable`, else `claude` on `PATH`), runs it with `--version` and stores the outcome in `persistent_term`, with whether the proxy runs in a container (`in_container?/0`: `/.dockerenv` or `/run/.containerenv` exists). A path a super admin stored on the Admin Assistant page (`backends["claude_code"]["executable"]`) cannot be read before the Repo starts, so a one-shot task right after the Repo (`apply_stored_path/0`) detects again with it; the configuration's path wins over it. `redetect/0` detects again on demand (the Admin Assistant page's **Detect again**, and a saved path, which the page first checks with `detect/1`: it must be absolute and answer `--version`).
+| `Assistant.Conversation`, `Assistant.Message` | Ash resources of the `Alternera.Assistant` domain, tables `assistant_conversations` and `assistant_messages`. A conversation belongs to a user and works in one tenant; its messages are the transcript, one row per event, ordered by a per-conversation `seq` that `Changes.AssignSeq` assigns as the highest stored plus one (a unique index backs it).
 | `Assistant.Attachment`, `Assistant.Attachments` | A file a user's message carried (table `assistant_attachments`, its bytes apart from the transcript) and everything about attachments: the kind from the bytes, the limits, what each backend is sent, and how a history with pictures is measured (<<assistant-attachments>>).
 | `Assistant.Conversations` | Start, list, delete; lookup-or-start of a conversation's server; the retention sweep.
 | `Assistant.ConversationServer` | One process per active conversation: runs its turns one at a time, writes the rows, holds the open permission card, broadcasts to the sidebars.
@@ -54,7 +54,7 @@ shows; nothing that decides for a user asks it.
 | `Assistant.ToolScope` | Which MCP tools that key may use.
 | `Assistant.Permissions`, `Mcp.AssistantTools` | The permission card and the MCP tool the agent calls to ask for one.
 | `Assistant.PageContext` | Where the user is (ids only), and the system prompt and (on a model API) the message line built from it.
-| `Assistant.UiForms`, `AlterneraProxyWeb.Assistant.AppLinks` | The settings forms the agent may prepare for the user, and the `app:` links it may write.
+| `Assistant.UiForms`, `AlterneraWeb.Assistant.AppLinks` | The settings forms the agent may prepare for the user, and the `app:` links it may write.
 | `Assistant.Paths` | The scratch folder, the prompt files, the stderr files, the MCP URL.
 |===
 
@@ -168,7 +168,7 @@ by `scripts/assistant_spike.sh`:
   made when the permission tool is called (see "The permission card"),
   so the rules never change with that setting.
 * `--permission-prompts host`,
-  `--permission-prompt-tool mcp__alternera_proxy__assistant_permission`
+  `--permission-prompt-tool mcp__alternera__assistant_permission`
   and `--allowedTools` listing, comma-separated, the permission tool and
   every proxy tool in `ToolScope.pre_approved/0` (`Agent.Claude.allowed_tools/0`).
   In `manual` mode the CLI asks before MCP tools too, so a proxy tool left
@@ -258,12 +258,12 @@ by `scripts/assistant_spike.sh`:
   (`<turn>.mcp.json`) in a folder it makes 0700, sets the file to 0600
   before the key is written, and removes it when the turn ends (a failed
   removal is logged), so the conversation key never appears in the process
-  list or in a file another user can open. It holds one HTTP server named `alternera_proxy` at
+  list or in a file another user can open. It holds one HTTP server named `alternera` at
   `Paths.mcp_url/0` (`http://127.0.0.1:<endpoint port>/mcp`), the key as a
   bearer header and `"timeout": 660000`. The CLI aborts an HTTP MCP request
   after `max(timeout, MCP_TOOL_TIMEOUT, 60 s)`, so without the entry's own
   timeout a permission card would fail after a minute. The name
-  `alternera_proxy` replaces a user-scoped server of the same name, which a
+  `alternera` replaces a user-scoped server of the same name, which a
   developer of the proxy usually has with their own unnarrowed key.
 * `--tools ""` with no working folder (no built-in tools at all), else
   `--tools default` plus `--add-dir` per extra folder, with the folder as
@@ -402,7 +402,7 @@ warning.
 
 When a turn ends with an answer (not stopped, not an error), nothing is
 queued and a sidebar is attached, `finish_turn/2` starts a task under
-`AlterneraProxy.TaskSupervisor` that asks for the message the user would
+`Alternera.TaskSupervisor` that asks for the message the user would
 likely send next. The server's `suggest?` option decides whether it runs
 at all (`:assistant_suggest_next`, true but for the test config, where a
 test opens its server with `suggest?: true`). The task checks
@@ -471,7 +471,7 @@ Each attachment is then stored as an `Assistant.Attachment` (system
 actor), and the `:user` row lists them in its `attachments` metadata (id,
 kind, media type, name, size), never the bytes, so reading a transcript
 never loads them. One that fails to store is logged and still sent, with
-no id. `AlterneraProxyWeb.AssistantAttachmentController` serves one at
+no id. `AlterneraWeb.AssistantAttachmentController` serves one at
 `/assistant/attachments/:id` to the conversation's user alone (the read
 policy), with the stored media type, `nosniff` and a sandboxing
 Content-Security-Policy: an image inline, a PDF or text file as a download.
@@ -526,7 +526,7 @@ Assistant) hold each backend's switch and config (`backends`, a map of
 id to config: `model`, `effort`, `base_url`), the `default_backend`, and
 the two API keys, Vault-encrypted in the `installation_settings` row like
 the SMTP password. `ASSISTANT_PROVIDER_API_KEY` and
-`ASSISTANT_CHAT_API_KEY` (`config :alternera_proxy, :assistant_api_keys`;
+`ASSISTANT_CHAT_API_KEY` (`config :alternera, :assistant_api_keys`;
 the older `ASSISTANT_ANTHROPIC_API_KEY` and `ASSISTANT_OPENAI_API_KEY` are
 read when the new ones are unset) replace a stored key when set. `SystemSettings.assistant_api_key/1` reads a
 key on every call and is the only way to it: `assistant/0` and its cache
@@ -951,10 +951,10 @@ leaves the switches as they are.
 platform's configuration onto pipelines, sites and usage plans, names
 the recipe to copy for each mapping and lists what has no equivalent.
 `Assistant.MigrationGuides` gathers three sources: the shipped guides,
-one per `#####` section of `lib/alternera_proxy/assistant/docs/migration_guides.md`
+one per `#####` section of `lib/alternera/assistant/docs/migration_guides.md`
 read at compile time (from another API gateway, from a hand-written
 reverse proxy configuration, from a request collection; they name no
-product); a plugin's, declared with `use AlterneraProxy.Plugin,
+product); a plugin's, declared with `use Alternera.Plugin,
 migration_guides:` (xref:plugins.adoc#plugin-sdk[the SDK]) and slugged
 `<plugin id>/<slug>`; and the tenant's own, rows of
 `Assistant.GuideTopic` (table `assistant_guide_topics`, identity
@@ -1145,7 +1145,7 @@ needs no key.
 
 The worker of an API turn reports what the turn costs as `:telemetry`
 events, each with the conversation id, the adapter, the model and the
-step in its metadata: `[:alternera_proxy, :assistant, :turn, :start]`
+step in its metadata: `[:alternera, :assistant, :turn, :start]`
 with the number of tools and the bytes of the tools and the system
 prompt, the prefix every request opens with; `[..., :model_request,
 :stop]` per model call, with its duration, the time to its first streamed
@@ -1161,7 +1161,7 @@ the turn's duration, steps and result. Nothing in the proxy attaches a
 handler; the CLI backend reports none, since the CLI runs its own loop.
 
 `mix assistant.eval` attaches one. It gives the tasks in
-`AlterneraProxy.AssistantEval.Tasks` to a real model through a
+`Alternera.AssistantEval.Tasks` to a real model through a
 conversation on an API backend, one sandboxed tenant per task in a test
 tagged `:assistant_eval` (excluded from the suite), with the MCP endpoint
 on a test port and every card allowed, and judges each by a check that
@@ -1256,7 +1256,7 @@ sends proves nothing. On such a request the forward door
   marker header its client sent, in any case, so no client can hide its
   traffic from the assistant or have its keys taken for the assistant's.
 
-The marker is not under the `alternera-proxy-` prefix, which joins the
+The marker is not under the `alternera-` prefix, which joins the
 control family (test labels and conditions), and it is never sent
 upstream: only the recorded copy carries it. It is what the rest of the
 proxy goes by:
@@ -1385,7 +1385,7 @@ target — the file, command, URL or the proxy tool's arguments without a
 draft token — and, for an edit, the old and new text) and
 replies when the user answers (`Permissions.answer/4`, the conversation's
 user only) or after 600 s
-(`config :alternera_proxy, :assistant_permission_timeout_ms`). The answer is
+(`config :alternera, :assistant_permission_timeout_ms`). The answer is
 the JSON the CLI expects, `{"behavior":"allow","updatedInput":…}` or
 `{"behavior":"deny","message":…}`; every failure on our side (a second
 card while one is open, a server that is gone, a turn that ended) is a
@@ -1446,7 +1446,7 @@ mechanisms, neither of which makes a turn wait on a browser.
 *Links.* The agent writes markdown links whose target is an `app:` path,
 as the user guide does; the system prompt lists the forms it may use. The
 sidebar renders an `:assistant` row as markdown
-(`AlterneraProxyWeb.Assistant.Markdown`): `EarmarkParser`, as the user guide
+(`AlterneraWeb.Assistant.Markdown`): `EarmarkParser`, as the user guide
 uses, cut down to an allowlist of tags (paragraphs, emphasis, lists, code,
 quotes, tables; headings become bold paragraphs) with every attribute
 dropped, then serialised by `UserDocs.Html`, which escapes all text and
@@ -1548,7 +1548,7 @@ Save.
 
 === The sidebar
 
-The sidebar is `AlterneraProxyWeb.Components.AssistantSidebar`, a
+The sidebar is `AlterneraWeb.Components.AssistantSidebar`, a
 LiveComponent rendered by `Layouts.app` with a toggle in the navbar
 (shortcut `G ?`) for a user `Access.offered?/2` admits in their current
 tenant. `LiveUserAuth` calls `Live.Hooks.AssistantHook.attach/1` on every
@@ -1647,7 +1647,7 @@ LiveView does both:
   the component's own, `:assistant_attachments` (`auto_upload`, ten
   entries, 10 MB each), in a hidden form of its own with `phx-target` on the
   component, since the message form goes to the LiveView. Its writer,
-  `AlterneraProxyWeb.Assistant.AttachmentWriter`, keeps the bytes in memory,
+  `AlterneraWeb.Assistant.AttachmentWriter`, keeps the bytes in memory,
   stops a file past its kind's size from the first chunk's signature (one
   past a text file's size that is not UTF-8 text is refused as
   unsupported, not as too large), and
@@ -1680,7 +1680,7 @@ absolute and every segment is id-like, which every route's path is.
 The open viewer modal comes from the URL, read on the server. A viewer
 modal keeps the id of what it shows in a query parameter of its own (see
 the web application chapter's URL state section), and
-`AlterneraProxyWeb.ViewerModals` lists them: the LiveView, the parameter,
+`AlterneraWeb.ViewerModals` lists them: the LiveView, the parameter,
 the modal's name. The `handle_params` hook reads the page's entries from
 the params on every URL change and assigns `:assistant_modal`, `{name, id}`
 or `nil`; `page_context/1` adds it as `PageContext` `modal` and `modal_id`,

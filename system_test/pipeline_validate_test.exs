@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.PipelineValidateTest do
+defmodule Alternera.SystemTest.PipelineValidateTest do
   @moduledoc """
   The Validate plugin (JSON Schema) through the live proxy (spec 047, T051:
   FR-013), in every door × evaluation mode × HTTP/1.1, h2c and HTTP/2:
@@ -20,14 +20,14 @@ defmodule AlterneraProxy.SystemTest.PipelineValidateTest do
   Run with: ./system_test/run_system_test.sh system_test/pipeline_validate_test.exs
   """
 
-  alias AlterneraProxy.SystemTest.PipelineMatrix
+  alias Alternera.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1, :h2c, :http2])
 
-  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.PipelineScenarioHelper, as: H
+  alias Alternera.SystemTest.SystemTestHelper
 
   @moduletag :system_test
 

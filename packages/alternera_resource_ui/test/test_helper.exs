@@ -1,7 +1,7 @@
-AlterneraProxy.Resource.Test.start_database!(AlterneraProxy.Resource.UISample,
+Alternera.Resource.Test.start_database!(Alternera.Resource.UISample,
   priv: "test/support/priv/resource_repo"
 )
 
-AlterneraProxy.Resource.UI.Test.start!()
+Alternera.Resource.UI.Test.start!()
 
 ExUnit.start()

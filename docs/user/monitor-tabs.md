@@ -141,7 +141,7 @@ session's URL, query parameters, headers and metadata) and the
 nested**, copy and find (**Find in payload**) controls as an HTTP body. Payloads are stored the way
 HTTP bodies are ([bodies](recording.md#bodies)): inline up to the
 installation's inline threshold (64 KiB unless
-`ALTERNERA_PROXY_BODY_INLINE_THRESHOLD_BYTES` says otherwise); beyond it
+`ALTERNERA_BODY_INLINE_THRESHOLD_BYTES` says otherwise); beyond it
 in a file for a host under **Large payload file storage**, and otherwise
 truncated to the first 64 KiB with the rest counted, so a large message
 shows a prefix and its total size. A message over the tenant's

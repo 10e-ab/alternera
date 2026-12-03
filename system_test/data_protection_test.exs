@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.DataProtectionTest do
+defmodule Alternera.SystemTest.DataProtectionTest do
   @moduledoc """
   System tests for data masking and redaction features.
 
@@ -24,8 +24,8 @@ defmodule AlterneraProxy.SystemTest.DataProtectionTest do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.SystemTestHelper
 
   # Store original settings for cleanup
   @original_settings_key :original_redaction_settings

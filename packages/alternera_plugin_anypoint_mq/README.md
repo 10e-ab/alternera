@@ -8,7 +8,7 @@ trigger, or from a pipeline a continuous trigger runs. It builds on `alternera_p
 goes through `Plugin.Provisional.Outbound` as a proxy user of the tenant,
 and the auth profile's token through `Plugin.Provisional.Credentials`.
 
-It is shipped: `PluginRegistry` lists `AlterneraProxy.Plugins.AnypointMq`
+It is shipped: `PluginRegistry` lists `Alternera.Plugins.AnypointMq`
 in `@shipped`. `test/` checks the contract and the broker calls with the
 SDK's kit (`mix test`).
 

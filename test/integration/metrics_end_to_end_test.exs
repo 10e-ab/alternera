@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.MetricsEndToEndTest do
+defmodule Alternera.Integration.MetricsEndToEndTest do
   @moduledoc """
   Feature 033 (T026) — the whole chain, once, with real traffic.
 
@@ -15,15 +15,15 @@ defmodule AlterneraProxy.Integration.MetricsEndToEndTest do
 
   Automates quickstart.md §§1–2.
   """
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  import AlterneraProxy.MetricSnapshotHelpers
-  import AlterneraProxy.TestHelpers
+  import Alternera.MetricSnapshotHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.H2TestClient
-  alias AlterneraProxy.Proxy.Streaming.H1PoolForwarder
-  alias AlterneraProxy.Proxy.Streaming.WebSocketUpgrade
-  alias AlterneraProxy.Telemetry.PerformanceMetrics
+  alias Alternera.H2TestClient
+  alias Alternera.Proxy.Streaming.H1PoolForwarder
+  alias Alternera.Proxy.Streaming.WebSocketUpgrade
+  alias Alternera.Telemetry.PerformanceMetrics
 
   # Real traffic means the recorder's Task-spawned writes go through
   # TrafficRepo; without this they fail sandbox ownership and fill the run

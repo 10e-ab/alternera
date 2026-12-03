@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.PluginHosts.ClusterPeer do
+defmodule Alternera.PluginHosts.ClusterPeer do
   @moduledoc """
   Boots the Camel kind's plugin hosts runtime (`PluginHosts.Supervisor`)
   with no hosts configured, and no other part of the application, on a
@@ -7,9 +7,9 @@ defmodule AlterneraProxy.PluginHosts.ClusterPeer do
   could not load one.
   """
 
-  alias AlterneraProxy.PluginHosts
-  alias AlterneraProxy.PluginHosts.{Cluster, Pool}
-  alias AlterneraProxy.Plugins.Camel
+  alias Alternera.PluginHosts
+  alias Alternera.PluginHosts.{Cluster, Pool}
+  alias Alternera.Plugins.Camel
 
   def boot(test_node) do
     true = Node.connect(test_node)

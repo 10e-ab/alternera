@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.SystemTest.AlpnSimulator do
+defmodule Alternera.SystemTest.AlpnSimulator do
   @moduledoc """
   ALPN (Application-Layer Protocol Negotiation) simulator for testing.
 

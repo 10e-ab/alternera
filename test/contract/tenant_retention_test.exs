@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Contract.TenantRetentionTest do
+defmodule Alternera.Contract.TenantRetentionTest do
   @moduledoc """
   Contract test for Tenant retention policy attributes.
 
@@ -8,9 +8,9 @@ defmodule AlterneraProxy.Contract.TenantRetentionTest do
   - Validation rules are enforced (min: 1 week for retention fields)
   """
 
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
 
-  alias AlterneraProxy.Accounts.Tenant
+  alias Alternera.Accounts.Tenant
 
   describe "Tenant retention attributes" do
     setup do

@@ -1163,7 +1163,7 @@
     "global": null,
     "strategy": null
   },
-  "repo": "Elixir.AlterneraProxy.Repo",
+  "repo": "Elixir.Alternera.Repo",
   "schema": null,
   "table": "tenants"
 }

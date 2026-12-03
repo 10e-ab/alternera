@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.ProxyProtocolSniffTest do
+defmodule Alternera.Integration.ProxyProtocolSniffTest do
   @moduledoc """
   With `proxy_protocol_enabled`, the front door sniffs the first 6 bytes for a
   `PROXY ` header before anything else reads the socket. It used to DISCARD
@@ -15,11 +15,11 @@ defmodule AlterneraProxy.Integration.ProxyProtocolSniffTest do
   answer on the same socket rather than no answer at all.
   """
 
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  import AlterneraProxy.SecureIngressTestHelpers
+  import Alternera.SecureIngressTestHelpers
 
-  alias AlterneraProxy.Test.MtlsFixtures
+  alias Alternera.Test.MtlsFixtures
 
   @moduletag :integration
   @moduletag :secure_ingress
@@ -64,8 +64,8 @@ defmodule AlterneraProxy.Integration.ProxyProtocolSniffTest do
   end
 
   defp enable_proxy_protocol! do
-    original = Application.get_env(:alternera_proxy, :proxy_protocol_enabled, false)
-    Application.put_env(:alternera_proxy, :proxy_protocol_enabled, true)
-    on_exit(fn -> Application.put_env(:alternera_proxy, :proxy_protocol_enabled, original) end)
+    original = Application.get_env(:alternera, :proxy_protocol_enabled, false)
+    Application.put_env(:alternera, :proxy_protocol_enabled, true)
+    on_exit(fn -> Application.put_env(:alternera, :proxy_protocol_enabled, original) end)
   end
 end

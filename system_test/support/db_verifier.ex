@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.SystemTest.DbVerifier do
+defmodule Alternera.SystemTest.DbVerifier do
   @moduledoc """
   Database verification helpers for system tests.
 
@@ -8,8 +8,8 @@ defmodule AlterneraProxy.SystemTest.DbVerifier do
 
   require Ash.Query
 
-  alias AlterneraProxy.Proxy.HttpExchange
-  alias AlterneraProxy.SystemTest.TrafficBound
+  alias Alternera.Proxy.HttpExchange
+  alias Alternera.SystemTest.TrafficBound
 
   @default_timeout 2000
   @default_interval 100

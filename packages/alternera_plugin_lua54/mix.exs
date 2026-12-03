@@ -19,7 +19,7 @@ defmodule AlterneraPluginLua54.MixProject do
   # the first step does not wait for it.
   def application do
     [
-      mod: {AlterneraProxy.Plugins.Lua54.Application, []},
+      mod: {Alternera.Plugins.Lua54.Application, []},
       extra_applications: [:logger]
     ]
   end

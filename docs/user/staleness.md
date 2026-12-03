@@ -111,7 +111,7 @@ be the same keys with the same values, and for `POST`, `PUT` and `PATCH`
 the request body must be the same request — byte-equal, JSON-equal or at
 least the same JSON key structure. A body-carrying request whose body
 was not stored can never become an update; for other methods the body is
-not looked at. The `ALTERNERA-PROXY-TEST-ID` condition has one nuance:
+not looked at. The `ALTERNERA-TEST-ID` condition has one nuance:
 traffic that carries no test id at all satisfies it. A request that
 sends the id is answered by the mock, so the traffic that shows what the
 upstream returns today is the traffic without one. A request that sends

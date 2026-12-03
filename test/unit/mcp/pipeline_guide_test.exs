@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Mcp.PipelineGuideTest do
+defmodule Alternera.Mcp.PipelineGuideTest do
   @moduledoc """
   The pipeline format a client reads is the description the MCP server
   sends for `create_pipeline` (the tool's, which wins over the action's).
@@ -8,20 +8,20 @@ defmodule AlterneraProxy.Mcp.PipelineGuideTest do
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Editing.Document
-  alias AlterneraProxy.Mcp.PipelineGuide
-  alias AlterneraProxy.Pipelines.Runner
-  alias AlterneraProxy.Pipelines.Runner.Error
-  alias AlterneraProxy.Pipelines.StepKinds
-  alias AlterneraProxy.Plugin.Location
+  alias Alternera.Editing.Document
+  alias Alternera.Mcp.PipelineGuide
+  alias Alternera.Pipelines.Runner
+  alias Alternera.Pipelines.Runner.Error
+  alias Alternera.Pipelines.StepKinds
+  alias Alternera.Plugin.Location
 
   defp sent(name) do
-    tool = AlterneraProxy.Mcp |> AshAi.Info.tools() |> Enum.find(&(&1.name == name))
+    tool = Alternera.Mcp |> AshAi.Info.tools() |> Enum.find(&(&1.name == name))
     AshAi.Tools.description(tool)
   end
 
   defp guide(args) do
-    AlterneraProxy.Mcp.PipelinesTools
+    Alternera.Mcp.PipelinesTools
     |> Ash.ActionInput.for_action(:get_pipeline_guide, args)
     |> Ash.run_action(authorize?: false)
   end

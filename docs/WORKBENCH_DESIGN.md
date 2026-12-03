@@ -59,7 +59,7 @@ next process on mount. Sign-out clears it.
 
 ### A sticky LiveView
 
-`AlterneraProxyWeb.WorkbenchLive` is rendered with
+`AlterneraWeb.WorkbenchLive` is rendered with
 `live_render(..., sticky: true)`. A sticky LiveView is kept across live
 navigation between LiveViews of the same `live_session`, and every page that
 opens a dialog today is in `:authenticated_routes`. It is its own process,

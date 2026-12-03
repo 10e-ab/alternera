@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddRuleVersionToProxyUsers do
+defmodule Alternera.Repo.Migrations.AddRuleVersionToProxyUsers do
   use Ecto.Migration
 
   def up do

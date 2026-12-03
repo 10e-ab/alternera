@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.SyncSearchDomainSnapshots do
+defmodule Alternera.Repo.Migrations.SyncSearchDomainSnapshots do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

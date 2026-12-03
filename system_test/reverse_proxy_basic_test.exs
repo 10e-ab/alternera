@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.ReverseEchoUpstream do
+defmodule Alternera.SystemTest.ReverseEchoUpstream do
   @moduledoc """
   Minimal in-process HTTP/1.1 upstream for the reverse-proxy system tests.
 
@@ -176,7 +176,7 @@ defmodule AlterneraProxy.SystemTest.ReverseEchoUpstream do
   end
 end
 
-defmodule AlterneraProxy.SystemTest.ReverseProxyBasicTest do
+defmodule Alternera.SystemTest.ReverseProxyBasicTest do
   @moduledoc """
   System tests for the reverse-proxy feature (026-reverse-proxy-support,
   T033). Automates quickstart.md §3–§7 against a LIVE server:
@@ -220,9 +220,9 @@ defmodule AlterneraProxy.SystemTest.ReverseProxyBasicTest do
 
   use ExUnit.Case, async: false
 
-  alias AlterneraProxy.Proxy.HttpExchange
-  alias AlterneraProxy.SystemTest.ReverseEchoUpstream
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.Proxy.HttpExchange
+  alias Alternera.SystemTest.ReverseEchoUpstream
+  alias Alternera.SystemTest.SystemTestHelper
   alias X509.Certificate.Extension
 
   require Ash.Query
@@ -379,7 +379,7 @@ defmodule AlterneraProxy.SystemTest.ReverseProxyBasicTest do
   end
 
   # Same format the server derives: uppercase hex, colon-separated
-  # (AlterneraProxy.SSL.ServerCertificateValidation.fingerprint/1).
+  # (Alternera.SSL.ServerCertificateValidation.fingerprint/1).
   defp sha256_fingerprint(der) do
     :sha256
     |> :crypto.hash(der)
@@ -447,7 +447,7 @@ defmodule AlterneraProxy.SystemTest.ReverseProxyBasicTest do
     # reverse_proxy_enabled on (that PATCH doubles as the license probe)
     # and stashed the original value for restoration here.
     original_enabled =
-      Application.get_env(:alternera_proxy, :__reverse_proxy_test_original_enabled__, false)
+      Application.get_env(:alternera, :__reverse_proxy_test_original_enabled__, false)
 
     # Cleanup is registered piecewise, immediately after each resource comes
     # into existence, so a failing assert below can't leak already-created
@@ -702,8 +702,8 @@ end
 # runner's count parser tallies zeros) and exit 0 — a disabled feature
 # must not report as a failure.
 
-alias AlterneraProxy.SystemTest.ReverseProxyBasicTest
-alias AlterneraProxy.SystemTest.SystemTestHelper
+alias Alternera.SystemTest.ReverseProxyBasicTest
+alias Alternera.SystemTest.SystemTestHelper
 
 reverse_http_port =
   String.to_integer(
@@ -755,7 +755,7 @@ tenant = SystemTestHelper.get_system_test_tenant()
 api_key = SystemTestHelper.get_system_test_api_key()
 
 Application.put_env(
-  :alternera_proxy,
+  :alternera,
   :__reverse_proxy_test_original_enabled__,
   tenant.reverse_proxy_enabled == true
 )
@@ -771,7 +771,7 @@ case enable_resp do
       skip.(
         "reverse proxy ports are open but the :reverse_proxy feature is not licensed on " <>
           "the target server (PATCH /tenants/:id/reverse-proxy -> #{status}). Enable the " <>
-          "license (config :alternera_proxy, :pro, true) and restart the server."
+          "license (config :alternera, :pro, true) and restart the server."
       )
     else
       raise "Failed to enable reverse_proxy_enabled for the System Test tenant: " <>

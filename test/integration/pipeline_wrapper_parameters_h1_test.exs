@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.PipelineWrapperParametersH1Test do
+defmodule Alternera.Integration.PipelineWrapperParametersH1Test do
   @moduledoc """
   A wrapper's inner parameters at the HTTP/1.1 reverse door (spec 059
   FR-021, FR-025, scenarios 10, 15 and 16, Q4, Q9, Q10): the health onion.
@@ -25,17 +25,17 @@ defmodule AlterneraProxy.Integration.PipelineWrapperParametersH1Test do
 
   # async: false — shared-mode sandbox so listener/recorder processes can reach
   # Repo + TrafficRepo.
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
   @moduletag :integration
   @moduletag :reverse_proxy
   @moduletag :use_traffic_repo
   @moduletag timeout: 120_000
 
-  import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
-  import AlterneraProxy.ReverseProxyTestHelpers
+  import Alternera.PipelineFactory, only: [insert_pipeline: 1]
+  import Alternera.ReverseProxyTestHelpers
 
-  alias AlterneraProxy.Pipelines
+  alias Alternera.Pipelines
 
   @continue %{"id" => "next", "type" => "continue"}
 

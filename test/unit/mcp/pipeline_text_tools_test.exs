@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Mcp.PipelineTextToolsTest do
+defmodule Alternera.Mcp.PipelineTextToolsTest do
   @moduledoc """
   `get_pipeline_text`, `check_pipeline_text`, `save_pipeline_text` and
   `preview_pipeline`'s `text` (`Mcp.PipelineTextTools`): the text reads back to the pipeline it came
@@ -6,12 +6,12 @@ defmodule AlterneraProxy.Mcp.PipelineTextToolsTest do
   pass the save check is refused with the line of each problem and
   nothing saved.
   """
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
 
-  alias AlterneraProxy.Mcp.PipelinesTools
-  alias AlterneraProxy.Pipelines.Pipeline
-  alias AlterneraProxy.Proxy.HttpExchange
-  alias AlterneraProxy.TestHelpers
+  alias Alternera.Mcp.PipelinesTools
+  alias Alternera.Pipelines.Pipeline
+  alias Alternera.Proxy.HttpExchange
+  alias Alternera.TestHelpers
 
   @orders """
   name: orders api

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.EditingSessionHelpers do
+defmodule Alternera.EditingSessionHelpers do
   @moduledoc """
   Shared setup for the editing-session tests: a tenant with two admins and
   a log viewer, a pipeline, its session, and clients that are other
@@ -6,18 +6,18 @@ defmodule AlterneraProxy.EditingSessionHelpers do
   """
 
   # Test support reaches across the boundaries, so it is a boundary of its
-  # own that is not checked (see `AlterneraProxy.MaskingFixtures`).
+  # own that is not checked (see `Alternera.MaskingFixtures`).
   use Boundary, top_level?: true, check: [in: false, out: false]
 
   import ExUnit.Assertions
   import ExUnit.Callbacks
-  import AlterneraProxy.TestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.Editing.Draft
-  alias AlterneraProxy.Editing.Session
-  alias AlterneraProxy.Editing.Sessions
-  alias AlterneraProxy.Pipelines.Pipeline
-  alias AlterneraProxy.SystemActor
+  alias Alternera.Editing.Draft
+  alias Alternera.Editing.Session
+  alias Alternera.Editing.Sessions
+  alias Alternera.Pipelines.Pipeline
+  alias Alternera.SystemActor
 
   @doc "A rewrite step, a minimal valid one."
   def rewrite(id, value \\ "1") do
@@ -56,7 +56,7 @@ defmodule AlterneraProxy.EditingSessionHelpers do
 
     on_exit(fn ->
       if pid = Sessions.lookup(key),
-        do: DynamicSupervisor.terminate_child(AlterneraProxy.Editing.SessionSupervisor, pid)
+        do: DynamicSupervisor.terminate_child(Alternera.Editing.SessionSupervisor, pid)
     end)
 
     %{

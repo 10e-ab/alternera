@@ -38,9 +38,9 @@ not copy its separate runtime node: a step runs inside every request.
 ```elixir
 import Config
 
-config :alternera_proxy, :plugins, [MyScript.Plugin, Acme.Lookup.Plugin]
+config :alternera, :plugins, [MyScript.Plugin, Acme.Lookup.Plugin]
 
-config :alternera_proxy, :plugin_deps, [
+config :alternera, :plugin_deps, [
   {:my_script, "~> 2.0"},
   {:acme_lookup, path: "../acme_lookup"}
 ]
@@ -48,7 +48,7 @@ config :alternera_proxy, :plugin_deps, [
 
 It has to be a Config file. `config.exs` brings it in with `import_config` when it
 exists, and that is what makes Mix notice an edit: a file read with
-`Code.eval_file` is not tracked, so `@configured` in `AlterneraProxy.Pipelines.PluginRegistry`
+`Code.eval_file` is not tracked, so `@configured` in `Alternera.Pipelines.PluginRegistry`
 would go stale and the compile_env check would refuse the boot. `mix.exs` reads
 the same file with `Config.Reader.read!/1` for its dependencies. From there
 `PluginRegistry.check_build!/0`, `check_configured!` and `package_apps/0` already work.
@@ -87,7 +87,7 @@ stable.
   Validate, and the External plugin prototype (`Outbound`, `Upstream`,
   `Inputs`, `SavedOutput`, and `writes/2` and `produces_response?/1` on
   `Analysis`). They live under
-  `AlterneraProxy.Plugin.Provisional.*`, their documentation says so, and a
+  `Alternera.Plugin.Provisional.*`, their documentation says so, and a
   change to them needs a changelog line but no new major. One moves to stable
   only when a plugin outside this repository has used it and it has not changed
   for a release.
@@ -158,7 +158,7 @@ or `mcp/`. Both have to widen.
 
 | Script uses | Proposal |
 |---|---|
-| `use AlterneraProxyWeb, :live_component`, `<.copy_button>` | Plugin editors need a way in that names no web module |
+| `use AlterneraWeb, :live_component`, `<.copy_button>` | Plugin editors need a way in that names no web module |
 | `request_step_input/3` | Into `Plugin.Editor`, beside `notify_step_settings_changed/2` |
 | `LocationPicker`, `TargetList`, `SuggestInput` | Into the editor package, needing only `icon`. `SuggestInput`'s hook has to become colocated |
 | `section_toggle/1` | Needs the presence-free form `disclosure/1` already has |
@@ -174,7 +174,7 @@ or `mcp/`. Both have to widen.
 `__plugin__/0`, `exchange?/1` and `side_effect?/0`, and a Gleam identifier can have
 neither a `?` nor a leading underscore: Gleam 1.19 refuses both. Gleam also has no
 behaviour declaration. So a Gleam plugin is an Elixir module with
-`use AlterneraProxy.Plugin` that calls Gleam, beside the thin LiveComponent. The
+`use Alternera.Plugin` that calls Gleam, beside the thin LiveComponent. The
 proof's bar is that the logic is in Gleam, which meets the goal.
 
 **Erlang and LFE can go without the macro**, with work. `__before_compile__`
@@ -217,7 +217,7 @@ logic was a few lines of Gleam, so this proves the route, not a scripting plugin
    carries a step's starting settings, its starter, the Configuration marker and
    `chooses_streaming?/0`, which the table above did not foresee: the editor cued
    any Script step whatever its section did. No `"script"` is left under
-   `lib/alternera_proxy_web`, and the proxy calls into Script only from `Testing`.
+   `lib/alternera_web`, and the proxy calls into Script only from `Testing`.
    What stayed: the `LuaEditor` hook and its esbuild profile are the proxy's, so
    My Script 2.0 uses a textarea; `copy_button/1`
    and `disclosure/1` lean on the proxy's `CopyContent` and `RememberCollapse` hooks;

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.PipelineSchedules do
+defmodule Alternera.Repo.Migrations.PipelineSchedules do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

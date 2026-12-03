@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.TestExecutionPartitionTest do
+defmodule Alternera.Integration.TestExecutionPartitionTest do
   @moduledoc """
   A test_executions row created through its Ash resource lands in its tenant's
   current week partition. The Manager lifecycle for this table is covered with
@@ -10,13 +10,13 @@ defmodule AlterneraProxy.Integration.TestExecutionPartitionTest do
   # parent table and the sandbox transaction holds it for the rest of the test,
   # blocking every other async test's queries against that table. Not async —
   # see `Partition.Manager.create_tenant_partition/2`.
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  alias AlterneraProxy.Accounts.Tenant
-  alias AlterneraProxy.Partition.{Manager, Naming}
-  alias AlterneraProxy.Repo
-  alias AlterneraProxy.SystemActor
-  alias AlterneraProxy.Testing.TestExecution
+  alias Alternera.Accounts.Tenant
+  alias Alternera.Partition.{Manager, Naming}
+  alias Alternera.Repo
+  alias Alternera.SystemActor
+  alias Alternera.Testing.TestExecution
 
   setup do
     system_actor = SystemActor.new()
@@ -31,7 +31,7 @@ defmodule AlterneraProxy.Integration.TestExecutionPartitionTest do
 
     # Create a test (mock type) for the test_execution to reference
     {:ok, test} =
-      AlterneraProxy.Testing.Test
+      Alternera.Testing.Test
       |> Ash.Changeset.for_create(
         :create,
         %{

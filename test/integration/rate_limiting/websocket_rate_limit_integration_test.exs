@@ -1,8 +1,8 @@
-defmodule AlterneraProxy.Integration.RateLimiting.WebsocketRateLimitIntegrationTest do
-  use AlterneraProxy.DataCase, async: true
+defmodule Alternera.Integration.RateLimiting.WebsocketRateLimitIntegrationTest do
+  use Alternera.DataCase, async: true
 
-  alias AlterneraProxy.Accounts.Tenant
-  alias AlterneraProxy.RateLimiting.RateLimitManager
+  alias Alternera.Accounts.Tenant
+  alias Alternera.RateLimiting.RateLimitManager
 
   describe "Scenario 4: WebSocket vs HTTP separate limits" do
     test "HTTP limited but WebSocket continues" do

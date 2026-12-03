@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# Run a protocol-conformance suite against a live AlterneraProxy.
+# Run a protocol-conformance suite against a live Alternera.
 #
 # Usage:
 #   ./conformance/run_conformance.sh <suite> [--cases "1.* 6.*"] [--exclude-cases "9.*"]
@@ -295,7 +295,7 @@ DOCTOR_FAIL=0
 DOCTOR_WARN=0
 
 # The docker-only suites, per `requires: [:docker]` in
-# lib/alternera_proxy/conformance.ex.
+# lib/alternera/conformance.ex.
 docker_suite() {
   case "$1" in
     h2spec-forward|autobahn-*|http11probe-*|http-garden-*) return 0 ;;
@@ -316,7 +316,7 @@ probe_tag() {
 runner_image() {
   local file=$1 fallback=$2 found
   found="$(sed -n 's/^  @docker_image "\([^"]*\)".*/\1/p' \
-    "$PROJECT_DIR/lib/alternera_proxy/conformance/$file" | head -1)"
+    "$PROJECT_DIR/lib/alternera/conformance/$file" | head -1)"
   echo "${found:-$fallback}"
 }
 

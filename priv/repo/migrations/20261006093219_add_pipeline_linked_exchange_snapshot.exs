@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddPipelineLinkedExchangeSnapshot do
+defmodule Alternera.Repo.Migrations.AddPipelineLinkedExchangeSnapshot do
   @moduledoc """
   Adds `pipelines.linked_exchange_snapshot` and
   `pipelines.linked_exchange_snapshot_at`: a copy of the pipeline's linked

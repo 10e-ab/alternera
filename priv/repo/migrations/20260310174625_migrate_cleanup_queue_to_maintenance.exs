@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.MigrateCleanupQueueToMaintenance do
+defmodule Alternera.Repo.Migrations.MigrateCleanupQueueToMaintenance do
   use Ecto.Migration
 
   @doc """

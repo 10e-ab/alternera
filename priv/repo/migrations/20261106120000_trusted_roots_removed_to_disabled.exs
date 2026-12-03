@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.TrustedRootsRemovedToDisabled do
+defmodule Alternera.Repo.Migrations.TrustedRootsRemovedToDisabled do
   @moduledoc """
   A trusted root is `:enabled` or `:disabled`: `:removed` (not trusted,
   hidden from the default view) trusted exactly as `:disabled` did, so the
