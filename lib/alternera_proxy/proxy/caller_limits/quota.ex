@@ -38,12 +38,19 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Quota do
   @table :caller_limit_quota
   @pending 1
   @shared 2
+  # Every period a quota can have; `drop_flushed/2` selects ended rows per
+  # period, so a period missing here would keep its rows forever.
+  @periods [:day, :month]
 
   @typedoc "A quota: `requests` per `period`."
   @type limit :: %{requests: pos_integer(), period: :day | :month}
 
   @typedoc "What is left in the window, and how long until it ends."
   @type state :: %{remaining: non_neg_integer(), reset_ms: non_neg_integer()}
+
+  @doc "Every period a quota can have: what a usage plan's `quota_period` allows."
+  @spec periods() :: [:day | :month]
+  def periods, do: @periods
 
   @doc "The table the node's quota rows are in. `CallerLimits.Flusher` owns it."
   @spec table() :: atom()
@@ -203,29 +210,48 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Quota do
   def set_shared(table, key, used), do: :atomics.put(counts(table, key), @shared, used)
 
   @doc """
-  Drops the rows of `table` that `ended?` (given the row key) picks and
-  that have nothing pending: a window that is over, flushed.
+  Drops the rows of `table` whose window ended by `now` and that have
+  nothing pending: a window that is over, flushed. Windows of one period
+  do not overlap, so a row whose window start is not the start of `now`'s
+  window is the only kind that can have ended; a match spec picks those
+  inside ETS, and only they are copied out and checked.
   """
-  @spec drop_flushed(:ets.table(), (tuple() -> boolean())) :: non_neg_integer()
-  def drop_flushed(table, ended?) do
+  @spec drop_flushed(:ets.table(), DateTime.t()) :: non_neg_integer()
+  def drop_flushed(table, now) do
+    spec =
+      for period <- @periods do
+        {current, _end} = window(period, now)
+        name = Atom.to_string(period)
+        {{{:_, :_, :_, name, :"$1"}, :_}, [{:"=/=", :"$1", {:const, current}}], [:"$_"]}
+      end
+
     table
-    |> :ets.tab2list()
-    |> Enum.count(fn {key, counts} = row ->
-      ended?.(key) and :atomics.get(counts, @pending) == 0 and delete(table, row, 0)
+    |> :ets.select(spec)
+    |> Enum.count(fn {{_t, _b, _c, period, start}, counts} = row ->
+      ended?(period, start, now) and :atomics.get(counts, @pending) == 0 and
+        delete(table, row, 0)
     end)
   end
 
+  # A start other than the current one may also be a window ahead of
+  # `now` (a request's clock a moment past the flusher's at midnight).
+  defp ended?(period, window_start, now) do
+    {_start, window_end} = window(String.to_existing_atom(period), window_start)
+    DateTime.compare(window_end, now) != :gt
+  end
+
   @doc """
-  Drops the rows of `table` that `match?` (given the row key) picks: a
-  caller whose counts were reset starts the window from nothing on this
-  node.
+  Drops the rows of `table` whose key `key_pattern` (an `:ets` match
+  pattern, `:_` for any part) matches: a caller whose counts were reset
+  starts the window from nothing on this node. Only the matching rows are
+  copied out of ETS.
   """
-  @spec forget(:ets.table(), (tuple() -> boolean())) :: non_neg_integer()
-  def forget(table \\ @table, match?) do
+  @spec forget(:ets.table(), tuple()) :: non_neg_integer()
+  def forget(table \\ @table, key_pattern) do
     table
-    |> :ets.tab2list()
-    |> Enum.count(fn {key, counts} = row ->
-      match?.(key) and delete(table, row, :atomics.get(counts, @pending))
+    |> :ets.match_object({key_pattern, :_})
+    |> Enum.count(fn {_key, counts} = row ->
+      delete(table, row, :atomics.get(counts, @pending))
     end)
   end
 

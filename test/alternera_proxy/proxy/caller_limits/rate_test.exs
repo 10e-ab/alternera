@@ -95,7 +95,7 @@ defmodule AlterneraProxy.Proxy.CallerLimits.RateTest do
     {:ok, _} = Rate.check(t, {"t", "b", "c1"}, limit, 0)
     {:ok, _} = Rate.check(t, {"t", "b", "c2"}, limit, 5_000_000)
     assert Rate.sweep(t, 2_000_000) == 1
-    assert Rate.forget(t, &match?({"t", _, "c2"}, &1)) == 1
+    assert Rate.forget(t, {"t", :_, "c2"}) == 1
     assert :ets.tab2list(t) == []
   end
 end
