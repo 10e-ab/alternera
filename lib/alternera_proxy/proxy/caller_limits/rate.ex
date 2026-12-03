@@ -285,24 +285,56 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Rate do
   defp ceil_div(a, b), do: div(a + b - 1, b)
 
   @doc """
-  Drops `keys` from `table`: a caller whose counts were reset starts with a
-  full burst.
+  Drops the keys of `table` that `key_pattern` (an `:ets` match pattern,
+  `:_` for any part) matches, inside ETS: a caller whose counts were reset
+  starts with a full burst.
   """
-  @spec forget(:ets.table(), (term() -> boolean())) :: non_neg_integer()
-  def forget(table \\ @table, match?) do
-    table
-    |> :ets.tab2list()
-    |> Enum.count(fn {key, _tat} = row -> match?.(key) and :ets.delete_object(table, row) end)
-  end
+  @spec forget(:ets.table(), term()) :: non_neg_integer()
+  def forget(table \\ @table, key_pattern),
+    do: :ets.select_delete(table, [{{key_pattern, :_}, [], [true]}])
 
-  @doc "Deletes the rows of `table` whose TAT is before `now`: they hold a full burst."
+  @doc """
+  Deletes the rows of `table` whose TAT is before `now`: they hold a full
+  burst. The TAT is in the row's array, out of reach of a match spec, so
+  the sweep folds over the table one row at a time instead of copying it
+  out whole.
+  """
   @spec sweep(:ets.table(), integer()) :: non_neg_integer()
   def sweep(table \\ @table, now) do
-    table
-    |> :ets.tab2list()
-    |> Enum.count(fn {_key, cell} = row ->
-      :atomics.get(cell, 1) < now and :ets.delete_object(table, row)
-    end)
+    :ets.foldl(
+      fn {_key, cell} = row, dropped ->
+        if :atomics.get(cell, 1) < now and drop(table, row, now),
+          do: dropped + 1,
+          else: dropped
+      end,
+      0,
+      table
+    )
+  end
+
+  # Deletes a row the sweep read as lapsed. The row holds the same array
+  # whatever its TAT, so the delete cannot tell a request counted since the
+  # read; one that was moved the TAT to `now` or later, and that TAT is
+  # carried into the key's new cell rather than lost with the old one.
+  defp drop(table, {key, cell} = row, now) do
+    :ets.delete_object(table, row)
+
+    case :atomics.get(cell, 1) do
+      late when late >= now -> raise_to(cell(table, key), late)
+      _lapsed -> :ok
+    end
+
+    true
+  end
+
+  defp raise_to(cell, tat) do
+    current = :atomics.get(cell, 1)
+
+    cond do
+      current >= tat -> :ok
+      :atomics.compare_exchange(cell, 1, current, tat) == :ok -> :ok
+      true -> raise_to(cell, tat)
+    end
   end
 
   @impl GenServer

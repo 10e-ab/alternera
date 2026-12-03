@@ -208,14 +208,11 @@ defmodule AlterneraProxy.Proxy.CallerLimits do
   """
   @spec forget(String.t(), String.t(), keyword()) :: :ok
   def forget(tenant_id, caller_key, opts \\ []) do
-    Rate.forget(
-      Keyword.get(opts, :rate, Rate.table()),
-      &match?({^tenant_id, _bucket, ^caller_key}, &1)
-    )
+    Rate.forget(Keyword.get(opts, :rate, Rate.table()), {tenant_id, :_, caller_key})
 
     Quota.forget(
       Keyword.get(opts, :quota, Quota.table()),
-      &match?({^tenant_id, _bucket, ^caller_key, _period, _start}, &1)
+      {tenant_id, :_, caller_key, :_, :_}
     )
 
     Refusals.forget(tenant_id, caller_key)

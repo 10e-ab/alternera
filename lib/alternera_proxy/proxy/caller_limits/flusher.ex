@@ -88,7 +88,7 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Flusher do
     taken = take(state.table, pending)
     written = write(state.table, taken, now)
     read = read_back(state.table, Enum.map(idle, &elem(&1, 0)))
-    drop_ended(state.table, now)
+    Quota.drop_flushed(state.table, now)
 
     if written + read > 0 do
       :telemetry.execute(
@@ -243,18 +243,6 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Flusher do
 
   defp to_datetime(%DateTime{} = dt), do: dt
   defp to_datetime(%NaiveDateTime{} = ndt), do: DateTime.from_naive!(ndt, "Etc/UTC")
-
-  # A row of an ended window with nothing pending is of no further use.
-  defp drop_ended(table, now) do
-    Quota.drop_flushed(table, fn {_tenant, _bucket, _caller, period, window_start} ->
-      ended?(period, window_start, now)
-    end)
-  end
-
-  defp ended?(period, window_start, now) do
-    {_start, window_end} = Quota.window(String.to_existing_atom(period), window_start)
-    DateTime.compare(window_end, now) != :gt
-  end
 
   defp maybe_sweep(%{last_sweep: last} = state, now) do
     if is_nil(last) or DateTime.diff(now, last, :millisecond) >= @sweep_every_ms do

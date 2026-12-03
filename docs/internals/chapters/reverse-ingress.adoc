@@ -1237,8 +1237,12 @@ answers `:unlimited`, `{:ok, fields}` or `{:refuse, :rate_limited |
   lock and loses most races: 18 schedulers checking one key at a rate
   never reached make 8,100 checks a second that way and refuse 14 to 27%
   of them after sixteen lost races; on the cell, 9.4 million and none. A
-  sweep every
-  minute drops keys whose TAT has passed, which hold a full burst. In a
+  sweep every minute drops keys whose TAT has passed, which hold a full
+  burst; the TAT is in the cell, out of reach of a match spec, so the
+  sweep folds over the table a row at a time (`:ets.foldl/3`) rather than
+  copying it out whole; a request that moved a key's TAT while the sweep
+  deleted it has that TAT carried into the key's new cell. A reset (`CallerLimits.forget/3`) drops a caller's
+  keys by match pattern inside ETS. In a
   cluster each key is counted on one owner (`Rate.check_owned/2`), the
   member the pipeline store's ring names for `{tenant_id, "caller_limits/"
   <> bucket, caller_key}` (`PipelineHook.ring_owner/1`, which is
@@ -1267,8 +1271,11 @@ answers `:unlimited`, `{:ok, fields}` or `{:refuse, :rate_limited |
   came back; rows with nothing pending are read back with one `SELECT`. A
   failed write puts the counts back and logs an error, and the next tick
   tries again. Rows of ended windows are dropped from the table once
-  flushed, and once an hour rows of windows that ended more than
-  `caller_quota_retention_days` (90) ago are deleted. Each tick that wrote
+  flushed (`Quota.drop_flushed/2`): windows of one period do not overlap,
+  so a match spec picks the rows whose window start is not the current
+  one inside ETS, and only those are copied out and checked. Once an
+  hour rows of windows that ended more than `caller_quota_retention_days`
+  (90) ago are deleted. Each tick that wrote
   or read emits `[:alternera_proxy, :caller_limits, :flush]`.
 
 Both codecs call it right after sign-in, for a request that goes on

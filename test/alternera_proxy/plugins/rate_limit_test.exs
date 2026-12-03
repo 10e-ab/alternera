@@ -17,7 +17,7 @@ defmodule AlterneraProxy.Plugins.RateLimitTest do
 
   setup do
     tenant = "rate-limit-#{System.unique_integer([:positive])}"
-    on_exit(fn -> Rate.forget(&match?({^tenant, _, _}, &1)) end)
+    on_exit(fn -> Rate.forget({tenant, :_, :_}) end)
     {:ok, tenant: tenant}
   end
 
