@@ -75,6 +75,103 @@ defmodule AlterneraProxy.Pipelines.RunnerContentTypeTest do
     end
   end
 
+  # F22 of the 2026-11-28 review: a Content-Type header write in a body
+  # phase becomes the body's type (`Plugin.CallAdapter`), so a later step
+  # read the client's header instead of it.
+  test "a later step reads the Content-Type an earlier step wrote; the message keeps its own" do
+    # Each step reads the body, so both run in the body phase.
+    reads_body = %{
+      "to" => %{"in" => "vars", "name" => "a"},
+      "from" => %{"in" => "request_body", "path" => "a"}
+    }
+
+    set = fn values ->
+      %{"plugin" => "set", "settings" => %{"values" => [reads_body | values]}}
+    end
+
+    pipeline =
+      Map.merge(
+        %{id: "p", name: "types", tenant_id: nil},
+        Runner.prepare([
+          set.([
+            %{
+              "value" => "application/x-test",
+              "to" => %{"in" => "request_headers", "name" => "Content-Type"}
+            }
+          ]),
+          set.([
+            %{
+              "to" => %{"in" => "vars", "name" => "ct"},
+              "from" => %{"in" => "request_headers", "name" => "content-type"}
+            }
+          ])
+        ])
+      )
+
+    exchange =
+      Runner.exchange(%{
+        method: "POST",
+        path: "/",
+        headers: %{"Content-Type" => "application/json", "x-other" => "1"}
+      })
+
+    result =
+      Runner.run_body([pipeline], :request_body, ~s({"a":1}), "application/json", exchange)
+
+    assert result.content_type == "application/x-test"
+    assert result.exchange.vars["ct"] == "application/x-test"
+    # The head goes out with the body's type: the message keeps the
+    # client's header, spelled as it came, and no second one.
+    assert result.exchange.request.headers == %{
+             "Content-Type" => "application/json",
+             "x-other" => "1"
+           }
+  end
+
+  test "on the response, a message that had no Content-Type is left with none" do
+    reads_body = %{
+      "to" => %{"in" => "vars", "name" => "a"},
+      "from" => %{"in" => "response_body", "path" => "a"}
+    }
+
+    set = fn values ->
+      %{
+        "plugin" => "set",
+        "settings" => %{"direction" => "response", "values" => [reads_body | values]}
+      }
+    end
+
+    pipeline =
+      Map.merge(
+        %{id: "p", name: "types", tenant_id: nil},
+        Runner.prepare([
+          set.([
+            %{
+              "value" => "application/x-test",
+              "to" => %{"in" => "response_headers", "name" => "Content-Type"}
+            }
+          ]),
+          set.([
+            %{
+              "to" => %{"in" => "vars", "name" => "ct"},
+              "from" => %{"in" => "response_headers", "name" => "content-type"}
+            }
+          ])
+        ])
+      )
+
+    exchange = %{
+      Runner.exchange(%{method: "GET", path: "/", headers: %{}})
+      | response: %{status: 200, headers: %{"x-other" => "1"}}
+    }
+
+    result = Runner.run_body([pipeline], :response_body, ~s({"a":1}), nil, exchange)
+
+    assert result.content_type == "application/x-test"
+    assert result.exchange.vars["ct"] == "application/x-test"
+    assert result.exchange.response.headers == %{"x-other" => "1"}
+  end
+
   test "check_content_type/1" do
     assert :ok = Plugin.check_content_type("application/json; charset=utf-8")
     assert :ok = Plugin.check_content_type(String.duplicate("a", 256))

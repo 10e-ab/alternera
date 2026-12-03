@@ -2141,9 +2141,14 @@ before the Configuration step in walk order is not filled.
   message's `Content-Type` value (or nil); each step's context gets it as
   `:content_type`, put on the prepared context at call time because the
   prepared one is a literal shared by every exchange. A step's checked
-  content type replaces it for the later steps; the `Result` carries
-  `body` and `content_type`, the last one set winning, and the `stop`
-  in its exchange as `run_response/3` does.
+  content type replaces it for the later steps; once one differs from the
+  type the phase began with (the frame's `:arrived_type`), the later
+  steps' view also shows it as the message's `Content-Type` header
+  (`with_phase_type/2`), and `body_written/7` puts the message's own
+  header back after each step's writes, so the head still goes out with
+  the body's type alone. The `Result` carries `body` and `content_type`,
+  the last one set winning, and the `stop` in its exchange as
+  `run_response/3` does.
 
 A Respond, Fail or Return step (`any_phase: true`) runs in the head phase of its
 section unless an earlier step of its side runs in the body phase; it

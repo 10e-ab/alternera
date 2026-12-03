@@ -16,7 +16,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
       document's operations, `ApiDefinition.example_count`, and the
       registry schemas directly under its namespace,
       `ApiDefinitions.namespace_of/1`, from one read of the tenant's schema
-      names; a library says only its schemas), and its labels;
+      names, plus the document's own `components.schemas`
+      (`ApiDefinitionForm.component_schema_names/1`); a library says only
+      its schemas), and its labels;
     * **Hosts**, from the `lg` width up: the site's name, or the list, and
       the base path ("schemas only" for a library); below it they are a
       line of the Name cell;
@@ -1465,8 +1467,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
   defp counted(1, noun), do: "1 " <> noun
   defp counted(count, noun), do: "#{count} #{noun}s"
 
-  defp schema_count(:unknown, _namespace), do: "?"
-  defp schema_count(by_namespace, namespace), do: length(Map.get(by_namespace, namespace, []))
+  # The registry's schemas under the namespace and the document's own
+  # `components.schemas`.
+  defp schema_count(:unknown, _definition), do: "?"
+
+  defp schema_count(by_namespace, definition),
+    do:
+      length(Map.get(by_namespace, definition.namespace, [])) +
+        length(ApiDefinitionForm.component_schema_names(definition.document))
 
   # The schemas a definition owns (the ones directly under its namespace),
   # or `:unknown` when the schema names could not be read.
@@ -1926,7 +1934,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
                     ·
                   <% end %>
                   <span id={"pipelines-api-schemas-#{definition.id}"}>{counted(
-                    schema_count(@schemas_by_namespace, definition.namespace),
+                    schema_count(@schemas_by_namespace, definition),
                     "schema"
                   )}</span>
                 </div>
@@ -1998,6 +2006,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
                 release={Map.get(@releases, definition.id, :pending)}
                 details={Map.get(@details, definition.id)}
                 schemas={schemas_of(@schemas_by_namespace, definition.namespace)}
+                component_schemas={ApiDefinitionForm.component_schema_names(definition.document)}
                 open={Map.get(@open_operations, definition.id, MapSet.new())}
                 selected={@selected_examples}
                 can_write={@can_write}

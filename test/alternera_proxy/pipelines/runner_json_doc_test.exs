@@ -85,6 +85,36 @@ defmodule AlterneraProxy.Pipelines.RunnerJsonDocTest do
     def call(_inputs, %{body: body}, _context), do: {:ok, [{@own_body, body}]}
   end
 
+  # Reads `order.id` out of the request body, then fails the step.
+  defmodule FailingReader do
+    use AlterneraProxy.Plugin,
+      sdk: 1,
+      id: "json_doc_failing_reader",
+      name: "Failing reader",
+      description: "Reads order.id from the request body, then fails."
+
+    @impl true
+    def settings_schema, do: []
+    @impl true
+    def init(settings), do: {:ok, settings}
+    @impl true
+    def describe(_settings), do: "failing reader"
+    @impl true
+    def editor, do: __MODULE__
+
+    @order_id %{in: :request_body, path: ["order", "id"]}
+
+    @impl AlterneraProxy.Plugin
+    def signature(_settings, derived),
+      do: %{derived | reads: derived.reads ++ [%{location: @order_id, at: []}]}
+
+    @impl true
+    def call(inputs, _opts, _context) do
+      _ = Inputs.read(inputs, @order_id)
+      {:error, "cannot read order.id"}
+    end
+  end
+
   setup do
     dir = Path.join(System.tmp_dir!(), "runner_json_doc_#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
@@ -215,6 +245,18 @@ defmodule AlterneraProxy.Pipelines.RunnerJsonDocTest do
       assert_received {:read, {:error, "the body is not JSON"}, _}
       assert result.exchange.body_index == %{request: %{setting: "always", built: "not_json"}}
     end
+  end
+
+  # The step that failed goes on from the frame before it, but the body
+  # was scanned all the same: the record says what the scan found.
+  test "request_body_index always records the verdict of a step that then failed" do
+    result =
+      run([step(FailingReader, 0, %{})], ~s({"order":{"id":7),
+        index: %{request_body_index: "always"}
+      )
+
+    assert result.error != nil
+    assert result.exchange.body_index == %{request: %{setting: "always", built: "not_json"}}
   end
 
   # The response phase starts afresh (`fresh_phase/1`) but keeps what the

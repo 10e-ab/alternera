@@ -1847,9 +1847,7 @@ defmodule AlterneraProxyWeb.Workbench.TriggerItem do
         value={@value}
         class="alternera-input w-full"
       />
-      <p id={@id <> "-help"} class="text-xs text-gray-500 dark:text-gray-300 mt-1">
-        {@field.description}
-      </p>
+      <PluginSettingsGroup.help_text id={@id <> "-help"} text={@field.description} />
     </div>
     """
   end

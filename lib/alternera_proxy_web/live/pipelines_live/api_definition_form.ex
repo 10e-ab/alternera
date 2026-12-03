@@ -135,6 +135,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm do
   @doc "How many operations (path and method pairs) `document` has."
   def operation_count(document), do: length(Operations.list(document))
 
+  @doc """
+  The names under `document`'s own `components.schemas`, sorted: schemas
+  written into the document (a definition saved through MCP, the API or
+  the editor) rather than moved into the registry by an import.
+  """
+  def component_schema_names(%{"components" => %{"schemas" => schemas}}) when is_map(schemas),
+    do: schemas |> Map.keys() |> Enum.sort()
+
+  def component_schema_names(_document), do: []
+
   ## Writes
 
   @doc """

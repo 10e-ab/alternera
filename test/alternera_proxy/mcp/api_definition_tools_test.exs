@@ -86,6 +86,23 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionToolsTest do
     assert Exception.message(error) =~ "No API definition named"
   end
 
+  test "a new definition without a namespace is refused as missing one, not as misnamed", ctx do
+    assert {:error, error} =
+             run(:import_api_definition, %{name: "Shop", hosts: [@host], text: @openapi_30}, ctx)
+
+    assert Exception.message(error) =~ "a new definition needs one"
+    refute Exception.message(error) =~ "use letters"
+
+    assert {:error, error} =
+             run(
+               :import_api_definition,
+               %{name: "Shop", namespace: "bad space", hosts: [@host], text: @openapi_30},
+               ctx
+             )
+
+    assert Exception.message(error) =~ "use letters"
+  end
+
   test "the releases say whether a release now would differ, a re-imported schema included",
        ctx do
     assert {:ok, _imported} =

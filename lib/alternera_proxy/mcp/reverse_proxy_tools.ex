@@ -20,7 +20,11 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
     # --- Reverse Sites ---
 
     action :list_reverse_sites, :map do
-      description "List reverse-proxy sites for the current tenant."
+      description """
+      List reverse-proxy sites for the current tenant. `reverse_proxy_enabled`
+      is the tenant's own switch: while it is off no site is served, whatever
+      its `enabled`, and a `note` says so.
+      """
 
       run fn _input, context ->
         try do
@@ -35,7 +39,8 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
 
           case Ash.read(query, opts) do
             {:ok, sites} ->
-              {:ok, %{reverse_sites: Enum.map(sites, &format_site/1), count: length(sites)}}
+              answer = %{reverse_sites: Enum.map(sites, &format_site/1), count: length(sites)}
+              {:ok, with_tenant_switch(answer, context.tenant)}
 
             {:error, error} ->
               Logger.error("Failed to list reverse sites: #{inspect(error)}")
@@ -219,7 +224,7 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
 
       run fn input, context ->
         try do
-          {_actor, _tenant_id, opts} = extract_context(context)
+          {_actor, tenant_id, opts} = extract_context(context)
 
           attrs =
             input.arguments
@@ -256,7 +261,7 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
           with :ok <- require_client_auth_license(attrs, nil) do
             case Ash.create(ReverseSite, attrs, opts) do
               {:ok, site} ->
-                {:ok, format_site(load_hostnames(site, opts))}
+                {:ok, site |> load_hostnames(opts) |> format_site() |> with_off_note(tenant_id)}
 
               {:error, error} ->
                 Logger.error("Failed to create reverse site: #{inspect(error)}")
@@ -404,7 +409,7 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
 
       run fn input, context ->
         try do
-          {_actor, _tenant_id, opts} = extract_context(context)
+          {_actor, tenant_id, opts} = extract_context(context)
 
           attrs =
             input.arguments
@@ -457,7 +462,11 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
               with :ok <- require_client_auth_license(attrs, site) do
                 case Ash.update(site, attrs, Keyword.put(opts, :action, :update)) do
                   {:ok, updated} ->
-                    {:ok, format_site(load_hostnames(updated, opts))}
+                    {:ok,
+                     updated
+                     |> load_hostnames(opts)
+                     |> format_site()
+                     |> with_off_note(tenant_id)}
 
                   {:error, error} ->
                     Logger.error("Failed to update reverse site: #{inspect(error)}")
@@ -799,6 +808,43 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
   end
 
   defp get_opts(opts), do: Keyword.put(opts, :error?, false)
+
+  @off_note "The tenant's reverse proxy is off: no site is served (a request gets 421) " <>
+              "until it is turned on with update_tenant_reverse_proxy."
+
+  # The tenant's own serving switch beside its sites: a site the tenant does
+  # not serve reads `enabled: true` and answers 421, with nothing else to
+  # say why.
+  defp with_tenant_switch(answer, tenant_id) do
+    case reverse_proxy_enabled(tenant_id) do
+      {:ok, true} -> Map.put(answer, :reverse_proxy_enabled, true)
+      {:ok, false} -> Map.merge(answer, %{reverse_proxy_enabled: false, note: @off_note})
+      :error -> answer
+    end
+  end
+
+  # A site just written, with the note when the tenant serves none.
+  defp with_off_note(site, tenant_id) do
+    case reverse_proxy_enabled(tenant_id) do
+      {:ok, false} -> Map.put(site, :note, @off_note)
+      _ -> site
+    end
+  end
+
+  defp reverse_proxy_enabled(tenant_id) do
+    case Ash.get(AlterneraProxy.Accounts.Tenant, tenant_id, authorize?: false) do
+      {:ok, tenant} ->
+        {:ok, tenant.reverse_proxy_enabled == true}
+
+      {:error, error} ->
+        Logger.warning(
+          "Reverse site tools: tenant #{tenant_id}'s reverse proxy switch not read: " <>
+            inspect(error)
+        )
+
+        :error
+    end
+  end
 
   # ReverseSite writes are licensing-gated inside the resource action itself
   # (FeatureLicensed validation), which runs even with authorize?: false.

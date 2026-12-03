@@ -482,6 +482,35 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTabTest do
     refute has_element?(view, "#pipelines-api-details-operations-#{library.id}")
   end
 
+  test "the document's own components.schemas are counted and listed beside the registry's",
+       ctx do
+    definition =
+      definition!(ctx, %{
+        name: "Inline",
+        namespace: "inline",
+        hosts: [],
+        document: %{
+          "openapi" => "3.1.0",
+          "info" => %{"title" => "Inline", "version" => "1"},
+          "paths" => %{},
+          "components" => %{"schemas" => %{"Item" => %{"type" => "object"}, "Cart" => %{}}}
+        }
+      })
+
+    schema!(ctx, "inline/Money")
+    {:ok, view, _html} = live(ctx.conn, @tab_path)
+    render_async(view)
+
+    assert has_element?(view, "#pipelines-api-schemas-#{definition.id}", "3 schemas")
+
+    open_row(view, definition)
+    details = "#pipelines-api-details-schemas-#{definition.id}"
+    assert has_element?(view, details, "Schemas (3)")
+    assert has_element?(view, details, "inline/Money")
+    assert has_element?(view, "#pipelines-api-component-schema-#{definition.id}-Cart", "Cart")
+    assert has_element?(view, "#pipelines-api-component-schema-#{definition.id}-Item", "Item")
+  end
+
   describe "an opened row" do
     setup ctx do
       definition =

@@ -191,12 +191,17 @@ defmodule AlterneraProxy.Mcp.SettingsTools do
         description "Enable WebSocket support"
       end
 
+      # The three lists are the tenant's (`Tenant.valid_inbound_protocols/0`
+      # and its siblings; `settings_tools_test.exs` holds them equal), so an
+      # unknown word is refused with the values it may take.
       argument :allowed_inbound_protocols, {:array, :atom} do
         description "Allowed inbound protocols (http1, https1, h2c, h2, ws, wss)"
+        constraints items: [one_of: [:http1, :https1, :h2c, :h2, :ws, :wss]]
       end
 
       argument :allowed_outbound_protocols, {:array, :atom} do
         description "Allowed outbound protocols (http1, https1, h2c, h2)"
+        constraints items: [one_of: [:http1, :https1, :h2c, :h2]]
       end
 
       argument :protocol_bridging, :atom do
@@ -205,7 +210,20 @@ defmodule AlterneraProxy.Mcp.SettingsTools do
       end
 
       argument :allowed_protocol_bridges, {:array, :atom} do
-        description "Explicit allowed protocol bridges"
+        description "Explicit allowed protocol bridges (client side_upstream side): http1_http1, http1_h2c, h2c_http1, h2c_h2c, https1_https1, https1_h2, h2_https1, h2_h2"
+
+        constraints items: [
+                      one_of: [
+                        :http1_http1,
+                        :http1_h2c,
+                        :h2c_http1,
+                        :h2c_h2c,
+                        :https1_https1,
+                        :https1_h2,
+                        :h2_https1,
+                        :h2_h2
+                      ]
+                    ]
       end
 
       argument :retry_policy, :atom do

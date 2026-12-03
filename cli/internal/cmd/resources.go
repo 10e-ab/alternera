@@ -43,6 +43,18 @@ type resource struct {
 	refs []nameRef
 }
 
+// noun is the record's type as messages say it: "server certificate"
+// for the JSON:API type server_certificate, "CA" in capitals.
+func (r resource) noun() string {
+	words := strings.Split(r.typ, "_")
+	for i, w := range words {
+		if w == "ca" {
+			words[i] = "CA"
+		}
+	}
+	return strings.Join(words, " ")
+}
+
 // nameRef is an attribute a file names another record by: field holds its
 // name, which is looked up under path by key and written as field_id.
 type nameRef struct{ field, path, key string }
@@ -174,7 +186,7 @@ func (a *app) resourceCommand(r resource) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(a.stderr, "created %s %s\n", r.typ, nameOf(rec, r.key))
+		fmt.Fprintf(a.stderr, "created %s %s\n", r.noun(), nameOf(rec, r.key))
 		out := flat(rec)
 		for k, v := range meta {
 			// A proxy user's generated password, shown this once.
@@ -191,7 +203,7 @@ func (a *app) resourceCommand(r resource) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(a.stderr, "updated %s %s\n", r.typ, nameOf(updated, r.key))
+		fmt.Fprintf(a.stderr, "updated %s %s\n", r.noun(), nameOf(updated, r.key))
 		return nil
 	}
 
@@ -297,7 +309,7 @@ fixed after create, such as a certificate, is then left out).`,
 				if _, _, err := cl.Update(base+"/"+rec.ID+"/"+toggle, r.typ, rec.ID, nil); err != nil {
 					return err
 				}
-				fmt.Fprintf(a.stderr, "%sd %s %s\n", strings.TrimSuffix(toggle, "e"), r.typ, nameOf(rec, r.key))
+				fmt.Fprintf(a.stderr, "%sd %s %s\n", strings.TrimSuffix(toggle, "e"), r.noun(), nameOf(rec, r.key))
 				return nil
 			},
 		})
@@ -315,14 +327,14 @@ fixed after create, such as a certificate, is then left out).`,
 			if err != nil {
 				return err
 			}
-			ok, err := a.confirm(fmt.Sprintf("Delete %s %q", r.typ, nameOf(rec, r.key)))
+			ok, err := a.confirm(fmt.Sprintf("Delete %s %q", r.noun(), nameOf(rec, r.key)))
 			if err != nil || !ok {
 				return orAborted(err)
 			}
 			if err := cl.Delete(base + "/" + rec.ID); err != nil {
 				return err
 			}
-			fmt.Fprintf(a.stderr, "deleted %s %s\n", r.typ, nameOf(rec, r.key))
+			fmt.Fprintf(a.stderr, "deleted %s %s\n", r.noun(), nameOf(rec, r.key))
 			return nil
 		},
 	})
@@ -416,7 +428,7 @@ func (a *app) warnIfCertificateDiffers(r resource, rec client.Resource, attrs ma
 	kept := strings.ToLower(strings.ReplaceAll(fmt.Sprint(rec.Attributes["fingerprint_sha256"]), ":", ""))
 	if kept != file {
 		fmt.Fprintf(a.stderr, "warning: %s %s keeps the certificate it was made with, not the file's (sha256 %s): delete it and save again to replace it\n",
-			r.typ, nameOf(rec, r.key), file)
+			r.noun(), nameOf(rec, r.key), file)
 	}
 }
 

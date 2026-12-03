@@ -538,7 +538,9 @@
                 current_user={@current_user}
               />
             </div>
-            <div class="flex items-center gap-2">
+            <%!-- ml-auto: on the right in every view, a package view
+                 having nothing on the left to push it there. --%>
+            <div class="ml-auto flex items-center gap-2">
               <.view_toggle
                 mode={@grid.view}
                 views={@entry.ui.views}
@@ -924,7 +926,7 @@
                 <tbody>
                   <tr :for={row <- @import.report.failed} id={"import-failed-#{row.line}"}>
                     <td class="font-mono">{row.line}</td>
-                    <td class="font-mono">{Grid.text(row.key)}</td>
+                    <td class="font-mono">{Grid.text(row.label)}</td>
                     <td>{errors_of(row)}</td>
                   </tr>
                 </tbody>
@@ -955,7 +957,7 @@
                         {if row.action == :create, do: "create", else: "update"}
                       </.alternera_badge>
                     </td>
-                    <td class="font-mono">{Grid.text(row.key)}</td>
+                    <td class="font-mono">{Grid.text(row.label)}</td>
                     <td class={row.errors != [] && "text-red-700 dark:text-red-300"}>
                       {errors_of(row)}
                     </td>
@@ -969,7 +971,18 @@
                 A file with the header of an export; the <code>id</code>
                 column is ignored and a column may be left out.
               </p>
-              <.live_file_input upload={@uploads.csv} class="text-sm" />
+              <%!-- The browser's own input is hidden, as on the APIs tab's
+                   Import: its "Choose File No file chosen" does not look
+                   like a control, and still says no file once one is. --%>
+              <.live_file_input upload={@uploads.csv} class="hidden" />
+              <label
+                :if={@uploads.csv.entries == []}
+                for={@uploads.csv.ref}
+                id="import-upload-choose"
+                class="alternera-btn alternera-btn-secondary alternera-btn-sm cursor-pointer"
+              >
+                <.icon name="hero-arrow-up-tray" class="w-4 h-4 mr-1" /> Choose a file…
+              </label>
               <div
                 :for={entry <- @uploads.csv.entries}
                 class="mt-2 flex items-center gap-2 text-sm"

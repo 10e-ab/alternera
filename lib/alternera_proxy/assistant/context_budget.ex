@@ -107,8 +107,12 @@ defmodule AlterneraProxy.Assistant.ContextBudget do
     # read-only actions (currency and unit conversion), so the assistant
     # converts at the tenant's own rates and units instead of guessing;
     # about 625 bytes: 167,300 and 204,850.
-    config_only: %{tools: 167_300, count: 221},
-    masked: %{tools: 204_850, count: 261},
+    # 167,600 and 205,150 on 2026-12-03: list_reverse_sites says the
+    # tenant's own switch decides whether any site is served (an agent read
+    # `enabled: true` on a site that answered 421), and the protocol
+    # settings arguments list the values they take; about 280 bytes.
+    config_only: %{tools: 167_600, count: 221},
+    masked: %{tools: 205_150, count: 261},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and

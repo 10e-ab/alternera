@@ -141,9 +141,11 @@ client looks up their ids. `settings get GROUP` shows a group as
 `settings set GROUP -f FILE` takes it; a setting the file leaves out
 keeps its value.
 
-`apis import NAME -f openapi.yaml --host api.example.com` stores an
-OpenAPI file as the definition NAME, or over the one of that name;
-`apis release NAME --version 1.2.0` releases it as stored and
+`apis import NAME -f openapi.yaml --namespace orders --host api.example.com`
+stores an OpenAPI file as the definition NAME, or over the one of that
+name; a new definition needs `--namespace`, the registry namespace its
+schemas go under. `apis release NAME --version 1.2.0` releases it as
+stored (a version released already is refused, exit 1) and
 `apis activate NAME 1.2.0` makes a release its Active version.
 `stores save -f FILE` sets a store's settings before any step has
 written to it.

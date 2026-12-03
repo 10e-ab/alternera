@@ -662,7 +662,9 @@ A body step's write of its own message's `Content-Type` header
 (<<plugin-sdk-call-shape>>) is the body's content type: `CallAdapter`
 takes it out of the step's writes and hands it on as such, which the
 runner checks (`Plugin.check_content_type/1`) and the codec writes into
-the head, as a stream's start writes it; the last one wins.
+the head, as a stream's start writes it; the last one wins. A later step of
+the phase that reads the header reads that type: the runner puts it into
+the step's view.
 
 The signature does not add the plugin's own body: a streaming plugin
 reads and writes it, and says so in `signature/2` with
