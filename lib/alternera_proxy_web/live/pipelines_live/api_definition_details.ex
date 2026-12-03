@@ -28,7 +28,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionDetails do
       as the editor's Try), and the drift facts that differ
       (`ApiDefinitionComponents.fact_table/1`).
     * The examples of operations the document no longer has.
-    * The schemas the definition owns, each opening its Workbench tab.
+    * The schemas the definition owns, each registry schema opening its
+      Workbench tab, then the document's own `components.schemas` by name.
     * Its id and when it was made and saved.
 
   Each part says so while it is being read ("…") and when it could not be.
@@ -62,6 +63,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionDetails do
   attr :release, :any, required: true, doc: "its newest release, `:pending` until read"
   attr :details, :any, required: true, doc: "`%{examples: rows | :error}`, nil until read"
   attr :schemas, :any, required: true, doc: "the schemas it owns, or `:unknown`"
+
+  attr :component_schemas, :list,
+    default: [],
+    doc: "the names under the document's own `components.schemas`"
+
   attr :open, :any, required: true, doc: "a MapSet of the unfolded operations' keys"
   attr :selected, :map, required: true, doc: "the tab's `selected_examples`"
   attr :can_write, :boolean, required: true
@@ -237,18 +243,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionDetails do
       </div>
 
       <div
-        :if={@schemas == :unknown or @schemas != []}
+        :if={@schemas == :unknown or @schemas != [] or @component_schemas != []}
         id={"pipelines-api-details-schemas-#{@definition.id}"}
         class="space-y-1"
       >
         <h4 class="font-medium text-gray-900 dark:text-white">
-          Schemas<span :if={is_list(@schemas)}> ({length(@schemas)})</span>
+          Schemas<span :if={is_list(@schemas)}> ({length(@schemas) + length(@component_schemas)})</span>
         </h4>
         <p :if={@schemas == :unknown} class="text-xs text-gray-500 dark:text-gray-300">
           The schemas could not be read.
         </p>
-        <ul :if={is_list(@schemas)} class="flex flex-wrap gap-x-4 gap-y-1 text-xs">
-          <li :for={schema <- @schemas}>
+        <ul
+          :if={is_list(@schemas) or @component_schemas != []}
+          class="flex flex-wrap gap-x-4 gap-y-1 text-xs"
+        >
+          <li :for={schema <- if(is_list(@schemas), do: @schemas, else: [])}>
             <button
               :if={@workbench?}
               type="button"
@@ -262,6 +271,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionDetails do
             <span :if={not @workbench?} class="font-mono" title={schema.description}>
               {schema.name}
             </span>
+          </li>
+          <li
+            :for={name <- @component_schemas}
+            id={"pipelines-api-component-schema-#{@definition.id}-#{name}"}
+            class="font-mono"
+            title="In the document's components.schemas"
+          >
+            {name}
           </li>
         </ul>
       </div>

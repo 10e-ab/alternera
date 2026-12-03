@@ -69,6 +69,7 @@ defmodule AlterneraProxy.Resources.Records do
           line: pos_integer(),
           action: :create | :update,
           key: term(),
+          label: term(),
           errors: [%{field: String.t() | nil, message: String.t()}]
         }
 
@@ -400,7 +401,7 @@ defmodule AlterneraProxy.Resources.Records do
   def field_errors(error, resource \\ nil)
 
   def field_errors(%{errors: errors}, resource) when is_list(errors),
-    do: Enum.flat_map(errors, &field_errors(&1, resource))
+    do: errors |> Enum.flat_map(&field_errors(&1, resource)) |> drop_shadowed(resource)
 
   def field_errors({:referenced, referenced}, _resource) do
     [
@@ -423,6 +424,25 @@ defmodule AlterneraProxy.Resources.Records do
   end
 
   def field_errors(error, _resource), do: [%{field: nil, message: inspect(error)}]
+
+  # A reference given by its key (`quote_currency_code: "XXX"`) that names
+  # no record leaves its id attribute unset, and Ash then says the id is
+  # required too: an attribute the caller never saw. The key's error says
+  # it all, so the id's is dropped.
+  defp drop_shadowed(errors, nil), do: errors
+
+  defp drop_shadowed(errors, resource) do
+    failed = MapSet.new(errors, & &1.field)
+
+    shadowed =
+      for %{attribute: attribute, field: field} <-
+            AlterneraProxy.Resource.Info.reference_keys(resource),
+          MapSet.member?(failed, to_string(field)),
+          into: MapSet.new(),
+          do: to_string(attribute)
+
+    Enum.reject(errors, &MapSet.member?(shadowed, &1.field))
+  end
 
   @doc "The records of the tenant as CSV (see the moduledoc)."
   @spec export_csv(Registry.entry(), ctx()) :: {:ok, iodata()} | {:error, term()}
@@ -876,12 +896,28 @@ defmodule AlterneraProxy.Resources.Records do
       %{
         line: line,
         key: key_value,
+        label: key_value || row_label(entry, raw),
         action: if(record, do: :update, else: :create),
         record: record,
         params: params,
         errors: ref_errors
       }
     end)
+  end
+
+  # What names a row of a resource without a lookup key (an exchange rate),
+  # for the preview and the report: its first three list fields as the
+  # file writes them (a reference by its target's key, as the column holds
+  # it). `nil` when the row states none of them.
+  defp row_label(entry, raw) do
+    entry.list_fields
+    |> Enum.take(3)
+    |> Enum.map(&Map.get(raw, to_string(&1)))
+    |> Enum.reject(&(&1 in [nil, ""]))
+    |> case do
+      [] -> nil
+      values -> Enum.join(values, " · ")
+    end
   end
 
   # Lookup key → id for each belongs_to target, read now so a row sees the

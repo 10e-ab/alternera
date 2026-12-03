@@ -20,7 +20,9 @@ handle it and where the two disagree. The tenant's definitions are on the
 The tab lists the tenant's definitions by name, in a table like the
 [**Tests**](app:/tests) one. Under the name are the definition's
 namespace and description, a line of counts (its operations, its
-[examples](#examples) and the schemas it holds) and its labels.
+[examples](#examples) and the schemas it holds: the stored schemas
+under its namespace and any its document writes under
+`components.schemas`) and its labels.
 **Hosts** is a reverse site's name, or the hosts the definition lists,
 with its base path; **schemas only** for a definition with no operations
 and no hosts. **Drift** says whether the definition and the pipelines
@@ -56,7 +58,8 @@ you pick another. With the Workbench on, **Open** opens the example
 to edit it and **Try** sends it, as in the editor's
 [Examples](#examples) tab. Under the operations are any examples of
 operations the document no longer has, and the schemas the definition
-holds, each opening in the Workbench.
+holds: each stored schema opens in the Workbench, and a schema written
+in the document's `components.schemas` is listed by name.
 
 To change a definition, use **Edit** in the opened row or the pencil at
 the row's end: both open it in the Workbench. **History** and **Delete**

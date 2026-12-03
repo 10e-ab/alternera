@@ -536,11 +536,52 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor.PluginSett
         phx-change="plugin_value"
         phx-target={@myself}
       />
-      <p id={"#{@dom}-help"} class="text-xs text-gray-500 dark:text-gray-300 mt-1">
-        {@field.description}
-      </p>
+      <.help_text id={"#{@dom}-help"} text={@field.description} />
     </div>
     """
+  end
+
+  attr :id, :string, required: true
+  attr :text, :string, default: nil, doc: "a schema entry's description"
+
+  @doc """
+  A setting's help text under its input, its `code` spans (between
+  backticks, as plugin and source schemas write them) drawn as code
+  rather than shown with their backticks. Shared with the schedule
+  editor's source settings.
+  """
+  def help_text(assigns) do
+    assigns = assign(assigns, :parts, code_parts(assigns.text || ""))
+
+    ~H"""
+    <p id={@id} class="text-xs text-gray-500 dark:text-gray-300 mt-1" phx-no-format>
+      <%= for {kind, part} <- @parts do %><%= if kind == :code do %><code class="font-mono">{part}</code><% else %>{part}<% end %><% end %>
+    </p>
+    """
+  end
+
+  @doc """
+  A text cut at its backticks: `{:code, text}` for what stood between a
+  pair, `{:text, text}` for the rest. A backtick without its pair stays
+  as it is.
+  """
+  @spec code_parts(String.t()) :: [{:text | :code, String.t()}]
+  def code_parts(text) do
+    pieces = String.split(text, "`")
+    # An even count of pieces is an odd count of backticks: the last one
+    # has no pair and goes back into the text after it.
+    {pieces, tail} =
+      if rem(length(pieces), 2) == 0,
+        do: {Enum.drop(pieces, -1), "`" <> List.last(pieces)},
+        else: {pieces, nil}
+
+    parts =
+      pieces
+      |> Enum.with_index()
+      |> Enum.map(fn {piece, i} -> {if(rem(i, 2) == 1, do: :code, else: :text), piece} end)
+
+    (parts ++ if(tail, do: [{:text, tail}], else: []))
+    |> Enum.reject(fn {_kind, piece} -> piece == "" end)
   end
 
   attr :id, :string, required: true

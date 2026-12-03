@@ -1851,6 +1851,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
         Map.merge(frame, %{
           body: Body.wrap(body),
           content_type: content_type,
+          # The type the phase began with, which the message's head says
+          # (`with_phase_type/2`).
+          arrived_type: content_type,
           unheld: unheld,
           bodiless?: bodiless?,
           absent?: absent?,
@@ -2372,7 +2375,16 @@ defmodule AlterneraProxy.Pipelines.Runner do
             |> new_frame(phase, :flow, acc.ex)
             |> Map.merge(%{msg: acc.msg, body: acc.body, content_type: acc.content_type})
             |> Map.merge(
-              Map.take(acc, [:unheld, :bodiless?, :absent?, :refused, :cap, :number, :spool])
+              Map.take(acc, [
+                :unheld,
+                :bodiless?,
+                :absent?,
+                :refused,
+                :cap,
+                :number,
+                :spool,
+                :arrived_type
+              ])
             )
             |> enter_vars()
 
@@ -2545,7 +2557,17 @@ defmodule AlterneraProxy.Pipelines.Runner do
       body: start.body,
       content_type: start.content_type,
       ex: start.ex,
-      opts: Map.take(start, [:unheld, :bodiless?, :absent?, :refused, :cap, :number, :spool]),
+      opts:
+        Map.take(start, [
+          :unheld,
+          :bodiless?,
+          :absent?,
+          :refused,
+          :cap,
+          :number,
+          :spool,
+          :arrived_type
+        ]),
       per: %{},
       status: :cont,
       answer: nil,
@@ -5445,10 +5467,26 @@ defmodule AlterneraProxy.Pipelines.Runner do
     do: {:return, value, record(frame, out)}
 
   defp settle({:failed, %Error{type: "timeout"} = error, failed}, step, frame, true, spent),
-    do: fail_step(step, frame, %{error | type: "deadline"}, spent, nested_call(failed, step))
+    do:
+      fail_step(
+        step,
+        keep_indexed(frame, failed),
+        %{error | type: "deadline"},
+        spent,
+        nested_call(failed, step)
+      )
 
   defp settle({:failed, error, failed}, step, frame, _budget_bound?, spent),
-    do: fail_step(step, frame, error, spent, nested_call(failed, step))
+    do: fail_step(step, keep_indexed(frame, failed), error, spent, nested_call(failed, step))
+
+  # A failed step goes on from the frame before it, but a body it scanned
+  # was scanned: the verdict (`note_indexed/3`, `index_always/2` before
+  # the step) stays for the execution's Body index, which would otherwise
+  # say "not indexed" of a body found not to be JSON.
+  defp keep_indexed(%{ex: ex} = frame, %{ex: %{indexed: %{} = indexed}}),
+    do: %{frame | ex: Map.put(ex, :indexed, indexed)}
+
+  defp keep_indexed(frame, _failed), do: frame
 
   # A Call step whose callee failed recorded its calling outcome, with the
   # callee's outcomes, on the frame it failed with (FR-072, the `:error`
@@ -7106,6 +7144,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
     |> put_scope(frame)
     |> with_body_limit(frame)
     |> with_building(frame)
+    |> with_phase_type(frame)
   end
 
   defp body_view(%{phase: :response_body} = frame, body) do
@@ -7120,7 +7159,82 @@ defmodule AlterneraProxy.Pipelines.Runner do
     |> Map.put(:error, frame.ex.error)
     |> put_scope(frame)
     |> with_body_limit(frame)
+    |> with_phase_type(frame)
   end
+
+  # A body step reads the message's `Content-Type` as the phase has it.
+  # One an earlier step of the phase wrote is the body's `content_type`
+  # (`Plugin.CallAdapter` turns the header write into it, and the codec
+  # writes it into the head), not a header of the exchange's message, so
+  # the view puts it there for the steps after: only once a step changed
+  # the type the phase began with (`:arrived_type`), the head's own.
+  # `body_written/7` puts the message's own back (`unphase_type/3`): the
+  # head goes out with the body's type alone.
+  defp with_phase_type(view, %{phase: phase, content_type: type, arrived_type: arrived} = frame)
+       when is_binary(type) and type != arrived do
+    location = phase_type_location(phase)
+
+    case phase_head(view, phase) && Location.read(location, view) do
+      nil -> view
+      {:ok, ^type} -> view
+      _other -> put_phase_type(view, location, type, frame)
+    end
+  end
+
+  defp with_phase_type(view, _frame), do: view
+
+  defp put_phase_type(view, location, type, frame) do
+    case Location.write(location, type, view) do
+      {:ok, typed} ->
+        typed
+
+      {:error, reason} ->
+        Logger.warning(
+          "Pipeline step view (#{frame.phase}): the body's Content-Type " <>
+            "#{inspect(type)} was not shown to the step: #{reason}"
+        )
+
+        view
+    end
+  end
+
+  # The message after a body step's writes, with the `Content-Type` it had
+  # before `with_phase_type/2` (its own spelling, or none).
+  defp unphase_type(message, original, phase) when is_map(message) and is_map(original) do
+    side = if phase == :request_body, do: :request, else: :response
+    kind = phase_type_location(phase).in
+    location = Location.header(kind, Location.header_key(original, "content-type"))
+
+    value =
+      case Location.read(location, Map.put(Location.empty_view(), side, original)) do
+        {:ok, value} -> value
+        _missing -> :remove
+      end
+
+    case Location.write(location, value, Map.put(Location.empty_view(), side, message)) do
+      {:ok, view} ->
+        Map.fetch!(view, side)
+
+      {:error, reason} ->
+        Logger.warning(
+          "Pipeline body step (#{phase}): the message's own Content-Type was not " <>
+            "put back after the step: #{reason}"
+        )
+
+        message
+    end
+  end
+
+  defp unphase_type(message, _original, _phase), do: message
+
+  @request_type %{in: :request_headers, name: "content-type", lower: "content-type"}
+  @response_type %{in: :response_headers, name: "content-type", lower: "content-type"}
+
+  defp phase_type_location(:request_body), do: @request_type
+  defp phase_type_location(:response_body), do: @response_type
+
+  defp phase_head(view, :request_body), do: view.request
+  defp phase_head(view, :response_body), do: view.response
 
   # The exchange's body limit for the phase's own body (`run_body/6`'s
   # `cap:`, the number), for a JSON path that reads a spooled body whole
@@ -8337,9 +8451,11 @@ defmodule AlterneraProxy.Pipelines.Runner do
         context = new_context(frame.ex, view)
         response = if building_frame?(frame), do: frame.ex.response, else: view.response
 
+        {request, response} = untyped_messages(frame, view.request, response)
+
         ex =
           put_context(
-            %{frame.ex | vars: view.vars, request: view.request, response: response},
+            %{frame.ex | vars: view.vars, request: request, response: response},
             frame,
             view
           )
@@ -8360,6 +8476,17 @@ defmodule AlterneraProxy.Pipelines.Runner do
         {:error, "write_refused", reason}
     end
   end
+
+  # Only a frame `with_phase_type/2` overlaid has a header to put back.
+  defp untyped_messages(%{content_type: type, arrived_type: arrived} = frame, request, response)
+       when is_binary(type) and type != arrived do
+    case frame.phase do
+      :request_body -> {unphase_type(request, frame.ex.request, :request_body), response}
+      :response_body -> {request, unphase_type(response, frame.ex.response, :response_body)}
+    end
+  end
+
+  defp untyped_messages(_frame, request, response), do: {request, response}
 
   defp body_key(:request_body), do: :request_body
   defp body_key(:response_body), do: :response_body

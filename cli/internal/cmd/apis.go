@@ -60,7 +60,7 @@ differ from what it has. Release it with ` + "`alternera apis release`.",
 	}
 	imp.Flags().StringVarP(&file, "file", "f", "", "the OpenAPI file, YAML or JSON (- for stdin)")
 	_ = imp.MarkFlagRequired("file")
-	imp.Flags().StringVar(&namespace, "namespace", "", "the registry namespace its schemas go under")
+	imp.Flags().StringVar(&namespace, "namespace", "", "the registry namespace its schemas go under (needed for a new definition)")
 	imp.Flags().StringArrayVar(&hosts, "host", nil, "a host it is served on (repeatable)")
 	imp.Flags().StringVar(&basePath, "base-path", "", "the path it is served under")
 	imp.Flags().StringVar(&site, "site", "", "the reverse site id it follows, instead of hosts")

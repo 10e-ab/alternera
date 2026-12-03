@@ -588,4 +588,52 @@ defmodule AlterneraProxy.Mcp.ReverseProxyToolsTest do
       assert reloaded.max_reverse_sites == 5
     end
   end
+
+  describe "the tenant's own switch" do
+    test "list and create say when the tenant serves no site, and stop once it does",
+         %{tenant: tenant} do
+      {:ok, _} =
+        run(
+          SettingsTools,
+          :update_tenant_reverse_proxy,
+          %{reverse_proxy_enabled: false},
+          tenant,
+          :tenant_admin
+        )
+
+      assert {:ok, off} = run(ReverseProxyTools, :list_reverse_sites, %{}, tenant, :tenant_admin)
+      assert off.reverse_proxy_enabled == false
+      assert off.note =~ "no site is served (a request gets 421)"
+
+      assert {:ok, created} =
+               run(ReverseProxyTools, :create_reverse_site, site_args(%{}), tenant, :tenant_admin)
+
+      assert created.enabled == true
+      assert created.note =~ "update_tenant_reverse_proxy"
+
+      {:ok, _} =
+        run(
+          SettingsTools,
+          :update_tenant_reverse_proxy,
+          %{reverse_proxy_enabled: true},
+          tenant,
+          :tenant_admin
+        )
+
+      assert {:ok, on} = run(ReverseProxyTools, :list_reverse_sites, %{}, tenant, :tenant_admin)
+      assert on.reverse_proxy_enabled == true
+      refute Map.has_key?(on, :note)
+
+      assert {:ok, updated} =
+               run(
+                 ReverseProxyTools,
+                 :update_reverse_site,
+                 %{reverse_site_id: created.id, max_concurrent_connections: 3},
+                 tenant,
+                 :tenant_admin
+               )
+
+      refute Map.has_key?(updated, :note)
+    end
+  end
 end

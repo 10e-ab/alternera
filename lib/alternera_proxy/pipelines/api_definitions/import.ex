@@ -175,6 +175,15 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Import do
   defp namespace({:existing, definition, _attrs}), do: definition.namespace
   defp namespace({:new, attrs}), do: attrs[:namespace] || attrs["namespace"]
 
+  # A new definition without one was refused with the format rule, which
+  # reads as if the name given were wrong when none was given.
+  defp given_namespace(namespace) when namespace in [nil, ""],
+    do:
+      {:error,
+       [
+         "Namespace: a new definition needs one, the registry namespace its schemas go under (orders, shop/orders)"
+       ]}
+
   defp given_namespace(namespace) do
     if Closure.valid_name?(namespace),
       do: {:ok, namespace},

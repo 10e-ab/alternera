@@ -40,6 +40,7 @@ defmodule AlterneraProxyWeb.Plugs.McpNormalizeInput do
   alias AlterneraProxy.Assistant.ToolScope
   alias AlterneraProxy.AssistantTraffic
   alias AlterneraProxy.Licensing
+  alias AlterneraProxy.Mcp.ChoiceArguments
   alias AlterneraProxy.Mcp.ResourceTools
   alias AlterneraProxy.Mcp.SessionStore
   alias AlterneraProxy.Pipelines.PluginRegistry
@@ -79,15 +80,46 @@ defmodule AlterneraProxyWeb.Plugs.McpNormalizeInput do
     log_narrowed_call(params, opts[:tools], key)
     log_disabled_call(params, off, tenant_id)
 
-    if own_model_call?(params, key) do
-      refuse_own_model_call(conn, params, key)
-    else
-      conn
-      |> single_text_block_for_permission_answers(params)
-      |> with_tenant_tool_descriptions(params)
-      |> Server.handle_post(params, session_id, opts)
+    cond do
+      own_model_call?(params, key) ->
+        refuse_own_model_call(conn, params, key)
+
+      refusal = choice_refusal(params, opts[:tools]) ->
+        tool_error(conn, params, refusal)
+
+      true ->
+        conn
+        |> single_text_block_for_permission_answers(params)
+        |> with_tenant_tool_descriptions(params)
+        |> Server.handle_post(params, session_id, opts)
     end
   end
+
+  # A choice argument given a word it does not take is refused here with
+  # the values it takes (`Mcp.ChoiceArguments`): past this point Ash says
+  # only "is invalid" for a word that is no atom. Asked only of a tool the
+  # key may call, so a refusal names no argument of one it may not.
+  defp choice_refusal(
+         %{
+           "method" => "tools/call",
+           "params" => %{"name" => name, "arguments" => %{"input" => %{} = input}}
+         },
+         tools
+       )
+       when is_binary(name) and is_list(tools) do
+    if Enum.any?(tools, &(to_string(&1) == name)) do
+      case ChoiceArguments.refusal(name, input) do
+        nil ->
+          nil
+
+        text ->
+          Logger.warning("[McpNormalizeInput] Refused MCP tool #{name}: #{text}")
+          text
+      end
+    end
+  end
+
+  defp choice_refusal(_params, _tools), do: nil
 
   # A `tools/list` answer carries each tool's description as the tenant
   # edited it (`Assistant.ContextOverrides`, parts `tool:<name>`): the
@@ -390,20 +422,24 @@ defmodule AlterneraProxyWeb.Plugs.McpNormalizeInput do
   defp exchange_id_argument?("request_id", "search_http_proxy_logs"), do: true
   defp exchange_id_argument?(name, _tool), do: String.ends_with?(name, "_exchange_id")
 
-  # The answer of a tool that failed: a JSON-RPC result with `isError`, as
-  # AshAi answers a tool's `{:error, message}`.
   defp refuse_own_model_call(conn, %{"params" => %{"name" => name}} = params, key) do
     Logger.warning(
       "[McpNormalizeInput] Refused MCP tool #{name} for the assistant of conversation " <>
         "#{key.conversation_id}: it names one of the assistant's own model calls"
     )
 
+    tool_error(conn, params, AssistantTraffic.refusal())
+  end
+
+  # The answer of a tool that failed: a JSON-RPC result with `isError`, as
+  # AshAi answers a tool's `{:error, message}`.
+  defp tool_error(conn, params, text) do
     body = %{
       "jsonrpc" => "2.0",
       "id" => params["id"],
       "result" => %{
         "isError" => true,
-        "content" => [%{"type" => "text", "text" => AssistantTraffic.refusal()}]
+        "content" => [%{"type" => "text", "text" => text}]
       }
     }
 

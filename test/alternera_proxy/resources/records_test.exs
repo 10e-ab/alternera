@@ -247,6 +247,30 @@ defmodule AlterneraProxy.Resources.RecordsTest do
       assert keys == Enum.uniq(keys)
     end
 
+    test "a reference key that names no record is the one error, not its id too", %{
+      ctx: ctx,
+      currency: currency
+    } do
+      rates = Registry.get("finance.exchange_rate")
+      {:ok, _eur} = Records.create(currency, ctx, %{code: "EUR", name: "Euro"})
+
+      {:error, error} =
+        Records.create(rates, ctx, %{
+          base_currency_code: "EUR",
+          quote_currency_code: "XXX",
+          rate_date: ~D[2026-12-01],
+          rate: "1"
+        })
+
+      assert [%{field: "quote_currency_code", message: message}] =
+               Records.field_errors(error, rates.module)
+
+      assert message =~ ~s(names no currency with code "XXX")
+
+      # Without the resource, nothing is dropped (the record form's call).
+      assert "quote_currency_id" in Enum.map(Records.field_errors(error), & &1.field)
+    end
+
     test "a member below tenant_admin is refused writes", %{ctx: ctx, currency: currency} do
       viewer = create_user(%{})
       tenant = AlterneraProxy.Accounts.Tenant |> Ash.get!(ctx.tenant_id, authorize?: false)
@@ -453,6 +477,36 @@ defmodule AlterneraProxy.Resources.RecordsTest do
       {:ok, report} = Records.import_csv(unit, ctx, csv)
       assert report.created == 2
       assert [%{line: 4}, %{line: 5, errors: [%{field: "base_unit_id"}]}] = report.failed
+    end
+
+    test "a row of a resource without a lookup key is named by its list fields", %{
+      ctx: ctx,
+      currency: currency,
+      unit: unit
+    } do
+      rates = Registry.get("finance.exchange_rate")
+      {:ok, eur} = Records.create(currency, ctx, %{code: "EUR", name: "Euro"})
+      {:ok, sek} = Records.create(currency, ctx, %{code: "SEK", name: "Krona"})
+
+      {:ok, _} =
+        Records.create(rates, ctx, %{
+          base_currency_id: eur.id,
+          quote_currency_id: sek.id,
+          rate_date: ~D[2026-11-30],
+          rate: "11.5"
+        })
+
+      {:ok, csv} = Records.export_csv(rates, ctx)
+      {:ok, %{rows: [row]}} = Records.preview_csv(rates, ctx, IO.iodata_to_binary(csv))
+
+      assert row.key == nil
+      # References by their key column, not by id.
+      assert row.label == "2026-11-30 · EUR · SEK"
+      refute row.label =~ eur.id
+
+      # A resource with a lookup key keeps the key as the label.
+      {:ok, %{rows: [unit_row]}} = Records.preview_csv(unit, ctx, "code,name\nKG,Kilogram\n")
+      assert unit_row.label == "KG"
     end
 
     test "a file with an unknown column is refused", %{ctx: ctx, currency: currency} do

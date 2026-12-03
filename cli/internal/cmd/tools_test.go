@@ -396,3 +396,10 @@ func TestReleaseCreateNamesTheReleaseWhenActivationFails(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
 }
+
+func TestResourceNounReadsAsWords(t *testing.T) {
+	r := resource{typ: "upstream_ca_certificate"}
+	if got := r.noun(); got != "upstream CA certificate" {
+		t.Fatalf("noun = %q", got)
+	}
+}

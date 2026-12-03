@@ -745,7 +745,13 @@ tenant turned off on its Assistant context page leave the list for every
 key alike: `ContextOverrides.disabled_names(tenant_id, "tool:")`, read
 once per request, less `assistant_permission` and `propose_form_values`,
 which are never dropped (<<assistant-context-switches>>); a call to one
-is logged as refused. `list_tests` leaves probes out of its
+is logged as refused. A `tools/call` to a tool left in the list is then
+checked for its choice arguments (`Mcp.ChoiceArguments.refusal/2`): an
+`:atom` argument, or an array of them, with `one_of`, given a word it
+does not take, is answered `isError` with the values it takes, before
+AshAi runs it. `Ash.Type.Atom` casts with `String.to_existing_atom/1`
+first, so without the check a word that is no atom anywhere would read
+a bare "is invalid". `list_tests` leaves probes out of its
 result while `Features.probes_enabled?/0` is false, whatever `type` it is
 asked for.
 

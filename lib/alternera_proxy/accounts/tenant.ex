@@ -2136,6 +2136,15 @@ defmodule AlterneraProxy.Accounts.Tenant do
     :h2_h2
   ]
 
+  @doc "The protocols `allowed_inbound_protocols` may list."
+  def valid_inbound_protocols, do: @valid_inbound_protocols
+
+  @doc "The protocols `allowed_outbound_protocols` may list."
+  def valid_outbound_protocols, do: @valid_outbound_protocols
+
+  @doc "The bridges `allowed_protocol_bridges` may list."
+  def valid_protocol_bridges, do: @valid_protocol_bridges
+
   @doc """
   Which licensed feature gates which settings fields — the one table behind
   the `ChangingAnyAttribute` + `FeatureEnabled` policies above and behind
