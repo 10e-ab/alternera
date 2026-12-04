@@ -8,7 +8,7 @@ Design note, 2026-11-29. Status: agreed in discussion; steps 1 and 2 built
 built (41d950704, d1fe42729), 4d (stores, caches and gates per
 environment) built (24dafff03, 87a22ea5c), 4e (triggers per environment)
 built (4fc872e30), 4f (compiled sets per environment)
-built (7f3496060), 5a (the release directory) built and uncommitted. Read against `main` at 481577e2b.
+built (7f3496060), 5a (the release directory) built (e3e42f906), 5b (the git settings and connection) built and uncommitted. Read against `main` at 481577e2b.
 
 ## The problem
 
@@ -354,7 +354,12 @@ Each step is usable on its own.
    - **5b.** Each environment's `git_branch`, `location` and
      `activate_on_arrival`; a git connection per tenant (repository, a
      Vault-encrypted credential, poll interval, 60 s by default);
-     `git` and `openssh-client` in the runtime image.
+     `git` and `openssh-client` in the runtime image. Built: the fields
+     on the Environments dialog, `Pipelines.GitConnection` in a section
+     below the list, and `Pipelines.Git`, which runs git with the
+     credential in a directory of its own and a deadline; **Test
+     connection** lists the branches and stores the ssh host key the
+     first run took.
    - **5c.** Writing on promote: an activation writes the release to
      the next environment's branch (an Oban job), recorded on the
      activation as the compile is.

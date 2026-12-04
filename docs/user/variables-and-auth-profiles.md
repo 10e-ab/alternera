@@ -55,10 +55,12 @@ Staging, whose values override the global ones, and of settings that
 override the tenant's. The
 [**Environments**](app:/tenants/{tenant}?tenants_tab=environments) page
 lists them in their order, each with its **Color** dot, **Name**,
-**Description**, **Runs** and **Settings**, the number of settings it
-overrides (**Tenant's** for none). **New environment** and **Edit** open
+**Description**, **Runs**, **Settings**, the number of settings it
+overrides (**Tenant's** for none), and **Git**, its branch.
+**New environment** and **Edit** open
 the same dialog: a **Name** (unique per tenant, up to 100 characters),
-an optional **Description**, a **Color**, **Runs** and the
+an optional **Description**, a **Color**, **Runs**, the
+[**Git**](#git-repository) fields and the
 **Settings**. A new environment goes last; **Move
 up** and **Move down** change the order, which every list of
 environments follows. **Delete** warns "All variables and stores of
@@ -124,6 +126,65 @@ pipelines and API versions it served then. A pipeline's Call steps
 find the called pipeline in the same environment's set, and its API
 definitions, schemas and examples are those the release pinned. A
 trigger's run in the environment calls the pipeline of that set too.
+
+### Git repository [pro]
+
+Git carries releases between installations that share nothing else,
+such as a test machine and Prod's own: a release travels as a
+[directory](import-export.md#a-release-as-a-directory) on a branch of
+the tenant's repository, one branch per environment. The
+**Git repository** section below the list of environments on the
+[**Environments**](app:/tenants/{tenant}?tenants_tab=environments) page
+sets the repository up:
+
+- **Repository**, as `git clone` takes it: `git@host:path`,
+  `ssh://…` or `https://…`. A local path or any other protocol is
+  refused.
+- **Authentication**: **SSH key** (an ssh repository) with its
+  **Private key**, **Token over https** with a **Username** (`git` when
+  empty) and the **Token**, or **None (public)**. The key or token needs
+  to read and write the repository. It is stored encrypted and never
+  shown again: the field stays empty, an empty one on **Save** keeps the
+  stored one, and **Remove stored key** or **Remove stored token** takes
+  it away. Picking another kind of authentication drops the stored one.
+- **Host keys**, the ssh host's keys as in a `known_hosts` file. Left
+  empty, the first key the host shows is stored, and every later
+  connection checks it; changing the repository without giving keys
+  empties them.
+- **Poll interval (seconds)**, how often an installation reads the
+  branches of the environments it runs: 60 by default, from 15 to 3600.
+
+The repository's host is held to the same rule as a reverse site's
+upstream: a loopback or private address is refused unless whoever runs
+the installation has [allowed the host](blocked-upstream-addresses.md),
+a link-local or cloud metadata address always is, and so is an IPv6
+address; git connects only to the address that was checked, and does
+not follow a redirect.
+
+**Test connection** lists the repository's branches, or shows git's
+error. It tests the saved settings, so it waits for **Save** after a
+change. **Remove** deletes the connection and its key or token. Only
+tenant admins set the repository up; removing it needs no licence, and
+any member who can see it may test it.
+
+Each environment's dialog has three **Git** fields:
+
+- **Git branch**, the branch its releases travel on; empty keeps it off
+  git. Two environments cannot share one, and git's rules apply: names
+  of letters, digits, `.`, `_` and `-` between single slashes, such as
+  `release/prod`.
+- **Where it runs**: **On this installation**, or **On another
+  installation** for an environment reached only through its branch,
+  such as Prod seen from the test machine. Such an environment needs a
+  branch and takes releases.
+- **Make a release live as soon as it arrives on the branch**, which
+  needs a branch.
+
+The list's **Git** column shows the branch, with **remote** and **live
+on arrival** where they apply. A [tenant export](import-export.md)
+carries an environment's branch, but not where it runs or the arrival
+choice, which differ from machine to machine. Apart from **Test
+connection**, nothing is read from or written to the repository yet.
 
 ### Compiled environments
 

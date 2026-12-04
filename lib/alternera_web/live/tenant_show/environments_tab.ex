@@ -4,6 +4,11 @@ defmodule AlterneraWeb.TenantShow.EnvironmentsTab do
   the list in the tenant's order, New environment, Edit, Delete, and Move
   up / Move down, which set the order through `Environment.reorder/2`.
 
+  The form also places the environment on git: its branch, where it runs
+  and whether a release arriving on the branch is made live at once. The
+  tenant's repository itself is `TenantShow.GitConnectionSection`, below
+  the list.
+
   The form holds the environment's settings too: the Configuration step's
   fields (`Components.SettingOverridesFields`), each leaving the tenant's
   setting when empty. The environment's write reads them
@@ -35,6 +40,7 @@ defmodule AlterneraWeb.TenantShow.EnvironmentsTab do
   # Starts the id and name of every settings field of the form.
   @settings_prefix "environment-settings"
   @source_options [{"Releases made live in it", "releases"}, {"What is saved", "saves"}]
+  @location_options [{"On this installation", "local"}, {"On another installation", "remote"}]
 
   @impl true
   def mount(socket) do
@@ -48,6 +54,7 @@ defmodule AlterneraWeb.TenantShow.EnvironmentsTab do
       |> assign(:environment_form_error, nil)
       |> assign(:settings_prefix, @settings_prefix)
       |> assign(:source_options, @source_options)
+      |> assign(:location_options, @location_options)
 
     {:ok, socket}
   end
@@ -95,7 +102,10 @@ defmodule AlterneraWeb.TenantShow.EnvironmentsTab do
               "name" => env.name || "",
               "description" => env.description || "",
               "color" => env.color || @default_color,
-              "source" => to_string(env.source || :releases)
+              "source" => to_string(env.source || :releases),
+              "git_branch" => env.git_branch || "",
+              "location" => to_string(env.location || :local),
+              "activate_on_arrival" => to_string(env.activate_on_arrival == true)
             })
             |> assign(:environment_settings, env.settings || %{})
             |> assign(:environment_form_error, nil)
@@ -151,14 +161,10 @@ defmodule AlterneraWeb.TenantShow.EnvironmentsTab do
   defp create_environment(params, socket) do
     tenant_id = socket.assigns.tenant.id
 
-    attrs = %{
-      name: params["name"],
-      description: params["description"],
-      color: params["color"],
-      source: params["source"] || "releases",
-      settings: socket.assigns.environment_settings,
-      tenant_id: tenant_id
-    }
+    attrs =
+      params
+      |> form_attrs(socket)
+      |> Map.put(:tenant_id, tenant_id)
 
     case Environment
          |> Ash.Changeset.for_create(:create, attrs, read_opts(socket))
@@ -179,13 +185,7 @@ defmodule AlterneraWeb.TenantShow.EnvironmentsTab do
   end
 
   defp update_environment(env, params, socket) do
-    attrs = %{
-      name: params["name"],
-      description: params["description"],
-      color: params["color"],
-      source: params["source"] || "releases",
-      settings: socket.assigns.environment_settings
-    }
+    attrs = form_attrs(params, socket)
 
     case env
          |> Ash.Changeset.for_update(:update, attrs, read_opts(socket))
@@ -319,8 +319,29 @@ defmodule AlterneraWeb.TenantShow.EnvironmentsTab do
 
   def settings_summary(_settings), do: "Tenant's"
 
+  defp form_attrs(params, socket) do
+    %{
+      name: params["name"],
+      description: params["description"],
+      color: params["color"],
+      source: params["source"] || "releases",
+      settings: socket.assigns.environment_settings,
+      git_branch: params["git_branch"],
+      location: params["location"] || "local",
+      activate_on_arrival: params["activate_on_arrival"] == "true"
+    }
+  end
+
   defp blank_form,
-    do: %{"name" => "", "description" => "", "color" => @default_color, "source" => "releases"}
+    do: %{
+      "name" => "",
+      "description" => "",
+      "color" => @default_color,
+      "source" => "releases",
+      "git_branch" => "",
+      "location" => "local",
+      "activate_on_arrival" => "false"
+    }
 
   defp source_label(:saves), do: "What is saved"
   defp source_label(_releases), do: "Releases"

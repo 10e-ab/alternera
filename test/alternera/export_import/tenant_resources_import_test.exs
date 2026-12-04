@@ -260,6 +260,31 @@ defmodule Alternera.ExportImport.TenantResourcesImportTest do
     assert [%{settings: %{"timeout_ms" => 60_000}}] = read_all(Environment, ctx.target)
   end
 
+  test "an environment's branch travels; where it runs and arrival stay behind", ctx do
+    [staging] = read_all(Environment, ctx.source)
+
+    staging
+    |> Ash.Changeset.for_update(
+      :update,
+      %{git_branch: "release/staging", location: :remote, activate_on_arrival: true},
+      tenant: ctx.source.id
+    )
+    |> Ash.update!(authorize?: false)
+
+    {:ok, docs} = TenantResources.export(ctx.source.id)
+    assert [%{"git_branch" => "release/staging"} = doc] = docs.environments
+    refute Map.has_key?(doc, "location")
+    refute Map.has_key?(doc, "activate_on_arrival")
+
+    {:ok, _} =
+      Importer.apply_import(export!(ctx.source), ctx.target.id, :create_only,
+        secrets: %{"TOKEN" => "x"}
+      )
+
+    assert [%{git_branch: "release/staging", location: :local, activate_on_arrival: false}] =
+             read_all(Environment, ctx.target)
+  end
+
   test "settings written another way import Unchanged the second time", ctx do
     {:ok, resources} = TenantResources.export(ctx.source.id)
 

@@ -11,6 +11,7 @@ defmodule AlterneraWeb.TenantShowLiveEnvironmentsTest do
   import Alternera.TestHelpers
 
   alias Alternera.Licensing
+  alias Alternera.Pipelines.GitConnections
   alias Alternera.Testing.Environment
   alias AlterneraWeb.TenantShow.EnvironmentsTab
 
@@ -397,6 +398,159 @@ defmodule AlterneraWeb.TenantShowLiveEnvironmentsTest do
 
   defp environments(tenant),
     do: Environment.by_tenant!(tenant.id, tenant: tenant.id, authorize?: false)
+
+  describe "git" do
+    test "an environment's branch, place and arrival are saved and shown", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      {:ok, env} = create_environment(tenant, %{name: "Prod"})
+      {:ok, view, _html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}#{@page}")
+
+      assert has_element?(view, "#environment-git-#{env.id}", "—")
+
+      view |> element("#edit-environment-#{env.id}") |> render_click()
+
+      html =
+        view
+        |> form("#environment-form", %{
+          "environment_form" => %{
+            "name" => "Prod",
+            "git_branch" => "release/prod",
+            "location" => "remote",
+            "activate_on_arrival" => "true"
+          }
+        })
+        |> render_submit()
+
+      refute html =~ "environment-form"
+      assert has_element?(view, "#environment-git-#{env.id}", "release/prod")
+      assert has_element?(view, "#environment-git-#{env.id}", "remote")
+      assert has_element?(view, "#environment-git-#{env.id}", "live on arrival")
+
+      assert {:ok, %{git_branch: "release/prod", location: :remote, activate_on_arrival: true}} =
+               Ash.get(Environment, env.id, authorize?: false, tenant: tenant.id)
+    end
+
+    test "a remote environment without a branch keeps the dialog open with the error", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      {:ok, view, _html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}#{@page}")
+      view |> element("#new-environment") |> render_click()
+
+      html =
+        view
+        |> form("#environment-form", %{
+          "environment_form" => %{"name" => "Prod", "location" => "remote"}
+        })
+        |> render_submit()
+
+      assert html =~ "is needed by a remote environment"
+      assert environments(tenant) == []
+    end
+
+    @tag :tmp_dir
+    test "the repository is saved with its key unseen, tested and removed", %{
+      conn: conn,
+      user: user,
+      tenant: tenant,
+      tmp_dir: dir
+    } do
+      bare = Path.join(dir, "releases.git")
+
+      {_, 0} =
+        System.cmd("git", ["init", "--bare", "--initial-branch=main", bare],
+          env: [{"GIT_CONFIG_NOSYSTEM", "1"}, {"GIT_CONFIG_GLOBAL", "/dev/null"}]
+        )
+
+      {:ok, view, _html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}#{@page}")
+
+      assert has_element?(view, "#git-connection-form")
+      refute has_element?(view, "#git-connection-test")
+
+      view
+      |> form("#git-connection-form", %{
+        "git" => %{
+          "repository" => "git@git.example.com:team/releases.git",
+          "auth" => "ssh_key",
+          "credential" => "-----BEGIN OPENSSH PRIVATE KEY-----"
+        }
+      })
+      |> render_submit()
+
+      html = render(view)
+      refute html =~ "BEGIN OPENSSH PRIVATE KEY-----\""
+      assert has_element?(view, "#git-connection-credential[placeholder^='Stored']")
+      assert has_element?(view, "#git-connection-clear-credential")
+
+      # A public repository on disk, which tests may reach.
+      view
+      |> form("#git-connection-form", %{
+        "git" => %{"repository" => "file://" <> bare, "auth" => "none"}
+      })
+      |> render_submit()
+
+      view |> element("#git-connection-test") |> render_click()
+      render_async(view)
+      assert has_element?(view, "#git-connection-test-result", "no branches yet")
+
+      # An unsaved change turns Test off, says why, and a test keeps it.
+      view
+      |> form("#git-connection-form", %{"git" => %{"poll_interval_seconds" => "300"}})
+      |> render_change()
+
+      assert has_element?(view, "#git-connection-test[disabled]")
+      assert has_element?(view, "#git-connection-test-hint")
+      assert has_element?(view, "#git-connection-poll-interval[value='300']")
+
+      # Host keys show for an ssh address alone; they arrive from the
+      # browser with CRLF and still read as saved.
+      refute has_element?(view, "#git-connection-known-hosts")
+
+      view
+      |> form("#git-connection-form", %{
+        "git" => %{"repository" => "git@git.example.com:team/releases.git"}
+      })
+      |> render_change()
+
+      view
+      |> form("#git-connection-form", %{
+        "git" => %{"poll_interval_seconds" => "60", "known_hosts" => "a\r\nb"}
+      })
+      |> render_submit()
+
+      assert {:ok, %{known_hosts: "a\nb"}} =
+               GitConnections.get(tenant.id, authorize?: false)
+
+      view
+      |> form("#git-connection-form", %{"git" => %{"known_hosts" => "a\r\nb"}})
+      |> render_change()
+
+      refute has_element?(view, "#git-connection-test[disabled]")
+
+      view |> element("#git-connection-remove") |> render_click()
+      refute has_element?(view, "#git-connection-test")
+
+      assert {:ok, nil} =
+               GitConnections.get(tenant.id, authorize?: false)
+    end
+
+    test "an error names the field", %{conn: conn, user: user, tenant: tenant} do
+      {:ok, view, _html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}#{@page}")
+
+      html =
+        view
+        |> form("#git-connection-form", %{
+          "git" => %{"repository" => "git@git.example.com:a.git", "auth" => "ssh_key"}
+        })
+        |> render_submit()
+
+      assert html =~ "an SSH key is needed"
+    end
+  end
 
   defp rows_shown(html) do
     html

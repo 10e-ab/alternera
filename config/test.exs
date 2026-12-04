@@ -356,3 +356,7 @@ config :alternera_plugin_wasm_framework,
 config :alternera, :trigger_test_sources, %{
   "memory_queue" => Alternera.MemoryQueuePlugin
 }
+
+# Tests reach a bare repository on disk (`Pipelines.Git`); installations do
+# not: a local path or file:// would read the machine's own files.
+config :alternera, :git_allowed_protocols, ~w(ssh https file)

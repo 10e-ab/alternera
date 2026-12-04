@@ -388,8 +388,11 @@ An environment carries its place in the source tenant's order: the
 import creates new environments in that order, after the target's own,
 and an environment the target already has keeps its place. It carries
 its [settings](variables-and-auth-profiles.md#environments) and what it
-**Runs** (`source`) too, and an update replaces the target
-environment's with them. Which release is live in it stays the target's.
+**Runs** (`source`) too, and its
+[**Git branch**](variables-and-auth-profiles.md#git-repository), and an
+update replaces the target environment's with them. Which release is
+live in it, where it runs and whether a release arriving on its branch
+goes live stay the target's.
 
 It also carries the records of every [resource](resources.md) the
 build hosts, one JSON file per resource, `resources/finance.currency.json`

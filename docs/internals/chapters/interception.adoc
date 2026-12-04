@@ -7586,6 +7586,101 @@ an `attach_hook`. Nothing is stored: the parameter travels with the
 navigation links (`nav_query/1`), and it is the monitor HTTP tab's
 Environment filter parameter, so the two are one.
 
+==== Releases over git
+
+Git carries releases between installations that share nothing else; the
+release directory above is what it carries. Three fields of
+`Testing.Environment` place an environment on it: `git_branch` (the branch
+of the tenant's repository its releases travel on; blank is nil, and the
+identity `unique_git_branch_per_tenant` keeps one environment per branch,
+nils never colliding), `location` (`:local`, run here, or `:remote`, another
+installation's) and `activate_on_arrival`. `validate_git/2` takes a branch
+only when `Pipelines.Git.branch_name?/1` does: names of
+`[A-Za-z0-9._-]` between single slashes, none starting with `.` or ending
+in `.lock`, no `..`, the whole not starting with `-` nor ending in `.`, a
+narrower rule than `git check-ref-format`. A `:remote` environment needs a
+branch and `source: :releases`, since saves never leave the installation;
+`activate_on_arrival` needs a branch. The tenant export carries
+`git_branch` (`ExportImport.TenantResources`) but not the other two, which
+describe one machine: Prod is local on its own and remote on Dev's.
+
+`Pipelines.GitConnection` is the tenant's repository, one row per tenant
+in `git_connections` (deleted with the tenant): `repository`, `auth`
+(`:ssh_key`, `:token` or `:none`), `username` for a token (`git` when
+blank), the Vault-encrypted `credential_encrypted`, `known_hosts` and
+`poll_interval_seconds` (60 by default, 15 to 3600). The credential is
+write-only, set through the `credential` and `clear_credential`
+arguments by `Accounts.Changes.SetEncryptedSecret`; the `has_credential`
+calculation is all a reader sees. On update, `drop_stale/2` empties
+`known_hosts` when the repository changes and no host keys come with it,
+and the credential when `auth` changes. `validate_connection/2` refuses a
+repository `Git.repository_error/1` refuses, an SSH key for a repository
+that is not ssh, a token for one that is not http(s), and a missing
+credential for `:ssh_key` or `:token`. Creating and updating need the
+`environments` licence and a tenant admin; removing needs only the role.
+Its own table keeps the credential out of the tenant's versions, export
+and settings cache. `Pipelines.GitConnections` reads, saves (a create the
+first time, an update after), tests and removes it as the caller's actor.
+
+`Pipelines.Git.run/3` runs the `git` executable for a connection. Each run
+has a working directory of its own under the system temp directory (mode
+0700, removed afterwards), which is its `HOME` and current directory;
+`GIT_CONFIG_NOSYSTEM=1` and `GIT_CONFIG_GLOBAL=/dev/null` switch off the
+machine's git configuration, `GIT_TERMINAL_PROMPT=0` turns a missing
+credential into a failure, and `SSH_AUTH_SOCK`, `SSH_ASKPASS` and
+`GIT_ASKPASS` are unset. `GIT_ALLOW_PROTOCOL` holds the
+`:git_allowed_protocols` config (`ssh` and `https`; the test config adds
+`file`), which `repository_error/1` checks first by `protocol/1`: a URL's
+scheme, `ssh` for `user@host:path`, the transport of `<transport>::…`,
+`file` for a path. It also refuses white space, control characters and a
+leading `-`, which git would read as an option, and a host
+(`Git.endpoint/1`: a URL's host and port, the host of `user@host:path`
+on port 22) written as an IPv6 address or as an address
+`SsrfProtection.check_reverse_upstream_literal/2` refuses. Before each
+run `SsrfProtection.resolve_reverse_upstream/3` checks every address the
+host resolves to, with the installation's allowlist, as a reverse site's
+upstream is checked, and git connects to the first IPv4 address it
+answered: over http(s) `-c http.curloptResolve=<host>:<port>:<ip>`
+stands in for git's own lookup and `-c http.followRedirects=false` keeps
+a redirect from leading past the check; over ssh `HostName` is the
+address and `HostKeyAlias` the name (`[host]:port` off port 22), so host
+keys stay under the name. For `:ssh_key` the key
+goes to a file of mode 0600 (line endings normalized, a final line feed
+added) and `GIT_SSH_COMMAND` is `ssh -F /dev/null` with `BatchMode=yes`,
+`IdentitiesOnly=yes`, `ConnectTimeout=15`, `ServerAliveInterval=10`
+with `ServerAliveCountMax=3`, `LogLevel=ERROR` (so a host key taken
+adds no warning to git's output), the run's `known_hosts` file and `-i`
+the key. Stored host keys make it `StrictHostKeyChecking=yes`;
+with none it is `accept-new`, and the keys taken are handed back for the
+caller to store. For `:token`, `-c credential.helper=` empties the helper
+list and a second `-c` adds a shell helper that prints
+`ALTERNERA_GIT_USERNAME` and `ALTERNERA_GIT_TOKEN` from the environment, so
+the token is never an argument. The program runs through a port with a
+30 s deadline, killed past it as `SSL.OpenSSL` kills `openssl`. Killing
+git leaves its `ssh` or `git-remote-https` child, so neither may stall:
+ssh gives up after three unanswered keep-alives, and
+`GIT_HTTP_LOW_SPEED_LIMIT=1000` with `GIT_HTTP_LOW_SPEED_TIME=20` ends an
+https transfer slower than 1,000 bytes a second for 20 s. A failure
+answers git's own output, at most 1,000 bytes, logged as a warning.
+`Git.branches/2` is `git ls-remote --heads`, which
+`GitConnections.test/2` runs for **Test connection**, as any member who
+may read the connection, and stores the host keys a first ssh run took
+through the `:record_known_hosts` action as the system actor: it pins the
+key of the host a tenant admin named and changes nothing else, so a test
+admin's test pins it too. `GitConnection` normalizes CRLF in
+`known_hosts`, which a browser's textarea sends and ssh would read as
+part of a key.
+
+The Environments page draws the three fields in the environment dialog
+and a Git column in the list, and the repository in
+`TenantShow.GitConnectionSection` below it, shown while the licence is
+on. **Test connection** runs in `start_async`, so the page answers while
+git does, and it is disabled while the form holds a change not saved
+(`GitConnectionSection.dirty?/2`), since it tests the saved settings; a
+host key it stored is read back into the Host keys field unless that
+field was edited. The runtime image (`Dockerfile`, `final-base`) installs `git` and
+`openssh-client` for this.
+
 [[schema-registry]]
 ==== The schema registry
 

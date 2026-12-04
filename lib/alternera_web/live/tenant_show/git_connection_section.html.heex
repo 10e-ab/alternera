@@ -1,0 +1,172 @@
+<div id="git-connection-section">
+  <.alternera_section
+    title="Git repository"
+    description="The repository that carries this tenant's releases between installations. Each environment with a git branch uses a branch of it."
+  >
+    <.form
+      for={@form}
+      id="git-connection-form"
+      phx-change="change"
+      phx-submit="save"
+      phx-target={@myself}
+      class="space-y-4"
+    >
+      <.callout :if={@error} kind={:error}>{@error}</.callout>
+
+      <div>
+        <.input
+          id="git-connection-repository"
+          field={@form[:repository]}
+          type="text"
+          label="Repository"
+          placeholder="git@git.example.com:team/releases.git"
+          class="mt-2 block w-full font-mono"
+        />
+        <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+          As <code>git clone</code>
+          takes it: <code>git@host:path</code>, <code>ssh://…</code>
+          or <code>https://…</code>.
+        </p>
+      </div>
+
+      <.input
+        id="git-connection-auth"
+        field={@form[:auth]}
+        type="select"
+        label="Authentication"
+        options={@auth_options}
+      />
+
+      <.input
+        :if={@params["auth"] == "token"}
+        id="git-connection-username"
+        field={@form[:username]}
+        type="text"
+        label="Username"
+        placeholder="git"
+      />
+
+      <div :if={@params["auth"] != "none"} id="git-connection-credential-field">
+        <.input
+          id="git-connection-credential"
+          field={@form[:credential]}
+          type={if(@params["auth"] == "ssh_key", do: "textarea", else: "password")}
+          label={if(@params["auth"] == "ssh_key", do: "Private key", else: "Token")}
+          value=""
+          rows={4}
+          autocomplete="off"
+          class="mt-2 block w-full font-mono"
+          placeholder={
+            cond do
+              stored_credential?(@connection, @params["auth"]) ->
+                "Stored. Leave empty to keep it."
+
+              @params["auth"] == "ssh_key" ->
+                "-----BEGIN OPENSSH PRIVATE KEY-----"
+
+              true ->
+                "A token that may read and write the repository"
+            end
+          }
+        />
+        <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+          Stored encrypted and never shown again. It needs to read and write the repository.
+        </p>
+        <.input
+          :if={stored_credential?(@connection, @params["auth"])}
+          id="git-connection-clear-credential"
+          field={@form[:clear_credential]}
+          type="checkbox"
+          label={
+            if(@params["auth"] == "ssh_key", do: "Remove stored key", else: "Remove stored token")
+          }
+        />
+      </div>
+
+      <div :if={ssh?(@params)}>
+        <.input
+          id="git-connection-known-hosts"
+          field={@form[:known_hosts]}
+          type="textarea"
+          label="Host keys"
+          rows={3}
+          class="mt-2 block w-full font-mono text-xs"
+          placeholder="git.example.com ssh-ed25519 AAAA…"
+        />
+        <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+          The keys the ssh host must show, as in <code>known_hosts</code>. Left empty, the first key the host shows is stored, and every later connection checks it.
+        </p>
+      </div>
+
+      <div>
+        <.input
+          id="git-connection-poll-interval"
+          field={@form[:poll_interval_seconds]}
+          type="number"
+          label="Poll interval (seconds)"
+          min="15"
+          max="3600"
+          class="mt-2 block w-40"
+        />
+        <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+          How often an installation reads the branches of the environments it runs, from 15 seconds to an hour.
+        </p>
+      </div>
+
+      <div :if={@test_result} id="git-connection-test-result">
+        <%= case @test_result do %>
+          <% {:ok, branches} -> %>
+            <.callout kind={:success}>
+              <:title>Connected</:title>
+              <%= if branches == [] do %>
+                The repository has no branches yet.
+              <% else %>
+                Branches: <span class="font-mono">{Enum.join(branches, ", ")}</span>
+              <% end %>
+            </.callout>
+          <% {:error, message} -> %>
+            <.callout kind={:error}>
+              <:title>Could not connect</:title>
+              <pre class="whitespace-pre-wrap font-mono text-xs">{message}</pre>
+            </.callout>
+        <% end %>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <.alternera_button id="git-connection-save" type="submit" variant="primary">
+          Save
+        </.alternera_button>
+        <.alternera_button
+          :if={@connection}
+          id="git-connection-test"
+          type="button"
+          variant="secondary"
+          phx-click="test"
+          phx-target={@myself}
+          disabled={@testing or dirty?(@connection, @params)}
+        >
+          {if(@testing, do: "Testing…", else: "Test connection")}
+        </.alternera_button>
+        <span
+          :if={@connection && dirty?(@connection, @params)}
+          id="git-connection-test-hint"
+          class="text-xs text-gray-500 dark:text-gray-300"
+        >
+          Save first: the test uses the saved settings.
+        </span>
+        <.alternera_button
+          :if={@connection}
+          id="git-connection-remove"
+          type="button"
+          variant="danger-outline"
+          phx-click="remove"
+          phx-target={@myself}
+          data-confirm="Remove the git connection and its stored credential?"
+          class="ml-auto"
+        >
+          Remove
+        </.alternera_button>
+      </div>
+    </.form>
+  </.alternera_section>
+</div>

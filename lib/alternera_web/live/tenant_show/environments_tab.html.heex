@@ -1,4 +1,4 @@
-<div id="environments-tab">
+<div id="environments-tab" class="space-y-6">
   <.alternera_section
     title="Environments"
     description="Named environments, such as Development, Staging and Production, in their order. Each holds variables that override the global ones, and settings that override the tenant's for the requests that run in it."
@@ -33,6 +33,7 @@
             <th class="hidden md:table-cell">Description</th>
             <th>Runs</th>
             <th>Settings</th>
+            <th>Git</th>
             <th class="w-24"><span class="sr-only">Actions</span></th>
           </tr>
         </thead>
@@ -96,6 +97,18 @@
             >
               {settings_summary(env.settings)}
             </td>
+            <td id={"environment-git-#{env.id}"}>
+              <span :if={env.git_branch} class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span class="font-mono text-gray-700 dark:text-gray-200">{env.git_branch}</span>
+                <.alternera_badge :if={env.location == :remote} color="purple">
+                  remote
+                </.alternera_badge>
+                <.alternera_badge :if={env.activate_on_arrival} color="blue">
+                  live on arrival
+                </.alternera_badge>
+              </span>
+              <span :if={!env.git_branch} class="text-gray-500 dark:text-gray-300">—</span>
+            </td>
             <td class="whitespace-nowrap">
               <span class="inline-flex items-center gap-1">
                 <button
@@ -130,6 +143,14 @@
       </table>
     <% end %>
   </.alternera_section>
+
+  <.live_component
+    :if={@licensed}
+    module={AlterneraWeb.TenantShow.GitConnectionSection}
+    id="git-connection"
+    tenant={@tenant}
+    current_user={@current_user}
+  />
 
   <.alternera_modal
     id="environment-modal"
@@ -200,6 +221,43 @@
           <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
             Which pipelines its requests run. Until a release is made live in it, an environment that takes releases runs what requests in no environment run.
           </p>
+        </div>
+
+        <div id="environment-git" class="space-y-3">
+          <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">Git</h4>
+          <div>
+            <.input
+              id="environment_form_git_branch"
+              type="text"
+              name="environment_form[git_branch]"
+              value={@environment_form["git_branch"]}
+              label="Git branch"
+              placeholder="e.g., release/prod"
+            />
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+              The branch of the tenant's git repository that this environment's releases travel on. Leave it empty to keep the environment off git.
+            </p>
+          </div>
+          <div>
+            <.input
+              id="environment_form_location"
+              type="select"
+              name="environment_form[location]"
+              value={@environment_form["location"]}
+              label="Where it runs"
+              options={@location_options}
+            />
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+              An environment on another installation, such as Prod on its own machine, is reached through its branch alone; it needs a branch and takes releases.
+            </p>
+          </div>
+          <.input
+            id="environment_form_activate_on_arrival"
+            type="checkbox"
+            name="environment_form[activate_on_arrival]"
+            value={@environment_form["activate_on_arrival"] == "true"}
+            label="Make a release live as soon as it arrives on the branch"
+          />
         </div>
 
         <div id="environment-settings" class="space-y-2">

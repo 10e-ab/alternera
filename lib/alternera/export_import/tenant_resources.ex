@@ -9,7 +9,10 @@ defmodule Alternera.ExportImport.TenantResources do
   another tenant or install:
 
     * an **environment** is `name`, `description`, `color`, `settings`
-      (its setting overrides, `{}` for none) and `position`, its place in
+      (its setting overrides, `{}` for none), `git_branch` when it has one
+      (not `location` or `activate_on_arrival`, which describe one
+      machine: Prod is local on its own and remote on Dev's) and
+      `position`, its place in
       the exporting tenant's order. The import creates new
       environments in that order, after the ones the target has; an
       environment the target already holds keeps its place there, so
@@ -169,7 +172,8 @@ defmodule Alternera.ExportImport.TenantResources do
       "color" => env.color,
       "position" => env.position,
       "source" => to_string(env.source || :releases),
-      "settings" => env.settings || %{}
+      "settings" => env.settings || %{},
+      "git_branch" => env.git_branch
     }
     |> compact()
   end
@@ -735,7 +739,8 @@ defmodule Alternera.ExportImport.TenantResources do
         description: doc["description"],
         color: doc["color"],
         source: doc["source"],
-        settings: doc["settings"]
+        settings: doc["settings"],
+        git_branch: doc["git_branch"]
       )
 
     {:ok, attrs, []}

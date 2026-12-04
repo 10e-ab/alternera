@@ -11,6 +11,11 @@ defmodule Alternera.Testing.Environment do
   `source` says which pipelines its requests run: the release last made
   live in it (`Pipelines.EnvironmentReleases`) or what is saved.
 
+  `git_branch`, `location` and `activate_on_arrival` place it on git
+  (`Pipelines.GitConnection`, the tenant's repository): the branch its
+  releases travel on, whether it runs here or on another installation, and
+  whether a release arriving on the branch is made live at once.
+
   `settings` replaces or adds to tenant settings for the requests that run
   in the environment: the Configuration step's keys, read by
   `Pipelines.SettingOverrides` on write
@@ -32,6 +37,7 @@ defmodule Alternera.Testing.Environment do
   require Logger
 
   alias Alternera.Pipelines.EnvironmentSettings
+  alias Alternera.Pipelines.Git
   alias Alternera.Pipelines.Store
   alias Alternera.Pipelines.Triggers
   alias Alternera.Proxy.RequestEnvironment
@@ -62,6 +68,9 @@ defmodule Alternera.Testing.Environment do
       :position,
       :source,
       :settings,
+      :git_branch,
+      :location,
+      :activate_on_arrival,
       :tenant_id,
       :inserted_at,
       :updated_at
@@ -114,10 +123,14 @@ defmodule Alternera.Testing.Environment do
         :description,
         :color,
         :source,
-        :settings
+        :settings,
+        :git_branch,
+        :location,
+        :activate_on_arrival
       ]
 
       change Alternera.Testing.Changes.NormalizeEnvironmentSettings
+      validate &__MODULE__.validate_git/2
 
       # Extract tenant_id from route params for API requests
       change Alternera.Pipelines.Changes.SetTenantFromRoute
@@ -151,10 +164,14 @@ defmodule Alternera.Testing.Environment do
         :description,
         :color,
         :source,
-        :settings
+        :settings,
+        :git_branch,
+        :location,
+        :activate_on_arrival
       ]
 
       change Alternera.Testing.Changes.NormalizeEnvironmentSettings
+      validate &__MODULE__.validate_git/2
 
       # This node's cached copy would otherwise keep applying the old
       # settings until its TTL ran out.
@@ -325,6 +342,43 @@ defmodule Alternera.Testing.Environment do
       """
     end
 
+    attribute :git_branch, :string do
+      public? true
+      # Trimmed, and blank is stored as nil: no branch.
+      constraints max_length: 200, trim?: true, allow_empty?: false
+
+      description """
+      The branch of the tenant's git repository (its git connection) that
+      this environment's releases are written to and read from; none keeps
+      the environment off git. Unique per tenant.
+      """
+    end
+
+    attribute :location, :atom do
+      allow_nil? false
+      default :local
+      public? true
+      constraints one_of: [:local, :remote]
+
+      description """
+      Where the environment runs: `local`, on this installation; `remote`,
+      on another one, reached only through its git branch. A remote
+      environment takes releases and needs a branch.
+      """
+    end
+
+    attribute :activate_on_arrival, :boolean do
+      allow_nil? false
+      default false
+      public? true
+
+      description """
+      Whether a release that arrives on the environment's branch is made
+      live in it at once; otherwise it lands as a ready release, made live
+      by hand. Needs a branch.
+      """
+    end
+
     create_timestamp :inserted_at, public?: true
     update_timestamp :updated_at, public?: true
   end
@@ -344,6 +398,42 @@ defmodule Alternera.Testing.Environment do
 
   identities do
     identity :unique_name_per_tenant, [:tenant_id, :name]
+
+    identity :unique_git_branch_per_tenant, [:tenant_id, :git_branch],
+      field_names: [:git_branch],
+      message: "is the branch of another environment"
+  end
+
+  @doc false
+  # A branch git accepts, and the combinations only a branch makes sense
+  # of: a remote environment is reached through its branch alone, so it
+  # needs one and takes releases (saves never leave this installation).
+  def validate_git(changeset, _context) do
+    branch = Ash.Changeset.get_attribute(changeset, :git_branch)
+    location = Ash.Changeset.get_attribute(changeset, :location)
+
+    cond do
+      branch && not Git.branch_name?(branch) ->
+        {:error,
+         field: :git_branch,
+         message:
+           "is not a branch name git accepts (letters, digits, '.', '_', '-' and '/' " <>
+             "between names; no '..', no name starting with '.' or ending in '.lock')"}
+
+      location == :remote and is_nil(branch) ->
+        {:error, field: :git_branch, message: "is needed by a remote environment"}
+
+      location == :remote and Ash.Changeset.get_attribute(changeset, :source) == :saves ->
+        {:error,
+         field: :source,
+         message: "of a remote environment is releases: saves stay on this installation"}
+
+      Ash.Changeset.get_attribute(changeset, :activate_on_arrival) == true and is_nil(branch) ->
+        {:error, field: :activate_on_arrival, message: "needs a git branch"}
+
+      true ->
+        :ok
+    end
   end
 
   @doc false

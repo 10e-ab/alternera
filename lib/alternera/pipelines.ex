@@ -51,6 +51,7 @@ defmodule Alternera.Pipelines do
     resource Alternera.Pipelines.ApiDefinitionRelease
     resource Alternera.Pipelines.ApiExample
     resource Alternera.Pipelines.TriggerState
+    resource Alternera.Pipelines.GitConnection
   end
 
   authorization do

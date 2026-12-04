@@ -253,7 +253,8 @@ RUN elixir -e '{deps, _} = Code.eval_file("load_test/mix_install_deps.exs"); Mix
 
 # Manifest marks the bundle usable and carries build metadata. Git SHA is
 # derived from .git/HEAD + .git/refs (the only .git paths admitted by
-# .dockerignore) — the final image has no git binary.
+# .dockerignore), read with sed: without the objects there is nothing to
+# run git against.
 COPY .git /tmp/gitmeta
 RUN set -e; \
   ref=$(sed -n 's/^ref: //p' /tmp/gitmeta/HEAD); \
@@ -280,8 +281,10 @@ FROM ${RUNNER_IMAGE} AS final-base
 
 # curl + netcat are used by the runner scripts (health probes, ntfy); they are
 # tiny and harmless in the slim variant, so they stay in the shared base.
+# git + openssh-client carry a tenant's releases between installations
+# (`Pipelines.Git`, over https or ssh).
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends libstdc++6 openssl libncurses6 locales ca-certificates curl netcat-openbsd \
+  && apt-get install -y --no-install-recommends libstdc++6 openssl libncurses6 locales ca-certificates curl netcat-openbsd git openssh-client \
   && rm -rf /var/lib/apt/lists/*
 
 # Set the locale
