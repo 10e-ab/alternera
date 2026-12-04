@@ -25,7 +25,7 @@ defmodule Alternera.Mcp.AdminTools do
   alias Alternera.Mcp.ErrorLog
 
   # What a trusted issuer trusts: written by create_trusted_issuer and
-  # update_trusted_issuer, and licence-gated (`TrustedIssuer`).
+  # update_trusted_issuer.
   @issuer_fields [
     :issuer,
     :kind,
@@ -374,8 +374,7 @@ defmodule Alternera.Mcp.AdminTools do
         client_cert (a registered access certificate, at both) and ip (a
         reserved address, at the forward port and at reverse sites that
         accept the client address). Each door checks the methods it can.
-        api_key and jwt require the client_auth licence. Where the user may
-        call from is allowed_networks, not a method.
+        Where the user may call from is allowed_networks, not a method.
         """
 
         default [:password]
@@ -428,7 +427,7 @@ defmodule Alternera.Mcp.AdminTools do
         The groups this user belongs to, which pipelines' caller_group
         conditions match: lower-case letters, digits, ., _ and -, starting
         with a letter or digit, at most 64 characters each, at most 32.
-        Default none. Requires the client_auth licence.
+        Default none.
         """
 
         default []
@@ -439,7 +438,6 @@ defmodule Alternera.Mcp.AdminTools do
         The scopes the tenant's token endpoint may grant this user (at most
         32, each 1 to 128 printable characters without space, " or \\). A
         token request naming no scope gets all of them. Default none.
-        Requires the client_auth licence.
         """
 
         default []
@@ -451,8 +449,7 @@ defmodule Alternera.Mcp.AdminTools do
         (203.0.113.0/24, 2001:db8::/32), at most 32. Empty (the default):
         anywhere. Set: however the user signs in, a request from another
         address is refused (403 at reverse sites and the token endpoint,
-        407 at the forward port). These never sign anyone in. Requires the
-        client_auth licence.
+        407 at the forward port). These never sign anyone in.
         """
 
         default []
@@ -461,7 +458,7 @@ defmodule Alternera.Mcp.AdminTools do
       argument :all_reverse_sites, :boolean do
         description """
         Whether this user's API keys sign in at every reverse site of the
-        tenant. Default false. Requires the client_auth licence.
+        tenant. Default false.
         """
 
         default false
@@ -470,8 +467,7 @@ defmodule Alternera.Mcp.AdminTools do
       argument :reverse_site_ids, {:array, :uuid} do
         description """
         The reverse sites this user's API keys sign in at, when
-        all_reverse_sites is false (at most 100). Default none. Requires the
-        client_auth licence.
+        all_reverse_sites is false (at most 100). Default none.
         """
 
         default []
@@ -481,7 +477,6 @@ defmodule Alternera.Mcp.AdminTools do
         description """
         The usage plan (list_usage_plans) this user's requests are counted
         against, at the forward door and at every reverse site. Default none.
-        Requires the client_auth licence.
         """
       end
 
@@ -506,19 +501,19 @@ defmodule Alternera.Mcp.AdminTools do
             usage_plan_id: input.arguments[:usage_plan_id]
           }
 
-          with :ok <- client_auth_gate(nil, attrs),
-               {:ok, user} <- Ash.create(ProxyUser, attrs, opts) do
-            result = format_proxy_user(user)
+          case Ash.create(ProxyUser, attrs, opts) do
+            {:ok, user} ->
+              result = format_proxy_user(user)
 
-            # Include plaintext password if available (only at creation)
-            result =
-              case user.__metadata__[:plaintext_password] do
-                nil -> result
-                password -> Map.put(result, :password, password)
-              end
+              # Include plaintext password if available (only at creation)
+              result =
+                case user.__metadata__[:plaintext_password] do
+                  nil -> result
+                  password -> Map.put(result, :password, password)
+                end
 
-            {:ok, result}
-          else
+              {:ok, result}
+
             {:error, message} when is_binary(message) ->
               {:error, message}
 
@@ -604,8 +599,7 @@ defmodule Alternera.Mcp.AdminTools do
         description """
         Replaces the user's groups, which pipelines' caller_group
         conditions match (omitted = leave unchanged, [] = none). Same form
-        as on create_proxy_user. Setting any requires the client_auth
-        licence; clearing them never does.
+        as on create_proxy_user.
         """
       end
 
@@ -613,8 +607,7 @@ defmodule Alternera.Mcp.AdminTools do
         description """
         Replaces the scopes the tenant's token endpoint may grant this user
         (omitted = leave unchanged, [] = none). Same form as on
-        create_proxy_user. Setting any requires the client_auth licence;
-        clearing them never does.
+        create_proxy_user.
         """
       end
 
@@ -622,32 +615,27 @@ defmodule Alternera.Mcp.AdminTools do
         description """
         Replaces the networks this user may call from (omitted = leave
         unchanged, [] = anywhere). Same form as on create_proxy_user.
-        Setting any requires the client_auth licence; clearing them never
-        does.
         """
       end
 
       argument :all_reverse_sites, :boolean do
         description """
         Whether this user's API keys sign in at every reverse site of the
-        tenant (omitted = leave unchanged). Turning it on requires the
-        client_auth licence; turning it off never does.
+        tenant (omitted = leave unchanged).
         """
       end
 
       argument :reverse_site_ids, {:array, :uuid} do
         description """
         Replaces the reverse sites this user's API keys sign in at
-        (omitted = leave unchanged, [] = none). Setting any requires the
-        client_auth licence; clearing them never does.
+        (omitted = leave unchanged, [] = none).
         """
       end
 
       argument :usage_plan_id, :uuid do
         description """
         The usage plan this user's requests are counted against (omitted =
-        leave unchanged, null = none). Setting one requires the client_auth
-        licence; clearing it never does.
+        leave unchanged, null = none).
         """
       end
 
@@ -711,11 +699,7 @@ defmodule Alternera.Mcp.AdminTools do
                     |> Map.reject(fn {k, v} -> is_nil(v) and k != :usage_plan_id end)
                     |> Map.merge(version_attrs)
 
-                  updated =
-                    with :ok <- client_auth_gate(user, attrs),
-                         do: Ash.update(user, attrs, opts)
-
-                  case updated do
+                  case Ash.update(user, attrs, opts) do
                     {:ok, updated} ->
                       # ProxyUser's own :update change already invalidates the
                       # auth cache and the client-cert store for ANY update
@@ -896,7 +880,7 @@ defmodule Alternera.Mcp.AdminTools do
       description """
       Mint an API key for a proxy user. The key is returned once, in `key`,
       and never again: only its hash is stored. A caller sends it as
-      `Authorization: Bearer <key>`, or in the header a reverse site names. Requires the client_auth licence.
+      `Authorization: Bearer <key>`, or in the header a reverse site names.
       """
 
       argument :proxy_user_id, :uuid do
@@ -917,25 +901,20 @@ defmodule Alternera.Mcp.AdminTools do
         try do
           {_actor, tenant_id, opts} = extract_context(context)
 
-          if Alternera.Licensing.feature_enabled?(:client_auth) do
-            attrs = %{
-              proxy_user_id: input.arguments[:proxy_user_id],
-              tenant_id: tenant_id,
-              name: input.arguments[:name],
-              expires_at: input.arguments[:expires_at]
-            }
+          attrs = %{
+            proxy_user_id: input.arguments[:proxy_user_id],
+            tenant_id: tenant_id,
+            name: input.arguments[:name],
+            expires_at: input.arguments[:expires_at]
+          }
 
-            case Ash.create(ProxyUserApiKey, attrs, opts) do
-              {:ok, key} ->
-                {:ok, Map.put(format_api_key(key), :key, key.__metadata__.plaintext_key)}
+          case Ash.create(ProxyUserApiKey, attrs, opts) do
+            {:ok, key} ->
+              {:ok, Map.put(format_api_key(key), :key, key.__metadata__.plaintext_key)}
 
-              {:error, error} ->
-                ErrorLog.log("create proxy user API key", error)
-                {:error, "Failed to create API key: #{inspect(error)}"}
-            end
-          else
-            Logger.warning("MCP create_proxy_user_api_key blocked: :client_auth not licensed")
-            {:error, "feature_not_licensed: API keys require the client_auth licence"}
+            {:error, error} ->
+              ErrorLog.log("create proxy user API key", error)
+              {:error, "Failed to create API key: #{inspect(error)}"}
           end
         rescue
           error ->
@@ -948,8 +927,7 @@ defmodule Alternera.Mcp.AdminTools do
     action :update_proxy_user_api_key, :map do
       description """
       Rename, turn off or on, or change the expiry of a proxy user's API
-      key. A key turned off stops signing in on the next request. Never
-      needs a licence, so a key can always be revoked.
+      key. A key turned off stops signing in on the next request.
       """
 
       argument :api_key_id, :uuid do
@@ -1003,7 +981,6 @@ defmodule Alternera.Mcp.AdminTools do
     action :delete_proxy_user_api_key, :map do
       description """
       Delete a proxy user's API key. It stops signing in on the next request.
-      Never needs a licence.
       """
 
       argument :api_key_id, :uuid do
@@ -1085,7 +1062,7 @@ defmodule Alternera.Mcp.AdminTools do
       signs the caller in when the answer is active and names one of
       audiences; the proxy authenticates there with the client id and secret
       of introspection_auth_profile_id, and keeps an active answer for
-      introspection_cache_s seconds. Requires the client_auth licence.
+      introspection_cache_s seconds.
       """
 
       argument :name, :string do
@@ -1146,24 +1123,19 @@ defmodule Alternera.Mcp.AdminTools do
         try do
           {_actor, tenant_id, opts} = extract_context(context)
 
-          if Alternera.Licensing.feature_enabled?(:client_auth) do
-            attrs =
-              input.arguments
-              |> Map.take([:name | @issuer_fields])
-              |> Map.reject(fn {_k, v} -> is_nil(v) end)
-              |> Map.put(:tenant_id, tenant_id)
+          attrs =
+            input.arguments
+            |> Map.take([:name | @issuer_fields])
+            |> Map.reject(fn {_k, v} -> is_nil(v) end)
+            |> Map.put(:tenant_id, tenant_id)
 
-            case Ash.create(TrustedIssuer, attrs, opts) do
-              {:ok, issuer} ->
-                {:ok, format_issuer(issuer)}
+          case Ash.create(TrustedIssuer, attrs, opts) do
+            {:ok, issuer} ->
+              {:ok, format_issuer(issuer)}
 
-              {:error, error} ->
-                ErrorLog.log("create trusted issuer", error)
-                {:error, "Failed to create trusted issuer: #{ErrorMessage.detailed(error)}"}
-            end
-          else
-            Logger.warning("MCP create_trusted_issuer blocked: :client_auth not licensed")
-            {:error, "feature_not_licensed: trusted issuers require the client_auth licence"}
+            {:error, error} ->
+              ErrorLog.log("create trusted issuer", error)
+              {:error, "Failed to create trusted issuer: #{ErrorMessage.detailed(error)}"}
           end
         rescue
           error ->
@@ -1175,9 +1147,7 @@ defmodule Alternera.Mcp.AdminTools do
 
     action :update_trusted_issuer, :map do
       description """
-      Change a trusted issuer. Renaming it and turning it off or on never
-      need a licence; changing what it trusts needs the client_auth licence.
-      A change applies on the next request.
+      Change a trusted issuer. A change applies on the next request.
       """
 
       argument :trusted_issuer_id, :uuid do
@@ -1245,15 +1215,13 @@ defmodule Alternera.Mcp.AdminTools do
                   is_nil(v) and k not in [:groups_claim, :unmapped_usage_plan_id]
                 end)
 
-              with :ok <- issuer_licence_gate(issuer, attrs) do
-                case Ash.update(issuer, attrs, opts) do
-                  {:ok, updated} ->
-                    {:ok, format_issuer(updated)}
+              case Ash.update(issuer, attrs, opts) do
+                {:ok, updated} ->
+                  {:ok, format_issuer(updated)}
 
-                  {:error, error} ->
-                    ErrorLog.log("update trusted issuer", error)
-                    {:error, "Failed to update trusted issuer: #{ErrorMessage.detailed(error)}"}
-                end
+                {:error, error} ->
+                  ErrorLog.log("update trusted issuer", error)
+                  {:error, "Failed to update trusted issuer: #{ErrorMessage.detailed(error)}"}
               end
 
             {:error, error} ->
@@ -1273,7 +1241,7 @@ defmodule Alternera.Mcp.AdminTools do
       Show where upstreams verify the tenant's caller assertions (the
       Alternera-Caller token an Assert caller step adds): the issuer (iss)
       and the key set URL, and the key that signs now (none until the first
-      assertion is signed). Never needs a licence.
+      assertion is signed).
       """
 
       run fn _input, context ->
@@ -1305,8 +1273,7 @@ defmodule Alternera.Mcp.AdminTools do
       description """
       Retire the tenant's caller-assertion signing key and make a new one.
       The old key stops signing at once on this node and within 30 seconds
-      on the others, and stays in the published key set for a day. Never
-      needs a licence.
+      on the others, and stays in the published key set for a day.
       """
 
       run fn _input, context ->
@@ -1328,7 +1295,7 @@ defmodule Alternera.Mcp.AdminTools do
     action :delete_trusted_issuer, :map do
       description """
       Delete a trusted issuer and its subject mappings. Its tokens stop
-      signing in on the next request. Never needs a licence.
+      signing in on the next request.
       """
 
       argument :trusted_issuer_id, :uuid do
@@ -1405,7 +1372,6 @@ defmodule Alternera.Mcp.AdminTools do
       description """
       Map a token subject to a proxy user: a JWT of the trusted issuer whose
       subject claim is `subject` signs in as the user, with its groups.
-      Requires the client_auth licence.
       """
 
       argument :proxy_user_id, :uuid do
@@ -1427,23 +1393,18 @@ defmodule Alternera.Mcp.AdminTools do
         try do
           {_actor, tenant_id, opts} = extract_context(context)
 
-          if Alternera.Licensing.feature_enabled?(:client_auth) do
-            attrs =
-              input.arguments
-              |> Map.take([:proxy_user_id, :trusted_issuer_id, :subject])
-              |> Map.put(:tenant_id, tenant_id)
+          attrs =
+            input.arguments
+            |> Map.take([:proxy_user_id, :trusted_issuer_id, :subject])
+            |> Map.put(:tenant_id, tenant_id)
 
-            case Ash.create(ProxyUserJwtSubject, attrs, opts) do
-              {:ok, subject} ->
-                {:ok, format_subject(subject)}
+          case Ash.create(ProxyUserJwtSubject, attrs, opts) do
+            {:ok, subject} ->
+              {:ok, format_subject(subject)}
 
-              {:error, error} ->
-                ErrorLog.log("create proxy user JWT subject", error)
-                {:error, "Failed to map the subject: #{ErrorMessage.detailed(error)}"}
-            end
-          else
-            Logger.warning("MCP create_proxy_user_jwt_subject blocked: :client_auth not licensed")
-            {:error, "feature_not_licensed: subject mappings require the client_auth licence"}
+            {:error, error} ->
+              ErrorLog.log("create proxy user JWT subject", error)
+              {:error, "Failed to map the subject: #{ErrorMessage.detailed(error)}"}
           end
         rescue
           error ->
@@ -1456,7 +1417,7 @@ defmodule Alternera.Mcp.AdminTools do
     action :delete_proxy_user_jwt_subject, :map do
       description """
       Remove a subject mapping; the token stops signing in as the user on
-      the next request. Never needs a licence.
+      the next request.
       """
 
       argument :subject_id, :uuid do
@@ -2337,10 +2298,8 @@ defmodule Alternera.Mcp.AdminTools do
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
     end
 
-    # Variables read: requires :variables feature to be enabled
+    # Variables read: any authenticated role
     policy action([:list_variables, :get_variable]) do
-      forbid_unless {Alternera.Policies.FeatureEnabled, feature: :variables}
-
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
     end
 
@@ -2390,29 +2349,13 @@ defmodule Alternera.Mcp.AdminTools do
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin]}
     end
 
-    # Variable writes: test_admin or tenant_admin, requires :variables feature.
-    policy action([:create_variable, :update_variable]) do
-      forbid_unless {Alternera.Policies.FeatureEnabled, feature: :variables}
-
+    # Variable writes: test_admin or tenant_admin.
+    policy action([:create_variable, :update_variable, :delete_variable]) do
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin]}
     end
 
-    # :delete_variable is deliberately NOT gated by the :variables feature —
-    # deleting a variable moves the tenant toward the free-tier default (no
-    # stored variables) and must stay possible after a licence lapse (see
-    # Alternera.Testing.Variable's policy block and TenantDeletion's
-    # `variables` blocker). The role requirement is unchanged.
-    policy action([:delete_variable]) do
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin]}
-    end
-
-    # Auth profile reads: any authenticated role may read. Requires the
-    # :auth_profiles feature — these tools run authorize?: false (see
-    # extract_context), so the resource data-layer gate does not apply; gate
-    # explicitly here.
+    # Auth profile reads: any authenticated role may read.
     policy action([:list_auth_profiles, :get_auth_profile]) do
-      forbid_unless {Alternera.Policies.FeatureEnabled, feature: :auth_profiles}
-
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
     end
 
@@ -2420,31 +2363,17 @@ defmodule Alternera.Mcp.AdminTools do
     # endpoint. It needs the role that may run a probe by hand, which spends
     # them the same way; reading a profile's status does not.
     policy action([:fetch_auth_profile_token]) do
-      forbid_unless {Alternera.Policies.FeatureEnabled, feature: :auth_profiles}
-
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin]}
     end
 
     # Auth profile writes: tenant_admin only (holds live upstream credentials,
-    # intentionally stricter than Variable). Also requires the :auth_profiles
-    # feature.
+    # intentionally stricter than Variable).
     policy action([
              :create_auth_profile,
              :update_auth_profile,
-             :set_auth_profile_token
+             :set_auth_profile_token,
+             :delete_auth_profile
            ]) do
-      forbid_unless {Alternera.Policies.FeatureEnabled, feature: :auth_profiles}
-
-      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin]}
-    end
-
-    # :delete_auth_profile is deliberately NOT gated by the :auth_profiles
-    # feature — deleting a profile moves the tenant toward the free-tier
-    # default (no stored auth profiles) and must stay possible after a
-    # licence lapse (see Alternera.Testing.AuthProfile's policy block
-    # and TenantDeletion's `auth_profiles` blocker). The tenant_admin role
-    # requirement is unchanged.
-    policy action([:delete_auth_profile]) do
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin]}
     end
   end
@@ -2534,67 +2463,6 @@ defmodule Alternera.Mcp.AdminTools do
     end)
   end
 
-  # Groups, token scopes, allowed networks, the reverse sites a user's API
-  # keys sign in at, and a user with no forward methods (a reverse-only
-  # client) are the licensed client auth.
-  # These tools run with authorize?: false, so ProxyUser's policy over them
-  # does not apply here: gate explicitly. As in the policy, writing a value
-  # back to its default, or the value the user already has, stays free.
-  @client_auth_attributes [
-    :groups,
-    :token_scopes,
-    :allowed_networks,
-    :all_reverse_sites,
-    :reverse_site_ids,
-    :usage_plan_id
-  ]
-
-  defp client_auth_gated(user, attrs) do
-    gated = Enum.filter(@client_auth_attributes, &client_auth_change?(user, attrs, &1))
-
-    # The methods only a reverse site checks need the licence to add, as
-    # the reverse-site settings do; one the user already has stays.
-    had = if user, do: user.auth_methods || [], else: []
-
-    adds_reverse_method? =
-      attrs
-      |> Map.get(:auth_methods, [])
-      |> List.wrap()
-      |> Enum.any?(&(&1 in [:api_key, :jwt] and &1 not in had))
-
-    if adds_reverse_method?, do: gated ++ [:auth_methods], else: gated
-  end
-
-  defp client_auth_change?(user, attrs, attr) do
-    case Map.fetch(attrs, attr) do
-      {:ok, value} ->
-        (is_nil(user) or Map.get(user, attr) != value) and
-          Alternera.Licensing.sets_non_default?(ProxyUser, attr, value)
-
-      :error ->
-        false
-    end
-  end
-
-  defp client_auth_gate(user, attrs) do
-    if Alternera.Licensing.feature_enabled?(:client_auth) do
-      :ok
-    else
-      case client_auth_gated(user, attrs) do
-        [] ->
-          :ok
-
-        attrs ->
-          Logger.warning(
-            "MCP proxy user write blocked: :client_auth not licensed (#{inspect(attrs)})"
-          )
-
-          {:error,
-           "feature_not_licensed: #{Enum.join(attrs, ", ")} requires the client_auth licence"}
-      end
-    end
-  end
-
   # Eagerly loads the newly-pinned compiled module, mirroring
   # ProxyUsersTab.eagerly_load_version_module/3 — a performance nicety (the
   # runtime otherwise loads it on-demand from the next matching request), not
@@ -2638,30 +2506,6 @@ defmodule Alternera.Mcp.AdminTools do
       inserted_at: user.inserted_at,
       updated_at: user.updated_at
     }
-  end
-
-  # TrustedIssuer's client_auth gate on what it trusts is a policy, and
-  # these tools run with authorize?: false, so it is enforced here. Renaming
-  # and turning an issuer off or on stay free, as do resending a stored
-  # value and moving a field back to its default (clearing its plan), as in
-  # the policy.
-  defp issuer_licence_gate(issuer, attrs) do
-    changed =
-      Enum.filter(@issuer_fields, fn field ->
-        Map.has_key?(attrs, field) and Map.get(issuer, field) != attrs[field] and
-          Alternera.Licensing.sets_non_default?(TrustedIssuer, field, attrs[field])
-      end)
-
-    if changed == [] or Alternera.Licensing.feature_enabled?(:client_auth) do
-      :ok
-    else
-      Logger.warning(
-        "MCP update_trusted_issuer blocked: :client_auth not licensed (#{inspect(changed)})"
-      )
-
-      {:error,
-       "feature_not_licensed: changing #{Enum.join(changed, ", ")} requires the client_auth licence"}
-    end
   end
 
   defp format_signing_key(nil), do: nil

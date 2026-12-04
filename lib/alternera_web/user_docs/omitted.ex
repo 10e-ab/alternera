@@ -22,8 +22,6 @@ defmodule AlterneraWeb.UserDocs.Omitted do
     {{:json_api_resource, Alternera.Testing.Scenario}, "Scenarios: not documented for users"},
     {{:json_api_resource, Alternera.Testing.ScenarioExecution},
      "Scenarios: not documented for users"},
-    {{:licensing_feature, :scheduled_probes}, "Probes: not documented for users"},
-    {{:licensing_feature, :scheduled_scenarios}, "Scenarios: not documented for users"},
 
     # The Observatory runs the proxy's own system, load and conformance
     # tests; off by default (:observatory_enabled) and blacklisted from the

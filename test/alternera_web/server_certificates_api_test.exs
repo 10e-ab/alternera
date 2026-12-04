@@ -14,7 +14,6 @@ defmodule AlterneraWeb.ServerCertificatesApiTest do
     * DELETE refused with 409 `certificate_in_use` while a reverse site
       references the certificate
     * reads (index/get) return metadata only
-    * 403 `feature_not_licensed` when :reverse_proxy is not licensed
 
   Certificate material is generated in setup_all with :public_key
   (`pkix_test_data/1`), no external fixtures.
@@ -33,8 +32,6 @@ defmodule AlterneraWeb.ServerCertificatesApiTest do
   end
 
   setup %{conn: conn} do
-    enable_reverse_proxy_feature()
-
     tenant = Alternera.TestHelpers.create_tenant()
 
     admin_user =
@@ -157,19 +154,6 @@ defmodule AlterneraWeb.ServerCertificatesApiTest do
       assert json = json_response(conn, 422)
       assert_error_code(json, "certificate_expired")
     end
-
-    test "returns 403 feature_not_licensed when :reverse_proxy is not licensed", %{
-      conn: conn,
-      tenant_id: tenant_id,
-      valid_suite: suite
-    } do
-      put_features(%{reverse_proxy: false})
-
-      conn = post(conn, certs_path(tenant_id), cert_params(suite, %{}))
-
-      assert json = json_response(conn, 403)
-      assert_error_code(json, "feature_not_licensed")
-    end
   end
 
   describe "GET index and get (metadata only)" do
@@ -255,24 +239,6 @@ defmodule AlterneraWeb.ServerCertificatesApiTest do
 
       gone_conn = get(conn, cert_path(tenant_id, cert_id))
       assert json_response(gone_conn, 404)
-    end
-
-    test "stays allowed when :reverse_proxy is not licensed (revert to free tier)", %{
-      conn: conn,
-      tenant_id: tenant_id,
-      valid_suite: suite
-    } do
-      created = create_cert!(conn, tenant_id, suite)
-      cert_id = created["data"]["id"]
-
-      put_features(%{reverse_proxy: false})
-
-      # Deleting a certificate moves the tenant back toward the free-tier
-      # default (no server certificates), unlike create/update above, so it
-      # must stay possible after a licence lapse.
-      delete_conn = delete(conn, cert_path(tenant_id, cert_id))
-      assert deleted = json_response(delete_conn, 200)
-      assert deleted["data"]["id"] == cert_id
     end
   end
 
@@ -378,15 +344,5 @@ defmodule AlterneraWeb.ServerCertificatesApiTest do
         |> :public_key.pem_encode(),
       key_pem: :public_key.pem_encode([{key_type, key_der, :not_encrypted}])
     }
-  end
-
-  defp enable_reverse_proxy_feature do
-    put_features(%{reverse_proxy: true})
-  end
-
-  # Scoped to this test process rather than the global app env, so the module
-  # can stay async. Dies with the test process.
-  defp put_features(features) do
-    Alternera.Licensing.put_test_override(:features, features)
   end
 end

@@ -1,8 +1,7 @@
 defmodule Alternera.Workers.PipelineTestSchedulerTest do
   @moduledoc """
   Spec 067 S8 (T072): scheduled pipeline tests. A schedule runs its scope
-  with `trigger: :schedule` and marks its last run; without
-  `scheduled_pipeline_tests` the worker does nothing. A schedule takes a
+  with `trigger: :schedule` and marks its last run. A schedule takes a
   valid cron, names one target, and goes with its pipeline.
   """
   use Alternera.DataCase, async: true
@@ -10,7 +9,6 @@ defmodule Alternera.Workers.PipelineTestSchedulerTest do
 
   import Alternera.ListFixtures, only: [create_http_exchange: 2]
 
-  alias Alternera.Licensing
   alias Alternera.Pipelines.Pipeline
   alias Alternera.TestHelpers
   alias Alternera.Testing.PipelineTestRun
@@ -54,7 +52,6 @@ defmodule Alternera.Workers.PipelineTestSchedulerTest do
   defp runs(tenant), do: Ash.read!(PipelineTestRun, tenant: tenant.id, authorize?: false)
 
   test "a due schedule's job runs its pipeline's tests and marks the run", ctx do
-    Licensing.put_test_override(:features, %{scheduled_pipeline_tests: true})
     {:ok, schedule} = schedule(%{pipeline_id: ctx.pipeline.id, cron_schedule: "* * * * *"}, ctx)
 
     assert :ok =
@@ -74,7 +71,6 @@ defmodule Alternera.Workers.PipelineTestSchedulerTest do
 
   @tag :use_oban_repo
   test "a tick enqueues only the schedules due now", ctx do
-    Licensing.put_test_override(:features, %{scheduled_pipeline_tests: true})
     {:ok, due} = schedule(%{pipeline_id: ctx.pipeline.id, cron_schedule: "* * * * *"}, ctx)
 
     {:ok, _never} =
@@ -92,23 +88,7 @@ defmodule Alternera.Workers.PipelineTestSchedulerTest do
     end)
   end
 
-  test "without the licence nothing runs", ctx do
-    Licensing.put_test_override(:features, %{scheduled_pipeline_tests: false})
-    {:ok, schedule} = schedule(%{pipeline_id: ctx.pipeline.id, cron_schedule: "* * * * *"}, ctx)
-
-    assert :ok =
-             perform_job(PipelineTestScheduler, %{
-               "action" => "execute",
-               "schedule_id" => schedule.id,
-               "tenant_id" => ctx.tenant.id
-             })
-
-    assert runs(ctx.tenant) == []
-  end
-
   test "a label group's schedule runs that group", ctx do
-    Licensing.put_test_override(:features, %{scheduled_pipeline_tests: true})
-
     {:ok, schedule} =
       schedule(%{labels: [["host", "a.example"]], cron_schedule: "*/5 * * * *"}, ctx)
 

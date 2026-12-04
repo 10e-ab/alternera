@@ -4,7 +4,6 @@ section: Tenant administration
 order: 36
 summary: Give each caller a rate and a daily or monthly quota, and answer 429 to one over it.
 verified: "0.1.0"
-licensed: client_auth
 ---
 
 A **usage plan** says how often one caller may call a site: a **rate**, a
@@ -80,10 +79,7 @@ or to who has one applies within seconds.
 ## Changing and deleting a plan
 
 A plan that is given to anyone cannot be deleted; the error says where it
-is used. Creating a plan, raising a limit, removing one and giving a plan
-to anyone need the licence. Without it, a stored plan keeps limiting its
-callers, and it can still be lowered, renamed, taken away and deleted. Plans
-are not part of an export. Over the MCP tools they are `list_usage_plans`,
+is used. Plans are not part of an export. Over the MCP tools they are `list_usage_plans`,
 `create_usage_plan`, `update_usage_plan` and `delete_usage_plan`, and the
 fields `usage_plan_id` on the proxy user tools, `unmapped_usage_plan_id` on
 the trusted issuer tools, and `default_usage_plan_id`,
@@ -111,7 +107,7 @@ On the tenant page, three screens show where callers stand:
 **Reset usage** (a proxy user's) and **Reset** (an issuer's subject) start
 the caller again everywhere, after you confirm: a full burst on every node,
 nothing used of today's or this month's quota, and no refusals today. It
-changes no plan, and needs no licence. The used numbers include every
+changes no plan. The used numbers include every
 node's counts up to the last few seconds; refusals are counted on each node
 since it started, so a node that restarts forgets its own.
 

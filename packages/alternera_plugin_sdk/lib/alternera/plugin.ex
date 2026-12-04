@@ -14,14 +14,12 @@ defmodule Alternera.Plugin do
         use Alternera.Plugin,
           id: "rewrite",
           name: "Rewrite",
-          description: "Changes the head of the request or of the response.",
-          feature: nil
+          description: "Changes the head of the request or of the response."
         ...
       end
 
   `id` is stored in every step that uses the plugin and never changes once
-  shipped. `feature` names the licence feature that gates the plugin, or is
-  `nil`. `directional: true` says the plugin's settings take a
+  shipped. `directional: true` says the plugin's settings take a
   `"direction"` (`"request"` or `"response"`): a stored step carries none,
   because the section it sits in is its phase, and the runner injects it
   from the section before `init/1` and `load/1` (`Pipelines.Runner`).
@@ -164,10 +162,9 @@ defmodule Alternera.Plugin do
   hostile plugin: a streaming filter has no timeout, and one
   that returns outside its contract ends the forwarder's process. Whoever
   lists a module under `:alternera, :plugins` vouches for it the way
-  they vouch for a dependency in `mix.exs`. A plugin's licensing is the
-  proxy's: `feature:` names one of the proxy's own licence features, so a
-  plugin from another project is either free (`feature: nil`) or gated by
-  a feature the proxy already sells.
+  they vouch for a dependency in `mix.exs`. A plugin carries no licence
+  check of its own: what the installation's licence withholds, the host
+  refuses when the plugin asks for it (`Plugin.Host`).
 
   ## Callbacks
 
@@ -723,7 +720,6 @@ defmodule Alternera.Plugin do
           required(:id) => String.t(),
           required(:name) => String.t(),
           required(:description) => String.t(),
-          required(:feature) => atom() | nil,
           optional(:directional) => boolean(),
           optional(:sdk) => pos_integer(),
           optional(:sdk_pinned?) => boolean()
@@ -775,12 +771,6 @@ defmodule Alternera.Plugin do
       A step never stores one either.
     * `reveal` — whether the step may read the secret the field references
       in-process (`Plugin.Secret.reveal/3`).
-    * `feature` — a licence feature of the proxy's that gates this field
-      alone, for a plugin usable in every edition with some settings that
-      are not (Configuration's proxy keys). Without the feature a step
-      being written may not set the field (a stored step's value may
-      stay), the editor shows it read-only, and the plugin's `call/3`
-      leaves its value unapplied. `feature:` on the plugin gates all of it.
     * `json_schema` — the field holds a JSON Schema (`:one`) or an object
       of names to JSON Schemas (`:by_key`). The host resolves a schema's
       `{"$ref": "registry:<name>"}` references to the tenant's stored
@@ -844,7 +834,6 @@ defmodule Alternera.Plugin do
           optional(:skips_head) => [String.t()],
           optional(:skips_body) => [String.t()],
           optional(:reveal) => boolean(),
-          optional(:feature) => atom(),
           optional(:json_schema) => :one | :by_key,
           optional(:api_definition) => true | :document | :documents
         }
@@ -1037,10 +1026,10 @@ defmodule Alternera.Plugin do
   def sdk_version, do: @sdk_version
 
   defmacro __using__(opts) do
+    known_options!(opts)
     id = Keyword.fetch!(opts, :id)
     name = Keyword.fetch!(opts, :name)
     description = Keyword.fetch!(opts, :description)
-    feature = Keyword.get(opts, :feature)
     directional = Keyword.get(opts, :directional, false)
     refuses = Keyword.get(opts, :refuses, quote(do: %{}))
     previews = Keyword.get(opts, :previews)
@@ -1095,7 +1084,6 @@ defmodule Alternera.Plugin do
           id: unquote(id),
           name: unquote(name),
           description: unquote(description),
-          feature: unquote(feature),
           directional: unquote(directional),
           sdk: unquote(sdk),
           sdk_pinned?: unquote(Keyword.has_key?(opts, :sdk))
@@ -1118,6 +1106,42 @@ defmodule Alternera.Plugin do
     checks_head: :checks_head?,
     json_doc: :json_doc?
   ]
+
+  @options [
+             :id,
+             :name,
+             :description,
+             :directional,
+             :refuses,
+             :previews,
+             :streams,
+             :sdk,
+             :docs,
+             :guide,
+             :recipes,
+             :migration_guides
+           ] ++ Keyword.keys(@trait_options)
+
+  # An option the macro does not read would be dropped without a word, so a
+  # misspelt trait or a removed option (`feature:`) stops the build instead.
+  defp known_options!(opts) do
+    unknown = Keyword.keys(opts) -- @options
+
+    cond do
+      unknown == [] ->
+        :ok
+
+      :feature in unknown ->
+        raise ArgumentError,
+              "use Alternera.Plugin: feature: is gone: a plugin carries no licence check; " <>
+                "the host refuses what the installation's licence withholds (Alternera.Plugin.Host)"
+
+      true ->
+        raise ArgumentError,
+              "use Alternera.Plugin: unknown option(s) #{Enum.map_join(unknown, ", ", &"#{&1}:")}; " <>
+                "known: #{Enum.map_join(@options, ", ", &"#{&1}:")}"
+    end
+  end
 
   @doc false
   # The trait options a plugin declares, by the name `Plugin.CallAdapter`

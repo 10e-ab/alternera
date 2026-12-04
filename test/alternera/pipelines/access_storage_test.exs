@@ -1,14 +1,12 @@
 defmodule Alternera.Pipelines.AccessStorageTest do
   @moduledoc """
   A pipeline's access block as stored (`access_groups`, `access_proxy_users`):
-  the `client_auth` licence over setting it, the MCP tools, and the export
-  and Text layout that write and read it.
+  the MCP tools, and the export and Text layout that write and read it.
   """
   use Alternera.DataCase, async: true
 
   alias Alternera.ExportImport.Exporter
   alias Alternera.ExportImport.PipelineText
-  alias Alternera.Licensing
   alias Alternera.Mcp.PipelinesTools
   alias Alternera.Pipelines.Pipeline
   alias Alternera.TestHelpers
@@ -17,13 +15,7 @@ defmodule Alternera.Pipelines.AccessStorageTest do
 
   setup do
     tenant = TestHelpers.create_tenant()
-    set_licence(true)
     {:ok, tenant: tenant, actor: TestHelpers.member_with_key(tenant, :tenant_admin)}
-  end
-
-  defp set_licence(enabled?) do
-    features = Map.new(Licensing.configured_features())
-    Licensing.put_test_override(:features, Map.put(features, :client_auth, enabled?))
   end
 
   defp run(action, args, ctx) do
@@ -54,32 +46,6 @@ defmodule Alternera.Pipelines.AccessStorageTest do
 
     assert {:ok, %{access_scopes: ["orders:read"]}} =
              create_pipeline(ctx, %{name: "t", access_scopes: ["orders:read"]})
-  end
-
-  describe "without the client_auth licence" do
-    setup ctx do
-      {:ok, pipeline} = create_pipeline(ctx, %{access_groups: ["partners"]})
-      set_licence(false)
-      {:ok, pipeline: pipeline}
-    end
-
-    test "setting a block is refused", ctx do
-      assert {:error, _} = create_pipeline(ctx, %{name: "other", access_groups: ["ops"]})
-
-      assert {:error, _} =
-               run(:update_pipeline, %{pipeline_id: ctx.pipeline.id, access_groups: ["ops"]}, ctx)
-
-      assert {:error, _} =
-               run(:update_pipeline, %{pipeline_id: ctx.pipeline.id, access_scopes: ["a"]}, ctx)
-    end
-
-    test "emptying it and changing another field are not", ctx do
-      assert {:ok, %{description: "kept"}} =
-               run(:update_pipeline, %{pipeline_id: ctx.pipeline.id, description: "kept"}, ctx)
-
-      assert {:ok, %{access_groups: []}} =
-               run(:update_pipeline, %{pipeline_id: ctx.pipeline.id, access_groups: []}, ctx)
-    end
   end
 
   test "the export and the Text layout write a block, and only one that is set", ctx do

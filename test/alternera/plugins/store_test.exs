@@ -61,10 +61,9 @@ defmodule Alternera.Plugins.StoreTest do
   end
 
   describe "settings" do
-    test "the plugin is shipped, free, with id store" do
+    test "the plugin is shipped, with id store" do
       {:ok, plugin} = PluginRegistry.fetch("store")
       assert plugin.__plugin__().id == "store"
-      assert plugin.__plugin__().feature == nil
     end
 
     test "each operation takes its own fields" do

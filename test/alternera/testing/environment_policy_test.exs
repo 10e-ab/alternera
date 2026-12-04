@@ -1,8 +1,7 @@
 defmodule Alternera.Testing.EnvironmentPolicyTest do
   @moduledoc """
-  `Environment`'s create policy was `authorize_if always()` with no licence
-  gate, so any authenticated user could create environments in any tenant over
-  the API. Writes now follow the same rules as `Variable`.
+  `Environment`'s create policy was `authorize_if always()`, so any
+  authenticated user could create environments in any tenant over the API. Writes now follow the same rules as `Variable`.
   """
   use Alternera.DataCase, async: true
 
@@ -36,13 +35,5 @@ defmodule Alternera.Testing.EnvironmentPolicyTest do
     Alternera.TestHelpers.create_membership(user, tenant, "log_viewer")
 
     assert {:error, %Ash.Error.Forbidden{}} = create(tenant, user, "Viewer")
-  end
-
-  test "without the variables feature even a tenant admin is refused", %{tenant: tenant} do
-    user = Alternera.TestHelpers.create_user()
-    Alternera.TestHelpers.create_membership(user, tenant, "tenant_admin")
-    Alternera.Licensing.put_test_override(:features, %{variables: false})
-
-    assert {:error, %Ash.Error.Forbidden{}} = create(tenant, user, "Unlicensed")
   end
 end

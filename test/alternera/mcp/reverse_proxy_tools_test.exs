@@ -12,10 +12,9 @@ defmodule Alternera.Mcp.ReverseProxyToolsTest do
   MCP tools are plain Ash generic actions authorized by
   `Alternera.Checks.ApiKeyRole` (actor-metadata role check), so a
   lightweight plain-map actor is sufficient — same approach as
-  `Alternera.Mcp.AuthProfileToolsTest`. `async: false` because the
-  licensing override lives in the (global) application env.
+  `Alternera.Mcp.AuthProfileToolsTest`.
   """
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
 
   alias Alternera.Mcp.ReverseProxyTools
   alias Alternera.Mcp.SettingsTools
@@ -26,7 +25,6 @@ defmodule Alternera.Mcp.ReverseProxyToolsTest do
   alias Alternera.TestHelpers
 
   setup do
-    ReverseProxyTestHelpers.put_reverse_proxy_feature(true)
     tenant = TestHelpers.create_tenant()
     {:ok, tenant: tenant}
   end
@@ -231,19 +229,7 @@ defmodule Alternera.Mcp.ReverseProxyToolsTest do
       )
     end
 
-    # The override lives in this test process; the tools run in it too.
-    defp put_client_auth(enabled?) do
-      features = Map.new(Alternera.Licensing.configured_features())
-
-      Alternera.Licensing.put_test_override(
-        :features,
-        features |> Map.put(:client_auth, enabled?) |> Map.put(:reverse_proxy, true)
-      )
-    end
-
-    test "create and update set them under the licence, reads show them", %{tenant: tenant} do
-      put_client_auth(true)
-
+    test "create and update set them, reads show them", %{tenant: tenant} do
       assert {:ok, created} =
                run(
                  ReverseProxyTools,
@@ -276,80 +262,6 @@ defmodule Alternera.Mcp.ReverseProxyToolsTest do
                )
 
       assert %{sign_in: :optional, api_key_header: nil} = got
-    end
-
-    test "without the licence a non-default value is refused", %{tenant: tenant} do
-      put_client_auth(false)
-
-      assert {:error, error} =
-               run(
-                 ReverseProxyTools,
-                 :create_reverse_site,
-                 sign_in_site_args(%{sign_in: :required}),
-                 tenant,
-                 :tenant_admin
-               )
-
-      assert Exception.message(error) =~ "feature_not_licensed"
-
-      assert {:ok, site} =
-               run(
-                 ReverseProxyTools,
-                 :create_reverse_site,
-                 sign_in_site_args(%{sign_in: :open}),
-                 tenant,
-                 :tenant_admin
-               )
-
-      assert {:error, error} =
-               run(
-                 ReverseProxyTools,
-                 :update_reverse_site,
-                 %{reverse_site_id: site.id, api_key_header: "x-api-key"},
-                 tenant,
-                 :tenant_admin
-               )
-
-      assert Exception.message(error) =~ "feature_not_licensed"
-
-      assert Ash.get!(ReverseSite, site.id, tenant: tenant.id, authorize?: false).api_key_header ==
-               nil
-    end
-
-    test "without the licence going back to open stays free, and so does resending the stored value",
-         %{tenant: tenant} do
-      put_client_auth(true)
-
-      {:ok, site} =
-        run(
-          ReverseProxyTools,
-          :create_reverse_site,
-          sign_in_site_args(%{sign_in: :required, api_key_header: "x-api-key"}),
-          tenant,
-          :tenant_admin
-        )
-
-      put_client_auth(false)
-
-      assert {:ok, %{sign_in: :required}} =
-               run(
-                 ReverseProxyTools,
-                 :update_reverse_site,
-                 %{reverse_site_id: site.id, sign_in: :required, name: "renamed"},
-                 tenant,
-                 :tenant_admin
-               )
-
-      assert {:ok, reverted} =
-               run(
-                 ReverseProxyTools,
-                 :update_reverse_site,
-                 %{reverse_site_id: site.id, sign_in: :open, api_key_header: nil},
-                 tenant,
-                 :tenant_admin
-               )
-
-      assert %{sign_in: :open, api_key_header: nil} = reverted
     end
   end
 

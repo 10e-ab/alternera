@@ -43,7 +43,7 @@ defmodule Alternera.LicensingKeyTest do
     capture_log(fn -> load(token(priv, %{features: ["metrics"]}), pub) end)
     refute Licensing.pro?()
     assert Licensing.feature_enabled?(:metrics)
-    refute Licensing.feature_enabled?(:variables)
+    refute Licensing.feature_enabled?(:resources)
     # Free features stay free whatever the key says.
     assert Licensing.feature_enabled?(:secure_ingress)
   end

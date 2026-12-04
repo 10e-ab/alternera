@@ -218,13 +218,6 @@ defmodule AlterneraWeb.PipelinesLive.Editor.StepBodies do
           over_limit={@ctx.over_limit}
         />
         <StepFields.skipped_entries dom={@dom} skipped={step_skipped(@node)} />
-      <% {:unlicensed, plugin} -> %>
-        <div id={"#{@dom}-unlicensed"} class="text-sm space-y-1">
-          <p class="text-gray-700 dark:text-gray-300">{plugin.describe(@node.settings)}</p>
-          <p class="text-xs text-gray-500 dark:text-gray-300">
-            This installation's licence does not include {StepKinds.meta(plugin).name}, so this step is not applied. It is kept as it is when the pipeline is saved; remove it to drop it.
-          </p>
-        </div>
       <% :unavailable -> %>
         <p id={"#{@dom}-unavailable"} class="text-xs text-gray-500 dark:text-gray-300">
           The plugin "{@node.plugin}" is not installed, so this step is not applied. Remove it to save the pipeline.
@@ -1312,11 +1305,8 @@ defmodule AlterneraWeb.PipelinesLive.Editor.StepBodies do
 
   defp step_state(id) do
     case StepKinds.fetch(id) do
-      {:ok, plugin} ->
-        if StepKinds.licensed?(plugin), do: {:ok, plugin}, else: {:unlicensed, plugin}
-
-      :error ->
-        :unavailable
+      {:ok, plugin} -> {:ok, plugin}
+      :error -> :unavailable
     end
   end
 

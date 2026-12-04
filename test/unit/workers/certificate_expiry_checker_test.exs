@@ -22,7 +22,6 @@ defmodule Alternera.Workers.CertificateExpiryCheckerTest do
   require Ash.Query
 
   alias Alternera.Accounts.Notification
-  alias Alternera.Licensing
   alias Alternera.Monitoring.SystemNotifications
   alias Alternera.ReverseProxyTestHelpers
   alias Alternera.SSL.EndpointCertificateProvisioner, as: Provisioner
@@ -377,24 +376,6 @@ defmodule Alternera.Workers.CertificateExpiryCheckerTest do
       cert
       |> Ash.Changeset.for_destroy(:destroy, %{}, tenant: tenant.id, authorize?: false)
       |> Ash.destroy!()
-
-      run_checker!()
-      assert [%{resolved_at: resolved_at}] = expiry_notifications(tenant, cert.id, "server_cert")
-      assert resolved_at != nil
-    end
-
-    test "without the reverse-proxy license the finder is skipped and a stale warning is retired",
-         %{tenant: tenant} do
-      cert = create_server_cert!(tenant, 10)
-
-      run_checker!()
-      assert [_notification] = expiry_notifications(tenant, cert.id, "server_cert")
-
-      # License lapses: the tab the link points at is hidden and the cert can
-      # no longer be deleted, so the checker must stop reporting it — and
-      # retire the warning it already wrote — rather than nag forever.
-      global = Application.get_env(:alternera, :features, %{})
-      Licensing.put_test_override(:features, Map.put(global, :reverse_proxy, false))
 
       run_checker!()
       assert [%{resolved_at: resolved_at}] = expiry_notifications(tenant, cert.id, "server_cert")

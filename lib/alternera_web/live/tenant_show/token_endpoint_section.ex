@@ -8,10 +8,6 @@ defmodule AlterneraWeb.TenantShow.TokenEndpointSection do
   site accepts the tokens when `tenant_token` is among its sign-in methods.
   It shows the endpoint URL with a copy button and the lifetime, saved
   through `:update_reverse_proxy`.
-
-  Licensing: the endpoint and changing the lifetime need the `client_auth`
-  licence. Without it the URL and the lifetime show read-only with a
-  notice; the resource policy is the gate.
   """
 
   use AlterneraWeb, :live_component
@@ -28,7 +24,6 @@ defmodule AlterneraWeb.TenantShow.TokenEndpointSection do
     socket =
       socket
       |> assign(:current_user, current_user)
-      |> assign(:client_auth_licensed, Alternera.Licensing.feature_enabled?(:client_auth))
 
     socket =
       if Map.get(socket.assigns, :tenant_id) != tenant.id do
@@ -91,16 +86,6 @@ defmodule AlterneraWeb.TenantShow.TokenEndpointSection do
         title="Token endpoint"
         description="Clients trade a proxy user's id and one of its API keys for a short-lived access token, for the sites that accept this tenant's tokens."
       >
-        <.callout
-          :if={!@client_auth_licensed}
-          id="token-endpoint-unlicensed"
-          kind={:info}
-          class="mb-4"
-        >
-          The token endpoint needs the client auth licence. Without it, it issues no token and
-          sites sign no one in with one.
-        </.callout>
-
         <div class="space-y-4">
           <div>
             <span class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
@@ -133,7 +118,6 @@ defmodule AlterneraWeb.TenantShow.TokenEndpointSection do
               value={@lifetime}
               min={60}
               max={3600}
-              disabled={!@client_auth_licensed}
               error={@lifetime_error}
               class="w-40"
               help="60 to 3600. A client asks again when its token runs out."
@@ -142,7 +126,6 @@ defmodule AlterneraWeb.TenantShow.TokenEndpointSection do
               type="submit"
               id="save-token-lifetime"
               variant="secondary"
-              disabled={!@client_auth_licensed}
             >
               Save
             </.alternera_button>

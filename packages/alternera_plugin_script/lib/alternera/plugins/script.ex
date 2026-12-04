@@ -96,8 +96,7 @@ defmodule Alternera.Plugins.Script do
     own_body_handle: true,
     name: "Script",
     description:
-      "Runs a Lua script on the body as a string and sends on the string it returns: for a change Transform's actions cannot express, on JSON, XML or any other body. It can also set named values in its outputs table, each written where its To row says.",
-    feature: nil
+      "Runs a Lua script on the body as a string and sends on the string it returns: for a change Transform's actions cannot express, on JSON, XML or any other body. It can also set named values in its outputs table, each written where its To row says."
 
   require Logger
 

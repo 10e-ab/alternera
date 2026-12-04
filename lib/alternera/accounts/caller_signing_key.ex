@@ -12,9 +12,6 @@ defmodule Alternera.Accounts.CallerSigningKey do
   before, still verifies. The private key is stored encrypted with
   `Alternera.Vault` and never leaves the proxy; `public_jwk` is what
   the key set publishes.
-
-  The key is not licensed: the step that signs with it is, and rotating a
-  key a tenant fears is exposed must work on a lapsed install too.
   """
 
   use Ash.Resource,

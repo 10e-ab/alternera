@@ -6,8 +6,7 @@ defmodule Alternera.Accounts.ProxyUserJwtSubject do
   its groups, where that user may sign in (`ProxyUser.all_reverse_sites`,
   `reverse_site_ids`).
 
-  One subject of one issuer maps to one proxy user. Adding a mapping needs
-  the `client_auth` licence; removing one never does.
+  One subject of one issuer maps to one proxy user.
   """
 
   use Ash.Resource,
@@ -59,7 +58,6 @@ defmodule Alternera.Accounts.ProxyUserJwtSubject do
     end
 
     policy action_type(:create) do
-      forbid_unless {Alternera.Policies.FeatureEnabled, feature: :client_auth}
       forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
 
       authorize_if expr(

@@ -243,7 +243,6 @@ defmodule Alternera.Pipelines.Runner do
           required(:plugin) => String.t() | nil,
           required(:outcome) =>
             :applied
-            | :unlicensed
             | :unavailable
             | :failed
             | :skipped
@@ -5025,9 +5024,7 @@ defmodule Alternera.Pipelines.Runner do
         end
 
       context ->
-        if licensed?(step),
-          do: run_step(step, context, frame),
-          else: {:cont, record(frame, outcome(step, frame, :unlicensed, %{}, nil))}
+        run_step(step, context, frame)
     end
   end
 
@@ -10510,13 +10507,6 @@ defmodule Alternera.Pipelines.Runner do
       _ -> get_in(frame, [:ex, :request, :id]) || Logger.metadata()[:exch_id]
     end
   end
-
-  # The plugin's feature is read at prepare time, so a step whose plugin has
-  # no gate costs no registry call. A gated step asks `Licensing` on every
-  # run, so a licence change applies to the next request.
-  defp licensed?(%{feature: nil}), do: true
-  defp licensed?(%{feature: feature}), do: Alternera.Licensing.feature_enabled?(feature)
-  defp licensed?(%{module: module}), do: StepKinds.licensed?(module)
 
   # What a phase check knows besides the step (`asks_for?/3`): the callees
   # the run finds its Call steps among (`CallTargets.find/3`'s `callees`),

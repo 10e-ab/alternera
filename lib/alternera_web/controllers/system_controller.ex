@@ -538,7 +538,7 @@ defmodule AlterneraWeb.SystemController do
   # so a field that becomes gated there is gated here without a second list to
   # keep in step — a hand-copied list once let the per-table retention fields
   # through. Only a NON-default value is dropped: reverting to the free-tier
-  # default (rate_limit_enabled: false, protocol_bridging: :any, …) must stay
+  # default (rate_limit_enabled: false, …) must stay
   # possible after a licence lapse. The streaming-bridge fields
   # (streaming_bridge_*, bridge_refusal_action) are not licensed and pass through.
   defp strip_licensed_fields(params) do

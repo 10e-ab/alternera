@@ -49,7 +49,6 @@ defmodule Alternera.Plugins.Respond do
     name: "Respond",
     description:
       "Answers the exchange with a status, headers and a body. In Before: answers early, the upstream is not contacted. In the Implementation's own steps: the response the pipeline makes. In After: replaces the response that came back. In a catch or On error: answers the error.",
-    feature: nil,
     directional: true,
     any_phase: true,
     exchange: true

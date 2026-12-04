@@ -1,17 +1,13 @@
-defmodule AlterneraWeb.VariablesFeatureGateTest do
+defmodule AlterneraWeb.VariablesAccessTest do
   @moduledoc """
-  Verifies the :variables licensing feature gates UI navigation, tab content,
-  and Ash policy authorization end-to-end.
-
-  The :features overrides are scoped to the test process (and the LiveView it
-  spawns) via `Licensing.put_test_override/2`, so this stays `async: true`.
+  Variables end-to-end: the tenant page's Variables entry, and who may read
+  and write them through Ash and the MCP tools.
   """
 
   use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
-  alias Alternera.Licensing
   alias Alternera.Testing.Variable
   require Ash.Query
 
@@ -29,32 +25,7 @@ defmodule AlterneraWeb.VariablesFeatureGateTest do
     {:ok, user: user, tenant: tenant}
   end
 
-  describe "with :variables feature disabled" do
-    setup do
-      Licensing.put_test_override(:features, %{variables: false})
-    end
-
-    test "Ash Variable read filters all results for unauthorized actor", %{
-      tenant: tenant,
-      user: user
-    } do
-      {:ok, _var} = create_variable(tenant, "TEST_KEY", "x")
-
-      # Ash applies policy checks as filters on reads (returns empty rather
-      # than erroring); the user cannot see any variables when the feature
-      # is off.
-      assert {:ok, []} =
-               Variable
-               |> Ash.Query.filter(tenant_id == ^tenant.id)
-               |> Ash.read(tenant: tenant.id, actor: user)
-    end
-  end
-
-  describe "with :variables feature enabled" do
-    setup do
-      Licensing.put_test_override(:features, %{variables: true})
-    end
-
+  describe "variables" do
     test "Variables tab is visible", %{conn: conn, user: user, tenant: tenant} do
       conn = log_in_user(conn, user)
 
@@ -75,10 +46,8 @@ defmodule AlterneraWeb.VariablesFeatureGateTest do
                |> Ash.read(tenant: tenant.id, actor: user)
     end
 
-    test "non-tenant-member cannot read variables even when feature is on", %{tenant: tenant} do
-      # Verifies the feature gate's `authorize_if always()` does not bypass
-      # the role-based read policy below it. Ash AND's all policies, so the
-      # read policy's tenant-membership filter still applies and an outsider
+    test "non-tenant-member cannot read variables", %{tenant: tenant} do
+      # The read policy's tenant-membership filter applies, so an outsider
       # sees zero rows.
       unique_id = System.unique_integer([:positive])
 
@@ -97,9 +66,6 @@ defmodule AlterneraWeb.VariablesFeatureGateTest do
     end
   end
 
-  # Each test in this block is responsible for setting :variables to the
-  # required state via Licensing.put_test_override before calling Ash actions.
-  # (The override is process-scoped and dies with the test process.)
   describe "MCP actions" do
     setup %{user: user} do
       # Build an actor that satisfies ApiKeyRole — the MCP policies look up
@@ -110,70 +76,10 @@ defmodule AlterneraWeb.VariablesFeatureGateTest do
       {:ok, tenant_admin_actor: tenant_admin_actor, log_viewer_actor: log_viewer_actor}
     end
 
-    test "list_variables is forbidden when :variables feature is off", %{
+    test "list_variables succeeds for tenant_admin", %{
       tenant: tenant,
       tenant_admin_actor: actor
     } do
-      Licensing.put_test_override(:features, %{variables: false})
-
-      assert {:error, %Ash.Error.Forbidden{}} =
-               Alternera.Mcp.AdminTools
-               |> Ash.ActionInput.for_action(:list_variables, %{})
-               |> Ash.run_action(actor: actor, tenant: tenant.id)
-    end
-
-    test "get_variable is forbidden when :variables feature is off", %{
-      tenant: tenant,
-      tenant_admin_actor: actor
-    } do
-      {:ok, var} = create_variable(tenant, "TO_GET", "v")
-
-      Licensing.put_test_override(:features, %{variables: false})
-
-      assert {:error, %Ash.Error.Forbidden{}} =
-               Alternera.Mcp.AdminTools
-               |> Ash.ActionInput.for_action(:get_variable, %{variable_id: var.id})
-               |> Ash.run_action(actor: actor, tenant: tenant.id)
-    end
-
-    test "create_variable is forbidden when :variables feature is off", %{
-      tenant: tenant,
-      tenant_admin_actor: actor
-    } do
-      Licensing.put_test_override(:features, %{variables: false})
-
-      assert {:error, %Ash.Error.Forbidden{}} =
-               Alternera.Mcp.AdminTools
-               |> Ash.ActionInput.for_action(:create_variable, %{
-                 key: "BLOCKED",
-                 value: "v"
-               })
-               |> Ash.run_action(actor: actor, tenant: tenant.id)
-    end
-
-    test "update_variable is forbidden when :variables feature is off", %{
-      tenant: tenant,
-      tenant_admin_actor: actor
-    } do
-      {:ok, var} = create_variable(tenant, "TO_UPDATE", "v")
-
-      Licensing.put_test_override(:features, %{variables: false})
-
-      assert {:error, %Ash.Error.Forbidden{}} =
-               Alternera.Mcp.AdminTools
-               |> Ash.ActionInput.for_action(:update_variable, %{
-                 variable_id: var.id,
-                 value: "new"
-               })
-               |> Ash.run_action(actor: actor, tenant: tenant.id)
-    end
-
-    test "list_variables succeeds when feature is on for tenant_admin", %{
-      tenant: tenant,
-      tenant_admin_actor: actor
-    } do
-      Licensing.put_test_override(:features, %{variables: true})
-
       {:ok, _var} = create_variable(tenant, "VISIBLE", "v")
 
       assert {:ok, %{variables: [%{key: "VISIBLE"}], count: 1}} =
@@ -182,12 +88,10 @@ defmodule AlterneraWeb.VariablesFeatureGateTest do
                |> Ash.run_action(actor: actor, tenant: tenant.id)
     end
 
-    test "create_variable forbidden for log_viewer even when feature is on", %{
+    test "create_variable forbidden for log_viewer", %{
       tenant: tenant,
       log_viewer_actor: actor
     } do
-      Licensing.put_test_override(:features, %{variables: true})
-
       assert {:error, %Ash.Error.Forbidden{}} =
                Alternera.Mcp.AdminTools
                |> Ash.ActionInput.for_action(:create_variable, %{
@@ -197,13 +101,11 @@ defmodule AlterneraWeb.VariablesFeatureGateTest do
                |> Ash.run_action(actor: actor, tenant: tenant.id)
     end
 
-    test "update_variable forbidden for log_viewer even when feature is on", %{
+    test "update_variable forbidden for log_viewer", %{
       tenant: tenant,
       log_viewer_actor: actor
     } do
       {:ok, var} = create_variable(tenant, "VIEWER_NO_UPDATE", "v")
-
-      Licensing.put_test_override(:features, %{variables: true})
 
       assert {:error, %Ash.Error.Forbidden{}} =
                Alternera.Mcp.AdminTools
@@ -214,13 +116,11 @@ defmodule AlterneraWeb.VariablesFeatureGateTest do
                |> Ash.run_action(actor: actor, tenant: tenant.id)
     end
 
-    test "delete_variable forbidden for log_viewer even when feature is on", %{
+    test "delete_variable forbidden for log_viewer", %{
       tenant: tenant,
       log_viewer_actor: actor
     } do
       {:ok, var} = create_variable(tenant, "VIEWER_NO_DELETE", "v")
-
-      Licensing.put_test_override(:features, %{variables: true})
 
       assert {:error, %Ash.Error.Forbidden{}} =
                Alternera.Mcp.AdminTools
@@ -228,13 +128,11 @@ defmodule AlterneraWeb.VariablesFeatureGateTest do
                |> Ash.run_action(actor: actor, tenant: tenant.id)
     end
 
-    test "get_variable succeeds when feature is on for tenant_admin", %{
+    test "get_variable succeeds for tenant_admin", %{
       tenant: tenant,
       tenant_admin_actor: actor
     } do
       {:ok, var} = create_variable(tenant, "GETTABLE", "v")
-
-      Licensing.put_test_override(:features, %{variables: true})
 
       assert {:ok, %{key: "GETTABLE"}} =
                Alternera.Mcp.AdminTools
@@ -242,12 +140,10 @@ defmodule AlterneraWeb.VariablesFeatureGateTest do
                |> Ash.run_action(actor: actor, tenant: tenant.id)
     end
 
-    test "create_variable succeeds when feature is on for tenant_admin", %{
+    test "create_variable succeeds for tenant_admin", %{
       tenant: tenant,
       tenant_admin_actor: actor
     } do
-      Licensing.put_test_override(:features, %{variables: true})
-
       assert {:ok, %{key: "NEW_VAR", value: "v"}} =
                Alternera.Mcp.AdminTools
                |> Ash.ActionInput.for_action(:create_variable, %{
@@ -258,13 +154,11 @@ defmodule AlterneraWeb.VariablesFeatureGateTest do
                |> Ash.run_action(actor: actor, tenant: tenant.id)
     end
 
-    test "update_variable succeeds when feature is on for tenant_admin", %{
+    test "update_variable succeeds for tenant_admin", %{
       tenant: tenant,
       tenant_admin_actor: actor
     } do
       {:ok, var} = create_variable(tenant, "BEFORE_UPDATE", "old")
-
-      Licensing.put_test_override(:features, %{variables: true})
 
       assert {:ok, %{value: "new"}} =
                Alternera.Mcp.AdminTools
@@ -275,13 +169,11 @@ defmodule AlterneraWeb.VariablesFeatureGateTest do
                |> Ash.run_action(actor: actor, tenant: tenant.id)
     end
 
-    test "delete_variable succeeds when feature is on for tenant_admin", %{
+    test "delete_variable succeeds for tenant_admin", %{
       tenant: tenant,
       tenant_admin_actor: actor
     } do
       {:ok, var} = create_variable(tenant, "BEFORE_DELETE", "v")
-
-      Licensing.put_test_override(:features, %{variables: true})
 
       assert {:ok, %{deleted: true}} =
                Alternera.Mcp.AdminTools

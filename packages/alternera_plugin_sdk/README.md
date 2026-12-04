@@ -14,3 +14,9 @@ What the SDK needs from the application it runs in comes through
 The tests live in the proxy's `test/` tree for now, since they run plugins
 through the pipelines. `test/alternera/plugin/sdk_dependencies_test.exs`
 holds the rule that this package calls nothing of the proxy.
+
+## Licence
+
+Licensed under the Apache License, Version 2.0 (`LICENSE`, `NOTICE`).
+Alternera itself, the proxy this package plugs into, is under the Elastic
+License 2.0.

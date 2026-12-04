@@ -4,8 +4,8 @@ defmodule Alternera.Resource.Test.Host do
 
   An actor is a map: `%{system: true}` for the system, or
   `%{id: uuid, roles: %{tenant_id => role}}`, where any role may read and
-  `:tenant_admin` may write. The licence is on unless a test turns it off with
-  `put_licensed(false)`; the setting is per process (and the processes it
+  `:tenant_admin` may write. Resources are available unless a test turns them
+  off with `put_available(false)`; the setting is per process (and the processes it
   starts, through `$callers`), so async tests do not see each other's.
   `changed/3` sends `{:resource_changed, tenant_id, name, key}` to the
   calling process, so a test can `assert_received` it.
@@ -13,12 +13,12 @@ defmodule Alternera.Resource.Test.Host do
 
   @behaviour Alternera.Resource.Host
 
-  @licensed_key {__MODULE__, :licensed}
+  @available_key {__MODULE__, :available}
 
-  @doc "Turns the licence on or off for the calling process and its callees."
-  @spec put_licensed(boolean()) :: :ok
-  def put_licensed(licensed) when is_boolean(licensed) do
-    Process.put(@licensed_key, licensed)
+  @doc "Makes resources available or not for the calling process and its callees."
+  @spec put_available(boolean()) :: :ok
+  def put_available(available) when is_boolean(available) do
+    Process.put(@available_key, available)
     :ok
   end
 
@@ -33,7 +33,7 @@ defmodule Alternera.Resource.Test.Host do
   def system_actor?(_actor), do: false
 
   @impl true
-  def licensed? do
+  def available? do
     [self() | Process.get(:"$callers", [])]
     |> Enum.map(&lookup/1)
     |> Enum.find(true, &is_boolean/1)
@@ -61,11 +61,11 @@ defmodule Alternera.Resource.Test.Host do
   def actor_id(%{id: id}) when is_binary(id), do: id
   def actor_id(_actor), do: nil
 
-  defp lookup(pid) when pid == self(), do: Process.get(@licensed_key)
+  defp lookup(pid) when pid == self(), do: Process.get(@available_key)
 
   defp lookup(pid) when is_pid(pid) do
     case Process.info(pid, :dictionary) do
-      {:dictionary, dict} -> with {_, value} <- List.keyfind(dict, @licensed_key, 0), do: value
+      {:dictionary, dict} -> with {_, value} <- List.keyfind(dict, @available_key, 0), do: value
       nil -> nil
     end
   end

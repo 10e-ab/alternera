@@ -25,11 +25,6 @@ implementation:
   - type: continue
 ```
 
-The plugin is gated by the `auth_profiles` feature: without it **Add
-step...** does not offer it, and a stored Authorize step is kept but
-never applied (see
-[Steps whose plugin is not available](pipelines.md#steps-whose-plugin-is-not-available)).
-
 ## Which token it sends
 
 With an enabled profile for `api.example.com`, a client's

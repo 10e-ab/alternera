@@ -43,8 +43,7 @@ defmodule Alternera.Plugins.Camel do
     docs: "../../../docs/camel.md",
     guide: "../../../docs/guide.md",
     description:
-      "Calls an Apache Camel route on a Camel plugin host the proxy runs, with named inputs, and writes its JSON answer where its To rows say. It reaches outside the proxy: in the editor's preview it sends nothing until you play it.",
-    feature: nil
+      "Calls an Apache Camel route on a Camel plugin host the proxy runs, with named inputs, and writes its JSON answer where its To rows say. It reaches outside the proxy: in the editor's preview it sends nothing until you play it."
 
   @behaviour Alternera.Plugin.Provisional.Analysis
   @behaviour Alternera.Plugin.Provisional.Editing

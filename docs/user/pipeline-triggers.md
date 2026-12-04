@@ -3,7 +3,6 @@ title: Pipeline triggers
 section: Traffic control
 order: 12
 summary: Run a pipeline on its own, on a schedule (a cron expression, an interval, or continuously) or once for each message a source delivers, with each run recorded as an exchange.
-licensed: pipeline_triggers
 verified: "0.1.0"
 ---
 
@@ -61,7 +60,7 @@ pipeline's name opens it in the Workbench. The timing's badge names the
 mode, in one colour for schedules and another for source triggers. A
 change between the schedule modes keeps the counts. An enabled cron
 trigger also shows its
-next run, where triggers are licensed. Every time on the tab, the next
+next run. Every time on the tab, the next
 run and the time of each past run, is in your own time zone (set in your
 user settings), whatever zone the trigger's cron is read in; the
 **Last run** and **When** headings name that zone. A
@@ -99,8 +98,8 @@ A pipeline's flow lists the triggers that run it under its Pipeline
 sheet, each with its timing, whether it is on, its last run and, for an
 enabled cron trigger, its next run in your time zone; a name
 opens the trigger in the Workbench. **Schedule** and **Source** open a
-new trigger of that kind with the pipeline already picked. The list is shown where
-triggers are licensed, or where the pipeline has some.
+new trigger of that kind with the pipeline already picked. The list is
+shown for every saved pipeline.
 
 ## Editing a trigger
 

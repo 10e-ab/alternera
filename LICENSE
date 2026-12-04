@@ -4,6 +4,10 @@ Alternera is licensed under the Elastic License 2.0, reproduced in full
 below. The licensor is 10:e AB. Commercial licences that lift the limitations
 are available from the licensor.
 
+A directory under packages/ that holds a LICENSE file of its own is licensed
+under that file instead (the Apache License, Version 2.0), not under the
+Elastic License 2.0.
+
 --------------------------------------------------------------------------------
 
 Elastic License 2.0

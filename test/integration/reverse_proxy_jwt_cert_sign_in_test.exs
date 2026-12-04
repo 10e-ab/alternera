@@ -8,7 +8,7 @@ defmodule Alternera.Integration.ReverseProxyJwtCertSignInTest do
   `ReverseProxySignInTest`; the HTTP/2 door's twins in `ReverseProxyH2Test`.
   """
 
-  # async: false — shared reverse listeners, the global :features env and named sign-in caches.
+  # async: false — shared reverse listeners and named sign-in caches.
   use Alternera.DataCase, async: false
 
   @moduletag :integration
@@ -31,7 +31,6 @@ defmodule Alternera.Integration.ReverseProxyJwtCertSignInTest do
   alias Alternera.TrafficRepo
 
   setup do
-    put_client_auth_feature()
     Stub.install()
 
     on_exit(fn ->
@@ -480,20 +479,6 @@ defmodule Alternera.Integration.ReverseProxyJwtCertSignInTest do
       |> X509.Certificate.new(subject, ca.cert, ca.key)
 
     %{key: key, der: X509.Certificate.to_der(cert), pem: X509.Certificate.to_pem(cert)}
-  end
-
-  defp put_client_auth_feature do
-    original = Application.fetch_env(:alternera, :features)
-
-    on_exit(fn ->
-      case original do
-        {:ok, value} -> Application.put_env(:alternera, :features, value)
-        :error -> Application.delete_env(:alternera, :features)
-      end
-    end)
-
-    features = Map.new(Application.get_env(:alternera, :features, %{}))
-    Application.put_env(:alternera, :features, Map.put(features, :client_auth, true))
   end
 
   defp exchange_rows(tenant_id, url_fragment, cols) do

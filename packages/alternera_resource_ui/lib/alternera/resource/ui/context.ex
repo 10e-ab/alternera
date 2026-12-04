@@ -9,7 +9,7 @@ defmodule Alternera.Resource.UI.Context do
       proxy's user, an API key's owner, or a test's stand-in.
     * `can_write?`: whether the viewer may change records here. It hides
       write controls; the resource's policies still decide at the write.
-    * `licensed?`: whether the licence covers resources now. The host
+    * `available?`: whether the host serves resources now. The host
       mounts nothing without it, so a component sees `true`.
     * `package_id`: the package the component belongs to.
     * `resource`: `%{name, module, label, lookup_key}` of the resource the
@@ -39,7 +39,7 @@ defmodule Alternera.Resource.UI.Context do
     :path,
     :key,
     can_write?: false,
-    licensed?: true,
+    available?: true,
     place: :page
   ]
 
@@ -59,7 +59,7 @@ defmodule Alternera.Resource.UI.Context do
           path: String.t() | nil,
           key: term(),
           can_write?: boolean(),
-          licensed?: boolean(),
+          available?: boolean(),
           place: :page | :workbench | :test
         }
 
@@ -75,7 +75,7 @@ defmodule Alternera.Resource.UI.Context do
       :path,
       :key,
       :can_write?,
-      :licensed?,
+      :available?,
       :place
     ]
 

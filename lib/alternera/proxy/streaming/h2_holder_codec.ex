@@ -5020,7 +5020,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
 
   # A matched pipeline's configuration directive for this stream, out of
   # the metadata stashed at dispatch (`%{}` unless a Configuration step
-  # sets one and the plugin is licensed — `Runner.merge_directives/1`). Consulted where the
+  # sets one — `Runner.merge_directives/1`). Consulted where the
   # tenant setting it replaces is read: the request-body floor, the bridge
   # translator's idle guard, and the bridge-or-holder decision.
   defp stream_override(state, sid, key), do: entry_override(pending_meta_for(state, sid), key)

@@ -31,7 +31,6 @@ defmodule Alternera.Plugins.Return do
     name: "Return",
     description:
       "Ends a called pipeline's flow: its value (a template, or a place it reads) is the result of the Call step that ran the pipeline. Outside a call it ends the current side's steps.",
-    feature: nil,
     any_phase: true,
     exchange: true
 

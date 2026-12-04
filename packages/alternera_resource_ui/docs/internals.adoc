@@ -42,7 +42,7 @@ contract kit's `resource_ui_contract` asserts there are none.
 
 Every component gets `ctx`, an `Alternera.Resource.UI.Context`
 (`tenant_id`, `actor`, `package_id`, `resource`, `timezone`, `path`, `key`,
-`can_write?`, `licensed?`, `place`). The host builds it from its session.
+`can_write?`, `available?`, `place`). The host builds it from its session.
 `UI.opts/1` is `[tenant:, actor:]`; `UI.system_opts/1` puts
 `%{system: true}` in the actor's place.
 

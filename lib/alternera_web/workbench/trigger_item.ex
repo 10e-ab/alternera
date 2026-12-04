@@ -65,7 +65,6 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
 
   alias Alternera.Accounts.ProxyUser
   alias Alternera.ErrorMessage
-  alias Alternera.Licensing
   alias Alternera.Pipelines.BodySteps
   alias Alternera.Pipelines.CallTargets
   alias Alternera.Pipelines.Declarations
@@ -405,7 +404,6 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
       errors: %{},
       error: nil,
       close_warning: false,
-      licensed: Licensing.feature_enabled?(:pipeline_triggers),
       sources: Source.available(),
       source_view: nil,
       for_pipeline: for_pipeline,
@@ -471,23 +469,21 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
 
   # The picked source's settings and standing, read again only when the
   # picked source changes rather than on every render: `:none` (none
-  # picked), `:ok`, `:unlicensed` (installed, but this installation may not
-  # use it) or `:missing` (no installed plugin offers it).
+  # picked), `:ok` or `:missing` (no installed plugin offers it).
   defp refresh_source(%{source_view: %{id: id}, form: %{"source" => id}} = state), do: state
 
   defp refresh_source(%{form: form} = state) do
     id = form["source"]
-    %{state | source_view: source_view(id, state.sources)}
+    %{state | source_view: source_view(id)}
   end
 
-  defp source_view(id, _sources) when id in [nil, ""],
+  defp source_view(id) when id in [nil, ""],
     do: %{id: id, name: nil, fields: [], status: :none}
 
-  defp source_view(id, sources) do
+  defp source_view(id) do
     case Source.schema(id) do
       {:ok, fields} ->
-        status = if List.keymember?(sources, id, 0), do: :ok, else: :unlicensed
-        %{id: id, name: Source.name(id), fields: fields, status: status}
+        %{id: id, name: Source.name(id), fields: fields, status: :ok}
 
       {:error, _message} ->
         %{id: id, name: Source.name(id), fields: [], status: :missing}
@@ -1283,16 +1279,6 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
           <.help_link topic={:pipeline_trigger_editor} />
         </div>
 
-        <.callout
-          :if={not @state.licensed}
-          id={@dom_prefix <> "unlicensed"}
-          kind={:info}
-          size={:sm}
-          class="mt-4"
-        >
-          The trigger is saved, but it runs only where the pipeline triggers feature is licensed.
-        </.callout>
-
         <.callout :if={@state.error} id={@dom_prefix <> "error"} kind={:error} size={:sm} class="mt-4">
           {@state.error}
         </.callout>
@@ -1596,14 +1582,6 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
             >
               No installed plugin offers the source {@form["source"]}. Its settings are kept as they were saved.
             </.callout>
-            <.callout
-              :if={@source_problem == :unlicensed}
-              id={@dom_prefix <> "source-unlicensed"}
-              kind={:warning}
-              size={:sm}
-            >
-              This installation's licensing does not cover {@source_view.name}, so it is not offered for new triggers. Its settings can still be changed.
-            </.callout>
             <p
               :if={@source_options == []}
               id={@dom_prefix <> "source-none"}
@@ -1802,8 +1780,8 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
     """
   end
 
-  # The sources the picker offers; a saved one it would not offer (not
-  # licensed, or no longer installed) stays listed under its name, so the
+  # The sources the picker offers; a saved one it would not offer (no
+  # longer installed) stays listed under its name, so the
   # form shows it.
   defp source_options(%{sources: sources, source_view: view}) do
     if view.status in [:none, :ok],
@@ -1811,11 +1789,11 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
       else: sources ++ [{view.id, view.name}]
   end
 
-  # What is wrong with the picked source, in Source mode: nil, `:missing`
-  # or `:unlicensed` (`refresh_source/1`).
+  # What is wrong with the picked source, in Source mode: nil or `:missing`
+  # (`refresh_source/1`).
   defp source_problem(state) do
-    if form_mode(state) == :source and state.source_view.status in [:missing, :unlicensed],
-      do: state.source_view.status
+    if form_mode(state) == :source and state.source_view.status == :missing,
+      do: :missing
   end
 
   attr :id, :string, required: true

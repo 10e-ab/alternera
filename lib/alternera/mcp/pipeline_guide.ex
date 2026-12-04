@@ -302,8 +302,6 @@ defmodule Alternera.Mcp.PipelineGuide do
     tenant's redaction, even while it is off, body patterns per side;
     they are combined across matched steps, every other key is
     first-wins.
-    On an installation without its licence feature a new or changed
-    configuration step is refused, and stored ones are not applied.
     """,
     "authorize" => """
     settings: none. Sets the request's Authorization header to the token of
@@ -317,8 +315,6 @@ defmodule Alternera.Mcp.PipelineGuide do
     the proxy, e.g. a forward-side pipeline on an API host; it runs before
     the upstream answers, so it cannot renew a token on a 401: a request
     step with "authorize": true can.
-    On an installation without the auth_profiles licence feature a new or
-    changed authorize step is refused, and stored ones are not applied.
     """,
     "assert_caller" => """
     settings: {"audience": "<what the upstream calls itself>" (required),
@@ -332,8 +328,6 @@ defmodule Alternera.Mcp.PipelineGuide do
     same name the client sent is removed; the header written is redacted in
     the recording. An anonymous caller fails with unauthenticated (401), or
     goes on without the header with "anonymous": "skip".
-    On an installation without the client_auth licence feature a new or
-    changed assert_caller step is refused, and stored ones are not applied.
     """,
     "respond" => """
     settings: {"status": 200 or "${error.status}", "headers": [{"name": ..., "value": ...}],
@@ -517,7 +511,8 @@ defmodule Alternera.Mcp.PipelineGuide do
     default when "default" is set (null writes nothing), else fails with
     resource_not_found, which a try catches by name; other failures fail
     with resource_error. A save refuses a resource not in this build or one
-    without a lookup key. Licensing gate: resources. Example
+    without a lookup key; without resources in the licence the step fails
+    with resource_error at run time. Example
     {"resource": "finance.vat_code", "key": "${var.vat_code}", "target":
     {"in": "vars", "name": "vat"}}, then ${var.vat.rate}.
     """,
@@ -1485,14 +1480,13 @@ defmodule Alternera.Mcp.PipelineGuide do
     proxy user in one of the groups, or named. Anyone else, an anonymous
     caller too, is answered 403 with error type "forbidden" before any of
     its steps runs; no On error or catch sees it, and no lower-priority
-    pipeline runs instead. Both empty (default): anyone. Setting them needs
-    the client_auth licence. A condition picks a pipeline; an access block
+    pipeline runs instead. Both empty (default): anyone. A condition picks a pipeline; an access block
     refuses, so use it where a miss must not reach another pipeline.
 
     #### Tenant variables
     A template may name the tenant's variables: {{NAME}} a plain one,
     {{secret.NAME}} a secret one (each checked against the variable's
-    kind; the variables licence feature is needed to save a new one).
+    kind).
     A plain one resolves when the step runs, never in the stored
     pipeline. A secret one stays a reference through every step, stamped
     with the exchange's token: the value goes in only as the proxy
@@ -1822,7 +1816,7 @@ defmodule Alternera.Mcp.PipelineGuide do
       dismiss_pipeline_test_update settles it.
     - pipeline_test_history and get_pipeline_test_run read the stored
       results; set_pipeline_test_schedule runs a pipeline's or a tree
-      node's tests on a cron, where scheduled_pipeline_tests is licensed.
+      node's tests on a cron.
     """
   end
 
@@ -1845,8 +1839,6 @@ defmodule Alternera.Mcp.PipelineGuide do
         do: " It stops itself at its timeout and its on_error policy applies.",
         else: ""
 
-    gate = if meta.feature, do: " Licence-gated (#{meta.feature}).", else: ""
-
     keys =
       plugin
       |> Catalogue.settings_fields(meta)
@@ -1857,7 +1849,7 @@ defmodule Alternera.Mcp.PipelineGuide do
     keys = if keys == "", do: "none", else: keys
     notes = @plugin_notes |> Map.get(meta.id, "") |> indent()
 
-    "- #{meta.id}: #{meta.description} Stands on: #{sides}.#{stop}#{gate}\n" <>
+    "- #{meta.id}: #{meta.description} Stands on: #{sides}.#{stop}\n" <>
       "  settings keys: #{keys}\n" <> notes
   end
 

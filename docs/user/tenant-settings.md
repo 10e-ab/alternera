@@ -79,15 +79,15 @@ phone they are a drop-down above the content. Each has a
 | Proxy | [Privacy](app:/tenants/{tenant}?tenants_tab=privacy) | `privacy` | always |
 | Proxy | [Rate limits](app:/tenants/{tenant}?tenants_tab=rate_limits) | `rate_limits` | `rate_limiting`, or stored limits after a lapse |
 | Proxy | [Proxy users](app:/tenants/{tenant}?tenants_tab=proxy) | `proxy` | always |
-| Reverse proxy | [Sites](app:/tenants/{tenant}?tenants_tab=reverse_sites) | `reverse_sites` | `reverse_proxy` |
-| Reverse proxy | [Caller sign-in](app:/tenants/{tenant}?tenants_tab=caller_sign_in) | `caller_sign_in` | `reverse_proxy` |
-| Reverse proxy | [Usage plans](app:/tenants/{tenant}?tenants_tab=usage_plans) | `usage_plans` | `reverse_proxy` |
+| Reverse proxy | [Sites](app:/tenants/{tenant}?tenants_tab=reverse_sites) | `reverse_sites` | always |
+| Reverse proxy | [Caller sign-in](app:/tenants/{tenant}?tenants_tab=caller_sign_in) | `caller_sign_in` | always |
+| Reverse proxy | [Usage plans](app:/tenants/{tenant}?tenants_tab=usage_plans) | `usage_plans` | always |
 | Certificates | [Domain](app:/tenants/{tenant}?tenants_tab=certificates) | `certificates` | always |
 | Certificates | [Upstream client](app:/tenants/{tenant}?tenants_tab=client_certificates) | `client_certificates` | always |
 | Certificates | [Verification](app:/tenants/{tenant}?tenants_tab=ssl_verification) | `ssl_verification` | always |
 | Testing | [Auto-mock and staleness](app:/tenants/{tenant}?tenants_tab=automock) | `automock` | always |
-| Testing | [Variables](app:/tenants/{tenant}?tenants_tab=variables) | `variables` | `variables` |
-| Testing | [Authorization](app:/tenants/{tenant}?tenants_tab=authorization) | `authorization` | `auth_profiles` |
+| Testing | [Variables](app:/tenants/{tenant}?tenants_tab=variables) | `variables` | always |
+| Testing | [Authorization](app:/tenants/{tenant}?tenants_tab=authorization) | `authorization` | always |
 | Operations | [Storage](app:/tenants/{tenant}?tenants_tab=storage) | `storage` | always |
 | Operations | [Performance](app:/tenants/{tenant}?tenants_tab=performance) | `performance` | always |
 | Operations | [Notifications](app:/tenants/{tenant}?tenants_tab=notifications) | `notifications` | always |
@@ -103,8 +103,7 @@ tab held: `settings` (once **Configuration**) opens **Settings**, and
 `reverse_sites` opens **Sites**. A link to the Assistant page's former
 sub-tabs (`tenants_tab=assistant&assistant_tab=conventions`) opens the
 Assistant group's page of that name. Without its gate, the id of an entry
-shown only with `reverse_proxy`, `variables`, `auth_profiles`,
-`rate_limiting` or the assistant leads to **Overview**, whatever rows
+shown only with `rate_limiting` or the assistant leads to **Overview**, whatever rows
 the tenant still holds; the rows are kept. The id of another gated
 entry without its gate shows an empty page, and an unknown id shows
 "Unknown tab".
@@ -174,17 +173,14 @@ On a licensable installation the installation's
 [**Overview**](#overview), below the **Basic information** card, editable
 only by a super admin and read-only for everyone else.
 
-Five sets of fields are gated by licensing: the rate limits
-(`rate_limiting`), the protocol bridging policy and its explicit bridge
-list (`protocol_bridging`), per-table retention with the partition
+Four sets of fields are gated by licensing: the rate limits
+(`rate_limiting`), per-table retention with the partition
 interval and cleanup cadence (`advanced_retention`), the staleness
 knobs (`advanced_staleness`) and **Allow filtering on masked data**
 (`masking_access`, see [Masking](#masking)). The **Rate limits** page
 is not in the navigation without its feature unless the tenant still
 stores a limit; the other gated fields are hidden or disabled inside
 their card.
-One more gate is a validation rather than a field gate: turning
-`reverse_proxy_enabled` on needs `reverse_proxy`.
 
 The gate only refuses a change that moves a field *away from* its
 default, so after a licence lapse a write that puts a field back to its
@@ -192,18 +188,13 @@ default still goes through and a downgraded tenant is never locked into
 settings it can no longer edit. What a lapse does to the values
 already stored differs: per-table retention, the cleanup cadence and
 the partition interval stop applying until the feature is back, while
-stored rate limits and a stored bridging policy stay in force. For as
-long as one of them is stored the page shows it read-only with a notice:
-the **Rate limits** page lists the stored limits instead of fields,
-with **Reset to defaults**, which turns rate limiting off, removes every
-limit and clears the persisted-counter flags; the protocol card shows
-the stored policy on the **Resilience** card with **Reset bridging
-policy**, which allows all
-bridging again and empties the explicit bridge list. Both ask for
-confirmation, neither value can be set again without the feature, and
-once everything is back at its default the page or the item is gone.
-`update_tenant_rate_limits`, `update_tenant_protocol`, the JSON:API and
-an import do the same. In `update_tenant_rate_limits` a limit set to
+stored rate limits stay in force. For as long as one is stored the
+**Rate limits** page lists the stored limits read-only, with a notice,
+instead of fields, with **Reset to defaults**, which turns rate limiting
+off, removes every limit and clears the persisted-counter flags. It asks
+for confirmation, the limits cannot be set again without the feature,
+and once everything is back at its default the page is gone.
+`update_tenant_rate_limits`, the JSON:API and an import do the same. In `update_tenant_rate_limits` a limit set to
 `null` is removed and a limit the call leaves out is not changed, so
 name each stored limit. The MCP tools and the importer strip the
 gated fields that are not at their default and apply the rest, noting
@@ -598,9 +589,8 @@ Refusal Action** (an error, a 502 whether the bridging policy refuses or
 a bridge is Disabled, or, for HTTP/2 clients, an `RST_STREAM` asking
 them to retry over HTTP/1.1; HTTP/1.1 clients always get the 502). The
 **Protocol bridging** policy — allow all, same version only, upgrades
-only, or an explicit list of eight inbound → outbound pairs — appears
-only with `protocol_bridging`: bridging between HTTP/1.1 and HTTP/2
-itself is never gated, only restricting it is. Three protocol fields
+only, or an explicit list of eight inbound → outbound pairs — sits
+beside them. Three protocol fields
 are not on the page:
 `outbound_protocol_preference` (one of the triggers that engages the
 H1 → H2 bridge automatically), `inbound_protocol_preference` and
@@ -886,9 +876,7 @@ Fields: [Tree views](reference-settings.md#tree-views).
 `reverse_proxy_enabled` is the tenant-level switch of the
 [reverse proxy](reverse-proxy.md#sites), flipped on the
 [**Sites**](app:/tenants/{tenant}?tenants_tab=reverse_sites)
-page, which shows "Using n of N sites". Turning the switch on
-requires the `reverse_proxy` feature ("the reverse_proxy feature is not
-licensed for this installation"); turning it off is always allowed.
+page, which shows "Using n of N sites".
 `max_reverse_sites` (default 10) caps the tenant's sites at creation
 time — the API answers 422 "reverse site limit reached" — and has no
 field on the page: set it with `update_tenant_reverse_proxy` or the

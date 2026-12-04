@@ -9,10 +9,8 @@ defmodule Alternera.Proxy.CallerNetworksTest do
   """
   use Alternera.DataCase, async: true
 
-  alias Alternera.Accounts.ProxyUser
   alias Alternera.Accounts.ProxyUserApiKey
   alias Alternera.IpBlock
-  alias Alternera.Licensing
   alias Alternera.Proxy.Authenticator
   alias Alternera.Proxy.CallerNetworks
   alias Alternera.Proxy.ReverseSignIn
@@ -20,7 +18,6 @@ defmodule Alternera.Proxy.CallerNetworksTest do
 
   setup do
     Authenticator.start_test_instance(self())
-    set_licence(true)
     tenant = TestHelpers.create_tenant()
     site_id = Ecto.UUID.generate()
 
@@ -51,11 +48,6 @@ defmodule Alternera.Proxy.CallerNetworksTest do
        api_key_header: nil,
        client_ip: "203.0.113.9"
      }}
-  end
-
-  defp set_licence(enabled?) do
-    features = Map.new(Licensing.configured_features())
-    Licensing.put_test_override(:features, Map.put(features, :client_auth, enabled?))
   end
 
   defp set_networks!(user, networks) do
@@ -127,25 +119,6 @@ defmodule Alternera.Proxy.CallerNetworksTest do
                |> Ash.update(authorize?: false)
 
       assert Exception.message(error) =~ ~s("office" is not an IP address or CIDR block)
-    end
-
-    test "needs the client_auth licence to set, not to clear", ctx do
-      admin = TestHelpers.create_user()
-      TestHelpers.create_membership(admin, ctx.tenant, "tenant_admin")
-      user = set_networks!(ctx.user, ["10.0.0.0/8"])
-      set_licence(false)
-
-      update = fn networks ->
-        user
-        |> Ash.Changeset.for_update(:update, %{allowed_networks: networks},
-          actor: admin,
-          tenant: ctx.tenant.id
-        )
-        |> Ash.update(actor: admin, tenant: ctx.tenant.id)
-      end
-
-      assert {:error, %Ash.Error.Forbidden{}} = update.(["192.0.2.0/24"])
-      assert {:ok, %ProxyUser{allowed_networks: []}} = update.([])
     end
   end
 

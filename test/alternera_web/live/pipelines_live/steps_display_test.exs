@@ -2,8 +2,7 @@ defmodule AlterneraWeb.PipelinesLive.StepsDisplayTest do
   @moduledoc """
   The pipeline list shows each pipeline's steps by step id and plugin name,
   in order, with the plugin's one-line description (and the step's own
-  description) as the title; a stored step whose plugin is not licensed
-  says it is not applied. The expanded row shows how the pipeline is doing
+  description) as the title. The expanded row shows how the pipeline is doing
   instead (`PipelineHealthTest`); the editor shows the steps' settings.
   """
 
@@ -11,8 +10,6 @@ defmodule AlterneraWeb.PipelinesLive.StepsDisplayTest do
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
   import Alternera.PipelineFactory
-
-  alias Alternera.Licensing
 
   setup %{conn: conn} do
     tenant = create_tenant(%{name: "T#{System.unique_integer([:positive])}"})
@@ -82,19 +79,6 @@ defmodule AlterneraWeb.PipelinesLive.StepsDisplayTest do
       |> LazyHTML.attribute("title")
 
     assert "retry_policy safe, timeout_ms 3000\nSlow upstream" in titles
-  end
-
-  test "unlicensed: a Configuration step is named as not applied", %{conn: conn} do
-    Licensing.put_test_override(:features, %{configuration_plugin: false})
-
-    try do
-      {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
-
-      assert has_element?(view, "[data-pipeline-steps]", "Configuration (not licensed)")
-      assert has_element?(view, "[data-pipeline-steps]", "Rewrite")
-    after
-      Licensing.delete_test_override(:features)
-    end
   end
 
   test "a disabled step is grey and says so in the row",

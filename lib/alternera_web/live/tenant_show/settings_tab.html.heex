@@ -565,11 +565,8 @@
           </:more>
         </.setting_check>
 
-        <%!-- Protocol bridging (licensed). Licensing lapsed with a stored
-             non-default policy: it still applies on the data plane, so it is
-             shown read-only with a way back to the default. --%>
+        <%!-- Protocol bridging. --%>
         <.setting_row
-          :if={Alternera.Licensing.feature_enabled?(:protocol_bridging)}
           field={["protocol_bridging", "allowed_protocol_bridges"]}
           changed={@changed}
           label="Protocol bridging"
@@ -604,10 +601,7 @@
         </.setting_row>
 
         <.chip_group
-          :if={
-            Alternera.Licensing.feature_enabled?(:protocol_bridging) and
-              @form_data["protocol_bridging"] == "explicit"
-          }
+          :if={@form_data["protocol_bridging"] == "explicit"}
           id="tenant-settings-allowed-protocol-bridges"
           field="allowed_protocol_bridges"
           changed={@changed}
@@ -626,46 +620,6 @@
         >
           <:help>The inbound → outbound combinations allowed.</:help>
         </.chip_group>
-
-        <div :if={:protocol_bridging in @lapsed_gates} id="protocol-bridging-lapsed">
-          <span class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-            Protocol bridging
-          </span>
-          <div class="flex flex-wrap gap-1">
-            <.alternera_badge color="gray" variant="small">
-              {bridging_label(@tenant.protocol_bridging)}
-            </.alternera_badge>
-            <.alternera_badge
-              :for={
-                bridge <-
-                  (@tenant.protocol_bridging == :explicit && @tenant.allowed_protocol_bridges) ||
-                    []
-              }
-              color="gray"
-              variant="small"
-            >
-              {to_string(bridge)}
-            </.alternera_badge>
-          </div>
-          <.callout id="protocol-bridging-lapsed-notice" kind={:warning} class="mt-2">
-            <p class="text-sm">
-              Licensing no longer covers the protocol bridging policy. The stored policy still
-              applies to this tenant's traffic, and it cannot be edited here. Reset it to the
-              default (allow all bridging) to stop it applying.
-            </p>
-            <button
-              type="button"
-              id="reset-protocol-bridging"
-              phx-click="reset_gated_fields"
-              phx-target={@myself}
-              phx-value-feature="protocol_bridging"
-              data-confirm="Reset the protocol bridging policy of this tenant to its default? All bridging is allowed again and the explicit bridge list is cleared. The policy cannot be set again unless licensing covers protocol bridging."
-              class="alternera-btn alternera-btn-warning alternera-btn-sm mt-2"
-            >
-              Reset bridging policy
-            </button>
-          </.callout>
-        </div>
 
         <div class="grid grid-cols-1 gap-5 md:grid-cols-2">
           <.setting_row

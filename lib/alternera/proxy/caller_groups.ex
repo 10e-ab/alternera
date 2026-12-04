@@ -17,10 +17,6 @@ defmodule Alternera.Proxy.CallerGroups do
   node. Other nodes keep their entry until the TTL runs out, as they keep
   their authentication decisions.
 
-  Without the `client_auth` licence every caller has no groups, so a
-  `caller_group` condition matches nothing (and a negated one everything),
-  whatever is stored.
-
   A failed read is logged and gives no groups for that request; nothing is
   cached, so the next request reads again.
   """
@@ -28,7 +24,6 @@ defmodule Alternera.Proxy.CallerGroups do
   require Logger
 
   alias Alternera.Accounts.ProxyUser
-  alias Alternera.Licensing
   alias Alternera.Proxy.TtlCache
   alias Alternera.Settings.Defaults
 
@@ -40,7 +35,7 @@ defmodule Alternera.Proxy.CallerGroups do
 
   @doc """
   `request` with `auth_info.groups` set: the groups of its proxy user, `[]`
-  when it authenticated as none or the licence is off. A request whose
+  when it authenticated as none. A request whose
   `auth_info` already carries `:groups` is returned as it is.
   """
   @spec stamp(map()) :: map()
@@ -58,11 +53,9 @@ defmodule Alternera.Proxy.CallerGroups do
 
   def stamp(request), do: request
 
-  @doc "The groups of proxy user `proxy_user_id`, `[]` without the `client_auth` licence."
+  @doc "The groups of proxy user `proxy_user_id`."
   @spec groups_for(String.t()) :: [String.t()]
-  def groups_for(proxy_user_id) when is_binary(proxy_user_id) do
-    if Licensing.feature_enabled?(:client_auth), do: cached(proxy_user_id), else: []
-  end
+  def groups_for(proxy_user_id) when is_binary(proxy_user_id), do: cached(proxy_user_id)
 
   @doc "Drops the cached groups of one proxy user."
   @spec forget(String.t()) :: :ok

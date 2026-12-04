@@ -1511,7 +1511,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
 
   defp new_node(plugin_id, side, list) when is_binary(plugin_id) do
     with {:ok, plugin} <- StepKinds.fetch(plugin_id),
-         true <- StepKinds.licensed?(plugin),
          true <- plugin_offered?(plugin, side, list) do
       # A new step starts with its plugin's policy (`Step.initial_policy/1`),
       # stored as any other: go on for a Set step.
@@ -1540,15 +1539,15 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
 
   @doc """
   The plugins the picker offers on `side` at the list `list`: installed,
-  licensed, allowed there, never Continue or Upstream (`offered_pivots/2`
+  allowed there, never Continue or Upstream (`offered_pivots/2`
   offers those where they may stand), never Close (it comes with its opener),
   an opener of the rest of the exchange only where it may stand
   (`ExchangePairs.opener_place?/1`), by name.
   """
   @spec offered_plugins(String.t(), String.t()) :: [module()]
   def offered_plugins(side, list) do
-    StepKinds.available()
-    |> Enum.filter(&(StepKinds.licensed?(&1) and plugin_offered?(&1, side, list)))
+    StepKinds.all()
+    |> Enum.filter(&plugin_offered?(&1, side, list))
     |> Enum.sort_by(&StepKinds.meta(&1).name)
   end
 

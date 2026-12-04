@@ -41,15 +41,11 @@ defmodule Alternera.Proxy.AccessToken do
   the key, turning the user off or taking the site from its list stops the
   token within `client_api_key_cache_ttl_ms`, as it stops the key. The
   scopes are the token's that the user still holds.
-
-  Both need the `client_auth` licence: without it the endpoint refuses and
-  a presented token does not sign in.
   """
 
   require Logger
 
   alias Alternera.Accounts.Tenant
-  alias Alternera.Licensing
   alias Alternera.Proxy.ApiKeySignIn
   alias Alternera.Proxy.CallerAssertion
   alias Alternera.Proxy.CallerNetworks
@@ -93,8 +89,7 @@ defmodule Alternera.Proxy.AccessToken do
           {:ok, %{access_token: String.t(), expires_in: pos_integer(), scope: String.t() | nil}}
           | refusal()
   def issue(tenant_id, params, client_ip \\ nil) do
-    with :ok <- licensed(),
-         {:ok, client} <- client(tenant_id, params),
+    with {:ok, client} <- client(tenant_id, params),
          :ok <- uses_keys(client),
          :ok <- within_networks(client, client_ip),
          {:ok, scopes} <- granted_scopes(client, params["scope"]),
@@ -103,12 +98,6 @@ defmodule Alternera.Proxy.AccessToken do
          {:ok, token} <- sign(tenant_id, client, audience, scopes, lifetime_s) do
       {:ok, %{access_token: token, expires_in: lifetime_s, scope: scope_value(scopes)}}
     end
-  end
-
-  defp licensed do
-    if Licensing.feature_enabled?(:client_auth),
-      do: :ok,
-      else: {:error, "unauthorized_client", "the token endpoint needs the client auth licence"}
   end
 
   defp client(_tenant_id, %{"client_id" => id, "client_secret" => secret})
@@ -284,8 +273,8 @@ defmodule Alternera.Proxy.AccessToken do
   The answer for the bearer `token` at `reverse` (`site_id`) of tenant
   `tenant_id`: `:absent` when it is no JWT of the tenant's issuer,
   `{:ok, identity}`, `{:error, detail}` when it does not sign in, or
-  `{:unavailable, detail}` when the proxy could not check it (the licence
-  has lapsed, the tenant's key set or the token's key could not be read).
+  `{:unavailable, detail}` when the proxy could not check it (the tenant's
+  key set or the token's key could not be read).
   """
   @spec check(map(), String.t() | nil, String.t()) ::
           :absent | {:ok, identity()} | {:error, String.t()} | {:unavailable, String.t()}
@@ -303,8 +292,7 @@ defmodule Alternera.Proxy.AccessToken do
   end
 
   defp verify(reverse, header, token, tenant_id) do
-    with :ok <- check_licensed(),
-         :ok <- check_typ(header["typ"]),
+    with :ok <- check_typ(header["typ"]),
          :ok <- check_alg(header["alg"]),
          {:ok, claims} <- verify_signature(tenant_id, header["kid"], token),
          :ok <- JwtSignIn.check_time(claims),
@@ -320,12 +308,6 @@ defmodule Alternera.Proxy.AccessToken do
          scopes: Enum.filter(JwtSignIn.scopes(claims["scope"]), &(&1 in client.token_scopes))
        }}
     end
-  end
-
-  defp check_licensed do
-    if Licensing.feature_enabled?(:client_auth),
-      do: :ok,
-      else: {:unavailable, "needs the client auth licence"}
   end
 
   defp check_typ(typ) when is_binary(typ) do

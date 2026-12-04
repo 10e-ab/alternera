@@ -110,8 +110,7 @@ defmodule Alternera.Pipelines.Catalogue do
   @doc """
   Every installed plugin and pipeline construct (`StepKinds.all/0`), in
   display order: its id,
-  name, description, licence `feature` (nil when it has none), whether
-  this installation may use it (`licensed`), the `sides` it may stand on
+  name, description, the `sides` it may stand on
   (`request`, `response`, `on_error`; `pivot` for Continue and Upstream),
   whether a timeout stops it (`stoppable`; otherwise a late result is
   discarded), whether some of its steps can stream a body unheld
@@ -134,8 +133,6 @@ defmodule Alternera.Pipelines.Catalogue do
       id: meta.id,
       name: meta.name,
       description: meta.description,
-      feature: if(meta.feature, do: Atom.to_string(meta.feature)),
-      licensed: StepKinds.licensed?(plugin),
       sides: Enum.map(plugin.sides(), &Atom.to_string/1),
       stoppable: stoppable?(plugin),
       side_effect: side_effect?(plugin),
@@ -156,8 +153,7 @@ defmodule Alternera.Pipelines.Catalogue do
   (`built_in` for the ones the proxy ships, a construct included, `configured` for one installed from the `:plugins`
   application key, `experimental` for one installed only while
   `:experimental_plugins` is set), the OTP application and version it
-  comes from, its licence `feature` (nil when it has none) and whether
-  this installation may use it (`licensed`). `plugins/0` has the settings,
+  comes from. `plugins/0` has the settings,
   phases and outputs.
   """
   @spec installed() :: [map()]
@@ -173,9 +169,7 @@ defmodule Alternera.Pipelines.Catalogue do
       description: meta.description,
       source: Atom.to_string(StepKinds.source(plugin)),
       app: if(app, do: Atom.to_string(app)),
-      version: app_version(app),
-      feature: if(meta.feature, do: Atom.to_string(meta.feature)),
-      licensed: StepKinds.licensed?(plugin)
+      version: app_version(app)
     }
   end
 
@@ -265,8 +259,6 @@ defmodule Alternera.Pipelines.Catalogue do
     |> maybe_update(:secrecy, &Atom.to_string/1)
     |> maybe_update(:range, fn {min, max} -> %{min: min, max: max} end)
     |> maybe_update(:item, &item/1)
-    # A licence feature that gates this field alone; `configurable: :only`.
-    |> maybe_update(:feature, &Atom.to_string/1)
     # A field that holds a JSON Schema (`one`) or names to them (`by_key`).
     |> maybe_update(:json_schema, &Atom.to_string/1)
     # A field that names an API definition: `true` (checked against it)

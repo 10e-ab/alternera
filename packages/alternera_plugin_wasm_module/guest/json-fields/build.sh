@@ -10,6 +10,8 @@
 # Pinned to Rust 1.100.0 with the wasm32-wasip1 target (rustup target add
 # wasm32-wasip1); any other version is refused, so the same sources give
 # the same module. The crates come from Cargo.lock (--locked).
+# After a Cargo.lock change, run scripts/rust_third_party_notices.py and
+# commit priv/examples/THIRD_PARTY_NOTICES.txt with it.
 #
 # Byte-identical builds, on any machine and from any checkout: cargo
 # derives each local crate's symbol hashes from its absolute path, which

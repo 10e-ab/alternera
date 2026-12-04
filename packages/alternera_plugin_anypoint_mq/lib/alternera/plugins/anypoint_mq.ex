@@ -82,7 +82,6 @@ defmodule Alternera.Plugins.AnypointMq do
     name: "Anypoint MQ",
     description:
       "Publishes a message to an Anypoint MQ queue or exchange, consumes messages from a queue with a long poll, or acknowledges or releases one. A source trigger can read a queue itself, its pipeline run once per message; a continuous trigger can run a pipeline that consumes with this step. The calls go out as a proxy user with the token of the tenant's auth profile for the broker.",
-    feature: nil,
     directional: true,
     stoppable: true,
     run_in_task: true,

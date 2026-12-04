@@ -17,7 +17,6 @@ defmodule AlterneraWeb.WorkbenchReverseSiteItemTest do
 
   require Ash.Query
 
-  alias Alternera.Licensing
   alias Alternera.Proxy.ReverseSite
   alias AlterneraWeb.Workbench
   alias AlterneraWeb.Workbench.ReverseSiteItem
@@ -26,7 +25,6 @@ defmodule AlterneraWeb.WorkbenchReverseSiteItemTest do
   setup %{conn: conn} do
     set_feature_flag(:workbench_enabled, true)
     raise_module_level(WorkbenchLive, :info)
-    put_features(reverse_proxy: true)
 
     tenant = create_tenant()
 
@@ -39,12 +37,6 @@ defmodule AlterneraWeb.WorkbenchReverseSiteItemTest do
     site = create_site(tenant, %{name: "Public API"})
 
     {:ok, conn: log_in_user(conn, admin), tenant: tenant, site: site}
-  end
-
-  # Scoped to this test process and the LiveViews it spawns.
-  defp put_features(overrides) do
-    features = Map.new(Licensing.configured_features())
-    Licensing.put_test_override(:features, Enum.into(overrides, features))
   end
 
   defp create_site(tenant, attrs) do
@@ -297,24 +289,7 @@ defmodule AlterneraWeb.WorkbenchReverseSiteItemTest do
     refute has_element?(view, "#workbench-tab-0-select")
   end
 
-  test "without the client auth licence a stored sign-in shows read-only", %{
-    conn: conn,
-    tenant: tenant
-  } do
-    put_features(reverse_proxy: true, client_auth: false)
-    site = create_site(tenant, %{sign_in: :required, sign_in_methods: [:api_key]})
-    view = mount_workbench(conn, ReverseSiteItem.key(tenant.id, site.id))
-
-    assert has_element?(view, "#p0-reverse-site-sign-in-unlicensed", "Sign-in: required")
-    refute has_element?(view, "#p0-reverse-site-sign-in-open")
-  end
-
-  describe "with client authentication licensed" do
-    setup do
-      put_features(reverse_proxy: true, client_auth: true)
-      :ok
-    end
-
+  describe "sign-in" do
     test "sets sign-in and its methods", %{conn: conn, tenant: tenant, site: site} do
       view = mount_workbench(conn, ReverseSiteItem.key(tenant.id, site.id))
 

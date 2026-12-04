@@ -22,7 +22,6 @@ defmodule Alternera.Integration.ForwardProxyCallerLimitsTest do
   @moduletag timeout: 60_000
 
   setup do
-    put_client_auth_feature()
     tenant = set_tenant!(create_tenant(), %{allowed_outbound_protocols: [:http1, :https1]})
     proxy_user = create_proxy_user(tenant)
     %{port: port} = start_forward_proxy!()
@@ -97,20 +96,6 @@ defmodule Alternera.Integration.ForwardProxyCallerLimitsTest do
   end
 
   defp basic(username, password), do: "Basic " <> Base.encode64("#{username}:#{password}")
-
-  defp put_client_auth_feature do
-    original = Application.fetch_env(:alternera, :features)
-
-    on_exit(fn ->
-      case original do
-        {:ok, value} -> Application.put_env(:alternera, :features, value)
-        :error -> Application.delete_env(:alternera, :features)
-      end
-    end)
-
-    features = Map.new(Application.get_env(:alternera, :features, %{}))
-    Application.put_env(:alternera, :features, Map.put(features, :client_auth, true))
-  end
 
   defp start_counting_origin! do
     {:ok, listener} =

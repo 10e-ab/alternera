@@ -165,8 +165,7 @@ defmodule AlterneraWeb.TenantShow.SettingsTab do
   # The section only picks the post-save side effects (`"proxy"` clears the
   # tenant's connection pools when the bridging policy changes).
   @resettable_gates %{
-    "rate_limiting" => {:rate_limiting, "rate_limits"},
-    "protocol_bridging" => {:protocol_bridging, "proxy"}
+    "rate_limiting" => {:rate_limiting, "rate_limits"}
   }
 
   @impl true
@@ -848,7 +847,6 @@ defmodule AlterneraWeb.TenantShow.SettingsTab do
   end
 
   defp reset_success_message(:rate_limiting), do: "Rate limiting reset to defaults"
-  defp reset_success_message(:protocol_bridging), do: "Bridging policy reset to defaults"
 
   # The features (of the ones this tab can reset) that licensing no longer
   # covers while the tenant still stores a non-default value for them.
@@ -1204,7 +1202,7 @@ defmodule AlterneraWeb.TenantShow.SettingsTab do
   end
 
   defp build_section_update_params("proxy", params) do
-    base = %{
+    %{
       recording_mode: safe_to_existing_atom(params["recording_mode"]),
       # A form saved before the radios existed sends nothing; the attribute
       # refuses nil, so the default stands in.
@@ -1232,18 +1230,10 @@ defmodule AlterneraWeb.TenantShow.SettingsTab do
       # T112: Bridge operator controls (FR-013).
       streaming_bridge_h2_to_h1: safe_to_existing_atom(params["streaming_bridge_h2_to_h1"]),
       streaming_bridge_h1_to_h2: safe_to_existing_atom(params["streaming_bridge_h1_to_h2"]),
-      bridge_refusal_action: safe_to_existing_atom(params["bridge_refusal_action"])
+      bridge_refusal_action: safe_to_existing_atom(params["bridge_refusal_action"]),
+      protocol_bridging: safe_to_existing_atom(params["protocol_bridging"]),
+      allowed_protocol_bridges: parse_atom_list_field(params["allowed_protocol_bridges"])
     }
-
-    # Protocol bridging is a PRO feature — strip from params on Free tier
-    if Alternera.Licensing.feature_enabled?(:protocol_bridging) do
-      Map.merge(base, %{
-        protocol_bridging: safe_to_existing_atom(params["protocol_bridging"]),
-        allowed_protocol_bridges: parse_atom_list_field(params["allowed_protocol_bridges"])
-      })
-    else
-      base
-    end
   end
 
   defp build_section_update_params("file_storage", params) do
@@ -1698,11 +1688,6 @@ defmodule AlterneraWeb.TenantShow.SettingsTab do
         "#{format_integer(bytes)} bytes"
     end
   end
-
-  defp bridging_label(:same_only), do: "Same version only"
-  defp bridging_label(:upgrade_only), do: "Upgrades only"
-  defp bridging_label(:explicit), do: "Explicit list"
-  defp bridging_label(_any), do: "Allow all bridging"
 
   defp rate_kind_label("http"), do: "HTTP"
   defp rate_kind_label("websocket"), do: "WebSocket"

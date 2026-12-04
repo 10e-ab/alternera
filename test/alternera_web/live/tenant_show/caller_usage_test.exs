@@ -18,7 +18,6 @@ defmodule AlterneraWeb.TenantShow.CallerUsageTest do
   import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
 
   alias Alternera.Accounts.{TrustedIssuer, UsagePlan}
-  alias Alternera.Licensing
   alias Alternera.Proxy.CallerLimits.{Quota, Refusals}
   alias Alternera.Proxy.ReverseSite
   alias Alternera.Repo
@@ -28,13 +27,6 @@ defmodule AlterneraWeb.TenantShow.CallerUsageTest do
   setup %{conn: conn} do
     tenant = create_tenant()
     admin = create_user(%{current_tenant_id: tenant.id})
-
-    features = Map.new(Licensing.configured_features())
-
-    Licensing.put_test_override(
-      :features,
-      features |> Map.put(:client_auth, true) |> Map.put(:reverse_proxy, true)
-    )
 
     plan =
       UsagePlan

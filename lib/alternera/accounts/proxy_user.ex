@@ -379,27 +379,6 @@ defmodule Alternera.Accounts.ProxyUser do
       authorize_if always()
     end
 
-    # Groups (what `caller_group` conditions match on), the scopes the
-    # token endpoint may grant, the reverse sites a user may sign in at and
-    # its usage plan and the networks it may call from are part of the
-    # licensed client auth. Moving them back to their
-    # defaults stays free, so a lapsed installation can still empty them.
-    policy [
-      action_type([:create, :update]),
-      {Alternera.Policies.ChangingAnyAttribute,
-       attributes: [
-         :groups,
-         :token_scopes,
-         :all_reverse_sites,
-         :reverse_site_ids,
-         :allowed_networks,
-         :usage_plan_id
-       ]}
-    ] do
-      forbid_unless {Alternera.Policies.FeatureEnabled, feature: :client_auth}
-      authorize_if always()
-    end
-
     # Letting pipelines call the forward side as this user lends the user's
     # reach (its forward-side pipelines, its allowed hosts, its attribution)
     # to whoever writes a pipeline, so only a tenant admin may change the

@@ -38,9 +38,8 @@ defmodule Alternera.Assistant.UiForms do
     rate_limit_websocket_per_week rate_limit_websocket_per_month)
 
   # The form's inputs, by section. The Connection Pool form shows
-  # `inbound_http2_max_concurrent_streams` disabled and the Proxy form's
-  # bridging controls are licensed, so neither is listed: a fill would land
-  # in a control the user cannot change.
+  # `inbound_http2_max_concurrent_streams` disabled, so it is not listed: a
+  # fill would land in a control the user cannot change.
   @forms [
     {"basic", "Basic information", ~w(name)},
     {"masking", "Data masking",
@@ -52,6 +51,7 @@ defmodule Alternera.Assistant.UiForms do
      ~w(recording_mode database_outage_policy ignored_hosts recorded_hosts
         websocket_close_on_recording_stop
         pipeline_calls_send_traceparent allowed_inbound_protocols allowed_outbound_protocols
+        protocol_bridging allowed_protocol_bridges
         retry_policy enable_response_decompression body_inspect_max_bytes
         body_matching_enabled body_transformations_enabled body_match_max_bytes
         spool_threshold_bytes script_cache_max_entries pipeline_error_detail streaming_bridge_h2_to_h1

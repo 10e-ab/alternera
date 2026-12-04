@@ -49,7 +49,7 @@ defmodule Alternera.Integration.HandshakeTokenExhaustionTest do
     # The premise: the per-IP cap does not stop one address taking the whole pool.
     assert max_per_ip >= max_pending
 
-    listeners = start_reverse_listeners!(license: false, accept_workers: 4)
+    listeners = start_reverse_listeners!(accept_workers: 4)
 
     # One address alone gets every token: no refusal, nothing reclaimed.
     %{total_reclaimed: reclaimed_before} = ConnectionAdmission.stats()

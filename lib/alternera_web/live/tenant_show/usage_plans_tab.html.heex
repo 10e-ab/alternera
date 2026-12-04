@@ -11,23 +11,12 @@
         variant="primary"
         phx-click="new_plan"
         phx-target={@myself}
-        disabled={!@client_auth_licensed}
         data-palette-section="Actions"
         data-palette-action
       >
         <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New Plan
       </.alternera_button>
     </:action>
-
-    <.callout
-      :if={!@client_auth_licensed}
-      id="usage-plans-unlicensed"
-      kind={:info}
-      class="mb-4"
-    >
-      Creating a plan, or letting one send more, needs the client auth licence. Existing plans keep
-      applying and can still be renamed, tightened and deleted.
-    </.callout>
 
     <.callout :if={@list_error} id="usage-plans-error" kind={:error} class="mb-4">
       {@list_error}
@@ -114,16 +103,6 @@
       >
         <.callout :if={@plan_form_error} id="usage-plan-form-error" kind={:error}>
           {@plan_form_error}
-        </.callout>
-
-        <.callout
-          :if={!@client_auth_licensed}
-          id="usage-plan-form-unlicensed"
-          kind={:info}
-          size={:sm}
-        >
-          Letting callers send more needs the client auth licence: a plan can be renamed and
-          tightened, and a limit added, but not raised or removed.
         </.callout>
 
         <.alternera_input

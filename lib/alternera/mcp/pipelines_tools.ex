@@ -319,15 +319,15 @@ defmodule Alternera.Mcp.PipelinesTools do
       end
 
       argument :access_groups, {:array, :string} do
-        description "The access block, by group: once picked, the pipeline runs only for a caller signed in as a proxy user in one of these groups (or named in access_proxy_users); anyone else is answered 403 forbidden, with no fall-through to another pipeline. Omit, with access_proxy_users, for a pipeline anyone may run. Needs the client_auth licence"
+        description "The access block, by group: once picked, the pipeline runs only for a caller signed in as a proxy user in one of these groups (or named in access_proxy_users); anyone else is answered 403 forbidden, with no fall-through to another pipeline. Omit, with access_proxy_users, for a pipeline anyone may run"
       end
 
       argument :access_proxy_users, {:array, :uuid} do
-        description "The access block, by proxy user id: these proxy users may run the pipeline whatever their groups. Needs the client_auth licence"
+        description "The access block, by proxy user id: these proxy users may run the pipeline whatever their groups"
       end
 
       argument :access_scopes, {:array, :string} do
-        description "The access block, by scope: a caller must carry every one of these scopes, from the token it signed in with (a JWT's scope claim), as well as pass access_groups and access_proxy_users when those are set. Needs the client_auth licence"
+        description "The access block, by scope: a caller must carry every one of these scopes, from the token it signed in with (a JWT's scope claim), as well as pass access_groups and access_proxy_users when those are set"
       end
 
       argument :labels, :map do
@@ -579,15 +579,15 @@ defmodule Alternera.Mcp.PipelinesTools do
       end
 
       argument :access_groups, {:array, :string} do
-        description "Replacement groups of the access block (the whole list; [] for none); omit to keep them. Setting any needs the client_auth licence, emptying it does not"
+        description "Replacement groups of the access block (the whole list; [] for none); omit to keep them"
       end
 
       argument :access_proxy_users, {:array, :uuid} do
-        description "Replacement proxy user ids of the access block (the whole list; [] for none); omit to keep them. Setting any needs the client_auth licence, emptying it does not"
+        description "Replacement proxy user ids of the access block (the whole list; [] for none); omit to keep them"
       end
 
       argument :access_scopes, {:array, :string} do
-        description "Replacement scopes of the access block (the whole list; [] for none); omit to keep them. Setting any needs the client_auth licence, emptying it does not"
+        description "Replacement scopes of the access block (the whole list; [] for none); omit to keep them"
       end
 
       argument :labels, :map do
@@ -1183,8 +1183,7 @@ defmodule Alternera.Mcp.PipelinesTools do
     action :describe_pipelines, :map do
       description """
       What you need to build a pipeline, read from the code that enforces it:
-      plugins (id, name, description, licence feature, whether this
-      installation may use it, the sections it may sit in, whether a timeout
+      plugins (id, name, description, the sections it may sit in, whether a timeout
       stops it, whether some of its steps can stream a body unheld (streams),
       its phases and its settings with types, ranges and allowed
       values) and vocabulary (location kinds with the sections a step may
@@ -1213,8 +1212,7 @@ defmodule Alternera.Mcp.PipelinesTools do
       The pipeline plugins installed on this proxy, one short row each
       (`Pipelines.Catalogue.installed/0`): id, name, description, source
       (built_in, configured from the :plugins application key, or
-      experimental), the OTP application and version it comes from, its
-      licence feature and whether this installation may use it (licensed).
+      experimental) and the OTP application and version it comes from.
       describe_pipelines has each plugin's settings, phases and outputs.
       """
 
@@ -1854,7 +1852,7 @@ defmodule Alternera.Mcp.PipelinesTools do
 
     action :list_pipeline_test_schedules, :map do
       description """
-      The tenant's pipeline test schedules, each with licensed: whether it runs. The same as GET /tenants/:tenant_id/pipeline-test-schedules.
+      The tenant's pipeline test schedules. The same as GET /tenants/:tenant_id/pipeline-test-schedules.
       """
 
       run fn input, context -> PipelineTestApi.list_schedules(input.arguments, context) end
@@ -1862,7 +1860,7 @@ defmodule Alternera.Mcp.PipelinesTools do
 
     action :set_pipeline_test_schedule, :map do
       description """
-      Schedule the tests of a pipeline (pipeline_id) or of a Pipelines tree node (labels, [[key, value], ...]) with a cron expression. Free to set; it runs only where scheduled_pipeline_tests is licensed, which licensed says. The same as POST /tenants/:tenant_id/pipeline-test-schedules.
+      Schedule the tests of a pipeline (pipeline_id) or of a Pipelines tree node (labels, [[key, value], ...]) with a cron expression. The same as POST /tenants/:tenant_id/pipeline-test-schedules.
       """
 
       argument :pipeline_id, :uuid

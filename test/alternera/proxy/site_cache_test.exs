@@ -32,13 +32,12 @@ defmodule Alternera.Proxy.SiteCacheTest do
 
       SiteCache.effective?(%{
         installation_enabled: boolean(),
-        licensed: boolean(),
         tenant_enabled: boolean(),
         site_enabled: boolean()
       }) :: boolean()
 
-  encodes the four-layer gating state machine of data-model.md "State
-  transitions": a site is served iff ALL four layers are true; any single
+  encodes the three-layer gating state machine: a site is served iff ALL
+  three layers are true; any single
   false layer makes the site absent (indistinguishable from never existed).
   """
   use ExUnit.Case, async: true
@@ -125,11 +124,10 @@ defmodule Alternera.Proxy.SiteCacheTest do
     end
   end
 
-  describe "SiteCache.effective?/1 (four-layer gating state machine)" do
-    test "serves only when all four layers are enabled" do
+  describe "SiteCache.effective?/1 (three-layer gating state machine)" do
+    test "serves only when all three layers are enabled" do
       assert SiteCache.effective?(%{
                installation_enabled: true,
-               licensed: true,
                tenant_enabled: true,
                site_enabled: true
              })
@@ -138,16 +136,6 @@ defmodule Alternera.Proxy.SiteCacheTest do
     test "installation flag off makes the site absent" do
       refute SiteCache.effective?(%{
                installation_enabled: false,
-               licensed: true,
-               tenant_enabled: true,
-               site_enabled: true
-             })
-    end
-
-    test "unlicensed tenant makes the site absent" do
-      refute SiteCache.effective?(%{
-               installation_enabled: true,
-               licensed: false,
                tenant_enabled: true,
                site_enabled: true
              })
@@ -156,7 +144,6 @@ defmodule Alternera.Proxy.SiteCacheTest do
     test "tenant reverse_proxy_enabled=false makes the site absent" do
       refute SiteCache.effective?(%{
                installation_enabled: true,
-               licensed: true,
                tenant_enabled: false,
                site_enabled: true
              })
@@ -165,7 +152,6 @@ defmodule Alternera.Proxy.SiteCacheTest do
     test "site enabled=false makes the site absent" do
       refute SiteCache.effective?(%{
                installation_enabled: true,
-               licensed: true,
                tenant_enabled: true,
                site_enabled: false
              })
@@ -173,20 +159,17 @@ defmodule Alternera.Proxy.SiteCacheTest do
 
     test "exhaustive: effective iff every layer is true" do
       for installation <- [true, false],
-          licensed <- [true, false],
           tenant <- [true, false],
           site <- [true, false] do
-        expected = installation and licensed and tenant and site
+        expected = installation and tenant and site
 
         assert SiteCache.effective?(%{
                  installation_enabled: installation,
-                 licensed: licensed,
                  tenant_enabled: tenant,
                  site_enabled: site
                }) == expected,
                "expected effective?=#{expected} for " <>
-                 "installation=#{installation} licensed=#{licensed} " <>
-                 "tenant=#{tenant} site=#{site}"
+                 "installation=#{installation} tenant=#{tenant} site=#{site}"
       end
     end
   end

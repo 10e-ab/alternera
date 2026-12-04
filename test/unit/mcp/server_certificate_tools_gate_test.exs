@@ -1,13 +1,8 @@
 defmodule Alternera.Mcp.ServerCertificateToolsGateTest do
   @moduledoc """
-  The MCP server-certificate write tools refused calls without the
-  `reverse_proxy` licensed feature, but `list_server_certificates` and
-  `get_server_certificate` answered regardless. All five tools now share the
-  gate — except `delete_server_certificate`, which is deliberately exempt
-  (see `Alternera.Mcp.ReverseProxyTools.delete_server_certificate` and
-  `Alternera.SSL.ServerCertificate`'s policy block): deleting a
-  certificate moves the tenant toward the free-tier default and must stay
-  possible after a licence lapse.
+  The MCP server-certificate tools: `list_server_certificates` and
+  `get_server_certificate` answer a tenant admin, and
+  `delete_server_certificate` still requires the tenant_admin role.
   """
   use Alternera.DataCase, async: true
 
@@ -23,22 +18,11 @@ defmodule Alternera.Mcp.ServerCertificateToolsGateTest do
     |> Ash.run_action()
   end
 
-  defp put_reverse_proxy_feature(enabled) do
-    global = Application.get_env(:alternera, :features, %{})
-
-    Alternera.Licensing.put_test_override(
-      :features,
-      Map.put(global, :reverse_proxy, enabled)
-    )
-  end
-
   setup do
     %{tenant: TestHelpers.create_tenant()}
   end
 
-  test "list and get answer while the feature is licensed", %{tenant: tenant} do
-    put_reverse_proxy_feature(true)
-
+  test "list and get answer", %{tenant: tenant} do
     assert {:ok, %{server_certificates: [], count: 0}} =
              run(:list_server_certificates, %{}, tenant)
 
@@ -48,37 +32,10 @@ defmodule Alternera.Mcp.ServerCertificateToolsGateTest do
     assert Exception.message(error) =~ "Server certificate not found"
   end
 
-  test "list and get refuse without the feature", %{tenant: tenant} do
-    put_reverse_proxy_feature(false)
-
-    assert {:error, error} = run(:list_server_certificates, %{}, tenant)
-    assert Exception.message(error) =~ "feature_not_licensed"
-
-    assert {:error, error} =
-             run(:get_server_certificate, %{certificate_id: Ash.UUID.generate()}, tenant)
-
-    assert Exception.message(error) =~ "feature_not_licensed"
-  end
-
-  test "delete_server_certificate answers regardless of the feature (unlike list/get)", %{
+  test "delete_server_certificate requires the tenant_admin role", %{
     tenant: tenant
   } do
-    put_reverse_proxy_feature(true)
     cert = create_cert!(tenant)
-
-    put_reverse_proxy_feature(false)
-
-    assert {:ok, %{deleted: true}} =
-             run(:delete_server_certificate, %{certificate_id: cert.id}, tenant)
-  end
-
-  test "delete_server_certificate still requires the tenant_admin role when unlicensed", %{
-    tenant: tenant
-  } do
-    put_reverse_proxy_feature(true)
-    cert = create_cert!(tenant)
-
-    put_reverse_proxy_feature(false)
 
     assert {:error, %Ash.Error.Forbidden{}} =
              run(:delete_server_certificate, %{certificate_id: cert.id}, tenant, :test_admin)

@@ -335,8 +335,8 @@ defmodule Alternera.ReverseProxy.Listener do
   # read the SNI from the ClientHello extensions in THIS handler process,
   # resolve the site, and either `handshake_continue/3` with that site's
   # certificate or `handshake_cancel/1` (fatal user_canceled alert — no
-  # certificate is ever served, and unknown / tenant-disabled / unlicensed
-  # / absent SNI are indistinguishable, FR-004). This also pins the
+  # certificate is ever served, and unknown / site-disabled /
+  # tenant-disabled / absent SNI are indistinguishable, FR-004). This also pins the
   # SNI-matched site naturally: the entry resolved here is passed straight
   # to the ingress for FR-003 Host-vs-SNI comparison.
   defp handle_tls_connection(tcp_socket, token) do

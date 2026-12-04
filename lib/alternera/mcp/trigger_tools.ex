@@ -6,8 +6,8 @@ defmodule Alternera.Mcp.TriggerTools do
 
   The tools run with `authorize?: false`, as the other admin tools do: the
   role is checked by this resource's policies (`tenant_admin` to write), and
-  `Triggers.Validate` refuses what a save in the UI would. Saving a trigger is free; it runs only where `pipeline_triggers`
-  is licensed, which the answers say.
+  `Triggers.Validate` refuses what a save in the UI would. The answers say
+  whether triggers run on this installation.
   """
 
   use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
@@ -28,7 +28,7 @@ defmodule Alternera.Mcp.TriggerTools do
       List the tenant's pipeline triggers: each one's pipeline, mode and
       timing, whether it is on, its counts of runs done, empty, failed and
       skipped, and its last run. `running` says whether triggers run on
-      this installation (the pipeline_triggers licence).
+      this installation.
       """
 
       run fn _input, context ->

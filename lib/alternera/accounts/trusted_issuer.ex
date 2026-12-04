@@ -27,9 +27,6 @@ defmodule Alternera.Accounts.TrustedIssuer do
 
   `unmapped_usage_plan_id` is the usage plan its unmapped callers are
   counted against, each by its subject (`Proxy.CallerLimits`).
-
-  Creating an issuer, or changing what it trusts or its plan, needs the
-  `client_auth` licence. Renaming one, turning it off and deleting it never do.
   """
 
   use Ash.Resource,
@@ -111,17 +108,6 @@ defmodule Alternera.Accounts.TrustedIssuer do
                        user_id == ^actor(:id) and disabled == false and role == :tenant_admin
                      )
                    )
-    end
-
-    # Trusting a provider is part of the licensed client auth. Renaming one,
-    # turning it off and deleting it stay free, so a lapsed install can
-    # still stop trusting one.
-    policy [
-      action_type([:create, :update]),
-      {Alternera.Policies.ChangingAnyAttribute, attributes: @trust_fields}
-    ] do
-      forbid_unless {Alternera.Policies.FeatureEnabled, feature: :client_auth}
-      authorize_if always()
     end
   end
 

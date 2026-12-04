@@ -11,8 +11,6 @@ defmodule Alternera.Accounts.Tenant do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshAuthentication, AshJsonApi.Resource, AshPaperTrail.Resource]
 
-  require Logger
-
   alias Alternera.Accounts.Hooks
   alias Alternera.HostPattern
   alias Alternera.Monitoring.SystemNotifications
@@ -113,10 +111,6 @@ defmodule Alternera.Accounts.Tenant do
     :cleanup_interval_hours
   ]
 
-  # Fields gated behind `:protocol_bridging` — they share `:update_protocol`
-  # with free-tier protocol settings.
-  @protocol_bridging_fields [:protocol_bridging, :allowed_protocol_bridges]
-
   # Fields gated behind `:advanced_staleness`. Staleness detection itself is
   # free (a Free tenant runs on the attribute defaults); tuning any of these
   # five knobs is licensed. They share `:update_testing` with the free
@@ -215,20 +209,13 @@ defmodule Alternera.Accounts.Tenant do
   # (`Pipelines.AsyncRuns`).
   @async_fields [:max_async_runs]
 
-  # Feature 026: reverse-proxy gating layer 3 (tenant-level enable switch) +
-  # per-tenant site cap. `reverse_proxy_enabled` additionally requires the
-  # `:reverse_proxy` licensed feature to be flipped true->true — enforced in
-  # `validate_reverse_proxy_license/2` below (turning it off, or lowering
-  # `max_reverse_sites`, remains allowed even when unlicensed).
+  # Feature 026: reverse-proxy gating layer 2 (tenant-level enable switch) +
+  # per-tenant site cap.
   @reverse_proxy_fields [
     :reverse_proxy_enabled,
     :max_reverse_sites,
     :access_token_lifetime_s
   ]
-
-  # The lifetime of the token endpoint's access tokens is licensed client
-  # auth; moving it back to the default stays free.
-  @client_auth_fields [:access_token_lifetime_s]
 
   @testing_fields [
     :strip_mock_response_headers,
@@ -624,28 +611,7 @@ defmodule Alternera.Accounts.Tenant do
       authorize_if always()
     end
 
-    # Protocol bridging is a licensed feature. Same rationale as the
-    # rate-limiting gate above: only engage when the bridging fields
-    # themselves are changing to a non-default value (reverting to :any / []
-    # stays free), since `:update` mixes them with unrelated protocol
-    # settings.
-    policy [
-      action_type(:update),
-      {Alternera.Policies.ChangingAnyAttribute, attributes: @client_auth_fields}
-    ] do
-      forbid_unless {Alternera.Policies.FeatureEnabled, feature: :client_auth}
-      authorize_if always()
-    end
-
-    policy [
-      action_type(:update),
-      {Alternera.Policies.ChangingAnyAttribute, attributes: @protocol_bridging_fields}
-    ] do
-      forbid_unless {Alternera.Policies.FeatureEnabled, feature: :protocol_bridging}
-      authorize_if always()
-    end
-
-    # Advanced retention is a licensed feature. Same rationale as the two gates
+    # Advanced retention is a licensed feature. Same rationale as the gate
     # above: only engage when a per-table retention field, the partition
     # interval, or the cleanup cadence is changing to a non-default value.
     # `http_exchanges_retention` (the free single value) and the storage-MB caps
@@ -823,9 +789,6 @@ defmodule Alternera.Accounts.Tenant do
     validate {Ash.Resource.Validation.Function, [fun: &__MODULE__.validate_body_patterns/2]}
 
     validate {Ash.Resource.Validation.Function, [fun: &__MODULE__.validate_host_lists/2]}
-
-    validate {Ash.Resource.Validation.Function,
-              [fun: &__MODULE__.validate_reverse_proxy_license/2]}
   end
 
   attributes do
@@ -1170,7 +1133,7 @@ defmodule Alternera.Accounts.Tenant do
       public? true
       constraints min: 60, max: 3600
 
-      description "How long an access token from the tenant's token endpoint stays valid, in seconds: 60 to 3600, 600 by default. A client asks for a new one when it runs out; there are no refresh tokens. Needs the client_auth licence to change."
+      description "How long an access token from the tenant's token endpoint stays valid, in seconds: 60 to 3600, 600 by default. A client asks for a new one when it runs out; there are no refresh tokens."
     end
 
     # Partition-based retention (weeks) for table partitioning
@@ -2156,7 +2119,6 @@ defmodule Alternera.Accounts.Tenant do
   def licensed_settings_gates do
     [
       {:rate_limiting, @rate_limit_fields},
-      {:protocol_bridging, @protocol_bridging_fields},
       {:advanced_retention, @advanced_retention_fields},
       {:advanced_staleness, @advanced_staleness_fields},
       {:masking_access, @masking_access_fields}
@@ -2441,31 +2403,4 @@ defmodule Alternera.Accounts.Tenant do
   end
 
   defp validate_host_list(_entries, _field), do: :ok
-
-  # Feature 026: `reverse_proxy_enabled` transitioning false/nil -> true requires
-  # the `:reverse_proxy` licensed feature. Turning it OFF, or changing
-  # `max_reverse_sites` alone, is always allowed (even unlicensed) — only the
-  # false->true transition is gated, per FR-018/FR-030. Deliberately a
-  # validation rather than an action-level policy check: policies can't see
-  # "which way is this boolean flipping", only whether the action is allowed
-  # at all.
-  def validate_reverse_proxy_license(changeset, _context) do
-    new_value = Ash.Changeset.get_attribute(changeset, :reverse_proxy_enabled)
-    previously_enabled? = Map.get(changeset.data, :reverse_proxy_enabled) == true
-    turning_on? = new_value == true and not previously_enabled?
-
-    if turning_on? and not Alternera.Licensing.feature_enabled?(:reverse_proxy) do
-      tenant_id = Map.get(changeset.data, :id)
-
-      Logger.warning(
-        "Refused reverse_proxy_enabled=true for tenant #{inspect(tenant_id)}: :reverse_proxy feature not licensed"
-      )
-
-      {:error,
-       field: :reverse_proxy_enabled,
-       message: "the reverse_proxy feature is not licensed for this installation"}
-    else
-      :ok
-    end
-  end
 end

@@ -450,7 +450,7 @@ defmodule Alternera.Plugins.PluginHost do
 
   # A resource record by its lookup key (spec 069): `Resources.Cache` reads
   # as the system, so the licence is checked here, for the Lua module and the
-  # step alike (the step's `feature:` refuses it before this at run time).
+  # Resource lookup step alike (the step fails `resource_error` on a refusal).
   # The cache logs a failed read; a refusal is logged here.
   @impl true
   def resource_get(tenant_id, name, key) do

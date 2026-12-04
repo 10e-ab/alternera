@@ -38,9 +38,7 @@ defmodule Alternera.Plugins.Authorize do
   (the directive a Configuration step sets, applied whether or not the
   tenant redacts), so the recording keeps the redaction marker, never the
   token. In the editor's preview it fetches nothing: the header names the
-  profile instead of holding a token. Auth profiles are a licensed
-  feature: the runner does not call the step on an installation without
-  it.
+  profile instead of holding a token.
   """
 
   use Alternera.Plugin,
@@ -49,7 +47,6 @@ defmodule Alternera.Plugins.Authorize do
     name: "Authorize",
     description:
       "Sends the request with the token of the tenant's auth profile for the host it goes to, the profile a replay to that URL would use, in its Authorization header, and once more with a new token when the upstream answers 401; fails with auth_failed when no profile applies or its token cannot be fetched.",
-    feature: :auth_profiles,
     exchange: true
 
   alias Alternera.Plugin.Inputs

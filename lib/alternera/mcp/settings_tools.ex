@@ -692,14 +692,12 @@ defmodule Alternera.Mcp.SettingsTools do
       Update reverse-proxy enablement, per-tenant site limit and the token
       endpoint's token lifetime.
 
-      Fields: reverse_proxy_enabled (boolean; turning it on requires the
-      reverse_proxy licensed feature), max_reverse_sites (integer; enforced
+      Fields: reverse_proxy_enabled (boolean), max_reverse_sites (integer; enforced
       when new sites are created — lowering it below the current site count
       succeeds and existing sites keep serving, but no new sites can be
       added until the count is back under the limit),
       access_token_lifetime_s (integer, 60 to 3600; how long an access token
-      from the tenant's token endpoint stays valid; changing it requires the
-      client_auth licence).
+      from the tenant's token endpoint stays valid).
       """
 
       argument :reverse_proxy_enabled, :boolean do
@@ -848,12 +846,12 @@ defmodule Alternera.Mcp.SettingsTools do
   # policies do NOT apply on this path — gate the licensed fields explicitly,
   # from the same table the policies read (`Tenant.strip_unlicensed_settings/1`
   # over `Tenant.licensed_settings_gates/0`). Rate limiting has a dedicated
-  # action, so reject the whole call; the other licensed knobs (protocol
-  # bridging, advanced retention, the staleness tuning) share their action
+  # action, so reject the whole call; the other licensed knobs (advanced
+  # retention, the staleness tuning, masking access) share their action
   # with free-tier fields, so strip only the gated fields and let the rest
   # through. Either way only fields set to a NON-default value are gated —
-  # reverting to the free-tier default (e.g. rate_limit_enabled: false,
-  # protocol_bridging: :any) must stay possible after a license lapse.
+  # reverting to the free-tier default (e.g. rate_limit_enabled: false)
+  # must stay possible after a license lapse.
   defp gate_licensed_fields(attrs, action_name) do
     case Tenant.strip_unlicensed_settings(attrs) do
       {_kept, []} ->

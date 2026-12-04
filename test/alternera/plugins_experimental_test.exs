@@ -34,7 +34,6 @@ defmodule Alternera.PluginsExperimentalTest do
 
   test "with the flag off Map is not installed" do
     refute Plugins.Map in PluginRegistry.all()
-    refute Plugins.Map in PluginRegistry.available()
     assert :error = PluginRegistry.fetch("map")
     assert PluginRegistry.all() == PluginRegistry.shipped()
     assert {:ok, Plugins.Script} = PluginRegistry.fetch("script")

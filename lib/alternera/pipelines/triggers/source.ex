@@ -92,14 +92,13 @@ defmodule Alternera.Pipelines.Triggers.Source do
 
   @doc """
   The sources a trigger may pick, as `{plugin id, name}` sorted by name:
-  every installed plugin this installation may use that offers one
-  (`Contract.of/1`).
+  every installed plugin that offers one (`Contract.of/1`).
   """
   @spec available() :: [{String.t(), String.t()}]
   def available do
     test_sources = Map.values(Application.get_env(:alternera, :trigger_test_sources, %{}))
 
-    for plugin <- Enum.uniq(test_sources ++ PluginRegistry.available()),
+    for plugin <- Enum.uniq(test_sources ++ PluginRegistry.all()),
         match?({:ok, _module}, Contract.of(plugin)),
         meta = plugin.__plugin__() do
       {meta.id, meta.name}

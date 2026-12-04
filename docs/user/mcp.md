@@ -145,31 +145,23 @@ masked unless the key may see them
 
 A tool that belongs to a gated feature is refused without it, whatever
 the role: `compile_pipelines` and `activate_compiled_pipelines` with a
-version (`compiled_pipelines`), the variable tools (`variables`), the
-auth-profile tools (`auth_profiles`), a new or changed proxy setting of
-a Configuration step in `create_pipeline` or `update_pipeline`
-(`configuration_plugin`; its `plugins` key is in every edition),
-`add_tenant_member` and `update_member_role` (`multi_tenant`), the
-version tools (`version_history`), the server-certificate tools with
-`create_reverse_site` and `update_reverse_site` (`reverse_proxy`) and
-`create_user` (`multi_user`), and `update_proxy_user` with a
+version (`compiled_pipelines`), `add_tenant_member` and
+`update_member_role` (`multi_tenant`), the version tools
+(`version_history`), `create_user` (`multi_user`), and
+`update_proxy_user` with a
 `mock_version`, `spy_version` or `compiled_pipelines_version`
 (`compiled_proxy_users`). What undoes a gated feature stays open:
 `deactivate_compiled_pipelines` and `activate_compiled_pipelines` with a
 null version, so a tenant can always return to interpreted matching;
 `update_proxy_user` with `clear_version_pins`, which unpins the named
-kinds (`mock`, `spy`, `pipeline`); and the delete tools —
-`delete_variable`, `delete_auth_profile`, `delete_reverse_site`,
-`delete_server_certificate` — since those rows block deleting the
-tenant.
+kinds (`mock`, `spy`, `pipeline`).
 
 The settings tools are the one exception: without `rate_limiting`,
 `update_tenant_rate_limits` is refused whenever it sets anything other
-than a default ("Rate limiting requires a license"), and
-`update_tenant_reverse_proxy` refuses to turn the switch on without
-`reverse_proxy`, while the other `update_tenant_<group>` tools drop
-their gated fields (the bridging policy, per-table retention and the
-cleanup cadence, the staleness knobs, `allow_filter_on_masked_data`) and
+than a default ("Rate limiting requires a license"), while the other
+`update_tenant_<group>` tools drop their gated fields (per-table
+retention and the cleanup cadence, the staleness knobs,
+`allow_filter_on_masked_data`) and
 apply the rest, as described under
 [gated groups](tenant-settings.md#gated-groups-and-a-licence-lapse).
 

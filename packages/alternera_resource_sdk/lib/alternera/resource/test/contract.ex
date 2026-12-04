@@ -298,10 +298,11 @@ defmodule Alternera.Resource.Test.Contract do
 
     assert read!(resource, tenant, viewer) != [], "a member without tenant_admin cannot read"
 
-    Host.put_licensed(false)
+    Host.put_available(false)
 
     try do
-      assert unreadable?(resource, tenant, admin), "an unlicensed host can still read"
+      assert unreadable?(resource, tenant, admin),
+             "a host that does not serve resources can still read"
 
       if destroy = Expose.primary_action(resource, :destroy) do
         assert :ok =
@@ -310,7 +311,7 @@ defmodule Alternera.Resource.Test.Contract do
                  |> Ash.destroy()
       end
     after
-      Host.put_licensed(true)
+      Host.put_available(true)
     end
   end
 

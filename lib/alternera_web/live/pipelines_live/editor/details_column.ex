@@ -60,7 +60,6 @@ defmodule AlterneraWeb.PipelinesLive.Editor.DetailsColumn do
   attr :condition_types, :list, required: true
   attr :proxy_user_options, :list, required: true
   attr :access_roster, :map, required: true, doc: "`AccessFields.roster/2`"
-  attr :client_auth_licensed, :boolean, required: true
   attr :access_live, :any, default: :saved, doc: "`Releases.live_access/1`"
   attr :body_matching_enabled, :boolean, required: true
   attr :body_match_max_bytes, :integer, required: true
@@ -457,10 +456,8 @@ defmodule AlterneraWeb.PipelinesLive.Editor.DetailsColumn do
           proxy_users={access_value(@form, :access_proxy_users)}
           scopes={access_value(@form, :access_scopes)}
           roster={@access_roster}
-          licensed={@client_auth_licensed}
           live={@access_live}
           read_only={@read_only}
-          clear_event="clear_access"
           target={@myself}
           collab={@collab}
           errors={

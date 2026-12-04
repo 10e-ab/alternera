@@ -63,7 +63,7 @@ defmodule Alternera.ExportImport.ResourceRecords do
   # resource repo runs (it starts only with the licence).
   defp available? do
     cond do
-      not Host.licensed?() -> {:error, @unlicensed}
+      not Host.available?() -> {:error, @unlicensed}
       not TenantCleanup.repo_running?() -> {:error, "the resource database is not running"}
       true -> :ok
     end

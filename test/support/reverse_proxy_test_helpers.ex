@@ -31,8 +31,8 @@ defmodule Alternera.ReverseProxyTestHelpers do
       `reverse_proxy_enabled` and `max_reverse_sites`.
     * Ash write hooks give local-node SiteCache coherence before the write
       returns (so these helpers do NOT refresh the cache after site/tenant
-      writes); license flips have no Ash write, so `refresh_site_cache/0`
-      exists for those.
+      writes); `refresh_site_cache/0` exists for a change made outside
+      Ash.
   """
 
   require Logger
@@ -64,8 +64,6 @@ defmodule Alternera.ReverseProxyTestHelpers do
 
   Side effects (all restored via `on_exit`):
     * `config :alternera, :reverse_proxy` gets `enabled: true` + ports
-    * the `:reverse_proxy` licensing feature is enabled
-      (skip with `license: false`)
     * the `AuthRateLimiter` is emptied, now and on exit: every harness
       client connects from 127.0.0.1, and enough failed sign-ins an earlier
       test provoked would answer this test's requests 429
@@ -77,7 +75,6 @@ defmodule Alternera.ReverseProxyTestHelpers do
   tries fresh ones, up to #{@listen_attempts} times.
   """
   def start_reverse_listeners!(opts \\ []) do
-    if Keyword.get(opts, :license, true), do: put_reverse_proxy_feature(true)
     clear_auth_rate_limiter()
     ExUnit.Callbacks.on_exit(&clear_auth_rate_limiter/0)
     start_reverse_listeners!(opts, @listen_attempts)
@@ -152,7 +149,7 @@ defmodule Alternera.ReverseProxyTestHelpers do
   end
 
   # ────────────────────────────────────────────────────────────────────
-  # Gating: installation config & licensing
+  # Gating: installation config
   # ────────────────────────────────────────────────────────────────────
 
   @doc """
@@ -172,39 +169,9 @@ defmodule Alternera.ReverseProxyTestHelpers do
   end
 
   @doc """
-  Sets the `:reverse_proxy` entry of `config :alternera, :features`
-  (the licensing override map) to `enabled?`, restoring the pre-call value
-  on test exit. Safe to call repeatedly within a test to flip the license.
-  """
-  def put_reverse_proxy_feature(enabled?) when is_boolean(enabled?) do
-    original = Application.fetch_env(:alternera, :features)
-
-    ExUnit.Callbacks.on_exit(fn ->
-      case original do
-        {:ok, value} -> Application.put_env(:alternera, :features, value)
-        :error -> Application.delete_env(:alternera, :features)
-      end
-    end)
-
-    features =
-      case Application.get_env(:alternera, :features, %{}) do
-        map when is_map(map) -> map
-        list when is_list(list) -> Map.new(list)
-      end
-
-    Application.put_env(
-      :alternera,
-      :features,
-      Map.put(features, :reverse_proxy, enabled?)
-    )
-
-    :ok
-  end
-
-  @doc """
-  Explicitly refreshes the reverse-proxy vhost cache. Only needed after
-  non-Ash gate changes (license flips) — Ash writes must refresh via hooks
-  before the write returns.
+  Explicitly refreshes the reverse-proxy vhost cache. Ash writes refresh it
+  via hooks before the write returns, so only a change made outside Ash
+  needs this.
   """
   def refresh_site_cache do
     # apply/3 keeps this shared helper free of a compile-time dependency on the

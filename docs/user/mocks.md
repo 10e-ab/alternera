@@ -430,8 +430,8 @@ known an execution is written with the request the client sent, the
 answer the client got and the result of the spy's **Request
 Assertions** (method, headers, query and body) and **Response
 Assertions**, each a tree of AND/OR groups. Assertion values may use
-`{{NAME}}` variables, substituted from the test's environment; creating
-variables is gated by `variables`, and a placeholder with no variable
+`{{NAME}}` variables, substituted from the test's environment; a
+placeholder with no variable
 behind it is left as written.
 
 A spy checks the response after the [pipelines'](pipelines.md) response

@@ -123,7 +123,7 @@ defmodule Alternera.Mcp.PipelinesApiToolsTest do
 
       rewrite = Enum.find(rows, &(&1.id == "rewrite"))
       # Shipped with the proxy, from its own package.
-      assert %{source: "built_in", app: "alternera_plugin_rewrite", licensed: true} = rewrite
+      assert %{source: "built_in", app: "alternera_plugin_rewrite"} = rewrite
       assert is_binary(rewrite.version)
 
       # The test suite installs the experimental Map plugin, from its package.

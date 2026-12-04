@@ -26,3 +26,9 @@ nothing of the proxy, so it can move into the SDK later.
 hosts themselves run in the Camel package's tests, and the steps through
 the pipelines in the proxy's `test/` tree. The internals chapter is
 `docs/internals.adoc`, included by `docs/internals/plugins.adoc`.
+
+## Licence
+
+Licensed under the Apache License, Version 2.0 (`LICENSE`, `NOTICE`).
+Alternera itself, the proxy this package plugs into, is under the Elastic
+License 2.0.

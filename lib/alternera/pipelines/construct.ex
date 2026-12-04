@@ -41,7 +41,6 @@ defmodule Alternera.Pipelines.Construct do
           id: String.t(),
           name: String.t(),
           description: String.t(),
-          feature: nil,
           directional: boolean(),
           construct: true
         }
@@ -123,7 +122,6 @@ defmodule Alternera.Pipelines.Construct do
           id: unquote(id),
           name: unquote(name),
           description: unquote(description),
-          feature: nil,
           directional: unquote(directional),
           construct: true
         }

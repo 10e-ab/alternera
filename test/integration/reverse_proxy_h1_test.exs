@@ -1102,19 +1102,7 @@ defmodule Alternera.Integration.ReverseProxyH1Test do
     end
   end
 
-  # The listener's processes are not this test's, so the licence goes in
-  # the application env rather than `Licensing.put_test_override/2`.
   defp configure_server_timing!(ctx, value) do
-    features = Application.get_env(:alternera, :features, %{})
-
-    Application.put_env(
-      :alternera,
-      :features,
-      Map.put(Map.new(features), :configuration_plugin, true)
-    )
-
-    on_exit(fn -> Application.put_env(:alternera, :features, features) end)
-
     insert_pipeline(%{
       tenant_id: ctx.tenant.id,
       name: "server timing",

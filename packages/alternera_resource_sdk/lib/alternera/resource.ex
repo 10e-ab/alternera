@@ -47,7 +47,7 @@ defmodule Alternera.Resource do
     (`Alternera.Resource.Changes.CheckTenantReferences`);
   - the paper trail in `:snapshot` mode with a version on destroy and the
     actor's id on each version;
-  - the policy prefix: the system bypass, the licence and the tenant role.
+  - the policy prefix: the system bypass, availability and the tenant role.
     Policies of your own are added after it and can only narrow access;
   - a change on every destroy that reports a delete the database refuses for
     references as `Alternera.Resource.Errors.Referenced` (409 over REST);
@@ -158,7 +158,7 @@ defmodule Alternera.Resource do
         end
 
         policy action_type([:create, :read, :update, :action]) do
-          forbid_unless(Alternera.Resource.Checks.Licensed)
+          forbid_unless(Alternera.Resource.Checks.Available)
           authorize_if(Alternera.Resource.Checks.TenantRole)
         end
 

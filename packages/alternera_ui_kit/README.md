@@ -14,3 +14,9 @@ lists its `lib` among the Tailwind sources and bundles its colocated hook.
 
 The tests live in the proxy's `test/` tree
 (`test/alternera/ui_kit_test.exs`).
+
+## Licence
+
+Licensed under the Apache License, Version 2.0 (`LICENSE`, `NOTICE`).
+Alternera itself, the proxy this package plugs into, is under the Elastic
+License 2.0.

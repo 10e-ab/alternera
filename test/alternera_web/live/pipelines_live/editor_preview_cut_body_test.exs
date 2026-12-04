@@ -2,9 +2,8 @@ defmodule AlterneraWeb.PipelinesLive.EditorPreviewCutBodyTest do
   @moduledoc """
   The preview's hint under a body the recording kept only in part: Call
   upstream now for the response, and how to have it recorded whole next
-  time — a Configuration step's Large bodies where the Configuration
-  licence feature is enabled, the tenant's large-payload file domains in
-  every case. And the same warning on the Pipeline column's upstream
+  time — a Configuration step's Large bodies and the tenant's
+  large-payload file domains. And the same warning on the Pipeline column's upstream
   node, with how much of the body the steps see.
   """
   use AlterneraWeb.ConnCase, async: true
@@ -12,7 +11,6 @@ defmodule AlterneraWeb.PipelinesLive.EditorPreviewCutBodyTest do
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
-  alias Alternera.Licensing
   alias Alternera.MaskingFixtures
   alias Alternera.Proxy.HttpExchange
 
@@ -52,13 +50,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorPreviewCutBodyTest do
     view
   end
 
-  defp licence(enabled?) do
-    features = Map.new(Licensing.configured_features())
-    Licensing.put_test_override(:features, Map.put(features, :configuration_plugin, enabled?))
-  end
-
-  test "with the Configuration feature it names the step and the domain list", ctx do
-    licence(true)
+  test "it names the Configuration step and the domain list", ctx do
     view = open(ctx.conn, ctx.exchange)
 
     assert has_element?(view, "#pipeline-preview-body-response-cut")
@@ -86,14 +78,5 @@ defmodule AlterneraWeb.PipelinesLive.EditorPreviewCutBodyTest do
     # The 64 KB the recording kept is not run on, so there is nothing to
     # sample until a call gets the whole answer.
     refute has_element?(view, "#pipeline-preview-sampling")
-  end
-
-  test "without it only the domain list", ctx do
-    licence(false)
-    view = open(ctx.conn, ctx.exchange)
-
-    assert has_element?(view, "#pipeline-preview-body-response-cut-record", "cut.example.test")
-    refute has_element?(view, "#pipeline-preview-body-response-cut-record", "Configuration step")
-    assert has_element?(view, "#pipeline-preview-body-response-cut-settings-link")
   end
 end

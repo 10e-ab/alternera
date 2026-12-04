@@ -10,9 +10,7 @@ defmodule Alternera.Testing.PipelineTestSchedule do
   `run_scope/3` reads them; a nil value is the "(no key)" group). Exactly
   one of the two is set.
 
-  Setting a schedule is free; the scheduler acts on it only where
-  `scheduled_pipeline_tests` is licensed. Writing one takes `tenant_admin`
-  or `test_admin`, as a test does.
+  Writing one takes `tenant_admin` or `test_admin`, as a test does.
   """
 
   use Ash.Resource,
@@ -50,8 +48,7 @@ defmodule Alternera.Testing.PipelineTestSchedule do
       :enabled,
       :last_run_at,
       :inserted_at,
-      :updated_at,
-      :licensed
+      :updated_at
     ]
 
     routes do
@@ -183,13 +180,6 @@ defmodule Alternera.Testing.PipelineTestSchedule do
       public? true
       domain Alternera.Pipelines
       define_attribute? false
-    end
-  end
-
-  calculations do
-    calculate :licensed, :boolean, Alternera.Testing.Calculations.ScheduleLicensed do
-      public? true
-      description "Whether the schedule runs: scheduled_pipeline_tests is licensed"
     end
   end
 

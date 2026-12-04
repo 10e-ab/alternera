@@ -5,7 +5,7 @@ defmodule Alternera.ResourceFixtures.GadgetScreen do
   @impl true
   def render(assigns) do
     ~H"""
-    <div id={@id} data-tenant={@ctx.tenant_id} data-licensed={to_string(@ctx.licensed?)}>
+    <div id={@id} data-tenant={@ctx.tenant_id} data-available={to_string(@ctx.available?)}>
       <span id={@prefix <> "label"}>{@ctx.resource.label}</span>
       <span id={@prefix <> "tab"}>{@params["tab"] || "all"}</span>
     </div>

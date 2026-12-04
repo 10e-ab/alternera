@@ -61,7 +61,6 @@ defmodule Alternera.Plugins.Validate do
     name: "Validate JSON",
     description:
       "Checks a JSON body against a JSON Schema: a mismatch fails the step with type validation, or, with On mismatch: Continue, is written as valid false and the list of errors, each where its To row says.",
-    feature: nil,
     directional: true,
     body_required: true,
     json_doc: true

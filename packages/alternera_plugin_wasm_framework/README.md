@@ -34,3 +34,13 @@ nothing of the proxy.
 runtime, and the port's own tests skip while the host program is not
 built. The internals chapter is `docs/internals.adoc`, included by
 `docs/internals/plugins.adoc`.
+
+## Licence
+
+Licensed under the Apache License, Version 2.0 (`LICENSE`, `NOTICE`).
+Alternera itself, the proxy this package plugs into, is under the Elastic
+License 2.0.
+
+The third-party software it bundles (the Rust crates compiled into
+`alternera_wasm_host`) is listed with its licences in
+`priv/THIRD_PARTY_NOTICES.txt`.

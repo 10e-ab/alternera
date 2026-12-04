@@ -5,8 +5,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorConfigurationPluginSettingsTest do
   plugins (not Configuration, a pivot or a container), Add setting that
   plugin's configurable fields, each drawn from its schema, stored as
   `"plugins" => %{id => %{key => value}}`; a plugin and a field each
-  remove. Without the Configuration licence feature the group stays
-  editable and a save keeps the stored proxy keys.
+  remove.
   """
 
   use AlterneraWeb.ConnCase, async: true
@@ -14,16 +13,12 @@ defmodule AlterneraWeb.PipelinesLive.EditorConfigurationPluginSettingsTest do
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
-  alias Alternera.Licensing
   alias Alternera.Pipelines.Flow
   alias Alternera.Pipelines.Pipeline
 
   @prefix "pipeline-step-before-0"
 
   setup %{conn: conn} do
-    Licensing.put_test_override(:features, %{configuration_plugin: true})
-    on_exit(fn -> Licensing.delete_test_override(:features) end)
-
     tenant =
       create_tenant(%{name: "Plugin Settings Tenant #{System.unique_integer([:positive])}"})
 
@@ -204,28 +199,5 @@ defmodule AlterneraWeb.PipelinesLive.EditorConfigurationPluginSettingsTest do
 
     assert view |> element("##{@prefix}-errors") |> render() =~ "plugins.fail.status"
     refute Map.has_key?(stored_settings(pipeline, tenant), "plugins")
-  end
-
-  test "without the licence feature plugin settings are still set, the proxy keys kept", %{
-    conn: conn,
-    tenant: tenant
-  } do
-    pipeline = create_pipeline(tenant, %{"timeout_ms" => 2000})
-    Licensing.put_test_override(:features, %{configuration_plugin: false})
-
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
-
-    assert has_element?(view, "##{@prefix}-unlicensed")
-    assert has_element?(view, "fieldset##{@prefix}-proxy-settings[disabled]")
-
-    add_plugin(view, "fail")
-    add_field(view, "fail", "status")
-    set_value(view, "fail", "status", "418")
-    save(view, pipeline)
-
-    assert stored_settings(pipeline, tenant) == %{
-             "timeout_ms" => 2000,
-             "plugins" => %{"fail" => %{"status" => 418}}
-           }
   end
 end

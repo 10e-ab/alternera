@@ -50,3 +50,9 @@ README). Its test against a real broker,
 `Host` and `Pool` against the built Camel host (`mvn package` first; the
 JVM tests skip when it is not built). The internals section is
 `docs/internals.adoc`.
+
+## Licence
+
+Licensed under the Apache License, Version 2.0 (`LICENSE`, `NOTICE`).
+Alternera itself, the proxy this package plugs into, is under the Elastic
+License 2.0.

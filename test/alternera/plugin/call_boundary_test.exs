@@ -26,7 +26,6 @@ defmodule Alternera.Plugin.CallBoundaryTest do
       id: "boundary_echo",
       name: "Boundary echo",
       description: "Answers what the test set.",
-      feature: nil,
       refuses: %{"busy" => 503}
 
     @impl true
@@ -69,8 +68,7 @@ defmodule Alternera.Plugin.CallBoundaryTest do
     use Alternera.Plugin,
       id: "boundary_any_header",
       name: "Boundary any header",
-      description: "Writes a header named at run time.",
-      feature: nil
+      description: "Writes a header named at run time."
 
     @impl true
     def settings_schema, do: []
@@ -102,8 +100,7 @@ defmodule Alternera.Plugin.CallBoundaryTest do
     use Alternera.Plugin,
       id: "boundary_dropping",
       name: "Boundary dropping",
-      description: "Breaks the signature rule.",
-      feature: nil
+      description: "Breaks the signature rule."
 
     @impl true
     def settings_schema,

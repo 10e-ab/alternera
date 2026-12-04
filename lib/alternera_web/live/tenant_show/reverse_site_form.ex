@@ -102,8 +102,8 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
 
   @doc """
   The resource's attributes for `form`, or the message of what it lacks.
-  `context` holds what the form may name: `client_auth_licensed`,
-  `trusted_issuers` and `usage_plans`.
+  `context` holds what the form may name: `trusted_issuers` and
+  `usage_plans`.
   """
   @spec attrs(map(), map()) :: {:ok, map()} | {:error, String.t()}
   def attrs(form, context) do
@@ -112,8 +112,8 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
         {:error, "At least one hostname is required"}
 
       hostnames ->
-        with {:ok, client_auth} <- client_auth_attrs(form, context) do
-          {:ok, form |> site_attrs(hostnames) |> Map.merge(client_auth)}
+        with {:ok, sign_in} <- sign_in_attrs(form, context) do
+          {:ok, form |> site_attrs(hostnames) |> Map.merge(sign_in)}
         end
     end
   end
@@ -152,10 +152,8 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
 
   defp client_certificate_attrs(_params), do: %{client_certificate: :off, client_ca_pem: nil}
 
-  # Sign-in is licensed client auth: without the licence its fields are left
-  # out entirely, since the resource policy refuses any change to them, and
-  # the stored policy stays as it is. An empty header is nil, the
-  # Authorization: Bearer default.
+  # The sign-in fields. An empty header is nil, the Authorization: Bearer
+  # default.
   #
   # The methods and issuers post as checkbox lists after a hidden "". While
   # Open they are hidden fields, kept so going back brings them back; a site
@@ -169,9 +167,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
   # optional, so any other mode clears it in the same write (the resource
   # refuses it otherwise); the plan for signed-in callers and the RateLimit
   # fields switch are hidden fields while Open, kept for going back.
-  defp client_auth_attrs(_params, %{client_auth_licensed: false}), do: {:ok, %{}}
-
-  defp client_auth_attrs(params, context) do
+  defp sign_in_attrs(params, context) do
     sign_in = params["sign_in"] || "open"
     methods = posted_methods(params)
     known_issuers = MapSet.new(context.trusted_issuers, & &1.id)
@@ -366,9 +362,8 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
   @doc "A write's error in words."
   @spec format_error(term()) :: String.t()
   def format_error(%Ash.Error.Forbidden{} = error) do
-    # The licensing policy on ReverseSite surfaces as Forbidden; show the
-    # underlying messages when present (e.g. feature_not_licensed) instead of
-    # a generic permission error.
+    # A policy refusal surfaces as Forbidden; show the underlying messages
+    # when present instead of a generic permission error.
     case error.errors do
       [_ | _] = errors -> Enum.map_join(errors, ", ", &error_message/1)
       _ -> "You don't have permission to perform this action"

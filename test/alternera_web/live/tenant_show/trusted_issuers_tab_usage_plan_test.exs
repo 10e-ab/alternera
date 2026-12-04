@@ -1,9 +1,7 @@
 defmodule AlterneraWeb.TenantShow.TrustedIssuersTabUsagePlanTest do
   @moduledoc """
   The Plan for unmapped callers select of the trusted issuer form
-  (`TrustedIssuer.unmapped_usage_plan_id`). A trust field: it needs the
-  `client_auth` licence, and without it the select is disabled and a save
-  leaves the stored plan alone.
+  (`TrustedIssuer.unmapped_usage_plan_id`).
   """
 
   use AlterneraWeb.ConnCase, async: true
@@ -11,12 +9,10 @@ defmodule AlterneraWeb.TenantShow.TrustedIssuersTabUsagePlanTest do
   import Alternera.TestHelpers
 
   alias Alternera.Accounts.{TrustedIssuer, UsagePlan}
-  alias Alternera.Licensing
 
   setup %{conn: conn} do
     tenant = create_tenant()
     admin = create_user(%{current_tenant_id: tenant.id})
-    set_client_auth(true)
 
     plan =
       UsagePlan
@@ -28,15 +24,6 @@ defmodule AlterneraWeb.TenantShow.TrustedIssuersTabUsagePlanTest do
       |> Ash.create!(authorize?: false, tenant: tenant.id)
 
     {:ok, conn: log_in_user(conn, admin), tenant: tenant, plan: plan}
-  end
-
-  defp set_client_auth(enabled?) do
-    features = Map.new(Licensing.configured_features())
-
-    Licensing.put_test_override(
-      :features,
-      features |> Map.put(:client_auth, enabled?) |> Map.put(:reverse_proxy, true)
-    )
   end
 
   defp create_issuer(tenant, attrs) do
@@ -100,21 +87,5 @@ defmodule AlterneraWeb.TenantShow.TrustedIssuersTabUsagePlanTest do
 
     submit(view, %{"unmapped_usage_plan_id" => ""})
     assert stored(tenant, issuer).unmapped_usage_plan_id == nil
-  end
-
-  test "without the licence the select is disabled and a rename keeps the plan", %{
-    conn: conn,
-    tenant: tenant,
-    plan: plan
-  } do
-    issuer = create_issuer(tenant, %{unmapped_usage_plan_id: plan.id})
-    set_client_auth(false)
-    view = open_edit(conn, tenant, issuer)
-
-    assert has_element?(view, "#trusted-issuer-unmapped-usage-plan[disabled]")
-    submit(view, %{"name" => "Renamed"})
-
-    assert %{name: "Renamed", unmapped_usage_plan_id: plan_id} = stored(tenant, issuer)
-    assert plan_id == plan.id
   end
 end

@@ -48,7 +48,6 @@ defmodule Alternera.Proxy.ReverseSite do
   alias Alternera.Proxy.ReverseSite.Validations.{
     AnonymousUsagePlan,
     ClientCertificateSettings,
-    FeatureLicensed,
     HostnameCount,
     HostnameSyntax,
     UpstreamAllOrNone,
@@ -176,7 +175,6 @@ defmodule Alternera.Proxy.ReverseSite do
 
       change Alternera.Pipelines.Changes.SetTenantFromRoute
 
-      validate {FeatureLicensed, []}
       validate {HostnameSyntax, []}
       validate {HostnameCount, []}
       validate {UpstreamAllOrNone, []}
@@ -231,7 +229,6 @@ defmodule Alternera.Proxy.ReverseSite do
         constraints min_length: 1
       end
 
-      validate {FeatureLicensed, []}
       validate {HostnameSyntax, []}
       validate {HostnameCount, []}
       validate {UpstreamAllOrNone, []}
@@ -253,8 +250,6 @@ defmodule Alternera.Proxy.ReverseSite do
       accept []
       require_atomic? false
 
-      validate {FeatureLicensed, []}
-
       change set_attribute(:enabled, true)
       change {RefreshChange, []}
     end
@@ -262,8 +257,6 @@ defmodule Alternera.Proxy.ReverseSite do
     update :disable do
       accept []
       require_atomic? false
-
-      validate {FeatureLicensed, []}
 
       change set_attribute(:enabled, false)
       change {RefreshChange, []}
@@ -273,12 +266,6 @@ defmodule Alternera.Proxy.ReverseSite do
       primary? true
       require_atomic? false
 
-      # Deliberately NOT gated by FeatureLicensed: destroying a site moves
-      # the tenant toward the free-tier default (no reverse-proxy sites),
-      # and must stay possible after a licence lapse — a tenant holding
-      # sites would otherwise be permanently stuck on TenantDeletion's
-      # `reverse_sites` blocker. See the `policies do ... end` block below
-      # for the matching policy split.
       change {RefreshChange, []}
       change {BroadcastCallerLimitsChanged, []}
     end
@@ -315,7 +302,6 @@ defmodule Alternera.Proxy.ReverseSite do
     end
 
     policy action_type([:create, :update]) do
-      forbid_unless {Alternera.Policies.FeatureEnabled, feature: :reverse_proxy}
       forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
 
       authorize_if expr(
@@ -327,33 +313,6 @@ defmodule Alternera.Proxy.ReverseSite do
                    )
     end
 
-    # Asking callers to sign in is part of the licensed client auth. Going
-    # back to an open site stays free. A stored policy keeps applying after
-    # a lapse (`Alternera.Proxy.ApiKeySignIn`): a protected API does not open by
-    # itself.
-    policy [
-      action_type([:create, :update]),
-      {Alternera.Policies.ChangingAnyAttribute,
-       attributes: [
-         :sign_in,
-         :sign_in_methods,
-         :api_key_header,
-         :trusted_issuer_ids,
-         :pass_token_upstream,
-         :default_usage_plan_id,
-         :anonymous_usage_plan_id,
-         :rate_limit_fields
-       ]}
-    ] do
-      forbid_unless {Alternera.Policies.FeatureEnabled, feature: :client_auth}
-      authorize_if always()
-    end
-
-    # :destroy is deliberately NOT covered by the licensing gate above (see
-    # the destroy action's comment) — only the tenant_admin role
-    # requirement carries over. Declared as its own policy (rather than
-    # folded into the block above) so that requirement isn't accidentally
-    # lost if the gate is ever restructured.
     policy action_type(:destroy) do
       forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
 

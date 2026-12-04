@@ -223,9 +223,7 @@ says: the `Authorization` and `Proxy-Authorization` headers read
 `[REDACTED]` and credential fields in its bodies (`access_token`,
 `client_secret`, `password` and the like) are redacted. The step's
 saved output, its execution and its error show the call as the step
-built it, without the header. Auth profiles are gated by licensing: the
-setting needs the `auth_profiles` feature, and without it the step fails
-with `auth_failed` saying so.
+built it, without the header.
 
 To add a profile's token to your clients' own traffic rather than to a
 call a pipeline makes, use the

@@ -34,3 +34,9 @@ Command kind. The step editor is `Plugins.Command.Editor`. `test/` here
 checks the contract with the SDK's kit; the proxy's
 `command_run_test.exs` runs a step against a real command host. The
 internals section is `docs/internals.adoc`.
+
+## Licence
+
+Licensed under the Apache License, Version 2.0 (`LICENSE`, `NOTICE`).
+Alternera itself, the proxy this package plugs into, is under the Elastic
+License 2.0.

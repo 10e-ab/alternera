@@ -17,7 +17,6 @@ defmodule Alternera.Pipelines.RunnerUpstreamUrlTest do
       id: "capture-upstream-url",
       name: "Capture upstream URL",
       description: "Sends the request's upstream_url to the test.",
-      feature: nil,
       exchange: true
 
     def init(settings), do: {:ok, settings}

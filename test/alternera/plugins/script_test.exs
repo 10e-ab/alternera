@@ -60,7 +60,7 @@ defmodule Alternera.Plugins.ScriptTest do
   describe "settings" do
     test "is registered under the id script, free" do
       assert {:ok, Script} = PluginRegistry.fetch("script")
-      assert %{id: "script", name: "Script", feature: nil} = Script.__plugin__()
+      assert %{id: "script", name: "Script"} = Script.__plugin__()
     end
 
     test "prepare into plain data: direction, source, its hash, target, reads and records" do

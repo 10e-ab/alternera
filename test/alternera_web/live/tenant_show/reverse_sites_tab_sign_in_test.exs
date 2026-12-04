@@ -2,16 +2,13 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabSignInTest do
   @moduledoc """
   The **Sign-in** group of the reverse site form (`sign_in`,
   `api_key_header`): a segmented Open / Optional / Required choice and a key
-  header shown only off Open, both under the `client_auth` licence. Without
-  the licence the controls are gone and a stored non-open policy shows
-  read-only; the list badges a non-open site either way.
+  header shown only off Open; the list badges a non-open site.
   """
 
   use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
-  alias Alternera.Licensing
   alias Alternera.Proxy.ReverseSite
 
   setup %{conn: conn} do
@@ -25,17 +22,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabSignInTest do
         current_tenant_id: tenant.id
       })
 
-    set_client_auth(true)
     {:ok, conn: log_in_user(conn, admin), tenant: tenant}
-  end
-
-  defp set_client_auth(enabled?) do
-    features = Map.new(Licensing.configured_features())
-
-    Licensing.put_test_override(
-      :features,
-      features |> Map.put(:client_auth, enabled?) |> Map.put(:reverse_proxy, true)
-    )
   end
 
   defp open_tab(conn, tenant) do
@@ -101,7 +88,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabSignInTest do
   defp stored(tenant, site),
     do: Ash.get!(ReverseSite, site.id, tenant: tenant.id, authorize?: false)
 
-  describe "with the client_auth licence" do
+  describe "the sign-in controls" do
     test "a new site starts on Open with no key header field", %{conn: conn, tenant: tenant} do
       view = open_new_site_form(conn, tenant)
 
@@ -164,56 +151,6 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabSignInTest do
       submit(view, %{})
 
       assert stored(tenant, site).sign_in == :open
-    end
-  end
-
-  describe "without the client_auth licence" do
-    setup do
-      set_client_auth(false)
-      :ok
-    end
-
-    test "the new-site form has no sign-in controls, and a save works", %{
-      conn: conn,
-      tenant: tenant
-    } do
-      view = open_new_site_form(conn, tenant)
-
-      refute has_element?(view, "#reverse-site-sign-in")
-      refute has_element?(view, "input#reverse-site-api-key-header")
-      refute has_element?(view, "#reverse-site-sign-in-unlicensed")
-
-      submit(view, new_site_params())
-
-      refute has_element?(view, "form#reverse-site-form")
-      assert [%{sign_in: :open}] = stored_sites(tenant)
-    end
-
-    test "a stored policy shows read-only and an edit keeps it", %{
-      conn: conn,
-      tenant: tenant
-    } do
-      site = create_site(tenant, %{sign_in: :required, api_key_header: "x-api-key"})
-      view = open_edit_form(conn, tenant, site)
-
-      assert has_element?(view, "#reverse-site-sign-in-unlicensed", "Sign-in: required")
-      refute has_element?(view, "#reverse-site-sign-in")
-
-      submit(view, %{"name" => "Renamed"})
-
-      refute has_element?(view, "form#reverse-site-form")
-
-      assert %{name: "Renamed", sign_in: :required, api_key_header: "x-api-key"} =
-               stored(tenant, site)
-    end
-
-    test "the list badges a non-open site", %{conn: conn, tenant: tenant} do
-      required = create_site(tenant, %{sign_in: :required})
-      open = create_site(tenant)
-      view = open_tab(conn, tenant)
-
-      assert has_element?(view, "#site-sign-in-#{required.id}", "Sign-in: required")
-      refute has_element?(view, "#site-sign-in-#{open.id}")
     end
   end
 

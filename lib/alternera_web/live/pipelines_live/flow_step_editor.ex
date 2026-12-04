@@ -596,11 +596,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditor do
     if FlowEditing.can_edit?(flow), do: "Change it on Configuration", else: nil
   end
 
-  # The step editor of a plugin step whose plugin is installed and
-  # licensed, and has settings to edit; nil for the rest.
+  # The step editor of a plugin step whose plugin is installed and has
+  # settings to edit; nil for the rest.
   defp editor(%{kind: :step, plugin: plugin_id}) when is_binary(plugin_id) do
     with {:ok, plugin} <- StepKinds.fetch(plugin_id),
-         true <- StepKinds.licensed?(plugin),
          false <- plugin in [Constructs.Continue, Constructs.Upstream] do
       StepBodies.step_editor(plugin)
     else
@@ -614,7 +613,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditor do
     do: "No settings: it passes the request on."
 
   defp no_editor_text(%{note: "not installed"}), do: "The plugin is not installed."
-  defp no_editor_text(%{note: "not licensed"}), do: "The plugin is not licensed here."
   defp no_editor_text(_node), do: "No settings."
 
   # The pair a step belongs to, as the pipeline editor hands it to the

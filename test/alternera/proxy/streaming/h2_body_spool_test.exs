@@ -19,7 +19,6 @@ defmodule Alternera.Proxy.Streaming.H2BodySpoolTest do
   import Alternera.TestHelpers, only: [create_tenant: 0]
 
   alias Alternera.BodyStorage
-  alias Alternera.Licensing
   alias Alternera.Pipelines
   alias Alternera.Proxy.Streaming.H2HpackCodecPair
 
@@ -257,9 +256,6 @@ defmodule Alternera.Proxy.Streaming.H2BodySpoolTest do
       Pipelines.Engine.clear_cache(ctx.tenant.id)
       Pipelines.Evaluator.invalidate_host_pipelines_cache(ctx.tenant.id)
 
-      Licensing.put_test_override(:features, %{configuration_plugin: true})
-      on_exit(fn -> Licensing.delete_test_override(:features) end)
-
       body = :binary.copy("x", 200_000)
       assert {"200", "upstream"} = post(ctx, body)
       assert upstream_hit().body == body <> "!"
@@ -295,9 +291,6 @@ defmodule Alternera.Proxy.Streaming.H2BodySpoolTest do
 
       Pipelines.Engine.clear_cache(ctx.tenant.id)
       Pipelines.Evaluator.invalidate_host_pipelines_cache(ctx.tenant.id)
-
-      Licensing.put_test_override(:features, %{configuration_plugin: true})
-      on_exit(fn -> Licensing.delete_test_override(:features) end)
 
       body = :binary.copy("x", 200_000)
       assert {"200", "upstream"} = post(ctx, body)

@@ -329,7 +329,7 @@ defmodule AlterneraWeb.ResourcesLive do
       path: href(socket.assigns.tenant_query, "/resources/#{entry.name}"),
       key: {:resource_page, entry.name},
       can_write?: socket.assigns.can_write,
-      licensed?: socket.assigns.licensed,
+      available?: socket.assigns.licensed,
       place: :page
     }
   end
@@ -344,7 +344,7 @@ defmodule AlterneraWeb.ResourcesLive do
       path: href(socket.assigns.tenant_query, page_url(package, page)),
       key: {:package_page, package, page.id},
       can_write?: socket.assigns.can_write,
-      licensed?: socket.assigns.licensed,
+      available?: socket.assigns.licensed,
       place: :page
     }
   end

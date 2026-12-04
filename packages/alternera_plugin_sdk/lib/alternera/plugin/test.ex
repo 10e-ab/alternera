@@ -439,12 +439,12 @@ defmodule Alternera.Plugin.Test do
 
   # `role`, `secrecy`, `label_suffix`, `item_label` and `template_label` are the signature's
   # (`Plugin.Signature`); `configurable` and `reveal` are settings by match;
-  # `feature` gates one field; `json_schema` and `api_definition` are
+  # `json_schema` and `api_definition` are
   # resolved by the host before `init/1`.
   @field_keys [:key, :type, :required, :description, :values, :aliases, :range, :item] ++
                 [:role, :secrecy, :label_suffix, :item_label, :template_label] ++
                 [:label, :configurable, :configurable_on, :skips, :skips_head, :skips_body] ++
-                [:reveal, :feature] ++
+                [:reveal] ++
                 [:json_schema, :api_definition]
 
   @doc """
@@ -524,10 +524,8 @@ defmodule Alternera.Plugin.Test do
 
   def schema_field_problems(other), do: ["a schema field is a map, not #{inspect(other)}"]
 
-  # Settings by match (`configurable`, `reveal`) and a field's own licence feature.
+  # Settings by match (`configurable`, `reveal`).
   defp by_match_problems(field) do
-    feature = Map.get(field, :feature)
-
     [
       if(Map.get(field, :configurable, true) in [true, false, :only],
         do: [],
@@ -548,10 +546,6 @@ defmodule Alternera.Plugin.Test do
       if(is_boolean(Map.get(field, :reveal, false)),
         do: [],
         else: ["#{field[:key]}: reveal must be a boolean"]
-      ),
-      if(is_atom(feature) and feature not in [true, false],
-        do: [],
-        else: ["#{field[:key]}: feature must be a licence feature's name, an atom"]
       ),
       json_schema_problems(field)
     ]

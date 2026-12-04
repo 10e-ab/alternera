@@ -13,7 +13,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowPipelinePanel do
   whole (`FlowEditing.change_rows/4`). The match is listed, with a link
   to the Match box, where it is edited. The access block
   (`Editor.AccessFields`) is a form of its own, each change a `set_meta`
-  as well, cleared with `flow_clear_access` where the licence lapsed.
+  as well.
 
   On top, the **Connected exchange**, as the editor's Details column has it:
   the exchange the pipeline links (the draft's), with Copy and Show (a
@@ -114,7 +114,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowPipelinePanel do
 
     assigns =
       assign(assigns,
-        access_licensed: AccessFields.licensed?(),
         # Read for the fields, and for the names of a block's users.
         access_roster:
           if(assigns.editing? or restricted?,
@@ -304,8 +303,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowPipelinePanel do
                 proxy_users={@access_proxy_users}
                 scopes={@access_scopes}
                 roster={@access_roster}
-                licensed={@access_licensed}
-                clear_event="flow_clear_access"
                 target={@target}
                 variant="flow"
                 live={@flow.access_live}

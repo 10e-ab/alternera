@@ -26,8 +26,7 @@ defmodule Alternera.Plugins.Javascript do
     body_handles: true,
     name: "JavaScript",
     description:
-      "Runs a JavaScript script, written as the body of a function, on the body as a string and sends on the string it returns: for a change Transform's actions cannot express, on JSON, XML or any other body. It can also set named values in its outputs object, each written where its To row says.",
-    feature: nil
+      "Runs a JavaScript script, written as the body of a function, on the body as a string and sends on the string it returns: for a change Transform's actions cannot express, on JSON, XML or any other body. It can also set named values in its outputs object, each written where its To row says."
 
   @behaviour Alternera.Plugin.Provisional.Analysis
   @behaviour Alternera.Plugin.Provisional.Editing

@@ -10,7 +10,7 @@ defmodule Alternera.Pipelines.Runner.Prepare do
   A prepared step is
 
       %{plugin: plugin_id, id: String.t() | nil, path: String.t(),
-        section: atom, module: module | nil, feature: atom | nil, opts: term,
+        section: atom, module: module | nil, opts: term,
         error: [String.t()] | nil, skipped: [String.t()],
         contexts: %{phase => context}, needs: [phase], disabled: boolean,
         policy: :fail | :continue, timeout_ms: pos_integer,
@@ -73,7 +73,6 @@ defmodule Alternera.Pipelines.Runner.Prepare do
           required(:plugin) => String.t() | nil,
           required(:id) => String.t() | nil,
           required(:module) => module() | nil,
-          required(:feature) => atom() | nil,
           required(:opts) => term(),
           required(:error) => [String.t()] | nil,
           required(:skipped) => [String.t()],
@@ -891,7 +890,7 @@ defmodule Alternera.Pipelines.Runner.Prepare do
 
   defp unavailable_at(path, ctx, reason) do
     nil
-    |> unavailable(nil, nil, nil, [reason])
+    |> unavailable(nil, nil, [reason])
     |> Map.merge(%{path: path, section: ctx.section, side: ctx.side})
   end
 
@@ -1418,7 +1417,7 @@ defmodule Alternera.Pipelines.Runner.Prepare do
             "it will not run"
         end)
 
-        unavailable(plugin_id, step_id, nil, nil, [
+        unavailable(plugin_id, step_id, nil, [
           "plugin #{inspect(plugin_id)} is not installed"
         ])
     end
@@ -1431,7 +1430,6 @@ defmodule Alternera.Pipelines.Runner.Prepare do
       plugin: plugin_id,
       id: step_id,
       module: nil,
-      feature: nil,
       opts: nil,
       error: nil,
       skipped: [],
@@ -1538,7 +1536,6 @@ defmodule Alternera.Pipelines.Runner.Prepare do
     meta = StepKinds.meta(module)
     construct = StepKinds.construct(module)
     id = meta.id
-    feature = meta.feature
     identity = ctx.identity
 
     try do
@@ -1586,7 +1583,6 @@ defmodule Alternera.Pipelines.Runner.Prepare do
             plugin: id,
             id: step_id,
             module: module,
-            feature: feature,
             opts: opts,
             adapter: adapter,
             error: nil,
@@ -1667,7 +1663,7 @@ defmodule Alternera.Pipelines.Runner.Prepare do
               "step #{label(path, step_id, id)} has settings its plugin refuses: #{inspect(messages)}"
           end)
 
-          unavailable(id, step_id, module, feature, messages)
+          unavailable(id, step_id, module, messages)
       end
     catch
       kind, reason ->
@@ -1678,7 +1674,7 @@ defmodule Alternera.Pipelines.Runner.Prepare do
             "step #{label(path, step_id, id)} could not be prepared, it will not run: #{message}"
         end)
 
-        unavailable(id, step_id, module, feature, [
+        unavailable(id, step_id, module, [
           "the plugin could not prepare its settings: #{message}"
         ])
     end
@@ -1889,12 +1885,11 @@ defmodule Alternera.Pipelines.Runner.Prepare do
     "#{path} #{inspect(step_id || plugin_id)} (#{plugin_id})"
   end
 
-  defp unavailable(id, step_id, module, feature, errors) do
+  defp unavailable(id, step_id, module, errors) do
     %{
       plugin: id,
       id: step_id,
       module: module,
-      feature: feature,
       opts: nil,
       error: errors,
       skipped: [],

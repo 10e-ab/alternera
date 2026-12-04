@@ -31,9 +31,6 @@ defmodule Alternera.Pipelines.Access do
   (`Pipelines.ErrorAnswer`) is sent, and the pipeline's execution records the
   error.
 
-  A stored block keeps applying when the `client_auth` licence lapses. The
-  caller then has no groups (`CallerGroups.groups_for/1`), so a block by
-  groups refuses everyone and a block by proxy users still allows them.
   A Call step's pipeline is not checked: the pipeline that calls it was.
   """
 

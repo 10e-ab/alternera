@@ -20,17 +20,10 @@ defmodule Alternera.Pipelines.CompiledPipelinesParityTest do
   use ExUnit.Case, async: true
 
   alias Alternera.HostPattern.Index
-  alias Alternera.Licensing
   alias Alternera.PipelineFactory
   alias Alternera.Pipelines
   alias Alternera.Pipelines.Flow
   alias Alternera.Pipelines.Sections
-
-  setup do
-    Licensing.put_test_override(:features, %{configuration_plugin: true})
-    on_exit(fn -> Licensing.delete_test_override(:features) end)
-    :ok
-  end
 
   # ---------------------------------------------------------------------------
   # Harness

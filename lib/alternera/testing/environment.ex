@@ -194,20 +194,8 @@ defmodule Alternera.Testing.Environment do
     end
 
     # Environments exist for variables, so the writes follow the same
-    # feature gate and membership roles as `Variable`; reads stay open to
-    # every member so the scenario editor can list them.
-    #
-    # `:destroy` is deliberately EXCLUDED from the gate: deleting an
-    # environment moves the tenant toward the free-tier default (no stored
-    # environments) and must stay possible after a licence lapse, so a
-    # tenant holding one is never permanently stuck on TenantDeletion's
-    # `environments` blocker. The tenant_admin/test_admin role requirement
-    # for destroy is unchanged — see the `[:update, :destroy]` policy below.
-    policy action_type([:create, :update]) do
-      forbid_unless {Alternera.Policies.FeatureEnabled, feature: :variables}
-      authorize_if always()
-    end
-
+    # membership roles as `Variable`; reads stay open to every member so
+    # the scenario editor can list them.
     policy action_type(:create) do
       # `ActorTenantMembership` below only ever looks at the real membership
       # row — see Alternera.Testing.Variable for the same fix/rationale.

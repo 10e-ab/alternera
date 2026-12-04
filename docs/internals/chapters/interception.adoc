@@ -1067,10 +1067,10 @@ shipped: they are installed only while the application env key
 sets for every dev server; no other config sets it.
 `all/0` returns
 the shipped list, followed by the experimental one when the key is set,
-in display order; `fetch/1` finds a plugin of `all/0` by id;
-`licensed?/1` answers `true` for a plugin without a feature and
-otherwise asks `Licensing.feature_enabled?/1`; and `available/0` is the
-licensed subset of `all/0` the Add Step picker offers. The three read
+in display order, and is what the Add Step picker offers; `fetch/1`
+finds a plugin of `all/0` by id. No plugin carries a licence gate: what
+a licence withholds, the host refuses when a plugin asks for it (a
+Resource lookup's read, <<resource-packages>>). The two read
 the key on every call, one `Application.get_env/3`, so it needs no
 recompile. With the key off an experimental plugin is a plugin that is
 not installed: not offered, a write that adds or changes
@@ -1091,15 +1091,15 @@ the runner runs itself: `Pipelines.Constructs` lists them
 plugin contract's names (`init/1`, `describe/1`, `raises/1`, `editor/0`,
 `sides/0`, `outputs/0`, `settings_schema/0`, `exchange_templates/1`,
 `user_doc/0`), its metadata as `__construct__/0` (the keys of
-`__plugin__/0`, `feature: nil`), and where it runs through `phases/0`,
+`__plugin__/0`), and where it runs through `phases/0`,
 `requirements/1`, `neutral?/1`, `follows?/1`, `keeps_request_body?/1`,
 `stoppable?/1`, `exchange?/1` and `calls/1`. `Pipelines.StepKinds` is
 what a surface that describes any step reads: `fetch/1` finds a
-construct, then a plugin; `all/0`, `available/0`, `shipped/0` and
+construct, then a plugin; `all/0`, `shipped/0` and
 `documented/0` are the registry's lists with each construct placed at a
 fixed spot (Call, For each and Async after Fail, Close after
 Response cache, Continue and Upstream after Request); `meta/1`,
-`licensed?/1` (a construct always is), `source/1`, `init/2`, `phases/1`,
+`source/1`, `init/2`, `phases/1`,
 `extras/2`, `requirements/3`, `flag/4` and `streams/2` answer for either,
 a construct through its own callbacks and a plugin through `Plugin.CallAdapter`
 (`extras/2` is nil for a construct). `phases/1`, the phases a step of
@@ -1294,9 +1294,8 @@ does not name `sdk:`.
   `describe/1` reads `Response: each of resultSet1 → 30 fields` and
   `Response: Lua, 12 lines`.
 * *Configuration* (`configuration`, in every edition) holds up to
-  fifteen proxy keys parsed by `Plugins.Configuration.Overrides`, each
-  schema field gated alone by `feature: :configuration_plugin`, and the
-  `plugins` key, which no feature gates. Five
+  fifteen proxy keys parsed by `Plugins.Configuration.Overrides` and the
+  `plugins` key. Five
   replace a forwarding or storage setting:
   `retry_policy` (`disabled`, `safe`, `idempotent`, `all_methods`),
   `timeout_ms` (1000 to 600000), `protocol_preference` (`http1` or
@@ -1340,14 +1339,8 @@ does not name `sdk:`.
   `call/3` and its signature touches nothing, so it runs in the request
   head, its side's: it writes nothing and answers `{:ok, [], %{overrides:
   overrides}, %{directives: overrides}}`, which `Plugin.CallAdapter`
-  passes to the runner as the phase's `directives`. Without the
-  `configuration_plugin` feature it passes on only the `plugin_settings`
-  directive and names the proxy keys it left in the summary
-  (`unlicensed`); `Pipelines.FlowCheck` refuses a write that adds or
-  changes a proxy key then (`StepKinds.unlicensed_values/2`, a stored
-  step's same values excepted), and the importer drops a step that sets
-  one.
-* *Authorize* (`authorize`, feature `auth_profiles`) stands on the
+  passes to the runner as the phase's `directives`.
+* *Authorize* (`authorize`) stands on the
   request side only (`sides/0` is `[:request]`) and takes no settings:
   `init/1` accepts `%{}` and refuses anything else. It is written as
   `call/3` with `exchange: true`; its `signature/2` adds the reads
@@ -1493,16 +1486,13 @@ step's plugin finds questionable in its settings
 `StepAnalysis.warnings/1` for every step at every depth), each named by
 its section and step (`"before step calc: declared output total is
 assigned nowhere"`); each is logged and put in the changeset context
-(`ValidateSections.warnings_key/0`) for `Pipelines.Validation`. A step whose plugin is
-licence-gated is refused while the feature is off unless an identical
-step is already stored on the pipeline, anywhere in it, so after a lapse
-a stored gated step can stay, move or be removed but not be added or
-changed. A step naming a plugin that is not installed has the same
-exemption. An import writes with `ValidateSections.import_context/0` in
+(`ValidateSections.warnings_key/0`) for `Pipelines.Validation`. A step
+naming a plugin that is not installed is refused unless an identical
+step is already stored on the pipeline, anywhere in it, so it can stay,
+move or be removed but not be added or changed. An import writes with `ValidateSections.import_context/0` in
 the changeset context, which keeps such a step as it came (logged at
 warning) so the pipeline lands whole, and skips the check that a call
-names an existing pipeline; the import preview warns about each one, as
-it does about a dropped unlicensed step. A stored step whose settings its
+names an existing pipeline; the import preview warns about each one. A stored step whose settings its
 plugin's `init/1` refuses has the same exemption, logged at warning.
 A write that changes neither list is not checked, so a pipeline holding a
 step its plugin does not accept can still be disabled.
@@ -1576,8 +1566,9 @@ the feature later starts it at the next boot. Until then every surface asks
 `Alternera.Resources.availability/0` (the live licence, then
 `TenantCleanup.repo_running?/0`) rather than the licence alone: the nav
 entry, the JSON:API routes and the MCP tools stay hidden, the SDK's
-`Checks.Licensed` refuses, a lookup answers `:unlicensed` with a log line
-naming the restart, and the Resources page shows a "Restart needed"
+`Checks.Available` refuses (the host answers `available?/0` from the
+same function), a lookup answers `:unlicensed` with a log line
+naming the restart (a Resource lookup step fails `resource_error`), and the Resources page shows a "Restart needed"
 callout. Its default dynamic repo is
 `config :alternera_resource_sdk, :dynamic_repo` at compile time;
 `config/test.exs` sets it to `Alternera.Repo`, so resource queries run
@@ -1867,7 +1858,7 @@ pipeline's identity
 (tenant, pipeline id and name), through each plugin's `load/1` (a module
 without one through `init/1`). A prepared step holds `plugin` (the
 plugin id), `id` (the stored step id, nil for a step without one), `module`,
-`feature` (the plugin's licence feature), `opts`, `error`, `skipped`,
+`opts`, `error`, `skipped`,
 `contexts` (the context each phase in `needs` is called with) and `needs`
 (the phases `StepKinds.requirements/3` names for it: a plugin's from its
 signature, a construct's from its own `requirements/1`): `module`
@@ -1879,8 +1870,7 @@ nothing usable left, each logged at warning, or a `load/1`,
 at error. Preparing never re-raises, so one plugin cannot stop a cache fill
 or a compile; the step is unavailable and the pipeline's other steps run.
 The interpreted cache and the compiler both prepare, so the request path
-neither reads stored settings nor builds a context; a step with no
-licence feature costs no licence lookup.
+neither reads stored settings nor builds a context.
 
 `prepare/2` gives the runner's view of the sections (`Flow.split/1`) as
 `flow: %{request:, pivot:, response:, call:}`: `request` is Before,
@@ -1906,7 +1896,7 @@ pipeline with `on_receive`/`on_send` lists reads the same way
 A disabled step (`"enabled" => false`) is prepared as `disabled: true`
 before its plugin is looked up: no `module`, no `needs`, no contexts, no
 settings loaded and nothing logged, so a disabled step whose plugin is
-not installed, not licensed or refuses its settings is just disabled.
+not installed or refuses its settings is just disabled.
 With empty `needs` it asks for no phase, so `needs_phase?/2` never names
 it and a disabled body step does not make a codec hold a body. The
 compiler embeds the same prepared form, so interpreted and compiled
@@ -1957,7 +1947,6 @@ that runs in the body phase is `:skipped` there), in a body phase only the
 steps that run in it. A disabled node is recorded as `:disabled` in the
 head phase and not visited by the body phase; it logs nothing per
 request. A step with an `error` is skipped as `:unavailable`; a step
-whose plugin `licensed?/1` refuses is skipped as `:unlicensed`; a step
 that starts with the pipeline's budget spent fails with `deadline`
 (<<pipeline-time>>). Otherwise the phase is called inside a `catch` of
 every kind. A plugin's `{:error, type, message}` (or `{…, status}`) is a
@@ -1987,11 +1976,9 @@ spy matching and records the stream under it on every path, mock,
 forwarded, bridged or refused, so the log line, the telemetry, a mock's
 `test_executions.http_exchange_id` and the row agree. A pipeline request
 without an `id` (a preview, a test) logs `exchange unknown` unless Logger
-metadata holds an `exch_id`. A step that ran is `:applied`. The
-licence check costs nothing for Rewrite and Transform, which have no
-feature; for a
-Configuration step it is a `Licensing.feature_enabled?/1` call per matched
-step per request.
+metadata holds an `exch_id`. A step that ran is `:applied`. The runner
+asks no licence about a step: a Resource lookup step learns of a lapse
+from the host's refusal of its read.
 
 * `run_request/2` runs one pipeline's request phase and returns a
   `Runner.Result`: `status` (`:cont`, `:respond` with `answer`, `:error`
@@ -2760,10 +2747,6 @@ block. `ErrorAnswer.status/1` keeps 403 for `forbidden`. Pipelines
 entered before it in a Continue cascade keep their outcomes.
 
 A Call step's pipeline is not checked; the pipeline that calls it was.
-Setting a block needs the `client_auth` licence (a `ChangingAnyAttribute`
-policy on `Pipeline`, emptying it stays free); a stored block applies
-whatever the licence, and without it `CallerGroups.groups_for/1` gives
-every caller no groups, so a block by groups refuses everyone.
 
 Under release control the block in force is the released revision's, as
 the rest of the pipeline is. `Releases.live_access/1` compares the saved
@@ -4111,9 +4094,8 @@ recording kept only in part (`RecordedBody`'s `:truncated`), each with
 the exchange's host, the response side only while it runs on the
 recording. The editor's preview panel shows a hint under such a body:
 Call upstream now for a callable response, and how to have the body
-recorded whole, a Configuration step's `large_body_recording` where the
-`configuration_plugin` feature is enabled and the tenant's
-`save_large_payload_to_file_domains` in every case.
+recorded whole, a Configuration step's `large_body_recording` or the
+tenant's `save_large_payload_to_file_domains`.
 
 [[pipeline-test-runs]]
 ==== Pipeline test runs
@@ -4446,7 +4428,7 @@ more enabled tests stores nothing, is logged and answers an
 invalid-argument error on `scope` naming the count. The results come in
 the order the tests ran (`store_results` bulk-creates with `sorted?:
 true`). Schedules are plain resource routes
-(they hold no recorded value) with a `licensed` calculation. The
+(they hold no recorded value). The
 assistant's `ToolScope` offers the tools that answer no recorded value,
 counts the others as traffic tools, and asks before every write.
 
@@ -4462,9 +4444,6 @@ runs `Workers.PipelineTestScheduler` on the `pipeline_tests` queue
   whose cron matches the minute, unique per schedule for 50 s;
 * the job runs the schedule's scope with `run_scope/3` and
   `trigger: :schedule`, then sets `last_run_at`.
-
-The worker does nothing without `scheduled_pipeline_tests`. Setting a
-schedule and every manual run stay free.
 
 *The failure review.* `PipelineTests.failing_tests/2` is the queue of a
 scope: the enabled tests whose latest stored result is `:failed`,
@@ -4954,15 +4933,11 @@ carrying `{{` out of clause heads.
 *Save.* `Pipelines.Changes.ValidateTenantVars` runs after
 `ValidateSections` on create and update: a secret reference in a
 `:plain` text or a condition is refused (`TenantVars.placement_errors/1`),
-a reference the stored pipeline did not already hold needs the
-`variables` feature, and one whose kind disagrees with the tenant's
-variable is refused (`kind_errors/2`, skipped on import). A name the
+and one whose kind disagrees with the tenant's variable is refused (`kind_errors/2`, skipped on import). A name the
 tenant does not define is accepted; `TenantVars.warnings/3` names it for
 the editor. An import and a release check the whole set against the tenant
-instead, through the variable manifest (below). The importer drops a step holding a
-reference on an installation not licensed for variables, as it drops a
-gated plugin's. The run reads variables as the system, so a lapse never
-stops a stored reference.
+instead, through the variable manifest (below). The run reads variables
+as the system.
 
 *The token.* Each exchange gets a secret token when its request head
 has been read: `WireSecrets.new_token/0`, 16 random bytes as 22
@@ -6220,7 +6195,7 @@ request's `auth_info` under `:groups`, which the `caller_group` condition
 reads (`Matching.Conditions.request_caller_groups/1`): the groups of its
 proxy user, read from `ProxyUser` and cached per user in the ETS table
 `:proxy_caller_groups_cache` for `auth_cache_ttl_ms`, or `[]` without a
-proxy user or without the `client_auth` licence. It runs here, past the
+proxy user. It runs here, past the
 fast path, so a request no pipeline can match never looks them up, and
 it leaves a request that already carries `:groups` as it is. The doors
 that build `auth_info` do not carry the groups, and neither does a mock
@@ -6325,8 +6300,7 @@ time, the compiled version, `record_execution` and `directives`, the
 merged directives of the pipelines that fired. The codecs copy them into
 the exchange's metadata (`ExchangeMetadata.from_engine/3`), the
 directives as its `directives`, which is what the forwarders read
-(<<streaming-path>>); it is `%{}` unless a Configuration step matched on
-a licensed installation. Both doors also hand them to
+(<<streaming-path>>); it is `%{}` unless a Configuration step matched. Both doors also hand them to
 `Streaming.Recording.start_stream/1` (`:directives`), where the pending
 row and the capture-time response decompression decide on them; at emit
 the metadata's copy supersedes them, final once a pipeline decided by the
@@ -10486,9 +10460,9 @@ is unset also the headers (the Host header) and `:url`
 the headers, `:url` and `:scheme` (`HttpUtils.port_inputs_equal?/2`).
 The generated code calls these helpers as `Proxy.HttpUtils`, a shim of
 delegates to `HttpUtils` that keeps stored modules working.
-A header rewrite leaves host and path derived once per request. Licensing is not baked in: the runner
-checks a gated step's feature per request, so a compiled Configuration
-step follows the installation's current licence. A step loaded with
+A header rewrite leaves host and path derived once per request. Licensing is not baked in: a compiled
+Resource lookup step reads through the host, which checks the
+installation's current licence on every read. A step loaded with
 skipped entries is embedded with the usable rest and its `skipped` list,
 so compiled and interpreted evaluation apply and record the same; a step
 with nothing usable at compile time is embedded with its error and runs
@@ -11544,7 +11518,7 @@ client request and can hit mocks. A *scenario* (`ScenarioExecutor`)
 sequences steps: enable mocks, run probes, verify that spies fired, wait,
 and always disable what it enabled. Both can run manually, on a cron
 schedule through `Workers.ProbeScheduler` and `Workers.ScenarioScheduler`,
-or by webhook; scheduling is the licensed part.
+or by webhook.
 
 `VariablePlaceholders` is the `{{NAME}}` text: it finds the names and
 substitutes a map of values. `VariableSubstitutor` loads that map from the
@@ -11624,10 +11598,7 @@ expiry, a response without `expires_in` is treated as five minutes, and
 concurrent callers for one key park on a single in-flight fetch rather than
 stampeding the authorization server. A failed fetch is cached negatively for
 thirty seconds, so a broken profile fails fast instead of retrying on every
-request. The `auth_profiles` licence check lives inside
-`AuthHostMatcher.match_url/2` rather than in a policy, because the runtime path
-runs with authorization disabled and a resource policy would never be
-consulted there.
+request.
 
 The tokens live in `:auth_profile_token_cache`, a public named ETS table
 that any process reads on the fast path and the `AuthTokenCache`

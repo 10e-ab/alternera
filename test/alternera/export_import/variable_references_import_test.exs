@@ -4,15 +4,13 @@ defmodule Alternera.ExportImport.VariableReferencesImportTest do
   keeps a step's `{{secret.NAME}}` and `{{NAME}}` as the reference text and
   never a value; importing into a tenant that does not define the names
   imports the step all the same and lists each in the preview's
-  `variables` (`Pipelines.VariableManifest`); and an installation
-  not licensed for variables drops the steps that reference them, saying so.
+  `variables` (`Pipelines.VariableManifest`).
   """
   use Alternera.DataCase, async: true
 
   import Alternera.TenantVarFixtures
 
   alias Alternera.ExportImport.{Exporter, Importer}
-  alias Alternera.Licensing
   alias Alternera.PipelineFactory
   alias Alternera.Pipelines.Flow
   alias Alternera.Pipelines.Pipeline
@@ -75,25 +73,5 @@ defmodule Alternera.ExportImport.VariableReferencesImportTest do
     assert [pipeline] = imported(target)
     assert [first, _] = Flow.split(pipeline).request
     assert inspect(first) =~ "{{secret.TOKEN}}"
-  end
-
-  test "without the variables licence the referencing step is dropped, with a warning", %{
-    yaml: yaml,
-    target: target
-  } do
-    Licensing.put_test_override(:features, %{variables: false})
-
-    assert {:ok, preview} = Importer.validate(yaml, target.id)
-
-    assert Enum.any?(
-             preview.warnings,
-             &(&1 =~ "Uses variables" and &1 =~ "not licensed for the tenant variables")
-           ),
-           inspect(preview.warnings)
-
-    assert {:ok, _} = Importer.apply_import(yaml, target.id, :create_only)
-    assert [pipeline] = imported(target)
-    assert [kept] = Flow.split(pipeline).request
-    assert kept["settings"] == @plain_step["settings"]
   end
 end

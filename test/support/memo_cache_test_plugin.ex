@@ -23,7 +23,6 @@ defmodule Alternera.MemoCacheTestPlugin do
     id: "memo_cache_test",
     name: "Memo cache test",
     description: "A response cache on the SDK alone, for the SDK's tests.",
-    feature: nil,
     previews: :enter
 
   @behaviour Alternera.Plugin.BodyObserver

@@ -24,8 +24,7 @@ defmodule Alternera.Pipelines.RunnerBodyHandleTest do
     use Alternera.Plugin,
       id: "body_handle_burner",
       name: "Burner",
-      description: "Spends a known amount of work on a body.",
-      feature: nil
+      description: "Spends a known amount of work on a body."
 
     def init(settings), do: {:ok, settings}
 
@@ -42,8 +41,7 @@ defmodule Alternera.Pipelines.RunnerBodyHandleTest do
     use Alternera.Plugin,
       id: "body_probe",
       name: "Body probe",
-      description: "Tells the test where it ran and what it got.",
-      feature: nil
+      description: "Tells the test where it ran and what it got."
 
     def init(settings), do: {:ok, settings}
 
@@ -83,8 +81,7 @@ defmodule Alternera.Pipelines.RunnerBodyHandleTest do
     use Alternera.Plugin,
       id: "input_probe",
       name: "Input probe",
-      description: "Tells the test the inputs its call passed.",
-      feature: nil
+      description: "Tells the test the inputs its call passed."
 
     def init(settings), do: {:ok, settings}
 
@@ -101,8 +98,7 @@ defmodule Alternera.Pipelines.RunnerBodyHandleTest do
     use Alternera.Plugin,
       id: "body_handle_hog",
       name: "Hog",
-      description: "Allocates far past any step's memory limit.",
-      feature: nil
+      description: "Allocates far past any step's memory limit."
 
     def init(_settings), do: {:ok, %{}}
 
@@ -204,7 +200,6 @@ defmodule Alternera.Pipelines.RunnerBodyHandleTest do
         id: "probe-1",
         path: "on_receive/0",
         module: Probe,
-        feature: nil,
         opts: Map.put(opts, :test, self()),
         error: nil,
         needs: [:request_body, :response_body],
@@ -425,7 +420,6 @@ defmodule Alternera.Pipelines.RunnerBodyHandleTest do
         id: "get",
         path: "on_receive/0",
         module: Alternera.Pipelines.Constructs.Call,
-        feature: nil,
         opts: %{
           pipeline_id: "callee",
           inputs: [],
@@ -483,7 +477,6 @@ defmodule Alternera.Pipelines.RunnerBodyHandleTest do
         id: "probe",
         path: "implementation/0",
         module: InputProbe,
-        feature: nil,
         opts: %{test: self()},
         error: nil,
         needs: [:request_body],
@@ -510,7 +503,6 @@ defmodule Alternera.Pipelines.RunnerBodyHandleTest do
         id: "get",
         path: "on_receive/0",
         module: Alternera.Pipelines.Constructs.Call,
-        feature: nil,
         opts: %{pipeline_id: "callee", inputs: [%{name: "doc", from: from}], targets: []},
         error: nil,
         needs: [:request_body],
@@ -554,7 +546,6 @@ defmodule Alternera.Pipelines.RunnerBodyHandleTest do
         id: "return",
         path: "implementation/0",
         module: Alternera.Plugins.Return,
-        feature: nil,
         opts: %{from: from, value: nil, direction: :request},
         adapter:
           CallAdapter.extras(Alternera.Plugins.Return, %{
@@ -589,7 +580,6 @@ defmodule Alternera.Pipelines.RunnerBodyHandleTest do
         id: "get",
         path: "on_receive/0",
         module: Alternera.Pipelines.Constructs.Call,
-        feature: nil,
         opts: %{
           pipeline_id: "callee",
           inputs: [],

@@ -2,13 +2,12 @@ defmodule Alternera.Proxy.ApiKeySignInTest do
   @moduledoc """
   API keys (`Accounts.ProxyUserApiKey`) and the sign-in answer for a reverse
   site's policy (`Proxy.ApiKeySignIn`), apart from the codecs: how a key is
-  read, what makes one sign in under the site's policy (`Proxy.ReverseSignIn`), revocation through the cache, and the
-  `client_auth` licence over writing keys and policies.
+  read, what makes one sign in under the site's policy (`Proxy.ReverseSignIn`),
+  and revocation through the cache.
   """
   use Alternera.DataCase, async: true
 
   alias Alternera.Accounts.ProxyUserApiKey
-  alias Alternera.Licensing
   alias Alternera.Proxy.ReverseSignIn
   alias Alternera.TestHelpers
 
@@ -16,7 +15,6 @@ defmodule Alternera.Proxy.ApiKeySignInTest do
     tenant = TestHelpers.create_tenant()
     admin = TestHelpers.create_user()
     TestHelpers.create_membership(admin, tenant, "tenant_admin")
-    set_licence(true)
 
     site_id = Ecto.UUID.generate()
 
@@ -37,17 +35,12 @@ defmodule Alternera.Proxy.ApiKeySignInTest do
      reverse: %{site_id: site_id, sign_in: :required, api_key_header: nil}}
   end
 
-  defp set_licence(enabled?) do
-    features = Map.new(Licensing.configured_features())
-    Licensing.put_test_override(:features, Map.put(features, :client_auth, enabled?))
-  end
-
   defp create_key!(user, tenant, actor, attrs \\ %{}) do
     {:ok, key} = create_key(user, tenant, actor, attrs)
     key
   end
 
-  defp create_key(user, tenant, actor, attrs \\ %{}) do
+  defp create_key(user, tenant, actor, attrs) do
     ProxyUserApiKey
     |> Ash.Changeset.for_create(
       :create,
@@ -194,36 +187,5 @@ defmodule Alternera.Proxy.ApiKeySignInTest do
              [{"accept", "*/*"}]
 
     assert ReverseSignIn.strip_credentials(ctx.reverse, bearer("other")) == bearer("other")
-  end
-
-  describe "the client_auth licence" do
-    setup do
-      set_licence(false)
-      :ok
-    end
-
-    test "is needed to create a key", ctx do
-      assert {:error, %Ash.Error.Forbidden{}} = create_key(ctx.user, ctx.tenant, ctx.admin)
-    end
-
-    test "is not needed to turn a key off", ctx do
-      assert {:ok, %{active: false}} =
-               update_key(ctx.key_record, ctx.admin, ctx.tenant, %{active: false})
-    end
-
-    test "is needed to change where a proxy user may sign in", ctx do
-      assert {:error, %Ash.Error.Forbidden{}} =
-               ctx.user
-               |> Ash.Changeset.for_update(:update, %{all_reverse_sites: true},
-                 actor: ctx.admin,
-                 tenant: ctx.tenant.id
-               )
-               |> Ash.update(actor: ctx.admin, tenant: ctx.tenant.id)
-    end
-
-    test "is not needed to obey a stored policy", ctx do
-      assert {:refuse, _} = ReverseSignIn.check(ctx.reverse, [], ctx.tenant.id)
-      assert {:signed_in, _, _} = ReverseSignIn.check(ctx.reverse, bearer(ctx.key), ctx.tenant.id)
-    end
   end
 end

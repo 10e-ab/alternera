@@ -146,7 +146,7 @@ defmodule AlterneraWeb.AdminLicenseTabTest do
       id: "lic_grace",
       issued: nil,
       expires: Date.to_iso8601(expired),
-      features: ["metrics", "variables"]
+      features: ["metrics", "resources"]
     })
 
     view = open_license_tab(conn)
@@ -154,7 +154,7 @@ defmodule AlterneraWeb.AdminLicenseTabTest do
     assert has_element?(view, ~s(#license-state[data-state="grace"]), "In grace period")
     assert has_element?(view, "#license-expires", "expired 3 days ago")
     assert has_element?(view, "#license-issued", "—")
-    assert has_element?(view, "#license-scope", "metrics, variables")
+    assert has_element?(view, "#license-scope", "metrics, resources")
     # grace_days (14) + days_left (-3)
     assert has_element?(view, "#license-grace-note", "for 12 days more")
   end

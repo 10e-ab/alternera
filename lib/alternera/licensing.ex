@@ -66,27 +66,17 @@ defmodule Alternera.Licensing do
     compiled_pipelines
     compiled_tests
     compiled_proxy_users
-    protocol_bridging
     rate_limiting
-    scheduled_probes
-    scheduled_scenarios
-    scheduled_pipeline_tests
-    pipeline_triggers
     advanced_staleness
     test_staleness
     metrics
-    variables
-    reverse_proxy
     secure_ingress
     secure_relay
     version_history
-    auth_profiles
     advanced_retention
-    configuration_plugin
     masking_access
     collaborative_editing
     assistant
-    client_auth
     synchronized_store
     persistent_store
     scheduled_trust_updates
@@ -167,41 +157,23 @@ defmodule Alternera.Licensing do
       "Compiles mocks and spies into native modules so matching runs without interpretation.",
     compiled_proxy_users:
       "Pins one proxy user to a compiled pipeline, mock or spy version other than the tenant's active one.",
-    protocol_bridging:
-      "Restricts which HTTP/1.1 and HTTP/2 bridges a tenant allows; bridging itself needs no licence.",
     rate_limiting:
       "Per-tenant recording rate limits: at a ceiling traffic is still proxied but no longer recorded.",
-    scheduled_probes: "Runs a test on a schedule and records each execution as a probe.",
-    scheduled_scenarios: "Runs a scenario on a schedule and records each execution.",
-    scheduled_pipeline_tests:
-      "Runs a pipeline's tests, or those of a group of pipelines, on a schedule and stores each run.",
-    pipeline_triggers:
-      "Runs a pipeline on its own, as a call recorded on the forward side: on a schedule (a cron expression, an interval, or continuously), or once for each message a source delivers.",
     advanced_staleness:
       "The automated staleness scan and tuning of the five staleness settings; on-demand checks need no licence.",
     test_staleness: "Flags tests whose recorded upstream behaviour has changed.",
     metrics: "The Metrics tab: request rates, latency, pools and instance health over time.",
-    variables:
-      "Named values, plain or secret, substituted into mocks, spies, auth profiles and pipeline steps at run time.",
-    reverse_proxy:
-      "Reverse proxy: the proxy answers for a public hostname in front of an upstream and records the requests that arrive for it.",
     secure_ingress: "TLS and client-certificate authentication on the forward-proxy port.",
     secure_relay:
       "The companion relay that carries clients to the proxy over a single TLS channel.",
     version_history:
       "Keeps every version of a pipeline and a test and lets an earlier one be restored.",
-    auth_profiles:
-      "Stored credentials the proxy attaches to upstream requests on the client's behalf.",
     advanced_retention:
       "Per-table retention periods, a daily or monthly partition interval and the cleanup cadence.",
-    configuration_plugin:
-      "The Configuration step's proxy settings: replacing the tenant's retry policy, read timeout, upstream protocol, spool threshold, recording, redaction and error answer detail for the requests the pipeline matches. The step and its settings for other plugins are in every edition.",
     masking_access:
       "Lets a member or an API key below the administrator role be granted the right to see masked values as recorded, and lets a tenant keep searches from matching the values it masks.",
     collaborative_editing:
       "Several users and agents editing one pipeline at the same time; without it, one editor and any number of watchers.",
-    client_auth:
-      "Client sign-in at reverse sites with API keys, tokens from trusted identity providers and client certificates, groups on proxy users, pipeline conditions that match the caller's groups, access blocks that say who may run a pipeline, and usage plans that limit how often each caller may call.",
     synchronized_store:
       "Synchronized pipeline stores: one value per key across the cluster's proxy instances, so a counter or a seen-list holds for the whole cluster.",
     persistent_store:
@@ -217,6 +189,25 @@ defmodule Alternera.Licensing do
   @doc "Every licensable feature, in declaration order."
   @spec features() :: [atom()]
   def features, do: @valid_features
+
+  @doc """
+  What a key licenses, in words: "all features" for a full key, else the
+  names in its `features` list that are licensable today. A key issued
+  before a feature became free still names it; that name grants nothing,
+  so it is left out, and a key naming nothing else reads "no licensed
+  features".
+  """
+  @spec scope(License.t()) :: String.t()
+  def scope(%License{features: nil}), do: "all features"
+
+  def scope(%License{features: features}) do
+    current = MapSet.new(@valid_features, &Atom.to_string/1)
+
+    case Enum.filter(features, &MapSet.member?(current, &1)) do
+      [] -> "no licensed features"
+      names -> Enum.join(names, ", ")
+    end
+  end
 
   @doc "The features enabled on the free tier (a subset of `features/0`)."
   @spec free_features() :: [atom()]
@@ -449,7 +440,7 @@ defmodule Alternera.Licensing do
 
   defp log_loaded(%License{} = license) do
     today = Date.utc_today()
-    scope = if License.full?(license), do: "all features", else: Enum.join(license.features, ", ")
+    scope = scope(license)
 
     case License.state(license, today) do
       :expired ->
@@ -626,7 +617,7 @@ defmodule Alternera.Licensing do
     `Application.put_env(:alternera, :features | :pro, …)` so the module
     can stay `async: true`.
 
-        Licensing.put_test_override(:features, %{reverse_proxy: true})
+        Licensing.put_test_override(:features, %{metrics: true})
         Licensing.put_test_override(:pro, false)
         Licensing.put_test_override(:pro_edition, false)
 

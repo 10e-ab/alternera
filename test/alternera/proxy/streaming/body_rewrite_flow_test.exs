@@ -19,7 +19,6 @@ defmodule Alternera.Proxy.Streaming.BodyRewriteFlowTest do
       id: "flow_wrap",
       name: "Wrap",
       description: "Streams; wraps the body in its prefix and suffix.",
-      feature: nil,
       streams: true
 
     @behaviour Alternera.Plugin.BodyFilter
@@ -45,7 +44,6 @@ defmodule Alternera.Proxy.Streaming.BodyRewriteFlowTest do
       id: id,
       path: "flow/#{id}",
       module: Wrap,
-      feature: nil,
       opts: opts,
       error: nil,
       skipped: [],

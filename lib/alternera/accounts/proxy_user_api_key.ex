@@ -18,9 +18,6 @@ defmodule Alternera.Accounts.ProxyUserApiKey do
   key, or changing it, applies on the next request on this node
   (`InvalidateProxyUserAuthCache`, which drops the sign-in cache); other
   nodes keep a cached key for up to `client_api_key_cache_ttl_ms`.
-
-  Creating one needs the `client_auth` licence. Updating (turning one off)
-  and deleting never do, so a lapsed install can still revoke keys.
   """
 
   use Ash.Resource,
@@ -90,11 +87,7 @@ defmodule Alternera.Accounts.ProxyUserApiKey do
       authorize_if always()
     end
 
-    # A new key is a new credential, part of the licensed client auth.
-    # Turning one off or deleting it stays free.
     policy action_type(:create) do
-      forbid_unless {Alternera.Policies.FeatureEnabled, feature: :client_auth}
-
       forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
 
       authorize_if expr(

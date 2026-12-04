@@ -5,7 +5,7 @@ defmodule Alternera.SSL.ServerCertificateGenerateTest do
   uploading external material.
 
   Covers the Ash action end to end (row shape, metadata derivation, Vault
-  encryption, site referencing, error taxonomy, licensing gate) plus the
+  encryption, site referencing, error taxonomy) plus the
   JSON:API route that exposes it.
 
   ## CA fixture
@@ -158,27 +158,6 @@ defmodule Alternera.SSL.ServerCertificateGenerateTest do
       assert %Alternera.SSL.Errors.TenantCaUnavailable{reason: :no_active_ca} =
                find_error(error, Alternera.SSL.Errors.TenantCaUnavailable)
     end
-
-    test "is refused when the :reverse_proxy feature is not licensed", %{
-      tenant: tenant,
-      admin: admin
-    } do
-      # The licensing policy is declared before the super-admin bypass, so it
-      # applies to every actor — including this super admin.
-      put_reverse_proxy_feature(false)
-
-      assert {:error, error} =
-               ServerCertificate
-               |> Ash.Changeset.for_create(
-                 :generate_from_tenant_ca,
-                 %{name: "Unlicensed Cert", subjects: ["unlicensed.acme.example"]},
-                 actor: admin,
-                 tenant: tenant.id
-               )
-               |> Ash.create(actor: admin, tenant: tenant.id)
-
-      assert %Ash.Error.Forbidden{} = error
-    end
   end
 
   describe "POST /api/json/tenants/:tenant_id/server-certificates/generate" do
@@ -309,16 +288,5 @@ defmodule Alternera.SSL.ServerCertificateGenerateTest do
 
     assert Enum.any?(errors, fn error -> error["code"] == code end),
            "expected an error with code #{inspect(code)}, got: #{inspect(errors)}"
-  end
-
-  # Scoped to this test process (and anything it spawns) rather than the global
-  # app env, so the module can stay async. Dies with the test process.
-  defp put_reverse_proxy_feature(enabled) do
-    global = Application.get_env(:alternera, :features, %{})
-
-    Alternera.Licensing.put_test_override(
-      :features,
-      Map.put(global, :reverse_proxy, enabled)
-    )
   end
 end

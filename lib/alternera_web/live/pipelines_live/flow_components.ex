@@ -4284,11 +4284,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
           current_user={@current_user}
           notify={@target}
         />
-        <%!-- A step whose plugin is not installed or not licensed has no
-             editor: its settings as stored, one row each. --%>
-        <section :if={
-          @node.note in ["not installed", "not licensed"] and (@rows != [] or @blocks != [])
-        }>
+        <%!-- A step whose plugin is not installed has no editor: its
+             settings as stored, one row each. --%>
+        <section :if={@node.note == "not installed" and (@rows != [] or @blocks != [])}>
           <h3 class="alternera-flow-details-heading">Settings</h3>
           <.alternera_detail_list :if={@rows != []} layout="rows" size="xs">
             <:item :for={{label, value} <- @rows} label={label} class="break-all font-mono">

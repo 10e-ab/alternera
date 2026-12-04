@@ -225,7 +225,7 @@ defmodule AlterneraWeb.Workbench.ResourceUiItem do
       path: load_ctx[:page_url],
       key: {:workbench, tab_key},
       can_write?: AlterneraWeb.ResourcesLive.can_write?(user, parsed.tenant_id),
-      licensed?: Alternera.Resources.available?(),
+      available?: Alternera.Resources.available?(),
       place: :workbench
     }
   end

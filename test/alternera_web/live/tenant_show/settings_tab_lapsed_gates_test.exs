@@ -2,8 +2,8 @@ defmodule AlterneraWeb.TenantShow.SettingsTabLapsedGatesTest do
   @moduledoc """
   A write that moves a gated field back to its free-tier default is never
   gated, so a tenant whose licence lapsed is not locked in. The Ash policies
-  honoured that; the settings page did not — it hid the Rate limits card and
-  the bridging policy, while the stored values kept applying on the data plane.
+  honoured that; the settings page did not — it hid the Rate limits card,
+  while the stored values kept applying on the data plane.
 
   Unlicensed + a stored non-default value now renders the values read-only
   with a reset; unlicensed + defaults stays hidden; saving stays refused.
@@ -153,64 +153,9 @@ defmodule AlterneraWeb.TenantShow.SettingsTabLapsedGatesTest do
     end
   end
 
-  describe "protocol bridging, unlicensed" do
-    test "a stored policy renders read-only and resets to the default", %{
-      conn: conn,
-      tenant: tenant
-    } do
-      store!(tenant, %{protocol_bridging: :explicit, allowed_protocol_bridges: [:h2_h2]})
-      put_features(%{protocol_bridging: false})
-
-      {:ok, view, _html} = settings_page(conn, tenant)
-
-      assert has_element?(view, "#protocol-bridging-lapsed-notice")
-      assert has_element?(view, "#settings-tab", "Explicit list")
-      assert has_element?(view, "#settings-tab", "h2_h2")
-
-      view |> element("#reset-protocol-bridging") |> render_click()
-
-      reloaded = reload(tenant)
-      assert reloaded.protocol_bridging == :any
-      assert reloaded.allowed_protocol_bridges == []
-      assert_all_default(reloaded, :protocol_bridging)
-
-      refute has_element?(view, "#protocol-bridging-lapsed-notice")
-      refute has_element?(view, "#reset-protocol-bridging")
-    end
-
-    test "nothing is shown when the policy is at its default", %{conn: conn, tenant: tenant} do
-      put_features(%{protocol_bridging: false})
-
-      {:ok, view, _html} = settings_page(conn, tenant)
-
-      refute has_element?(view, "#protocol-bridging-lapsed-notice")
-      refute has_element?(view, "#reset-protocol-bridging")
-    end
-
-    test "a proxy-section save still cannot change the policy", %{conn: conn, tenant: tenant} do
+  describe "protocol bridging" do
+    test "a stored policy shows in the editable select", %{conn: conn, tenant: tenant} do
       store!(tenant, %{protocol_bridging: :same_only})
-      put_features(%{protocol_bridging: false})
-
-      {:ok, view, _html} = settings_page(conn, tenant)
-
-      refute has_element?(view, "select[name='form[protocol_bridging]']")
-
-      # The real form with the DOM's own values, a changed free-tier field, and
-      # the bridging policy smuggled in as an extra (unrendered) param: the
-      # save lands, the policy does not move.
-      view
-      |> form("#tenant-settings-form", %{"form" => %{"retry_policy" => "disabled"}})
-      |> render_submit(%{"form" => %{"protocol_bridging" => "upgrade_only"}})
-
-      assert reload(tenant).retry_policy == :disabled
-      assert reload(tenant).protocol_bridging == :same_only
-    end
-  end
-
-  describe "protocol bridging, licensed" do
-    test "the policy shows without the notice", %{conn: conn, tenant: tenant} do
-      store!(tenant, %{protocol_bridging: :same_only})
-      put_features(%{protocol_bridging: true})
 
       {:ok, view, _html} = settings_page(conn, tenant)
 
@@ -218,9 +163,6 @@ defmodule AlterneraWeb.TenantShow.SettingsTabLapsedGatesTest do
                view,
                "select#tenant-settings-protocol-bridging option[value='same_only'][selected]"
              )
-
-      refute has_element?(view, "#protocol-bridging-lapsed-notice")
-      refute has_element?(view, "#reset-protocol-bridging")
     end
   end
 

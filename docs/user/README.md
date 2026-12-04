@@ -12,9 +12,8 @@ A pipeline plugin brings its own page, next to its code, declared with
 `use Alternera.Plugin, docs: "script/docs/user.md"` (relative to the
 plugin's file). The Markdown is embedded in the plugin's module, so a plugin
 from another Mix project reaches the guide the same way. It is a page like
-those below, with `section: Pipeline plugins`, served as `plugin-<id>`. A plugin with
-a `feature:` gates its page with that feature, so the page does not name
-`licensed` itself.
+those below, with `section: Pipeline plugins`, served as `plugin-<id>`. A plugin
+carries no licensing gate, so its page does not name `licensed`.
 
 ## A resource package's page
 

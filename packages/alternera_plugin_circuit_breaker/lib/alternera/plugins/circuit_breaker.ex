@@ -32,7 +32,6 @@ defmodule Alternera.Plugins.CircuitBreaker do
     name: "Circuit breaker",
     description:
       "Guards the rest of the exchange: refuses while the breaker is open, and its Close in After counts the response's status. Before only.",
-    feature: nil,
     docs: "../../../docs/circuit_breaker.md",
     guide: "../../../docs/guide.md",
     recipes: "../../../docs/recipes.md",

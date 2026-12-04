@@ -95,14 +95,14 @@ defmodule AlterneraWeb.DocsLiveTest do
 
     test "a licensed page shows the Pro badge, and the not-enabled note when the feature is off",
          %{conn: conn} do
-      Alternera.Licensing.put_test_override(:features, %{reverse_proxy: true})
-      {:ok, view, _html} = live(conn, "/docs/reverse-proxy")
+      Alternera.Licensing.put_test_override(:features, %{resources: true})
+      {:ok, view, _html} = live(conn, "/docs/resources")
       render_async(view, 5_000)
       assert has_element?(view, "#docs-pro-badge")
       refute has_element?(view, "#docs-not-enabled")
 
-      Alternera.Licensing.put_test_override(:features, %{reverse_proxy: false})
-      {:ok, view, _html} = live(conn, "/docs/reverse-proxy")
+      Alternera.Licensing.put_test_override(:features, %{resources: false})
+      {:ok, view, _html} = live(conn, "/docs/resources")
       render_async(view, 5_000)
       assert has_element?(view, "#docs-pro-badge")
       assert has_element?(view, "#docs-not-enabled")
@@ -261,10 +261,10 @@ defmodule AlterneraWeb.DocsLiveTest do
       {:ok, conn: log_in_user(conn, user)}
     end
 
-    # The guide's one page gated as a whole, and one gated section that
+    # A page gated as a whole, and one gated section that
     # other pages link to; both are checked to exist so the test cannot
     # pass vacuously if the docs are reorganised.
-    @gated_page "reverse-proxy"
+    @gated_page "resources"
     @gated_href "/docs/tenant-settings#rate-limits"
 
     test "the nav and the palette leave out the gated pages", %{conn: conn} do
@@ -317,7 +317,7 @@ defmodule AlterneraWeb.DocsLiveTest do
       refute has_element?(view, "#docs-search-results a[href^='/docs/#{@gated_page}']")
       refute has_element?(view, "#docs-search-results .docs-pro-badge")
 
-      {:ok, view, _html} = live(conn, "/docs?q=reverse proxy")
+      {:ok, view, _html} = live(conn, "/docs?q=resources")
       render_async(view, 5_000)
       refute has_element?(view, "#docs-search-results a[href^='/docs/#{@gated_page}']")
     end

@@ -3,7 +3,8 @@ defmodule Alternera.Plugins.ResourceLookupTest do
   The Resource lookup step (spec 069, T050, contracts/surfaces.md §
   "Pipeline step resource_lookup"), run through the runner on the finance
   package's records: a hit, a miss with and without a default, a try that
-  catches the miss, the save-time refusals and the licence.
+  catches the miss, the save-time refusals, and the host's refusal when
+  the licence lacks resources.
   """
   use Alternera.DataCase, async: true
 
@@ -66,10 +67,9 @@ defmodule Alternera.Plugins.ResourceLookupTest do
 
   defp outcome(result, id), do: Enum.find(result.outcomes, &(&1[:id] == id))
 
-  test "the plugin is shipped, gated by :resources" do
+  test "the plugin is shipped" do
     assert {:ok, ResourceLookup} = PluginRegistry.fetch("resource_lookup")
     assert ResourceLookup in PluginRegistry.shipped()
-    assert ResourceLookup.__plugin__().feature == :resources
   end
 
   describe "a lookup" do
@@ -158,7 +158,7 @@ defmodule Alternera.Plugins.ResourceLookupTest do
       assert result.error.type == "resource_not_found"
     end
 
-    test "without the :resources feature the step records :unlicensed and does not run",
+    test "without the :resources feature the host refuses the read and the step fails resource_error",
          %{tenant: t} do
       Licensing.put_test_override(
         :features,
@@ -167,7 +167,9 @@ defmodule Alternera.Plugins.ResourceLookupTest do
 
       result = run(t, [step("vat", lookup("SE25"))])
 
-      assert outcome(result, "vat").outcome == :unlicensed
+      assert outcome(result, "vat").outcome == :failed
+      assert result.error.type == "resource_error"
+      assert result.error.message =~ "the licence does not include resources"
       refute Map.has_key?(vars(result), "vat")
     end
   end
@@ -223,16 +225,13 @@ defmodule Alternera.Plugins.ResourceLookupTest do
       assert message =~ "no lookup key"
     end
 
-    test "unlicensed, a new step is refused on a save" do
+    test "unlicensed, a new step still passes the save" do
       Licensing.put_test_override(
         :features,
         Map.put(Map.new(Licensing.configured_features()), :resources, false)
       )
 
-      assert {:error, errors} =
-               FlowCheck.check(%{"before" => [step("vat", lookup("SE25"))]}, %{}, [])
-
-      assert Enum.any?(errors, fn {_path, message} -> message =~ "resources" end)
+      assert {:ok, _} = FlowCheck.check(%{"before" => [step("vat", lookup("SE25"))]}, %{}, [])
     end
   end
 end

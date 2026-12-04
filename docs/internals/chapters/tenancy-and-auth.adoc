@@ -903,11 +903,6 @@ Four policy checks under `lib/alternera/policies/` recur across the
 resources:
 
 * `FeatureEnabled` forbids an action unless a named license feature is on.
-  The resources whose rows block tenant deletion (`ReverseSite`,
-  `ServerCertificate`, `Variable`, `Environment`, `AuthProfile`) gate
-  create and update (and read, where read was gated) but never
-  `:destroy`, which keeps only its role policy: a delete moves toward the
-  free tier, and a gated destroy would leave a lapsed tenant undeletable.
 * `SuperAdminCheck` is true only for a super admin *on a licensed
   installation*. On the free tier a super admin is an ordinary tenant
   admin.
@@ -1158,11 +1153,7 @@ the admin panel's License tab) and kept in the single-row
 64-byte Ed25519 signature over the payload bytes; `Licensing.License.parse/2`
 checks the signature against the public key embedded in `licensing.ex`
 before decoding the payload, then requires `v` of 1, `id`, `name` and an
-ISO `expires` date, with `issued` and a `features` list optional. A
-feature since renamed is read under its new name
-(`License.renamed_features/0`: `pipeline_schedules` is
-`pipeline_triggers`), so a key issued before the rename keeps licensing
-it.
+ISO `expires` date, with `issued` and a `features` list optional.
 
 `Licensing.Loader` is the supervisor child that reads the row. It sits
 right after the repos and PubSub in the tree and ahead of Oban, because
@@ -1217,7 +1208,8 @@ The catalogue below says what each gate blocks, as enforced in code
 rather than as labelled in the UI. Several gates cover only a control or
 a configuration surface while the engine runs regardless: compiled
 pipelines and compiled tests gate *compiling*, not evaluation; rate limiting gates the Rate limits settings page,
-not enforcement; scheduled probes gate the cron worker, not manual runs.
+not enforcement; advanced staleness gates the hourly scan, not manual
+checks.
 
 [cols="1,3"]
 |===
@@ -1243,48 +1235,9 @@ not enforcement; scheduled probes gate the cron worker, not manual runs.
   their compile controls without the licence only while a version is
   active.
 
-| `configuration_plugin`
-| The Configuration step's proxy keys, each a schema field with
-  `feature: :configuration_plugin`; the step and its `plugins` key are in
-  every edition. `Pipelines.Changes.ValidateSections` (through
-  `Pipelines.FlowCheck`) refuses a new or changed proxy key while the
-  feature is off, and `Plugins.Configuration.call/3` passes on only the
-  other plugins' settings, so a lapse stops the overrides at once while
-  the stored values stay and can be removed (<<interception>>).
-
 | `compiled_proxy_users`
 | Pinning a proxy user to pipeline, mock and spy versions. Clearing a pin is
   never gated (policy, proxy-users tab, MCP `clear_version_pins`).
-
-| `client_auth`
-| Writing a non-default `ProxyUser.groups`, `token_scopes`,
-  `all_reverse_sites`, `reverse_site_ids`, `allowed_networks` or
-  `usage_plan_id`, `TrustedIssuer.unmapped_usage_plan_id`,
-  `ReverseSite.sign_in`, `sign_in_methods`, `api_key_header`,
-  `trusted_issuer_ids`, `pass_token_upstream`, `default_usage_plan_id`,
-  `anonymous_usage_plan_id` and `rate_limit_fields`, or
-  `Pipeline.access_groups`,
-  `access_proxy_users` and `access_scopes` (policies; reverting to the
-  default is never gated); creating a `ProxyUserApiKey` or a
-  `ProxyUserJwtSubject` (updating and deleting one never are, so a key or
-  a mapping can always be revoked); and creating a `TrustedIssuer` or
-  changing what it trusts (renaming, turning it off and deleting it never
-  are); and creating or loosening a `UsagePlan` (`Policies.LoosensUsagePlan`;
-  tightening, renaming and deleting one never are, <<usage-plans>>). The MCP tools run without authorization and check the feature
-  themselves (`AdminTools.client_auth_gate/2`, the key, issuer and subject
-  tools, the reverse-site tools), as does an empty `auth_methods` there. Without
-  the feature `Proxy.CallerGroups` gives every caller `[]`, so a stored
-  `caller_group` condition matches nothing at once, and the condition
-  editor does not offer the type. A stored sign-in policy and existing
-  credentials keep working: `Proxy.ReverseSignIn` does not read the
-  feature (an unmapped JWT caller then has no groups), so a
-  lapse cannot open a site that asked callers to sign in, and
-  `Pipelines.Access` does not either, so a stored access block keeps
-  refusing (<<pipeline-access>>). The Assert caller step is a plugin of the
-  feature, so the runner skips a stored one without it; rotating the
-  tenant's signing key (`Accounts.CallerSigningKey`) never needs it.
-  Without the feature the tabs show the
-  stored values read-only or disabled, and a save keeps them as stored.
 
 | `synchronized_store`
 | Writing a `StoreConfig` with `kind: :synchronized` or `on_unavailable:
@@ -1309,31 +1262,10 @@ not enforcement; scheduled probes gate the cron worker, not manual runs.
   stored; the check stops while the feature is off. Check for update, the
   root switches and the blocklists need no licence (<<upstream-trust-store>>).
 
-| `protocol_bridging`
-| Writing `protocol_bridging` or `allowed_protocol_bridges` to a
-  non-default value. The engine enforces whatever is stored, so a lapsed
-  licence leaves an existing restriction in force; reverting to `:any`
-  stays allowed.
-
 | `rate_limiting`
 | The tenant page's Rate limits page. The engine enforces whatever is
   configured, so a lapsed licence leaves stored limits in force; the page
-  then stays and renders them read-only with a reset to the defaults, as
-  the Resilience card does for a stored bridging policy.
-
-| `scheduled_probes`, `scheduled_scenarios`, `scheduled_pipeline_tests`
-| The cron workers. Manual, webhook and API runs are free, and so are a
-  pipeline test's runs from the editor and the Pipelines page.
-
-| `pipeline_triggers`
-| Running triggers. Saving and editing one is free.
-  `Pipelines.Triggers.running?/0` asks the feature (and
-  `:pipeline_triggers_enabled`, default true) live: while it is false
-  `Triggers.Coordinator` wants no runners and `Triggers.run_now/1` refuses,
-  so a lapse stops every trigger and a regained licence starts them again.
-  The Triggers tab and the trigger editor say a saved trigger runs only
-  where the feature is licensed, and the flow offers its triggers sheet
-  without it only to a pipeline that already has triggers.
+  then stays and renders them read-only with a reset to the defaults.
 
 | `test_staleness`
 | Free by default: the kill switch for all staleness detection.
@@ -1345,13 +1277,6 @@ not enforcement; scheduled probes gate the cron worker, not manual runs.
 | `metrics`
 | The metrics aggregator, which is not started, and the Metrics tab.
 
-| `variables`
-| The `Variable` resource, every action including read, with its UI and
-  tools.
-
-| `reverse_proxy`
-| Reverse-site and server-certificate writes, and the reverse listeners.
-
 | `secure_ingress`
 | Free by default: TLS to the forward port with client-certificate
   authentication.
@@ -1361,9 +1286,6 @@ not enforcement; scheduled probes gate the cron worker, not manual runs.
 
 | `version_history`
 | Reading version history. It is recorded regardless.
-
-| `auth_profiles`
-| Host-bound authorization profiles, including the runtime token path.
 
 | `advanced_retention`
 | Per-table retention, non-week partition periods and cleanup-cadence
@@ -1403,6 +1325,14 @@ not enforcement; scheduled probes gate the cron worker, not manual runs.
   them at once.
 |===
 
+The reverse proxy, client sign-in (proxy users' API keys, groups, scopes
+and networks, trusted issuers and token subjects, reverse sites' sign-in
+policies, access blocks, usage plans, the token endpoint and the Assert
+caller step), pipeline triggers, auth profiles, the protocol bridging
+policy, variables and environments, the Configuration step's proxy keys,
+and the scheduled runs of pipeline tests, probes and scenarios are not
+licence features: no code path asks `Licensing` about them.
+
 `Alternera.Features` is a separate
 set of plain on-off toggles for probes, scenarios, the Observatory and
 the Workbench, read from the same configuration key, and is not licensing.
@@ -1418,10 +1348,7 @@ would therefore be enforced on the UI and silently absent everywhere else.
 The pattern that holds is to gate at the point the data is accepted rather
 than at the point it is authorized. `Tenant.strip_unlicensed_settings/1`
 removes non-default licensed fields from an incoming attribute map, and the
-surfaces that bypass policies call it explicitly. The reverse-proxy gate is
-written as an Ash *validation* rather than a policy for the same reason:
-validations run before authorization, so the check holds even for a system
-actor. Retention uniformity is enforced in the worker, which reads the one
+surfaces that bypass policies call it explicitly. Retention uniformity is enforced in the worker, which reads the one
 retention value for every table when the installation is unlicensed, rather
 than trusting the stored per-table values.
 

@@ -74,7 +74,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.NodeCard do
   node by its step id or path (`"after step rewrite-1: …"`,
   `Pipelines.FlowCheck`); everything else goes above the form.
 
-  A stored step whose plugin is not licensed, or not installed, is shown
+  A stored step whose plugin is not installed is shown
   read-only with a note and can be moved, switched or removed, never
   edited.
   """

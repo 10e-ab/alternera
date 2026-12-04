@@ -230,7 +230,9 @@ answers repeated lookups from memory; an edit reaches the cache at once.
 
 Resources are behind the licensing gate. Without it the page, the API and
 the MCP tools are not available, but the records stay in the database and
-come back when the licence includes the feature again.
+come back when the licence includes the feature again. A pipeline can
+still hold a [Resource lookup](plugin-resource_lookup.md) step, which
+fails with `resource_error` when it runs.
 
 A licence that adds resources while the proxy runs takes effect at its next
 restart: until then the page says a restart is needed, and the API, the MCP

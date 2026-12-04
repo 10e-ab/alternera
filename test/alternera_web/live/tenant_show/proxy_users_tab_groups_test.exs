@@ -6,8 +6,7 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTabGroupsTest do
   `ProxyUser.groups` is what a pipeline's `caller_group` condition matches.
   The field takes comma-separated names; the tab splits, trims, lower-cases,
   drops blanks and dedupes them, and the resource refuses a name in another
-  form. Writing groups needs the `:client_auth` licence feature, so without
-  it the field is not rendered and a save leaves stored groups alone.
+  form.
 
   The tab loads its rows via Task + send_update, so row assertions poll with
   `assert_eventually/1`.
@@ -21,7 +20,6 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTabGroupsTest do
   require Ash.Query
 
   alias Alternera.Accounts.ProxyUser
-  alias Alternera.Licensing
 
   setup %{conn: conn} do
     tenant = create_tenant()
@@ -31,11 +29,6 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTabGroupsTest do
 
     {:ok, conn: log_in_user(conn, admin), tenant: tenant}
   end
-
-  # Scoped to this test process and the LiveView it spawns, so the module
-  # stays async.
-  defp license_client_auth(on?),
-    do: Licensing.put_test_override(:features, %{client_auth: on?})
 
   defp open_tab(conn, tenant) do
     {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=proxy")
@@ -78,12 +71,7 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTabGroupsTest do
     |> render_submit()
   end
 
-  describe "licensed" do
-    setup do
-      license_client_auth(true)
-      :ok
-    end
-
+  describe "the field" do
     test "create stores the parsed list, and the list shows a badge per group", %{
       conn: conn,
       tenant: tenant
@@ -185,58 +173,6 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTabGroupsTest do
                "#edit-proxy-user-error",
                ~s("-leading-dash" is not a valid group name)
              )
-
-      assert reload_user(user, tenant).groups == ["billing"]
-    end
-  end
-
-  describe "unlicensed" do
-    setup do
-      license_client_auth(false)
-      :ok
-    end
-
-    test "neither modal renders the field", %{conn: conn, tenant: tenant} do
-      user = create_proxy_user(tenant, %{})
-      view = open_tab(conn, tenant)
-
-      open_create_modal(view)
-      refute has_element?(view, "#create_proxy_user_groups_field")
-
-      open_edit_modal(view, user)
-      refute has_element?(view, "#edit_proxy_user_groups_field")
-    end
-
-    test "saving leaves stored groups unchanged, and the list still shows them", %{
-      conn: conn,
-      tenant: tenant
-    } do
-      user = create_proxy_user(tenant, %{groups: ["billing", "ops"]})
-      view = open_tab(conn, tenant)
-
-      open_edit_modal(view, user)
-      refute has_element?(view, "#edit_proxy_user_groups")
-
-      submit_edit(view, %{"display_name" => "Renamed"})
-
-      reloaded = reload_user(user, tenant)
-      assert reloaded.display_name == "Renamed"
-      assert reloaded.groups == ["billing", "ops"]
-
-      assert_eventually(fn ->
-        assert has_element?(view, "#proxy-user-group-#{user.id}-billing")
-      end)
-    end
-
-    test "a crafted groups param is ignored", %{conn: conn, tenant: tenant} do
-      user = create_proxy_user(tenant, %{groups: ["billing"]})
-      view = open_tab(conn, tenant)
-
-      open_edit_modal(view, user)
-
-      view
-      |> element("form#edit-proxy-user-form")
-      |> render_submit(%{"edit_proxy_user_form" => %{"display_name" => "X", "groups" => "ops"}})
 
       assert reload_user(user, tenant).groups == ["billing"]
     end

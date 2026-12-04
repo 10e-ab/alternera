@@ -37,8 +37,7 @@ defmodule Alternera.Proxy.JwtSignIn do
 
   A mapped caller signs in as its proxy user, and its groups are that user's
   (`CallerGroups`). An unmapped one has no proxy user; its groups are the
-  list the issuer's `groups_claim` names, and none without the
-  `client_auth` licence, as `CallerGroups` gives none then. Either carries
+  list the issuer's `groups_claim` names. Either carries
   the token's scopes, from `scope_claim`, for a pipeline's access block.
 
   Issuers and mapped subjects are cached in the ETS table
@@ -54,7 +53,6 @@ defmodule Alternera.Proxy.JwtSignIn do
   alias Alternera.Accounts.ProxyUserJwtSubject
   alias Alternera.Accounts.TrustedIssuer
   alias Alternera.HeaderUtils
-  alias Alternera.Licensing
   alias Alternera.Proxy.IntrospectionCache
   alias Alternera.Proxy.JwksCache
   alias Alternera.Proxy.TtlCache
@@ -471,14 +469,10 @@ defmodule Alternera.Proxy.JwtSignIn do
   def scopes(_value), do: []
 
   defp claim_groups(%{groups_claim: claim}, claims) when is_binary(claim) and claim != "" do
-    if Licensing.feature_enabled?(:client_auth) do
-      case claims[claim] do
-        list when is_list(list) -> Enum.filter(list, &is_binary/1)
-        name when is_binary(name) -> [name]
-        _ -> []
-      end
-    else
-      []
+    case claims[claim] do
+      list when is_list(list) -> Enum.filter(list, &is_binary/1)
+      name when is_binary(name) -> [name]
+      _ -> []
     end
   end
 

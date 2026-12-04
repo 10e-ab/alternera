@@ -8,18 +8,11 @@ defmodule Alternera.Pipelines.StepsEvaluationTest do
   """
   use ExUnit.Case, async: true
 
-  alias Alternera.Licensing
   alias Alternera.Pipelines
   alias Alternera.Pipelines.Flow
   alias Alternera.Pipelines.Runner
 
   @tenant "00000000-0000-0000-0000-000000000000"
-
-  setup do
-    Licensing.put_test_override(:features, %{configuration_plugin: true})
-    on_exit(fn -> Licensing.delete_test_override(:features) end)
-    :ok
-  end
 
   # Stated in the old sections; stored as Before, Implementation and After
   # as the migration makes them (`Flow.from_legacy/2`): `continue` true
@@ -215,14 +208,5 @@ defmodule Alternera.Pipelines.StepsEvaluationTest do
 
     {tracked, _applied} = interpreted([first, second], request())
     assert tracked.directives == %{timeout_ms: 9000, retry_policy: :safe}
-  end
-
-  test "without the licence a Configuration step gives no directives; Transform still applies" do
-    Licensing.put_test_override(:features, %{configuration_plugin: false})
-    p = pipeline(%{"on_receive" => [config(%{"timeout_ms" => 2000}), set_header("X-A", "1")]})
-
-    {tracked, _applied} = interpreted([p], request())
-    assert tracked.directives == %{}
-    assert tracked.headers["X-A"] == "1"
   end
 end

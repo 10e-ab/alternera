@@ -40,8 +40,7 @@ defmodule Alternera.Plugins.Command do
     body_handles: true,
     name: "Command",
     description:
-      "Calls an operation of a command plugin host the proxy runs (a program in any language that speaks the plugin host protocol) with named inputs, and writes its JSON answer where its To rows say. It reaches outside the proxy: in the editor's preview it sends nothing until you play it.",
-    feature: nil
+      "Calls an operation of a command plugin host the proxy runs (a program in any language that speaks the plugin host protocol) with named inputs, and writes its JSON answer where its To rows say. It reaches outside the proxy: in the editor's preview it sends nothing until you play it."
 
   @behaviour Alternera.Plugin.Provisional.Analysis
   @behaviour Alternera.Plugin.Provisional.Editing

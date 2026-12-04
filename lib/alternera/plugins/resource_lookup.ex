@@ -24,11 +24,11 @@ defmodule Alternera.Plugins.ResourceLookup do
 
   On a save `flow_errors/2` refuses a resource this build does not have,
   and one without a lookup key: registration is fixed per build, so the
-  check needs no tenant data. The step is gated by the `:resources` feature
-  (`feature:`), which the flow check refuses at save and the runner records
-  as `:unlicensed` at run time. It reads through
+  check needs no tenant data. It reads through
   `Alternera.Plugin.Host.resource_get/3`, which the proxy answers
-  from `Resources.Cache`, as the system, after its own licence check.
+  from `Resources.Cache`, as the system, after its own licence check: when
+  the licence lacks resources the host refuses the read
+  (`{:error, :unlicensed}`), so the step fails with `resource_error`.
   """
 
   use Alternera.Plugin,
@@ -37,8 +37,7 @@ defmodule Alternera.Plugins.ResourceLookup do
     directional: true,
     name: "Resource lookup",
     description:
-      "Reads one record of a resource (a VAT code, a currency) by its lookup key and writes it as a map; a key with no record fails with resource_not_found unless a default is given.",
-    feature: :resources
+      "Reads one record of a resource (a VAT code, a currency) by its lookup key and writes it as a map; a key with no record fails with resource_not_found unless a default is given."
 
   @behaviour Alternera.Plugin.Provisional.Checks
 

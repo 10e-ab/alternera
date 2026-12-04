@@ -499,7 +499,7 @@
               <.icon name="hero-globe-alt" class="w-4 h-4" />
             </button>
           <% end %>
-          <%= if not @workbench? and api_keys_offered?(@client_auth_licensed?, user) do %>
+          <%= if not @workbench? do %>
             <button
               id={"manage-api-keys-#{user.id}"}
               phx-click="manage_api_keys"
@@ -613,11 +613,9 @@
             cert_count={0}
             assignable_certificates={@assignable_certificates}
             selected_cert_ids={@create_proxy_user_form["cert_ids"] || []}
-            client_auth={@client_auth_licensed?}
           />
 
           <.allowed_networks_field
-            :if={@client_auth_licensed?}
             form={@create_proxy_user_form}
             name="create_proxy_user_form"
             id_prefix="create_proxy_user"
@@ -644,21 +642,18 @@
           />
 
           <.groups_field
-            :if={@client_auth_licensed?}
             form={@create_proxy_user_form}
             name="create_proxy_user_form"
             id_prefix="create_proxy_user"
           />
 
           <.token_scopes_field
-            :if={@client_auth_licensed?}
             form={@create_proxy_user_form}
             name="create_proxy_user_form"
             id_prefix="create_proxy_user"
           />
 
           <.reverse_sites_field
-            :if={@client_auth_licensed?}
             form={@create_proxy_user_form}
             name="create_proxy_user_form"
             id_prefix="create_proxy_user"
@@ -666,7 +661,6 @@
           />
 
           <.usage_plan_field
-            :if={@client_auth_licensed?}
             form={@create_proxy_user_form}
             name="create_proxy_user_form"
             id_prefix="create_proxy_user"
@@ -742,7 +736,6 @@
               cert_count={@editing_cert_count}
               assignable_certificates={@assignable_certificates}
               selected_cert_ids={@edit_proxy_user_form["cert_ids"] || []}
-              client_auth={@client_auth_licensed?}
             />
 
             <p class="text-xs text-gray-500 dark:text-gray-300">
@@ -751,7 +744,6 @@
             </p>
 
             <.allowed_networks_field
-              :if={@client_auth_licensed?}
               form={@edit_proxy_user_form}
               name="edit_proxy_user_form"
               id_prefix="edit_proxy_user"
@@ -779,21 +771,18 @@
             />
 
             <.groups_field
-              :if={@client_auth_licensed?}
               form={@edit_proxy_user_form}
               name="edit_proxy_user_form"
               id_prefix="edit_proxy_user"
             />
 
             <.token_scopes_field
-              :if={@client_auth_licensed?}
               form={@edit_proxy_user_form}
               name="edit_proxy_user_form"
               id_prefix="edit_proxy_user"
             />
 
             <.reverse_sites_field
-              :if={@client_auth_licensed?}
               form={@edit_proxy_user_form}
               name="edit_proxy_user_form"
               id_prefix="edit_proxy_user"
@@ -801,7 +790,6 @@
             />
 
             <.usage_plan_field
-              :if={@client_auth_licensed?}
               form={@edit_proxy_user_form}
               name="edit_proxy_user_form"
               id_prefix="edit_proxy_user"
@@ -1020,8 +1008,7 @@
     </:actions>
   </.alternera_modal>
 
-  <%!-- API Keys Modal. Listing, turning a key off and deleting one stay
-        open after a licence lapse; creating one needs the licence. --%>
+  <%!-- API Keys Modal. --%>
   <.alternera_modal
     id="api-keys-modal"
     show={@managing_keys_user != nil}
@@ -1066,7 +1053,6 @@
           <% end %>
 
           <form
-            :if={@client_auth_licensed?}
             id="create-api-key-form"
             phx-submit="create_api_key"
             phx-change="update_api_key_form"
@@ -1117,20 +1103,12 @@
               Create key
             </button>
           </form>
-          <p
-            :if={!@client_auth_licensed?}
-            id="api-keys-create-unlicensed"
-            class="text-sm text-gray-600 dark:text-gray-300"
-          >
-            Licensing no longer covers client sign-in, so no new key can be created. Existing
-            keys can still be turned off or deleted.
-          </p>
           <%= if @api_key_error do %>
             <.callout id="api-key-error" kind={:error} size={:sm}>
               {@api_key_error}
             </.callout>
           <% else %>
-            <p :if={@client_auth_licensed?} class="text-xs text-gray-500 dark:text-gray-300">
+            <p class="text-xs text-gray-500 dark:text-gray-300">
               A key expires at the end of its expiry day (UTC).
             </p>
           <% end %>
@@ -1219,8 +1197,7 @@
           </div>
 
           <%!-- Token subjects: a JWT from a trusted issuer whose subject claim
-               is the subject signs in as this user. Removing one never needs
-               the licence; adding one does. --%>
+               is the subject signs in as this user. --%>
           <div
             id={"proxy-user-jwt-subjects-#{@managing_keys_user.id}"}
             class="space-y-2 border-t border-gray-200 dark:border-gray-700 pt-4"
@@ -1232,14 +1209,6 @@
             </p>
 
             <%= cond do %>
-              <% !@client_auth_licensed? -> %>
-                <p
-                  id="jwt-subjects-create-unlicensed"
-                  class="text-sm text-gray-600 dark:text-gray-300"
-                >
-                  Licensing no longer covers client sign-in, so no new subject can be added.
-                  Existing ones can still be removed.
-                </p>
               <% @trusted_issuers == [] -> %>
                 <p id="jwt-subjects-no-issuers" class="text-sm text-gray-600 dark:text-gray-300">
                   This tenant trusts no issuer yet. Add one in the Trusted issuers section of the

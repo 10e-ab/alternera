@@ -20,6 +20,9 @@
 # handling, and Lua's errors need it. The state is set up at the start of
 # each call instead (docs/internals.adoc).
 #
+# Bumping a pinned source? Update priv/THIRD_PARTY_NOTICES.txt with it: it
+# names each version and carries its licence text.
+#
 # KEEP_UNSTRIPPED=/some/path also writes the module with its function
 # names, for reading trap backtraces; never commit that one.
 set -euo pipefail

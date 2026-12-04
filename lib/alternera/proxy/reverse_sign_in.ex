@@ -48,13 +48,8 @@ defmodule Alternera.Proxy.ReverseSignIn do
   this module. `{:refuse, detail}`: nothing was presented where the site
   requires it, two credentials name different callers, or the proxy could
   not check what was presented (a lookup failed, an issuer's key set
-  cannot be fetched, the licence the tenant's tokens need has lapsed:
-  `{:unavailable, detail}` from the method), none of which counts. Both
-  are answered 401.
-
-  The stored policy applies with or without the `client_auth` licence: a
-  lapse must not open a protected API. The licence gates writing a policy,
-  not obeying one.
+  cannot be fetched: `{:unavailable, detail}` from the method), none of
+  which counts. Both are answered 401.
   """
 
   alias Alternera.Accounts.ProxyUserApiKey

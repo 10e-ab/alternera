@@ -59,7 +59,7 @@ With `"authorize": true` (a boolean, `false` by default) the call
 carries an auth profile's token. After `resolve_call/2` builds the
 request, `with_token/4` asks `Provisional.Credentials.for_call/3` with
 the call's URL (unstamped). The host's answer
-(`PluginHost.Credentials.for_call/3`) checks the licence, asks
+(`PluginHost.Credentials.for_call/3`) asks
 `Testing.AuthHostMatcher.match_url/2` for the profile, the one a replay
 to that URL uses, refuses the profile's own fetch (below), and has
 `Testing.AuthTokenCache.authorize_timed/5` (environment `nil`) fetch the
@@ -67,10 +67,8 @@ token, with the time a fetch took. The step puts the token in a copy of
 the headers and marks the copy `redact_credentials?: true`. Only that copy is sent: the request as built
 stays the one `call_details/1`, the fingerprint and the `record` read, so
 the token is in no summary, saved output or error. No profile or no token
-is `auth_failed` with the built request's details, and nothing is sent;
-so is an installation without the `auth_profiles` licence feature, with
-a message that says so rather than naming a missing profile. So is a
-call made on the proxy's own token fetch for the same profile:
+is `auth_failed` with the built request's details, and nothing is sent.
+So is a call made on the proxy's own token fetch for the same profile:
 `AuthTokenFetcher` puts `token_fetch` (`%{profile_id, environment_id}`)
 on its internal token, `Authenticator` copies it into `auth_info`, and
 `OutboundCall.context_fields/1` takes it from the exchange's request

@@ -1,9 +1,8 @@
 defmodule Alternera.Pipelines.ValidateTenantVarsTest do
   @moduledoc """
   `Pipelines.Changes.ValidateTenantVars`: a pipeline write is refused for a
-  secret reference where only plain ones are allowed, for a reference
-  whose kind disagrees with its variable, and for a new reference when
-  licensing does not cover variables; a name the tenant does not define is
+  secret reference where only plain ones are allowed and for a reference
+  whose kind disagrees with its variable; a name the tenant does not define is
   accepted (the step fails until it is), and what the stored pipeline
   already held is not checked again.
   """
@@ -11,7 +10,6 @@ defmodule Alternera.Pipelines.ValidateTenantVarsTest do
 
   import Alternera.TenantVarFixtures
 
-  alias Alternera.Licensing
   alias Alternera.PipelineFactory
   alias Alternera.Pipelines.Pipeline
 
@@ -131,28 +129,5 @@ defmodule Alternera.Pipelines.ValidateTenantVarsTest do
 
     assert {:ok, _} = create_pipeline(tenant, %{on_receive: [choice.("{{ENV}}")]})
     assert [_] = messages(create_pipeline(tenant, %{on_receive: [choice.("{{secret.TOKEN}}")]}))
-  end
-
-  test "without the licence a new reference is refused, a stored one kept", %{tenant: tenant} do
-    {:ok, pipeline} = create_pipeline(tenant, %{on_receive: [header("{{ENV}}")]})
-
-    Licensing.put_test_override(:features, %{variables: false})
-
-    assert [message] = messages(create_pipeline(tenant, %{on_receive: [header("{{ENV}}")]}))
-    assert message =~ "variables licence feature"
-
-    # The stored reference stays, and the rest of the pipeline can change.
-    assert {:ok, _} =
-             pipeline
-             |> Ash.Changeset.for_update(
-               :update,
-               PipelineFactory.to_flow(%{on_receive: [header("{{ENV}}"), header("plain")]})
-             )
-             |> Ash.update(authorize?: false, tenant: tenant.id)
-
-    assert {:ok, _} =
-             pipeline
-             |> Ash.Changeset.for_update(:update, %{name: "renamed"})
-             |> Ash.update(authorize?: false, tenant: tenant.id)
   end
 end

@@ -37,8 +37,6 @@ defmodule Alternera.Pipelines.CatalogueTest do
 
         assert entry.name == meta.name
         assert entry.description == meta.description
-        assert entry.feature == if(meta.feature, do: Atom.to_string(meta.feature))
-        assert entry.licensed == StepKinds.licensed?(plugin)
         assert entry.sides == Enum.map(plugin.sides(), &Atom.to_string/1)
         assert is_boolean(entry.stoppable)
         assert entry.phases != []
@@ -93,17 +91,8 @@ defmodule Alternera.Pipelines.CatalogueTest do
       assert status.range == %{min: 100, max: 599}
     end
 
-    test "Configuration's proxy keys name their licence feature, the plugin and plugins none, the request side only" do
+    test "Configuration stands on the request side only" do
       config = Enum.find(Catalogue.plugins(), &(&1.id == "configuration"))
-      assert config.feature == nil
-      assert config.licensed
-
-      for field <- config.settings do
-        if field.key == "plugins",
-          do: refute(Map.has_key?(field, :feature)),
-          else: assert(field.feature == "configuration_plugin")
-      end
-
       assert config.sides == ["request"]
     end
 

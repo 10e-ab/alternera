@@ -704,8 +704,7 @@ config :alternera,
 
 # Reverse-proxy ingress (feature 026). Off by default: with enabled: false the
 # reverse listener supervisor is never started and no reverse ports are open,
-# regardless of tenant configuration or licensing. Licensed via the
-# :reverse_proxy feature (Licensing).
+# regardless of tenant configuration.
 # Runtime overrides: ALTERNERA_REVERSE_PROXY_ENABLED / ALTERNERA_REVERSE_PROXY_TLS_PORT /
 # ALTERNERA_REVERSE_PROXY_HTTP_PORT / ALTERNERA_REVERSE_PROXY_ACCEPT_WORKERS.
 config :alternera, :reverse_proxy,

@@ -5,9 +5,8 @@ defmodule Alternera.Proxy.ReverseSiteHostnameLimitsTest do
   `docs/PROXY_SECURITY_REVIEW.md`), and a site holds at most 50 hostnames. A site that already holds more stays
   editable while `hostnames` is left out of the update.
   """
-  # async: false — `put_reverse_proxy_feature/1` rewrites the global
-  # :alternera, :features app env, `serve_application_on/1` the
-  # endpoint's, and one test sets `PHX_HOST` in the OS environment.
+  # async: false — `serve_application_on/1` rewrites the endpoint's
+  # app env, and one test sets `PHX_HOST` in the OS environment.
   use Alternera.DataCase, async: false
 
   alias Alternera.Proxy.ReverseSite
@@ -15,7 +14,6 @@ defmodule Alternera.Proxy.ReverseSiteHostnameLimitsTest do
   alias Alternera.ReverseProxyTestHelpers
 
   setup do
-    ReverseProxyTestHelpers.put_reverse_proxy_feature(true)
     {:ok, tenant: ReverseProxyTestHelpers.create_reverse_tenant!()}
   end
 

@@ -387,8 +387,15 @@ defmodule AlterneraWeb.Components.LicenseCard do
 
   @doc "The features a key licenses, as the card and the setup page word it."
   @spec scope(License.t()) :: String.t()
-  def scope(%License{features: nil}), do: "All features"
-  def scope(%License{features: features}), do: Enum.join(features, ", ")
+  def scope(%License{} = license) do
+    # The two phrases start a sentence on the card; feature names stay as
+    # they are spelt.
+    case Licensing.scope(license) do
+      "all features" -> "All features"
+      "no licensed features" -> "No licensed features"
+      names -> names
+    end
+  end
 
   defp plural(1, word), do: word
   defp plural(_, word), do: word <> "s"

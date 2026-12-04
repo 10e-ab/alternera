@@ -397,7 +397,7 @@ change broke it. A run of a pipeline with no saved version reads
 licensed, a row also names who saved that version; the flow's
 **History** tab shows what that version changed.
 
-## Schedules [pro]
+## Schedules
 
 A schedule runs a pipeline's tests, or a tree group's, unattended, as a
 stored run started by the schedule. It is a cron expression read in UTC
@@ -417,9 +417,7 @@ that minute.
 
 The form's **Enabled** switch pauses a schedule. An expression the proxy
 cannot read is refused with the reason. Tenant admins and test admins
-manage schedules; others see them read-only. Without the licence a
-schedule can still be set and is kept, as the form says, but does not
-run; running tests by hand is not gated.
+manage schedules; others see them read-only.
 
 ## Over the API and MCP
 

@@ -22,3 +22,9 @@ mix test --only elasticmq
 The user guide page is `docs/sqs.md` (`docs:`), the assistant's notes
 `docs/guide.md` (`guide:`), and the internals chapter
 `docs/internals.adoc`, included by `docs/internals/plugins.adoc`.
+
+## Licence
+
+Licensed under the Apache License, Version 2.0 (`LICENSE`, `NOTICE`).
+Alternera itself, the proxy this package plugs into, is under the Elastic
+License 2.0.

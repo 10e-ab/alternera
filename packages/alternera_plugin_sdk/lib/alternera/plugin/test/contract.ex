@@ -82,7 +82,6 @@ defmodule Alternera.Plugin.Test.Contract do
           assert is_binary(meta.id) and meta.id != ""
           assert is_binary(meta.name) and meta.name != ""
           assert is_binary(meta.description) and meta.description != ""
-          assert Map.has_key?(meta, :feature)
           assert meta.sdk == Alternera.Plugin.sdk_version()
         end
 

@@ -15,3 +15,9 @@ The tests live in the proxy's `test/` tree.
 this package calls nothing of the proxy, and
 `test/alternera_web/live/pipelines_live/plugin_editor_test.exs` keeps the
 props equal to what the pipeline editor passes.
+
+## Licence
+
+Licensed under the Apache License, Version 2.0 (`LICENSE`, `NOTICE`).
+Alternera itself, the proxy this package plugs into, is under the Elastic
+License 2.0.

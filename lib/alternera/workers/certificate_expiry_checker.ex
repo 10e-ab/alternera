@@ -442,22 +442,7 @@ defmodule Alternera.Workers.CertificateExpiryChecker do
   # site's TLS down outright, so every stored certificate is reported (same
   # stance as upstream CA certs). The resource names the expiry `not_after`,
   # so it is mapped to the `valid_until` slot the shared tuple expects.
-  #
-  # Skipped when the reverse proxy is not licensed: the listener is off, the
-  # Reverse Sites tab the link points at is hidden, and the resource's own
-  # `:destroy` policy is gated — so a notification could neither be acted on
-  # nor resolved except by acknowledging it. Any notification created while
-  # the feature was on is retired by the sweep, because the finder now
-  # contributes nothing to `active_refs`.
   defp find_expiring_server_certs(tenant, threshold, actor) do
-    if Alternera.Licensing.feature_enabled?(:reverse_proxy) do
-      read_expiring_server_certs(tenant, threshold, actor)
-    else
-      []
-    end
-  end
-
-  defp read_expiring_server_certs(tenant, threshold, actor) do
     # tenant_id filter is auto-injected by Ash multitenancy via the `tenant:` opt
     case Ash.read(
            ServerCertificate

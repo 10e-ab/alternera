@@ -4,7 +4,6 @@ defmodule AlterneraWeb.PipelinesLive.TestTest do
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
-  alias Alternera.Licensing
   alias Alternera.Pipelines.Pipeline
 
   describe "pipeline test component" do
@@ -373,7 +372,7 @@ defmodule AlterneraWeb.PipelinesLive.TestTest do
       render(view)
     end
 
-    test "licensed: the pipeline's step is listed as applied with its overrides", %{
+    test "the pipeline's step is listed as applied with its overrides", %{
       conn: conn,
       pipeline: pipeline
     } do
@@ -391,7 +390,7 @@ defmodule AlterneraWeb.PipelinesLive.TestTest do
       refute has_element?(view, "#pipeline-test-matching-2")
     end
 
-    test "licensed: every matching pipeline is listed in evaluation order", %{
+    test "every matching pipeline is listed in evaluation order", %{
       conn: conn,
       tenant: tenant,
       pipeline: pipeline
@@ -407,30 +406,6 @@ defmodule AlterneraWeb.PipelinesLive.TestTest do
       assert has_element?(view, "#pipeline-test-matching-1-steps-1", "retry_policy: safe")
       assert has_element?(view, "#pipeline-test-matching-2", "Override Only Pipeline")
       assert has_element?(view, "#pipeline-test-matching-2-steps-1", "retry_policy: disabled")
-    end
-
-    test "unlicensed: the step runs and applies none of its proxy keys", %{
-      conn: conn,
-      pipeline: pipeline
-    } do
-      Licensing.put_test_override(:features, %{configuration_plugin: false})
-
-      try do
-        {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
-
-        html = run_test_dialog(view, pipeline)
-
-        assert html =~ "The request was not changed"
-
-        assert has_element?(
-                 view,
-                 "#pipeline-test-matching-1-steps-1[data-step-outcome='applied']"
-               )
-
-        refute has_element?(view, "#pipeline-test-matching-1-steps-1", "retry_policy: disabled")
-      after
-        Licensing.delete_test_override(:features)
-      end
     end
   end
 

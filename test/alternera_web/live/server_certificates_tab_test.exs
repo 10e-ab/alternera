@@ -2,8 +2,7 @@ defmodule AlterneraWeb.ServerCertificatesTabTest do
   @moduledoc """
   Tests for the Server Certificates section of the Reverse Sites tab in tenant
   show (026-reverse-proxy-support, T031): metadata rendering with expiry badges,
-  license gating (hidden on the free tier unless rows are left to delete,
-  FR-030), upload happy path with the guarantee that PEM/key material is never
+  upload happy path with the guarantee that PEM/key material is never
   rendered back, invalid-PEM error surfacing, and the delete-while-in-use
   refusal.
 
@@ -56,17 +55,6 @@ defmodule AlterneraWeb.ServerCertificatesTabTest do
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
-  # Scoped to this test process (and anything it spawns) rather than the global
-  # app env, so the module can stay async. Dies with the test process.
-  defp put_reverse_proxy_feature(enabled) do
-    global = Application.get_env(:alternera, :features, %{})
-
-    Alternera.Licensing.put_test_override(
-      :features,
-      Map.put(global, :reverse_proxy, enabled)
-    )
-  end
-
   describe "rendering" do
     test "lists certificate metadata: name, subjects, expiry badge, fingerprint", %{
       conn: conn,
@@ -108,33 +96,6 @@ defmodule AlterneraWeb.ServerCertificatesTabTest do
       {:ok, view, _html} = live(conn, tab_path(tenant))
 
       assert has_element?(view, "#expiry-badge-#{cert.id}", "Expires in")
-    end
-  end
-
-  describe "license gating (FR-030)" do
-    test "with a certificate left, the tab is still hidden and the certificate kept", %{
-      conn: conn,
-      admin: admin,
-      tenant: tenant,
-      valid_suite: suite
-    } do
-      cert = create_cert(tenant, suite, %{name: "Existing Cert"})
-      put_reverse_proxy_feature(false)
-
-      conn = log_in_user(conn, admin)
-      assert {:error, {:live_redirect, %{to: to}}} = live(conn, tab_path(tenant))
-      {:ok, view, _html} = live(conn, to)
-
-      refute has_element?(view, "button[data-tab-item]", "Reverse Sites")
-      refute has_element?(view, "#server-certificates-list")
-
-      assert {:ok, %{id: id}} =
-               Ash.get(Alternera.SSL.ServerCertificate, cert.id,
-                 tenant: tenant.id,
-                 authorize?: false
-               )
-
-      assert id == cert.id
     end
   end
 
@@ -359,25 +320,7 @@ defmodule AlterneraWeb.ServerCertificatesTabTest do
     end
   end
 
-  describe "generate gating" do
-    test "the generate control is hidden when :reverse_proxy is not licensed", %{
-      conn: conn,
-      admin: admin,
-      tenant: tenant
-    } do
-      put_reverse_proxy_feature(false)
-
-      conn = log_in_user(conn, admin)
-
-      # No rows and no licence: the tab is hidden, its URL lands on the
-      # default tab, and the generate control and its modal are not rendered.
-      assert {:error, {:live_redirect, %{to: to}}} = live(conn, tab_path(tenant))
-      {:ok, view, _html} = live(conn, to)
-
-      refute has_element?(view, "#generate-server-certificate")
-      refute has_element?(view, "form#generate-certificate-form")
-    end
-
+  describe "generate without a CA" do
     test "the modal warns when the tenant has no active CA", %{
       conn: conn,
       admin: admin,

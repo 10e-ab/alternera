@@ -13,7 +13,7 @@ defmodule Alternera.Testing.Assertions.StepRuns do
 
   A step is called once for each outcome it recorded in one phase, leaving
   out the outcomes of a step that did not run (`skipped`, `disabled`,
-  `unavailable`, `unlicensed`). A step records an outcome per phase it runs
+  `unavailable`). A step records an outcome per phase it runs
   in, so the count is the largest count of any phase: a step that runs on
   the response head and body was called once, and a pipeline called three
   times from one phase has its steps called three times. A retry inside a
@@ -25,7 +25,7 @@ defmodule Alternera.Testing.Assertions.StepRuns do
   that pipeline (`answered_by`), never more than once.
   """
 
-  @not_run ~w(skipped disabled unavailable unlicensed)
+  @not_run ~w(skipped disabled unavailable)
   # Bookkeeping, and what changes by itself: an `equals` on a timing or a
   # revision would not pass a later run.
   @bookkeeping ~w(calls exchange_id pipeline_id pipeline_revision attempt needs_body
@@ -155,7 +155,7 @@ defmodule Alternera.Testing.Assertions.StepRuns do
   Why the step `config` names did not run in `response`, in words, for an
   assertion that fails on it; nil when it ran. Its outcomes say it when
   they are there: disabled, unavailable (with the step's error),
-  unlicensed, or skipped with the reason the runner or the plugin gave
+  or skipped with the reason the runner or the plugin gave
   (`not_in_phase`: On error ran in a phase the step cannot run in). A
   step skipped on the head alone runs in a later phase the run did not
   reach (no body to run on, or an answer before it). With no outcome at
@@ -176,7 +176,6 @@ defmodule Alternera.Testing.Assertions.StepRuns do
 
     cond do
       "disabled" in outcomes -> "it is disabled"
-      "unlicensed" in outcomes -> "its plugin is not licensed"
       "unavailable" in outcomes -> unavailable(entries)
       true -> skipped(entries)
     end

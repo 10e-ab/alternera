@@ -85,7 +85,6 @@ defmodule Alternera.Plugins.Sqs do
     name: "Amazon SQS",
     description:
       "Sends a message to an Amazon SQS queue, receives messages with a long poll, deletes or releases a received one, or reads the queue's counts. It is also the message source of a source trigger. Calls are signed (AWS Signature Version 4) with an access key and a tenant secret, as a proxy user.",
-    feature: nil,
     directional: true,
     stoppable: true,
     run_in_task: true,

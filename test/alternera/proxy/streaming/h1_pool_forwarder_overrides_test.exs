@@ -2,14 +2,12 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderOverridesTest do
   @moduledoc """
   Pipeline configuration overrides on the HTTP/1.1 forwarder, end to
   end: a pipeline's `timeout_ms`, `protocol_preference` and `retry_policy`
-  change what the forwarder does with the request it matched, and none of
-  them does anything when the `configuration_plugin` feature is not licensed.
+  change what the forwarder does with the request it matched.
 
   Async: the forwarder runs in a `Task`, which carries the test's `$callers`
   to the private sandbox, and the H1 pool and H2 holder it reaches take on
-  that chain (`Alternera.ScopedEnv.adopt_callers/1`). The feature flag is
-  a process-scoped `Licensing` override, and the telemetry assertions only
-  count this test's tenant.
+  that chain (`Alternera.ScopedEnv.adopt_callers/1`), and the telemetry
+  assertions only count this test's tenant.
   """
   use Alternera.DataCase, async: true
 
@@ -19,7 +17,6 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderOverridesTest do
   import Alternera.TestHelpers
 
   alias Alternera.H2TestClient
-  alias Alternera.Licensing
   alias Alternera.Pipelines
   alias Alternera.Proxy.BridgePolicy
   alias Alternera.Proxy.Streaming.H1PoolForwarder
@@ -123,16 +120,6 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderOverridesTest do
     Pipelines.Engine.clear_cache(tenant_id)
   end
 
-  defp with_feature(enabled?, fun) do
-    Licensing.put_test_override(:features, %{configuration_plugin: enabled?})
-
-    try do
-      fun.()
-    after
-      Licensing.delete_test_override(:features)
-    end
-  end
-
   defp get_request(port, path \\ "/") do
     "GET #{path} HTTP/1.1\r\nHost: 127.0.0.1:#{port}\r\nConnection: close\r\n\r\n"
   end
@@ -208,18 +195,6 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderOverridesTest do
           :gen_tcp.close(sock)
         end)
 
-      # The Configuration feature on top of the installation's, so the
-      # Transform step's own gate stays as configured.
-      base =
-        case Application.get_env(:alternera, :features) do
-          map when is_map(map) -> map
-          list when is_list(list) -> Map.new(list)
-          _ -> %{}
-        end
-
-      Licensing.put_test_override(:features, Map.put(base, :configuration_plugin, true))
-      on_exit(fn -> Licensing.delete_test_override(:features) end)
-
       {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
       :ok = :gen_tcp.send(client, get_request(port))
       response = recv_all(client)
@@ -234,9 +209,8 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderOverridesTest do
 
   describe "large_body_recording" do
     # A response over the inline threshold from a host the tenant does not
-    # list is recorded cut; a Configuration step's `file` records it whole,
-    # and only where the feature is licensed.
-    defp record_large_response(tenant, licensed?) do
+    # list is recorded cut; a Configuration step's `file` records it whole.
+    defp record_large_response(tenant) do
       big = String.duplicate("y", 200_000)
 
       port =
@@ -251,12 +225,10 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderOverridesTest do
           :gen_tcp.close(sock)
         end)
 
-      with_feature(licensed?, fn ->
-        {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
-        :ok = :gen_tcp.send(client, get_request(port))
-        assert String.ends_with?(recv_all(client), big)
-        assert Task.await(task, 3_000) == :ok
-      end)
+      {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
+      :ok = :gen_tcp.send(client, get_request(port))
+      assert String.ends_with?(recv_all(client), big)
+      assert Task.await(task, 3_000) == :ok
 
       wait_for_recorded(tenant.id)
     end
@@ -295,31 +267,14 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderOverridesTest do
 
       Pipelines.Engine.clear_cache(tenant.id)
 
-      assert [200_000, false, "file"] = record_large_response(tenant, true)
+      assert [200_000, false, "file"] = record_large_response(tenant)
     end
 
     test "without the step the tenant's list cuts it" do
       tenant = create_tenant()
       catch_all_pipeline(tenant.id, %{"timeout_ms" => 30_000})
 
-      assert [200_000, true, _inline] = record_large_response(tenant, true)
-    end
-
-    test "unlicensed, the step does nothing" do
-      tenant = create_tenant()
-
-      insert_pipeline(%{
-        tenant_id: tenant.id,
-        name: "large bodies",
-        host_pattern: "*",
-        enabled: true,
-        priority: 10,
-        steps: [%{"plugin" => "configuration", "settings" => %{"large_body_recording" => "file"}}]
-      })
-
-      Pipelines.Engine.clear_cache(tenant.id)
-
-      assert [200_000, true, _inline] = record_large_response(tenant, false)
+      assert [200_000, true, _inline] = record_large_response(tenant)
     end
   end
 
@@ -345,41 +300,15 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderOverridesTest do
           Process.sleep(20_000)
         end)
 
-      with_feature(true, fn ->
-        {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
-        :ok = :gen_tcp.send(client, get_request(port))
+      {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
+      :ok = :gen_tcp.send(client, get_request(port))
 
-        started = System.monotonic_time(:millisecond)
-        assert {:ok, "504"} = recv_status(client, 4_000)
-        assert System.monotonic_time(:millisecond) - started < 3_000
+      started = System.monotonic_time(:millisecond)
+      assert {:ok, "504"} = recv_status(client, 4_000)
+      assert System.monotonic_time(:millisecond) - started < 3_000
 
-        assert Task.await(task, 3_000) == :ok
-        :gen_tcp.close(client)
-      end)
-    end
-
-    test "is not applied when the feature is not licensed" do
-      tenant = create_tenant()
-      catch_all_pipeline(tenant.id, %{"timeout_ms" => 1_000})
-
-      # Answers after the override would have fired: with the override inert
-      # the tenant's timeout still applies and the client gets the 200.
-      port =
-        start_upstream(fn sock, _i ->
-          {:ok, _} = read_head(sock)
-          Process.sleep(1_600)
-          :gen_tcp.send(sock, @ok_response)
-        end)
-
-      with_feature(false, fn ->
-        {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
-        :ok = :gen_tcp.send(client, get_request(port))
-
-        assert {:ok, "200"} = recv_status(client, 4_000)
-
-        assert Task.await(task, 3_000) == :ok
-        :gen_tcp.close(client)
-      end)
+      assert Task.await(task, 3_000) == :ok
+      :gen_tcp.close(client)
     end
   end
 
@@ -420,30 +349,13 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderOverridesTest do
       catch_all_pipeline(tenant.id, %{"retry_policy" => "disabled"})
       port = flaky_upstream()
 
-      with_feature(true, fn ->
-        {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
-        :ok = :gen_tcp.send(client, get_request(port))
+      {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
+      :ok = :gen_tcp.send(client, get_request(port))
 
-        assert {:ok, "502"} = recv_status(client, 4_000)
-        # The 502 leg closes the inbound socket and reports the upstream error.
-        assert Task.await(task, 3_000) == {:error, :closed}
-        :gen_tcp.close(client)
-      end)
-    end
-
-    test "the pipeline's policy is inert without the feature" do
-      tenant = create_tenant()
-      catch_all_pipeline(tenant.id, %{"retry_policy" => "disabled"})
-      port = flaky_upstream()
-
-      with_feature(false, fn ->
-        {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
-        :ok = :gen_tcp.send(client, get_request(port))
-
-        assert {:ok, "200"} = recv_status(client, 4_000)
-        assert Task.await(task, 3_000) == :ok
-        :gen_tcp.close(client)
-      end)
+      assert {:ok, "502"} = recv_status(client, 4_000)
+      # The 502 leg closes the inbound socket and reports the upstream error.
+      assert Task.await(task, 3_000) == {:error, :closed}
+      :gen_tcp.close(client)
     end
   end
 
@@ -483,47 +395,23 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderOverridesTest do
       port = start_h2_capable_upstream()
       ref = TelemetryHelpers.attach(@bridge_decided)
 
-      with_feature(true, fn ->
-        {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
-        :ok = :gen_tcp.send(client, get_request(port, "/h2"))
+      {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
+      :ok = :gen_tcp.send(client, get_request(port, "/h2"))
 
-        assert {:ok, "200"} = recv_status(client, @first_response_wait)
+      assert {:ok, "200"} = recv_status(client, @first_response_wait)
 
-        {_measurements, meta} =
-          TelemetryHelpers.assert_event(ref, @bridge_decided,
-            timeout: 2_000,
-            only: %{tenant_id: tenant.id}
-          )
-
-        assert meta.outcome == :allowed
-        assert meta.setting_source == :auto_engage
-        assert meta.bridge_key == BridgePolicy.bridge_key("HTTP/1.1", :h2c)
-
-        assert Task.await(task, 3_000) == :ok
-        :gen_tcp.close(client)
-      end)
-    end
-
-    test "without the feature the tenant's HTTP/1.1 preference stands" do
-      tenant = create_tenant()
-      catch_all_pipeline(tenant.id, %{"protocol_preference" => "http2"})
-      port = start_h2_capable_upstream()
-      ref = TelemetryHelpers.attach(@bridge_decided)
-
-      with_feature(false, fn ->
-        {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
-        :ok = :gen_tcp.send(client, get_request(port, "/h1"))
-
-        assert {:ok, "200"} = recv_status(client, @first_response_wait)
-
-        TelemetryHelpers.refute_event(ref, @bridge_decided,
-          timeout: 300,
+      {_measurements, meta} =
+        TelemetryHelpers.assert_event(ref, @bridge_decided,
+          timeout: 2_000,
           only: %{tenant_id: tenant.id}
         )
 
-        assert Task.await(task, 3_000) == :ok
-        :gen_tcp.close(client)
-      end)
+      assert meta.outcome == :allowed
+      assert meta.setting_source == :auto_engage
+      assert meta.bridge_key == BridgePolicy.bridge_key("HTTP/1.1", :h2c)
+
+      assert Task.await(task, 3_000) == :ok
+      :gen_tcp.close(client)
     end
   end
 end

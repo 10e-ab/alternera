@@ -24,15 +24,6 @@ defmodule Alternera.Workers.ProbeScheduler do
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: args}) do
-    # Skip on Free tier
-    if Alternera.Licensing.feature_enabled?(:scheduled_probes) do
-      do_perform(args)
-    else
-      :ok
-    end
-  end
-
-  defp do_perform(args) do
     # Skip execution if probes feature is disabled
     if Features.probes_enabled?() do
       case args do

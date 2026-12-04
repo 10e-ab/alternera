@@ -39,7 +39,6 @@ defmodule Alternera.Pipelines.TenantVars do
 
   require Logger
 
-  alias Alternera.Licensing
   alias Alternera.Pipelines.Flow
   alias Alternera.Pipelines.Hooks
   alias Alternera.Pipelines.Node
@@ -406,10 +405,6 @@ defmodule Alternera.Pipelines.TenantVars do
   # ── a pipeline's references ────────────────────────────────────────────
 
   @condition_fields ["value", "pattern", "expected_value"]
-
-  @doc "Whether licensing covers tenant variables (`:variables`)."
-  @spec licensed?() :: boolean()
-  def licensed?, do: Licensing.feature_enabled?(:variables)
 
   @doc """
   The texts of a pipeline that take references, each with the kind it

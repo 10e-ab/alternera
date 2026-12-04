@@ -8,10 +8,6 @@ defmodule Alternera.Workers.PipelineTestScheduler do
   (unique per schedule for 50 s). The job runs the schedule's scope with
   `PipelineTests.run_scope/3` and `trigger: :schedule`, stores the run, and
   marks the schedule's `last_run_at`.
-
-  Licensed as `scheduled_pipeline_tests`: without it `perform/1` does
-  nothing, a tick or a job alike. Setting a schedule and every manual run
-  stay free.
   """
 
   use Oban.Worker,
@@ -22,7 +18,6 @@ defmodule Alternera.Workers.PipelineTestScheduler do
   require Logger
   require Ash.Query
 
-  alias Alternera.Licensing
   alias Alternera.SystemActor
   alias Alternera.Testing.PipelineTests
   alias Alternera.Testing.PipelineTestSchedule
@@ -31,16 +26,12 @@ defmodule Alternera.Workers.PipelineTestScheduler do
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: args}) do
-    if Licensing.feature_enabled?(:scheduled_pipeline_tests) do
-      case args do
-        %{"action" => "execute", "schedule_id" => id, "tenant_id" => tenant_id} ->
-          execute(id, tenant_id)
+    case args do
+      %{"action" => "execute", "schedule_id" => id, "tenant_id" => tenant_id} ->
+        execute(id, tenant_id)
 
-        _tick ->
-          schedule_due(DateTime.utc_now())
-      end
-    else
-      :ok
+      _tick ->
+        schedule_due(DateTime.utc_now())
     end
   end
 

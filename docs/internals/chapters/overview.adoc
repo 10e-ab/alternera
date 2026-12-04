@@ -32,7 +32,7 @@ This chapter gives the map. Later chapters follow each path in detail.
 | Ordinary HTTPS and HTTP requests addressed to a hostname the tenant has
   registered as a *reverse site*. The site's own certificate is served by
   SNI and the request is forwarded to the site's fixed upstream. Present
-  only when the reverse proxy is enabled and licensed.
+  only when the reverse proxy is enabled.
 
 | 4000
 | Web application (`AlterneraWeb.Endpoint`)

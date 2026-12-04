@@ -75,7 +75,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Sections do
 
   Each list (a section, On error, a branch's steps, a choice's
   **Otherwise**, a try's **Try**, a catch's steps) has an **Add step...**
-  picker (`Alternera.Pipelines.StepKinds.available/0`, each plugin only on the
+  picker (`Alternera.Pipelines.StepKinds.all/0`, each plugin only on the
   sides its `sides/0` names: Configuration on the request only)
   whose last entries, **Choice**, **Try** and **Cache**, add a container: a
   section's in its header, which stays in view while the section scrolls,
@@ -295,7 +295,6 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Sections do
     doc: "the form's Over the limit: what the body steps make of a body not held"
 
   attr :collapsed_sections, :any, required: true
-  attr :variables_licensed?, :boolean, default: false
   attr :site, :atom, default: :forward
   attr :private?, :boolean, default: false, doc: "the draft is a private pipeline"
   attr :myself, :any, required: true
@@ -372,7 +371,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Sections do
       as_recorded: as_recorded_keys(sections),
       body_transformations?: Settings.body_transformations_enabled?(assigns.tenant_id),
       over_limit: assigns.over_limit,
-      available: StepKinds.available(),
+      available: StepKinds.all(),
       proxy_user_options: assigns.proxy_user_options,
       call_targets:
         Enum.map(
@@ -455,7 +454,6 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Sections do
       </div>
 
       <p
-        :if={@variables_licensed?}
         id={@dom_prefix <> "pipeline-steps-variables-hint"}
         class="-mt-2 mb-4 text-xs text-gray-500 dark:text-gray-400"
       >

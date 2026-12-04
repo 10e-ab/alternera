@@ -17,7 +17,6 @@ defmodule AlterneraWeb.PipelinesLive.EditorConfigurationTest do
   import Alternera.TestHelpers
   import ExUnit.CaptureLog
 
-  alias Alternera.Licensing
   alias Alternera.MaskingFixtures
   alias Alternera.Pipelines.Flow
   alias Alternera.Pipelines.Pipeline
@@ -28,9 +27,6 @@ defmodule AlterneraWeb.PipelinesLive.EditorConfigurationTest do
   @prefix "pipeline-step-before-0"
 
   setup %{conn: conn} do
-    Licensing.put_test_override(:features, %{configuration_plugin: true})
-    on_exit(fn -> Licensing.delete_test_override(:features) end)
-
     tenant = create_tenant(%{name: "Config Editor Tenant #{System.unique_integer([:positive])}"})
 
     user =

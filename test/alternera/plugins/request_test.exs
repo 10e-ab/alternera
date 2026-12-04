@@ -10,7 +10,6 @@ defmodule Alternera.Plugins.RequestTest do
   """
   use ExUnit.Case, async: false
 
-  alias Alternera.Licensing
   alias Alternera.Pipelines.BodyMatch
   alias Alternera.Pipelines.Runner
   alias Alternera.Pipelines.Runner.Error
@@ -338,8 +337,6 @@ defmodule Alternera.Plugins.RequestTest do
     end
 
     test "a Configuration step before the call replaces the tenant's traceparent setting" do
-      Licensing.put_test_override(:features, %{configuration_plugin: true})
-      on_exit(fn -> Licensing.delete_test_override(:features) end)
       script([{:ok, 200, "ok"}])
 
       Runner.run_request(configured_pipeline(true, settings()), @request)
@@ -347,8 +344,6 @@ defmodule Alternera.Plugins.RequestTest do
     end
 
     test "the Configuration step reaches the pipelines after it" do
-      Licensing.put_test_override(:features, %{configuration_plugin: true})
-      on_exit(fn -> Licensing.delete_test_override(:features) end)
       script([{:ok, 200, "ok"}])
 
       first = Runner.prepare(%{on_receive: [configuration_step(true)]}, %{tenant_id: "tenant-1"})
@@ -360,8 +355,6 @@ defmodule Alternera.Plugins.RequestTest do
     end
 
     test "the Configuration step reaches a call in the response phase" do
-      Licensing.put_test_override(:features, %{configuration_plugin: true})
-      on_exit(fn -> Licensing.delete_test_override(:features) end)
       script([{:ok, 200, "ok"}])
 
       first = Runner.prepare(%{on_receive: [configuration_step(true)]}, %{tenant_id: "tenant-1"})
@@ -378,8 +371,6 @@ defmodule Alternera.Plugins.RequestTest do
     end
 
     test "a step's own off beats the Configuration step" do
-      Licensing.put_test_override(:features, %{configuration_plugin: true})
-      on_exit(fn -> Licensing.delete_test_override(:features) end)
       script([{:ok, 200, "ok"}])
 
       pipeline = configured_pipeline(true, settings(%{"trace_context" => "off"}))
@@ -388,8 +379,6 @@ defmodule Alternera.Plugins.RequestTest do
     end
 
     test "a call made before the Configuration step follows the tenant" do
-      Licensing.put_test_override(:features, %{configuration_plugin: true})
-      on_exit(fn -> Licensing.delete_test_override(:features) end)
       script([{:ok, 200, "ok"}])
 
       steps = [

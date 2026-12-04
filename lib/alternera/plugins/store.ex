@@ -81,7 +81,6 @@ defmodule Alternera.Plugins.Store do
     name: "Store",
     description:
       "Reads, writes, updates (replace, increment, merge, atomically) or deletes a key in one of the tenant's named stores (a local store's entries are kept in memory on this proxy instance; a synchronized or persistent store's are shared by every instance), or invalidates a cache container's entry; a missing key on get fails with store_key_not_found unless a default is given.",
-    feature: nil,
     exchange: true
 
   require Logger

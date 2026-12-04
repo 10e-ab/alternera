@@ -4,8 +4,7 @@ defmodule AlterneraWeb.PipelinesLive.NodeTestScheduleTest do
   tenant admin sets it from the node's **Schedule tests…** action, the
   node then shows a clock with the cron, and the schedule can be edited
   and removed. A member who may not write tests sees the clock but not the
-  action. Without `scheduled_pipeline_tests` the modal says the schedule
-  waits for licensing.
+  action.
   """
 
   use AlterneraWeb.ConnCase, async: true
@@ -13,7 +12,6 @@ defmodule AlterneraWeb.PipelinesLive.NodeTestScheduleTest do
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
-  alias Alternera.Licensing
   alias Alternera.MaskingFixtures
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Testing.PipelineTestSchedule
@@ -56,7 +54,6 @@ defmodule AlterneraWeb.PipelinesLive.NodeTestScheduleTest do
 
     view |> element("#pipelines-tree-node-schedule-1") |> render_click()
     assert has_element?(view, "#node-schedule-label", "team: erp")
-    refute has_element?(view, "#node-schedule-licence")
 
     view
     |> form("#node-schedule-form", %{"schedule" => %{"cron_schedule" => "*/30 * * * *"}})
@@ -134,19 +131,5 @@ defmodule AlterneraWeb.PipelinesLive.NodeTestScheduleTest do
     view |> form("#node-schedule-form") |> render_submit()
 
     assert Enum.any?(schedules(ctx.tenant), &(&1.labels == [["team", nil]]))
-  end
-
-  test "without the licence the modal says the schedule waits for it", ctx do
-    Licensing.put_test_override(:features, %{scheduled_pipeline_tests: false})
-    on_exit(fn -> Licensing.delete_test_override(:features) end)
-
-    view = open_tree(log_in_user(ctx.conn, ctx.admin))
-    view |> element("#pipelines-tree-node-schedule-1") |> render_click()
-
-    assert has_element?(view, "#node-schedule-licence", "licence")
-
-    view |> form("#node-schedule-form") |> render_submit()
-    assert [%{cron_schedule: "0 * * * *"}] = schedules(ctx.tenant)
-    assert has_element?(view, "#pipelines-tree-node-scheduled-1")
   end
 end

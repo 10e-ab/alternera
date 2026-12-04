@@ -162,13 +162,6 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTabRelayClientAddressTest do
     end
 
     test "a failed create keeps the box ticked", %{conn: conn, tenant: tenant} do
-      # With :client_auth a user may have no forward method (a reverse-only
-      # client), so the refusal this test relies on needs the licence off.
-      Alternera.Licensing.put_test_override(
-        :features,
-        Map.merge(Application.get_env(:alternera, :features, %{}), %{client_auth: false})
-      )
-
       view = open_tab(conn, tenant)
       open_create_modal(view)
 

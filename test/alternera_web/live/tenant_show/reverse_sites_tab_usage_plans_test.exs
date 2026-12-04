@@ -4,8 +4,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabUsagePlansTest do
   for signed-in callers (`default_usage_plan_id`), the plan for anonymous
   callers (`anonymous_usage_plan_id`, shown only while sign-in is optional
   and cleared by a save in any other mode) and the Send RateLimit fields
-  switch (`rate_limit_fields`). All need the `client_auth` licence; without
-  it they are gone, and a stored plan shows read-only.
+  switch (`rate_limit_fields`).
   """
 
   use AlterneraWeb.ConnCase, async: true
@@ -13,25 +12,14 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabUsagePlansTest do
   import Alternera.TestHelpers
 
   alias Alternera.Accounts.UsagePlan
-  alias Alternera.Licensing
   alias Alternera.Proxy.ReverseSite
 
   setup %{conn: conn} do
     tenant = create_tenant()
     admin = create_user(%{current_tenant_id: tenant.id})
-    set_client_auth(true)
     plan = create_plan(tenant, "Partner")
     other = create_plan(tenant, "Anonymous")
     {:ok, conn: log_in_user(conn, admin), tenant: tenant, plan: plan, other: other}
-  end
-
-  defp set_client_auth(enabled?) do
-    features = Map.new(Licensing.configured_features())
-
-    Licensing.put_test_override(
-      :features,
-      features |> Map.put(:client_auth, enabled?) |> Map.put(:reverse_proxy, true)
-    )
   end
 
   defp create_plan(tenant, name) do
@@ -83,7 +71,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabUsagePlansTest do
   defp stored(tenant, site),
     do: Ash.get!(ReverseSite, site.id, tenant: tenant.id, authorize?: false)
 
-  describe "with the client_auth licence" do
+  describe "usage plan fields" do
     test "an open site shows no plan fields", %{conn: conn, tenant: tenant} do
       view = open_tab(conn, tenant)
       view |> element("#new-reverse-site") |> render_click()
@@ -234,33 +222,6 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabUsagePlansTest do
 
       assert %{sign_in: :open, default_usage_plan_id: ^plan_id, anonymous_usage_plan_id: nil} =
                stored(tenant, site)
-    end
-  end
-
-  describe "without the client_auth licence" do
-    setup do
-      set_client_auth(false)
-      :ok
-    end
-
-    test "the plan fields are gone, a stored plan shows read-only and an edit keeps it", %{
-      conn: conn,
-      tenant: tenant,
-      plan: plan
-    } do
-      site = create_site(tenant, %{sign_in: :required, default_usage_plan_id: plan.id})
-      view = open_edit_form(conn, tenant, site)
-
-      refute has_element?(view, "#reverse-site-default-usage-plan")
-      refute has_element?(view, "#reverse-site-rate-limit-fields")
-
-      assert has_element?(view, "#reverse-site-sign-in-unlicensed-default-plan", "Partner")
-
-      submit(view, %{"name" => "Renamed"})
-
-      refute has_element?(view, "form#reverse-site-form")
-      plan_id = plan.id
-      assert %{name: "Renamed", default_usage_plan_id: ^plan_id} = stored(tenant, site)
     end
   end
 end

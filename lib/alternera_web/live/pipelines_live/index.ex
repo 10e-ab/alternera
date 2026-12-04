@@ -4784,8 +4784,7 @@ defmodule AlterneraWeb.PipelinesLive.Index do
   # plugin's one-line description (`describe/1`) and the step's own
   # description as the title. Rendered in stream rows,
   # so it carries no icon. A disabled step is grey and says so, whatever its
-  # plugin; a gated step whose plugin is not licensed, or a step whose
-  # plugin is not installed, says it is not applied.
+  # plugin; a step whose plugin is not installed says it is not applied.
   attr :pipeline, :map, required: true
 
   def pipeline_steps_badges(assigns) do
@@ -4808,14 +4807,12 @@ defmodule AlterneraWeb.PipelinesLive.Index do
             }
 
           {true, {:ok, plugin}} ->
-            {active?, note} = licence_note(plugin, settings)
-
             %{
               name: step_label(step),
               title: plugin.describe(settings),
               description: Step.description(step),
-              active?: active?,
-              note: note
+              active?: true,
+              note: nil
             }
 
           {true, :error} ->
@@ -4894,29 +4891,6 @@ defmodule AlterneraWeb.PipelinesLive.Index do
 
   # A badge's title: what the step does, why it is not applied, then the
   # step's description on a line of its own.
-  # Whether a step applies, and what its badge says when licensing holds
-  # some of it back: the plugin's own feature, or settings gated alone
-  # (Configuration's proxy keys), all it sets or only some.
-  defp licence_note(plugin, settings) do
-    unlicensed = if is_map(settings), do: StepKinds.unlicensed_values(plugin, settings), else: %{}
-
-    cond do
-      not StepKinds.licensed?(plugin) ->
-        {false, "not licensed"}
-
-      unlicensed == %{} ->
-        {true, nil}
-
-      Enum.all?(settings, fn {key, value} ->
-        Map.has_key?(unlicensed, key) or Alternera.Plugin.empty_setting?(value)
-      end) ->
-        {false, "not licensed"}
-
-      true ->
-        {true, "some settings not licensed"}
-    end
-  end
-
   defp badge_title(step) do
     title = if step.note, do: "#{step.title} (#{step.note}, not applied)", else: step.title
     if step.description, do: "#{title}\n#{step.description}", else: title
@@ -4927,8 +4901,7 @@ defmodule AlterneraWeb.PipelinesLive.Index do
   attr :schedule, :any, default: nil, doc: "the node's schedule, nil before one is set"
   attr :timezone, :string, default: "UTC"
 
-  # A tree node's test schedule (spec 067 S8): what it runs, its form, and
-  # the licensing note while `scheduled_pipeline_tests` is off.
+  # A tree node's test schedule (spec 067 S8): what it runs and its form.
   def node_schedule_modal(assigns) do
     ~H"""
     <.alternera_modal
@@ -4970,7 +4943,6 @@ defmodule AlterneraWeb.PipelinesLive.Index do
           >
             Remove schedule
           </button>
-          <TestSchedule.licence_note :if={!TestSchedule.licensed?()} id="node-schedule-licence" />
         </div>
       </:body>
     </.alternera_modal>

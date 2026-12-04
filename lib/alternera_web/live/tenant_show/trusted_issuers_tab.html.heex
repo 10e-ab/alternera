@@ -11,23 +11,12 @@
         variant="primary"
         phx-click="new_issuer"
         phx-target={@myself}
-        disabled={!@client_auth_licensed}
         data-palette-section="Actions"
         data-palette-action
       >
         <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New Issuer
       </.alternera_button>
     </:action>
-
-    <.callout
-      :if={!@client_auth_licensed}
-      id="trusted-issuers-unlicensed"
-      kind={:info}
-      class="mb-4"
-    >
-      Trusting a new issuer, or changing what one trusts, needs the client auth licence. Existing
-      issuers can still be renamed, turned off or on and deleted.
-    </.callout>
 
     <.callout :if={@list_error} id="trusted-issuers-error" kind={:error} class="mb-4">
       {@list_error}
@@ -255,15 +244,6 @@
           {@issuer_form_error}
         </.callout>
 
-        <.callout
-          :if={!@client_auth_licensed}
-          id="trusted-issuer-form-unlicensed"
-          kind={:info}
-          size={:sm}
-        >
-          Changing what an issuer trusts needs the client auth licence; only its name can be changed.
-        </.callout>
-
         <.alternera_input
           id="trusted-issuer-name"
           label="Name"
@@ -284,7 +264,6 @@
           placeholder="https://login.example.com/"
           maxlength={500}
           class="font-mono"
-          disabled={!@client_auth_licensed}
           help="The token's iss, exactly as the provider writes it (often its URL, with or without a trailing slash)."
           required
         />
@@ -311,7 +290,6 @@
               phx-click="set_kind"
               phx-value-kind={kind}
               phx-target={@myself}
-              disabled={!@client_auth_licensed}
               class="alternera-segment px-3"
             >
               {label}
@@ -333,7 +311,6 @@
             placeholder="https://login.example.com/oauth2/introspect"
             maxlength={2000}
             class="font-mono"
-            disabled={!@client_auth_licensed}
             help="The provider's token introspection endpoint (RFC 7662), over https. The proxy asks it whether each token is active."
             required
           />
@@ -344,7 +321,6 @@
             value={@issuer_form["introspection_auth_profile_id"]}
             options={auth_profile_options(@auth_profiles)}
             prompt="Choose a profile"
-            disabled={!@client_auth_licensed}
             help="Its client id and secret are sent, as Basic, to the introspection endpoint. Profiles with a client id are listed; add one in the Authorization tab."
             required
           />
@@ -357,7 +333,6 @@
             min="0"
             max="300"
             step="1"
-            disabled={!@client_auth_licensed}
             help="How long a revoked token can still sign in. 0 asks the provider on every request."
             required
           />
@@ -379,7 +354,6 @@
             placeholder="https://login.example.com/.well-known/jwks.json"
             maxlength={2000}
             class="font-mono"
-            disabled={!@client_auth_licensed}
             help="Where the provider publishes the public keys its tokens are signed with, over https."
             required
           />
@@ -393,7 +367,6 @@
           value={@issuer_form["audiences"]}
           placeholder="e.g., https://api.example.com, orders-api"
           class="font-mono"
-          disabled={!@client_auth_licensed}
           help="Comma-separated. A token must name one of them in its aud: what the provider calls this API."
           required
         />
@@ -407,7 +380,6 @@
             value={@issuer_form["subject_claim"]}
             maxlength={100}
             class="font-mono"
-            disabled={!@client_auth_licensed}
             help="sub for a user's token; often client_id or azp for a client-credentials one."
             required
           />
@@ -419,7 +391,6 @@
             value={@issuer_form["scope_claim"]}
             maxlength={100}
             class="font-mono"
-            disabled={!@client_auth_licensed}
             help="A space-separated string or a list; scp is another common name."
             required
           />
@@ -432,7 +403,6 @@
             placeholder="None"
             maxlength={100}
             class="font-mono"
-            disabled={!@client_auth_licensed}
             help="Where an unmapped caller's groups are read from. Empty: such a caller has none."
           />
         </div>
@@ -442,7 +412,6 @@
           label="Sign in subjects mapped to no proxy user"
           name="issuer_form[accept_unmapped_subjects]"
           checked={@issuer_form["accept_unmapped_subjects"] == "true"}
-          disabled={!@client_auth_licensed}
           help="Such a caller exists only for the request, with the groups its token names. Off: its token is refused with 401. A mapped subject signs in as its proxy user, with that user's groups."
         />
 
@@ -453,7 +422,6 @@
           value={@issuer_form["unmapped_usage_plan_id"]}
           options={UsagePlansTab.plan_options(@usage_plans)}
           prompt="No plan"
-          disabled={!@client_auth_licensed}
           help="The usage plan each caller this issuer signs in with no proxy user is counted against, by its subject. A mapped subject is on its proxy user's plan. Add plans in the Usage plans section below."
         />
       </form>

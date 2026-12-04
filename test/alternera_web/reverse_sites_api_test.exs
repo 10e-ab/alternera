@@ -11,7 +11,6 @@ defmodule AlterneraWeb.ReverseSitesApiTest do
       the owning tenant)
     * 422s: invalid hostname/wildcard syntax, `invalid_certificate_reference`,
       `site_limit_reached`
-    * 403 `feature_not_licensed` when the :reverse_proxy licensing feature is off
     * tenant-scoped visibility (another tenant's site is a 404)
 
   These tests are written TDD-first: they fail (404 on unregistered routes)
@@ -20,8 +19,6 @@ defmodule AlterneraWeb.ReverseSitesApiTest do
   use AlterneraWeb.ConnCase, async: true
 
   setup %{conn: conn} do
-    enable_reverse_proxy_feature()
-
     tenant = Alternera.TestHelpers.create_tenant()
     other_tenant = Alternera.TestHelpers.create_tenant()
 
@@ -404,18 +401,6 @@ defmodule AlterneraWeb.ReverseSitesApiTest do
       # The limit is included in the error.
       assert Jason.encode!(json["errors"]) =~ "1"
     end
-
-    test "returns 403 feature_not_licensed when :reverse_proxy is not licensed", %{
-      conn: conn,
-      tenant_id: tenant_id
-    } do
-      put_features(%{reverse_proxy: false})
-
-      conn = post(conn, sites_path(tenant_id), site_params(%{"hostnames" => [unique_hostname()]}))
-
-      assert json = json_response(conn, 403)
-      assert_error_code(json, "feature_not_licensed")
-    end
   end
 
   describe "PATCH /api/json/tenants/:tenant_id/reverse-sites/:id" do
@@ -444,29 +429,6 @@ defmodule AlterneraWeb.ReverseSitesApiTest do
       assert json["data"]["attributes"]["name"] == "renamed-site"
       assert json["data"]["attributes"]["upstream_port"] == 9090
       assert json["data"]["attributes"]["host_header_policy"] == "rewrite"
-    end
-
-    test "returns 403 feature_not_licensed for writes when unlicensed", %{
-      conn: conn,
-      tenant_id: tenant_id
-    } do
-      site = create_site!(conn, tenant_id, %{"hostnames" => [unique_hostname()]})
-      site_id = site["data"]["id"]
-
-      put_features(%{reverse_proxy: false})
-
-      params = %{
-        "data" => %{
-          "type" => "reverse_site",
-          "id" => site_id,
-          "attributes" => %{"name" => "should-not-apply"}
-        }
-      }
-
-      conn = patch(conn, site_path(tenant_id, site_id), params)
-
-      assert json = json_response(conn, 403)
-      assert_error_code(json, "feature_not_licensed")
     end
   end
 
@@ -513,23 +475,6 @@ defmodule AlterneraWeb.ReverseSitesApiTest do
       conn = delete(conn, site_path(tenant_id, other_site["data"]["id"]))
 
       assert json_response(conn, 404)
-    end
-
-    test "stays allowed when :reverse_proxy is not licensed (revert to free tier)", %{
-      conn: conn,
-      tenant_id: tenant_id
-    } do
-      site = create_site!(conn, tenant_id, %{"hostnames" => [unique_hostname()]})
-      site_id = site["data"]["id"]
-
-      put_features(%{reverse_proxy: false})
-
-      # Deleting a site moves the tenant back toward the free-tier default
-      # (no reverse-proxy sites), unlike create/update above, so it must
-      # stay possible after a licence lapse.
-      delete_conn = delete(conn, site_path(tenant_id, site_id))
-      assert json = json_response(delete_conn, 200)
-      assert json["data"]["id"] == site_id
     end
   end
 
@@ -636,15 +581,5 @@ defmodule AlterneraWeb.ReverseSitesApiTest do
       cert_pem: :public_key.pem_encode([{:Certificate, suite[:cert], :not_encrypted}]),
       key_pem: :public_key.pem_encode([{key_type, key_der, :not_encrypted}])
     }
-  end
-
-  defp enable_reverse_proxy_feature do
-    put_features(%{reverse_proxy: true})
-  end
-
-  # Scoped to this test process (and anything it spawns) rather than the global
-  # app env, so the module can stay async. Dies with the test process.
-  defp put_features(features) do
-    Alternera.Licensing.put_test_override(:features, features)
   end
 end

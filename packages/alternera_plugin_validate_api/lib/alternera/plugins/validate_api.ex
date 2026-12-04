@@ -101,7 +101,6 @@ defmodule Alternera.Plugins.ValidateApi do
     name: "Validate API definition",
     description:
       "Checks the request (in Before) or the response (in After) against an API definition from the APIs tab: the operation, its parameters, headers and body. A mismatch fails the step with type validation, or, with On mismatch: Continue, is written as valid false and the list of errors.",
-    feature: nil,
     directional: true,
     body_required: true,
     runs_bodiless: true,

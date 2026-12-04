@@ -25,7 +25,6 @@ defmodule AlterneraWeb.WorkbenchProxyUserItemTest do
     TrustedIssuer
   }
 
-  alias Alternera.Licensing
   alias AlterneraWeb.Workbench
   alias AlterneraWeb.Workbench.ProxyUserItem
   alias AlterneraWeb.WorkbenchLive
@@ -262,13 +261,7 @@ defmodule AlterneraWeb.WorkbenchProxyUserItemTest do
     end
   end
 
-  describe "with client authentication licensed" do
-    setup do
-      features = Map.new(Licensing.configured_features())
-      Licensing.put_test_override(:features, Map.put(features, :client_auth, true))
-      :ok
-    end
-
+  describe "client authentication" do
     test "offers usage plans by name and saves the one picked", %{
       conn: conn,
       tenant: tenant,

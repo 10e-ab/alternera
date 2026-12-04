@@ -2,27 +2,18 @@ defmodule Alternera.Mcp.ProxyUserClientAuthToolsTest do
   @moduledoc """
   The client-auth parts of the proxy-user MCP tools: groups, where a user's
   API keys sign in, a user with no forward methods, and the API-key tools.
-  The tools run without authorization, so the `client_auth` licence is
-  checked by the tools themselves (`AdminTools.client_auth_gate/2`).
   """
   use Alternera.DataCase, async: true
 
   import Alternera.TestHelpers, only: [create_tenant: 1, create_proxy_user: 2]
 
-  alias Alternera.Licensing
   alias Alternera.Mcp.AdminTools
   alias Alternera.Proxy.ReverseSignIn
   alias Alternera.TestHelpers
 
   setup do
     tenant = create_tenant(%{})
-    set_licence(true)
     {:ok, tenant: tenant, actor: TestHelpers.member_with_key(tenant, :tenant_admin)}
-  end
-
-  defp set_licence(enabled?) do
-    features = Map.new(Licensing.configured_features())
-    Licensing.put_test_override(:features, Map.put(features, :client_auth, enabled?))
   end
 
   defp run(action, args, tenant, actor) do
@@ -53,69 +44,6 @@ defmodule Alternera.Mcp.ProxyUserClientAuthToolsTest do
     assert user.all_reverse_sites == false
   end
 
-  describe "without the client_auth licence" do
-    setup do
-      set_licence(false)
-      :ok
-    end
-
-    test "create refuses groups, sites, and reverse-only methods", %{tenant: tenant, actor: actor} do
-      for args <- [
-            %{groups: ["partners"]},
-            %{all_reverse_sites: true},
-            %{reverse_site_ids: [Ecto.UUID.generate()]},
-            %{auth_methods: [:api_key]},
-            %{auth_methods: [:password, :jwt]}
-          ] do
-        assert {:error, error} =
-                 run(:create_proxy_user, Map.put(args, :display_name, "x"), tenant, actor)
-
-        assert inspect(error) =~ "client_auth"
-      end
-    end
-
-    test "update refuses setting them and lets them be cleared", %{tenant: tenant, actor: actor} do
-      user = create_proxy_user(tenant, %{groups: ["partners"], all_reverse_sites: true})
-
-      assert {:error, _} =
-               run(:update_proxy_user, %{proxy_user_id: user.id, groups: ["ops"]}, tenant, actor)
-
-      assert {:ok, %{groups: [], all_reverse_sites: false}} =
-               run(
-                 :update_proxy_user,
-                 %{proxy_user_id: user.id, groups: [], all_reverse_sites: false},
-                 tenant,
-                 actor
-               )
-    end
-
-    test "update leaves an unrelated field free", %{tenant: tenant, actor: actor} do
-      user = create_proxy_user(tenant, %{groups: ["partners"]})
-
-      assert {:ok, %{display_name: "renamed", groups: ["partners"]}} =
-               run(
-                 :update_proxy_user,
-                 %{proxy_user_id: user.id, display_name: "renamed", groups: ["partners"]},
-                 tenant,
-                 actor
-               )
-    end
-
-    test "creating an API key is refused", %{tenant: tenant, actor: actor} do
-      user = create_proxy_user(tenant, %{})
-
-      assert {:error, error} =
-               run(
-                 :create_proxy_user_api_key,
-                 %{proxy_user_id: user.id, name: "k"},
-                 tenant,
-                 actor
-               )
-
-      assert inspect(error) =~ "client_auth"
-    end
-  end
-
   test "an API key is minted, listed without the key, turned off and deleted", %{
     tenant: tenant,
     actor: actor
@@ -136,8 +64,6 @@ defmodule Alternera.Mcp.ProxyUserClientAuthToolsTest do
 
     refute Map.has_key?(listed, :key)
     refute inspect(listed) =~ key
-
-    set_licence(false)
 
     assert {:ok, %{active: false}} =
              run(:update_proxy_user_api_key, %{api_key_id: key_id, active: false}, tenant, actor)

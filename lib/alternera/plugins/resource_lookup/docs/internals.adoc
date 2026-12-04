@@ -3,8 +3,9 @@
 
 `Plugins.ResourceLookup` reads one record of a resource (spec 069) by its
 lookup key and writes it as a map. It is written as `call/3` and is
-directional, gated by `feature: :resources`: `FlowCheck.licensed/3`
-refuses it on a save and the runner records `:unlicensed` at run time.
+directional. It carries no licence gate of its own: a save keeps it
+whatever the licence, and the host refuses the read when the licence lacks
+resources, so the step fails `resource_error` at run time.
 
 `key` is a `:plain` template (`role: :template`), resolved by
 `Inputs.resolve/2`; a key stored as a location is a read the schema cannot

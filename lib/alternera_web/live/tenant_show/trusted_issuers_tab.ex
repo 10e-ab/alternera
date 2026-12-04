@@ -23,12 +23,6 @@ defmodule AlterneraWeb.TenantShow.TrustedIssuersTab do
   LiveView `send_update`s `ReverseSitesTab` so the site form's issuer list
   stays in step. `UsagePlansTab` has the parent ask for a reload of the
   plans the form offers for unmapped callers (`reload_usage_plans`).
-
-  Licensing: creating an issuer, or changing what it trusts, needs the
-  `client_auth` licence. Without it the list still shows, an issuer can be
-  renamed, turned off or on and deleted, and New / the trust fields are
-  disabled with a notice, so a lapsed install can still stop trusting one.
-  The resource policy is the gate; this only keeps the form honest.
   """
 
   use AlterneraWeb, :live_component
@@ -71,7 +65,6 @@ defmodule AlterneraWeb.TenantShow.TrustedIssuersTab do
     socket =
       socket
       |> assign(:current_user, current_user)
-      |> assign(:client_auth_licensed, Alternera.Licensing.feature_enabled?(:client_auth))
 
     socket =
       if Map.get(socket.assigns, :tenant_id) != tenant.id do
@@ -89,21 +82,12 @@ defmodule AlterneraWeb.TenantShow.TrustedIssuersTab do
 
   @impl true
   def handle_event("new_issuer", _params, socket) do
-    if socket.assigns.client_auth_licensed do
-      {:noreply,
-       socket
-       |> assign(:show_issuer_modal, true)
-       |> assign(:editing_issuer, nil)
-       |> assign(:issuer_form, default_form())
-       |> assign(:issuer_form_error, nil)}
-    else
-      Logger.warning(
-        "Refused a new trusted issuer for tenant #{socket.assigns.tenant_id}: :client_auth not licensed"
-      )
-
-      notify_parent({:error, "Trusting an issuer needs the client auth licence"})
-      {:noreply, socket}
-    end
+    {:noreply,
+     socket
+     |> assign(:show_issuer_modal, true)
+     |> assign(:editing_issuer, nil)
+     |> assign(:issuer_form, default_form())
+     |> assign(:issuer_form_error, nil)}
   end
 
   def handle_event("edit_issuer", %{"id" => id}, socket) do
@@ -197,15 +181,7 @@ defmodule AlterneraWeb.TenantShow.TrustedIssuersTab do
   # The segmented kind control is buttons, not inputs; the choice reaches
   # the form through its hidden issuer_form[kind] field.
   def handle_event("set_kind", %{"kind" => kind}, socket) when kind in @kinds do
-    if socket.assigns.client_auth_licensed do
-      {:noreply, assign(socket, :issuer_form, Map.put(socket.assigns.issuer_form, "kind", kind))}
-    else
-      Logger.warning(
-        "Refused a trusted issuer kind change for tenant #{socket.assigns.tenant_id}: :client_auth not licensed"
-      )
-
-      {:noreply, socket}
-    end
+    {:noreply, assign(socket, :issuer_form, Map.put(socket.assigns.issuer_form, "kind", kind))}
   end
 
   def handle_event("set_kind", params, socket) do
@@ -214,20 +190,9 @@ defmodule AlterneraWeb.TenantShow.TrustedIssuersTab do
   end
 
   def handle_event("save_issuer", %{"issuer_form" => params}, socket) do
-    licensed = socket.assigns.client_auth_licensed
-
-    attrs =
-      issuer_attrs(params, licensed, socket.assigns.usage_plans, socket.assigns.auth_profiles)
+    attrs = issuer_attrs(params, socket.assigns.usage_plans, socket.assigns.auth_profiles)
 
     case socket.assigns.editing_issuer do
-      nil when not licensed ->
-        Logger.warning(
-          "Refused a new trusted issuer for tenant #{socket.assigns.tenant_id}: :client_auth not licensed"
-        )
-
-        {:noreply,
-         assign(socket, :issuer_form_error, "Trusting an issuer needs the client auth licence")}
-
       nil ->
         write(
           socket,
@@ -256,7 +221,6 @@ defmodule AlterneraWeb.TenantShow.TrustedIssuersTab do
     end
   end
 
-  # Turning an issuer off or on never needs the licence.
   def handle_event("toggle_issuer", %{"id" => id}, socket) do
     with {:ok, issuer} <- find_issuer(socket, id),
          {:ok, _updated} <-
@@ -443,11 +407,7 @@ defmodule AlterneraWeb.TenantShow.TrustedIssuersTab do
     }
   end
 
-  # Without the licence only the name is sent: the trust fields are disabled
-  # in the form, and the policy refuses a change to them.
-  defp issuer_attrs(params, false, _plans, _profiles), do: %{name: trim(params["name"])}
-
-  defp issuer_attrs(params, true, plans, profiles) do
+  defp issuer_attrs(params, plans, profiles) do
     params
     |> common_attrs(plans)
     |> Map.merge(kind_attrs(params, profiles))

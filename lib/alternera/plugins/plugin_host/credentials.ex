@@ -20,9 +20,7 @@ defmodule Alternera.Plugins.PluginHost.Credentials do
   value names the profile, and it leaves no renewal.
 
   `for_call/3` answers for a call a step makes itself (a Request step's
-  `authorize`): auth profiles are a licensed feature, so without the
-  licence no profile applies and the step is told why rather than given a
-  profile's name; the profile for the URL is matched as above; and when the
+  `authorize`): the profile for the URL is matched as above; and when the
   exchange is that profile's own token request (`auth_info.token_fetch`,
   its token endpoint on a host whose pipeline makes this call) the call
   fails at once: the cache would park it on that very fetch, which waits
@@ -32,7 +30,6 @@ defmodule Alternera.Plugins.PluginHost.Credentials do
 
   require Logger
 
-  alias Alternera.Licensing
   alias Alternera.Pipelines.OutboundCall
   alias Alternera.Proxy.AuthRenewal
   alias Alternera.Testing.AuthHostMatcher
@@ -60,8 +57,7 @@ defmodule Alternera.Plugins.PluginHost.Credentials do
     fields = OutboundCall.context_fields(context)
     tenant_id = fields.tenant_id
 
-    with :ok <- licensed(),
-         {:ok, profile} <- call_profile(tenant_id, url),
+    with {:ok, profile} <- call_profile(tenant_id, url),
          :ok <- not_own_fetch(fields.token_fetch, profile) do
       case AuthTokenCache.authorize_timed([], tenant_id, profile, nil,
              renew: Keyword.get(opts, :renew),
@@ -83,12 +79,6 @@ defmodule Alternera.Plugins.PluginHost.Credentials do
           {:error, "no token from auth profile #{inspect(profile.name)}: #{detail}", outbound_us}
       end
     end
-  end
-
-  defp licensed do
-    if Licensing.feature_enabled?(:auth_profiles),
-      do: :ok,
-      else: {:error, "authorize needs auth profiles, which this installation is not licensed for"}
   end
 
   defp call_profile(tenant_id, url) do
