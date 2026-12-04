@@ -186,6 +186,29 @@
     @apply bg-blue-50 text-blue-700 border-blue-200 dark:bg-gray-700 dark:text-blue-300 dark:border-blue-700;
   }
 
+  /* The header's page links (Layouts.app, `#main-nav-links`). From lg they
+   * sit in the bar; below it they fold into the menu the Menu button opens
+   * (`data-open`): the `.alternera-menu-panel` look, under the bar's right
+   * end (the sticky header is the containing block), one full-width row
+   * per link and Sign Out apart under a divider. */
+  .alternera-nav-links {
+    @apply flex items-center gap-1;
+  }
+  @media (width < 64rem) {
+    .alternera-nav-links {
+      @apply hidden;
+    }
+    .alternera-nav-links[data-open] {
+      @apply absolute right-4 top-full mt-1 z-50 w-56 flex flex-col items-stretch gap-0 py-1 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black;
+    }
+    .alternera-nav-links > a {
+      @apply rounded-none px-4;
+    }
+    .alternera-nav-links > .alternera-nav-sign-out {
+      @apply mt-1 border-t border-gray-100 dark:border-gray-700;
+    }
+  }
+
   /* The header's Workbench switcher button (Layouts.app): hidden until the
    * Workbench hook is on the page and marks <html> (workbench.js). Here,
    * not a `hidden` utility on the button, which would win over the shown
