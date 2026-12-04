@@ -39,6 +39,19 @@ defmodule Alternera.Resources.OrphansTest do
     refute Enum.any?(orphans, &(&1.package_id == "finance"))
   end
 
+  test "a table whose name is not a lower-case identifier is counted, not a failed listing" do
+    Repo.query!(~s|CREATE TABLE resources_gone."Odd ""Name""" (id uuid)|)
+
+    Repo.query!(~s|INSERT INTO resources_gone."Odd ""Name""" VALUES ($1)|, [
+      Ecto.UUID.dump!(Ecto.UUID.generate())
+    ])
+
+    assert {:ok, orphans} = Orphans.list()
+    %{tables: tables} = Enum.find(orphans, &(&1.package_id == "gone"))
+    assert %{name: ~s|Odd "Name"|, rows: 1} in tables
+    assert %{name: "things", rows: 3} in tables
+  end
+
   test "a drop needs the typed package id and a super admin, and is logged", %{admin: admin} do
     assert {:error, :not_confirmed} = Orphans.drop("gone", "gon", admin)
     assert {:error, :forbidden} = Orphans.drop("gone", "gone", create_user(%{}))

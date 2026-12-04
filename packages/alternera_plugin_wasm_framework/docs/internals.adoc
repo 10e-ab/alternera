@@ -40,7 +40,7 @@ reductions already; the wait for a slot is in neither.
 implementation may also `preload/1` a module it should keep ready and
 `discard/1` one the node no longer keeps. The implementation is the
 application env's `:runtime`, read on every call: `:wasmex` (the
-default) for `Runtime.Wasmex` on wasmex 0.15.1, inside the node; `:port`
+default) for `Runtime.Wasmex` on wasmex 0.18.1, inside the node; `:port`
 for `Runtime.Port`, in OS processes of the package's own host program
 (<<wasm-framework-port>>); or a module. The proxy's `config/runtime.exs`
 sets it from `ALTERNERA_WASM_RUNTIME` (`port` or `wasmex`).
@@ -147,7 +147,7 @@ instantiate, which is `:memory_limit`.
 
 `Runtime.Port` runs guests in OS processes of `alternera_wasm_host`,
 the package's own host program (`native/alternera_wasm_host/`, a Rust
-crate on Wasmtime 47.0.2, the version wasmex 0.15.1 carries), each an
+crate on Wasmtime 51.0.0, the version wasmex 0.18.1 carries), each an
 Erlang port with `{:packet, 4}` framing. A fault, a hang or a compiler
 bug costs one OS process, never the node, and no Rust is linked into the
 BEAM. `mix alternera.wasm_host` builds it with `cargo build --release

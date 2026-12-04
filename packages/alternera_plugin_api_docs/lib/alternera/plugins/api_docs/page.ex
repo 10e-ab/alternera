@@ -1,7 +1,7 @@
 defmodule Alternera.Plugins.ApiDocs.Page do
   @moduledoc """
   The page a Serve API docs step answers with (`render/1`) and the files
-  it loads (`asset/1`): Swagger UI 5.34.1, the package's own copy
+  it loads (`asset/1`): Swagger UI 5.36.0, the package's own copy
   under `priv/swagger-ui/` (its licence and notice beside it), read when
   the package compiles, and `init.js`, which starts it.
 
@@ -20,7 +20,7 @@ defmodule Alternera.Plugins.ApiDocs.Page do
   URL.
   """
 
-  @library_version "5.34.1"
+  @library_version "5.36.0"
   @asset_param "alternera-api-docs"
 
   @priv Path.expand("../../../../priv/swagger-ui", __DIR__)

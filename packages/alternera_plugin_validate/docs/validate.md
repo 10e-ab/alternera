@@ -30,7 +30,10 @@ schema without `$schema` is read as draft 7, so a schema written for draft
 7 that names 2020-12 is read by 2020-12's rules (an array under `items`,
 for one, is refused: 2020-12 writes it as `prefixItems`). A `format` the proxy knows
 (`email`, `date-time`, `uuid`, `uri` and the like) is checked, and one it
-does not know is ignored. A `$ref` must point inside the schema: the proxy
+does not know is ignored. A `pattern` is read as JavaScript reads one, so
+`\d`, `\w` and `\b` match ASCII characters only: `^\d+$` refuses `"٤٢"`,
+and `^\w+$` refuses `"café"`; write `\p{Nd}` or `\p{L}` to accept other
+digits or letters. A `$ref` must point inside the schema: the proxy
 never fetches one. The step's section gives it its side; the stored step
 names none.
 

@@ -97,7 +97,7 @@ defmodule AlterneraWeb.RouteProtectionTest do
                     {:get, "/dev/oban/:page/:id"},
                     {:get, "/dev/oban/css-:md5"},
                     {:get, "/dev/oban/js-:md5"},
-                    {:get, "/dev/oban/fonts/inter.woff2"}
+                    {:get, "/dev/oban/fonts/inter-:md5"}
                   ] ++ @dev_only_sign_in_routes
 
   @api_routes [

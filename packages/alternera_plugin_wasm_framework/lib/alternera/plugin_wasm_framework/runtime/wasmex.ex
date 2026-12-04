@@ -1,6 +1,6 @@
 defmodule Alternera.PluginWasmFramework.Runtime.Wasmex do
   @moduledoc """
-  `PluginWasmFramework.Runtime` on wasmex 0.15.1, a precompiled NIF over
+  `PluginWasmFramework.Runtime` on wasmex 0.18.1, a precompiled NIF over
   Wasmtime. Experimental: the binding is chosen for good at the gate after
   the first language plugin, with numbers from the Observatory.
 

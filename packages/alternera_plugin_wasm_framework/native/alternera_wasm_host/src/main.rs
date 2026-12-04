@@ -40,7 +40,7 @@ use wasmtime_wasi::p1::WasiP1Ctx;
 use wasmtime_wasi::WasiCtxBuilder;
 
 const PROTOCOL: u16 = 1;
-const WASMTIME: &str = "47.0.2";
+const WASMTIME: &str = "51.0.0";
 const ABI: i32 = 0;
 
 /// How often the epoch ticks. A guest is interrupted at most this long

@@ -731,8 +731,8 @@ what that code needs, `camel-main`, `camel-yaml-dsl`, `direct`, `bean`,
 logger. A host is an ordinary Maven project of the installation's that
 depends on it and lists the rest; it inherits nothing, no parent pom,
 so everything the host runs on is in its own `pom.xml`. Its `camel-bom`
-import picks its Camel version, which wins over the runtime's 4.22.2;
-the runtime is built and tested against 4.22.2 only. The package's
+import picks its Camel version, which wins over the runtime's 4.22.3;
+the runtime is built and tested against 4.22.3 only. The package's
 `plugin_host` is such a project and the starting point for one: `sql`,
 `http`, `file`, `ftp` (with SFTP and FTPS), `jsonpath`, `log`, `xslt`,
 `spring-rabbitmq` (a message source's consumer), Hikari, the SQL Server driver with MSAL, and slf4j-simple. Its `pom`

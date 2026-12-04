@@ -167,6 +167,17 @@ defmodule Alternera.Plugin.Provisional.JsonSchemaTest do
     end
   end
 
+  describe "patterns" do
+    # As docs/validate.md says: a pattern is read as JavaScript reads one.
+    test "\\d and \\w match ASCII only; \\p{Nd} and \\p{L} match other scripts" do
+      assert messages(%{"pattern" => "^\\d+$"}, "٤٢") == ["$: does not match ^\\d+$"]
+      assert messages(%{"pattern" => "^\\w+$"}, "café") == ["$: does not match ^\\w+$"]
+      assert :ok = JsonSchema.validate(%{"pattern" => "^\\d+$"}, "42")
+      assert :ok = JsonSchema.validate(%{"pattern" => "^\\p{Nd}+$"}, "٤٢")
+      assert :ok = JsonSchema.validate(%{"pattern" => "^\\p{L}+$"}, "café")
+    end
+  end
+
   describe "errors" do
     test "every keyword names where and what, never the value" do
       secret = "secret-value"
@@ -214,6 +225,23 @@ defmodule Alternera.Plugin.Provisional.JsonSchemaTest do
 
       if_then = %{"if" => %{"required" => ["a"]}, "then" => %{"required" => ["b"]}}
       assert messages(if_then, %{"a" => 1}) == ["$: missing b"]
+    end
+
+    test "a member or branch that fails in several places reports each" do
+      member = %{
+        "required" => ["a"],
+        "properties" => %{"b" => %{"type" => "string"}, "c" => %{"type" => "string"}}
+      }
+
+      expected = ["$: missing a", "$.b: type must be string", "$.c: type must be string"]
+
+      assert messages(%{"allOf" => [member]}, %{"b" => 1, "c" => 2}) == expected
+
+      if_then = %{"if" => %{"required" => ["x"]}, "then" => member}
+      assert messages(if_then, %{"x" => 1, "b" => 1, "c" => 2}) == expected
+
+      if_else = %{"if" => %{"required" => ["x"]}, "else" => member}
+      assert messages(if_else, %{"b" => 1, "c" => 2}) == expected
     end
 
     test "nested members are named by their path" do

@@ -49,8 +49,8 @@ import:
 
 Then `mvn package` and restart the host (a JVM), or rebuild the image.
 `camel.version` in `pom.xml` is this host's Camel version; the runtime is
-built and tested against 4.22.2. The runtime also brings `vertx-core`
-4.5.35, the version Camel 4.22.2's Vert.x components use, which the
+built and tested against 4.22.3. The runtime also brings `vertx-core`
+4.5.36, the version Camel 4.22.3's Vert.x components use, which the
 Camel BOM does not manage: a host on another Camel version that adds a
 Vert.x-based component pins `vertx-core` to that component's version in
 its own `dependencyManagement`.

@@ -8863,7 +8863,9 @@ notes each such file a step returns or writes as its body
 (`note_made/3`, `BodyStorage.edited_file?/1`) with the frame scope it
 was made in, and releases it by the rules below.
 `BodySpool.remove_edited/2` takes away what a failed step's process
-wrote and could not discard.
+wrote and could not discard. It finds the file by a wildcard on the
+step's name, so it takes only a name of digits, as `open_edited/2`
+does; another is logged and removes nothing.
 
 When the phase spools, the runner also writes a body a step left in
 memory that is larger than the spool threshold out to a file of its own

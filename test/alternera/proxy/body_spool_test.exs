@@ -152,6 +152,47 @@ defmodule Alternera.Proxy.BodySpoolTest do
     end
   end
 
+  describe "remove_edited/2" do
+    test "removes the result a step's dead process left, with its disk claim; a name that is not digits removes nothing" do
+      budget = :"edited_disk_budget_#{System.unique_integer([:positive])}"
+      start_supervised!({HeldDiskBudget, name: budget, limit_bytes: 10 * 1024 * 1024})
+
+      opts = [
+        exchange_id: "0192f0aa-0000-7000-8000-00000000abce",
+        side: :response,
+        threshold: @threshold,
+        tenant_id: @tenant_id,
+        url: "http://api.example.com/upload",
+        content_type: "application/json",
+        disk_budget: budget
+      ]
+
+      # The step's process spills its result and ends without closing it.
+      task =
+        Task.async(fn ->
+          {:ok, spool} = BodySpool.open_edited(opts, "7")
+          {:ok, _spool} = BodySpool.feed(spool, String.duplicate("x", 100_000))
+          :spilled
+        end)
+
+      assert :spilled = Task.await(task)
+
+      dir = BodyStorage.date_dir(@tenant_id, Date.utc_today())
+      [path] = Path.wildcard(Path.join(dir, "*-edited-7_*"))
+      assert %{files: 1} = HeldDiskBudget.stats(budget)
+
+      Logger.put_module_level(BodySpool, :warning)
+      log = capture_log(fn -> assert :ok = BodySpool.remove_edited(opts, "*") end)
+      assert log =~ "a spool name is digits"
+      assert File.exists?(path)
+      assert %{files: 1} = HeldDiskBudget.stats(budget)
+
+      assert :ok = BodySpool.remove_edited(opts, "7")
+      refute File.exists?(path)
+      assert %{held_bytes: 0, files: 0} = HeldDiskBudget.stats(budget)
+    end
+  end
+
   describe "over the threshold" do
     test "the body is written to one file, byte for byte" do
       bytes = :crypto.strong_rand_bytes(5 * @threshold + 3)

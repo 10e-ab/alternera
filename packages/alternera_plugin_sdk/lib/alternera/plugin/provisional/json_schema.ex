@@ -655,7 +655,10 @@ defmodule Alternera.Plugin.Provisional.JsonSchema do
   @containers ~w(properties patternProperties additionalProperties items prefixItems
                  items_as_prefix additionalItems unevaluatedProperties unevaluatedItems)a
 
-  defp jsv_errors(errors), do: Enum.flat_map(errors, &jsv_error/1)
+  # `JSV` flattens only the top-level list: a branch's errors (allOf's
+  # `invalidated`, if's `after_errors`) are a deep list when the branch
+  # failed in more than one place.
+  defp jsv_errors(errors), do: errors |> :lists.flatten() |> Enum.flat_map(&jsv_error/1)
 
   defp jsv_error(%{kind: kind}) when kind in @containers, do: []
 
@@ -670,7 +673,7 @@ defmodule Alternera.Plugin.Provisional.JsonSchema do
   end
 
   defp jsv_error(%{kind: :jsv@if, args: args} = error) do
-    case args |> Keyword.get(:after_err_vctx) |> context_errors() do
+    case args |> Keyword.get(:after_errors, []) |> jsv_errors() do
       [] -> [error(error.data_path, "does not match then or else")]
       errors -> errors
     end
@@ -682,15 +685,27 @@ defmodule Alternera.Plugin.Provisional.JsonSchema do
       else: [error(error.data_path, jsv_message(error.kind, error.args))]
   end
 
+  # Each failed member as `{index, errors}` (`JSV` 0.28). Another shape,
+  # from a later `JSV`, is logged and leaves the keyword's own message.
   defp inner_errors(invalidated) do
     Enum.flat_map(invalidated, fn
-      {_index, context} -> context_errors(context)
-      _other -> []
+      {_index, errors} when is_list(errors) ->
+        jsv_errors(errors)
+
+      other ->
+        Logger.warning(
+          "JSV gave a JSON Schema member failure as #{shape(other)}, not {index, errors}"
+        )
+
+        []
     end)
   end
 
-  defp context_errors(%{errors: errors}) when is_list(errors), do: jsv_errors(errors)
-  defp context_errors(_other), do: []
+  # What a term is, without its content: a failure carries the data.
+  defp shape(term) when is_tuple(term), do: "a tuple of #{tuple_size(term)}"
+  defp shape(term) when is_map(term), do: "a map"
+  defp shape(term) when is_list(term), do: "a list"
+  defp shape(_term), do: "another term"
 
   defp jsv_message(:type, args), do: "type must be #{type_text(Keyword.get(args, :type))}"
 
