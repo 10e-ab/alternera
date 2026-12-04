@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.SystemTest.MockUpstream do
+defmodule Alternera.SystemTest.MockUpstream do
   @moduledoc """
   TestServer-based mock upstream server helpers for system tests.
 

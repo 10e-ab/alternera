@@ -143,7 +143,7 @@ What is known of the exchange travels with it as one struct,
 the engine's outcome and bookkeeping, the test decision window, what the
 later phases share, and facts its producers set. The struct declares
 every key, its type and its merge rule, and refuses any other
-(`AlterneraProxy.Metadata`). `Streaming.Recording.exchange_fields/1` turns
+(`Alternera.Metadata`). `Streaming.Recording.exchange_fields/1` turns
 it into the prepared request's fields on every recording path, the
 WebSocket upgrade's too. The facts that have no column of their own go
 into `http_exchanges.metadata` (jsonb, `NOT NULL DEFAULT '{}'`, no index),
@@ -299,7 +299,7 @@ restarts drains whatever it finds in its table.
   violation, or any other SQLSTATE outside the transient classes) or the
   client-side encoder did before they were sent: a header name that is not
   UTF-8 raises `ErlangError` `{:invalid_byte, byte}` in the jsonb
-  extension (Elixir's `JSON`, `AlterneraProxy.PostgrexTypes`), and the
+  extension (Elixir's `JSON`, `Alternera.PostgrexTypes`), and the
   server never sees the row. An Ash writer's `Invalid` and `Forbidden` verdicts
   count too. After a row-by-row salvage pass that lets the good rows of
   the batch land, the bad row is quarantined with an error log carrying
@@ -307,7 +307,7 @@ restarts drains whatever it finds in its table.
   is never silent.
 * *Unrecognised*: anything else lands on the retriable path but with a
   bounded age, ten minutes from when the row was buffered, one policy for
-  every buffer (`config :alternera_proxy, :recording_retry, max_age_ms`).
+  every buffer (`config :alternera, :recording_retry, max_age_ms`).
   After the window the row is quarantined loudly instead of pinning its
   batch forever, unless the salvage attempt itself meets a known-transient
   error, in which case the row keeps the exemption it had a moment
@@ -351,7 +351,7 @@ when none is held any more, each held producer emits the buffer's
 reports `held_producers`. Who the producer is differs:
 
 * `WebSocketMessageBuffer`: the relay process, after its insert (200,000
-  and 100,000 rows, `config :alternera_proxy, :websocket_message_buffer`).
+  and 100,000 rows, `config :alternera, :websocket_message_buffer`).
   A held producer is a relay that has stopped reading its sockets: the
   peers' TCP windows fill and the clients slow to the rate the database
   takes rows at. The row is in the table before the wait starts, so
@@ -363,7 +363,7 @@ reports `held_producers`. Who the producer is differs:
   recording task (`ExchangeBuffer.hold_producer/1`, called by
   `HttpExchangeRecorder.build_and_record_async/4` and
   `record_exchange_async/4`; 100,000 and 50,000 rows, `config
-  :alternera_proxy, :exchange_buffer`). The task is never held: a held
+  :alternera, :exchange_buffer`). The task is never held: a held
   task would hold its row's memory as the table does. A held producer is
   a codec that has stopped reading its connection; on HTTP/2 that is the
   whole connection. The marks sit under the message buffer's because an
@@ -372,7 +372,7 @@ reports `held_producers`. Who the producer is differs:
   insert, which in the normal path is the `ExchangeBuffer` flush task
   whose chunk made the exchange rows durable; the flusher waits for its
   pass's tasks, so a held task stops the drain (200,000 and 100,000
-  rows, `config :alternera_proxy, :pipeline_execution_buffer`). A held
+  rows, `config :alternera, :pipeline_execution_buffer`). A held
   producer is an exchange buffer that stops draining, grows to its own
   high mark and holds the connection processes in turn: the chain ends at
   the clients.
@@ -430,7 +430,7 @@ error (`known_transient?/1`: the connection is gone, the pool checkout
 timed out, the server is restarting) and clears it on the next insert
 that lands. A database that is merely too slow to take a checkout flips
 it too, for as long as that lasts. The transitions are logged, once
-each, and emit `[:alternera_proxy, :recording_outage, :down]` and
+each, and emit `[:alternera, :recording_outage, :down]` and
 `[:up]` (the latter with the outage's `duration_ms` and the rows
 `shed`).
 
@@ -476,7 +476,7 @@ The direct writers are the weaker path, and deliberately so. A writer with
 no buffer table behind it holds the only copy of its row in its own
 process, so it retries in place through `RecordingRetry.insert_with_retry/3`
 on a bounded ladder of four sleeps totalling 1.6 seconds (`[50, 150, 400,
-1000]` ms, `config :alternera_proxy, :recording_retry, direct_backoffs_ms`).
+1000]` ms, `config :alternera, :recording_retry, direct_backoffs_ms`).
 An unbounded ladder there would pin one sleeping process per unrecorded
 row for the length of an outage. `ConnectionRecorder`,
 `CertificateErrorRecorder`, pipeline executions when their buffer is not
@@ -520,7 +520,7 @@ rest without writing it; `finalize/1` returns `{:file_truncated, path,
 size}`, which `to_recording_result/2` turns into a file storage map with
 `is_truncated: true` and the body's whole size. A cap at or below the
 threshold lowers the threshold and truncates in memory. A request that
-carries an auto-mock header (`alternera-proxy-test-create`, `-update`,
+carries an auto-mock header (`alternera-test-create`, `-update`,
 `-delete`) gets no cap, as it gets `:spill_to_file` whatever the
 allowlist says: the mock is built from the whole body. `Proxy.BodySpool`
 never passes a cap: a held body is forwarded, and must be whole.
@@ -1030,7 +1030,7 @@ columns, so an ungated search is an oracle — search for the hidden token,
 read it off the row count. The tenant setting
 `allow_filter_on_masked_data` (default `false`, and in force only with
 the `:masking_access` feature) gates that through
-`AlterneraProxy.MaskedSearch`; `MaskedSearch.config/1` is `nil`
+`Alternera.MaskedSearch`; `MaskedSearch.config/1` is `nil`
 when the setting is on or ignored, when the tenant masks nothing or when
 the viewer may see the recorded values, and every predicate
 below then degrades to the plain one.
@@ -1083,7 +1083,7 @@ passes each type's resource through `gate_masked_search/2` and hands the
 gated query to the type's `build_simple_query/3` and to
 `QueryBuilder.build_query/3`, and gives the timeline's Ecto copies the
 `MaskedSearch.config/1` through `simple_timeline_ecto/3`. The conditions
-themselves live in the field catalogues (`AlterneraProxy.Search.Fields.*`),
+themselves live in the field catalogues (`Alternera.Search.Fields.*`),
 which read the gate with `QueryBuilder.masked_config/1`, so a condition
 built on an ungated query raises there too. The builder evaluates an OR
 branch, a nested group, a negation and each `|` alternative on a query of
@@ -1126,7 +1126,7 @@ between the two kinds of viewer only in the scope it passes.
 
 A third scope, `{:tokens, tenant_id}` (`DataMasker.tokenized/2` from a
 masked one), masks what the tenant's scope masks but writes each hidden
-value as its token (`AlterneraProxy.MaskToken`) in place of the mask
+value as its token (`Alternera.MaskToken`) in place of the mask
 value: `masked:` and the first four bytes of an HMAC-SHA256 of the
 value, as eight hex digits, keyed by a SHA-256 of the endpoint's
 `secret_key_base` and the tenant id. One value gives one token in a
@@ -1309,7 +1309,7 @@ runs the admitted patterns through both engines over generated bodies and
 asserts that every span `Regex` masks lies inside a span Postgres
 removes.
 
-Both substitutions share one regex engine, `AlterneraProxy.BodyPatterns`:
+Both substitutions share one regex engine, `Alternera.BodyPatterns`:
 `DataMasker` and `DataRedactor` hand it their pattern list and their token
 (the mask value, `[REDACTED]`, `""` for search filtering, or a function
 of the value a match hides, for the token scope) and it does
@@ -1803,7 +1803,7 @@ leg separately.
   they happen once per cluster rather than once per node. A tunnel is
   recorded twice: once when it opens, as one connection
   (`Connect.count_passthrough_connection/4`, through the
-  `[:alternera_proxy, :passthrough, :connection]` event), and once when it
+  `[:alternera, :passthrough, :connection]` event), and once when it
   closes, with its bytes and `connection_count: 0` (`Connect.tunnel_data/5`).
   A host's connections and requests grow by the record's count, as the
   type's do. A tunnel that outlives its minute has its bytes in a later

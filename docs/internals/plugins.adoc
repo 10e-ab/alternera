@@ -1,4 +1,4 @@
-= AlterneraProxy Plugins Internals
+= Alternera Plugins Internals
 :doctype: book
 :toc: left
 :toclevels: 3
@@ -26,11 +26,11 @@ include::../../packages/alternera_plugin_script/docs/internals.adoc[]
 
 include::../../packages/alternera_plugin_request/docs/internals.adoc[]
 
-include::../../lib/alternera_proxy/plugins/rate_limit/docs/internals.adoc[]
+include::../../lib/alternera/plugins/rate_limit/docs/internals.adoc[]
 
-include::../../lib/alternera_proxy/plugins/store/docs/internals.adoc[]
+include::../../lib/alternera/plugins/store/docs/internals.adoc[]
 
-include::../../lib/alternera_proxy/plugins/resource_lookup/docs/internals.adoc[]
+include::../../lib/alternera/plugins/resource_lookup/docs/internals.adoc[]
 
 include::../../packages/alternera_plugin_hosts/docs/internals.adoc[]
 

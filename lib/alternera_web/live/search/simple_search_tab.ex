@@ -1,0 +1,103 @@
+defmodule AlterneraWeb.Search.SimpleSearchTab do
+  @moduledoc """
+  Simple search filter panel for Search.
+  Handles filter form display, updates, and search triggering.
+  """
+  use AlterneraWeb, :live_component
+
+  import AlterneraWeb.Search.TargetComponents, only: [target_component: 1]
+
+  alias AlterneraWeb.Search.TimeRangeFilters
+
+  import AlterneraWeb.Components.SearchTiming
+  import AlterneraWeb.Components.SearchStatus
+
+  @impl true
+  def mount(socket) do
+    {:ok, assign(socket, :initialized, false)}
+  end
+
+  @impl true
+  def update(assigns, socket) do
+    socket =
+      socket
+      |> assign(:target, assigns.target)
+      |> assign(:filters, assigns.filters)
+      |> assign(:active_filter_count, assigns.active_filter_count)
+      |> assign(:search_filters_collapsed, assigns.search_filters_collapsed)
+      |> assign(:timezone, assigns.timezone)
+      |> assign(:displayed_count, assigns.displayed_count)
+      |> assign(:total_count, assigns.total_count)
+      |> assign(:timeline_loading, assigns.timeline_loading)
+      |> assign(:search_loading, assigns[:search_loading] || false)
+      |> assign(:chunked_search_active, assigns[:chunked_search_active] || false)
+      |> assign(:rows_scanned, assigns[:rows_scanned] || 0)
+      |> assign(:accumulated_count, assigns[:accumulated_count] || 0)
+      |> assign(:scan_complete, assigns[:scan_complete] || false)
+      |> assign(:search_elapsed_ms, assigns[:search_elapsed_ms])
+      |> assign(:timeline_elapsed_ms, assigns[:timeline_elapsed_ms])
+      |> assign(:timeline_pending, assigns[:timeline_pending] || false)
+      |> assign(:filter_errors, assigns[:filter_errors] || %{})
+      |> assign(:initialized, true)
+
+    {:ok, socket}
+  end
+
+  @impl true
+  def handle_event("search", _params, socket) do
+    send(self(), :simple_search)
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("update_filters", %{"filters" => filters}, socket) do
+    # Merge into existing filters so partial forms (e.g. collapsed date form) don't lose other
+    # filter values like time_range.
+    merged =
+      TimeRangeFilters.merge(socket.assigns.filters, SafeParams.drop_unused_markers(filters))
+
+    # A list filter arrives as "" from the hidden input when nothing is ticked.
+    normalized_filters =
+      Enum.reduce(socket.assigns.target.list_filter_keys(), merged, fn key, acc ->
+        case acc[key] do
+          list when is_list(list) -> acc
+          _ -> Map.put(acc, key, [])
+        end
+      end)
+
+    send(self(), {:update_simple_filters, normalized_filters})
+
+    {:noreply,
+     socket
+     |> assign(:filters, normalized_filters)}
+  end
+
+  @impl true
+  def handle_event("clear_filters", _params, socket) do
+    send(self(), :clear_simple_filters)
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("toggle_simple_search", _params, socket) do
+    send(self(), :toggle_simple_search)
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("toggle_search_mode", _params, socket) do
+    send(self(), :toggle_search_mode)
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("time_range_changed", %{"filters" => filters}, socket) do
+    {updated_filters, search?} =
+      TimeRangeFilters.range_changed(socket.assigns.filters, filters, socket.assigns.timezone)
+
+    send(self(), {:update_simple_filters, updated_filters})
+    if search?, do: send(self(), :simple_search)
+
+    {:noreply, assign(socket, :filters, updated_filters)}
+  end
+end

@@ -2,7 +2,7 @@
 
 Design note, 2026-10-31, follows `docs/MODULARIZATION_RESEARCH.md`
 ("Extracting pipeline plugins", step 1). The goal is an SDK under
-`AlterneraProxy.Plugin.*` that depends on no `Pipelines` module.
+`Alternera.Plugin.*` that depends on no `Pipelines` module.
 
 ## The cycle
 
@@ -34,8 +34,8 @@ Each step is one mechanical commit that keeps the suite green.
 3. Add `Plugin.ValueType` with `convert/2`, taken from `Declarations`, which
    keeps a delegate as well.
 4. Move `Plugins.Location` to `Plugin.Location`.
-5. Add a test that fails when a module under `AlterneraProxy.Plugin.*` names
-   `AlterneraProxy.Pipelines.*`, so the cycle cannot come back. The package
+5. Add a test that fails when a module under `Alternera.Plugin.*` names
+   `Alternera.Pipelines.*`, so the cycle cannot come back. The package
    took the place of the nested Boundary this step expected: the SDK is an
    application of its own, so the compiler's boundaries do not cover it and the
    test stays the guard.
@@ -65,7 +65,7 @@ Map is the first plugin in a project of its own,
 `:plugins` would ship it.
 
 What Map did not settle was the step editor, a LiveComponent built on
-`AlterneraProxyWeb` and the pipeline editor. It moved into the package once the
+`AlterneraWeb` and the pipeline editor. It moved into the package once the
 editor contract existed; see "The step editor" below.
 
 ## The step editor
@@ -93,13 +93,13 @@ Measured over the 13 editors under `pipelines_live/plugins/`:
   named in 8 files and `TargetList` (523) in 5. `Editor.StepFields` is named
   in 10, but they call only two of its functions, `section_toggle` and
   `disclosure`. Map uses none of them; Script uses all three.
-- **`use AlterneraProxyWeb, :live_component`** brings `Phoenix.LiveComponent`
+- **`use AlterneraWeb, :live_component`** brings `Phoenix.LiveComponent`
   plus every imported component. Map needs `<.icon>` alone, and its other
   styling is plain classes.
 
 ### Two costs outside Elixir
 
-- **Tailwind** scans `lib/alternera_proxy_web`, `assets/css` and `assets/js`
+- **Tailwind** scans `lib/alternera_web`, `assets/css` and `assets/js`
   (`assets/css/app.css`). A utility class that appears only in a package is
   not generated, and `<.icon>`'s `hero-*` classes come from the same scan. The
   packages need an `@source`.
@@ -124,7 +124,7 @@ The contract is therefore **a package, `packages/alternera_plugin_editor`**,
 depending on `phoenix_live_view`. It is apart from the SDK so that the runtime
 SDK keeps Jason as its only dependency. It starts as:
 
-1. `AlterneraProxy.Plugin.Editor`, with `notify_step_settings_changed/2`, and a
+1. `Alternera.Plugin.Editor`, with `notify_step_settings_changed/2`, and a
    documented list of the props. `PipelinesLive.Editor` delegates to it.
 2. `<.icon>`, by way of the `hero-*` span it already is.
 
@@ -132,7 +132,7 @@ SDK keeps Jason as its only dependency. It starts as:
 
 Steps 1 and 2 are done. The figures above are from before them, when
 `MapEditor` was one of the 13 editors under `pipelines_live/plugins/`. It is
-now `AlterneraProxy.Plugins.Map.Editor`, and `Plugin.Editor.props/0` is the
+now `Alternera.Plugins.Map.Editor`, and `Plugin.Editor.props/0` is the
 list of props, which a test keeps equal to what `StepBodies` passes.
 
 1. Create the package with the above. Add the Tailwind `@source`.
@@ -153,9 +153,9 @@ any of this.
 After a design review of the three packages, the first of its follow-ups
 landed together:
 
-- The contract has a major, `AlterneraProxy.Plugin.sdk_version/0`, and a
+- The contract has a major, `Alternera.Plugin.sdk_version/0`, and a
   written "Compatibility" rule in the behaviour's moduledoc. `use
-  AlterneraProxy.Plugin` takes `sdk:` (default: the SDK compiled with), the
+  Alternera.Plugin` takes `sdk:` (default: the SDK compiled with), the
   registry refuses a configured plugin of another major, and a compiled
   pipelines module stamps the major it embeds prepared settings under; the
   evaluator refuses a mismatch like a stale matching stamp.
@@ -169,7 +169,7 @@ landed together:
   token.
 - `Pipelines.Targets` is `Plugin.Targets`, and the error-type rule and the
   failed-call body cap are `Plugin.Error`, which `Runner.Error` delegates to.
-- `test/alternera_proxy/plugin_dispatch_sites_test.exs` pins the places that
+- `test/alternera/plugin_dispatch_sites_test.exs` pins the places that
   still match on a plugin id, so the list cannot grow unnoticed.
 
 Decided after the review (owner, 2026-10-31):

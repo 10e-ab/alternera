@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddConnectionStats do
+defmodule Alternera.Repo.Migrations.AddConnectionStats do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

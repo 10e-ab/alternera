@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddRulesAppliedToHttpExchanges do
+defmodule Alternera.Repo.Migrations.AddRulesAppliedToHttpExchanges do
   use Ecto.Migration
 
   def change do

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.ApiDefinitionsOwnSchemaNamespaces do
+defmodule Alternera.Repo.Migrations.ApiDefinitionsOwnSchemaNamespaces do
   @moduledoc """
   An API definition owns the registry schemas directly under its
   namespace (`ApiDefinitions.schema_names/2`), and from now on a new

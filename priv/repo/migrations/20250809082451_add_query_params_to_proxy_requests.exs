@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddQueryParamsToProxyRequests do
+defmodule Alternera.Repo.Migrations.AddQueryParamsToProxyRequests do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

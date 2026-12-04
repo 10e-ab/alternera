@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddExchangeAnsweredBy do
+defmodule Alternera.Repo.Migrations.AddExchangeAnsweredBy do
   @moduledoc """
   Adds `http_exchanges.answered_by`: `"pipeline"` when a pipeline answered
   the exchange itself (a Respond step, or its On error answering a

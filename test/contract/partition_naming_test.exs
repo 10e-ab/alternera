@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Contract.PartitionNamingTest do
+defmodule Alternera.Contract.PartitionNamingTest do
   @moduledoc """
   Contract test for Partition.Naming functions.
 
@@ -12,8 +12,8 @@ defmodule AlterneraProxy.Contract.PartitionNamingTest do
 
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Partition.Naming
-  alias AlterneraProxy.Partition.Period
+  alias Alternera.Partition.Naming
+  alias Alternera.Partition.Period
 
   @tenant_id "88db662f-f514-439a-b1cc-11c0c67085bb"
 

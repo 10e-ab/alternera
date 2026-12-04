@@ -1,0 +1,852 @@
+<div id="pipelines-live" phx-hook="Download">
+  <Layouts.app
+    flash={@flash}
+    current_scope={@current_scope}
+    current_user={assigns[:current_user]}
+    user_tenants={@user_tenants}
+    default_tenant_id={@default_tenant_id}
+    static_changed?={@static_changed?}
+    current_uri={@current_uri}
+    active_section={:pipelines}
+    navbar_memory={@memory_usage}
+    navbar_hibernating={@woke_from_hibernation}
+    persistent_notifications={@persistent_notifications}
+  >
+    <div phx-hook="PageVisibility" id="page-visibility"></div>
+    <div :if={@tenant_id == nil} class="text-center py-12">
+      <.icon name="hero-exclamation-triangle" class="mx-auto h-12 w-12 text-yellow-400" />
+      <h3 class="mt-2 text-sm font-medium text-gray-900">No Tenant Selected</h3>
+      <p class="mt-1 text-sm text-gray-500">
+        Please select a tenant from the dropdown in the navigation bar to manage pipelines.
+      </p>
+    </div>
+
+    <div :if={@tenant_id != nil}>
+      <div class="mb-4 flex justify-between items-start">
+        <div>
+          <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
+            Pipelines <.help_link topic={:pipelines} />
+          </h1>
+          <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
+            Configure how requests are matched and transformed
+          </p>
+        </div>
+        <div class="flex items-center gap-2" data-palette-section="Actions">
+          <%!-- Runs every saved pipeline's enabled tests and stores the run
+                (spec 067 FR-033); not gated on the write role, as opening
+                the editor is not. --%>
+          <button
+            type="button"
+            id="pipelines-run-all-tests"
+            phx-click="run_all_pipeline_tests"
+            disabled={MapSet.member?(@pipeline_tests_running, "all")}
+            title="Run the tests of every pipeline as saved, and store the results"
+            class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+          >
+            <.icon
+              name={
+                if MapSet.member?(@pipeline_tests_running, "all"),
+                  do: "hero-arrow-path",
+                  else: "hero-check-badge"
+              }
+              class={[
+                "w-3.5 h-3.5 mr-1",
+                MapSet.member?(@pipeline_tests_running, "all") && "animate-spin"
+              ]}
+            />
+            {if MapSet.member?(@pipeline_tests_running, "all"),
+              do: "Running tests…",
+              else: "Run all tests"}
+          </button>
+          <%!-- The failure review of every pipeline's tests whose latest
+                stored run failed (spec 067 S5), for whoever may write tests. --%>
+          <button
+            :if={@pipelines_tree_ctx[:can_write_tests?]}
+            type="button"
+            id="pipelines-review-failures"
+            phx-click="review_pipeline_test_failures"
+            title="Review the tests whose latest stored run failed, one by one"
+            class={
+              if(failing_tests(@pipeline_test_status) > 0,
+                do:
+                  "inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-red-100 dark:bg-red-900/40 text-red-800 dark:text-red-200 border border-red-300 dark:border-red-700 hover:bg-red-200 dark:hover:bg-red-900/60",
+                else: "alternera-btn alternera-btn-secondary alternera-btn-sm"
+              )
+            }
+          >
+            <%= case failing_tests(@pipeline_test_status) do %>
+              <% 0 -> %>
+                <.icon name="hero-clipboard-document-check" class="w-3.5 h-3.5 mr-1" />
+                Review failures
+              <% failing -> %>
+                <.icon name="hero-x-circle" class="w-4 h-4" />
+                Review {failing} failure{if failing == 1, do: "", else: "s"}
+            <% end %>
+          </button>
+          <%!-- The review of the pending staleness updates on every
+                pipeline test's saved answers (spec 067 S7). --%>
+          <button
+            :if={@pipelines_tree_ctx[:can_write_tests?] and @pipeline_tests_with_updates > 0}
+            type="button"
+            id="pipelines-review-updates"
+            phx-click="review_pipeline_test_updates"
+            title="Review the changes newer traffic shows in the tests' saved answers, one by one"
+            class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+          >
+            <.icon name="hero-arrow-path-rounded-square" class="w-3.5 h-3.5 mr-1" />
+            Review updates
+          </button>
+          <%!-- The tenant is named explicitly: without it the controller falls
+                back to the user's stored default, so a tab switched to another
+                tenant would silently download the wrong tenant's pipelines. --%>
+          <.link
+            id="pipelines-export-link"
+            navigate={~p"/export?select=pipelines&tenant_id=#{@tenant_id}"}
+            class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+          >
+            <.icon name="hero-arrow-down-tray" class="w-3.5 h-3.5 mr-1" /> Export
+          </.link>
+          <%!-- An import writes pipelines (and tests, and settings), so it is
+                offered to whoever may write them. It names the tenant as
+                Export does: without it Import falls back to the user's
+                stored default and would write into another tenant. --%>
+          <.link
+            :if={@can_write_pipelines}
+            id="pipelines-import-link"
+            navigate={~p"/import?tenant_id=#{@tenant_id}"}
+            class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+          >
+            <.icon name="hero-arrow-up-tray" class="w-3.5 h-3.5 mr-1" /> Import
+          </.link>
+        </div>
+      </div>
+
+      <%!-- Tab Navigation --%>
+      <div
+        data-palette-section="Navigation"
+        class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6 px-6"
+      >
+        <.alternera_tabs
+          id="pipelines-tabs"
+          active={@active_tab}
+          on_change="select_pipelines_tab"
+          class="border-none mb-0"
+        >
+          <:tab id="pipelines" label="Pipelines" />
+          <:tab id="executions" label="Executions" />
+          <:tab id="stores" label="Stores" />
+          <:tab id="triggers" label="Triggers" />
+          <:tab id="apis" label="APIs" />
+          <:tab id="releases" label="Releases" />
+        </.alternera_tabs>
+      </div>
+
+      <div :if={@active_tab == "pipelines"}>
+        <%!-- Pulled up into the tab bar's margin, so the list starts as
+              close under the tabs as on the other pages. --%>
+        <div class="flex justify-end -mt-5 mb-1">
+          <.help_link topic={:pipelines_list} />
+        </div>
+        <.compilation_status_bar
+          :if={
+            show_compilation_bar?(
+              @can_write_pipelines,
+              @compiled_pipelines_licensed,
+              @active_version
+            )
+          }
+          licensed={@compiled_pipelines_licensed}
+          tenant_id={@tenant_id}
+          current_user={@current_user}
+          compiling={@compiling}
+          enabled_pipelines_count={@enabled_pipelines_count}
+          selected_version={@selected_version}
+          selected_version_options={@selected_version_options}
+          active_version={@active_version}
+          available_versions={@available_versions}
+          version_names={@version_names}
+          compilation_status={@compilation_status}
+          pipelines_changed={@pipelines_changed_since_compilation}
+        />
+
+        <.compilation_progress :if={@compiling} />
+
+        <.alternera_filter_panel
+          id="pipelines-filter-form"
+          collapsed={@filters_collapsed}
+          active_filter_count={@active_filter_count}
+          displayed_count={@displayed_count}
+          total_count={@total_count}
+          item_type="pipelines"
+          filter_description="Filter pipelines by name, pattern, status, and pivot"
+          toggle_event="toggle_filters"
+          clear_event="clear_filters"
+          filter_event="update_filters"
+        >
+          <.alternera_filter_text_input
+            label="Name/Description"
+            name="filters[name]"
+            value={@filters["name"] || ""}
+            placeholder="Search by name/description..."
+          />
+          <.alternera_filter_text_input
+            label="Pattern"
+            name="filters[pattern]"
+            value={@filters["pattern"] || ""}
+            placeholder="Search by pattern..."
+          />
+          <.alternera_filter_select
+            label="Status"
+            name="filters[enabled]"
+            value={@filters["enabled"]}
+            default="all"
+            options={[{"All", "all"}, {"Enabled", "enabled"}, {"Disabled", "disabled"}]}
+          />
+          <.alternera_filter_select
+            label="Pivot"
+            name="filters[pivot]"
+            value={@filters["pivot"]}
+            default="all"
+            options={[
+              {"All", "all"},
+              {"Continue", "continue"},
+              {"Upstream", "upstream"},
+              {"Own steps", "none"}
+            ]}
+          />
+          <:action>
+            <%!-- In the slot, not the panel's `refresh_event`: that attribute
+                 drops this slot from the collapsed header, and New Pipeline
+                 with it. --%>
+            <.refresh_button
+              id="pipelines-refresh"
+              loading={@list_refreshing}
+              phx-click="refresh_list"
+            />
+            <%!-- A plain <a> with the attributes `.link navigate` renders:
+                 the new pipeline's flow is another LiveView (`PipelinesLive.Flow`),
+                 so a navigation and no patch; the layout is picked in it. Its
+                 address keeps the list's, whose `tenant_id` is where the
+                 pipeline is created and whose `pipeline_layout` it opens in.
+                 `data-workbench-open`: with the Workbench on, it opens there as
+                 a tab instead (`AlterneraWeb.Workbench`). --%>
+            <a
+              :if={@can_write_pipelines}
+              id="new-pipeline-link"
+              href={flow_link_path(@current_uri, ~p"/pipelines/new/flow")}
+              data-workbench-open="pipeline-flow:new"
+              data-phx-link="redirect"
+              data-phx-link-state="push"
+              class="alternera-btn alternera-btn-primary min-w-[90px] whitespace-nowrap"
+            >
+              <.icon name="hero-plus" class="w-4 h-4 sm:mr-1" />
+              <span class="hidden sm:inline">New Pipeline</span>
+            </a>
+          </:action>
+        </.alternera_filter_panel>
+
+        <%!-- View Mode Toggle & Organize By --%>
+        <div
+          class="flex flex-wrap items-center justify-between gap-y-2 mb-3"
+          data-palette-section="View"
+        >
+          <%!-- Group-by key selector (labels view only) --%>
+          <div :if={@view_mode == :labels} class="flex items-center gap-2 flex-wrap">
+            <%= cond do %>
+              <% @available_label_keys == [] -> %>
+                <span class="text-sm text-gray-500 dark:text-gray-300 italic">
+                  No labels yet — add labels to pipelines via the editor to organize them here.
+                </span>
+              <% true -> %>
+                <span class="text-sm text-gray-600 dark:text-gray-300">Organize by:</span>
+                <div
+                  id="pipelines-group-by-keys"
+                  phx-hook="SortableGroupBy"
+                  class="flex flex-wrap items-center gap-2"
+                >
+                  <div
+                    :for={key <- @group_by_keys}
+                    class={[
+                      "group-key-pill inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-full bg-blue-600 text-white whitespace-nowrap",
+                      length(@group_by_keys) > 1 && "drag-handle cursor-grab"
+                    ]}
+                  >
+                    <.icon
+                      :if={length(@group_by_keys) > 1}
+                      name="hero-bars-2"
+                      class="w-3 h-3 opacity-60"
+                    />
+                    {key}
+                    <button
+                      type="button"
+                      phx-click="remove_group_key"
+                      phx-value-key={key}
+                      class="hover:bg-blue-800 rounded-full p-0.5 cursor-pointer"
+                      title={"Remove grouping by #{key}"}
+                    >
+                      <.icon name="hero-x-mark" class="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+                <% unused_keys =
+                  Enum.reject(@available_label_keys, fn k -> k in @group_by_keys end) %>
+                <%= if unused_keys != [] do %>
+                  <form id="add-group-key-form" phx-change="add_group_key_select" class="inline">
+                    <select
+                      name="key"
+                      aria-label="Add a grouping level"
+                      class="alternera-input-xs"
+                    >
+                      <option value="">+ Add level</option>
+                      <option :for={key <- unused_keys} value={key}>{key}</option>
+                    </select>
+                  </form>
+                <% end %>
+            <% end %>
+            <%!-- Keyboard-reachable counterpart to Alt-clicking a chevron.
+                 Hidden when nothing is expanded so it never offers a no-op. --%>
+            <button
+              :if={MapSet.size(@labels_expanded) > 0}
+              type="button"
+              phx-click="collapse_all_labels_nodes"
+              title="Collapse every group in the tree"
+              class="alternera-btn alternera-btn-secondary alternera-btn-xs gap-1"
+            >
+              <.icon name="hero-chevron-double-up" class="w-3.5 h-3.5" /> Collapse all
+            </button>
+          </div>
+          <div :if={@view_mode != :labels}></div>
+
+          <div class="flex items-center gap-2">
+            <.view_toggle mode={@view_mode} />
+          </div>
+        </div>
+
+        <.active_label_filters filters={@label_filters} />
+
+        <%!-- Other people's writes (spec 061): changes the page does not show. --%>
+        <div :if={@off_page_changes != %{}} class="mb-2">
+          <.list_change_chip
+            id="pipelines-off-page"
+            changes={@off_page_changes}
+            noun="pipeline"
+            href={&flow_link_path(@current_uri, "/pipelines/#{&1}/flow")}
+            dismiss="dismiss_off_page_changes"
+          />
+        </div>
+
+        <%!-- ListChangeMarks pulses what another user changed and reports a
+             seen dot; it wraps both views (the tree has its own hook). --%>
+        <div id="pipelines-list-changes" phx-hook="ListChangeMarks">
+          <%!-- Labels Tree View --%>
+          <div
+            :if={@view_mode == :labels}
+            id="pipelines-labels-view"
+            phx-hook="TreeRecursiveToggle"
+            class="space-y-1"
+            data-palette-section="Labels View"
+          >
+            <%= cond do %>
+              <% @labels_tree == [] and @list_loading -> %>
+                <div
+                  id="pipelines-list-loading"
+                  class="alternera-card text-center py-12 px-4 text-sm text-gray-500 dark:text-gray-300"
+                >
+                  Loading pipelines...
+                </div>
+                <%!-- A pipeline with no label is under "(no …)", so an empty
+                    tree means no pipeline matched: said as the table says it. --%>
+              <% @labels_tree == [] -> %>
+                <.alternera_empty_state
+                  description_id="pipelines-tree-empty-hint"
+                  variant="card"
+                  icon="hero-document-magnifying-glass"
+                  message="No pipelines found"
+                  description={@can_write_pipelines && "Create a new pipeline to get started."}
+                />
+              <% true -> %>
+                <.labels_tree_nodes
+                  nodes={@labels_tree}
+                  expanded={@labels_expanded}
+                  node_bulk_running={@node_bulk_running}
+                  ctx={@pipelines_tree_ctx}
+                  change_marks={@change_marks}
+                  test_status={@pipeline_test_status}
+                  tests_running={@pipeline_tests_running}
+                  schedules={@node_schedules}
+                  replay_picker={@replay_picker}
+                />
+            <% end %>
+          </div>
+
+          <%!-- Pipelines Table --%>
+          <div :if={@view_mode == :table} data-palette-section="Pipelines">
+            <.alternera_expandable_table
+              id="pipelines-table"
+              rows={@streams.pipelines}
+              row_id={fn pipeline -> pipeline.id end}
+              row_label={fn pipeline -> pipeline.name end}
+              row_muted={fn pipeline -> not pipeline.enabled end}
+              empty_message={
+                cond do
+                  @list_loading ->
+                    "Loading pipelines..."
+
+                  @can_write_pipelines ->
+                    "No pipelines found. Create a new pipeline to get started."
+
+                  true ->
+                    "No pipelines found."
+                end
+              }
+              sort_field={@sort_field}
+              sort_direction={@sort_direction}
+              sort_event="sort"
+              expanded_ids={@expanded_ids}
+              expand_event="toggle_expand"
+            >
+              <:col :let={pipeline} label="Name / Description" field={:name} sortable={true}>
+                <div
+                  class="text-sm font-medium text-gray-900 dark:text-white truncate"
+                  data-change-row={pipeline.id}
+                >
+                  {pipeline.name}
+                  <%!-- Changed by someone else (spec 061, ListChangeMarks). A
+                     literal span rather than <.change_dot>: a stream row. --%>
+                  <span
+                    :if={mark = @change_marks[to_string(pipeline.id)]}
+                    class="list-change-dot ml-1.5 align-middle"
+                    data-change-id={pipeline.id}
+                    data-change-text={mark.text}
+                    data-change-at={DateTime.to_iso8601(mark.at)}
+                    title={mark.text}
+                    aria-label={mark.text}
+                  ></span>
+                  <%!-- Unsaved edits (feature 055). A literal span: a stream row. --%>
+                  <span
+                    :if={draft = @pipeline_drafts[to_string(pipeline.id)]}
+                    id={"pipeline-draft-#{pipeline.id}"}
+                    title={draft_title(draft)}
+                    class="alternera-pill alternera-pill-round alternera-pill-amber ml-2"
+                  >
+                    Draft
+                  </span>
+                  <%!-- Saved but not what everyone gets (`Pipelines.Releases`).
+                     A literal span: a stream row. --%>
+                  <span
+                    :if={@release_control and not_released?(pipeline)}
+                    id={"pipeline-not-released-#{pipeline.id}"}
+                    title="Saved, not live: release it on the Releases tab"
+                    class="alternera-pill alternera-pill-round alternera-pill-blue ml-2"
+                  >
+                    Not released
+                  </span>
+                  <%!-- Body transformations off (`BodySteps.affected/2`). A
+                     literal span: a stream row. --%>
+                  <span
+                    :if={effect = @pipeline_body_steps[to_string(pipeline.id)]}
+                    id={"pipeline-body-steps-#{pipeline.id}"}
+                    data-body-steps={effect}
+                    title={body_steps_title(effect)}
+                    class={[
+                      "ml-2 inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium",
+                      body_steps_class(effect)
+                    ]}
+                  >
+                    {body_steps_label(effect)}
+                  </span>
+                  <%!-- Asks in place, client-side: a stream row keeps no
+                     server state, and data-confirm is cancelled at once by
+                     a browser that suppresses dialogs. --%>
+                  <button
+                    :if={@can_write_pipelines and @pipeline_drafts[to_string(pipeline.id)]}
+                    type="button"
+                    id={"pipeline-discard-draft-#{pipeline.id}"}
+                    phx-click={
+                      JS.hide()
+                      |> JS.show(
+                        to: "#pipeline-discard-draft-#{pipeline.id}-ask",
+                        display: "inline-flex"
+                      )
+                    }
+                    data-no-expand
+                    class="ml-1 text-xs text-gray-500 hover:text-red-600 dark:text-gray-400 dark:hover:text-red-400 underline"
+                  >
+                    Discard
+                  </button>
+                  <span
+                    :if={@can_write_pipelines and @pipeline_drafts[to_string(pipeline.id)]}
+                    id={"pipeline-discard-draft-#{pipeline.id}-ask"}
+                    data-no-expand
+                    class="hidden ml-1 items-center gap-1 text-xs font-normal text-gray-700 dark:text-gray-300"
+                  >
+                    Discard?
+                    <button
+                      type="button"
+                      id={"pipeline-discard-draft-#{pipeline.id}-confirm"}
+                      phx-click="discard_draft"
+                      phx-value-id={pipeline.id}
+                      data-no-expand
+                      class="font-medium text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 underline"
+                    >
+                      Yes
+                    </button>
+                    ·
+                    <button
+                      type="button"
+                      id={"pipeline-discard-draft-#{pipeline.id}-cancel"}
+                      phx-click={
+                        JS.hide(to: "#pipeline-discard-draft-#{pipeline.id}-ask")
+                        |> JS.show(
+                          to: "#pipeline-discard-draft-#{pipeline.id}",
+                          display: "inline"
+                        )
+                      }
+                      data-no-expand
+                      class="text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-100 underline"
+                    >
+                      No
+                    </button>
+                  </span>
+                </div>
+                <%!-- Cut to one line; the whole text is its tooltip, as the
+                     expanded row no longer repeats it. --%>
+                <div
+                  :if={pipeline.description}
+                  class="text-xs text-gray-500 dark:text-gray-300 mt-1 truncate"
+                  title={pipeline.description}
+                >
+                  {pipeline.description}
+                </div>
+                <.pipeline_steps_badges pipeline={pipeline} />
+              </:col>
+              <:col
+                :let={pipeline}
+                label="Pattern"
+                field={:host_pattern}
+                sortable={true}
+                class="hidden lg:block"
+              >
+                <span
+                  :if={Private.private?(pipeline)}
+                  id={"pipeline-private-#{pipeline.id}"}
+                  class="alternera-pill alternera-pill-purple"
+                  title="Matches no request: runs only when another pipeline calls it"
+                >
+                  private
+                </span>
+                <%!-- A stream row: the pill written out (`<.alternera_badge>`
+                     cannot go here). --%>
+                <span
+                  :if={access_restricted?(pipeline)}
+                  id={"pipeline-access-#{pipeline.id}"}
+                  class="alternera-pill alternera-pill-indigo"
+                  title={access_title(pipeline)}
+                >
+                  access
+                </span>
+                <code class="text-xs dark:bg-gray-700 px-2 py-1 rounded truncate block">
+                  {pipeline.host_pattern}
+                </code>
+              </:col>
+              <:col
+                :let={pipeline}
+                label="Priority"
+                field={:priority}
+                sortable={true}
+                class="hidden sm:block w-28"
+              >
+                <span class="alternera-pill alternera-pill-round alternera-pill-gray">
+                  {pipeline.priority}
+                </span>
+              </:col>
+              <:col
+                :let={pipeline}
+                label="On"
+                field={:enabled}
+                sortable={true}
+                class="w-16"
+              >
+                <%!-- Shown at every width: the row's details hold no other
+                   on/off. For a member who may not write pipelines it is
+                   disabled, sends nothing and is `pipeline-status-<id>`.
+                   No class: a static class list in this stream row (see
+                   `switch_button/1`). data-no-expand keeps the click from
+                   opening the row. --%>
+                <.switch_button
+                  id={
+                    if @can_write_pipelines,
+                      do: "pipeline-status-toggle-#{pipeline.id}",
+                      else: "pipeline-status-#{pipeline.id}"
+                  }
+                  checked={pipeline.enabled}
+                  aria-label={"Pipeline on: #{pipeline.name}"}
+                  palette_label={"#{if pipeline.enabled, do: "Disable", else: "Enable"} pipeline: #{pipeline.name}"}
+                  disabled={not @can_write_pipelines}
+                  phx-click={@can_write_pipelines && "toggle_enabled"}
+                  phx-value-pipeline_id={pipeline.id}
+                  data-no-expand
+                />
+              </:col>
+              <:col
+                :let={pipeline}
+                label="Pivot"
+                class="hidden md:block w-30"
+              >
+                <%!-- Literal spans rather than <.icon>: this renders inside a
+                   stream row, where a static class is shared across the diff. --%>
+                <%= case Alternera.Pipelines.Flow.pivot_kind(Map.get(pipeline, :implementation)) do %>
+                  <% :continue -> %>
+                    <span class="alternera-pill alternera-pill-blue">
+                      <span class="hero-arrow-right h-3 w-3 mr-1" /> Continue
+                    </span>
+                  <% :upstream -> %>
+                    <span class="alternera-pill alternera-pill-gray">
+                      <span class="hero-arrow-up-right h-3 w-3 mr-1" /> Upstream
+                    </span>
+                  <% nil -> %>
+                    <span class="alternera-pill alternera-pill-gray">
+                      <span class="hero-stop h-3 w-3 mr-1" /> Own steps
+                    </span>
+                <% end %>
+              </:col>
+              <%!-- The latest stored run of its tests and their pending
+                 updates (spec 067), in a column of their own: in the name's
+                 cell a long name cut them off. --%>
+              <:col :let={pipeline} label="Tests" class="w-56">
+                <TestStatus.pipeline_status
+                  id={"pipeline-tests-#{pipeline.id}"}
+                  class="flex-wrap"
+                  status={@pipeline_test_status[to_string(pipeline.id)]}
+                />
+              </:col>
+              <:row_action :let={pipeline}>
+                <%!-- Edit without opening the row and its Actions menu: the
+                   menu's Edit (or Pipeline, read-only). Literal icon spans
+                   rather than <.icon>: a stream row. In the row's right-hand
+                   gutter, under Reset column widths. --%>
+                <.link
+                  id={"pipeline-row-edit-#{pipeline.id}"}
+                  navigate={
+                    FlowComponents.flow_path(pipeline.id, nil, edit: @can_write_pipelines)
+                  }
+                  data-workbench-open={
+                    FlowComponents.workbench_key(pipeline.id, nil, edit: @can_write_pipelines)
+                  }
+                  data-no-expand
+                  data-palette-exclude
+                  title={if @can_write_pipelines, do: "Edit", else: "Open the pipeline"}
+                  aria-label={
+                    if @can_write_pipelines,
+                      do: "Edit #{pipeline.name}",
+                      else: "Open #{pipeline.name}"
+                  }
+                  class="alternera-icon-btn p-1"
+                >
+                  <span
+                    :if={@can_write_pipelines}
+                    class="hero-pencil-square h-4 w-4"
+                    aria-hidden="true"
+                  />
+                  <span
+                    :if={not @can_write_pipelines}
+                    class="hero-rectangle-group h-4 w-4"
+                    aria-hidden="true"
+                  />
+                </.link>
+              </:row_action>
+              <:expanded :let={pipeline}>
+                <.pipeline_details
+                  pipeline={pipeline}
+                  tenant_id={@tenant_id}
+                  current_user={@current_user}
+                  can_write={@can_write_pipelines}
+                  can_write_tests={@pipelines_tree_ctx[:can_write_tests?] == true}
+                  can_save_recipe={
+                    @can_save_recipes and
+                      Map.has_key?(@pipeline_test_status, to_string(pipeline.id))
+                  }
+                />
+              </:expanded>
+            </.alternera_expandable_table>
+          </div>
+        </div>
+
+        <.alternera_pagination
+          :if={@view_mode == :table and @displayed_count > 0}
+          current_page={@current_page}
+          total_pages={@total_pages}
+          total_count={@total_count}
+          per_page={@per_page}
+          prev_event="prev_page"
+          next_event="next_page"
+          goto_event="goto_page"
+        />
+
+        <.alternera_modal
+          id="pipeline-test-modal"
+          show={@show_test}
+          title={"Match tester: #{@selected_pipeline && @selected_pipeline.name}"}
+          on_cancel="close_test"
+          size="lg"
+        >
+          <:body>
+            <%= if @show_test do %>
+              <.live_component
+                module={AlterneraWeb.PipelinesLive.Test}
+                id={"test-#{@selected_pipeline.id}"}
+                pipeline={@selected_pipeline}
+                tenant_id={@tenant_id}
+              />
+            <% end %>
+          </:body>
+          <%!-- Check match is handled by the Test component: the selector names
+               the component's root element. --%>
+          <:actions :if={@show_test}>
+            <button
+              type="button"
+              id="pipeline-test-run"
+              phx-click="run_test"
+              phx-target="#pipeline-test"
+              class="alternera-btn alternera-btn-primary flex gap-2"
+            >
+              <.icon name="hero-play" class="w-4 h-4" /> Check match
+            </button>
+            <button
+              type="button"
+              id="pipeline-test-cancel"
+              phx-click="close_test"
+              class="px-4 py-2 text-sm font-medium text-gray-700 bg-gray-200 hover:bg-gray-300 rounded-md flex items-center gap-2 dark:bg-gray-600 dark:text-gray-200 dark:hover:bg-gray-500"
+            >
+              <.icon name="hero-x-mark" class="w-4 h-4" /> Cancel
+            </button>
+          </:actions>
+        </.alternera_modal>
+      </div>
+
+      <%!-- Executions Tab --%>
+      <.live_component
+        :if={@active_tab == "executions"}
+        module={AlterneraWeb.PipelinesLive.ExecutionsTab}
+        id="pipeline-executions-tab"
+        tenant_id={@tenant_id}
+        current_user={@current_user}
+        timezone={@timezone}
+        return_to={@current_uri}
+        initial_pipelines_filters={@exec_filters}
+        initial_time_range={@exec_time_range}
+        initial_time_anchor={@exec_time_anchor}
+        initial_date_from={@exec_date_from}
+        initial_date_to={@exec_date_to}
+        initial_paused={@executions_paused}
+        paused_at={@executions_paused_at}
+        initial_expanded_rows={@exec_expanded_rows}
+        initial_page={@exec_page}
+      />
+
+      <%!-- Stores Tab (spec 062): this instance's pipeline stores --%>
+      <.live_component
+        :if={@active_tab == "stores"}
+        module={AlterneraWeb.PipelinesLive.StoresTab}
+        id="pipelines-stores-tab"
+        tenant_id={@tenant_id}
+        current_user={@current_user}
+        return_to={@current_uri}
+        write_access={@pipeline_write_access}
+      />
+
+      <%!-- Triggers Tab: pipelines that run on their own --%>
+      <.live_component
+        :if={@active_tab == "triggers"}
+        module={AlterneraWeb.PipelinesLive.TriggersTab}
+        id="pipelines-triggers-tab-component"
+        tenant_id={@tenant_id}
+        current_user={@current_user}
+        timezone={@timezone}
+        write_access={@pipeline_write_access}
+      />
+
+      <%!-- APIs Tab: OpenAPI definitions compared with the pipelines --%>
+      <.live_component
+        :if={@active_tab == "apis"}
+        module={AlterneraWeb.PipelinesLive.ApiDefinitionsTab}
+        id="pipelines-apis-tab-component"
+        tenant_id={@tenant_id}
+        generate_host={@apis_generate_host}
+        generate_pipeline={@apis_generate_pipeline}
+        open_definition={@apis_open_definition}
+        current_user={@current_user}
+        timezone={@timezone}
+        write_access={@pipeline_write_access}
+      />
+
+      <.live_component
+        :if={@active_tab == "releases"}
+        module={AlterneraWeb.PipelinesLive.ReleasesTab}
+        id="pipelines-releases-tab-component"
+        tenant_id={@tenant_id}
+        current_user={@current_user}
+        timezone={@timezone}
+        write_access={@pipeline_write_access}
+      />
+    </div>
+
+    <%!-- Pipeline executions modal: it keeps what it shows and follows
+          `pipeline_executions` in the URL (spec 066). This page is its home:
+          its links open the pipeline's flow. --%>
+    <.live_component
+      module={AlterneraWeb.Components.PipelineExecutionsModal}
+      id="pipelines-pipeline-executions-modal"
+      param={@pipeline_executions_param}
+      current_user={@current_user}
+      tenant_id={@tenant_id}
+      timezone={@timezone}
+      return_to={@current_uri}
+      stack_patch={ModalEditorNav.live_paths(AlterneraWeb.PipelinesLive.Index)}
+    />
+
+    <.node_schedule_modal
+      node={@schedule_node}
+      form={@schedule_node_form}
+      schedule={@schedule_node && @node_schedules[TestSchedule.labels_key(@schedule_node.pairs)]}
+      timezone={@timezone}
+    />
+
+    <%!-- The failure review of pipeline tests (spec 067 S5), opened by the
+          Review failures button, a tree node and the editor's Tests panel;
+          after the editor so its modal stacks above it. --%>
+    <.live_component
+      :if={@tenant_id}
+      module={AlterneraWeb.PipelinesLive.TestReview}
+      id={AlterneraWeb.PipelinesLive.TestReview.component_id()}
+      tenant_id={@tenant_id}
+      current_user={@current_user}
+    />
+
+    <%!-- The table's rows are a stream, so its menu's offer shows here. --%>
+    <.alternera_modal
+      :if={@replay_picker && @view_mode == :table}
+      id="replay-picker-dialog"
+      title="Send a request"
+      show
+      on_cancel="replay_picker_close"
+      size="sm"
+    >
+      <:body>
+        <ReplayPicker.list picker={@replay_picker} current_user={@current_user} />
+      </:body>
+    </.alternera_modal>
+
+    <ReplayHost.dialog
+      :if={@replay}
+      id="pipelines-replay-modal"
+      replay={@replay}
+      current_user={@current_user}
+    />
+
+    <.compile_options_modal
+      show_compile_modal={@show_compile_modal}
+      compile_options={@compile_options}
+    />
+  </Layouts.app>
+</div>

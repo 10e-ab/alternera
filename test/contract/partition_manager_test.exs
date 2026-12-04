@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Contract.PartitionManagerTest do
+defmodule Alternera.Contract.PartitionManagerTest do
   @moduledoc """
   Contract test for Partition.Manager operations.
 
@@ -11,12 +11,12 @@ defmodule AlterneraProxy.Contract.PartitionManagerTest do
   - Idempotent creation (no error on re-create)
   """
 
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  alias AlterneraProxy.Partition.Manager
-  alias AlterneraProxy.Partition.Naming
-  alias AlterneraProxy.Partition.Period
-  alias AlterneraProxy.Partition.UUIDv7
+  alias Alternera.Partition.Manager
+  alias Alternera.Partition.Naming
+  alias Alternera.Partition.Period
+  alias Alternera.Partition.UUIDv7
 
   @tenant_id "88db662f-f514-439a-b1cc-11c0c67085bb"
 
@@ -520,7 +520,7 @@ defmodule AlterneraProxy.Contract.PartitionManagerTest do
     )
     """
 
-    {:ok, %{rows: [[exists]]}} = AlterneraProxy.Repo.query(query, [partition_name])
+    {:ok, %{rows: [[exists]]}} = Alternera.Repo.query(query, [partition_name])
     exists
   end
 
@@ -532,7 +532,7 @@ defmodule AlterneraProxy.Contract.PartitionManagerTest do
     WHERE c.relname = $1
     """
 
-    case AlterneraProxy.Repo.query(query, [partition_name]) do
+    case Alternera.Repo.query(query, [partition_name]) do
       {:ok, %{rows: [[expr]]}} when is_binary(expr) ->
         String.contains?(expr, tenant_id)
 
@@ -552,7 +552,7 @@ defmodule AlterneraProxy.Contract.PartitionManagerTest do
     WHERE c.relname = $1
     """
 
-    case AlterneraProxy.Repo.query(query, [partition_name]) do
+    case Alternera.Repo.query(query, [partition_name]) do
       {:ok, %{rows: [[expr]]}} when is_binary(expr) ->
         String.contains?(expr, expected_uuid_start) and
           String.contains?(expr, expected_uuid_end)
@@ -569,13 +569,13 @@ defmodule AlterneraProxy.Contract.PartitionManagerTest do
   end
 end
 
-defmodule AlterneraProxy.Contract.PartitionManagerDropTenantTest do
+defmodule Alternera.Contract.PartitionManagerDropTenantTest do
   @moduledoc "drop_tenant_partitions/1 and delete_default_partition_rows/2 (tenant deletion)."
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  alias AlterneraProxy.Partition.Manager
-  alias AlterneraProxy.Partition.Naming
-  alias AlterneraProxy.Repo
+  alias Alternera.Partition.Manager
+  alias Alternera.Partition.Naming
+  alias Alternera.Repo
 
   @tenant_a "11111111-1111-4111-8111-111111111111"
   @tenant_b "22222222-2222-4222-8222-222222222222"

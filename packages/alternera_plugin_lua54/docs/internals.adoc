@@ -11,7 +11,7 @@ step just added gets the language's starter through
 (`module_path/0` is the installation's
 `Application.app_dir(:alternera_plugin_lua54, "priv/lua54.wasm")`), with
 `body_factor: 12`, and `Lua54.Application` loads the module when the
-package starts, only with `:alternera_proxy, :experimental_plugins` set.
+package starts, only with `:alternera, :experimental_plugins` set.
 What is the plugin's own is the module, its API and the editor's
 colouring.
 
@@ -134,7 +134,7 @@ and changes nothing.
 ==== Colouring
 
 `Lua54.EditorMode` is a colocated hook whose module code registers
-`"lua54"` in `window.AlterneraProxyEditorModes` with `formatSyntax:
+`"lua54"` in `window.AlterneraEditorModes` with `formatSyntax:
 "lua54"`; no element uses the hook. Its parser is CodeMirror's legacy Lua
 mode (`@codemirror/legacy-modes` 6.5.4), the one Script's editor uses,
 copied into the module with its MIT notice. The Format button uses the
@@ -148,7 +148,7 @@ The package's `test/` runs the SDK's plugin contract, the framework's
 language contract (every scenario, none skipped) and `lua54_api_test.exs`,
 the API as cases: results, bodies, JSON and `pairs`, the language's own
 numbers, errors, the store, time, identifiers and randomness. The proxy's
-`test/alternera_proxy/plugins/lua54_conformance_test.exs` runs every
+`test/alternera/plugins/lua54_conformance_test.exs` runs every
 `ScriptConformance` case through the step: 254 of 288 pass, 3 differ on
 purpose (a memory limit is `memory_limit`) and 31 use what the step does
 not offer (records, `xml`, `os`, `random.seed`, `json.encode` options).

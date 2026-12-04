@@ -1,22 +1,22 @@
-defmodule AlterneraProxy.SSL.UpstreamClientCertificateTest do
+defmodule Alternera.SSL.UpstreamClientCertificateTest do
   @moduledoc """
   T002 — resource/validation contract for
-  `AlterneraProxy.SSL.UpstreamClientCertificate`
+  `Alternera.SSL.UpstreamClientCertificate`
   (specs/028-upstream-mtls-client/contracts/client_certificates_api.md,
   data-model.md validation rules 1–9).
 
   Written TDD-first: fails with UndefinedFunctionError until T007–T010
   land the resource, its create-change, and the migration.
   """
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
 
-  alias AlterneraProxy.SSL.UpstreamClientCertificate
-  alias AlterneraProxy.Test.MtlsFixtures
-  alias AlterneraProxy.TestHelpers
-  alias AlterneraProxy.Vault
+  alias Alternera.SSL.UpstreamClientCertificate
+  alias Alternera.Test.MtlsFixtures
+  alias Alternera.TestHelpers
+  alias Alternera.Vault
   alias Ash.Resource.Info
 
-  alias AlterneraProxy.SSL.Errors.{
+  alias Alternera.SSL.Errors.{
     BrokenChain,
     CertificateExpired,
     CertificateNotYetValid,
@@ -313,7 +313,7 @@ defmodule AlterneraProxy.SSL.UpstreamClientCertificateTest do
     # Feature 044: the patterns are HostPattern exact + suffix tiers, so a
     # one-label suffix, mixed case and IP literals are accepted.
     test "validate_host_patterns/1 accepts exact hosts and *.suffix patterns" do
-      alias AlterneraProxy.SSL.UpstreamClientCertificateValidation, as: Validation
+      alias Alternera.SSL.UpstreamClientCertificateValidation, as: Validation
 
       for patterns <- [
             ["eu1.ingest.example.com", "*.ingest.example.com"],
@@ -478,7 +478,7 @@ defmodule AlterneraProxy.SSL.UpstreamClientCertificateTest do
 
       assert {:ok, [_]} =
                Ash.read(UpstreamClientCertificate,
-                 actor: AlterneraProxy.SystemActor.new(),
+                 actor: Alternera.SystemActor.new(),
                  tenant: ctx.tenant.id,
                  authorize?: true
                )

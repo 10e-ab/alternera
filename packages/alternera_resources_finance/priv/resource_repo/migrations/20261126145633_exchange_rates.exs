@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Resource.Repo.Migrations.ExchangeRates do
+defmodule Alternera.Resource.Repo.Migrations.ExchangeRates do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

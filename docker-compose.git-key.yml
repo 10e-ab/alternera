@@ -14,7 +14,7 @@
 # anything, EVERY command failed, including ones that only touched postgres.
 #
 # Supplying a default instead would be worse. PullWorker.git_ssh_env/0
-# (lib/alternera_proxy/observatory/pull_worker.ex) decides on File.exists?
+# (lib/alternera/observatory/pull_worker.ex) decides on File.exists?
 # alone, so any stand-in counts as a real key: it then runs git with
 # `-i <path> -o IdentitiesOnly=yes`, and IdentitiesOnly explicitly bars the
 # fallback to your SSH agent. An empty /dev/null key therefore fails auth

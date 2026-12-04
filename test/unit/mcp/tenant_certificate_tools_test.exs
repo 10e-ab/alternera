@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Mcp.TenantCertificateToolsTest do
+defmodule Alternera.Mcp.TenantCertificateToolsTest do
   @moduledoc """
   Regression guard (audit finding 8) for the MCP `activate_tenant_certificate`
   tool: it used to call `Ash.update(cert, %{}, action: :activate)` directly,
@@ -7,7 +7,7 @@ defmodule AlterneraProxy.Mcp.TenantCertificateToolsTest do
   tenant was activated — the tool could never switch a tenant's active CA.
 
   `:activate` now handles exclusivity, disk materialization, and the settings
-  cache refresh itself (`AlterneraProxy.SSL.Changes.ActivateTenantCertificateExclusively`),
+  cache refresh itself (`Alternera.SSL.Changes.ActivateTenantCertificateExclusively`),
   so the MCP tool inherits the fix for free. This pins that the tool succeeds
   when another certificate is already active, and that both the resource's
   own "active" pointer and the (synchronously-refreshed) settings cache agree
@@ -17,24 +17,24 @@ defmodule AlterneraProxy.Mcp.TenantCertificateToolsTest do
   the mirror-image gap: they ran the bare Ash action, so the deactivated CA
   stayed in the settings cache and in the leaf-certificate cache (CONNECTs went
   on being intercepted with it) and a deleted CA left its key material on disk.
-  `AlterneraProxy.SSL.Notifiers.ReleaseTenantCertificate` now carries that
+  `Alternera.SSL.Notifiers.ReleaseTenantCertificate` now carries that
   cleanup on the actions themselves; the tests below pin that the tools get it.
   """
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
   # The active-certificate lookup used to assert the settings-cache refresh is
   # a DB read performed inside SettingsCache itself (see
   # `test/unit/ssl/certificate_manager_test.exs`).
   @moduletag :settings_cache_db
 
-  alias AlterneraProxy.Accounts.Notification
-  alias AlterneraProxy.Mcp.CertificateTools
-  alias AlterneraProxy.Settings
-  alias AlterneraProxy.SettingsCache
-  alias AlterneraProxy.SSL.CertificateManager
-  alias AlterneraProxy.SSL.TenantCertificate
-  alias AlterneraProxy.TestHelpers
+  alias Alternera.Accounts.Notification
+  alias Alternera.Mcp.CertificateTools
+  alias Alternera.Settings
+  alias Alternera.SettingsCache
+  alias Alternera.SSL.CertificateManager
+  alias Alternera.SSL.TenantCertificate
+  alias Alternera.TestHelpers
 
-  defp system, do: AlterneraProxy.SystemActor.new()
+  defp system, do: Alternera.SystemActor.new()
   defp actor(tenant, role), do: TestHelpers.member_with_key(tenant, role)
 
   defp run(action, args, tenant, role \\ :tenant_admin) do
@@ -260,7 +260,7 @@ defmodule AlterneraProxy.Mcp.TenantCertificateToolsTest do
   end
 
   # The persistent "no active CA -> 100% passthrough" warning, by reference id
-  # (see `AlterneraProxy.SSL.CaNotifications`).
+  # (see `Alternera.SSL.CaNotifications`).
   defp no_active_ca_notifications(tenant_id) do
     {:ok, notifications} =
       Notification

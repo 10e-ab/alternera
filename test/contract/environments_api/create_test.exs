@@ -1,23 +1,23 @@
-defmodule AlterneraProxy.Contract.EnvironmentsApi.CreateTest do
+defmodule Alternera.Contract.EnvironmentsApi.CreateTest do
   @moduledoc """
   Contract tests for POST /api/tenants/:tenant_id/environments
 
   Verifies the API contract from specs/015-add-environments-and/contracts/environments-api.yaml
   """
-  use AlterneraProxyWeb.ConnCase, async: true
+  use AlterneraWeb.ConnCase, async: true
 
   describe "POST /api/tenants/:tenant_id/environments" do
     setup %{conn: conn} do
-      tenant = AlterneraProxy.TestHelpers.create_tenant()
+      tenant = Alternera.TestHelpers.create_tenant()
 
       admin_user =
-        AlterneraProxy.TestHelpers.create_user(%{
+        Alternera.TestHelpers.create_user(%{
           is_super_admin: true,
           current_tenant_id: tenant.id
         })
 
       {:ok, api_key} =
-        AlterneraProxy.Accounts.ApiKey
+        Alternera.Accounts.ApiKey
         |> Ash.Changeset.for_create(
           :create,
           %{
@@ -89,7 +89,7 @@ defmodule AlterneraProxy.Contract.EnvironmentsApi.CreateTest do
 
     test "validates unique name per tenant", %{conn: conn, tenant_id: tenant_id} do
       {:ok, _env} =
-        AlterneraProxy.Testing.Environment
+        Alternera.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Development"}, tenant: tenant_id)
         |> Ash.create(authorize?: false, tenant: tenant_id)
 
@@ -113,10 +113,10 @@ defmodule AlterneraProxy.Contract.EnvironmentsApi.CreateTest do
     end
 
     test "allows same name in different tenants", %{conn: conn, tenant_id: tenant_id} do
-      other_tenant = AlterneraProxy.TestHelpers.create_tenant()
+      other_tenant = Alternera.TestHelpers.create_tenant()
 
       {:ok, _env} =
-        AlterneraProxy.Testing.Environment
+        Alternera.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Development"}, tenant: other_tenant.id)
         |> Ash.create(authorize?: false, tenant: other_tenant.id)
 

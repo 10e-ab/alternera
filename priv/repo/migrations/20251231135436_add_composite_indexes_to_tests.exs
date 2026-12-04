@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddCompositeIndexesToTests do
+defmodule Alternera.Repo.Migrations.AddCompositeIndexesToTests do
   use Ecto.Migration
 
   @disable_ddl_transaction true

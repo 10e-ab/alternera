@@ -5,7 +5,7 @@
 # into priv/static/assets/js/docs/: docs.js (mermaid's core) plus one chunk
 # per diagram type, fetched on demand. This script sums the gzip size of the
 # entry and of every chunk the ALLOWED diagram types need (sequence,
-# flowchart, state — the set AlterneraProxyWeb.UserDocs.Builder accepts) and
+# flowchart, state — the set AlterneraWeb.UserDocs.Builder accepts) and
 # fails when the sum passes the budget, or when the entry alone is too big.
 # Adding a diagram type means extending the Builder's list, ROOT_PREFIXES
 # below and, if needed, the budget, in the same change.

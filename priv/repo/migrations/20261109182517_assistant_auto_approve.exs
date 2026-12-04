@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AssistantAutoApprove do
+defmodule Alternera.Repo.Migrations.AssistantAutoApprove do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

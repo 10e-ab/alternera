@@ -1,16 +1,16 @@
-defmodule AlterneraProxy.Plugins.SqsSourceTest do
+defmodule Alternera.Plugins.SqsSourceTest do
   @moduledoc """
   The SQS queue as a message source (`Sqs.Source`), checked with the SDK's
   source contract and a stub that plays SQS (`Plugin.Test.stub_outbound/1`);
   the secret access key comes from the context's `:test_secrets`.
   """
   use ExUnit.Case, async: true
-  use AlterneraProxy.Plugin.Test.Contract
+  use Alternera.Plugin.Test.Contract
 
-  alias AlterneraProxy.Plugin.Provisional.Source, as: Contract
-  alias AlterneraProxy.Plugin.Test, as: PluginTest
-  alias AlterneraProxy.Plugins.Sqs
-  alias AlterneraProxy.Plugins.Sqs.Source
+  alias Alternera.Plugin.Provisional.Source, as: Contract
+  alias Alternera.Plugin.Test, as: PluginTest
+  alias Alternera.Plugins.Sqs
+  alias Alternera.Plugins.Sqs.Source
 
   @queue "https://sqs.eu-north-1.amazonaws.com/123456789012/orders"
   @endpoint "https://sqs.eu-north-1.amazonaws.com/"

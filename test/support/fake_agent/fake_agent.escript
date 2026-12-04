@@ -12,7 +12,7 @@
 %%     the env FAKE_AGENT_DOCUMENT_ID and ${TOKEN} the "token" of the last
 %%     proxy tool answer that had one (join_editing_session's), so a
 %%     fixture can join a draft and work in it;
-%%   * a tool_use of an mcp__alternera_proxy__* tool is called for real
+%%   * a tool_use of an mcp__alternera__* tool is called for real
 %%     against the server in --mcp-config (a file or the JSON itself), and
 %%     the following tool_result carries the real answer;
 %%   * a tool_use of a built-in tool, with --permission-prompt-tool, first
@@ -92,7 +92,7 @@ mcp_config(Arg) ->
             false -> list_to_binary(Arg)
         end,
     case json:decode(Json) of
-        #{<<"mcpServers">> := #{<<"alternera_proxy">> := Server}} ->
+        #{<<"mcpServers">> := #{<<"alternera">> := Server}} ->
             Auth = maps:get(<<"Authorization">>, maps:get(<<"headers">>, Server, #{}), <<>>),
             {binary_to_list(maps:get(<<"url">>, Server)), binary_to_list(Auth)};
         _ ->
@@ -137,7 +137,7 @@ tool_use(_Use, #{mcp := undefined} = St) ->
 tool_use(#{<<"id">> := Id, <<"name">> := Name} = Use, St) ->
     Input = maps:get(<<"input">>, Use, #{}),
     case {Name, maps:get(prompt_tool, St)} of
-        {<<"mcp__alternera_proxy__", Tool/binary>>, Prompt} when Prompt =/= undefined ->
+        {<<"mcp__alternera__", Tool/binary>>, Prompt} when Prompt =/= undefined ->
             %% A proxy tool missing from --allowedTools asks first, as the CLI
             %% does; a deny is reported instead of the call.
             case ask_first(Name, Input, Id, Prompt, St) of
@@ -147,14 +147,14 @@ tool_use(#{<<"id">> := Id, <<"name">> := Name} = Use, St) ->
                 {denied, Message, St1} ->
                     answer(Id, Message, true, St1)
             end;
-        {<<"mcp__alternera_proxy__", Tool/binary>>, _} ->
+        {<<"mcp__alternera__", Tool/binary>>, _} ->
             {Text, IsError, St1} = call(Tool, Input, St),
             answer(Id, Text, IsError, St1);
         {<<"mcp__", _/binary>>, _} ->
             St;
         {_, undefined} ->
             St;
-        {_, <<"mcp__alternera_proxy__", PromptTool/binary>>} ->
+        {_, <<"mcp__alternera__", PromptTool/binary>>} ->
             Args = #{<<"tool_name">> => Name, <<"input">> => Input, <<"tool_use_id">> => Id},
             {Text, _IsError, St1} = call(PromptTool, Args, St),
             case decode_or_text(Text) of
@@ -175,7 +175,7 @@ ask_first(Name, Input, Id, Prompt, St) ->
                 true ->
                     {allowed, St};
                 false ->
-                    <<"mcp__alternera_proxy__", PromptTool/binary>> = Prompt,
+                    <<"mcp__alternera__", PromptTool/binary>> = Prompt,
                     Args = #{<<"tool_name">> => Name, <<"input">> => Input, <<"tool_use_id">> => Id},
                     {Text, _IsError, St1} = call(PromptTool, Args, St),
                     case decode_or_text(Text) of

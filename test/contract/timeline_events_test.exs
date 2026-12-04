@@ -1,15 +1,15 @@
-defmodule AlterneraProxy.Search.TimelineEventsContractTest do
+defmodule Alternera.Search.TimelineEventsContractTest do
   @moduledoc """
   Contract tests for Timeline LiveView events.
 
   These tests verify the event format contracts between server and client
   as defined in specs/011-add-timeline-view/contracts/timeline-events.md
   """
-  use AlterneraProxyWeb.ConnCase, async: true
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
 
-  alias AlterneraProxy.Accounts.{Tenant, User, UserTenantMembership}
+  alias Alternera.Accounts.{Tenant, User, UserTenantMembership}
 
   setup do
     # Create tenant for testing

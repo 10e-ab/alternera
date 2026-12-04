@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddNameToUsers do
+defmodule Alternera.Repo.Migrations.AddNameToUsers do
   use Ecto.Migration
 
   def change do

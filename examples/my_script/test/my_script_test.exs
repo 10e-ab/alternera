@@ -1,11 +1,11 @@
 defmodule MyScriptTest do
   use ExUnit.Case, async: true
-  use AlterneraProxy.Plugin.Test.Contract
+  use Alternera.Plugin.Test.Contract
 
   import Phoenix.LiveViewTest, only: [render_component: 2]
 
-  alias AlterneraProxy.Plugin.Provisional.Store
-  alias AlterneraProxy.Plugin.Test, as: PluginTest
+  alias Alternera.Plugin.Provisional.Store
+  alias Alternera.Plugin.Test, as: PluginTest
   alias MyScript.Plugin
 
   @source ~s(upper\n# a comment\nprefix "<"\nsuffix ">"\ncount "visits" "total"\ncall "audit")

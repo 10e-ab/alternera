@@ -1,26 +1,26 @@
-defmodule AlterneraProxy.Integration.PipelineContextH2Test do
+defmodule Alternera.Integration.PipelineContextH2Test do
   @moduledoc """
   Context at the HTTP/2 reverse door (spec 063 FR-021b, FR-022, C15,
   C16, C19), the twin of `PipelineContextH1Test` on the pipelines of
-  `AlterneraProxy.ContextPipelines`. The frame helpers are the ones
+  `Alternera.ContextPipelines`. The frame helpers are the ones
   `PipelineFlowH2Test` uses.
   """
 
   # async: false — shared-mode sandbox so the listener's processes can reach
   # Repo + TrafficRepo.
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
   @moduletag :integration
   @moduletag :use_traffic_repo
   @moduletag timeout: 120_000
 
   import Bitwise
-  import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
+  import Alternera.PipelineFactory, only: [insert_pipeline: 1]
 
-  alias AlterneraProxy.Pipelines
-  alias AlterneraProxy.Proxy.Streaming.H2FrameRouter
-  alias AlterneraProxy.Proxy.Streaming.H2HpackCodecPair
-  alias AlterneraProxy.ReverseProxyTestHelpers, as: RP
+  alias Alternera.Pipelines
+  alias Alternera.Proxy.Streaming.H2FrameRouter
+  alias Alternera.Proxy.Streaming.H2HpackCodecPair
+  alias Alternera.ReverseProxyTestHelpers, as: RP
 
   @h2_preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
 
@@ -40,7 +40,7 @@ defmodule AlterneraProxy.Integration.PipelineContextH2Test do
 
     %{tls_port: tls_port} = RP.start_reverse_listeners!()
 
-    for attrs <- AlterneraProxy.ContextPipelines.all() do
+    for attrs <- Alternera.ContextPipelines.all() do
       insert_pipeline(Map.merge(%{tenant_id: tenant.id, host_pattern: host}, attrs))
     end
 

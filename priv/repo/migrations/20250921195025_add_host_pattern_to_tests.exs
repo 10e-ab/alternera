@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddHostPatternToTests do
+defmodule Alternera.Repo.Migrations.AddHostPatternToTests do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

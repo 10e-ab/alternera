@@ -1,340 +1,340 @@
 # Triaged Sobelow low-threshold findings: check|file|variable, one line per
 # finding. Regenerate with `elixir scripts/sobelow_audit.exs --update` only
 # after triaging the diff; see docs/SOBELOW_TRIAGE.md.
-CI.System: Command Injection via `System` function|lib/alternera_proxy/conformance/h2spec_runner.ex|path
-CI.System: Command Injection via `System` function|lib/alternera_proxy/observatory/process_tree.ex|executable
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy/assistant/ui_forms.ex|group
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy/matching/heads.ex|op
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy/pipelines/compiler.ex|clean_tenant_id and version
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy/proxy/proxy_helpers.ex|key
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy/proxy/recorded_body.ex|side and suffix
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy/proxy/streaming/h1_dialer.ex|index
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy/proxy/streaming/pool_stats.ex|key
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy/proxy/streaming/termination.ex|Elixir.Enum
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy/telemetry/performance_metrics.ex|group
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy/telemetry/performance_metrics.ex|group
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy/telemetry/performance_metrics.ex|group
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy/telemetry/performance_metrics.ex|pct
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy/telemetry/performance_metrics.ex|pct
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy/telemetry/performance_metrics.ex|pct
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy/telemetry/performance_metrics.ex|pct
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy/telemetry/performance_metrics.ex|prefix
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy/telemetry/performance_metrics.ex|prefix
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy/telemetry/performance_metrics.ex|prefix
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy/telemetry/performance_metrics.ex|prefix
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy/telemetry/performance_metrics.ex|prefix
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy/telemetry/performance_metrics.ex|prefix
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy/telemetry/proxy_monitor_metrics.ex|connection_type
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy/telemetry/proxy_monitor_metrics.ex|metadata
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy/testing/tests_compiler.ex|clean_tenant_id and version
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy/workers/partition_cleanup_worker.ex|base
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy_web/components/exchange_changes.ex|side
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy_web/components/exchange_changes.ex|side
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy_web/components/exchange_changes.ex|side
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy_web/components/exchange_changes.ex|side
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy_web/components/exchange_changes.ex|side
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy_web/components/pipeline_execution_components.ex|side
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy_web/components/rewritten_body_components.ex|side
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy_web/live/proxy_monitor/metrics_tab.ex|prefix
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy_web/live/shared/pagination.ex|prefix
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy_web/live/shared/pagination.ex|prefix
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy_web/live/shared/pagination.ex|prefix
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy_web/live/tenant_show/assistant_section.ex|id
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy_web/live/tenant_show/assistant_section.ex|id
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy_web/live/tenant_show/assistant_section.ex|id
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy_web/live/tenant_show/storage_tab.ex|key
-DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_proxy_web/live/tenant_show/storage_tab.ex|key
-DOS.ModuleConcat: Atom Creation in Dynamic Module Names|lib/alternera_proxy/pipelines/compiler.ex|dynamic value
-DOS.ModuleConcat: Atom Creation in Dynamic Module Names|lib/alternera_proxy/testing/tests_compiler.ex|namespace and dynamic value
-DOS.ModuleConcat: Atom Creation in Dynamic Module Names|lib/alternera_proxy/testing/validations/expected_updated_at.ex|resource
-DOS.ModuleConcat: Atom Creation in Dynamic Module Names|lib/alternera_proxy_web/components/version_history.ex||>
-DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera_proxy/stream_buffer.ex|Elixir.List
-DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera_proxy/stream_types.ex|Elixir.List
-DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera_proxy/stream_types.ex|tenant_id_str
-DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera_proxy/stream_types.ex|tenant_id_str
-DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera_proxy/stream_types.ex|tenant_id_str
-DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera_proxy/stream_types.ex|tenant_id_str
-DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera_proxy/stream_types.ex|tenant_id_str
-DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera_proxy/stream_types.ex|tenant_id_str
-DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera_proxy/stream_types.ex|tenant_id_str
-DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera_proxy/stream_types.ex|tenant_id_str
-DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera_proxy/stream_types.ex|tenant_id_str
-DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera_proxy/stream_types.ex|tenant_id_str
-DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera_proxy/stream_types.ex|tenant_id_str
-DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera_proxy/stream_types.ex|tenant_id_str
-DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera_proxy/testing/tests_compiler.ex|key
-DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera_proxy_web/live/hooks/assistant_hook.ex|Elixir.Macro
-DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera_proxy_web/live/observatory_live.ex|active_tab
-RCE.CodeModule: Code Execution in `Code.eval_file`|lib/alternera_proxy/release.ex|seed_script
-RCE.Compile: Code Execution in Compilation or Loading|lib/alternera_proxy/pipelines/compiler.ex|source_code
-RCE.Compile: Code Execution in Compilation or Loading|lib/alternera_proxy/testing/tests_compiler.ex|source_code
-SQL.Query: SQL injection|lib/alternera_proxy/accounts/proxy_ip_address.ex|sql
-SQL.Query: SQL injection|lib/alternera_proxy/accounts/proxy_user.ex|sql
-SQL.Query: SQL injection|lib/alternera_proxy/partition/manager.ex|default_table
-SQL.Query: SQL injection|lib/alternera_proxy/partition/manager.ex|partition_name
-SQL.Query: SQL injection|lib/alternera_proxy/partition/manager.ex|sql
-SQL.Query: SQL injection|lib/alternera_proxy/partition/manager.ex|sql
-SQL.Query: SQL injection|lib/alternera_proxy/partition/manager.ex|sql
-SQL.Query: SQL injection|lib/alternera_proxy/partition/manager.ex|sql
-SQL.Query: SQL injection|lib/alternera_proxy/partition/manager.ex|sql
-SQL.Query: SQL injection|lib/alternera_proxy/partition/manager.ex|sql
-SQL.Query: SQL injection|lib/alternera_proxy/partition/manager.ex|sql
-SQL.Query: SQL injection|lib/alternera_proxy/partition/manager.ex|sql
-SQL.Query: SQL injection|lib/alternera_proxy/partition/manager.ex|sql
-SQL.Query: SQL injection|lib/alternera_proxy/partition/manager.ex|sql
-SQL.Query: SQL injection|lib/alternera_proxy/partition/manager.ex|sql
-SQL.Query: SQL injection|lib/alternera_proxy/pipelines/revisions.ex|whole_version_exists
-SQL.Query: SQL injection|lib/alternera_proxy/pipelines/revisions.ex|whole_version_exists
-SQL.Query: SQL injection|lib/alternera_proxy/pipelines/store/persistent.ex|sql
-SQL.Query: SQL injection|lib/alternera_proxy/pipelines/store/persistent.ex|sql
-SQL.Query: SQL injection|lib/alternera_proxy/pipelines/store/persistent.ex|sql
-SQL.Query: SQL injection|lib/alternera_proxy/proxy/caller_limits/flusher.ex|sql
-SQL.Query: SQL injection|lib/alternera_proxy/proxy/caller_limits/flusher.ex|sql
-SQL.Query: SQL injection|lib/alternera_proxy/proxy/caller_limits/plans.ex|sql
-SQL.Query: SQL injection|lib/alternera_proxy/proxy/host_traffic_summary.ex|sql
-SQL.Query: SQL injection|lib/alternera_proxy/ssl/tenant_ca_key_migration.ex|sql
-SQL.Query: SQL injection|lib/alternera_proxy/testing/pipeline_tests.ex|sql
-SQL.Query: SQL injection|lib/alternera_proxy/workers/partition_maintenance_worker.ex|count_sql
-SQL.Query: SQL injection|lib/alternera_proxy/workers/partition_maintenance_worker.ex|create_staging_sql
-SQL.Query: SQL injection|lib/alternera_proxy/workers/partition_maintenance_worker.ex|insert_sql
-SQL.Query: SQL injection|lib/alternera_proxy/workers/partition_maintenance_worker.ex|move_sql
-SQL.Query: SQL injection|lib/alternera_proxy/workers/partition_maintenance_worker.ex|sql
-SQL.Query: SQL injection|lib/alternera_proxy/workers/partition_maintenance_worker.ex|sql
-SQL.Query: SQL injection|lib/alternera_proxy/workers/partition_maintenance_worker.ex|sql
-SQL.Query: SQL injection|lib/alternera_proxy/workers/partition_maintenance_worker.ex|sql
-SQL.Query: SQL injection|lib/alternera_proxy/workers/partition_maintenance_worker.ex|sql
-SQL.Query: SQL injection|lib/alternera_proxy/workers/partition_maintenance_worker.ex|staging_table
-SQL.Query: SQL injection|lib/alternera_proxy/workers/partition_maintenance_worker.ex|staging_table
-SQL.Query: SQL injection|lib/alternera_proxy/workers/partition_maintenance_worker.ex|staging_table
-SQL.Query: SQL injection|lib/alternera_proxy/workers/partition_maintenance_worker.ex|staging_table
-SQL.Query: SQL injection|lib/alternera_proxy_web/live/observatory_live.ex|query
-SQL.Query: SQL injection|lib/alternera_proxy_web/live/observatory_live.ex|query
-SQL.Query: SQL injection|lib/alternera_proxy_web/live/tenant_show/proxy_users_tab.ex|sql
-SQL.Query: SQL injection|lib/alternera_proxy_web/live/tenant_show_live.ex|sql
-SQL.Query: SQL injection|lib/alternera_proxy_web/live/tenant_show_live.ex|stmt
-Traversal.FileModule: Directory Traversal in `File.chmod!`|lib/alternera_proxy/ssl/certificate_helper.ex|Elixir.Path
-Traversal.FileModule: Directory Traversal in `File.chmod!`|lib/alternera_proxy/ssl/certificate_helper.ex|path
-Traversal.FileModule: Directory Traversal in `File.chmod!`|lib/alternera_proxy/ssl/endpoint_certificate_provisioner.ex|dir
-Traversal.FileModule: Directory Traversal in `File.chmod!`|lib/alternera_proxy/ssl/endpoint_certificate_provisioner.ex|tmp
-Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera_proxy/assistant/turn.ex|dir
-Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera_proxy/assistant/turn.ex|path
-Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera_proxy/data_redactor/staged_file.ex|target
-Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera_proxy/download/maven_runner.ex|Elixir.Path
-Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera_proxy/pipelines/preview_upstream.ex|tmp
-Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera_proxy/proxy/body_tee.ex|path
-Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera_proxy/ssl/leaf_certificate_minter.ex|dir
-Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera_proxy/ssl/leaf_certificate_minter.ex|key_file
-Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera_proxy/ssl/leaf_certificate_minter.ex|path
-Traversal.FileModule: Directory Traversal in `File.cp!`|lib/alternera_proxy/download/maven_runner.ex|Elixir.Path
-Traversal.FileModule: Directory Traversal in `File.cp!`|lib/alternera_proxy/download/maven_runner.ex|source
-Traversal.FileModule: Directory Traversal in `File.cp`|lib/alternera_proxy/testing/test.ex|destination
-Traversal.FileModule: Directory Traversal in `File.cp`|lib/alternera_proxy/testing/test.ex|source_path
-Traversal.FileModule: Directory Traversal in `File.ln`|lib/alternera_proxy/pipelines/store/response_fill.ex|dest
-Traversal.FileModule: Directory Traversal in `File.ln`|lib/alternera_proxy/pipelines/store/response_fill.ex|link
-Traversal.FileModule: Directory Traversal in `File.ln`|lib/alternera_proxy/pipelines/store/response_fill.ex|path
-Traversal.FileModule: Directory Traversal in `File.ln`|lib/alternera_proxy/pipelines/store/response_fill.ex|path
-Traversal.FileModule: Directory Traversal in `File.ln`|packages/alternera_plugin_sdk/lib/alternera_proxy/plugin/body.ex|link
-Traversal.FileModule: Directory Traversal in `File.ln`|packages/alternera_plugin_sdk/lib/alternera_proxy/plugin/body.ex|path
-Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera_proxy/application.ex|log_dir
-Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera_proxy/conformance/autobahn_runner.ex|paths
-Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera_proxy/conformance/autobahn_runner.ex|paths
-Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera_proxy/conformance/autobahn_runner.ex|reports_dir
-Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera_proxy/conformance/h2spec_runner.ex|reports_dir
-Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera_proxy/conformance/http11_probe_runner.ex|paths
-Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera_proxy/conformance/http11_probe_runner.ex|reports_dir
-Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera_proxy/conformance/http_garden_runner.ex|paths
-Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera_proxy/conformance/http_garden_runner.ex|reports_dir
-Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera_proxy/conformance/testssl_runner.ex|paths
-Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera_proxy/conformance/testssl_runner.ex|reports_dir
-Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera_proxy/download/maven_runner.ex|Elixir.Path
-Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera_proxy/download/maven_runner.ex|dir
-Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera_proxy/download/maven_runner.ex|direct_dir
-Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera_proxy/download/maven_runner.ex|proxy_dir
-Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera_proxy/ssl/certificate_helper.ex|work_dir
-Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera_proxy/ssl/certificate_manager.ex|Elixir.Path
-Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera_proxy/ssl/certificate_manager.ex|ca_dir
-Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera_proxy/ssl/certificate_manager.ex|cert_dir
-Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera_proxy/ssl/certificate_manager.ex|cert_dir
-Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera_proxy/ssl/certificate_manager.ex|cert_dir
-Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera_proxy/ssl/certificate_manager.ex|cert_dir
-Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera_proxy/ssl/certificate_manager.ex|certs_dir
-Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera_proxy/ssl/endpoint_certificate_provisioner.ex|dir
-Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera_proxy/testing/test.ex|Elixir.Path
-Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera_proxy/assistant/conversation_server.ex|Elixir.Path
-Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera_proxy/assistant/conversation_server.ex|Elixir.Paths
-Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera_proxy/assistant/turn.ex|Elixir.Path
-Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera_proxy/assistant/turn.ex|dir
-Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera_proxy/assistant/turn/api.ex|Elixir.Path
-Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera_proxy/body_storage.ex|dir
-Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera_proxy/body_storage.ex|path
-Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera_proxy/body_storage.ex|storage_dir
-Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera_proxy/mcp/proxy_tools.ex|Elixir.Path
-Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera_proxy/pipelines/preview_upstream.ex|Elixir.Path
-Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera_proxy/pipelines/store/response_fill.ex|dir
-Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera_proxy/pipelines/store/response_fill.ex|fill
-Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera_proxy/proxy/websocket_recorder.ex|dir
-Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera_proxy/ssl/leaf_certificate_minter.ex|dir
-Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera_proxy/testing/test.ex|Elixir.Path
-Traversal.FileModule: Directory Traversal in `File.open!`|packages/alternera_plugin_sdk/lib/alternera_proxy/plugin/body.ex|path
-Traversal.FileModule: Directory Traversal in `File.open!`|packages/alternera_plugin_sdk/lib/alternera_proxy/plugin/body.ex|path
-Traversal.FileModule: Directory Traversal in `File.open`|lib/alternera_proxy/assistant/turn.ex|path
-Traversal.FileModule: Directory Traversal in `File.open`|lib/alternera_proxy/data_masker.ex|file_path
-Traversal.FileModule: Directory Traversal in `File.open`|lib/alternera_proxy/data_redactor/staged_file.ex|path
-Traversal.FileModule: Directory Traversal in `File.open`|lib/alternera_proxy/data_redactor/staged_file.ex|target
-Traversal.FileModule: Directory Traversal in `File.open`|lib/alternera_proxy/plugins/request.ex|path
-Traversal.FileModule: Directory Traversal in `File.open`|lib/alternera_proxy/plugins/request/content_coding.ex|out
-Traversal.FileModule: Directory Traversal in `File.open`|lib/alternera_proxy/proxy/body_tee.ex|path
-Traversal.FileModule: Directory Traversal in `File.open`|lib/alternera_proxy/proxy/connect.ex|file_path
-Traversal.FileModule: Directory Traversal in `File.open`|lib/alternera_proxy_web/live/tests_live/editor.ex|path
-Traversal.FileModule: Directory Traversal in `File.read!`|lib/alternera_proxy/conformance/autobahn_runner.ex|index
-Traversal.FileModule: Directory Traversal in `File.read!`|lib/alternera_proxy/conformance/h2spec_runner.ex|paths
-Traversal.FileModule: Directory Traversal in `File.read!`|lib/alternera_proxy/conformance/http11_probe_runner.ex|paths
-Traversal.FileModule: Directory Traversal in `File.read!`|lib/alternera_proxy/conformance/testssl_runner.ex|paths
-Traversal.FileModule: Directory Traversal in `File.read!`|lib/alternera_proxy_web/live/tenant_show/certificates_tab.ex|cert
-Traversal.FileModule: Directory Traversal in `File.read!`|lib/alternera_proxy_web/user_docs/builder.ex|path
-Traversal.FileModule: Directory Traversal in `File.read!`|packages/alternera_plugin_sdk/lib/alternera_proxy/plugin.ex|path
-Traversal.FileModule: Directory Traversal in `File.read!`|packages/alternera_plugin_sdk/lib/alternera_proxy/plugin/body.ex|path
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/assistant/turn/api.ex|spec
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/body_storage.ex|file_path
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/conformance/autobahn_runner.ex|Elixir.Path
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/conformance/h2spec_runner.ex|path
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/conformance/http11_probe_runner.ex|Elixir.Path
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/conformance/http11_probe_runner.ex|path
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/conformance/http11_probe_runner.ex|path
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/conformance/http11_probe_runner.ex|path
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/conformance/http_garden_runner.ex|path
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/conformance/http_garden_runner.ex|path
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/conformance/http_garden_runner.ex|paths
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/observatory.ex|path
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/observatory/local_target_seeder.ex|path
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/observatory/metrics_parser.ex|json_path
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/observatory/process_tree.ex|os_pid and os_pid
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/observatory/process_tree.ex|pid
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/observatory/process_tree.ex|pid
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/observatory/test_worker.ex|path
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/observatory/test_worker.ex|path
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/observatory/test_worker.ex|path
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/pipelines/preview_upstream.ex|file
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/pipelines/runner.ex|path
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/proxy/connect.ex|path
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/proxy/http_exchange_recorder.ex|path
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/proxy/rewritten_bodies.ex|path
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/proxy/rewritten_bodies.ex|path
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/proxy/secure_ingress.ex|certfile
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/proxy/secure_ingress.ex|certfile
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/proxy/secure_ingress.ex|path
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/proxy/streaming/h1_pool_forwarder.ex|path
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/proxy/streaming/h2_holder_codec.ex|path
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/proxy/streaming/recording.ex|path
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/proxy/tls_info_extractor.ex|cert_file
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/ssl/certificate_bundle_builder.ex|cert_path
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/ssl/certificate_bundle_builder.ex|path
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/ssl/certificate_bundle_builder.ex|path
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/ssl/certificate_helper.ex|cert_file
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/ssl/certificate_helper.ex|key_file
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/ssl/certificate_manager.ex|path
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/ssl/certificate_manager.ex|path
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/ssl/endpoint_certificate_provisioner.ex|paths
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/ssl/endpoint_certificate_provisioner.ex|paths
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/ssl/leaf_certificate_minter.ex|paths
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/ssl/leaf_certificate_minter.ex|paths
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/ssl/tenant_ca_key_migration.ex|path
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/telemetry/instance_health.ex|path
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy/testing/load_test_setup.ex|key_file
-Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_proxy_web/live/import_live.ex|path
-Traversal.FileModule: Directory Traversal in `File.read`|packages/alternera_plugin_sdk/lib/alternera_proxy/plugin/provisional/inputs.ex|path
-Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera_proxy/accounts/tenant_deletion.ex|path
-Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera_proxy/assistant/conversation_server.ex|Elixir.Paths
-Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera_proxy/assistant/conversations.ex|Elixir.Paths
-Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera_proxy/body_storage.ex|path
-Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera_proxy/partition/file_cleanup.ex|path
-Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera_proxy/pipelines/store/sweeper.ex|dir
-Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera_proxy/proxy/site_cache.ex|dir
-Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera_proxy/ssl/certificate_manager.ex|cert_dir
-Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera_proxy/ssl/leaf_certificate_minter.ex|dir
-Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera_proxy/ssl/leaf_certificate_minter.ex|dir
-Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/assistant/turn.ex|path
-Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/assistant/turn.ex|path
-Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/data_redactor/staged_file.ex|path
-Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/pipelines/preview_upstream.ex|path
-Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/pipelines/preview_upstream.ex|tmp
-Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/pipelines/store/response_fill.ex|path
-Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/plugins/request/content_coding.ex|out
-Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/plugins/request/content_coding.ex|out
-Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/plugins/request/content_coding.ex|out
-Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/proxy/body_tee.ex|path
-Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/proxy/body_tee.ex|path
-Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/proxy/body_tee.ex|path
-Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/proxy/body_tee.ex|path
-Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/proxy/body_tee.ex|tee
-Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/proxy/credential_redaction.ex|path
-Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/proxy/http_exchange_recorder.ex|path
-Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/proxy/streaming/recording.ex|path
-Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/ssl/certificate_helper.ex|cert_file
-Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/ssl/certificate_manager.ex|cert_file
-Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/ssl/certificate_manager.ex|config_file
-Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/ssl/certificate_manager.ex|config_file
-Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/ssl/certificate_manager.ex|csr_file
-Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/ssl/certificate_manager.ex|csr_file
-Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/ssl/certificate_manager.ex|file
-Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/ssl/certificate_manager.ex|key_file
-Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/ssl/certificate_manager.ex|path
-Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/ssl/endpoint_certificate_provisioner.ex|tmp
-Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/temp_file_cleanup.ex|file_path
-Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy/testing/test.ex|path
-Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_proxy_web/live/tests_live/editor.ex|path
-Traversal.FileModule: Directory Traversal in `File.rm`|packages/alternera_plugin_sdk/lib/alternera_proxy/plugin/body.ex|path
-Traversal.FileModule: Directory Traversal in `File.rm`|packages/alternera_plugin_sdk/lib/alternera_proxy/plugin/body.ex|path
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/conformance/autobahn_runner.ex|log_path
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/conformance/autobahn_runner.ex|log_path
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/conformance/autobahn_runner.ex|paths
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/conformance/autobahn_runner.ex|paths
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/conformance/autobahn_runner.ex|paths
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/conformance/h2spec_runner.ex|paths
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/conformance/h2spec_runner.ex|paths
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/conformance/h2spec_runner.ex|paths
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/conformance/h2spec_runner.ex|paths
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/conformance/http11_probe_runner.ex|paths
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/conformance/http11_probe_runner.ex|paths
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/conformance/http11_probe_runner.ex|paths
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/conformance/http11_probe_runner.ex|paths
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/conformance/http_garden_runner.ex|paths
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/conformance/http_garden_runner.ex|paths
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/conformance/http_garden_runner.ex|paths
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/conformance/http_garden_runner.ex|paths
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/conformance/testssl_runner.ex|paths
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/conformance/testssl_runner.ex|paths
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/conformance/testssl_runner.ex|paths
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/conformance/testssl_runner.ex|paths
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/conformance/testssl_runner.ex|paths
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/download/maven_runner.ex|Elixir.Path
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/download/maven_runner.ex|Elixir.Path
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/download/maven_runner.ex|Elixir.Path
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/download/maven_runner.ex|path
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/ssl/certificate_helper.ex|cert_file
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/ssl/certificate_helper.ex|config_file
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/ssl/certificate_helper.ex|path
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/ssl/certificate_helper.ex|path
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/ssl/certificate_manager.ex|ca_cert_path
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/ssl/certificate_manager.ex|ca_cert_path
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/ssl/certificate_manager.ex|config_file
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/ssl/endpoint_certificate_provisioner.ex|tmp
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera_proxy/testing/load_test_setup.ex|key_file
-Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera_proxy/assistant/turn.ex|path
-Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera_proxy/assistant/turn.ex|path
-Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera_proxy/assistant/turn/api.ex|tmp
-Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera_proxy/body_storage.ex|file_path
-Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera_proxy/conformance/autobahn_runner.ex|path
-Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera_proxy/conformance/http_garden_runner.ex|path
-Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera_proxy/mcp/proxy_tools.ex|file_path
-Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera_proxy/pipelines/preview_upstream.ex|tmp
-Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera_proxy/proxy/rewritten_bodies.ex|path
-Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera_proxy/proxy/websocket_recorder.ex|file_path
-Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera_proxy/ssl/leaf_certificate_minter.ex|path
-Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera_proxy/ssl/leaf_certificate_minter.ex|paths
-Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera_proxy/ssl/leaf_certificate_minter.ex|paths
-Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera_proxy/testing/test.ex|file_path
-Traversal.SendDownload: Directory Traversal in `send_download`|lib/alternera_proxy_web/controllers/test_body_controller.ex|body
-XSS.Raw: XSS|lib/alternera_proxy_web/assistant/markdown.ex|Elixir.Html
-XSS.Raw: XSS|lib/alternera_proxy_web/live/docs_live.html.heex|@page_html
-XSS.Raw: XSS|lib/alternera_proxy_web/live/docs_live.html.heex|Elixir.AlterneraProxyWeb.UserDocs
+CI.System: Command Injection via `System` function|lib/alternera/conformance/h2spec_runner.ex|path
+CI.System: Command Injection via `System` function|lib/alternera/observatory/process_tree.ex|executable
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera/assistant/ui_forms.ex|group
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera/matching/heads.ex|op
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera/pipelines/compiler.ex|clean_tenant_id and version
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera/proxy/proxy_helpers.ex|key
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera/proxy/recorded_body.ex|side and suffix
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera/proxy/streaming/h1_dialer.ex|index
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera/proxy/streaming/pool_stats.ex|key
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera/proxy/streaming/termination.ex|Elixir.Enum
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera/telemetry/performance_metrics.ex|group
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera/telemetry/performance_metrics.ex|group
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera/telemetry/performance_metrics.ex|group
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera/telemetry/performance_metrics.ex|pct
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera/telemetry/performance_metrics.ex|pct
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera/telemetry/performance_metrics.ex|pct
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera/telemetry/performance_metrics.ex|pct
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera/telemetry/performance_metrics.ex|prefix
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera/telemetry/performance_metrics.ex|prefix
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera/telemetry/performance_metrics.ex|prefix
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera/telemetry/performance_metrics.ex|prefix
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera/telemetry/performance_metrics.ex|prefix
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera/telemetry/performance_metrics.ex|prefix
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera/telemetry/proxy_monitor_metrics.ex|connection_type
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera/telemetry/proxy_monitor_metrics.ex|metadata
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera/testing/tests_compiler.ex|clean_tenant_id and version
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera/workers/partition_cleanup_worker.ex|base
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_web/components/exchange_changes.ex|side
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_web/components/exchange_changes.ex|side
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_web/components/exchange_changes.ex|side
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_web/components/exchange_changes.ex|side
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_web/components/exchange_changes.ex|side
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_web/components/pipeline_execution_components.ex|side
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_web/components/rewritten_body_components.ex|side
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_web/live/proxy_monitor/metrics_tab.ex|prefix
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_web/live/shared/pagination.ex|prefix
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_web/live/shared/pagination.ex|prefix
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_web/live/shared/pagination.ex|prefix
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_web/live/tenant_show/assistant_section.ex|id
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_web/live/tenant_show/assistant_section.ex|id
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_web/live/tenant_show/assistant_section.ex|id
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_web/live/tenant_show/storage_tab.ex|key
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_web/live/tenant_show/storage_tab.ex|key
+DOS.ModuleConcat: Atom Creation in Dynamic Module Names|lib/alternera/pipelines/compiler.ex|dynamic value
+DOS.ModuleConcat: Atom Creation in Dynamic Module Names|lib/alternera/testing/tests_compiler.ex|namespace and dynamic value
+DOS.ModuleConcat: Atom Creation in Dynamic Module Names|lib/alternera/testing/validations/expected_updated_at.ex|resource
+DOS.ModuleConcat: Atom Creation in Dynamic Module Names|lib/alternera_web/components/version_history.ex||>
+DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera/stream_buffer.ex|Elixir.List
+DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera/stream_types.ex|Elixir.List
+DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera/stream_types.ex|tenant_id_str
+DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera/stream_types.ex|tenant_id_str
+DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera/stream_types.ex|tenant_id_str
+DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera/stream_types.ex|tenant_id_str
+DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera/stream_types.ex|tenant_id_str
+DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera/stream_types.ex|tenant_id_str
+DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera/stream_types.ex|tenant_id_str
+DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera/stream_types.ex|tenant_id_str
+DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera/stream_types.ex|tenant_id_str
+DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera/stream_types.ex|tenant_id_str
+DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera/stream_types.ex|tenant_id_str
+DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera/stream_types.ex|tenant_id_str
+DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera/testing/tests_compiler.ex|key
+DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera_web/live/hooks/assistant_hook.ex|Elixir.Macro
+DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera_web/live/observatory_live.ex|active_tab
+RCE.CodeModule: Code Execution in `Code.eval_file`|lib/alternera/release.ex|seed_script
+RCE.Compile: Code Execution in Compilation or Loading|lib/alternera/pipelines/compiler.ex|source_code
+RCE.Compile: Code Execution in Compilation or Loading|lib/alternera/testing/tests_compiler.ex|source_code
+SQL.Query: SQL injection|lib/alternera/accounts/proxy_ip_address.ex|sql
+SQL.Query: SQL injection|lib/alternera/accounts/proxy_user.ex|sql
+SQL.Query: SQL injection|lib/alternera/partition/manager.ex|default_table
+SQL.Query: SQL injection|lib/alternera/partition/manager.ex|partition_name
+SQL.Query: SQL injection|lib/alternera/partition/manager.ex|sql
+SQL.Query: SQL injection|lib/alternera/partition/manager.ex|sql
+SQL.Query: SQL injection|lib/alternera/partition/manager.ex|sql
+SQL.Query: SQL injection|lib/alternera/partition/manager.ex|sql
+SQL.Query: SQL injection|lib/alternera/partition/manager.ex|sql
+SQL.Query: SQL injection|lib/alternera/partition/manager.ex|sql
+SQL.Query: SQL injection|lib/alternera/partition/manager.ex|sql
+SQL.Query: SQL injection|lib/alternera/partition/manager.ex|sql
+SQL.Query: SQL injection|lib/alternera/partition/manager.ex|sql
+SQL.Query: SQL injection|lib/alternera/partition/manager.ex|sql
+SQL.Query: SQL injection|lib/alternera/partition/manager.ex|sql
+SQL.Query: SQL injection|lib/alternera/pipelines/revisions.ex|whole_version_exists
+SQL.Query: SQL injection|lib/alternera/pipelines/revisions.ex|whole_version_exists
+SQL.Query: SQL injection|lib/alternera/pipelines/store/persistent.ex|sql
+SQL.Query: SQL injection|lib/alternera/pipelines/store/persistent.ex|sql
+SQL.Query: SQL injection|lib/alternera/pipelines/store/persistent.ex|sql
+SQL.Query: SQL injection|lib/alternera/proxy/caller_limits/flusher.ex|sql
+SQL.Query: SQL injection|lib/alternera/proxy/caller_limits/flusher.ex|sql
+SQL.Query: SQL injection|lib/alternera/proxy/caller_limits/plans.ex|sql
+SQL.Query: SQL injection|lib/alternera/proxy/host_traffic_summary.ex|sql
+SQL.Query: SQL injection|lib/alternera/ssl/tenant_ca_key_migration.ex|sql
+SQL.Query: SQL injection|lib/alternera/testing/pipeline_tests.ex|sql
+SQL.Query: SQL injection|lib/alternera/workers/partition_maintenance_worker.ex|count_sql
+SQL.Query: SQL injection|lib/alternera/workers/partition_maintenance_worker.ex|create_staging_sql
+SQL.Query: SQL injection|lib/alternera/workers/partition_maintenance_worker.ex|insert_sql
+SQL.Query: SQL injection|lib/alternera/workers/partition_maintenance_worker.ex|move_sql
+SQL.Query: SQL injection|lib/alternera/workers/partition_maintenance_worker.ex|sql
+SQL.Query: SQL injection|lib/alternera/workers/partition_maintenance_worker.ex|sql
+SQL.Query: SQL injection|lib/alternera/workers/partition_maintenance_worker.ex|sql
+SQL.Query: SQL injection|lib/alternera/workers/partition_maintenance_worker.ex|sql
+SQL.Query: SQL injection|lib/alternera/workers/partition_maintenance_worker.ex|sql
+SQL.Query: SQL injection|lib/alternera/workers/partition_maintenance_worker.ex|staging_table
+SQL.Query: SQL injection|lib/alternera/workers/partition_maintenance_worker.ex|staging_table
+SQL.Query: SQL injection|lib/alternera/workers/partition_maintenance_worker.ex|staging_table
+SQL.Query: SQL injection|lib/alternera/workers/partition_maintenance_worker.ex|staging_table
+SQL.Query: SQL injection|lib/alternera_web/live/observatory_live.ex|query
+SQL.Query: SQL injection|lib/alternera_web/live/observatory_live.ex|query
+SQL.Query: SQL injection|lib/alternera_web/live/tenant_show/proxy_users_tab.ex|sql
+SQL.Query: SQL injection|lib/alternera_web/live/tenant_show_live.ex|sql
+SQL.Query: SQL injection|lib/alternera_web/live/tenant_show_live.ex|stmt
+Traversal.FileModule: Directory Traversal in `File.chmod!`|lib/alternera/ssl/certificate_helper.ex|Elixir.Path
+Traversal.FileModule: Directory Traversal in `File.chmod!`|lib/alternera/ssl/certificate_helper.ex|path
+Traversal.FileModule: Directory Traversal in `File.chmod!`|lib/alternera/ssl/endpoint_certificate_provisioner.ex|dir
+Traversal.FileModule: Directory Traversal in `File.chmod!`|lib/alternera/ssl/endpoint_certificate_provisioner.ex|tmp
+Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera/assistant/turn.ex|dir
+Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera/assistant/turn.ex|path
+Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera/data_redactor/staged_file.ex|target
+Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera/download/maven_runner.ex|Elixir.Path
+Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera/pipelines/preview_upstream.ex|tmp
+Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera/proxy/body_tee.ex|path
+Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera/ssl/leaf_certificate_minter.ex|dir
+Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera/ssl/leaf_certificate_minter.ex|key_file
+Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera/ssl/leaf_certificate_minter.ex|path
+Traversal.FileModule: Directory Traversal in `File.cp!`|lib/alternera/download/maven_runner.ex|Elixir.Path
+Traversal.FileModule: Directory Traversal in `File.cp!`|lib/alternera/download/maven_runner.ex|source
+Traversal.FileModule: Directory Traversal in `File.cp`|lib/alternera/testing/test.ex|destination
+Traversal.FileModule: Directory Traversal in `File.cp`|lib/alternera/testing/test.ex|source_path
+Traversal.FileModule: Directory Traversal in `File.ln`|lib/alternera/pipelines/store/response_fill.ex|dest
+Traversal.FileModule: Directory Traversal in `File.ln`|lib/alternera/pipelines/store/response_fill.ex|link
+Traversal.FileModule: Directory Traversal in `File.ln`|lib/alternera/pipelines/store/response_fill.ex|path
+Traversal.FileModule: Directory Traversal in `File.ln`|lib/alternera/pipelines/store/response_fill.ex|path
+Traversal.FileModule: Directory Traversal in `File.ln`|packages/alternera_plugin_sdk/lib/alternera/plugin/body.ex|link
+Traversal.FileModule: Directory Traversal in `File.ln`|packages/alternera_plugin_sdk/lib/alternera/plugin/body.ex|path
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera/application.ex|log_dir
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera/conformance/autobahn_runner.ex|paths
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera/conformance/autobahn_runner.ex|paths
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera/conformance/autobahn_runner.ex|reports_dir
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera/conformance/h2spec_runner.ex|reports_dir
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera/conformance/http11_probe_runner.ex|paths
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera/conformance/http11_probe_runner.ex|reports_dir
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera/conformance/http_garden_runner.ex|paths
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera/conformance/http_garden_runner.ex|reports_dir
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera/conformance/testssl_runner.ex|paths
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera/conformance/testssl_runner.ex|reports_dir
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera/download/maven_runner.ex|Elixir.Path
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera/download/maven_runner.ex|dir
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera/download/maven_runner.ex|direct_dir
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera/download/maven_runner.ex|proxy_dir
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera/ssl/certificate_helper.ex|work_dir
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera/ssl/certificate_manager.ex|Elixir.Path
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera/ssl/certificate_manager.ex|ca_dir
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera/ssl/certificate_manager.ex|cert_dir
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera/ssl/certificate_manager.ex|cert_dir
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera/ssl/certificate_manager.ex|cert_dir
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera/ssl/certificate_manager.ex|cert_dir
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera/ssl/certificate_manager.ex|certs_dir
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera/ssl/endpoint_certificate_provisioner.ex|dir
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/alternera/testing/test.ex|Elixir.Path
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/assistant/conversation_server.ex|Elixir.Path
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/assistant/conversation_server.ex|Elixir.Paths
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/assistant/turn.ex|Elixir.Path
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/assistant/turn.ex|dir
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/assistant/turn/api.ex|Elixir.Path
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/body_storage.ex|dir
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/body_storage.ex|path
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/body_storage.ex|storage_dir
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/mcp/proxy_tools.ex|Elixir.Path
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/pipelines/preview_upstream.ex|Elixir.Path
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/pipelines/store/response_fill.ex|dir
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/pipelines/store/response_fill.ex|fill
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/proxy/websocket_recorder.ex|dir
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/ssl/leaf_certificate_minter.ex|dir
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/testing/test.ex|Elixir.Path
+Traversal.FileModule: Directory Traversal in `File.open!`|packages/alternera_plugin_sdk/lib/alternera/plugin/body.ex|path
+Traversal.FileModule: Directory Traversal in `File.open!`|packages/alternera_plugin_sdk/lib/alternera/plugin/body.ex|path
+Traversal.FileModule: Directory Traversal in `File.open`|lib/alternera/assistant/turn.ex|path
+Traversal.FileModule: Directory Traversal in `File.open`|lib/alternera/data_masker.ex|file_path
+Traversal.FileModule: Directory Traversal in `File.open`|lib/alternera/data_redactor/staged_file.ex|path
+Traversal.FileModule: Directory Traversal in `File.open`|lib/alternera/data_redactor/staged_file.ex|target
+Traversal.FileModule: Directory Traversal in `File.open`|lib/alternera/plugins/request.ex|path
+Traversal.FileModule: Directory Traversal in `File.open`|lib/alternera/plugins/request/content_coding.ex|out
+Traversal.FileModule: Directory Traversal in `File.open`|lib/alternera/proxy/body_tee.ex|path
+Traversal.FileModule: Directory Traversal in `File.open`|lib/alternera/proxy/connect.ex|file_path
+Traversal.FileModule: Directory Traversal in `File.open`|lib/alternera_web/live/tests_live/editor.ex|path
+Traversal.FileModule: Directory Traversal in `File.read!`|lib/alternera/conformance/autobahn_runner.ex|index
+Traversal.FileModule: Directory Traversal in `File.read!`|lib/alternera/conformance/h2spec_runner.ex|paths
+Traversal.FileModule: Directory Traversal in `File.read!`|lib/alternera/conformance/http11_probe_runner.ex|paths
+Traversal.FileModule: Directory Traversal in `File.read!`|lib/alternera/conformance/testssl_runner.ex|paths
+Traversal.FileModule: Directory Traversal in `File.read!`|lib/alternera_web/live/tenant_show/certificates_tab.ex|cert
+Traversal.FileModule: Directory Traversal in `File.read!`|lib/alternera_web/user_docs/builder.ex|path
+Traversal.FileModule: Directory Traversal in `File.read!`|packages/alternera_plugin_sdk/lib/alternera/plugin.ex|path
+Traversal.FileModule: Directory Traversal in `File.read!`|packages/alternera_plugin_sdk/lib/alternera/plugin/body.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/assistant/turn/api.ex|spec
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/body_storage.ex|file_path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/conformance/autobahn_runner.ex|Elixir.Path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/conformance/h2spec_runner.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/conformance/http11_probe_runner.ex|Elixir.Path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/conformance/http11_probe_runner.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/conformance/http11_probe_runner.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/conformance/http11_probe_runner.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/conformance/http_garden_runner.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/conformance/http_garden_runner.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/conformance/http_garden_runner.ex|paths
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/observatory.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/observatory/local_target_seeder.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/observatory/metrics_parser.ex|json_path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/observatory/process_tree.ex|os_pid and os_pid
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/observatory/process_tree.ex|pid
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/observatory/process_tree.ex|pid
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/observatory/test_worker.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/observatory/test_worker.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/observatory/test_worker.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/pipelines/preview_upstream.ex|file
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/pipelines/runner.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/proxy/connect.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/proxy/http_exchange_recorder.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/proxy/rewritten_bodies.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/proxy/rewritten_bodies.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/proxy/secure_ingress.ex|certfile
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/proxy/secure_ingress.ex|certfile
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/proxy/secure_ingress.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/proxy/streaming/h1_pool_forwarder.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/proxy/streaming/h2_holder_codec.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/proxy/streaming/recording.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/proxy/tls_info_extractor.ex|cert_file
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/ssl/certificate_bundle_builder.ex|cert_path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/ssl/certificate_bundle_builder.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/ssl/certificate_bundle_builder.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/ssl/certificate_helper.ex|cert_file
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/ssl/certificate_helper.ex|key_file
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/ssl/certificate_manager.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/ssl/certificate_manager.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/ssl/endpoint_certificate_provisioner.ex|paths
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/ssl/endpoint_certificate_provisioner.ex|paths
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/ssl/leaf_certificate_minter.ex|paths
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/ssl/leaf_certificate_minter.ex|paths
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/ssl/tenant_ca_key_migration.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/telemetry/instance_health.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/testing/load_test_setup.ex|key_file
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_web/live/import_live.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|packages/alternera_plugin_sdk/lib/alternera/plugin/provisional/inputs.ex|path
+Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera/accounts/tenant_deletion.ex|path
+Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera/assistant/conversation_server.ex|Elixir.Paths
+Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera/assistant/conversations.ex|Elixir.Paths
+Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera/body_storage.ex|path
+Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera/partition/file_cleanup.ex|path
+Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera/pipelines/store/sweeper.ex|dir
+Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera/proxy/site_cache.ex|dir
+Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera/ssl/certificate_manager.ex|cert_dir
+Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera/ssl/leaf_certificate_minter.ex|dir
+Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera/ssl/leaf_certificate_minter.ex|dir
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/assistant/turn.ex|path
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/assistant/turn.ex|path
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/data_redactor/staged_file.ex|path
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/pipelines/preview_upstream.ex|path
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/pipelines/preview_upstream.ex|tmp
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/pipelines/store/response_fill.ex|path
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/plugins/request/content_coding.ex|out
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/plugins/request/content_coding.ex|out
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/plugins/request/content_coding.ex|out
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/proxy/body_tee.ex|path
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/proxy/body_tee.ex|path
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/proxy/body_tee.ex|path
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/proxy/body_tee.ex|path
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/proxy/body_tee.ex|tee
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/proxy/credential_redaction.ex|path
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/proxy/http_exchange_recorder.ex|path
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/proxy/streaming/recording.ex|path
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/ssl/certificate_helper.ex|cert_file
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/ssl/certificate_manager.ex|cert_file
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/ssl/certificate_manager.ex|config_file
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/ssl/certificate_manager.ex|config_file
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/ssl/certificate_manager.ex|csr_file
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/ssl/certificate_manager.ex|csr_file
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/ssl/certificate_manager.ex|file
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/ssl/certificate_manager.ex|key_file
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/ssl/certificate_manager.ex|path
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/ssl/endpoint_certificate_provisioner.ex|tmp
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/temp_file_cleanup.ex|file_path
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/testing/test.ex|path
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_web/live/tests_live/editor.ex|path
+Traversal.FileModule: Directory Traversal in `File.rm`|packages/alternera_plugin_sdk/lib/alternera/plugin/body.ex|path
+Traversal.FileModule: Directory Traversal in `File.rm`|packages/alternera_plugin_sdk/lib/alternera/plugin/body.ex|path
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/conformance/autobahn_runner.ex|log_path
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/conformance/autobahn_runner.ex|log_path
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/conformance/autobahn_runner.ex|paths
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/conformance/autobahn_runner.ex|paths
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/conformance/autobahn_runner.ex|paths
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/conformance/h2spec_runner.ex|paths
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/conformance/h2spec_runner.ex|paths
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/conformance/h2spec_runner.ex|paths
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/conformance/h2spec_runner.ex|paths
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/conformance/http11_probe_runner.ex|paths
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/conformance/http11_probe_runner.ex|paths
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/conformance/http11_probe_runner.ex|paths
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/conformance/http11_probe_runner.ex|paths
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/conformance/http_garden_runner.ex|paths
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/conformance/http_garden_runner.ex|paths
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/conformance/http_garden_runner.ex|paths
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/conformance/http_garden_runner.ex|paths
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/conformance/testssl_runner.ex|paths
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/conformance/testssl_runner.ex|paths
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/conformance/testssl_runner.ex|paths
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/conformance/testssl_runner.ex|paths
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/conformance/testssl_runner.ex|paths
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/download/maven_runner.ex|Elixir.Path
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/download/maven_runner.ex|Elixir.Path
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/download/maven_runner.ex|Elixir.Path
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/download/maven_runner.ex|path
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/ssl/certificate_helper.ex|cert_file
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/ssl/certificate_helper.ex|config_file
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/ssl/certificate_helper.ex|path
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/ssl/certificate_helper.ex|path
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/ssl/certificate_manager.ex|ca_cert_path
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/ssl/certificate_manager.ex|ca_cert_path
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/ssl/certificate_manager.ex|config_file
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/ssl/endpoint_certificate_provisioner.ex|tmp
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/testing/load_test_setup.ex|key_file
+Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/assistant/turn.ex|path
+Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/assistant/turn.ex|path
+Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/assistant/turn/api.ex|tmp
+Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/body_storage.ex|file_path
+Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/conformance/autobahn_runner.ex|path
+Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/conformance/http_garden_runner.ex|path
+Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/mcp/proxy_tools.ex|file_path
+Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/pipelines/preview_upstream.ex|tmp
+Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/proxy/rewritten_bodies.ex|path
+Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/proxy/websocket_recorder.ex|file_path
+Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/ssl/leaf_certificate_minter.ex|path
+Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/ssl/leaf_certificate_minter.ex|paths
+Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/ssl/leaf_certificate_minter.ex|paths
+Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/testing/test.ex|file_path
+Traversal.SendDownload: Directory Traversal in `send_download`|lib/alternera_web/controllers/test_body_controller.ex|body
+XSS.Raw: XSS|lib/alternera_web/assistant/markdown.ex|Elixir.Html
+XSS.Raw: XSS|lib/alternera_web/live/docs_live.html.heex|@page_html
+XSS.Raw: XSS|lib/alternera_web/live/docs_live.html.heex|Elixir.AlterneraWeb.UserDocs

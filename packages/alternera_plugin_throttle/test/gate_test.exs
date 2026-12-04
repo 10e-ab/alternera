@@ -1,11 +1,11 @@
-defmodule AlterneraProxy.Plugins.Throttle.GateTest do
+defmodule Alternera.Plugins.Throttle.GateTest do
   @moduledoc """
   The Throttle gate on its own (`Plugins.Throttle.Gate`, Alternera Store
   findings F15 and F33), with no proxy around
   (`cd packages/alternera_plugin_throttle && mix test`). The proxy's suite
   holds the containers, the order across throttles and breakers, the save
   checks and the steps through the runner
-  (`test/alternera_proxy/pipelines/guards_test.exs`).
+  (`test/alternera/pipelines/guards_test.exs`).
 
   Every test names its throttles apart (`unique/1`), so the processes of one
   test never serve another's calls.
@@ -13,8 +13,8 @@ defmodule AlterneraProxy.Plugins.Throttle.GateTest do
   # async: false: the timing assertions want the machine to themselves.
   use ExUnit.Case, async: false
 
-  alias AlterneraProxy.Plugins.Throttle.Gate
-  alias AlterneraProxy.Plugins.Throttle.Server
+  alias Alternera.Plugins.Throttle.Gate
+  alias Alternera.Plugins.Throttle.Server
 
   @tenant "tenant-throttle"
 

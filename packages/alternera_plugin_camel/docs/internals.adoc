@@ -724,7 +724,7 @@ on one member of a pool, as a pulled one does.
 
 [[camel-host-project]]
 The host's Java code is a library, `host_runtime`
-(`alterneraproxy:alternera-camel-host`, `mvn install` there): the
+(`alternera:alternera-camel-host`, `mvn install` there): the
 protocol, the HTTP channel, reloads and written routes. It depends on
 what that code needs, `camel-main`, `camel-yaml-dsl`, `direct`, `bean`,
 `jackson`, Vert.x and MessagePack, and on no other component, driver or
@@ -758,13 +758,13 @@ language, data format, configurer and type converter loader they list
 (`camel_services_metadata.py` registers the classes named under
 `META-INF/services/org/apache/camel/`, `TypeConverterLoader` by bare
 class names), and the reflection the tracing agent recorded into the
-runtime jar's `META-INF/native-image/alterneraproxy/alternera-camel-host`,
+runtime jar's `META-INF/native-image/alternera/alternera-camel-host`,
 which GraalVM reads from any jar on the build's classpath. A use the
 metadata lacks fails with GraalVM's
 `MissingReflectionRegistrationError`. The runtime's
 `record_native_metadata.sh` records it
 from the proxy's Camel host tests, each host on GraalVM's `java` under the
-agent (`PLUGIN_HOST_RECORD=1`, `AlterneraProxy.CamelHostRun` in the tests),
+agent (`PLUGIN_HOST_RECORD=1`, `Alternera.CamelHostRun` in the tests),
 and merges it with what is there (`native-image-utils generate`). The
 tests run `plugin_host`, so the recording also holds what Hikari and the
 SQL Server driver reached; GraalVM ignores metadata for a type a host

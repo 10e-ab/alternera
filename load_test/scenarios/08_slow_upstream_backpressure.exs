@@ -22,7 +22,7 @@
 #
 # Usage:
 #   LOAD_TEST_TENANT_ID=<id> \
-#     elixir --name lt_$$@127.0.0.1 --cookie alternera_proxy_secret \
+#     elixir --name lt_$$@127.0.0.1 --cookie alternera_secret \
 #     load_test/scenarios/08_slow_upstream_backpressure.exs \
 #     --mode byte_faithful [--duration 30] \
 #     [--target-url http://upstream/upload]

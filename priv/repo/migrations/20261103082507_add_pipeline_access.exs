@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddPipelineAccess do
+defmodule Alternera.Repo.Migrations.AddPipelineAccess do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

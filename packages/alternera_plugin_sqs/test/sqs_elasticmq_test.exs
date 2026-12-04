@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.SqsElasticMqTest do
+defmodule Alternera.Plugins.SqsElasticMqTest do
   @moduledoc """
   A round trip against a real ElasticMQ, which speaks SQS's JSON protocol:
   send, receive, release, receive again, delete, and an empty receive; and
@@ -16,11 +16,11 @@ defmodule AlterneraProxy.Plugins.SqsElasticMqTest do
   """
   use ExUnit.Case, async: false
 
-  alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugin.Provisional.Source, as: Contract
-  alias AlterneraProxy.Plugin.Test, as: PluginTest
-  alias AlterneraProxy.Plugins.Sqs
-  alias AlterneraProxy.Plugins.Sqs.Source
+  alias Alternera.Plugin.Location
+  alias Alternera.Plugin.Provisional.Source, as: Contract
+  alias Alternera.Plugin.Test, as: PluginTest
+  alias Alternera.Plugins.Sqs
+  alias Alternera.Plugins.Sqs.Source
 
   @moduletag :elasticmq
 

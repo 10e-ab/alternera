@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Contract.PartitionPeriodTest do
+defmodule Alternera.Contract.PartitionPeriodTest do
   @moduledoc """
   Contract test for Partition.Period struct.
 
@@ -16,7 +16,7 @@ defmodule AlterneraProxy.Contract.PartitionPeriodTest do
 
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Partition.Period
+  alias Alternera.Partition.Period
 
   describe "new/2 :day" do
     test "creates day period with correct dates" do

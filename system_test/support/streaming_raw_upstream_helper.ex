@@ -4,7 +4,7 @@
 # idempotent, so the bootstrap's own require of the same path is a no-op).
 Code.require_file(Path.join(__DIR__, "test_identity.ex"))
 
-defmodule AlterneraProxy.SystemTest.StreamingRawUpstreamHelper do
+defmodule Alternera.SystemTest.StreamingRawUpstreamHelper do
   @moduledoc """
   Helpers for byte-fidelity streaming system tests (originally spec
   021-implement-a-byte; the byte-faithful guarantee is now served by the
@@ -15,7 +15,7 @@ defmodule AlterneraProxy.SystemTest.StreamingRawUpstreamHelper do
   normalize header case and inject defaults).
   """
 
-  alias AlterneraProxy.SystemTest.TestIdentity
+  alias Alternera.SystemTest.TestIdentity
 
   @doc """
   The identity-mode proxy-authorization line for hand-written request heads:

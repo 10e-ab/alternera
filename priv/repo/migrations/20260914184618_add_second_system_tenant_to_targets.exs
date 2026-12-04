@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddSecondSystemTenantToTargets do
+defmodule Alternera.Repo.Migrations.AddSecondSystemTenantToTargets do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

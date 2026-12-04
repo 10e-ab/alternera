@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.PartitionMaintenanceWorkerTest do
+defmodule Alternera.Integration.PartitionMaintenanceWorkerTest do
   @moduledoc """
   Regression tests for PartitionMaintenanceWorker's handling of rows that
   cannot be assigned to a time period.
@@ -12,17 +12,17 @@ defmodule AlterneraProxy.Integration.PartitionMaintenanceWorkerTest do
   never cleans), eventually filling the disk. See the `WHERE ... IS NOT NULL`
   filter and `warn_stranded_rows/2` in `move_misrouted_rows_for_table/1`.
   """
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
   import ExUnit.CaptureLog
 
-  import AlterneraProxy.PartitionTestHelpers, only: [clear_default_partition!: 1]
+  import Alternera.PartitionTestHelpers, only: [clear_default_partition!: 1]
 
-  alias AlterneraProxy.Partition.Manager
-  alias AlterneraProxy.Partition.Naming
-  alias AlterneraProxy.Repo
-  alias AlterneraProxy.TestHelpers
-  alias AlterneraProxy.Workers.PartitionMaintenanceWorker
+  alias Alternera.Partition.Manager
+  alias Alternera.Partition.Naming
+  alias Alternera.Repo
+  alias Alternera.TestHelpers
+  alias Alternera.Workers.PartitionMaintenanceWorker
 
   setup do
     # The test env disables logging (`level: :none`); enable warnings so we can
@@ -30,10 +30,10 @@ defmodule AlterneraProxy.Integration.PartitionMaintenanceWorkerTest do
     # Module-scoped, not `Logger.configure/1`: the primary level is global, so
     # raising it there unmutes every other test and background worker running at
     # the same time, filling the suite output with unrelated lines.
-    Logger.put_module_level(AlterneraProxy.Workers.PartitionMaintenanceWorker, :warning)
+    Logger.put_module_level(Alternera.Workers.PartitionMaintenanceWorker, :warning)
 
     on_exit(fn ->
-      Logger.delete_module_level(AlterneraProxy.Workers.PartitionMaintenanceWorker)
+      Logger.delete_module_level(Alternera.Workers.PartitionMaintenanceWorker)
     end)
 
     :ok
@@ -95,7 +95,7 @@ defmodule AlterneraProxy.Integration.PartitionMaintenanceWorkerTest do
       # UUID encoding (regression: string UUID passed where binary was required).
       # A row of a NONEXISTENT tenant would be purged instead — see the
       # "deleted tenant" test below.
-      good_id = AlterneraProxy.UUIDv7TestHelper.uuid7_from_datetime(DateTime.utc_now())
+      good_id = Alternera.UUIDv7TestHelper.uuid7_from_datetime(DateTime.utc_now())
       tenant = TestHelpers.create_tenant()
 
       {:ok, _} =
@@ -144,7 +144,7 @@ defmodule AlterneraProxy.Integration.PartitionMaintenanceWorkerTest do
 
       # A row of a tenant that no longer exists: re-homing it would recreate
       # the deleted tenant's partition subtree, which nothing would ever drop.
-      good_id = AlterneraProxy.UUIDv7TestHelper.uuid7_from_datetime(DateTime.utc_now())
+      good_id = Alternera.UUIDv7TestHelper.uuid7_from_datetime(DateTime.utc_now())
       deleted_tenant = Ecto.UUID.generate()
       partition = Naming.tenant_partition_name(:http_exchanges, deleted_tenant)
 

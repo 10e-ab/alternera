@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.PipelineReverseSpecificTest do
+defmodule Alternera.SystemTest.PipelineReverseSpecificTest do
   @moduledoc """
   What pipelines do only at the reverse door (spec 047, T058), in both
   evaluation modes over HTTP/1.1 and HTTP/2:
@@ -24,14 +24,14 @@ defmodule AlterneraProxy.SystemTest.PipelineReverseSpecificTest do
   Run with: ./system_test/run_system_test.sh system_test/pipeline_reverse_specific_test.exs
   """
 
-  alias AlterneraProxy.SystemTest.PipelineMatrix
+  alias Alternera.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(doors: [:reverse], protocols: [:http1, :http2])
 
-  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.PipelineScenarioHelper, as: H
+  alias Alternera.SystemTest.SystemTestHelper
 
   @moduletag :system_test
 

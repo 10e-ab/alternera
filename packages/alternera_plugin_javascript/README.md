@@ -1,6 +1,6 @@
 # alternera_plugin_javascript
 
-The JavaScript pipeline step (`AlterneraProxy.Plugins.Javascript`, plugin
+The JavaScript pipeline step (`Alternera.Plugins.Javascript`, plugin
 id `"javascript"`): a script written as the body of a function, run in a
 fresh WebAssembly instance per call on `alternera_plugin_wasm_framework`.
 Installed only with `:experimental_plugins` set.

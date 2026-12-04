@@ -1,13 +1,13 @@
-defmodule AlterneraProxy.PluginHosts.PoolTest do
+defmodule Alternera.PluginHosts.PoolTest do
   # async: false — starts real JVMs (plugin_host, built with
   # `mvn package`); skipped when the host is not built.
   use ExUnit.Case, async: false
 
   import ExUnit.CaptureLog
 
-  alias AlterneraProxy.PluginHosts.{Host, Pool}
-  alias AlterneraProxy.PluginHosts.Pool.Manager
-  alias AlterneraProxy.Plugins.Camel.HostSpec
+  alias Alternera.PluginHosts.{Host, Pool}
+  alias Alternera.PluginHosts.Pool.Manager
+  alias Alternera.Plugins.Camel.HostSpec
 
   @root Path.expand("../plugin_host", __DIR__)
   @routes "file:" <> Path.join(@root, "examples/routes") <> "/*.yaml"

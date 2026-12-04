@@ -1,10 +1,10 @@
-defmodule AlterneraProxy.Integration.Pipelines.QueryParamIntegrationTest do
-  use AlterneraProxy.DataCase, async: true
+defmodule Alternera.Integration.Pipelines.QueryParamIntegrationTest do
+  use Alternera.DataCase, async: true
 
-  import AlterneraProxy.TestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.Pipelines
-  alias AlterneraProxy.Pipelines.Flow
+  alias Alternera.Pipelines
+  alias Alternera.Pipelines.Flow
 
   setup do
     # Create test tenant and user using helpers
@@ -12,7 +12,7 @@ defmodule AlterneraProxy.Integration.Pipelines.QueryParamIntegrationTest do
     user = create_user()
 
     # Create user membership
-    AlterneraProxy.Accounts.UserTenantMembership
+    Alternera.Accounts.UserTenantMembership
     |> Ash.Changeset.for_create(:create, %{
       user_id: user.id,
       tenant_id: tenant.id,
@@ -30,7 +30,7 @@ defmodule AlterneraProxy.Integration.Pipelines.QueryParamIntegrationTest do
         Pipelines.Pipeline
         |> Ash.Changeset.for_create(
           :create,
-          AlterneraProxy.PipelineFactory.with_steps(%{
+          Alternera.PipelineFactory.with_steps(%{
             tenant_id: tenant.id,
             name: "Add API Key Pipeline",
             host_pattern: "api.example.com",
@@ -52,9 +52,9 @@ defmodule AlterneraProxy.Integration.Pipelines.QueryParamIntegrationTest do
 
       # Verify the pipeline was created correctly
       assert pipeline.name == "Add API Key Pipeline"
-      assert length(AlterneraProxy.PipelineFactory.request_transformations(pipeline)) == 1
+      assert length(Alternera.PipelineFactory.request_transformations(pipeline)) == 1
 
-      transformation = hd(AlterneraProxy.PipelineFactory.request_transformations(pipeline))
+      transformation = hd(Alternera.PipelineFactory.request_transformations(pipeline))
       assert transformation["type"] == "query"
       assert transformation["add"]["api_key"] == "secret123"
       assert transformation["add"]["format"] == "json"
@@ -66,7 +66,7 @@ defmodule AlterneraProxy.Integration.Pipelines.QueryParamIntegrationTest do
         Pipelines.Pipeline
         |> Ash.Changeset.for_create(
           :create,
-          AlterneraProxy.PipelineFactory.with_steps(%{
+          Alternera.PipelineFactory.with_steps(%{
             tenant_id: tenant.id,
             name: "Remove Sensitive Params",
             host_pattern: "secure.example.com",
@@ -84,7 +84,7 @@ defmodule AlterneraProxy.Integration.Pipelines.QueryParamIntegrationTest do
         |> Ash.create(tenant: tenant.id)
 
       assert pipeline.name == "Remove Sensitive Params"
-      transformation = hd(AlterneraProxy.PipelineFactory.request_transformations(pipeline))
+      transformation = hd(Alternera.PipelineFactory.request_transformations(pipeline))
       assert transformation["type"] == "query"
       assert "secret" in transformation["remove"]
       assert "password" in transformation["remove"]
@@ -97,7 +97,7 @@ defmodule AlterneraProxy.Integration.Pipelines.QueryParamIntegrationTest do
         Pipelines.Pipeline
         |> Ash.Changeset.for_create(
           :create,
-          AlterneraProxy.PipelineFactory.with_steps(%{
+          Alternera.PipelineFactory.with_steps(%{
             tenant_id: tenant.id,
             name: "Modify Pagination",
             host_pattern: "data.example.com",
@@ -118,7 +118,7 @@ defmodule AlterneraProxy.Integration.Pipelines.QueryParamIntegrationTest do
         |> Ash.create(tenant: tenant.id)
 
       assert pipeline.name == "Modify Pagination"
-      transformation = hd(AlterneraProxy.PipelineFactory.request_transformations(pipeline))
+      transformation = hd(Alternera.PipelineFactory.request_transformations(pipeline))
       assert transformation["modify"]["limit"] == "100"
       assert transformation["modify"]["page"] == "1"
     end
@@ -129,7 +129,7 @@ defmodule AlterneraProxy.Integration.Pipelines.QueryParamIntegrationTest do
         Pipelines.Pipeline
         |> Ash.Changeset.for_create(
           :create,
-          AlterneraProxy.PipelineFactory.with_steps(%{
+          Alternera.PipelineFactory.with_steps(%{
             tenant_id: tenant.id,
             name: "Complex Query Transform",
             host_pattern: "complex.example.com",
@@ -149,7 +149,7 @@ defmodule AlterneraProxy.Integration.Pipelines.QueryParamIntegrationTest do
         |> Ash.create(tenant: tenant.id)
 
       assert pipeline.name == "Complex Query Transform"
-      transformation = hd(AlterneraProxy.PipelineFactory.request_transformations(pipeline))
+      transformation = hd(Alternera.PipelineFactory.request_transformations(pipeline))
       assert transformation["add"]["version"] == "v2"
       assert "debug" in transformation["remove"]
       assert transformation["modify"]["format"] == "xml"
@@ -164,7 +164,7 @@ defmodule AlterneraProxy.Integration.Pipelines.QueryParamIntegrationTest do
         Pipelines.Pipeline
         |> Ash.Changeset.for_create(
           :create,
-          AlterneraProxy.PipelineFactory.with_steps(%{
+          Alternera.PipelineFactory.with_steps(%{
             tenant_id: tenant.id,
             name: "First Query Pipeline",
             host_pattern: "multi.example.com",
@@ -188,7 +188,7 @@ defmodule AlterneraProxy.Integration.Pipelines.QueryParamIntegrationTest do
         Pipelines.Pipeline
         |> Ash.Changeset.for_create(
           :create,
-          AlterneraProxy.PipelineFactory.with_steps(%{
+          Alternera.PipelineFactory.with_steps(%{
             tenant_id: tenant.id,
             name: "Second Query Pipeline",
             host_pattern: "multi.example.com",

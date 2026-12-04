@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.FeatureCase do
+defmodule AlterneraWeb.FeatureCase do
   @moduledoc """
   Test case for feature tests written with `PhoenixTest`.
 
@@ -9,12 +9,12 @@ defmodule AlterneraProxyWeb.FeatureCase do
   keeps passing when the form stops sending what the handler expects, which
   is how these pages have shipped filter bugs.
 
-  Everything `AlterneraProxyWeb.ConnCase` sets up is kept, including the
+  Everything `AlterneraWeb.ConnCase` sets up is kept, including the
   per-test singletons of an `async: true` case. On top of it:
 
     * the conn carries the endpoint, so `visit/2` needs no `@endpoint`;
-    * `PhoenixTest` is imported, with `AlterneraProxyWeb.ListHelpers` for
-      reading which rows are shown and `AlterneraProxy.ListFixtures` for
+    * `PhoenixTest` is imported, with `AlterneraWeb.ListHelpers` for
+      reading which rows are shown and `Alternera.ListFixtures` for
       creating them.
 
   Log in with `log_in_user/2` as usual and pass the conn to `visit/2`:
@@ -34,15 +34,15 @@ defmodule AlterneraProxyWeb.FeatureCase do
 
   defmacro __using__(opts) do
     quote do
-      use AlterneraProxyWeb.ConnCase, unquote(opts)
+      use AlterneraWeb.ConnCase, unquote(opts)
 
       import PhoenixTest
-      import AlterneraProxy.ListFixtures
-      import AlterneraProxyWeb.FeatureCase, only: [assert_url: 3, settle_path: 1]
-      import AlterneraProxyWeb.ListHelpers
+      import Alternera.ListFixtures
+      import AlterneraWeb.FeatureCase, only: [assert_url: 3, settle_path: 1]
+      import AlterneraWeb.ListHelpers
 
       setup %{conn: conn} do
-        {:ok, conn: PhoenixTest.put_endpoint(conn, AlterneraProxyWeb.Endpoint)}
+        {:ok, conn: PhoenixTest.put_endpoint(conn, AlterneraWeb.Endpoint)}
       end
     end
   end

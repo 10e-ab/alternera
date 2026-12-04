@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.PipelineExecutionSearchColumns do
+defmodule Alternera.Repo.Migrations.PipelineExecutionSearchColumns do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

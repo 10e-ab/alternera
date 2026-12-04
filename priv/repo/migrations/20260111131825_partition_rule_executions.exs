@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.PartitionRuleExecutions do
+defmodule Alternera.Repo.Migrations.PartitionRuleExecutions do
   @moduledoc """
   Converts rule_executions to a partitioned table using composite (tenant_id, week) strategy.
 

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddProxyClientCertificateTombstones do
+defmodule Alternera.Repo.Migrations.AddProxyClientCertificateTombstones do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

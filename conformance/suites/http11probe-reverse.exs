@@ -14,7 +14,7 @@
 # on this machine (it clones the pinned checkout and builds the CLI image —
 # ~2 minutes, never inside a run).
 #
-# Everything interesting lives in AlterneraProxy.Conformance.Http11ProbeRunner
+# Everything interesting lives in Alternera.Conformance.Http11ProbeRunner
 # (compiled, unit-tested), including the environment mapping — see
 # `Http11ProbeRunner.opts_from_env/2`.
 #
@@ -37,7 +37,7 @@
 
 {:ok, _} = Application.ensure_all_started(:req)
 
-alias AlterneraProxy.Conformance.Http11ProbeRunner
+alias Alternera.Conformance.Http11ProbeRunner
 
 case Http11ProbeRunner.opts_from_env(:reverse, log: &IO.puts/1) do
   {:ok, opts} ->

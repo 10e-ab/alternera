@@ -53,7 +53,7 @@ defmodule Mix.Tasks.Test.Changed do
   whole suite.
   """
 
-  use Boundary, classify_to: AlterneraProxyWeb
+  use Boundary, classify_to: AlterneraWeb
 
   use Mix.Task
 
@@ -61,7 +61,7 @@ defmodule Mix.Tasks.Test.Changed do
   alias Mix.Tasks.Test.Changed.Refs
   alias Mix.Tasks.Test.Changed.Routes
 
-  @router AlterneraProxyWeb.Router
+  @router AlterneraWeb.Router
 
   @default_hops 1
   @default_hub 30

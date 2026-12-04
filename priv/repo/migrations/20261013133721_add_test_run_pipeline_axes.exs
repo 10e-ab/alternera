@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddTestRunPipelineAxes do
+defmodule Alternera.Repo.Migrations.AddTestRunPipelineAxes do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

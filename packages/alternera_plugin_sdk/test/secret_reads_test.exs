@@ -1,11 +1,11 @@
-defmodule AlterneraProxy.Plugin.Provisional.SecretReadsTest do
+defmodule Alternera.Plugin.Provisional.SecretReadsTest do
   @moduledoc """
   `Provisional.SecretReads`: what a script run read from secret stores, and
   the scrubbing and withholding the Script step keeps through it.
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Plugin.Provisional.SecretReads
+  alias Alternera.Plugin.Provisional.SecretReads
 
   @placeholder "[secret store value]"
   @overflow "the message is withheld: it may hold values read from a secret store"
@@ -68,14 +68,14 @@ defmodule AlterneraProxy.Plugin.Provisional.SecretReadsTest do
 
   describe "note/4" do
     test "notes a value from a store marked secret" do
-      AlterneraProxy.Plugin.Test.secret_store("t-1", "vault")
+      Alternera.Plugin.Test.secret_store("t-1", "vault")
       reads = SecretReads.note(SecretReads.new(), "t-1", "vault", "s3cret")
       assert SecretReads.read?(reads)
       assert SecretReads.texts(reads) == MapSet.new(["s3cret"])
     end
 
     test "leaves the state as it was for a store not marked secret" do
-      AlterneraProxy.Plugin.Test.secret_store("t-1", "vault")
+      Alternera.Plugin.Test.secret_store("t-1", "vault")
       assert SecretReads.note(SecretReads.new(), "t-1", "plain", "s3cret") == SecretReads.new()
       assert SecretReads.note(SecretReads.new(), "t-2", "vault", "s3cret") == SecretReads.new()
     end

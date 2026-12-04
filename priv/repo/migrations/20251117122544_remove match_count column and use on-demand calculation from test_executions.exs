@@ -1,4 +1,4 @@
-defmodule :"Elixir.AlterneraProxy.Repo.Migrations.Remove matchCount column and use on-demand calculation from testExecutions" do
+defmodule :"Elixir.Alternera.Repo.Migrations.Remove matchCount column and use on-demand calculation from testExecutions" do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

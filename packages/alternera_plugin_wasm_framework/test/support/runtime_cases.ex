@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.PluginWasmFramework.RuntimeCases do
+defmodule Alternera.PluginWasmFramework.RuntimeCases do
   @moduledoc """
   The behaviour every `PluginWasmFramework.Runtime` keeps, as tests over
   the test guest: `use RuntimeCases, runtime: Mod` in a test module runs
@@ -11,9 +11,9 @@ defmodule AlterneraProxy.PluginWasmFramework.RuntimeCases do
     runtime = Keyword.fetch!(opts, :runtime)
 
     quote do
-      alias AlterneraProxy.PluginWasmFramework.Frame
-      alias AlterneraProxy.PluginWasmFramework.Modules
-      alias AlterneraProxy.PluginWasmFramework.Runtime
+      alias Alternera.PluginWasmFramework.Frame
+      alias Alternera.PluginWasmFramework.Modules
+      alias Alternera.PluginWasmFramework.Runtime
 
       @runtime unquote(runtime)
       @wasm_path Path.expand("fixtures/test_guest.wasm", Path.dirname(__ENV__.file))

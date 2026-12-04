@@ -1,4 +1,4 @@
-AlterneraProxy.Resource.Test.start_database!(AlterneraProxy.Resource.Sample,
+Alternera.Resource.Test.start_database!(Alternera.Resource.Sample,
   priv: "test/fixtures/priv/resource_repo"
 )
 

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AssistantToolInputPreview do
+defmodule Alternera.Repo.Migrations.AssistantToolInputPreview do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

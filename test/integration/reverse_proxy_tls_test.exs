@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.ReverseProxyTlsTest do
+defmodule Alternera.Integration.ReverseProxyTlsTest do
   @moduledoc """
   T009 — TLS/SNI/ALPN reverse ingress, per
   `specs/026-reverse-proxy-support/contracts/ingress_behavior.md`.
@@ -12,14 +12,14 @@ defmodule AlterneraProxy.Integration.ReverseProxyTlsTest do
   by a dead listener (`:econnrefused`).
   """
 
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
-  import AlterneraProxy.ReverseProxyTestHelpers
+  import Alternera.PipelineFactory, only: [insert_pipeline: 1]
+  import Alternera.ReverseProxyTestHelpers
 
-  alias AlterneraProxy.Pipelines
-  alias AlterneraProxy.Proxy.SiteCache
-  alias AlterneraProxy.RawTlsHello
+  alias Alternera.Pipelines
+  alias Alternera.Proxy.SiteCache
+  alias Alternera.RawTlsHello
 
   @moduletag :integration
   @moduletag :reverse_proxy

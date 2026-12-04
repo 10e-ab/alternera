@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.SyncClientProtocolPreferenceSnapshot do
+defmodule Alternera.Repo.Migrations.SyncClientProtocolPreferenceSnapshot do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

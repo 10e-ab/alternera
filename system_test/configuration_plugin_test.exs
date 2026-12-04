@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.ConfigurationPluginTest do
+defmodule Alternera.SystemTest.ConfigurationPluginTest do
   @moduledoc """
   The Configuration plugin through the live proxy: a pipeline's
   Configuration step with `timeout_ms`, `retry_policy` or
@@ -45,7 +45,7 @@ defmodule AlterneraProxy.SystemTest.ConfigurationPluginTest do
   `pipeline_configuration_more_test.exs`.
   """
 
-  alias AlterneraProxy.SystemTest.PipelineMatrix
+  alias Alternera.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
@@ -54,8 +54,8 @@ defmodule AlterneraProxy.SystemTest.ConfigurationPluginTest do
   require Ash.Query
   require Logger
 
-  alias AlterneraProxy.Pipelines
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.Pipelines
+  alias Alternera.SystemTest.SystemTestHelper
 
   @moduletag :system_test
   @moduletag :streaming

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddContinueParameterToRoutingRules do
+defmodule Alternera.Repo.Migrations.AddContinueParameterToRoutingRules do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

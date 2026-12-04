@@ -2,18 +2,18 @@ Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
 Code.require_file("system_test/support/h2_capture_upstream.ex")
 Code.require_file("system_test/support/remote_telemetry.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.StreamingH2PushPromiseRefusedTest do
+defmodule Alternera.SystemTest.StreamingH2PushPromiseRefusedTest do
   @moduledoc """
   T024 — Acceptance Scenario 9 (spec § 023-streaming-proxy, FR-011).
 
   Upstream sends a `PUSH_PROMISE` on an HTTP/2 connection. The proxy refuses
   the promise with `RST_STREAM(REFUSED_STREAM=0x7)` targeting the *promised*
   stream id (RFC 7540 §8.2), emits the
-  `[:alternera_proxy, :streaming, :h2, :push_promise, :refused]` telemetry
+  `[:alternera, :streaming, :h2, :push_promise, :refused]` telemetry
   event, and the originating request stream completes normally.
 
   Implementation lives in `H2ConnectionHolder.handle_frame({:push_promise, ...})`.
@@ -24,10 +24,10 @@ defmodule AlterneraProxy.SystemTest.StreamingH2PushPromiseRefusedTest do
   @moduletag :system_test
   @moduletag :streaming
 
-  alias AlterneraProxy.SystemTest.H2CaptureUpstream
-  alias AlterneraProxy.SystemTest.RemoteTelemetry
-  alias AlterneraProxy.SystemTest.SystemTestHelper
-  alias AlterneraProxy.SystemTest.TestIdentity
+  alias Alternera.SystemTest.H2CaptureUpstream
+  alias Alternera.SystemTest.RemoteTelemetry
+  alias Alternera.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.TestIdentity
 
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
   # Forward-proxy destination — honors PROXY_HOST for non-loopback targets (027)
@@ -128,7 +128,7 @@ defmodule AlterneraProxy.SystemTest.StreamingH2PushPromiseRefusedTest do
     :ok =
       RemoteTelemetry.attach(
         handler_id,
-        [[:alternera_proxy, :streaming, :h2, :push_promise, :refused]]
+        [[:alternera, :streaming, :h2, :push_promise, :refused]]
       )
 
     try do
@@ -160,7 +160,7 @@ defmodule AlterneraProxy.SystemTest.StreamingH2PushPromiseRefusedTest do
 
       [{_event, measurements, metadata}] =
         Enum.filter(events, fn
-          {[:alternera_proxy, :streaming, :h2, :push_promise, :refused], _, _} -> true
+          {[:alternera, :streaming, :h2, :push_promise, :refused], _, _} -> true
           _ -> false
         end)
 

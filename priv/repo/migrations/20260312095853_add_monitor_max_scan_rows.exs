@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddMonitorMaxScanRows do
+defmodule Alternera.Repo.Migrations.AddMonitorMaxScanRows do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

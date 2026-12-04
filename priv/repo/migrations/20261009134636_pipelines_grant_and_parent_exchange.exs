@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.PipelinesGrantAndParentExchange do
+defmodule Alternera.Repo.Migrations.PipelinesGrantAndParentExchange do
   @moduledoc """
   `proxy_users.pipelines_may_act_as` (boolean, default false): the grant that
   lets a pipeline's Request step call the forward side as that user.

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.SyncUuidV7PrimaryKeys do
+defmodule Alternera.Repo.Migrations.SyncUuidV7PrimaryKeys do
   @moduledoc """
   Snapshot-sync no-op for switching the ten partitioned traffic resources
   from `uuid_primary_key` (UUIDv4) to `uuid_v7_primary_key`.

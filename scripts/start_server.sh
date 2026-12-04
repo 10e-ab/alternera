@@ -65,10 +65,10 @@ fi
 while true; do
     if [ "$1" = "iex" ]; then
         echo "Starting with iex -S mix phx.server..."
-        iex --name alternera_proxy@127.0.0.1 --cookie alternera_proxy_secret -S mix phx.server
+        iex --name alternera@127.0.0.1 --cookie alternera_secret -S mix phx.server
     else
-        echo "Starting with elixir --name alternera_proxy@127.0.0.1..."
-        elixir --name alternera_proxy@127.0.0.1 --cookie alternera_proxy_secret -S mix phx.server
+        echo "Starting with elixir --name alternera@127.0.0.1..."
+        elixir --name alternera@127.0.0.1 --cookie alternera_secret -S mix phx.server
     fi
 
     EXIT_CODE=$?

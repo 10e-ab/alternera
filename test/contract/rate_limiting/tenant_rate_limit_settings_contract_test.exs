@@ -1,7 +1,7 @@
-defmodule AlterneraProxy.RateLimiting.TenantRateLimitSettingsContractTest do
-  use AlterneraProxy.DataCase, async: true
+defmodule Alternera.RateLimiting.TenantRateLimitSettingsContractTest do
+  use Alternera.DataCase, async: true
 
-  alias AlterneraProxy.Accounts.Tenant
+  alias Alternera.Accounts.Tenant
 
   describe "Tenant.create/1 with rate limit fields" do
     test "accepts all rate limit fields" do
@@ -21,7 +21,7 @@ defmodule AlterneraProxy.RateLimiting.TenantRateLimitSettingsContractTest do
         )
 
       # Update settings cache with new tenant (synchronously)
-      AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+      Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
       assert tenant.rate_limit_enabled == true
       assert tenant.rate_limit_http_per_second == 100
@@ -45,7 +45,7 @@ defmodule AlterneraProxy.RateLimiting.TenantRateLimitSettingsContractTest do
         )
 
       # Update settings cache with new tenant (synchronously)
-      AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+      Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
       assert tenant.rate_limit_http_per_second == 10
       assert tenant.rate_limit_websocket_per_second == 50
@@ -61,7 +61,7 @@ defmodule AlterneraProxy.RateLimiting.TenantRateLimitSettingsContractTest do
         )
 
       # Update settings cache with new tenant (synchronously)
-      AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+      Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
       assert tenant.rate_limit_enabled == false
     end
@@ -84,7 +84,7 @@ defmodule AlterneraProxy.RateLimiting.TenantRateLimitSettingsContractTest do
         )
 
       # Update settings cache with new tenant (synchronously)
-      AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+      Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
       assert tenant.rate_limit_persist_second == false
       assert tenant.rate_limit_persist_minute == false
@@ -105,7 +105,7 @@ defmodule AlterneraProxy.RateLimiting.TenantRateLimitSettingsContractTest do
         )
 
       # Update settings cache with new tenant (synchronously)
-      AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+      Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
       %{tenant: tenant}
     end
@@ -209,7 +209,7 @@ defmodule AlterneraProxy.RateLimiting.TenantRateLimitSettingsContractTest do
         )
 
       # Update settings cache with new tenant (synchronously)
-      AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+      Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
       assert tenant.rate_limit_http_per_second == 10
       assert tenant.rate_limit_http_per_minute == nil

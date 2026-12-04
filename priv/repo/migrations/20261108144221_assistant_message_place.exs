@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AssistantMessagePlace do
+defmodule Alternera.Repo.Migrations.AssistantMessagePlace do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.HostPatternCases do
+defmodule Alternera.HostPatternCases do
   @moduledoc """
   The rows of `specs/044-unified-matching-master/contracts/host-pattern-cases.md`
   as data, so `HostPattern`'s own tests and the adopter conformance test

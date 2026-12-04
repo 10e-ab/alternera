@@ -1,5 +1,5 @@
 // ListChangeMarks: the live Tests and Pipelines lists (spec 061,
-// AlterneraProxyWeb.ListChanges). On a container around the list's views.
+// AlterneraWeb.ListChanges). On a container around the list's views.
 //
 // "list:pulse" {items: [{row, paths}]} — a record another user (or the
 // assistant, an import …) changed is on the reloaded page. Every drawn

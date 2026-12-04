@@ -3,7 +3,7 @@
 #
 #     MIX_ENV=dev mix run --no-deps-check --no-start conformance/suites/h2spec-reverse.exs
 #
-# Everything interesting lives in AlterneraProxy.Conformance.H2specRunner
+# Everything interesting lives in Alternera.Conformance.H2specRunner
 # (compiled, unit-tested); this file only maps the runner environment
 # (TestWorker.build_runner_env/3 contract) onto its options. The same
 # runner drives conformance/suites/h2spec-forward.exs, which measures the
@@ -26,7 +26,7 @@
 {:ok, _} = Application.ensure_all_started(:req)
 {:ok, _} = Application.ensure_all_started(:bandit)
 
-alias AlterneraProxy.Conformance.H2specRunner
+alias Alternera.Conformance.H2specRunner
 
 case H2specRunner.opts_from_env(:reverse, log: &IO.puts/1) do
   {:ok, opts} ->

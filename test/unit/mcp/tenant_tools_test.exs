@@ -1,12 +1,12 @@
-defmodule AlterneraProxy.Mcp.TenantToolsTest do
+defmodule Alternera.Mcp.TenantToolsTest do
   @moduledoc "MCP delete_tenant inherits the Tenant :destroy rules."
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
 
-  import AlterneraProxy.TestHelpers
-  import AlterneraProxy.TenantDeletionFixtures
+  import Alternera.TestHelpers
+  import Alternera.TenantDeletionFixtures
 
-  alias AlterneraProxy.Accounts.Tenant
-  alias AlterneraProxy.Mcp.CertificateTools
+  alias Alternera.Accounts.Tenant
+  alias Alternera.Mcp.CertificateTools
 
   setup do
     enable_super_admin_bypass!()
@@ -36,7 +36,7 @@ defmodule AlterneraProxy.Mcp.TenantToolsTest do
     # Ash.run_action wraps the tool's {:error, string} in an Ash.Error.Unknown;
     # the string itself is what the MCP client sees.
     assert %Ash.Error.Unknown{errors: [%{error: message}]} = error
-    # Every MCP tool renders errors through AlterneraProxy.ErrorMessage.detailed/1,
+    # Every MCP tool renders errors through Alternera.ErrorMessage.detailed/1,
     # which keeps each error's code so a client can branch on it.
     assert message =~ "Failed to delete tenant: tenant_has_dependents: Tenant cannot be deleted"
     assert message =~ "still enabled"

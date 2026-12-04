@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.SchemaLabels do
+defmodule Alternera.Repo.Migrations.SchemaLabels do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

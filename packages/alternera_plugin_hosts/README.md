@@ -3,7 +3,7 @@
 The plugin hosts' runtime: code in another language, run in OS processes
 the proxy supervises, and the pipeline step that calls them. It holds no
 plugin. Two plugin packages are built on it, each a kind of host
-(`AlterneraProxy.PluginHosts.Kind`):
+(`Alternera.PluginHosts.Kind`):
 
 - `alternera_plugin_camel`, the Camel step, for Apache Camel routes;
 - `alternera_plugin_command`, the Command step, for any other program that
@@ -12,7 +12,7 @@ plugin. Two plugin packages are built on it, each a kind of host
 It builds on `alternera_plugin_sdk` and `alternera_plugin_editor` and calls
 nothing of the proxy, so it can move into the SDK later.
 
-- `AlterneraProxy.PluginHosts`: a kind's hosts, as its plugin's application
+- `Alternera.PluginHosts`: a kind's hosts, as its plugin's application
   env lists them, and calls to them;
 - `PluginHosts.Host`, `Pool`, `Frame`: one OS process, a pool of them, the
   frames on file descriptors 3 and 4 (JSON or MessagePack);

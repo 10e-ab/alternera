@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddPassTokenUpstream do
+defmodule Alternera.Repo.Migrations.AddPassTokenUpstream do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

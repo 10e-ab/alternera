@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddStreamingH1PoolSize do
+defmodule Alternera.Repo.Migrations.AddStreamingH1PoolSize do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

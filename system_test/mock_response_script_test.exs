@@ -1,10 +1,10 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.MockResponseScriptTest do
+defmodule Alternera.SystemTest.MockResponseScriptTest do
   @moduledoc """
   Mocks with a response script (`Testing.MockScript`), end to end through
   the proxy: the answer is built per request, so its body, status and
@@ -31,9 +31,9 @@ defmodule AlterneraProxy.SystemTest.MockResponseScriptTest do
   @moduletag :system_test
   @moduletag :mock_response_script
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.SystemTestHelper
-  alias AlterneraProxy.SystemTest.TestIdentity
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.TestIdentity
 
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
   @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
@@ -283,7 +283,7 @@ defmodule AlterneraProxy.SystemTest.MockResponseScriptTest do
   # The request was answered by the mock, its body framed from the bytes
   # the script returned.
   defp assert_mock_answered(response) do
-    assert header_value(response.headers, "alternera-proxy-test-executed") == "true",
+    assert header_value(response.headers, "alternera-test-executed") == "true",
            "the request must have been answered by the mock, not the origin: " <>
              inspect(response.headers)
 
@@ -417,7 +417,7 @@ defmodule AlterneraProxy.SystemTest.MockResponseScriptTest do
       assert response.status == 200
       assert response.body == @stored_body, "no body in the table: the stored one is sent"
       assert elapsed >= 400, "answered after #{elapsed} ms, before the script's delay"
-      assert header_value(response.headers, "alternera-proxy-test-delay-ms") == "400"
+      assert header_value(response.headers, "alternera-test-delay-ms") == "400"
     end
 
     test "a failing script answers instead of the stored response", %{

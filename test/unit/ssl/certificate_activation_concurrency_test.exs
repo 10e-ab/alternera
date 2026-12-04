@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.SSL.CertificateActivationConcurrencyTest do
+defmodule Alternera.SSL.CertificateActivationConcurrencyTest do
   @moduledoc """
   Pins the exclusivity guarantee both `:activate` actions make under
   concurrency, which the sibling-deactivation query alone did not provide.
@@ -10,7 +10,7 @@ defmodule AlterneraProxy.SSL.CertificateActivationConcurrencyTest do
   to deactivate: the tenant case is then refused by the partial unique index
   (`unique_active_per_tenant`), and the endpoint case — which has no unique
   index, being exclusive installation-wide with no scoping column — silently
-  ends up with two active rows. `AlterneraProxy.SSL.CertificateActivationLock`
+  ends up with two active rows. `Alternera.SSL.CertificateActivationLock`
   closes both by serializing activations per scope.
 
   These tests need REAL concurrent connections, so they run OUTSIDE the SQL
@@ -23,10 +23,10 @@ defmodule AlterneraProxy.SSL.CertificateActivationConcurrencyTest do
   """
   use ExUnit.Case, async: false
 
-  alias AlterneraProxy.Repo
-  alias AlterneraProxy.SSL.CertificateActivationLock
-  alias AlterneraProxy.SSL.EndpointCertificate
-  alias AlterneraProxy.SSL.TenantCertificate
+  alias Alternera.Repo
+  alias Alternera.SSL.CertificateActivationLock
+  alias Alternera.SSL.EndpointCertificate
+  alias Alternera.SSL.TenantCertificate
   alias Ecto.Adapters.SQL.Sandbox
 
   # Long enough that a lock-less activation (which takes single-digit
@@ -34,7 +34,7 @@ defmodule AlterneraProxy.SSL.CertificateActivationConcurrencyTest do
   # suite quick.
   @blocked_ms 700
 
-  defp system, do: AlterneraProxy.SystemActor.new()
+  defp system, do: Alternera.SystemActor.new()
 
   defp unboxed(fun), do: Sandbox.unboxed_run(Repo, fun)
 

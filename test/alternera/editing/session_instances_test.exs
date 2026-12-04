@@ -1,0 +1,143 @@
+defmodule Alternera.Editing.SessionInstancesTest do
+  @moduledoc """
+  An editing session and other instances: the `Editing.Client` rows it
+  writes and sweeps, the clients of other instances it shows, and the poll
+  of the draft row while they are there.
+  """
+
+  # async: false — sessions are registered in the application-wide
+  # registry and started under its supervisor.
+  use Alternera.DataCase, async: false
+
+  import Alternera.EditingSessionHelpers
+
+  require Ash.Query
+
+  alias Alternera.Editing.Client
+  alias Alternera.Editing.Document
+  alias Alternera.Editing.Draft
+  alias Alternera.Editing.Session
+  alias Alternera.InstanceIdentity
+  alias Alternera.SystemActor
+
+  setup do
+    setup_session(heartbeat_ms: 50, poll_ms: 50)
+  end
+
+  defp system(ctx), do: [actor: SystemActor.new(), tenant: ctx.tenant.id]
+
+  defp rows(ctx) do
+    Client
+    |> Ash.Query.filter(document_id == ^ctx.pipeline.id)
+    |> Ash.read!(system(ctx))
+  end
+
+  defp remote_row(ctx, attrs \\ %{}) do
+    Client
+    |> Ash.Changeset.for_create(
+      :upsert,
+      Map.merge(
+        %{
+          tenant_id: ctx.tenant.id,
+          kind: :pipeline,
+          document_id: ctx.pipeline.id,
+          client_id: "lv:remote",
+          instance_id: "another-instance",
+          name: "Rita",
+          client_kind: :user,
+          mode: :edit,
+          focus: "tag",
+          last_seen: DateTime.utc_now()
+        },
+        attrs
+      ),
+      system(ctx)
+    )
+    |> Ash.create!()
+  end
+
+  test "a join writes the client's row; focus reaches it; a leave deletes it", ctx do
+    {_pid, a, _snap} = join_as(ctx.session, ctx.ada, :a)
+
+    assert [%Client{client_id: ^a, mode: :edit, name: "Ada"} = row] = rows(ctx)
+    assert row.instance_id == InstanceIdentity.id()
+
+    Session.focus(ctx.session, a, "tag")
+    Process.sleep(150)
+    assert [%Client{focus: "tag"}] = rows(ctx)
+
+    :ok = Session.leave(ctx.session, a)
+    assert rows(ctx) == []
+  end
+
+  test "a beat deletes the tenant's rows not seen for 90 seconds", ctx do
+    {_pid, _a, _snap} = join_as(ctx.session, ctx.ada, :a)
+    remote_row(ctx, %{client_id: "lv:gone", last_seen: DateTime.add(DateTime.utc_now(), -91)})
+    Process.sleep(150)
+    refute Enum.any?(rows(ctx), &(&1.client_id == "lv:gone"))
+  end
+
+  test "a client of another instance shows as remote, until its row ages out", ctx do
+    {_pid, _a, _snap} = join_as(ctx.session, ctx.ada, :a)
+    remote_row(ctx)
+
+    assert_receive {:a, {:editing, _, {:presence, clients}}}
+                   when length(clients) == 2,
+                   1_000
+
+    assert %{name: "Rita", remote: true, focus: "tag"} = Enum.find(clients, & &1.remote)
+    assert %{name: "Ada", remote: false} = Enum.find(clients, &(not &1.remote))
+
+    remote_row(ctx, %{last_seen: DateTime.add(DateTime.utc_now(), -91)})
+
+    assert_receive {:a, {:editing, _, {:presence, [%{name: "Ada"}]}}}, 1_000
+  end
+
+  test "while another instance has clients, its writes to the draft reach this one", ctx do
+    {_pid, _a, _snap} = join_as(ctx.session, ctx.ada, :a)
+    remote_row(ctx)
+    assert_receive {:a, {:editing, _, {:presence, [_, _]}}}, 1_000
+
+    write_from_other_instance(ctx, "renamed elsewhere")
+
+    assert_receive {:a, {:editing, _, {:resync, snapshot}}}, 1_000
+    assert snapshot.document["name"] == "renamed elsewhere"
+    assert %{"type" => "resynced"} = List.last(snapshot.activity)
+  end
+
+  test "without clients of another instance nothing polls the draft", ctx do
+    {_pid, _a, _snap} = join_as(ctx.session, ctx.ada, :a)
+    write_from_other_instance(ctx, "renamed elsewhere")
+    refute_receive {:a, {:editing, _, {:resync, _}}}, 300
+  end
+
+  # What another instance's session does: apply an operation and write it
+  # to the draft row with the compare-and-set.
+  defp write_from_other_instance(ctx, name) do
+    draft = draft(ctx)
+
+    {:ok, document, _op} =
+      Document.apply(draft.document, %{"type" => "set_meta", "field" => "name", "value" => name})
+
+    draft
+    |> Ash.Changeset.for_update(:apply_op, %{
+      base_rev: draft.rev,
+      document: document,
+      entry: %{"type" => "set_meta", "by" => "Rita", "field" => "name", "rev" => draft.rev + 1},
+      last_editor: "Rita"
+    })
+    |> Ash.update!(system(ctx))
+  end
+
+  test "the poll stops once the other instance's clients are gone", ctx do
+    {_pid, _a, _snap} = join_as(ctx.session, ctx.ada, :a)
+    remote_row(ctx)
+    assert_receive {:a, {:editing, _, {:presence, [_, _]}}}, 1_000
+    remote_row(ctx, %{last_seen: DateTime.add(DateTime.utc_now(), -91)})
+    assert_receive {:a, {:editing, _, {:presence, [_]}}}, 1_000
+
+    write_from_other_instance(ctx, "later")
+    refute_receive {:a, {:editing, _, {:resync, _}}}, 300
+    assert %Draft{} = draft(ctx)
+  end
+end

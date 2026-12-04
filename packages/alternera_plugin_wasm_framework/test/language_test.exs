@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.PluginWasmFramework.LanguageTest do
+defmodule Alternera.PluginWasmFramework.LanguageTest do
   @moduledoc """
   The language step over the test guest: what the kit's scenarios that
   need a program check, done with the guest's fixed behaviours (`env`
@@ -6,10 +6,10 @@ defmodule AlterneraProxy.PluginWasmFramework.LanguageTest do
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Plugin.Provisional.Store
-  alias AlterneraProxy.Plugin.Test, as: PluginTest
-  alias AlterneraProxy.PluginWasmFramework.Language
-  alias AlterneraProxy.PluginWasmFramework.TestLanguage
+  alias Alternera.Plugin.Provisional.Store
+  alias Alternera.Plugin.Test, as: PluginTest
+  alias Alternera.PluginWasmFramework.Language
+  alias Alternera.PluginWasmFramework.TestLanguage
 
   @tenant "language-test"
   @got %{"in" => "vars", "name" => "got"}
@@ -194,8 +194,8 @@ defmodule AlterneraProxy.PluginWasmFramework.LanguageTest do
     end
 
     test "a body file that cannot be read is no body to the script" do
-      state = AlterneraProxy.PluginWasmFramework.HostCalls.new(bodies: %{request: {:file, "/nonexistent/alternera-body", 10}, response: nil})
-      assert {:none, _state} = AlterneraProxy.PluginWasmFramework.HostCalls.body(:request, 0, 4, state)
+      state = Alternera.PluginWasmFramework.HostCalls.new(bodies: %{request: {:file, "/nonexistent/alternera-body", 10}, response: nil})
+      assert {:none, _state} = Alternera.PluginWasmFramework.HostCalls.body(:request, 0, 4, state)
     end
 
     test "log lines past the cap are dropped" do

@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.HTTP2InboundTest do
+defmodule Alternera.SystemTest.HTTP2InboundTest do
   @moduledoc """
   System tests for inbound HTTP/2 protocol support.
   Tests HTTP/2 client connections to the proxy (client -> proxy).
@@ -23,10 +23,10 @@ defmodule AlterneraProxy.SystemTest.HTTP2InboundTest do
   # Forward-proxy destination — honors PROXY_HOST for non-loopback targets (027)
   @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.Proxy.HttpExchange
-  alias AlterneraProxy.SystemTest.SystemTestHelper
-  alias AlterneraProxy.SystemTest.TestIdentity
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.Proxy.HttpExchange
+  alias Alternera.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.TestIdentity
 
   setup_all do
     # Start the resource tracker

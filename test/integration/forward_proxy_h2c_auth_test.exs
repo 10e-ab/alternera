@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.ForwardProxyH2cAuthTest do
+defmodule Alternera.Integration.ForwardProxyH2cAuthTest do
   @moduledoc """
   Authentication of h2c prior-knowledge connections on the PLAIN forward
   port.
@@ -18,19 +18,19 @@ defmodule AlterneraProxy.Integration.ForwardProxyH2cAuthTest do
 
   # async: false — starts the forward listener (its bound port is a global
   # :persistent_term) and drives the global AuthRateLimiter and ConnectionAdmission ETS.
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
   import Bitwise
-  import AlterneraProxy.SecureIngressTestHelpers
-  import AlterneraProxy.TestHelpers
+  import Alternera.SecureIngressTestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.Proxy.AuthRateLimiter
-  alias AlterneraProxy.Proxy.ConnectionAdmission
-  alias AlterneraProxy.Proxy.Streaming.H2AlpnCache
-  alias AlterneraProxy.Proxy.Streaming.H2HpackCodecPair
-  alias AlterneraProxy.Testing.Test
-  alias AlterneraProxy.Testing.TestMatcher
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.Proxy.AuthRateLimiter
+  alias Alternera.Proxy.ConnectionAdmission
+  alias Alternera.Proxy.Streaming.H2AlpnCache
+  alias Alternera.Proxy.Streaming.H2HpackCodecPair
+  alias Alternera.Testing.Test
+  alias Alternera.Testing.TestMatcher
 
   @moduletag :integration
   @moduletag :use_traffic_repo
@@ -128,7 +128,7 @@ defmodule AlterneraProxy.Integration.ForwardProxyH2cAuthTest do
 
     send_h2_request!(sock, ctx.origin.port, nil,
       path: "/mocked",
-      extra: [{"alternera-proxy-test-id", "update-me"}, {"alternera-proxy-test-update", "mock"}]
+      extra: [{"alternera-test-id", "update-me"}, {"alternera-test-update", "mock"}]
     )
 
     assert recv_h2_status(sock) == {:ok, "200"}
@@ -272,7 +272,7 @@ defmodule AlterneraProxy.Integration.ForwardProxyH2cAuthTest do
 
   defp exchange_auth_rows(tenant_id) do
     {:ok, %{rows: rows}} =
-      AlterneraProxy.TrafficRepo.query(
+      Alternera.TrafficRepo.query(
         "SELECT proxy_user_id, auth_method FROM http_exchanges WHERE tenant_id = $1",
         [Ecto.UUID.dump!(tenant_id)]
       )

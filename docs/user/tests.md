@@ -320,12 +320,12 @@ Spy** is. The editor opens pre-filled:
 - **Host** — the request's host as an exact match. A port that is not
   the scheme's default becomes a **Port** condition (the **Host** field
   never holds a port). A test that the proxy creates from an
-  `ALTERNERA-PROXY-TEST-CREATE` header gets the same.
+  `ALTERNERA-TEST-CREATE` header gets the same.
 - **Conditions** — the request method, a **Path Pattern** holding the
   path and its query string under **Equals without query params** (pick
   **Equals with query params** to match the query string too), an
-  `ALTERNERA-PROXY-TEST-ID` header and every other `alternera-proxy-*`
-  header the request carried, except `alternera-proxy-depth` and the
+  `ALTERNERA-TEST-ID` header and every other `alternera-*`
+  header the request carried, except `alternera-depth` and the
   creation instructions listed under
   [Creating tests with headers](#creating-tests-with-headers). If the
   recorded request already had a test-id header its value is adopted, so
@@ -334,7 +334,7 @@ Spy** is. The editor opens pre-filled:
 - **Name** and **Description** — `METHOD url-without-query` and
   "Created from exchange <id>".
 - **Labels** — `host`, `path` (without the query string), `method`,
-  `test-seq` when the request carried `ALTERNERA-PROXY-TEST-SEQ`, and
+  `test-seq` when the request carried `ALTERNERA-TEST-SEQ`, and
   `test-id` when the id was adopted.
 - **Response** — for a mock, the recorded status, headers and body as
   they were before the [pipelines'](pipelines.md) response steps, which
@@ -347,7 +347,7 @@ Spy** is. The editor opens pre-filled:
 
 ### Making the mock answer ordinary traffic
 
-When the recorded request had no `ALTERNERA-PROXY-TEST-ID` header, the
+When the recorded request had no `ALTERNERA-TEST-ID` header, the
 pre-filled conditions include that header with a generated id. Every
 enabled condition must hold, and no ordinary client sends that id, so
 the mock as created answers only a client that adds the header. To mock
@@ -380,7 +380,7 @@ saves the test and shows its message in a notice.
 On the [**Mocks & Spies**](app:/tests?tests_tab=mocks_spies) tab **New**
 opens a menu with [**New Mock**](app:/tests/new) and **New Spy**. For a
 mock the [editor](#the-test-editor) opens with one match condition, an
-`ALTERNERA-PROXY-TEST-ID` header equal to a fresh UUID; a spy opens with
+`ALTERNERA-TEST-ID` header equal to a fresh UUID; a spy opens with
 none, and a test without conditions never matches. Add the conditions
 the test should match on — a **Method** and a **Path Pattern** at least
 — and then remove the header condition, or keep it and have the client
@@ -399,7 +399,7 @@ usual, then turns the recorded exchange into a test. Point a test suite
 or a crawl at the proxy once and it writes the mocks for everything it
 touched.
 
-Every control header needs `ALTERNERA-PROXY-TEST-ID` alongside it — that
+Every control header needs `ALTERNERA-TEST-ID` alongside it — that
 id names the test being written, becomes a header condition on it, and
 later selects it. Without the id the control headers are ignored. They
 act only for a [proxy user](members-and-proxy-users.md#creating-a-proxy-user)
@@ -408,15 +408,15 @@ the proxy user is created or edited). From any other proxy user, and on a
 [reverse proxy](reverse-proxy.md) site, whose clients are not the
 tenant's proxy users, a request carrying them is forwarded and recorded
 like any other, a mock that matches it answers it, and no test is
-created, updated or deleted. `ALTERNERA-PROXY-TEST-ID` on its own selects
+created, updated or deleted. `ALTERNERA-TEST-ID` on its own selects
 a test for every client. The three actions are also switched per tenant
 under [Testing](tenant-settings.md#testing), all three on by default:
 
 | Header | Value | What happens |
 |---|---|---|
-| `ALTERNERA-PROXY-TEST-CREATE` | `true`, `1`, `mock`, `spy`, `pipeline`, or a comma list of the three | Creates one test from the exchange (`true` means `mock`; with `mock,spy` the `-MOCK-URL`, `-SPY-URL` and `-SPY-SEQ` headers decide which, defaulting to a mock). `pipeline` saves a [pipeline test](pipeline-tests.md#from-live-traffic) as well |
-| `ALTERNERA-PROXY-TEST-UPDATE` | same | Re-baselines the existing test from the exchange |
-| `ALTERNERA-PROXY-TEST-DELETE` | same | Deletes every test bound to the id, of the named types — `true` deletes only mocks |
+| `ALTERNERA-TEST-CREATE` | `true`, `1`, `mock`, `spy`, `pipeline`, or a comma list of the three | Creates one test from the exchange (`true` means `mock`; with `mock,spy` the `-MOCK-URL`, `-SPY-URL` and `-SPY-SEQ` headers decide which, defaulting to a mock). `pipeline` saves a [pipeline test](pipeline-tests.md#from-live-traffic) as well |
+| `ALTERNERA-TEST-UPDATE` | same | Re-baselines the existing test from the exchange |
+| `ALTERNERA-TEST-DELETE` | same | Deletes every test bound to the id, of the named types — `true` deletes only mocks |
 
 Values are matched case-insensitively except the `true` shortcut, which
 must be `true`, `TRUE` or `1`. When a request carries more than one
@@ -442,19 +442,19 @@ These narrow what a session records:
 
 | Header | Effect |
 |---|---|
-| `ALTERNERA-PROXY-TEST-CREATE-INCLUDE-URL` | Regex; create only for URLs it matches anywhere |
-| `ALTERNERA-PROXY-TEST-CREATE-EXCLUDE-URL` | Regex; skip matching URLs — wins over include |
-| `ALTERNERA-PROXY-TEST-CREATE-MAX-DEPTH` | Skip calls whose `ALTERNERA-PROXY-TEST-SEQ` has more dot-separated parts than this (no seq is depth 0, `22` is 1, `22.1` is 2); an unparseable value skips creation |
-| `ALTERNERA-PROXY-TEST-MOCK-URL` / `-SPY-URL` | Regexes deciding, per URL, which of the two a `mock,spy` request creates. A mock match wins; a spy needs every spy filter present to hold |
-| `ALTERNERA-PROXY-TEST-SPY-SEQ` | Comma-separated `ALTERNERA-PROXY-TEST-SEQ` values whose calls become spies, compared exactly; `null` or an empty entry matches the entry request |
-| `ALTERNERA-PROXY-TEST-DELAY` | `real` (or `auto`) to mirror the upstream's response time, or milliseconds with no upper bound. Absent on an UPDATE it resets the delay to 0 |
-| `ALTERNERA-PROXY-TEST-LABELS` | Comma-separated `key:value` labels (a bare word is `word:true`; keys are lowercased). Any other `ALTERNERA-PROXY-*` header becomes a label too, its prefix stripped, except `ALTERNERA-PROXY-DEPTH`, the proxy's own; at most twenty labels are kept |
-| `ALTERNERA-PROXY-TEST-ASSERT-REQUEST-BODY` | `off`, `presence` or `auto` (alias `equals`), the default: how much of the request body the generated assertion pins — nothing, presence only, or the exact bytes with JSON normalization when the body is JSON |
-| `ALTERNERA-PROXY-TEST-ASSERT-REQUEST-BODY-SKIP` | `mock`, `spy` or `mock,spy`: leave the request-body assertion off for those types |
+| `ALTERNERA-TEST-CREATE-INCLUDE-URL` | Regex; create only for URLs it matches anywhere |
+| `ALTERNERA-TEST-CREATE-EXCLUDE-URL` | Regex; skip matching URLs — wins over include |
+| `ALTERNERA-TEST-CREATE-MAX-DEPTH` | Skip calls whose `ALTERNERA-TEST-SEQ` has more dot-separated parts than this (no seq is depth 0, `22` is 1, `22.1` is 2); an unparseable value skips creation |
+| `ALTERNERA-TEST-MOCK-URL` / `-SPY-URL` | Regexes deciding, per URL, which of the two a `mock,spy` request creates. A mock match wins; a spy needs every spy filter present to hold |
+| `ALTERNERA-TEST-SPY-SEQ` | Comma-separated `ALTERNERA-TEST-SEQ` values whose calls become spies, compared exactly; `null` or an empty entry matches the entry request |
+| `ALTERNERA-TEST-DELAY` | `real` (or `auto`) to mirror the upstream's response time, or milliseconds with no upper bound. Absent on an UPDATE it resets the delay to 0 |
+| `ALTERNERA-TEST-LABELS` | Comma-separated `key:value` labels (a bare word is `word:true`; keys are lowercased). Any other `ALTERNERA-*` header becomes a label too, its prefix stripped, except `ALTERNERA-DEPTH`, the proxy's own; at most twenty labels are kept |
+| `ALTERNERA-TEST-ASSERT-REQUEST-BODY` | `off`, `presence` or `auto` (alias `equals`), the default: how much of the request body the generated assertion pins — nothing, presence only, or the exact bytes with JSON normalization when the body is JSON |
+| `ALTERNERA-TEST-ASSERT-REQUEST-BODY-SKIP` | `mock`, `spy` or `mock,spy`: leave the request-body assertion off for those types |
 
-`ALTERNERA-PROXY-TEST-SEQ` itself is not an instruction, but it becomes
+`ALTERNERA-TEST-SEQ` itself is not an instruction, but it becomes
 a header condition and the `test-seq` label on the created test.
-`ALTERNERA-PROXY-TEST-COUNT-EXCLUDE-PATH` is addressed to an
+`ALTERNERA-TEST-COUNT-EXCLUDE-PATH` is addressed to an
 instrumented client, not to the proxy, which only keeps it from becoming
 a label or a condition.
 
@@ -463,15 +463,15 @@ reuses an id:
 
 ```bash
 curl -x http://localhost:8888 \
-  -H "ALTERNERA-PROXY-TEST-ID: get-user-123" \
-  -H "ALTERNERA-PROXY-TEST-CREATE: mock" \
-  -H "ALTERNERA-PROXY-TEST-LABELS: service:users,env:staging" \
+  -H "ALTERNERA-TEST-ID: get-user-123" \
+  -H "ALTERNERA-TEST-CREATE: mock" \
+  -H "ALTERNERA-TEST-LABELS: service:users,env:staging" \
   https://api.example.com/users/123
 
 curl -x http://localhost:8888 \
-  -H "ALTERNERA-PROXY-TEST-ID: user-flow" \
-  -H "ALTERNERA-PROXY-TEST-SEQ: 1" \
-  -H "ALTERNERA-PROXY-TEST-CREATE: mock" \
+  -H "ALTERNERA-TEST-ID: user-flow" \
+  -H "ALTERNERA-TEST-SEQ: 1" \
+  -H "ALTERNERA-TEST-CREATE: mock" \
   https://api.example.com/users
 ```
 
@@ -502,10 +502,10 @@ gains the generated one on the next UPDATE that does not say `off`.
 
 When a spy runs, the proxy adds its verdict to the response, so a suite
 can assert without reading the dashboard:
-`alternera-proxy-test-executed: true`, `-type: spy`, `-id` (the test's
+`alternera-test-executed: true`, `-type: spy`, `-id` (the test's
 own id, not the value the client sent), `-result: success | failure`,
 `-seq` if the request carried one, and `-failure-reason` on a failure.
-A mock adds `Alternera-Proxy-Test-Executed`, `-Id`, `-Type`, `-Name`,
+A mock adds `Alternera-Test-Executed`, `-Id`, `-Type`, `-Name`,
 `-Executed-At`, `-Seq` when the request carried one, `-Delay-Ms` when a
 delay is configured, `-Queue-Ms` and `-Over-Limit` when its
 [concurrency limit](mocks.md#limiting-concurrent-requests) held the
@@ -517,7 +517,7 @@ response, the mock's first: `-Id` and `-Type` then appear twice, once
 for each test.
 
 When the upstream is itself instrumented and answers with an
-`Alternera-Proxy-Test-Report` header summarising its own outbound calls,
+`Alternera-Test-Report` header summarising its own outbound calls,
 the proxy adds the spy verdict for the request you sent to that report —
 as call `0`, `spy:success` or `spy:failure`, counted in the summary — so
 a suite that reads only the report still sees a failing entry spy. A
@@ -530,17 +530,17 @@ response without the header is left alone.
    are on on the tenant's
    [**Auto-mock and staleness**](app:/tenants/{tenant}?tenants_tab=automock)
    page ([Testing](tenant-settings.md#testing); they are by default).
-2. Have the suite send `ALTERNERA-PROXY-TEST-ID: <a stable id per call>`
-   and `ALTERNERA-PROXY-TEST-CREATE: mock` on every request it makes
+2. Have the suite send `ALTERNERA-TEST-ID: <a stable id per call>`
+   and `ALTERNERA-TEST-CREATE: mock` on every request it makes
    through the proxy, and run it once against the real upstreams.
 3. Open the [**Mocks & Spies**](app:/tests?tests_tab=mocks_spies) tab:
    there is one mock per id, labelled with `test-id`, `host` and
    `method`.
-4. Run the suite again with only the `ALTERNERA-PROXY-TEST-ID` header.
+4. Run the suite again with only the `ALTERNERA-TEST-ID` header.
    Each call is now answered by its mock, and the response carries
-   `Alternera-Proxy-Test-Executed: true`.
+   `Alternera-Test-Executed: true`.
 5. To refresh the recordings later, run once with
-   `ALTERNERA-PROXY-TEST-UPDATE: mock`.
+   `ALTERNERA-TEST-UPDATE: mock`.
 6. With `compiled_tests`, **Compile Mocks** and **Activate** the version
    for a large suite ([compiling a version](mocks.md#compiling-a-version));
    recompile after step 5.
@@ -604,7 +604,7 @@ The left column of **Parallel** holds the identity and matching fields:
 
 | Field                  | Notes                                                                                   |
 |------------------------|-----------------------------------------------------------------------------------------|
-| **Test ID**            | The saved test's own id, read-only with a copy button. The value clients send in `ALTERNERA-PROXY-TEST-ID` is a header condition, not this field |
+| **Test ID**            | The saved test's own id, read-only with a copy button. The value clients send in `ALTERNERA-TEST-ID` is a header condition, not this field |
 | **Connected Exchange**    | Paste an exchange id and **Update** to relink; **Clear** (with a confirmation) detaches. An id that is not an exchange id, or not recorded for the tenant, is refused with a message. **Show** opens the linked exchange as a [Workbench](getting-started.md#the-workbench) tab |
 | **Environment**        | Which environment's variables substitute `{{NAME}}` placeholders; **(Global variables only)** uses none. An environment variable wins over a global one of the same key. Gated by `variables` |
 | **Name**, **Description** | Free text; the name is what executions and exports show                              |
@@ -716,7 +716,7 @@ handled as described under
 refuses the save, and so does a reserved one: `content-length`,
 `transfer-encoding`, `date`, `connection`, `keep-alive`, `host`,
 `upgrade`, `te`, `trailer`, `proxy-connection`, `proxy-authenticate`,
-`proxy-authorization` and anything starting `alternera-proxy-`. Those
+`proxy-authorization` and anything starting `alternera-`. Those
 are dropped when a mock is created from an exchange, as are redacted
 values, the tenant's `strip_mock_response_headers` list and a
 `content-encoding` for a body the recorder decompressed.

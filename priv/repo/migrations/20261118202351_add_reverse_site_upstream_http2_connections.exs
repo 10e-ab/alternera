@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddReverseSiteUpstreamHttp2Connections do
+defmodule Alternera.Repo.Migrations.AddReverseSiteUpstreamHttp2Connections do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

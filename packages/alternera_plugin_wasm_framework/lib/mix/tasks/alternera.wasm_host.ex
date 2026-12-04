@@ -27,7 +27,7 @@ defmodule Mix.Tasks.Alternera.WasmHost do
 
   use Mix.Task
 
-  alias AlterneraProxy.PluginWasmFramework.Runtime.Port.Binary
+  alias Alternera.PluginWasmFramework.Runtime.Port.Binary
 
   @root Path.expand("../../..", __DIR__)
 

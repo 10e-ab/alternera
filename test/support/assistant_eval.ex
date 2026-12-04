@@ -1,11 +1,11 @@
-defmodule AlterneraProxy.AssistantEval do
+defmodule Alternera.AssistantEval do
   @moduledoc """
   The assistant eval (`mix assistant.eval`, research in
   `docs/LOCAL_AI_ASSISTANT_RESEARCH.md`): realistic tasks given to a real
   model through the assistant as a user meets it, each judged by a
   deterministic check of what the tenant holds afterwards.
 
-  A task (`AlterneraProxy.AssistantEval.Tasks`) runs in a test of its own
+  A task (`Alternera.AssistantEval.Tasks`) runs in a test of its own
   (`test/assistant_eval/assistant_eval_test.exs`, tag `:assistant_eval`,
   excluded by default), on an empty tenant of its own:
 
@@ -29,30 +29,30 @@ defmodule AlterneraProxy.AssistantEval do
   """
 
   # Test support reaches across the boundaries, so it is a boundary of its
-  # own that is not checked (see `AlterneraProxy.MaskingFixtures`).
+  # own that is not checked (see `Alternera.MaskingFixtures`).
   use Boundary, top_level?: true, check: [in: false, out: false]
 
   import ExUnit.Callbacks, only: [on_exit: 1, start_supervised: 1]
 
   require Logger
 
-  alias AlterneraProxy.Assistant.ContextOverrides
-  alias AlterneraProxy.Assistant.Conversation
-  alias AlterneraProxy.Assistant.Conversations
-  alias AlterneraProxy.Assistant.ConversationServer
-  alias AlterneraProxy.Assistant.Message
-  alias AlterneraProxy.Assistant.PageContext
-  alias AlterneraProxy.Assistant.Paths
-  alias AlterneraProxy.Assistant.Permissions
-  alias AlterneraProxy.Assistant.TenantConfig
-  alias AlterneraProxy.ExportImport.PipelineText
-  alias AlterneraProxy.ListFixtures
-  alias AlterneraProxy.Mcp.PipelinesTools
-  alias AlterneraProxy.Pipelines.Conventions
-  alias AlterneraProxy.Pipelines.Pipeline
-  alias AlterneraProxy.Pipelines.Preview
-  alias AlterneraProxy.SystemSettings
-  alias AlterneraProxy.TestHelpers
+  alias Alternera.Assistant.ContextOverrides
+  alias Alternera.Assistant.Conversation
+  alias Alternera.Assistant.Conversations
+  alias Alternera.Assistant.ConversationServer
+  alias Alternera.Assistant.Message
+  alias Alternera.Assistant.PageContext
+  alias Alternera.Assistant.Paths
+  alias Alternera.Assistant.Permissions
+  alias Alternera.Assistant.TenantConfig
+  alias Alternera.ExportImport.PipelineText
+  alias Alternera.ListFixtures
+  alias Alternera.Mcp.PipelinesTools
+  alias Alternera.Pipelines.Conventions
+  alias Alternera.Pipelines.Pipeline
+  alias Alternera.Pipelines.Preview
+  alias Alternera.SystemSettings
+  alias Alternera.TestHelpers
 
   @follow_up "Yes, go ahead and save it."
   @events [
@@ -102,7 +102,7 @@ defmodule AlterneraProxy.AssistantEval do
   def setup_environment(config) do
     {:ok, listener} =
       start_supervised(
-        {Bandit, plug: AlterneraProxyWeb.Endpoint, port: 0, ip: :loopback, startup_log: false}
+        {Bandit, plug: AlterneraWeb.Endpoint, port: 0, ip: :loopback, startup_log: false}
       )
 
     {:ok, {_ip, port}} = ThousandIsland.listener_info(listener)
@@ -118,7 +118,7 @@ defmodule AlterneraProxy.AssistantEval do
 
     put_env(
       :storage_paths,
-      Keyword.put(Application.get_env(:alternera_proxy, :storage_paths), :assistant_dir, dir)
+      Keyword.put(Application.get_env(:alternera, :storage_paths), :assistant_dir, dir)
     )
 
     on_exit(fn -> File.rm_rf(dir) end)
@@ -167,13 +167,13 @@ defmodule AlterneraProxy.AssistantEval do
   defp email, do: "eval-#{Ecto.UUID.generate()}@test.com"
 
   defp put_env(key, value) do
-    previous = Application.fetch_env(:alternera_proxy, key)
-    Application.put_env(:alternera_proxy, key, value)
+    previous = Application.fetch_env(:alternera, key)
+    Application.put_env(:alternera, key, value)
 
     on_exit(fn ->
       case previous do
-        {:ok, value} -> Application.put_env(:alternera_proxy, key, value)
-        :error -> Application.delete_env(:alternera_proxy, key)
+        {:ok, value} -> Application.put_env(:alternera, key, value)
+        :error -> Application.delete_env(:alternera, key)
       end
     end)
   end
@@ -265,13 +265,13 @@ defmodule AlterneraProxy.AssistantEval do
   defp put_size(_key, nil), do: fn -> :ok end
 
   defp put_size(key, bytes) do
-    previous = Application.fetch_env(:alternera_proxy, key)
-    Application.put_env(:alternera_proxy, key, bytes)
+    previous = Application.fetch_env(:alternera, key)
+    Application.put_env(:alternera, key, bytes)
 
     fn ->
       case previous do
-        {:ok, value} -> Application.put_env(:alternera_proxy, key, value)
-        :error -> Application.delete_env(:alternera_proxy, key)
+        {:ok, value} -> Application.put_env(:alternera, key, value)
+        :error -> Application.delete_env(:alternera, key)
       end
     end
   end
@@ -280,7 +280,7 @@ defmodule AlterneraProxy.AssistantEval do
     {:ok, conversation} =
       Conversation.start(%{tenant_id: ctx.tenant.id, backend: config.backend}, actor: ctx.admin)
 
-    Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, ConversationServer.topic(conversation.id))
+    Phoenix.PubSub.subscribe(Alternera.PubSub, ConversationServer.topic(conversation.id))
 
     api_config =
       %{model: config.model, effort: config.effort, tools: config.tools}
@@ -295,7 +295,7 @@ defmodule AlterneraProxy.AssistantEval do
       if Process.alive?(server),
         do:
           DynamicSupervisor.terminate_child(
-            AlterneraProxy.Assistant.ConversationSupervisor,
+            Alternera.Assistant.ConversationSupervisor,
             server
           )
     end)
@@ -386,7 +386,7 @@ defmodule AlterneraProxy.AssistantEval do
 
     :telemetry.attach_many(
       handler,
-      Enum.map(@events, &[:alternera_proxy, :assistant | &1]),
+      Enum.map(@events, &[:alternera, :assistant | &1]),
       fn event, measurements, %{conversation_id: id} = metadata, _config ->
         if id == conversation_id,
           do: send(pid, {:eval_event, Enum.drop(event, 2), measurements, metadata})

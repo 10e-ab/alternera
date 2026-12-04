@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.SystemTest.ProtocolAssertion do
+defmodule Alternera.SystemTest.ProtocolAssertion do
   @moduledoc """
   Protocol-specific assertion helpers for system tests.
 
@@ -8,7 +8,7 @@ defmodule AlterneraProxy.SystemTest.ProtocolAssertion do
   ## Usage
 
   ```elixir
-  use AlterneraProxy.SystemTest.ProtocolAssertion
+  use Alternera.SystemTest.ProtocolAssertion
 
   # Assert exchange used specific protocol
   assert_protocol_used(exchange, "HTTP/2")

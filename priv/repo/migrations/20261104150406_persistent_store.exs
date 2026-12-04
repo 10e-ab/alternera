@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.PersistentStore do
+defmodule Alternera.Repo.Migrations.PersistentStore do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

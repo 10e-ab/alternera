@@ -6,7 +6,7 @@ defmodule MyScript.Plugin do
   `call` runs a pipeline.
   """
 
-  use AlterneraProxy.Plugin,
+  use Alternera.Plugin,
     sdk: 1,
     id: "my_script",
     name: "My Script",
@@ -14,16 +14,16 @@ defmodule MyScript.Plugin do
     directional: true,
     feature: nil
 
-  @behaviour AlterneraProxy.Plugin.Provisional.Analysis
+  @behaviour Alternera.Plugin.Provisional.Analysis
 
   require Logger
 
-  alias AlterneraProxy.Plugin.Inputs
-  alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugin.Provisional.Calls
-  alias AlterneraProxy.Plugin.Provisional.Store
+  alias Alternera.Plugin.Inputs
+  alias Alternera.Plugin.Location
+  alias Alternera.Plugin.Provisional.Calls
+  alias Alternera.Plugin.Provisional.Store
 
-  @impl AlterneraProxy.Plugin
+  @impl Alternera.Plugin
   def init(%{"direction" => direction} = settings) when direction in ["request", "response"] do
     case :my_script_core.parse(Map.get(settings, "source", "")) do
       {:ok, ops} -> {:ok, %{direction: String.to_existing_atom(direction), ops: ops}}
@@ -33,18 +33,18 @@ defmodule MyScript.Plugin do
 
   def init(_settings), do: {:error, ["direction must be request or response"]}
 
-  @impl AlterneraProxy.Plugin
+  @impl Alternera.Plugin
   def side_effect?, do: true
 
   # The script reads and writes its side's own body: the signature says so,
   # which puts the step in that side's body phase.
-  @impl AlterneraProxy.Plugin
+  @impl Alternera.Plugin
   def signature(_settings, derived) do
     own = %{location: own_body(derived.direction), at: []}
     %{derived | reads: derived.reads ++ [own], writes: derived.writes ++ [own]}
   end
 
-  @impl AlterneraProxy.Plugin
+  @impl Alternera.Plugin
   def call(inputs, opts, context) do
     case Inputs.read(inputs, own_body(opts.direction)) do
       {:ok, body} when is_binary(body) ->
@@ -59,10 +59,10 @@ defmodule MyScript.Plugin do
     end
   end
 
-  @impl AlterneraProxy.Plugin
+  @impl Alternera.Plugin
   def editor, do: MyScript.Editor
 
-  @impl AlterneraProxy.Plugin
+  @impl Alternera.Plugin
   def describe(settings) do
     case ops(settings) do
       [] -> "Runs nothing"
@@ -71,15 +71,15 @@ defmodule MyScript.Plugin do
     end
   end
 
-  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  @impl Alternera.Plugin.Provisional.Analysis
   def step_reads(%{"direction" => "request"}), do: %{fields: ["req.body"], unknown: false}
   def step_reads(%{"direction" => "response"}), do: %{fields: ["res.body"], unknown: false}
   def step_reads(_settings), do: nil
 
-  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  @impl Alternera.Plugin.Provisional.Analysis
   def pipelines_called(settings), do: settings |> ops() |> :my_script_core.pipelines()
 
-  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  @impl Alternera.Plugin.Provisional.Analysis
   def stores(settings), do: {[], settings |> ops() |> :my_script_core.stores()}
 
   defp ops(settings) do

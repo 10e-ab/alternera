@@ -7,10 +7,10 @@ the proxy.
 The step names one of the tenant's API definitions; its `api_definition`
 settings field is marked `api_definition: :document`, so the proxy hands
 `init/1` the definition's whole document when the pipeline is prepared
-(`AlterneraProxy.Plugin.schema_field`), and the step answers the request
+(`Alternera.Plugin.schema_field`), and the step answers the request
 with it as JSON or YAML.
 
-The step editor is `AlterneraProxy.Plugins.ServeApi.Editor`, a
+The step editor is `Alternera.Plugins.ServeApi.Editor`, a
 LiveComponent on `alternera_plugin_editor`, and `editor/0` returns it. It
 picks from the editor's `api_definitions`. The behavioural tests run the
 step through the pipelines, so they stay in the proxy's `test/` tree;

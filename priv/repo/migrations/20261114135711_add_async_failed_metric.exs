@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddAsyncFailedMetric do
+defmodule Alternera.Repo.Migrations.AddAsyncFailedMetric do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

@@ -1,10 +1,10 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.StreamingHttpsTlsFailureTest do
+defmodule Alternera.SystemTest.StreamingHttpsTlsFailureTest do
   @moduledoc """
   T051 / FR-019b: when the upstream presents a certificate that the tenant's
   CA settings cannot verify, the byte-faithful HTTPS path MUST return an
@@ -29,8 +29,8 @@ defmodule AlterneraProxy.SystemTest.StreamingHttpsTlsFailureTest do
   @moduletag :system_test
   @moduletag :streaming
 
-  alias AlterneraProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.StreamingRawUpstreamHelper, as: BF
+  alias Alternera.SystemTest.SystemTestHelper
 
   setup_all do
     {proxy_running, _phoenix_running} = SystemTestHelper.verify_services_running()

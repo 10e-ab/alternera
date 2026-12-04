@@ -1,7 +1,7 @@
-defmodule AlterneraProxy.Repo.Migrations.BackfillTestHostPattern do
+defmodule Alternera.Repo.Migrations.BackfillTestHostPattern do
   @moduledoc """
   Fills the new `tests.host_pattern` column from each test's conditions,
-  by the rule `AlterneraProxy.Testing.TestHost.derived_pattern/1` states:
+  by the rule `Alternera.Testing.TestHost.derived_pattern/1` states:
   the first enabled `host` condition that names a host (`equals` an exact
   host, `wildcard` any tier but any-host, `regex` a `^` expression), else
   the host of the first enabled `url` condition with a literal operator
@@ -29,7 +29,7 @@ defmodule AlterneraProxy.Repo.Migrations.BackfillTestHostPattern do
 
   require Logger
 
-  alias AlterneraProxy.Testing.TestHost
+  alias Alternera.Testing.TestHost
 
   @chunk 500
 

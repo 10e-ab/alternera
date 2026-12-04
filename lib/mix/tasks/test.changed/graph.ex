@@ -20,7 +20,7 @@ defmodule Mix.Tasks.Test.Changed.Graph do
   `Router` is one hop from every LiveView and every ConnCase test.
   """
 
-  use Boundary, classify_to: AlterneraProxyWeb
+  use Boundary, classify_to: AlterneraWeb
 
   defstruct source_modules: %{}, external_source: %{}, dependents: %{}, tests: %{}
 

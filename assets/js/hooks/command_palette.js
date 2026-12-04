@@ -128,7 +128,7 @@ export function commandPaletteData() {
     items: null,
     _sectionsCache: null,
     _sectionsCacheQuery: null,
-    isMac: window.AlterneraProxy?.isMac,
+    isMac: window.Alternera?.isMac,
 
     init() {
       this.$watch("query", (newVal, oldVal) => {
@@ -1005,7 +1005,7 @@ export function commandPaletteData() {
 // palette). Registered as Alpine.data('paletteButton', paletteButtonData).
 export function paletteButtonData() {
   return {
-    isMac: window.AlterneraProxy?.isMac,
+    isMac: window.Alternera?.isMac,
 
     requestPalette() {
       this.$dispatch("palette:open");

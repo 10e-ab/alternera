@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddEmailChangeRequestedAtToUsers do
+defmodule Alternera.Repo.Migrations.AddEmailChangeRequestedAtToUsers do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

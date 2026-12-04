@@ -10,7 +10,7 @@
 // click's in every way. A key that ends an input-method composition only
 // ends it, as in `AssistantInput`.
 //
-// The platform is the browser's (`window.AlterneraProxy.isMac`, the command
+// The platform is the browser's (`window.Alternera.isMac`, the command
 // palette's), so the button's tooltip is written here, again after each
 // patch, which puts back the server's.
 
@@ -34,7 +34,7 @@ export const sendHint = (isMac) => (isMac ? "Send (⌘↵)" : "Send (Ctrl+↵)")
 
 export default {
   mounted() {
-    this.isMac = window.AlterneraProxy?.isMac === true;
+    this.isMac = window.Alternera?.isMac === true;
     this.scope = this.el.closest("[data-replay-scope]");
 
     this.onKeydown = (event) => {

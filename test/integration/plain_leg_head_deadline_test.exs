@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.PlainLegHeadDeadlineTest do
+defmodule Alternera.Integration.PlainLegHeadDeadlineTest do
   @moduledoc """
   The first request head of a plain connection to the forward door has one
   deadline, `initial_request_timeout_ms` from its first bytes (finding FWD-5
@@ -10,12 +10,12 @@ defmodule AlterneraProxy.Integration.PlainLegHeadDeadlineTest do
   the header count on the `CONNECT` path.
   """
 
-  # async: false — rewrites :alternera_proxy, :inbound and starts the forward
+  # async: false — rewrites :alternera, :inbound and starts the forward
   # listener under its registered name.
 
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  import AlterneraProxy.SecureIngressTestHelpers
+  import Alternera.SecureIngressTestHelpers
 
   @moduletag :integration
   @moduletag timeout: 60_000
@@ -24,15 +24,15 @@ defmodule AlterneraProxy.Integration.PlainLegHeadDeadlineTest do
   @gap_ms 200
 
   setup do
-    original = Application.get_env(:alternera_proxy, :inbound, [])
+    original = Application.get_env(:alternera, :inbound, [])
 
     Application.put_env(
-      :alternera_proxy,
+      :alternera,
       :inbound,
       Keyword.put(original, :initial_request_timeout_ms, @deadline_ms)
     )
 
-    on_exit(fn -> Application.put_env(:alternera_proxy, :inbound, original) end)
+    on_exit(fn -> Application.put_env(:alternera, :inbound, original) end)
 
     %{port: port} = start_forward_proxy!()
     {:ok, sock} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false], 5_000)

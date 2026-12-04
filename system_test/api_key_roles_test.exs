@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.ApiKeyRolesTest do
+defmodule Alternera.SystemTest.ApiKeyRolesTest do
   @moduledoc """
   System tests for API key role enforcement.
 
@@ -28,7 +28,7 @@ defmodule AlterneraProxy.SystemTest.ApiKeyRolesTest do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.SystemTestHelper
 
   @phoenix_port String.to_integer(System.get_env("PHOENIX_PORT", "4000"))
   @base_url "http://localhost:#{@phoenix_port}"

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddUpdateAvailableToTests do
+defmodule Alternera.Repo.Migrations.AddUpdateAvailableToTests do
   use Ecto.Migration
 
   def change do

@@ -1,12 +1,12 @@
-defmodule AlterneraProxyWeb.ExecutionsUrlParamsTest do
+defmodule AlterneraWeb.ExecutionsUrlParamsTest do
   @moduledoc """
   Tests that filter parameters for the Test Executions tab are preserved in
   the URL and restored on page reload, and that date validation works correctly.
   """
 
-  use AlterneraProxyWeb.ConnCase, async: true
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
-  import AlterneraProxy.TestHelpers
+  import Alternera.TestHelpers
 
   setup do
     tenant = create_tenant()

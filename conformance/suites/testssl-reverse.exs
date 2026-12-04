@@ -13,7 +13,7 @@
 # check a real one: it passes only if the listener serves the intermediate
 # it was given.
 #
-# Everything interesting lives in AlterneraProxy.Conformance.TestsslRunner
+# Everything interesting lives in Alternera.Conformance.TestsslRunner
 # (compiled, unit-tested), including the environment mapping — see
 # `TestsslRunner.opts_from_env/2`.
 #
@@ -36,7 +36,7 @@
 {:ok, _} = Application.ensure_all_started(:req)
 {:ok, _} = Application.ensure_all_started(:bandit)
 
-alias AlterneraProxy.Conformance.TestsslRunner
+alias Alternera.Conformance.TestsslRunner
 
 case TestsslRunner.opts_from_env(:reverse, log: &IO.puts/1) do
   {:ok, opts} ->

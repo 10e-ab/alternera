@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.DropDeprecatedMocksTable do
+defmodule Alternera.Repo.Migrations.DropDeprecatedMocksTable do
   use Ecto.Migration
 
   def up do

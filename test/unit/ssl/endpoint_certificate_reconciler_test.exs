@@ -1,6 +1,6 @@
-defmodule AlterneraProxy.SSL.EndpointCertificateReconcilerTest do
+defmodule Alternera.SSL.EndpointCertificateReconcilerTest do
   @moduledoc """
-  `AlterneraProxy.SSL.EndpointCertificateReconciler` — the per-node process
+  `Alternera.SSL.EndpointCertificateReconciler` — the per-node process
   that brings a node's endpoint certificate files back in line with the
   active row after another node rotated it.
 
@@ -8,10 +8,10 @@ defmodule AlterneraProxy.SSL.EndpointCertificateReconcilerTest do
   storage dir is process-scoped, so the test process plays the node that
   rotates and the reconciler process the node that has to catch up.
   """
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
 
-  alias AlterneraProxy.SSL.EndpointCertificateProvisioner, as: Provisioner
-  alias AlterneraProxy.SSL.EndpointCertificateReconciler, as: Reconciler
+  alias Alternera.SSL.EndpointCertificateProvisioner, as: Provisioner
+  alias Alternera.SSL.EndpointCertificateReconciler, as: Reconciler
   alias Ecto.Adapters.SQL.Sandbox
 
   setup do
@@ -33,7 +33,7 @@ defmodule AlterneraProxy.SSL.EndpointCertificateReconcilerTest do
         {Reconciler, name: nil, enabled: true, interval_ms: 20, storage_dir: storage_dir}
       )
 
-    Sandbox.allow(AlterneraProxy.Repo, self(), pid)
+    Sandbox.allow(Alternera.Repo, self(), pid)
     pid
   end
 

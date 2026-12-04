@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Mcp.ProxyClientCertificateToolsTest do
+defmodule Alternera.Mcp.ProxyClientCertificateToolsTest do
   @moduledoc """
   T004 — MCP contract test for the five proxy client certificate tools
   (specs/029-secure-forward-proxy/contracts/proxy_client_certificates_api.md):
@@ -16,23 +16,23 @@ defmodule AlterneraProxy.Mcp.ProxyClientCertificateToolsTest do
   (Phase 3.5b amendment — formerly `require_credentials_with_cert`).
 
   MCP tools are plain Ash generic actions authorized by
-  `AlterneraProxy.Checks.ApiKeyRole` (actor-metadata role check), so a
+  `Alternera.Checks.ApiKeyRole` (actor-metadata role check), so a
   lightweight plain-map actor is sufficient — same approach as
-  `AlterneraProxy.Mcp.ClientCertificateToolsTest` (028). Reads allow
+  `Alternera.Mcp.ClientCertificateToolsTest` (028). Reads allow
   tenant_admin/test_admin/log_viewer; writes are tenant_admin only.
 
   Written TDD-first (RED): fails until the 029 implementation adds
   `SSL.ProxyClientCertificate` and the actions to
-  `AlterneraProxy.Mcp.CertificateTools`.
+  `Alternera.Mcp.CertificateTools`.
   """
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
 
-  alias AlterneraProxy.Accounts.ProxyUser
-  alias AlterneraProxy.Licensing
-  alias AlterneraProxy.Mcp.AdminTools
-  alias AlterneraProxy.Mcp.CertificateTools
-  alias AlterneraProxy.Test.MtlsFixtures
-  alias AlterneraProxy.TestHelpers
+  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Licensing
+  alias Alternera.Mcp.AdminTools
+  alias Alternera.Mcp.CertificateTools
+  alias Alternera.Test.MtlsFixtures
+  alias Alternera.TestHelpers
 
   # Contract "Response resource fields" — mirrored by the MCP formatter.
   @formatted_fields [
@@ -53,7 +53,7 @@ defmodule AlterneraProxy.Mcp.ProxyClientCertificateToolsTest do
   setup do
     # Writes are gated on the :secure_ingress license feature. The override is
     # scoped to this test process (and anything it spawns), so async stays safe.
-    global = Application.get_env(:alternera_proxy, :features, %{})
+    global = Application.get_env(:alternera, :features, %{})
     Licensing.put_test_override(:features, Map.put(global, :secure_ingress, true))
 
     fx = MtlsFixtures.fixtures()
@@ -205,7 +205,7 @@ defmodule AlterneraProxy.Mcp.ProxyClientCertificateToolsTest do
         run(:create_proxy_client_cert, valid_args(fx, proxy_user, %{}), tenant, :tenant_admin)
 
       # Now revoke the license for the rest of the test.
-      global = Application.get_env(:alternera_proxy, :features, %{})
+      global = Application.get_env(:alternera, :features, %{})
       Licensing.put_test_override(:features, Map.put(global, :secure_ingress, false))
 
       {:ok, cert: cert}
@@ -455,7 +455,7 @@ defmodule AlterneraProxy.Mcp.ProxyClientCertificateToolsTest do
       tenant: tenant
     } do
       ip_user =
-        AlterneraProxy.TestHelpers.create_proxy_user(tenant, %{
+        Alternera.TestHelpers.create_proxy_user(tenant, %{
           auth_methods: [:ip],
           auth_match: :any
         })

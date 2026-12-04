@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.RenameSavedSearchPipelineFields do
+defmodule Alternera.Repo.Migrations.RenameSavedSearchPipelineFields do
   @moduledoc """
   Renames the search fields of the routing-rules era in saved searches.
 

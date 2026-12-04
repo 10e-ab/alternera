@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Proxy.SocketMonitorTest do
+defmodule Alternera.Proxy.SocketMonitorTest do
   @moduledoc """
   Contract for the port monitor's operator notification
   (`specs/034-critical-system-event/contracts/system_notifications.md` §3).
@@ -13,17 +13,17 @@ defmodule AlterneraProxy.Proxy.SocketMonitorTest do
   would come from a process the sandbox never checked out. Each test here
   turns the gate back on for itself.
   """
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
   require Ash.Query
 
-  alias AlterneraProxy.Accounts.Notification
-  alias AlterneraProxy.Monitoring.SystemNotifications
-  alias AlterneraProxy.Proxy.SocketMonitor
+  alias Alternera.Accounts.Notification
+  alias Alternera.Monitoring.SystemNotifications
+  alias Alternera.Proxy.SocketMonitor
 
   @ref "system:ports_not_draining"
 
-  defp system, do: AlterneraProxy.SystemActor.new()
+  defp system, do: Alternera.SystemActor.new()
 
   # Active only. A recovered condition keeps its row as history, so "the
   # monitor is not currently alarming" means no UNRESOLVED row.
@@ -53,8 +53,8 @@ defmodule AlterneraProxy.Proxy.SocketMonitorTest do
   end
 
   defp put_monitoring(overrides) do
-    existing = Application.get_env(:alternera_proxy, :monitoring, [])
-    Application.put_env(:alternera_proxy, :monitoring, Keyword.merge(existing, overrides))
+    existing = Application.get_env(:alternera, :monitoring, [])
+    Application.put_env(:alternera, :monitoring, Keyword.merge(existing, overrides))
   end
 
   # Feed n ticks through the handler, threading state as the GenServer would.
@@ -66,10 +66,10 @@ defmodule AlterneraProxy.Proxy.SocketMonitorTest do
   end
 
   defp sustained,
-    do: Application.get_env(:alternera_proxy, :monitoring)[:socket_sustained_samples]
+    do: Application.get_env(:alternera, :monitoring)[:socket_sustained_samples]
 
   setup do
-    original = Application.get_env(:alternera_proxy, :monitoring, [])
+    original = Application.get_env(:alternera, :monitoring, [])
 
     # The overrides below are global, and the SUPERVISED monitor keeps its own
     # 30-second timer running for the whole suite. With notifications on and
@@ -87,7 +87,7 @@ defmodule AlterneraProxy.Proxy.SocketMonitorTest do
     )
 
     on_exit(fn ->
-      Application.put_env(:alternera_proxy, :monitoring, original)
+      Application.put_env(:alternera, :monitoring, original)
       resume_supervised_monitor()
     end)
 
@@ -149,7 +149,7 @@ defmodule AlterneraProxy.Proxy.SocketMonitorTest do
     # cheapest.
     test "an ongoing leak does not rewrite the notification on every tick" do
       thresholds(:critical)
-      Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, SystemNotifications.topic())
+      Phoenix.PubSub.subscribe(Alternera.PubSub, SystemNotifications.topic())
 
       # A pinned count: the message buckets the count, and a VM whose real
       # count straddles a bucket boundary would rewrite the row legitimately.

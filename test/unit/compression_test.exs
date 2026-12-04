@@ -1,13 +1,13 @@
-defmodule AlterneraProxy.CompressionTest do
+defmodule Alternera.CompressionTest do
   use ExUnit.Case, async: true
 
   import ExUnit.CaptureLog
 
-  alias AlterneraProxy.Compression
+  alias Alternera.Compression
 
   @codings ["gzip", "deflate", "br", "zstd"]
 
-  doctest AlterneraProxy.Compression,
+  doctest Alternera.Compression,
     only: [accepted?: 2, negotiate: 2, serve_time_encodings: 0, canonical_coding: 1],
     import: true
 

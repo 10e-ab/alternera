@@ -1,19 +1,19 @@
 defmodule MyScript.ProxyTest do
   # My Script built into the proxy through config/plugins.exs, on a real
   # response. CI copies this file into test/ for the build with a plugins file.
-  use AlterneraProxy.DataCase, async: false
-  use AlterneraProxy.Plugin.Test.Contract
+  use Alternera.DataCase, async: false
+  use Alternera.Plugin.Test.Contract
 
   @moduletag :use_traffic_repo
 
-  import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
-  import AlterneraProxy.TestHelpers
+  import Alternera.PipelineFactory, only: [insert_pipeline: 1]
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.Pipelines
-  alias AlterneraProxy.Pipelines.StepAnalysis
-  alias AlterneraProxy.Plugin.Provisional.Store
-  alias AlterneraProxy.Proxy.Streaming.H1PoolForwarder
-  alias AlterneraProxy.SettingsCache
+  alias Alternera.Pipelines
+  alias Alternera.Pipelines.StepAnalysis
+  alias Alternera.Plugin.Provisional.Store
+  alias Alternera.Proxy.Streaming.H1PoolForwarder
+  alias Alternera.SettingsCache
 
   plugin_contract(MyScript.Plugin,
     settings: [%{"direction" => "response", "source" => "upper"}]

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.TenantSpoolThreshold do
+defmodule Alternera.Repo.Migrations.TenantSpoolThreshold do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

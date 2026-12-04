@@ -1,0 +1,2126 @@
+<div id={@id} class="space-y-6">
+  <%!-- The assistant's fill (spec 058, R4): what it put into the form.
+       Nothing is saved until the page's own Save. --%>
+  <.callout :if={@assistant_filled} id="assistant-fill-notice" kind={:info}>
+    <:title>The assistant filled in {@assistant_filled.label}</:title>
+    <p class="text-sm">
+      The fields it set are outlined. Check them, then save the page; nothing is saved
+      until you do.
+    </p>
+    <ul id="assistant-fill-changes" class="mt-2 space-y-0.5 text-sm font-mono">
+      <li :for={change <- @assistant_filled.changes} data-field={change.field}>
+        {change.field}: {change.old} → {change.new}
+      </li>
+    </ul>
+    <button
+      type="button"
+      id="assistant-fill-discard"
+      phx-click="discard_assistant_fill"
+      phx-target={@myself}
+      class="mt-2 text-sm font-medium text-blue-700 dark:text-blue-400 hover:underline"
+    >
+      Discard the assistant's changes
+    </button>
+  </.callout>
+
+  <.form
+    for={%{}}
+    id={form_id()}
+    phx-change="update_form"
+    phx-submit="save"
+    phx-target={@myself}
+    class="space-y-6"
+  >
+    <%!-- ───────────────────────── Overview ───────────────────────── --%>
+    <.settings_section
+      :if={"basic" in @sections}
+      id={card_id("basic")}
+      title="Basic information"
+      error={@errors["basic"]}
+      error_id="settings-error-basic"
+      data-palette-section="Basic Information"
+    >
+      <:help_links><.help_link topic={:settings_basic} /></:help_links>
+      <.setting_row field="name" changed={@changed} label="Tenant name" for="tenant-settings-name">
+        <input
+          type="text"
+          id="tenant-settings-name"
+          name="form[name]"
+          value={@form_data["name"]}
+          required
+          class="alternera-input w-full"
+        />
+      </.setting_row>
+      <.setting_row field="slug" changed={@changed} label="Slug" for="tenant-settings-slug">
+        <input
+          type="text"
+          id="tenant-settings-slug"
+          name="form[slug]"
+          value={@form_data["slug"]}
+          readonly={!@can_edit_slug}
+          required
+          pattern="[a-z0-9][a-z0-9\-]{0,62}"
+          maxlength="63"
+          spellcheck="false"
+          autocomplete="off"
+          class="alternera-input w-full font-mono"
+        />
+        <:help>
+          How the installation's config names this tenant. Lower-case letters, digits and dashes.
+          <span :if={!@can_edit_slug}>Only a super admin changes it.</span>
+        </:help>
+        <:more>
+          The tenant's id differs between installations and its name is free text, so config
+          files name a tenant by its slug. A new tenant's slug comes from its name. Changing it
+          breaks every config that names the old one until that config is changed too.
+        </:more>
+      </.setting_row>
+      <div>
+        <span class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+          Tenant ID
+        </span>
+        <div class="flex items-center gap-2">
+          <code
+            id="tenant-settings-id"
+            class="text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded"
+          >
+            {@tenant.id}
+          </code>
+          <.copy_button id="tenant-settings-id-copy" text={@tenant.id} size={:sm} />
+        </div>
+      </div>
+    </.settings_section>
+
+    <%!-- ───────────────────────── Settings ───────────────────────── --%>
+    <%= if "proxy" in @sections do %>
+      <.settings_section
+        id={card_id("proxy")}
+        title="Protocols and bodies"
+        error={@errors["proxy"]}
+        error_id="edit-proxy-form-error"
+        data-palette-section="Proxy Settings"
+      >
+        <:help_links>
+          <.help_link topic={:settings_protocol} />
+          <.help_link topic={:settings_body_matching} />
+        </:help_links>
+
+        <.chip_group
+          id="tenant-settings-inbound-protocols"
+          field="allowed_inbound_protocols"
+          changed={@changed}
+          label="Inbound protocols"
+          options={[
+            {"http1", "HTTP/1.1"},
+            {"https1", "HTTPS/1.1"},
+            {"h2c", "HTTP/2 cleartext (h2c)"},
+            {"h2", "HTTP/2 (h2)"},
+            {"ws", "WebSocket (ws)"},
+            {"wss", "WebSocket Secure (wss)"}
+          ]}
+          selected={@form_data["allowed_inbound_protocols"] || []}
+        >
+          <:help>What clients may connect with. ws needs HTTP/1.1, wss needs HTTPS/1.1.</:help>
+        </.chip_group>
+
+        <.chip_group
+          id="tenant-settings-outbound-protocols"
+          field="allowed_outbound_protocols"
+          changed={@changed}
+          label="Outbound protocols"
+          options={[
+            {"http1", "HTTP/1.1"},
+            {"https1", "HTTPS/1.1"},
+            {"h2c", "HTTP/2 cleartext (h2c)"},
+            {"h2", "HTTP/2 (h2)"}
+          ]}
+          selected={@form_data["allowed_outbound_protocols"] || []}
+        >
+          <:help>What the proxy may use to reach upstream servers.</:help>
+        </.chip_group>
+
+        <div id="tenant-settings-body-section" class="space-y-5">
+          <.setting_check
+            id="tenant-settings-body-matching-enabled"
+            field="body_matching_enabled"
+            changed={@changed}
+            form_data={@form_data}
+            label="Allow body matching"
+          >
+            <:help>
+              Reads a request body into memory when a body condition decides what matches; off, body conditions never match.
+            </:help>
+            <:more>
+              <p>
+                Off (the default): no request body is held back for matching. A body condition on a pipeline, mock or spy never holds, so a pipeline or test that has one never matches. On: the proxy first matches a request on method, host, path, headers and query, and reads the whole request body into memory before applying the pipelines or matching a test only when the body decides which pipelines fire or which test matches. All other requests stream to the upstream as before. A request without a body is matched against the empty body.
+              </p>
+              <.callout id="tenant-settings-body-matching-cost" kind={:warning} size={:sm}>
+                <p class="text-xs">
+                  What it costs: a body that is read for matching is held in memory, up to the body matching cap, and the upstream does not see the request until the client has finished sending the body. Every request that matches the other conditions of a pipeline or test with a body condition is held this way, so give such a pipeline or test a method, host and path that are as narrow as possible.
+                </p>
+              </.callout>
+            </:more>
+          </.setting_check>
+
+          <.setting_check
+            id="tenant-settings-body-transformations-enabled"
+            field="body_transformations_enabled"
+            changed={@changed}
+            form_data={@form_data}
+            label="Allow body transformations"
+          >
+            <:help>
+              Lets pipeline body steps rewrite bodies, holding each one in memory; off, no body step runs.
+            </:help>
+            <:more>
+              <p>
+                Off (the default): no pipeline body step runs (text replace, append, prepend and regex; JSON set, remove and merge; a Script that reads or writes a body; Map). A pipeline whose Over the limit is Refuse (the default) fails its first body step with body_unavailable, so its On error answers or the exchange fails; one set to Bypass skips its body steps and lets the body stream unchanged
+                (<.link
+                  navigate={~p"/docs/pipelines" <> "#when-the-body-cannot-be-held"}
+                  class="underline hover:text-gray-700 dark:hover:text-gray-100"
+                >When the body cannot be held</.link>). Turning it off asks first, listing the enabled pipelines it affects. The other transformations of a pipeline still apply. On: a request or response that such a pipeline applies to is read into memory, rewritten and sent on with a new Content-Length, up to the body inspection cap.
+              </p>
+              <.callout id="tenant-settings-body-transformations-cost" kind={:warning} size={:sm}>
+                <p>
+                  What it costs: a request or response that a pipeline with a body transformation applies to is held in memory, up to the body inspection cap, decoded (gzip, deflate, br, zstd), transformed, re-compressed with its original coding and only then sent on with a new Content-Length. The upstream (for a request) or the client (for a response) sees nothing until the whole body has arrived: no streaming, added latency and memory for every such exchange.
+                </p>
+                <p>
+                  A body over the cap, a coding the proxy cannot decode, a 206 partial response, a HEAD, 204 or 304 response or a text/event-stream response is forwarded untouched, and the pipeline execution records that the transformation was skipped.
+                </p>
+              </.callout>
+            </:more>
+          </.setting_check>
+
+          <div class="grid grid-cols-1 gap-5 md:grid-cols-2">
+            <.setting_row
+              id="tenant-settings-body-match-max-bytes-setting"
+              field="body_match_max_bytes"
+              changed={@changed}
+              label="Body matching cap (bytes)"
+              for="tenant-settings-body-match-max-bytes"
+              default="64 KiB"
+            >
+              <input
+                type="number"
+                id="tenant-settings-body-match-max-bytes"
+                name="form[body_match_max_bytes]"
+                value={@form_data["body_match_max_bytes"]}
+                min="1"
+                max={Defaults.body_match_max_bytes_ceiling()}
+                step="1"
+                aria-describedby="tenant-settings-body-match-max-bytes-help"
+                class="alternera-input w-full"
+              />
+              <:help>
+                <span id="tenant-settings-body-match-max-bytes-help">
+                  Largest request body read for a body condition, at most {size_label(
+                    Defaults.body_match_max_bytes_ceiling()
+                  )}; a larger body is matched without it.
+                </span>
+              </:help>
+              <:more>
+                <p>
+                  The largest request body the proxy reads before matching, in order to evaluate a body condition. It limits nothing else, and it is only used while Allow body matching is on. A larger body (a Content-Length over the cap, or a chunked or compressed body that grows past it) is not matched on its content: body conditions do not match for that request, which is matched on the rest of its head and forwarded. Nothing is truncated or refused, and recording is not affected. Over HTTP/2, a body without a Content-Length header is not read for matching either.
+                </p>
+                <p>
+                  Default 65,536 (64&nbsp;KiB), minimum 1, maximum {format_integer(
+                    Defaults.body_match_max_bytes_ceiling()
+                  )} ({div(Defaults.body_match_max_bytes_ceiling(), 1_048_576)}&nbsp;MiB), because the body is held in memory before the request is forwarded; an empty box writes the default back.
+                </p>
+              </:more>
+            </.setting_row>
+
+            <.setting_row
+              id="tenant-settings-body-inspect-max-bytes-setting"
+              field="body_inspect_max_bytes"
+              changed={@changed}
+              label="Body inspection cap (bytes)"
+              for="tenant-settings-body-inspect-max-bytes"
+              default="1 MiB"
+            >
+              <input
+                type="number"
+                id="tenant-settings-body-inspect-max-bytes"
+                name="form[body_inspect_max_bytes]"
+                value={@form_data["body_inspect_max_bytes"]}
+                min="0"
+                max={Defaults.body_inspect_max_bytes_ceiling()}
+                step="1024"
+                aria-describedby="tenant-settings-body-inspect-max-bytes-help"
+                class="alternera-input w-full"
+              />
+              <:help>
+                <span id="tenant-settings-body-inspect-max-bytes-help">
+                  Largest body read for assertions, spies, bridged recordings and body transformations, at most {size_label(
+                    Defaults.body_inspect_max_bytes_ceiling()
+                  )}.
+                </span>
+              </:help>
+              <:more>
+                <p>
+                  Does not affect body conditions; those use the body matching cap. This cap limits four things, and it is also the cap for body transformations:
+                </p>
+                <ul class="list-disc pl-5 space-y-0.5">
+                  <li>
+                    how much of a request body is read for a body assertion of a test that has already matched; with a larger body the assertion is evaluated without it,
+                  </li>
+                  <li>how much of a response body a spy buffers for its assertions,</li>
+                  <li>
+                    how much of a response body is recorded on an exchange bridged between HTTP/1.1 and HTTP/2; a larger body is recorded truncated, with its full size,
+                  </li>
+                  <li>
+                    how large a request or response body can be for a pipeline body transformation (see Allow body transformations); a larger body is forwarded untransformed.
+                  </li>
+                </ul>
+                <p>
+                  Default 1,048,576 (1&nbsp;MiB), maximum {format_integer(
+                    Defaults.body_inspect_max_bytes_ceiling()
+                  )} ({div(Defaults.body_inspect_max_bytes_ceiling(), 1_048_576)}&nbsp;MiB), which bounds what one exchange makes the proxy hold in memory; a pipeline that needs a larger body sets its own body limit. An empty box writes the default back. A value of 0 or less does not turn the cap off: the inline storage threshold is used instead.
+                </p>
+              </:more>
+            </.setting_row>
+
+            <.setting_row
+              field="spool_threshold_bytes"
+              changed={@changed}
+              label="Spool threshold (bytes)"
+              for="tenant-settings-spool-threshold-bytes"
+              default={size_label(Defaults.spool_threshold_bytes())}
+            >
+              <input
+                type="number"
+                id="tenant-settings-spool-threshold-bytes"
+                name="form[spool_threshold_bytes]"
+                value={@form_data["spool_threshold_bytes"]}
+                min={Defaults.spool_threshold_min_bytes()}
+                max={Defaults.spool_threshold_max_bytes()}
+                step="1024"
+                aria-describedby="tenant-settings-spool-threshold-bytes-help"
+                class="alternera-input w-full"
+              />
+              <:help>
+                <span id="tenant-settings-spool-threshold-bytes-help">
+                  Above this size, a body a pipeline holds is written to disk while its steps run.
+                </span>
+              </:help>
+              <:more>
+                <p>
+                  Above this size, a body a pipeline holds for its body steps is written to the body storage directory while the steps run, instead of kept in memory. At least 65,536 (64&nbsp;KiB), at most 1,073,741,824 (1&nbsp;GiB); an empty box writes the default (1,048,576, 1&nbsp;MiB) back. A pipeline's Configuration step can set its own.
+                </p>
+              </:more>
+            </.setting_row>
+
+            <.setting_row
+              field="script_cache_max_entries"
+              changed={@changed}
+              label="Script cache (scripts)"
+              for="tenant-settings-script-cache-max-entries"
+              default={format_integer(Defaults.script_cache_max_entries())}
+            >
+              <input
+                type="number"
+                id="tenant-settings-script-cache-max-entries"
+                name="form[script_cache_max_entries]"
+                value={@form_data["script_cache_max_entries"]}
+                min="1"
+                max={Defaults.script_cache_max_entries_ceiling()}
+                step="1"
+                aria-describedby="tenant-settings-script-cache-max-entries-help"
+                class="alternera-input w-full"
+              />
+              <:help>
+                <span id="tenant-settings-script-cache-max-entries-help">
+                  Script steps kept compiled; past it the least recently used is compiled again on its next run.
+                </span>
+              </:help>
+              <:more>
+                <p>
+                  Raise it when this tenant runs more distinct scripts. At least 1, at most {Defaults.script_cache_max_entries_ceiling()}; an empty box writes the default ({Defaults.script_cache_max_entries()}) back.
+                </p>
+              </:more>
+            </.setting_row>
+          </div>
+        </div>
+      </.settings_section>
+
+      <.settings_section
+        id="settings-card-recording"
+        title="Recording"
+        data-palette-section="Recording"
+      >
+        <:help_links><.help_link topic={:settings_recording} /></:help_links>
+
+        <.setting_row field="recording_mode" changed={@changed} label="Recording mode">
+          <div role="radiogroup" aria-label="Recording mode" class="space-y-2">
+            <label class="flex items-start gap-2 cursor-pointer">
+              <input
+                type="radio"
+                name="form[recording_mode]"
+                value="record_all"
+                checked={@form_data["recording_mode"] == "record_all"}
+                class="alternera-radio mt-0.5"
+              />
+              <span class="text-sm text-gray-700 dark:text-gray-300">
+                <span class="font-medium">Record all</span>
+                — everything except the passthrough hosts
+              </span>
+            </label>
+            <label class="flex items-start gap-2 cursor-pointer">
+              <input
+                type="radio"
+                name="form[recording_mode]"
+                value="record_selected"
+                checked={@form_data["recording_mode"] == "record_selected"}
+                class="alternera-radio mt-0.5"
+              />
+              <span class="text-sm text-gray-700 dark:text-gray-300">
+                <span class="font-medium">Record selected</span>
+                — only the recorded hosts; all others pass through
+              </span>
+            </label>
+          </div>
+        </.setting_row>
+
+        <.setting_row
+          :if={@form_data["recording_mode"] == "record_all"}
+          field="ignored_hosts"
+          changed={@changed}
+          label="Passthrough hosts"
+          for="tenant-settings-ignored-hosts"
+        >
+          <textarea
+            id="tenant-settings-ignored-hosts"
+            name="form[ignored_hosts]"
+            rows="3"
+            class="alternera-input w-full font-mono text-sm"
+            placeholder={lines_placeholder(["internal-api.com", "*.trusted-service.com"])}
+          >{@form_data["ignored_hosts"]}</textarea>
+          <%!-- Keeps recorded_hosts while the other list is shown --%>
+          <input type="hidden" name="form[recorded_hosts]" value={@form_data["recorded_hosts"]} />
+          <:help>
+            One host per line, tunnelled without interception or recording;
+            <code>*.example.com</code>
+            matches every host below it.
+          </:help>
+          <:more>
+            <p>
+              These hosts show on the Live Monitor's Passthrough tab. <code>example.com</code>
+              matches that host only; <code>*.example.com</code>
+              matches every host below it at any depth, never <code>example.com</code>
+              itself; list both lines to cover the domain and all its hosts.
+            </p>
+          </:more>
+        </.setting_row>
+
+        <.setting_row
+          :if={@form_data["recording_mode"] == "record_selected"}
+          field="recorded_hosts"
+          changed={@changed}
+          label="Recorded hosts"
+          for="tenant-settings-recorded-hosts"
+        >
+          <textarea
+            id="tenant-settings-recorded-hosts"
+            name="form[recorded_hosts]"
+            rows="3"
+            class="alternera-input w-full font-mono text-sm"
+            placeholder={lines_placeholder(["api.example.com", "app.mysite.com"])}
+          >{@form_data["recorded_hosts"]}</textarea>
+          <%!-- Keeps ignored_hosts while the other list is shown --%>
+          <input type="hidden" name="form[ignored_hosts]" value={@form_data["ignored_hosts"]} />
+          <:help>
+            One host per line; only these are recorded. <code>*.example.com</code>
+            matches every host below it.
+          </:help>
+          <:more>
+            <p>
+              <code>example.com</code>
+              matches that host only; <code>*.example.com</code>
+              matches every host below it at any depth, never <code>example.com</code>
+              itself; list both lines to cover the domain and all its hosts.
+            </p>
+          </:more>
+        </.setting_row>
+
+        <.setting_check
+          id="tenant-settings-websocket-close-on-recording-stop"
+          field="websocket_close_on_recording_stop"
+          changed={@changed}
+          form_data={@form_data}
+          label="Close a WebSocket session when its recording stops"
+        >
+          <:help>Off (default): the session continues unrecorded and its row says why.</:help>
+          <:more>
+            <p>
+              When a frame cannot be parsed, or compressed data inflates past the recorder's limit, recording of that session stops. On: the session is closed. Off (default): it continues unrecorded and the session row shows why.
+            </p>
+          </:more>
+        </.setting_check>
+      </.settings_section>
+
+      <.settings_section
+        id="settings-card-resilience"
+        title="Resilience"
+        data-palette-section="Resilience"
+      >
+        <:help_links><.help_link topic={:settings_protocol} />
+        <.help_link topic={:settings_recording} /></:help_links>
+
+        <.setting_row
+          field="retry_policy"
+          changed={@changed}
+          label="HTTP retry policy"
+          for="tenant-settings-retry-policy"
+          default="Safe"
+        >
+          <select
+            id="tenant-settings-retry-policy"
+            name="form[retry_policy]"
+            class="alternera-input w-full"
+          >
+            <option value="disabled" selected={@form_data["retry_policy"] == "disabled"}>
+              Disabled — no retry
+            </option>
+            <option value="safe" selected={@form_data["retry_policy"] == "safe"}>
+              Safe — GET and HEAD only
+            </option>
+            <option value="idempotent" selected={@form_data["retry_policy"] == "idempotent"}>
+              Idempotent — the standard idempotent methods
+            </option>
+            <option value="all_methods" selected={@form_data["retry_policy"] == "all_methods"}>
+              All methods — including POST and PATCH
+            </option>
+          </select>
+          <:help>Which requests are retried when the upstream closes the connection first.</:help>
+        </.setting_row>
+
+        <.setting_row
+          id="tenant-settings-database-outage-policy"
+          field="database_outage_policy"
+          changed={@changed}
+          label="Database outage"
+          default="Hold traffic"
+        >
+          <div role="radiogroup" aria-label="Database outage" class="space-y-2">
+            <label class="flex items-start gap-2 cursor-pointer">
+              <input
+                type="radio"
+                id="tenant-settings-database-outage-policy-hold"
+                name="form[database_outage_policy]"
+                value="hold"
+                checked={@form_data["database_outage_policy"] == "hold"}
+                class="alternera-radio mt-0.5"
+              />
+              <span class="text-sm text-gray-700 dark:text-gray-300">
+                <span class="font-medium">Hold traffic</span>
+                — it waits until the database is back; nothing goes unrecorded
+              </span>
+            </label>
+            <label class="flex items-start gap-2 cursor-pointer">
+              <input
+                type="radio"
+                id="tenant-settings-database-outage-policy-pass"
+                name="form[database_outage_policy]"
+                value="pass"
+                checked={@form_data["database_outage_policy"] == "pass"}
+                class="alternera-radio mt-0.5"
+              />
+              <span class="text-sm text-gray-700 dark:text-gray-300">
+                <span class="font-medium">Pass traffic unrecorded</span>
+                — recordings are shed and counted, and a notification says how many
+              </span>
+            </label>
+            <label class="flex items-start gap-2 cursor-pointer">
+              <input
+                type="radio"
+                id="tenant-settings-database-outage-policy-refuse"
+                name="form[database_outage_policy]"
+                value="refuse"
+                checked={@form_data["database_outage_policy"] == "refuse"}
+                class="alternera-radio mt-0.5"
+              />
+              <span class="text-sm text-gray-700 dark:text-gray-300">
+                <span class="font-medium">Refuse traffic</span>
+                — requests get a 503 with Retry-After until the database is back
+              </span>
+            </label>
+          </div>
+          <:help>
+            Applies only while the recording database is unreachable and a recording buffer is above its high mark.
+          </:help>
+        </.setting_row>
+
+        <.setting_check
+          field="enable_response_decompression"
+          changed={@changed}
+          form_data={@form_data}
+          id="tenant-settings-enable-response-decompression"
+          label="Decompress responses"
+        >
+          <:help>
+            Stores gzip, deflate and brotli responses decoded, so their bodies can be searched and read.
+          </:help>
+          <:more>
+            <p>Turn it off to store the raw compressed bytes.</p>
+          </:more>
+        </.setting_check>
+
+        <%!-- Protocol bridging (licensed). Licensing lapsed with a stored
+             non-default policy: it still applies on the data plane, so it is
+             shown read-only with a way back to the default. --%>
+        <.setting_row
+          :if={Alternera.Licensing.feature_enabled?(:protocol_bridging)}
+          field={["protocol_bridging", "allowed_protocol_bridges"]}
+          changed={@changed}
+          label="Protocol bridging"
+          for="tenant-settings-protocol-bridging"
+          default="Allow all"
+        >
+          <select
+            id="tenant-settings-protocol-bridging"
+            name="form[protocol_bridging]"
+            class="alternera-input w-full"
+          >
+            <option value="any" selected={@form_data["protocol_bridging"] == "any"}>
+              Allow all bridging
+            </option>
+            <option value="same_only" selected={@form_data["protocol_bridging"] == "same_only"}>
+              Same protocol version only
+            </option>
+            <option
+              value="upgrade_only"
+              selected={@form_data["protocol_bridging"] == "upgrade_only"}
+            >
+              Allow upgrades, block downgrades
+            </option>
+            <option value="explicit" selected={@form_data["protocol_bridging"] == "explicit"}>
+              Explicit bridge list only
+            </option>
+          </select>
+          <:help>How far the inbound and outbound protocol versions may differ.</:help>
+          <:more>
+            <p>"Same only" blocks cross-version bridging (for example HTTP/1.1 to HTTP/2).</p>
+          </:more>
+        </.setting_row>
+
+        <.chip_group
+          :if={
+            Alternera.Licensing.feature_enabled?(:protocol_bridging) and
+              @form_data["protocol_bridging"] == "explicit"
+          }
+          id="tenant-settings-allowed-protocol-bridges"
+          field="allowed_protocol_bridges"
+          changed={@changed}
+          label="Allowed protocol bridges"
+          options={[
+            {"http1_http1", "HTTP/1.1 → HTTP/1.1"},
+            {"http1_h2c", "HTTP/1.1 → h2c"},
+            {"h2c_http1", "h2c → HTTP/1.1"},
+            {"h2c_h2c", "h2c → h2c"},
+            {"https1_https1", "HTTPS/1.1 → HTTPS/1.1"},
+            {"https1_h2", "HTTPS/1.1 → h2"},
+            {"h2_https1", "h2 → HTTPS/1.1"},
+            {"h2_h2", "h2 → h2"}
+          ]}
+          selected={@form_data["allowed_protocol_bridges"] || []}
+        >
+          <:help>The inbound → outbound combinations allowed.</:help>
+        </.chip_group>
+
+        <div :if={:protocol_bridging in @lapsed_gates} id="protocol-bridging-lapsed">
+          <span class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+            Protocol bridging
+          </span>
+          <div class="flex flex-wrap gap-1">
+            <.alternera_badge color="gray" variant="small">
+              {bridging_label(@tenant.protocol_bridging)}
+            </.alternera_badge>
+            <.alternera_badge
+              :for={
+                bridge <-
+                  (@tenant.protocol_bridging == :explicit && @tenant.allowed_protocol_bridges) ||
+                    []
+              }
+              color="gray"
+              variant="small"
+            >
+              {to_string(bridge)}
+            </.alternera_badge>
+          </div>
+          <.callout id="protocol-bridging-lapsed-notice" kind={:warning} class="mt-2">
+            <p class="text-sm">
+              Licensing no longer covers the protocol bridging policy. The stored policy still
+              applies to this tenant's traffic, and it cannot be edited here. Reset it to the
+              default (allow all bridging) to stop it applying.
+            </p>
+            <button
+              type="button"
+              id="reset-protocol-bridging"
+              phx-click="reset_gated_fields"
+              phx-target={@myself}
+              phx-value-feature="protocol_bridging"
+              data-confirm="Reset the protocol bridging policy of this tenant to its default? All bridging is allowed again and the explicit bridge list is cleared. The policy cannot be set again unless licensing covers protocol bridging."
+              class="alternera-btn alternera-btn-warning alternera-btn-sm mt-2"
+            >
+              Reset bridging policy
+            </button>
+          </.callout>
+        </div>
+
+        <div class="grid grid-cols-1 gap-5 md:grid-cols-2">
+          <.setting_row
+            field="streaming_bridge_h2_to_h1"
+            changed={@changed}
+            label="H2 → H1 streaming bridge"
+            for="tenant-settings-streaming-bridge-h2-to-h1"
+            default="Auto"
+          >
+            <select
+              id="tenant-settings-streaming-bridge-h2-to-h1"
+              name="form[streaming_bridge_h2_to_h1]"
+              class="alternera-input w-full"
+            >
+              <option value="auto" selected={@form_data["streaming_bridge_h2_to_h1"] == "auto"}>
+                Auto — engages on a protocol mismatch
+              </option>
+              <option
+                value="force_on"
+                selected={@form_data["streaming_bridge_h2_to_h1"] == "force_on"}
+              >
+                Force on — always translate on a mismatch
+              </option>
+              <option
+                value="disabled"
+                selected={@form_data["streaming_bridge_h2_to_h1"] == "disabled"}
+              >
+                Disabled — a mismatch is a bridge refusal
+              </option>
+            </select>
+            <:help>HTTP/2 inbound to HTTP/1.1 outbound.</:help>
+            <:more>
+              <p>
+                "Auto" keeps the automatic behaviour. "Disabled" returns an error or RST_STREAM depending on the bridge refusal action.
+              </p>
+            </:more>
+          </.setting_row>
+
+          <.setting_row
+            field="streaming_bridge_h1_to_h2"
+            changed={@changed}
+            label="H1 → H2 streaming bridge"
+            for="tenant-settings-streaming-bridge-h1-to-h2"
+            default="Auto"
+          >
+            <select
+              id="tenant-settings-streaming-bridge-h1-to-h2"
+              name="form[streaming_bridge_h1_to_h2]"
+              class="alternera-input w-full"
+            >
+              <option value="auto" selected={@form_data["streaming_bridge_h1_to_h2"] == "auto"}>
+                Auto — engages on a protocol mismatch
+              </option>
+              <option
+                value="force_on"
+                selected={@form_data["streaming_bridge_h1_to_h2"] == "force_on"}
+              >
+                Force on — always bridge on a mismatch
+              </option>
+              <option
+                value="disabled"
+                selected={@form_data["streaming_bridge_h1_to_h2"] == "disabled"}
+              >
+                Disabled — a mismatch is a bridge refusal
+              </option>
+            </select>
+            <:help>HTTP/1.1 inbound to HTTP/2 outbound; a refusal is always a 403.</:help>
+            <:more>
+              <p>
+                "Auto" keeps the automatic behaviour. "Disabled" returns 403 and closes the connection. The bridge refusal action does not apply to H1 inbound.
+              </p>
+            </:more>
+          </.setting_row>
+        </div>
+
+        <.setting_row
+          field="bridge_refusal_action"
+          changed={@changed}
+          label="Bridge refusal action"
+          for="tenant-settings-bridge-refusal-action"
+          default="Error"
+        >
+          <select
+            id="tenant-settings-bridge-refusal-action"
+            name="form[bridge_refusal_action]"
+            class="alternera-input w-full"
+          >
+            <option value="error" selected={@form_data["bridge_refusal_action"] == "error"}>
+              Error — 502 Bad Gateway
+            </option>
+            <option
+              value="retry_on_h1"
+              selected={@form_data["bridge_refusal_action"] == "retry_on_h1"}
+            >
+              Retry on H1 — RST_STREAM(HTTP_1_1_REQUIRED), the client retries on HTTP/1.1
+            </option>
+          </select>
+          <:help>What a refused bridge answers an HTTP/2 client.</:help>
+          <:more>
+            <p>
+              "Retry on H1" emits RST_STREAM with code HTTP_1_1_REQUIRED per RFC 7540 §11.4 — use it only with clients known to retry on HTTP/1.1 by themselves. For H1 inbound this setting always behaves as "Error".
+            </p>
+          </:more>
+        </.setting_row>
+
+        <.setting_check
+          id="tenant-settings-pipeline-calls-send-traceparent"
+          field="pipeline_calls_send_traceparent"
+          changed={@changed}
+          form_data={@form_data}
+          label="Send a traceparent on pipeline calls"
+        >
+          <:help>
+            Calls a pipeline's Request step makes carry a W3C traceparent naming the exchange's trace.
+          </:help>
+          <:more>
+            <p>
+              A Request step's own Send traceparent choice overrides this. This setting leaves the client's forwarded request alone; a reverse site's own Send traceparent covers that.
+            </p>
+          </:more>
+        </.setting_check>
+
+        <.setting_row
+          field="pipeline_error_detail"
+          changed={@changed}
+          label="Pipeline error detail"
+          for="tenant-settings-pipeline-error-detail"
+          default="None"
+        >
+          <select
+            id="tenant-settings-pipeline-error-detail"
+            name="form[pipeline_error_detail]"
+            aria-describedby="tenant-settings-pipeline-error-detail-help"
+            class="alternera-input w-full"
+          >
+            <option value="none" selected={@form_data["pipeline_error_detail"] == "none"}>
+              None — the error's code, a fixed message and the request id
+            </option>
+            <option value="pipeline" selected={@form_data["pipeline_error_detail"] == "pipeline"}>
+              Pipeline — also the pipeline, the step and the error's own message
+            </option>
+            <option value="full" selected={@form_data["pipeline_error_detail"] == "full"}>
+              Full — also the call a Request step made and the upstream's own message
+            </option>
+          </select>
+          <:help>
+            <span id="tenant-settings-pipeline-error-detail-help">
+              What the client is told when a pipeline fails and no try or On error answers.
+            </span>
+          </:help>
+          <:more>
+            <p>
+              Every level gives an OData error with the request id and an upstream's own error code; the execution record always holds the whole error. A secret shows as its reference, never its value.
+            </p>
+          </:more>
+        </.setting_row>
+      </.settings_section>
+    <% end %>
+
+    <%!-- ───────────────────────── Privacy ───────────────────────── --%>
+    <.settings_section
+      :if={"masking" in @sections}
+      id={card_id("masking")}
+      title="Data masking"
+      error={@errors["masking"]}
+      error_id="settings-error-masking"
+      data-palette-section="Data Masking"
+    >
+      <:help_links><.help_link topic={:masking} /></:help_links>
+      <:description>
+        Hidden on screen and in downloads; the recorded data stays whole.
+      </:description>
+
+      <%!-- A pattern saved before the syntax check existed: the screen masks
+           what it matches, search may not exclude it. --%>
+      <.callout
+        :if={@mask_pattern_problems != []}
+        id="mask-pattern-problems"
+        role="alert"
+        kind={:warning}
+        size={:sm}
+      >
+        <:title>
+          Search cannot keep what these patterns mask out of its results. Change them and save.
+        </:title>
+        <ul class="list-disc pl-4 space-y-0.5">
+          <li :for={{pattern, reason} <- @mask_pattern_problems}>
+            <code>{pattern}</code> — {reason}
+          </li>
+        </ul>
+      </.callout>
+
+      <.setting_row
+        field="mask_headers"
+        changed={@changed}
+        label="Masked headers"
+        for="tenant-settings-mask-headers"
+      >
+        <textarea
+          id="tenant-settings-mask-headers"
+          name="form[mask_headers]"
+          rows="3"
+          class="alternera-input w-full font-mono text-sm"
+          placeholder={Enum.join(@defaults.mask_headers || [], "\n")}
+        >{@form_data["mask_headers"]}</textarea>
+        <:help>One header name per line.</:help>
+      </.setting_row>
+
+      <.setting_row
+        field="mask_query_params"
+        changed={@changed}
+        label="Masked query parameters"
+        for="tenant-settings-mask-query-params"
+      >
+        <textarea
+          id="tenant-settings-mask-query-params"
+          name="form[mask_query_params]"
+          rows="3"
+          class="alternera-input w-full font-mono text-sm"
+          placeholder={Enum.join(@defaults.mask_query_params || [], "\n")}
+        >{@form_data["mask_query_params"]}</textarea>
+        <:help>One parameter name per line.</:help>
+      </.setting_row>
+
+      <.setting_row
+        id="tenant-settings-mask-body-patterns-setting"
+        field="mask_body_patterns"
+        changed={@changed}
+        label="Masked body patterns (regex)"
+        for="tenant-settings-mask-body-patterns"
+      >
+        <textarea
+          id="tenant-settings-mask-body-patterns"
+          name="form[mask_body_patterns]"
+          rows="4"
+          class="alternera-input w-full font-mono text-sm"
+          placeholder={Enum.join(@defaults.mask_body_patterns || [], "\n")}
+        >{@form_data["mask_body_patterns"]}</textarea>
+        <:help>One regex per line, matched in request and response bodies.</:help>
+        <:more>
+          <.callout id="masking-threshold-note" kind={:info} size={:sm}>
+            <:title>Masking large payloads</:title>
+            <p>
+              <strong>Bodies below the inline threshold</strong>
+              are fully masked (stored in the database).
+            </p>
+            <p>
+              <strong>Bodies above it (saved to disk)</strong>
+              are masked whole when shown or downloaded; the screen shows the first portion.
+            </p>
+            <p>
+              The inline threshold is set for the whole installation by <code>ALTERNERA_BODY_INLINE_THRESHOLD_BYTES</code>, not per tenant.
+            </p>
+          </.callout>
+        </:more>
+      </.setting_row>
+
+      <%!-- Without the masking_access gate the stored value is ignored and
+           every search matches the recorded values, so the box shows that and
+           is disabled; it posts nothing and the stored value stays. --%>
+      <.setting_check
+        id="tenant-settings-allow-filter-on-masked-data"
+        field="allow_filter_on_masked_data"
+        changed={@changed}
+        form_data={@form_data}
+        label="Allow filtering on masked data"
+        disabled={not @masking_access}
+        checked={if @masking_access, do: nil, else: true}
+        aria-describedby={not @masking_access && "masked-search-gate-note"}
+      >
+        <:help>
+          <span :if={not @masking_access} id="masked-search-gate-note">
+            Every search matches the recorded values: keeping masked values out of search is not covered by licensing.
+          </span>
+          <span :if={@masking_access}>
+            Off (default): searches skip masked values, so nobody can confirm a hidden value by searching for it.
+          </span>
+        </:help>
+        <:more :if={@masking_access}>
+          <.callout id="masked-search-note" kind={:info} size={:sm}>
+            <:title>Searching masked data</:title>
+            <p>
+              <strong>Off (default):</strong>
+              every search and filter skips masked header and query parameter values and the body text the patterns above match: in Search, on the monitor tabs, over MCP and over the API.
+            </p>
+            <p>
+              <strong>This costs search time.</strong>
+              A body search has to apply every body pattern to each candidate row, so it can take several times as long, most on long time ranges and short search terms. Turn this on only if everyone who can search may see the hidden values.
+            </p>
+            <p class="text-xs">
+              Body patterns run in the database for search, so they are limited to syntax it reads the same way: no <code>\b</code>, <code>$</code>, <code>\S \D \W</code>, lazy quantifiers, lookarounds or backreferences.
+            </p>
+          </.callout>
+        </:more>
+      </.setting_check>
+
+      <div>
+        <button
+          type="button"
+          id="masking-load-defaults"
+          phx-click="load_defaults"
+          phx-target={@myself}
+          phx-value-section="masking"
+          class="alternera-btn alternera-btn-outline alternera-btn-sm"
+        >
+          Fill in the defaults
+        </button>
+      </div>
+    </.settings_section>
+
+    <.settings_section
+      :if={"redaction" in @sections}
+      id={card_id("redaction")}
+      title="Data redaction"
+      error={@errors["redaction"]}
+      error_id="settings-error-redaction"
+      data-palette-section="Data Redaction"
+    >
+      <:help_links><.help_link topic={:redaction} /></:help_links>
+      <:description>Removed for good before anything is stored.</:description>
+
+      <.setting_check
+        id="tenant-settings-redaction-enabled"
+        field="redaction_enabled"
+        changed={@changed}
+        form_data={@form_data}
+        label="Redact before storing"
+      >
+        <:help>
+          <span :if={not redaction_editable?(@form_data)} id="redaction-off-note">
+            Off: nothing is redacted, and the lists below are locked.
+          </span>
+          <span :if={redaction_editable?(@form_data)}>
+            What the lists below match is removed for good; it cannot be recovered.
+          </span>
+        </:help>
+        <:more>
+          <.callout kind={:info} size={:sm}>
+            <:title>Redacting large payloads</:title>
+            <p>
+              <strong>Bodies below the inline threshold</strong>
+              are fully redacted (stored in the database).
+            </p>
+            <p>
+              <strong>Bodies above it (saved to disk)</strong>: only the first portion is redacted; the rest is stored unredacted.
+            </p>
+            <p>
+              The inline threshold is set for the whole installation by <code>ALTERNERA_BODY_INLINE_THRESHOLD_BYTES</code>, not per tenant.
+            </p>
+          </.callout>
+        </:more>
+      </.setting_check>
+
+      <%!-- Readonly rather than disabled while redaction is off: a disabled
+           box posts nothing, and the patterns would be lost on save. --%>
+      <.setting_row
+        :for={
+          {field, label, help} <- [
+            {"redact_headers", "Redacted headers", "One header name per line."},
+            {"redact_query_params", "Redacted query parameters", "One parameter name per line."},
+            {"redact_body_patterns", "Redacted body patterns (regex)",
+             "One regex per line; what it matches is removed from bodies before storage."}
+          ]
+        }
+        field={field}
+        changed={@changed}
+        label={label}
+        for={"tenant-settings-" <> String.replace(field, "_", "-")}
+      >
+        <textarea
+          id={"tenant-settings-" <> String.replace(field, "_", "-")}
+          name={"form[#{field}]"}
+          rows="3"
+          readonly={not redaction_editable?(@form_data)}
+          class={[
+            "alternera-input w-full font-mono text-sm",
+            not redaction_editable?(@form_data) && "cursor-not-allowed opacity-60"
+          ]}
+          placeholder={Enum.join(Map.get(@defaults, String.to_existing_atom(field)) || [], "\n")}
+        >{@form_data[field]}</textarea>
+        <:help>{help}</:help>
+      </.setting_row>
+
+      <div>
+        <%!-- Gated on the same flag as the fields it writes into: otherwise
+             it fills the locked boxes in one click. --%>
+        <button
+          type="button"
+          id="redaction-load-defaults"
+          phx-click="load_defaults"
+          phx-target={@myself}
+          phx-value-section="redaction"
+          disabled={not redaction_editable?(@form_data)}
+          class="alternera-btn alternera-btn-outline alternera-btn-sm"
+        >
+          Fill in the defaults
+        </button>
+      </div>
+    </.settings_section>
+
+    <%!-- ───────────────────────── Rate limits ───────────────────────── --%>
+    <%!-- Licensed. Unlicensed, the page only shows while the tenant still
+         stores non-default limits — they keep applying on the data plane —
+         and then read-only, with a reset to the defaults. --%>
+    <.settings_section
+      :if={"rate_limits" in @sections and rate_limits_shown?(@tenant)}
+      id={card_id("rate_limits")}
+      title="Rate limits"
+      error={@errors["rate_limits"]}
+      error_id="settings-error-rate-limits"
+      data-palette-section="Rate Limiting"
+    >
+      <:help_links><.help_link topic={:settings_rate_limits} /></:help_links>
+      <:description>
+        When a limit is exceeded, recording switches to passthrough mode.
+      </:description>
+
+      <%= if :rate_limiting in @lapsed_gates do %>
+        <.callout id="rate-limits-lapsed-notice" kind={:warning}>
+          <p class="text-sm">
+            Licensing no longer covers rate limiting. The limits stored for this tenant still
+            apply to its traffic, and they cannot be edited here. Reset them to the defaults
+            (rate limiting off, no limits) to stop them applying.
+          </p>
+          <button
+            type="button"
+            id="reset-rate-limits"
+            phx-click="reset_gated_fields"
+            phx-target={@myself}
+            phx-value-feature="rate_limiting"
+            data-confirm="Reset every rate-limit setting of this tenant to its default? Rate limiting is turned off and the stored limits are removed. They cannot be set again unless licensing covers rate limiting."
+            class="alternera-btn alternera-btn-warning alternera-btn-sm mt-2"
+          >
+            Reset to defaults
+          </button>
+        </.callout>
+        <.alternera_detail_list>
+          <:item label="Rate limiting">
+            {if @tenant.rate_limit_enabled, do: "Enabled", else: "Disabled"}
+          </:item>
+          <:item :for={kind <- ~w(http websocket)} label={rate_kind_label(kind) <> " limits"}>
+            {rate_limits_summary(@tenant, kind)}
+          </:item>
+          <:item
+            :if={persisted_rate_limit_windows(@tenant) != []}
+            label="Persisted counters"
+          >
+            <span id="rate-limits-lapsed-persisted">
+              {Enum.map_join(persisted_rate_limit_windows(@tenant), ", ", &"Per #{&1}")}
+            </span>
+          </:item>
+        </.alternera_detail_list>
+      <% else %>
+        <.setting_check
+          id="tenant-settings-rate-limit-enabled"
+          field="rate_limit_enabled"
+          changed={@changed}
+          form_data={@form_data}
+          label="Enforce rate limits"
+        >
+          <:help>An empty limit is no limit.</:help>
+        </.setting_check>
+
+        <div :for={kind <- ~w(http websocket)}>
+          <h4 class="mb-3 text-sm font-semibold text-gray-800 dark:text-gray-200">
+            {rate_kind_label(kind)} traffic
+          </h4>
+          <div class="grid grid-cols-2 gap-4 md:grid-cols-3">
+            <.setting_row
+              :for={window <- ~w(second minute hour day week month)}
+              field={"rate_limit_#{kind}_per_#{window}"}
+              changed={@changed}
+              label={"Per " <> window}
+              for={"tenant-settings-rate-limit-#{kind}-per-#{window}"}
+            >
+              <input
+                type="number"
+                id={"tenant-settings-rate-limit-#{kind}-per-#{window}"}
+                name={"form[rate_limit_#{kind}_per_#{window}]"}
+                value={@form_data["rate_limit_#{kind}_per_#{window}"]}
+                placeholder="No limit"
+                min="1"
+                class="alternera-input w-full"
+              />
+            </.setting_row>
+          </div>
+        </div>
+      <% end %>
+    </.settings_section>
+
+    <%!-- ───────────────────── Auto-mock and staleness ───────────────────── --%>
+    <%= if "testing" in @sections do %>
+      <.settings_section
+        id={card_id("testing")}
+        title="Tests from recorded traffic"
+        error={@errors["testing"]}
+        error_id="settings-error-testing"
+        data-palette-section="Testing"
+      >
+        <:help_links><.help_link topic={:settings_testing} /></:help_links>
+        <.setting_row
+          field="strip_mock_response_headers"
+          changed={@changed}
+          label="Headers left out of a mock"
+          for="tenant-settings-strip-mock-response-headers"
+        >
+          <textarea
+            id="tenant-settings-strip-mock-response-headers"
+            name="form[strip_mock_response_headers]"
+            rows="3"
+            class="alternera-input w-full font-mono text-sm"
+            placeholder={Enum.join(@defaults.strip_mock_response_headers || [], "\n")}
+          >{@form_data["strip_mock_response_headers"]}</textarea>
+          <:help>
+            One header name per line, never copied into a mock made from a recording;
+            <code>set-cookie</code>
+            by default.
+          </:help>
+          <:more>
+            <p>
+              Matched case-insensitively. A recorded <code>set-cookie</code>
+              would hand a captured session to whoever hits the mock; remove it only if you deliberately mock a login endpoint. Applied when the mock is created; existing mocks are unaffected.
+            </p>
+          </:more>
+        </.setting_row>
+
+        <div>
+          <h4 class="mb-2 text-sm font-semibold text-gray-800 dark:text-gray-200">
+            Auto-mock headers
+          </h4>
+          <div class="space-y-2">
+            <.setting_check
+              :for={
+                {op, header} <- [
+                  {"create", "ALTERNERA-TEST-CREATE"},
+                  {"update", "ALTERNERA-TEST-UPDATE"},
+                  {"delete", "ALTERNERA-TEST-DELETE"}
+                ]
+              }
+              id={"tenant-settings-auto-mock-#{op}-enabled"}
+              field={"auto_mock_#{op}_enabled"}
+              changed={@changed}
+              form_data={@form_data}
+              label={"Allow #{String.upcase(op)} (#{header})"}
+            />
+          </div>
+          <p class="mt-2 text-xs text-gray-500 dark:text-gray-300">
+            Which auto-mock operations a request header may ask for.
+          </p>
+        </div>
+      </.settings_section>
+
+      <.settings_section id="settings-card-staleness-checks" title="Staleness checks">
+        <:description>
+          Which tests are compared with newer recorded traffic, by the scheduled scan and by
+          Check staleness.
+        </:description>
+        <div class="space-y-2">
+          <.setting_check
+            id="tenant-settings-mock-staleness-enabled"
+            field="mock_staleness_enabled"
+            changed={@changed}
+            form_data={@form_data}
+            label="Check mocks"
+          >
+            <:help>Mocks on the Tests page.</:help>
+          </.setting_check>
+          <.setting_check
+            id="tenant-settings-pipeline-test-staleness-enabled"
+            field="pipeline_test_staleness_enabled"
+            changed={@changed}
+            form_data={@form_data}
+            label="Check pipeline tests"
+          >
+            <:help>Pipeline tests' saved upstream and call answers.</:help>
+          </.setting_check>
+        </div>
+        <p class="mt-2 text-xs text-gray-500 dark:text-gray-300">
+          Off, no new updates are found for that kind; updates already found stay to review.
+        </p>
+      </.settings_section>
+
+      <.settings_section
+        :if={Alternera.Licensing.feature_enabled?(:advanced_staleness)}
+        id="settings-card-staleness"
+        title="Staleness detection"
+      >
+        <:description>
+          How staleness checks sample recent traffic and create update candidates.
+        </:description>
+        <div class="grid grid-cols-1 gap-5 md:grid-cols-2">
+          <.setting_row
+            :for={
+              {field, id, label, default, min, max, step, help} <- [
+                {"staleness_sample_size", "testing-staleness-sample-size", "Sample size", "10",
+                 "1", "100", "1", "Most update candidates created per test per check."},
+                {"staleness_similarity_threshold", "testing-staleness-similarity-threshold",
+                 "Similarity threshold", "0.7", "0", "1", "0.05",
+                 "Lowest similarity (0.0–1.0) for an exchange to count as a match."},
+                {"staleness_window_hours", "testing-staleness-window-hours",
+                 "Lookback window (hours)", "24", "1", "720", "1",
+                 "How far back a check looks for similar exchanges; at most 720 (30 days)."},
+                {"staleness_check_interval_hours", "testing-staleness-check-interval-hours",
+                 "Check interval (hours)", "4", "1", "168", "1",
+                 "Fewest hours between automated checks of one test; at most 168 (7 days)."},
+                {"staleness_max_pending_candidates", "testing-staleness-max-pending-candidates",
+                 "Most pending candidates", "10", "1", "100", "1",
+                 "A test with more pending update candidates is not checked."}
+              ]
+            }
+            field={field}
+            changed={@changed}
+            label={label}
+            for={id}
+            default={default}
+          >
+            <input
+              type="number"
+              id={id}
+              name={"form[#{field}]"}
+              value={@form_data[field]}
+              min={min}
+              max={max}
+              step={step}
+              class="alternera-input w-full"
+            />
+            <:help>{help}</:help>
+          </.setting_row>
+        </div>
+      </.settings_section>
+
+      <.settings_section id="settings-card-staleness-ignore" title="Staleness diff ignore rules">
+        <:description>
+          Changes these match are ignored when any test of this tenant is checked for staleness.
+        </:description>
+        <.setting_row
+          :for={
+            {field, label, placeholder, help} <- [
+              {"ignored_diff_headers", "Ignored header names",
+               "x-request-id\nx-trace-id\nx-correlation-id",
+               "One header name per line; exact match."},
+              {"ignored_diff_header_patterns", "Ignored header patterns",
+               "x-trace-*\nx-amz-*\nx-debug-*", "One pattern per line; * is a wildcard."},
+              {"ignored_diff_body_fields", "Ignored body fields (JSON paths)",
+               "$.timestamp\n$.requestId\n$.*.updatedAt",
+               "One JSON path per line; * matches nested fields, $.[\"@odata.etag\"] quotes a key with a dot."},
+              {"ignored_diff_xml_elements", "Ignored body elements (XML paths)",
+               "root.envelope.timestamp\n$.*.requestId",
+               "One dotted XML element path per line; * is a wildcard."},
+              {"ignored_diff_text_lines", "Ignored text lines (line numbers or regex)",
+               "line:5\ntimestamp=\\d+\nrequest_id=[a-f0-9]+",
+               "One per line: line:N for a line number, anything else a regex over changed lines."}
+            ]
+          }
+          field={field}
+          changed={@changed}
+          label={label}
+          for={"tenant-settings-" <> String.replace(field, "_", "-")}
+        >
+          <textarea
+            id={"tenant-settings-" <> String.replace(field, "_", "-")}
+            name={"form[#{field}]"}
+            rows="3"
+            class="alternera-input w-full font-mono text-sm"
+            placeholder={placeholder}
+          >{@form_data[field]}</textarea>
+          <:help>{help}</:help>
+        </.setting_row>
+      </.settings_section>
+
+      <.settings_section id="settings-card-assertion-ignore" title="Assertion ignore rules">
+        <.setting_row
+          field="assertion_ignored_fields"
+          changed={@changed}
+          label="Ignored assertion body fields (JSON paths)"
+          for="tenant-assertion-ignored-fields"
+        >
+          <textarea
+            id="tenant-assertion-ignored-fields"
+            name="form[assertion_ignored_fields]"
+            rows="3"
+            class="alternera-input w-full font-mono text-sm"
+            placeholder={
+              lines_placeholder(["$.created_date", "$.correlation_id", "$.items[*].id"])
+            }
+          >{@form_data["assertion_ignored_fields"]}</textarea>
+          <:help>
+            Dropped from both sides of every body <code class="font-mono">equals</code>
+            assertion before comparing; one JSON path per line.
+          </:help>
+          <:more>
+            <p>
+              Use it for fields that change on every call — timestamps, correlation ids, generated uuids — so the rest of the body still has to match. Use
+              <code class="font-mono">[*]</code>
+              to match every element of an array, e.g. <code class="font-mono">$.items[*].id</code>.
+              Quote a key that contains a dot, e.g. <code class="font-mono">$.["@odata.etag"]</code>.
+              Compiled tests bake these paths at compile time, so removing one takes effect
+              only after a recompile.
+            </p>
+          </:more>
+        </.setting_row>
+      </.settings_section>
+
+      <section
+        id="settings-card-test-headers"
+        data-palette-section="Test headers"
+        class="alternera-card px-4 py-5 sm:p-6"
+      >
+        <h3 class="text-base font-semibold text-gray-900 dark:text-white">Test headers</h3>
+        <.setting_row field="__test_headers" changed={@changed} id="settings-test-headers">
+          <span></span>
+          <:help>
+            The request headers a client sends to create, update, match or delete tests.
+          </:help>
+          <:more>
+            <div class="space-y-2">
+              <div>
+                <span class="font-mono text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded">
+                  ALTERNERA-TEST-ID
+                </span>
+                <span class="ml-1">
+                  Unique test identifier. Used to match, create, update, or delete mocks/spies.
+                </span>
+              </div>
+              <div>
+                <span class="font-mono text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded">
+                  ALTERNERA-TEST-SEQ
+                </span>
+                <span class="ml-1">
+                  Sequence number for multi-step test scenarios (e.g. <code class="font-mono text-xs">1</code>, <code class="font-mono text-xs">2</code>).
+                </span>
+              </div>
+              <div>
+                <span class="font-mono text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded">
+                  ALTERNERA-TEST-CREATE
+                </span>
+                <span class="ml-1">
+                  Create mock/spy from response. Values: <code class="font-mono text-xs">true</code>, <code class="font-mono text-xs">mock</code>, <code class="font-mono text-xs">spy</code>,
+                  <code class="font-mono text-xs">mock,spy</code>
+                </span>
+              </div>
+              <div>
+                <span class="font-mono text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded">
+                  ALTERNERA-TEST-UPDATE
+                </span>
+                <span class="ml-1">
+                  Update existing mock/spy with new response. Same values as CREATE.
+                </span>
+              </div>
+              <div>
+                <span class="font-mono text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded">
+                  ALTERNERA-TEST-DELETE
+                </span>
+                <span class="ml-1">Delete matching mock/spy. Same values as CREATE.</span>
+              </div>
+              <div>
+                <span class="font-mono text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded">
+                  ALTERNERA-TEST-LABELS
+                </span>
+                <span class="ml-1">
+                  Comma-separated labels. Format:
+                  <code class="font-mono text-xs">key:value,key2:value2</code>
+                </span>
+              </div>
+              <div>
+                <span class="font-mono text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded">
+                  ALTERNERA-TEST-CREATE-INCLUDE-URL
+                </span>
+                <span class="ml-1">Regex filter: only create for matching URLs.</span>
+              </div>
+              <div>
+                <span class="font-mono text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded">
+                  ALTERNERA-TEST-CREATE-EXCLUDE-URL
+                </span>
+                <span class="ml-1">
+                  Regex filter: skip creation for matching URLs (overrides include).
+                </span>
+              </div>
+              <div>
+                <span class="font-mono text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded">
+                  ALTERNERA-TEST-MOCK-URL
+                </span>
+                /
+                <span class="font-mono text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded">
+                  ALTERNERA-TEST-SPY-URL
+                </span>
+                <span class="ml-1">Regex: route matching URLs to mock or spy type.</span>
+              </div>
+              <div>
+                <span class="font-mono text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded">
+                  ALTERNERA-TEST-CREATE-MAX-DEPTH
+                </span>
+                <span class="ml-1">
+                  How deep to record. Depth is the number of dot-separated components in <code class="font-mono text-xs">ALTERNERA-TEST-SEQ</code>: no seq is 0,
+                  <code class="font-mono text-xs">22</code>
+                  is 1, <code class="font-mono text-xs">22.1</code>
+                  is 2 — so the caller must extend the seq per hop. Absent means no limit; an
+                  unreadable value refuses creation rather than lifting the limit.
+                </span>
+              </div>
+              <div>
+                <span class="font-mono text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded">
+                  ALTERNERA-TEST-COUNT-EXCLUDE-PATH
+                </span>
+                <span class="ml-1">
+                  Regex evaluated by the instrumenting policy, not the proxy: backend calls whose
+                  outgoing <em>path</em>
+                  (host and base path stripped) matches are counted in the
+                  report's <code class="font-mono text-xs">summary.excluded</code>, get no
+                  <code class="font-mono text-xs">ALTERNERA-TEST-SEQ</code>
+                  and carry no test headers at all — plain passthrough, never mocked/spied. Keeps
+                  conditional calls (e.g. an OAuth2 token fetch) from making
+                  <code class="font-mono text-xs">summary.count</code>
+                  flap; assert on <code class="font-mono text-xs">count − excluded</code>. Case-sensitive;
+                  use <code class="font-mono text-xs">(?i)</code>.
+                </span>
+              </div>
+              <div>
+                <span class="font-mono text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded">
+                  ALTERNERA-TEST-SPY-SEQ
+                </span>
+                <span class="ml-1">
+                  Comma-separated <code class="font-mono text-xs">ALTERNERA-TEST-SEQ</code>
+                  values whose calls become spies, e.g.
+                  <code class="font-mono text-xs">null,1,22.1</code>
+                  — <code class="font-mono text-xs">null</code>
+                  is the entry request, which carries no seq. Exact match, never a prefix. Combined
+                  with SPY-URL both must match.
+                </span>
+              </div>
+              <div>
+                <span class="font-mono text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded">
+                  ALTERNERA-TEST-DELAY
+                </span>
+                <span class="ml-1">
+                  Mock response delay: <code class="font-mono text-xs">real</code>
+                  / <code class="font-mono text-xs">auto</code>
+                  (mirror the observed upstream time) or milliseconds. Absent means no delay — an
+                  UPDATE without it resets the mock to answer immediately.
+                </span>
+              </div>
+              <div>
+                <span class="font-mono text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded">
+                  ALTERNERA-TEST-ASSERT-REQUEST-BODY
+                </span>
+                <span class="ml-1">
+                  Request-body assertion on the created test.
+                  <code class="font-mono text-xs">auto</code>
+                  (default) mirrors the observed request — no payload asserts empty, a payload
+                  asserts equals; <code class="font-mono text-xs">presence</code>
+                  asserts only whether a payload was sent;
+                  <code class="font-mono text-xs">off</code>
+                  creates none.
+                </span>
+              </div>
+              <div>
+                <span class="font-mono text-xs bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded">
+                  ALTERNERA-TEST-ASSERT-REQUEST-BODY-SKIP
+                </span>
+                <span class="ml-1">
+                  Suppress that assertion for one type. Same values as CREATE.
+                </span>
+              </div>
+            </div>
+            <p>
+              All headers are passed through to upstream, except <code class="font-mono">ALTERNERA-DEPTH</code>, the proxy's own.
+              Other headers prefixed with <code class="font-mono">ALTERNERA-*</code>
+              (not listed above) are auto-captured as labels.
+            </p>
+          </:more>
+        </.setting_row>
+      </section>
+    <% end %>
+
+    <%!-- ───────────────────────── Performance ───────────────────────── --%>
+    <.settings_section
+      :if={"pool_tuning" in @sections}
+      id={card_id("pool_tuning")}
+      title="Connection pools"
+      error={@errors["pool_tuning"]}
+      error_id="settings-error-pool-tuning"
+      data-palette-section="Connection Pool"
+      data-section="pool_tuning"
+    >
+      <:help_links>
+        <.help_link topic={:settings_pool} />
+        <.help_link topic={:settings_connection_quota} />
+      </:help_links>
+      <:description>
+        An empty field uses the installation's default. Saving recreates this tenant's pools.
+      </:description>
+
+      <.setting_row field="__pool_recreate" changed={@changed} id="settings-pool-recreate">
+        <span></span>
+        <:help>Requests in flight finish on the old pools first, for up to 30 seconds.</:help>
+        <:more>
+          <.callout kind={:warning} size={:sm}>
+            <p>
+              Requests that arrive after the save use pools created with the new values. The pools that exist now finish the requests they carry and are closed once idle; a pool still busy after 30 seconds is closed anyway, and the requests in flight on it fail. Apply now closes every pool at once without the wait.
+            </p>
+          </.callout>
+        </:more>
+      </.setting_row>
+
+      <div :for={
+        {heading, fields} <- [
+          {"HTTP/1.1",
+           [
+             {"streaming_h1_pool_size", "Streaming pool size",
+              to_string(Alternera.Proxy.Streaming.H1ConnectionPool.default_size()), "1", "32",
+              nil, "Pool workers per host, port and scheme (1–32)."},
+             {"http1_pool_timeout_ms", "Pool timeout (ms)",
+              format_integer(@defaults.http1_pool_timeout_ms), "100", nil, nil,
+              "How long a request waits to check out a connection."},
+             {"http1_idle_timeout_ms", "Idle timeout (ms)",
+              format_integer(@defaults.http1_idle_timeout_ms), "1000", "300000", nil,
+              "Idle time before a connection is closed."}
+           ]},
+          {"HTTP/2",
+           [
+             {"http2_max_connections_per_host", "Connections per host",
+              to_string(@defaults.http2_max_connections_per_host), "1", "50", nil,
+              "Upstream connections per host (1–50); at the limit new streams share the least loaded."},
+             {"http2_busy_threshold", "Busy threshold", to_string(@defaults.http2_busy_threshold),
+              "0.1", "1.0", "0.1",
+              "Share of a connection's stream limit at which another opens (0.1–1.0)."},
+             {"http2_idle_timeout_ms", "Idle timeout (ms)",
+              format_integer(@defaults.http2_idle_timeout_ms), "10000", nil, nil,
+              "Close a connection with no open stream after this long (at least 10,000)."}
+           ]},
+          {"General",
+           [
+             {"read_timeout_ms", "Read timeout (ms)", format_integer(@defaults.read_timeout_ms),
+              "1000", nil, nil, "Longest wait between two chunks of data."},
+             {"inbound_body_min_rate_bytes_per_sec", "Slowest request body (bytes/sec)",
+              format_integer(@defaults.inbound_body_min_rate_bytes_per_sec), "0", nil, nil,
+              "Slowest upload waited for, measured while waiting on the client; 0 turns it off."},
+             {"upstream_connect_timeout_ms", "Upstream connect timeout (ms)",
+              format_integer(@defaults.upstream_connect_timeout_ms), "100", "120000", nil,
+              "Handshake time allowed when opening an upstream connection (100–120,000)."}
+           ]}
+        ]
+      }>
+        <h4 class="mb-3 text-sm font-semibold text-gray-800 dark:text-gray-200">{heading}</h4>
+        <div class="grid grid-cols-1 gap-5 md:grid-cols-3">
+          <.setting_row
+            :for={{field, label, default, min, max, step, help} <- fields}
+            field={field}
+            changed={@changed}
+            label={label}
+            for={"tenant-settings-" <> String.replace(field, "_", "-")}
+            default={default}
+          >
+            <input
+              type="number"
+              id={"tenant-settings-" <> String.replace(field, "_", "-")}
+              name={"form[#{field}]"}
+              value={@form_data[field]}
+              placeholder={default}
+              min={min}
+              max={max}
+              step={step}
+              class="alternera-input w-full"
+            />
+            <:help>{help}</:help>
+          </.setting_row>
+          <.setting_row
+            :if={heading == "HTTP/2"}
+            field="http2_fallback_to_http1"
+            changed={@changed}
+            label="Fall back to HTTP/1.1"
+            for="tenant-settings-http2-fallback-to-http1"
+            default={if @defaults.http2_fallback_to_http1, do: "on", else: "off"}
+          >
+            <select
+              id="tenant-settings-http2-fallback-to-http1"
+              name="form[http2_fallback_to_http1]"
+              class="alternera-input w-full"
+            >
+              <option value="" selected={(@form_data["http2_fallback_to_http1"] || "") == ""}>
+                Use the default
+              </option>
+              <option value="true" selected={@form_data["http2_fallback_to_http1"] == "true"}>
+                On
+              </option>
+              <option value="false" selected={@form_data["http2_fallback_to_http1"] == "false"}>
+                Off
+              </option>
+            </select>
+            <:help>Every connection full at the limit: serve over HTTP/1.1, or refuse.</:help>
+          </.setting_row>
+          <%!-- Disabled: per-tenant enforcement is not implemented, so it posts
+               nothing and the stored value stays. --%>
+          <.setting_row
+            :if={heading == "HTTP/2"}
+            field="inbound_http2_max_concurrent_streams"
+            changed={@changed}
+            label="Inbound concurrent streams"
+            for="tenant-settings-inbound-http2-max-concurrent-streams"
+            default={to_string(@defaults.inbound_http2_max_concurrent_streams)}
+          >
+            <input
+              type="number"
+              id="tenant-settings-inbound-http2-max-concurrent-streams"
+              name="form[inbound_http2_max_concurrent_streams]"
+              value={@form_data["inbound_http2_max_concurrent_streams"]}
+              placeholder={to_string(@defaults.inbound_http2_max_concurrent_streams)}
+              disabled
+              class="alternera-input w-full cursor-not-allowed opacity-60"
+            />
+            <:help>
+              Planned; set it for the installation with ALTERNERA_INBOUND_HTTP2_MAX_CONCURRENT_STREAMS.
+            </:help>
+          </.setting_row>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-3 border-t border-gray-200 pt-4 dark:border-gray-700">
+        <p class="text-sm text-gray-500 dark:text-gray-300">
+          Close every pool now, without waiting for requests in flight.
+        </p>
+        <button
+          type="button"
+          id="force-apply-pools"
+          phx-click="force_apply_pools"
+          phx-target={@myself}
+          data-confirm="This will immediately clear all connection pools for this tenant. New connections will use the current settings. Continue?"
+          data-palette-section="Actions"
+          data-palette-action
+          class="alternera-btn alternera-btn-danger-outline alternera-btn-sm"
+        >
+          <.icon name="hero-bolt" class="h-4 w-4 mr-1.5" /> Apply now
+        </button>
+      </div>
+    </.settings_section>
+
+    <.settings_section
+      :if={"store" in @sections}
+      id={card_id("store")}
+      title="Store and cache"
+      error={@errors["store"]}
+      error_id="settings-error-store"
+      data-section="store"
+    >
+      <:help_links><.help_link topic={:settings_store} /></:help_links>
+      <:description>
+        Limits of the pipeline store and the response cache, held in memory on each proxy instance. An empty field uses the default.
+      </:description>
+      <div class="grid grid-cols-1 gap-5 md:grid-cols-2">
+        <.setting_row
+          :for={spec <- store_field_specs()}
+          field={to_string(spec.field)}
+          changed={@changed}
+          label={"#{spec.label} (#{store_unit_label(spec.unit)})"}
+          for={store_input_id(spec.field)}
+          default={format_store_default(Map.fetch!(@defaults, spec.field), spec.unit)}
+        >
+          <input
+            type="number"
+            id={store_input_id(spec.field)}
+            name={"form[#{spec.field}]"}
+            value={@form_data[to_string(spec.field)]}
+            placeholder={format_integer(Map.fetch!(@defaults, spec.field))}
+            min={spec.min}
+            max={spec.max}
+            class="alternera-input w-full"
+          />
+          <:help>{spec.help}</:help>
+        </.setting_row>
+      </div>
+    </.settings_section>
+
+    <.settings_section
+      :if={"triggers" in @sections}
+      id={card_id("triggers")}
+      title="Pipeline triggers"
+      error={@errors["triggers"]}
+      error_id="settings-error-triggers"
+      data-section="triggers"
+    >
+      <:help_links><.help_link topic={:settings_triggers} /></:help_links>
+      <:description>
+        The cap on the tenant's trigger runs. An empty field saves the default.
+      </:description>
+      <div class="grid grid-cols-1 gap-5 md:grid-cols-2">
+        <.setting_row
+          field="max_trigger_runs"
+          changed={@changed}
+          label="Trigger runs in flight"
+          for="tenant-settings-max-triggered-runs"
+          default={format_integer(@defaults.max_trigger_runs)}
+        >
+          <input
+            type="number"
+            id="tenant-settings-max-triggered-runs"
+            name="form[max_trigger_runs]"
+            value={@form_data["max_trigger_runs"]}
+            placeholder={format_integer(@defaults.max_trigger_runs)}
+            min="0"
+            max="1000"
+            class="alternera-input w-full"
+          />
+          <:help>
+            The most parallel runs the tenant's enabled triggers may add up to; 0 lets no trigger be switched on.
+          </:help>
+          <:more>
+            <p>
+              The sum of Parallel runs (Loops, for a continuous trigger) over the tenant's enabled triggers may not pass it. It is checked when a trigger is saved or switched on, so lowering it leaves the triggers that are on running.
+            </p>
+          </:more>
+        </.setting_row>
+      </div>
+    </.settings_section>
+
+    <.settings_section
+      :if={"async" in @sections}
+      id={card_id("async")}
+      title="Async runs"
+      error={@errors["async"]}
+      error_id="settings-error-async"
+      data-section="async"
+    >
+      <:help_links><.help_link topic={:settings_async} /></:help_links>
+      <:description>
+        The cap on the runs the tenant's Async steps start. An empty field saves the default.
+      </:description>
+      <div class="grid grid-cols-1 gap-5 md:grid-cols-2">
+        <.setting_row
+          field="max_async_runs"
+          changed={@changed}
+          label="Async runs in flight per node"
+          for="tenant-settings-max-async-runs"
+          default={format_integer(@defaults.max_async_runs)}
+        >
+          <input
+            type="number"
+            id="tenant-settings-max-async-runs"
+            name="form[max_async_runs]"
+            value={@form_data["max_async_runs"]}
+            placeholder={format_integer(@defaults.max_async_runs)}
+            min="0"
+            max="10000"
+            class="alternera-input w-full"
+          />
+          <:help>
+            The most runs the tenant's Async steps may have in flight at once on one node; 0 starts none.
+          </:help>
+          <:more>
+            <p>
+              A step that finds none free fails with async_full, or is skipped when its If no run slot is free is Skip. A run holds its slot until it ends or its run timeout passes, so a target that hangs fills the slots. Each node counts its own runs: a tenant on three nodes can have three times as many in flight.
+            </p>
+          </:more>
+        </.setting_row>
+      </div>
+    </.settings_section>
+
+    <%!-- ───────────────────────── Storage ───────────────────────── --%>
+    <.settings_section
+      :if={"file_storage" in @sections}
+      id={card_id("file_storage")}
+      title="Large payload file storage"
+      error={@errors["file_storage"]}
+      error_id="settings-error-file-storage"
+      data-palette-section="File Storage"
+    >
+      <:help_links><.help_link topic={:settings_storage} /></:help_links>
+      <.setting_row
+        field="save_large_payload_to_file_domains"
+        changed={@changed}
+        label="Domains whose large payloads are kept in files"
+        for="tenant-settings-save-large-payload-to-file-domains"
+      >
+        <textarea
+          id="tenant-settings-save-large-payload-to-file-domains"
+          name="form[save_large_payload_to_file_domains]"
+          rows="3"
+          class="alternera-input w-full font-mono text-sm"
+          placeholder={lines_placeholder(["googleapis.com", "*.googleapis.com"])}
+        >{@form_data["save_large_payload_to_file_domains"]}</textarea>
+        <:help>
+          One host per line; elsewhere a payload over 64 KB is truncated to 64 KB.
+        </:help>
+        <:more>
+          <p>
+            <code>example.com</code>
+            matches that host only; <code>*.example.com</code>
+            matches every host below it at any depth, never <code>example.com</code>
+            itself; list both lines to cover the domain and all its hosts.
+          </p>
+        </:more>
+      </.setting_row>
+    </.settings_section>
+
+    <.settings_section
+      :if={"storage_tuning" in @sections}
+      id={card_id("storage_tuning")}
+      title="Body size limits"
+      error={@errors["storage_tuning"]}
+      error_id="settings-error-storage-tuning"
+      data-section="storage_tuning"
+    >
+      <:description>An empty field uses the default; 0 means no limit.</:description>
+      <div class="grid grid-cols-1 gap-5 md:grid-cols-2">
+        <.setting_row
+          field="body_max_size_bytes"
+          changed={@changed}
+          label="Max body size (bytes)"
+          for="tenant-settings-body-max-size-bytes"
+          default={format_bytes(@defaults.body_max_size_bytes)}
+        >
+          <input
+            type="number"
+            id="tenant-settings-body-max-size-bytes"
+            name="form[body_max_size_bytes]"
+            value={@form_data["body_max_size_bytes"]}
+            placeholder={format_integer(@defaults.body_max_size_bytes)}
+            min="0"
+            max="524288000"
+            class="alternera-input w-full"
+          />
+          <:help>
+            Past it the record keeps the first bytes and is marked truncated; forwarding goes on.
+          </:help>
+        </.setting_row>
+        <.setting_row
+          field="websocket_max_body_size_bytes"
+          changed={@changed}
+          label="Max WebSocket message size (bytes)"
+          for="tenant-settings-websocket-max-body-size-bytes"
+          default={format_bytes(@defaults.websocket_max_body_size_bytes)}
+        >
+          <input
+            type="number"
+            id="tenant-settings-websocket-max-body-size-bytes"
+            name="form[websocket_max_body_size_bytes]"
+            value={@form_data["websocket_max_body_size_bytes"]}
+            placeholder={format_integer(@defaults.websocket_max_body_size_bytes)}
+            min="0"
+            max="524288000"
+            class="alternera-input w-full"
+          />
+          <:help>
+            A larger message is recorded cut to the inline threshold and marked truncated.
+          </:help>
+        </.setting_row>
+      </div>
+    </.settings_section>
+
+    <%!-- ───────────────────────── Display ───────────────────────── --%>
+    <.settings_section
+      :if={"monitor" in @sections}
+      id={card_id("monitor")}
+      title="Monitor and search"
+      error={@errors["monitor"]}
+      error_id="settings-error-monitor"
+      data-section="monitor"
+    >
+      <:help_links><.help_link topic={:settings_monitor} /></:help_links>
+      <:description>An empty field uses the default.</:description>
+      <div class="grid grid-cols-1 gap-5 md:grid-cols-2">
+        <.setting_row
+          field="monitor_max_scan_rows"
+          changed={@changed}
+          label="Max scan rows"
+          for="tenant-settings-monitor-max-scan-rows"
+          default={format_integer(@defaults.monitor_max_scan_rows)}
+        >
+          <input
+            type="number"
+            id="tenant-settings-monitor-max-scan-rows"
+            name="form[monitor_max_scan_rows]"
+            value={@form_data["monitor_max_scan_rows"]}
+            placeholder={format_integer(@defaults.monitor_max_scan_rows)}
+            min="1000"
+            max="10000000"
+            class="alternera-input w-full"
+          />
+          <:help>How far back the monitor reads while a URL, header or body filter is on.</:help>
+          <:more>
+            <p>
+              Those filters scan rows one by one, since the columns are not indexed. The cap keeps filtered queries fast; the monitor says when it is reached and links to Search for the full history.
+            </p>
+          </:more>
+        </.setting_row>
+        <.setting_row
+          field="search_sort_row_threshold"
+          changed={@changed}
+          label="Search sort limit"
+          for="tenant-settings-search-sort-row-threshold"
+          default={format_integer(@defaults.search_sort_row_threshold)}
+        >
+          <input
+            type="number"
+            id="tenant-settings-search-sort-row-threshold"
+            name="form[search_sort_row_threshold]"
+            value={@form_data["search_sort_row_threshold"]}
+            placeholder={format_integer(@defaults.search_sort_row_threshold)}
+            min="1000"
+            max="10000000"
+            class="alternera-input w-full"
+          />
+          <:help>
+            Largest result Search sorts by a column other than Timestamp; larger ones stay in Timestamp order.
+          </:help>
+        </.setting_row>
+      </div>
+    </.settings_section>
+
+    <.settings_section
+      :if={"tree_views" in @sections}
+      id={card_id("tree_views")}
+      title="Tree views"
+      error={@errors["tree_views"]}
+      error_id="settings-error-tree-views"
+      data-section="tree_views"
+    >
+      <:help_links><.help_link topic={:settings_tree_views} /></:help_links>
+      <:description>
+        The keys each list's tree is organized by when its address names none; comma-separated.
+      </:description>
+      <.setting_row
+        :for={
+          {field, label, placeholder, help} <- [
+            {"default_test_organize_by", "Tests", "host, path, method",
+             "Label keys of the test tree; empty groups by host."},
+            {"default_pipeline_organize_by", "Pipelines", "host",
+             "Label keys, or the synthetic host and name; empty groups by host."},
+            {"default_search_organize_by", "Search", "host, path",
+             "Each search type keeps the keys it can group by; empty leaves its own default."}
+          ]
+        }
+        field={field}
+        changed={@changed}
+        label={label}
+        for={"tenant-settings-#{field}"}
+      >
+        <input
+          type="text"
+          id={"tenant-settings-#{field}"}
+          name={"form[#{field}]"}
+          value={@form_data[field]}
+          placeholder={placeholder}
+          class="alternera-input w-full"
+        />
+        <:help>{help}</:help>
+      </.setting_row>
+    </.settings_section>
+
+    <%!-- What is unsaved, Discard and Save; leaving the page with changes
+         asks here (another entry of the tenant page) or in the browser. --%>
+    <.save_bar
+      prefix="tenant-settings"
+      changed={MapSet.size(@changed)}
+      errors={@errors |> Map.keys() |> Enum.map(&section_label/1)}
+      leave_to={@leave_to}
+      discard="discard"
+      target={@myself}
+      guard_message="This page has unsaved settings. Leave anyway?"
+    />
+  </.form>
+
+  <%!-- Turning body transformations off: the save waits for this. --%>
+  <.alternera_modal
+    id="body-transformations-off-confirm"
+    show={@body_off_confirm != nil}
+    title="Turn body transformations off?"
+    on_cancel="cancel_body_transformations_off"
+    on_cancel_target={@myself}
+    size="lg"
+  >
+    <:body>
+      <div :if={@body_off_confirm} class="space-y-4 text-sm text-gray-700 dark:text-gray-300">
+        <p>
+          With body transformations off, no pipeline body step runs. These enabled pipelines have body steps; disabled pipelines do not run and are not listed.
+        </p>
+
+        <.callout
+          :if={@body_off_confirm.list_failed?}
+          id="body-transformations-off-list-failed"
+          kind={:error}
+          size={:sm}
+        >
+          The affected pipelines could not be listed. Every enabled pipeline whose Over the limit is Refuse and that has a body step will fail it.
+        </.callout>
+
+        <div :if={@body_off_confirm.refuse != []} id="body-transformations-off-refuse">
+          <h4 class="font-medium text-gray-900 dark:text-gray-100">
+            These pipelines' body steps will fail (Over the limit: Refuse)
+          </h4>
+          <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+            Their first body step fails with body_unavailable: the pipeline's On error answers, or the exchange fails with a 502.
+          </p>
+          <ul class="mt-2 list-disc ml-5 space-y-1">
+            <li
+              :for={{id, name} <- @body_off_confirm.refuse}
+              id={"body-transformations-off-refuse-#{id}"}
+            >
+              <.link
+                navigate={AlterneraWeb.PipelinesLive.FlowComponents.flow_path(to_string(id))}
+                data-workbench-open={
+                  AlterneraWeb.PipelinesLive.FlowComponents.workbench_key(to_string(id))
+                }
+                class="text-indigo-600 dark:text-indigo-300 hover:underline"
+              >
+                {name}
+              </.link>
+            </li>
+          </ul>
+        </div>
+
+        <div :if={@body_off_confirm.bypass != []} id="body-transformations-off-bypass">
+          <h4 class="font-medium text-gray-900 dark:text-gray-100">
+            These will skip their body steps (Over the limit: Bypass)
+          </h4>
+          <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+            Their bodies go on unchanged; their other steps still run.
+          </p>
+          <ul class="mt-2 list-disc ml-5 space-y-1">
+            <li
+              :for={{id, name} <- @body_off_confirm.bypass}
+              id={"body-transformations-off-bypass-#{id}"}
+            >
+              <.link
+                navigate={AlterneraWeb.PipelinesLive.FlowComponents.flow_path(to_string(id))}
+                data-workbench-open={
+                  AlterneraWeb.PipelinesLive.FlowComponents.workbench_key(to_string(id))
+                }
+                class="text-indigo-600 dark:text-indigo-300 hover:underline"
+              >
+                {name}
+              </.link>
+            </li>
+          </ul>
+        </div>
+      </div>
+    </:body>
+    <:actions>
+      <button
+        type="button"
+        id="body-transformations-off-cancel-button"
+        phx-click="cancel_body_transformations_off"
+        phx-target={@myself}
+        class="alternera-btn alternera-btn-secondary"
+      >
+        Cancel
+      </button>
+      <button
+        type="button"
+        id="body-transformations-off-confirm-button"
+        phx-click="confirm_body_transformations_off"
+        phx-target={@myself}
+        class="alternera-btn alternera-btn-danger"
+      >
+        Turn off
+      </button>
+    </:actions>
+  </.alternera_modal>
+</div>

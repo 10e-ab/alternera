@@ -39,8 +39,8 @@ The SDK brings Ash, AshPostgres, AshJsonApi and AshPaperTrail. Inside a proxy
 build they resolve to the proxy's locked versions.
 
 Your package compiles before the proxy, so it cannot name a proxy module
-(`AlterneraProxy.Repo`, `Accounts.User`, the proxy's policy checks). What a
-resource needs from the proxy goes through `AlterneraProxy.Resource.Host`,
+(`Alternera.Repo`, `Accounts.User`, the proxy's policy checks). What a
+resource needs from the proxy goes through `Alternera.Resource.Host`,
 which the proxy implements.
 
 `config/config.exs` needs the proxy's `config :ash` keys, so the package
@@ -57,7 +57,7 @@ config :ash,
   policies: [no_filter_static_forbidden_reads?: false]
 
 config :my_resources,
-  ecto_repos: [AlterneraProxy.Resource.Repo],
+  ecto_repos: [Alternera.Resource.Repo],
   ash_domains: [MyResources]
 
 if config_env() == :test, do: import_config("test.exs")
@@ -70,18 +70,18 @@ schema `resources_<id>`, the resource names `<id>.<resource>`, the REST
 paths. It matches `^[a-z][a-z0-9_]{0,30}$` and must be unique in a build.
 
 ```elixir
-defmodule AlterneraProxy.Resources.Finance do
-  use AlterneraProxy.Resource.Domain, id: "finance"
+defmodule Alternera.Resources.Finance do
+  use Alternera.Resource.Domain, id: "finance"
 
   resources do
-    resource AlterneraProxy.Resources.Finance.Currency
-    resource AlterneraProxy.Resources.Finance.UnitOfMeasure
-    resource AlterneraProxy.Resources.Finance.VatCode
+    resource Alternera.Resources.Finance.Currency
+    resource Alternera.Resources.Finance.UnitOfMeasure
+    resource Alternera.Resources.Finance.VatCode
   end
 end
 ```
 
-`sdk:` (default the current major, `AlterneraProxy.Resource.sdk_version/0`)
+`sdk:` (default the current major, `Alternera.Resource.sdk_version/0`)
 is the contract the package is written against; the proxy refuses to boot
 with a package of another major.
 
@@ -92,15 +92,15 @@ own UI code included. Work your code does for the system (a scheduled
 refresh) passes the system actor, `actor: %{system: true}`. `:by_default` is
 Ash's own default, where a call may say `authorize?: false`; choose it only
 when your code needs that. List only resources that
-`use AlterneraProxy.Resource`: the domain adds each one's version resource by
+`use Alternera.Resource`: the domain adds each one's version resource by
 its name.
 
 ## A resource
 
 ```elixir
-defmodule AlterneraProxy.Resources.Finance.VatCode do
-  use AlterneraProxy.Resource,
-    domain: AlterneraProxy.Resources.Finance,
+defmodule Alternera.Resources.Finance.VatCode do
+  use Alternera.Resource,
+    domain: Alternera.Resources.Finance,
     id: "vat_code",
     table: "vat_codes"
 
@@ -132,10 +132,10 @@ defmodule AlterneraProxy.Resources.Finance.VatCode do
 end
 ```
 
-`use AlterneraProxy.Resource` writes what the proxy relies on, and you do not
+`use Alternera.Resource` writes what the proxy relies on, and you do not
 write it yourself:
 
-- the table `resources_<package id>.<table>` on `AlterneraProxy.Resource.Repo`;
+- the table `resources_<package id>.<table>` on `Alternera.Resource.Repo`;
 - attribute multitenancy on a private `tenant_id`, with a unique index on
   `(tenant_id, <primary key>)`. There is no
   foreign key to the proxy's tenants, because the resource data may live on
@@ -203,7 +203,7 @@ write drops the record on every node at once, and the time-to-live bounds a
 node that missed the drop. Without it every lookup is one indexed query.
 
 A resource that breaks the contract does not compile; the error names the
-resource and each rule it breaks (`AlterneraProxy.Resource.Verifiers` lists
+resource and each rule it breaks (`Alternera.Resource.Verifiers` lists
 them).
 
 ## Your own UI
@@ -251,10 +251,10 @@ end
 
 | Declaration | Written as | Where it shows |
 |---|---|---|
-| `screen M` | `use AlterneraProxy.Resource.UI, :surface` | in place of the generated table, tree and search |
-| `cell :field, M` | `use AlterneraProxy.Resource.UI, :slot` (`render/1` gets `value`, `record`, `field`, `ctx`; plain HTML, no LiveComponent) | the field's column, and the expanded row; a cell that raises is logged and the generated text shows instead |
-| `panel :id, "Label", M, description:` | `use AlterneraProxy.Resource.UI, :component` (gets `record`, `ctx`) | the expanded row, mounted only once the row is open |
-| `action :id, "Label" do … end` | an Ash action (`run :name`) or a handler (`handler M`, `use AlterneraProxy.Resource.UI, :handler`) | the toolbar (`on :resource`), each open record's buttons (`on :record`, the default, and `on :selection`), and **Label (N)** for every record the search matches (`on :selection`) |
+| `screen M` | `use Alternera.Resource.UI, :surface` | in place of the generated table, tree and search |
+| `cell :field, M` | `use Alternera.Resource.UI, :slot` (`render/1` gets `value`, `record`, `field`, `ctx`; plain HTML, no LiveComponent) | the field's column, and the expanded row; a cell that raises is logged and the generated text shows instead |
+| `panel :id, "Label", M, description:` | `use Alternera.Resource.UI, :component` (gets `record`, `ctx`) | the expanded row, mounted only once the row is open |
+| `action :id, "Label" do … end` | an Ash action (`run :name`) or a handler (`handler M`, `use Alternera.Resource.UI, :handler`) | the toolbar (`on :resource`), each open record's buttons (`on :record`, the default, and `on :selection`), and **Label (N)** for every record the search matches (`on :selection`) |
 
 A domain declares a page of its own:
 
@@ -273,8 +273,8 @@ A view and a Workbench item:
 
 | Declaration | Written as | Where it shows |
 |---|---|---|
-| `view :id, "Label", M, icon:, description:, limit:, reads_own:` | `use AlterneraProxy.Resource.UI, :component` (gets `records`, `count`, `truncated?`, `ctx`) | a button beside Table and Tree; the URL keeps it as `view=<id>`. It gets the records the search matches, up to `limit` (500); the page says when there are more, unless `reads_own: true` says the view reads what it shows itself and uses the records only to pick what to show. `:table` and `:tree` are the page's own and refused as ids |
-| `workbench_item :id, "Label", M, description:` (in `ui`, or in the domain's `alternera_ui`) | `use AlterneraProxy.Resource.UI, :surface` | a Workbench tab, opened from a button in the resource's toolbar (or under the package on the Resources page) or from a component with `UI.open(ctx, {:workbench, :id, arg})` |
+| `view :id, "Label", M, icon:, description:, limit:, reads_own:` | `use Alternera.Resource.UI, :component` (gets `records`, `count`, `truncated?`, `ctx`) | a button beside Table and Tree; the URL keeps it as `view=<id>`. It gets the records the search matches, up to `limit` (500); the page says when there are more, unless `reads_own: true` says the view reads what it shows itself and uses the records only to pick what to show. `:table` and `:tree` are the page's own and refused as ids |
+| `workbench_item :id, "Label", M, description:` (in `ui`, or in the domain's `alternera_ui`) | `use Alternera.Resource.UI, :surface` | a Workbench tab, opened from a button in the resource's toolbar (or under the package on the Resources page) or from a component with `UI.open(ctx, {:workbench, :id, arg})` |
 
 The finance package has three views (VAT codes **By country** and
 **Rates**, units **By base unit**) and a Workbench item, the **Unit
@@ -283,7 +283,7 @@ converter**, which the units' By base unit view opens on a unit.
 A Workbench item may implement `load(arg, ctx)` (`{:ok, state}`, given to
 the component as `state`; `{:error, message}` opens nothing), `title(state)`
 (the tab's title) and `request_close(state)` (`{:ask, question}` keeps the
-tab open with the question), from `AlterneraProxy.Resource.UI.Surface`. Its
+tab open with the question), from `Alternera.Resource.UI.Surface`. Its
 `put_params` go into the tab and the key a reload opens. It needs the
 Workbench on; without it the buttons are not shown and `UI.open` says so.
 
@@ -301,17 +301,17 @@ boots, and by the contract kit's `resource_ui_contract` in your tests.
 
 ### The context
 
-Every component gets `ctx`, an `AlterneraProxy.Resource.UI.Context`: the
+Every component gets `ctx`, an `Alternera.Resource.UI.Context`: the
 tenant, the actor, the package, the resource (nil on a page), the viewer's
 time zone, whether the viewer may write (`can_write?`) and where the
 component is mounted. The host builds it from the session, never from a
 client's parameters. The actor is opaque: pass it on, never match on it.
 
-Read and write through `AlterneraProxy.Resource.UI.Records` (`list`, `all`,
+Read and write through `Alternera.Resource.UI.Records` (`list`, `all`,
 `get`, `create`, `update`, `delete`, `versions`, `restore`): the Resources page's
 own way, so the policies decide, the history records the change and a
 cached resource drops its key. Ash directly, with
-`AlterneraProxy.Resource.UI.opts(ctx)`, is as allowed and reaches what those
+`Alternera.Resource.UI.opts(ctx)`, is as allowed and reaches what those
 do not. A package domain authorises every call: `authorize?: false` raises,
 so a component cannot step round the policies by accident. Work on the
 system's behalf takes `system_opts(ctx)`; use it for what the viewer did not
@@ -374,9 +374,9 @@ Buttons of your own run an action through the same dialog:
 
 ### Look
 
-`use AlterneraProxy.Resource.UI` imports `AlterneraProxy.UIKit` (`icon`,
+`use Alternera.Resource.UI` imports `Alternera.UIKit` (`icon`,
 `callout`, `badge`, `copy_button`, `disclosure`) and
-`AlterneraProxy.Resource.UI.Components` (`button`, `card`, `empty`,
+`Alternera.Resource.UI.Components` (`button`, `card`, `empty`,
 `value`, `record_table`, `actions`, `action_button`). The `alternera-*`
 classes of the proxy's stylesheet (`alternera-card`, `alternera-btn`,
 `alternera-table`, `alternera-input`, `alternera-segmented`) work in your
@@ -388,18 +388,18 @@ block; an outcome says itself in words, not in colour alone.
 
 ```elixir
 # test/test_helper.exs
-AlterneraProxy.Resource.Test.start_database!(MyPackage)
-AlterneraProxy.Resource.UI.Test.start!()
+Alternera.Resource.Test.start_database!(MyPackage)
+Alternera.Resource.UI.Test.start!()
 ExUnit.start()
 ```
 
 ```elixir
-use AlterneraProxy.Resource.UI.Test
+use Alternera.Resource.UI.Test
 
 resource_ui_contract MyPackage
 
 test "the overview picks a country", %{tenant: tenant} do
-  ctx = ui_ctx(tenant, AlterneraProxy.Resource.Test.Host.actor([tenant]), package: "my")
+  ctx = ui_ctx(tenant, Alternera.Resource.Test.Host.actor([tenant]), package: "my")
   {:ok, view, _html} = live_ui(MyPackage.UI.OverviewPage, ctx)
   view |> element("#subject-country-SE") |> render_click()
   assert_receive {:resource_ui, {:put_params, %{"country" => "SE"}}}
@@ -441,13 +441,13 @@ database of its own:
 
 ```elixir
 # test/test_helper.exs
-AlterneraProxy.Resource.Test.start_database!(AlterneraProxy.Resources.Finance)
+Alternera.Resource.Test.start_database!(Alternera.Resources.Finance)
 ExUnit.start()
 ```
 
 ```elixir
 # config/test.exs
-config :alternera_resource_sdk, AlterneraProxy.Resource.Repo,
+config :alternera_resource_sdk, Alternera.Resource.Repo,
   username: "postgres",
   password: "postgres",
   hostname: "localhost",
@@ -456,13 +456,13 @@ config :alternera_resource_sdk, AlterneraProxy.Resource.Repo,
 ```
 
 ```elixir
-defmodule AlterneraProxy.Resources.FinanceContractTest do
-  use AlterneraProxy.Resource.Test.Contract
+defmodule Alternera.Resources.FinanceContractTest do
+  use Alternera.Resource.Test.Contract
 
-  resource_package_contract AlterneraProxy.Resources.Finance,
+  resource_package_contract Alternera.Resources.Finance,
     samples: %{
-      AlterneraProxy.Resources.Finance.Currency => %{code: "SEK"},
-      AlterneraProxy.Resources.Finance.VatCode => %{code: "SE25", country_code: "SE", rate: Decimal.new("25")}
+      Alternera.Resources.Finance.Currency => %{code: "SEK"},
+      Alternera.Resources.Finance.VatCode => %{code: "SE25", country_code: "SE", rate: Decimal.new("25")}
     }
 end
 ```
@@ -474,7 +474,7 @@ write, refuses writes without `tenant_admin` and reads without the licence,
 checks that a cached resource reports its writes, and refuses a create and
 an update whose reference names another tenant's record, on the field. `samples:` gives the
 values the kit cannot guess from the types, such as a string with a `match:`
-pattern. `AlterneraProxy.Resource.Test.Host` is the stand-in host:
+pattern. `Alternera.Resource.Test.Host` is the stand-in host:
 `put_licensed(false)` turns the licence off for a test.
 
 ```bash
@@ -494,7 +494,7 @@ What the definitions cannot say, what the data means and how to use it,
 goes in a page of your own, which the guide puts above the reference:
 
 ```elixir
-use AlterneraProxy.Resource.Domain, id: "finance", docs: "../../../docs/user.md"
+use Alternera.Resource.Domain, id: "finance", docs: "../../../docs/user.md"
 ```
 
 The path is relative to the domain's file; the file is read at compile time
@@ -525,9 +525,9 @@ dependency of the proxy:
 ```elixir
 import Config
 
-config :alternera_proxy, :resource_domains, [AlterneraProxy.Resources.Finance]
+config :alternera, :resource_domains, [Alternera.Resources.Finance]
 
-config :alternera_proxy, :plugin_deps, [
+config :alternera, :plugin_deps, [
   {:my_resources, git: "https://example.com/my_resources.git", tag: "v1.0.0"}
 ]
 ```
@@ -559,11 +559,11 @@ row counts, and can drop it there by typing its id.
 
 ## What is promised
 
-- **Stable:** `use AlterneraProxy.Resource` and `use AlterneraProxy.Resource.Domain`,
+- **Stable:** `use Alternera.Resource` and `use Alternera.Resource.Domain`,
   the `alternera_resource` options, the contract kit, and what the proxy
   builds from a definition.
 - **Provisional:** the UI contract (`alternera_resource_ui`, the `ui` and
   `alternera_ui` sections), at version 1 while the proxy grows the kinds it
-  draws; a component checks `AlterneraProxy.Resource.UI.version/0`.
-- **Provisional:** `AlterneraProxy.Resource.Host` and the SDK's modules
+  draws; a component checks `Alternera.Resource.UI.version/0`.
+- **Provisional:** `Alternera.Resource.Host` and the SDK's modules
   under it, which the proxy implements and a package does not call.

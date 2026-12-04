@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.SystemTest.Http2MockServer do
+defmodule Alternera.SystemTest.Http2MockServer do
   @moduledoc """
   A simple HTTP/2 mock server for system tests that require large body handling.
 
@@ -140,7 +140,7 @@ defmodule AlterneraProxy.SystemTest.Http2MockServer do
     post "/store/:key" do
       {:ok, body, conn} = Plug.Conn.read_body(conn, read_timeout: 120_000)
 
-      Agent.update(AlterneraProxy.SystemTest.Http2MockServer.Store, fn state ->
+      Agent.update(Alternera.SystemTest.Http2MockServer.Store, fn state ->
         Map.put(state, key, body)
       end)
 

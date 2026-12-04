@@ -78,7 +78,7 @@ the step takes no `on_error` but `"fail"`. The proxy calls it only once
 the step stands where an opener may.
 
 The compiled pipelines module names the plugin by its module,
-`AlterneraProxy.Plugins.ResponseCache`, which the package keeps, so a
+`Alternera.Plugins.ResponseCache`, which the package keeps, so a
 pipeline compiled before the move runs unchanged; the module is loaded
 from the package's application, a dependency of the proxy's.
 
@@ -102,6 +102,6 @@ mix test`) checks the plugin with the SDK's contract kit, on the test
 host's response cache: a miss kept at the Close and hit after, a refused
 response, `X-Cache-Status`, `on_miss: "fail"`, a dry run, a fill given
 back without its Close and the signature; the proxy's
-`test/alternera_proxy/pipelines/response_cache_step_test.exs` runs the
+`test/alternera/pipelines/response_cache_step_test.exs` runs the
 step through the runner and its save, and
 `editor_response_cache_step_test.exs` the editor in the pipeline editor.

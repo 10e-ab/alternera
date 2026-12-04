@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.TestsLiveMountTest do
+defmodule AlterneraWeb.TestsLiveMountTest do
   @moduledoc """
   Regression tests for TestsLive mount and basic operations.
 
@@ -8,11 +8,11 @@ defmodule AlterneraProxyWeb.TestsLiveMountTest do
   initialized before load_tests/1 is called.
   """
 
-  use AlterneraProxyWeb.ConnCase, async: true
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
-  import AlterneraProxy.TestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.Testing.Test
+  alias Alternera.Testing.Test
 
   setup do
     unique_id = System.unique_integer([:positive])

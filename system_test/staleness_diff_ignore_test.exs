@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.StalenessDiffIgnoreTest do
+defmodule Alternera.SystemTest.StalenessDiffIgnoreTest do
   @moduledoc """
   System tests for the staleness diff ignore rules feature.
 
@@ -29,10 +29,10 @@ defmodule AlterneraProxy.SystemTest.StalenessDiffIgnoreTest do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.Accounts.Tenant
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.SystemTestHelper
-  alias AlterneraProxy.Testing.{IgnoreRuleMatcher, ResponseDiffer, Test}
+  alias Alternera.Accounts.Tenant
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.SystemTestHelper
+  alias Alternera.Testing.{IgnoreRuleMatcher, ResponseDiffer, Test}
 
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
 
@@ -220,22 +220,22 @@ defmodule AlterneraProxy.SystemTest.StalenessDiffIgnoreTest do
 
   # Load a test from DB (to get full struct for staleness checker)
   defp load_test(test_id, tenant_id) do
-    Ash.get!(Test, test_id, tenant: tenant_id, actor: AlterneraProxy.SystemActor.new())
+    Ash.get!(Test, test_id, tenant: tenant_id, actor: Alternera.SystemActor.new())
   end
 
   # Load tenant from DB
   defp load_tenant(tenant_id) do
-    Ash.get!(Tenant, tenant_id, actor: AlterneraProxy.SystemActor.new())
+    Ash.get!(Tenant, tenant_id, actor: Alternera.SystemActor.new())
   end
 
   # Create a fake exchange that looks like it came from the same endpoint
   # but with different response data, to simulate staleness
   defp create_fake_exchange(tenant_id, opts) do
-    alias AlterneraProxy.Proxy.HttpExchange
+    alias Alternera.Proxy.HttpExchange
 
     attrs = build_fake_exchange_attrs(tenant_id, opts)
 
-    case Ash.create(HttpExchange, attrs, tenant: tenant_id, actor: AlterneraProxy.SystemActor.new()) do
+    case Ash.create(HttpExchange, attrs, tenant: tenant_id, actor: Alternera.SystemActor.new()) do
       {:ok, exchange} ->
         exchange
 
@@ -269,8 +269,8 @@ defmodule AlterneraProxy.SystemTest.StalenessDiffIgnoreTest do
   defp cleanup_candidates(test_id, tenant_id) do
     import Ecto.Query
 
-    AlterneraProxy.Repo.delete_all(
-      from(c in AlterneraProxy.Testing.TestUpdateCandidate,
+    Alternera.Repo.delete_all(
+      from(c in Alternera.Testing.TestUpdateCandidate,
         where: c.test_id == ^test_id and c.tenant_id == ^tenant_id
       )
     )

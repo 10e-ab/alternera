@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.ApiActiveVersions do
+defmodule Alternera.Repo.Migrations.ApiActiveVersions do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

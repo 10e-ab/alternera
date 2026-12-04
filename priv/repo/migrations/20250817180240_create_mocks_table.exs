@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.CreateMocksTable do
+defmodule Alternera.Repo.Migrations.CreateMocksTable do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

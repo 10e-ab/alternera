@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.SetContractTest do
+defmodule Alternera.Plugins.SetContractTest do
   @moduledoc """
   The Set step keeps the plugin contract, checked with the SDK's own kit and
   no proxy around (`cd packages/alternera_plugin_set && mix test`). The
@@ -6,11 +6,11 @@ defmodule AlterneraProxy.Plugins.SetContractTest do
   behavioural tests through the runner.
   """
   use ExUnit.Case, async: true
-  use AlterneraProxy.Plugin.Test.Contract
+  use Alternera.Plugin.Test.Contract
 
-  alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugin.Test, as: PluginTest
-  alias AlterneraProxy.Plugins.Set
+  alias Alternera.Plugin.Location
+  alias Alternera.Plugin.Test, as: PluginTest
+  alias Alternera.Plugins.Set
 
   @request %{
     method: "GET",

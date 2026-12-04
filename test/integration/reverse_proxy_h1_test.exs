@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.ReverseProxyH1Test do
+defmodule Alternera.Integration.ReverseProxyH1Test do
   @moduledoc """
   T008 — Plain-HTTP reverse ingress, per
   `specs/026-reverse-proxy-support/contracts/ingress_behavior.md`.
@@ -13,20 +13,20 @@ defmodule AlterneraProxy.Integration.ReverseProxyH1Test do
   lines and header casing can be asserted byte-for-byte.
   """
 
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
-  import AlterneraProxy.ReverseProxyTestHelpers
+  import Alternera.PipelineFactory, only: [insert_pipeline: 1]
+  import Alternera.ReverseProxyTestHelpers
 
-  import AlterneraProxy.SecureIngressTestHelpers,
+  import Alternera.SecureIngressTestHelpers,
     only: [set_tenant!: 2, without_ssrf_allowlist: 1]
 
-  import AlterneraProxy.TestHelpers, only: [assert_eventually: 1]
+  import Alternera.TestHelpers, only: [assert_eventually: 1]
 
-  alias AlterneraProxy.Pipelines
-  alias AlterneraProxy.Proxy.ConnectionTracker
-  alias AlterneraProxy.Proxy.SiteCache
-  alias AlterneraProxy.Settings.Defaults
+  alias Alternera.Pipelines
+  alias Alternera.Proxy.ConnectionTracker
+  alias Alternera.Proxy.SiteCache
+  alias Alternera.Settings.Defaults
 
   @moduletag :integration
   @moduletag :reverse_proxy
@@ -1105,15 +1105,15 @@ defmodule AlterneraProxy.Integration.ReverseProxyH1Test do
   # The listener's processes are not this test's, so the licence goes in
   # the application env rather than `Licensing.put_test_override/2`.
   defp configure_server_timing!(ctx, value) do
-    features = Application.get_env(:alternera_proxy, :features, %{})
+    features = Application.get_env(:alternera, :features, %{})
 
     Application.put_env(
-      :alternera_proxy,
+      :alternera,
       :features,
       Map.put(Map.new(features), :configuration_plugin, true)
     )
 
-    on_exit(fn -> Application.put_env(:alternera_proxy, :features, features) end)
+    on_exit(fn -> Application.put_env(:alternera, :features, features) end)
 
     insert_pipeline(%{
       tenant_id: ctx.tenant.id,

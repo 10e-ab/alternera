@@ -1,23 +1,23 @@
-defmodule AlterneraProxy.Contract.EnvironmentsApi.GetTest do
+defmodule Alternera.Contract.EnvironmentsApi.GetTest do
   @moduledoc """
   Contract tests for GET /api/tenants/:tenant_id/environments/:id
 
   Verifies the API contract from specs/015-add-environments-and/contracts/environments-api.yaml
   """
-  use AlterneraProxyWeb.ConnCase, async: true
+  use AlterneraWeb.ConnCase, async: true
 
   describe "GET /api/tenants/:tenant_id/environments/:id" do
     setup %{conn: conn} do
-      tenant = AlterneraProxy.TestHelpers.create_tenant()
+      tenant = Alternera.TestHelpers.create_tenant()
 
       admin_user =
-        AlterneraProxy.TestHelpers.create_user(%{
+        Alternera.TestHelpers.create_user(%{
           is_super_admin: true,
           current_tenant_id: tenant.id
         })
 
       {:ok, api_key} =
-        AlterneraProxy.Accounts.ApiKey
+        Alternera.Accounts.ApiKey
         |> Ash.Changeset.for_create(
           :create,
           %{
@@ -41,7 +41,7 @@ defmodule AlterneraProxy.Contract.EnvironmentsApi.GetTest do
     test "returns environment by id", %{conn: conn, tenant_id: tenant_id} do
       # First environment is automatically set as active
       {:ok, env} =
-        AlterneraProxy.Testing.Environment
+        Alternera.Testing.Environment
         |> Ash.Changeset.for_create(
           :create,
           %{name: "Development", description: "Dev env", color: "#22C55E"},
@@ -74,10 +74,10 @@ defmodule AlterneraProxy.Contract.EnvironmentsApi.GetTest do
     end
 
     test "returns 404 for environment from different tenant", %{conn: conn, tenant_id: tenant_id} do
-      other_tenant = AlterneraProxy.TestHelpers.create_tenant()
+      other_tenant = Alternera.TestHelpers.create_tenant()
 
       {:ok, other_env} =
-        AlterneraProxy.Testing.Environment
+        Alternera.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Other"}, tenant: other_tenant.id)
         |> Ash.create(authorize?: false, tenant: other_tenant.id)
 

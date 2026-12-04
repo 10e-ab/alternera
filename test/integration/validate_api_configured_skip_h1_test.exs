@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.ValidateApiConfiguredSkipH1Test do
+defmodule Alternera.Integration.ValidateApiConfiguredSkipH1Test do
   @moduledoc """
   A Validate API definition step in After at the HTTP/1.1 reverse door.
   The upstream's answer is one the definition does not give (its body is
@@ -16,21 +16,21 @@ defmodule AlterneraProxy.Integration.ValidateApiConfiguredSkipH1Test do
 
   # async: false — shared-mode sandbox so listener/recorder processes can reach
   # Repo + TrafficRepo.
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
   @moduletag :integration
   @moduletag :reverse_proxy
   @moduletag :use_traffic_repo
   @moduletag timeout: 120_000
 
-  import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
-  import AlterneraProxy.ReverseProxyTestHelpers
-  import AlterneraProxy.TestHelpers, only: [assert_eventually: 1]
+  import Alternera.PipelineFactory, only: [insert_pipeline: 1]
+  import Alternera.ReverseProxyTestHelpers
+  import Alternera.TestHelpers, only: [assert_eventually: 1]
 
-  alias AlterneraProxy.Pipelines
-  alias AlterneraProxy.Pipelines.ApiDefinition
-  alias AlterneraProxy.TestHelpers
-  alias AlterneraProxy.TrafficRepo
+  alias Alternera.Pipelines
+  alias Alternera.Pipelines.ApiDefinition
+  alias Alternera.TestHelpers
+  alias Alternera.TrafficRepo
 
   @paths %{
     "/checkout/{cart_id}" => %{

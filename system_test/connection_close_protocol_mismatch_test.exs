@@ -1,6 +1,6 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Load protocol helpers
 Code.require_file("system_test/support/protocol_assertion.ex")
@@ -8,7 +8,7 @@ Code.require_file("system_test/support/protocol_assertion.ex")
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.ConnectionCloseProtocolMismatchTest do
+defmodule Alternera.SystemTest.ConnectionCloseProtocolMismatchTest do
   @moduledoc """
   System tests for connection close behavior during protocol mismatches.
 
@@ -36,8 +36,8 @@ defmodule AlterneraProxy.SystemTest.ConnectionCloseProtocolMismatchTest do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.{ProtocolAssertion, SystemTestHelper}
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.{ProtocolAssertion, SystemTestHelper}
   setup_all do
     case SystemTestHelper.ResourceTracker.start_link() do
       {:ok, _pid} -> :ok

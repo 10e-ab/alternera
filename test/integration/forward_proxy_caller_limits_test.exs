@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.ForwardProxyCallerLimitsTest do
+defmodule Alternera.Integration.ForwardProxyCallerLimitsTest do
   @moduledoc """
   Usage plans at the plain forward-proxy port (`Proxy.CallerLimits`, scope
   `:forward`, bucket `forward`): a proxy user over its plan's rate is
@@ -8,14 +8,14 @@ defmodule AlterneraProxy.Integration.ForwardProxyCallerLimitsTest do
 
   # async: false — starts the forward listener (its bound port is a global
   # :persistent_term) and writes the named plan table.
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  import AlterneraProxy.SecureIngressTestHelpers
-  import AlterneraProxy.TestHelpers
+  import Alternera.SecureIngressTestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.Accounts.UsagePlan
-  alias AlterneraProxy.Proxy.CallerLimits
-  alias AlterneraProxy.Proxy.CallerLimits.Plans
+  alias Alternera.Accounts.UsagePlan
+  alias Alternera.Proxy.CallerLimits
+  alias Alternera.Proxy.CallerLimits.Plans
 
   @moduletag :integration
   @moduletag :use_traffic_repo
@@ -99,17 +99,17 @@ defmodule AlterneraProxy.Integration.ForwardProxyCallerLimitsTest do
   defp basic(username, password), do: "Basic " <> Base.encode64("#{username}:#{password}")
 
   defp put_client_auth_feature do
-    original = Application.fetch_env(:alternera_proxy, :features)
+    original = Application.fetch_env(:alternera, :features)
 
     on_exit(fn ->
       case original do
-        {:ok, value} -> Application.put_env(:alternera_proxy, :features, value)
-        :error -> Application.delete_env(:alternera_proxy, :features)
+        {:ok, value} -> Application.put_env(:alternera, :features, value)
+        :error -> Application.delete_env(:alternera, :features)
       end
     end)
 
-    features = Map.new(Application.get_env(:alternera_proxy, :features, %{}))
-    Application.put_env(:alternera_proxy, :features, Map.put(features, :client_auth, true))
+    features = Map.new(Application.get_env(:alternera, :features, %{}))
+    Application.put_env(:alternera, :features, Map.put(features, :client_auth, true))
   end
 
   defp start_counting_origin! do

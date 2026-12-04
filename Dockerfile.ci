@@ -1,4 +1,4 @@
-# CI image for AlterneraProxy GitHub Actions
+# CI image for Alternera GitHub Actions
 # Pre-baked with system deps and non-root user to avoid per-run setup
 
 # Trixie to match `Dockerfile` / `Dockerfile.dev` — see F28.

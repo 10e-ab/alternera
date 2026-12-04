@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Resource.Repo.Migrations.UISampleInitial do
+defmodule Alternera.Resource.Repo.Migrations.UISampleInitial do
   @moduledoc false
   # Hand-written from the SDK sample's generated migration: the UI kit's
   # tests need one table and its versions, not a contract-checked package.

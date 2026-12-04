@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.UpdateObanToV14 do
+defmodule Alternera.Repo.Migrations.UpdateObanToV14 do
   use Ecto.Migration
 
   def up do

@@ -1,14 +1,14 @@
-defmodule AlterneraProxy.ScriptConformance do
+defmodule Alternera.ScriptConformance do
   @moduledoc """
   The Script plugin's behaviour, as one list of cases that every script
-  engine must pass: `test/alternera_proxy/plugins/script_conformance_test.exs`
+  engine must pass: `test/alternera/plugins/script_conformance_test.exs`
   runs each case once per engine in `engines/0`. Only the built-in engine
   (Luerl) ships; the cases also record what a second engine is held to,
   checked against a native Lua 5.4 engine that is parked on the branch
   `claude/script-native-lua-engine-ce1deb`.
 
   A case is a source, a body and what the step gives back, run through
-  `AlterneraProxy.ScriptStep` as the runner runs a step, with the engine in
+  `Alternera.ScriptStep` as the runner runs a step, with the engine in
   the script limits (`engine: name`). Most cases return a string the
   script builds, so the expectation is the new body.
 
@@ -30,7 +30,7 @@ defmodule AlterneraProxy.ScriptConformance do
 
   use Boundary, top_level?: true, check: [in: false, out: false]
 
-  alias AlterneraProxy.ScriptStep
+  alias Alternera.ScriptStep
 
   @context %{
     tenant_id: "00000000-0000-0000-0000-000000000000",

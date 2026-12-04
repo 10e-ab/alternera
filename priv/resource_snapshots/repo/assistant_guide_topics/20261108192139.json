@@ -174,7 +174,7 @@
     "global": false,
     "strategy": "attribute"
   },
-  "repo": "Elixir.AlterneraProxy.Repo",
+  "repo": "Elixir.Alternera.Repo",
   "schema": null,
   "table": "assistant_guide_topics",
   "temporal": null

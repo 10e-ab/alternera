@@ -182,7 +182,7 @@ Also decided while building:
   frame's tab row. Delete leaves the tabs open, in Scratch.
 - Switching never asks about unsaved editors: their drafts stay.
 
-Where it lives: `AlterneraProxy.Accounts.SavedWorkbench`,
-`AlterneraProxyWeb.Workbench.Saved`, `AlterneraProxyWeb.Workbench.Switcher`,
+Where it lives: `Alternera.Accounts.SavedWorkbench`,
+`AlterneraWeb.Workbench.Saved`, `AlterneraWeb.Workbench.Switcher`,
 `WorkbenchLive`; internals "Named Workbenches"; the user guide's
 getting-started page.

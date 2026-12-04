@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Records native-image metadata from the proxy's Camel host tests and merges
 # it into the runtime jar's own, src/main/resources/META-INF/native-image/
-# alterneraproxy/alternera-camel-host, which GraalVM reads from the jar in
+# alternera/alternera-camel-host, which GraalVM reads from the jar in
 # any host's native build.
 #
 # The tests run with PLUGIN_HOST_RECORD=1 (test/support/camel_host_run.ex):
@@ -26,18 +26,18 @@ cd "$(dirname "$0")"
 # The GraalVM the image is built with (../plugin_host/build_native.sh).
 graal="${GRAALVM_HOME:-$HOME/.asdf/installs/java/$(cat ../plugin_host/.graalvm-version)}"
 
-metadata=src/main/resources/META-INF/native-image/alterneraproxy/alternera-camel-host
+metadata=src/main/resources/META-INF/native-image/alternera/alternera-camel-host
 agent=../plugin_host/target/native-agent
 rm -rf "$agent"
 
 (cd ../../.. && PLUGIN_HOST_RECORD=1 mix test \
-  test/alternera_proxy/plugins/camel_run_test.exs \
-  test/alternera_proxy/plugins/camel_written_test.exs \
-  test/alternera_proxy/plugins/camel_written_values_test.exs \
-  test/alternera_proxy/plugins/camel_written_beans_test.exs \
-  test/alternera_proxy/plugins/camel_written_databases_test.exs \
-  test/alternera_proxy/plugin_hosts/http_call_test.exs \
-  test/alternera_proxy/plugin_hosts/protocols_test.exs)
+  test/alternera/plugins/camel_run_test.exs \
+  test/alternera/plugins/camel_written_test.exs \
+  test/alternera/plugins/camel_written_values_test.exs \
+  test/alternera/plugins/camel_written_beans_test.exs \
+  test/alternera/plugins/camel_written_databases_test.exs \
+  test/alternera/plugin_hosts/http_call_test.exs \
+  test/alternera/plugin_hosts/protocols_test.exs)
 
 inputs=(--input-dir="$metadata")
 for dir in "$agent"/*/; do

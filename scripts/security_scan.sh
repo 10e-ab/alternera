@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Security scanning script for AlterneraProxy
+# Security scanning script for Alternera
 # Runs automated security checks and generates a report
 #
 
@@ -19,7 +19,7 @@ YELLOW='\033[1;33m'
 NC='\033[0m' # No Color
 
 echo "=================================================="
-echo "AlterneraProxy Security Scan"
+echo "Alternera Security Scan"
 echo "Started: $(date)"
 echo "=================================================="
 echo ""
@@ -29,7 +29,7 @@ mkdir -p "$REPORT_DIR"
 
 # Initialize report
 {
-    echo "AlterneraProxy Security Scan Report"
+    echo "Alternera Security Scan Report"
     echo "Generated: $(date)"
     echo "========================================"
     echo ""
@@ -83,7 +83,7 @@ fi
 run_check "Production Config Check" "cd $PROJECT_ROOT && grep -r 'debug.*true\|debug:.*true' config/prod.exs config/runtime.exs || echo 'No debug mode in production config'"
 
 # 9. Check SSL/TLS configuration
-run_check "SSL/TLS Configuration" "cd $PROJECT_ROOT && grep -r 'ssl\|tls\|cipher' config/ lib/alternera_proxy/ssl/ || echo 'Check manually'"
+run_check "SSL/TLS Configuration" "cd $PROJECT_ROOT && grep -r 'ssl\|tls\|cipher' config/ lib/alternera/ssl/ || echo 'Check manually'"
 
 # 10. Check for secrets in git history (last 100 commits)
 run_check "Git History Secret Scan (last 100 commits)" "cd $PROJECT_ROOT && git log -p -n 100 | grep -i 'password.*=\|secret.*=\|api_key.*=' | head -20 || echo 'No obvious secrets in recent git history'"

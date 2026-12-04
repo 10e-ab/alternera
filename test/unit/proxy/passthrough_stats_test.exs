@@ -1,7 +1,7 @@
-defmodule AlterneraProxy.Proxy.PassthroughStatsTest do
+defmodule Alternera.Proxy.PassthroughStatsTest do
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Proxy.PassthroughStats
+  alias Alternera.Proxy.PassthroughStats
   alias Ash.Resource.Info
 
   describe "PassthroughStats resource" do

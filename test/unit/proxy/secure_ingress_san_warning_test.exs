@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Proxy.SecureIngressSanWarningTest do
+defmodule Alternera.Proxy.SecureIngressSanWarningTest do
   @moduledoc """
   Boot-time SAN-coverage advisory for the IN-APP GENERATED endpoint
   certificate (`SecureIngress.log_boot_status/0`).
@@ -15,13 +15,13 @@ defmodule AlterneraProxy.Proxy.SecureIngressSanWarningTest do
   configured host are global application env.
   """
 
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
   import ExUnit.CaptureLog
-  import AlterneraProxy.SecureIngressTestHelpers, only: [put_secure_ingress_config: 1]
+  import Alternera.SecureIngressTestHelpers, only: [put_secure_ingress_config: 1]
 
-  alias AlterneraProxy.Proxy.SecureIngress
-  alias AlterneraProxy.SSL.EndpointCertificateProvisioner, as: Provisioner
+  alias Alternera.Proxy.SecureIngress
+  alias Alternera.SSL.EndpointCertificateProvisioner, as: Provisioner
 
   setup do
     # The test env runs at `level: :none`, so nothing would reach capture_log.
@@ -53,32 +53,32 @@ defmodule AlterneraProxy.Proxy.SecureIngressSanWarningTest do
   # Replace the endpoint's `:url` wholesale, including with shapes Phoenix
   # would never produce.
   defp put_raw_endpoint_url(url) do
-    original = Application.get_env(:alternera_proxy, AlterneraProxyWeb.Endpoint, [])
+    original = Application.get_env(:alternera, AlterneraWeb.Endpoint, [])
 
     Application.put_env(
-      :alternera_proxy,
-      AlterneraProxyWeb.Endpoint,
+      :alternera,
+      AlterneraWeb.Endpoint,
       Keyword.put(original, :url, url)
     )
 
     on_exit(fn ->
-      Application.put_env(:alternera_proxy, AlterneraProxyWeb.Endpoint, original)
+      Application.put_env(:alternera, AlterneraWeb.Endpoint, original)
     end)
 
     :ok
   end
 
   defp put_web_host(host) do
-    original = Application.get_env(:alternera_proxy, AlterneraProxyWeb.Endpoint, [])
+    original = Application.get_env(:alternera, AlterneraWeb.Endpoint, [])
 
     Application.put_env(
-      :alternera_proxy,
-      AlterneraProxyWeb.Endpoint,
+      :alternera,
+      AlterneraWeb.Endpoint,
       Keyword.put(original, :url, Keyword.put(Keyword.get(original, :url, []), :host, host))
     )
 
     on_exit(fn ->
-      Application.put_env(:alternera_proxy, AlterneraProxyWeb.Endpoint, original)
+      Application.put_env(:alternera, AlterneraWeb.Endpoint, original)
     end)
 
     :ok

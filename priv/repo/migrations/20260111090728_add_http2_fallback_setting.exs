@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddHttp2FallbackSetting do
+defmodule Alternera.Repo.Migrations.AddHttp2FallbackSetting do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

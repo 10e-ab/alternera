@@ -28,7 +28,7 @@ Commits on `feature/multi-instance-deployment`, oldest first:
 
 ### Phase 1 multi-instance core (`618f9f04`) — the correctness core
 2 instances against the shared DB no longer corrupt each other's rows.
-- ✅ `AlterneraProxy.InstanceIdentity` (`INSTANCE_ID` env → `node()` fallback, persistent_term, init at boot).
+- ✅ `Alternera.InstanceIdentity` (`INSTANCE_ID` env → `node()` fallback, persistent_term, init at boot).
 - ✅ `instance_registry` heartbeat table (`Monitoring.InstanceRegistry` + `Monitoring.InstanceHeartbeat`, ~15s upsert, dead after ~90s; supervised in the **application** tree, not the recording island).
 - ✅ `instance_id` on `inbound_connections`/`outbound_connections`/`websocket_sessions`; sweeps rescoped to `instance_id = me` (boot conn sweep, boot WS H1, periodic WS H3).
 - ✅ `Workers.OrphanSweepWorker` (Oban, 1min): closes DEAD instances' rows (self excluded) + legacy `NULL` rows past 1h grace; reaps stale registry rows.
@@ -140,7 +140,7 @@ Agreed scope for putting a load balancer in front of N proxy instances.
 Not yet implemented; this section is the decision record.
 
 1. **Unauthenticated `GET /up` readiness endpoint.** ✅ **BUILT** (2026-08-22,
-   `AlterneraProxyWeb.UpController`): 200 when the listener is up with running
+   `AlterneraWeb.UpController`): 200 when the listener is up with running
    accept workers, 503 while `:shutting_down` is set or there are no workers;
    body carries `draining` and `proxy.{port,acceptWorkers,activeConnections}`.
    No DB, no token, `cache-control: no-store`. Deliberately carries NO node
@@ -151,9 +151,9 @@ Not yet implemented; this section is the decision record.
    `http-check expect status 200`.
    ✅ **The SIGTERM 503 window now exists** — closed by item 2 (2026-08-23).
    `:shutting_down` is still set too late to be seen (`terminate/2` runs after
-   OTP has already stopped `AlterneraProxyWeb.Endpoint`, which is listed after
+   OTP has already stopped `AlterneraWeb.Endpoint`, which is listed after
    `Proxy.Supervisor` and therefore terminated first), so the drain flag is
-   set in `AlterneraProxy.Application.prep_stop/1` instead, which runs while
+   set in `Alternera.Application.prep_stop/1` instead, which runs while
    the whole tree is still up. `/up` reports `reason: "shutting down"` for the
    terminate flag and `reason: "draining"` for a preemptive one.
    Original scope, unchanged:
@@ -169,7 +169,7 @@ Not yet implemented; this section is the decision record.
    TCP-connect checks only.
 2. **Preemptive drain hook.** ✅ **BUILT** (2026-08-23).
    `HttpProxyServer.start_draining/0` / `stop_draining/0` / `draining?/0`
-   (delegating to `AlterneraProxy.Proxy.ProxyHelpers`) flip a
+   (delegating to `Alternera.Proxy.ProxyHelpers`) flip a
    `{HttpProxyServer, :draining}` persistent_term that takes `/up` to 503
    while the node **keeps accepting and serving exactly as before** — only
    the health-check answer changes, so nothing in flight is disturbed and
@@ -177,7 +177,7 @@ Not yet implemented; this section is the decision record.
    node:
 
    ```
-   :rpc.call(:"alternera_proxy@host", AlterneraProxy.Proxy.HttpProxyServer, :start_draining, [])
+   :rpc.call(:"alternera@host", Alternera.Proxy.HttpProxyServer, :start_draining, [])
    ```
 
    Deliberately a **separate flag from `:shutting_down`**: that one is read by
@@ -192,12 +192,12 @@ Not yet implemented; this section is the decision record.
 
    `Application.prep_stop/1` sets the same flag on SIGTERM before the
    supervision tree comes down, then holds for
-   `ALTERNERA_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS`
+   `ALTERNERA_SHUTDOWN_DRAIN_HOLD_SECONDS`
    (`Defaults.shutdown_drain_hold_seconds/0`, default **0** so local restarts
    and test runs pay nothing) so the LB can actually poll and act. Size it to
    a few check intervals — HAProxy's default `inter 2s` with `fall 3` needs
    ~6s — and keep the orchestrator's stop grace period above
-   hold + `ALTERNERA_PROXY_SHUTDOWN_DRAIN_SECONDS` + 5s. `prep_stop/1` never
+   hold + `ALTERNERA_SHUTDOWN_DRAIN_SECONDS` + 5s. `prep_stop/1` never
    raises; a crash there would abort the orderly stop.
 
    `/health` reports a drained node as `UP` with `draining: true` rather than
@@ -215,8 +215,8 @@ Not yet implemented; this section is the decision record.
    skew round-robin), `send-proxy` + `PROXY_PROTOCOL_ENABLED=true`, health
    checks against `/up` (`check port 4000`), 2–3 nodes, rolling deploys
    gated on `/up` green, orchestrator kill-grace >
-   `ALTERNERA_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS +
-   ALTERNERA_PROXY_SHUTDOWN_DRAIN_SECONDS + 5s`, alerting on fleet health.
+   `ALTERNERA_SHUTDOWN_DRAIN_HOLD_SECONDS +
+   ALTERNERA_SHUTDOWN_DRAIN_SECONDS + 5s`, alerting on fleet health.
    HAProxy itself made redundant (keepalived/VRRP or cloud VIP). Default
    drain budget of 10s is likely too short for production tunnels/WS —
    revisit (30–60s+).
@@ -248,8 +248,8 @@ by design, and the availability comes from 2–3 separate VMs. Shape:
 - Per-VM container: production `Dockerfile` release, pinned image tag
   (rollback = re-up previous tag), `restart: unless-stopped`, unique
   `INSTANCE_ID`, `PROXY_PROTOCOL_ENABLED=true`, production-sized
-  `ALTERNERA_PROXY_SHUTDOWN_DRAIN_SECONDS` (30–60s) and
-  `ALTERNERA_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS` (a few LB check intervals) with
+  `ALTERNERA_SHUTDOWN_DRAIN_SECONDS` (30–60s) and
+  `ALTERNERA_SHUTDOWN_DRAIN_HOLD_SECONDS` (a few LB check intervals) with
   `stop_grace_period` > hold + drain + 5s.
 - **HAProxy**: keepalived/VRRP pair — either tiny dedicated VMs (cleanest)
   or containers on the proxy VMs floating a VIP (fewer machines, coupled
@@ -345,7 +345,7 @@ per-server stats).
 
 Original goal / investigation follows.
 
-Goal: run N instances of alternera_proxy in parallel for redundancy and
+Goal: run N instances of alternera in parallel for redundancy and
 zero-downtime restarts/upgrades, behind a TCP load balancer, and understand the
 performance implications.
 
@@ -375,7 +375,7 @@ performance implications.
 
 - **One shared Postgres database.** See §5.
 - **Instances are BEAM-clustered** (Erlang distribution). Phoenix.PubSub is
-  started with no adapter option (`{Phoenix.PubSub, name: AlterneraProxy.PubSub}`
+  started with no adapter option (`{Phoenix.PubSub, name: Alternera.PubSub}`
   in `application.ex`), so it runs on the default `:pg` adapter, which fans out
   cluster-wide once nodes are connected. `DNSCluster` is already a dependency;
   it just needs `DNS_CLUSTER_QUERY` set (currently Fly-specific via
@@ -405,7 +405,7 @@ performance implications.
   instance for its lifetime by nature — no affinity machinery needed.
 - Graceful drain already exists and is good: SIGTERM → close listener → H2
   GOAWAY / WS Close / soft-wait / force-kill, budget via
-  `ALTERNERA_PROXY_SHUTDOWN_DRAIN_SECONDS` (`http_proxy_server.ex:230-263`,
+  `ALTERNERA_SHUTDOWN_DRAIN_SECONDS` (`http_proxy_server.ex:230-263`,
   ConnectionTracker multi-phase drain). Rolling restarts = LB drains a node,
   SIGTERM, redeploy, health check green, re-enable.
 - All Oban-scheduled maintenance (partition maintenance/cleanup, data cleanup,
@@ -486,7 +486,7 @@ rows" from "your live rows".
 1. **Instance identity.** Introduce a stable instance identity, e.g.
    `INSTANCE_ID` env var falling back to `node()` (node names must then be
    stable across restarts of "the same" instance). Expose as
-   `AlterneraProxy.InstanceIdentity.id/0`.
+   `Alternera.InstanceIdentity.id/0`.
 2. **`instance_registry` heartbeat table.** Each instance upserts a row
    (`instance_id`, `node_name`, `started_at`, `last_heartbeat_at`) every ~15s.
    An instance is *dead* when `last_heartbeat_at` is older than ~60–90s.
@@ -588,8 +588,8 @@ rows" from "your live rows".
     for the UI backend, `on-marked-down shutdown-sessions` optional), rolling
     restart script: `drain node in LB → wait → SIGTERM → deploy → /up green →
     enable`. Keep orchestrator kill grace >
-    `ALTERNERA_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS +
-    ALTERNERA_PROXY_SHUTDOWN_DRAIN_SECONDS + 5s` (runtime.exs already warns).
+    `ALTERNERA_SHUTDOWN_DRAIN_HOLD_SECONDS +
+    ALTERNERA_SHUTDOWN_DRAIN_SECONDS + 5s` (runtime.exs already warns).
 14. Config hygiene: use `ALTERNERA_PROXY_PORT` (the `PROXY_PORT` var in
     `docker-compose.yml` does **not** configure the listener — it only feeds the
     Observatory test worker; it happens to match the 8888 default). No

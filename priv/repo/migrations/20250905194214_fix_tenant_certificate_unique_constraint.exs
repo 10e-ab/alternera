@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.FixTenantCertificateUniqueConstraint do
+defmodule Alternera.Repo.Migrations.FixTenantCertificateUniqueConstraint do
   use Ecto.Migration
 
   def up do

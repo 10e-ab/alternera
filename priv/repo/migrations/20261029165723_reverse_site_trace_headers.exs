@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.ReverseSiteTraceHeaders do
+defmodule Alternera.Repo.Migrations.ReverseSiteTraceHeaders do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

@@ -1,6 +1,6 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Load HTTP/2 client helper for HTTP/2 large payload tests
 Code.require_file("system_test/support/http2_client.ex")
@@ -17,7 +17,7 @@ Code.require_file("system_test/support/integrity_helpers.ex")
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.LargePayloadTest do
+defmodule Alternera.SystemTest.LargePayloadTest do
   @moduledoc """
   Large Payload System Tests
 
@@ -34,13 +34,13 @@ defmodule AlterneraProxy.SystemTest.LargePayloadTest do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.Proxy.WebSocketMessage
-  alias AlterneraProxy.Proxy.WebSocketSession
-  alias AlterneraProxy.SystemTest.Http2Client
-  alias AlterneraProxy.SystemTest.Http2MockServer
-  alias AlterneraProxy.SystemTest.SystemTestHelper
-  alias AlterneraProxy.SystemTest.TrafficBound
-  alias AlterneraProxy.SystemTest.WebSocketClient
+  alias Alternera.Proxy.WebSocketMessage
+  alias Alternera.Proxy.WebSocketSession
+  alias Alternera.SystemTest.Http2Client
+  alias Alternera.SystemTest.Http2MockServer
+  alias Alternera.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.TrafficBound
+  alias Alternera.SystemTest.WebSocketClient
 
   require Logger
   require Ash.Query

@@ -1,9 +1,9 @@
-# HA example: HAProxy in front of TWO alternera_proxy instances.
+# HA example: HAProxy in front of TWO alternera instances.
 #
 # Demonstrates the round-one production topology from
 # docs/MULTI_INSTANCE_DEPLOYMENT_PLAN.md ("Production LB rollout") on a single
 # machine. The database is NOT part of this stack — it connects to the
-# already-running dev Postgres container (`alternera_proxy_postgres_18`) over
+# already-running dev Postgres container (`alternera_postgres_18`) over
 # the dev compose project's default network (see `networks:` below).
 #
 # Run from this directory:
@@ -21,16 +21,16 @@
 # dev database this example shares). Never copy this file into a real
 # production setup — see the plan doc for the production checklist.
 
-name: alternera-proxy-ha-example
+name: alternera-ha-example
 
 x-proxy-common: &proxy-common
   build:
     context: ../..
     dockerfile: Dockerfile
-  image: alternera_proxy:ha-example
+  image: alternera:ha-example
   restart: unless-stopped
-  # Must exceed ALTERNERA_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS (6) +
-  # ALTERNERA_PROXY_SHUTDOWN_DRAIN_SECONDS (20) + Phoenix drainers (~10s) + margin.
+  # Must exceed ALTERNERA_SHUTDOWN_DRAIN_HOLD_SECONDS (6) +
+  # ALTERNERA_SHUTDOWN_DRAIN_SECONDS (20) + Phoenix drainers (~10s) + margin.
   # The hold runs BEFORE the drain; a SIGKILL inside it skips the drain entirely.
   stop_grace_period: 45s
   ulimits:
@@ -43,7 +43,7 @@ x-proxy-common: &proxy-common
       # address of every container holding it, which is how the nodes find
       # each other.
       aliases:
-        - alternera-proxy-cluster
+        - alternera-cluster
     alternera_db: {}
   depends_on: []
 
@@ -55,7 +55,7 @@ x-proxy-env: &proxy-env
   ALTERNERA_PROXY_PORT: "8888"
   # Dev Postgres container, reachable via its `postgres-18` network alias on
   # the dev compose project's default network.
-  DATABASE_URL: ecto://postgres:postgres@postgres-18:5432/alternera_proxy_dev
+  DATABASE_URL: ecto://postgres:postgres@postgres-18:5432/alternera_dev
   # Keep pools modest: 2 instances + the native dev server share
   # max_connections=500 on the dev Postgres.
   POOL_SIZE: "5"
@@ -77,19 +77,19 @@ x-proxy-env: &proxy-env
   # rel/env.sh.eex names each one by its address on that network. Clustered,
   # a monitor shows every node's live traffic. The cookie is a shared secret
   # that grants full control of a node, so it is the operator's to supply.
-  DNS_CLUSTER_QUERY: alternera-proxy-cluster
+  DNS_CLUSTER_QUERY: alternera-cluster
   RELEASE_DISTRIBUTION: name
   RELEASE_COOKIE: ${RELEASE_COOKIE:?export a long random value, see README}
   # HAProxy sends PROXY protocol v1 (send-proxy) so instances see real client
   # IPs. NOTE: with this enabled, connecting directly to an instance's :8888
   # (bypassing HAProxy) will NOT work — the listener expects the PROXY header.
   PROXY_PROTOCOL_ENABLED: "true"
-  ALTERNERA_PROXY_SHUTDOWN_DRAIN_SECONDS: "20"
+  ALTERNERA_SHUTDOWN_DRAIN_SECONDS: "20"
   # Pre-stop hold: on SIGTERM the node marks itself draining (/up -> 503) and
   # keeps serving for this long so HAProxy (inter 2s, fall 2 => ~4s) takes it
   # out of rotation BEFORE the listener closes. Without it the eviction is on
   # refused connections.
-  ALTERNERA_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS: "6"
+  ALTERNERA_SHUTDOWN_DRAIN_HOLD_SECONDS: "6"
   # Feature toggles — defaults are conservative; override in `.env` (compose
   # reads it automatically from this directory, see .env.example).
   OBSERVATORY_ENABLED: ${OBSERVATORY_ENABLED:-false}

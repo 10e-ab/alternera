@@ -1,8 +1,8 @@
-defmodule AlterneraProxy.RateLimiting.RateLimitManagerResetTenantTest do
-  use AlterneraProxy.DataCase, async: true
+defmodule Alternera.RateLimiting.RateLimitManagerResetTenantTest do
+  use Alternera.DataCase, async: true
 
-  alias AlterneraProxy.Accounts.Tenant
-  alias AlterneraProxy.RateLimiting.RateLimitManager
+  alias Alternera.Accounts.Tenant
+  alias Alternera.RateLimiting.RateLimitManager
 
   setup do
     server = RateLimitManager.server_name()
@@ -18,7 +18,7 @@ defmodule AlterneraProxy.RateLimiting.RateLimitManagerResetTenantTest do
         authorize?: false
       )
 
-    AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+    Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
     %{tenant: tenant, server: server}
   end
@@ -70,7 +70,7 @@ defmodule AlterneraProxy.RateLimiting.RateLimitManagerResetTenantTest do
           authorize?: false
         )
 
-      AlterneraProxy.SettingsCache.update_tenant_settings_sync(other_tenant.id, other_tenant)
+      Alternera.SettingsCache.update_tenant_settings_sync(other_tenant.id, other_tenant)
 
       # Increment counters for both
       # Use :minute window (not :second) to avoid flaky expiration on slow CI runners

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddNotificationsDeletedToCleanupStats do
+defmodule Alternera.Repo.Migrations.AddNotificationsDeletedToCleanupStats do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

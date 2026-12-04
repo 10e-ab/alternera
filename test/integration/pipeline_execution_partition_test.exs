@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.PipelineExecutionPartitionTest do
+defmodule Alternera.Integration.PipelineExecutionPartitionTest do
   @moduledoc """
   A pipeline_executions row created through its Ash resource lands in its tenant's
   current week partition. The Manager lifecycle for this table is covered with
@@ -10,13 +10,13 @@ defmodule AlterneraProxy.Integration.PipelineExecutionPartitionTest do
   # parent table and the sandbox transaction holds it for the rest of the test,
   # blocking every other async test's queries against that table. Not async —
   # see `Partition.Manager.create_tenant_partition/2`.
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  alias AlterneraProxy.Accounts.Tenant
-  alias AlterneraProxy.Partition.{Manager, Naming}
-  alias AlterneraProxy.Pipelines.PipelineExecution
-  alias AlterneraProxy.Repo
-  alias AlterneraProxy.SystemActor
+  alias Alternera.Accounts.Tenant
+  alias Alternera.Partition.{Manager, Naming}
+  alias Alternera.Pipelines.PipelineExecution
+  alias Alternera.Repo
+  alias Alternera.SystemActor
 
   setup do
     system_actor = SystemActor.new()
@@ -31,10 +31,10 @@ defmodule AlterneraProxy.Integration.PipelineExecutionPartitionTest do
 
     # Create a test pipeline using Ash with system actor
     {:ok, pipeline} =
-      AlterneraProxy.Pipelines.Pipeline
+      Alternera.Pipelines.Pipeline
       |> Ash.Changeset.for_create(
         :create,
-        AlterneraProxy.PipelineFactory.with_steps(%{
+        Alternera.PipelineFactory.with_steps(%{
           name: "Test Pipeline #{System.unique_integer()}",
           enabled: true,
           priority: 1,

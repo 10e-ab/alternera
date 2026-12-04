@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddAllowFilterOnMaskedDataToSettings do
+defmodule Alternera.Repo.Migrations.AddAllowFilterOnMaskedDataToSettings do
   use Ecto.Migration
 
   def change do

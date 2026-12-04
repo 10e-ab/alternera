@@ -1,22 +1,22 @@
-defmodule AlterneraProxy.Contract.PipelinesApi.CreatePipelineTest do
-  use AlterneraProxyWeb.ConnCase, async: true
-  import AlterneraProxy.PipelineFactory
+defmodule Alternera.Contract.PipelinesApi.CreatePipelineTest do
+  use AlterneraWeb.ConnCase, async: true
+  import Alternera.PipelineFactory
 
   describe "POST /api/tenants/:tenant_id/pipelines" do
     setup %{conn: conn} do
       # Create tenant first
-      tenant = AlterneraProxy.TestHelpers.create_tenant()
+      tenant = Alternera.TestHelpers.create_tenant()
 
       # Create admin user to bypass authorization
       admin_user =
-        AlterneraProxy.TestHelpers.create_user(%{
+        Alternera.TestHelpers.create_user(%{
           is_super_admin: true,
           current_tenant_id: tenant.id
         })
 
       # Create API key for authentication
       {:ok, api_key} =
-        AlterneraProxy.Accounts.ApiKey
+        Alternera.Accounts.ApiKey
         |> Ash.Changeset.for_create(
           :create,
           %{
@@ -138,7 +138,7 @@ defmodule AlterneraProxy.Contract.PipelinesApi.CreatePipelineTest do
     end
 
     test "allows same name in different tenants", %{conn: conn, tenant_id: tenant_id} do
-      other_tenant = AlterneraProxy.TestHelpers.create_tenant().id
+      other_tenant = Alternera.TestHelpers.create_tenant().id
       insert_pipeline(%{tenant_id: other_tenant, name: "Shared Name"})
 
       params = %{

@@ -244,6 +244,6 @@ server-side figures.
   Observatory's own node; any other target without one omits the variable,
   and the run completes without server-side metrics.
 - A standalone `./load_test/run_load_test.sh` defaults to
-  `alternera_proxy@127.0.0.1`. Override it with `PROXY_NODE`, disable it with
+  `alternera@127.0.0.1`. Override it with `PROXY_NODE`, disable it with
   `PROXY_NODE=none`, and set `PROXY_COOKIE` when the target node's cookie
   differs.

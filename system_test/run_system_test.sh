@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# Run system tests for AlterneraProxy
+# Run system tests for Alternera
 #
 # Usage:
 #   ./system_test/run_system_test.sh [options] [test_files...]

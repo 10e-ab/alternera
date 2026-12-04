@@ -1,7 +1,7 @@
-defmodule AlterneraProxy.Proxy.Streaming.H2AlpnNegativeCacheTest do
+defmodule Alternera.Proxy.Streaming.H2AlpnNegativeCacheTest do
   @moduledoc """
   Negative cache for upstream ALPN discovery
-  (`AlterneraProxy.Proxy.Streaming.H2AlpnCache`).
+  (`Alternera.Proxy.Streaming.H2AlpnCache`).
 
   Problem being pinned: every inbound-H2 request to an upstream that only
   speaks HTTP/1.1 paid a FULL upstream TLS handshake in
@@ -24,14 +24,14 @@ defmodule AlterneraProxy.Proxy.Streaming.H2AlpnNegativeCacheTest do
   http/1.1), so this is an integration test: run with
   `mix test test/integration/h2_alpn_negative_cache_test.exs --include integration`.
   """
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
   @moduletag :integration
 
-  alias AlterneraProxy.Accounts.Tenant
-  alias AlterneraProxy.Proxy.Streaming.H2AlpnCache
-  alias AlterneraProxy.Proxy.Streaming.H2ConnectionHolder
-  alias AlterneraProxy.Test.MtlsFixtures
-  alias AlterneraProxy.TestHelpers
+  alias Alternera.Accounts.Tenant
+  alias Alternera.Proxy.Streaming.H2AlpnCache
+  alias Alternera.Proxy.Streaming.H2ConnectionHolder
+  alias Alternera.Test.MtlsFixtures
+  alias Alternera.TestHelpers
 
   setup do
     fx = MtlsFixtures.fixtures()
@@ -46,7 +46,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2AlpnNegativeCacheTest do
         authorize?: false
       )
 
-    AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+    Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
     H2AlpnCache.clear()
     on_exit(fn -> H2AlpnCache.clear() end)
@@ -109,13 +109,13 @@ defmodule AlterneraProxy.Proxy.Streaming.H2AlpnNegativeCacheTest do
   end
 
   test "after the TTL expires a fresh dial happens", %{tenant: tenant} do
-    prev = Application.fetch_env(:alternera_proxy, :h2_alpn_no_h2_ttl_ms)
-    Application.put_env(:alternera_proxy, :h2_alpn_no_h2_ttl_ms, 150)
+    prev = Application.fetch_env(:alternera, :h2_alpn_no_h2_ttl_ms)
+    Application.put_env(:alternera, :h2_alpn_no_h2_ttl_ms, 150)
 
     on_exit(fn ->
       case prev do
-        {:ok, v} -> Application.put_env(:alternera_proxy, :h2_alpn_no_h2_ttl_ms, v)
-        :error -> Application.delete_env(:alternera_proxy, :h2_alpn_no_h2_ttl_ms)
+        {:ok, v} -> Application.put_env(:alternera, :h2_alpn_no_h2_ttl_ms, v)
+        :error -> Application.delete_env(:alternera, :h2_alpn_no_h2_ttl_ms)
       end
     end)
 

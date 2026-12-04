@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddDbPoolSaturationMetrics do
+defmodule Alternera.Repo.Migrations.AddDbPoolSaturationMetrics do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

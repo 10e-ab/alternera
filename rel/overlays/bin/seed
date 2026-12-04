@@ -4,4 +4,4 @@ set -eu
 # From the release root, not bin/: the storage paths (priv/ssl) are relative,
 # and the seeds write the default tenant's CA there.
 cd -P -- "$(dirname -- "$0")/.."
-exec bin/alternera_proxy eval AlterneraProxy.Release.seed
+exec bin/alternera_server eval Alternera.Release.seed

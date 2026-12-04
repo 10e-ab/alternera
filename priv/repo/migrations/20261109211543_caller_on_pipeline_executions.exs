@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.CallerOnPipelineExecutions do
+defmodule Alternera.Repo.Migrations.CallerOnPipelineExecutions do
   @moduledoc """
   Copies each exchange's caller onto its pipeline executions
   (`caller_key`, `caller_name`, `usage_plan_id`, as on `http_exchanges`), so

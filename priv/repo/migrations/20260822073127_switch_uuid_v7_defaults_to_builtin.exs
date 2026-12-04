@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.SwitchUuidV7DefaultsToBuiltin do
+defmodule Alternera.Repo.Migrations.SwitchUuidV7DefaultsToBuiltin do
   @moduledoc """
   Snapshot-sync no-op: reconciles the Ash snapshots with the live schema.
 

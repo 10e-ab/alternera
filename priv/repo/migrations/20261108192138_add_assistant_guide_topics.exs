@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddAssistantGuideTopics do
+defmodule Alternera.Repo.Migrations.AddAssistantGuideTopics do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

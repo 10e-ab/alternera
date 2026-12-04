@@ -168,8 +168,8 @@ against them, each check in words:
   **Add header** append a row. **Find in body** over the body marks
   every match of what you type (any case; **Enter** and
   **Shift**+**Enter** step through them). A header's name field suggests the
-  proxy's own `alternera-proxy-test-*` headers, such as
-  `alternera-proxy-test-id` to address a mock or spy, then the common
+  proxy's own `alternera-test-*` headers, such as
+  `alternera-test-id` to address a mock or spy, then the common
   request headers, each with a line saying what it is.
 - When an [auth profile](variables-and-auth-profiles.md#auth-profiles)
   matches the host (gated by `auth_profiles`), the screen names it and
@@ -224,11 +224,11 @@ order is not recorded, so the order may differ), and keeps the recorded
 follows it (with the port, when not the scheme's default); a `Host` you
 changed on the **Headers** tab stays as you set it. `Content-Length` is
 recomputed; `Transfer-Encoding`, `Connection`, `Proxy-Authorization` and
-the other hop-by-hop headers are dropped. `ALTERNERA-PROXY-*` headers
-are sent like any other, so an `ALTERNERA-PROXY-TEST-ID` reaches the mock
+the other hop-by-hop headers are dropped. `ALTERNERA-*` headers
+are sent like any other, so an `ALTERNERA-TEST-ID` reaches the mock
 or spy it names. The recorded headers that make the proxy act
-(`ALTERNERA-PROXY-TEST-CREATE`, `-TEST-UPDATE`, `-TEST-DELETE` and
-`ALTERNERA-PROXY-SCENARIO-EXECUTION-ID`) start unchecked: tick one to
+(`ALTERNERA-TEST-CREATE`, `-TEST-UPDATE`, `-TEST-DELETE` and
+`ALTERNERA-SCENARIO-EXECUTION-ID`) start unchecked: tick one to
 send it.
 
 A value a pipeline step sent from a

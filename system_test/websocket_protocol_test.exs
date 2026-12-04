@@ -1,6 +1,6 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Load protocol helpers
 Code.require_file("system_test/support/protocol_assertion.ex")
@@ -8,7 +8,7 @@ Code.require_file("system_test/support/protocol_assertion.ex")
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.WebsocketProtocolTest do
+defmodule Alternera.SystemTest.WebsocketProtocolTest do
   @moduledoc """
   System tests for WebSocket handling across protocol boundaries.
 
@@ -54,8 +54,8 @@ defmodule AlterneraProxy.SystemTest.WebsocketProtocolTest do
   # (parse-reserialize's WebSocketHandler does that check). Surfacing
   # this policy on byte-faithful is a separate follow-up; until then,
   # this whole file stays tagged so we don't regress the policy test.
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.{ProtocolAssertion, SystemTestHelper}
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.{ProtocolAssertion, SystemTestHelper}
 
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
   # Forward-proxy destination — honors PROXY_HOST for non-loopback targets (027)
@@ -366,7 +366,7 @@ defmodule AlterneraProxy.SystemTest.WebsocketProtocolTest do
 
       # Use a dummy URL — proxy rejects before connecting upstream.
       # Identity-aware (027): source bind in ip mode, proxy-authorization in basic mode.
-      alias AlterneraProxy.SystemTest.TestIdentity
+      alias Alternera.SystemTest.TestIdentity
 
       tcp_opts = [:binary, active: false] ++ TestIdentity.bind_opts(:primary)
 

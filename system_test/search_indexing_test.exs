@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.SearchIndexingTest do
+defmodule Alternera.SystemTest.SearchIndexingTest do
   @moduledoc """
   System tests for search and filtering functionality.
 
@@ -26,8 +26,8 @@ defmodule AlterneraProxy.SystemTest.SearchIndexingTest do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.SystemTestHelper
 
   setup_all do
     # Start the resource tracker
@@ -617,8 +617,8 @@ defmodule AlterneraProxy.SystemTest.SearchIndexingTest do
   # Helper functions
 
   defp search_exchanges(tenant_id, filters, opts \\ []) do
-    alias AlterneraProxy.Proxy.HttpExchange
-    alias AlterneraProxy.SystemTest.TrafficBound
+    alias Alternera.Proxy.HttpExchange
+    alias Alternera.SystemTest.TrafficBound
     require Ash.Query
 
     limit = Keyword.get(opts, :limit, 100)

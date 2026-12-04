@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddWebsocketMessageTenantId do
+defmodule Alternera.Repo.Migrations.AddWebsocketMessageTenantId do
   @moduledoc """
   Adds tenant_id column to websocket_messages for partitioning support.
 

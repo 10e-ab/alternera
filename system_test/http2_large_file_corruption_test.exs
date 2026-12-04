@@ -1,6 +1,6 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Load support modules
 Code.require_file("system_test/support/http2_client.ex")
@@ -10,7 +10,7 @@ Code.require_file("system_test/support/integrity_helpers.ex")
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.HTTP2LargeFileCorruptionTest do
+defmodule Alternera.SystemTest.HTTP2LargeFileCorruptionTest do
   @moduledoc """
   System tests for HTTP/2 large file transfer and RST_STREAM corruption prevention.
 
@@ -38,11 +38,11 @@ defmodule AlterneraProxy.SystemTest.HTTP2LargeFileCorruptionTest do
   @moduletag :system_test
   @moduletag :http2_corruption
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.ControllableMockServer
-  alias AlterneraProxy.SystemTest.Http2Client
-  alias AlterneraProxy.SystemTest.IntegrityHelpers
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.ControllableMockServer
+  alias Alternera.SystemTest.Http2Client
+  alias Alternera.SystemTest.IntegrityHelpers
+  alias Alternera.SystemTest.SystemTestHelper
 
   # Test payload sizes
   @size_1mb 1024 * 1024

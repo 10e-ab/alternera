@@ -24,7 +24,7 @@ mix test --only integration
 CI runs them as a separate step after the main suite.
 
 `:network` is the tag for tests that reach the public internet
-(`test/alternera_proxy/ssl/certificate_extractor_test.exs`); nothing runs
+(`test/alternera/ssl/certificate_extractor_test.exs`); nothing runs
 those by default, CI included.
 
 End-to-end tests against a live proxy live in `system_test/`, not here — see

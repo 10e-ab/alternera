@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Contract.NotificationsApiTest do
+defmodule Alternera.Contract.NotificationsApiTest do
   @moduledoc """
   The JSON:API acknowledge route, `PATCH /api/tenants/:tenant_id/notifications/:id`.
 
@@ -9,22 +9,22 @@ defmodule AlterneraProxy.Contract.NotificationsApiTest do
   cost: an acknowledgement made this way records no person. These tests pin
   both halves of it so the audit-trail behavior cannot change silently.
   """
-  use AlterneraProxyWeb.ConnCase, async: true
+  use AlterneraWeb.ConnCase, async: true
 
-  alias AlterneraProxy.Accounts.Notification
-  alias AlterneraProxy.SystemActor
+  alias Alternera.Accounts.Notification
+  alias Alternera.SystemActor
 
   setup %{conn: conn} do
-    tenant = AlterneraProxy.TestHelpers.create_tenant()
+    tenant = Alternera.TestHelpers.create_tenant()
 
     admin_user =
-      AlterneraProxy.TestHelpers.create_user(%{
+      Alternera.TestHelpers.create_user(%{
         role: :tenant_admin,
         current_tenant_id: tenant.id
       })
 
     {:ok, api_key} =
-      AlterneraProxy.Accounts.ApiKey
+      Alternera.Accounts.ApiKey
       |> Ash.Changeset.for_create(
         :create,
         %{

@@ -12,14 +12,14 @@ defmodule Mix.Tasks.TestLiveviewLoad do
 
   """
 
-  use Boundary, classify_to: AlterneraProxyWeb
+  use Boundary, classify_to: AlterneraWeb
   use Mix.Task
   import Ecto.Query
 
-  alias AlterneraProxy.Partition.UUIDv7
-  alias AlterneraProxy.Proxy.HttpExchange
-  alias AlterneraProxy.Proxy.HttpProxyServer
-  alias AlterneraProxy.Repo
+  alias Alternera.Partition.UUIDv7
+  alias Alternera.Proxy.HttpExchange
+  alias Alternera.Proxy.HttpProxyServer
+  alias Alternera.Repo
 
   def run(_args) do
     Mix.Task.run("app.start")
@@ -109,7 +109,7 @@ defmodule Mix.Tasks.TestLiveviewLoad do
   defp liveview_process?(pid) do
     case Process.info(pid, :dictionary) do
       {:dictionary, dict} ->
-        Keyword.get(dict, :"$initial_call") == {AlterneraProxyWeb.ProxyMonitorLive, :mount, 3} ||
+        Keyword.get(dict, :"$initial_call") == {AlterneraWeb.ProxyMonitorLive, :mount, 3} ||
           Keyword.get(dict, :"$initial_call") == {Phoenix.LiveView.Channel, :init, 1}
 
       _ ->

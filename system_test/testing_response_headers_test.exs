@@ -1,14 +1,14 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.TestingResponseHeadersTest do
+defmodule Alternera.SystemTest.TestingResponseHeadersTest do
   @moduledoc """
   System tests verifying that mock and spy test metadata headers
-  (alternera-proxy-test-*) are returned to the client in the HTTP response.
+  (alternera-test-*) are returned to the client in the HTTP response.
 
   These headers allow clients to programmatically detect whether a mock
   or spy was executed, which test matched, and (for spies) assertion results.
@@ -22,8 +22,8 @@ defmodule AlterneraProxy.SystemTest.TestingResponseHeadersTest do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.SystemTestHelper
 
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
 
@@ -183,7 +183,7 @@ defmodule AlterneraProxy.SystemTest.TestingResponseHeadersTest do
   # ── Mock response header tests ──────────────────────────────────────
 
   describe "mock response metadata headers" do
-    test "mock response includes alternera-proxy-test-executed header", %{
+    test "mock response includes alternera-test-executed header", %{
       tenant: tenant,
       api_key: api_key
     } do
@@ -204,7 +204,7 @@ defmodule AlterneraProxy.SystemTest.TestingResponseHeadersTest do
         SystemTestHelper.make_proxy_request(to: TestServer.url("/mock-hdr-exec"))
 
       assert response.status == 200
-      assert find_header(response.headers, "alternera-proxy-test-executed") == "true"
+      assert find_header(response.headers, "alternera-test-executed") == "true"
 
       delete_test(tenant.id, mock.id, api_key)
     end
@@ -230,7 +230,7 @@ defmodule AlterneraProxy.SystemTest.TestingResponseHeadersTest do
         SystemTestHelper.make_proxy_request(to: TestServer.url("/mock-hdr-type"))
 
       assert response.status == 200
-      assert find_header(response.headers, "alternera-proxy-test-type") == "mock"
+      assert find_header(response.headers, "alternera-test-type") == "mock"
 
       delete_test(tenant.id, mock.id, api_key)
     end
@@ -256,7 +256,7 @@ defmodule AlterneraProxy.SystemTest.TestingResponseHeadersTest do
         SystemTestHelper.make_proxy_request(to: TestServer.url("/mock-hdr-id"))
 
       assert response.status == 200
-      assert find_header(response.headers, "alternera-proxy-test-id") == mock.id
+      assert find_header(response.headers, "alternera-test-id") == mock.id
 
       delete_test(tenant.id, mock.id, api_key)
     end
@@ -305,7 +305,7 @@ defmodule AlterneraProxy.SystemTest.TestingResponseHeadersTest do
 
       assert response.status == 200
       # Same header name the spy paths emit, so one read covers both types.
-      assert find_header(response.headers, "alternera-proxy-test-result") == "success"
+      assert find_header(response.headers, "alternera-test-result") == "success"
 
       delete_test(tenant.id, mock.id, api_key)
     end
@@ -354,7 +354,7 @@ defmodule AlterneraProxy.SystemTest.TestingResponseHeadersTest do
         SystemTestHelper.make_proxy_request(to: TestServer.url("/mock-hdr-result-fail"))
 
       assert response.status == 200
-      assert find_header(response.headers, "alternera-proxy-test-result") == "failure"
+      assert find_header(response.headers, "alternera-test-result") == "failure"
 
       delete_test(tenant.id, mock.id, api_key)
     end
@@ -384,10 +384,10 @@ defmodule AlterneraProxy.SystemTest.TestingResponseHeadersTest do
         SystemTestHelper.make_proxy_request(to: TestServer.url("/mock-hdr-result-none"))
 
       assert response.status == 200
-      assert find_header(response.headers, "alternera-proxy-test-executed") == "true"
+      assert find_header(response.headers, "alternera-test-executed") == "true"
       # No assertions evaluated → nothing to report, so consumers counting
       # success/failure will legitimately see fewer than "matched".
-      assert find_header(response.headers, "alternera-proxy-test-result") == nil
+      assert find_header(response.headers, "alternera-test-result") == nil
 
       delete_test(tenant.id, mock.id, api_key)
     end
@@ -413,7 +413,7 @@ defmodule AlterneraProxy.SystemTest.TestingResponseHeadersTest do
         SystemTestHelper.make_proxy_request(to: TestServer.url("/mock-hdr-name"))
 
       assert response.status == 200
-      assert find_header(response.headers, "alternera-proxy-test-name") == "Test: Header Name Mock"
+      assert find_header(response.headers, "alternera-test-name") == "Test: Header Name Mock"
 
       delete_test(tenant.id, mock.id, api_key)
     end
@@ -443,8 +443,8 @@ defmodule AlterneraProxy.SystemTest.TestingResponseHeadersTest do
         SystemTestHelper.make_proxy_request(to: TestServer.url("/mock-hdr-time"))
 
       assert response.status == 200
-      executed_at = find_header(response.headers, "alternera-proxy-test-executed-at")
-      assert executed_at != nil, "Expected Alternera-Proxy-Test-Executed-At header"
+      executed_at = find_header(response.headers, "alternera-test-executed-at")
+      assert executed_at != nil, "Expected Alternera-Test-Executed-At header"
       # Should be a valid ISO 8601 timestamp
       assert executed_at =~ ~r/^\d{4}-\d{2}-\d{2}/
 
@@ -483,9 +483,9 @@ defmodule AlterneraProxy.SystemTest.TestingResponseHeadersTest do
       # Custom headers should be present
       assert find_header(response.headers, "x-custom-header") == "custom-value"
       # Test metadata headers should also be present
-      assert find_header(response.headers, "alternera-proxy-test-executed") == "true"
-      assert find_header(response.headers, "alternera-proxy-test-type") == "mock"
-      assert find_header(response.headers, "alternera-proxy-test-id") == mock.id
+      assert find_header(response.headers, "alternera-test-executed") == "true"
+      assert find_header(response.headers, "alternera-test-type") == "mock"
+      assert find_header(response.headers, "alternera-test-id") == mock.id
 
       delete_test(tenant.id, mock.id, api_key)
     end
@@ -494,7 +494,7 @@ defmodule AlterneraProxy.SystemTest.TestingResponseHeadersTest do
   # ── Spy response header tests ───────────────────────────────────────
 
   describe "spy response metadata headers" do
-    test "spy response includes alternera-proxy-test-executed header", %{
+    test "spy response includes alternera-test-executed header", %{
       tenant: tenant,
       api_key: api_key
     } do
@@ -520,7 +520,7 @@ defmodule AlterneraProxy.SystemTest.TestingResponseHeadersTest do
 
       assert response.status == 200
       assert response.body =~ "upstream response"
-      assert find_header(response.headers, "alternera-proxy-test-executed") == "true"
+      assert find_header(response.headers, "alternera-test-executed") == "true"
 
       delete_test(tenant.id, spy.id, api_key)
     end
@@ -550,7 +550,7 @@ defmodule AlterneraProxy.SystemTest.TestingResponseHeadersTest do
         SystemTestHelper.make_proxy_request(to: TestServer.url("/spy-hdr-type"))
 
       assert response.status == 200
-      assert find_header(response.headers, "alternera-proxy-test-type") == "spy"
+      assert find_header(response.headers, "alternera-test-type") == "spy"
 
       delete_test(tenant.id, spy.id, api_key)
     end
@@ -580,7 +580,7 @@ defmodule AlterneraProxy.SystemTest.TestingResponseHeadersTest do
         SystemTestHelper.make_proxy_request(to: TestServer.url("/spy-hdr-id"))
 
       assert response.status == 200
-      assert find_header(response.headers, "alternera-proxy-test-id") == spy.id
+      assert find_header(response.headers, "alternera-test-id") == spy.id
 
       delete_test(tenant.id, spy.id, api_key)
     end
@@ -614,7 +614,7 @@ defmodule AlterneraProxy.SystemTest.TestingResponseHeadersTest do
         SystemTestHelper.make_proxy_request(to: TestServer.url("/spy-hdr-result"))
 
       assert response.status == 200
-      assert find_header(response.headers, "alternera-proxy-test-result") == "success"
+      assert find_header(response.headers, "alternera-test-result") == "success"
 
       delete_test(tenant.id, spy.id, api_key)
     end
@@ -666,10 +666,10 @@ defmodule AlterneraProxy.SystemTest.TestingResponseHeadersTest do
       # Upstream response should pass through
       assert response.body =~ "actual upstream response"
       # Spy headers should indicate failure
-      assert find_header(response.headers, "alternera-proxy-test-executed") == "true"
-      assert find_header(response.headers, "alternera-proxy-test-result") == "failure"
+      assert find_header(response.headers, "alternera-test-executed") == "true"
+      assert find_header(response.headers, "alternera-test-result") == "failure"
       # Failure reason header should be present
-      failure_reason = find_header(response.headers, "alternera-proxy-test-failure-reason")
+      failure_reason = find_header(response.headers, "alternera-test-failure-reason")
       assert failure_reason != nil, "Expected failure reason header"
 
       delete_test(tenant.id, spy.id, api_key)
@@ -719,10 +719,10 @@ defmodule AlterneraProxy.SystemTest.TestingResponseHeadersTest do
         SystemTestHelper.make_proxy_request(to: TestServer.url("/spy-hdr-pass"))
 
       assert response.status == 200
-      assert find_header(response.headers, "alternera-proxy-test-executed") == "true"
-      assert find_header(response.headers, "alternera-proxy-test-result") == "success"
+      assert find_header(response.headers, "alternera-test-executed") == "true"
+      assert find_header(response.headers, "alternera-test-result") == "success"
       # No failure reason header when assertions pass
-      assert find_header(response.headers, "alternera-proxy-test-failure-reason") == nil
+      assert find_header(response.headers, "alternera-test-failure-reason") == nil
 
       delete_test(tenant.id, spy.id, api_key)
     end
@@ -763,8 +763,8 @@ defmodule AlterneraProxy.SystemTest.TestingResponseHeadersTest do
       # Upstream custom header should be preserved
       assert find_header(response.headers, "x-upstream-custom") == "upstream-value"
       # Spy metadata headers should also be present
-      assert find_header(response.headers, "alternera-proxy-test-executed") == "true"
-      assert find_header(response.headers, "alternera-proxy-test-type") == "spy"
+      assert find_header(response.headers, "alternera-test-executed") == "true"
+      assert find_header(response.headers, "alternera-test-type") == "spy"
 
       delete_test(tenant.id, spy.id, api_key)
     end

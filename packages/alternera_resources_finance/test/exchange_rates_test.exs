@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Resources.ExchangeRatesTest do
+defmodule Alternera.Resources.ExchangeRatesTest do
   @moduledoc """
   Exchange rates: `ExchangeRate.record_rates` storing a day's rates, the
   calculations `convert`, `rate` and `history` finding a direct, inverted
@@ -7,15 +7,15 @@ defmodule AlterneraProxy.Resources.ExchangeRatesTest do
   """
 
   use ExUnit.Case, async: true
-  use AlterneraProxy.Resource.UI.Test
+  use Alternera.Resource.UI.Test
 
-  alias AlterneraProxy.Resource.Test, as: ResourceTest
-  alias AlterneraProxy.Resource.Test.Host
-  alias AlterneraProxy.Resource.UI
-  alias AlterneraProxy.Resources.Finance.Currency
-  alias AlterneraProxy.Resources.Finance.ExchangeRate
-  alias AlterneraProxy.Resources.Finance.UI.RateHistoryView
-  alias AlterneraProxy.Resources.Finance.UnitOfMeasure
+  alias Alternera.Resource.Test, as: ResourceTest
+  alias Alternera.Resource.Test.Host
+  alias Alternera.Resource.UI
+  alias Alternera.Resources.Finance.Currency
+  alias Alternera.Resources.Finance.ExchangeRate
+  alias Alternera.Resources.Finance.UI.RateHistoryView
+  alias Alternera.Resources.Finance.UnitOfMeasure
 
   setup context do
     :ok = ResourceTest.checkout(context)

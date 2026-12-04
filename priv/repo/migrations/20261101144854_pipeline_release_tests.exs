@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.PipelineReleaseTests do
+defmodule Alternera.Repo.Migrations.PipelineReleaseTests do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

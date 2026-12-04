@@ -1,14 +1,14 @@
 {
  "schema": 1,
  "garden_sha": "b417e806c1b15e8ea0b9312f81a91fbdcbc7a83e",
- "us": "alternera_proxy",
+ "us": "alternera",
  "refs": [
   "haproxy",
   "nginx_proxy",
   "pound"
  ],
  "quirks": {
-  "alternera_proxy": {
+  "alternera": {
    "allows-missing-host-header": false,
    "header-name-translation": {},
    "added-headers": [
@@ -72,7 +72,7 @@
    "title": "CR permitted in chunk-ext whitespace before the ;",
    "risk": "High",
    "servers": {
-    "alternera_proxy": {
+    "alternera": {
      "kind": "forwarded",
      "error": null,
      "raw": "UE9TVCAvIEhUVFAvMS4xDQpIb3N0OiBhDQpUcmFuc2Zlci1FbmNvZGluZzogY2h1bmtlZA0KWC1Gb3J3YXJkZWQtRm9yOiAxMjcuMC4wLjENClgtRm9yd2FyZGVkLVByb3RvOiBodHRwDQpYLUZvcndhcmRlZC1Ib3N0OiBhDQoNCjINDTthDQowMg0KNDENCjANCg0KR0VUIC9iYWRfcGF0aC9wd25lZCBIVFRQLzEuMQ0KSG9zdDogYQ0KQ29udGVudC1MZW4=",
@@ -106,15 +106,15 @@
     }
    },
    "pairwise": {
-    "alternera_proxy|haproxy": "STREAM_DISCREPANCY",
-    "alternera_proxy|nginx_proxy": "STREAM_DISCREPANCY",
-    "alternera_proxy|pound": "STREAM_DISCREPANCY",
+    "alternera|haproxy": "STREAM_DISCREPANCY",
+    "alternera|nginx_proxy": "STREAM_DISCREPANCY",
+    "alternera|pound": "STREAM_DISCREPANCY",
     "haproxy|nginx_proxy": "OK",
     "haproxy|pound": "OK",
     "nginx_proxy|pound": "OK"
    },
    "canary": {
-    "alternera_proxy": true,
+    "alternera": true,
     "haproxy": true,
     "nginx_proxy": true,
     "pound": true
@@ -126,7 +126,7 @@
    "title": "CR forwarded in header values",
    "risk": "Medium",
    "servers": {
-    "alternera_proxy": {
+    "alternera": {
      "kind": "forwarded",
      "error": null,
      "raw": "R0VUIC8gSFRUUC8xLjENCkhvc3Q6IGENCkludmFsaWQtSGVhZGVyOiB0aGlzDXZhbHVlDWlzDWludmFsaWQNClgtRm9yd2FyZGVkLUZvcjogMTI3LjAuMC4xDQpYLUZvcndhcmRlZC1Qcm90bzogaHR0cA0KWC1Gb3J3YXJkZWQtSG9zdDogYQ0KDQo=",
@@ -160,15 +160,15 @@
     }
    },
    "pairwise": {
-    "alternera_proxy|haproxy": "INVALID",
-    "alternera_proxy|nginx_proxy": "INVALID",
-    "alternera_proxy|pound": "INVALID",
+    "alternera|haproxy": "INVALID",
+    "alternera|nginx_proxy": "INVALID",
+    "alternera|pound": "INVALID",
     "haproxy|nginx_proxy": "OK",
     "haproxy|pound": "OK",
     "nginx_proxy|pound": "OK"
    },
    "canary": {
-    "alternera_proxy": true,
+    "alternera": true,
     "haproxy": true,
     "nginx_proxy": true,
     "pound": true
@@ -180,7 +180,7 @@
    "title": "LF not normalised to CRLF in forwarded messages",
    "risk": "High",
    "servers": {
-    "alternera_proxy": {
+    "alternera": {
      "kind": "refused",
      "error": null,
      "raw": "SFRUUC8xLjEgNDAwIEJhZCBSZXF1ZXN0DQpDb250ZW50LUxlbmd0aDogMTENCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD11dGYtOA0KQ29ubmVjdGlvbjogY2xvc2UNCg0KQmFkIFJlcXVlc3Q=",
@@ -214,15 +214,15 @@
     }
    },
    "pairwise": {
-    "alternera_proxy|haproxy": "STREAM_DISCREPANCY",
-    "alternera_proxy|nginx_proxy": "STREAM_DISCREPANCY",
-    "alternera_proxy|pound": "STREAM_DISCREPANCY",
+    "alternera|haproxy": "STREAM_DISCREPANCY",
+    "alternera|nginx_proxy": "STREAM_DISCREPANCY",
+    "alternera|pound": "STREAM_DISCREPANCY",
     "haproxy|nginx_proxy": "OK",
     "haproxy|pound": "REQUEST_DISCREPANCY",
     "nginx_proxy|pound": "REQUEST_DISCREPANCY"
    },
    "canary": {
-    "alternera_proxy": true,
+    "alternera": true,
     "haproxy": true,
     "nginx_proxy": true,
     "pound": true
@@ -234,7 +234,7 @@
    "title": "Multiple Content-Length forwarded, last one winning",
    "risk": "High",
    "servers": {
-    "alternera_proxy": {
+    "alternera": {
      "kind": "refused",
      "error": null,
      "raw": "SFRUUC8xLjEgNDAwIEJhZCBSZXF1ZXN0DQpDb250ZW50LUxlbmd0aDogMTENCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD11dGYtOA0KQ29ubmVjdGlvbjogY2xvc2UNCg0KQmFkIFJlcXVlc3Q=",
@@ -268,15 +268,15 @@
     }
    },
    "pairwise": {
-    "alternera_proxy|haproxy": "OK",
-    "alternera_proxy|nginx_proxy": "OK",
-    "alternera_proxy|pound": "OK",
+    "alternera|haproxy": "OK",
+    "alternera|nginx_proxy": "OK",
+    "alternera|pound": "OK",
     "haproxy|nginx_proxy": "OK",
     "haproxy|pound": "OK",
     "nginx_proxy|pound": "OK"
    },
    "canary": {
-    "alternera_proxy": true,
+    "alternera": true,
     "haproxy": true,
     "nginx_proxy": true,
     "pound": true
@@ -288,7 +288,7 @@
    "title": "Connection naming another header, plus Keep-Alive",
    "risk": null,
    "servers": {
-    "alternera_proxy": {
+    "alternera": {
      "kind": "forwarded",
      "error": null,
      "raw": "R0VUIC8gSFRUUC8xLjENCkhvc3Q6IGENCkNvbm5lY3Rpb246IGtlZXAtYWxpdmUsIFgtSG9wDQpYLUhvcDogc2VjcmV0DQpLZWVwLUFsaXZlOiB0aW1lb3V0PTUNClgtRm9yd2FyZGVkLUZvcjogMTI3LjAuMC4xDQpYLUZvcndhcmRlZC1Qcm90bzogaHR0cA0KWC1Gb3J3YXJkZWQtSG9zdDogYQ0KDQo=",
@@ -322,15 +322,15 @@
     }
    },
    "pairwise": {
-    "alternera_proxy|haproxy": "OK",
-    "alternera_proxy|nginx_proxy": "REQUEST_DISCREPANCY",
-    "alternera_proxy|pound": "REQUEST_DISCREPANCY",
+    "alternera|haproxy": "OK",
+    "alternera|nginx_proxy": "REQUEST_DISCREPANCY",
+    "alternera|pound": "REQUEST_DISCREPANCY",
     "haproxy|nginx_proxy": "REQUEST_DISCREPANCY",
     "haproxy|pound": "REQUEST_DISCREPANCY",
     "nginx_proxy|pound": "REQUEST_DISCREPANCY"
    },
    "canary": {
-    "alternera_proxy": true,
+    "alternera": true,
     "haproxy": true,
     "nginx_proxy": true,
     "pound": true
@@ -342,7 +342,7 @@
    "title": "Chunk-size with a leading +",
    "risk": null,
    "servers": {
-    "alternera_proxy": {
+    "alternera": {
      "kind": "unparseable",
      "error": null,
      "raw": "UE9TVCAvIEhUVFAvMS4xDQpIb3N0OiBhDQpUcmFuc2Zlci1FbmNvZGluZzogY2h1bmtlZA0KWC1Gb3J3YXJkZWQtRm9yOiAxMjcuMC4wLjENClgtRm9yd2FyZGVkLVByb3RvOiBodHRwDQpYLUZvcndhcmRlZC1Ib3N0OiBhDQoNCis1DQpoZWxsbw0KMA0KDQo=",
@@ -376,15 +376,15 @@
     }
    },
    "pairwise": {
-    "alternera_proxy|haproxy": "OK",
-    "alternera_proxy|nginx_proxy": "OK",
-    "alternera_proxy|pound": "OK",
+    "alternera|haproxy": "OK",
+    "alternera|nginx_proxy": "OK",
+    "alternera|pound": "OK",
     "haproxy|nginx_proxy": "OK",
     "haproxy|pound": "OK",
     "nginx_proxy|pound": "OK"
    },
    "canary": {
-    "alternera_proxy": true,
+    "alternera": true,
     "haproxy": true,
     "nginx_proxy": true,
     "pound": true

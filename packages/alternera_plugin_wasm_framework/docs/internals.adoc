@@ -240,7 +240,7 @@ cannot hold up checkouts. Failed starts back off from 100 ms to 30 s; after five
 runtime is unavailable and calls fail at once with the reason, while the
 pool tries one start at each backoff, warmed or not, until one succeeds.
 A starter that crashes counts as a failed start. Every
-10 s it emits `[:alternera_proxy, :wasm_port, :pool]` (`ports`, `busy`,
+10 s it emits `[:alternera, :wasm_port, :pool]` (`ports`, `busy`,
 `idle`, `waiting`, `rss_bytes`), and `:start` and `:exit` events.
 `ALTERNERA_WASM_PORT_MIN`, `_MAX` and `_IDLE_MS` set the first three.
 
@@ -679,7 +679,7 @@ left less 200 ms, and never more than 30,000 ms, and then fails with
 `module_not_ready`, while the compile finishes for the next call. The
 wait comes out of the step's time: the run's limits are computed from
 what is left after it. Each compile is logged with its
-tenant and emitted as `[:alternera_proxy, :wasm_module, :compile]`
+tenant and emitted as `[:alternera, :wasm_module, :compile]`
 (`duration_ms`, `bytes`; `tenant_id`, `reason` `:upload` or `:miss`).
 wasmex keeps no disk cache; the port runtime's compiled files are its
 per-boot cache, and an evicted entry's file is removed with it.

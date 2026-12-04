@@ -216,7 +216,7 @@ how its exchange ends, which is what every Camel consumer understands:
   committed, a JMS session committed;
 - a reject and a retry, each once the trigger's retry time is over, and
   a message the host gives back unanswered end the exchange failed, with the exception
-  `alterneraproxy.pluginhost.SourceVerdictException` and the verdict
+  `alternera.pluginhost.SourceVerdictException` and the verdict
   (`reject`, `retry` or `given_back`) in the exchange property
   `AlterneraSourceVerdict`. The route's own error handling decides what
   the consumer does then: by default the file consumer leaves the file
@@ -234,7 +234,7 @@ how its exchange ends, which is what every Camel consumer understands:
     onException:
       - onException:
           exception:
-            - alterneraproxy.pluginhost.SourceVerdictException
+            - alternera.pluginhost.SourceVerdictException
           onWhen:
             simple: "${exchangeProperty.AlterneraSourceVerdict} == 'reject'"
           handled:

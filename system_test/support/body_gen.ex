@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.SystemTest.BodyGen do
+defmodule Alternera.SystemTest.BodyGen do
   @moduledoc """
   Deterministic request and response bodies of any size for the pipeline
   system tests, produced as a stream of chunks so a 100 MB body is never one

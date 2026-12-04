@@ -12,7 +12,7 @@
 
        `mvn install` here puts it in the local Maven repository, where a
        host project finds it. -->
-  <groupId>alterneraproxy</groupId>
+  <groupId>alternera</groupId>
   <artifactId>alternera-camel-host</artifactId>
   <version>0.1.0-SNAPSHOT</version>
   <packaging>jar</packaging>

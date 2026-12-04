@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddFullTextSearchSupport do
+defmodule Alternera.Repo.Migrations.AddFullTextSearchSupport do
   use Ecto.Migration
 
   def up do

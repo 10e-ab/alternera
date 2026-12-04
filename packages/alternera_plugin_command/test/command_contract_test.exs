@@ -1,13 +1,13 @@
-defmodule AlterneraProxy.Plugins.CommandContractTest do
+defmodule Alternera.Plugins.CommandContractTest do
   @moduledoc """
   The Command plugin keeps the SDK's contract, checked with the SDK's kit
   and no proxy around (`cd packages/alternera_plugin_command && mix test`).
   The proxy's `plugin_contract_test` runs the same checks over its registry.
   """
   use ExUnit.Case, async: true
-  use AlterneraProxy.Plugin.Test.Contract
+  use Alternera.Plugin.Test.Contract
 
-  alias AlterneraProxy.Plugins.Command
+  alias Alternera.Plugins.Command
 
   plugin_contract(Command,
     settings: [

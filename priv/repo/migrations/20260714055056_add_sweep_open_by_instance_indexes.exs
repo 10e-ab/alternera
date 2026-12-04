@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddSweepOpenByInstanceIndexes do
+defmodule Alternera.Repo.Migrations.AddSweepOpenByInstanceIndexes do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

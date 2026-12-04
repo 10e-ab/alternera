@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddExchangeIdToRuleExecutions do
+defmodule Alternera.Repo.Migrations.AddExchangeIdToRuleExecutions do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

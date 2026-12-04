@@ -7,7 +7,7 @@
 # listener --> wstest fuzzingserver (docker, :9001). Tests our upstream
 # CLIENT role: the leg WebSocketUpgrade dials and the relay's upstream half.
 #
-# Everything interesting lives in AlterneraProxy.Conformance.AutobahnRunner
+# Everything interesting lives in Alternera.Conformance.AutobahnRunner
 # (compiled, unit-tested), including the environment mapping — see
 # `AutobahnRunner.opts_from_env/2`.
 #
@@ -30,7 +30,7 @@
 {:ok, _} = Application.ensure_all_started(:req)
 {:ok, _} = Application.ensure_all_started(:bandit)
 
-alias AlterneraProxy.Conformance.AutobahnRunner
+alias Alternera.Conformance.AutobahnRunner
 
 case AutobahnRunner.opts_from_env(:client, log: &IO.puts/1) do
   {:ok, opts} ->

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.InstallationSsrfAllowlist do
+defmodule Alternera.Repo.Migrations.InstallationSsrfAllowlist do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

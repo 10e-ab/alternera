@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Contract.TenantRetentionWeeksTest do
+defmodule Alternera.Contract.TenantRetentionWeeksTest do
   @moduledoc """
   Contract test for Tenant http_exchanges_retention attribute.
 
@@ -9,35 +9,35 @@ defmodule AlterneraProxy.Contract.TenantRetentionWeeksTest do
   - Update accepts value within bounds
   """
 
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  alias AlterneraProxy.Accounts.Tenant
+  alias Alternera.Accounts.Tenant
   # Note: Defaults is used by the module under test
-  # alias AlterneraProxy.Settings.Defaults
+  # alias Alternera.Settings.Defaults
 
   # Save and restore Application config around tests
   setup do
     # Save original config
-    original_retention = Application.get_env(:alternera_proxy, :retention)
+    original_retention = Application.get_env(:alternera, :retention)
 
     on_exit(fn ->
       # Restore original config
       if original_retention do
-        Application.put_env(:alternera_proxy, :retention, original_retention)
+        Application.put_env(:alternera, :retention, original_retention)
       else
-        Application.delete_env(:alternera_proxy, :retention)
+        Application.delete_env(:alternera, :retention)
       end
     end)
 
     # Clear config for clean test state
-    Application.delete_env(:alternera_proxy, :retention)
+    Application.delete_env(:alternera, :retention)
 
     :ok
   end
 
   describe "new tenant gets default http_exchanges_retention" do
     test "uses configured default_weeks when set" do
-      Application.put_env(:alternera_proxy, :retention, default_weeks: 8)
+      Application.put_env(:alternera, :retention, default_weeks: 8)
 
       tenant = create_tenant()
 
@@ -45,7 +45,7 @@ defmodule AlterneraProxy.Contract.TenantRetentionWeeksTest do
     end
 
     test "uses fallback default (4) when config not set" do
-      Application.delete_env(:alternera_proxy, :retention)
+      Application.delete_env(:alternera, :retention)
 
       tenant = create_tenant()
 
@@ -55,7 +55,7 @@ defmodule AlterneraProxy.Contract.TenantRetentionWeeksTest do
 
   describe "update rejects value below min_weeks" do
     test "rejects value below minimum" do
-      Application.put_env(:alternera_proxy, :retention, min_weeks: 2)
+      Application.put_env(:alternera, :retention, min_weeks: 2)
       tenant = create_tenant()
 
       assert {:error, error} =
@@ -67,7 +67,7 @@ defmodule AlterneraProxy.Contract.TenantRetentionWeeksTest do
     end
 
     test "rejects zero" do
-      Application.put_env(:alternera_proxy, :retention, min_weeks: 1)
+      Application.put_env(:alternera, :retention, min_weeks: 1)
       tenant = create_tenant()
 
       assert {:error, error} =
@@ -93,7 +93,7 @@ defmodule AlterneraProxy.Contract.TenantRetentionWeeksTest do
 
   describe "update rejects value above max_weeks" do
     test "rejects value above maximum" do
-      Application.put_env(:alternera_proxy, :retention, max_weeks: 12)
+      Application.put_env(:alternera, :retention, max_weeks: 12)
       tenant = create_tenant()
 
       assert {:error, error} =
@@ -107,7 +107,7 @@ defmodule AlterneraProxy.Contract.TenantRetentionWeeksTest do
 
   describe "update accepts value within bounds" do
     test "accepts value equal to minimum" do
-      Application.put_env(:alternera_proxy, :retention, min_weeks: 2, max_weeks: 12)
+      Application.put_env(:alternera, :retention, min_weeks: 2, max_weeks: 12)
       tenant = create_tenant()
 
       assert {:ok, updated} =
@@ -119,7 +119,7 @@ defmodule AlterneraProxy.Contract.TenantRetentionWeeksTest do
     end
 
     test "accepts value equal to maximum" do
-      Application.put_env(:alternera_proxy, :retention, min_weeks: 1, max_weeks: 12)
+      Application.put_env(:alternera, :retention, min_weeks: 1, max_weeks: 12)
       tenant = create_tenant()
 
       assert {:ok, updated} =
@@ -131,7 +131,7 @@ defmodule AlterneraProxy.Contract.TenantRetentionWeeksTest do
     end
 
     test "accepts value in middle of range" do
-      Application.put_env(:alternera_proxy, :retention, min_weeks: 1, max_weeks: 12)
+      Application.put_env(:alternera, :retention, min_weeks: 1, max_weeks: 12)
       tenant = create_tenant()
 
       assert {:ok, updated} =
@@ -145,7 +145,7 @@ defmodule AlterneraProxy.Contract.TenantRetentionWeeksTest do
 
   describe "validation with custom installation limits" do
     test "enterprise installation with 52 week max" do
-      Application.put_env(:alternera_proxy, :retention, min_weeks: 1, max_weeks: 52)
+      Application.put_env(:alternera, :retention, min_weeks: 1, max_weeks: 52)
       tenant = create_tenant()
 
       # 52 weeks should be accepted
@@ -164,7 +164,7 @@ defmodule AlterneraProxy.Contract.TenantRetentionWeeksTest do
     end
 
     test "free tier installation with 4 week max" do
-      Application.put_env(:alternera_proxy, :retention,
+      Application.put_env(:alternera, :retention,
         min_weeks: 1,
         max_weeks: 4,
         default_weeks: 2

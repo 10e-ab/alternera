@@ -12,7 +12,7 @@ defmodule Mix.Tasks.Test.Changed.Routes do
   test file.
   """
 
-  use Boundary, classify_to: AlterneraProxyWeb
+  use Boundary, classify_to: AlterneraWeb
 
   @verbs ["GET", "POST", "PUT", "PATCH", "DELETE"]
   # A bare "/" is far more often a separator (`String.split(s, "/")`) than

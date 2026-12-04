@@ -29,12 +29,12 @@ plugins and runs their steps is in xref:index.adoc#interception[Interception].
 [[plugin-contract]]
 === The contract
 
-`AlterneraProxy.Plugin` (`packages/alternera_plugin_sdk`) is the behaviour
+`Alternera.Plugin` (`packages/alternera_plugin_sdk`) is the behaviour
 every plugin implements. Its shape
 borrows from Plug, settings prepared once and the prepared form used on
 every request, and from Livebook Smart Cells, a plugin that owns its
 settings, brings the editor for them and registers under a display name.
-`use AlterneraProxy.Plugin` takes an `id` (stored in every step, so it
+`use Alternera.Plugin` takes an `id` (stored in every step, so it
 never changes once shipped), a `name`, a `description` and a `feature`,
 the licence feature that gates the plugin, or `nil`, and defines
 `__plugin__/0`. A plugin that defines no `call/3` does not compile
@@ -42,12 +42,12 @@ the licence feature that gates the plugin, or `nil`, and defines
 relative to the plugin's file, are read at compile time
 (`@external_resource`) and embedded in the module as a function that
 returns the text, nil for a plugin without: `docs:` is the plugin's page
-of the user guide (`user_doc/0`, `AlterneraProxyWeb.UserDocs.PluginPages`);
+of the user guide (`user_doc/0`, `AlterneraWeb.UserDocs.PluginPages`);
 `guide:` is what a model reads about the plugin's steps (`guide/0`),
 which `Mcp.PipelineGuide.plugin_topic/2` serves under the plugin's id
 after the catalogue's entry and a `brief/0` if the plugin has one;
 `recipes:` is whole pipelines with their tests (`recipes/0`), in the
-format `AlterneraProxy.Plugin.Recipes` reads, the SDK's parser of a
+format `Alternera.Plugin.Recipes` reads, the SDK's parser of a
 recipes file (a `#####` section per recipe, its description paragraph
 with `category:` and `labels:` lines, its YAML blocks; `strip/1`,
 `parse/2`, `slug/1`, `intro/1`), which the proxy's `RecipeIndex` reads
@@ -60,7 +60,7 @@ proxy indexes a plugin's recipes as `recipe:<plugin id>/<slug>` and runs
 each through its save check in CI
 (xref:index.adoc#pipeline-recipes[the recipe index]). And
 `migration_guides:` is guides for an integration from another platform
-(`migration_guides/0`), in the format `AlterneraProxy.Plugin.MigrationGuides`
+(`migration_guides/0`), in the format `Alternera.Plugin.MigrationGuides`
 reads: a `#####` section per guide, its first paragraph a description
 followed by a `platform:` line (the platform it is a migration from,
 which a plugin's guide may name) and an optional `words:` line (the
@@ -84,7 +84,7 @@ plugin's guide as topic `migrate:<plugin id>/<slug>`
   only settings with nothing usable left: no valid direction, a list
   whose every entry is skipped, a Configuration step with no readable
   override but something skipped. The default, injected by `use
-  AlterneraProxy.Plugin` for a plugin that does not define it, is `init/1`
+  Alternera.Plugin` for a plugin that does not define it, is `init/1`
   skipping nothing. Rewrite and Transform each keep a copy of theirs
   (`Plugins.Rewrite.Settings.load/3`, `Plugins.Transform.Settings.load/3`); Configuration's keeps the readable
   overrides. The options of either must be plain data, because the
@@ -134,7 +134,7 @@ plugin's guide as topic `migrate:<plugin id>/<slug>`
   boolean, `feature` an atom, `json_schema` `:one` or `:by_key` on a
   `:map`. The `reference-plugins`
   page of the user guide is generated from it
-  (`AlterneraProxyWeb.UserDocs.Generated.Plugins`). The built-in plugins
+  (`AlterneraWeb.UserDocs.Generated.Plugins`). The built-in plugins
   build it from the constants their `init/1` checks against
   (`Map.Settings.directions/0`, `outputs/0` and `missing_modes/0`,
   `Script.Settings.directions/0` and `languages/0`, `Rewrite.types/1`, `Rewrite.protocols/0` and `path_actions/0`,
@@ -142,7 +142,7 @@ plugin's guide as topic `migrate:<plugin id>/<slug>`
   `aliases/1` and `timeout_bounds/0`), and a test per plugin feeds every
   listed type, action and value to `init/1` and checks that a value
   outside the schema and a missing required field are refused. `use
-  AlterneraProxy.Plugin` defines it as `[]` for a plugin that does not.
+  Alternera.Plugin` defines it as `[]` for a plugin that does not.
 * `sides/0` names where a step of the plugin may stand: `:request`
   (Before, or among the Implementation's own steps), `:response`
   (After) and `:on_error`; the default, injected like the others, is
@@ -204,7 +204,7 @@ schema's signature keys and part entries, the `Location` kinds, the
 context keys a `call/3` plugin may rely on, and `Plugin.Inputs`) and what
 is the host's (`Plugin.CallAdapter`).
 
-`use AlterneraProxy.Plugin` records the model in `__call__/0`, `%{holds?,
+`use Alternera.Plugin` records the model in `__call__/0`, `%{holds?,
 refuses, previews, streams?, traits}`; a plugin that does not define
 `call/3` does not compile, and neither does one that defines a function
 the adapter generates (`CallAdapter.generated/1`).
@@ -259,7 +259,7 @@ editor's draft check settings with `CallAdapter.init/2`.
 * `{:skip, reason}`, a reason that is text or an atom, and `{:return,
   value}` or `{:return, value, summary}`, which keeps the step's summary
   (the calls it made) on its outcome;
-* a failure (`AlterneraProxy.Plugin.call_failure/0`): `{:error, type,
+* a failure (`Alternera.Plugin.call_failure/0`): `{:error, type,
   message}`, or `{:error, type, message, %{status: status, outputs:
   values, target: text, on_purpose: true, outbound_us: us, header_vars:
   map, request: map, response: map, calls: list, retry_after_ms: ms,
@@ -339,7 +339,7 @@ than `http` or `https` are refused. After a step's writes the runner
 makes the `Host` header follow a moved host or port, in the client's
 spelling, unless the step wrote `Host` itself (`url_followed/2`). On a
 reverse site the runner then brings `upstream_url` up to date by the
-doors' own rule (`AlterneraProxy.UpstreamUrl.refresh/1`), so
+doors' own rule (`Alternera.UpstreamUrl.refresh/1`), so
 `upstream.url` names where the request goes: a moved host or port is the
 new upstream; a scheme alone changes only the upstream's scheme, its host
 and port being the site's. `method` stays read only.
@@ -634,7 +634,7 @@ plugin defines none of them. A type the plugin did not declare fails the step
 [[plugin-sdk-stream-shape]]
 ==== Streaming a body
 
-A plugin declared with `use AlterneraProxy.Plugin, streams: true` may
+A plugin declared with `use Alternera.Plugin, streams: true` may
 answer `call/3` with `{:stream, first, {filter, state}, writes}`: `first`
 is the piece sent before the body and `filter` a `Plugin.BodyFilter`, whose
 `chunk(bytes, state)` takes each piece, `finish(state)` ends the body with
@@ -810,7 +810,7 @@ and `init/2`; `run/5` puts
 the message it is given in the context's view, in the phase's slot when
 that is empty, so a step reads it as from the runner's view. The Throttle
 and Circuit breaker steps hold, and the proxy's
-`test/alternera_proxy/plugin/holding_container_test.exs` and
+`test/alternera/plugin/holding_container_test.exs` and
 `holding_cache_test.exs` run holding plugins through the runner, the
 latter with `test/support/memo_cache_test_plugin.ex`, a cache written on
 the SDK alone.
@@ -820,7 +820,7 @@ the SDK alone.
 
 A Configuration step may set a plugin's settings for the requests it
 matches. Which settings it may set is declared in `settings_schema/0`,
-with no callback of its own. `AlterneraProxy.Plugin.configurable_fields/1`
+with no callback of its own. `Alternera.Plugin.configurable_fields/1`
 answers with the top-level fields that qualify. A field is configurable
 unless it decides what the step does:
 
@@ -874,7 +874,7 @@ runs.
 A field declared `reveal: true` may reference a secret that the step needs
 in-process, such as a signing key. `CallAdapter.extras/2` keeps those keys
 as `reveal_keys`, and `run/6` puts them in the context.
-`AlterneraProxy.Plugin.Secret.reveal/3` takes the context, the key and the
+`Alternera.Plugin.Secret.reveal/3` takes the context, the key and the
 setting's text: exactly one `{{secret.NAME}}` reference, stamped or not.
 It asks the host (`reveal_secret/2`) for the value and wraps it in a
 `%Plugin.Secret{}`. That struct's `Inspect` prints only the name and its
@@ -924,7 +924,7 @@ The phase tests skip settings that lack a required configurable field
 [[plugin-sdk-modules]]
 === What a step builds on
 
-`AlterneraProxy.Plugin.*` is the SDK a plugin builds on: `Location`,
+`Alternera.Plugin.*` is the SDK a plugin builds on: `Location`,
 `Body`, `StepOutputs`, `Targets` (the To list), `Error` (the error-type
 rule and the failed-call body cap, which `Runner.Error` delegates to),
 `Input`, `ValueType`, `JsonPath`, `JsonIndex` and `JsonDoc`
@@ -945,18 +945,18 @@ an unknown key, a `${…}` and a secret it does not reveal, and, with a
 `broker:` function of the test module, a receive, a settle of each
 verdict, an empty receive and a failed one), and `plugin_contract/2`,
 the `describe` block of tests the proxy's
-`test/alternera_proxy/plugin_contract_test.exs` runs over its registry
+`test/alternera/plugin_contract_test.exs` runs over its registry
 and the `test/` of each package that ships a plugin
 (`packages/alternera_plugin_map/test` and the others) over its own
 plugins alone). The contract's
-major is `AlterneraProxy.Plugin.sdk_version/0`;
+major is `Alternera.Plugin.sdk_version/0`;
 its moduledoc's "Compatibility" section says what a minor may change
 (results, options, roles, kinds, keys and callbacks are only added, a new
 option defaults to what plugins did before it), and a
 compiled pipelines module stamps the major it embeds its prepared settings
 under (`plugin_sdk_version/0`, xref:index.adoc#compiling-pipelines-and-tests[Compiling pipelines and tests]). The SDK
 calls no module of the proxy, which
-`test/alternera_proxy/plugin/sdk_dependencies_test.exs` checks from the
+`test/alternera/plugin/sdk_dependencies_test.exs` checks from the
 compiled modules' imports; the same test holds `Location.header_name?/1`,
 the SDK's own copy of the header-name rule, to
 `Proxy.Streaming.H1Grammar.token?/1`. What needs the
@@ -965,7 +965,7 @@ running proxy goes through `Plugin.Host` (<<plugin-sdk-host>>).
 Every module of the package is in one of three tiers, set out in
 `docs/USER_PLUGINS_DESIGN.md`. Stable is what the behaviour's
 "Compatibility" section covers. Provisional is
-`AlterneraProxy.Plugin.Provisional.*`: a capability added for a plugin of
+`Alternera.Plugin.Provisional.*`: a capability added for a plugin of
 ours, whose moduledoc says so, and a change to it needs a changelog line but
 no new major. Everything else is possible and unsupported. An optional
 callback on the behaviour is stable on arrival, so a new analysis or editor
@@ -1011,7 +1011,7 @@ decoded text, `:error` included; `locate/2` answers the value's
 through one 64 KiB block with `:file.pread/3` on a raw descriptor, which
 serves only the process that opened it, so each call opens the file and
 closes it before it returns; a file that cannot be read raises
-`File.Error`. `test/alternera_proxy/plugin/json_doc_test.exs` holds both
+`File.Error`. `test/alternera/plugin/json_doc_test.exs` holds both
 to `JsonPath` and to Jason on generated texts, with small entry sizes and
 cut pieces.
 
@@ -1044,7 +1044,7 @@ and each container around the edit gains an entry when it reaches
 `min_entry_bytes`, loses it below, and has its children counted again
 (`count_children/5`) when it gained or lost one or newly has an entry.
 `JsonIndex.parts/1` and `assemble/1` take the index apart and put it
-together. `test/alternera_proxy/plugin/json_doc_edit_test.exs` holds the
+together. `test/alternera/plugin/json_doc_edit_test.exs` holds the
 edits to the decode, edit and encode they replace, and the index after
 each to the one `JsonIndex.build/2` makes of the new text. An edit of a
 document whose text is in memory copies the whole text once (a merge
@@ -1231,7 +1231,7 @@ from the exchange map's `request_body` or `response_body`. Its body spool
 keeps the bytes in memory and closes to an inline body (no spool options:
 an error). Its limits are the
 proxy's defaults; its fingerprint key is a fixed string. The proxy's
-`test/alternera_proxy/plugin/test_host_test.exs` checks that it answers every
+`test/alternera/plugin/test_host_test.exs` checks that it answers every
 callback `Plugin.Host` declares.
 
 [[plugin-sdk-provisional]]
@@ -1425,7 +1425,7 @@ callback `Plugin.Host` declares.
   `stop/1`) has the process's garbage collections traced on the one
   trace session `HeapPeak.Collector` keeps for the node, and that process
   keeps the largest size per meter. It is the SDK's only process, started
-  by the SDK's application (`AlterneraProxy.Plugin.Application`), so a
+  by the SDK's application (`Alternera.Plugin.Application`), so a
   package's tests have it too; a trace session per meter took about
   15 ms a step to take down. The waiting process notes the peak with its limit
   (`note/2`) for the runner to take (`take/0`) onto the step's outcome
@@ -1627,7 +1627,7 @@ processes on loopback ports) claims a host suffix with
 `tls/1`. `Upstream.valid_suffix?/1` takes a suffix that starts with a dot and
 ends with `.internal`, the top-level domain reserved for private use, with at
 least one lower-case DNS label before it, so no claim covers a public name.
-`AlterneraProxy.Application` installs the claims after
+`Alternera.Application` installs the claims after
 `PluginRegistry.check_build!/0` and `Guards.load!/0`, before any listener starts:
 `ReservedUpstreams.install/1` (the Kernel boundary, so the SSRF guard and the
 TLS settings can ask it) takes every registered plugin exporting
@@ -1741,7 +1741,7 @@ test's request headers use it directly. Nothing lets a plugin add
 headers to the catalogue yet.
 
 Such an editor builds on
-`AlterneraProxy.Plugin.Editor` in `packages/alternera_plugin_editor`, apart
+`Alternera.Plugin.Editor` in `packages/alternera_plugin_editor`, apart
 from the SDK so that the runtime SDK does not depend on LiveView: its
 `props/0` names the 31 assigns `StepBodies` passes every step editor,
 `notify_step_settings_changed/2` reports new settings to the pipeline editor,
@@ -1752,7 +1752,7 @@ breaker editors write their fields with them), and `disclosure/1` is the collaps
 draw their Advanced and Id & description groups with (`StepFields.disclosure/1`
 wraps it and fills its `heading` slot with the presence chips).
 `callout/1` and `badge/1` are the proxy's status box and pill. All three
-delegate to `AlterneraProxy.UIKit` (`packages/alternera_ui_kit`), which the
+delegate to `Alternera.UIKit` (`packages/alternera_ui_kit`), which the
 proxy's `<.callout>`, `<.alternera_badge>` and `StepFields.disclosure/1`
 call too, so a plugin's editor draws the same markup. `callout_accent/1` is the title colour of a kind,
 `badge_colors/0` the colours a badge takes, each an `alternera-pill-<colour>`

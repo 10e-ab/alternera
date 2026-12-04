@@ -13,9 +13,9 @@ defmodule AlterneraPluginSdk.MixProject do
 
   def application do
     [
-      mod: {AlterneraProxy.Plugin.Application, []},
+      mod: {Alternera.Plugin.Application, []},
       extra_applications: [:logger, :inets],
-      env: [host: AlterneraProxy.Plugin.Test.Host]
+      env: [host: Alternera.Plugin.Test.Host]
     ]
   end
 

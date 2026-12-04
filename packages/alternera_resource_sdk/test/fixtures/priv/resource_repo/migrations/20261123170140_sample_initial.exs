@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Resource.Repo.Migrations.SampleInitial do
+defmodule Alternera.Resource.Repo.Migrations.SampleInitial do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

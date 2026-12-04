@@ -19,7 +19,7 @@ defmodule AlterneraPluginCircuitBreaker.MixProject do
   # dependency of the proxy's application, so they are up before it is.
   def application do
     [
-      mod: {AlterneraProxy.Plugins.CircuitBreaker.Application, []},
+      mod: {Alternera.Plugins.CircuitBreaker.Application, []},
       extra_applications: [:logger]
     ]
   end

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Pipelines.TriggerConsumerPeer do
+defmodule Alternera.Pipelines.TriggerConsumerPeer do
   @moduledoc """
   Boots what a source trigger's runner needs on a `:peer` node: the
   PubSub, a real `Repo` on the test database, `SettingsCache`, the
@@ -9,18 +9,18 @@ defmodule AlterneraProxy.Pipelines.TriggerConsumerPeer do
   load one.
 
   It is also the forward call of the runs on the peer
-  (`config :alternera_proxy, :forward_call`): each run tells the process
+  (`config :alternera, :forward_call`): each run tells the process
   the test registered globally as `#{inspect(__MODULE__)}` which message
   it ran and on which node, and answers 200.
   """
 
-  @behaviour AlterneraProxy.Proxy.ForwardCall
+  @behaviour Alternera.Proxy.ForwardCall
 
-  alias AlterneraProxy.Pipelines.Cache
-  alias AlterneraProxy.Pipelines.Engine
-  alias AlterneraProxy.Pipelines.Triggers.Runner
-  alias AlterneraProxy.Repo
-  alias AlterneraProxy.SettingsCache
+  alias Alternera.Pipelines.Cache
+  alias Alternera.Pipelines.Engine
+  alias Alternera.Pipelines.Triggers.Runner
+  alias Alternera.Repo
+  alias Alternera.SettingsCache
 
   @apps ~w(logger telemetry crypto ssl phoenix_pubsub postgrex ecto_sql ash)a
 
@@ -30,12 +30,12 @@ defmodule AlterneraProxy.Pipelines.TriggerConsumerPeer do
   def boot(test_node, env) do
     true = Node.connect(test_node)
     Enum.each(@apps, &({:ok, _} = Application.ensure_all_started(&1)))
-    Application.put_all_env(alternera_proxy: env)
-    Application.put_env(:alternera_proxy, :forward_call, __MODULE__)
+    Application.put_all_env(alternera: env)
+    Application.put_env(:alternera, :forward_call, __MODULE__)
 
     # The test's pool is the sandbox; a peer reads what the test committed.
     Application.put_env(
-      :alternera_proxy,
+      :alternera,
       Repo,
       env
       |> Keyword.fetch!(Repo)
@@ -53,14 +53,14 @@ defmodule AlterneraProxy.Pipelines.TriggerConsumerPeer do
       {:ok, _supervisor} =
         Supervisor.start_link(
           [
-            {Phoenix.PubSub, name: AlterneraProxy.PubSub},
+            {Phoenix.PubSub, name: Alternera.PubSub},
             Repo,
             SettingsCache,
             Engine,
-            {Task.Supervisor, name: AlterneraProxy.TaskSupervisor},
+            {Task.Supervisor, name: Alternera.TaskSupervisor},
             {Registry, keys: :unique, name: Runner.registry()},
             {DynamicSupervisor,
-             name: AlterneraProxy.Pipelines.Triggers.RunnerSupervisor, strategy: :one_for_one}
+             name: Alternera.Pipelines.Triggers.RunnerSupervisor, strategy: :one_for_one}
           ],
           strategy: :one_for_one
         )
@@ -80,7 +80,7 @@ defmodule AlterneraProxy.Pipelines.TriggerConsumerPeer do
   def start_runner(trigger, loops) do
     {:ok, pid} =
       DynamicSupervisor.start_child(
-        AlterneraProxy.Pipelines.Triggers.RunnerSupervisor,
+        Alternera.Pipelines.Triggers.RunnerSupervisor,
         {Runner, {trigger, loops}}
       )
 

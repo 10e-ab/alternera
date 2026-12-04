@@ -2,7 +2,7 @@
 # under load, bucketed by name. A quick "where is the node's demand going?"
 # for a running server, over distribution, without touching its code:
 #
-#     elixir --name "busy_$$@127.0.0.1" --cookie alternera_proxy_secret \
+#     elixir --name "busy_$$@127.0.0.1" --cookie alternera_secret \
 #       scripts/live_busy_processes.exs
 #
 # Start it, then start the load (`./load_test/run_load_test.sh http2 -s 3 -m 5 -n`).
@@ -12,7 +12,7 @@
 #                     connections (default 50). Without the gate the idle
 #                     stretches between load phases drown the signal, which is
 #                     how a first attempt at this reported "99% idle".
-#   PROXY_NODE        default alternera_proxy@127.0.0.1
+#   PROXY_NODE        default alternera@127.0.0.1
 #
 # READ THE RESULT WITH CARE. A process counts as busy when it is RUNNING *or
 # RUNNABLE*, so on a saturated node this is demand, not cost: a process that
@@ -30,7 +30,7 @@
 # handler (started with a bare `spawn`), the innermost frame of this
 # application on its stack, which is the code it is running right now.
 
-node = String.to_atom(System.get_env("PROXY_NODE", "alternera_proxy@127.0.0.1"))
+node = String.to_atom(System.get_env("PROXY_NODE", "alternera@127.0.0.1"))
 secs = String.to_integer(System.get_env("SAMPLE_SECS", "40"))
 min_connections = String.to_integer(System.get_env("MIN_CONNECTIONS", "50"))
 
@@ -39,7 +39,7 @@ true = Node.connect(node) || raise "cannot connect to #{node} (is it running wit
 # A closure from an .exs cannot run on a remote node, so the sampler travels as
 # source and is evaluated there.
 remote = """
-app? = fn m -> String.starts_with?(Atom.to_string(m), "Elixir.AlterneraProxy") end
+app? = fn m -> String.starts_with?(Atom.to_string(m), "Elixir.Alternera") end
 fmt = fn {m, f, a, _} -> a = if is_list(a), do: length(a), else: a; Exception.format_mfa(m, f, a) end
 
 name = fn pid ->
@@ -69,7 +69,7 @@ loop = fn loop, acc ->
   if System.monotonic_time(:millisecond) >= deadline do
     acc
   else
-    conns = AlterneraProxy.Proxy.ConnectionTracker.count()
+    conns = Alternera.Proxy.ConnectionTracker.count()
 
     acc =
       if conns >= #{min_connections} do

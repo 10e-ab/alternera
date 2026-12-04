@@ -1,6 +1,6 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Load protocol helpers
 Code.require_file("system_test/support/protocol_request_helper.ex")
@@ -9,7 +9,7 @@ Code.require_file("system_test/support/protocol_assertion.ex")
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.StreamingH2LargeDownloadTest do
+defmodule Alternera.SystemTest.StreamingH2LargeDownloadTest do
   @moduledoc """
   Regression for HTTP/2 large-response stalling on the byte-faithful path,
   exercised across both inbound HTTP/2 flavours.
@@ -72,8 +72,8 @@ defmodule AlterneraProxy.SystemTest.StreamingH2LargeDownloadTest do
   @moduletag :system_test
   @moduletag :streaming
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.{ProtocolAssertion, ProtocolRequestHelper, SystemTestHelper}
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.{ProtocolAssertion, ProtocolRequestHelper, SystemTestHelper}
 
   @test_timeout 60_000
 

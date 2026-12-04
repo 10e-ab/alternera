@@ -57,4 +57,4 @@ rewrites or without.
 
 The package's own `test/` checks the contract with the SDK's kit; the
 behavioural tests run the step through the runner and stay in the
-proxy's `test/alternera_proxy/plugins/rewrite_*_test.exs`.
+proxy's `test/alternera/plugins/rewrite_*_test.exs`.

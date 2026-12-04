@@ -1,0 +1,97 @@
+<Layouts.app
+  flash={@flash}
+  current_scope={@current_scope}
+  current_user={@current_user}
+  user_tenants={@user_tenants}
+  default_tenant_id={@default_tenant_id}
+  static_changed?={@static_changed?}
+  current_uri={@current_uri}
+  active_section={:settings}
+  navbar_memory={@memory_usage}
+  navbar_hibernating={@woke_from_hibernation}
+  persistent_notifications={@persistent_notifications}
+>
+  <div phx-hook="PageVisibility" id="page-visibility"></div>
+  <div class="mb-6">
+    <h1 class="text-2xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
+      Settings <.help_link topic={:settings_page} />
+    </h1>
+    <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
+      Your own preferences and sign-in; they follow you across tenants
+    </p>
+    <.stat_line id="settings-stats" class="mt-1">
+      <:item
+        :if={"email" in @shown_pages}
+        id="settings-stats-email"
+        click="switch_tab"
+        value="email"
+      >
+        {@current_user.email}
+      </:item>
+      <:item :if={"email" not in @shown_pages} id="settings-stats-email">
+        {@current_user.email}
+      </:item>
+      <:item :if={@api_key_count} id="settings-stats-api-keys" click="switch_tab" value="api">
+        {count_label(@api_key_count, "API key", "API keys")}
+      </:item>
+      <:item
+        :if={@tenant_count && @tenant_page_id}
+        id="settings-stats-tenants"
+        navigate={~p"/tenants/#{@tenant_page_id}"}
+      >
+        {count_label(@tenant_count, "tenant", "tenants")}
+      </:item>
+      <:item :if={@tenant_count && is_nil(@tenant_page_id)} id="settings-stats-tenants">
+        {count_label(@tenant_count, "tenant", "tenants")}
+      </:item>
+    </.stat_line>
+  </div>
+
+  <div class="lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-6">
+    <%!-- Which pages show: SettingsLive's moduledoc. --%>
+    <div>
+      <.side_nav id="settings-nav" active={@active_tab} label="Settings sections">
+        <:tab id="preferences" label="Preferences" group="You" />
+        <:tab :if={"assistant" in @shown_pages} id="assistant" label="Assistant" group="You" />
+        <:tab :if={"email" in @shown_pages} id="email" label="Email address" group="Sign-in" />
+        <:tab id="password" label="Password" group="Sign-in" />
+        <:tab id="api" label="Your API keys" group="Sign-in" />
+        <:tab id="certificates" label="Certificates to install" group="Your machines" />
+      </.side_nav>
+    </div>
+
+    <div class="min-w-0 space-y-6">
+      <.live_component
+        :if={@active_tab in ["preferences", "assistant"]}
+        module={AlterneraWeb.Settings.UserTab}
+        id="user-tab"
+        page={@active_tab}
+        current_user={@current_user}
+      />
+
+      <.live_component
+        :if={@active_tab in ["email", "password"]}
+        module={AlterneraWeb.Settings.SecurityTab}
+        id="security-tab"
+        page={@active_tab}
+        current_user={@current_user}
+      />
+
+      <.live_component
+        :if={@active_tab == "api"}
+        module={AlterneraWeb.TenantShow.UserApiTab}
+        id="api-tab"
+        current_user={@current_user}
+        timezone={TimezoneHelpers.user_timezone(@current_user)}
+      />
+
+      <.live_component
+        :if={@active_tab == "certificates"}
+        module={AlterneraWeb.Settings.CertificatesTab}
+        id="certificates-tab"
+        current_tenant={@current_tenant}
+        current_user={@current_user}
+      />
+    </div>
+  </div>
+</Layouts.app>

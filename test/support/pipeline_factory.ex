@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.PipelineFactory do
+defmodule Alternera.PipelineFactory do
   @moduledoc """
   Factory functions for creating pipeline test data.
 
@@ -22,12 +22,12 @@ defmodule AlterneraProxy.PipelineFactory do
   """
 
   # Test support reaches across the boundaries, so it is a boundary of its
-  # own that is not checked (see `AlterneraProxy.MaskingFixtures`).
+  # own that is not checked (see `Alternera.MaskingFixtures`).
   use Boundary, top_level?: true, check: [in: false, out: false]
 
-  alias AlterneraProxy.Pipelines.Flow
-  alias AlterneraProxy.Pipelines.Sections
-  alias AlterneraProxy.Pipelines.SiteUpstream
+  alias Alternera.Pipelines.Flow
+  alias Alternera.Pipelines.Sections
+  alias Alternera.Pipelines.SiteUpstream
 
   @override_keys ~w(retry_policy timeout_ms protocol_preference)
   @section_keys [:on_receive, :on_send, :on_error]
@@ -420,7 +420,7 @@ defmodule AlterneraProxy.PipelineFactory do
     |> then(fn create_attrs ->
       tenant_id = create_attrs.tenant_id
 
-      AlterneraProxy.Pipelines.Pipeline
+      Alternera.Pipelines.Pipeline
       |> Ash.Changeset.for_create(:create, create_attrs, authorize?: false, tenant: tenant_id)
       |> Ash.create!(tenant: tenant_id)
     end)
@@ -435,7 +435,7 @@ defmodule AlterneraProxy.PipelineFactory do
     |> then(fn execution_attrs ->
       tenant_id = execution_attrs.tenant_id
 
-      AlterneraProxy.Pipelines.PipelineExecution
+      Alternera.Pipelines.PipelineExecution
       |> Ash.Changeset.for_create(:create, execution_attrs, authorize?: false, tenant: tenant_id)
       |> Ash.create!(tenant: tenant_id)
     end)

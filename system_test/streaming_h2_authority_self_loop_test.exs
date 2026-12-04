@@ -1,10 +1,10 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.StreamingH2AuthoritySelfLoopTest do
+defmodule Alternera.SystemTest.StreamingH2AuthoritySelfLoopTest do
   @moduledoc """
   Regression for the h2c self-loop bug where `Mint.HTTP2.connect(:http,
   proxy_host, proxy_port)` produces `:authority = "<proxy_host>:<proxy_port>"`
@@ -38,8 +38,8 @@ defmodule AlterneraProxy.SystemTest.StreamingH2AuthoritySelfLoopTest do
   @moduletag :requires_ip_auth
   @moduletag :streaming
 
-  alias AlterneraProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.StreamingRawUpstreamHelper, as: BF
+  alias Alternera.SystemTest.SystemTestHelper
 
   @h2_preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))

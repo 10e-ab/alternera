@@ -27,7 +27,7 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-# Keep in step with @garden_sha in lib/alternera_proxy/conformance/http_garden_runner.ex.
+# Keep in step with @garden_sha in lib/alternera/conformance/http_garden_runner.ex.
 GARDEN_SHA="b417e806c1b15e8ea0b9312f81a91fbdcbc7a83e"
 GARDEN_REPO="https://github.com/narfindustries/http-garden"
 

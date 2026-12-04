@@ -20,7 +20,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 # The GraalVM version is in .graalvm-version (also read by
-# record_native_metadata.sh and the tests' AlterneraProxy.CamelHostRun).
+# record_native_metadata.sh and the tests' Alternera.CamelHostRun).
 graal="${GRAALVM_HOME:-$HOME/.asdf/installs/java/$(cat .graalvm-version)}"
 jars=(target/lib/*.jar)
 # Marks an image with target/test-lib in it, which the database tests need.
@@ -63,7 +63,7 @@ JAVA_HOME="$graal" "$graal/bin/native-image" \
   --initialize-at-run-time=io.netty.internal.tcnative,io.netty.handler.ssl,io.netty.channel.kqueue,io.netty.channel.epoll,io.netty.channel.unix,io.netty.resolver.dns \
   -cp "$classpath" \
   -o target/plugin-host \
-  alterneraproxy.pluginhost.PluginHost
+  alternera.pluginhost.PluginHost
 
 if [ "${1:-}" = "--with-test-lib" ]; then
   touch "$marker"

@@ -1,12 +1,12 @@
-defmodule AlterneraProxy.Test.SourceRecordingPlugin.Source do
+defmodule Alternera.Test.SourceRecordingPlugin.Source do
   @moduledoc """
-  The source of `AlterneraProxy.Test.SourceRecordingPlugin`: its verbs
+  The source of `Alternera.Test.SourceRecordingPlugin`: its verbs
   answer nothing useful, and `empty_receive?/2` says a `GET` to a path
   ending in `/receive` answered `[]` brought nothing. A path ending in
   `/receive-raises` makes it raise.
   """
 
-  @behaviour AlterneraProxy.Plugin.Provisional.Source
+  @behaviour Alternera.Plugin.Provisional.Source
 
   @impl true
   def source_schema, do: []

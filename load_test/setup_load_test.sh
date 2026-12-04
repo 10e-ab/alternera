@@ -141,12 +141,12 @@ setup_tenant() {
         exit 1
     fi
 
-    elixir --name "loadtest_setup_$$@127.0.0.1" --cookie alternera_proxy_secret -e '
-      case Node.connect(:"alternera_proxy@127.0.0.1") do
+    elixir --name "loadtest_setup_$$@127.0.0.1" --cookie alternera_secret -e '
+      case Node.connect(:"alternera@127.0.0.1") do
         true ->
           IO.puts("Connected to Phoenix server")
 
-          case :rpc.call(:"alternera_proxy@127.0.0.1", AlterneraProxy.Testing.LoadTestSetup, :ensure_setup, []) do
+          case :rpc.call(:"alternera@127.0.0.1", Alternera.Testing.LoadTestSetup, :ensure_setup, []) do
             {:ok, tenant_id} ->
               IO.puts("✓ Load Test tenant ready (#{String.slice(tenant_id, 0, 8)}...)")
 
@@ -156,8 +156,8 @@ setup_tenant() {
           end
 
         false ->
-          IO.puts("ERROR: Could not connect to alternera_proxy@127.0.0.1")
-          IO.puts("Make sure the server is running with --name alternera_proxy@127.0.0.1")
+          IO.puts("ERROR: Could not connect to alternera@127.0.0.1")
+          IO.puts("Make sure the server is running with --name alternera@127.0.0.1")
           System.halt(1)
       end
     ' || { echo -e "${RED}Failed to setup tenant${NC}"; exit 1; }

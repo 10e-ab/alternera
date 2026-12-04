@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.ReverseSiteDisableLiveConnectionsTest do
+defmodule Alternera.Integration.ReverseSiteDisableLiveConnectionsTest do
   @moduledoc """
   Disabling or deleting a reverse site must stop traffic on the connections
   already pinned to it, not only refuse new ones (finding REV-8 of
@@ -12,12 +12,12 @@ defmodule AlterneraProxy.Integration.ReverseSiteDisableLiveConnectionsTest do
 
   # async: false — starts the forward and reverse listeners, which share the
   # VM-wide ConnectionTracker tables and listener app env.
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  import AlterneraProxy.SecureIngressTestHelpers,
+  import Alternera.SecureIngressTestHelpers,
     only: [start_forward_proxy!: 0, start_plain_upstream!: 1]
 
-  alias AlterneraProxy.ReverseProxyTestHelpers, as: RP
+  alias Alternera.ReverseProxyTestHelpers, as: RP
 
   @moduletag :integration
   @moduletag timeout: 60_000

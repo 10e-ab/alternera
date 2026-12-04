@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.ConnectAuthorityGrammarTest do
+defmodule Alternera.Integration.ConnectAuthorityGrammarTest do
   @moduledoc """
   A `CONNECT` names its target in the request line, and both forward legs
   took that host as written: it went to the certificate manager, to the SSRF
@@ -13,12 +13,12 @@ defmodule AlterneraProxy.Integration.ConnectAuthorityGrammarTest do
 
   # async: false — shared-mode sandbox so the listener's handler processes can
   # reach the Repo (secure_ingress_scheme_test.exs precedent).
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  import AlterneraProxy.SecureIngressTestHelpers
-  import AlterneraProxy.TestHelpers
+  import Alternera.SecureIngressTestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.Test.MtlsFixtures
+  alias Alternera.Test.MtlsFixtures
 
   @moduletag :integration
   @moduletag :secure_ingress

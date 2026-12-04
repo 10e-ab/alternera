@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.PipelineMetricSnapshotName do
+defmodule Alternera.Repo.Migrations.PipelineMetricSnapshotName do
   @moduledoc """
   The pipeline's name on each `pipeline_metric_snapshots` row, as it was
   when the row was written, so the Metrics tab names a pipeline that has

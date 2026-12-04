@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.ConnectionPartitionTest do
+defmodule Alternera.Integration.ConnectionPartitionTest do
   @moduledoc """
   Integration tests for connection table partitioning.
 
@@ -11,11 +11,11 @@ defmodule AlterneraProxy.Integration.ConnectionPartitionTest do
   type in `PartitionManagerTableTypesTest`.
   """
 
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  alias AlterneraProxy.Accounts.Tenant
-  alias AlterneraProxy.Partition.{Manager, Naming}
-  alias AlterneraProxy.Repo
+  alias Alternera.Accounts.Tenant
+  alias Alternera.Partition.{Manager, Naming}
+  alias Alternera.Repo
 
   # --- Data Routing ---
 

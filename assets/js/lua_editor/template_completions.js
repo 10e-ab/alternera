@@ -1,6 +1,6 @@
 // Completion of `${…}` references in a JSON body template (a Respond
 // step's Body, `language: "json_template"`). The references are the
-// entries `AlterneraProxy.Plugin.Editor.TemplateSuggestions` lists, the same
+// entries `Alternera.Plugin.Editor.TemplateSuggestions` lists, the same
 // a template field's `<.suggest_input mode="template">` offers: `{value,
 // label, description}`, handed to the editor as the textarea's
 // `data-fields` (an entry marked `literal` is a whole field's value and has

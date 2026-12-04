@@ -7,23 +7,23 @@ every tenant (spec 069). It is a Mix project of its own that depends on Ash,
 AshPostgres, AshJsonApi, AshPaperTrail, Spark and picosat, and on nothing of
 the proxy: a package compiles before the proxy and cannot name its modules.
 What a package needs from the proxy at run time goes through
-`AlterneraProxy.Resource.Host`. How the proxy registers packages, migrates
+`Alternera.Resource.Host`. How the proxy registers packages, migrates
 them and builds each surface is in
 xref:index.adoc#resource-packages[Resource packages].
 
 [[resource-sdk-macros]]
 === The domain and the resource
 
-`use AlterneraProxy.Resource.Domain, id: "finance"` expands to `use Ash.Domain`
+`use Alternera.Resource.Domain, id: "finance"` expands to `use Ash.Domain`
 with `AshJsonApi.Domain`, `AshPaperTrail.Domain` and
-`AlterneraProxy.Resource.DomainExtension`, sets
+`Alternera.Resource.DomainExtension`, sets
 `validate_config_inclusion?: false` (a package domain is never in the
 proxy's `ash_domains`) and defines `__resource_package__/0`, `%{id, sdk,
 docs, authorize}`, `docs` the text of the package's user-guide page: `docs:` names a
 Markdown file relative to the domain's source, read at compile time
 (`@external_resource`, so an edit recompiles the domain) and embedded,
 nil without one; a file that cannot be read fails the compile. The id matches `^[a-z][a-z0-9_]{0,30}$`; `sdk` defaults to
-`AlterneraProxy.Resource.sdk_version/0`, 1.
+`Alternera.Resource.sdk_version/0`, 1.
 
 `authorize:` (`:always` by default, or `:by_default`) writes the domain's
 `authorization` block and is recorded in `__resource_package__/0`. Under
@@ -44,13 +44,13 @@ package id from the domain (`Code.ensure_compiled/1` in the macro): a
 deadlock. Without the version resources in the domain, `ash.codegen` would
 not write their tables.
 
-`use AlterneraProxy.Resource, domain:, id:, table:` expands to `use
+`use Alternera.Resource, domain:, id:, table:` expands to `use
 Ash.Resource` with AshPostgres, the policy authorizer and the extensions
-`AlterneraProxy.Resource.Extension`, `AshJsonApi.Resource` and
+`Alternera.Resource.Extension`, `AshJsonApi.Resource` and
 `AshPaperTrail.Resource`, records `__alternera_resource__/0`, `%{package_id,
 resource_id, table, schema, domain}`, and writes:
 
-* `postgres`: `repo AlterneraProxy.Resource.Repo`, `schema
+* `postgres`: `repo Alternera.Resource.Repo`, `schema
   "resources_<package id>"` and the table (the unique `(tenant_id, <primary
   key>)` index comes from `Transformers.AddTenantReferences`);
 * `multitenancy` on `:attribute` `tenant_id`, and the attribute itself,
@@ -59,7 +59,7 @@ resource_id, table, schema, domain}`, and writes:
   rows itself;
 * `paper_trail`: `:snapshot` mode, the action name, no reference to the
   source (records are really deleted), `tenant_id` as an attribute, a version
-  on destroy, and the mixin `AlterneraProxy.Resource.VersionMixin`;
+  on destroy, and the mixin `Alternera.Resource.VersionMixin`;
 * the policy prefix: `bypass Checks.System`; on create, read, update and
   generic actions `forbid_unless Checks.Licensed` then `authorize_if
   Checks.TenantRole`; on destroy `authorize_if Checks.TenantRole` alone, so
@@ -83,14 +83,14 @@ holds the whole record and a deleted one can be restored from its last.
 [[resource-sdk-extension]]
 === The `alternera_resource` section
 
-`AlterneraProxy.Resource.Extension` declares `label` and `list_fields`
+`Alternera.Resource.Extension` declares `label` and `list_fields`
 (required), `description`, `lookup_key`, `expose` (`api:` route kinds and
 generic action names, `mcp:` action names, both default `[]`),
 `read_only_actions` (generic actions that change nothing), `screen`, `cache` (`false`,
 `true` or `[ttl_ms: n]`) and a nested `ui` section, the resource's own UI
 (xref:plugins.adoc#resource-ui-declarations[Declarations and the check]);
 `DomainExtension` adds the domain's `alternera_ui` section.
-`AlterneraProxy.Resource.Info` reads them, the identity and the cache
+`Alternera.Resource.Info` reads them, the identity and the cache
 (`nil`, or `%{ttl_ms: n}` with 60 000 for `true`), and `ui/1` and
 `package_ui/1` the UI.
 
@@ -164,7 +164,7 @@ a destroy the database refused for a foreign key, into
 [[resource-sdk-rules]]
 === The rules
 
-`AlterneraProxy.Resource.Verifiers` lists ten rules, one module each:
+`Alternera.Resource.Verifiers` lists ten rules, one module each:
 multitenancy on `tenant_id`, not global (1); AshPostgres on the resource
 repo in the package's schema (2); the policy prefix first (3); a lookup key
 with an identity on it alone (4); every exposed route kind with a primary
@@ -187,11 +187,11 @@ multitenancy test.
 [[resource-sdk-host]]
 === The host and the checks
 
-`AlterneraProxy.Resource.Host` is a behaviour with five callbacks:
+`Alternera.Resource.Host` is a behaviour with five callbacks:
 `system_actor?/1`, `licensed?/0`, `role_allows?/3` (`:read` or `:write` in a
 tenant), `changed/3` and `actor_id/1`. `Host.impl/0` reads
 `config :alternera_resource_sdk, :host`; the proxy sets
-`AlterneraProxy.Resources.Host`. The three checks are SimpleChecks that ask
+`Alternera.Resources.Host`. The three checks are SimpleChecks that ask
 it: `Checks.System`, `Checks.Licensed` and `Checks.TenantRole`, which maps a
 read, and a generic action listed in `read_only_actions`, to `:read` and
 anything else to `:write`, and refuses, with a warning, when the policy
@@ -200,7 +200,7 @@ context carries no tenant.
 [[resource-sdk-repo]]
 === The repo and migrations
 
-`AlterneraProxy.Resource.Repo` is an AshPostgres repo of the SDK's
+`Alternera.Resource.Repo` is an AshPostgres repo of the SDK's
 application. `use AshPostgres.Repo` does not pass `default_dynamic_repo` on
 to Ecto, so the Ecto repo is declared first with
 `default_dynamic_repo: Application.compile_env(:alternera_resource_sdk,
@@ -220,7 +220,7 @@ priv/resource_repo/migrations --snapshot-path priv/resource_snapshots`: a
 [[resource-sdk-kit]]
 === The contract kit
 
-`AlterneraProxy.Resource.Test.start_database!/2` creates a package's test
+`Alternera.Resource.Test.start_database!/2` creates a package's test
 database when missing, starts the repo, runs the package's migrations and
 puts the sandbox in manual mode. `Test.Contract`'s
 `resource_package_contract Domain, samples:, priv:, snapshots:` generates,

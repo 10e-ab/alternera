@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.ExplicitBodyMatching do
+defmodule Alternera.Repo.Migrations.ExplicitBodyMatching do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 
@@ -6,7 +6,7 @@ defmodule AlterneraProxy.Repo.Migrations.ExplicitBodyMatching do
 
   Hand-added: replaces the derived `tenants.body_inspection_required` flag
   with the explicit `body_matching_enabled` / `body_match_max_bytes` operator
-  settings (see `AlterneraProxy.Testing.Validations.BodyConditionNeedsOtherCondition`),
+  settings (see `Alternera.Testing.Validations.BodyConditionNeedsOtherCondition`),
   and disables any already-stored mock/spy `tests` row that would now fail
   that validation: one whose ENABLED conditions contain a body condition
   (`request_body`, `request_body_json`, `request_body_xml`) but no ENABLED
@@ -16,17 +16,17 @@ defmodule AlterneraProxy.Repo.Migrations.ExplicitBodyMatching do
   request to the tenant a buffered body for a test it can never narrow down.
 
   `tests` is a single, non-partitioned, attribute-multitenant table
-  (`multitenancy do strategy :attribute end` on `AlterneraProxy.Testing.Test`)
+  (`multitenancy do strategy :attribute end` on `Alternera.Testing.Test`)
   — one UPDATE across the whole table covers every tenant, no per-schema loop
   needed.
 
   `conditions` is `jsonb`, normally an object keyed "0", "1", ... but a
   legacy row can carry a JSON array instead (see
-  `test/alternera_proxy/routing_rules/legacy_conditions_update_test.exs` for
+  `test/alternera/routing_rules/legacy_conditions_update_test.exs` for
   the same shape drift on routing rules) — both are unnested here via
   `jsonb_typeof`. A condition counts as enabled unless its "enabled" member
   is JSON `false` or JSON `null`; a member that is simply absent defaults to
-  enabled (mirrors `AlterneraProxy.Testing.ConditionEvaluator.enabled_conditions/1`).
+  enabled (mirrors `Alternera.Testing.ConditionEvaluator.enabled_conditions/1`).
   """
 
   use Ecto.Migration

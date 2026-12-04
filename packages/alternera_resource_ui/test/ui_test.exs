@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Resource.UITest do
+defmodule Alternera.Resource.UITest do
   @moduledoc """
   The UI contract on a sample package: the declarations check, actions
   (inputs, permissions, running), and components mounted in the harness
@@ -8,14 +8,14 @@ defmodule AlterneraProxy.Resource.UITest do
   # Shared sandbox: the harness LiveView and the action runner's task read
   # and write records from processes the test does not own.
   use ExUnit.Case, async: false
-  use AlterneraProxy.Resource.UI.Test
+  use Alternera.Resource.UI.Test
 
-  alias AlterneraProxy.Resource.Test, as: ResourceTest
-  alias AlterneraProxy.Resource.Test.Host, as: SdkHost
-  alias AlterneraProxy.Resource.UI.Actions
-  alias AlterneraProxy.Resource.UI.Check
-  alias AlterneraProxy.Resource.UISample
-  alias AlterneraProxy.Resource.UISample.Gadget
+  alias Alternera.Resource.Test, as: ResourceTest
+  alias Alternera.Resource.Test.Host, as: SdkHost
+  alias Alternera.Resource.UI.Actions
+  alias Alternera.Resource.UI.Check
+  alias Alternera.Resource.UISample
+  alias Alternera.Resource.UISample.Gadget
 
   setup context do
     :ok = ResourceTest.checkout(context)
@@ -28,11 +28,11 @@ defmodule AlterneraProxy.Resource.UITest do
 
   defp gadget!(ctx, code, attrs \\ %{}) do
     Gadget
-    |> Ash.Changeset.for_create(:create, Map.merge(%{code: code, name: "G #{code}"}, attrs), AlterneraProxy.Resource.UI.opts(ctx))
+    |> Ash.Changeset.for_create(:create, Map.merge(%{code: code, name: "G #{code}"}, attrs), Alternera.Resource.UI.opts(ctx))
     |> Ash.create!()
   end
 
-  defp action(id), do: Enum.find(AlterneraProxy.Resource.Info.ui(Gadget).actions, &(&1.id == id))
+  defp action(id), do: Enum.find(Alternera.Resource.Info.ui(Gadget).actions, &(&1.id == id))
 
   describe "the declarations check" do
     defmodule NotUI do
@@ -43,9 +43,9 @@ defmodule AlterneraProxy.Resource.UITest do
       # The compile warns of protocols consolidated before it; not ours.
       ExUnit.CaptureIO.with_io(:stderr, fn ->
       Code.compile_string("""
-      defmodule AlterneraProxy.Resource.UITest.Bad do
-        use AlterneraProxy.Resource,
-          domain: AlterneraProxy.Resource.UISample,
+      defmodule Alternera.Resource.UITest.Bad do
+        use Alternera.Resource,
+          domain: Alternera.Resource.UISample,
           id: "bad_ui",
           table: "bad_uis",
           validate_domain_inclusion?: false
@@ -54,8 +54,8 @@ defmodule AlterneraProxy.Resource.UITest do
           label "Bad"
           list_fields [:code]
           ui do
-            screen AlterneraProxy.Resource.UISample.WeightCell
-            cell :code, AlterneraProxy.Resource.UITest.NotUI
+            screen Alternera.Resource.UISample.WeightCell
+            cell :code, Alternera.Resource.UITest.NotUI
           end
         end
 
@@ -71,9 +71,9 @@ defmodule AlterneraProxy.Resource.UITest do
       """)
       end)
 
-      assert [screen, cell] = Check.resource_problems(AlterneraProxy.Resource.UITest.Bad)
-      assert screen =~ "screen: AlterneraProxy.Resource.UISample.WeightCell is a slot"
-      assert cell =~ "does not exist or does not `use AlterneraProxy.Resource.UI`"
+      assert [screen, cell] = Check.resource_problems(Alternera.Resource.UITest.Bad)
+      assert screen =~ "screen: Alternera.Resource.UISample.WeightCell is a slot"
+      assert cell =~ "does not exist or does not `use Alternera.Resource.UI`"
     end
   end
 
@@ -111,7 +111,7 @@ defmodule AlterneraProxy.Resource.UITest do
       assert Actions.offered?(action(:deactivate), gadget, ctx)
 
       assert %{status: :ok} = run_ui_action(Gadget, :deactivate, {:record, gadget}, ctx)
-      gadget = Ash.get!(Gadget, gadget.id, AlterneraProxy.Resource.UI.opts(ctx))
+      gadget = Ash.get!(Gadget, gadget.id, Alternera.Resource.UI.opts(ctx))
       refute gadget.active
       refute Actions.offered?(action(:deactivate), gadget, ctx)
     end
@@ -202,11 +202,11 @@ defmodule AlterneraProxy.Resource.UITest do
       assert_receive {:resource_ui, :records_changed}
       # The outcome shows in the dialog, not as a notification; a confirmed
       # action is not offered a second time.
-      dialog = "#" <> AlterneraProxy.Resource.UI.ActionRunner.dom_id(ctx)
+      dialog = "#" <> Alternera.Resource.UI.ActionRunner.dom_id(ctx)
       assert has_element?(view, dialog <> "-outcome", "Deactivate: done")
       refute has_element?(view, dialog <> "-submit")
       refute has_element?(view, "#harness-notifications [data-kind]")
-      refute Ash.get!(Gadget, gadget.id, AlterneraProxy.Resource.UI.opts(ctx)).active
+      refute Ash.get!(Gadget, gadget.id, Alternera.Resource.UI.opts(ctx)).active
 
       view |> element(dialog <> "-close") |> render_click()
       refute has_element?(view, "[role=dialog]")
@@ -216,7 +216,7 @@ defmodule AlterneraProxy.Resource.UITest do
          %{ctx: ctx} do
       gadget!(ctx, "A")
       {:ok, view, _html} = live_ui(UISample.Screen, ctx)
-      dialog = "#" <> AlterneraProxy.Resource.UI.ActionRunner.dom_id(ctx)
+      dialog = "#" <> Alternera.Resource.UI.ActionRunner.dom_id(ctx)
 
       view |> element("button[phx-value-action=deactivate]") |> render_click()
       view |> element("[role=dialog] form") |> render_submit(%{})
@@ -231,7 +231,7 @@ defmodule AlterneraProxy.Resource.UITest do
       {:ok, view, _html} = live_ui(UISample.Screen, ctx)
 
       view
-      |> with_target("#" <> AlterneraProxy.Resource.UI.ActionRunner.dom_id(ctx))
+      |> with_target("#" <> Alternera.Resource.UI.ActionRunner.dom_id(ctx))
       |> render_click("run", %{"action" => "deactivate", "record" => gadget.id})
 
       assert has_element?(view, "#harness-notifications [data-kind=error]", "not offered")
@@ -242,7 +242,7 @@ defmodule AlterneraProxy.Resource.UITest do
       {:ok, view, _html} = live_ui(UISample.Screen, ctx)
 
       view
-      |> with_target("#" <> AlterneraProxy.Resource.UI.ActionRunner.dom_id(ctx))
+      |> with_target("#" <> Alternera.Resource.UI.ActionRunner.dom_id(ctx))
       |> render_submit("submit", %{})
 
       assert Process.alive?(view.pid)
@@ -260,7 +260,7 @@ defmodule AlterneraProxy.Resource.UITest do
       |> render_submit(%{"input" => %{"note" => "spring", "count" => "4"}})
 
       assert_push_event(view, "download", %{filename: "stock.csv"})
-      dialog = "#" <> AlterneraProxy.Resource.UI.ActionRunner.dom_id(ctx)
+      dialog = "#" <> Alternera.Resource.UI.ActionRunner.dom_id(ctx)
       assert has_element?(view, dialog <> "-outcome", "Counted 4: spring")
       refute has_element?(view, "#harness-notifications [data-kind=success]")
       # What the handler asked of the host while it ran reaches the host:
@@ -287,7 +287,7 @@ defmodule AlterneraProxy.Resource.UITest do
 
       view |> element("[role=dialog] form") |> render_submit(%{"input" => %{"weight" => ""}})
       assert_receive {:resource_ui, :records_changed}
-      assert Ash.get!(Gadget, gadget.id, AlterneraProxy.Resource.UI.opts(ctx)).weight == nil
+      assert Ash.get!(Gadget, gadget.id, Alternera.Resource.UI.opts(ctx)).weight == nil
 
       # The dialog stays for another run, on the record as the first run
       # left it: setting the weight back to 5 is a change, not a no-op on
@@ -295,7 +295,7 @@ defmodule AlterneraProxy.Resource.UITest do
       view |> element("[role=dialog] form") |> render_submit(%{"input" => %{"weight" => "5"}})
       assert_receive {:resource_ui, :records_changed}
 
-      assert Ash.get!(Gadget, gadget.id, AlterneraProxy.Resource.UI.opts(ctx)).weight ==
+      assert Ash.get!(Gadget, gadget.id, Alternera.Resource.UI.opts(ctx)).weight ==
                Decimal.new(5)
     end
 
@@ -311,7 +311,7 @@ defmodule AlterneraProxy.Resource.UITest do
       view |> element("#subject-table button[phx-value-action=deactivate]") |> render_click()
       assert has_element?(view, "[role=dialog]")
 
-      Phoenix.LiveView.send_update(view.pid, AlterneraProxy.Resource.UI.ActionRunner,
+      Phoenix.LiveView.send_update(view.pid, Alternera.Resource.UI.ActionRunner,
         id: "runner",
         ctx: %{ctx | key: {:elsewhere, 1}}
       )
@@ -325,19 +325,19 @@ defmodule AlterneraProxy.Resource.UITest do
 
       assert_receive {:resource_ui, :records_changed}, 1_000
       # An action with no input opens its dialog to show how it went.
-      dialog = "#" <> AlterneraProxy.Resource.UI.ActionRunner.dom_id(ctx)
+      dialog = "#" <> Alternera.Resource.UI.ActionRunner.dom_id(ctx)
       assert has_element?(view, dialog <> "-outcome", "Recount failed")
     end
 
     test "put_params refuses a value the URL cannot hold, in the component", %{ctx: ctx} do
       assert_raise ArgumentError, ~r/a value is a string/, fn ->
-        AlterneraProxy.Resource.UI.put_params(ctx, %{filter: %{country: "SE"}})
+        Alternera.Resource.UI.put_params(ctx, %{filter: %{country: "SE"}})
       end
     end
 
     test "Records.all reads every record, and says when it stops at max", %{ctx: ctx} do
       for code <- ~w(A B C), do: gadget!(ctx, code)
-      alias AlterneraProxy.Resource.UI.Records
+      alias Alternera.Resource.UI.Records
 
       assert {:ok, %{records: [_, _, _], count: 3, truncated?: false}} = Records.all(ctx)
 

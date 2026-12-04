@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.FixRateLimitEnabledForTenantsWithoutLimits do
+defmodule Alternera.Repo.Migrations.FixRateLimitEnabledForTenantsWithoutLimits do
   use Ecto.Migration
 
   def up do

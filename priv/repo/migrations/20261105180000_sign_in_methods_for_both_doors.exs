@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.SignInMethodsForBothDoors do
+defmodule Alternera.Repo.Migrations.SignInMethodsForBothDoors do
   @moduledoc """
   A proxy user's `auth_methods` now cover both doors
   (`Accounts.SignInMethods`): an API key, a trusted issuer's token and an

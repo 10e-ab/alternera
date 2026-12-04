@@ -1,25 +1,25 @@
-defmodule AlterneraProxy.Integration.ProbeVariableSubstitutionTest do
+defmodule Alternera.Integration.ProbeVariableSubstitutionTest do
   @moduledoc """
   Integration tests for probe execution with variable substitution.
 
   These tests verify the complete flow from variable storage to probe execution
   with substituted values and secret masking.
   """
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
 
   require Ash.Query
 
-  alias AlterneraProxy.Testing.Environment
-  alias AlterneraProxy.Testing.ProbeExecutor
-  alias AlterneraProxy.Testing.Test
-  alias AlterneraProxy.Testing.TestExecution
-  alias AlterneraProxy.Testing.Variable
-  alias AlterneraProxy.Testing.VariableSubstitutor
-  alias AlterneraProxy.VariablePlaceholders
+  alias Alternera.Testing.Environment
+  alias Alternera.Testing.ProbeExecutor
+  alias Alternera.Testing.Test
+  alias Alternera.Testing.TestExecution
+  alias Alternera.Testing.Variable
+  alias Alternera.Testing.VariableSubstitutor
+  alias Alternera.VariablePlaceholders
 
   describe "probe execution with variable substitution" do
     setup do
-      tenant = AlterneraProxy.TestHelpers.create_tenant()
+      tenant = Alternera.TestHelpers.create_tenant()
 
       # First environment created is automatically set as active
       {:ok, env} =
@@ -96,7 +96,7 @@ defmodule AlterneraProxy.Integration.ProbeVariableSubstitutionTest do
 
   describe "variables_used on a probe execution" do
     setup do
-      tenant = AlterneraProxy.TestHelpers.create_tenant()
+      tenant = Alternera.TestHelpers.create_tenant()
 
       for {key, value, secret?} <- [
             {"PROBE_HOST", "127.0.0.1:9", false},
@@ -155,7 +155,7 @@ defmodule AlterneraProxy.Integration.ProbeVariableSubstitutionTest do
 
   describe "environment variable overrides global variable" do
     setup do
-      tenant = AlterneraProxy.TestHelpers.create_tenant()
+      tenant = Alternera.TestHelpers.create_tenant()
 
       # First environment is automatically active
       {:ok, dev_env} =

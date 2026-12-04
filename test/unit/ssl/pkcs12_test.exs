@@ -1,9 +1,9 @@
-defmodule AlterneraProxy.SSL.Pkcs12Test do
+defmodule Alternera.SSL.Pkcs12Test do
   use ExUnit.Case, async: true
 
   import ExUnit.CaptureLog
 
-  alias AlterneraProxy.SSL.Pkcs12
+  alias Alternera.SSL.Pkcs12
 
   @passphrase "correct-horse battery stapleü"
   @wrong_passphrase "not-the-passphrase"
@@ -117,11 +117,11 @@ defmodule AlterneraProxy.SSL.Pkcs12Test do
       assert {:ok, der} =
                Pkcs12.bundle(cert_pem, key_pem,
                  passphrase: @passphrase,
-                 friendly_name: "AlterneraProxy Access"
+                 friendly_name: "Alternera Access"
                )
 
       assert {output, 0} = read_back(der, @passphrase, ["-nokeys", "-clcerts"])
-      assert output =~ "AlterneraProxy Access"
+      assert output =~ "Alternera Access"
     end
 
     test "a bundle without a friendly name still opens", %{cert_pem: cert_pem, key_pem: key_pem} do

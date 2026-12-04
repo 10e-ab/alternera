@@ -3,7 +3,7 @@ defmodule MyScript.Editor do
 
   use Phoenix.LiveComponent
 
-  import AlterneraProxy.Plugin.Editor, only: [notify_step_settings_changed: 2]
+  import Alternera.Plugin.Editor, only: [notify_step_settings_changed: 2]
 
   @impl true
   def render(assigns) do

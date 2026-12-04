@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.TrustedRoots do
+defmodule Alternera.Repo.Migrations.TrustedRoots do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

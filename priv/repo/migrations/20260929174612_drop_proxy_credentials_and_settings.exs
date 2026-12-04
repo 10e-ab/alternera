@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.DropProxyCredentialsAndSettings do
+defmodule Alternera.Repo.Migrations.DropProxyCredentialsAndSettings do
   @moduledoc """
   Drops `proxy_credentials` and `settings`, whose resources
   (`Accounts.ProxyCredential`, superseded by `ProxyUser`, and

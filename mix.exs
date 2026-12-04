@@ -1,9 +1,9 @@
-defmodule AlterneraProxy.MixProject do
+defmodule Alternera.MixProject do
   use Mix.Project
 
   def project do
     [
-      app: :alternera_proxy,
+      app: :alternera,
       version: "0.1.0",
       elixir: "~> 1.19",
       elixirc_paths: elixirc_paths(Mix.env()),
@@ -20,6 +20,9 @@ defmodule AlterneraProxy.MixProject do
       # (a load run) is started with CONSOLIDATE_PROTOCOLS=true.
       consolidate_protocols:
         Mix.env() != :dev or System.get_env("CONSOLIDATE_PROTOCOLS") == "true",
+      # The release is `alternera_server`, not `alternera`: the command-line
+      # client in `cli/` is the program called `alternera`.
+      releases: [alternera_server: [applications: [alternera: :permanent]]],
       # Advisories reviewed and found not to apply; `mix hex.audit` and
       # `mix deps.get` list them under "Ignored" instead of failing.
       # CVE-2026-95105: Cloak's AES-CTR cipher is unauthenticated. The vault
@@ -49,7 +52,7 @@ defmodule AlterneraProxy.MixProject do
   # Type `mix help compile.app` for more information.
   def application do
     [
-      mod: {AlterneraProxy.Application, []},
+      mod: {Alternera.Application, []},
       extra_applications: [:logger, :runtime_tools, :observer, :wx, :os_mon]
     ]
   end
@@ -73,7 +76,7 @@ defmodule AlterneraProxy.MixProject do
     if File.exists?(@plugins_file) do
       @plugins_file
       |> Config.Reader.read!(env: Mix.env())
-      |> get_in([:alternera_proxy, :plugin_deps])
+      |> get_in([:alternera, :plugin_deps])
       |> List.wrap()
     else
       []
@@ -102,8 +105,8 @@ defmodule AlterneraProxy.MixProject do
   defp deps do
     [
       {:usage_rules, "~> 1.2", only: :dev, runtime: false},
-      # Compile-time check that the core (`AlterneraProxy`) does not reach the
-      # web layer (`AlterneraProxyWeb`); see `AlterneraProxy`'s boundary.
+      # Compile-time check that the core (`Alternera`) does not reach the
+      # web layer (`AlterneraWeb`); see `Alternera`'s boundary.
       {:boundary, "~> 0.12.0", runtime: false},
       # Direct dependency: used by prod code (SSL cert generation/validation,
       # secure ingress endpoint provisioning). Previously only transitive via
@@ -162,9 +165,9 @@ defmodule AlterneraProxy.MixProject do
       {:gen_smtp, "~> 1.2"},
       {:req, "~> 0.6"},
 
-      # User documentation (docs/user/*.md) is compiled into AlterneraProxyWeb.UserDocs
+      # User documentation (docs/user/*.md) is compiled into AlterneraWeb.UserDocs
       # at build time: EarmarkParser parses the Markdown, Makeup highlights code blocks,
-      # AlterneraProxyWeb.UserDocs.Html writes the HTML.
+      # AlterneraWeb.UserDocs.Html writes the HTML.
       {:earmark_parser, "~> 1.4.46"},
       {:makeup, "~> 1.2"},
       {:makeup_elixir, "~> 1.0"},
@@ -173,7 +176,7 @@ defmodule AlterneraProxy.MixProject do
       # The Script pipeline plugin runs tenant-authored Lua in Luerl, a Lua 5.3
       # implementation in pure Erlang: no NIF, so a script cannot take the VM
       # down, and every call runs in a process with heap and time limits
-      # (`AlterneraProxy.Plugins.Script.Sandbox`).
+      # (`Alternera.Plugins.Script.Sandbox`).
       {:luerl, "~> 1.5"},
 
       # Mint is used directly by ReplayExecutor, which needs
@@ -291,8 +294,8 @@ defmodule AlterneraProxy.MixProject do
       "assets.setup": ["tailwind.install --if-missing", "esbuild.install --if-missing"],
       "assets.build": [
         "alternera.plugin_assets",
-        "tailwind alternera_proxy",
-        "esbuild alternera_proxy",
+        "tailwind alternera",
+        "esbuild alternera",
         "esbuild docs",
         "esbuild lua_editor",
         "esbuild api_docs",
@@ -302,8 +305,8 @@ defmodule AlterneraProxy.MixProject do
       ],
       "assets.deploy": [
         "alternera.plugin_assets",
-        "tailwind alternera_proxy --minify",
-        "esbuild alternera_proxy --minify",
+        "tailwind alternera --minify",
+        "esbuild alternera --minify",
         "esbuild docs --minify",
         "esbuild lua_editor --minify",
         "esbuild api_docs --minify",

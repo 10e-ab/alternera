@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.MigrateExistingDataToMultitenancy do
+defmodule Alternera.Repo.Migrations.MigrateExistingDataToMultitenancy do
   use Ecto.Migration
   import Ecto.Query
 

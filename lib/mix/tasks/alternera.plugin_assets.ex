@@ -11,11 +11,11 @@ defmodule Mix.Tasks.Alternera.PluginAssets do
   `assets/css/app.css` scans the paths its `@source` lines name.
 
   A resource package brings its own UI the same way (spec 069,
-  `AlterneraProxy.Resource.UI`).
+  `Alternera.Resource.UI`).
 
   This task writes the two files that name the packages, from
-  `AlterneraProxy.Pipelines.PluginRegistry.package_apps/0`, the applications
-  of the resource packages `AlterneraProxy.Resources.Registry.domains/0`
+  `Alternera.Pipelines.PluginRegistry.package_apps/0`, the applications
+  of the resource packages `Alternera.Resources.Registry.domains/0`
   lists, the UI contract packages (the step editor contract, the resource UI
   contract and the UI kit under both), and any package a plugin's package
   depends on that is built on the editor contract itself (the plugin hosts'
@@ -38,9 +38,9 @@ defmodule Mix.Tasks.Alternera.PluginAssets do
 
   use Mix.Task
   # Classified with the registry it reads.
-  use Boundary, classify_to: AlterneraProxy.Plugins
+  use Boundary, classify_to: Alternera.Plugins
 
-  alias AlterneraProxy.Pipelines.PluginRegistry
+  alias Alternera.Pipelines.PluginRegistry
 
   @js_path "assets/js/plugin_hooks.js"
   @css_path "assets/css/plugin_sources.css"
@@ -77,11 +77,11 @@ defmodule Mix.Tasks.Alternera.PluginAssets do
   end
 
   # The applications of the resource packages this build hosts: a package's
-  # own UI (`AlterneraProxy.Resource.UI`) is in its lib.
+  # own UI (`Alternera.Resource.UI`) is in its lib.
   defp resource_apps do
-    for domain <- AlterneraProxy.Resources.Registry.domains(),
+    for domain <- Alternera.Resources.Registry.domains(),
         app = Application.get_application(domain),
-        app != :alternera_proxy,
+        app != :alternera,
         uniq: true,
         do: app
   end

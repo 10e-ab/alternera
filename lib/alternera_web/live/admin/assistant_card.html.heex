@@ -1,0 +1,691 @@
+<div id="system-assistant-card" class="space-y-6">
+  <.form
+    for={@assistant_form}
+    id="system-assistant-form"
+    phx-change="validate_assistant"
+    phx-submit="save_assistant"
+    phx-target={@myself}
+    class="space-y-6"
+  >
+    <.settings_section
+      id="system-assistant-section"
+      title="Assistant"
+      data-palette-section="Assistant"
+    >
+      <:help_links>
+        <.help_link topic={:admin_system_assistant} />
+        <.alternera_badge
+          id="system-assistant-state"
+          variant="pill"
+          color={
+            if @assistant_saved.enabled and @usable_backends != [], do: "green", else: "gray"
+          }
+          data-state={
+            if @assistant_saved.enabled and @usable_backends != [],
+              do: "enabled",
+              else: "disabled"
+          }
+        >
+          {if @assistant_saved.enabled and @usable_backends != [], do: "Offered", else: "Off"}
+        </.alternera_badge>
+      </:help_links>
+      <:description>
+        An AI agent in a sidebar on every page, working through the proxy's tools. The backends
+        below are where its model runs.
+      </:description>
+      <div class="max-w-2xl space-y-5 text-sm text-gray-700 dark:text-gray-300">
+        <.setting_row
+          id="system-assistant-enabled-row"
+          field="enabled"
+          changed={@assistant_changed}
+        >
+          <%!-- The hidden field sends "false" when the box is unticked: a
+             missing value would keep the stored switch. --%>
+          <input type="hidden" name={@assistant_form[:enabled].name} value="false" />
+          <.alternera_checkbox
+            id="system-assistant-enabled"
+            name={@assistant_form[:enabled].name}
+            label={
+              if @multi_user?,
+                do: "Allow the assistant on this installation",
+                else: "Turn on the assistant"
+            }
+            checked={@assistant_form[:enabled].value == "true"}
+          />
+          <:help :if={@usable_backends == [] or @multi_user?}>
+            <span :if={@usable_backends == []} id="system-assistant-enabled-note">
+              It stays hidden until a backend below is switched on and ready.
+            </span>
+            <span :if={@multi_user?} id="system-assistant-tenants-note">
+              Each tenant then switches it on for itself, on its Assistant page.
+            </span>
+          </:help>
+          <:more :if={@multi_user?}>
+            <p>
+              Each tenant chooses who may use it and can add API keys of its own. Super admins
+              may always use it in every tenant.
+            </p>
+          </:more>
+        </.setting_row>
+
+        <.setting_row
+          id="system-assistant-default-backend-row"
+          field="default_backend"
+          changed={@assistant_changed}
+          class="max-w-xs"
+        >
+          <.assistant_select_field
+            id="system-assistant-default-backend"
+            field={@assistant_form[:default_backend]}
+            label="Default backend"
+            options={@backend_options}
+            error={@assistant_errors[:default_backend]}
+          />
+          <:help>What a new conversation runs on unless the user picks another.</:help>
+          <:more>
+            <p>When the default is not ready, the first ready backend is used.</p>
+          </:more>
+        </.setting_row>
+
+        <.setting_row
+          id="system-assistant-retention-days-wrap"
+          field="retention_days"
+          changed={@assistant_changed}
+          class="max-w-xs"
+        >
+          <%!-- type="text", not "number": a number input swallows phx-change --%>
+          <.alternera_input
+            id="system-assistant-retention-days"
+            name={@assistant_form[:retention_days].name}
+            label="Keep conversations for (days)"
+            type="text"
+            inputmode="numeric"
+            value={@assistant_form[:retention_days].value}
+            error={@assistant_errors[:retention_days]}
+            autocomplete="off"
+          />
+          <:help>A conversation unused for this long is removed.</:help>
+        </.setting_row>
+
+        <%!-- The Free edition's one Assistant card holds the tenant's data
+           access too (AlterneraWeb.Assistant.DataAccess). --%>
+        <.setting_row
+          :if={@tenant}
+          id="system-assistant-data-access-row"
+          field="assistant_data_access"
+          changed={@assistant_changed}
+          class="max-w-sm"
+        >
+          <.assistant_select_field
+            id="system-assistant-data-access"
+            field={@assistant_form[:assistant_data_access]}
+            label="What it may read of recorded traffic"
+            options={Enum.map(DataAccess.options(), fn {label, value} -> {value, label} end)}
+            error={@assistant_errors[:assistant_data_access]}
+          />
+          <:help>Whatever it reads is sent to the model of the conversation's backend.</:help>
+          <:more>
+            <p>
+              Configuration only: pipelines, tests and settings, no traffic. Traffic, masked:
+              traffic with masked values kept masked. Traffic, unmasked: traffic as you may see
+              it.
+            </p>
+          </:more>
+        </.setting_row>
+      </div>
+    </.settings_section>
+
+    <%!-- One section per backend. A switched-off backend shows its header
+       only; its fields stay in the form (hidden, not removed), so a save
+       keeps what they hold. --%>
+    <div id="system-assistant-backends" class="space-y-6">
+      <.settings_section
+        :for={id <- @backend_ids}
+        id={"system-assistant-backend-#{id}"}
+        title={Backends.label(id)}
+      >
+        <:help_links>
+          <.alternera_badge
+            id={"system-assistant-backend-#{id}-status"}
+            variant="pill"
+            color={if @backend_problems[id] == nil, do: "green", else: "gray"}
+            data-problem={@backend_problems[id] || "none"}
+          >
+            {backend_status_text(@backend_problems[id])}
+          </.alternera_badge>
+        </:help_links>
+        <:description>
+          <span id={"system-assistant-backend-#{id}-description"}>
+            {backend_description(id)}
+          </span>
+        </:description>
+        <div class="max-w-2xl space-y-5 text-sm text-gray-700 dark:text-gray-300">
+          <.setting_row
+            id={"system-assistant-backend-#{id}-enabled-row"}
+            field={"#{id}_enabled"}
+            changed={@assistant_changed}
+          >
+            <.alternera_checkbox
+              id={"system-assistant-backend-#{id}-enabled"}
+              name={@assistant_form[:"#{id}_enabled"].name}
+              label="Use this backend"
+              checked={@assistant_form[:"#{id}_enabled"].value == "true"}
+            />
+          </.setting_row>
+
+          <div
+            id={"system-assistant-backend-#{id}-fields"}
+            class={[
+              "space-y-5",
+              @assistant_form[:"#{id}_enabled"].value != "true" && "hidden"
+            ]}
+          >
+            <%= case id do %>
+              <% "claude_code" -> %>
+                <div class="flex flex-wrap items-center gap-3">
+                  <p id="system-assistant-detection" class="flex-1">
+                    <%= if @agent_found? do %>
+                      <.icon
+                        name="hero-check-circle"
+                        class="w-4 h-4 text-green-600 dark:text-green-400"
+                      /> Found: <code class="font-mono">{@agent_executable}</code>
+                      <span :if={@agent_version}>(version {@agent_version})</span>
+                    <% else %>
+                      <.icon
+                        name="hero-exclamation-triangle"
+                        class="w-4 h-4 text-amber-600 dark:text-amber-400"
+                      />
+                      No coding agent found on this machine: {agent_reason_text(@agent_reason)}.
+                      Install it and sign in, then detect it again, or set its path under Advanced.
+                    <% end %>
+                  </p>
+                  <.alternera_button
+                    type="button"
+                    id="system-assistant-redetect"
+                    variant="secondary"
+                    size="sm"
+                    phx-click="redetect_agent"
+                    phx-target={@myself}
+                  >
+                    Detect again
+                  </.alternera_button>
+                </div>
+                <.callout
+                  :if={@in_container? and not @agent_found?}
+                  id="system-assistant-container-note"
+                  kind={:info}
+                  size={:sm}
+                >
+                  The proxy runs in a container, so the coding agent would have to be installed
+                  and signed in inside the container, not on the computer that hosts it. Use an
+                  API backend instead; a model server on the host is reached at <code class="font-mono">http://host.docker.internal:11434/v1</code>.
+                </.callout>
+                <%!-- The folders give the agent file and command tools on this
+                   machine (Assistant.Folders): super admins' conversations only. --%>
+                <.setting_row
+                  id="system-assistant-claude-working-dir-row"
+                  field="claude_code_working_dir"
+                  changed={@assistant_changed}
+                >
+                  <.assistant_text_field
+                    id="system-assistant-claude-working-dir"
+                    field={@assistant_form[:claude_code_working_dir]}
+                    label="Works in"
+                    placeholder="/home/me/projects/api"
+                    error={@assistant_errors[:claude_code_working_dir]}
+                  />
+                  <:help>A folder on this machine the agent may read. Empty: no files.</:help>
+                  <:more>
+                    <p>
+                      The agent reads files there without asking; every write and command waits
+                      for an answer in the sidebar. Only in super admins' conversations. Empty:
+                      the proxy's own tools only.
+                    </p>
+                  </:more>
+                </.setting_row>
+                <.setting_row
+                  id="system-assistant-claude-extra-dirs-wrap"
+                  field="claude_code_extra_dirs"
+                  changed={@assistant_changed}
+                >
+                  <.alternera_input
+                    id="system-assistant-claude-extra-dirs"
+                    name={@assistant_form[:claude_code_extra_dirs].name}
+                    label="Extra folders"
+                    type="textarea"
+                    rows={2}
+                    value={@assistant_form[:claude_code_extra_dirs].value}
+                    error={@assistant_errors[:claude_code_extra_dirs]}
+                    class="font-mono text-sm"
+                  />
+                  <:help>One absolute path per line, added to the folder above.</:help>
+                </.setting_row>
+              <% "anthropic_api" -> %>
+                <.setting_row
+                  id="system-assistant-anthropic-key-row"
+                  field={["anthropic_api_key", "clear_anthropic_api_key"]}
+                  changed={@assistant_changed}
+                >
+                  <.assistant_key_field
+                    backend="anthropic_api"
+                    id_prefix="system-assistant-anthropic"
+                    form={@assistant_form}
+                    version={@assistant_form_version}
+                    stored?={@assistant_saved.anthropic_api_key_set?}
+                    from_env?={@api_key_env["anthropic_api"]}
+                  />
+                </.setting_row>
+                <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <.setting_row
+                    id="system-assistant-anthropic-model-row"
+                    field="anthropic_api_model"
+                    changed={@assistant_changed}
+                  >
+                    <.assistant_text_field
+                      id="system-assistant-anthropic-model"
+                      field={@assistant_form[:anthropic_api_model]}
+                      label="Model"
+                      placeholder={@anthropic_default_model}
+                    />
+                    <:help>Empty: the default shown.</:help>
+                  </.setting_row>
+                  <.setting_row
+                    id="system-assistant-anthropic-effort-row"
+                    field="anthropic_api_effort"
+                    changed={@assistant_changed}
+                  >
+                    <.assistant_select_field
+                      id="system-assistant-anthropic-effort"
+                      field={@assistant_form[:anthropic_api_effort]}
+                      label="Effort"
+                      options={@effort_options}
+                      error={@assistant_errors[:anthropic_api_effort]}
+                    />
+                    <:help>How hard the model thinks by default.</:help>
+                  </.setting_row>
+                </div>
+              <% "openai_api" -> %>
+                <.setting_row
+                  id="system-assistant-openai-base-url-row"
+                  field="openai_api_base_url"
+                  changed={@assistant_changed}
+                >
+                  <.assistant_text_field
+                    id="system-assistant-openai-base-url"
+                    field={@assistant_form[:openai_api_base_url]}
+                    label="Base URL"
+                    placeholder="https://api.openai.com/v1"
+                    error={@assistant_errors[:openai_api_base_url]}
+                  />
+                  <:help>Empty: OpenAI's own service.</:help>
+                  <:more>
+                    <p>
+                      A model server on this machine is at an address such as
+                      <code class="font-mono">http://127.0.0.1:11434/v1</code>
+                      and needs no key; on the host of a proxy in a container, <code class="font-mono">http://host.docker.internal:11434/v1</code>. The
+                      proxy sends the conversation there, so use only a service you trust.
+                    </p>
+                  </:more>
+                </.setting_row>
+                <.setting_row
+                  id="system-assistant-openai-key-row"
+                  field={["openai_api_key", "clear_openai_api_key"]}
+                  changed={@assistant_changed}
+                >
+                  <.assistant_key_field
+                    backend="openai_api"
+                    id_prefix="system-assistant-openai"
+                    form={@assistant_form}
+                    version={@assistant_form_version}
+                    stored?={@assistant_saved.openai_api_key_set?}
+                    from_env?={@api_key_env["openai_api"]}
+                  />
+                </.setting_row>
+                <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <.setting_row
+                    id="system-assistant-openai-model-row"
+                    field="openai_api_model"
+                    changed={@assistant_changed}
+                  >
+                    <.assistant_text_field
+                      id="system-assistant-openai-model"
+                      field={@assistant_form[:openai_api_model]}
+                      label="Model"
+                    />
+                    <:help>Required: the name the server knows the model by.</:help>
+                  </.setting_row>
+                  <.setting_row
+                    id="system-assistant-openai-effort-row"
+                    field="openai_api_effort"
+                    changed={@assistant_changed}
+                  >
+                    <.assistant_select_field
+                      id="system-assistant-openai-effort"
+                      field={@assistant_form[:openai_api_effort]}
+                      label="Reasoning"
+                      options={@reasoning_options}
+                      error={@assistant_errors[:openai_api_effort]}
+                    />
+                    <:help>Off makes a thinking model answer at once.</:help>
+                    <:more>
+                      <p>
+                        Sent as <code class="font-mono">reasoning_effort</code>
+                        only when set; leave the default for a service that does not take it.
+                      </p>
+                    </:more>
+                  </.setting_row>
+                </div>
+            <% end %>
+
+            <.setting_row
+              id={"system-assistant-#{id}-models-row"}
+              field={"#{id}_models"}
+              changed={@assistant_changed}
+            >
+              <div class="flex items-end gap-3">
+                <div class="flex-1">
+                  <.assistant_text_field
+                    id={"system-assistant-#{id}-models"}
+                    field={@assistant_form[:"#{id}_models"]}
+                    label="Models users may pick"
+                    placeholder={models_placeholder(id)}
+                  />
+                </div>
+                <.alternera_button
+                  type="button"
+                  id={"system-assistant-#{id}-fetch-models"}
+                  variant="secondary"
+                  size="sm"
+                  phx-click="fetch_models"
+                  phx-value-backend={id}
+                  phx-target={@myself}
+                  title="Fill the list from the provider, with the settings as entered here"
+                >
+                  Fetch models
+                </.alternera_button>
+              </div>
+              <:help>
+                Comma-separated; offered in the sidebar's model picker. Empty: the default only.
+              </:help>
+              <:more>
+                <p>
+                  Fetch models fills the list from the provider, with the key and address as
+                  entered here; remove the ones not to offer, then Save.
+                  <span :if={id == "claude_code"}>
+                    The coding agent takes the Anthropic API's list when that backend has a key,
+                    and its short names otherwise.
+                  </span>
+                </p>
+              </:more>
+            </.setting_row>
+
+            <.setting_row
+              id={"system-assistant-backend-#{id}-suggest-next-row"}
+              field={"#{id}_suggest_next"}
+              changed={@assistant_changed}
+            >
+              <%!-- The hidden "false" is what an unticked box sends. --%>
+              <input
+                type="hidden"
+                name={@assistant_form[:"#{id}_suggest_next"].name}
+                value="false"
+              />
+              <.alternera_checkbox
+                id={"system-assistant-backend-#{id}-suggest-next"}
+                name={@assistant_form[:"#{id}_suggest_next"].name}
+                label="Suggest what to say next"
+                checked={@assistant_form[:"#{id}_suggest_next"].value != "false"}
+              />
+              <:help>After each answer, a short suggested reply under the message box.</:help>
+              <:more>
+                <p>
+                  One more request per answer, with the end of the conversation: what the user
+                  and the assistant said, no tool results. Tab puts the suggestion in the
+                  message box.
+                  <span :if={id == "claude_code"}>
+                    The coding agent answers it in a run of its own, without tools, so each
+                    suggestion takes a few seconds and counts toward its usage.
+                  </span>
+                </p>
+              </:more>
+            </.setting_row>
+
+            <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <.setting_row
+                :for={
+                  {kind, label} <- [
+                    image: "Models that read images",
+                    pdf: "Models that read PDFs"
+                  ]
+                }
+                id={"system-assistant-#{id}-#{kind}-models-row"}
+                field={"#{id}_#{kind}_models"}
+                changed={@assistant_changed}
+              >
+                <.assistant_text_field
+                  id={"system-assistant-#{id}-#{kind}-models"}
+                  field={@assistant_form[:"#{id}_#{kind}_models"]}
+                  label={label}
+                  placeholder="none"
+                />
+                <:help>
+                  Model ids, comma-separated; * matches anything (claude-*, or * for every model).
+                </:help>
+                <:more>
+                  <p>
+                    A message to a model listed here may carry {if kind == :image,
+                      do: "images (pasted, dropped or attached)",
+                      else: "PDFs"}; the sidebar refuses them for any other model. Text files
+                    are put into the message as text, so every model reads them.
+                  </p>
+                </:more>
+              </.setting_row>
+            </div>
+
+            <.setting_row
+              :if={@multi_user?}
+              id={"system-assistant-backend-#{id}-shared-wrap"}
+              field={"#{id}_shared"}
+              changed={@assistant_changed}
+            >
+              <%!-- The hidden "false" makes the field arrive whenever the box is
+                 on the page; without the box a save keeps the stored value. --%>
+              <input type="hidden" name={@assistant_form[:"#{id}_shared"].name} value="false" />
+              <.alternera_checkbox
+                id={"system-assistant-backend-#{id}-shared"}
+                name={@assistant_form[:"#{id}_shared"].name}
+                label="Share with every tenant"
+                checked={@assistant_form[:"#{id}_shared"].value == "true"}
+              />
+              <:help>
+                <span id={"system-assistant-backend-#{id}-shared-help"}>
+                  Lets every tenant's members use it. Super admins always may.
+                </span>
+              </:help>
+              <:more>
+                <p :if={id == "claude_code"}>
+                  Shared, the coding agent runs on this machine for every tenant's members,
+                  signed in as whoever signed it in here.
+                </p>
+                <p :if={id != "claude_code"}>
+                  Shared, every tenant's conversations on it use this installation's key, unless
+                  the tenant adds a key of its own.
+                </p>
+              </:more>
+            </.setting_row>
+
+            <.settings_fold
+              id={"system-assistant-backend-#{id}-advanced"}
+              open={advanced_open?(id, @assistant_form, @assistant_errors)}
+              summary={advanced_summary(id)}
+            >
+              <%= case id do %>
+                <% "claude_code" -> %>
+                  <.setting_row
+                    id="system-assistant-claude-executable-row"
+                    field="claude_code_executable"
+                    changed={@assistant_changed}
+                  >
+                    <.assistant_text_field
+                      id="system-assistant-claude-executable"
+                      field={@assistant_form[:claude_code_executable]}
+                      label="Program path"
+                      placeholder="Search the proxy's PATH"
+                      disabled={@agent_configured_path != nil}
+                      error={@assistant_errors[:claude_code_executable]}
+                    />
+                    <:help>
+                      {if @agent_configured_path,
+                        do:
+                          "Set by the configuration (assistant_executable): #{@agent_configured_path}.",
+                        else: "Empty: search the PATH. A path is checked before it is saved."}
+                    </:help>
+                  </.setting_row>
+                <% api -> %>
+                  <.setting_row
+                    id={"system-assistant-#{api}-tools-row"}
+                    field={"#{api}_tools"}
+                    changed={@assistant_changed}
+                    class="max-w-xs"
+                  >
+                    <.assistant_select_field
+                      id={
+                        if api == "anthropic_api",
+                          do: "system-assistant-anthropic-tools",
+                          else: "system-assistant-openai-tools"
+                      }
+                      field={@assistant_form[:"#{api}_tools"]}
+                      label="Tools"
+                      options={
+                        if api == "anthropic_api",
+                          do: @anthropic_tool_options,
+                          else: @openai_tool_options
+                      }
+                      error={@assistant_errors[:"#{api}_tools"]}
+                    />
+                    <:help>
+                      Compact sends a smaller prompt, which a local model answers sooner.
+                    </:help>
+                    <:more>
+                      <p>
+                        Compact offers the tools most tasks need and finds the rest on demand:
+                        about a fifth of the prompt. Default picks Compact when the address is on
+                        this machine or a private network, All tools otherwise.
+                      </p>
+                    </:more>
+                  </.setting_row>
+                  <.setting_row
+                    :if={api == "anthropic_api"}
+                    id="system-assistant-anthropic-prompt-caching-wrap"
+                    field="anthropic_api_prompt_caching"
+                    changed={@assistant_changed}
+                  >
+                    <%!-- The hidden "false" is what an unticked box sends. --%>
+                    <input
+                      type="hidden"
+                      name={@assistant_form[:anthropic_api_prompt_caching].name}
+                      value="false"
+                    />
+                    <.alternera_checkbox
+                      id="system-assistant-anthropic-prompt-caching"
+                      name={@assistant_form[:anthropic_api_prompt_caching].name}
+                      label="Prompt caching"
+                      checked={@assistant_form[:anthropic_api_prompt_caching].value != "false"}
+                    />
+                    <:help>Makes each step of a task cheaper and faster.</:help>
+                    <:more>
+                      <p>
+                        Each step re-sends the instructions, the tools and the conversation so
+                        far; cached, the provider reads them again at a fraction of the price.
+                        Turn it off only for a gateway in front of the API that refuses the cache
+                        fields.
+                      </p>
+                    </:more>
+                  </.setting_row>
+                  <.setting_row
+                    :if={api == "openai_api"}
+                    id="system-assistant-openai-context-window-row"
+                    field="openai_api_context_window"
+                    changed={@assistant_changed}
+                    class="max-w-xs"
+                  >
+                    <.assistant_text_field
+                      id="system-assistant-openai-context-window"
+                      field={@assistant_form[:openai_api_context_window]}
+                      label="Context window (tokens)"
+                      placeholder="65536"
+                      error={@assistant_errors[:openai_api_context_window]}
+                    />
+                    <:help>As the model server runs it. Empty: the defaults.</:help>
+                    <:more>
+                      <p>
+                        When set, old tool results are cleared at 60% of it, one tool result is
+                        cut at a sixteenth of it, and the conversation shows how full it is.
+                        Empty: clearing at about 40,000 tokens and results up to 100 KB.
+                      </p>
+                    </:more>
+                  </.setting_row>
+              <% end %>
+            </.settings_fold>
+          </div>
+        </div>
+      </.settings_section>
+    </div>
+
+    <.settings_section id="system-assistant-recording-section" title="Recording">
+      <div class="max-w-2xl space-y-5 text-sm text-gray-700 dark:text-gray-300">
+        <.setting_row id="system-assistant-record-row" field="record" changed={@assistant_changed}>
+          <%!-- As with the switch above: the hidden "false" makes the field
+             arrive unticked, so a save always sends the tenant (or nil). --%>
+          <input type="hidden" name={@assistant_form[:record].name} value="false" />
+          <.alternera_checkbox
+            id="system-assistant-record"
+            name={@assistant_form[:record].name}
+            label="Record the assistant's model calls"
+            checked={@assistant_form[:record].value == "true"}
+          />
+          <:help>
+            <span id="system-assistant-record-help">
+              Each API backend call of the chosen tenant's conversations shows in its HTTP monitor.
+            </span>
+          </:help>
+          <:more>
+            <p>
+              Each call goes through the proxy and is recorded as an exchange of that tenant
+              (20–180 KB each), passed by its pipelines and mocks. API keys are always masked,
+              and a call whose certificate the tenant does not check is not recorded. The
+              assistant cannot read these exchanges. The coding agent's calls are not recorded.
+            </p>
+          </:more>
+        </.setting_row>
+        <.setting_row
+          :if={@assistant_form[:record].value == "true"}
+          id="system-assistant-record-tenant-row"
+          field="record_tenant_id"
+          changed={@assistant_changed}
+          class="max-w-xs"
+        >
+          <.assistant_select_field
+            id="system-assistant-record-tenant"
+            field={@assistant_form[:record_tenant_id]}
+            label="Tenant to record"
+            options={@record_tenant_options}
+            prompt="Choose a tenant"
+            error={@assistant_errors[:record_tenant_id]}
+          />
+        </.setting_row>
+      </div>
+    </.settings_section>
+
+    <%!-- The save bar of the edit-in-place pages, which sticks while there
+       are changes. --%>
+    <.save_bar
+      prefix="system-assistant"
+      changed={length(@assistant_changed)}
+      leave_to={@leave_to}
+      discard="discard_assistant"
+      target={@myself}
+      guard_message="The assistant settings have unsaved changes. Leave anyway?"
+    />
+  </.form>
+</div>

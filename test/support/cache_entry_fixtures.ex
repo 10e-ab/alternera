@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.CacheEntryFixtures do
+defmodule Alternera.CacheEntryFixtures do
   @moduledoc """
   A cache container's store entry as the runner keeps it
   (`Runner.store_fill/5`): the phase deltas of `Store.Delta`, with header
@@ -8,8 +8,8 @@ defmodule AlterneraProxy.CacheEntryFixtures do
 
   use Boundary, top_level?: true, check: [in: false, out: false]
 
-  alias AlterneraProxy.Pipelines.Store
-  alias AlterneraProxy.Pipelines.Store.Delta
+  alias Alternera.Pipelines.Store
+  alias Alternera.Pipelines.Store.Delta
 
   @doc "The gzipped body the entry holds."
   def gzipped_body, do: :zlib.gzip("{}")

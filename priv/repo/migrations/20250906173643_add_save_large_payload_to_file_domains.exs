@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddSaveLargePayloadToFileDomains do
+defmodule Alternera.Repo.Migrations.AddSaveLargePayloadToFileDomains do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

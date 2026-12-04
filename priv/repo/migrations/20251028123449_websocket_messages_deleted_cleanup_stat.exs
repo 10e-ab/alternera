@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.WebsocketMessagesDeletedCleanupStat do
+defmodule Alternera.Repo.Migrations.WebsocketMessagesDeletedCleanupStat do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

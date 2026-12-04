@@ -25,7 +25,7 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-# Keep in step with @probe_sha in lib/alternera_proxy/conformance/http11_probe_runner.ex.
+# Keep in step with @probe_sha in lib/alternera/conformance/http11_probe_runner.ex.
 PROBE_SHA="d4bc93f2843ac77fcaae71f25069ce1534952e1a"
 PROBE_REPO="https://github.com/MDA2AV/Http11Probe"
 

@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.EdgeCasesTest do
+defmodule Alternera.SystemTest.EdgeCasesTest do
   @moduledoc """
   System tests for edge cases and invalid input handling.
 
@@ -28,9 +28,9 @@ defmodule AlterneraProxy.SystemTest.EdgeCasesTest do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.SystemTestHelper
-  alias AlterneraProxy.SystemTest.TestIdentity
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.TestIdentity
 
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
   # Forward-proxy destination — honors PROXY_HOST for non-loopback targets (027)
@@ -38,7 +38,7 @@ defmodule AlterneraProxy.SystemTest.EdgeCasesTest do
   # Identity-aware (027): binds 127.0.0.3 in ip mode; in basic mode there is
   # no source bind (:any lets the OS pick) and success-path raw requests add
   # a proxy-authorization line instead.
-  @system_test_ip AlterneraProxy.SystemTest.TestIdentity.client_ip(:primary) || :any
+  @system_test_ip Alternera.SystemTest.TestIdentity.client_ip(:primary) || :any
 
   setup_all do
     # Start the resource tracker

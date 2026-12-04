@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.PipelineTestCutBodies do
+defmodule Alternera.Repo.Migrations.PipelineTestCutBodies do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

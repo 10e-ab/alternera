@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Proxy.SecureIngress.PreambleTest do
+defmodule Alternera.Proxy.SecureIngress.PreambleTest do
   @moduledoc """
   T002 (feature 030) — contract tests for the `rpsr/1` channel-auth preamble
   parser, per `specs/030-relay-channel-auth/contracts/preamble_protocol.md`
@@ -6,7 +6,7 @@ defmodule AlterneraProxy.Proxy.SecureIngress.PreambleTest do
   builder test — the cross-repo contract gate).
 
   TDD (RED, Phase 3.2): written BEFORE
-  `AlterneraProxy.Proxy.SecureIngress.Preamble` exists. The parser is pure:
+  `Alternera.Proxy.SecureIngress.Preamble` exists. The parser is pure:
 
       parse(binary) :: {:ok, fields, rest} | :incomplete | {:error, reason}
 
@@ -18,7 +18,7 @@ defmodule AlterneraProxy.Proxy.SecureIngress.PreambleTest do
 
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Proxy.SecureIngress.Preamble
+  alias Alternera.Proxy.SecureIngress.Preamble
 
   # Contract §5: client 10.1.2.3:54321, user "relay-user", password
   # "hunter2"; base64("relay-user:hunter2") = "cmVsYXktdXNlcjpodW50ZXIy".

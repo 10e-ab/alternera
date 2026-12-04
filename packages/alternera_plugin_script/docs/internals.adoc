@@ -738,7 +738,7 @@ and `children` (a list of elements and strings), the shape
 them. `:xmerl_scan` is not used: it makes every name an
 atom, and atoms are never collected. The SAX parser hands names and
 text over as character lists, which become UTF-8 binaries, so a
-document creates no atom whatever it holds. As in `AlterneraProxy.SafeXml`
+document creates no atom whatever it holds. As in `Alternera.SafeXml`
 (xref:index.adoc#body-matching[body matching]), the parser gets `external_entities: :none` and
 `:disallow_entities`, and the event function throws `{:refused,
 :doctype}` on `startDTD` or `endDTD`, so nothing is fetched and no entity
@@ -1075,8 +1075,8 @@ Script step just added gets that starter once the next dry run reaches
 it (`FlowState`'s `starter_due`) while its source is still the default.
 
 The Script API's behaviour is pinned as one list of cases,
-`AlterneraProxy.ScriptConformance` in `test/support/script_conformance.ex`,
-which `test/alternera_proxy/plugins/script_conformance_test.exs` runs once
+`Alternera.ScriptConformance` in `test/support/script_conformance.ex`,
+which `test/alternera/plugins/script_conformance_test.exs` runs once
 per engine in `engines/0`, which lists `:luerl` alone. A case is a source, a body
 and what the step gives back, run through `ScriptStep` as the runner runs
 a step. Where real Lua 5.4 gives something else, the case records it under

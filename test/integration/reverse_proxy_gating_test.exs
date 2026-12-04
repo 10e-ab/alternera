@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.ReverseProxyGatingTest do
+defmodule Alternera.Integration.ReverseProxyGatingTest do
   @moduledoc """
   T013 — Gating layers & quota, per
   `specs/026-reverse-proxy-support/contracts/ingress_behavior.md` and
@@ -18,10 +18,10 @@ defmodule AlterneraProxy.Integration.ReverseProxyGatingTest do
   runtime land — the expected failing state.
   """
 
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  import AlterneraProxy.ReverseProxyTestHelpers
-  import AlterneraProxy.TestHelpers, only: [assert_eventually: 1]
+  import Alternera.ReverseProxyTestHelpers
+  import Alternera.TestHelpers, only: [assert_eventually: 1]
 
   @moduletag :integration
   @moduletag :reverse_proxy

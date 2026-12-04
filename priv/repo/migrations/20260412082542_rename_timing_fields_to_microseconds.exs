@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.RenameTimingFieldsToMicroseconds do
+defmodule Alternera.Repo.Migrations.RenameTimingFieldsToMicroseconds do
   @moduledoc """
   Rename timing fields from _ms to _us and convert existing values
   from milliseconds to microseconds (multiply by 1000).

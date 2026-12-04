@@ -12,7 +12,7 @@
        `mvn package` copies the runtime and every dependency to target/lib,
        which is the host entry's default `classpath`. Install the runtime
        first (`mvn install` in ../host_runtime). See README.md. -->
-  <groupId>alterneraproxy</groupId>
+  <groupId>alternera</groupId>
   <artifactId>plugin-host</artifactId>
   <version>0.1.0-SNAPSHOT</version>
   <!-- No code of its own. A host with Java of its own (beans, processors)
@@ -44,7 +44,7 @@
     <!-- The host runtime. It brings camel-main, the YAML DSL, direct, bean,
          jackson, Vert.x (the HTTP channel) and MessagePack. -->
     <dependency>
-      <groupId>alterneraproxy</groupId>
+      <groupId>alternera</groupId>
       <artifactId>alternera-camel-host</artifactId>
       <version>0.1.0-SNAPSHOT</version>
     </dependency>

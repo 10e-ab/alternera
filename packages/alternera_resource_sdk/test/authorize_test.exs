@@ -1,10 +1,10 @@
-defmodule AlterneraProxy.Resource.AuthorizeTest do
+defmodule Alternera.Resource.AuthorizeTest do
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Resource.Sample
-  alias AlterneraProxy.Resource.Sample.Thing
-  alias AlterneraProxy.Resource.Test
-  alias AlterneraProxy.Resource.Test.Host
+  alias Alternera.Resource.Sample
+  alias Alternera.Resource.Sample.Thing
+  alias Alternera.Resource.Test
+  alias Alternera.Resource.Test.Host
 
   setup context, do: Test.checkout(context)
 
@@ -33,8 +33,8 @@ defmodule AlterneraProxy.Resource.AuthorizeTest do
   test "authorize: takes :always or :by_default" do
     assert_raise ArgumentError, ~r/authorize must be :always or :by_default/, fn ->
       Code.compile_string("""
-      defmodule AlterneraProxy.Resource.AuthorizeTest.Bad do
-        use AlterneraProxy.Resource.Domain, id: "bad_authorize", authorize: :when_requested
+      defmodule Alternera.Resource.AuthorizeTest.Bad do
+        use Alternera.Resource.Domain, id: "bad_authorize", authorize: :when_requested
       end
       """)
     end

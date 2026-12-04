@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.RenameTenantsNameIndex do
+defmodule Alternera.Repo.Migrations.RenameTenantsNameIndex do
   @moduledoc """
   The tenants name index was created by hand as `tenants_name_index`, while
   the resource snapshot — and AshPostgres, when it maps a unique violation

@@ -1,20 +1,20 @@
-defmodule AlterneraProxy.Mcp.VersionToolsMaskingTest do
+defmodule Alternera.Mcp.VersionToolsMaskingTest do
   @moduledoc """
   `Mcp.VersionTools`' `export_test` and `export_all` mask a test for an actor
   who may not see this tenant's recorded data unmasked
-  (`AlterneraProxy.MaskingAccess`), the same way the browser/API export
+  (`Alternera.MaskingAccess`), the same way the browser/API export
   controllers do.
   """
 
   # async: false — writes the tenant's settings into SettingsCache, which is global state.
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  alias AlterneraProxy.DataMasker
-  alias AlterneraProxy.ExportImport.Archive
-  alias AlterneraProxy.Mcp.VersionTools
-  alias AlterneraProxy.SettingsCache
-  alias AlterneraProxy.TestHelpers
-  alias AlterneraProxy.Testing.Test, as: TestResource
+  alias Alternera.DataMasker
+  alias Alternera.ExportImport.Archive
+  alias Alternera.Mcp.VersionTools
+  alias Alternera.SettingsCache
+  alias Alternera.TestHelpers
+  alias Alternera.Testing.Test, as: TestResource
 
   @mask DataMasker.mask_value()
   @bearer "Bearer abc123"

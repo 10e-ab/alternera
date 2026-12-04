@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.ValidateEditorTest do
+defmodule Alternera.Plugins.ValidateEditorTest do
   # The editor's Schema versions, without a LiveView around it: what it
   # shows from the schemas' `registry:` references and the
   # `api_definitions` prop (`render_component/2`), and what it stores
@@ -7,7 +7,7 @@ defmodule AlterneraProxy.Plugins.ValidateEditorTest do
 
   import Phoenix.LiveViewTest
 
-  alias AlterneraProxy.Plugins.Validate.Editor
+  alias Alternera.Plugins.Validate.Editor
 
   @prefix "p"
 

@@ -86,6 +86,7 @@ This means:
 - Use `mix test.changed` (`--list` to preview, `--base origin/main` for the whole branch) to run the tests that reference what changed; it takes seconds where the suite takes minutes. `mix precommit` runs it too; CI runs the full suite.
 - Test VMs run with `ELIXIR_ERL_OPTIONS="+sbwt none +sbwtdcpu none +sbwtdio none"` (CI job env, `scripts/run_parallel_tests.sh`, and the deploy user's `~/.bashrc` on the dev box): BEAM schedulers otherwise busy-wait and a suite pins every core between tests, starving the proxy container on the 4-core dev box. CI runs on hosted runners, sharded (`.github/workflows/elixir.yml`: 8 unit and 2 integration partitions), and keeps the flags only to stay in step. Keep the three places in step.
 - **Never** abbreviate Alternera to `ap` in a name: spell it out as `alternera_` or `alternera-` (`AP_` likewise becomes `ALTERNERA_`, and a new HTTP header is `Alternera-…`, with no `X-` prefix: RFC 6648 deprecates it) in functions, components, CSS classes and custom properties, storage keys, headers, env vars, and database, container and temp-file names. `ap` appears only in the record of the rename (`docs/RENAME_TO_ALTERNERA.md`, `scripts/rename_to_alternera.sh` and its test); a local variable that merely happens to be called `ap`, like `argparse` in `conformance/http_garden/driver.py`, is not the abbreviation.
+- The product is **Alternera** (`Alternera.*`, `:alternera`, `ALTERNERA_*`); "proxy" names only the component (the forward and reverse proxy, `Alternera.Proxy.*`, `ALTERNERA_PROXY_PORT`). A new `Alternera-…` header the proxy or a plugin sends goes into `@own` in `Alternera.Proxy.ControlHeaders`: every other `alternera-*` header is a client's control header, which becomes an automatic label and a test condition and is left out of diffs and similarity matching.
 
 ### Recompiling after code changes
 
@@ -95,7 +96,7 @@ Instead, use one of these methods:
 
 1. **For specific module changes** - use `r(ModuleName)` via project_eval (~86ms, fast):
    ```
-   mcp__tidewave__project_eval(code: "r(AlterneraProxy.Proxy.HttpProxyServer)")
+   mcp__tidewave__project_eval(code: "r(Alternera.Proxy.HttpProxyServer)")
    ```
 
 2. **For multiple modules** - use `r/1` with a list:
@@ -117,7 +118,7 @@ Instead, use one of these methods:
 - Phoenix v1.8 moved the `<.flash_group>` component to the `Layouts` module. You are **forbidden** from calling `<.flash_group>` outside of the `layouts.ex` module
 - Out of the box, `core_components.ex` imports an `<.icon name="hero-x-mark" class="w-5 h-5"/>` component for for hero icons. **Always** use the `<.icon>` component for icons, **never** use `Heroicons` modules or similar
   - **One carve-out, inside LiveView streams only.** `<.icon>` builds `class={[@name, @class]}` at runtime, which makes the class a *dynamic*; change tracking is off inside a stream, so that identical string is re-sent for every row of every insert. In a stream row, and only there, write the span out as a literal — `<span class="hero-chevron-right w-3.5 h-3.5 …" />` — so it is a template static shared across the whole diff. Every such site carries a comment saying so (`grep -rnE "(rather than|not) <\.icon>" lib`); if `<.icon>` ever grows markup of its own (an `aria-hidden`, a variant prefix), update those sites with it. Outside streams, always use `<.icon>`.
-- **Always** use `<.callout kind={:warning | :error | :info | :success}>` (`AlterneraProxyWeb.Components.Callout`) for a status box: a warning, error, notice or success message shown as a block. **Never** tint a block's background in a status colour (`bg-amber-50 dark:bg-amber-900/30` and its yellow, orange, red, blue, green siblings): on the dark theme it renders as a muddy brown or olive wash. The callout keeps the card neutral and puts the colour in a left stripe, the icon and the title. Badges and pills are not blocks and keep their tints. Where a callout cannot fit (a stream row, a table header), write the same look by hand: `bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-amber-500`.
+- **Always** use `<.callout kind={:warning | :error | :info | :success}>` (`AlterneraWeb.Components.Callout`) for a status box: a warning, error, notice or success message shown as a block. **Never** tint a block's background in a status colour (`bg-amber-50 dark:bg-amber-900/30` and its yellow, orange, red, blue, green siblings): on the dark theme it renders as a muddy brown or olive wash. The callout keeps the card neutral and puts the colour in a left stripe, the icon and the title. Badges and pills are not blocks and keep their tints. Where a callout cannot fit (a stream row, a table header), write the same look by hand: `bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-amber-500`.
 - **Always** draw a card (the white, dark gray-800 box with a border, shadow and rounded corners that holds a section, table or panel) with `alternera-card` from `assets/css/app.css`, or `<.alternera_section>` when it has a titled header, adding only padding, margin and layout utilities beside it (`class="alternera-card p-6 mb-6"`). **Never** write out `bg-white dark:bg-gray-800 border … shadow rounded-lg` again. The page tab-bar wrappers around `<.alternera_tabs>` are not cards (no border) and keep their own classes
 - **Always** style a plain HTML `<table>` with `alternera-table` (plus `alternera-table-compact` for the denser px-3 rows, or `alternera-table-plain` for a borderless stats table inside a card): it styles its own `thead`, `th`, `tbody` and `td`, so a cell carries only what differs (`text-right`, `font-mono`, a width) and the text size sits on the table. **Never** write out `px-4 py-2 text-left text-xs font-medium text-gray-500 … uppercase` on header cells again. A resizable, sortable list is `<.alternera_simple_table>` instead
 - **Always** render a key/value list with `<.alternera_detail_list layout="grid" | "rows" | "inline">` (`size="xs"`, `cols`, `label_width`; items as `<:item label=… class=…>`, `:if`/`:for` on items), and a row a helper builds with `<.detail_row>` inside a rows list. **Never** hand-write `<dt class="text-gray-500 dark:text-gray-300">` rows again; a glossary of prose terms is not a key/value list and keeps its own markup
@@ -127,15 +128,15 @@ Instead, use one of these methods:
 - **Always** style a hand-written checkbox with `alternera-check` and a radio with `alternera-radio`, adding only layout utilities beside them. The forms plugin is not loaded, so `rounded`, `border-*`, `text-blue-600` and `focus:ring-*` do nothing on a native control: colour is `accent-*`, set in those classes. A switch that hides its checkbox (`sr-only`) is the exception
 - **Always** style a button, or a link styled as one, with `<.alternera_button>` or the `alternera-btn` classes: `alternera-btn` plus one of `alternera-btn-primary`, `alternera-btn-secondary`, `alternera-btn-danger`, `alternera-btn-success`, `alternera-btn-warning`, `alternera-btn-outline`, `alternera-btn-danger-outline` (a destructive action that is not the row's main one: Discard, Clear, a trash icon), optionally `alternera-btn-sm` or `alternera-btn-xs`; a button holding only an icon is `alternera-icon-btn`. Add only layout utilities beside them. Text links, menu rows (`alternera-menu-item`) and one-off buttons whose look follows their state keep their own classes
 - **Always** build a framed row of options with one selected (Any host / Specific hosts, Tree / Table, a mode picker) as a segmented control: `alternera-segmented` on the group (with `role="radiogroup"` or `role="group"` and an `aria-label`) and `alternera-segment` on each button, the selected one marked by `aria-checked="true"` (`role="radio"`) or `aria-pressed="true"`. The look follows that attribute, so the class list stays static and a `JS.set_attribute` can flip it; add only padding beside them (`alternera-segment px-3`). **Never** pick the option colours with an `if(selected, do: "bg-blue-600 text-white", …)` again
-- **Always** draw a filter panel's Pause/Resume, Refresh and Clear buttons with `<.pause_button paused={…}>`, `<.refresh_button disabled={…} loading={…}>` and `<.clear_filters_button disabled={…}>` (`AlterneraProxyWeb.Components.FilterActions`; `compact` for the icon-only ones in a collapsed panel header), putting `id`, `phx-click`, `phx-target` and `:if` on them as on a button. Another button in the same action row (Search, Cancel) takes their box by hand: `alternera-btn alternera-filter-btn` plus `alternera-btn-primary` or `alternera-btn-neutral`, or `alternera-icon-btn alternera-filter-icon-btn alternera-icon-btn-primary` when compact. Being paused keeps its icon and its word, never the amber alone. **Never** write out the `min-w-[90px] px-3 py-2 … bg-amber-700` / `p-1.5 rounded transition-colors` buttons or their spinner `<svg>` again
+- **Always** draw a filter panel's Pause/Resume, Refresh and Clear buttons with `<.pause_button paused={…}>`, `<.refresh_button disabled={…} loading={…}>` and `<.clear_filters_button disabled={…}>` (`AlterneraWeb.Components.FilterActions`; `compact` for the icon-only ones in a collapsed panel header), putting `id`, `phx-click`, `phx-target` and `:if` on them as on a button. Another button in the same action row (Search, Cancel) takes their box by hand: `alternera-btn alternera-filter-btn` plus `alternera-btn-primary` or `alternera-btn-neutral`, or `alternera-icon-btn alternera-filter-icon-btn alternera-icon-btn-primary` when compact. Being paused keeps its icon and its word, never the amber alone. **Never** write out the `min-w-[90px] px-3 py-2 … bg-amber-700` / `p-1.5 rounded transition-colors` buttons or their spinner `<svg>` again
 - **Prefer the `<.alternera_*>` component to hand-written `alternera-*` classes** wherever one exists: a new badge is `<.alternera_badge color=…>`, a new button `<.alternera_button>`, a new card with a titled header `<.alternera_section>`. Write the `alternera-*` classes out by hand only where the component cannot go (a LiveView stream row, a helper that returns a class, a CSS rule)
 - **Always** style a badge or pill with `<.alternera_badge>` (new code: see the rule above), or else the `alternera-pill` classes: `alternera-pill` (plus `alternera-pill-round` for a fully round one) and one `alternera-pill-<colour>`; a helper that picks a colour returns just `alternera-pill-<colour>`. **Never** write out a `bg-*-100 text-*-800 dark:…` recipe again. The monitor table's filled `.alternera-tbadge` is its own look. Pass/fail outcomes must stay readable with red-green colour blindness: the Observatory's come from `ObservatoryLive.StatusColours` (sky for a pass, orange for a failure), and every pill says its outcome in words
-- **Always** copy to the clipboard with `<.copy_button id=… text=… | selector=… | container_id=…>` (`AlterneraProxyWeb.Components.CopyButton`, an `alternera-icon-btn` on the `CopyContent` hook; `size={:sm}` in dense rows), and show a command or snippet the user copies with `<.code_block id=… phx-no-format>…</.code_block>`, which copies its own text as shown. **Never** hand-write a `phx-hook="CopyContent"` button or keep a second copy of a block's text in a `data-copy-text`
-- **Always** build a dropdown of actions with `<.actions_menu id=… palette_scope=…>` (`AlterneraProxyWeb.Components.ActionsMenu`, on the `ActionsDropdown` hook): one `<:group>` per block between dividers, each item an `alternera-menu-item` (`alternera-menu-item alternera-menu-item-danger` for Delete), plain `phx-click` events (the hook closes the menu on a pick), `fixed` inside a clipping ancestor, a `<:trigger>` slot and `trigger_class` for a trigger other than the grey "⋮ Actions" button. A popover the server toggles (an assign flipped by a toggle event) opens a `<.popover_panel :if={…} on_close="close_…">`. **Never** hand-write the `data-actions-menu` wrapper or the `absolute right-0 top-full … shadow-lg` panel again
+- **Always** copy to the clipboard with `<.copy_button id=… text=… | selector=… | container_id=…>` (`AlterneraWeb.Components.CopyButton`, an `alternera-icon-btn` on the `CopyContent` hook; `size={:sm}` in dense rows), and show a command or snippet the user copies with `<.code_block id=… phx-no-format>…</.code_block>`, which copies its own text as shown. **Never** hand-write a `phx-hook="CopyContent"` button or keep a second copy of a block's text in a `data-copy-text`
+- **Always** build a dropdown of actions with `<.actions_menu id=… palette_scope=…>` (`AlterneraWeb.Components.ActionsMenu`, on the `ActionsDropdown` hook): one `<:group>` per block between dividers, each item an `alternera-menu-item` (`alternera-menu-item alternera-menu-item-danger` for Delete), plain `phx-click` events (the hook closes the menu on a pick), `fixed` inside a clipping ancestor, a `<:trigger>` slot and `trigger_class` for a trigger other than the grey "⋮ Actions" button. A popover the server toggles (an assign flipped by a toggle event) opens a `<.popover_panel :if={…} on_close="close_…">`. **Never** hand-write the `data-actions-menu` wrapper or the `absolute right-0 top-full … shadow-lg` panel again
 - **Always** build an underline tab bar with `<.alternera_tabs id=… active=… on_change=…>` (`target={@myself}` in a LiveComponent, `size="sm"` for a compact sub-tab bar inside a panel; the active tab arrives as `phx-value-tab`). Tabs that share a row with other controls style their buttons with `alternera-tab` (plus `alternera-tab-active` on the active one, `alternera-tab-sm` for small text) and add only padding and layout beside them. **Never** write out the `border-b-2 border-blue-500 text-blue-600 …` / `border-transparent text-gray-500 …` pair again
-- **Always** draw an on/off switch with `<.enabled_switch>` (a form field: a checkbox posting `"true"`/`"false"`) or `<.switch_button id=… checked=… phx-click=…>` (an immediate action: a `role="switch"` button), both in `AlterneraProxyWeb.Components.EnabledSwitch`; they share the `alternera-switch` / `alternera-switch-knob` look. **Never** hand-write a `h-4 w-7 rounded-full` track and translating knob again
+- **Always** draw an on/off switch with `<.enabled_switch>` (a form field: a checkbox posting `"true"`/`"false"`) or `<.switch_button id=… checked=… phx-click=…>` (an immediate action: a `role="switch"` button), both in `AlterneraWeb.Components.EnabledSwitch`; they share the `alternera-switch` / `alternera-switch-knob` look. **Never** hand-write a `h-4 w-7 rounded-full` track and translating knob again
 - **Never** close a modal on a click beside it: `<.alternera_modal>`'s backdrop does nothing, and a modal closes only on ×, its Close or Cancel button, and Escape. A stray click must not throw away what a modal holds. Menus and popovers (`<.actions_menu>`, `<.popover_panel>`) are not modals and still close on a click outside
-- **Always** draw the rotating chevron of a collapsible header, tree row or section toggle with `<.disclosure_chevron open={…}>` (`AlterneraProxyWeb.Components.Disclosure`; `size={:sm}` for rows, `spin={false}` for a client-side toggle), and a collapsible panel's chevron-and-title button with `<.collapse_toggle collapsed={…} title=… count=… subtitle=…>`. The chevron turns on its `data-open` attribute (`.alternera-chevron[data-open]`), not a `rotate-90` class; a `JS` toggle flips it with `JS.toggle_attribute({"data-open", "true"}, to: …)`. In a stream row write it out as `<span class="hero-chevron-right alternera-chevron …" data-open={…} aria-hidden="true" />` (the icon carve-out above). **Never** hand-write `hero-chevron-right … transition-transform … rotate-90` again
+- **Always** draw the rotating chevron of a collapsible header, tree row or section toggle with `<.disclosure_chevron open={…}>` (`AlterneraWeb.Components.Disclosure`; `size={:sm}` for rows, `spin={false}` for a client-side toggle), and a collapsible panel's chevron-and-title button with `<.collapse_toggle collapsed={…} title=… count=… subtitle=…>`. The chevron turns on its `data-open` attribute (`.alternera-chevron[data-open]`), not a `rotate-90` class; a `JS` toggle flips it with `JS.toggle_attribute({"data-open", "true"}, to: …)`. In a stream row write it out as `<span class="hero-chevron-right alternera-chevron …" data-open={…} aria-hidden="true" />` (the icon carve-out above). **Never** hand-write `hero-chevron-right … transition-transform … rotate-90` again
 
 <!-- usage-rules-start -->
 <!-- usage-rules-header -->
@@ -183,13 +184,13 @@ DO NOT:
   `response_header_case`) or as a step set it. The lower-cased form is for
   matching, rules and comparison only.
 * A name spelled either way (a line of the raw block, a recorded head, a
-  step's headers) is compared with `AlterneraProxy.HeaderUtils.lower?/2`,
+  step's headers) is compared with `Alternera.HeaderUtils.lower?/2`,
   `lower_in?/2` or `lower_among/2`: they test the size first, then fold
   ASCII case byte by byte, and lower-case nothing. **Never** write
   `String.downcase(name) == "host"` or `String.downcase(name) in names` in a
   loop over a head: that lower-cases every header to find one, and a request
   was lower-cased about 300 times that way.
-  `test/alternera_proxy/proxy/header_name_case_test.exs` fails on it.
+  `test/alternera/proxy/header_name_case_test.exs` fails on it.
 * A step's header names are lower-cased **once, when the step is
   prepared**: a header location from `Plugin.Location.parse/1` or
   `Plugin.Location.header/2` carries `:lower`, and the runner keeps an
@@ -269,23 +270,23 @@ DO NOT:
 
 ### StreamBuffer for High-Frequency Updates
 
-- **IMPORTANT**: For high-frequency LiveView updates (HTTP exchanges, WebSocket messages, SSL errors, rule executions, passthrough stats), use `AlterneraProxy.StreamBuffer` instead of direct PubSub subscriptions
+- **IMPORTANT**: For high-frequency LiveView updates (HTTP exchanges, WebSocket messages, SSL errors, rule executions, passthrough stats), use `Alternera.StreamBuffer` instead of direct PubSub subscriptions
 - StreamBuffer batches messages every 100-1000ms (configurable per stream) to prevent LiveView process mailbox overflow
 - This reduces message processing by 98%+ under high load (1000+ msg/sec)
 
 **Producers** (broadcasters) use StreamBuffer:
 ```elixir
 # OLD (direct PubSub - avoid for high-frequency streams):
-Phoenix.PubSub.broadcast(AlterneraProxy.PubSub, topic, {:new_request, request})
+Phoenix.PubSub.broadcast(Alternera.PubSub, topic, {:new_request, request})
 
 # NEW (via StreamBuffer):
-AlterneraProxy.StreamBuffer.add_message(:http_exchanges, {:new_request, request})
+Alternera.StreamBuffer.add_message(:http_exchanges, {:new_request, request})
 ```
 
 **Consumers** (LiveViews) subscribe to batched messages:
 ```elixir
 # In mount/3:
-AlterneraProxy.StreamBuffer.subscribe(
+Alternera.StreamBuffer.subscribe(
   [:http_exchanges, :websocket_messages],
   self(),
   active_tab: socket.assigns.active_tab
@@ -302,7 +303,7 @@ end
 # Cleanup on unmount:
 def terminate(_reason, socket) do
   if connected?(socket) do
-    AlterneraProxy.StreamBuffer.unsubscribe(self())
+    Alternera.StreamBuffer.unsubscribe(self())
   end
   :ok
 end
@@ -322,15 +323,15 @@ end
 
 ## Plugin SDK (`packages/alternera_plugin_sdk`)
 
-`AlterneraProxy.Plugin` and the modules under it live in this path dependency,
+`Alternera.Plugin` and the modules under it live in this path dependency,
 which depends on nothing of the proxy; what it needs comes through
 `Plugin.Host`. `packages/alternera_plugin_editor` is the step editor contract,
-`AlterneraProxy.Plugin.Editor`, apart from the SDK so that the SDK stays free of
+`Alternera.Plugin.Editor`, apart from the SDK so that the SDK stays free of
 LiveView. `packages/alternera_plugin_map` is built the same way, on those two
 alone. Their behavioural tests stay in `test/`, and `mix test.changed` does
 not map a change there to tests, so run them by hand; a package also has a
 `test/` of its own, the contract checked with the SDK's kit
-(`AlterneraProxy.Plugin.Test`, `Plugin.Test.Contract`) and no proxy around,
+(`Alternera.Plugin.Test`, `Plugin.Test.Contract`) and no proxy around,
 run with `cd packages/<name> && mix test` (CI runs it). A package editor's JavaScript is
 a colocated hook in its HEEx (`<script :type={Phoenix.LiveView.ColocatedHook}
 name=".X">`; the web rule against `<script>` in HEEx is the proxy's, not a
@@ -383,7 +384,7 @@ what the spec says; verify against `lib/` and `config/`, never against
 ## User guide (`docs/user/`)
 
 `docs/user/*.md` is the in-app user guide, compiled into
-`AlterneraProxyWeb.UserDocs` at build time and served at `/docs`
+`AlterneraWeb.UserDocs` at build time and served at `/docs`
 (authoring conventions: `docs/user/README.md`). When a change alters a
 documented behaviour, a UI surface, a settings field or a tool, update the
 page in the same change and bump its `verified:` marker to the current
@@ -399,9 +400,9 @@ infrastructure), so do not write user-guide pages for them or link to
 them. The guide has no screenshots: prose links to the screen it
 describes with `[**HTTP**](app:/monitor?monitor_tab=http)` (`{tenant}`
 for the current tenant's id), and
-`test/alternera_proxy_web/user_docs_app_links_test.exs` fails on a link to
+`test/alternera_web/user_docs_app_links_test.exs` fails on a link to
 a route or tab that does not exist. A plugin's page lives next to its code and is declared with
-`use AlterneraProxy.Plugin, docs: "…"`; it is a written page with
+`use Alternera.Plugin, docs: "…"`; it is a written page with
 `section: Pipeline plugins`, served as `plugin-<id>`, and a shipped plugin
 needs one or, for a core plugin documented in `pipelines.md`, an entry in `Coverage.plugins_without_page/0`. The five `reference-*` pages are generated from the code: never
 edit their output, fix the attribute description, tool description,
@@ -410,14 +411,14 @@ the badge says "Pro" (a ` [pro]` heading suffix or `licensed:` front
 matter). Never run `.specify/scripts/bash/update-agent-context.sh`.
 
 ## Connecting to Running Instance
-When the Phoenix server is started with `iex --name alternera_proxy@127.0.0.1 --cookie alternera_proxy_secret -S mix phx.server`, you can connect to it remotely and run commands:
+When the Phoenix server is started with `iex --name alternera@127.0.0.1 --cookie alternera_secret -S mix phx.server`, you can connect to it remotely and run commands:
 
 ```bash
 # Run a command via RPC
-elixir --name debug@127.0.0.1 --cookie alternera_proxy_secret -e ':rpc.call(:"alternera_proxy@127.0.0.1", ModuleName, :function_name, [args])'
+elixir --name debug@127.0.0.1 --cookie alternera_secret -e ':rpc.call(:"alternera@127.0.0.1", ModuleName, :function_name, [args])'
 
 # Example: Clear the certificate cache
-elixir --name debug@127.0.0.1 --cookie alternera_proxy_secret -e ':rpc.call(:"alternera_proxy@127.0.0.1", AlterneraProxy.SSL.CertificateManager, :clear_cache, [])'
+elixir --name debug@127.0.0.1 --cookie alternera_secret -e ':rpc.call(:"alternera@127.0.0.1", Alternera.SSL.CertificateManager, :clear_cache, [])'
 ```
 
 This is useful for running maintenance commands or debugging without restarting the server.
@@ -614,7 +615,7 @@ untouched. See F7 for what that keeps and what it gives up.
 - Fields which are set programatically, such as `user_id`, must not be listed in `cast` calls or similar for security purposes. Instead they must be explicitly set when creating the struct
 
 <!-- phoenix:ecto-end -->
-<!-- phoenix:html and phoenix:liveview usage rules moved to lib/alternera_proxy_web/CLAUDE.md
-     (loads when working under lib/alternera_proxy_web/). Resync them there with:
-     mix usage_rules.sync lib/alternera_proxy_web/CLAUDE.md phoenix:html phoenix:liveview -->
+<!-- phoenix:html and phoenix:liveview usage rules moved to lib/alternera_web/CLAUDE.md
+     (loads when working under lib/alternera_web/). Resync them there with:
+     mix usage_rules.sync lib/alternera_web/CLAUDE.md phoenix:html phoenix:liveview -->
 <!-- usage-rules-end -->

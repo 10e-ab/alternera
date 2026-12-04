@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.UUIDv7TestHelper do
+defmodule Alternera.UUIDv7TestHelper do
   @moduledoc """
   Generates UUIDv7 IDs from timestamps for use in tests.
 

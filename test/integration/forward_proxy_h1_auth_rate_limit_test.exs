@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.ForwardProxyH1AuthRateLimitTest do
+defmodule Alternera.Integration.ForwardProxyH1AuthRateLimitTest do
   @moduledoc """
   The failed-auth limiter on HTTP/1.1 requests of the forward port.
 
@@ -16,13 +16,13 @@ defmodule AlterneraProxy.Integration.ForwardProxyH1AuthRateLimitTest do
 
   # async: false — starts the forward listener (its bound port is a global
   # :persistent_term) and drives the global AuthRateLimiter.
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  import AlterneraProxy.SecureIngressTestHelpers
-  import AlterneraProxy.TestHelpers
+  import Alternera.SecureIngressTestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.Proxy.AuthRateLimiter
-  alias AlterneraProxy.Test.MtlsFixtures
+  alias Alternera.Proxy.AuthRateLimiter
+  alias Alternera.Test.MtlsFixtures
 
   @moduletag :integration
   @moduletag :secure_ingress

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.ConsumeSchedules do
+defmodule Alternera.Repo.Migrations.ConsumeSchedules do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

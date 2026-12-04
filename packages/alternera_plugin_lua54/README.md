@@ -1,6 +1,6 @@
 # alternera_plugin_lua54
 
-The Lua 5.4 pipeline step (`AlterneraProxy.Plugins.Lua54`, plugin id
+The Lua 5.4 pipeline step (`Alternera.Plugins.Lua54`, plugin id
 `"lua54"`): a Lua 5.4 chunk with Script's API, run in a fresh WebAssembly
 instance per call on `alternera_plugin_wasm_framework`. Installed only
 with `:experimental_plugins` set.
@@ -20,4 +20,4 @@ with `:experimental_plugins` set.
 `test/` checks the plugin against the framework's language contract and
 its own API list with no proxy around (`mix test`). How close it is to
 Script is measured in the proxy's
-`test/alternera_proxy/plugins/lua54_conformance_test.exs`.
+`test/alternera/plugins/lua54_conformance_test.exs`.

@@ -1,16 +1,16 @@
-defmodule AlterneraProxy.Mcp.UpstreamCaCertificateToolsTest do
+defmodule Alternera.Mcp.UpstreamCaCertificateToolsTest do
   @moduledoc """
   The MCP `create_upstream_ca_cert` tool passed only the name, description and
   PEM to a resource whose subject, validity and fingerprint attributes are
   required and derived by nobody, so it could never create anything. It now
   derives them from the PEM the way the SSL Verification tab does.
   """
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
 
-  alias AlterneraProxy.Fixtures
-  alias AlterneraProxy.Mcp.CertificateTools
-  alias AlterneraProxy.SSL.UpstreamCaCertificate
-  alias AlterneraProxy.TestHelpers
+  alias Alternera.Fixtures
+  alias Alternera.Mcp.CertificateTools
+  alias Alternera.SSL.UpstreamCaCertificate
+  alias Alternera.TestHelpers
 
   defp actor(tenant, role), do: TestHelpers.member_with_key(tenant, role)
 

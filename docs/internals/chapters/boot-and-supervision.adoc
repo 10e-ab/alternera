@@ -5,8 +5,8 @@ This chapter describes what happens between `mix phx.server` and the first
 accepted connection, and how the process tree is shaped so that a crash in
 one part of the system restarts as little as possible.
 
-The entry point is `AlterneraProxy.Application` in
-`lib/alternera_proxy/application.ex`. Everything below is read from that file
+The entry point is `Alternera.Application` in
+`lib/alternera/application.ex`. Everything below is read from that file
 and from the supervisors it starts.
 
 === Before the tree starts
@@ -34,7 +34,7 @@ Tables and state created here, in order:
 * `Pipelines.OutsideWork.init/0` puts the node's counters of step work
   outside the BEAM in `:persistent_term`.
 * `Pipelines.Guards.load!/0` puts the modules that implement the Throttle
-  and Circuit breaker gates, one per kind (`config :alternera_proxy,
+  and Circuit breaker gates, one per kind (`config :alternera,
   :guards`), in `:persistent_term`, after checking that each exports every
   callback its kind needs (<<guard-containers>>); a build without either
   stops the boot here.
@@ -77,7 +77,7 @@ Tables and state created here, in order:
   `SSL.CertificateManager` and ahead of Oban, reads it (retrying for up to 30 seconds while the
   database is not ready), verifies it and then calls
   `Licensing.snapshot_features_at_boot/0`, which freezes licensing
-  decisions once per node. In the Free edition (`ALTERNERA_PROXY_PRO` not
+  decisions once per node. In the Free edition (`ALTERNERA_PRO` not
   `true`) the loader reads the store once only to warn about a key it
   will ignore, schedules no reload, and takes the snapshot from the free
   features and the `:features` overrides. Supervisor `init/1` callbacks run again on
@@ -86,14 +86,14 @@ Tables and state created here, in order:
   after the loader; the reverse-proxy supervisor, appended to the list
   whenever its installation flag is on, returns `:ignore` from `init/1`
   when the snapshot says the feature is unlicensed. The resource repo
-  (`AlterneraProxy.Resource.Repo`) and `Resources.Cache` are inserted
+  (`Alternera.Resource.Repo`) and `Resources.Cache` are inserted
   right after the loader. The repo's child is there only when a resource
   package is registered and the repo's default dynamic repo is itself (in
   the test suite its queries run on `Repo` and it has no pool to start),
   and it returns `:ignore` when the snapshot lacks `:resources`, so a
   licence that gains the feature later takes effect at the next boot.
   `Resources.Cache` is inserted on every node (<<resource-packages>>).
-* File logging is configured (`logs/debug.log`, `logs/alternera_proxy.log`,
+* File logging is configured (`logs/debug.log`, `logs/alternera.log`,
   `logs/error.log`).
 
 === The tree
@@ -110,7 +110,7 @@ ifndef::env-github[]
 [mermaid, target=supervision-tree, format=svg]
 ....
 flowchart LR
-    APP["AlterneraProxy.Supervisor<br/>(Application, one_for_one)<br/>children start in the numbered order"]
+    APP["Alternera.Supervisor<br/>(Application, one_for_one)<br/>children start in the numbered order"]
 
     subgraph infra["1. Infrastructure"]
         direction LR
@@ -133,7 +133,7 @@ flowchart LR
 
     subgraph web["4. Web"]
         direction LR
-        WBR["WorkbenchRegistry<br/>SavedWorkbenchHolders"] ~~~ EP["AlterneraProxyWeb.Endpoint"] ~~~ AUTH["AshAuthentication.Supervisor"]
+        WBR["WorkbenchRegistry<br/>SavedWorkbenchHolders"] ~~~ EP["AlterneraWeb.Endpoint"] ~~~ AUTH["AshAuthentication.Supervisor"]
     end
 
     subgraph rev["5. ReverseProxy.Supervisor"]
@@ -151,7 +151,7 @@ endif::[]
 
 The children, in start order:
 
-* Infrastructure: `AlterneraProxyWeb.Telemetry`, the four repos (`Repo`,
+* Infrastructure: `AlterneraWeb.Telemetry`, the four repos (`Repo`,
   `TrafficRepo`, `ObanRepo`, `SearchRepo`), `Vault`, a one-shot `Task`
   that runs `Assistant.Availability.apply_stored_path/0` (a coding-agent
   path a super admin stored replaces what boot detection found, which
@@ -184,11 +184,11 @@ The children, in start order:
   `Plugins.Script.ReaperTable`, `Plugins.Script.Reaper`,
   `Pipelines.StepWatchdog` and `Accounts.SignInThrottle`.
 * `Proxy.Supervisor`.
-* Web: the `AlterneraProxyWeb.WorkbenchRegistry` registry (each browser
+* Web: the `AlterneraWeb.WorkbenchRegistry` registry (each browser
   tab's Workbench, by its socket's transport pid) and the
-  `AlterneraProxyWeb.SavedWorkbenchHolders` registry (which Workbench
+  `AlterneraWeb.SavedWorkbenchHolders` registry (which Workbench
   process shows each named Workbench), both before the endpoint whose
-  sockets register in them, then `AlterneraProxyWeb.Endpoint` and
+  sockets register in them, then `AlterneraWeb.Endpoint` and
   `AshAuthentication.Supervisor`.
 * `ReverseProxy.Supervisor`, when the installation flag is on.
 
@@ -283,7 +283,7 @@ before the `Endpoint` can serve a sign-in.
 
 === The proxy tree
 
-`AlterneraProxy.Proxy.Supervisor` is `:rest_for_one`: when a child crashes,
+`Alternera.Proxy.Supervisor` is `:rest_for_one`: when a child crashes,
 it and every child *after* it are restarted, in order. The children list is
 therefore a dependency order, and the listener is last so that it never runs
 against a dependency that is mid-restart. The rule for membership is stated
@@ -413,7 +413,7 @@ checks.
 
 === The recording island
 
-`AlterneraProxy.Proxy.RecordingAndCleanupSupervisor` is a `:one_for_one`
+`Alternera.Proxy.RecordingAndCleanupSupervisor` is a `:one_for_one`
 supervisor inside the proxy tree. Nothing on the data plane depends on its
 children being alive, so a crash there restarts one child and never the
 listener. Without the island, a `WebSocketRecorder` crash under database
@@ -508,9 +508,9 @@ meant to mean "truly broken", never "the database is slow".
 
 === The reverse proxy
 
-`AlterneraProxy.ReverseProxy.Supervisor` runs only when two gates hold.
+`Alternera.ReverseProxy.Supervisor` runs only when two gates hold.
 It is appended to the application children when the installation flag
-`config :alternera_proxy, :reverse_proxy, enabled: true` is set, and its
+`config :alternera, :reverse_proxy, enabled: true` is set, and its
 `init/1` returns `:ignore` unless the boot licensing snapshot has
 `:reverse_proxy`. With the flag off no reverse
 process starts and no reverse port is opened, whatever tenants have
@@ -656,9 +656,9 @@ neither.
 
 A release does not migrate on boot: `Application.start/2` runs no migrations,
 and the only path that does is `bin/migrate`, which calls
-`AlterneraProxy.Release.migrate/0`. It migrates the repos in `ecto_repos`,
+`Alternera.Release.migrate/0`. It migrates the repos in `ecto_repos`,
 then, when a resource package is registered, each package into its own
-schema on `AlterneraProxy.Resource.Repo` (<<resource-packages>>); under Mix,
+schema on `Alternera.Resource.Repo` (<<resource-packages>>); under Mix,
 the `ecto.migrate` alias runs `mix alternera.resources.migrate` after Ecto's
 task for the same. Every deploy of `docker-compose.prod.yml`
 therefore runs `bin/migrate` before it starts the new image, and a first
@@ -669,10 +669,10 @@ them on a built image against an empty database.
 `Endpoint` opens the web port only when `PHX_SERVER` is set
 (`config/runtime.exs`). `bin/server` sets it, and `docker-compose.prod.yml`
 sets it in the app service's `environment`, because that service starts
-`bin/alternera_proxy start` directly: `bin/server` changes into `/app/bin`,
+`bin/alternera_server start` directly: `bin/server` changes into `/app/bin`,
 which would resolve the relative storage paths off the mounted volumes.
 
-`bin/seed` runs `AlterneraProxy.Release.seed/0` under `eval`, so the application
+`bin/seed` runs `Alternera.Release.seed/0` under `eval`, so the application
 is not started and the tasks can run beside a live node without taking its
 ports. It changes into the release root rather than `bin/` for the same reason
 as above: the seeds write the default tenant's CA under `priv/ssl`. The seeds
@@ -685,9 +685,9 @@ when missing. The steps after the CA row is saved are best effort
 as an error in the log, not as a failed seed. A failed seed logs the error and
 exits non-zero.
 
-`AlterneraProxy.Release.mint_api_key/2` is the stopped release's way to a
+`Alternera.Release.mint_api_key/2` is the stopped release's way to a
 first API key for the command-line client: it starts the repos as the password
-reset beside it does and calls `AlterneraProxy.Admin.mint_api_key/2`, which a
+reset beside it does and calls `Alternera.Admin.mint_api_key/2`, which a
 running node takes over `rpc`. It mints a `super_admin` key named
 `alternera cli (console)` for the one super admin (an email is required when
 there are several), valid for 30 days unless told otherwise (at most 365),

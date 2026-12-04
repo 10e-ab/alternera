@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddReverseSiteUpstreamPoolSize do
+defmodule Alternera.Repo.Migrations.AddReverseSiteUpstreamPoolSize do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

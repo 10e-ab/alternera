@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.ProxyClient do
+defmodule Alternera.ProxyClient do
   @moduledoc """
   HTTP client for testing proxy functionality.
   Provides a simple interface for making requests through the proxy server.

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Proxy.ConnectionAdmissionSiteCapTest do
+defmodule Alternera.Proxy.ConnectionAdmissionSiteCapTest do
   @moduledoc """
   The per-site connection cap of the reverse door (REV-5 of
   `docs/PROXY_SECURITY_REVIEW.md`): a site with `max_concurrent_connections`
@@ -7,7 +7,7 @@ defmodule AlterneraProxy.Proxy.ConnectionAdmissionSiteCapTest do
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Proxy.ConnectionAdmission
+  alias Alternera.Proxy.ConnectionAdmission
 
   # A live process standing in for a connection handler: a slot is owned by
   # a pid.

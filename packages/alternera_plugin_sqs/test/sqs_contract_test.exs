@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.SqsContractTest do
+defmodule Alternera.Plugins.SqsContractTest do
   @moduledoc """
   The SQS step keeps the plugin contract, checked with the SDK's own kit
   and no proxy around (`cd packages/alternera_plugin_sqs && mix test`): the
@@ -6,12 +6,12 @@ defmodule AlterneraProxy.Plugins.SqsContractTest do
   access key comes from the context's `:test_secrets`.
   """
   use ExUnit.Case, async: true
-  use AlterneraProxy.Plugin.Test.Contract
+  use Alternera.Plugin.Test.Contract
 
-  alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugin.Test, as: PluginTest
-  alias AlterneraProxy.Plugins.Sqs
-  alias AlterneraProxy.Plugins.Sqs.SigV4
+  alias Alternera.Plugin.Location
+  alias Alternera.Plugin.Test, as: PluginTest
+  alias Alternera.Plugins.Sqs
+  alias Alternera.Plugins.Sqs.SigV4
 
   @user "0192f0c4-0000-7000-8000-000000000001"
   @queue "https://sqs.eu-north-1.amazonaws.com/123456789012/orders"
@@ -144,7 +144,7 @@ defmodule AlterneraProxy.Plugins.SqsContractTest do
     end
 
     test "the region and the key pair are configurable; the rest is the step's" do
-      configurable = Enum.map(AlterneraProxy.Plugin.configurable_fields(Sqs), & &1.key)
+      configurable = Enum.map(Alternera.Plugin.configurable_fields(Sqs), & &1.key)
       assert Enum.sort(configurable) == ~w(access_key_id region secret_access_key)
 
       bare = Map.drop(settings("receive"), ~w(access_key_id secret_access_key))
@@ -255,7 +255,7 @@ defmodule AlterneraProxy.Plugins.SqsContractTest do
     end
 
     test "the region of each AWS queue URL form" do
-      alias AlterneraProxy.Plugins.Sqs.Client
+      alias Alternera.Plugins.Sqs.Client
 
       assert Client.region_of(@queue) == "eu-north-1"
       assert Client.region_of("https://us-east-2.queue.amazonaws.com/1/q") == "us-east-2"

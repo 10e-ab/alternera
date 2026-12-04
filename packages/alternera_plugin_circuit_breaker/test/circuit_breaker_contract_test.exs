@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.CircuitBreakerContractTest do
+defmodule Alternera.Plugins.CircuitBreakerContractTest do
   @moduledoc """
   The Circuit breaker step keeps the plugin contract, checked with the
   SDK's own kit and no proxy around (`cd
@@ -7,10 +7,10 @@ defmodule AlterneraProxy.Plugins.CircuitBreakerContractTest do
   tests through the runner.
   """
   use ExUnit.Case, async: true
-  use AlterneraProxy.Plugin.Test.Contract
+  use Alternera.Plugin.Test.Contract
 
-  alias AlterneraProxy.Plugin.Test, as: PluginTest
-  alias AlterneraProxy.Plugins.CircuitBreaker
+  alias Alternera.Plugin.Test, as: PluginTest
+  alias Alternera.Plugins.CircuitBreaker
 
   @request %{method: "GET", host: "example.com", url: "http://example.com/", headers: %{}}
 

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.SystemTest.H2CaptureUpstream do
+defmodule Alternera.SystemTest.H2CaptureUpstream do
   @moduledoc """
   Minimal HTTP/2 capture upstream for system tests that need to drive raw H2
   frame conversations with the proxy (FR-001 ALPN fidelity, FR-011 PUSH_PROMISE
@@ -47,7 +47,7 @@ defmodule AlterneraProxy.SystemTest.H2CaptureUpstream do
 
   import Bitwise, only: [bor: 2]
 
-  alias AlterneraProxy.Proxy.Streaming.H2FrameRouter
+  alias Alternera.Proxy.Streaming.H2FrameRouter
   alias X509.Certificate.Extension
 
   @preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Contract.WebSocketMessageTenantIdTest do
+defmodule Alternera.Contract.WebSocketMessageTenantIdTest do
   @moduledoc """
   Contract tests for WebSocket message tenant_id denormalization.
 
@@ -7,15 +7,15 @@ defmodule AlterneraProxy.Contract.WebSocketMessageTenantIdTest do
   - Required for partitioning purposes
   - Consistent with the session's tenant_id
   """
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
 
   require Ash.Query
   import Ash.Expr
-  import AlterneraProxy.TestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.Proxy.TrafficQuery
-  alias AlterneraProxy.Proxy.WebSocketMessage
-  alias AlterneraProxy.Proxy.WebSocketSession
+  alias Alternera.Proxy.TrafficQuery
+  alias Alternera.Proxy.WebSocketMessage
+  alias Alternera.Proxy.WebSocketSession
   alias Ash.Resource.Info, as: ResourceInfo
 
   @valid_session_attrs %{

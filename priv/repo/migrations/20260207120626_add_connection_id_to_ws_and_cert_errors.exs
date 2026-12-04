@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddConnectionIdToWsAndCertErrors do
+defmodule Alternera.Repo.Migrations.AddConnectionIdToWsAndCertErrors do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

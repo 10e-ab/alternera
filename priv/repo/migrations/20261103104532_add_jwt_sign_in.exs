@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddJwtSignIn do
+defmodule Alternera.Repo.Migrations.AddJwtSignIn do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Resources.FinanceUITest do
+defmodule Alternera.Resources.FinanceUITest do
   @moduledoc """
   The finance package's own UI: Deactivate/Activate on VAT codes, Convert on
   units, the panel and cell, the Overview page, the three views and the Unit
@@ -6,13 +6,13 @@ defmodule AlterneraProxy.Resources.FinanceUITest do
   """
 
   use ExUnit.Case, async: true
-  use AlterneraProxy.Resource.UI.Test
+  use Alternera.Resource.UI.Test
 
-  alias AlterneraProxy.Resource.Test, as: ResourceTest
-  alias AlterneraProxy.Resource.Test.Host
-  alias AlterneraProxy.Resource.UI
-  alias AlterneraProxy.Resources.Finance.UnitOfMeasure
-  alias AlterneraProxy.Resources.Finance.VatCode
+  alias Alternera.Resource.Test, as: ResourceTest
+  alias Alternera.Resource.Test.Host
+  alias Alternera.Resource.UI
+  alias Alternera.Resources.Finance.UnitOfMeasure
+  alias Alternera.Resources.Finance.VatCode
 
   setup context do
     :ok = ResourceTest.checkout(context)
@@ -70,7 +70,7 @@ defmodule AlterneraProxy.Resources.FinanceUITest do
     create.(%{code: "Z", name: "Zero", base_unit_id: g.id, factor: 0})
 
     html =
-      render_component(AlterneraProxy.Resources.Finance.UI.ConversionsPanel,
+      render_component(Alternera.Resources.Finance.UI.ConversionsPanel,
         id: "p",
         record: kg,
         ctx: ctx
@@ -79,7 +79,7 @@ defmodule AlterneraProxy.Resources.FinanceUITest do
     assert html =~ "1 KG = 1000 G"
     refute html =~ "Z"
 
-    assert render_component(&AlterneraProxy.Resources.Finance.UI.ActiveCell.render/1,
+    assert render_component(&Alternera.Resources.Finance.UI.ActiveCell.render/1,
              value: false,
              record: nil,
              field: :active,
@@ -96,7 +96,7 @@ defmodule AlterneraProxy.Resources.FinanceUITest do
       |> Ash.create!()
     end
 
-    {:ok, view, _html} = live_ui(AlterneraProxy.Resources.Finance.UI.OverviewPage, ctx)
+    {:ok, view, _html} = live_ui(Alternera.Resources.Finance.UI.OverviewPage, ctx)
     assert has_element?(view, "#subject-count-vat-codes [data-count]", "2")
     # Every resource of the package is counted, exchange rates included.
     assert has_element?(view, "#subject-count-exchange-rates [data-count]", "0")
@@ -132,7 +132,7 @@ defmodule AlterneraProxy.Resources.FinanceUITest do
 
     test "By country draws a card per country, highest rate first", %{ctx: ctx, codes: codes} do
       html =
-        render_component(AlterneraProxy.Resources.Finance.UI.ByCountryView,
+        render_component(Alternera.Resources.Finance.UI.ByCountryView,
           id: "v",
           records: codes,
           count: 3,
@@ -148,7 +148,7 @@ defmodule AlterneraProxy.Resources.FinanceUITest do
 
     test "Rates draws a bar per code, against the highest rate", %{ctx: ctx, codes: codes} do
       html =
-        render_component(AlterneraProxy.Resources.Finance.UI.RatesView,
+        render_component(Alternera.Resources.Finance.UI.RatesView,
           id: "r",
           records: codes,
           count: 3,
@@ -177,7 +177,7 @@ defmodule AlterneraProxy.Resources.FinanceUITest do
       units: units
     } do
       {:ok, view, _html} =
-        live_ui(AlterneraProxy.Resources.Finance.UI.BaseUnitsView, ctx,
+        live_ui(Alternera.Resources.Finance.UI.BaseUnitsView, ctx,
           assigns: %{records: units, count: 3, truncated?: false}
         )
 
@@ -187,7 +187,7 @@ defmodule AlterneraProxy.Resources.FinanceUITest do
     end
 
     test "a result shows at most twelve significant digits, never fewer whole ones" do
-      alias AlterneraProxy.Resources.Finance.Convert
+      alias Alternera.Resources.Finance.Convert
 
       # 1 G in pounds: 1 / 453.59237 runs to 28 digits.
       assert Convert.show_result(Decimal.div(1, Decimal.new("453.59237"))) == "0.00220462262185"
@@ -202,7 +202,7 @@ defmodule AlterneraProxy.Resources.FinanceUITest do
       ctx = %{ctx | resource: nil, package_id: "finance"}
 
       {:ok, view, _html} =
-        live_ui(AlterneraProxy.Resources.Finance.UI.ConverterItem, ctx, arg: "kg")
+        live_ui(Alternera.Resources.Finance.UI.ConverterItem, ctx, arg: "kg")
 
       assert has_element?(view, "#harness-title", "Convert · KG")
       assert has_element?(view, "#subject-converter-results [data-unit=G]", "1000")

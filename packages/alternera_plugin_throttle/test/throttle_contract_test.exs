@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.ThrottleContractTest do
+defmodule Alternera.Plugins.ThrottleContractTest do
   @moduledoc """
   The Throttle step keeps the plugin contract, checked with the SDK's own
   kit and no proxy around (`cd packages/alternera_plugin_throttle && mix
@@ -6,10 +6,10 @@ defmodule AlterneraProxy.Plugins.ThrottleContractTest do
   holds the step's behavioural tests through the runner.
   """
   use ExUnit.Case, async: true
-  use AlterneraProxy.Plugin.Test.Contract
+  use Alternera.Plugin.Test.Contract
 
-  alias AlterneraProxy.Plugin.Test, as: PluginTest
-  alias AlterneraProxy.Plugins.Throttle
+  alias Alternera.Plugin.Test, as: PluginTest
+  alias Alternera.Plugins.Throttle
 
   @request %{method: "GET", host: "example.com", url: "http://example.com/", headers: %{}}
 

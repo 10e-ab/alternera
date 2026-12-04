@@ -1,6 +1,6 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Load protocol helpers
 Code.require_file("system_test/support/protocol_assertion.ex")
@@ -9,7 +9,7 @@ Code.require_file("system_test/support/alpn_simulator.ex")
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.TlsAlpnAdvancedTest do
+defmodule Alternera.SystemTest.TlsAlpnAdvancedTest do
   @moduledoc """
   Advanced system tests for TLS and ALPN negotiation scenarios.
 
@@ -48,8 +48,8 @@ defmodule AlterneraProxy.SystemTest.TlsAlpnAdvancedTest do
   # H2-inbound → H1-upstream mediation.
   @moduletag :skip
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.{AlpnSimulator, ProtocolAssertion, SystemTestHelper}
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.{AlpnSimulator, ProtocolAssertion, SystemTestHelper}
   setup_all do
     case SystemTestHelper.ResourceTracker.start_link() do
       {:ok, _pid} -> :ok

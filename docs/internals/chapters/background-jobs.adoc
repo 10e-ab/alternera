@@ -228,7 +228,7 @@ not use Oban: a continuous consumer starts its next run the moment the
 last one ends, and a long poll holds a run for up to its `timeout_ms`
 (at most 900 000 ms), which a queue of minute-cadence jobs cannot express.
 Nothing runs without the `pipeline_triggers` licence, nor where
-`config :alternera_proxy, :pipeline_triggers_enabled` is false (the test
+`config :alternera, :pipeline_triggers_enabled` is false (the test
 suite); `Triggers.running?/0` reads both.
 
 `Triggers.Supervisor` is the last of the pipelines' service children
@@ -302,7 +302,7 @@ releases the lease it held and stops renewing it.
 ==== A runner
 
 A runner is a `GenServer`, `restart: :temporary`, `shutdown: 30_000`. A
-run is a task under `AlterneraProxy.TaskSupervisor`
+run is a task under `Alternera.TaskSupervisor`
 (`Task.Supervisor.async_nolink`), so a crashing run is one failed run.
 
 * Cron (`Triggers.Timing`, five fields, or six with seconds first) and
@@ -339,7 +339,7 @@ run is a task under `AlterneraProxy.TaskSupervisor`
 `Triggers.run_now/1` casts `:run_now` to this node's runner, or
 broadcasts `{:run_now, id}` for the coordinator of the node that runs it.
 A trigger that is off has no runner: its one run starts on this node,
-under `AlterneraProxy.TaskSupervisor`. No `max_parallel` bounds it, so the
+under `Alternera.TaskSupervisor`. No `max_parallel` bounds it, so the
 task holds `{:run_once, id}` in the triggers' registry while it runs and
 a second Run now meanwhile is refused. `State.flush/5` writes its result
 as a runner's, and counts it as `Runner` counts a run: a failed run adds

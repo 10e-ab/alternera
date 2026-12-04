@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Mcp.TestBriefTest do
+defmodule Alternera.Mcp.TestBriefTest do
   @moduledoc """
   The mock and spy brief (`Mcp.TestGuide.brief/0`, what `get_test_guide`
   returns) is what a small model copies from, so its examples must do what
@@ -6,13 +6,13 @@ defmodule AlterneraProxy.Mcp.TestBriefTest do
   `create_test` and matched and served here, and the spy's assertions are
   evaluated against an answer that passes and one that fails.
   """
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
 
-  alias AlterneraProxy.Mcp.TestGuide
-  alias AlterneraProxy.Mcp.TestingTools
-  alias AlterneraProxy.TestHelpers
-  alias AlterneraProxy.Testing.TestExecutor
-  alias AlterneraProxy.Testing.TestMatcher
+  alias Alternera.Mcp.TestGuide
+  alias Alternera.Mcp.TestingTools
+  alias Alternera.TestHelpers
+  alias Alternera.Testing.TestExecutor
+  alias Alternera.Testing.TestMatcher
 
   defp blocks(language) do
     ~r/```#{language}\n(.*?)```/s
@@ -25,7 +25,7 @@ defmodule AlterneraProxy.Mcp.TestBriefTest do
   defp create_test(tenant, args) do
     TestingTools
     |> Ash.ActionInput.for_action(:create_test, args,
-      actor: AlterneraProxy.SystemActor.new(),
+      actor: Alternera.SystemActor.new(),
       tenant: tenant.id
     )
     |> Ash.run_action()
@@ -65,7 +65,7 @@ defmodule AlterneraProxy.Mcp.TestBriefTest do
     assert length(json_examples()) == 3
     assert [_lua] = blocks("lua")
 
-    tool = AlterneraProxy.Mcp |> AshAi.Info.tools() |> Enum.find(&(&1.name == :create_test))
+    tool = Alternera.Mcp |> AshAi.Info.tools() |> Enum.find(&(&1.name == :create_test))
     assert AshAi.Tools.description(tool) =~ "get_test_guide"
   end
 

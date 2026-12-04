@@ -1,6 +1,6 @@
 # Internals guide
 
-Developer-facing documentation of how AlterneraProxy is built. Written for
+Developer-facing documentation of how Alternera is built. Written for
 contributors and for operators who want to understand what the proxy does
 underneath the UI, not just how to click through it.
 

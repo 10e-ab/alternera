@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddMaxAsyncRuns do
+defmodule Alternera.Repo.Migrations.AddMaxAsyncRuns do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

@@ -1,7 +1,7 @@
-defmodule AlterneraProxy.Repo.Migrations.SeedPipelineNeedsTestConvention do
+defmodule Alternera.Repo.Migrations.SeedPipelineNeedsTestConvention do
   @moduledoc """
   Gives every existing tenant the convention a new tenant starts with
-  (`AlterneraProxy.Pipelines.Conventions.default_rules/0`): a new pipeline
+  (`Alternera.Pipelines.Conventions.default_rules/0`): a new pipeline
   saved through the MCP tools comes with its tests, refusing. Data only;
   the table is `AddPipelineConventions`'. A tenant that already has a
   `pipeline_needs_test` rule is left as it is. No version row is written:

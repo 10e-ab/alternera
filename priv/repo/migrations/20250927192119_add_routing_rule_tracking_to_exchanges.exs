@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddRoutingRuleTrackingToExchanges do
+defmodule Alternera.Repo.Migrations.AddRoutingRuleTrackingToExchanges do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

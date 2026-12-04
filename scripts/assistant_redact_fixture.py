@@ -7,7 +7,7 @@ NDJSON mode keeps every line's shape but:
   * replaces the session id with SESSION_ID (the fake agent substitutes the
     --session-id / --resume value it is given) and the work dir with /fake/cwd;
   * cuts the system/init line down to the keys the proxy reads, with the tool
-    and server lists narrowed to built-ins and `alternera_proxy`;
+    and server lists narrowed to built-ins and `alternera`;
   * drops hook_* lines' payloads (one hook_started line is kept, emptied, so
     the parser still sees an unknown system subtype);
   * replaces uuids, request ids and any Bearer value.
@@ -52,8 +52,8 @@ for raw in sys.stdin:
     elif t == "system" and sub == "init":
         session = d.get("session_id")
         d = {k: d[k] for k in INIT_KEYS if k in d}
-        d["tools"] = [x for x in d.get("tools", []) if not x.startswith("mcp__") or x.startswith("mcp__alternera_proxy__")]
-        d["mcp_servers"] = [m for m in d.get("mcp_servers", []) if m.get("name") == "alternera_proxy"]
+        d["tools"] = [x for x in d.get("tools", []) if not x.startswith("mcp__") or x.startswith("mcp__alternera__")]
+        d["mcp_servers"] = [m for m in d.get("mcp_servers", []) if m.get("name") == "alternera"]
     elif t == "rate_limit_event":
         d = {"type": t, "rate_limit_info": {"status": d.get("rate_limit_info", {}).get("status")}}
     elif t == "system" and sub == "post_turn_summary":

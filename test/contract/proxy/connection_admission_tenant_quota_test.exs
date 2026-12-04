@@ -1,8 +1,8 @@
-defmodule AlterneraProxy.Proxy.ConnectionAdmissionTenantQuotaTest do
-  use AlterneraProxy.DataCase, async: true
+defmodule Alternera.Proxy.ConnectionAdmissionTenantQuotaTest do
+  use Alternera.DataCase, async: true
 
-  alias AlterneraProxy.Accounts.Tenant
-  alias AlterneraProxy.Proxy.ConnectionAdmission
+  alias Alternera.Accounts.Tenant
+  alias Alternera.Proxy.ConnectionAdmission
 
   setup do
     # Create a tenant with a connection quota
@@ -15,7 +15,7 @@ defmodule AlterneraProxy.Proxy.ConnectionAdmissionTenantQuotaTest do
         authorize?: false
       )
 
-    AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+    Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
     # Create a tenant without quota (unlimited)
     {:ok, unlimited_tenant} =
@@ -27,7 +27,7 @@ defmodule AlterneraProxy.Proxy.ConnectionAdmissionTenantQuotaTest do
         authorize?: false
       )
 
-    AlterneraProxy.SettingsCache.update_tenant_settings_sync(
+    Alternera.SettingsCache.update_tenant_settings_sync(
       unlimited_tenant.id,
       unlimited_tenant
     )
@@ -303,7 +303,7 @@ defmodule AlterneraProxy.Proxy.ConnectionAdmissionTenantQuotaTest do
         authorize?: false
       )
 
-    AlterneraProxy.SettingsCache.update_tenant_settings_sync(t.id, t)
+    Alternera.SettingsCache.update_tenant_settings_sync(t.id, t)
     on_exit(fn -> ConnectionAdmission.reset_tenant_connection_count(t.id) end)
     {:ok, t}
   end

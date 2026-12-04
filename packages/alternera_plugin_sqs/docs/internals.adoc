@@ -10,7 +10,7 @@ call goes through `Provisional.Outbound`, the secret through
 `Plugin.Secret.reveal/3`.
 
 An `sqs` step is a `call/3` plugin (<<plugin-sdk>>), `use
-AlterneraProxy.Plugin` with `directional`, `stoppable`, `run_in_task` and
+Alternera.Plugin` with `directional`, `stoppable`, `run_in_task` and
 `exchange`, and `side_effect?/0` true. Its `"operation"` is one of
 `send`, `receive`, `delete`, `release` and `counts`; `init/1` refuses a key that
 belongs to another operation (`operation_keys/1`), so a step carries only

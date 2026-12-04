@@ -1,7 +1,7 @@
-defmodule AlterneraProxy.Proxy.SecureIngressCertPathsTest do
+defmodule Alternera.Proxy.SecureIngressCertPathsTest do
   @moduledoc """
   T045 (029 amendment 4) — endpoint-identity resolution order in
-  `AlterneraProxy.Proxy.SecureIngress`:
+  `Alternera.Proxy.SecureIngress`:
 
     1. operator-configured `SECURE_INGRESS_CERTFILE/KEYFILE` paths ALWAYS win
     2. else the in-app generated certificate's materialized files
@@ -14,10 +14,10 @@ defmodule AlterneraProxy.Proxy.SecureIngressCertPathsTest do
   async: false — the configured branch manipulates the global
   `:secure_ingress` application env.
   """
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  alias AlterneraProxy.Proxy.SecureIngress
-  alias AlterneraProxy.SSL.EndpointCertificateProvisioner, as: Provisioner
+  alias Alternera.Proxy.SecureIngress
+  alias Alternera.SSL.EndpointCertificateProvisioner, as: Provisioner
 
   setup do
     tmp_dir =
@@ -26,12 +26,12 @@ defmodule AlterneraProxy.Proxy.SecureIngressCertPathsTest do
     File.mkdir_p!(tmp_dir)
     Provisioner.put_test_storage_dir(tmp_dir)
 
-    prev = Application.get_env(:alternera_proxy, :secure_ingress)
+    prev = Application.get_env(:alternera, :secure_ingress)
 
     on_exit(fn ->
       case prev do
-        nil -> Application.delete_env(:alternera_proxy, :secure_ingress)
-        val -> Application.put_env(:alternera_proxy, :secure_ingress, val)
+        nil -> Application.delete_env(:alternera, :secure_ingress)
+        val -> Application.put_env(:alternera, :secure_ingress, val)
       end
 
       File.rm_rf(tmp_dir)
@@ -41,7 +41,7 @@ defmodule AlterneraProxy.Proxy.SecureIngressCertPathsTest do
   end
 
   defp put_cfg(prev_cfg, overrides) do
-    Application.put_env(:alternera_proxy, :secure_ingress, Keyword.merge(prev_cfg, overrides))
+    Application.put_env(:alternera, :secure_ingress, Keyword.merge(prev_cfg, overrides))
   end
 
   # Replace a file the way real certificate rotation does: write beside it,
@@ -126,12 +126,12 @@ defmodule AlterneraProxy.Proxy.SecureIngressCertPathsTest do
       # unless the level is raised — for THIS module only. The primary level is
       # global: even with no other test running, every background worker's
       # logs would land in the suite output while it is raised.
-      Logger.put_module_level(AlterneraProxy.Proxy.SecureIngress, :warning)
+      Logger.put_module_level(Alternera.Proxy.SecureIngress, :warning)
 
       # persistent_term-throttled to one line a minute per key; clear it so
       # this assertion does not depend on what ran before.
       :persistent_term.erase({SecureIngress, :last_refusal_warn, :half_configured_cert_paths})
-      on_exit(fn -> Logger.delete_module_level(AlterneraProxy.Proxy.SecureIngress) end)
+      on_exit(fn -> Logger.delete_module_level(Alternera.Proxy.SecureIngress) end)
 
       put_cfg(ctx.prev_cfg, certfile: "/operator/cert.pem", keyfile: nil)
 
@@ -145,7 +145,7 @@ defmodule AlterneraProxy.Proxy.SecureIngressCertPathsTest do
   end
 
   describe "endpoint_cert_status/0" do
-    alias AlterneraProxy.Test.MtlsFixtures
+    alias Alternera.Test.MtlsFixtures
 
     test "a certificate and its own key are usable", ctx do
       %{certfile: certfile, keyfile: keyfile} = plant_materialized_files!(ctx.tmp_dir)

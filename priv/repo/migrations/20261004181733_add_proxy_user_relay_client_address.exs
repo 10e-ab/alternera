@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddProxyUserRelayClientAddress do
+defmodule Alternera.Repo.Migrations.AddProxyUserRelayClientAddress do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

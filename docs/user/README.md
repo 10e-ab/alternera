@@ -1,7 +1,7 @@
 # Writing the user guide
 
 The files in this directory are the in-app user guide. `mix compile`
-renders them into `AlterneraProxyWeb.UserDocs` (see that module's docs for
+renders them into `AlterneraWeb.UserDocs` (see that module's docs for
 the mechanics), the app serves them at `/docs`, and GitHub renders the same
 files as they are. A broken page fails the build, naming the file and the
 rule.
@@ -9,7 +9,7 @@ rule.
 ## A pipeline plugin's page
 
 A pipeline plugin brings its own page, next to its code, declared with
-`use AlterneraProxy.Plugin, docs: "script/docs/user.md"` (relative to the
+`use Alternera.Plugin, docs: "script/docs/user.md"` (relative to the
 plugin's file). The Markdown is embedded in the plugin's module, so a plugin
 from another Mix project reaches the guide the same way. It is a page like
 those below, with `section: Pipeline plugins`, served as `plugin-<id>`. A plugin with
@@ -19,7 +19,7 @@ a `feature:` gates its page with that feature, so the page does not name
 ## A resource package's page
 
 A resource package brings its page the same way, declared on its domain
-with `use AlterneraProxy.Resource.Domain, id: "finance", docs: "…/user.md"`
+with `use Alternera.Resource.Domain, id: "finance", docs: "…/user.md"`
 (relative to the domain's file), with `section: Resource packages`, served
 as `resource-<package id>` and gated by the resources licence, so it does
 not name `licensed` either. The guide appends a reference generated from
@@ -53,12 +53,12 @@ mechanism and reasons, no marketing.
 - `verified` is the release (`version:` in `mix.exs`) the page was last
   read against. `mix docs.verify_report` lists pages that fall behind; run
   it before tagging a release and re-read what it names.
-- `licensed` names a `AlterneraProxy.Licensing` feature and renders the
+- `licensed` names a `Alternera.Licensing` feature and renders the
   badge in the page header. For a gated *section*, end its heading with
   ` [pro]` — the badge renders, the marker is dropped from the id, and an
   `###` under a marked `##` is gated with it. Prose says "gate", "gated"
   or "licensing"; only the badge says Pro. The Free edition
-  (`ALTERNERA_PROXY_PRO` not `true`) leaves gated content out: a `licensed`
+  (`ALTERNERA_PRO` not `true`) leaves gated content out: a `licensed`
   page is not listed or served, a gated section is dropped from its page,
   and a link into either from free prose is shown as plain text. Write
   the sentence around such a link so it still reads without it.
@@ -92,10 +92,10 @@ mechanism and reasons, no marketing.
 
 Every LiveView page, `<:tab>` and tenant settings group has a
 `<.help_link topic={:…} />` in its heading. A topic is registered in
-`lib/alternera_proxy_web/user_docs/help.ex` as `{slug, heading-id}` and is
+`lib/alternera_web/user_docs/help.ex` as `{slug, heading-id}` and is
 checked at compile time; the surface is listed in
-`lib/alternera_proxy_web/user_docs/coverage.ex`, and
-`test/alternera_proxy_web/user_docs_coverage_test.exs` compares that list
+`lib/alternera_web/user_docs/coverage.ex`, and
+`test/alternera_web/user_docs_coverage_test.exs` compares that list
 with the router, the tab literals and `Tenant.settings_field_groups/0`.
 Renaming a heading a topic points at fails the build — fix the topic.
 
@@ -114,13 +114,13 @@ app-link test below refuses a link to it.
 
 `reference-settings`, `reference-mcp-tools`, `reference-json-api`,
 `reference-licensing` and `reference-plugins` have no file:
-`lib/alternera_proxy_web/user_docs/generated/` emits their Markdown from the
+`lib/alternera_web/user_docs/generated/` emits their Markdown from the
 tenant resource, the MCP domain, the JSON:API routes, the licensing feature
 list and the plugin registry (`Pipelines.PluginRegistry`). To change what they
 say, change the attribute, tool, feature or plugin description, or a
 plugin's `settings_schema/0`, at the source. An MCP tool, a
 JSON:API resource or a licensing feature the guide must not mention is
-listed, with its reason, in `AlterneraProxyWeb.UserDocs.Omitted`; the
+listed, with its reason, in `AlterneraWeb.UserDocs.Omitted`; the
 generators skip it, and a whole MCP tools module or JSON:API domain can
 be listed at once. The scenario tools and routes, the two scheduled
 features and the Observatory's tools and domain are there for the same
@@ -163,7 +163,7 @@ Proxy users are managed on the tenant's
   Observatory, Probes, Scenarios) is refused. A gated or
   admin-only target is linked all the same; the prose says who can open
   it, and the page itself refuses everyone else.
-- `test/alternera_proxy_web/user_docs_app_links_test.exs` resolves every
+- `test/alternera_web/user_docs_app_links_test.exs` resolves every
   app link in every compiled page against the router and checks its tab
   id against the `<:tab id="…">` literals of the target's template (or
   `SettingsLive.tabs/0`), refuses a blacklisted surface, and requires

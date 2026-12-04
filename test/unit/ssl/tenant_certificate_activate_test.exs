@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.SSL.TenantCertificateActivateTest do
+defmodule Alternera.SSL.TenantCertificateActivateTest do
   @moduledoc """
   Regression guard for the defect where `TenantCertificate.activate/2` only
   flipped the `active` flag: activating a second certificate for a tenant
@@ -7,7 +7,7 @@ defmodule AlterneraProxy.SSL.TenantCertificateActivateTest do
   CAs.
 
   `:activate` now deactivates the tenant's other active certificate itself
-  (`AlterneraProxy.SSL.Changes.ActivateTenantCertificateExclusively`), so this
+  (`Alternera.SSL.Changes.ActivateTenantCertificateExclusively`), so this
   pins: switching between two certificates never raises, and re-activating
   the already-active certificate is idempotent.
 
@@ -15,14 +15,14 @@ defmodule AlterneraProxy.SSL.TenantCertificateActivateTest do
   so the change's disk-materialization step takes its "nothing to write yet"
   skip path — no files land under `priv/ssl`.
   """
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
 
-  alias AlterneraProxy.SSL.TenantCertificate
+  alias Alternera.SSL.TenantCertificate
 
-  defp system, do: AlterneraProxy.SystemActor.new()
+  defp system, do: Alternera.SystemActor.new()
 
   setup do
-    tenant = AlterneraProxy.Fixtures.create_test_tenant()
+    tenant = Alternera.Fixtures.create_test_tenant()
 
     {:ok, cert_a} =
       TenantCertificate.create(

@@ -19,7 +19,7 @@
 #
 # Usage:
 #   LOAD_TEST_TENANT_ID=<id> \
-#     elixir --name lt_$$@127.0.0.1 --cookie alternera_proxy_secret \
+#     elixir --name lt_$$@127.0.0.1 --cookie alternera_secret \
 #     load_test/scenarios/09_mixed_mock_keepalive.exs \
 #     --mode byte_faithful [--requests 100]
 

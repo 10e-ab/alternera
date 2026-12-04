@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddTotalOverheadMax do
+defmodule Alternera.Repo.Migrations.AddTotalOverheadMax do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

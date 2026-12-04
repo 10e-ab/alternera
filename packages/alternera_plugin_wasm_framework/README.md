@@ -5,7 +5,7 @@ language: a WebAssembly runtime, the interface to a language's module,
 the step's settings, host calls and results, the memory limit, and a test
 kit. It holds no plugin. A language plugin is a package of its own that
 ships its interpreter as one `.wasm` file and delegates its callbacks to
-`AlterneraProxy.PluginWasmFramework.Language`.
+`Alternera.PluginWasmFramework.Language`.
 
 It builds on `alternera_plugin_sdk` and `alternera_plugin_editor` and calls
 nothing of the proxy.

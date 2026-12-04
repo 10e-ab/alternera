@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddResponseTimeMsToTests do
+defmodule Alternera.Repo.Migrations.AddResponseTimeMsToTests do
   use Ecto.Migration
 
   def change do

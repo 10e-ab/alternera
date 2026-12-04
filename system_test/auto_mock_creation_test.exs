@@ -1,15 +1,15 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
+defmodule Alternera.SystemTest.AutoMockCreationTest do
   @moduledoc """
   System tests for auto-mock creation, update, and delete via proxy headers.
 
-  Tests that the ALTERNERA-PROXY-TEST-CREATE, UPDATE, and DELETE headers
+  Tests that the ALTERNERA-TEST-CREATE, UPDATE, and DELETE headers
   trigger the correct auto-mock operations when requests pass through the proxy.
 
   Covers:
@@ -29,9 +29,9 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.SystemTestHelper
-  alias AlterneraProxy.Testing.Test
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.SystemTestHelper
+  alias Alternera.Testing.Test
 
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
 
@@ -123,7 +123,7 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
   defp wait_for_auto_mock, do: Process.sleep(2000)
 
   defp find_tests_by_condition_value(tenant_id, field, value) do
-    tests = Ash.read!(Test, actor: AlterneraProxy.SystemActor.new(), tenant: tenant_id)
+    tests = Ash.read!(Test, actor: Alternera.SystemActor.new(), tenant: tenant_id)
 
     Enum.filter(tests, fn test ->
       conditions = test.conditions || %{}
@@ -135,13 +135,13 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
   end
 
   defp find_tests_by_test_id_header(tenant_id, test_id) do
-    find_tests_by_condition_value(tenant_id, "ALTERNERA-PROXY-TEST-ID", test_id)
+    find_tests_by_condition_value(tenant_id, "ALTERNERA-TEST-ID", test_id)
   end
 
   # ── Auto-Create Tests ────────────────────────────────────────────────
 
   describe "auto-create mock via proxy headers" do
-    test "creates a mock when ALTERNERA-PROXY-TEST-CREATE=true header is sent", %{
+    test "creates a mock when ALTERNERA-TEST-CREATE=true header is sent", %{
       tenant: tenant
     } do
       test_id = "auto-create-#{System.unique_integer([:positive])}"
@@ -159,8 +159,8 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
         SystemTestHelper.make_proxy_request(
           to: url,
           headers: [
-            {"ALTERNERA-PROXY-TEST-ID", test_id},
-            {"ALTERNERA-PROXY-TEST-CREATE", "true"}
+            {"ALTERNERA-TEST-ID", test_id},
+            {"ALTERNERA-TEST-CREATE", "true"}
           ]
         )
 
@@ -177,7 +177,7 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
       assert mock.response_text_body =~ "created"
     end
 
-    test "creates a spy when ALTERNERA-PROXY-TEST-CREATE=spy header is sent", %{
+    test "creates a spy when ALTERNERA-TEST-CREATE=spy header is sent", %{
       tenant: tenant
     } do
       test_id = "auto-create-spy-#{System.unique_integer([:positive])}"
@@ -196,8 +196,8 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
       SystemTestHelper.make_proxy_request(
         to: url,
         headers: [
-          {"ALTERNERA-PROXY-TEST-ID", test_id},
-          {"ALTERNERA-PROXY-TEST-CREATE", "spy"}
+          {"ALTERNERA-TEST-ID", test_id},
+          {"ALTERNERA-TEST-CREATE", "spy"}
         ]
       )
 
@@ -239,8 +239,8 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
         method: :post,
         body: "test body",
         headers: [
-          {"ALTERNERA-PROXY-TEST-ID", test_id},
-          {"ALTERNERA-PROXY-TEST-CREATE", "true"}
+          {"ALTERNERA-TEST-ID", test_id},
+          {"ALTERNERA-TEST-CREATE", "true"}
         ]
       )
 
@@ -255,7 +255,7 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
       assert mock.labels["host"] != nil
     end
 
-    test "creates mock with custom labels from ALTERNERA-PROXY-TEST-LABELS header", %{
+    test "creates mock with custom labels from ALTERNERA-TEST-LABELS header", %{
       tenant: tenant
     } do
       test_id = "auto-create-custom-labels-#{System.unique_integer([:positive])}"
@@ -272,9 +272,9 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
       SystemTestHelper.make_proxy_request(
         to: url,
         headers: [
-          {"ALTERNERA-PROXY-TEST-ID", test_id},
-          {"ALTERNERA-PROXY-TEST-CREATE", "true"},
-          {"ALTERNERA-PROXY-TEST-LABELS", "env:staging,suite:smoke"}
+          {"ALTERNERA-TEST-ID", test_id},
+          {"ALTERNERA-TEST-CREATE", "true"},
+          {"ALTERNERA-TEST-LABELS", "env:staging,suite:smoke"}
         ]
       )
 
@@ -288,7 +288,7 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
       assert mock.labels["suite"] == "smoke"
     end
 
-    test "adds SEQ condition when ALTERNERA-PROXY-TEST-SEQ header is present", %{
+    test "adds SEQ condition when ALTERNERA-TEST-SEQ header is present", %{
       tenant: tenant
     } do
       test_id = "auto-create-seq-#{System.unique_integer([:positive])}"
@@ -305,9 +305,9 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
       SystemTestHelper.make_proxy_request(
         to: url,
         headers: [
-          {"ALTERNERA-PROXY-TEST-ID", test_id},
-          {"ALTERNERA-PROXY-TEST-CREATE", "true"},
-          {"ALTERNERA-PROXY-TEST-SEQ", "1"}
+          {"ALTERNERA-TEST-ID", test_id},
+          {"ALTERNERA-TEST-CREATE", "true"},
+          {"ALTERNERA-TEST-SEQ", "1"}
         ]
       )
 
@@ -321,7 +321,7 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
 
       assert Enum.any?(conditions, fn c ->
                c["type"] == "header" and
-                 c["field"] == "ALTERNERA-PROXY-TEST-SEQ" and
+                 c["field"] == "ALTERNERA-TEST-SEQ" and
                  c["value"] == "1"
              end)
     end
@@ -345,8 +345,8 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
       SystemTestHelper.make_proxy_request(
         to: url,
         headers: [
-          {"ALTERNERA-PROXY-TEST-ID", test_id},
-          {"ALTERNERA-PROXY-TEST-CREATE", "true"}
+          {"ALTERNERA-TEST-ID", test_id},
+          {"ALTERNERA-TEST-CREATE", "true"}
         ]
       )
 
@@ -365,7 +365,7 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
   # ── Mock + Spy Combined Creation Tests ────────────────────────────────
 
   describe "auto-create mock and spy via spy_url filter" do
-    test "creates both mock and spy when ALTERNERA-PROXY-TEST-CREATE=mock,spy with SPY-URL filter",
+    test "creates both mock and spy when ALTERNERA-TEST-CREATE=mock,spy with SPY-URL filter",
          %{tenant: tenant} do
       test_id = "auto-create-both-#{System.unique_integer([:positive])}"
 
@@ -395,9 +395,9 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
       SystemTestHelper.make_proxy_request(
         to: spy_url,
         headers: [
-          {"ALTERNERA-PROXY-TEST-ID", test_id},
-          {"ALTERNERA-PROXY-TEST-CREATE", "mock,spy"},
-          {"ALTERNERA-PROXY-TEST-SPY-URL", "/api/"}
+          {"ALTERNERA-TEST-ID", test_id},
+          {"ALTERNERA-TEST-CREATE", "mock,spy"},
+          {"ALTERNERA-TEST-SPY-URL", "/api/"}
         ]
       )
 
@@ -407,9 +407,9 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
       SystemTestHelper.make_proxy_request(
         to: mock_url,
         headers: [
-          {"ALTERNERA-PROXY-TEST-ID", test_id},
-          {"ALTERNERA-PROXY-TEST-CREATE", "mock,spy"},
-          {"ALTERNERA-PROXY-TEST-SPY-URL", "/api/"}
+          {"ALTERNERA-TEST-ID", test_id},
+          {"ALTERNERA-TEST-CREATE", "mock,spy"},
+          {"ALTERNERA-TEST-SPY-URL", "/api/"}
         ]
       )
 
@@ -449,9 +449,9 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
       SystemTestHelper.make_proxy_request(
         to: url,
         headers: [
-          {"ALTERNERA-PROXY-TEST-ID", test_id},
-          {"ALTERNERA-PROXY-TEST-CREATE", "mock,spy"},
-          {"ALTERNERA-PROXY-TEST-SPY-URL", "/api/"}
+          {"ALTERNERA-TEST-ID", test_id},
+          {"ALTERNERA-TEST-CREATE", "mock,spy"},
+          {"ALTERNERA-TEST-SPY-URL", "/api/"}
         ]
       )
 
@@ -476,9 +476,9 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
       SystemTestHelper.make_proxy_request(
         to: url2,
         headers: [
-          {"ALTERNERA-PROXY-TEST-ID", test_id},
-          {"ALTERNERA-PROXY-TEST-CREATE", "mock,spy"},
-          {"ALTERNERA-PROXY-TEST-SPY-URL", "/api/"}
+          {"ALTERNERA-TEST-ID", test_id},
+          {"ALTERNERA-TEST-CREATE", "mock,spy"},
+          {"ALTERNERA-TEST-SPY-URL", "/api/"}
         ]
       )
 
@@ -507,9 +507,9 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
       SystemTestHelper.make_proxy_request(
         to: url,
         headers: [
-          {"ALTERNERA-PROXY-TEST-ID", test_id},
-          {"ALTERNERA-PROXY-TEST-CREATE", "true"},
-          {"ALTERNERA-PROXY-TEST-CREATE-EXCLUDE-URL", "health"}
+          {"ALTERNERA-TEST-ID", test_id},
+          {"ALTERNERA-TEST-CREATE", "true"},
+          {"ALTERNERA-TEST-CREATE-EXCLUDE-URL", "health"}
         ]
       )
 
@@ -534,9 +534,9 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
       SystemTestHelper.make_proxy_request(
         to: url,
         headers: [
-          {"ALTERNERA-PROXY-TEST-ID", test_id},
-          {"ALTERNERA-PROXY-TEST-CREATE", "true"},
-          {"ALTERNERA-PROXY-TEST-CREATE-INCLUDE-URL", "/api/users"}
+          {"ALTERNERA-TEST-ID", test_id},
+          {"ALTERNERA-TEST-CREATE", "true"},
+          {"ALTERNERA-TEST-CREATE-INCLUDE-URL", "/api/users"}
         ]
       )
 
@@ -550,7 +550,7 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
   # ── Auto-Delete Tests ────────────────────────────────────────────────
 
   describe "auto-delete via proxy headers" do
-    test "deletes mocks matching the test ID when ALTERNERA-PROXY-TEST-DELETE header is sent", %{
+    test "deletes mocks matching the test ID when ALTERNERA-TEST-DELETE header is sent", %{
       tenant: tenant
     } do
       test_id = "auto-delete-#{System.unique_integer([:positive])}"
@@ -568,8 +568,8 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
       SystemTestHelper.make_proxy_request(
         to: url,
         headers: [
-          {"ALTERNERA-PROXY-TEST-ID", test_id},
-          {"ALTERNERA-PROXY-TEST-CREATE", "true"}
+          {"ALTERNERA-TEST-ID", test_id},
+          {"ALTERNERA-TEST-CREATE", "true"}
         ]
       )
 
@@ -592,8 +592,8 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
       SystemTestHelper.make_proxy_request(
         to: delete_url,
         headers: [
-          {"ALTERNERA-PROXY-TEST-ID", test_id},
-          {"ALTERNERA-PROXY-TEST-DELETE", "true"}
+          {"ALTERNERA-TEST-ID", test_id},
+          {"ALTERNERA-TEST-DELETE", "true"}
         ]
       )
 
@@ -608,7 +608,7 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
   # ── Auto-Update Tests ───────────────────────────────────────────────
 
   describe "auto-update via proxy headers" do
-    test "updates mock response data when ALTERNERA-PROXY-TEST-UPDATE header is sent", %{
+    test "updates mock response data when ALTERNERA-TEST-UPDATE header is sent", %{
       tenant: tenant
     } do
       test_id = "auto-update-#{System.unique_integer([:positive])}"
@@ -628,8 +628,8 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
       SystemTestHelper.make_proxy_request(
         to: url,
         headers: [
-          {"ALTERNERA-PROXY-TEST-ID", test_id},
-          {"ALTERNERA-PROXY-TEST-CREATE", "true"}
+          {"ALTERNERA-TEST-ID", test_id},
+          {"ALTERNERA-TEST-CREATE", "true"}
         ]
       )
 
@@ -656,8 +656,8 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
       SystemTestHelper.make_proxy_request(
         to: url2,
         headers: [
-          {"ALTERNERA-PROXY-TEST-ID", test_id},
-          {"ALTERNERA-PROXY-TEST-UPDATE", "true"}
+          {"ALTERNERA-TEST-ID", test_id},
+          {"ALTERNERA-TEST-UPDATE", "true"}
         ]
       )
 
@@ -691,8 +691,8 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
       SystemTestHelper.make_proxy_request(
         to: url,
         headers: [
-          {"ALTERNERA-PROXY-TEST-ID", test_id},
-          {"ALTERNERA-PROXY-TEST-CREATE", "true"}
+          {"ALTERNERA-TEST-ID", test_id},
+          {"ALTERNERA-TEST-CREATE", "true"}
         ]
       )
 
@@ -714,8 +714,8 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
       SystemTestHelper.make_proxy_request(
         to: url2,
         headers: [
-          {"ALTERNERA-PROXY-TEST-ID", test_id},
-          {"ALTERNERA-PROXY-TEST-CREATE", "true"}
+          {"ALTERNERA-TEST-ID", test_id},
+          {"ALTERNERA-TEST-CREATE", "true"}
         ]
       )
 
@@ -760,8 +760,8 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
         SystemTestHelper.make_proxy_request(
           to: url,
           headers: [
-            {"ALTERNERA-PROXY-TEST-ID", test_id},
-            {"ALTERNERA-PROXY-TEST-CREATE", "true"}
+            {"ALTERNERA-TEST-ID", test_id},
+            {"ALTERNERA-TEST-CREATE", "true"}
           ]
         )
 
@@ -793,8 +793,8 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
       SystemTestHelper.make_proxy_request(
         to: url,
         headers: [
-          {"ALTERNERA-PROXY-TEST-ID", test_id},
-          {"ALTERNERA-PROXY-TEST-CREATE", "true"}
+          {"ALTERNERA-TEST-ID", test_id},
+          {"ALTERNERA-TEST-CREATE", "true"}
         ]
       )
 
@@ -823,8 +823,8 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
       SystemTestHelper.make_proxy_request(
         to: url2,
         headers: [
-          {"ALTERNERA-PROXY-TEST-ID", test_id},
-          {"ALTERNERA-PROXY-TEST-UPDATE", "true"}
+          {"ALTERNERA-TEST-ID", test_id},
+          {"ALTERNERA-TEST-UPDATE", "true"}
         ]
       )
 
@@ -854,8 +854,8 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
       SystemTestHelper.make_proxy_request(
         to: url,
         headers: [
-          {"ALTERNERA-PROXY-TEST-ID", test_id},
-          {"ALTERNERA-PROXY-TEST-CREATE", "true"}
+          {"ALTERNERA-TEST-ID", test_id},
+          {"ALTERNERA-TEST-CREATE", "true"}
         ]
       )
 
@@ -880,8 +880,8 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationTest do
       SystemTestHelper.make_proxy_request(
         to: url2,
         headers: [
-          {"ALTERNERA-PROXY-TEST-ID", test_id},
-          {"ALTERNERA-PROXY-TEST-DELETE", "true"}
+          {"ALTERNERA-TEST-ID", test_id},
+          {"ALTERNERA-TEST-DELETE", "true"}
         ]
       )
 

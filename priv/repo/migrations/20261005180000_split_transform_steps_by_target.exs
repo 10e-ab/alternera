@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.SplitTransformStepsByTarget do
+defmodule Alternera.Repo.Migrations.SplitTransformStepsByTarget do
   @moduledoc """
   Replaces the Request Transform and Response Transform plugins, split by
   direction, with Rewrite and Transform, split by what they change. Every

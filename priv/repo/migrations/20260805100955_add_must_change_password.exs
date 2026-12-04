@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddMustChangePassword do
+defmodule Alternera.Repo.Migrations.AddMustChangePassword do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

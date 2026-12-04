@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.CompilationSemanticsVersion do
+defmodule Alternera.Repo.Migrations.CompilationSemanticsVersion do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

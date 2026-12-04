@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.ResourcesPipelineTest do
+defmodule Alternera.SystemTest.ResourcesPipelineTest do
   @moduledoc """
   Resource lookups through the live proxy (spec 069, T053; quickstart steps
   10–12), at each door and evaluation mode over HTTP/1.1:
@@ -27,15 +27,15 @@ defmodule AlterneraProxy.SystemTest.ResourcesPipelineTest do
   Run with: ./system_test/run_system_test.sh system_test/resources_pipeline_test.exs
   """
 
-  alias AlterneraProxy.SystemTest.PipelineMatrix
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.PipelineMatrix
+  alias Alternera.SystemTest.SystemTestHelper
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1])
 
-  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias AlterneraProxy.SystemTest.ProxyProbe
+  alias Alternera.SystemTest.PipelineScenarioHelper, as: H
+  alias Alternera.SystemTest.ProxyProbe
 
   @moduletag :system_test
 

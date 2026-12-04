@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.PluginWasmFramework.TestModuleLanguage.Editor do
+defmodule Alternera.PluginWasmFramework.TestModuleLanguage.Editor do
   @moduledoc """
   The test step-module language's editor: the framework's
   `PluginWasmFramework.StepEditor` over `TestModuleLanguage.language/0`,
@@ -6,8 +6,8 @@ defmodule AlterneraProxy.PluginWasmFramework.TestModuleLanguage.Editor do
   """
   use Phoenix.LiveComponent
 
-  alias AlterneraProxy.PluginWasmFramework.StepEditor
-  alias AlterneraProxy.PluginWasmFramework.TestModuleLanguage
+  alias Alternera.PluginWasmFramework.StepEditor
+  alias Alternera.PluginWasmFramework.TestModuleLanguage
 
   @impl true
   def mount(socket), do: {:ok, StepEditor.mount(TestModuleLanguage.language(), socket)}

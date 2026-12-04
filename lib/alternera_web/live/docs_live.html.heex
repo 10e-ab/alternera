@@ -1,0 +1,204 @@
+<Layouts.app
+  flash={@flash}
+  active_section={:docs}
+  current_scope={@current_scope}
+  current_user={@current_user}
+  user_tenants={@user_tenants}
+  default_tenant_id={@default_tenant_id}
+  static_changed?={@static_changed?}
+  current_uri={@current_uri}
+  persistent_notifications={@persistent_notifications}
+>
+  <%!-- Makeup token colours for both themes; scoped under .highlight by UserDocs. --%>
+  <style>
+    <%= Phoenix.HTML.raw(AlterneraWeb.UserDocs.stylesheet()) %>
+  </style>
+
+  <%!-- Centred at 108rem: the page list, the article and "On this page" sit
+       together, with the article about 75rem wide, instead of the right-hand
+       list drifting to the far edge of a wide screen. Each is a card, in the
+       same style as the monitor's panels.
+
+       From lg up the three are pinned 5rem from the top (the 3.5rem navbar
+       plus main's 1.5rem padding) and each scrolls inside its own card, so
+       the article keeps the same gap under the navbar as the lists instead
+       of sliding beneath it. 6.5rem is that 5rem plus main's bottom padding.
+       The article takes focus (tabindex) so the keyboard can scroll it. --%>
+  <div
+    id="docs"
+    class="w-full max-w-[108rem] mx-auto flex flex-col gap-6 lg:flex-row lg:items-start"
+  >
+    <%!-- Search and section navigation --%>
+    <nav
+      id="docs-nav"
+      aria-label="Documentation pages"
+      class="alternera-card w-full shrink-0 lg:w-80 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6.5rem)] lg:overflow-y-auto p-3"
+    >
+      <%!-- The search stays at the top of the list while it scrolls: sticky
+           inside the nav's own scroll box, pulled out over the nav's p-3 so
+           its card-coloured background hides the rows passing beneath. --%>
+      <form
+        id="docs-search-form"
+        phx-change="search"
+        phx-submit="open_first"
+        class="sticky -top-3 z-10 -mx-3 -mt-3 mb-1 p-3 bg-white dark:bg-gray-800"
+        data-palette-exclude
+      >
+        <label for="docs-search" class="sr-only">Search the docs</label>
+        <input
+          id="docs-search"
+          type="search"
+          name="q"
+          value={@query}
+          placeholder="Search the docs…"
+          autocomplete="off"
+          phx-debounce="150"
+          class="alternera-input-sm w-full"
+        />
+      </form>
+
+      <%= if @results do %>
+        <div id="docs-search-results" class="mb-5" data-palette-section="Search results">
+          <h2 class="px-2 mb-1 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+            Results
+          </h2>
+          <p
+            :if={@results == []}
+            id="docs-search-empty"
+            class="px-2 py-1 text-sm text-gray-500 dark:text-gray-400"
+          >
+            Nothing matches “{@query}”.
+          </p>
+          <ul class="space-y-0.5">
+            <li :for={result <- @results}>
+              <.link
+                navigate={AlterneraWeb.DocsLive.result_path(result)}
+                class="block px-2 py-1.5 rounded-md text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700"
+              >
+                <span class="font-medium text-gray-900 dark:text-white">{result.title}</span>
+                <span :if={result.heading} class="text-gray-500 dark:text-gray-400">
+                  › {result.heading}
+                </span>
+                <span :if={result.pro?} class="docs-pro-badge">Pro</span>
+                <span class="block text-xs text-gray-500 dark:text-gray-400 truncate">
+                  {result.snippet}
+                </span>
+              </.link>
+            </li>
+          </ul>
+        </div>
+      <% end %>
+
+      <%!-- In the command palette each page sits under its guide section,
+           which tells the two Tenant settings pages apart. --%>
+      <%= for {section, pages} <- @sections do %>
+        <div class="mb-5 last:mb-0" data-palette-section={"Guide: #{section}"}>
+          <h2 class="px-2 mb-1 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+            {section}
+          </h2>
+          <ul class="space-y-0.5">
+            <li :for={page <- pages}>
+              <.link
+                navigate={~p"/docs/#{page.slug}"}
+                id={"docs-nav-#{page.slug}"}
+                aria-current={if(@page && @page.slug == page.slug, do: "page", else: false)}
+                class={[
+                  "block px-2 py-1.5 rounded-md text-sm",
+                  @page && @page.slug == page.slug &&
+                    "alternera-pill-blue font-medium",
+                  !(@page && @page.slug == page.slug) &&
+                    "text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
+                ]}
+              >
+                {page.title}
+              </.link>
+            </li>
+          </ul>
+        </div>
+      <% end %>
+    </nav>
+
+    <%!-- Page --%>
+    <article
+      id="docs-page"
+      tabindex="0"
+      class="alternera-card min-w-0 flex-1 lg:sticky lg:top-20 lg:h-[calc(100dvh-6.5rem)] lg:overflow-y-auto focus:outline-none px-6 py-5 sm:px-8 sm:py-6"
+    >
+      <%= if @page do %>
+        <h1 class="text-2xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
+          {@page.title}
+          <span
+            :if={@page.licensed}
+            id="docs-pro-badge"
+            class="docs-pro-badge"
+            title={"Part of the #{@page.licensed} feature; see the licensed features reference"}
+          >
+            Pro
+          </span>
+        </h1>
+        <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">{@page.summary}</p>
+        <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+          <span :if={@page.generated} id="docs-generated">Generated from the code of this build.</span>
+          <span :if={!@page.generated} id="docs-verified">
+            Verified against release {@page.verified}<span :if={@page.verified != @app_version}> (this build is {@app_version})</span>.
+          </span>
+        </p>
+        <.callout :if={!@feature_enabled} id="docs-not-enabled" kind={:warning} class="mt-3">
+          Not enabled on this installation. The feature this page describes is
+          gated by licensing; see <.link
+            navigate={~p"/docs/reference-licensing"}
+            class="underline text-blue-600 dark:text-blue-400"
+          >licensed features</.link>.
+        </.callout>
+        <%!-- Pre-rendered, trusted HTML from UserDocs, with the app links
+             resolved for this reader (DocsLive.resolve_app_links/3). No
+             phx-no-curly-interpolation: that attribute makes `{` literal, and
+             the formatter rewrites <%= %> to `{...}` here, which would then
+             print the expression as text. The command palette leaves its
+             links out: the prose repeats the same words for different
+             pages, and the guide's pages and this page's headings are
+             listed from the navs beside it. --%>
+        <div
+          id="docs-content"
+          class="docs-prose mt-6"
+          data-palette-exclude
+          phx-hook="DocsHash"
+          data-docs-js={~p"/assets/js/docs/docs.js"}
+        >
+          {Phoenix.HTML.raw(@page_html)}
+        </div>
+      <% else %>
+        <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Docs</h1>
+        <p id="docs-empty" class="mt-1 text-sm text-gray-600 dark:text-gray-300">
+          This build carries no documentation pages.
+        </p>
+      <% end %>
+    </article>
+
+    <%!-- Headings on this page --%>
+    <nav
+      :if={@page && @toc != []}
+      id="docs-toc"
+      aria-label="On this page"
+      data-palette-section="On this page"
+      class="alternera-card hidden xl:block w-80 shrink-0 sticky top-20 max-h-[calc(100dvh-6.5rem)] overflow-y-auto p-3"
+    >
+      <h2 class="px-2 mb-1 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+        On this page
+      </h2>
+      <ul class="space-y-0.5 text-sm">
+        <li :for={{level, id, text, _pro} <- @toc}>
+          <a
+            href={"##{id}"}
+            class={[
+              "block py-1 rounded-md text-gray-600 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-white dark:hover:bg-gray-700",
+              if(level == 3, do: "pl-6 pr-2", else: "px-2")
+            ]}
+          >
+            {text}
+          </a>
+        </li>
+      </ul>
+    </nav>
+  </div>
+</Layouts.app>

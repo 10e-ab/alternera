@@ -1,7 +1,7 @@
-defmodule AlterneraProxy.PluginWasmFramework.UsesTest do
+defmodule Alternera.PluginWasmFramework.UsesTest do
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.PluginWasmFramework.Uses
+  alias Alternera.PluginWasmFramework.Uses
 
   @declared ~s({"stores": {"sessions": ["get", "put"]}, "pipelines": ["enrich"],
                 "variables": ["region"], "secrets": ["api_key"]})

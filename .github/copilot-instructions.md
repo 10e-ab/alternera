@@ -12,7 +12,7 @@ This is an Elixir Phoenix web application that acts as an HTTP/HTTPS proxy with 
 - Use `mix ash.codegen` for database migrations, never `mix ecto.gen.migration`
 - Always log errors with `Logger.error/1` — never silently swallow errors
 - Use LiveView streams for collections, never plain lists
-- For high-frequency LiveView updates, use `AlterneraProxy.StreamBuffer`
+- For high-frequency LiveView updates, use `Alternera.StreamBuffer`
 - Phoenix 1.8: templates always start with `<Layouts.app flash={@flash} ...>`
 - Avoid LiveComponents unless strictly necessary
 - Keep commit messages short and descriptive
@@ -23,7 +23,7 @@ This is an Elixir Phoenix web application that acts as an HTTP/HTTPS proxy with 
 - Load tests: `./load_test/run_load_test.sh`
 
 ## Project structure
-- `lib/alternera_proxy/proxy/` — Core proxy server, HTTP/2 handler, connection pools
-- `lib/alternera_proxy_web/live/` — Phoenix LiveView modules
-- `lib/alternera_proxy/routing_rules/` — Ash resources for routing rules
-- `lib/alternera_proxy/testing/` — Test execution engine
+- `lib/alternera/proxy/` — Core proxy server, HTTP/2 handler, connection pools
+- `lib/alternera_web/live/` — Phoenix LiveView modules
+- `lib/alternera/routing_rules/` — Ash resources for routing rules
+- `lib/alternera/testing/` — Test execution engine

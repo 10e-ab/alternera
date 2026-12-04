@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.PipelineFailTest do
+defmodule Alternera.SystemTest.PipelineFailTest do
   @moduledoc """
   The Fail plugin through the live proxy (spec 047, T052: FR-014), in every
   door × evaluation mode × HTTP/1.1, h2c and HTTP/2:
@@ -27,14 +27,14 @@ defmodule AlterneraProxy.SystemTest.PipelineFailTest do
   Run with: ./system_test/run_system_test.sh system_test/pipeline_fail_test.exs
   """
 
-  alias AlterneraProxy.SystemTest.PipelineMatrix
+  alias Alternera.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1, :h2c, :http2])
 
-  alias AlterneraProxy.SystemTest.PipelineClient
-  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
+  alias Alternera.SystemTest.PipelineClient
+  alias Alternera.SystemTest.PipelineScenarioHelper, as: H
 
   @moduletag :system_test
 

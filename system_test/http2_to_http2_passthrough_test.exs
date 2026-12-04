@@ -1,6 +1,6 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Load protocol helpers
 Code.require_file("system_test/support/protocol_request_helper.ex")
@@ -9,7 +9,7 @@ Code.require_file("system_test/support/protocol_assertion.ex")
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.HTTP2ToHTTP2PassthroughTest do
+defmodule Alternera.SystemTest.HTTP2ToHTTP2PassthroughTest do
   @moduledoc """
   System tests for pure HTTP/2 end-to-end path (h2c → h2c).
 
@@ -39,8 +39,8 @@ defmodule AlterneraProxy.SystemTest.HTTP2ToHTTP2PassthroughTest do
   # this module's tests speak h2c to the proxy, so they are ip-auth-only.
   @moduletag :requires_ip_auth
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.{ProtocolAssertion, ProtocolRequestHelper, SystemTestHelper}
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.{ProtocolAssertion, ProtocolRequestHelper, SystemTestHelper}
   # Test timeout
   @test_timeout 30_000
 

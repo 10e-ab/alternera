@@ -33,10 +33,10 @@ test("a registration without a token function is refused and logged", (t) => {
 });
 
 test("reads the page's registry by default", () => {
-  globalThis.AlterneraProxyEditorModes = { lua54: { parser: lua } };
+  globalThis.AlterneraEditorModes = { lua54: { parser: lua } };
   try {
     assert.equal(registeredMode("lua54").parser, lua);
   } finally {
-    delete globalThis.AlterneraProxyEditorModes;
+    delete globalThis.AlterneraEditorModes;
   }
 });

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.ConnectFailedInnerHandshakeTest do
+defmodule Alternera.Integration.ConnectFailedInnerHandshakeTest do
   @moduledoc """
   A `CONNECT` on the plain leg whose inner TLS handshake fails is closed
   (TLS-7 in `docs/PROXY_SECURITY_REVIEW.md`).
@@ -15,12 +15,12 @@ defmodule AlterneraProxy.Integration.ConnectFailedInnerHandshakeTest do
 
   # async: false — the leaf is minted by the node-wide certificate manager,
   # which reads the tenant's CA through the shared sandbox connection.
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  import AlterneraProxy.TestHelpers, only: [create_tenant: 0]
+  import Alternera.TestHelpers, only: [create_tenant: 0]
 
-  alias AlterneraProxy.Proxy.Connect
-  alias AlterneraProxy.SSL.TenantCaProvisioner
+  alias Alternera.Proxy.Connect
+  alias Alternera.SSL.TenantCaProvisioner
 
   @moduletag :integration
   @moduletag :use_traffic_repo
@@ -109,7 +109,7 @@ defmodule AlterneraProxy.Integration.ConnectFailedInnerHandshakeTest do
     }
 
     handler =
-      AlterneraProxy.TestHelpers.spawn_link_in_tree(fn ->
+      Alternera.TestHelpers.spawn_link_in_tree(fn ->
         receive do
           :go -> Connect.handle_connect_request(server, request_data, 0)
         end

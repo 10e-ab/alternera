@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddQueryParamsToWebsocketSessions do
+defmodule Alternera.Repo.Migrations.AddQueryParamsToWebsocketSessions do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

@@ -24,7 +24,7 @@ TEST_IP_RELAY_SYSTEM="127.0.0.98" # Companion relay tls+ip mode - System Test te
 TEST_IP_UNAUTHORIZED="127.0.0.99"  # Unauthorized IP (no tenant mapped)
 TEST_IPS=("$TEST_IP_LEGACY" "$TEST_IP_SYSTEM_1" "$TEST_IP_LOAD_TEST" "$TEST_IP_SYSTEM_2" "$TEST_IP_RELAY_CUSTOMER" "$TEST_IP_RELAY_SYSTEM" "$TEST_IP_UNAUTHORIZED")
 
-echo -e "${GREEN}AlterneraProxy Integration Test Network Setup${NC}"
+echo -e "${GREEN}Alternera Integration Test Network Setup${NC}"
 echo "=========================================="
 echo ""
 

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.IntrospectionIssuers do
+defmodule Alternera.Repo.Migrations.IntrospectionIssuers do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

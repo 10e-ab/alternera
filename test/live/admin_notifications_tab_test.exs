@@ -1,12 +1,12 @@
-defmodule AlterneraProxyWeb.AdminNotificationsTabTest do
+defmodule AlterneraWeb.AdminNotificationsTabTest do
   @moduledoc """
   Coverage for the Admin Panel's installation notifications tab
   (`Notification` rows with `tenant_id: nil`, e.g. secure-ingress endpoint
   certificate expiry), reached at `/admin?admin_tab=notifications`.
 
-  The authorization boundary is `AlterneraProxyWeb.AdminLive.mount/3`, shared
+  The authorization boundary is `AlterneraWeb.AdminLive.mount/3`, shared
   with every other admin tab, so its refusals are covered once in
-  `AlterneraProxyWeb.AdminLiveTest`. Two things are worth pinning here beyond
+  `AlterneraWeb.AdminLiveTest`. Two things are worth pinning here beyond
   "the tab renders":
 
     * the `admin_tab` round trip: the tab must be reachable by deep link and
@@ -17,20 +17,20 @@ defmodule AlterneraProxyWeb.AdminNotificationsTabTest do
       be reachable by a forged event carrying its id.
   """
 
-  use AlterneraProxyWeb.ConnCase, async: true
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
-  import AlterneraProxy.TestHelpers
+  import Alternera.TestHelpers
 
   require Ash.Query
 
-  alias AlterneraProxy.Accounts.Notification
-  alias AlterneraProxy.Monitoring.SystemNotifications
+  alias Alternera.Accounts.Notification
+  alias Alternera.Monitoring.SystemNotifications
 
   @path "/admin?admin_tab=notifications"
   @tab_button "#admin-nav-notifications"
 
-  defp system, do: AlterneraProxy.SystemActor.new()
+  defp system, do: Alternera.SystemActor.new()
 
   defp create_notification(overrides) do
     attrs =

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddProxyUserGroups do
+defmodule Alternera.Repo.Migrations.AddProxyUserGroups do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

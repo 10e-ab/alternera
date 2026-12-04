@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.RemoveMethodFromTests do
+defmodule Alternera.Repo.Migrations.RemoveMethodFromTests do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

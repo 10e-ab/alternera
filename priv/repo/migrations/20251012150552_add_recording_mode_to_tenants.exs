@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddRecordingModeToTenants do
+defmodule Alternera.Repo.Migrations.AddRecordingModeToTenants do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

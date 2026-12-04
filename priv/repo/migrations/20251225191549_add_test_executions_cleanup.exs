@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddTestExecutionsCleanup do
+defmodule Alternera.Repo.Migrations.AddTestExecutionsCleanup do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Mcp.PipelineExploreToolsTest do
+defmodule Alternera.Mcp.PipelineExploreToolsTest do
   @moduledoc """
   `grep_pipelines` and `find_pipeline_references`
   (`Mcp.PipelineExploreTools`). Each question the assistant eval's
@@ -7,18 +7,18 @@ defmodule AlterneraProxy.Mcp.PipelineExploreToolsTest do
   a right answer gives: the tools are checked, and so is the eval's
   answer key, against the finders the save uses.
   """
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
 
-  alias AlterneraProxy.AssistantEval
-  alias AlterneraProxy.AssistantEval.ExploreFixture
-  alias AlterneraProxy.ExportImport.PipelineText
-  alias AlterneraProxy.Mcp.PipelineExploreTools
-  alias AlterneraProxy.Mcp.PipelinesTools
-  alias AlterneraProxy.Pipelines.Explore.Grep
-  alias AlterneraProxy.Pipelines.Flow
-  alias AlterneraProxy.TestHelpers
-  alias AlterneraProxy.Testing.PipelineTest
-  alias AlterneraProxy.Testing.PipelineTests
+  alias Alternera.AssistantEval
+  alias Alternera.AssistantEval.ExploreFixture
+  alias Alternera.ExportImport.PipelineText
+  alias Alternera.Mcp.PipelineExploreTools
+  alias Alternera.Mcp.PipelinesTools
+  alias Alternera.Pipelines.Explore.Grep
+  alias Alternera.Pipelines.Flow
+  alias Alternera.TestHelpers
+  alias Alternera.Testing.PipelineTest
+  alias Alternera.Testing.PipelineTests
 
   setup do
     tenant = TestHelpers.create_tenant()

@@ -1,7 +1,7 @@
-defmodule AlterneraProxy.Repo.Migrations.DisableMocksWithInterimStatus do
+defmodule Alternera.Repo.Migrations.DisableMocksWithInterimStatus do
   @moduledoc """
   Disables every enabled mock whose `status_code` is outside 200..599, the
-  range `AlterneraProxy.Testing.Validations.StatusCode` now holds a mock to.
+  range `Alternera.Testing.Validations.StatusCode` now holds a mock to.
 
   Such a mock was served as if its status were final: a 1xx (typically a
   recorded WebSocket handshake's 101) left the client waiting for a response

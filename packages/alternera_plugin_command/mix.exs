@@ -20,7 +20,7 @@ defmodule AlterneraPluginCommand.MixProject do
   # pipeline calls them.
   def application do
     [
-      mod: {AlterneraProxy.Plugins.Command.Application, []},
+      mod: {Alternera.Plugins.Command.Application, []},
       extra_applications: [:logger]
     ]
   end

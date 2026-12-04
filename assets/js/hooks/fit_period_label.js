@@ -1,6 +1,6 @@
 // A Range select naming an earlier window as fully as it has room for. The
 // server sends every way to name it, longest first, on the option
-// (`data-labels`, see `AlterneraProxyWeb.Periods.labels/3`) — "Week 40 · 28 Sep –
+// (`data-labels`, see `AlterneraWeb.Periods.labels/3`) — "Week 40 · 28 Sep –
 // 4 Oct", then "28 Sep – 4 Oct" — and this shows the longest that fits, again
 // whenever the window is resized. Which one fits depends on the screen.
 //

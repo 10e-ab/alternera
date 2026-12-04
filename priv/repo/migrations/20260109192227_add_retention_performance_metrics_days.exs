@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddRetentionPerformanceMetricsDays do
+defmodule Alternera.Repo.Migrations.AddRetentionPerformanceMetricsDays do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

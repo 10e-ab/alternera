@@ -1,5 +1,5 @@
-AlterneraProxy.Resource.Test.start_database!(AlterneraProxy.Resources.Finance)
+Alternera.Resource.Test.start_database!(Alternera.Resources.Finance)
 
-AlterneraProxy.Resource.UI.Test.start!()
+Alternera.Resource.UI.Test.start!()
 
 ExUnit.start()

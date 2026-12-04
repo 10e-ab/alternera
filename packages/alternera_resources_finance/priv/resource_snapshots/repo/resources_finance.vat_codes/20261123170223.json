@@ -127,7 +127,7 @@
     "global": false,
     "strategy": "attribute"
   },
-  "repo": "Elixir.AlterneraProxy.Resource.Repo",
+  "repo": "Elixir.Alternera.Resource.Repo",
   "schema": "resources_finance",
   "table": "vat_codes",
   "temporal": null

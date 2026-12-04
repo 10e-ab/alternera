@@ -1,6 +1,6 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Load HTTP/2 client and mock server for HTTP/2 tests
 Code.require_file("system_test/support/http2_client.ex")
@@ -9,7 +9,7 @@ Code.require_file("system_test/support/http2_mock_server.ex")
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.BodyStorageThresholdTest do
+defmodule Alternera.SystemTest.BodyStorageThresholdTest do
   @moduledoc """
   System tests for body storage threshold behavior.
 
@@ -27,7 +27,7 @@ defmodule AlterneraProxy.SystemTest.BodyStorageThresholdTest do
 
   use ExUnit.Case, async: false
 
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.SystemTestHelper
 
   require Logger
 
@@ -433,8 +433,8 @@ defmodule AlterneraProxy.SystemTest.BodyStorageThresholdTest do
     @describetag :http2
     @describetag timeout: 120_000
 
-    alias AlterneraProxy.SystemTest.Http2Client
-    alias AlterneraProxy.SystemTest.Http2MockServer
+    alias Alternera.SystemTest.Http2Client
+    alias Alternera.SystemTest.Http2MockServer
 
     setup %{tenant: tenant} do
       # Enable HTTP/2 for both inbound (client->proxy) and outbound (proxy->upstream) connections
@@ -500,7 +500,7 @@ defmodule AlterneraProxy.SystemTest.BodyStorageThresholdTest do
              returns true (line 469-471), bypassing tenant domain settings.
 
              Fix: Pass request_host and save_large_payload_domains from H2StreamWriter state
-             to StreamingBodyCollector.start_collection/2 at lib/alternera_proxy/proxy/h2_stream_writer.ex:537
+             to StreamingBodyCollector.start_collection/2 at lib/alternera/proxy/h2_stream_writer.ex:537
              """
 
       assert exchange.response_is_truncated == true,
@@ -571,8 +571,8 @@ defmodule AlterneraProxy.SystemTest.BodyStorageThresholdTest do
     @describetag :http2
     @describetag timeout: 120_000
 
-    alias AlterneraProxy.SystemTest.Http2Client
-    alias AlterneraProxy.SystemTest.Http2MockServer
+    alias Alternera.SystemTest.Http2Client
+    alias Alternera.SystemTest.Http2MockServer
 
     setup %{tenant: tenant} do
       {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :http2)

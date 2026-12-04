@@ -1,17 +1,17 @@
-defmodule AlterneraProxy.Plugins.Lua54ApiTest do
+defmodule Alternera.Plugins.Lua54ApiTest do
   @moduledoc """
   What the Lua 5.4 API promises beyond the framework's language contract
   (`docs/lua54.md`): cases as data, one runner. Each case is a source,
   where it runs and what the step must answer. How close the API is to
   Script's is measured by the Script conformance list in the proxy's
-  tests (`test/alternera_proxy/plugins/lua54_conformance_test.exs`).
+  tests (`test/alternera/plugins/lua54_conformance_test.exs`).
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugin.Test, as: PluginTest
-  alias AlterneraProxy.Plugins.Lua54
-  alias AlterneraProxy.PluginWasmFramework.Language
+  alias Alternera.Plugin.Location
+  alias Alternera.Plugin.Test, as: PluginTest
+  alias Alternera.Plugins.Lua54
+  alias Alternera.PluginWasmFramework.Language
 
   @tenant "lua54-api-test"
   @got %{"in" => "vars", "name" => "got"}

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Proxy.SecureIngress.SessionTicketsOtpShapeTest do
+defmodule Alternera.Proxy.SecureIngress.SessionTicketsOtpShapeTest do
   @moduledoc """
   Pins the undocumented OTP `ssl` internals that
   `SecureIngress.SessionTickets` replicates (`tls_socket:upgrade(server, …)`
@@ -16,7 +16,7 @@ defmodule AlterneraProxy.Proxy.SecureIngress.SessionTicketsOtpShapeTest do
 
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Test.MtlsFixtures
+  alias Alternera.Test.MtlsFixtures
 
   test ":ssl_config.handle_options/4 returns the config 9-tuple the handshake destructures" do
     {:ok, listen} = :gen_tcp.listen(0, [:binary, active: false])

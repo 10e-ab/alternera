@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Mcp.TestRefactorToolsTest do
+defmodule Alternera.Mcp.TestRefactorToolsTest do
   @moduledoc """
   The tools over every mock and spy at once: `grep_tests`,
   `find_test_references`, `lint_tests` (`Mcp.TestExploreTools`), the change
@@ -6,18 +6,18 @@ defmodule AlterneraProxy.Mcp.TestRefactorToolsTest do
   `replay_test_changes`, `save_test_changes`, `Mcp.TestRefactorTools`) and
   `list_tests`' short rows.
   """
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
 
-  alias AlterneraProxy.ListFixtures
-  alias AlterneraProxy.Mcp.TestExploreTools
-  alias AlterneraProxy.Mcp.TestingTools
-  alias AlterneraProxy.Mcp.TestRefactorTools
-  alias AlterneraProxy.TestHelpers
-  alias AlterneraProxy.Testing.Test
+  alias Alternera.ListFixtures
+  alias Alternera.Mcp.TestExploreTools
+  alias Alternera.Mcp.TestingTools
+  alias Alternera.Mcp.TestRefactorTools
+  alias Alternera.TestHelpers
+  alias Alternera.Testing.Test
 
   setup do
     tenant = TestHelpers.create_tenant(%{mask_headers: ["authorization"]})
-    AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+    Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
     %{tenant: tenant, actor: TestHelpers.member_with_key(tenant, :tenant_admin)}
   end
 

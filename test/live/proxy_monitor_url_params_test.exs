@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.ProxyMonitorUrlParamsTest do
+defmodule AlterneraWeb.ProxyMonitorUrlParamsTest do
   @moduledoc """
   Tests that filter parameters are preserved in the URL and restored on:
   - Page reload (handle_params with URL params)
@@ -8,9 +8,9 @@ defmodule AlterneraProxyWeb.ProxyMonitorUrlParamsTest do
   The key thing being tested: component assigns (not just HTML) reflect URL params.
   """
 
-  use AlterneraProxyWeb.ConnCase, async: true
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
-  import AlterneraProxy.TestHelpers
+  import Alternera.TestHelpers
 
   setup do
     tenant = create_tenant()

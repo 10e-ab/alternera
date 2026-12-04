@@ -28,7 +28,7 @@ The run fails when the proxy's binary memory grows past
 `LOAD_TEST_MAX_BINARY_GROWTH_MB` (default 32). The body is a hundred
 megabytes, so a proxy that held it instead of pushing back on the fast side
 lands far over the ceiling. When the proxy node cannot be sampled (no
-distribution, or a build without `AlterneraProxy.Testing.LoadTestProbe`) the
+distribution, or a build without `Alternera.Testing.LoadTestProbe`) the
 bound is reported as not judged and the transfer's own result stands.
 
 Both scenarios exercise the HTTP/1.1 path over a plain connection. The
@@ -36,7 +36,7 @@ HTTP/2 path and the bridges have no slow-peer scenario yet.
 
 ## Prerequisites
 
-- Proxy running with distribution: `iex --name alternera_proxy@127.0.0.1 --cookie alternera_proxy_secret -S mix phx.server`
+- Proxy running with distribution: `iex --name alternera@127.0.0.1 --cookie alternera_secret -S mix phx.server`
 - `LOAD_TEST_TENANT_ID` set to a tenant whose upstream points to a known
   HTTP/1.1 endpoint
 - For scenario 7: that endpoint must serve a large body (the default target is
@@ -48,7 +48,7 @@ HTTP/2 path and the bridges have no slow-peer scenario yet.
 
 ```bash
 # Distribution is what lets scenarios 7 and 8 sample the proxy node.
-elixir --name "lt_$$@127.0.0.1" --cookie alternera_proxy_secret \
+elixir --name "lt_$$@127.0.0.1" --cookie alternera_secret \
   load_test/scenarios/07_slow_client_backpressure.exs --mode byte_faithful
 ```
 

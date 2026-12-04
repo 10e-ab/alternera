@@ -1,16 +1,16 @@
-defmodule AlterneraProxy.Plugins.ResponseCacheContractTest do
+defmodule Alternera.Plugins.ResponseCacheContractTest do
   @moduledoc """
   The Response cache step keeps the plugin contract, checked with the SDK's
   own kit and no proxy around
   (`cd packages/alternera_plugin_response_cache && mix test`): the step on
-  the test host's response cache (`AlterneraProxy.Plugin.Test.Host`). The
+  the test host's response cache (`Alternera.Plugin.Test.Host`). The
   proxy's suite runs the step through the runner and the doors.
   """
   use ExUnit.Case, async: true
-  use AlterneraProxy.Plugin.Test.Contract
+  use Alternera.Plugin.Test.Contract
 
-  alias AlterneraProxy.Plugin.Test, as: PluginTest
-  alias AlterneraProxy.Plugins.ResponseCache
+  alias Alternera.Plugin.Test, as: PluginTest
+  alias Alternera.Plugins.ResponseCache
 
   @request %{method: "GET", host: "example.com", url: "http://example.com/a", headers: %{}}
   @status_header %{in: :response_headers, name: "x-cache-status"}

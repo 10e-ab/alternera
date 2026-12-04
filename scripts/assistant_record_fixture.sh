@@ -6,7 +6,7 @@
 #
 # The turn runs with --include-partial-messages --verbose --output-format
 # stream-json in an empty scratch folder, with the spike MCP server
-# (scripts/assistant_spike_mcp.py) registered as `alternera_proxy` unless
+# (scripts/assistant_spike_mcp.py) registered as `alternera` unless
 # RECORD_MCP_CONFIG gives another config. The output is redacted by
 # scripts/assistant_redact_fixture.py and written to
 # test/support/fake_agent/fixtures/<name>.ndjson; stderr and the exit code go
@@ -31,7 +31,7 @@ MCP_PID=$!
 trap 'kill $MCP_PID 2>/dev/null; rm -rf "$WORK"' EXIT
 sleep 0.5
 
-MCP_CONFIG=${RECORD_MCP_CONFIG:-"{\"mcpServers\":{\"alternera_proxy\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:$PORT/mcp\",\"headers\":{\"Authorization\":\"Bearer recording\"}}}}"}
+MCP_CONFIG=${RECORD_MCP_CONFIG:-"{\"mcpServers\":{\"alternera\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:$PORT/mcp\",\"headers\":{\"Authorization\":\"Bearer recording\"}}}}"}
 LINE=$(printf '%s' "$PROMPT" | python3 -I -c 'import json,sys; print(json.dumps({"type":"user","message":{"role":"user","content":sys.stdin.read()}}))')
 
 (cd "$WORK" && env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u CLAUDE_CODE_OAUTH_TOKEN \

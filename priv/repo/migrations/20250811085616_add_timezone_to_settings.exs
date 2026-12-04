@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddTimezoneToSettings do
+defmodule Alternera.Repo.Migrations.AddTimezoneToSettings do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.ReverseProxyRecordingTest do
+defmodule Alternera.Integration.ReverseProxyRecordingTest do
   @moduledoc """
   T012 — Reverse-proxy recording & tenant policy application integration tests.
 
@@ -13,7 +13,7 @@ defmodule AlterneraProxy.Integration.ReverseProxyRecordingTest do
       `direction` (enum, default :forward) + nullable `reverse_site_id`.
 
   TDD (Phase 3.2): written BEFORE the reverse ingress exists. Fixture helpers
-  live in `AlterneraProxy.ReverseProxyTestHelpers` (authored concurrently in
+  live in `Alternera.ReverseProxyTestHelpers` (authored concurrently in
   test/support/). Runtime failures are the expected state until Phase 3.3;
   a not-yet-migrated `direction` column also lands here as a clean assertion
   timeout (query errors are treated as "no rows yet").
@@ -21,19 +21,19 @@ defmodule AlterneraProxy.Integration.ReverseProxyRecordingTest do
 
   # async: false — shared-mode sandbox so listener/recorder processes can reach
   # Repo + TrafficRepo.
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
   @moduletag :integration
   @moduletag :use_traffic_repo
   @moduletag timeout: 120_000
 
-  import AlterneraProxy.TestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.RateLimiting.RateLimitChecker
-  alias AlterneraProxy.ReverseProxyTestHelpers, as: RP
-  alias AlterneraProxy.Testing.Test, as: MockTest
-  alias AlterneraProxy.Testing.TestMatcher
-  alias AlterneraProxy.TrafficRepo
+  alias Alternera.RateLimiting.RateLimitChecker
+  alias Alternera.ReverseProxyTestHelpers, as: RP
+  alias Alternera.Testing.Test, as: MockTest
+  alias Alternera.Testing.TestMatcher
+  alias Alternera.TrafficRepo
 
   setup do
     # reverse_proxy_enabled tenant (gating layer 3) via :update_reverse_proxy.
@@ -145,7 +145,7 @@ defmodule AlterneraProxy.Integration.ReverseProxyRecordingTest do
     # The H1 row's URL is the site's hostname, not the upstream: the
     # monitor's note finds the host through `reverse_site_id`.
     test "records a refused address against the site", ctx do
-      AlterneraProxy.SecureIngressTestHelpers.without_ssrf_allowlist(fn ->
+      Alternera.SecureIngressTestHelpers.without_ssrf_allowlist(fn ->
         response =
           plain_request(
             ctx.http_port,
@@ -287,7 +287,7 @@ defmodule AlterneraProxy.Integration.ReverseProxyRecordingTest do
     defp control_request(ctx, path, control_header) do
       plain_request(
         ctx.http_port,
-        "GET #{path} HTTP/1.1\r\nHost: #{ctx.host}\r\nALTERNERA-PROXY-TEST-ID: rev-client\r\n" <>
+        "GET #{path} HTTP/1.1\r\nHost: #{ctx.host}\r\nALTERNERA-TEST-ID: rev-client\r\n" <>
           "#{control_header}\r\nConnection: close\r\n\r\n"
       )
     end
@@ -299,7 +299,7 @@ defmodule AlterneraProxy.Integration.ReverseProxyRecordingTest do
     defp settle, do: Process.sleep(1_500)
 
     test "a CREATE header is forwarded like any header and creates no test", ctx do
-      response = control_request(ctx, "/ctl-create", "ALTERNERA-PROXY-TEST-CREATE: true")
+      response = control_request(ctx, "/ctl-create", "ALTERNERA-TEST-CREATE: true")
 
       assert response =~ "HTTP/1.1 200"
       assert response =~ "reverse-upstream-body"
@@ -319,7 +319,7 @@ defmodule AlterneraProxy.Integration.ReverseProxyRecordingTest do
           conditions: %{
             "1" => %{
               "type" => "header",
-              "field" => "ALTERNERA-PROXY-TEST-ID",
+              "field" => "ALTERNERA-TEST-ID",
               "value" => "rev-client",
               "operator" => "equals",
               "enabled" => true
@@ -329,7 +329,7 @@ defmodule AlterneraProxy.Integration.ReverseProxyRecordingTest do
         })
         |> Ash.create(authorize?: false, tenant: ctx.tenant.id)
 
-      response = control_request(ctx, "/ctl-delete", "ALTERNERA-PROXY-TEST-DELETE: true")
+      response = control_request(ctx, "/ctl-delete", "ALTERNERA-TEST-DELETE: true")
       assert response =~ "HTTP/1.1 200"
 
       settle()

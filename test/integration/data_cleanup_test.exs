@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.DataCleanupTest do
+defmodule Alternera.Integration.DataCleanupTest do
   @moduledoc """
   Integration tests for the DataCleanupWorker.
 
@@ -8,15 +8,15 @@ defmodule AlterneraProxy.Integration.DataCleanupTest do
   - Error handling
   """
 
-  use AlterneraProxy.DataCase
+  use Alternera.DataCase
 
-  alias AlterneraProxy.Accounts.Tenant
-  alias AlterneraProxy.Monitoring.CleanupStats
-  alias AlterneraProxy.Settings.Defaults
-  alias AlterneraProxy.Telemetry.PipelineMetricSnapshot
-  alias AlterneraProxy.Telemetry.SystemMetricSnapshot
-  alias AlterneraProxy.UUIDv7TestHelper
-  alias AlterneraProxy.Workers.DataCleanupWorker
+  alias Alternera.Accounts.Tenant
+  alias Alternera.Monitoring.CleanupStats
+  alias Alternera.Settings.Defaults
+  alias Alternera.Telemetry.PipelineMetricSnapshot
+  alias Alternera.Telemetry.SystemMetricSnapshot
+  alias Alternera.UUIDv7TestHelper
+  alias Alternera.Workers.DataCleanupWorker
 
   describe "perform/1 with tenant_id" do
     setup do
@@ -167,7 +167,7 @@ defmodule AlterneraProxy.Integration.DataCleanupTest do
     test "honours the tenant's interval only with :advanced_retention", %{tenant: tenant} do
       {:ok, _stats} = DataCleanupWorker.perform(%Oban.Job{args: %{"tenant_id" => tenant.id}})
 
-      AlterneraProxy.Repo.query!(
+      Alternera.Repo.query!(
         "UPDATE cleanup_stats SET inserted_at = inserted_at - interval '2 hours' " <>
           "WHERE tenant_id = $1",
         [Ecto.UUID.dump!(tenant.id)]
@@ -176,9 +176,9 @@ defmodule AlterneraProxy.Integration.DataCleanupTest do
       job = %Oban.Job{args: %{"tenant_id" => tenant.id}}
       assert DataCleanupWorker.perform(job) == :ok
 
-      features = Map.new(Application.get_env(:alternera_proxy, :features) || %{})
+      features = Map.new(Application.get_env(:alternera, :features) || %{})
 
-      AlterneraProxy.Licensing.put_test_override(
+      Alternera.Licensing.put_test_override(
         :features,
         Map.put(features, :advanced_retention, false)
       )
@@ -186,7 +186,7 @@ defmodule AlterneraProxy.Integration.DataCleanupTest do
       try do
         assert {:ok, _stats} = DataCleanupWorker.perform(job)
       after
-        AlterneraProxy.Licensing.delete_test_override(:features)
+        Alternera.Licensing.delete_test_override(:features)
       end
     end
 

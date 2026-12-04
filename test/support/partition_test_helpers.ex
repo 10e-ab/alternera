@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.PartitionTestHelpers do
+defmodule Alternera.PartitionTestHelpers do
   @moduledoc """
   Helpers for tests that assert on the contents of a table type's top-level
   default partition.
@@ -17,13 +17,13 @@ defmodule AlterneraProxy.PartitionTestHelpers do
   test's precondition independent of whatever the DB holds.
   """
 
-  alias AlterneraProxy.Partition.Naming
-  alias AlterneraProxy.Repo
+  alias Alternera.Partition.Naming
+  alias Alternera.Repo
 
   @doc """
   Deletes every row in `table_type`'s top-level default partition.
 
-  Only valid under the ExUnit sandbox (`AlterneraProxy.DataCase`): the DELETE
+  Only valid under the ExUnit sandbox (`Alternera.DataCase`): the DELETE
   runs inside the test's sandbox transaction and is rolled back at test exit,
   so committed leftovers in the DB are untouched.
   """

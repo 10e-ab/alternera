@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.LiveSharedEditing do
+defmodule Alternera.Repo.Migrations.LiveSharedEditing do
   @moduledoc """
   Feature 055, live shared editing: two small tables, the working copies of
   documents being edited (`editing_drafts`) and who is in them

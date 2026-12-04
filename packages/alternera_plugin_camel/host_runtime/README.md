@@ -1,7 +1,7 @@
 # Camel plugin host runtime
 
 The Java side of a Camel plugin host, as a library
-(`alterneraproxy:alternera-camel-host`): the protocol the proxy speaks
+(`alternera:alternera-camel-host`): the protocol the proxy speaks
 on file descriptors 3 and 4, the HTTP channel, route reloads and the routes
 a step writes. Every Camel route that starts at `direct:<name>` is the
 operation `<name>`. Background and the reasons for this design:
@@ -31,7 +31,7 @@ runs, and other versions are untested.
 
 The jar carries the reflection metadata GraalVM's tracing agent recorded
 from the proxy's Camel host tests, in
-`src/main/resources/META-INF/native-image/alterneraproxy/alternera-camel-host`,
+`src/main/resources/META-INF/native-image/alternera/alternera-camel-host`,
 which any host project's native build reads from the jar.
 `record_native_metadata.sh` records it again: the tests run
 `../plugin_host` on GraalVM's `java` under the agent

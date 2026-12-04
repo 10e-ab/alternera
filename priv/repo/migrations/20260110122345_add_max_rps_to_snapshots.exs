@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddMaxRpsToSnapshots do
+defmodule Alternera.Repo.Migrations.AddMaxRpsToSnapshots do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

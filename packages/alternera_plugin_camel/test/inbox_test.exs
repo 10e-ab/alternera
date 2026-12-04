@@ -1,15 +1,15 @@
-defmodule AlterneraProxy.Plugins.Camel.InboxTest do
+defmodule Alternera.Plugins.Camel.InboxTest do
   @moduledoc """
   A pushing source's inbox (`Plugins.Camel.Inbox`) and the push session's
   calls (`Plugins.Camel.Source`, delivery `push`) against a stand-in Host:
   a bare process that answers the `subscribe` and `source` calls as
   `PluginHosts.Host` does and tells the test what it was asked. No JVM; the
-  host's side of push is `test/alternera_proxy/plugin_hosts/camel_source_test.exs`.
+  host's side of push is `test/alternera/plugin_hosts/camel_source_test.exs`.
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Plugins.Camel.Inbox
-  alias AlterneraProxy.Plugins.Camel.Source
+  alias Alternera.Plugins.Camel.Inbox
+  alias Alternera.Plugins.Camel.Source
 
   @sink "sink-1"
 

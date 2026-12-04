@@ -11,8 +11,8 @@ secrets, so back it up: without `CLOAK_KEY` the encrypted columns cannot be read
 ```bash
 POSTGRES_USER=postgres
 POSTGRES_PASSWORD=<a password>
-POSTGRES_DB=alternera_proxy
-DATABASE_URL=ecto://postgres:<the same password>@127.0.0.1:5433/alternera_proxy
+POSTGRES_DB=alternera
+DATABASE_URL=ecto://postgres:<the same password>@127.0.0.1:5433/alternera
 SECRET_KEY_BASE=<openssl rand -base64 48>
 LIVE_VIEW_SIGNING_SALT=<openssl rand -base64 8>
 TOKEN_SIGNING_SECRET=<openssl rand -base64 48>
@@ -25,7 +25,7 @@ The release refuses to start without `DATABASE_URL`, `SECRET_KEY_BASE`,
 includes `bin/migrate` and `bin/seed`. The password goes into a URL, so use
 characters that need no escaping. The compose file sets `PHX_SERVER=true` for
 the app service, so `.env.prod` does not need it. Any other way of running the
-release, such as `bin/alternera_proxy start`, does: without it the node boots
+release, such as `bin/alternera_server start`, does: without it the node boots
 and the web port never opens. `bin/server` sets it for you.
 
 Resource packages (reference data such as currencies, behind the `resources`

@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.PipelineUpstreamFailureTest do
+defmodule Alternera.SystemTest.PipelineUpstreamFailureTest do
   @moduledoc """
   An upstream failure reaches On error through the live proxy, in every
   door × evaluation mode × HTTP/1.1, h2c and HTTP/2 (spec 047, T043;
@@ -24,14 +24,14 @@ defmodule AlterneraProxy.SystemTest.PipelineUpstreamFailureTest do
   Run with: ./system_test/run_system_test.sh system_test/pipeline_upstream_failure_test.exs
   """
 
-  alias AlterneraProxy.SystemTest.PipelineMatrix
+  alias Alternera.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1, :h2c, :http2])
 
-  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias AlterneraProxy.SystemTest.ReverseSite
+  alias Alternera.SystemTest.PipelineScenarioHelper, as: H
+  alias Alternera.SystemTest.ReverseSite
 
   @moduletag :system_test
 
@@ -82,7 +82,7 @@ defmodule AlterneraProxy.SystemTest.PipelineUpstreamFailureTest do
   end
 end
 
-defmodule AlterneraProxy.SystemTest.PipelineUpstreamH2FailureForwardTest do
+defmodule Alternera.SystemTest.PipelineUpstreamH2FailureForwardTest do
   @moduledoc """
   The forward door to an HTTPS upstream that speaks HTTP/2 only, so the
   stream is promoted to an H2 holder before it fails (043 FR-097), in both
@@ -94,15 +94,15 @@ defmodule AlterneraProxy.SystemTest.PipelineUpstreamH2FailureForwardTest do
        `connection 502`.
   """
 
-  alias AlterneraProxy.SystemTest.PipelineMatrix
+  alias Alternera.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(doors: [:forward], protocols: [:http2])
 
-  alias AlterneraProxy.SystemTest.PipelineClient
-  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.PipelineClient
+  alias Alternera.SystemTest.PipelineScenarioHelper, as: H
+  alias Alternera.SystemTest.SystemTestHelper
 
   @moduletag :system_test
 
@@ -162,7 +162,7 @@ defmodule AlterneraProxy.SystemTest.PipelineUpstreamH2FailureForwardTest do
   end
 end
 
-defmodule AlterneraProxy.SystemTest.PipelineUpstreamH2FailureReverseTest do
+defmodule Alternera.SystemTest.PipelineUpstreamH2FailureReverseTest do
   @moduledoc """
   The reverse door to a site whose upstream is an HTTPS server speaking
   HTTP/2 only, in both evaluation modes, over the TLS listener's HTTP/2:
@@ -173,16 +173,16 @@ defmodule AlterneraProxy.SystemTest.PipelineUpstreamH2FailureReverseTest do
        `connection 502`.
   """
 
-  alias AlterneraProxy.SystemTest.PipelineMatrix
+  alias Alternera.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(doors: [:reverse], protocols: [:http2])
 
-  alias AlterneraProxy.SystemTest.PipelineClient
-  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias AlterneraProxy.SystemTest.ReverseSite
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.PipelineClient
+  alias Alternera.SystemTest.PipelineScenarioHelper, as: H
+  alias Alternera.SystemTest.ReverseSite
+  alias Alternera.SystemTest.SystemTestHelper
 
   @moduletag :system_test
 

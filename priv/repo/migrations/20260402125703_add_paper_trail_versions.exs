@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddPaperTrailVersions do
+defmodule Alternera.Repo.Migrations.AddPaperTrailVersions do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

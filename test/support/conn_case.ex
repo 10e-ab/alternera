@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.ConnCase do
+defmodule AlterneraWeb.ConnCase do
   @moduledoc """
   This module defines the test case to be used by
   tests that require setting up a connection.
@@ -11,36 +11,36 @@ defmodule AlterneraProxyWeb.ConnCase do
   we enable the SQL sandbox, so changes done to the database
   are reverted at the end of every test. If you are using
   PostgreSQL, you can even run database tests asynchronously
-  by setting `use AlterneraProxyWeb.ConnCase, async: true`, although
+  by setting `use AlterneraWeb.ConnCase, async: true`, although
   this option is not recommended for other databases.
   """
 
   use ExUnit.CaseTemplate
 
-  alias AlterneraProxy.Proxy.Authenticator
+  alias Alternera.Proxy.Authenticator
 
-  alias AlterneraProxy.Pipelines
-  alias AlterneraProxy.RateLimiting.RateLimitManager
-  alias AlterneraProxy.SettingsCache
-  alias AlterneraProxy.StreamBuffer
+  alias Alternera.Pipelines
+  alias Alternera.RateLimiting.RateLimitManager
+  alias Alternera.SettingsCache
+  alias Alternera.StreamBuffer
 
   using do
     quote do
       # The default endpoint for testing
-      @endpoint AlterneraProxyWeb.Endpoint
+      @endpoint AlterneraWeb.Endpoint
 
-      use AlterneraProxyWeb, :verified_routes
+      use AlterneraWeb, :verified_routes
 
       # Import conveniences for testing with connections
       import Plug.Conn
       import Phoenix.ConnTest
-      import AlterneraProxyWeb.ConnCase
-      import AlterneraProxy.Factory
+      import AlterneraWeb.ConnCase
+      import Alternera.Factory
     end
   end
 
   setup tags do
-    AlterneraProxy.DataCase.setup_sandbox(tags)
+    Alternera.DataCase.setup_sandbox(tags)
 
     # For async tests, start isolated instances of singletons
     if tags[:async] do

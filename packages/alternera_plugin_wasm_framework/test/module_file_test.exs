@@ -1,7 +1,7 @@
-defmodule AlterneraProxy.PluginWasmFramework.ModuleFileTest do
+defmodule Alternera.PluginWasmFramework.ModuleFileTest do
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.PluginWasmFramework.ModuleFile
+  alias Alternera.PluginWasmFramework.ModuleFile
 
   defp wat(body) do
     {:ok, wasm} = Wasmex.Wat.to_wasm("(module #{body})")

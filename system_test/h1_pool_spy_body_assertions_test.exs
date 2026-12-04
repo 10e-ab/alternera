@@ -1,13 +1,13 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 Code.require_file("system_test/support/protocol_request_helper.ex")
 Code.require_file("system_test/support/remote_telemetry.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.H1PoolSpyBodyAssertionsTest do
+defmodule Alternera.SystemTest.H1PoolSpyBodyAssertionsTest do
   @moduledoc """
   T103 — the H1 pool analogue of `streaming_spy_body_assertions_test.exs`.
 
@@ -21,7 +21,7 @@ defmodule AlterneraProxy.SystemTest.H1PoolSpyBodyAssertionsTest do
        bytes when the body fits — `result=success` when the needle is
        present.
     2. On overflow: emit
-       `[:alternera_proxy, :streaming, :spy, :body_truncated]` with
+       `[:alternera, :streaming, :spy, :body_truncated]` with
        `tenant_id`, `cap_bytes`, `buffered_bytes` ≥ cap; downgrade eval to
        the `<<>>` partial path (`result=failure` for a needle assertion);
        and still pass the full upstream body through (no bytes dropped —
@@ -34,15 +34,15 @@ defmodule AlterneraProxy.SystemTest.H1PoolSpyBodyAssertionsTest do
 
   use ExUnit.Case, async: false
 
-  alias AlterneraProxy.SystemTest.Bootstrap
-  alias AlterneraProxy.SystemTest.ProtocolRequestHelper
-  alias AlterneraProxy.SystemTest.RemoteTelemetry
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.Bootstrap
+  alias Alternera.SystemTest.ProtocolRequestHelper
+  alias Alternera.SystemTest.RemoteTelemetry
+  alias Alternera.SystemTest.SystemTestHelper
 
   @moduletag :system_test
   @moduletag :streaming
 
-  @proxy_node System.get_env("PROXY_NODE", "alternera_proxy@127.0.0.1") |> String.to_atom()
+  @proxy_node System.get_env("PROXY_NODE", "alternera@127.0.0.1") |> String.to_atom()
 
   # Pin the tenant cap to 65_536 so an 80 KB body overflows while keeping
   # the test fast (mirrors the H2 file).
@@ -82,7 +82,7 @@ defmodule AlterneraProxy.SystemTest.H1PoolSpyBodyAssertionsTest do
     TestServer.start(scheme: :http)
 
     handler_id = "h1-pool-spy-body-#{:erlang.unique_integer([:positive])}"
-    RemoteTelemetry.attach(handler_id, [[:alternera_proxy, :streaming, :spy, :body_truncated]])
+    RemoteTelemetry.attach(handler_id, [[:alternera, :streaming, :spy, :body_truncated]])
     on_exit(fn -> RemoteTelemetry.detach(handler_id) end)
     _ = RemoteTelemetry.drain(0)
 
@@ -112,9 +112,9 @@ defmodule AlterneraProxy.SystemTest.H1PoolSpyBodyAssertionsTest do
 
     assert response.status == 200
     assert response.body == big_body, "full body must pass through after buffering"
-    assert find_header(response.headers, "alternera-proxy-test-executed") == "true"
+    assert find_header(response.headers, "alternera-test-executed") == "true"
 
-    assert find_header(response.headers, "alternera-proxy-test-result") == "success",
+    assert find_header(response.headers, "alternera-test-result") == "success",
            "body fits under cap → assertion sees real bytes → needle found → success"
 
     events = RemoteTelemetry.drain(300)
@@ -141,9 +141,9 @@ defmodule AlterneraProxy.SystemTest.H1PoolSpyBodyAssertionsTest do
 
     assert response.status == 200
     assert response.body == big_body, "overflow must not drop bytes — full body passes through"
-    assert find_header(response.headers, "alternera-proxy-test-executed") == "true"
+    assert find_header(response.headers, "alternera-test-executed") == "true"
 
-    assert find_header(response.headers, "alternera-proxy-test-result") == "failure",
+    assert find_header(response.headers, "alternera-test-result") == "failure",
            "overflow downgrades eval to <<>>; needle assertion against empty body must fail"
 
     events = drain_until_truncated(2_000)
@@ -164,12 +164,12 @@ defmodule AlterneraProxy.SystemTest.H1PoolSpyBodyAssertionsTest do
     :binary.copy("payload-payload-payload-", div(@body_size, 23)) <> "needle-in-the-big-body"
   end
 
-  defp truncated?({[:alternera_proxy, :streaming, :spy, :body_truncated], _, _}), do: true
+  defp truncated?({[:alternera, :streaming, :spy, :body_truncated], _, _}), do: true
   defp truncated?(_), do: false
 
   defp create_body_spy(tenant_id, name, path) do
     {:ok, spy} =
-      AlterneraProxy.Testing.Test
+      Alternera.Testing.Test
       |> Ash.Changeset.for_create(:create, %{
         name: name,
         tenant_id: tenant_id,
@@ -204,7 +204,7 @@ defmodule AlterneraProxy.SystemTest.H1PoolSpyBodyAssertionsTest do
 
   defp cleanup_spy(spy) do
     Ash.destroy!(spy, authorize?: false, tenant: spy.tenant_id)
-    AlterneraProxy.Settings.refresh()
+    Alternera.Settings.refresh()
   end
 
   defp find_header(headers, name) do

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.ReleasePinnedSchedules do
+defmodule Alternera.Repo.Migrations.ReleasePinnedSchedules do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

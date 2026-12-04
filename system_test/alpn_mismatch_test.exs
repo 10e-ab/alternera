@@ -1,6 +1,6 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Load protocol helpers
 Code.require_file("system_test/support/alpn_simulator.ex")
@@ -9,7 +9,7 @@ Code.require_file("system_test/support/protocol_assertion.ex")
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.AlpnMismatchTest do
+defmodule Alternera.SystemTest.AlpnMismatchTest do
   @moduledoc """
   System tests for HTTPS upstream ALPN negotiation failures.
 
@@ -48,8 +48,8 @@ defmodule AlterneraProxy.SystemTest.AlpnMismatchTest do
   # describe level, since detection only happens post-ALPN at the H2
   # SETTINGS / frame layer, which the fallback doesn't see.
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.{AlpnSimulator, ProtocolAssertion, SystemTestHelper}
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.{AlpnSimulator, ProtocolAssertion, SystemTestHelper}
 
   setup_all do
     case SystemTestHelper.ResourceTracker.start_link() do

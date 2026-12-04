@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddHttp2Goaway do
+defmodule Alternera.Repo.Migrations.AddHttp2Goaway do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

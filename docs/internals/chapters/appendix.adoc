@@ -49,11 +49,11 @@ worth checking against that limit before looking at the application.
 
 Read in `config/runtime.exs`. The table lists the groups; the file is the
 reference for each variable's default. Some are read elsewhere.
-`INSTANCE_ID` (`AlterneraProxy.InstanceIdentity`), `DISABLE_PROXY_SERVER`
+`INSTANCE_ID` (`Alternera.InstanceIdentity`), `DISABLE_PROXY_SERVER`
 (`Proxy.Supervisor` omits the forward listener entirely; `/up` and
 `Monitoring.HealthCheck` also read it, and report the listener `UP` with
 a "proxy server disabled" note instead of `DOWN`, so a web-only node stays
-in rotation) and `ENABLE_SSL_DEBUG` (`AlterneraProxy.Application`, OTP
+in rotation) and `ENABLE_SSL_DEBUG` (`Alternera.Application`, OTP
 `:ssl` debug logging) are read at boot or per request.
 The Observatory and conformance runners read their own set when a run starts:
 `OBSERVATORY_PROTOCOLS`, `OBSERVATORY_PAYLOAD`, `OBSERVATORY_METHODS`,
@@ -84,22 +84,22 @@ development checkout (`DB_*`, `CODE_RELOADER`, `SESSION_COOKIE_KEY`,
 | `SECRET_KEY_BASE`, `LIVE_VIEW_SIGNING_SALT`, `TOKEN_SIGNING_SECRET` (at least 32 bytes; an empty value is refused at boot, a shorter one is reported), `CLOAK_KEY`, `HEALTH_CHECK_TOKEN`. Key rotation: `CLOAK_TAG` (the tag new ciphertexts carry, default `AES.GCM.V2`), `RETIRED_CLOAK_KEY` (decrypt-only key for older ciphertexts; outside dev and test it defaults to `CLOAK_KEY`) and `RETIRED_CLOAK_TAG` (default `AES.GCM.V1`); the boot refuses the two tags being equal.
 
 | Resource repo
-| Applied outside the test environment to `AlterneraProxy.Resource.Repo`, which otherwise uses `DATABASE_URL` with a pool of its own: `RESOURCE_DATABASE_URL` (another database for the resource data), `RESOURCE_REPO_POOL_SIZE` (default 5), `RESOURCE_REPO_QUEUE_TARGET` (ms, default 1000), `RESOURCE_REPO_TIMEOUT` (ms, Ecto's default 15000), `RESOURCE_REPO_SSL` (`true` or `1`: TLS to the database) and `RESOURCE_REPO_SSL_CACERTFILE` (a CA bundle; with it the server's certificate and host name are verified).
+| Applied outside the test environment to `Alternera.Resource.Repo`, which otherwise uses `DATABASE_URL` with a pool of its own: `RESOURCE_DATABASE_URL` (another database for the resource data), `RESOURCE_REPO_POOL_SIZE` (default 5), `RESOURCE_REPO_QUEUE_TARGET` (ms, default 1000), `RESOURCE_REPO_TIMEOUT` (ms, Ecto's default 15000), `RESOURCE_REPO_SSL` (`true` or `1`: TLS to the database) and `RESOURCE_REPO_SSL_CACERTFILE` (a CA bundle; with it the server's certificate and host name are verified).
 
 | Web
 | `PHX_HOST`, `PHX_SERVER`, `PORT`, `WEB_BIND_ADDRESS`, `WEB_TRUSTED_PROXIES`, `SIGN_IN_THROTTLE_ENABLED`, `LIVE_DASHBOARD_ENABLED`, `OBAN_DASHBOARD_ENABLED`, `TEST_MODE_ENABLED`, `MCP_EXPORT_DIR`.
 
 | Proxy listener
-| `ALTERNERA_PROXY_PORT`, `ALTERNERA_PROXY_ACCEPT_WORKERS`, `PROXY_PROTOCOL_ENABLED`, `ALTERNERA_PROXY_MAX_PENDING_HANDSHAKES`, `ALTERNERA_PROXY_MAX_TOTAL_CONNECTIONS`, `ALTERNERA_PROXY_MAX_CONNECTIONS_PER_IP`, `ALTERNERA_PROXY_MAX_HEADER_COUNT`, `ALTERNERA_PROXY_MAX_HEADER_SIZE_BYTES`, the `ALTERNERA_PROXY_INBOUND_*_TIMEOUT_MS` family, `ALTERNERA_PROXY_INBOUND_BODY_MIN_RATE_BYTES_PER_SEC`, `ALTERNERA_PROXY_INBOUND_HTTP2_MAX_CONCURRENT_STREAMS`, `ALTERNERA_PROXY_INBOUND_HTTP2_INITIAL_MAX_CONCURRENT_STREAMS`, `ALTERNERA_PROXY_CONNECTION_IDLE_TIMEOUT_S`, `ALTERNERA_PROXY_SHUTDOWN_DRAIN_SECONDS`, `ALTERNERA_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS`.
+| `ALTERNERA_PROXY_PORT`, `ALTERNERA_ACCEPT_WORKERS`, `PROXY_PROTOCOL_ENABLED`, `ALTERNERA_MAX_PENDING_HANDSHAKES`, `ALTERNERA_MAX_TOTAL_CONNECTIONS`, `ALTERNERA_MAX_CONNECTIONS_PER_IP`, `ALTERNERA_MAX_HEADER_COUNT`, `ALTERNERA_MAX_HEADER_SIZE_BYTES`, the `ALTERNERA_INBOUND_*_TIMEOUT_MS` family, `ALTERNERA_INBOUND_BODY_MIN_RATE_BYTES_PER_SEC`, `ALTERNERA_INBOUND_HTTP2_MAX_CONCURRENT_STREAMS`, `ALTERNERA_INBOUND_HTTP2_INITIAL_MAX_CONCURRENT_STREAMS`, `ALTERNERA_CONNECTION_IDLE_TIMEOUT_S`, `ALTERNERA_SHUTDOWN_DRAIN_SECONDS`, `ALTERNERA_SHUTDOWN_DRAIN_HOLD_SECONDS`.
 
 | Authentication limits
-| `ALTERNERA_PROXY_FAILED_AUTH_MAX_ATTEMPTS`, `ALTERNERA_PROXY_FAILED_AUTH_BLOCK_DURATION_MS`, `ALTERNERA_PROXY_FAILED_AUTH_CLEANUP_INTERVAL_MS`, `ALTERNERA_PROXY_AUTH_CACHE_TTL_MS`, `ALTERNERA_PROXY_API_KEY_CACHE_TTL_MS`. The reverse door's client sign-in: `ALTERNERA_PROXY_CLIENT_API_KEY_CACHE_TTL_MS` (how long another node keeps signing in a revoked API key, default 30000), `ALTERNERA_PROXY_CLIENT_JWKS_CACHE_TTL_MS` (how long `Proxy.JwksCache` uses a fetched key set before fetching it again, default 600000) and `ALTERNERA_PROXY_CLIENT_JWKS_MAX_STALE_MS` (how long after its last successful fetch a key set stays in use while fetches fail, default 3600000).
+| `ALTERNERA_FAILED_AUTH_MAX_ATTEMPTS`, `ALTERNERA_FAILED_AUTH_BLOCK_DURATION_MS`, `ALTERNERA_FAILED_AUTH_CLEANUP_INTERVAL_MS`, `ALTERNERA_AUTH_CACHE_TTL_MS`, `ALTERNERA_API_KEY_CACHE_TTL_MS`. The reverse door's client sign-in: `ALTERNERA_CLIENT_API_KEY_CACHE_TTL_MS` (how long another node keeps signing in a revoked API key, default 30000), `ALTERNERA_CLIENT_JWKS_CACHE_TTL_MS` (how long `Proxy.JwksCache` uses a fetched key set before fetching it again, default 600000) and `ALTERNERA_CLIENT_JWKS_MAX_STALE_MS` (how long after its last successful fetch a key set stays in use while fetches fail, default 3600000).
 
 | Caches and intervals
-| `ALTERNERA_PROXY_SETTINGS_REFRESH_MS`, `ALTERNERA_PROXY_STATS_FLUSH_INTERVAL_MS`.
+| `ALTERNERA_SETTINGS_REFRESH_MS`, `ALTERNERA_STATS_FLUSH_INTERVAL_MS`.
 
 | Upstream
-| `ALTERNERA_PROXY_OUTBOUND_HTTP1_POOL_TIMEOUT_MS`, `ALTERNERA_PROXY_OUTBOUND_HTTP1_IDLE_TIMEOUT_MS`, `ALTERNERA_PROXY_OUTBOUND_HTTP2_MAX_CONNECTIONS_PER_HOST`, `ALTERNERA_PROXY_OUTBOUND_HTTP2_BUSY_THRESHOLD`, `ALTERNERA_PROXY_OUTBOUND_HTTP2_IDLE_TIMEOUT_MS`, `ALTERNERA_PROXY_OUTBOUND_HTTP2_MAX_CONCURRENT_STREAMS_FALLBACK`, `ALTERNERA_PROXY_OUTBOUND_READ_TIMEOUT_MS`, `ALTERNERA_PROXY_OUTBOUND_RESPONSE_TIMEOUT_MS`, `SSRF_CONNECT_ALLOWLIST`.
+| `ALTERNERA_OUTBOUND_HTTP1_POOL_TIMEOUT_MS`, `ALTERNERA_OUTBOUND_HTTP1_IDLE_TIMEOUT_MS`, `ALTERNERA_OUTBOUND_HTTP2_MAX_CONNECTIONS_PER_HOST`, `ALTERNERA_OUTBOUND_HTTP2_BUSY_THRESHOLD`, `ALTERNERA_OUTBOUND_HTTP2_IDLE_TIMEOUT_MS`, `ALTERNERA_OUTBOUND_HTTP2_MAX_CONCURRENT_STREAMS_FALLBACK`, `ALTERNERA_OUTBOUND_READ_TIMEOUT_MS`, `ALTERNERA_OUTBOUND_RESPONSE_TIMEOUT_MS`, `SSRF_CONNECT_ALLOWLIST`.
 
 | Secure ingress
 | `SECURE_INGRESS_CERTFILE`, `SECURE_INGRESS_KEYFILE`, `SECURE_INGRESS_HOSTNAMES`, `SECURE_INGRESS_PLAINTEXT`, `SECURE_INGRESS_SESSION_RESUMPTION`.
@@ -108,13 +108,13 @@ development checkout (`DB_*`, `CODE_RELOADER`, `SESSION_COOKIE_KEY`,
 | `ALTERNERA_REVERSE_PROXY_ENABLED`, `ALTERNERA_REVERSE_PROXY_TLS_PORT`, `ALTERNERA_REVERSE_PROXY_HTTP_PORT`, `ALTERNERA_REVERSE_PROXY_ACCEPT_WORKERS`. Each name without the `ALTERNERA_` prefix is read when the prefixed one is unset.
 
 | Storage and bodies
-| `BODY_STORAGE_DIR`, `SSL_CERTS_DIR`, `CA_CERT_FILE`, `ALTERNERA_PROXY_BODY_INLINE_THRESHOLD_BYTES`, `ALTERNERA_PROXY_BODY_MAX_SIZE_BYTES`, `ALTERNERA_PROXY_WEBSOCKET_MAX_BODY_SIZE_BYTES`, `ALTERNERA_PROXY_WEBSOCKET_MAX_IN_MEMORY_SESSIONS`, `EXCHANGE_BUFFER_ENABLED`, `PIPELINE_EXECUTION_BUFFER_ENABLED`. Bodies held for pipelines' body steps: `ALTERNERA_PROXY_HELD_MEMORY_BUDGET_BYTES` (`Proxy.HeldBytesBudget`'s limit, default a quarter of the system's memory at start, 0 turns it off), `ALTERNERA_PROXY_HELD_MEMORY_CLAIM_WAIT_MS` (the longest a claim waits for room, default 10000), `ALTERNERA_PROXY_HELD_MEMORY_CLAIM_QUEUE_MAX` (claims that may wait at once, default 100), `ALTERNERA_PROXY_HELD_BODY_MAX_BYTES` (one held body's ceiling, default 1 GiB) and `ALTERNERA_PROXY_HELD_DISK_BUDGET_BYTES` (`Proxy.HeldDiskBudget`'s limit on spool files, default half the body storage directory's free space at start, 0 turns it off). `ASSISTANT_DIR` (the assistant's working files, default `priv/assistant`).
+| `BODY_STORAGE_DIR`, `SSL_CERTS_DIR`, `CA_CERT_FILE`, `ALTERNERA_BODY_INLINE_THRESHOLD_BYTES`, `ALTERNERA_BODY_MAX_SIZE_BYTES`, `ALTERNERA_WEBSOCKET_MAX_BODY_SIZE_BYTES`, `ALTERNERA_WEBSOCKET_MAX_IN_MEMORY_SESSIONS`, `EXCHANGE_BUFFER_ENABLED`, `PIPELINE_EXECUTION_BUFFER_ENABLED`. Bodies held for pipelines' body steps: `ALTERNERA_HELD_MEMORY_BUDGET_BYTES` (`Proxy.HeldBytesBudget`'s limit, default a quarter of the system's memory at start, 0 turns it off), `ALTERNERA_HELD_MEMORY_CLAIM_WAIT_MS` (the longest a claim waits for room, default 10000), `ALTERNERA_HELD_MEMORY_CLAIM_QUEUE_MAX` (claims that may wait at once, default 100), `ALTERNERA_HELD_BODY_MAX_BYTES` (one held body's ceiling, default 1 GiB) and `ALTERNERA_HELD_DISK_BUDGET_BYTES` (`Proxy.HeldDiskBudget`'s limit on spool files, default half the body storage directory's free space at start, 0 turns it off). `ASSISTANT_DIR` (the assistant's working files, default `priv/assistant`).
 
 | Retention
 | `RETENTION_{MIN,MAX,DEFAULT}_{DAYS,WEEKS,MONTHS}` and the per-table `*_RETENTION_DEFAULT_WEEKS` variables.
 
 | Features and licensing
-| `ALTERNERA_PROXY_PRO` (`true` for the licensable edition; licenses nothing by itself, see <<tenancy-and-auth>>), `OBSERVATORY_ENABLED`, `OBSERVATORY_RUNNER_ROOT`, `PROBES_ENABLED`, `SCENARIOS_ENABLED`, `WORKBENCH_ENABLED` (the Workbench is on by default; when the variable is set, any value but `true` turns it off), `TEST_STALENESS_CRON`, `RECIPE_STALENESS_CRON`, `ALTERNERA_PROXY_SOCKET_MONITOR_NOTIFICATIONS`, `ALTERNERA_PROXY_SOCKET_{WARNING,CRITICAL}_THRESHOLD`, `ALTERNERA_PROXY_SOCKET_SUSTAINED_SAMPLES`.
+| `ALTERNERA_PRO` (`true` for the licensable edition; licenses nothing by itself, see <<tenancy-and-auth>>), `OBSERVATORY_ENABLED`, `OBSERVATORY_RUNNER_ROOT`, `PROBES_ENABLED`, `SCENARIOS_ENABLED`, `WORKBENCH_ENABLED` (the Workbench is on by default; when the variable is set, any value but `true` turns it off), `TEST_STALENESS_CRON`, `RECIPE_STALENESS_CRON`, `ALTERNERA_SOCKET_MONITOR_NOTIFICATIONS`, `ALTERNERA_SOCKET_{WARNING,CRITICAL}_THRESHOLD`, `ALTERNERA_SOCKET_SUSTAINED_SAMPLES`.
 
 | Assistant
 | Applied outside the test environment, each replacing the key stored under Admin → Assistant (`SystemSettings.assistant_api_key/1`): `ASSISTANT_PROVIDER_API_KEY` (read as `ASSISTANT_ANTHROPIC_API_KEY` when unset) and `ASSISTANT_CHAT_API_KEY` (read as `ASSISTANT_OPENAI_API_KEY` when unset). None is passed to a coding agent's environment. `ASSISTANT_DIR` is under Storage and bodies.
@@ -128,10 +128,10 @@ development checkout (`DB_*`, `CODE_RELOADER`, `SESSION_COOKIE_KEY`,
 
 Mail is not an environment variable: outbound email (relay, port, credentials, TLS,
 sender identity) is configured in Admin → Email and stored in the
-`installation_settings` singleton row (`AlterneraProxy.Accounts.InstallationSettings`,
-behind the `AlterneraProxy.SystemSettings` facade), with no fallback — a fresh
+`installation_settings` singleton row (`Alternera.Accounts.InstallationSettings`,
+behind the `Alternera.SystemSettings` facade), with no fallback — a fresh
 install with no saved row has email disabled, and the feature sits behind the
-`:multi_user` licensing gate. `AlterneraProxy.Email` is the only place outbound
+`:multi_user` licensing gate. `Alternera.Email` is the only place outbound
 mail is actually sent from.
 
 `SSRF_CONNECT_ALLOWLIST` is the one source of the SSRF allowlist that every
@@ -142,7 +142,7 @@ remove one.
 
 === Module map
 
-Where to look under `lib/alternera_proxy/`, by chapter.
+Where to look under `lib/alternera/`, by chapter.
 
 [cols="1,2,1"]
 |===
@@ -176,20 +176,20 @@ Where to look under `lib/alternera_proxy/`, by chapter.
 | `application/` | The hook implementations and `SSLNotifierEffects` the composition root supplies | <<appendix-boundaries>>
 |===
 
-`lib/alternera_proxy_web/` holds the endpoint, router, plugs (`plugs/`),
+`lib/alternera_web/` holds the endpoint, router, plugs (`plugs/`),
 controllers (`controllers/`), the LiveViews under `live/`, the function
 components under `components/`, the Workbench's items under `workbench/`,
 the user guide's build under `user_docs/`, the Search page's targets, layouts
 and result cache under `search/`, and the assistant panel's web helpers
-under `assistant/`. Nothing under `lib/alternera_proxy/`
-references it except `AlterneraProxy.Application`, which starts the
-endpoint, `AlterneraProxyWeb.Telemetry` and the search result cache. The
+under `assistant/`. Nothing under `lib/alternera/`
+references it except `Alternera.Application`, which starts the
+endpoint, `AlterneraWeb.Telemetry` and the search result cache. The
 core reaches the two web pieces it needs through modules of its own that
 `config/config.exs` points at the web implementation:
-`AlterneraProxy.EndpointConfig` (`:web_endpoint`: the endpoint's
+`Alternera.EndpointConfig` (`:web_endpoint`: the endpoint's
 environment, `:http` settings and public URL, which the email senders'
-links are built on) and `AlterneraProxy.UserGuide` (`:user_guide`: the
-behaviour `AlterneraProxyWeb.UserDocs` implements for the user-guide MCP
+links are built on) and `Alternera.UserGuide` (`:user_guide`: the
+behaviour `AlterneraWeb.UserDocs` implements for the user-guide MCP
 tools). The policy checks under `checks/` use the same device inside the
 core: they ask `Checks.ActorRoles`, which `:actor_roles` points at
 `Accounts.EffectiveRole`, so the resources and MCP tools that name a
@@ -205,7 +205,7 @@ implemented by `Application.SettingsCacheHooks`). `Pipelines` reaches
 (`:export_import_hooks`, implemented by `Application.ExportImportHooks`)
 for a recipe's import, whose check is `Mcp.RecipeCheck`'s. The
 router names `LiveUserAuth` in `sign_in_route`'s `on_mount` through
-`AlterneraProxyWeb.runtime_aliases/1`, so it is a runtime dependency there
+`AlterneraWeb.runtime_aliases/1`, so it is a runtime dependency there
 as it is in Phoenix's own `live_session`. The Pipelines domain's code
 interfaces are on its resources, since code the resources reach calls
 them. No dependency cycle has a compile-time edge in it; CI and
@@ -219,7 +219,7 @@ the layering, and CI and `mix precommit` compile with
 `--warnings-as-errors`, so a forbidden reference fails the build. A boundary
 is one namespace and `classify_to:` is for Mix tasks and protocol
 implementations only, so each part below declares a boundary of its own.
-They are `top_level?: true` rather than nested under `AlterneraProxy`: a
+They are `top_level?: true` rather than nested under `Alternera`: a
 parent's `exports: :all` re-exports its children, and a child that depends on
 that parent could then call its siblings.
 
@@ -228,7 +228,7 @@ that parent could then call its siblings.
 | Layer | Boundaries | May use
 
 | Kernel
-| `AlterneraProxy` (`lib/alternera_proxy.ex`): every core module no other boundary claims, which includes `Accounts`, the repos, `Settings`, `Matching`, `BodyStorage`, `DataRedactor`, `Monitoring` except `HealthCheck`, `Compression`, `Partition`, `RateLimiting`, `SsrfProtection`, `SsrfAllowlist`, `ReservedUpstreams`, `SelfLoopGuard` and `MaskedSearch`
+| `Alternera` (`lib/alternera.ex`): every core module no other boundary claims, which includes `Accounts`, the repos, `Settings`, `Matching`, `BodyStorage`, `DataRedactor`, `Monitoring` except `HealthCheck`, `Compression`, `Partition`, `RateLimiting`, `SsrfProtection`, `SsrfAllowlist`, `ReservedUpstreams`, `SelfLoopGuard` and `MaskedSearch`
 | nothing
 
 | Proxy
@@ -248,11 +248,11 @@ that parent could then call its siblings.
 | what each one lists
 
 | Web
-| `AlterneraProxyWeb`
+| `AlterneraWeb`
 | every boundary above
 
 | Composition root
-| `AlterneraProxy.Application`
+| `Alternera.Application`
 | what it starts
 |===
 
@@ -378,7 +378,7 @@ same way.
 Boundary sees calls and struct uses, not a module merely named. A `resource`
 line in an Ash domain, a relationship's destination and a child in a
 supervisor list are alias references, which it does not check by default:
-`resource AlterneraProxy.Testing.Test` in the `Proxy` domain raises nothing,
+`resource Alternera.Testing.Test` in the `Proxy` domain raises nothing,
 and the two Ash references in `Proxy.HttpExchange` and `Proxy.ReverseSite`
 neither.
 
@@ -389,11 +389,11 @@ hundreds of modules across these parts.
 An Ash domain declares its boundary with `use Boundary` above
 `use Ash.Domain`. Boundary keeps its options in a `Boundary` module attribute
 and Ash in `@opts`, so the two do not read each other's;
-`AlterneraProxy.DomainBoundaryTest` checks that every domain keeps both.
+`Alternera.DomainBoundaryTest` checks that every domain keeps both.
 `ReverseProxy`, `Review`, `ExportImport`, `Plugins` and
 `Workers` have a module that holds only the declaration.
 
 The Mix tasks are classified into the boundary whose modules they use
 (`use Boundary, classify_to:`). Test support that reaches across the parts,
-such as `AlterneraProxy.MaskingFixtures` and `AlterneraProxy.DataCase`, is an
+such as `Alternera.MaskingFixtures` and `Alternera.DataCase`, is an
 unchecked boundary of its own.

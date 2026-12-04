@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.RenameResponseTimeoutToReadTimeout do
+defmodule Alternera.Repo.Migrations.RenameResponseTimeoutToReadTimeout do
   use Ecto.Migration
 
   def change do

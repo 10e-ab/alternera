@@ -1,6 +1,6 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Load WebSocket client and echo server helpers
 Code.require_file("system_test/support/websocket_client.ex")
@@ -9,7 +9,7 @@ Code.require_file("system_test/support/websocket_echo_server.ex")
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.WebSocketAdvancedTest do
+defmodule Alternera.SystemTest.WebSocketAdvancedTest do
   @moduledoc """
   Advanced system tests for WebSocket proxy functionality.
 
@@ -31,12 +31,12 @@ defmodule AlterneraProxy.SystemTest.WebSocketAdvancedTest do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.Proxy.WebSocketMessage
-  alias AlterneraProxy.Proxy.WebSocketSession
-  alias AlterneraProxy.SystemTest.SystemTestHelper
-  alias AlterneraProxy.SystemTest.TrafficBound
-  alias AlterneraProxy.SystemTest.WebSocketClient
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.Proxy.WebSocketMessage
+  alias Alternera.Proxy.WebSocketSession
+  alias Alternera.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.TrafficBound
+  alias Alternera.SystemTest.WebSocketClient
 
   setup_all do
     # Start the resource tracker
@@ -532,7 +532,7 @@ defmodule AlterneraProxy.SystemTest.WebSocketAdvancedTest do
     @tag :requires_loopback_aliases
     test "concurrent connections from different tenants", %{tenant: tenant1} do
       # Uses WebSocketEchoServer instead of TestServer to support concurrent connections
-      alias AlterneraProxy.SystemTest.WebSocketEchoServer
+      alias Alternera.SystemTest.WebSocketEchoServer
       {:ok, ws_port} = WebSocketEchoServer.start()
       on_exit(fn -> WebSocketEchoServer.stop() end)
 
@@ -1188,7 +1188,7 @@ defmodule AlterneraProxy.SystemTest.WebSocketAdvancedTest do
       # CONNECT tunnels are transparent TCP tunnels — the proxy does not inspect or
       # modify WebSocket frames. Extension negotiation happens directly between client
       # and upstream. This test verifies the tunnel works when compression is requested.
-      alias AlterneraProxy.SystemTest.WebSocketEchoServer
+      alias Alternera.SystemTest.WebSocketEchoServer
       {:ok, ws_port} = WebSocketEchoServer.start(compress: true)
       on_exit(fn -> WebSocketEchoServer.stop() end)
 
@@ -1214,7 +1214,7 @@ defmodule AlterneraProxy.SystemTest.WebSocketAdvancedTest do
     test "forward-mode proxy negotiates permessage-deflate when upstream supports it" do
       # Forward-mode WebSocket connections go through the proxy's WebSocket handler,
       # which uses per-direction Mint.WebSocket states for compression.
-      alias AlterneraProxy.SystemTest.WebSocketEchoServer
+      alias Alternera.SystemTest.WebSocketEchoServer
       {:ok, ws_port} = WebSocketEchoServer.start(compress: true)
       on_exit(fn -> WebSocketEchoServer.stop() end)
 
@@ -1253,7 +1253,7 @@ defmodule AlterneraProxy.SystemTest.WebSocketAdvancedTest do
 
     test "forward-mode proxy does not negotiate compression when upstream doesn't support it" do
       # Use /ws path without compress flag — upstream won't accept permessage-deflate
-      alias AlterneraProxy.SystemTest.WebSocketEchoServer
+      alias Alternera.SystemTest.WebSocketEchoServer
       {:ok, ws_port} = WebSocketEchoServer.start()
       on_exit(fn -> WebSocketEchoServer.stop() end)
 
@@ -1282,7 +1282,7 @@ defmodule AlterneraProxy.SystemTest.WebSocketAdvancedTest do
 
     test "forward-mode proxy does not negotiate compression when client doesn't request it" do
       # Client omits Sec-WebSocket-Extensions header — proxy should not propose to upstream
-      alias AlterneraProxy.SystemTest.WebSocketEchoServer
+      alias Alternera.SystemTest.WebSocketEchoServer
       {:ok, ws_port} = WebSocketEchoServer.start(compress: true)
       on_exit(fn -> WebSocketEchoServer.stop() end)
 
@@ -1309,7 +1309,7 @@ defmodule AlterneraProxy.SystemTest.WebSocketAdvancedTest do
 
     test "forward-mode compressed echo with larger payloads" do
       # Larger payloads benefit more from compression and exercise the zlib context
-      alias AlterneraProxy.SystemTest.WebSocketEchoServer
+      alias Alternera.SystemTest.WebSocketEchoServer
       {:ok, ws_port} = WebSocketEchoServer.start(compress: true)
       on_exit(fn -> WebSocketEchoServer.stop() end)
 
@@ -1340,7 +1340,7 @@ defmodule AlterneraProxy.SystemTest.WebSocketAdvancedTest do
   describe "WebSocket large messages" do
     test "handles messages larger than 64KB" do
       # Uses WebSocketEchoServer which supports unlimited message sizes
-      alias AlterneraProxy.SystemTest.WebSocketEchoServer
+      alias Alternera.SystemTest.WebSocketEchoServer
       {:ok, ws_port} = WebSocketEchoServer.start()
       on_exit(fn -> WebSocketEchoServer.stop() end)
 
@@ -1369,7 +1369,7 @@ defmodule AlterneraProxy.SystemTest.WebSocketAdvancedTest do
 
   describe "WebSocket subprotocol negotiation" do
     test "negotiates subprotocol through proxy" do
-      alias AlterneraProxy.SystemTest.WebSocketEchoServer
+      alias Alternera.SystemTest.WebSocketEchoServer
       {:ok, ws_port} = WebSocketEchoServer.start()
       on_exit(fn -> WebSocketEchoServer.stop() end)
 

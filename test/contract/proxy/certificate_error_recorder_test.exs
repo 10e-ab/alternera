@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Proxy.CertificateErrorRecorderTest do
+defmodule Alternera.Proxy.CertificateErrorRecorderTest do
   @moduledoc """
   Covers the instance attribution stamped by CertificateErrorRecorder.
 
@@ -12,7 +12,7 @@ defmodule AlterneraProxy.Proxy.CertificateErrorRecorderTest do
   pre-created in test_helper.exs and `certificate_errors` has a default
   partition, so no DDL is needed here.
   """
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
 
   # The recorder writes via TrafficRepo; read the rows back through the same
   # repo so both sides share one sandbox connection.
@@ -20,12 +20,12 @@ defmodule AlterneraProxy.Proxy.CertificateErrorRecorderTest do
 
   import Ecto.Query
 
-  alias AlterneraProxy.InstanceIdentity
-  alias AlterneraProxy.Proxy.CertificateErrorRecorder
-  alias AlterneraProxy.TrafficRepo
+  alias Alternera.InstanceIdentity
+  alias Alternera.Proxy.CertificateErrorRecorder
+  alias Alternera.TrafficRepo
 
   setup do
-    tenant_id = Application.fetch_env!(:alternera_proxy, :connection_recorder_test_tenant_id)
+    tenant_id = Application.fetch_env!(:alternera, :connection_recorder_test_tenant_id)
     %{tenant_id: tenant_id}
   end
 

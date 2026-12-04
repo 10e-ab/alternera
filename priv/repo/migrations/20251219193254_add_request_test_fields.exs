@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddRequestTestFields do
+defmodule Alternera.Repo.Migrations.AddRequestTestFields do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

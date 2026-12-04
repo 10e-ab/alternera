@@ -110,7 +110,7 @@
     },
     {
       "allow_nil?": false,
-      "default": "\"Alternera Proxy\"",
+      "default": "\"Alternera\"",
       "generated?": false,
       "precision": null,
       "primary_key?": false,
@@ -317,7 +317,7 @@
     "global": null,
     "strategy": null
   },
-  "repo": "Elixir.AlterneraProxy.Repo",
+  "repo": "Elixir.Alternera.Repo",
   "schema": null,
   "table": "installation_settings"
 }

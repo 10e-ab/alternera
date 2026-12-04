@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.SecureIngressInterceptionTest do
+defmodule Alternera.Integration.SecureIngressInterceptionTest do
   @moduledoc """
   T047 (RED) — inner-TLS interception on the TLS leg, per feature 029
   AMENDMENT 5: `specs/029-secure-forward-proxy/contracts/listener_behavior.md`
@@ -43,19 +43,19 @@ defmodule AlterneraProxy.Integration.SecureIngressInterceptionTest do
 
   # async: false — shared-mode sandbox so listener/recorder processes can reach
   # Repo + TrafficRepo, plus a shared listener and global app env.
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  import AlterneraProxy.SecureIngressTestHelpers
-  import AlterneraProxy.TestHelpers
+  import Alternera.SecureIngressTestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.Proxy.AuthRateLimiter
-  alias AlterneraProxy.SSL.ProxyClientCertStore
-  alias AlterneraProxy.SSL.TenantCaProvisioner
-  alias AlterneraProxy.StreamBuffer
-  alias AlterneraProxy.StreamTypes
-  alias AlterneraProxy.Test.MtlsFixtures
-  alias AlterneraProxy.Testing
-  alias AlterneraProxy.TrafficRepo
+  alias Alternera.Proxy.AuthRateLimiter
+  alias Alternera.SSL.ProxyClientCertStore
+  alias Alternera.SSL.TenantCaProvisioner
+  alias Alternera.StreamBuffer
+  alias Alternera.StreamTypes
+  alias Alternera.Test.MtlsFixtures
+  alias Alternera.Testing
+  alias Alternera.TrafficRepo
 
   @moduletag :integration
   @moduletag :secure_ingress
@@ -252,7 +252,7 @@ defmodule AlterneraProxy.Integration.SecureIngressInterceptionTest do
                MtlsFixtures.mtls_client(ctx.port, identity: :client, alpn: ["http/1.1"])
 
       response =
-        connect_with_headers!(sock, dead_port, "ALTERNERA-PROXY-TEST-ID: #{mock.id}\r\n")
+        connect_with_headers!(sock, dead_port, "ALTERNERA-TEST-ID: #{mock.id}\r\n")
 
       assert response =~ "HTTP/1.1 200",
              "the island CONNECT must be granted without dialing, got: #{inspect(response)}"
@@ -697,7 +697,7 @@ defmodule AlterneraProxy.Integration.SecureIngressInterceptionTest do
 
   ## ── fixtures / recording queries ────────────────────────────────────────
 
-  # register_cert! comes from AlterneraProxy.SecureIngressTestHelpers.
+  # register_cert! comes from Alternera.SecureIngressTestHelpers.
 
   defp subscribe_inbound_events(tenant_id) do
     stream = StreamTypes.inbound_connections(tenant_id)

@@ -6,7 +6,7 @@ defmodule Mix.Tasks.Alternera.PluginAssetsTest do
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Pipelines.PluginRegistry
+  alias Alternera.Pipelines.PluginRegistry
   alias Mix.Tasks.Alternera.PluginAssets
 
   # `mix test` compiles the dependencies first, and the Map package's LiveView
@@ -43,6 +43,6 @@ defmodule Mix.Tasks.Alternera.PluginAssetsTest do
 
   test "the registry names the package applications" do
     assert :alternera_plugin_map in PluginRegistry.package_apps()
-    refute :alternera_proxy in PluginRegistry.package_apps()
+    refute :alternera in PluginRegistry.package_apps()
   end
 end

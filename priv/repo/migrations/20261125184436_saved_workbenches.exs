@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.SavedWorkbenches do
+defmodule Alternera.Repo.Migrations.SavedWorkbenches do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

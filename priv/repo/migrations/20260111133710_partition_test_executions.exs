@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.PartitionTestExecutions do
+defmodule Alternera.Repo.Migrations.PartitionTestExecutions do
   @moduledoc """
   Converts test_executions to a partitioned table using composite (tenant_id, week) strategy.
 

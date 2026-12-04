@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.DefaultEditorLayout do
+defmodule Alternera.Repo.Migrations.DefaultEditorLayout do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

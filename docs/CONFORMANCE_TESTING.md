@@ -1,6 +1,6 @@
 # Protocol conformance testing
 
-AlterneraProxy runs external, off-the-shelf protocol-conformance suites
+Alternera runs external, off-the-shelf protocol-conformance suites
 against a live instance and records them in the Observatory as runs of type
 **Conformance** — a third run type next to System Tests and Load Tests.
 
@@ -56,7 +56,7 @@ NUL in a header value, comma-joined `Host` headers — three of them open
 garden findings by name. A suite scored that way grades whoever is
 strictest in the chain.
 
-So `AlterneraProxy.Conformance.ProbeUpstream` implements the probe's
+So `Alternera.Conformance.ProbeUpstream` implements the probe's
 four-route contract (`/echo`, `/cookie`, POST-echo, `OK`) and **answers
 `200` to everything it can read**. The only way a "400 or close" case goes
 green is the proxy refusing. Two consequences to know when reading a run:
@@ -514,7 +514,7 @@ means changing the other.
 ⚠️ **A containerised proxy copies the host's `/etc/hosts` at container
 creation**, so editing the host file is not enough — recreate the app
 container (`docker compose up -d --force-recreate app`) and confirm with
-`docker exec alternera_proxy_app getent hosts a`. Do not reach for
+`docker exec alternera_app getent hosts a`. Do not reach for
 `extra_hosts:` in `docker-compose.yml` to avoid the recreate: setting that
 key makes docker generate the container's hosts file instead of copying
 the host's, which drops the machine's own hostname and every other
@@ -665,7 +665,7 @@ cannot. Run the forward garden on a Linux host.
 
 ### From the dev container (Docker-outside-of-Docker)
 
-When the app itself runs in `alternera_proxy_app` (`docker-compose.yml`,
+When the app itself runs in `alternera_app` (`docker-compose.yml`,
 host networking), every docker-only suite spawns its tool as a **sibling**
 container through the host's daemon. That needs five things, all of which
 were missing on 2026-08-24 and each of which fails with a message that
@@ -785,7 +785,7 @@ h2spec its JUnit XML. Autobahn additionally keeps the whole `wstest`
 output tree (`conformance/reports/<suite>_<ts>/`) — the per-case JSON
 reports there carry wirelogs, which is where you go when a single case
 needs to be understood byte by byte. The report contract is documented in
-`AlterneraProxy.Conformance`.
+`Alternera.Conformance`.
 
 A full h2spec run is ~147 cases and takes about 2–3 minutes; most of that
 is the per-case timeout on cases where the correct behavior is to send
@@ -836,7 +836,7 @@ has no diff.
 A handful of cases are **waived**: the suite still runs them and still reports
 them, but they are recorded as a `skip` carrying the reason instead of counting
 as failures. The register is
-[`AlterneraProxy.Conformance.Waivers`](../lib/alternera_proxy/conformance/waivers.ex)
+[`Alternera.Conformance.Waivers`](../lib/alternera/conformance/waivers.ex)
 — one module, read by the runners, and the only place a waiver can come from.
 It holds the full text for each; the reasons are deliberately not duplicated
 here, because two copies drift and the one inside the report is the one a
@@ -1106,7 +1106,7 @@ feature-branch worktree at `31aa27bd`, this one from `main` @ `562d3d12`
 - **5 cases** — `http2/6.5.2/{1,2,3,4}` and `http2/6.9.2/3`, the SETTINGS
   half of [F15](CONFORMANCE_FINDINGS.md#f15) — moved because
   `H2FrameRouter.validate_settings/1` is now called in the peek loop
-  ([http2_handler.ex:791](../lib/alternera_proxy/proxy/http2_handler.ex#L791)).
+  ([http2_handler.ex:791](../lib/alternera/proxy/http2_handler.ex#L791)).
   That landed in `4d0d550f`, which is an ancestor of `main` but **not** of
   the sha the 92/54 baseline ran at — so it is not part of the F16–F18
   work, it is a change the old baseline simply predates.
@@ -1291,7 +1291,7 @@ Worth reading rather than counting (`observations.highlights`):
   signed by an intermediate, so a green here means the listener really
   did serve the chain it was given. Confirmed independently with
   `openssl s_client -showcerts`: two certificates, leaf +
-  `AlterneraProxy Conformance Intermediate CA`.
+  `Alternera Conformance Intermediate CA`.
 - `ALPN_HTTP2: h2` and `overall_grade: A+`.
 
 ### Blast radius, measured
@@ -1544,7 +1544,7 @@ one.
 **213 cases, 158 passed, 0 failed, 55 skipped, ~58 s.** `COMP-METHOD-CONNECT`
 is the 55th skip rather than a failure: it is WAIVED
 ([N4](CONFORMANCE_FINDINGS.md#n4), register
-`AlterneraProxy.Conformance.Waivers`), because CONNECT is the forward port's
+`Alternera.Conformance.Waivers`), because CONNECT is the forward port's
 whole purpose and the case cannot go green without breaking it. The reverse
 door does not tunnel, answers 405 and genuinely passes, so the waiver is
 forward-only.
@@ -1711,7 +1711,7 @@ The `Connection` header below is the worked example.
 ## http-garden-reverse baseline (2026-08-23, after F1–F5)
 
 > ⚠️ **Read the canary column before reading the scores.** If a run reports
-> `CANARY FAILED: alternera_proxy` on every case, it measured **nothing** —
+> `CANARY FAILED: alternera` on every case, it measured **nothing** —
 > all 53 are scored red no matter what each case did, and the per-case
 > `refused`/`forwarded` verdicts in the log still look plausible, so it reads
 > like a mass regression when it is not. The known cause is a leftover
@@ -1806,7 +1806,7 @@ knowing, not worth fixing.
 it is in `observations.quirks`:
 
 ```
-alternera_proxy  added=[X-Forwarded-For, X-Forwarded-Host, X-Forwarded-Proto]
+alternera  added=[X-Forwarded-For, X-Forwarded-Host, X-Forwarded-Proto]
                 removed=[X-Forwarded-For, X-Forwarded-Host]
 haproxy         added=[]  removed=[connection]
 nginx_proxy     added=[]  removed=[connection]   trashed=[Host]
@@ -2055,12 +2055,12 @@ looking for a bug in the codec.
 
 ## Adding a suite
 
-1. Add the suite to `AlterneraProxy.Conformance.suites/0`, including
+1. Add the suite to `Alternera.Conformance.suites/0`, including
    `requires:` for anything external it needs (`[:docker]`, or `[]` when
    the runner bundle is enough).
 2. Write `conformance/suites/<id>.exs` — the file name must equal the
    suite id, which is what `run_conformance.sh` dispatches on — plus a
-   runner module under `lib/alternera_proxy/conformance/` that sets up
+   runner module under `lib/alternera/conformance/` that sets up
    fixtures, executes, parses and writes the JSON report. `H2specRunner`
    is the template; `Conformance.Fixtures` already provides the tenant
    flags, certificate and reverse site, and restores whatever it changed.

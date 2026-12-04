@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.SecureIngressPreambleTest do
+defmodule Alternera.Integration.SecureIngressPreambleTest do
   @moduledoc """
   T005/T006 (feature 030) — `rpsr/1` channel auth on the secure ingress, per
   `specs/030-relay-channel-auth/contracts/preamble_protocol.md` and research
@@ -16,17 +16,17 @@ defmodule AlterneraProxy.Integration.SecureIngressPreambleTest do
   must pass BEFORE and AFTER.
   """
 
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
   import Bitwise
-  import AlterneraProxy.SecureIngressTestHelpers, except: [start_plain_upstream!: 1]
-  import AlterneraProxy.TestHelpers
+  import Alternera.SecureIngressTestHelpers, except: [start_plain_upstream!: 1]
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.Proxy.AuthRateLimiter
-  alias AlterneraProxy.Proxy.Streaming.H2HpackCodecPair
-  alias AlterneraProxy.Test.MtlsFixtures
-  alias AlterneraProxy.TrafficRepo
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.Proxy.AuthRateLimiter
+  alias Alternera.Proxy.Streaming.H2HpackCodecPair
+  alias Alternera.Test.MtlsFixtures
+  alias Alternera.TrafficRepo
 
   @moduletag :integration
   @moduletag :secure_ingress

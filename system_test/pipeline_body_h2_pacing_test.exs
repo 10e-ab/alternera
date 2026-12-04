@@ -1,12 +1,12 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 Code.require_file("system_test/support/remote_telemetry.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.PipelineBodyH2PacingTest do
+defmodule Alternera.SystemTest.PipelineBodyH2PacingTest do
   @moduledoc """
   Rewritten bodies over the HTTP/2 send caps (spec 047, T068: B-31), in
   every door × evaluation mode × h2c and HTTP/2 (h2c at the forward door
@@ -24,32 +24,32 @@ defmodule AlterneraProxy.SystemTest.PipelineBodyH2PacingTest do
        connection (`:large_body`).
 
   Each arrives whole (hash of the rewritten bytes), no stream is reset,
-  and the proxy emits no `[:alternera_proxy, :streaming, :send_queue,
+  and the proxy emits no `[:alternera, :streaming, :send_queue,
   :overflow | :stalled]` event (`RemoteTelemetry`). Every test ends with
   `ProxyProbe.await_baseline!/3`.
 
   Run with: ./system_test/run_system_test.sh system_test/pipeline_body_h2_pacing_test.exs
   """
 
-  alias AlterneraProxy.SystemTest.PipelineMatrix
+  alias Alternera.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:h2c, :http2])
 
-  alias AlterneraProxy.SystemTest.BodyGen
-  alias AlterneraProxy.SystemTest.PipelineClient
-  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias AlterneraProxy.SystemTest.ProxyProbe
-  alias AlterneraProxy.SystemTest.RemoteTelemetry
+  alias Alternera.SystemTest.BodyGen
+  alias Alternera.SystemTest.PipelineClient
+  alias Alternera.SystemTest.PipelineScenarioHelper, as: H
+  alias Alternera.SystemTest.ProxyProbe
+  alias Alternera.SystemTest.RemoteTelemetry
 
   @moduletag :system_test
 
   @mib 1_048_576
   @window 65_535
   @events [
-    [:alternera_proxy, :streaming, :send_queue, :overflow],
-    [:alternera_proxy, :streaming, :send_queue, :stalled]
+    [:alternera, :streaming, :send_queue, :overflow],
+    [:alternera, :streaming, :send_queue, :stalled]
   ]
 
   setup_all ctx do

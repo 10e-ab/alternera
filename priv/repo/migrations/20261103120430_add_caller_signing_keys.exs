@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddCallerSigningKeys do
+defmodule Alternera.Repo.Migrations.AddCallerSigningKeys do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

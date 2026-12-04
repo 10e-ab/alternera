@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Resource.Repo.Migrations.SampleInitialExtensions1 do
+defmodule Alternera.Resource.Repo.Migrations.SampleInitialExtensions1 do
   @moduledoc """
   Installs any extensions that are mentioned in the repo's `installed_extensions/0` callback
 

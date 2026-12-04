@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddProxyUserIdIndexToHttpExchanges do
+defmodule Alternera.Repo.Migrations.AddProxyUserIdIndexToHttpExchanges do
   use Ecto.Migration
 
   @disable_ddl_transaction true

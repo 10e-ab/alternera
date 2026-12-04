@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/reverse_site.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.ClientAuthUpstream do
+defmodule Alternera.SystemTest.ClientAuthUpstream do
   @moduledoc """
   The upstream of the client-auth system test: answers every request 200
   with a JSON echo of the request line and the headers it received
@@ -86,7 +86,7 @@ defmodule AlterneraProxy.SystemTest.ClientAuthUpstream do
   end
 end
 
-defmodule AlterneraProxy.SystemTest.ReverseClientAuthTest do
+defmodule Alternera.SystemTest.ReverseClientAuthTest do
   @moduledoc """
   How a proxy user signs in, end to end against a live proxy
   (`Accounts.SignInMethods`, `Proxy.ReverseSignIn`, `Proxy.CallerNetworks`,
@@ -126,7 +126,7 @@ defmodule AlterneraProxy.SystemTest.ReverseClientAuthTest do
       ./system_test/run_system_test.sh system_test/reverse_client_auth_test.exs
 
   Requires: the proxy as a named node (`PROXY_NODE`, default
-  `alternera_proxy@127.0.0.1`), the reverse listeners
+  `alternera@127.0.0.1`), the reverse listeners
   (`ALTERNERA_REVERSE_PROXY_ENABLED=true`, ports from
   `ALTERNERA_REVERSE_PROXY_HTTP_PORT`/`_TLS_PORT`) and the client-auth
   licence. The file self-skips when the reverse listener is unreachable.
@@ -134,19 +134,19 @@ defmodule AlterneraProxy.SystemTest.ReverseClientAuthTest do
 
   use ExUnit.Case, async: false
 
-  alias AlterneraProxy.Accounts.ProxyIpAddress
-  alias AlterneraProxy.Accounts.ProxyUser
-  alias AlterneraProxy.Accounts.ProxyUserApiKey
-  alias AlterneraProxy.Accounts.ProxyUserJwtSubject
-  alias AlterneraProxy.Accounts.TrustedIssuer
-  alias AlterneraProxy.Proxy.AuthRateLimiter
-  alias AlterneraProxy.Proxy.JwksCache
-  alias AlterneraProxy.SSL.ProxyClientCertificate
-  alias AlterneraProxy.SSL.ProxyClientCertStore
-  alias AlterneraProxy.SystemTest.Bootstrap
-  alias AlterneraProxy.SystemTest.ClientAuthUpstream
-  alias AlterneraProxy.SystemTest.ReverseSite
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.Accounts.ProxyIpAddress
+  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.ProxyUserApiKey
+  alias Alternera.Accounts.ProxyUserJwtSubject
+  alias Alternera.Accounts.TrustedIssuer
+  alias Alternera.Proxy.AuthRateLimiter
+  alias Alternera.Proxy.JwksCache
+  alias Alternera.SSL.ProxyClientCertificate
+  alias Alternera.SSL.ProxyClientCertStore
+  alias Alternera.SystemTest.Bootstrap
+  alias Alternera.SystemTest.ClientAuthUpstream
+  alias Alternera.SystemTest.ReverseSite
+  alias Alternera.SystemTest.SystemTestHelper
 
   require Logger
 
@@ -188,7 +188,7 @@ defmodule AlterneraProxy.SystemTest.ReverseClientAuthTest do
           sweep()
         end)
 
-        record = rpc!(Ash, :get!, [AlterneraProxy.Proxy.ReverseSite, site.id, opts(ctx)])
+        record = rpc!(Ash, :get!, [Alternera.Proxy.ReverseSite, site.id, opts(ctx)])
         {:ok, Map.merge(ctx, %{site: record, host: site.host, upstream_port: upstream_port})}
 
       {:skip, reason} ->
@@ -583,7 +583,7 @@ defmodule AlterneraProxy.SystemTest.ReverseClientAuthTest do
 
   defp proxy_node do
     case System.get_env("PROXY_NODE") do
-      nil -> :"alternera_proxy@127.0.0.1"
+      nil -> :"alternera@127.0.0.1"
       node -> String.to_atom(node)
     end
   end
@@ -601,7 +601,7 @@ defmodule AlterneraProxy.SystemTest.ReverseClientAuthTest do
   # the record it is given, so a stale one would drop a reset to a value
   # the stale copy already holds.
   defp site!(ctx, attrs) do
-    site = rpc!(Ash, :get!, [AlterneraProxy.Proxy.ReverseSite, ctx.site.id, opts(ctx)])
+    site = rpc!(Ash, :get!, [Alternera.Proxy.ReverseSite, ctx.site.id, opts(ctx)])
     rpc!(Ash, :update!, [site, Map.new(attrs), Keyword.put(opts(ctx), :action, :update)])
   end
 
@@ -725,7 +725,7 @@ defmodule AlterneraProxy.SystemTest.ReverseClientAuthTest do
     read = [tenant: tenant_id, authorize?: false]
 
     {:ok, %{rows: rows}} =
-      AlterneraProxy.Repo.query(
+      Alternera.Repo.query(
         "SELECT id::text FROM proxy_users WHERE tenant_id = $1 AND display_name LIKE $2 AND active",
         [Ecto.UUID.dump!(tenant_id), @name_prefix <> "%"]
       )
@@ -789,7 +789,7 @@ defmodule AlterneraProxy.SystemTest.ReverseClientAuthTest do
   # The exchange names the method and the proxy user that signed in.
   defp assert_signed_in(ctx, path, method, user_id, attempts \\ 50) do
     {:ok, %{rows: rows}} =
-      AlterneraProxy.Repo.query(
+      Alternera.Repo.query(
         "SELECT auth_method FROM http_exchanges " <>
           "WHERE tenant_id = $1 AND url LIKE $2 AND proxy_user_id::text = $3",
         [Ecto.UUID.dump!(ctx.tenant.id), "%" <> path, user_id]
@@ -968,7 +968,7 @@ end
 
 # ── preflight ──────────────────────────────────────────────────────────────
 
-alias AlterneraProxy.SystemTest.ReverseSite
+alias Alternera.SystemTest.ReverseSite
 
 case ReverseSite.available?() do
   :ok ->

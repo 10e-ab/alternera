@@ -53,7 +53,7 @@ stays stale.
 **Stored Body Files** shows **Storage Usage** for body files on disk:
 **Total Files**, **Storage Used** in megabytes and **Total Bytes**.
 Bodies above the inline threshold (64 KB unless the installation sets
-`ALTERNERA_PROXY_BODY_INLINE_THRESHOLD_BYTES`) from a domain listed under
+`ALTERNERA_BODY_INLINE_THRESHOLD_BYTES`) from a domain listed under
 [Large payload file storage](tenant-settings.md#recording) are written to
 files; everything else is stored inline in the database or truncated,
 so many tenants show zero here. **Delete Body Files…** opens **Delete

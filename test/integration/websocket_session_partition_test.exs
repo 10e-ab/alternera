@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.WebSocketSessionPartitionTest do
+defmodule Alternera.Integration.WebSocketSessionPartitionTest do
   @moduledoc """
   websocket_sessions rows created through the resource land in their tenant's week
   partition, a drop removes them, and a tenant-filtered query is pruned to
@@ -10,13 +10,13 @@ defmodule AlterneraProxy.Integration.WebSocketSessionPartitionTest do
   # parent table and the sandbox transaction holds it for the rest of the test,
   # blocking every other async test's queries against that table. Not async —
   # see `Partition.Manager.create_tenant_partition/2`.
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  import AlterneraProxy.TestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.Partition.Manager
-  alias AlterneraProxy.Partition.Naming
-  alias AlterneraProxy.Proxy.WebSocketSession
+  alias Alternera.Partition.Manager
+  alias Alternera.Partition.Naming
+  alias Alternera.Proxy.WebSocketSession
 
   @table_type :websocket_sessions
 
@@ -109,7 +109,7 @@ defmodule AlterneraProxy.Integration.WebSocketSessionPartitionTest do
       {:ok, _} = create_session(tenant)
 
       # Force stats update
-      AlterneraProxy.Repo.query("ANALYZE websocket_sessions")
+      Alternera.Repo.query("ANALYZE websocket_sessions")
 
       {:ok, partitions} = Manager.list_partitions(@table_type, tenant.id)
 
@@ -130,7 +130,7 @@ defmodule AlterneraProxy.Integration.WebSocketSessionPartitionTest do
       :ok = Manager.create_week_partition(@table_type, tenant2.id, year, week)
 
       {:ok, %{rows: [[plan]]}} =
-        AlterneraProxy.Repo.query(
+        Alternera.Repo.query(
           "EXPLAIN (FORMAT JSON) SELECT * FROM websocket_sessions WHERE tenant_id = $1",
           [Ecto.UUID.dump!(tenant.id)]
         )
@@ -180,7 +180,7 @@ defmodule AlterneraProxy.Integration.WebSocketSessionPartitionTest do
     # Convert UUID to binary for raw SQL query
     session_id_binary = Ecto.UUID.dump!(session_id)
 
-    case AlterneraProxy.Repo.query(query, [session_id_binary]) do
+    case Alternera.Repo.query(query, [session_id_binary]) do
       {:ok, %{rows: [[partition]]}} -> partition
       _ -> nil
     end

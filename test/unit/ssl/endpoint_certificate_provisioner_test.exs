@@ -1,26 +1,26 @@
-defmodule AlterneraProxy.SSL.EndpointCertificateProvisionerTest do
+defmodule Alternera.SSL.EndpointCertificateProvisionerTest do
   @moduledoc """
   T044 (029 amendment 4) — contract for
-  `AlterneraProxy.SSL.EndpointCertificateProvisioner`, the in-app
+  `Alternera.SSL.EndpointCertificateProvisioner`, the in-app
   generate/persist/activate/materialize pipeline for the secure
   forward-proxy listener's endpoint TLS identity. Mirrors
-  `AlterneraProxy.SSL.TenantCaProvisioner`'s test shape, adapted for an
+  `Alternera.SSL.TenantCaProvisioner`'s test shape, adapted for an
   installation-wide (no tenant) resource with a disk-materialization
   contract (`materialized_paths/0`) that
-  `AlterneraProxy.Proxy.SecureIngress` (T045) will consume.
+  `Alternera.Proxy.SecureIngress` (T045) will consume.
 
   Isolated from the real `priv/ssl/` storage dir via
   `EndpointCertificateProvisioner.put_test_storage_dir/1` (process-dict
   scoped, mirrors `CertificateManager.start_test_instance/1`'s
   isolation), so this runs `async: true` safely.
   """
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
 
-  require AlterneraProxy.SSL.X509
+  require Alternera.SSL.X509
 
-  alias AlterneraProxy.SSL.EndpointCertificate
-  alias AlterneraProxy.SSL.EndpointCertificateProvisioner, as: Provisioner
-  alias AlterneraProxy.SSL.X509
+  alias Alternera.SSL.EndpointCertificate
+  alias Alternera.SSL.EndpointCertificateProvisioner, as: Provisioner
+  alias Alternera.SSL.X509
 
   setup do
     tmp_dir =
@@ -36,7 +36,7 @@ defmodule AlterneraProxy.SSL.EndpointCertificateProvisionerTest do
     %{tmp_dir: tmp_dir}
   end
 
-  defp system, do: AlterneraProxy.SystemActor.new()
+  defp system, do: Alternera.SystemActor.new()
 
   describe "ensure_provisioned/1" do
     test "generates an active endpoint certificate with SANs covering the configured hostnames" do
@@ -69,7 +69,7 @@ defmodule AlterneraProxy.SSL.EndpointCertificateProvisionerTest do
     test "key material round-trips through the Vault and matches the certificate" do
       assert {:ok, cert} = Provisioner.ensure_provisioned(hostnames: ["localhost"])
 
-      assert {:ok, key_pem} = AlterneraProxy.Vault.safe_decrypt(cert.key_pem_encrypted)
+      assert {:ok, key_pem} = Alternera.Vault.safe_decrypt(cert.key_pem_encrypted)
       assert key_pem =~ "PRIVATE KEY"
 
       [der] = X509.certificate_ders(cert.cert_pem)
@@ -95,7 +95,7 @@ defmodule AlterneraProxy.SSL.EndpointCertificateProvisionerTest do
       assert keyfile == Path.join([tmp_dir, "endpoint", "endpoint-key.pem"])
 
       assert File.read!(certfile) == cert.cert_pem
-      assert {:ok, key_pem} = AlterneraProxy.Vault.safe_decrypt(cert.key_pem_encrypted)
+      assert {:ok, key_pem} = Alternera.Vault.safe_decrypt(cert.key_pem_encrypted)
       assert File.read!(keyfile) == key_pem
 
       assert %File.Stat{mode: mode} = File.stat!(keyfile)
@@ -136,7 +136,7 @@ defmodule AlterneraProxy.SSL.EndpointCertificateProvisionerTest do
       assert %{certfile: ^certfile, keyfile: ^keyfile} = Provisioner.materialized_paths()
 
       assert File.read!(certfile) == rotated.cert_pem
-      assert {:ok, key_pem} = AlterneraProxy.Vault.safe_decrypt(rotated.key_pem_encrypted)
+      assert {:ok, key_pem} = Alternera.Vault.safe_decrypt(rotated.key_pem_encrypted)
       assert File.read!(keyfile) == key_pem
       assert Bitwise.band(File.stat!(keyfile).mode, 0o777) == 0o600
     end
@@ -150,7 +150,7 @@ defmodule AlterneraProxy.SSL.EndpointCertificateProvisionerTest do
       assert %{keyfile: ^keyfile} = Provisioner.materialized_paths()
 
       assert File.read!(certfile) == cert.cert_pem
-      assert {:ok, key_pem} = AlterneraProxy.Vault.safe_decrypt(cert.key_pem_encrypted)
+      assert {:ok, key_pem} = Alternera.Vault.safe_decrypt(cert.key_pem_encrypted)
       assert File.read!(keyfile) == key_pem
     end
 

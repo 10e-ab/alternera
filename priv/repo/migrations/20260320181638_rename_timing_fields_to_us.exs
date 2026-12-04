@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.RenameTimingFieldsToUs do
+defmodule Alternera.Repo.Migrations.RenameTimingFieldsToUs do
   @moduledoc """
   Renames response_time_ms columns to response_time_us across all tables
   and adds outbound_time_us to http_exchanges.

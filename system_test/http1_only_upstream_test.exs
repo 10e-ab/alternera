@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.HTTP1OnlyUpstreamTest do
+defmodule Alternera.SystemTest.HTTP1OnlyUpstreamTest do
   @moduledoc """
   System tests for plain HTTP proxying with :http2 outbound protocol preference.
 
@@ -26,8 +26,8 @@ defmodule AlterneraProxy.SystemTest.HTTP1OnlyUpstreamTest do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.SystemTestHelper
 
   setup_all do
     case SystemTestHelper.ResourceTracker.start_link() do

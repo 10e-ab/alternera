@@ -47,7 +47,7 @@
 import { pastedFiles, pastedName, scaled } from "../assistant_attachments.js";
 import { createHistory, onFirstLine, onLastLine } from "../assistant_history.js";
 
-const DRAFT_KEY = "alterneraProxy.assistantDraft";
+const DRAFT_KEY = "alternera.assistantDraft";
 const UPLOAD = "assistant_attachments";
 
 // Also ask_assistant.js's: a page's Ask the assistant puts its question in

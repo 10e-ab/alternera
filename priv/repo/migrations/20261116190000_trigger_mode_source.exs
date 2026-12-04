@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.TriggerModeSource do
+defmodule Alternera.Repo.Migrations.TriggerModeSource do
   @moduledoc """
   A trigger that runs once per message is a `source` trigger. The rename
   of schedules to triggers (`PipelineTriggers`) first called that mode

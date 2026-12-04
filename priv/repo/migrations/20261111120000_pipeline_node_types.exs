@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.PipelineNodeTypes do
+defmodule Alternera.Repo.Migrations.PipelineNodeTypes do
   @moduledoc """
   Rewrites every stored pipeline definition in the node forms of step 10b
   (`Pipelines.Node`):

@@ -1,8 +1,8 @@
-defmodule AlterneraProxy.BodySpoolHelpers do
+defmodule Alternera.BodySpoolHelpers do
   @moduledoc """
   For tests of bodies a pipeline holds over the spool threshold
   (`Proxy.BodySpool`): a scratch body storage directory for the test, and
-  the `[:alternera_proxy, :body_spool, :spilled]` events sent to the test
+  the `[:alternera, :body_spool, :spilled]` events sent to the test
   process as `{:spilled, metadata}`.
 
   The storage directory is the global `:storage_paths` config, so a test
@@ -20,10 +20,10 @@ defmodule AlterneraProxy.BodySpoolHelpers do
   def spool_storage do
     scratch = Path.join(System.tmp_dir!(), "spool_#{System.unique_integer([:positive])}")
     File.mkdir_p!(scratch)
-    prev = Application.get_env(:alternera_proxy, :storage_paths, [])
+    prev = Application.get_env(:alternera, :storage_paths, [])
 
     Application.put_env(
-      :alternera_proxy,
+      :alternera,
       :storage_paths,
       Keyword.put(prev, :body_storage_dir, scratch)
     )
@@ -33,14 +33,14 @@ defmodule AlterneraProxy.BodySpoolHelpers do
 
     :telemetry.attach(
       handler,
-      [:alternera_proxy, :body_spool, :spilled],
+      [:alternera, :body_spool, :spilled],
       fn _event, _measurements, metadata, _ -> send(test_pid, {:spilled, metadata}) end,
       nil
     )
 
     on_exit(fn ->
       :telemetry.detach(handler)
-      Application.put_env(:alternera_proxy, :storage_paths, prev)
+      Application.put_env(:alternera, :storage_paths, prev)
       File.chmod(scratch, 0o755)
       File.chmod(Path.join(scratch, "tenants"), 0o755)
       File.rm_rf(scratch)

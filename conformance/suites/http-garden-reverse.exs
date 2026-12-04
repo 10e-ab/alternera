@@ -13,7 +13,7 @@
 # on this machine (it clones the pinned garden and builds the reference
 # transducers from source — tens of minutes, never inside a run).
 #
-# Everything interesting lives in AlterneraProxy.Conformance.HttpGardenRunner
+# Everything interesting lives in Alternera.Conformance.HttpGardenRunner
 # (compiled, unit-tested), including the environment mapping — see
 # `HttpGardenRunner.opts_from_env/1`.
 #
@@ -37,7 +37,7 @@
 
 {:ok, _} = Application.ensure_all_started(:req)
 
-alias AlterneraProxy.Conformance.HttpGardenRunner
+alias Alternera.Conformance.HttpGardenRunner
 
 case HttpGardenRunner.opts_from_env(log: &IO.puts/1) do
   {:ok, opts} ->

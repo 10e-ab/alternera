@@ -75,19 +75,19 @@ config :spark,
     ]
   ]
 
-config :alternera_proxy,
+config :alternera,
   # Whether this installation may hold a licence at all. `true` shows the
   # licence-key form, the admin panel's License tab and the gated parts of
   # the user guide; a verified key then turns features on. `false` is the
   # Free edition: no key form, the gated sections of the guide hidden, and
   # a key already stored in the database ignored. A release sets it with
-  # ALTERNERA_PROXY_PRO=true (config/runtime.exs), in dev as well; test sets it.
+  # ALTERNERA_PRO=true (config/runtime.exs), in dev as well; test sets it.
   pro_edition: false,
   # Licensed through configuration, without a key: every feature on. Only
   # dev.exs and test.exs set it; no environment variable does, and it needs
   # `pro_edition` to count.
   pro: false,
-  ecto_repos: [AlterneraProxy.Repo],
+  ecto_repos: [Alternera.Repo],
   generators: [timestamp_type: :utc_datetime],
   # Test mode enables /api/test/* endpoints for remote system testing.
   #
@@ -103,7 +103,7 @@ config :alternera_proxy,
   # Allowlist for the SSRF guard: hosts that may be loopback or private.
   # An entry is `host[:port][@forward|@reverse|@both]` and answers for the
   # reverse door (a site's upstream) alone unless it says otherwise
-  # (`AlterneraProxy.SsrfAllowlist`). dev/test allow loopback at both doors
+  # (`Alternera.SsrfAllowlist`). dev/test allow loopback at both doors
   # for their TestServer instances.
   ssrf_connect_allowlist: [],
   # Operator dashboards (LiveDashboard, Oban Web). Routes are always compiled
@@ -121,18 +121,18 @@ config :alternera_proxy,
     workbench_enabled: true
   },
   ash_domains: [
-    AlterneraProxy.Accounts,
-    AlterneraProxy.Proxy,
-    AlterneraProxy.Mcp,
-    AlterneraProxy.SSL,
-    AlterneraProxy.Pipelines,
-    AlterneraProxy.Monitoring,
-    AlterneraProxy.Search,
-    AlterneraProxy.Testing,
-    AlterneraProxy.Telemetry,
-    AlterneraProxy.Observatory,
-    AlterneraProxy.Editing,
-    AlterneraProxy.Assistant
+    Alternera.Accounts,
+    Alternera.Proxy,
+    Alternera.Mcp,
+    Alternera.SSL,
+    Alternera.Pipelines,
+    Alternera.Monitoring,
+    Alternera.Search,
+    Alternera.Testing,
+    Alternera.Telemetry,
+    Alternera.Observatory,
+    Alternera.Editing,
+    Alternera.Assistant
   ],
   # Note: the legacy `streaming_h1_via_pool` and `streaming_h2_via_holder`
   # levers were removed in 024 — `H1PoolForwarder` is the sole H1 forwarding
@@ -200,7 +200,7 @@ config :alternera_proxy,
     # must be >= this value + 5s or the orchestrator will SIGKILL the VM
     # mid-drain and none of the graceful shutdown runs.
     #
-    # Runtime override: ALTERNERA_PROXY_SHUTDOWN_DRAIN_SECONDS env var.
+    # Runtime override: ALTERNERA_SHUTDOWN_DRAIN_SECONDS env var.
     shutdown_drain_seconds: 10,
 
     # Connection admission control (overload protection)
@@ -226,7 +226,7 @@ config :alternera_proxy,
     # the pool with silent connections cannot lock everyone else out.
     # See docs/SECURE_INGRESS.md "Capacity: concurrent handshakes".
     #
-    # Runtime override: ALTERNERA_PROXY_MAX_PENDING_HANDSHAKES env var.
+    # Runtime override: ALTERNERA_MAX_PENDING_HANDSHAKES env var.
     max_pending_handshakes: 1_000,
     # Total connection limit across all tenants
     max_total_connections: 5_000,
@@ -252,7 +252,7 @@ config :alternera_proxy,
     # Pool checkout timeout: how long a caller waits to acquire a pooled connection.
     # 30s handles HTTP/2→HTTP/1 fan-out where many multiplexed streams compete
     # for a limited pool of HTTP/1.1 connections to the same upstream.
-    # Tunable at runtime via ALTERNERA_PROXY_OUTBOUND_HTTP1_POOL_TIMEOUT_MS env var.
+    # Tunable at runtime via ALTERNERA_OUTBOUND_HTTP1_POOL_TIMEOUT_MS env var.
     outbound_http1_pool_timeout_ms: 30_000,
     outbound_http1_idle_timeout_ms: 10_000,
 
@@ -348,7 +348,7 @@ config :alternera_proxy,
     # for a deployment that fronts many clients behind one address.
     # The stream_budget AIMD mechanism provides per-tenant backpressure above
     # this layer.
-    # Override via ALTERNERA_PROXY_MAX_CONNECTIONS_PER_IP env var.
+    # Override via ALTERNERA_MAX_CONNECTIONS_PER_IP env var.
     max_connections_per_ip: 1_000,
     # Maximum number of headers per request (Apache default: 100)
     max_header_count: 100,
@@ -409,7 +409,7 @@ config :alternera_proxy,
   ],
   # Every recording buffer: a row that keeps failing with a transient error
   # for longer than this is quarantined (loudly) on its next failure instead
-  # of being retried forever. See AlterneraProxy.Proxy.RecordingRetry.
+  # of being retried forever. See Alternera.Proxy.RecordingRetry.
   recording_retry: [
     max_age_ms: 10 * 60 * 1_000,
     # Ladder a direct (unbuffered) writer sleeps through before giving up on a
@@ -501,7 +501,7 @@ config :alternera_proxy,
     log_alert: false
   ],
   # HTTP/2 flow control configuration (Cowboy-inspired)
-  # See AlterneraProxy.Proxy.FlowControl.Config for documentation
+  # See Alternera.Proxy.FlowControl.Config for documentation
   http2_flow_control: %{
     # WINDOW_UPDATE thresholds (bytes) - only acknowledge when pending bytes exceed threshold
     # MUST be <= initial window size (64KB) to avoid deadlock
@@ -708,7 +708,7 @@ config :alternera_proxy,
 # :reverse_proxy feature (Licensing).
 # Runtime overrides: ALTERNERA_REVERSE_PROXY_ENABLED / ALTERNERA_REVERSE_PROXY_TLS_PORT /
 # ALTERNERA_REVERSE_PROXY_HTTP_PORT / ALTERNERA_REVERSE_PROXY_ACCEPT_WORKERS.
-config :alternera_proxy, :reverse_proxy,
+config :alternera, :reverse_proxy,
   enabled: false,
   tls_port: 8443,
   http_port: 8080,
@@ -728,10 +728,10 @@ config :alternera_proxy, :reverse_proxy,
 # see Proxy.SecureIngress.SessionTickets.
 #
 # `hostnames` and `provision_endpoint_cert` govern
-# AlterneraProxy.SSL.EndpointCertificateProvisioner's boot-time, in-app
+# Alternera.SSL.EndpointCertificateProvisioner's boot-time, in-app
 # generation of the endpoint TLS identity — used only when certfile/keyfile
 # are NOT configured (env-provisioned certs always win).
-config :alternera_proxy, :secure_ingress,
+config :alternera, :secure_ingress,
   plaintext: :allow,
   certfile: nil,
   keyfile: nil,
@@ -744,107 +744,107 @@ config :alternera_proxy, :secure_ingress,
 # per-listener ticket tracker, each embedding the full client leaf DER. One
 # is enough here: anti-replay is off, so clients may reuse a ticket, and
 # every resumed handshake mints a fresh one anyway. NOTE this is `:ssl` app
-# env (read per handshake by tls_server_connection_1_3), not :alternera_proxy
+# env (read per handshake by tls_server_connection_1_3), not :alternera
 # — node-wide, but only ticket-enabled listeners are affected and the secure
 # ingress is the only one that enables tickets.
 config :ssl, server_session_tickets_amount: 1
 
-# The web endpoint, as the core reads it (`AlterneraProxy.EndpointConfig`):
-# named here so no module under lib/alternera_proxy/ references the web layer.
-config :alternera_proxy, :web_endpoint, AlterneraProxyWeb.Endpoint
+# The web endpoint, as the core reads it (`Alternera.EndpointConfig`):
+# named here so no module under lib/alternera/ references the web layer.
+config :alternera, :web_endpoint, AlterneraWeb.Endpoint
 
-# The user guide's implementation, as the core reads it (`AlterneraProxy.UserGuide`).
-config :alternera_proxy, :user_guide, AlterneraProxyWeb.UserDocs
+# The user guide's implementation, as the core reads it (`Alternera.UserGuide`).
+config :alternera, :user_guide, AlterneraWeb.UserDocs
 
-# What the plugin SDK asks of the pipelines (`AlterneraProxy.Plugin.Host`).
-config :alternera_plugin_sdk, :host, AlterneraProxy.Plugins.PluginHost
+# What the plugin SDK asks of the pipelines (`Alternera.Plugin.Host`).
+config :alternera_plugin_sdk, :host, Alternera.Plugins.PluginHost
 
 # What a resource package's policies and changes ask of the proxy
-# (`AlterneraProxy.Resource.Host`, spec 069).
-config :alternera_resource_sdk, :host, AlterneraProxy.Resources.Host
+# (`Alternera.Resource.Host`, spec 069).
+config :alternera_resource_sdk, :host, Alternera.Resources.Host
 # A resource package's own UI reads and writes records the Resources page's way.
-config :alternera_resource_ui, :host, AlterneraProxy.Resources.UIHost
+config :alternera_resource_ui, :host, Alternera.Resources.UIHost
 
 # Who else is in a step's settings, on a plugin editor's Configuration line
-# (`AlterneraProxy.Plugin.Editor.section_toggle/1`).
-config :alternera_plugin_editor, :presence, AlterneraProxyWeb.PipelinesLive.Editor.StepFields
+# (`Alternera.Plugin.Editor.section_toggle/1`).
+config :alternera_plugin_editor, :presence, AlterneraWeb.PipelinesLive.Editor.StepFields
 
 # The condition rows and picker a plugin editor draws
-# (`AlterneraProxy.Plugin.Editor.Conditions`).
-config :alternera_plugin_editor, :conditions, AlterneraProxyWeb.Components.ConditionEditor
+# (`Alternera.Plugin.Editor.Conditions`).
+config :alternera_plugin_editor, :conditions, AlterneraWeb.Components.ConditionEditor
 
-# What the policy checks ask about an actor's roles (`AlterneraProxy.Checks.ActorRoles`),
+# What the policy checks ask about an actor's roles (`Alternera.Checks.ActorRoles`),
 # named here so the checks do not depend on the Accounts resources at compile time.
-config :alternera_proxy, :actor_roles, AlterneraProxy.Accounts.EffectiveRole
+config :alternera, :actor_roles, Alternera.Accounts.EffectiveRole
 
-# What the SSL notifiers do after their action commits (`AlterneraProxy.SSL.Notifiers.Effects`),
+# What the SSL notifiers do after their action commits (`Alternera.SSL.Notifiers.Effects`),
 # named here so the SSL resources do not depend on the proxy at compile time.
-config :alternera_proxy, :ssl_notifier_effects, AlterneraProxy.Application.SSLNotifierEffects
+config :alternera, :ssl_notifier_effects, Alternera.Application.SSLNotifierEffects
 
-# Usage plans (`AlterneraProxy.Proxy.CallerLimits`): how often each node moves its quota
+# Usage plans (`Alternera.Proxy.CallerLimits`): how often each node moves its quota
 # counts into `caller_quota_usage` and reads every node's totals back, and how long the
 # rows of an ended window are kept.
-config :alternera_proxy, :caller_limits,
+config :alternera, :caller_limits,
   caller_limits_flush_ms: 5_000,
   caller_quota_retention_days: 90
 
 # What `Accounts` and `SettingsCache` ask of the parts above them
-# (`AlterneraProxy.Accounts.Hooks`, `AlterneraProxy.SettingsCache.Hooks`), named here so
+# (`Alternera.Accounts.Hooks`, `Alternera.SettingsCache.Hooks`), named here so
 # the Kernel references none of them.
-config :alternera_proxy, :accounts_hooks, AlterneraProxy.Application.AccountsHooks
-config :alternera_proxy, :settings_cache_hooks, AlterneraProxy.Application.SettingsCacheHooks
+config :alternera, :accounts_hooks, Alternera.Application.AccountsHooks
+config :alternera, :settings_cache_hooks, Alternera.Application.SettingsCacheHooks
 
 # What `Pipelines` asks of `Testing`, and `Testing` of `Workers`, each of which sits above it
-# (`AlterneraProxy.Pipelines.Hooks`, `AlterneraProxy.Testing.Hooks`).
-config :alternera_proxy, :pipelines_hooks, AlterneraProxy.Application.PipelinesHooks
-config :alternera_proxy, :testing_hooks, AlterneraProxy.Application.TestingHooks
+# (`Alternera.Pipelines.Hooks`, `Alternera.Testing.Hooks`).
+config :alternera, :pipelines_hooks, Alternera.Application.PipelinesHooks
+config :alternera, :testing_hooks, Alternera.Application.TestingHooks
 
-# What `ExportImport` asks of `Mcp`, which sits above it (`AlterneraProxy.ExportImport.Hooks`):
+# What `ExportImport` asks of `Mcp`, which sits above it (`Alternera.ExportImport.Hooks`):
 # a recipe's import runs its check.
-config :alternera_proxy, :export_import_hooks, AlterneraProxy.Application.ExportImportHooks
+config :alternera, :export_import_hooks, Alternera.Application.ExportImportHooks
 
-# The Throttle and Circuit breaker gates the containers reach (`AlterneraProxy.Pipelines.Guards`),
+# The Throttle and Circuit breaker gates the containers reach (`Alternera.Pipelines.Guards`),
 # one per kind, from the shipped alternera_plugin_throttle and
 # alternera_plugin_circuit_breaker packages; checked at boot.
-config :alternera_proxy, :guards, %{
-  throttle: AlterneraProxy.Plugins.Throttle.Gate,
-  circuit_breaker: AlterneraProxy.Plugins.CircuitBreaker.Gate
+config :alternera, :guards, %{
+  throttle: Alternera.Plugins.Throttle.Gate,
+  circuit_breaker: Alternera.Plugins.CircuitBreaker.Gate
 }
 
-# What intercepts the proxy's traffic (`AlterneraProxy.Proxy.Interceptors`): the proxy
+# What intercepts the proxy's traffic (`Alternera.Proxy.Interceptors`): the proxy
 # owns the hooks and names neither implementation.
-config :alternera_proxy, :proxy_interceptors,
-  pipelines: AlterneraProxy.Pipelines.ProxyHook,
-  tests: AlterneraProxy.Testing.ProxyHook
+config :alternera, :proxy_interceptors,
+  pipelines: Alternera.Pipelines.ProxyHook,
+  tests: Alternera.Testing.ProxyHook
 
 # Configures the endpoint
-config :alternera_proxy, AlterneraProxyWeb.Endpoint,
+config :alternera, AlterneraWeb.Endpoint,
   url: [host: "localhost"],
   adapter: Bandit.PhoenixAdapter,
   render_errors: [
-    formats: [html: AlterneraProxyWeb.ErrorHTML, json: AlterneraProxyWeb.ErrorJSON],
+    formats: [html: AlterneraWeb.ErrorHTML, json: AlterneraWeb.ErrorJSON],
     layout: false
   ],
-  pubsub_server: AlterneraProxy.PubSub,
+  pubsub_server: Alternera.PubSub,
   # NOTE: In production, this is overridden by LIVE_VIEW_SIGNING_SALT env var in runtime.exs
   live_view: [signing_salt: "CRkBk+h4"]
 
 # Configures the mailer.
 #
-# This "Local" adapter is the compile-time fallback only — AlterneraProxy.Email
+# This "Local" adapter is the compile-time fallback only — Alternera.Email
 # (the only place outbound mail is actually sent from) overrides the adapter
 # per call with an SMTP config built from the installation's stored email
-# settings (Admin → Email, AlterneraProxy.SystemSettings; there is no
+# settings (Admin → Email, Alternera.SystemSettings; there is no
 # environment-variable configuration). This line is effectively unused
-# outside of `config :alternera_proxy, :email_delivery, :configured_mailer`
+# outside of `config :alternera, :email_delivery, :configured_mailer`
 # (config/test.exs), which is what lets the test suite's
 # Swoosh.Adapters.Test adapter receive mail.
-config :alternera_proxy, AlterneraProxy.Mailer, adapter: Swoosh.Adapters.Local
+config :alternera, Alternera.Mailer, adapter: Swoosh.Adapters.Local
 
 # Configure esbuild (the version is required)
 config :esbuild,
   version: "0.25.4",
-  alternera_proxy: [
+  alternera: [
     args:
       ~w(js/app.js --bundle --target=es2022 --outdir=../priv/static/assets/js --external:/fonts/* --external:/images/* --alias:@=.),
     cd: Path.expand("../assets", __DIR__),
@@ -908,7 +908,7 @@ config :esbuild,
 # Configure tailwind (the version is required)
 config :tailwind,
   version: "4.2.4",
-  alternera_proxy: [
+  alternera: [
     args: ~w(
       --input=assets/css/app.css
       --output=priv/static/assets/css/app.css
@@ -935,7 +935,7 @@ config :logger, :default_formatter,
 
 # Log rotation configuration
 # These values can be overridden via environment variables in runtime.exs
-config :alternera_proxy, :log_rotation,
+config :alternera, :log_rotation,
   # Enable/disable log rotation (if false, logs grow indefinitely)
   enabled: true,
   # Log directory (relative or absolute path)
@@ -952,7 +952,7 @@ config :alternera_proxy, :log_rotation,
   ],
   # Info log configuration
   info: [
-    filename: "alternera_proxy.log",
+    filename: "alternera.log",
     # 50 MB max file size before rotation
     max_no_bytes: 50 * 1024 * 1024,
     # Keep 5 rotated files
@@ -972,18 +972,18 @@ config :alternera_proxy, :log_rotation,
   ]
 
 # Elixir's built-in JSON for Phoenix (controllers, sockets, LiveView, the
-# body parser) and for the json/jsonb columns (`AlterneraProxy.PostgrexTypes`).
+# body parser) and for the json/jsonb columns (`Alternera.PostgrexTypes`).
 # Jason stays a dependency: the code that needs its options (pretty printing,
 # ordered objects) calls it directly, and so do Req and Ash.
 config :phoenix, :json_library, JSON
 
 for repo <- [
-      AlterneraProxy.Repo,
-      AlterneraProxy.TrafficRepo,
-      AlterneraProxy.SearchRepo,
-      AlterneraProxy.ObanRepo
+      Alternera.Repo,
+      Alternera.TrafficRepo,
+      Alternera.SearchRepo,
+      Alternera.ObanRepo
     ] do
-  config :alternera_proxy, repo, types: AlterneraProxy.PostgrexTypes
+  config :alternera, repo, types: Alternera.PostgrexTypes
 end
 
 # Parameters the request logger replaces with [FILTERED]. "token" covers the
@@ -1021,8 +1021,8 @@ config :oban_met, auto_start: false
 # config/runtime.exs — NOT here — so the test-staleness schedule can be
 # overridden at boot via TEST_STALENESS_CRON in releases (compile-time cron
 # env vars never worked in releases; see the Observatory 027 migration note).
-config :alternera_proxy, Oban,
-  repo: AlterneraProxy.ObanRepo,
+config :alternera, Oban,
+  repo: Alternera.ObanRepo,
   plugins: [
     {Oban.Met, reporter: [check_interval: :timer.seconds(5)]},
     {Oban.Plugins.Pruner, max_age: 60 * 24 * 3600}

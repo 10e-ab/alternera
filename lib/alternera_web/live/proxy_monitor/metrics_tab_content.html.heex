@@ -1,0 +1,2113 @@
+<div id={@id} class="space-y-6">
+  <%!-- Filter Panel --%>
+  <div
+    data-palette-section="Filters"
+    class="alternera-card p-4"
+  >
+    <%!-- Wraps because the control row grew a third member: at 375px the node
+          picker pushed the time range off the edge and the refresh button off
+          the screen entirely. --%>
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-2">
+        <.icon name="hero-funnel" class="w-4 h-4 text-gray-600 dark:text-gray-300" />
+        <span class="text-sm text-gray-600 dark:text-gray-300">
+          Filter metrics
+        </span>
+        <.help_link topic={:monitor_metrics} />
+      </div>
+
+      <div class="flex flex-wrap items-center justify-end gap-3 sm:gap-4">
+        <%!-- Node Filter. Page-wide: it narrows the timeline AND the aggregated
+              tiles. Only meaningful once more than one instance has written to
+              this database, so a single-instance installation never carries a
+              control that can have only one answer. --%>
+        <form
+          :if={length(@metrics_nodes) > 1}
+          id="metrics-node-form"
+          phx-change="switch_metrics_node"
+          phx-target={@myself}
+          data-timeline-node-filter
+        >
+          <select
+            name="node"
+            aria-label="Node"
+            title="Which instance's rows to report"
+            class="alternera-input-xs cursor-pointer"
+          >
+            <option value="" selected={is_nil(@metrics_node)}>All nodes</option>
+            <option :for={node <- @metrics_nodes} value={node} selected={@metrics_node == node}>
+              {node}
+            </option>
+          </select>
+        </form>
+
+        <%!-- Time Range Filter --%>
+        <form id="metrics-time-range-form" phx-change="change_time_range" phx-target={@myself}>
+          <.range_select
+            compact
+            id="metrics-time-range-compact"
+            name="time_range"
+            range={@time_range}
+            anchor={@time_anchor}
+            date_from={@date_from}
+            date_to={@date_to}
+            timezone={@timezone}
+          />
+        </form>
+
+        <%!-- Custom Date Range Inputs --%>
+        <div :if={@custom_range} class="flex items-center gap-2">
+          <form
+            id="metrics-date-range-form"
+            phx-change="change_metrics_date_range"
+            phx-target={@myself}
+          >
+            <div class="flex items-center gap-2">
+              <div class="relative flex items-center gap-1.5">
+                <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">
+                  From
+                </label>
+                <input
+                  aria-label="From"
+                  type="datetime-local"
+                  name="metrics_date_from"
+                  value={@date_from}
+                  class={[
+                    "alternera-input-xs",
+                    Map.get(@filter_errors, :date_from) && "alternera-input-error"
+                  ]}
+                />
+                <p
+                  :if={Map.get(@filter_errors, :date_from)}
+                  class="absolute top-full left-0 z-10 mt-0.5 text-xs text-red-600 dark:text-red-300 bg-white dark:bg-gray-800 border border-red-200 dark:border-red-700 rounded px-1.5 py-0.5 whitespace-nowrap"
+                >
+                  {Map.get(@filter_errors, :date_from)}
+                </p>
+              </div>
+              <div class="relative flex items-center gap-1.5">
+                <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">
+                  To
+                </label>
+                <input
+                  aria-label="To"
+                  type="datetime-local"
+                  name="metrics_date_to"
+                  value={@date_to}
+                  class={[
+                    "alternera-input-xs",
+                    Map.get(@filter_errors, :date_to) && "alternera-input-error"
+                  ]}
+                />
+                <p
+                  :if={Map.get(@filter_errors, :date_to)}
+                  class="absolute top-full left-0 z-10 mt-0.5 text-xs text-red-600 dark:text-red-300 bg-white dark:bg-gray-800 border border-red-200 dark:border-red-700 rounded px-1.5 py-0.5 whitespace-nowrap"
+                >
+                  {Map.get(@filter_errors, :date_to)}
+                </p>
+              </div>
+            </div>
+          </form>
+        </div>
+
+        <%!-- Refresh Button --%>
+        <.refresh_button
+          disabled={map_size(@filter_errors) > 0}
+          loading={@timeline_loading}
+          compact
+          phx-click="refresh_metrics"
+          phx-target={@myself}
+        />
+      </div>
+    </div>
+  </div>
+
+  <%!-- Timeline Chart --%>
+  <AlterneraWeb.Components.TimelineChart.timeline_chart
+    id="metrics-timeline"
+    collapsed={@timeline_collapsed}
+    loading={@timeline_loading}
+    has_data={@timeline_has_data}
+    resolution={@timeline_resolution}
+    bucket_duration={@timeline_bucket_duration}
+    graph={@timeline_graph}
+    graph_types={__MODULE__.timeline_graphs()}
+    caption={__MODULE__.timeline_caption(@timeline_graph)}
+    scope={__MODULE__.timeline_scope(@timeline_graph)}
+    empty_message="No metrics in this window. Metrics are saved every minute."
+    target={@myself}
+    can_unzoom={@zoom_history != []}
+  />
+
+  <%!-- ============================================================
+       1. TRAFFIC — "how much?"
+       ============================================================ --%>
+  <div
+    id="metrics-section-traffic"
+    data-metrics-section="traffic"
+    class="alternera-card"
+  >
+    <div class="px-4 py-5 sm:p-6">
+      <div class="flex items-center justify-between mb-4 gap-2 flex-wrap">
+        <div>
+          <h3 class="text-lg font-medium text-gray-900 dark:text-white">Traffic</h3>
+          <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
+            HTTP requests this tenant served in the selected range. Relayed WebSocket traffic is
+            not counted here — only the upgrade request that opens a session, which lands in 1xx.
+          </p>
+        </div>
+        <div class="flex items-center gap-2">
+          <.section_state_badge state={@states.traffic} />
+          <.source_badge source={:aggregated} />
+        </div>
+      </div>
+
+      <.section_empty
+        :if={@states.traffic == :no_data}
+        message="No requests have been recorded in this window yet."
+      />
+
+      <div :if={@states.traffic != :no_data} class="space-y-4">
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <.stat_tile
+            label="Total Requests"
+            value={format_number(@perf_metrics.total_requests)}
+          />
+          <.stat_tile
+            label="Requests/sec"
+            value={__MODULE__.format_rps(@perf_metrics.requests_per_second)}
+            tone="text-green-700 dark:text-green-400"
+            hint="average over the range"
+          />
+          <.stat_tile
+            label="Peak Requests/sec"
+            value={__MODULE__.format_rps(@perf_metrics.max_requests_per_second)}
+            tone="text-emerald-700 dark:text-emerald-300"
+            hint="busiest single second"
+          />
+          <.stat_tile
+            label="HTTP/1.1 / HTTP/2"
+            value={
+              "#{format_number(@perf_metrics.http1_requests)} / #{format_number(@perf_metrics.http2_requests)}"
+            }
+            tone="text-blue-600 dark:text-blue-400"
+            hint="requests per protocol"
+          />
+        </div>
+
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <.stat_tile
+            :if={(Map.get(@perf_metrics, :responses_1xx) || 0) > 0}
+            label="1xx"
+            value={format_number(@perf_metrics.responses_1xx)}
+            tone="text-violet-600 dark:text-violet-400"
+            hint="WebSocket upgrades (101)"
+          />
+          <.stat_tile
+            label="2xx"
+            value={format_number(@perf_metrics.responses_2xx)}
+            tone="text-emerald-600 dark:text-emerald-400"
+          />
+          <.stat_tile
+            label="3xx"
+            value={format_number(@perf_metrics.responses_3xx)}
+            tone="text-blue-600 dark:text-blue-400"
+          />
+          <.stat_tile
+            label="4xx"
+            value={format_number(@perf_metrics.responses_4xx)}
+            tone="text-amber-700 dark:text-amber-400"
+          />
+          <.stat_tile
+            label="5xx"
+            value={format_number(@perf_metrics.responses_5xx)}
+            tone="text-red-600 dark:text-red-300"
+          />
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <%!-- ============================================================
+       2. HOSTS — "how much, to whom?" (recorded connections, per host)
+       ============================================================ --%>
+  <div
+    id="metrics-section-hosts"
+    data-metrics-section="hosts"
+    data-palette-section="Hosts"
+    class={__MODULE__.live_section_class(@live_excluded)}
+  >
+    <div class="px-4 py-5 sm:p-6">
+      <div class="flex items-center justify-between mb-4 gap-2 flex-wrap">
+        <div>
+          <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+            Hosts
+            <span
+              :if={@hosts_state in [:rows, :stale]}
+              class="ml-2 text-sm font-normal text-gray-500 dark:text-gray-300"
+            >
+              ({@summary.total_count} hosts)
+            </span>
+          </h3>
+          <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
+            Per upstream host: connections alive in the selected range, bytes sent to and received
+            from the host, and the protocols that carried them. An open connection is counted, but
+            its bytes land only when it closes, except a WebSocket session, whose bytes are
+            refreshed every second.
+          </p>
+        </div>
+        <div class="flex items-center gap-3">
+          <.source_badge source={:recorded} excluded={@live_excluded} />
+          <div :if={@hosts_state in [:rows, :stale]} class="w-64">
+            <form
+              id="metrics-summary-search-form"
+              phx-change="search_summary_hosts"
+              phx-target={@myself}
+            >
+              <input
+                type="text"
+                name="summary_host"
+                value={@summary_search}
+                aria-label="Search summary hosts"
+                placeholder="Search hosts..."
+                phx-debounce="300"
+                class="alternera-input block w-full text-sm"
+              />
+            </form>
+          </div>
+        </div>
+      </div>
+      <p
+        :if={@live_excluded}
+        data-recorded-scope-note
+        class="-mt-2 mb-4 text-xs text-amber-700 dark:text-amber-300"
+      >
+        Recorded connections carry an instance id rather than a node name, so this table always
+        covers every instance.
+      </p>
+
+      <.section_empty
+        :if={@hosts_state == :no_tenant}
+        message="Recorded connections belong to a tenant. Pick a tenant to see its hosts."
+      />
+
+      <.section_empty
+        :if={@hosts_state == :empty}
+        message="No connections have been recorded in this window."
+      />
+
+      <div
+        :if={@hosts_state == :failed}
+        data-host-summary-error
+        class="rounded-lg border border-dashed border-red-300 dark:border-red-700 py-6 text-center"
+      >
+        <p class="text-sm text-red-700 dark:text-red-300">
+          The recorded connections could not be read. The error was logged; Refresh tries again.
+        </p>
+      </div>
+
+      <p
+        :if={@hosts_state == :stale}
+        data-host-summary-stale
+        class="mb-3 text-xs text-amber-700 dark:text-amber-300"
+      >
+        The last read of the recorded connections failed; these are the previous rows.
+      </p>
+
+      <div :if={@hosts_state == :reading} class="py-6 text-center">
+        <p class="text-sm text-gray-500 dark:text-gray-300">Reading recorded connections…</p>
+      </div>
+
+      <div :if={@hosts_state in [:rows, :stale]}>
+        <.alternera_simple_table
+          id="hosts-summary-table"
+          rows={@summary.rows}
+          row_id={& &1.host}
+          empty_message="No hosts match your search"
+          sort_field={@summary_sort_field}
+          sort_direction={@summary_sort_direction}
+          sort_event="sort_summary"
+          sort_target={@myself}
+        >
+          <:col :let={row} label="Host" field={:host} sortable={true} class="flex-1 min-w-0">
+            <span class="font-mono truncate">{row.host}</span>
+          </:col>
+          <:col
+            :let={row}
+            label="Connections"
+            field={:connections}
+            sortable={true}
+            class="w-36 flex justify-end"
+          >
+            <span class="font-medium tabular-nums">
+              {format_number(row.connections)}
+            </span>
+          </:col>
+          <:col
+            :let={row}
+            label="Sent"
+            field={:bytes_sent}
+            sortable={true}
+            class="w-28 flex justify-end"
+          >
+            <span class="tabular-nums" title={"#{row.bytes_sent} bytes sent to the host"}>
+              {format_bytes(row.bytes_sent)}
+            </span>
+          </:col>
+          <:col
+            :let={row}
+            label="Received"
+            field={:bytes_received}
+            sortable={true}
+            class="w-28 flex justify-end"
+          >
+            <span
+              class="tabular-nums"
+              title={"#{row.bytes_received} bytes received from the host"}
+            >
+              {format_bytes(row.bytes_received)}
+            </span>
+          </:col>
+          <:col
+            :let={row}
+            label="Total"
+            field={:bytes_total}
+            sortable={true}
+            class="w-28 flex justify-end"
+          >
+            <span class="font-medium tabular-nums">
+              {format_bytes(row.bytes_total)}
+            </span>
+          </:col>
+          <:col :let={row} label="Protocols" class="w-64 flex flex-wrap gap-1">
+            <span
+              :for={protocol <- row.protocols}
+              data-protocol={protocol}
+              class="alternera-pill alternera-pill-round alternera-pill-gray"
+            >
+              {__MODULE__.protocol_label(protocol)}
+            </span>
+          </:col>
+        </.alternera_simple_table>
+
+        <.alternera_pagination
+          :if={@summary.total_pages > 1}
+          current_page={@summary_page}
+          total_pages={@summary.total_pages}
+          total_count={@summary.total_count}
+          per_page={@pools_per_page}
+          page_event="change_summary_page"
+          target={@myself}
+        />
+      </div>
+    </div>
+  </div>
+
+  <%!-- ============================================================
+       3. SPEED — "how fast?"
+       ============================================================ --%>
+  <div
+    id="metrics-section-speed"
+    data-metrics-section="speed"
+    class="alternera-card"
+  >
+    <div class="px-4 py-5 sm:p-6">
+      <div class="flex items-center justify-between mb-4 gap-2 flex-wrap">
+        <div>
+          <h3 class="text-lg font-medium text-gray-900 dark:text-white">Speed</h3>
+          <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
+            Timings for HTTP requests — a WebSocket session's own duration is never in here, only
+            its upgrade. Percentiles are sample-weighted across the range; “–” means the metric has
+            no such percentile
+          </p>
+        </div>
+        <div class="flex items-center gap-2">
+          <.section_state_badge state={@states.speed} />
+          <.source_badge source={:aggregated} />
+        </div>
+      </div>
+
+      <.section_empty
+        :if={@states.speed == :no_data}
+        message="No latency samples have been recorded in this window yet."
+      />
+
+      <div :if={@states.speed != :no_data} class="space-y-6">
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6">
+          <.latency_card title="Total Request Time" metrics={@perf_metrics} prefix={:latency} />
+          <.latency_card
+            title="HTTP/1.1 Pool Checkout"
+            metrics={@perf_metrics}
+            prefix={:checkout}
+            percentiles={[:p50, :p95]}
+          />
+          <.latency_card
+            title="HTTP/2 Connection Acquire"
+            metrics={@perf_metrics}
+            prefix={:h2_acquire}
+            percentiles={[:p95]}
+          />
+          <.latency_card
+            title="Client TLS Handshake"
+            metrics={@perf_metrics}
+            prefix={:ssl_handshake}
+            percentiles={[:p95]}
+          />
+          <%!-- Only installations serving reverse traffic have these, so the
+               card appears when there is something to show rather than
+               standing permanently at zero. --%>
+          <%!-- Only installations dialling TLS upstreams have these. --%>
+          <.latency_card
+            :if={(Map.get(@perf_metrics, :upstream_handshake_samples) || 0) > 0}
+            title="Upstream TLS Handshake"
+            metrics={@perf_metrics}
+            prefix={:upstream_handshake}
+            percentiles={[:p95]}
+          />
+          <.latency_card
+            :if={(Map.get(@perf_metrics, :reverse_handshakes) || 0) > 0}
+            title="Reverse Proxy Handshake"
+            metrics={@perf_metrics}
+            prefix={:reverse_handshake}
+            percentiles={[:p95]}
+            samples_key={:reverse_handshakes}
+          />
+        </div>
+
+        <div>
+          <p class="text-sm text-gray-500 dark:text-gray-300 mb-2">
+            Stage overhead — time spent inside the proxy before the upstream call
+          </p>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <.overhead_card
+              title="Authentication"
+              avg={@perf_metrics.overhead_auth_avg}
+              p95={@perf_metrics.overhead_auth_p95}
+            />
+            <.overhead_card
+              title="Pipelines"
+              tooltip="Pipeline time before the upstream call only. The Pipelines section below has the full cost, request and response phases included."
+              avg={@perf_metrics.overhead_routing_avg}
+              p95={@perf_metrics.overhead_routing_p95}
+            />
+            <.overhead_card
+              title="Test Matching"
+              avg={@perf_metrics.overhead_test_matching_avg}
+              p95={@perf_metrics.overhead_test_matching_p95}
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <%!-- ============================================================
+       4. PIPELINES — "what do the pipelines cost?"
+       ============================================================ --%>
+  <div
+    id="metrics-section-pipelines"
+    data-metrics-section="pipelines"
+    class="alternera-card"
+  >
+    <div class="px-4 py-5 sm:p-6">
+      <div class="flex items-center justify-between mb-4 gap-2 flex-wrap">
+        <div>
+          <h3 class="text-lg font-medium text-gray-900 dark:text-white">Pipelines</h3>
+          <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
+            What pipelines cost the exchanges they applied to. Match is the host check, lookup and
+            matching; Request is the request-head steps and the request body phase; Response is the
+            response head and body phases. A held body's phase counts whole, decoding and encoding
+            included.
+          </p>
+        </div>
+        <div class="flex items-center gap-2">
+          <.section_state_badge state={@states.pipelines} />
+          <.source_badge source={:aggregated} />
+        </div>
+      </div>
+
+      <.section_empty
+        :if={@states.pipelines == :no_data}
+        message="No pipeline activity has been recorded in this window yet."
+      />
+
+      <div :if={@states.pipelines != :no_data} class="space-y-6">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div data-pipelines-tile="exchanges">
+            <.stat_tile
+              label="Exchanges with pipelines"
+              value={format_number(Map.get(@perf_metrics, :pipeline_exchanges) || 0)}
+              hint={__MODULE__.pipeline_share_hint(@perf_metrics)}
+            />
+          </div>
+          <div data-pipelines-tile="executions">
+            <.stat_tile
+              label="Executions written"
+              value={format_number(Map.get(@perf_metrics, :pipeline_executions_written) || 0)}
+              hint="pipeline execution records saved"
+            />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-4">
+          <.overhead_card
+            data-pipelines-tile="match"
+            title="Match"
+            tooltip="Host check, pipeline lookup and matching, per exchange a pipeline applied to."
+            avg={Map.get(@perf_metrics, :pipeline_match_avg)}
+            p95={Map.get(@perf_metrics, :pipeline_match_p95)}
+            p95_worst={Map.get(@perf_metrics, :pipeline_match_p95_worst)}
+          />
+          <.overhead_card
+            data-pipelines-tile="request"
+            title="Request"
+            tooltip="Request-head steps plus the request body phase, per exchange a pipeline applied to."
+            avg={Map.get(@perf_metrics, :pipeline_request_avg)}
+            p95={Map.get(@perf_metrics, :pipeline_request_p95)}
+            p95_worst={Map.get(@perf_metrics, :pipeline_request_p95_worst)}
+          />
+          <.overhead_card
+            data-pipelines-tile="response"
+            title="Response"
+            tooltip="Response head and body phases, per exchange a pipeline applied to."
+            avg={Map.get(@perf_metrics, :pipeline_response_avg)}
+            p95={Map.get(@perf_metrics, :pipeline_response_p95)}
+            p95_worst={Map.get(@perf_metrics, :pipeline_response_p95_worst)}
+          />
+          <.overhead_card
+            data-pipelines-tile="outbound"
+            title="Outbound"
+            tooltip="The part of Request and Response the steps spent waiting on calls outside the proxy (Request steps): the called services' time, not the proxy's."
+            avg={Map.get(@perf_metrics, :pipeline_outbound_avg)}
+            p95={Map.get(@perf_metrics, :pipeline_outbound_p95)}
+            p95_worst={Map.get(@perf_metrics, :pipeline_outbound_p95_worst)}
+          />
+          <.overhead_card
+            data-pipelines-tile="reductions"
+            title="Reductions"
+            tooltip="The work every pipeline's steps did per exchange, every phase's: the BEAM's reduction count (a Script's sandbox included). Not a time, so it does not move with the machine's load; the figure to compare builds on."
+            unit={:reductions}
+            outside_note={__MODULE__.outside_note(Map.get(@perf_metrics, :pipeline_outside))}
+            avg={Map.get(@perf_metrics, :pipeline_reductions_avg)}
+            p95={Map.get(@perf_metrics, :pipeline_reductions_p95)}
+            p95_worst={Map.get(@perf_metrics, :pipeline_reductions_p95_worst)}
+          />
+        </div>
+
+        <div :if={@tenant_id} id="metrics-pipelines-table-block">
+          <div class="flex items-center justify-between mb-2 gap-2 flex-wrap">
+            <div>
+              <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300">
+                Per pipeline
+                <span
+                  :if={@pipeline_rows != []}
+                  class="ml-1 font-normal text-gray-500 dark:text-gray-300"
+                >
+                  ({@pipelines_view.total_count} pipelines)
+                </span>
+              </h4>
+              <p class="text-xs text-gray-500 dark:text-gray-300">
+                Request and Response here are each pipeline's own steps; the shared work around
+                the steps is in the figures above. Each p95 is the worst minute's in the range.
+              </p>
+            </div>
+            <div :if={@pipeline_rows != []} class="w-64">
+              <form
+                id="metrics-pipelines-search-form"
+                phx-change="search_pipelines"
+                phx-target={@myself}
+              >
+                <input
+                  type="text"
+                  name="pipelines_name"
+                  value={@pipelines_search}
+                  aria-label="Search pipelines"
+                  placeholder="Search pipelines..."
+                  phx-debounce="300"
+                  class="alternera-input block w-full text-sm"
+                />
+              </form>
+            </div>
+          </div>
+
+          <div :if={!@pipeline_rows_loaded?} class="py-6 text-center">
+            <p class="text-sm text-gray-500 dark:text-gray-300">Reading per-pipeline figures…</p>
+          </div>
+
+          <div :if={@pipeline_rows_loaded? and @pipeline_rows == []} data-pipelines-empty>
+            <.section_empty message="No pipeline applied to an exchange in this window." />
+          </div>
+
+          <div :if={@pipeline_rows != []}>
+            <%!-- The fixed columns take about 108rem; the minimum keeps about 10rem for
+                 the pipeline's name, and the table scrolls inside its card below that. --%>
+            <.alternera_simple_table
+              id="pipelines-metrics-table"
+              rows={@pipelines_view.rows}
+              min_width="min-w-[127rem]"
+              row_id={& &1.pipeline_id}
+              empty_message="No pipelines match your search"
+              sort_field={@pipelines_sort_field}
+              sort_direction={@pipelines_sort_direction}
+              sort_event="sort_pipelines"
+              sort_target={@myself}
+            >
+              <:col
+                :let={row}
+                label="Pipeline"
+                field={:name}
+                sortable={true}
+                class="flex-1 min-w-0"
+              >
+                <span class="truncate" title={row.pipeline_id}>{row.name}</span>
+              </:col>
+              <%!-- One value per column: two values under one header did not fit
+                   it, and the clipped header lost its start. The four time columns
+                   are a step wider, so "Response avg" and its sort arrow fit. --%>
+              <:col
+                :let={row}
+                label="Matched"
+                field={:matched}
+                sortable={true}
+                class="w-32 flex justify-end"
+              >
+                <span class="tabular-nums">{format_number(row.matched)}</span>
+              </:col>
+              <:col
+                :let={row}
+                label="Failed"
+                field={:failed}
+                sortable={true}
+                class="w-32 flex justify-end"
+              >
+                <span class="tabular-nums">{format_number(row.failed)}</span>
+              </:col>
+              <:col
+                :let={row}
+                label="Timeouts"
+                field={:timeouts}
+                sortable={true}
+                class="w-32 flex justify-end"
+              >
+                <span class="tabular-nums" title={__MODULE__.pipeline_timeouts_title(row)}>
+                  {format_number(Map.get(row, :timeouts) || 0)}
+                </span>
+              </:col>
+              <:col
+                :let={row}
+                label="Async runs"
+                field={:async_started}
+                sortable={true}
+                class="w-32 flex justify-end"
+              >
+                <span class="tabular-nums" title="Runs the pipeline's Async steps started">
+                  {format_number(row.async_started)}
+                </span>
+              </:col>
+              <:col
+                :let={row}
+                label="Async full"
+                field={:async_full}
+                sortable={true}
+                class="w-32 flex justify-end"
+              >
+                <span class="tabular-nums" title={__MODULE__.pipeline_async_full_title(row)}>
+                  {format_number(row.async_full)}
+                </span>
+              </:col>
+              <:col
+                :let={row}
+                label="Async failed"
+                field={:async_failed}
+                sortable={true}
+                class="w-36 flex justify-end"
+              >
+                <span
+                  class="tabular-nums"
+                  title="Runs of the pipeline's inline Async steps that failed, counted apart from Matched and Failed"
+                >
+                  {format_number(row.async_failed)}
+                </span>
+              </:col>
+              <:col
+                :let={row}
+                label="Request avg"
+                field={:request_avg}
+                sortable={true}
+                class="w-36 flex justify-end"
+              >
+                <span class="tabular-nums">{format_us(row.request_avg, "–")}</span>
+              </:col>
+              <:col
+                :let={row}
+                label="Request p95"
+                field={:request_p95}
+                sortable={true}
+                class="w-36 flex justify-end"
+              >
+                <span
+                  class="tabular-nums"
+                  title="The worst minute's p95 in the range: a percentile cannot be rebuilt across minutes"
+                >
+                  {format_us(row.request_p95, "–")}
+                </span>
+              </:col>
+              <:col
+                :let={row}
+                label="Response avg"
+                field={:response_avg}
+                sortable={true}
+                class="w-36 flex justify-end"
+              >
+                <span class="tabular-nums">{format_us(row.response_avg, "–")}</span>
+              </:col>
+              <:col
+                :let={row}
+                label="Response p95"
+                field={:response_p95}
+                sortable={true}
+                class="w-36 flex justify-end"
+              >
+                <span
+                  class="tabular-nums"
+                  title="The worst minute's p95 in the range: a percentile cannot be rebuilt across minutes"
+                >
+                  {format_us(row.response_p95, "–")}
+                </span>
+              </:col>
+              <:col
+                :let={row}
+                label="Reductions avg"
+                field={:reductions_avg}
+                sortable={true}
+                class="w-44 flex justify-end"
+              >
+                <span
+                  class="tabular-nums"
+                  title="The pipeline's steps' reductions per exchange, every phase's (the BEAM's work counter)"
+                >
+                  {__MODULE__.format_reductions(row.reductions_avg)}<OutsideMark.outside_mark
+                    :if={__MODULE__.outside_note(Map.get(row, :outside))}
+                    title={__MODULE__.outside_note(Map.get(row, :outside))}
+                  />
+                </span>
+              </:col>
+              <:col
+                :let={row}
+                label="Reductions p95"
+                field={:reductions_p95}
+                sortable={true}
+                class="w-44 flex justify-end"
+              >
+                <span
+                  class="tabular-nums"
+                  title="The worst minute's p95 in the range: a percentile cannot be rebuilt across minutes"
+                >
+                  {__MODULE__.format_reductions(row.reductions_p95)}
+                </span>
+              </:col>
+              <:col
+                :let={row}
+                label="Executions"
+                field={:executions_written}
+                sortable={true}
+                class="w-32 flex justify-end"
+              >
+                <span class="tabular-nums" title="Execution records written for the pipeline">{format_number(
+                  row.executions_written
+                )}</span>
+              </:col>
+            </.alternera_simple_table>
+
+            <.alternera_pagination
+              :if={@pipelines_view.total_pages > 1}
+              current_page={@pipelines_page}
+              total_pages={@pipelines_view.total_pages}
+              total_count={@pipelines_view.total_count}
+              per_page={@pools_per_page}
+              page_event="change_pipelines_page"
+              target={@myself}
+            />
+
+            <div :if={@step_timeouts_view.rows != []} id="metrics-step-timeouts" class="mt-6">
+              <div class="mb-2">
+                <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300">
+                  Step timeouts
+                </h4>
+                <p class="text-xs text-gray-500 dark:text-gray-300">
+                  Steps that ran past their timeout in this window. Killed: the watchdog killed the
+                  process running the step and the request failed with a timeout. Stopped at its
+                  timeout: the step ended itself at its time, and its error policy decided what
+                  came next.
+                </p>
+              </div>
+              <div class="overflow-x-auto">
+                <table
+                  id="metrics-step-timeouts-table"
+                  class="alternera-table alternera-table-compact text-sm"
+                >
+                  <thead>
+                    <tr>
+                      <th>Pipeline</th>
+                      <th>Step</th>
+                      <th>Plugin</th>
+                      <th>Phase</th>
+                      <th>Stopped</th>
+                      <th class="text-right">Count</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr
+                      :for={entry <- @step_timeouts_view.rows}
+                      id={entry.dom_id}
+                      data-stopped-by={entry.stopped_by}
+                    >
+                      <td title={entry.pipeline_id}>{entry.pipeline_name}</td>
+                      <td class="font-mono">{entry.step_id || "—"}</td>
+                      <td>{entry.plugin || "—"}</td>
+                      <td>{__MODULE__.step_timeout_phase_label(entry.phase)}</td>
+                      <td>{__MODULE__.step_timeout_stopped_label(entry.stopped_by)}</td>
+                      <td class="text-right tabular-nums">{format_number(entry.count)}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <p
+                :if={@step_timeouts_view.more > 0}
+                id="metrics-step-timeouts-more"
+                class="mt-2 text-xs text-gray-500 dark:text-gray-300"
+              >
+                and {format_number(@step_timeouts_view.more)} more
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <%!-- ============================================================
+       5. FRONT DOORS — "is ingress healthy?"
+       ============================================================ --%>
+  <div
+    id="metrics-section-front-doors"
+    data-metrics-section="front_doors"
+    class="alternera-card"
+  >
+    <div class="px-4 py-5 sm:p-6">
+      <div class="flex items-center justify-between mb-4 gap-2 flex-wrap">
+        <div>
+          <h3 class="text-lg font-medium text-gray-900 dark:text-white">Front Doors</h3>
+          <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
+            Secure ingress, the reverse-proxy listener and admission control. A connection is
+            usually counted before, or without, resolving to a single site — where it did
+            resolve, the number is the tenant's. Rows are tagged with the population they
+            describe
+            <span :if={@system_metrics.nodes != []}>
+              ({length(@system_metrics.nodes)} instance(s): {Enum.join(
+                @system_metrics.nodes,
+                ", "
+              )})
+            </span>
+          </p>
+        </div>
+        <div class="flex items-center gap-2">
+          <.section_state_badge state={@states.front_doors} />
+          <.source_badge source={:aggregated} />
+        </div>
+      </div>
+
+      <.section_empty
+        :if={@states.front_doors == :no_data}
+        message="No front-door activity has been recorded in this window yet."
+      />
+
+      <div :if={@states.front_doors != :no_data} class="space-y-6">
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2">
+            <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-300 uppercase tracking-wider">
+              Secure Ingress (TLS)
+            </h4>
+            <.stat_row
+              scope={:installation}
+              mark_scope
+              label="Handshakes"
+              value={format_number(@system_metrics.secure_handshakes)}
+            />
+            <.stat_row
+              scope={:installation}
+              mark_scope
+              label="Avg"
+              value={format_us(@system_metrics.secure_handshake_avg, "–")}
+            />
+            <.stat_row
+              scope={:installation}
+              mark_scope
+              label="P95"
+              value={format_us(@system_metrics.secure_handshake_p95, "–")}
+              tone="text-yellow-700 dark:text-yellow-400"
+            />
+            <.stat_row
+              scope={:installation}
+              mark_scope
+              label="Refusals"
+              value={format_number(@system_metrics.secure_refusals)}
+              tone="text-red-600 dark:text-red-300"
+              divider
+            />
+            <.stat_row
+              scope={:installation}
+              mark_scope
+              label="Client cert refusals"
+              value={format_number(@system_metrics.client_cert_refusals)}
+            />
+            <.stat_row
+              scope={:installation}
+              mark_scope
+              label="Plaintext refusals"
+              value={format_number(@system_metrics.plaintext_refusals)}
+            />
+            <.stat_row
+              scope={:installation}
+              mark_scope
+              label="Relay preamble ok / refused"
+              value={
+                "#{format_number(@system_metrics.preamble_ok)} / #{format_number(@system_metrics.preamble_refused)}"
+              }
+            />
+          </div>
+
+          <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2">
+            <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-300 uppercase tracking-wider">
+              Reverse Proxy
+            </h4>
+            <.stat_row
+              scope={:installation}
+              mark_scope
+              label="Accepts"
+              value={format_number(@system_metrics.reverse_accepts)}
+            />
+            <.stat_row
+              scope={:tenant}
+              mark_scope
+              label="Completed handshakes"
+              value={format_number(@perf_metrics.reverse_handshakes)}
+            />
+            <.stat_row
+              scope={:installation}
+              mark_scope
+              label="Handshake refusals"
+              value={format_number(@system_metrics.reverse_handshake_refusals)}
+              tone="text-red-600 dark:text-red-300"
+              divider
+            />
+            <.stat_row
+              scope={:installation}
+              mark_scope
+              label="Unattributed refusals"
+              value={format_number(@system_metrics.reverse_unattributed_refusals)}
+              tone="text-red-600 dark:text-red-300"
+            />
+          </div>
+
+          <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2">
+            <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-300 uppercase tracking-wider">
+              Admission
+            </h4>
+            <.stat_row
+              scope={:installation}
+              mark_scope
+              label="Connections rejected"
+              value={format_number(@system_metrics.admission_rejected)}
+              tone="text-red-600 dark:text-red-300"
+            />
+            <.stat_row
+              scope={:installation}
+              mark_scope
+              label="Accept worker rejected"
+              value={format_number(@system_metrics.accept_worker_rejected)}
+              tone="text-red-600 dark:text-red-300"
+            />
+            <.stat_row
+              scope={:tenant}
+              mark_scope
+              label="Refusals"
+              value={format_number(@perf_metrics.front_door_refusals)}
+              tone="text-amber-700 dark:text-amber-400"
+              divider
+            />
+            <.stat_row
+              scope={:tenant}
+              mark_scope
+              label="Quota rejections"
+              value={format_number(@perf_metrics.tenant_quota_rejections)}
+              tone="text-amber-700 dark:text-amber-400"
+            />
+          </div>
+        </div>
+
+        <%!-- Node-local current window, so a shared database is never mistaken
+             for a single instance's live state (FR-016a). Hidden while the node
+             filter names a different instance: this is the provisional current
+             minute, the same reading the timeline drops from its last bar, and
+             the two must not disagree. --%>
+        <div
+          :if={@system_live && !@live_excluded}
+          class="rounded-lg border border-emerald-200 dark:border-emerald-800 p-3"
+        >
+          <div class="flex items-center justify-between mb-2 gap-2 flex-wrap">
+            <span class="text-xs font-semibold text-gray-500 dark:text-gray-300 uppercase tracking-wider">
+              Current minute
+            </span>
+            <%!-- The node comes from the BROADCAST PAYLOAD, not `@this_node`:
+                  this card renders `@system_live`, and the row's own writer is
+                  what it should be labelled with. `@this_node` would assert a
+                  source the data itself could contradict. --%>
+            <.source_badge
+              source={:live}
+              node={Map.get(@system_live, :node) || @this_node}
+              excluded={@live_excluded}
+            />
+          </div>
+          <div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
+            <div class="flex justify-between">
+              <span class="text-gray-500 dark:text-gray-300">Secure handshakes</span>
+              <span class="font-mono">
+                {format_number(Map.get(@system_live, :secure_handshakes, 0))}
+              </span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-gray-500 dark:text-gray-300">Secure refusals</span>
+              <span class="font-mono">
+                {format_number(Map.get(@system_live, :secure_refusals, 0))}
+              </span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-gray-500 dark:text-gray-300">Reverse accepts</span>
+              <span class="font-mono">
+                {format_number(Map.get(@system_live, :reverse_accepts, 0))}
+              </span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-gray-500 dark:text-gray-300">Admission rejected</span>
+              <span class="font-mono">
+                {format_number(Map.get(@system_live, :admission_rejected, 0))}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <%!-- ============================================================
+       6. OUTBOUND — "are upstream connections healthy?"
+       ============================================================ --%>
+  <div
+    id="metrics-section-outbound"
+    data-metrics-section="outbound"
+    class="alternera-card"
+  >
+    <div class="px-4 py-5 sm:p-6">
+      <div class="flex items-center justify-between mb-4 gap-2 flex-wrap">
+        <div>
+          <h3 class="text-lg font-medium text-gray-900 dark:text-white">Outbound Connections</h3>
+          <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
+            HTTP/2 holders, protocol bridging and HTTP/1.1 pool pressure
+          </p>
+        </div>
+        <div class="flex items-center gap-2">
+          <.section_state_badge state={@states.outbound} />
+          <.source_badge source={:aggregated} />
+        </div>
+      </div>
+
+      <.section_empty
+        :if={@states.outbound == :no_data}
+        message="No outbound connection activity has been recorded in this window yet."
+      />
+
+      <div :if={@states.outbound != :no_data} class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2">
+          <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-300 uppercase tracking-wider">
+            HTTP/2 Connections
+          </h4>
+          <.stat_row
+            scope={:tenant}
+            label="Opened"
+            value={format_number(@perf_metrics.h2_connections_opened)}
+          />
+          <.stat_row
+            scope={:tenant}
+            label="Closed"
+            value={format_number(@perf_metrics.h2_connections_closed)}
+          />
+          <.stat_row
+            scope={:tenant}
+            label="Failed"
+            value={format_number(@perf_metrics.h2_connection_failures)}
+            tone="text-red-600 dark:text-red-300"
+          />
+        </div>
+
+        <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2">
+          <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-300 uppercase tracking-wider">
+            HTTP/2 Streams &amp; Bridging
+          </h4>
+          <.stat_row
+            scope={:tenant}
+            label="Streams opened"
+            value={format_number(@perf_metrics.h2_streams_opened)}
+          />
+          <.stat_row
+            scope={:tenant}
+            label="Streams refused"
+            value={format_number(@perf_metrics.h2_streams_refused)}
+            tone="text-red-600 dark:text-red-300"
+          />
+          <.stat_row
+            scope={:tenant}
+            label="Bridge allowed / refused"
+            value={
+              "#{format_number(@perf_metrics.h2_bridge_allowed)} / #{format_number(@perf_metrics.h2_bridge_refused)}"
+            }
+            divider
+          />
+          <.stat_row
+            scope={:tenant}
+            label="Send queue overflows"
+            value={format_number(@perf_metrics.h2_send_queue_overflows)}
+            tone="text-red-600 dark:text-red-300"
+          />
+        </div>
+
+        <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2">
+          <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-300 uppercase tracking-wider">
+            HTTP/1.1 Pool Pressure
+          </h4>
+          <.stat_row
+            scope={:tenant}
+            label="Checkouts on a full pool"
+            value={format_number(@perf_metrics.checkout_full_count)}
+            tone="text-amber-700 dark:text-amber-400"
+          />
+          <.stat_row
+            scope={:tenant}
+            label="Drain failures"
+            value={format_number(@perf_metrics.pool_drain_failures)}
+            tone="text-red-600 dark:text-red-300"
+          />
+          <.stat_row
+            scope={:tenant}
+            label="Checkout samples"
+            value={format_number(@perf_metrics.checkout_samples)}
+            tone="text-gray-600 dark:text-gray-300"
+            divider
+          />
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <%!-- Adaptive Systems (node-local live reads) --%>
+  <div class={__MODULE__.live_section_class(@live_excluded)}>
+    <div class="px-4 py-5 sm:p-6">
+      <div class="flex items-center justify-between mb-4 gap-2 flex-wrap">
+        <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+          Adaptive Systems
+        </h3>
+        <.source_badge source={:live} node={@this_node} excluded={@live_excluded} />
+      </div>
+      <.live_scope_note excluded={@live_excluded} />
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <%!-- Memory Pressure --%>
+        <div class="bg-gradient-to-r from-violet-50 to-violet-100 dark:from-violet-900/20 dark:to-violet-800/20 rounded-lg p-4 border border-violet-200 dark:border-violet-800">
+          <div class="flex items-center gap-2 mb-2">
+            <span class="alternera-pill alternera-pill-purple">
+              H2 Inbound Window
+            </span>
+            <span class="text-xs text-violet-600 dark:text-violet-400">adaptive</span>
+          </div>
+          <div class="flex items-baseline gap-4">
+            <div>
+              <span class="text-xs text-violet-600 dark:text-violet-400">Window</span>
+              <p class="text-xl font-bold text-violet-900 dark:text-violet-100 font-mono">
+                {format_bytes(@memory_pressure.window_bytes)}
+              </p>
+            </div>
+            <div>
+              <span class="text-xs text-violet-600 dark:text-violet-400">RAM Available</span>
+              <p class="text-xl font-bold text-violet-900 dark:text-violet-100 font-mono">
+                {format_bytes(@memory_pressure.available_bytes)}
+              </p>
+            </div>
+            <div>
+              <span class="text-xs text-violet-600 dark:text-violet-400">Total RAM</span>
+              <p class="text-lg font-semibold text-violet-700 dark:text-violet-300 font-mono">
+                {format_bytes(@memory_pressure.total_bytes)}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <%!-- Stream Budget --%>
+        <div class="bg-gradient-to-r from-amber-50 to-amber-100 dark:from-amber-900/20 dark:to-amber-800/20 rounded-lg p-4 border border-amber-200 dark:border-amber-800">
+          <div class="flex items-center gap-2 mb-2">
+            <span class="alternera-pill alternera-pill-amber">
+              Stream Budget
+            </span>
+            <span class="text-xs text-amber-700 dark:text-amber-400">AIMD</span>
+          </div>
+          <div class="flex items-baseline gap-4">
+            <div>
+              <span class="text-xs text-amber-700 dark:text-amber-400">Active</span>
+              <p class="text-xl font-bold text-amber-900 dark:text-amber-100 font-mono">
+                {format_number(@stream_budget.active_streams)}
+              </p>
+            </div>
+            <div>
+              <span class="text-xs text-amber-700 dark:text-amber-400">Budget</span>
+              <p class={[
+                "text-xl font-bold font-mono",
+                if(@stream_budget.budget < @stream_budget.initial,
+                  do: "text-red-600 dark:text-red-300",
+                  else: "text-amber-900 dark:text-amber-100"
+                )
+              ]}>
+                {format_number(@stream_budget.budget)}
+              </p>
+            </div>
+            <div>
+              <span class="text-xs text-amber-700 dark:text-amber-400">Initial</span>
+              <p class="text-lg font-semibold text-amber-700 dark:text-amber-300 font-mono">
+                {format_number(@stream_budget.initial)}
+              </p>
+            </div>
+            <div title="Budget claims released by the janitor because the process holding them died without releasing — nonzero means something is killing connection handlers mid-request">
+              <span class="text-xs text-amber-700 dark:text-amber-400">Reclaimed</span>
+              <p class={[
+                "text-lg font-semibold font-mono",
+                if(Map.get(@stream_budget, :reclaimed, 0) > 0,
+                  do: "text-red-600 dark:text-red-300",
+                  else: "text-amber-700 dark:text-amber-300"
+                )
+              ]}>
+                {format_number(Map.get(@stream_budget, :reclaimed, 0))}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <%!-- Held-bytes budget: request/response bodies held for pipelines' body steps --%>
+        <div
+          id="held-bytes-budget"
+          class="bg-gradient-to-r from-teal-50 to-teal-100 dark:from-teal-900/20 dark:to-teal-800/20 rounded-lg p-4 border border-teal-200 dark:border-teal-800"
+        >
+          <div class="flex items-center gap-2 mb-2">
+            <span class="alternera-pill alternera-pill-teal">
+              Held for pipeline bodies
+            </span>
+            <span class="text-xs text-teal-700 dark:text-teal-400">instance</span>
+          </div>
+          <div class="flex items-baseline gap-4">
+            <div title="Bytes of request and response bodies held in memory for pipelines' body steps, summed over this instance, against the limit. A body that would take the sum past the limit goes through untouched.">
+              <span class="text-xs text-teal-700 dark:text-teal-400">Held / Limit</span>
+              <p
+                id="held-bytes-budget-held"
+                class="text-xl font-bold text-teal-900 dark:text-teal-100 font-mono"
+              >
+                {format_held_bytes(@held_bytes_budget)}
+              </p>
+            </div>
+            <div>
+              <span class="text-xs text-teal-700 dark:text-teal-400">Open holds</span>
+              <p
+                id="held-bytes-budget-claims"
+                class="text-lg font-semibold text-teal-700 dark:text-teal-300 font-mono"
+              >
+                {format_number(@held_bytes_budget.claims)}
+              </p>
+            </div>
+          </div>
+          <%!-- The waiting line (`HeldBytesBudget.claim_waiting/3`): counts since this instance started. --%>
+          <div class="flex flex-wrap items-baseline gap-x-4 gap-y-2 mt-3">
+            <div title="Pipeline steps and HTTP/1.1 bodies waiting in line for memory right now.">
+              <span class="text-xs text-teal-700 dark:text-teal-400">Waiting</span>
+              <p
+                id="held-bytes-budget-waiting"
+                class="text-lg font-semibold text-teal-700 dark:text-teal-300 font-mono"
+              >
+                {format_number(Map.get(@held_bytes_budget, :waiting, 0))}
+              </p>
+            </div>
+            <div title="Claims that waited in line and got their memory, since this instance started, with their average and longest wait.">
+              <span class="text-xs text-teal-700 dark:text-teal-400">Waited</span>
+              <p
+                id="held-bytes-budget-waited"
+                class="text-lg font-semibold text-teal-700 dark:text-teal-300 font-mono"
+              >
+                {format_number(Map.get(@held_bytes_budget, :waited, 0))}
+                <span class="text-xs font-normal">{format_held_waits(@held_bytes_budget)}</span>
+              </p>
+            </div>
+            <div title="Claims refused since this instance started: their wait ran out, the line was full, or they could not wait (an HTTP/2 body is passed through untouched). A refused step answers 503 for a request, 502 for a response.">
+              <span class="text-xs text-teal-700 dark:text-teal-400">Refused</span>
+              <p
+                id="held-bytes-budget-refused"
+                class="text-lg font-semibold text-teal-700 dark:text-teal-300 font-mono"
+              >
+                {format_number(held_refused(@held_bytes_budget))}
+                <span class="text-xs font-normal">{format_held_refusals(@held_bytes_budget)}</span>
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <%!-- Instance Health (node-local live reads) --%>
+  <div class={__MODULE__.live_section_class(@live_excluded)}>
+    <div class="px-4 py-5 sm:p-6">
+      <div class="flex items-center justify-between mb-4 gap-2 flex-wrap">
+        <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+          Instance Health
+        </h3>
+        <.source_badge source={:live} node={@this_node} excluded={@live_excluded} />
+      </div>
+      <.live_scope_note excluded={@live_excluded} />
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <%!-- CPU --%>
+        <div class="bg-gradient-to-r from-sky-50 to-sky-100 dark:from-sky-900/20 dark:to-sky-800/20 rounded-lg p-4 border border-sky-200 dark:border-sky-800">
+          <div class="flex items-center gap-2 mb-2">
+            <span class="alternera-pill alternera-pill-sky">
+              CPU
+            </span>
+            <span class="text-xs text-sky-600 dark:text-sky-400">schedulers</span>
+          </div>
+          <%!--
+            Utilisation needs two scheduler readings to exist at all, so before
+            the second one there is nothing to show. Saying so beats printing
+            0 %, which would claim an idle node.
+          --%>
+          <p
+            :if={@instance_health == nil or Map.get(@instance_health.cpu, :available) == false}
+            class="text-sm text-sky-700 dark:text-sky-300"
+          >
+            unavailable
+          </p>
+          <div :if={@instance_health && Map.get(@instance_health.cpu, :available) != false}>
+            <div class="flex items-baseline gap-4 flex-wrap">
+              <div>
+                <span class="text-xs text-sky-600 dark:text-sky-400">Normal</span>
+                <p class="text-xl font-bold text-sky-900 dark:text-sky-100 font-mono">
+                  {__MODULE__.format_percent(@instance_health.cpu.normal)}
+                </p>
+              </div>
+              <div>
+                <span class="text-xs text-sky-600 dark:text-sky-400">Dirty CPU</span>
+                <p class="text-sm font-semibold text-sky-800 dark:text-sky-200 font-mono">
+                  {__MODULE__.format_percent(@instance_health.cpu.dirty_cpu)}
+                </p>
+              </div>
+              <div>
+                <span class="text-xs text-sky-600 dark:text-sky-400">Dirty IO</span>
+                <p class="text-sm font-semibold text-sky-800 dark:text-sky-200 font-mono">
+                  {__MODULE__.format_percent(@instance_health.cpu.dirty_io)}
+                </p>
+              </div>
+            </div>
+            <%!--
+              The host figure, not the proxy's: it counts everything on the
+              machine, which is why it is labelled separately rather than shown
+              beside the scheduler percentages as if comparable.
+            --%>
+            <p class="mt-2 text-xs text-sky-700 dark:text-sky-300">
+              Host load
+              <span class="font-mono font-semibold">
+                {__MODULE__.format_load(Map.get(@instance_health.cpu, :load_per_core))}
+              </span>
+              per core across {Map.get(@instance_health.cpu, :cpu_count)} cores
+            </p>
+          </div>
+          <%!--
+            Reductions are the runtime's own count of work, with no clock in
+            them, so they read even while the scheduler percentages cannot.
+            nil means collection is off and there is no window to count in.
+            Per request waits for enough requests: background work over a
+            handful of them reads as a cost the requests never had.
+          --%>
+          <p
+            :if={@instance_health && Map.get(@instance_health, :reductions)}
+            id="instance-health-reductions"
+            class="mt-1 text-xs text-sky-700 dark:text-sky-300"
+          >
+            Reductions
+            <span class="font-mono font-semibold">
+              {__MODULE__.format_reductions(@instance_health.reductions.per_second)}/s
+            </span>
+            <span :if={@instance_health.reductions.per_request}>
+              ·
+              <span class="font-mono font-semibold">
+                {__MODULE__.format_reductions(@instance_health.reductions.per_request)}
+              </span>
+              per request
+            </span>
+            <OutsideMark.outside_mark
+              :if={
+                __MODULE__.outside_note(
+                  Map.get(@instance_health.reductions, :outside),
+                  "this minute"
+                )
+              }
+              id="instance-health-reductions-outside"
+              title={
+                __MODULE__.outside_note(
+                  Map.get(@instance_health.reductions, :outside),
+                  "this minute"
+                )
+              }
+            />
+            <span
+              :if={@instance_health.reductions.per_request == nil}
+              id="instance-health-reductions-pending"
+              class="text-sky-500 dark:text-sky-500"
+            >
+              · per request needs {PerformanceMetrics.reductions_min_requests()} requests this minute
+            </span>
+          </p>
+        </div>
+
+        <%!-- Runtime memory --%>
+        <div class="bg-gradient-to-r from-violet-50 to-violet-100 dark:from-violet-900/20 dark:to-violet-800/20 rounded-lg p-4 border border-violet-200 dark:border-violet-800">
+          <div class="flex items-center gap-2 mb-2">
+            <span class="alternera-pill alternera-pill-purple">
+              Runtime Memory
+            </span>
+            <span class="text-xs text-violet-600 dark:text-violet-400">this process</span>
+          </div>
+          <p :if={@instance_health == nil} class="text-sm text-violet-700 dark:text-violet-300">
+            unavailable
+          </p>
+          <div :if={@instance_health}>
+            <div class="flex items-baseline gap-4 flex-wrap">
+              <div>
+                <span class="text-xs text-violet-600 dark:text-violet-400">Total</span>
+                <p class="text-xl font-bold text-violet-900 dark:text-violet-100 font-mono">
+                  {format_bytes(@instance_health.memory.total)}
+                </p>
+              </div>
+              <div>
+                <span class="text-xs text-violet-600 dark:text-violet-400">Processes</span>
+                <p class="text-sm font-semibold text-violet-800 dark:text-violet-200 font-mono">
+                  {format_bytes(@instance_health.memory.processes)}
+                </p>
+              </div>
+              <%!--
+                Bodies and TLS buffers are refc binaries, so this is where a
+                leak shows before it shows in the total.
+              --%>
+              <div>
+                <span class="text-xs text-violet-600 dark:text-violet-400">Binary</span>
+                <p class="text-sm font-semibold text-violet-800 dark:text-violet-200 font-mono">
+                  {format_bytes(@instance_health.memory.binary)}
+                </p>
+              </div>
+              <div>
+                <span class="text-xs text-violet-600 dark:text-violet-400">ETS</span>
+                <p class="text-sm font-semibold text-violet-800 dark:text-violet-200 font-mono">
+                  {format_bytes(@instance_health.memory.ets)}
+                </p>
+              </div>
+            </div>
+            <p class="mt-2 text-xs text-violet-700 dark:text-violet-300">
+              Ceiling
+              <span class="font-mono font-semibold">
+                {format_bytes(Map.get(@instance_health.memory, :ceiling_bytes))}
+              </span>
+              <span :if={
+                __MODULE__.ceiling_label(Map.get(@instance_health.memory, :ceiling_source))
+              }>
+                ({__MODULE__.ceiling_label(Map.get(@instance_health.memory, :ceiling_source))})
+              </span>
+            </p>
+          </div>
+        </div>
+
+        <%!-- Ports and processes --%>
+        <div class="bg-gradient-to-r from-emerald-50 to-emerald-100 dark:from-emerald-900/20 dark:to-emerald-800/20 rounded-lg p-4 border border-emerald-200 dark:border-emerald-800">
+          <div class="flex items-center gap-2 mb-2">
+            <span class="alternera-pill alternera-pill-emerald">
+              Ports &amp; Processes
+            </span>
+            <span class="text-xs text-emerald-600 dark:text-emerald-400">against limits</span>
+          </div>
+          <p :if={@instance_health == nil} class="text-sm text-emerald-700 dark:text-emerald-300">
+            unavailable
+          </p>
+          <div :if={@instance_health}>
+            <div class="flex items-baseline gap-4 flex-wrap">
+              <div>
+                <span class="text-xs text-emerald-600 dark:text-emerald-400">Ports</span>
+                <p class="text-xl font-bold text-emerald-900 dark:text-emerald-100 font-mono">
+                  {__MODULE__.format_against_limit(
+                    @instance_health.ports.count,
+                    @instance_health.ports.limit
+                  )}
+                </p>
+              </div>
+              <div>
+                <span class="text-xs text-emerald-600 dark:text-emerald-400">Processes</span>
+                <p class="text-sm font-semibold text-emerald-800 dark:text-emerald-200 font-mono">
+                  {__MODULE__.format_against_limit(
+                    @instance_health.processes.count,
+                    @instance_health.processes.limit
+                  )}
+                </p>
+              </div>
+              <div>
+                <span class="text-xs text-emerald-600 dark:text-emerald-400">Sockets</span>
+                <p class="text-sm font-semibold text-emerald-800 dark:text-emerald-200 font-mono">
+                  {format_number(Map.get(@instance_health.ports, :sockets) || 0)}
+                </p>
+              </div>
+            </div>
+            <%!--
+              Without this line the port count reads as a connection count and
+              a healthy TLS box looks like it is leaking. The trend is the
+              signal: a ratio climbing while connections stay flat is a leak.
+            --%>
+            <p
+              :if={Map.get(@instance_health.ports, :ratio)}
+              class="mt-2 text-xs text-emerald-700 dark:text-emerald-300"
+            >
+              <span class="font-mono font-semibold">
+                {__MODULE__.format_ratio(Map.get(@instance_health.ports, :ratio))}
+              </span>
+              sockets per open connection. A TLS connection holds more than one
+              port, so watch the ratio rather than the count.
+            </p>
+            <%!--
+              With nothing open there is no ratio to state. Printing "- per open
+              connection" would read as a measurement that came back empty,
+              rather than as a division that has no denominator.
+            --%>
+            <p
+              :if={!Map.get(@instance_health.ports, :ratio)}
+              class="mt-2 text-xs text-emerald-700 dark:text-emerald-300"
+            >
+              No open connections to compare the socket count against.
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <%!-- Pool Statistics Overview (node-local live reads) --%>
+  <div class={__MODULE__.live_section_class(@live_excluded)}>
+    <div class="px-4 py-5 sm:p-6">
+      <div class="flex items-center justify-between mb-4 gap-2 flex-wrap">
+        <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+          Pool Statistics
+        </h3>
+        <.source_badge source={:live} node={@this_node} excluded={@live_excluded} />
+      </div>
+      <.live_scope_note excluded={@live_excluded} />
+
+      <div :if={@tenant_pools == []} class="mb-4">
+        <.section_empty message="This instance holds no connection pools for this tenant right now. Aggregated counters above may still be non-zero — they include every instance sharing this database." />
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <.stat_tile label="Total Pools" value={to_string(@pool_stats.pool_count)} />
+        <.stat_tile label="Tenant Hosts" value={to_string(length(@tenant_pools))} />
+        <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
+          <div class="text-sm font-medium text-gray-500 dark:text-gray-300">
+            HTTP/1.1 Pools
+          </div>
+          <div class="mt-1 text-2xl font-semibold text-blue-600 dark:text-blue-400">
+            {Enum.sum(Enum.map(@tenant_pools, & &1.http1_count))}
+            <span class="text-sm text-gray-600 dark:text-gray-300 font-normal">
+              / {Enum.sum(Enum.map(@tenant_pools, & &1.http1_registered))}
+            </span>
+          </div>
+          <div class="text-xs text-gray-600 dark:text-gray-300 mt-1">live / registered</div>
+        </div>
+        <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
+          <div class="text-sm font-medium text-gray-500 dark:text-gray-300">
+            HTTP/2 Connections
+          </div>
+          <div class="mt-1 text-2xl font-semibold text-green-700 dark:text-green-400">
+            {Enum.sum(Enum.map(@tenant_pools, & &1.http2_count))}
+            <span class="text-sm text-gray-600 dark:text-gray-300 font-normal">
+              / {Enum.sum(Enum.map(@tenant_pools, & &1.http2_registered))}
+            </span>
+          </div>
+          <div class="text-xs text-gray-600 dark:text-gray-300 mt-1">live / registered</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <%!-- Current Pool Configuration --%>
+  <div class="alternera-card">
+    <div class="px-4 py-5 sm:p-6">
+      <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
+        Current Pool Configuration
+      </h3>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <%!-- HTTP/1.1 Settings --%>
+        <div>
+          <h4 class="text-md font-semibold text-gray-900 dark:text-white mb-3">
+            HTTP/1.1 Settings
+          </h4>
+          <.alternera_detail_list layout="rows">
+            <:item label="Streaming Pool Size" class="font-medium">
+              {@pool_config.streaming_h1_pool_size}
+            </:item>
+            <:item label="Pool Timeout" class="font-medium">
+              {@pool_config.http1_pool_timeout_ms} ms
+            </:item>
+            <:item label="Idle Timeout" class="font-medium">
+              {@pool_config.http1_idle_timeout_ms} ms
+            </:item>
+          </.alternera_detail_list>
+        </div>
+
+        <%!-- HTTP/2 Settings --%>
+        <div>
+          <h4 class="text-md font-semibold text-gray-900 dark:text-white mb-3">
+            HTTP/2 Settings
+          </h4>
+          <.alternera_detail_list layout="rows">
+            <:item label="Max Connections" class="font-medium">
+              {@pool_config.http2_max_connections_per_host}
+            </:item>
+            <:item label="Busy Threshold" class="font-medium">
+              {@pool_config.http2_busy_threshold}
+            </:item>
+            <:item label="Fallback to HTTP/1.1" class="font-medium">
+              {if @pool_config.http2_fallback_to_http1, do: "Enabled", else: "Disabled"}
+            </:item>
+            <:item label="Idle Timeout" class="font-medium">
+              {@pool_config.http2_idle_timeout_ms} ms
+            </:item>
+          </.alternera_detail_list>
+        </div>
+      </div>
+
+      <.alternera_detail_list
+        layout="rows"
+        class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700"
+      >
+        <:item label="Read Timeout" class="font-medium">
+          {@pool_config.read_timeout_ms} ms
+        </:item>
+      </.alternera_detail_list>
+    </div>
+  </div>
+
+  <%!-- Pools by Host (node-local live reads) --%>
+  <div
+    class={__MODULE__.live_section_class(@live_excluded)}
+    data-palette-section="Pools by Host"
+  >
+    <div class="px-4 py-5 sm:p-6">
+      <div class="flex items-center justify-between mb-4 gap-2 flex-wrap">
+        <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+          Pools by Host
+          <span class="ml-2 text-sm font-normal text-gray-500 dark:text-gray-300">
+            ({@pools_view.total_count} hosts)
+          </span>
+        </h3>
+        <div class="flex items-center gap-3">
+          <.source_badge source={:live} node={@this_node} excluded={@live_excluded} />
+          <%!-- Search Input --%>
+          <div class="w-64">
+            <form id="metrics-host-search-form" phx-change="search_hosts" phx-target={@myself}>
+              <input
+                type="text"
+                name="host_search"
+                value={@host_search}
+                aria-label="Search hosts"
+                placeholder="Search hosts..."
+                phx-debounce="300"
+                class="alternera-input block w-full text-sm"
+              />
+            </form>
+          </div>
+        </div>
+      </div>
+      <.live_scope_note excluded={@live_excluded} />
+
+      <.alternera_simple_table
+        id="pools-by-host-table"
+        rows={@pools_view.rows}
+        row_id={&"#{&1.host}:#{&1.port}"}
+        empty_message="No connection pools match your search"
+        sort_field={@sort_field}
+        sort_direction={@sort_direction}
+        sort_event="sort_pools"
+        sort_target={@myself}
+      >
+        <:col :let={pool} label="Host" field={:host} sortable={true} class="flex-1 min-w-0">
+          <span class="font-mono truncate">{pool.host}</span>
+        </:col>
+        <:col
+          :let={pool}
+          label="Port"
+          field={:port}
+          sortable={true}
+          class="w-28 flex justify-center"
+        >
+          {pool.port}
+        </:col>
+        <:col
+          :let={pool}
+          label="HTTP/1.1"
+          field={:http1_count}
+          sortable={true}
+          class="w-32 flex justify-center"
+        >
+          <span class={[
+            "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium",
+            if(pool.http1_count > 0,
+              do: "alternera-pill-blue",
+              else: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
+            )
+          ]}>
+            {pool.http1_count}<span class="text-gray-600 dark:text-gray-300">/{pool.http1_registered}</span>
+          </span>
+        </:col>
+        <:col
+          :let={pool}
+          label="HTTP/2"
+          field={:http2_count}
+          sortable={true}
+          class="w-32 flex justify-center"
+        >
+          <span class={[
+            "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium",
+            if(pool.http2_count > 0,
+              do: "alternera-pill-green",
+              else: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
+            )
+          ]}>
+            {pool.http2_count}<span class="text-gray-600 dark:text-gray-300">/{pool.http2_registered}</span>
+          </span>
+        </:col>
+        <:col
+          :let={pool}
+          label="Total"
+          field={:total_pools}
+          sortable={true}
+          class="w-28 flex justify-center"
+        >
+          <span class="font-medium">{pool.total_pools}</span>
+        </:col>
+      </.alternera_simple_table>
+
+      <%!-- Pagination --%>
+      <.alternera_pagination
+        :if={@pools_view.total_pages > 1}
+        current_page={@pools_page}
+        total_pages={@pools_view.total_pages}
+        total_count={@pools_view.total_count}
+        per_page={@pools_per_page}
+        page_event="change_pools_page"
+        target={@myself}
+      />
+
+      <%!-- Empty state when no pools at all --%>
+      <div :if={length(@tenant_pools) == 0} class="text-center py-12">
+        <.icon name="hero-server-stack" class="mx-auto h-12 w-12 text-gray-400" />
+        <h3 class="mt-2 text-sm font-medium text-gray-900 dark:text-white">No pools</h3>
+        <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
+          No connection pools have been created for this tenant on this instance yet.
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <%!-- ============================================================
+       7. WEBSOCKET — "is relaying healthy?"
+       ============================================================ --%>
+  <div
+    id="metrics-section-websocket"
+    data-metrics-section="websocket"
+    class="alternera-card"
+  >
+    <div class="px-4 py-5 sm:p-6">
+      <div class="flex items-center justify-between mb-4 gap-2 flex-wrap">
+        <div>
+          <h3 class="text-lg font-medium text-gray-900 dark:text-white">WebSocket</h3>
+          <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
+            Relay sessions, upgrade latency and traffic per direction
+          </p>
+        </div>
+        <div class="flex items-center gap-2">
+          <.section_state_badge state={@states.websocket} />
+          <.source_badge source={:aggregated} />
+        </div>
+      </div>
+
+      <.section_empty
+        :if={@states.websocket == :no_data}
+        message="No WebSocket activity has been recorded in this window yet."
+      />
+
+      <div :if={@states.websocket != :no_data} class="space-y-4">
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <.stat_tile
+            label="Sessions Opened"
+            value={format_number(@perf_metrics.ws_sessions_opened)}
+          />
+          <.stat_tile
+            label="Sessions Closed"
+            value={format_number(@perf_metrics.ws_sessions_closed)}
+          />
+          <.stat_tile
+            label="Upgrade Failures"
+            value={format_number(@perf_metrics.ws_upgrade_failures)}
+            tone="text-red-600 dark:text-red-300"
+          />
+          <.stat_tile
+            label="Upgrade Latency"
+            value={format_us(@perf_metrics.ws_upgrade_avg, "–")}
+            hint={"P95 #{format_us(@perf_metrics.ws_upgrade_p95, "–")} · #{format_number(@perf_metrics.ws_upgrade_samples)} samples"}
+          />
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2">
+            <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-300 uppercase tracking-wider">
+              Client → Upstream
+            </h4>
+            <.stat_row
+              scope={:tenant}
+              label="Messages"
+              value={format_number(@perf_metrics.ws_messages_c2u)}
+            />
+            <.stat_row
+              scope={:tenant}
+              label="Bytes"
+              value={format_bytes(@perf_metrics.ws_bytes_c2u)}
+            />
+          </div>
+          <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2">
+            <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-300 uppercase tracking-wider">
+              Upstream → Client
+            </h4>
+            <.stat_row
+              scope={:tenant}
+              label="Messages"
+              value={format_number(@perf_metrics.ws_messages_u2c)}
+            />
+            <.stat_row
+              scope={:tenant}
+              label="Bytes"
+              value={format_bytes(@perf_metrics.ws_bytes_u2c)}
+            />
+          </div>
+        </div>
+
+        <p class="text-xs text-gray-600 dark:text-gray-300">
+          Message counts come from the frame-recording path: a tenant with WebSocket recording
+          disabled still reports sessions and bytes, but no message counts.
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <%!-- ============================================================
+       8. RECORDING — "is the pipeline keeping up?"
+       ============================================================ --%>
+  <div
+    id="metrics-section-recording"
+    data-metrics-section="recording"
+    class="alternera-card"
+  >
+    <div class="px-4 py-5 sm:p-6">
+      <div class="flex items-center justify-between mb-4 gap-2 flex-wrap">
+        <div>
+          <h3 class="text-lg font-medium text-gray-900 dark:text-white">Recording Pipeline</h3>
+          <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
+            The recording buffers are shared by every tenant, so everything here is the whole
+            installation's — not this tenant's. Buffer depth is sampled once a second. Recording
+            never drops — a rising depth means writes are falling behind traffic
+          </p>
+        </div>
+        <div class="flex items-center gap-2">
+          <.section_state_badge state={@states.recording} />
+          <.source_badge source={:aggregated} />
+        </div>
+      </div>
+
+      <.section_empty
+        :if={@states.recording == :no_data}
+        message="No recording-pipeline samples exist for this window yet."
+      />
+
+      <div :if={@states.recording != :no_data} class="space-y-4">
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+          <div
+            :for={{prefix, label} <- __MODULE__.recording_buffers()}
+            class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2"
+          >
+            <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-300 uppercase tracking-wider">
+              {label}
+            </h4>
+            <% gauge = Map.get(@system_metrics.depth, prefix, %{min: 0, avg: 0.0, max: 0}) %>
+            <.stat_row
+              scope={:installation}
+              label="Min depth"
+              value={format_number(gauge.min)}
+            />
+            <.stat_row
+              scope={:installation}
+              label="Avg depth"
+              value={format_number(gauge.avg)}
+            />
+            <.stat_row
+              scope={:installation}
+              label="Max depth"
+              value={format_number(gauge.max)}
+              tone={
+                if gauge.max > 0,
+                  do: "text-amber-700 dark:text-amber-400",
+                  else: "text-gray-900 dark:text-white"
+              }
+            />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <.stat_tile
+            label="Recording Errors"
+            value={format_number(@system_metrics.recording_errors)}
+            tone={
+              if @system_metrics.recording_errors > 0,
+                do: "text-red-600 dark:text-red-300",
+                else: "text-gray-900 dark:text-white"
+            }
+            hint="failed buffer writes across all buffers and tenants"
+          />
+          <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2">
+            <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-300 uppercase tracking-wider">
+              Database Queue Time
+            </h4>
+            <.stat_row
+              scope={:installation}
+              label="Avg"
+              value={format_us(@system_metrics.db_queue_avg, "–")}
+            />
+            <.stat_row
+              scope={:installation}
+              label="P95"
+              value={format_us(@system_metrics.db_queue_p95, "–")}
+              tone="text-yellow-700 dark:text-yellow-400"
+            />
+            <.stat_row
+              scope={:installation}
+              label="Max"
+              value={format_us(@system_metrics.db_queue_max, "–")}
+              tone="text-red-600 dark:text-red-300"
+            />
+            <.stat_row
+              scope={:installation}
+              label="Samples"
+              value={format_number(@system_metrics.db_queue_samples)}
+              tone="text-gray-600 dark:text-gray-300"
+              divider
+            />
+            <%!-- Traffic pool only: the recording path. The rows above mix in
+                 the main repo, which dilutes exactly this signal. --%>
+            <.stat_row
+              scope={:installation}
+              label="Traffic P95"
+              value={format_us(@system_metrics.db_traffic_queue_p95, "–")}
+              tone="text-yellow-700 dark:text-yellow-400"
+              divider
+            />
+            <.stat_row
+              scope={:installation}
+              label="Traffic pool backlog (max)"
+              value={format_number(@system_metrics.db_traffic_pool_queue_max)}
+              tone={
+                if @system_metrics.db_traffic_pool_queue_max > 0,
+                  do: "text-yellow-700 dark:text-yellow-400",
+                  else: "text-gray-600 dark:text-gray-300"
+              }
+            />
+          </div>
+        </div>
+
+        <%!-- Checkouts the pool SHED, not merely delayed: every one of these
+             is a caller that got an error back. --%>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <.stat_tile
+            label="DB Queue Timeouts (traffic)"
+            value={format_number(@system_metrics.db_traffic_queue_timeouts)}
+            tone={
+              if @system_metrics.db_traffic_queue_timeouts > 0,
+                do: "text-red-600 dark:text-red-300",
+                else: "text-gray-900 dark:text-white"
+            }
+            hint="recording-pool checkouts dropped from the queue — raise the pool size or lower flusher concurrency"
+          />
+          <.stat_tile
+            label="DB Queue Timeouts (main)"
+            value={format_number(@system_metrics.db_main_queue_timeouts)}
+            tone={
+              if @system_metrics.db_main_queue_timeouts > 0,
+                do: "text-red-600 dark:text-red-300",
+                else: "text-gray-900 dark:text-white"
+            }
+            hint="main-pool checkouts dropped from the queue"
+          />
+        </div>
+
+        <%!-- This node's current buffer depth, so a shared database does not
+             hide a single instance falling behind (FR-016a). Hidden under a
+             foreign node filter for the same reason as the Front doors card
+             above. --%>
+        <div
+          :if={@system_live && Map.get(@system_live, :depth) && !@live_excluded}
+          class="rounded-lg border border-emerald-200 dark:border-emerald-800 p-3"
+        >
+          <div class="flex items-center justify-between mb-2 gap-2 flex-wrap">
+            <span class="text-xs font-semibold text-gray-500 dark:text-gray-300 uppercase tracking-wider">
+              Current minute
+            </span>
+            <%!-- The node comes from the BROADCAST PAYLOAD, not `@this_node`:
+                  this card renders `@system_live`, and the row's own writer is
+                  what it should be labelled with. `@this_node` would assert a
+                  source the data itself could contradict. --%>
+            <.source_badge
+              source={:live}
+              node={Map.get(@system_live, :node) || @this_node}
+              excluded={@live_excluded}
+            />
+          </div>
+          <div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
+            <div
+              :for={{prefix, label} <- __MODULE__.recording_buffers()}
+              class="flex justify-between"
+            >
+              <span class="text-gray-500 dark:text-gray-300">{label}</span>
+              <span class="font-mono">
+                {format_number(Map.get(Map.get(@system_live.depth, prefix, %{}), :max, 0))}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="text-xs text-gray-600 dark:text-gray-300 text-right">
+    Last updated: {DateTime.from_unix!(@last_refresh) |> Calendar.strftime("%H:%M:%S")}
+  </div>
+</div>

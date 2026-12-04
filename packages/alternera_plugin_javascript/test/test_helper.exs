@@ -4,7 +4,7 @@ if System.get_env("ALTERNERA_WASM_RUNTIME") == "port" do
   Application.put_env(
     :alternera_plugin_wasm_framework,
     :runtime,
-    AlterneraProxy.PluginWasmFramework.Runtime.Port
+    Alternera.PluginWasmFramework.Runtime.Port
   )
 end
 

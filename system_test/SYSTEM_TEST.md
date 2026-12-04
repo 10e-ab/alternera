@@ -2,7 +2,7 @@
 
 > **Note:** This folder was renamed from `integration_tests/` to `system_test/` to better reflect the nature of these tests - they test the complete system end-to-end against a running proxy server.
 
-System tests verify AlterneraProxy functionality against a running proxy server. Unlike unit tests, these make real HTTP requests through the proxy and verify end-to-end behavior including database recording.
+System tests verify Alternera functionality against a running proxy server. Unlike unit tests, these make real HTTP requests through the proxy and verify end-to-end behavior including database recording.
 
 ## Why System Tests?
 
@@ -282,8 +282,8 @@ iex -S mix phx.server
 
 3. Refresh auth cache (if server was already running):
    ```bash
-   elixir --name debug@127.0.0.1 --cookie alternera_proxy_secret \
-     -e ':rpc.call(:"alternera_proxy@127.0.0.1", AlterneraProxy.Proxy.Authenticator, :init_cache, [])'
+   elixir --name debug@127.0.0.1 --cookie alternera_secret \
+     -e ':rpc.call(:"alternera@127.0.0.1", Alternera.Proxy.Authenticator, :init_cache, [])'
    ```
 
 ### Tests timing out

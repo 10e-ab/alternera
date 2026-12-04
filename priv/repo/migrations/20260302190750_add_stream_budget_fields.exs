@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddStreamBudgetFields do
+defmodule Alternera.Repo.Migrations.AddStreamBudgetFields do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

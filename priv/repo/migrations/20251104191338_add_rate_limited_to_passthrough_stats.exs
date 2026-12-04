@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddRateLimitedToPassthroughStats do
+defmodule Alternera.Repo.Migrations.AddRateLimitedToPassthroughStats do
   use Ecto.Migration
 
   def change do

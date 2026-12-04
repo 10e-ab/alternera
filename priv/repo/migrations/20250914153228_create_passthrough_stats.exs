@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.CreatePassthroughStats do
+defmodule Alternera.Repo.Migrations.CreatePassthroughStats do
   use Ecto.Migration
 
   def change do

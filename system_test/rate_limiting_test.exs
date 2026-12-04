@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.RateLimitingTest do
+defmodule Alternera.SystemTest.RateLimitingTest do
   @moduledoc """
   System tests for rate limiting functionality.
 
@@ -25,8 +25,8 @@ defmodule AlterneraProxy.SystemTest.RateLimitingTest do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.SystemTestHelper
 
   setup_all do
     # Start the resource tracker
@@ -512,7 +512,7 @@ defmodule AlterneraProxy.SystemTest.RateLimitingTest do
 
   defp get_rate_limit_settings(tenant_id) do
     # Read directly from database to get accurate settings
-    alias AlterneraProxy.Accounts.Tenant
+    alias Alternera.Accounts.Tenant
 
     case Tenant.get_by_id(%{id: tenant_id}, authorize?: false) do
       {:ok, tenant} ->

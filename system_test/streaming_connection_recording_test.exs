@@ -1,11 +1,11 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
 Code.require_file("system_test/support/h2_capture_upstream.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.StreamingConnectionRecordingTest do
+defmodule Alternera.SystemTest.StreamingConnectionRecordingTest do
   @moduledoc """
   T029 — Connection-level recording on the streaming path
   (spec § 023-streaming-proxy, FR-033a / FR-033b).
@@ -30,14 +30,14 @@ defmodule AlterneraProxy.SystemTest.StreamingConnectionRecordingTest do
   @moduletag :system_test
   @moduletag :streaming
 
-  alias AlterneraProxy.Proxy.HttpExchange
-  alias AlterneraProxy.Proxy.InboundConnection
-  alias AlterneraProxy.Proxy.OutboundConnection
-  alias AlterneraProxy.SystemTest.H2CaptureUpstream
-  alias AlterneraProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
-  alias AlterneraProxy.SystemTest.SystemTestHelper
-  alias AlterneraProxy.SystemTest.TestIdentity
-  alias AlterneraProxy.SystemTest.TrafficBound
+  alias Alternera.Proxy.HttpExchange
+  alias Alternera.Proxy.InboundConnection
+  alias Alternera.Proxy.OutboundConnection
+  alias Alternera.SystemTest.H2CaptureUpstream
+  alias Alternera.SystemTest.StreamingRawUpstreamHelper, as: BF
+  alias Alternera.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.TestIdentity
+  alias Alternera.SystemTest.TrafficBound
 
   @tenant_id BF.system_test_tenant_id()
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))

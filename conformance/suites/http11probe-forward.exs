@@ -40,7 +40,7 @@
 
 {:ok, _} = Application.ensure_all_started(:req)
 
-alias AlterneraProxy.Conformance.Http11ProbeRunner
+alias Alternera.Conformance.Http11ProbeRunner
 
 case Http11ProbeRunner.opts_from_env(:forward, log: &IO.puts/1) do
   {:ok, opts} ->

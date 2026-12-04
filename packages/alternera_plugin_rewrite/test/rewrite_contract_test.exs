@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.RewriteContractTest do
+defmodule Alternera.Plugins.RewriteContractTest do
   @moduledoc """
   The Rewrite step keeps the plugin contract, checked with the SDK's own kit
   and no proxy around (`cd packages/alternera_plugin_rewrite && mix test`).
@@ -6,10 +6,10 @@ defmodule AlterneraProxy.Plugins.RewriteContractTest do
   step's behavioural tests through the runner.
   """
   use ExUnit.Case, async: true
-  use AlterneraProxy.Plugin.Test.Contract
+  use Alternera.Plugin.Test.Contract
 
-  alias AlterneraProxy.Plugin.Test, as: PluginTest
-  alias AlterneraProxy.Plugins.Rewrite
+  alias Alternera.Plugin.Test, as: PluginTest
+  alias Alternera.Plugins.Rewrite
 
   @request %{
     method: "GET",

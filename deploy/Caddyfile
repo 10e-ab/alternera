@@ -1,4 +1,4 @@
-# TLS termination for the AlterneraProxy web UI.
+# TLS termination for the Alternera web UI.
 #
 # Default setup: self-signed certificate from Caddy's internal CA, served
 # for any name/IP the client uses. Browsers will show a certificate warning.

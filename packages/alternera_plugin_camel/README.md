@@ -1,6 +1,6 @@
 # alternera_plugin_camel
 
-The Camel pipeline plugin (`AlterneraProxy.Plugins.Camel`): a step that
+The Camel pipeline plugin (`Alternera.Plugins.Camel`): a step that
 calls an Apache Camel route on a Camel plugin host the proxy runs. It is
 built on the plugin hosts' runtime, `alternera_plugin_hosts`, and is
 shipped: `PluginRegistry` lists it in `@shipped`, so every installation
@@ -43,7 +43,7 @@ The plugin also offers a source trigger's message source
 HTTP, ending at `alternera:source:<name>`, whose deliveries the trigger
 pulls over the host's HTTP channel (RabbitMQ today; `host_runtime`'s
 README). Its test against a real broker,
-`test/alternera_proxy/plugin_hosts/camel_source_test.exs`, is tagged
+`test/alternera/plugin_hosts/camel_source_test.exs`, is tagged
 `:rabbitmq` and left out by default; its moduledoc says how to run it.
 
 `test/` here checks the contract with the SDK's kit and runs the hosts'

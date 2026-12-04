@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.InstallationBannerTest do
+defmodule AlterneraWeb.InstallationBannerTest do
   @moduledoc """
   Coverage for installation-scoped notifications in the global layout banner
   (`specs/034-critical-system-event/contracts/system_notifications.md` §4,
@@ -15,20 +15,20 @@ defmodule AlterneraProxyWeb.InstallationBannerTest do
   must keep behaving exactly as they did.
   """
 
-  use AlterneraProxyWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: false
 
   import Phoenix.LiveViewTest
-  import AlterneraProxy.TestHelpers
+  import Alternera.TestHelpers
 
   require Ash.Query
 
-  alias AlterneraProxy.Accounts.Notification
-  alias AlterneraProxy.Monitoring.SystemNotifications
+  alias Alternera.Accounts.Notification
+  alias Alternera.Monitoring.SystemNotifications
 
   @path "/monitor"
   @ref "system:banner_test"
 
-  defp system, do: AlterneraProxy.SystemActor.new()
+  defp system, do: Alternera.SystemActor.new()
 
   defp create_installation_notification(overrides \\ %{}) do
     attrs =
@@ -187,7 +187,7 @@ defmodule AlterneraProxyWeb.InstallationBannerTest do
   # every other installation row stays hidden from them.
   describe "the licence row in Free mode" do
     setup do
-      AlterneraProxy.Licensing.put_test_override(:pro, false)
+      Alternera.Licensing.put_test_override(:pro, false)
       :ok
     end
 

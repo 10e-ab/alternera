@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.PartitionManagerTableTypesTest do
+defmodule Alternera.Integration.PartitionManagerTableTypesTest do
   @moduledoc """
   `Partition.Manager`'s week-partition lifecycle, once per partitioned table
   type: create the tenant partition and a week under it (both idempotent),
@@ -17,11 +17,11 @@ defmodule AlterneraProxy.Integration.PartitionManagerTableTypesTest do
   """
   # async: false — create_tenant_partition/2 takes ACCESS EXCLUSIVE on the
   # shared parent table for the rest of the sandbox transaction.
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  import AlterneraProxy.TestHelpers, only: [create_tenant: 0]
+  import Alternera.TestHelpers, only: [create_tenant: 0]
 
-  alias AlterneraProxy.Partition.{Manager, Naming}
+  alias Alternera.Partition.{Manager, Naming}
 
   for type <- Naming.table_types() do
     test "#{type}: create, list, extend and drop a tenant's week partitions" do
@@ -57,7 +57,7 @@ defmodule AlterneraProxy.Integration.PartitionManagerTableTypesTest do
   end
 
   defp relation_exists?(name) do
-    %{rows: [[oid]]} = AlterneraProxy.Repo.query!("SELECT to_regclass($1)", [name])
+    %{rows: [[oid]]} = Alternera.Repo.query!("SELECT to_regclass($1)", [name])
     oid != nil
   end
 end

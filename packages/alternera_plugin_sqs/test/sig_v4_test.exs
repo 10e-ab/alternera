@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.Sqs.SigV4Test do
+defmodule Alternera.Plugins.Sqs.SigV4Test do
   @moduledoc """
   The signer against the AWS SigV4 test suite (`get-vanilla`,
   `post-vanilla`, `get-vanilla-query`: its example key pair, 2015-08-30
@@ -7,7 +7,7 @@ defmodule AlterneraProxy.Plugins.Sqs.SigV4Test do
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Plugins.Sqs.SigV4
+  alias Alternera.Plugins.Sqs.SigV4
 
   @suite %{
     access_key_id: "AKIDEXAMPLE",

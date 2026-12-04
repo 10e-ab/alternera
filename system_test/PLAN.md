@@ -78,8 +78,8 @@ protocol, and the row is in the test name.
 - `setup_all` switches the System Test tenant's evaluation mode and puts it
   back on exit. Pipeline matrix files must stay `async: false`.
 - The large-body files read the proxy node over distributed Erlang
-  (`ProxyProbe`): start the proxy with `--name alternera_proxy@127.0.0.1
-  --cookie alternera_proxy_secret` (or set `PROXY_NODE`) and
+  (`ProxyProbe`): start the proxy with `--name alternera@127.0.0.1
+  --cookie alternera_secret` (or set `PROXY_NODE`) and
   `TEST_MODE_ENABLED=true`.
 
 ---
@@ -620,7 +620,7 @@ Current tests cover method, path, header. Missing conditions:
 
 ### Compiled mode
 
-Compiled pipelines (`AlterneraProxy.Pipelines.Compiler`) match with the same
+Compiled pipelines (`Alternera.Pipelines.Compiler`) match with the same
 semantics as interpreted mode: clause heads encode only what is provably
 equivalent to `Pipelines.Matcher`, everything else is delegated back to it, and
 a matched pipeline's steps run through `Pipelines.Runner.run_request/2`, the
@@ -629,7 +629,7 @@ same code the interpreted path uses. `continue: true` cascades in both modes.
 Compiling needs the `compiled_pipelines` licence feature:
 
 ```elixir
-AlterneraProxy.Pipelines.CompilationSupervisor.compile_tenant(tenant_id)
+Alternera.Pipelines.CompilationSupervisor.compile_tenant(tenant_id)
 ```
 
 `compiler_options: %{record_execution: false}` compiles a version that does not
@@ -1224,8 +1224,8 @@ Some gaps require new test infrastructure:
 
 3. **Auth cache**: After setup, refresh proxy server cache:
    ```bash
-   elixir --name debug@127.0.0.1 --cookie alternera_proxy_secret \
-     -e ':rpc.call(:"alternera_proxy@127.0.0.1", AlterneraProxy.Proxy.Authenticator, :init_cache, [])'
+   elixir --name debug@127.0.0.1 --cookie alternera_secret \
+     -e ':rpc.call(:"alternera@127.0.0.1", Alternera.Proxy.Authenticator, :init_cache, [])'
    ```
 
 4. **API key**: Create an API key for "System Test" tenant via UI and save to `.system_test_api_key`

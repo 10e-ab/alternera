@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddEnvironmentIdsToScenario do
+defmodule Alternera.Repo.Migrations.AddEnvironmentIdsToScenario do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

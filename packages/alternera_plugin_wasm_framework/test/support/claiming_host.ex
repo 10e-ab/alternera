@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.PluginWasmFramework.ClaimingHost do
+defmodule Alternera.PluginWasmFramework.ClaimingHost do
   @moduledoc """
   A `Plugin.Host` for the port runtime's claim tests: the SDK's test
   host, except that held-bytes claims count against a budget a test sets
@@ -9,10 +9,10 @@ defmodule AlterneraProxy.PluginWasmFramework.ClaimingHost do
   @table __MODULE__
   @own [claim_held_bytes: 2, release_held_bytes: 1]
 
-  for {name, arity} <- AlterneraProxy.Plugin.Test.Host.__info__(:functions),
+  for {name, arity} <- Alternera.Plugin.Test.Host.__info__(:functions),
       {name, arity} not in @own do
     args = Macro.generate_arguments(arity, __MODULE__)
-    defdelegate unquote(name)(unquote_splicing(args)), to: AlterneraProxy.Plugin.Test.Host
+    defdelegate unquote(name)(unquote_splicing(args)), to: Alternera.Plugin.Test.Host
   end
 
   @doc "Starts counting with `bytes` of room."

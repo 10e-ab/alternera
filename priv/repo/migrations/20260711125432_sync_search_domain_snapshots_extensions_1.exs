@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.SyncSearchDomainSnapshotsExtensions1 do
+defmodule Alternera.Repo.Migrations.SyncSearchDomainSnapshotsExtensions1 do
   @moduledoc """
   Installs any extensions that are mentioned in the repo's `installed_extensions/0` callback
 

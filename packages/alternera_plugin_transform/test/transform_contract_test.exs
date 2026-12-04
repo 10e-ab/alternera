@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.TransformContractTest do
+defmodule Alternera.Plugins.TransformContractTest do
   @moduledoc """
   The Transform step keeps the plugin contract, checked with the SDK's own
   kit and no proxy around (`cd packages/alternera_plugin_transform && mix
@@ -6,13 +6,13 @@ defmodule AlterneraProxy.Plugins.TransformContractTest do
   the step's behavioural tests through the runner and the codecs.
   """
   use ExUnit.Case, async: true
-  use AlterneraProxy.Plugin.Test.Contract
+  use Alternera.Plugin.Test.Contract
 
-  alias AlterneraProxy.Plugin
-  alias AlterneraProxy.Plugin.CallAdapter
-  alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugin.Test, as: PluginTest
-  alias AlterneraProxy.Plugins.Transform
+  alias Alternera.Plugin
+  alias Alternera.Plugin.CallAdapter
+  alias Alternera.Plugin.Location
+  alias Alternera.Plugin.Test, as: PluginTest
+  alias Alternera.Plugins.Transform
 
   @request %{
     method: "GET",

@@ -1,6 +1,6 @@
 # Security Policy
 
-AlterneraProxy terminates TLS, records traffic in the clear and sits in the path
+Alternera terminates TLS, records traffic in the clear and sits in the path
 of other people's requests. Vulnerabilities in it matter more than in most
 software, and reports are taken seriously.
 

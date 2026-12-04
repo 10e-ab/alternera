@@ -1,14 +1,14 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/protocol_request_helper.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
+defmodule Alternera.SystemTest.ProxyHeaderPassthroughTest do
   @moduledoc """
-  System tests verifying that ALTERNERA-PROXY-* headers are passed through
+  System tests verifying that ALTERNERA-* headers are passed through
   to upstream backends and that auto_labels are correctly created/updated
   on Tests.
 
@@ -21,10 +21,10 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.ProtocolRequestHelper
-  alias AlterneraProxy.SystemTest.SystemTestHelper
-  alias AlterneraProxy.Testing.Test
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.ProtocolRequestHelper
+  alias Alternera.SystemTest.SystemTestHelper
+  alias Alternera.Testing.Test
 
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
 
@@ -116,21 +116,21 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
   defp wait_for_auto_mock, do: Process.sleep(2000)
 
   defp find_tests_by_test_id_header(tenant_id, test_id) do
-    tests = Ash.read!(Test, actor: AlterneraProxy.SystemActor.new(), tenant: tenant_id)
+    tests = Ash.read!(Test, actor: Alternera.SystemActor.new(), tenant: tenant_id)
 
     Enum.filter(tests, fn test ->
       conditions = test.conditions || %{}
 
       Enum.any?(conditions, fn {_key, c} ->
-        c["field"] == "ALTERNERA-PROXY-TEST-ID" and c["value"] == test_id
+        c["field"] == "ALTERNERA-TEST-ID" and c["value"] == test_id
       end)
     end)
   end
 
   # ── Header Passthrough Tests ─────────────────────────────────────────
 
-  describe "ALTERNERA-PROXY-* headers are passed through to upstream" do
-    test "ALTERNERA-PROXY-TEST-ID header reaches the backend", %{tenant: _tenant} do
+  describe "ALTERNERA-* headers are passed through to upstream" do
+    test "ALTERNERA-TEST-ID header reaches the backend", %{tenant: _tenant} do
       test_id = "passthrough-test-id-#{System.unique_integer([:positive])}"
 
       TestServer.add("/header-passthrough-test-id",
@@ -138,7 +138,7 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
         to: fn conn ->
           test_id_header =
             Enum.find_value(conn.req_headers, fn
-              {"alternera-proxy-test-id", value} -> value
+              {"alternera-test-id", value} -> value
               _ -> nil
             end)
 
@@ -156,7 +156,7 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
         SystemTestHelper.make_proxy_request(
           to: url,
           headers: [
-            {"ALTERNERA-PROXY-TEST-ID", test_id}
+            {"ALTERNERA-TEST-ID", test_id}
           ]
         )
 
@@ -165,7 +165,7 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
       assert body["received_test_id"] == test_id
     end
 
-    test "ALTERNERA-PROXY-TEST-CREATE header reaches the backend", %{tenant: _tenant} do
+    test "ALTERNERA-TEST-CREATE header reaches the backend", %{tenant: _tenant} do
       test_id = "passthrough-create-#{System.unique_integer([:positive])}"
 
       TestServer.add("/header-passthrough-create",
@@ -173,7 +173,7 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
         to: fn conn ->
           create_header =
             Enum.find_value(conn.req_headers, fn
-              {"alternera-proxy-test-create", value} -> value
+              {"alternera-test-create", value} -> value
               _ -> nil
             end)
 
@@ -191,8 +191,8 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
         SystemTestHelper.make_proxy_request(
           to: url,
           headers: [
-            {"ALTERNERA-PROXY-TEST-ID", test_id},
-            {"ALTERNERA-PROXY-TEST-CREATE", "true"}
+            {"ALTERNERA-TEST-ID", test_id},
+            {"ALTERNERA-TEST-CREATE", "true"}
           ]
         )
 
@@ -201,7 +201,7 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
       assert body["received_create"] == "true"
     end
 
-    test "ALTERNERA-PROXY-TEST-LABELS header reaches the backend", %{tenant: _tenant} do
+    test "ALTERNERA-TEST-LABELS header reaches the backend", %{tenant: _tenant} do
       test_id = "passthrough-labels-#{System.unique_integer([:positive])}"
 
       TestServer.add("/header-passthrough-labels",
@@ -209,7 +209,7 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
         to: fn conn ->
           labels_header =
             Enum.find_value(conn.req_headers, fn
-              {"alternera-proxy-test-labels", value} -> value
+              {"alternera-test-labels", value} -> value
               _ -> nil
             end)
 
@@ -227,9 +227,9 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
         SystemTestHelper.make_proxy_request(
           to: url,
           headers: [
-            {"ALTERNERA-PROXY-TEST-ID", test_id},
-            {"ALTERNERA-PROXY-TEST-CREATE", "true"},
-            {"ALTERNERA-PROXY-TEST-LABELS", "env:prod,team:backend"}
+            {"ALTERNERA-TEST-ID", test_id},
+            {"ALTERNERA-TEST-CREATE", "true"},
+            {"ALTERNERA-TEST-LABELS", "env:prod,team:backend"}
           ]
         )
 
@@ -238,7 +238,7 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
       assert body["received_labels"] == "env:prod,team:backend"
     end
 
-    test "ALTERNERA-PROXY-TEST-SEQ header reaches the backend", %{tenant: _tenant} do
+    test "ALTERNERA-TEST-SEQ header reaches the backend", %{tenant: _tenant} do
       test_id = "passthrough-seq-#{System.unique_integer([:positive])}"
 
       TestServer.add("/header-passthrough-seq",
@@ -246,7 +246,7 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
         to: fn conn ->
           seq_header =
             Enum.find_value(conn.req_headers, fn
-              {"alternera-proxy-test-seq", value} -> value
+              {"alternera-test-seq", value} -> value
               _ -> nil
             end)
 
@@ -264,9 +264,9 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
         SystemTestHelper.make_proxy_request(
           to: url,
           headers: [
-            {"ALTERNERA-PROXY-TEST-ID", test_id},
-            {"ALTERNERA-PROXY-TEST-CREATE", "true"},
-            {"ALTERNERA-PROXY-TEST-SEQ", "42"}
+            {"ALTERNERA-TEST-ID", test_id},
+            {"ALTERNERA-TEST-CREATE", "true"},
+            {"ALTERNERA-TEST-SEQ", "42"}
           ]
         )
 
@@ -275,7 +275,7 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
       assert body["received_seq"] == "42"
     end
 
-    test "multiple ALTERNERA-PROXY-* headers all reach the backend simultaneously", %{
+    test "multiple ALTERNERA-* headers all reach the backend simultaneously", %{
       tenant: _tenant
     } do
       test_id = "passthrough-multi-#{System.unique_integer([:positive])}"
@@ -285,7 +285,7 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
         to: fn conn ->
           received =
             conn.req_headers
-            |> Enum.filter(fn {k, _v} -> String.starts_with?(k, "alternera-proxy-") end)
+            |> Enum.filter(fn {k, _v} -> String.starts_with?(k, "alternera-") end)
             |> Map.new()
 
           Plug.Conn.send_resp(conn, 200, Jason.encode!(received))
@@ -300,20 +300,20 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
           method: :post,
           body: "test",
           headers: [
-            {"ALTERNERA-PROXY-TEST-ID", test_id},
-            {"ALTERNERA-PROXY-TEST-CREATE", "true"},
-            {"ALTERNERA-PROXY-TEST-LABELS", "env:staging"},
-            {"ALTERNERA-PROXY-TEST-SEQ", "1"}
+            {"ALTERNERA-TEST-ID", test_id},
+            {"ALTERNERA-TEST-CREATE", "true"},
+            {"ALTERNERA-TEST-LABELS", "env:staging"},
+            {"ALTERNERA-TEST-SEQ", "1"}
           ]
         )
 
       assert response.status == 200
       body = Jason.decode!(response.body)
 
-      assert body["alternera-proxy-test-id"] == test_id
-      assert body["alternera-proxy-test-create"] == "true"
-      assert body["alternera-proxy-test-labels"] == "env:staging"
-      assert body["alternera-proxy-test-seq"] == "1"
+      assert body["alternera-test-id"] == test_id
+      assert body["alternera-test-create"] == "true"
+      assert body["alternera-test-labels"] == "env:staging"
+      assert body["alternera-test-seq"] == "1"
     end
   end
 
@@ -337,8 +337,8 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
         method: :post,
         body: "test body",
         headers: [
-          {"ALTERNERA-PROXY-TEST-ID", test_id},
-          {"ALTERNERA-PROXY-TEST-CREATE", "true"}
+          {"ALTERNERA-TEST-ID", test_id},
+          {"ALTERNERA-TEST-CREATE", "true"}
         ]
       )
 
@@ -354,7 +354,7 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
       assert mock.labels["host"] != ""
     end
 
-    test "custom labels from ALTERNERA-PROXY-TEST-LABELS are merged with auto_labels", %{
+    test "custom labels from ALTERNERA-TEST-LABELS are merged with auto_labels", %{
       tenant: tenant
     } do
       test_id = "auto-labels-merge-#{System.unique_integer([:positive])}"
@@ -371,9 +371,9 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
       SystemTestHelper.make_proxy_request(
         to: url,
         headers: [
-          {"ALTERNERA-PROXY-TEST-ID", test_id},
-          {"ALTERNERA-PROXY-TEST-CREATE", "true"},
-          {"ALTERNERA-PROXY-TEST-LABELS", "env:staging,team:backend"}
+          {"ALTERNERA-TEST-ID", test_id},
+          {"ALTERNERA-TEST-CREATE", "true"},
+          {"ALTERNERA-TEST-LABELS", "env:staging,team:backend"}
         ]
       )
 
@@ -408,9 +408,9 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
       SystemTestHelper.make_proxy_request(
         to: url,
         headers: [
-          {"ALTERNERA-PROXY-TEST-ID", test_id},
-          {"ALTERNERA-PROXY-TEST-CREATE", "true"},
-          {"ALTERNERA-PROXY-TEST-LABELS", "env:dev"}
+          {"ALTERNERA-TEST-ID", test_id},
+          {"ALTERNERA-TEST-CREATE", "true"},
+          {"ALTERNERA-TEST-LABELS", "env:dev"}
         ]
       )
 
@@ -436,9 +436,9 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
       SystemTestHelper.make_proxy_request(
         to: url2,
         headers: [
-          {"ALTERNERA-PROXY-TEST-ID", test_id},
-          {"ALTERNERA-PROXY-TEST-UPDATE", "true"},
-          {"ALTERNERA-PROXY-TEST-LABELS", "env:staging,release:v2"}
+          {"ALTERNERA-TEST-ID", test_id},
+          {"ALTERNERA-TEST-UPDATE", "true"},
+          {"ALTERNERA-TEST-LABELS", "env:staging,release:v2"}
         ]
       )
 
@@ -473,8 +473,8 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
       SystemTestHelper.make_proxy_request(
         to: url,
         headers: [
-          {"ALTERNERA-PROXY-TEST-ID", test_id},
-          {"ALTERNERA-PROXY-TEST-CREATE", "spy"}
+          {"ALTERNERA-TEST-ID", test_id},
+          {"ALTERNERA-TEST-CREATE", "spy"}
         ]
       )
 
@@ -541,8 +541,8 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
     end
   end
 
-  describe "ALTERNERA-PROXY-TEST-SEQ header is echoed in mock/spy responses" do
-    test "mock response includes seq header when request has ALTERNERA-PROXY-TEST-SEQ", %{
+  describe "ALTERNERA-TEST-SEQ header is echoed in mock/spy responses" do
+    test "mock response includes seq header when request has ALTERNERA-TEST-SEQ", %{
       tenant: tenant,
       api_key: api_key
     } do
@@ -563,19 +563,19 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/seq-mock-test"),
           headers: [
-            {"ALTERNERA-PROXY-TEST-SEQ", "7"}
+            {"ALTERNERA-TEST-SEQ", "7"}
           ]
         )
 
       assert response.status == 200
-      assert find_header(response.headers, "alternera-proxy-test-executed") == "true"
-      assert find_header(response.headers, "alternera-proxy-test-seq") == "7"
-      assert find_header(response.headers, "alternera-proxy-test-id") == mock.id
+      assert find_header(response.headers, "alternera-test-executed") == "true"
+      assert find_header(response.headers, "alternera-test-seq") == "7"
+      assert find_header(response.headers, "alternera-test-id") == mock.id
 
       delete_test(tenant.id, mock.id, api_key)
     end
 
-    test "spy response includes seq header when request has ALTERNERA-PROXY-TEST-SEQ", %{
+    test "spy response includes seq header when request has ALTERNERA-TEST-SEQ", %{
       tenant: tenant,
       api_key: api_key
     } do
@@ -602,15 +602,15 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/seq-spy-test"),
           headers: [
-            {"ALTERNERA-PROXY-TEST-SEQ", "3"}
+            {"ALTERNERA-TEST-SEQ", "3"}
           ]
         )
 
       assert response.status == 200
-      assert find_header(response.headers, "alternera-proxy-test-executed") == "true"
-      assert find_header(response.headers, "alternera-proxy-test-seq") == "3"
-      assert find_header(response.headers, "alternera-proxy-test-id") == spy.id
-      assert find_header(response.headers, "alternera-proxy-test-result") != nil
+      assert find_header(response.headers, "alternera-test-executed") == "true"
+      assert find_header(response.headers, "alternera-test-seq") == "3"
+      assert find_header(response.headers, "alternera-test-id") == spy.id
+      assert find_header(response.headers, "alternera-test-result") != nil
 
       delete_test(tenant.id, spy.id, api_key)
     end
@@ -640,9 +640,9 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
         SystemTestHelper.make_proxy_request(to: TestServer.url("/no-seq-mock-test"))
 
       assert response.status == 200
-      assert find_header(response.headers, "alternera-proxy-test-executed") == "true"
-      assert find_header(response.headers, "alternera-proxy-test-seq") == nil
-      assert find_header(response.headers, "alternera-proxy-test-id") == mock.id
+      assert find_header(response.headers, "alternera-test-executed") == "true"
+      assert find_header(response.headers, "alternera-test-seq") == nil
+      assert find_header(response.headers, "alternera-test-id") == mock.id
 
       delete_test(tenant.id, mock.id, api_key)
     end
@@ -650,7 +650,7 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
 
   # ── HTTPS Header Passthrough Tests ───────────────────────────────────
 
-  describe "ALTERNERA-PROXY-* headers are passed through via HTTPS" do
+  describe "ALTERNERA-* headers are passed through via HTTPS" do
     setup do
       {:ok, https_instance} = TestServer.start(scheme: :https)
       tenant = SystemTestHelper.get_system_test_tenant()
@@ -664,7 +664,7 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
       %{https_instance: https_instance}
     end
 
-    test "ALTERNERA-PROXY-TEST-ID header reaches the backend via HTTPS", %{
+    test "ALTERNERA-TEST-ID header reaches the backend via HTTPS", %{
       https_instance: https_instance
     } do
       test_id = "https-passthrough-id-#{System.unique_integer([:positive])}"
@@ -674,7 +674,7 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
         to: fn conn ->
           value =
             Enum.find_value(conn.req_headers, fn
-              {"alternera-proxy-test-id", v} -> v
+              {"alternera-test-id", v} -> v
               _ -> nil
             end)
 
@@ -687,7 +687,7 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
       {response, _req_id} =
         SystemTestHelper.make_proxy_request(
           to: url,
-          headers: [{"alternera-proxy-test-id", test_id}]
+          headers: [{"alternera-test-id", test_id}]
         )
 
       assert response.status == 200
@@ -695,7 +695,7 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
       assert body["received"] == test_id
     end
 
-    test "multiple ALTERNERA-PROXY-* headers all reach the backend via HTTPS", %{
+    test "multiple ALTERNERA-* headers all reach the backend via HTTPS", %{
       https_instance: https_instance
     } do
       test_id = "https-passthrough-multi-#{System.unique_integer([:positive])}"
@@ -705,7 +705,7 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
         to: fn conn ->
           received =
             conn.req_headers
-            |> Enum.filter(fn {k, _v} -> String.starts_with?(k, "alternera-proxy-") end)
+            |> Enum.filter(fn {k, _v} -> String.starts_with?(k, "alternera-") end)
             |> Map.new()
 
           Plug.Conn.send_resp(conn, 200, Jason.encode!(received))
@@ -718,26 +718,26 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
         SystemTestHelper.make_proxy_request(
           to: url,
           headers: [
-            {"alternera-proxy-test-id", test_id},
-            {"alternera-proxy-test-create", "true"},
-            {"alternera-proxy-test-labels", "env:prod"},
-            {"alternera-proxy-test-seq", "99"}
+            {"alternera-test-id", test_id},
+            {"alternera-test-create", "true"},
+            {"alternera-test-labels", "env:prod"},
+            {"alternera-test-seq", "99"}
           ]
         )
 
       assert response.status == 200
       body = Jason.decode!(response.body)
 
-      assert body["alternera-proxy-test-id"] == test_id
-      assert body["alternera-proxy-test-create"] == "true"
-      assert body["alternera-proxy-test-labels"] == "env:prod"
-      assert body["alternera-proxy-test-seq"] == "99"
+      assert body["alternera-test-id"] == test_id
+      assert body["alternera-test-create"] == "true"
+      assert body["alternera-test-labels"] == "env:prod"
+      assert body["alternera-test-seq"] == "99"
     end
   end
 
   # ── HTTP/2 (h2c) Header Passthrough Tests ────────────────────────────
 
-  describe "ALTERNERA-PROXY-* headers are passed through via HTTP/2 (h2c)" do
+  describe "ALTERNERA-* headers are passed through via HTTP/2 (h2c)" do
     # h2c prior-knowledge has no credential path (see identity-inventory.md)
     @describetag :requires_ip_auth
 
@@ -761,7 +761,7 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
       %{tenant: tenant}
     end
 
-    test "ALTERNERA-PROXY-TEST-ID header reaches the backend via HTTP/2", %{tenant: tenant} do
+    test "ALTERNERA-TEST-ID header reaches the backend via HTTP/2", %{tenant: tenant} do
       proxy_test_id = "h2c-passthrough-id-#{System.unique_integer([:positive])}"
 
       TestServer.add("/h2c-header-passthrough-id",
@@ -769,7 +769,7 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
         to: fn conn ->
           value =
             Enum.find_value(conn.req_headers, fn
-              {"alternera-proxy-test-id", v} -> v
+              {"alternera-test-id", v} -> v
               _ -> nil
             end)
 
@@ -784,7 +784,7 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
         ProtocolRequestHelper.make_request(
           protocol: :h2c,
           url: "http://#{uri.host}:#{uri.port}/h2c-header-passthrough-id",
-          headers: [{"alternera-proxy-test-id", proxy_test_id}]
+          headers: [{"alternera-test-id", proxy_test_id}]
         )
 
       assert response.status == 200
@@ -796,7 +796,7 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
       assert exchange.client_protocol == "HTTP/2"
     end
 
-    test "multiple ALTERNERA-PROXY-* headers all reach the backend via HTTP/2", %{tenant: tenant} do
+    test "multiple ALTERNERA-* headers all reach the backend via HTTP/2", %{tenant: tenant} do
       proxy_test_id = "h2c-passthrough-multi-#{System.unique_integer([:positive])}"
 
       TestServer.add("/h2c-header-passthrough-multi",
@@ -804,7 +804,7 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
         to: fn conn ->
           received =
             conn.req_headers
-            |> Enum.filter(fn {k, _v} -> String.starts_with?(k, "alternera-proxy-") end)
+            |> Enum.filter(fn {k, _v} -> String.starts_with?(k, "alternera-") end)
             |> Map.new()
 
           Plug.Conn.send_resp(conn, 200, Jason.encode!(received))
@@ -819,20 +819,20 @@ defmodule AlterneraProxy.SystemTest.ProxyHeaderPassthroughTest do
           protocol: :h2c,
           url: "http://#{uri.host}:#{uri.port}/h2c-header-passthrough-multi",
           headers: [
-            {"alternera-proxy-test-id", proxy_test_id},
-            {"alternera-proxy-test-create", "true"},
-            {"alternera-proxy-test-labels", "env:prod"},
-            {"alternera-proxy-test-seq", "99"}
+            {"alternera-test-id", proxy_test_id},
+            {"alternera-test-create", "true"},
+            {"alternera-test-labels", "env:prod"},
+            {"alternera-test-seq", "99"}
           ]
         )
 
       assert response.status == 200
       body = Jason.decode!(response.body)
 
-      assert body["alternera-proxy-test-id"] == proxy_test_id
-      assert body["alternera-proxy-test-create"] == "true"
-      assert body["alternera-proxy-test-labels"] == "env:prod"
-      assert body["alternera-proxy-test-seq"] == "99"
+      assert body["alternera-test-id"] == proxy_test_id
+      assert body["alternera-test-create"] == "true"
+      assert body["alternera-test-labels"] == "env:prod"
+      assert body["alternera-test-seq"] == "99"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, req_id)
       assert exchange != nil

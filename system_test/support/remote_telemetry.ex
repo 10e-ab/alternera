@@ -1,6 +1,6 @@
-defmodule AlterneraProxy.SystemTest.RemoteTelemetry do
+defmodule Alternera.SystemTest.RemoteTelemetry do
   @moduledoc """
-  Test-side wrapper around `AlterneraProxy.Streaming.TelemetryTestRelay`.
+  Test-side wrapper around `Alternera.Streaming.TelemetryTestRelay`.
   Attaches telemetry handlers in the running proxy node via RPC and
   collects events delivered back as messages to the calling process.
 
@@ -9,15 +9,15 @@ defmodule AlterneraProxy.SystemTest.RemoteTelemetry do
   This helper bridges that gap.
   """
 
-  alias AlterneraProxy.SystemTest.Bootstrap
+  alias Alternera.SystemTest.Bootstrap
 
-  @relay AlterneraProxy.Proxy.Streaming.TelemetryTestRelay
+  @relay Alternera.Proxy.Streaming.TelemetryTestRelay
 
   # Proxy OTP node — env-overridable so the 024 worktree (rp024@127.0.0.1)
-  # can be targeted alongside the main checkout (alternera_proxy@127.0.0.1).
+  # can be targeted alongside the main checkout (alternera@127.0.0.1).
   defp proxy_node do
     case System.get_env("PROXY_NODE") do
-      nil -> :"alternera_proxy@127.0.0.1"
+      nil -> :"alternera@127.0.0.1"
       val -> String.to_atom(val)
     end
   end
@@ -75,7 +75,7 @@ defmodule AlterneraProxy.SystemTest.RemoteTelemetry do
         raise """
         Cannot reach proxy node #{inspect(proxy_node())}. Start the proxy with:
 
-            iex --name alternera_proxy@127.0.0.1 --cookie alternera_proxy_secret -S mix phx.server
+            iex --name alternera@127.0.0.1 --cookie alternera_secret -S mix phx.server
         """
     end
   end

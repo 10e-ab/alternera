@@ -1,10 +1,10 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.StreamingRoutingAssertionTest do
+defmodule Alternera.SystemTest.StreamingRoutingAssertionTest do
   @moduledoc """
   Regression suite for "the streaming path actually got used" — i.e. the
   request DID NOT silently fall back to legacy parse-and-reserialize when
@@ -33,7 +33,7 @@ defmodule AlterneraProxy.SystemTest.StreamingRoutingAssertionTest do
   @moduletag :streaming
 
   require Ash.Query
-  alias AlterneraProxy.SystemTest.{
+  alias Alternera.SystemTest.{
     StreamingRawUpstreamHelper,
     SystemTestHelper,
     TestIdentity,
@@ -344,7 +344,7 @@ defmodule AlterneraProxy.SystemTest.StreamingRoutingAssertionTest do
   end
 
   defp query_by_test_id(test_id) do
-    AlterneraProxy.Proxy.HttpExchange
+    Alternera.Proxy.HttpExchange
     |> Ash.Query.filter(tenant_id == ^@system_test_tenant_id)
     |> Ash.Query.filter(id >= ^TrafficBound.id_floor())
     |> Ash.Query.filter(

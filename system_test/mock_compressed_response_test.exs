@@ -1,10 +1,10 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.MockCompressedResponseTest do
+defmodule Alternera.SystemTest.MockCompressedResponseTest do
   @moduledoc """
   Serve-time re-compression of mock responses, end to end through the proxy.
 
@@ -33,10 +33,10 @@ defmodule AlterneraProxy.SystemTest.MockCompressedResponseTest do
   @moduletag :system_test
   @moduletag :mock_compression
 
-  alias AlterneraProxy.Compression
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.SystemTestHelper
-  alias AlterneraProxy.SystemTest.TestIdentity
+  alias Alternera.Compression
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.TestIdentity
 
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
   @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
@@ -390,7 +390,7 @@ defmodule AlterneraProxy.SystemTest.MockCompressedResponseTest do
 
       {response, test_id} = h2_request(path, "gzip, deflate, br")
 
-      assert header_value(response.headers, "alternera-proxy-test-executed") == "true",
+      assert header_value(response.headers, "alternera-test-executed") == "true",
              "the request must have been answered by the mock"
 
       assert_compressed(response, "gzip")
@@ -466,20 +466,20 @@ defmodule AlterneraProxy.SystemTest.MockCompressedResponseTest do
       # addressed by that header. Read it off the stored request.
       test_id_header =
         Enum.find_value(mock.attributes["request_headers"] || %{}, fn {k, v} ->
-          if String.downcase(k) == "alternera-proxy-test-id", do: v
+          if String.downcase(k) == "alternera-test-id", do: v
         end)
 
       assert is_binary(test_id_header)
 
-      {response, _} = request(path, "gzip", [{"alternera-proxy-test-id", test_id_header}])
+      {response, _} = request(path, "gzip", [{"alternera-test-id", test_id_header}])
 
-      assert header_value(response.headers, "alternera-proxy-test-executed") == "true",
+      assert header_value(response.headers, "alternera-test-executed") == "true",
              "the request must have been answered by the mock, not the origin"
 
       assert_compressed(response, "gzip")
 
-      {response, _} = request(path, "br", [{"alternera-proxy-test-id", test_id_header}])
-      assert header_value(response.headers, "alternera-proxy-test-executed") == "true"
+      {response, _} = request(path, "br", [{"alternera-test-id", test_id_header}])
+      assert header_value(response.headers, "alternera-test-executed") == "true"
       assert_identity(response)
     end
   end

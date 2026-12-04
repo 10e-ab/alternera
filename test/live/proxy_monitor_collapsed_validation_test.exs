@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.ProxyMonitorCollapsedValidationTest do
+defmodule AlterneraWeb.ProxyMonitorCollapsedValidationTest do
   @moduledoc """
   Tests for collapsed filter bar date validation across all proxy monitor tabs,
   Test Executions, and Observatory.
@@ -10,9 +10,9 @@ defmodule AlterneraProxyWeb.ProxyMonitorCollapsedValidationTest do
   - Dates persist from URL params in collapsed state
   """
 
-  use AlterneraProxyWeb.ConnCase, async: true
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
-  import AlterneraProxy.TestHelpers
+  import Alternera.TestHelpers
 
   setup do
     tenant = create_tenant()

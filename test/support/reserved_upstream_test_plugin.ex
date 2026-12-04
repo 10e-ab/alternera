@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.ReservedUpstreamTestPlugin do
+defmodule Alternera.ReservedUpstreamTestPlugin do
   @moduledoc """
   A plugin that claims `.sdktest.internal` (`Plugin.Provisional.Upstream`) for
   the tests of reserved upstream names. It is no step plugin: it answers only
@@ -7,7 +7,7 @@ defmodule AlterneraProxy.ReservedUpstreamTestPlugin do
   `serve/2`, and `dial/2` answers loopback for exactly that port.
   """
 
-  @behaviour AlterneraProxy.Plugin.Provisional.Upstream
+  @behaviour Alternera.Plugin.Provisional.Upstream
 
   @key {__MODULE__, :members}
 

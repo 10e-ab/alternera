@@ -1,22 +1,22 @@
-defmodule AlterneraProxy.Contract.PipelinesApi.DeletePipelineTest do
-  use AlterneraProxyWeb.ConnCase, async: true
-  import AlterneraProxy.PipelineFactory
+defmodule Alternera.Contract.PipelinesApi.DeletePipelineTest do
+  use AlterneraWeb.ConnCase, async: true
+  import Alternera.PipelineFactory
 
   describe "DELETE /api/tenants/:tenant_id/pipelines/:pipeline_id" do
     setup %{conn: conn} do
       # Create tenant first
-      tenant = AlterneraProxy.TestHelpers.create_tenant()
+      tenant = Alternera.TestHelpers.create_tenant()
 
       # Create admin user to bypass authorization
       admin_user =
-        AlterneraProxy.TestHelpers.create_user(%{
+        Alternera.TestHelpers.create_user(%{
           is_super_admin: true,
           current_tenant_id: tenant.id
         })
 
       # Create API key for authentication
       {:ok, api_key} =
-        AlterneraProxy.Accounts.ApiKey
+        Alternera.Accounts.ApiKey
         |> Ash.Changeset.for_create(
           :create,
           %{
@@ -65,7 +65,7 @@ defmodule AlterneraProxy.Contract.PipelinesApi.DeletePipelineTest do
       conn: conn,
       tenant_id: tenant_id
     } do
-      other_tenant = AlterneraProxy.TestHelpers.create_tenant().id
+      other_tenant = Alternera.TestHelpers.create_tenant().id
       other_pipeline = insert_pipeline(%{tenant_id: other_tenant, name: "Other Tenant Pipeline"})
 
       conn = delete(conn, "/api/tenants/#{tenant_id}/pipelines/#{other_pipeline.id}")

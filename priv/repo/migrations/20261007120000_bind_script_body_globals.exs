@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.BindScriptBodyGlobals do
+defmodule Alternera.Repo.Migrations.BindScriptBodyGlobals do
   @moduledoc """
   A Script step no longer gets the globals `body` and `content_type`: it
   reads `req.body` and `req.content_type` on a request step, `res.body`

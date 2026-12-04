@@ -13,13 +13,13 @@
 #   docker compose -f docker-compose.hostnet.yml up -d
 #   ./run-haproxy.sh -D
 
-name: alternera-proxy-ha-example
+name: alternera-ha-example
 
 x-hostnet-common: &hostnet-common
   build:
     context: ../..
     dockerfile: Dockerfile
-  image: alternera_proxy:ha-example
+  image: alternera:ha-example
   restart: unless-stopped
   network_mode: host
   # hold (6) + drain (20) + Phoenix drainers (~10s) + margin
@@ -30,7 +30,7 @@ x-hostnet-common: &hostnet-common
 x-hostnet-env: &hostnet-env
   PHX_HOST: localhost
   # Mac-published Postgres (host networking bridges 127.0.0.1 to the Mac host).
-  DATABASE_URL: ecto://postgres:postgres@127.0.0.1:5432/alternera_proxy_dev
+  DATABASE_URL: ecto://postgres:postgres@127.0.0.1:5432/alternera_dev
   POOL_SIZE: "5"
   TRAFFIC_POOL_SIZE: "10"
   SEARCH_POOL_SIZE: "2"
@@ -50,8 +50,8 @@ x-hostnet-env: &hostnet-env
   # Host networking makes both containers share the VM's EPMD, so identical
   # distributed node names collide. This experiment doesn't need clustering.
   RELEASE_DISTRIBUTION: "none"
-  ALTERNERA_PROXY_SHUTDOWN_DRAIN_SECONDS: "20"
-  ALTERNERA_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS: "6"
+  ALTERNERA_SHUTDOWN_DRAIN_SECONDS: "20"
+  ALTERNERA_SHUTDOWN_DRAIN_HOLD_SECONDS: "6"
   OBSERVATORY_ENABLED: "false"
   # The suites drive /api/test/* to reset/configure tenants and toggle metrics.
   TEST_MODE_ENABLED: "true"

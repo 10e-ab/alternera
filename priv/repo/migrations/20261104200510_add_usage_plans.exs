@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddUsagePlans do
+defmodule Alternera.Repo.Migrations.AddUsagePlans do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

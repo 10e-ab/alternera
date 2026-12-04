@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Contract.PartitionCleanupConnectionsTest do
+defmodule Alternera.Contract.PartitionCleanupConnectionsTest do
   @moduledoc """
   Contract tests verifying that partition maintenance covers the connection
   table types.
@@ -11,10 +11,10 @@ defmodule AlterneraProxy.Contract.PartitionCleanupConnectionsTest do
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Accounts.Changes.CreateTenantPartitions
-  alias AlterneraProxy.Partition.Naming
-  alias AlterneraProxy.Settings.Defaults
-  alias AlterneraProxy.Workers.{PartitionCleanupWorker, PartitionMaintenanceWorker}
+  alias Alternera.Accounts.Changes.CreateTenantPartitions
+  alias Alternera.Partition.Naming
+  alias Alternera.Settings.Defaults
+  alias Alternera.Workers.{PartitionCleanupWorker, PartitionMaintenanceWorker}
 
   describe "canonical table types" do
     test "include :inbound_connections and :outbound_connections" do
@@ -36,7 +36,7 @@ defmodule AlterneraProxy.Contract.PartitionCleanupConnectionsTest do
           |> to_string()
           |> File.read!()
 
-        assert source =~ "@table_types AlterneraProxy.Partition.Naming.table_types()"
+        assert source =~ "@table_types Alternera.Partition.Naming.table_types()"
       end
     end
   end

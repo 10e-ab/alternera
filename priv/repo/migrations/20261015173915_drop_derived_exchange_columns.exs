@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.DropDerivedExchangeColumns do
+defmodule Alternera.Repo.Migrations.DropDerivedExchangeColumns do
   @moduledoc """
   Drops six columns of `http_exchanges` that carried nothing the table did
   not already hold.

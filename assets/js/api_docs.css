@@ -1,7 +1,7 @@
 /* Swagger UI raises the version and OAS badges beside the title
    (vertical-align: super, top: -5px): centre them on it instead. The
    Serve API docs step's page carries the same rules
-   (AlterneraProxy.Plugins.ApiDocs.Page). */
+   (Alternera.Plugins.ApiDocs.Page). */
 .swagger-ui .info .title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .swagger-ui .info .title > span { display: inline-flex; align-items: center; gap: 5px; }
 .swagger-ui .info .title small { top: 0; margin: 0; vertical-align: middle; }

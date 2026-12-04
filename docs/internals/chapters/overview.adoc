@@ -1,11 +1,10 @@
 [[overview]]
 == Overview and mental model
 
-AlterneraProxy is an HTTP proxy that records everything that passes through
-it, per tenant, and lets you act on that traffic: inspect it live, search it
-later, rewrite it with pipelines, answer it with mocks, assert on it with tests,
-and replay it. It is one Elixir application with two kinds of network
-surface: the *data plane*, where client traffic enters and leaves, and the
+Alternera is an API and integration platform built around an HTTP proxy that
+records everything that passes through it, per tenant, and lets you act on
+that traffic: inspect it live, search it later, rewrite it with pipelines,
+answer it with mocks, assert on it with tests, and replay it. It is one Elixir application with two kinds of network surface: the *data plane*, where client traffic enters and leaves, and the
 *control plane*, the web application and its APIs, where people and programs
 look at what was recorded and change what the proxy does.
 
@@ -36,7 +35,7 @@ This chapter gives the map. Later chapters follow each path in detail.
   only when the reverse proxy is enabled and licensed.
 
 | 4000
-| Web application (`AlterneraProxyWeb.Endpoint`)
+| Web application (`AlterneraWeb.Endpoint`)
 | The LiveView UI, the JSON:API under `/api` and `/api/json`, the MCP
   server under `/mcp`, webhooks, the readiness probe
   `GET /up` and the token-gated deep check `GET /health`
@@ -67,7 +66,7 @@ flowchart LR
         C2["Browsers, agents,<br/>CI jobs"]
     end
 
-    subgraph node["One AlterneraProxy node"]
+    subgraph node["One Alternera node"]
         FWD["Forward door :8888<br/>HttpProxyServer"]
         REV["Reverse door :8443 / :8080<br/>ReverseProxy.Listener"]
         WEB["Web :4000<br/>LiveView · JSON:API · MCP"]
@@ -170,7 +169,7 @@ One PostgreSQL database, reached through four Ecto repos with separate
 pools so one kind of load cannot starve another: `Repo` for the control
 plane, `TrafficRepo` for high-volume traffic inserts with asynchronous
 commit, `ObanRepo` for background jobs, and `SearchRepo` for search queries. A
-fifth, `AlterneraProxy.Resource.Repo` (pool of 5 by default), starts only
+fifth, `Alternera.Resource.Repo` (pool of 5 by default), starts only
 when a resource package is configured and the boot licence snapshot
 includes `:resources`; it reaches the same database, or a second one when
 `RESOURCE_DATABASE_URL` names it (<<resource-packages>>).
@@ -185,7 +184,7 @@ creation and never recoverable.
 
 Two mechanisms look alike and are different.
 
-`AlterneraProxy.Licensing.feature_enabled?/1` is the license gate. Each
+`Alternera.Licensing.feature_enabled?/1` is the license gate. Each
 feature atom is checked against configuration with a default that depends
 on whether the installation is licensed; supervisors read a boot-time
 snapshot instead so that a restart never blocks on a live check. The
@@ -194,7 +193,7 @@ and it is deliberately precise: several gates
 cover only a control or a configuration surface while the engine underneath
 runs regardless.
 
-`AlterneraProxy.Features` is a set of plain operational toggles (probes,
+`Alternera.Features` is a set of plain operational toggles (probes,
 scenarios, Observatory) read from the same configuration key. They are not
 licensing. All three default to false, in `config/config.exs` and again in
 `config/prod.exs`, so those subsystems are dark until `PROBES_ENABLED`,
@@ -202,14 +201,14 @@ licensing. All three default to false, in `config/config.exs` and again in
 license first and the toggle second. Every check reads the flag when it
 runs. With probes or scenarios off, the feature is unreachable rather than
 only hidden: the LiveView events and the `/tests/new?type=probe` URL behind
-the hidden buttons refuse, `AlterneraProxy.Policies.FeatureFlagEnabled`
+the hidden buttons refuse, `Alternera.Policies.FeatureFlagEnabled`
 forbids user-facing actors on `Scenario`, `ScenarioExecution` and on any
 `Test` write that produces a probe (the system actor is exempt, placed
 ahead of the check), existing probes and probe executions are filtered
 out of every user-facing read of `Test` and `TestExecution`, the MCP
 scenario tools are dropped from the allowlist (as the Observatory tools
 are while the Observatory is off), the JSON:API scenario routes answer
-404 (`AlterneraProxyWeb.FeatureFlagRoutes`, a plug in front
+404 (`AlterneraWeb.FeatureFlagRoutes`, a plug in front
 of both JSON:API mounts) and the served OpenAPI document leaves out their
 paths and the `probe` type, the scenario webhook answers 404 and the
 importer skips probe tests.

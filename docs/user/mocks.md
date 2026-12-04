@@ -28,7 +28,7 @@ a mock needs the `test_admin` or `tenant_admin` role, see
    host, method, path and the recorded response filled in
    ([creating a test from an exchange](tests.md#creating-a-test-from-an-exchange)).
 3. Look at **Match Conditions**. Unless the recorded request carried an
-   `ALTERNERA-PROXY-TEST-ID` header, the editor has added a condition on
+   `ALTERNERA-TEST-ID` header, the editor has added a condition on
    that header with a generated id, which no ordinary client sends:
    untick it, or remove it with its bin icon, to make the mock answer
    ordinary traffic — the method and path conditions stay and keep the
@@ -78,7 +78,7 @@ A mock with no conditions at all never matches, but one whose
 conditions are all unticked matches every request, so leave at least a
 **Method** and a **Path Pattern** enabled. A mock created
 [from an exchange](tests.md#making-the-mock-answer-ordinary-traffic) or
-with **New Mock** starts with an `ALTERNERA-PROXY-TEST-ID` header
+with **New Mock** starts with an `ALTERNERA-TEST-ID` header
 condition that ordinary traffic does not satisfy.
 
 A WebSocket handshake is matched like any other request: a mock whose
@@ -89,14 +89,14 @@ and writes an execution like any other; its result headers are not added
 to that response. The session's frames are recorded as for any WebSocket.
 A mock cannot be made from a recorded handshake: its `101` is not a
 final status, so the row's **Actions** menu offers **Create Spy** but not
-**Create Mock**, and `ALTERNERA-PROXY-TEST-CREATE: mock` skips it.
+**Create Mock**, and `ALTERNERA-TEST-CREATE: mock` skips it.
 
 ### Selecting a mock with a header
 
 A client can select a mock explicitly with the
-`ALTERNERA-PROXY-TEST-ID` header, and can create, update or delete mocks
-and spies from its own traffic with `ALTERNERA-PROXY-TEST-CREATE`,
-`ALTERNERA-PROXY-TEST-UPDATE` and `ALTERNERA-PROXY-TEST-DELETE`. Who may
+`ALTERNERA-TEST-ID` header, and can create, update or delete mocks
+and spies from its own traffic with `ALTERNERA-TEST-CREATE`,
+`ALTERNERA-TEST-UPDATE` and `ALTERNERA-TEST-DELETE`. Who may
 send them, their values and the headers that narrow them are on
 [Creating tests with headers](tests.md#creating-tests-with-headers).
 
@@ -340,8 +340,8 @@ are not used for that answer. The pipelines' response steps run on it as
 on any mock answer.
 
 The answer says what happened, for a test to assert on:
-`Alternera-Proxy-Test-Queue-Ms` is the time the request queued, and
-`Alternera-Proxy-Test-Over-Limit` is `queue_full` or `queue_timeout` on a
+`Alternera-Test-Queue-Ms` is the time the request queued, and
+`Alternera-Test-Over-Limit` is `queue_full` or `queue_timeout` on a
 refused request. On the [Executions](tests.md#executions) tab a mock's
 queueing is shown beside its delay and not counted in its execution time,
 and a refused request reads **Refused: queue full** or **Refused: queue
@@ -438,7 +438,7 @@ A spy checks the response after the [pipelines'](pipelines.md) response
 steps, as the client receives it: a header or body a pipeline rewrote is
 seen rewritten. For the same reason a response assertion a spy is given
 from its exchange — the **Response Body** value the editor fills in, or
-the body assertion of a spy created with `ALTERNERA-PROXY-TEST-CREATE` —
+the body assertion of a spy created with `ALTERNERA-TEST-CREATE` —
 starts from the body the client got.
 
 A spy does not compete with a mock: a request that matches both is
@@ -461,7 +461,7 @@ taking the upstream out of the loop.
 1. Send the request through the proxy once, expand it on the monitor's
    [HTTP](app:/monitor?monitor_tab=http) tab and choose **Actions →
    Create Spy**.
-2. In the editor, deal with the generated `ALTERNERA-PROXY-TEST-ID`
+2. In the editor, deal with the generated `ALTERNERA-TEST-ID`
    condition as for a mock
    ([making the mock answer ordinary traffic](tests.md#making-the-mock-answer-ordinary-traffic)),
    then add **Request Assertions** for what the client must send — a
@@ -469,12 +469,12 @@ taking the upstream out of the loop.
 3. **Save** and run the client.
 4. Read the verdict on the [Executions](tests.md#executions) tab, where
    each assertion shows its outcome, or in the response itself: a spy
-   adds `alternera-proxy-test-result: success` or `failure` (with
+   adds `alternera-test-result: success` or `failure` (with
    `-failure-reason`), so a test suite can assert without the UI.
 
 Spies can be created from traffic like mocks:
-`ALTERNERA-PROXY-TEST-CREATE: spy` creates one from the exchange, and
-`ALTERNERA-PROXY-TEST-SPY-URL` and `ALTERNERA-PROXY-TEST-MOCK-URL` hold
+`ALTERNERA-TEST-CREATE: spy` creates one from the exchange, and
+`ALTERNERA-TEST-SPY-URL` and `ALTERNERA-TEST-MOCK-URL` hold
 regexes that decide, per URL, which of the two a `mock,spy` request
 creates ([Creating tests with headers](tests.md#creating-tests-with-headers)).
 

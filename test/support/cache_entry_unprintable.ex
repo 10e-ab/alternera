@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.CacheEntryFixtures.Unprintable do
+defmodule Alternera.CacheEntryFixtures.Unprintable do
   @moduledoc "A struct whose `String.Chars` implementation raises, for `Store.Readable`."
 
   defstruct [:n]

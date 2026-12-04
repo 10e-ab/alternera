@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddUserAndSharedToSavedSearches do
+defmodule Alternera.Repo.Migrations.AddUserAndSharedToSavedSearches do
   @moduledoc """
   Adds user_id and shared fields to saved_searches table to support
   both personal and shared saved searches.

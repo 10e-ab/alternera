@@ -9,7 +9,7 @@ forward side
 (xref:index.adoc#request-steps[Request steps and the forward side]).
 
 A `request` step calls a service as a proxy user of the tenant. It is a
-`call/3` plugin (<<plugin-sdk>>): `use AlterneraProxy.Plugin`
+`call/3` plugin (<<plugin-sdk>>): `use Alternera.Plugin`
 with `stoppable`, `run_in_task`, `body_handles`, `exchange` and
 `writes_url`, and every port it reaches the proxy through is the SDK's
 (`Provisional.Outbound`, `Provisional.Credentials`, `Plugin.Host`). The

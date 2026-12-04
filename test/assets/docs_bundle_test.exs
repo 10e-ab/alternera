@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Assets.DocsBundleTest do
+defmodule Alternera.Assets.DocsBundleTest do
   @moduledoc """
   The user guide's diagram bundle: the gzip size guard
   (`scripts/check_docs_bundle_size.sh`) and the hook that loads the ESM entry.

@@ -9,13 +9,13 @@ through `Plugin.Provisional.Outbound`, an auth profile's token through
 written in the plugin model, `call/3`, with `stoppable`, `run_in_task`,
 `body_handles`, `exchange` and `writes_url`.
 
-The plugin keeps its module name, `AlterneraProxy.Plugins.Request`, which
+The plugin keeps its module name, `Alternera.Plugins.Request`, which
 compiled pipelines name. It is shipped: `PluginRegistry` lists it in
 `@shipped`. Its editor is the proxy's built-in one (`{:builtin, :request}`).
 The behavioural tests run the plugin through the runner, the forward side
 and the codecs, so they stay in the proxy's `test/` tree; `test/` here
 checks the contract with the SDK's kit (`mix test`).
 
-The user guide page is `lib/alternera_proxy/plugins/request/docs/user.md`
+The user guide page is `lib/alternera/plugins/request/docs/user.md`
 (`docs:`), the internals chapter `docs/internals.adoc`, included by
 `docs/internals/plugins.adoc`.

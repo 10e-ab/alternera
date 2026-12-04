@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddAssistantContextOverrides do
+defmodule Alternera.Repo.Migrations.AddAssistantContextOverrides do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

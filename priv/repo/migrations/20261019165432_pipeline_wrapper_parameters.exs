@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.PipelineWrapperParameters do
+defmodule Alternera.Repo.Migrations.PipelineWrapperParameters do
   @moduledoc """
   Spec 059 Q10: a wrapper's expected values are its parameters of kind
   `wrapper`, so the `expects` column goes. Stored values are not

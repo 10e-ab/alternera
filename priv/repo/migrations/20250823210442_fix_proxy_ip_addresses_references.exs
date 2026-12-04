@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.FixProxyIpAddressesReferences do
+defmodule Alternera.Repo.Migrations.FixProxyIpAddressesReferences do
   use Ecto.Migration
 
   def up do

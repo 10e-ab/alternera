@@ -1,12 +1,12 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/db_verifier.ex")
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.ProbeHostAuthTest do
+defmodule Alternera.SystemTest.ProbeHostAuthTest do
   @moduledoc """
   End-to-end system tests for host-bound authorization on probes (025 T010).
 
@@ -19,7 +19,7 @@ defmodule AlterneraProxy.SystemTest.ProbeHostAuthTest do
   Scenario numbers refer to `specs/025-host-bound-authorization/spec.md`.
 
   Run with: ./system_test/run_system_test.sh system_test/probe_host_auth_test.exs
-  Requires: proxy running on 8888 as a named node (alternera_proxy@127.0.0.1 or
+  Requires: proxy running on 8888 as a named node (alternera@127.0.0.1 or
   $PROXY_NODE) — probes egress through it and it must see this run's code.
   """
 
@@ -28,16 +28,16 @@ defmodule AlterneraProxy.SystemTest.ProbeHostAuthTest do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.SystemTest.Bootstrap
-  alias AlterneraProxy.SystemTest.DbVerifier
-  alias AlterneraProxy.SystemTest.SystemTestHelper
-  alias AlterneraProxy.Testing.AuthHostMatcher
-  alias AlterneraProxy.Testing.AuthProfile
-  alias AlterneraProxy.Testing.AuthTokenCache
-  alias AlterneraProxy.Testing.Environment
-  alias AlterneraProxy.Testing.ProbeExecutor
-  alias AlterneraProxy.Testing.Test, as: ProbeTest
-  alias AlterneraProxy.Testing.Variable
+  alias Alternera.SystemTest.Bootstrap
+  alias Alternera.SystemTest.DbVerifier
+  alias Alternera.SystemTest.SystemTestHelper
+  alias Alternera.Testing.AuthHostMatcher
+  alias Alternera.Testing.AuthProfile
+  alias Alternera.Testing.AuthTokenCache
+  alias Alternera.Testing.Environment
+  alias Alternera.Testing.ProbeExecutor
+  alias Alternera.Testing.Test, as: ProbeTest
+  alias Alternera.Testing.Variable
 
   @pass_assertions %{
     "combinator" => "and",
@@ -48,7 +48,7 @@ defmodule AlterneraProxy.SystemTest.ProbeHostAuthTest do
 
   defp proxy_node do
     case System.get_env("PROXY_NODE") do
-      nil -> :"alternera_proxy@127.0.0.1"
+      nil -> :"alternera@127.0.0.1"
       val -> String.to_atom(val)
     end
   end
@@ -79,7 +79,7 @@ defmodule AlterneraProxy.SystemTest.ProbeHostAuthTest do
       raise """
       Cannot reach proxy node #{inspect(proxy_node())}. Start the proxy with:
 
-          iex --name alternera_proxy@127.0.0.1 --cookie alternera_proxy_secret -S mix phx.server
+          iex --name alternera@127.0.0.1 --cookie alternera_secret -S mix phx.server
       """
     end
 
@@ -88,7 +88,7 @@ defmodule AlterneraProxy.SystemTest.ProbeHostAuthTest do
     # start both here for the hooks' sake. The cache under test is the LIVE
     # node's (invalidated via RPC per test); both nodes share the same fixed
     # dev CLOAK_KEY, so live-node decryption of script-encrypted secrets works.
-    for start <- [&AlterneraProxy.Vault.start_link/1, &AuthTokenCache.start_link/1] do
+    for start <- [&Alternera.Vault.start_link/1, &AuthTokenCache.start_link/1] do
       case start.([]) do
         {:ok, _pid} -> :ok
         {:error, {:already_started, _pid}} -> :ok
@@ -189,7 +189,7 @@ defmodule AlterneraProxy.SystemTest.ProbeHostAuthTest do
   # Executes the probe ON THE LIVE NODE, where the real token cache/matcher and
   # proxy egress live.
   defp run_probe(test, tenant_id, opts \\ []) do
-    opts = Keyword.put_new(opts, :actor, AlterneraProxy.SystemActor.new())
+    opts = Keyword.put_new(opts, :actor, Alternera.SystemActor.new())
 
     case rpc!(ProbeExecutor, :execute, [test, tenant_id, opts]) do
       {:ok, execution} -> execution

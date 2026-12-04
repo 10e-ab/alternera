@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.PipelineFlowH2Test do
+defmodule Alternera.Integration.PipelineFlowH2Test do
   @moduledoc """
   The flow at the HTTP/2 reverse door (spec 056 S1, `contracts/the-flow.md`
   cases 1, 2 and 14). The twin of `PipelineFlowH1Test`: pipelines A (10),
@@ -11,19 +11,19 @@ defmodule AlterneraProxy.Integration.PipelineFlowH2Test do
 
   # async: false — shared-mode sandbox so the listener's processes can reach
   # Repo + TrafficRepo.
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
   @moduletag :integration
   @moduletag :use_traffic_repo
   @moduletag timeout: 120_000
 
   import Bitwise
-  import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
+  import Alternera.PipelineFactory, only: [insert_pipeline: 1]
 
-  alias AlterneraProxy.Pipelines
-  alias AlterneraProxy.Proxy.Streaming.H2FrameRouter
-  alias AlterneraProxy.Proxy.Streaming.H2HpackCodecPair
-  alias AlterneraProxy.ReverseProxyTestHelpers, as: RP
+  alias Alternera.Pipelines
+  alias Alternera.Proxy.Streaming.H2FrameRouter
+  alias Alternera.Proxy.Streaming.H2HpackCodecPair
+  alias Alternera.ReverseProxyTestHelpers, as: RP
 
   @h2_preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
 
@@ -172,7 +172,7 @@ defmodule AlterneraProxy.Integration.PipelineFlowH2Test do
 
   test "case 16: a pivotless C's answer waits for A's request check, on a GET with no body",
        ctx do
-    user = AlterneraProxy.TestHelpers.create_user(%{current_tenant_id: ctx.tenant.id})
+    user = Alternera.TestHelpers.create_user(%{current_tenant_id: ctx.tenant.id})
 
     {:ok, _definition} =
       Pipelines.ApiDefinition.create(

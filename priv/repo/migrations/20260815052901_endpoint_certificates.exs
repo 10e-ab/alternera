@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.EndpointCertificates do
+defmodule Alternera.Repo.Migrations.EndpointCertificates do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

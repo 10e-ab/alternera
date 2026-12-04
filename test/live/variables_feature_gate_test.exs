@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.VariablesFeatureGateTest do
+defmodule AlterneraWeb.VariablesFeatureGateTest do
   @moduledoc """
   Verifies the :variables licensing feature gates UI navigation, tab content,
   and Ash policy authorization end-to-end.
@@ -7,12 +7,12 @@ defmodule AlterneraProxyWeb.VariablesFeatureGateTest do
   spawns) via `Licensing.put_test_override/2`, so this stays `async: true`.
   """
 
-  use AlterneraProxyWeb.ConnCase, async: true
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
-  import AlterneraProxy.TestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.Licensing
-  alias AlterneraProxy.Testing.Variable
+  alias Alternera.Licensing
+  alias Alternera.Testing.Variable
   require Ash.Query
 
   setup do
@@ -117,7 +117,7 @@ defmodule AlterneraProxyWeb.VariablesFeatureGateTest do
       Licensing.put_test_override(:features, %{variables: false})
 
       assert {:error, %Ash.Error.Forbidden{}} =
-               AlterneraProxy.Mcp.AdminTools
+               Alternera.Mcp.AdminTools
                |> Ash.ActionInput.for_action(:list_variables, %{})
                |> Ash.run_action(actor: actor, tenant: tenant.id)
     end
@@ -131,7 +131,7 @@ defmodule AlterneraProxyWeb.VariablesFeatureGateTest do
       Licensing.put_test_override(:features, %{variables: false})
 
       assert {:error, %Ash.Error.Forbidden{}} =
-               AlterneraProxy.Mcp.AdminTools
+               Alternera.Mcp.AdminTools
                |> Ash.ActionInput.for_action(:get_variable, %{variable_id: var.id})
                |> Ash.run_action(actor: actor, tenant: tenant.id)
     end
@@ -143,7 +143,7 @@ defmodule AlterneraProxyWeb.VariablesFeatureGateTest do
       Licensing.put_test_override(:features, %{variables: false})
 
       assert {:error, %Ash.Error.Forbidden{}} =
-               AlterneraProxy.Mcp.AdminTools
+               Alternera.Mcp.AdminTools
                |> Ash.ActionInput.for_action(:create_variable, %{
                  key: "BLOCKED",
                  value: "v"
@@ -160,7 +160,7 @@ defmodule AlterneraProxyWeb.VariablesFeatureGateTest do
       Licensing.put_test_override(:features, %{variables: false})
 
       assert {:error, %Ash.Error.Forbidden{}} =
-               AlterneraProxy.Mcp.AdminTools
+               Alternera.Mcp.AdminTools
                |> Ash.ActionInput.for_action(:update_variable, %{
                  variable_id: var.id,
                  value: "new"
@@ -177,7 +177,7 @@ defmodule AlterneraProxyWeb.VariablesFeatureGateTest do
       {:ok, _var} = create_variable(tenant, "VISIBLE", "v")
 
       assert {:ok, %{variables: [%{key: "VISIBLE"}], count: 1}} =
-               AlterneraProxy.Mcp.AdminTools
+               Alternera.Mcp.AdminTools
                |> Ash.ActionInput.for_action(:list_variables, %{})
                |> Ash.run_action(actor: actor, tenant: tenant.id)
     end
@@ -189,7 +189,7 @@ defmodule AlterneraProxyWeb.VariablesFeatureGateTest do
       Licensing.put_test_override(:features, %{variables: true})
 
       assert {:error, %Ash.Error.Forbidden{}} =
-               AlterneraProxy.Mcp.AdminTools
+               Alternera.Mcp.AdminTools
                |> Ash.ActionInput.for_action(:create_variable, %{
                  key: "WRITE_BLOCKED",
                  value: "v"
@@ -206,7 +206,7 @@ defmodule AlterneraProxyWeb.VariablesFeatureGateTest do
       Licensing.put_test_override(:features, %{variables: true})
 
       assert {:error, %Ash.Error.Forbidden{}} =
-               AlterneraProxy.Mcp.AdminTools
+               Alternera.Mcp.AdminTools
                |> Ash.ActionInput.for_action(:update_variable, %{
                  variable_id: var.id,
                  value: "new"
@@ -223,7 +223,7 @@ defmodule AlterneraProxyWeb.VariablesFeatureGateTest do
       Licensing.put_test_override(:features, %{variables: true})
 
       assert {:error, %Ash.Error.Forbidden{}} =
-               AlterneraProxy.Mcp.AdminTools
+               Alternera.Mcp.AdminTools
                |> Ash.ActionInput.for_action(:delete_variable, %{variable_id: var.id})
                |> Ash.run_action(actor: actor, tenant: tenant.id)
     end
@@ -237,7 +237,7 @@ defmodule AlterneraProxyWeb.VariablesFeatureGateTest do
       Licensing.put_test_override(:features, %{variables: true})
 
       assert {:ok, %{key: "GETTABLE"}} =
-               AlterneraProxy.Mcp.AdminTools
+               Alternera.Mcp.AdminTools
                |> Ash.ActionInput.for_action(:get_variable, %{variable_id: var.id})
                |> Ash.run_action(actor: actor, tenant: tenant.id)
     end
@@ -249,7 +249,7 @@ defmodule AlterneraProxyWeb.VariablesFeatureGateTest do
       Licensing.put_test_override(:features, %{variables: true})
 
       assert {:ok, %{key: "NEW_VAR", value: "v"}} =
-               AlterneraProxy.Mcp.AdminTools
+               Alternera.Mcp.AdminTools
                |> Ash.ActionInput.for_action(:create_variable, %{
                  key: "NEW_VAR",
                  value: "v",
@@ -267,7 +267,7 @@ defmodule AlterneraProxyWeb.VariablesFeatureGateTest do
       Licensing.put_test_override(:features, %{variables: true})
 
       assert {:ok, %{value: "new"}} =
-               AlterneraProxy.Mcp.AdminTools
+               Alternera.Mcp.AdminTools
                |> Ash.ActionInput.for_action(:update_variable, %{
                  variable_id: var.id,
                  value: "new"
@@ -284,7 +284,7 @@ defmodule AlterneraProxyWeb.VariablesFeatureGateTest do
       Licensing.put_test_override(:features, %{variables: true})
 
       assert {:ok, %{deleted: true}} =
-               AlterneraProxy.Mcp.AdminTools
+               Alternera.Mcp.AdminTools
                |> Ash.ActionInput.for_action(:delete_variable, %{variable_id: var.id})
                |> Ash.run_action(actor: actor, tenant: tenant.id)
     end

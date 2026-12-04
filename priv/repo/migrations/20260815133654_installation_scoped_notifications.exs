@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.InstallationScopedNotifications do
+defmodule Alternera.Repo.Migrations.InstallationScopedNotifications do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

@@ -1,23 +1,23 @@
-defmodule AlterneraProxy.Contract.VariablesApi.UpdateTest do
+defmodule Alternera.Contract.VariablesApi.UpdateTest do
   @moduledoc """
   Contract tests for PATCH /api/tenants/:tenant_id/variables/:id
 
   Verifies the API contract from specs/015-add-environments-and/contracts/variables-api.yaml
   """
-  use AlterneraProxyWeb.ConnCase, async: true
+  use AlterneraWeb.ConnCase, async: true
 
   describe "PATCH /api/tenants/:tenant_id/variables/:id" do
     setup %{conn: conn} do
-      tenant = AlterneraProxy.TestHelpers.create_tenant()
+      tenant = Alternera.TestHelpers.create_tenant()
 
       admin_user =
-        AlterneraProxy.TestHelpers.create_user(%{
+        Alternera.TestHelpers.create_user(%{
           is_super_admin: true,
           current_tenant_id: tenant.id
         })
 
       {:ok, api_key} =
-        AlterneraProxy.Accounts.ApiKey
+        Alternera.Accounts.ApiKey
         |> Ash.Changeset.for_create(
           :create,
           %{
@@ -37,7 +37,7 @@ defmodule AlterneraProxy.Contract.VariablesApi.UpdateTest do
         |> put_req_header("authorization", "Bearer #{plaintext_key}")
 
       {:ok, var} =
-        AlterneraProxy.Testing.Variable
+        Alternera.Testing.Variable
         |> Ash.Changeset.for_create(
           :create,
           %{key: "ORIGINAL_KEY", value: "original-value", is_global: true},
@@ -111,7 +111,7 @@ defmodule AlterneraProxy.Contract.VariablesApi.UpdateTest do
 
     test "updates secret value (masks in response)", %{conn: conn, tenant_id: tenant_id} do
       {:ok, secret_var} =
-        AlterneraProxy.Testing.Variable
+        Alternera.Testing.Variable
         |> Ash.Changeset.for_create(
           :create,
           %{key: "SECRET_KEY", value: "old-secret", is_secret: true, is_global: true},
@@ -160,10 +160,10 @@ defmodule AlterneraProxy.Contract.VariablesApi.UpdateTest do
     end
 
     test "cannot update variable from different tenant", %{conn: conn, tenant_id: tenant_id} do
-      other_tenant = AlterneraProxy.TestHelpers.create_tenant()
+      other_tenant = Alternera.TestHelpers.create_tenant()
 
       {:ok, other_var} =
-        AlterneraProxy.Testing.Variable
+        Alternera.Testing.Variable
         |> Ash.Changeset.for_create(
           :create,
           %{key: "OTHER", value: "other", is_global: true},

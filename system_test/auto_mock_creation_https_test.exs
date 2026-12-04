@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.AutoMockCreationHttpsTest do
+defmodule Alternera.SystemTest.AutoMockCreationHttpsTest do
   @moduledoc """
   System tests for auto-mock / spy creation via proxy headers over **HTTPS**
   (CONNECT + TLS-MITM).
@@ -13,18 +13,18 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationHttpsTest do
   The HTTP/1.1 variant lives in `auto_mock_creation_test.exs` and the h2c
   variant in `streaming_h2_auto_mock_dispatch_test.exs`; this file covers the
   same header-driven creation when the request rides a CONNECT-MITM tunnel —
-  i.e. the path through `AlterneraProxy.Proxy.Connect` (CONNECT parse →
+  i.e. the path through `Alternera.Proxy.Connect` (CONNECT parse →
   intercept → `perform_ssl_handshake` → `do_handle_ssl_requests` →
   `maybe_dispatch_streaming_ssl`) into the streaming auto-mock dispatch.
 
-  The `ALTERNERA-PROXY-TEST-*` headers travel on the decrypted inner request
+  The `ALTERNERA-TEST-*` headers travel on the decrypted inner request
   (not the CONNECT line), so creation flows through the MITM tunnel exactly as
   it does for cleartext, while exercising the CONNECT/MITM ingress end to end.
 
   Covers:
   - Auto-create mock from a proxied HTTPS exchange
   - Auto-create spy with auto-generated assertions over HTTPS
-  - Custom labels via ALTERNERA-PROXY-TEST-LABELS over HTTPS
+  - Custom labels via ALTERNERA-TEST-LABELS over HTTPS
 
   Run with: ./system_test/run_system_test.sh system_test/auto_mock_creation_https_test.exs
   Requires: Proxy server on port 8888, Phoenix server on port 4000
@@ -34,9 +34,9 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationHttpsTest do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.SystemTestHelper
-  alias AlterneraProxy.Testing.Test
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.SystemTestHelper
+  alias Alternera.Testing.Test
 
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
@@ -149,13 +149,13 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationHttpsTest do
   end
 
   defp find_tests_by_test_id_header(tenant_id, test_id) do
-    tests = Ash.read!(Test, actor: AlterneraProxy.SystemActor.new(), tenant: tenant_id)
+    tests = Ash.read!(Test, actor: Alternera.SystemActor.new(), tenant: tenant_id)
 
     Enum.filter(tests, fn test ->
       conditions = test.conditions || %{}
 
       Enum.any?(conditions, fn {_key, c} ->
-        c["field"] == "ALTERNERA-PROXY-TEST-ID" and c["value"] == test_id
+        c["field"] == "ALTERNERA-TEST-ID" and c["value"] == test_id
       end)
     end)
   end
@@ -163,7 +163,7 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationHttpsTest do
   # ── Tests ────────────────────────────────────────────────────────────
 
   describe "auto-create via proxy headers over HTTPS (CONNECT/MITM)" do
-    test "creates a mock when ALTERNERA-PROXY-TEST-CREATE=true over HTTPS", %{
+    test "creates a mock when ALTERNERA-TEST-CREATE=true over HTTPS", %{
       tenant: tenant,
       https_instance: https_instance
     } do
@@ -180,8 +180,8 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationHttpsTest do
         SystemTestHelper.make_proxy_request(
           to: url,
           headers: [
-            {"ALTERNERA-PROXY-TEST-ID", test_id},
-            {"ALTERNERA-PROXY-TEST-CREATE", "true"}
+            {"ALTERNERA-TEST-ID", test_id},
+            {"ALTERNERA-TEST-CREATE", "true"}
           ]
         )
 
@@ -197,7 +197,7 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationHttpsTest do
       assert mock.response_text_body =~ "created"
     end
 
-    test "creates a spy when ALTERNERA-PROXY-TEST-CREATE=spy over HTTPS", %{
+    test "creates a spy when ALTERNERA-TEST-CREATE=spy over HTTPS", %{
       tenant: tenant,
       https_instance: https_instance
     } do
@@ -218,8 +218,8 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationHttpsTest do
         SystemTestHelper.make_proxy_request(
           to: url,
           headers: [
-            {"ALTERNERA-PROXY-TEST-ID", test_id},
-            {"ALTERNERA-PROXY-TEST-CREATE", "spy"}
+            {"ALTERNERA-TEST-ID", test_id},
+            {"ALTERNERA-TEST-CREATE", "spy"}
           ]
         )
 
@@ -242,7 +242,7 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationHttpsTest do
       assert status_assertion["value"] == "201"
     end
 
-    test "creates mock with custom labels from ALTERNERA-PROXY-TEST-LABELS over HTTPS", %{
+    test "creates mock with custom labels from ALTERNERA-TEST-LABELS over HTTPS", %{
       tenant: tenant,
       https_instance: https_instance
     } do
@@ -259,9 +259,9 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationHttpsTest do
         SystemTestHelper.make_proxy_request(
           to: url,
           headers: [
-            {"ALTERNERA-PROXY-TEST-ID", test_id},
-            {"ALTERNERA-PROXY-TEST-CREATE", "true"},
-            {"ALTERNERA-PROXY-TEST-LABELS", "env:staging,suite:smoke"}
+            {"ALTERNERA-TEST-ID", test_id},
+            {"ALTERNERA-TEST-CREATE", "true"},
+            {"ALTERNERA-TEST-LABELS", "env:staging,suite:smoke"}
           ]
         )
 
@@ -279,7 +279,7 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationHttpsTest do
   end
 
   describe "serve mock by CONNECT test-id (fully-mocked SSL island)" do
-    test "ALTERNERA-PROXY-TEST-ID on the CONNECT line serves the mock over TLS with no upstream",
+    test "ALTERNERA-TEST-ID on the CONNECT line serves the mock over TLS with no upstream",
          %{
            tenant: tenant,
            https_instance: https_instance
@@ -298,8 +298,8 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationHttpsTest do
         SystemTestHelper.make_proxy_request(
           to: url,
           headers: [
-            {"ALTERNERA-PROXY-TEST-ID", test_id},
-            {"ALTERNERA-PROXY-TEST-CREATE", "true"}
+            {"ALTERNERA-TEST-ID", test_id},
+            {"ALTERNERA-TEST-CREATE", "true"}
           ]
         )
 
@@ -347,7 +347,7 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationHttpsTest do
     end
   end
 
-  # Opens a raw CONNECT to the proxy with ALTERNERA-PROXY-TEST-ID on the CONNECT line
+  # Opens a raw CONNECT to the proxy with ALTERNERA-TEST-ID on the CONNECT line
   # (auth is IP-based from @system_test_ip, mirroring connect_https_proxy). Returns the
   # still-plaintext socket (ready for :ssl.connect) plus the CONNECT response head.
   defp open_mock_connect(test_uuid) do
@@ -362,7 +362,7 @@ defmodule AlterneraProxy.SystemTest.AutoMockCreationHttpsTest do
     connect_req =
       "CONNECT localhost:443 HTTP/1.1\r\n" <>
         "Host: localhost:443\r\n" <>
-        "ALTERNERA-PROXY-TEST-ID: #{test_uuid}\r\n\r\n"
+        "ALTERNERA-TEST-ID: #{test_uuid}\r\n\r\n"
 
     :ok = :gen_tcp.send(sock, connect_req)
     {:ok, connect_resp} = recv_until_blank(sock, "")

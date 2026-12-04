@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.TenantAssistantDataAccess do
+defmodule Alternera.Repo.Migrations.TenantAssistantDataAccess do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

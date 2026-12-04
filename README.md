@@ -1,4 +1,4 @@
-# AlterneraProxy
+# Alternera
 
 An HTTP proxy that records everything passing through it — then lets you act on
 what it caught: search it, rewrite it with pipelines, answer it with mocks, turn it
@@ -112,7 +112,7 @@ and seeds on every start.
    exposing the instance to a network. Afterwards, sign in with `admin`
    (or `admin@example.com` on a licensed installation).
 
-   Lost it? Run `mix alternera_proxy.reset_admin_password` on the server.
+   Lost it? Run `mix alternera.reset_admin_password` on the server.
 
 2. **Point an HTTP client at the proxy**, `http://localhost:8888`. For HTTPS
    interception, install the proxy's CA certificate — it mints per-host
@@ -154,10 +154,10 @@ Settings come from `.env` (see `.env.example` for the full annotated list) and
 | Web interface | `4000` | `PORT` |
 | HTTP proxy | `8888` | `ALTERNERA_PROXY_PORT` |
 | Reverse proxy | `8443` / `8080`, disabled | `ALTERNERA_REVERSE_PROXY_ENABLED`, `ALTERNERA_REVERSE_PROXY_TLS_PORT`, `ALTERNERA_REVERSE_PROXY_HTTP_PORT` |
-| Database | `postgres:postgres@localhost:5432/alternera_proxy_dev` | `DB_*` or `DATABASE_URL` |
+| Database | `postgres:postgres@localhost:5432/alternera_dev` | `DB_*` or `DATABASE_URL` |
 
-Timeouts are tunable through `ALTERNERA_PROXY_INBOUND_*` and
-`ALTERNERA_PROXY_OUTBOUND_*`. Defaults allow 10 minutes for an upstream response
+Timeouts are tunable through `ALTERNERA_INBOUND_*` and
+`ALTERNERA_OUTBOUND_*`. Defaults allow 10 minutes for an upstream response
 while keeping client-side timeouts short: inbound 30s for the initial request,
 10s for headers, 60s for a body, 10 minutes idle; outbound 60s read, 30s
 HTTP/1.1 pool checkout, 30s HTTP/2 call.
@@ -178,7 +178,7 @@ licensed installation, the admin panel's License tab). The key is verified in
 the browser before it is saved, stored in the database, and applies at once
 on the instance that saved it and within a minute on any other instance
 sharing that database. There is no environment variable for the key itself.
-`ALTERNERA_PROXY_PRO=true` makes the installation licensable — it shows the key
+`ALTERNERA_PRO=true` makes the installation licensable — it shows the key
 form and the License tab, and the user guide describes the gated features —
 but licenses nothing on its own; without it the installation is the Free
 edition, which holds no key and hides those surfaces. Expiry comes with a 30-day warning, then a 14-day grace period before
@@ -254,7 +254,7 @@ guide does:
 
 ## License
 
-AlterneraProxy is **source-available** under the
+Alternera is **source-available** under the
 [Elastic License 2.0](LICENSE). It is not an OSI-approved open-source license.
 In plain terms, you may use, copy, modify and redistribute the software, run it
 in production, embed it in your own products and run it internally at any scale,
@@ -270,11 +270,11 @@ free of charge, with three limitations:
 
 The full text is short and is the only authoritative statement of the terms.
 Commercial licenses that lift these limitations, and the license keys that
-unlock the gated features, are available from 10e. The AlterneraProxy name is a
+unlock the gated features, are available from 10e. The Alternera name is a
 trademark of 10:e AB and is not covered by the license.
 
 ## About
 
-AlterneraProxy is developed by [10e](https://www.10e.se).
+Alternera is developed by [10e](https://www.10e.se).
 
 Copyright 2026 10:e AB. Licensed under the Elastic License 2.0.

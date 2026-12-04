@@ -2,7 +2,7 @@
 == The web application
 
 The UI is Phoenix LiveView. Every page is a LiveView under
-`lib/alternera_proxy_web/live/`, and most pages are split into tab
+`lib/alternera_web/live/`, and most pages are split into tab
 LiveComponents. The client side is thinner than the server side but is
 not three files: `app.js` registers around sixty hooks of its own, beside
 the colocated and plugin ones, of which the
@@ -17,14 +17,14 @@ about the patterns the pages share, not a tour of each page.
 | Page | Module
 
 | Monitor (`/`, `/monitor`) | `ProxyMonitorLive` with tab components for HTTP, WebSocket sessions and messages, connections, certificate errors, passthrough and metrics.
-| Search (`/search`) | `SearchLive`, generic over a traffic type: one `Search.Target` module per type, its id, label, resource, table and catalogue taken from the core's `AlterneraProxy.Search.Types` (`Search.Targets.HttpExchanges`, `Search.Targets.WebSocketSessions`, `Search.Targets.WebSocketMessages`, `Search.Targets.InboundConnections`, `Search.Targets.OutboundConnections`, `Search.Targets.SslErrors`, `Search.Targets.PipelineExecutions`) supplies the resource, the simple filters, the advanced field catalogue (`AlterneraProxy.Search.Fields.*`), the row loaders, the sort, tree and timeline choices and the row components; `Search.QueryBuilder` walks the condition tree and the timeline modules aggregate.
+| Search (`/search`) | `SearchLive`, generic over a traffic type: one `Search.Target` module per type, its id, label, resource, table and catalogue taken from the core's `Alternera.Search.Types` (`Search.Targets.HttpExchanges`, `Search.Targets.WebSocketSessions`, `Search.Targets.WebSocketMessages`, `Search.Targets.InboundConnections`, `Search.Targets.OutboundConnections`, `Search.Targets.SslErrors`, `Search.Targets.PipelineExecutions`) supplies the resource, the simple filters, the advanced field catalogue (`Alternera.Search.Fields.*`), the row loaders, the sort, tree and timeline choices and the row components; `Search.QueryBuilder` walks the condition tree and the timeline modules aggregate.
 | Tests (`/tests`) | `TestsLive`, with the editor under `tests_live/` and the list, executions and scenarios tabs under `tests/`.
 | Pipelines (`/pipelines`) | `PipelinesLive.Index`, with one step editor per plugin under `PipelinesLive.Plugins` (`TransformEditor`, `ConfigurationEditor`), each picked by the `{:builtin, id}` its plugin's `editor/0` returns (`PipelinesLive.Editor.StepBodies` maps id to module); a plugin that brings its own editor returns the LiveComponent module. `ConfigurationEditor` draws the proxy keys in a fieldset disabled without the `configuration_plugin` feature, and its Plugin settings group (`ConfigurationEditor.PluginSettingsGroup`) draws each chosen plugin's configurable fields (`Plugin.configurable_fields/1`) from their schema, stored under the step's `plugins` key, and its step defaults (<<step-defaults>>) under New steps in this pipeline; any step plugin may be chosen, Configuration, the pivots and the container plugins left out. The step editors mark the fields a Configuration step may fill with `Plugin.Editor.ByMatch`: a "From Configuration" placeholder, a first choice that leaves the key out (the default itself, picked, is then stored), a note under a required field left empty and a hint under an empty list. The placeholder and the choice name the effective value in brackets, from the editor's `configured` prop: the values the Configuration steps listed below set (`ByMatch.value_text/2`, an editor's `labels:` wording a stored choice), then the default unless one is `certain?`, a step of the edited pipeline at the top of Before, Implementation or After, outside any container (`ConfiguredBy.walk/1`'s fourth element), before a step that is not in On error (`ConfiguredBy.before/2`: On error runs after a failure that may come before it); `ByMatch.title/3` is the field's hover, each value with where it comes from (`ConfiguredByList.configured/3`), left out for a key the step sets itself. Each editor passes `ByMatch.context/3` (its plugin, `configured` and settings) to these, and spreads `ByMatch.field/3` on an input. Under the plugin's own editor, in the card editor (`Editor.StepBodies`) and the flow view's (`FlowStepEditor`), `PipelinesLive.ConfiguredByList` lists the Configuration steps that set the plugin's settings, key by key, with their pipeline's host, its conditions (`FlowGraph.conditions_text/2`) and an edit link (`Pipelines.ConfiguredBy`: enabled Configuration steps outside disabled containers, in enabled pipelines, `step_defaults` and empty values left out). The pipeline being edited comes first, from its draft, and only with the Configuration steps before the step in walk order (`ConfiguredBy.walk/1`, `before/2`), since `Runner.Fill` never fills a step from a later one. For a step on the request head, one in Before with no step before it that works on the request body (`Draft.head_step_ids/1`, `Draft.body_step?/3`), the other pipelines after the edited one in cascade order (`Nesting.order/1`, priority then name) are left out too (`ConfiguredBy.cut/2` with `head?`, the fourth argument of `for_plugin/4`): the request heads run outer to inner, so theirs run once this one is done. A private pipeline and one the edited pipeline calls (`Callers.call_targets/1`: a Call step's `pipeline_id`, a Script's literal `pipeline.call` name), directly or through the pipelines it calls (each entry's `called_by`, worked out by `by_plugin/1` from the stored calls), stay, since a call runs where its step is and the callee's directives merge into the caller's. The card editor cuts at the Priority and Name the form holds (`cascade_place/2`), the flow view at the pipeline as the flow draws it. The editor reads the other pipelines with its call targets (`ConfiguredBy.by_plugin/1`); the flow view reads them when a step of a plugin with configurable fields is opened, again for a step of another pipeline in the flow (`FlowEditing.other_configured_by/3`); both read them again when another pipeline of the tenant is saved or deleted (<<web-open-editors>>). A Configuration step of the edited pipeline that is `certain?` overrides what ran before it, so for the key it sets `for_plugin/4` leaves out the pipeline's earlier own steps and, given the `cut/2` (which always carries the pipeline's `order` and `calls`, with `head?` marking a step on the request head), the pipelines before this one in cascade order, but a private one and one the pipeline calls. `Pipelines.UnfilledSettings` reads the pairs the wrapping pipelines set through `ConfiguredBy.in_lists/1`, and the pipeline's own and a calling pipeline's with a walk of its own over `ConfiguredBy.sets/1` that follows the pipeline's shape (a Choice's branches apart, an Async's inline steps an exchange of their own), so a Configuration step after the step, in another branch or outside its Async does not silence its warning; a calling pipeline counts before each of its steps that call this one in place (not an Async step).
 | Pipeline flow (`/pipelines/:id/flow`) | `PipelinesLive.Flow`, one pipeline's flow as a page: the diagram `PipelinesLive.FlowState` holds and `PipelinesLive.FlowComponents` draws, with edit mode (`FlowEditing`) for a member who may write pipelines and the Tests, Executions and History tabs (`?pipeline_tab=`). `/pipelines/new/flow` is a new pipeline's flow (`FlowState.new_pipeline/4`, seeded by `?from_exchange=`), `?revision=<n>` draws an earlier revision (`FlowState.read_revision/5`), and `?pipeline_layout=` picks the canvas or the editor's Parallel and Text layouts. It is the shareable address of the Workbench's `PipelineFlowItem`, and what the Flow links reach with the Workbench off.
 | API docs (`/pipelines/apis/:id/docs`) | `PipelinesLive.ApiDocsLive`, an API definition's docs (`Components.ApiDocsPanel`) without its editor, for everyone who may read the definition (<<web-api-docs-tab>>); with the Workbench on, its links open `Workbench.ApiDocsItem` instead.
 | Settings (`/settings`) | `SettingsLive`, the signed-in user's own settings, laid out as the tenant page is: a stat line (the user's email, API key count and tenant count) and a grouped side navigation whose entries are `?settings_tab=` ids: `preferences` and `assistant` (`Settings.UserTab`, one page each), `email` and `password` (`Settings.SecurityTab`, one page each; `email` only with `:multi_user`), `api` (`TenantShow.UserApiTab`) and `certificates`. `assistant` shows while `Assistant.Access.offered?/2` holds in the current tenant. The ids `user` and `security`, which older links carry, open Preferences and Password (`SettingsLive.legacy_page/1`); a resolved id replaces the URL's. `Settings.UserTab` saves both its pages on every change (`phx-change`), with a **Saved** note in the card's header instead of a Save button, and builds its fields from `Components.SettingRow`; the email and password forms keep a submit button, since each asks for the current password.
 | Tenant (`/tenants/:id`) | `TenantShowLive`: a header with a line of counts (`Components.StatLine`) and an Actions menu (system settings, export, import, disable and delete), and a grouped side navigation (`Components.SideNav`) whose entries, each a `?tenants_tab=` id, open members, API keys, history, proxy users, reverse sites, caller sign-in, usage plans, certificates of every kind, variables, authorization, storage, notifications, the assistant and the settings pages. The settings pages (`overview`, `settings`, `privacy`, `rate_limits`, `automock`, `performance`, the cards under `storage`, and `display`) are `TenantShow.SettingsTab`, one form per page edited in place: Save writes each changed section through its own `Tenant.update/3`, in the page's order, keeps a failed section's edits and error beside the others' saves, and tells the page how many fields are unsaved (`{:dirty, n}`), so picking another entry asks first in the page's save bar (`Components.SaveBar`, **Keep editing** / **Discard and leave**) and the `UnsavedGuard` hook asks the browser before a reload or another screen.
-| Admin (`/admin`) | `AdminLive`, super-admin only, laid out as the tenant page is: a stat line (tenants, users, pending installation notifications, licence state) and a grouped side navigation of `?admin_tab=` ids (`AdminLive.pages/0`): `tenants`, `users`, `trusted_roots`, `allowed_addresses` (`Admin.AllowedAddressesPage`), `email` (`Admin.EmailPage`), `assistant` (`Admin.AssistantCard`, <<assistant>>), `notifications`, `resource_packages` (`Admin.ResourcePackagesTab`) and `license` (the licensable edition only). `allowed_addresses`, `email` and `assistant` are the system pages (`AdminLive.system_pages/0`); `allowed_addresses` and `email` show with the `multi_user` feature, `assistant` while the `:assistant` gate is on, which it is on every installation unless the configuration turns it off. Each of them edits in place with `Components.SettingRow` and `Components.SaveBar`, reports its unsaved count to the page (`{:admin_page_dirty, n}`), and the side navigation asks before leaving, as on the tenant page. `?admin_tab=system` opens the first of them shown, and a page id that does not show lands on the first page that does; a resolved id replaces the URL's. A super admin without `super_admin_bypass` is admitted to those three pages alone when `:multi_user` and the `:assistant` gate are on (`AdminLive.system_only_offered?/1`); the top bar's Admin link takes them to their tenant's page, whose header's Actions menu carries the System settings link to them. Without `:multi_user` the one user is the super admin, and the tenant page's Assistant section (`TenantShow.AssistantSection`) renders `Admin.AssistantCard` in place of its own card, passing the tenant: that card is then the one Assistant card, keeps its save bar there, and saves the tenant's `assistant_data_access` too (`AlterneraProxyWeb.Assistant.DataAccess`). `Assistant.Access` ignores a tenant's own switch, backends and default without `:multi_user`.
+| Admin (`/admin`) | `AdminLive`, super-admin only, laid out as the tenant page is: a stat line (tenants, users, pending installation notifications, licence state) and a grouped side navigation of `?admin_tab=` ids (`AdminLive.pages/0`): `tenants`, `users`, `trusted_roots`, `allowed_addresses` (`Admin.AllowedAddressesPage`), `email` (`Admin.EmailPage`), `assistant` (`Admin.AssistantCard`, <<assistant>>), `notifications`, `resource_packages` (`Admin.ResourcePackagesTab`) and `license` (the licensable edition only). `allowed_addresses`, `email` and `assistant` are the system pages (`AdminLive.system_pages/0`); `allowed_addresses` and `email` show with the `multi_user` feature, `assistant` while the `:assistant` gate is on, which it is on every installation unless the configuration turns it off. Each of them edits in place with `Components.SettingRow` and `Components.SaveBar`, reports its unsaved count to the page (`{:admin_page_dirty, n}`), and the side navigation asks before leaving, as on the tenant page. `?admin_tab=system` opens the first of them shown, and a page id that does not show lands on the first page that does; a resolved id replaces the URL's. A super admin without `super_admin_bypass` is admitted to those three pages alone when `:multi_user` and the `:assistant` gate are on (`AdminLive.system_only_offered?/1`); the top bar's Admin link takes them to their tenant's page, whose header's Actions menu carries the System settings link to them. Without `:multi_user` the one user is the super admin, and the tenant page's Assistant section (`TenantShow.AssistantSection`) renders `Admin.AssistantCard` in place of its own card, passing the tenant: that card is then the one Assistant card, keeps its save bar there, and saves the tenant's `assistant_data_access` too (`AlterneraWeb.Assistant.DataAccess`). `Assistant.Access` ignores a tenant's own switch, backends and default without `:multi_user`.
 | User (`/users/:id`) | `UserShowLive`, one user's details and tenant memberships edited in place: confirmation, password reset and set, super admin, disable, delete and each membership's disable. It mounts only for a super admin with `super_admin_bypass` licensed and redirects anyone else to `/`, although the read policy would also admit a tenant admin who shares a tenant, because every action on the page is a super-admin one.
 | Resources (`/resources`, `/resources/:resource`, `/resources/:package/pages/:page`) | `ResourcesLive`, the records of the resources the build's resource packages define, for the current tenant (<<resource-packages>>): the index lists the hosted resources (`Resources.Registry`) by package, `:show` draws a resource's records as a table (`ResourcesLive.Grid`, a `Search.TableLayouts` layout) or a tree (`ResourcesLive.Tree`) with a simple or advanced search (`ResourcesLive.Search`), or the resource's own `screen` LiveComponent, and `:page` a page a package declares. Every read and write goes through `Resources.Records` with `%{tenant_id, actor}`; the write controls show only to `can_write?/2` (the system actor or the tenant administrator role) and every write event checks it and the licence again; an action run on every matching record refuses a search matching more than 5000. On a node that does not serve resources the page reads nothing and refuses every event.
 | Export (`/export`) | `ExportLive`, the tenant's pipelines and tests in pick trees (`Components.PickTree`), recipes, registry schemas, API definitions and settings sections to tick, with what the ticked pipelines need from the environment; a pipeline a ticked one calls comes along, marked, and can be unticked (`ExportLive.Selection`). Download posts the ids to `ExportController.export_selection/2`, and `?select=pipelines`, `tests` or `everything` opens the page with those ticked.
@@ -37,7 +37,7 @@ about the patterns the pages share, not a tour of each page.
 
 Live routes are not gated by an authentication plug. They sit in
 `live_session :authenticated_routes` under the plain `:browser` pipeline,
-with the options `AlterneraProxyWeb.LiveSessionAuth.opts/1` builds:
+with the options `AlterneraWeb.LiveSessionAuth.opts/1` builds:
 AshAuthentication's own, with its `on_mount` hook swapped for
 `LiveSessionAuth`. That hook runs AshAuthentication's token check on the
 connected mount only. On the dead render the pipeline's
@@ -49,7 +49,7 @@ loads the session and runs one gate of its own, `require_password_changed`, whic
 `/change-password`, exempting only `/change-password`, `/auth`, `/sign-in`
 and `/sign-out` by exact path or true sub-path so a future
 `/sign-in-history` cannot slip through a prefix match. The live session
-itself declares one `on_mount`, `AlterneraProxyWeb.StaticVersion` (see
+itself declares one `on_mount`, `AlterneraWeb.StaticVersion` (see
 <<web-new-deploys>>), which runs ahead of every page's own and never
 halts a mount. Authentication itself is the `on_mount` each LiveView
 declares for itself. `LiveUserAuth` offers
@@ -166,7 +166,7 @@ page's pid, review verdicts through `Testing.Review`'s `context:` option,
 client's pid, so a save from the editor over the list is the list's own.
 A failed broadcast is logged and never fails the write.
 
-*Gathering.* `AlterneraProxyWeb.ListChanges` holds the page's state in its
+*Gathering.* `AlterneraWeb.ListChanges` holds the page's state in its
 assigns. `enqueue/3` folds each event into a pending batch, one entry per
 record (`fold/3`): created then changed stays created, created then
 deleted drops out, a delete wins, and the page's own write does not
@@ -725,7 +725,7 @@ its values: Text keeps masked values masked. The canvas and Text report no
 position of this client, and neither raises the toasts or `editing:flash`,
 whose targets are cards.
 
-*Seeing another client's change.* `AlterneraProxyWeb.EditingFeedback`, in
+*Seeing another client's change.* `AlterneraWeb.EditingFeedback`, in
 both editors: after another client's operations (`{:ops, rev, entries}`
 carries each entry's `client_id` and `client_kind`) the page pushes
 `editing:flash` `{targets, name, color}`, and `EditingFocus` rings each
@@ -776,7 +776,7 @@ anywhere in the form. Both editors therefore take from a change event
 only the field its `_target` names, and from a Save every posted field
 but those another client set after this page last changed them
 (`editing_stale`), unless this page's user is in that field now
-(`AlterneraProxyWeb.EditingPostedFields`). And they push the values
+(`AlterneraWeb.EditingPostedFields`). And they push the values
 another client changed in text and number fields as
 `editing:field-value` (`{node, field, input, from, to}`, `from` and `to`
 as this viewer sees them; `EditorSync.field_values/3` in either editor,
@@ -1527,7 +1527,7 @@ parameter's), the plugins with their settings and sides
 item's dash also offers whole entries as snippets (`entryTemplates/2`).
 A parse error the YAML parser places where it gave up (an unclosed
 bracket or quote) is put back on the line that opened it
-(`AlterneraProxy.YamlText.read/2`'s `open_line/1`, block scalars
+(`Alternera.YamlText.read/2`'s `open_line/1`, block scalars
 skipped; without a line from the parser, the text's end). The parser's
 message names its tokens, so it goes to the log at warning level and the
 diagnostic says what to check, with the line when one is known. A
@@ -1556,7 +1556,7 @@ client's own change does not rewrite the text
 (`TextMode.after_session_message/3` compares the document before and
 after). **Suggest** (`Alt+\`) is `Assistant.Completion.suggest/5` (kind
 `:pipeline`) under `start_async(:text_suggestion, …)`, by
-`AlterneraProxyWeb.TextSuggestions`: one request without tools or effort
+`AlterneraWeb.TextSuggestions`: one request without tools or effort
 to the user's API backend, the answer shown as ghost text until Tab
 takes it; one runs at a time per editor (`text_suggesting`): a request
 while one is on its way is answered at once, without a call, as each
@@ -2318,7 +2318,7 @@ parameters.
 
 A viewer modal, one that shows a thing that already exists, keeps that
 thing's id in the URL too, so a reload or a remount opens it again and
-Back closes it. `AlterneraProxyWeb.ViewerModals` lists them by LiveView and
+Back closes it. `AlterneraWeb.ViewerModals` lists them by LiveView and
 live action:
 
 [cols="2,2,3"]
@@ -2416,10 +2416,10 @@ up to a thousand rows.
 
 === The Workbench
 
-The Workbench (`AlterneraProxyWeb.WorkbenchLive`) is a LiveView of its own
+The Workbench (`AlterneraWeb.WorkbenchLive`) is a LiveView of its own
 next to the page's, rendered from the root layout by `Layouts.workbench/1`
 for a signed-in user on a page of the `:authenticated_routes`
-live_session, while `AlterneraProxy.Features.workbench_enabled?/0` holds (on
+live_session, while `Alternera.Features.workbench_enabled?/0` holds (on
 by default, `WORKBENCH_ENABLED=false` turns it off, the test config keeps
 it off). `live_render/3` with a conn ignores `:sticky`, and none is needed:
 a live navigation replaces only the page's LiveView, so the Workbench
@@ -3115,7 +3115,7 @@ holding `data-replay-fill` all the height its `max-height` allows, centred or
 pinned, as a split frame does.
 
 The `ReplaySend` hook sits on the Send button of the dialog and of the tab.
-Cmd+Enter on a Mac (`window.AlterneraProxy.isMac`) and Ctrl+Enter elsewhere, in
+Cmd+Enter on a Mac (`window.Alternera.isMac`) and Ctrl+Enter elsewhere, in
 the Replay's columns (`data-replay-scope`), or with the focus in no field, click
 the button unless it is disabled or hidden, and the hook writes the tooltip for
 the platform after each patch. While `sending` is true the button stays in the
@@ -3148,7 +3148,7 @@ document listener before LiveView's own handling and pushed as `open`, so
 a stream row frozen at insert time works and no page needs server wiring;
 without the Workbench the element does what it did before. From the
 server, `Workbench.open/2` finds the Workbench of the same websocket in
-`AlterneraProxyWeb.WorkbenchRegistry` by `transport_pid/1`, and
+`AlterneraWeb.WorkbenchRegistry` by `transport_pid/1`, and
 `open_or_queue/2` falls back to a pushed event the hook holds until the
 Workbench mounts. The viewer parameters (`trace`, `execution_id`,
 `pipeline_executions`) and the editor routes open their tab and leave the
@@ -3235,7 +3235,7 @@ content that grows after it.
 ==== Named Workbenches
 
 A user can name the Workbench and keep its tabs
-(`AlterneraProxy.Accounts.SavedWorkbench`, table `saved_workbenches`, one
+(`Alternera.Accounts.SavedWorkbench`, table `saved_workbenches`, one
 row per user, tenant and name, unique on the three). A row keeps the name,
 `last_opened_at` and `snapshot`: `Tabs.to_storage/1` without `minimised`,
 encoded to JSON and back (`Workbench.Saved.snapshot/1`) so that it compares
@@ -3293,7 +3293,7 @@ keep their drafts, and restores the other's snapshot with `restore/2`;
 the tabs that did not load again are counted in a notification.
 
 A named Workbench is shown in one browser tab at a time. The process that
-shows it registers under its id in `AlterneraProxyWeb.SavedWorkbenchHolders`,
+shows it registers under its id in `AlterneraWeb.SavedWorkbenchHolders`,
 a duplicate-key `Registry` (`Saved.hold/1`); a process that exits leaves
 it. Only a choice in the switcher moves one from another browser tab:
 `Saved.take_over/1` calls each other holder (`{:workbench_release, id}`,
@@ -3742,7 +3742,7 @@ does not carry it. The `LuaEditor` hook in `app.js`
 on its first mount in a page, appends a `<script>` with the URL from
 `data-editor-src` (a `~p` static path, so a deploy gets the digested
 name); the CSP's `script-src 'self'` lets a same-origin script in
-without a nonce. The bundle publishes `window.AlterneraProxyLuaEditor`,
+without a nonce. The bundle publishes `window.AlterneraLuaEditor`,
 and the hook then draws the editor into the sibling element named by
 `data-editor-parent`, which is `phx-update="ignore"` so patches leave
 CodeMirror's DOM alone, and hides the textarea (`hidden`, kept out of
@@ -3848,7 +3848,7 @@ them.
 A plugin brings a language of its own to the editor by registering it
 (`assets/js/lua_editor/registered_modes.js`): at the top level of a
 colocated hook in its package, so that it runs on every page before an
-editor opens, it sets `window.AlterneraProxyEditorModes[name]` to
+editor opens, it sets `window.AlterneraEditorModes[name]` to
 `{parser, formatSyntax}`. `parser` is a CodeMirror stream parser, a
 plain object with a `token` function, which the plugin ships in its own package: a hook
 cannot import the proxy's npm packages (esbuild's `NODE_PATH` for
@@ -3887,7 +3887,7 @@ event. Their textarea's `data-format-yaml` names the event `format()`
 pushes the text to, `"format_yaml"` on `Workbench.SchemaItem`,
 `Workbench.ApiDefinitionItem` and `Workbench.ExampleItem`, which answer with
 `SchemaForm.format_yaml/2`: `%{text: formatted}` or `%{error: reason}`.
-The formatting is the server's, `AlterneraProxy.YamlFormat`, because no
+The formatting is the server's, `Alternera.YamlFormat`, because no
 YAML formatter in the browser keeps comments and these texts are kept as
 written. It goes line by line: a stack of the indentations met so far,
 each with the one it becomes, decides whether a line is a child of the
@@ -3950,7 +3950,7 @@ attribute and keeps that attribute out of patches with
 form; the set is stored in `localStorage` under
 `pipelineEditor.collapsedColumns`. What it applies never collapses every
 column (Pipeline stays open then). The rest is the editor's colocated
-CSS (`AlterneraProxyWeb.ColocatedCSS`): per breakpoint it shows the
+CSS (`AlterneraWeb.ColocatedCSS`): per breakpoint it shows the
 collapse control or the strip, sets the content to `display: none` and
 rewrites the two grids' `grid-template-columns`, only where the column
 sits beside another one; stacked, everything shows. Hidden content stays
@@ -4191,7 +4191,7 @@ A deploy restarts the app, and every open tab's socket reconnects to a
 server that renders with the new code while the tab still runs the old
 `app.js` and `app.css`. The root layout marks both `phx-track-static`, so
 each join reports the digested paths the tab loaded, and
-`AlterneraProxyWeb.StaticVersion`, the `:authenticated_routes` live
+`AlterneraWeb.StaticVersion`, the `:authenticated_routes` live
 session's `on_mount`, compares them with the endpoint's cache manifest
 through `Phoenix.LiveView.static_changed?/1`. `StaticVersion.action/3`
 decides from that result and two connect params the client sends,
@@ -4221,7 +4221,7 @@ always false there.
 === The user guide
 
 `/docs` and `/docs/:slug` are `DocsLive`, and the pages it shows are
-literals in `AlterneraProxyWeb.UserDocs`: every `docs/user/*.md` file is an
+literals in `AlterneraWeb.UserDocs`: every `docs/user/*.md` file is an
 `@external_resource` of `UserDocs.Written`, parsed by EarmarkParser,
 highlighted by Makeup and written out as HTML by `UserDocs.Html` while
 `mix compile` runs (`UserDocs.Builder`, a separate module because a module
@@ -4240,7 +4240,7 @@ the compiled one and asks for a recompile when a page was added or removed. A
 release carries the rendered HTML and needs neither the Markdown nor the
 renderers. The builder enforces the page format: the ten section names,
 a `verified:` release marker on every written page, `licensed:` naming a
-`AlterneraProxy.Licensing` feature, a ` [pro]` heading suffix that renders
+`Alternera.Licensing` feature, a ` [pro]` heading suffix that renders
 the badge and is dropped from the heading id (an `h3` under a marked `h2`
 is gated with it), GitHub's `-1`, `-2` suffix on a repeated heading id, a
 mermaid block limited to
@@ -4298,7 +4298,7 @@ offset returns the rest. `list_user_docs` calls a page's front-matter
 heading. The builder
 knows nothing about the router (calling it from a module compiled this
 early would risk a compile cycle);
-`test/alternera_proxy_web/user_docs_app_links_test.exs` resolves every app
+`test/alternera_web/user_docs_app_links_test.exs` resolves every app
 link in every compiled page with `Phoenix.Router.route_info/4`, checks
 the tab parameter against the target template's `<:tab id="…">` literals
 and refuses a surface in
@@ -4313,7 +4313,7 @@ packages bring pages of their own, which `UserDocs` adds to the written
 and generated ones before the guide-wide pass.
 `UserDocs.PluginPages.pages/1` takes `StepKinds.documented()` and builds
 the page of each plugin whose `user_doc/0` returns Markdown (declared with
-`use AlterneraProxy.Plugin, docs: "…"`, so a plugin from another Mix
+`use Alternera.Plugin, docs: "…"`, so a plugin from another Mix
 project is documented the same way), slug `plugin-<id>`; the page must be
 in the Pipeline plugins section, and the plugin's `feature`, written into
 the front matter as `licensed:`, gates it, so a page that names another
@@ -4322,7 +4322,7 @@ gate raises at compile time. `UserDocs.ResourcePages.pages/1` takes
 `resource-<package id>`, in the Resource packages section and always
 gated by `resources` (a written page that names `licensed` itself
 raises): the package's written page when its domain declares one
-(`use AlterneraProxy.Resource.Domain, docs: "…"`, read from
+(`use Alternera.Resource.Domain, docs: "…"`, read from
 `__resource_package__/0`), else generated front matter, followed by a
 Reference generated from the definitions, an `h3` per resource with its
 fields, lookup key, identities, references, lookup cache, REST routes

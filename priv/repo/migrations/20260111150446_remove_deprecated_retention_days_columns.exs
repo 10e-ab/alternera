@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.RemoveDeprecatedRetentionDaysColumns do
+defmodule Alternera.Repo.Migrations.RemoveDeprecatedRetentionDaysColumns do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

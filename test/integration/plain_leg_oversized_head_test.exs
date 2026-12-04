@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.PlainLegOversizedHeadTest do
+defmodule Alternera.Integration.PlainLegOversizedHeadTest do
   @moduledoc """
   A request head that outgrows the head cap on the forward door, before it
   is complete: `431` when the header fields are what grew, `400` when the
@@ -15,9 +15,9 @@ defmodule AlterneraProxy.Integration.PlainLegOversizedHeadTest do
 
   # async: false — starts the forward listener under its registered name.
 
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  import AlterneraProxy.SecureIngressTestHelpers
+  import Alternera.SecureIngressTestHelpers
 
   @moduletag :integration
   @moduletag timeout: 60_000

@@ -1,0 +1,279 @@
+defmodule Alternera.HttpUtils do
+  @moduledoc """
+  Shared HTTP utility functions for URL building, query parsing, and request handling.
+  Consolidates duplicate code patterns across the pipelines system.
+  """
+
+  alias Alternera.HeaderUtils
+  alias Alternera.Plugin.Variables
+
+  @doc """
+  Builds a URL from request components with consistent formatting.
+  """
+  def build_url(request) when is_map(request) do
+    scheme = request[:scheme] || "http"
+    host = get_host_from_request(request)
+    port = extract_port_from_request(request)
+    path = request[:path] || "/"
+    query = request[:query_string]
+
+    host_with_port = format_host_with_port(scheme, host, port)
+    url = "#{scheme}://#{host_with_port}#{path}"
+    append_query(url, query)
+  end
+
+  defp format_host_with_port("https", host, 443), do: host
+  defp format_host_with_port("http", host, 80), do: host
+  defp format_host_with_port(_scheme, host, nil), do: host
+  defp format_host_with_port(_scheme, host, port), do: "#{host}:#{port}"
+
+  defp append_query(url, nil), do: url
+  defp append_query(url, ""), do: url
+  defp append_query(url, query), do: "#{url}?#{query}"
+
+  @doc """
+  Extracts host from various request formats with consistent priority.
+  Returns only the hostname part, without port.
+  """
+  def get_host_from_request(request) do
+    host_with_port =
+      cond do
+        # Try explicit :host field first
+        host = request[:host] -> host
+        # Try headers - handle both map and list formats
+        host = get_host_header(request[:headers]) -> host
+        # Try extracting from URL
+        url = request[:url] -> extract_host_from_url(url)
+        true -> "unknown"
+      end
+
+    # Strip port if present (e.g., "example.com:8080" -> "example.com")
+    case parse_host_port(host_with_port) do
+      {hostname, _port} when is_binary(hostname) -> hostname
+      _ -> host_with_port
+    end
+  end
+
+  @doc """
+  Whether `get_host_from_request/1` gives the same answer for `request` as
+  for `previous` because every input it reads is the same: the `:host`
+  field when it is set, otherwise also the headers (the Host header) and
+  the `:url`. A compiled pipelines module (`Pipelines.Compiler`) keeps the
+  host it derived for the previous cascade pass when this holds. Any input
+  `get_host_from_request/1` comes to read must be compared here too.
+  """
+  @spec host_inputs_equal?(map(), map()) :: boolean()
+  def host_inputs_equal?(request, previous) do
+    host = request[:host]
+
+    host === previous[:host] and
+      (host not in [nil, false] or
+         (request[:headers] === previous[:headers] and request[:url] === previous[:url]))
+  end
+
+  # Extract Host header from headers, handling both map and list formats
+  defp get_host_header(headers) when is_map(headers) do
+    headers["Host"] || headers["host"]
+  end
+
+  defp get_host_header(headers) when is_list(headers) do
+    Enum.find_value(headers, fn
+      {key, value} when is_binary(key) ->
+        if HeaderUtils.lower?(key, "host"), do: value
+
+      _ ->
+        nil
+    end)
+  end
+
+  defp get_host_header(_), do: nil
+
+  @doc """
+  Extracts host from URL string, handling ports appropriately.
+  """
+  def extract_host_from_url(url) when is_binary(url) do
+    case URI.parse(url) do
+      %URI{host: host} when not is_nil(host) ->
+        # Return only the hostname without port
+        # Port is handled separately in the request map
+        host
+
+      _ ->
+        "unknown"
+    end
+  end
+
+  def extract_host_from_url(_), do: "unknown"
+
+  @doc """
+  Parses query string into a map with consistent URL decoding.
+  """
+  def parse_query_string(""), do: %{}
+
+  def parse_query_string(query_string) when is_binary(query_string) do
+    query_string
+    |> String.split("&", trim: true)
+    |> Enum.reduce(%{}, fn param, acc ->
+      case String.split(param, "=", parts: 2) do
+        ["", _value] ->
+          acc
+
+        [key, value] ->
+          Map.put(acc, URI.decode_www_form(key), URI.decode_www_form(value))
+
+        [key] ->
+          Map.put(acc, URI.decode_www_form(key), "")
+
+        _ ->
+          acc
+      end
+    end)
+  end
+
+  def parse_query_string(_), do: %{}
+
+  @doc """
+  Builds query string from parameter map.
+  """
+  def build_query_string(params) when params == %{}, do: ""
+
+  def build_query_string(params) when is_map(params) do
+    Enum.map_join(params, "&", fn {k, v} ->
+      "#{URI.encode_www_form(k)}=#{URI.encode_www_form(v)}"
+    end)
+  end
+
+  @doc """
+  Normalizes headers to lowercase keys for consistent comparison.
+  """
+  def normalize_headers(headers) when is_map(headers) do
+    headers
+    |> Enum.map(fn {k, v} -> {HeaderUtils.downcase(to_string(k)), v} end)
+    |> Map.new()
+  end
+
+  def normalize_headers(headers) when is_list(headers) do
+    headers
+    |> Enum.map(fn {k, v} -> {HeaderUtils.downcase(to_string(k)), v} end)
+    |> Map.new()
+  end
+
+  def normalize_headers(_), do: %{}
+
+  @doc """
+  Parses a `host`, `host:port`, `[v6]` or `[v6]:port` string into
+  `{host, port}`, with `nil` for a port that is absent.
+
+  An IPv6 literal comes back without its brackets, the form the forwarder
+  holds a host in and a dial needs. A bare IPv6 literal is a host with no
+  port. A string this cannot take apart (a port that is not a number, a
+  bracket that is not closed) comes back whole as the host. Every colon used
+  to be a separator, so an IPv6 literal matched no clause and raised.
+  """
+  @spec parse_host_port(term()) :: {String.t() | nil, non_neg_integer() | nil}
+  def parse_host_port("[" <> rest = host_string) do
+    case :binary.split(rest, "]") do
+      [address, ""] -> {address, nil}
+      [address, ":" <> port_str] -> with_port(address, port_str, host_string)
+      _ -> {host_string, nil}
+    end
+  end
+
+  def parse_host_port(host_string) when is_binary(host_string) do
+    case :binary.split(host_string, ":", [:global]) do
+      [host] -> {host, nil}
+      [host, port_str] -> with_port(host, port_str, host_string)
+      # More than one colon and no brackets: a bare IPv6 literal, no port.
+      _ -> {host_string, nil}
+    end
+  end
+
+  def parse_host_port(_), do: {nil, nil}
+
+  defp with_port(host, port_str, host_string) do
+    case Integer.parse(port_str) do
+      {port, ""} -> {host, port}
+      _ -> {host_string, nil}
+    end
+  end
+
+  @doc """
+  Extracts port from request with fallback hierarchy.
+  Returns default port based on scheme if no port is explicitly provided.
+  """
+  def extract_port_from_request(request) do
+    request[:port] ||
+      extract_port_from_headers(request) ||
+      extract_port_from_url(request[:url]) ||
+      default_port_for_scheme(request[:scheme])
+  end
+
+  @doc """
+  Whether `request[:port] || extract_port_from_request(request)` gives the
+  same answer for `request` as for `previous`: the `:port` field when it is
+  set, otherwise also the headers, the `:url` and the `:scheme`. The
+  counterpart of `host_inputs_equal?/2` for the port.
+  """
+  @spec port_inputs_equal?(map(), map()) :: boolean()
+  def port_inputs_equal?(request, previous) do
+    port = request[:port]
+
+    port === previous[:port] and
+      (port not in [nil, false] or
+         (request[:headers] === previous[:headers] and request[:url] === previous[:url] and
+            request[:scheme] === previous[:scheme]))
+  end
+
+  defp extract_port_from_headers(request) do
+    host_header = request[:headers]["Host"] || request[:headers]["host"]
+
+    if host_header do
+      extract_port_from_host(host_header) || default_port_for_scheme(request[:scheme])
+    else
+      nil
+    end
+  end
+
+  defp extract_port_from_url(nil), do: nil
+
+  defp extract_port_from_url(url) do
+    case URI.parse(url) do
+      %URI{port: port} when is_integer(port) -> port
+      %URI{scheme: scheme} -> default_port_for_scheme(scheme)
+    end
+  end
+
+  defp default_port_for_scheme("https"), do: 443
+  defp default_port_for_scheme("http"), do: 80
+  defp default_port_for_scheme(_), do: nil
+
+  @doc """
+  Extracts port from host string (e.g., "example.com:8080" -> 8080).
+  """
+  def extract_port_from_host(host) when is_binary(host) do
+    case String.split(host, ":") do
+      [_hostname, port] ->
+        case Integer.parse(port) do
+          {port_num, ""} -> port_num
+          _ -> nil
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  def extract_port_from_host(_), do: nil
+
+  @doc "A new request id (`Plugin.Variables.generate_request_id/0`)."
+  defdelegate generate_request_id, to: Variables
+
+  @doc "`value` with its placeholders resolved against `data` (`Plugin.Variables.resolve/2`)."
+  defdelegate resolve_variables(value, data), to: Variables, as: :resolve
+
+  @doc "The request facts a script's `req` lists (`Plugin.Variables.request_facts/0`)."
+  defdelegate request_facts, to: Variables
+
+  @doc "A fact of `request` (`Plugin.Variables.request_fact/2`)."
+  defdelegate request_fact(fact, request), to: Variables
+end

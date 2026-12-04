@@ -17,8 +17,8 @@ path-prefix routing, it carries no client IP allowlist, it has no listener
 port of its own, and its certificate is uploaded or minted from the tenant
 CA ahead of time, never issued by ACME.
 
-Modules; the first four under `lib/alternera_proxy/reverse_proxy/`, the
-resources under `lib/alternera_proxy/proxy/` and `lib/alternera_proxy/ssl/`:
+Modules; the first four under `lib/alternera/reverse_proxy/`, the
+resources under `lib/alternera/proxy/` and `lib/alternera/ssl/`:
 
 [cols="1,2"]
 |===
@@ -32,7 +32,7 @@ resources under `lib/alternera_proxy/proxy/` and `lib/alternera_proxy/ssl/`:
 | One module started twice, `mode: :plain` on 8080 and `mode: :tls` on
   8443. Owns the listen socket (`backlog: 128`) and its accept workers:
   four per listener by default (`accept_workers` under
-  `config :alternera_proxy, :reverse_proxy`,
+  `config :alternera, :reverse_proxy`,
   `ALTERNERA_REVERSE_PROXY_ACCEPT_WORKERS`).
 
 | `ReverseProxy.Ingress`
@@ -56,7 +56,7 @@ A site is served only when every layer below is true. The `SiteCache`
 loader evaluates them and a site failing any layer is simply absent from
 the table, indistinguishable from one that never existed:
 
-. The installation flag, `config :alternera_proxy, :reverse_proxy, enabled:
+. The installation flag, `config :alternera, :reverse_proxy, enabled:
   true`, set through `ALTERNERA_REVERSE_PROXY_*` environment variables at
   boot (the same names without the `ALTERNERA_` prefix are read when the
   prefixed one is unset). With
@@ -247,7 +247,7 @@ The ingress parses the head only far enough to route; the codec re-parses
 the same bytes it was handed and applies the installation's header caps,
 `max_header_count` (100) and `max_header_size_bytes` (8192). Those are
 proxy-wide configuration under `:proxy_defaults`, overridable with
-`ALTERNERA_PROXY_MAX_HEADER_COUNT` and `ALTERNERA_PROXY_MAX_HEADER_SIZE_BYTES`,
+`ALTERNERA_MAX_HEADER_COUNT` and `ALTERNERA_MAX_HEADER_SIZE_BYTES`,
 not tenant settings; both doors read them through `Streaming.Http1Head`, so
 they cannot measure a head differently.
 
@@ -468,7 +468,7 @@ Every refusal is logged with client and host context, and counted. The
 listener emits an accept event before admission, so accepts and refusals
 always add up, a handshake event whose duration spans SNI resolution,
 certificate materialisation and the crypto, and a handshake-refusal event
-(`[:alternera_proxy, :reverse_proxy, :handshake_refused]`) carrying the
+(`[:alternera, :reverse_proxy, :handshake_refused]`) carrying the
 reason: `:overloaded` and `:ip_limit` at admission on either listener;
 on the TLS listener `:hello_failed` (the paused hello failed),
 `:no_sni_match`, `:cert_unavailable` or `:client_ca_unavailable` (the
@@ -759,7 +759,7 @@ cache whether the client's user has `:api_key` and answers
 ==== Allowed networks
 
 A proxy user's `allowed_networks` (at most 32 addresses or CIDR blocks,
-`AlterneraProxy.IpBlock`; "Only from" in the proxy user form) restrict
+`Alternera.IpBlock`; "Only from" in the proxy user form) restrict
 where it may call from, whatever signed it in. They are not a method:
 they never identify a caller. `Accounts.Changes.NormalizeAllowedNetworks` stores each
 entry canonical (host bits cleared, no `/32` or `/128` on a single
@@ -828,7 +828,7 @@ has `all_reverse_sites` or the site in `reverse_site_ids`. The key is looked
 up by its SHA-256 and the answer cached in the ETS table
 `:proxy_api_key_sign_in` for `client_api_key_cache_ttl_ms` under
 `:cache_ttls`, thirty seconds by default
-(`ALTERNERA_PROXY_CLIENT_API_KEY_CACHE_TTL_MS`), shorter than the forward
+(`ALTERNERA_CLIENT_API_KEY_CACHE_TTL_MS`), shorter than the forward
 door's `auth_cache_ttl_ms` because it is how long another node keeps
 signing in a revoked key; an unknown key is not cached, and a failed read
 is logged and refuses the request. A change to a key or its user drops the
@@ -889,19 +889,19 @@ request.
 `:proxy_jwks_cache`, owned by a server the application starts before
 `Proxy.Supervisor`. A set is used for `client_jwks_cache_ttl_ms` under
 `:cache_ttls`, ten minutes by default
-(`ALTERNERA_PROXY_CLIENT_JWKS_CACHE_TTL_MS`), and fetched again after it.
+(`ALTERNERA_CLIENT_JWKS_CACHE_TTL_MS`), and fetched again after it.
 A token whose `kid` the cached set lacks fetches it again at once, which
 picks up a key rotation, but not within 30 seconds of the last fetch of
 that issuer. A fetch is a `GET` of the issuer's `jwks_url` through the
 local proxy (`InternalHttpClient`, attributed to the issuer's tenant, 4
 seconds, a body of at most 256 KiB), run unlinked under
-`AlterneraProxy.TaskSupervisor`, so a crash fails only that issuer's
+`Alternera.TaskSupervisor`, so a crash fails only that issuer's
 callers; every caller waiting for the same issuer waits on that one fetch,
 for up to 5 seconds. The set's keys of type `RSA`, `EC` or `OKP` whose
 `use`, when present, is `sig` are kept. A failed fetch is logged and the
 keys fetched before stay in use for `client_jwks_max_stale_ms` under
 `:cache_ttls` after the last fetch that succeeded, an hour by default
-(`ALTERNERA_PROXY_CLIENT_JWKS_MAX_STALE_MS`): a key the provider withdrew
+(`ALTERNERA_CLIENT_JWKS_MAX_STALE_MS`): a key the provider withdrew
 while its key set URL is down is trusted that long and no longer. With
 none, or past that, the token is refused. The first token of an
 issuer waits for its fetch, which on HTTP/2 holds the connection's other
@@ -956,7 +956,7 @@ secret), through the local proxy (`InternalHttpClient`, attributed to the
 issuer's tenant, 3.5 seconds, a body of at most 64 KiB,
 `redact_credentials: true`, so the recording keeps neither the Basic
 credential nor the `token` field). It runs unlinked under
-`AlterneraProxy.TaskSupervisor`; every request waiting on the same issuer
+`Alternera.TaskSupervisor`; every request waiting on the same issuer
 and token waits on that one call, for up to 4 seconds. Any status but 200,
 or a body without a boolean `active`, is logged and unavailable. A write
 to an issuer drops its answers with its other entries
@@ -1019,14 +1019,14 @@ instead of a token and makes no key.
 
 The key is an `Accounts.CallerSigningKey`: one per tenant with no
 `retired_at` (a partial unique index), ES256 on P-256, its private JWK
-encrypted with `AlterneraProxy.Vault`. The first assertion of a tenant
+encrypted with `Alternera.Vault`. The first assertion of a tenant
 creates it; two creating at once meet the index and the loser reads the
 winner's. `CallerAssertion` caches the decrypted key per tenant in the ETS
 table `:proxy_caller_signing_keys` for `client_api_key_cache_ttl_ms`.
 `CallerAssertion.rotate/1` retires the key and creates the next, dropping
 this node's entry; another node signs with the old key until its entry
 expires. `GET /.well-known/alternera/:tenant_id/jwks.json`
-(`AlterneraProxyWeb.CallerKeysController`, outside every router pipeline,
+(`AlterneraWeb.CallerKeysController`, outside every router pipeline,
 as `/up` is) publishes the public JWKs of the signing key and of the keys
 retired within `CallerAssertion.retired_key_ttl_s/0`, a day, with
 `Cache-Control: public, max-age=300`. A tenant with no key and an id that
@@ -1044,7 +1044,7 @@ tenants' own sets.
 [[tenant-tokens]]
 ==== Tokens of the tenant
 
-`POST /oauth/:tenant_id/token` (`AlterneraProxyWeb.TokenController`,
+`POST /oauth/:tenant_id/token` (`AlterneraWeb.TokenController`,
 outside every router pipeline, as the key set is) is an OAuth 2.0 client
 credentials endpoint (RFC 6749 §4.4). It reads only an
 `application/x-www-form-urlencoded` body, never the query string:
@@ -1065,7 +1065,7 @@ and never the secret.
 `ApiKeySignIn.resolve_client/2` (the hash cache above, the same checks
 without the site), and `client_id` must be its proxy user's id, a user
 with `:api_key` among its methods (`unauthorized_client` otherwise). The
-client address, `conn.remote_ip` as `AlterneraProxyWeb.Plugs.ClientIp`
+client address, `conn.remote_ip` as `AlterneraWeb.Plugs.ClientIp`
 resolved it, must then lie in the user's allowed networks
 (<<caller-networks>>), or the request is `access_denied`, which counts
 nothing. A token is checked again where it is used, since its identity
@@ -1276,7 +1276,7 @@ answers `:unlimited`, `{:ok, fields}` or `{:refuse, :rate_limited |
   one inside ETS, and only those are copied out and checked. Once an
   hour rows of windows that ended more than `caller_quota_retention_days`
   (90) ago are deleted. Each tick that wrote
-  or read emits `[:alternera_proxy, :caller_limits, :flush]`.
+  or read emits `[:alternera, :caller_limits, :flush]`.
 
 Both codecs call it right after sign-in, for a request that goes on
 (`:open`, `:anonymous` or signed in), with the reverse context as the
@@ -1307,7 +1307,7 @@ cache's hit, the no-upstream `404`) carries them too: `answer_head/3`
 writes them after the answer's own headers, replacing any of the same
 names, and they are recorded with the headers the proxy sent. The holder
 codec adds them to a local answer's head in `send_local_answer/5` and to its
-own `404` in `refuse_no_upstream/4`. Each refusal emits `[:alternera_proxy, :caller_limits,
+own `404` in `refuse_no_upstream/4`. Each refusal emits `[:alternera, :caller_limits,
 :refused]`.
 
 The codecs call it as `CallerLimits.check_with_plan/5`, which answers the

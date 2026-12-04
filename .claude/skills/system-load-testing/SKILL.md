@@ -1,6 +1,6 @@
 ---
 name: system-load-testing
-description: "Runbook for AlterneraProxy system tests (system_test/, end-to-end against a live proxy), load tests (load_test/), and protocol-conformance suites (conformance/: h2spec, Autobahn, testssl.sh, HTTP Garden, Http11Probe) — how to run them, prerequisites, remote-server env vars, and report locations. Use when running or debugging system, load, or conformance tests."
+description: "Runbook for Alternera system tests (system_test/, end-to-end against a live proxy), load tests (load_test/), and protocol-conformance suites (conformance/: h2spec, Autobahn, testssl.sh, HTTP Garden, Http11Probe) — how to run them, prerequisites, remote-server env vars, and report locations. Use when running or debugging system, load, or conformance tests."
 ---
 
 ## System Testing

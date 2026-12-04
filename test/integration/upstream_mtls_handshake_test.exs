@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.UpstreamMtlsHandshakeTest do
+defmodule Alternera.Integration.UpstreamMtlsHandshakeTest do
   @moduledoc """
   T005 — end-to-end handshake + TLS 1.3 late-rejection behavior through
   the real H1 dial path
@@ -19,16 +19,16 @@ defmodule AlterneraProxy.Integration.UpstreamMtlsHandshakeTest do
 
   Written TDD-first: RED until T007–T013.
   """
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
   @moduletag :integration
 
-  alias AlterneraProxy.Accounts.Tenant
-  alias AlterneraProxy.Proxy.Streaming.{H1Connection, H1ConnectionPool}
-  alias AlterneraProxy.Proxy.Streaming.H2ConnectionHolder
-  alias AlterneraProxy.SSL.UpstreamClientCertificate
-  alias AlterneraProxy.Test.MtlsFixtures
-  alias AlterneraProxy.TestHelpers
+  alias Alternera.Accounts.Tenant
+  alias Alternera.Proxy.Streaming.{H1Connection, H1ConnectionPool}
+  alias Alternera.Proxy.Streaming.H2ConnectionHolder
+  alias Alternera.SSL.UpstreamClientCertificate
+  alias Alternera.Test.MtlsFixtures
+  alias Alternera.TestHelpers
 
   setup do
     fx = MtlsFixtures.fixtures()
@@ -45,7 +45,7 @@ defmodule AlterneraProxy.Integration.UpstreamMtlsHandshakeTest do
         authorize?: false
       )
 
-    AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+    Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
     on_exit(fn ->
       H1ConnectionPool.stop_tenant(tenant.id)

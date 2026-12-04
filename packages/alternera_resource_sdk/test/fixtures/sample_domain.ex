@@ -1,18 +1,18 @@
-defmodule AlterneraProxy.Resource.Sample do
+defmodule Alternera.Resource.Sample do
   @moduledoc false
   # A valid two-resource package the SDK's own tests run the contract kit on.
-  use AlterneraProxy.Resource.Domain, id: "sample"
+  use Alternera.Resource.Domain, id: "sample"
 
   resources do
-    resource AlterneraProxy.Resource.Sample.Thing
-    resource AlterneraProxy.Resource.Sample.Part
+    resource Alternera.Resource.Sample.Thing
+    resource Alternera.Resource.Sample.Part
   end
 end
 
-defmodule AlterneraProxy.Resource.Sample.Thing do
+defmodule Alternera.Resource.Sample.Thing do
   @moduledoc false
-  use AlterneraProxy.Resource,
-    domain: AlterneraProxy.Resource.Sample,
+  use Alternera.Resource,
+    domain: Alternera.Resource.Sample,
     id: "thing",
     table: "things"
 
@@ -54,10 +54,10 @@ defmodule AlterneraProxy.Resource.Sample.Thing do
   end
 end
 
-defmodule AlterneraProxy.Resource.Sample.Part do
+defmodule Alternera.Resource.Sample.Part do
   @moduledoc false
-  use AlterneraProxy.Resource,
-    domain: AlterneraProxy.Resource.Sample,
+  use Alternera.Resource,
+    domain: Alternera.Resource.Sample,
     id: "part",
     table: "parts"
 
@@ -73,7 +73,7 @@ defmodule AlterneraProxy.Resource.Sample.Part do
   end
 
   relationships do
-    belongs_to :thing, AlterneraProxy.Resource.Sample.Thing do
+    belongs_to :thing, Alternera.Resource.Sample.Thing do
       allow_nil? false
       public? true
       attribute_writable? true

@@ -133,7 +133,7 @@ download_test/
 └── DOWNLOAD_TEST.md         # This file
 ```
 
-The logic lives in compiled, unit-tested modules — `AlterneraProxy.Download`,
+The logic lives in compiled, unit-tested modules — `Alternera.Download`,
 `Download.MavenRunner`, `Download.Settings`, `Download.Verifier` — not in the shell
 script. Report contract:
 `specs/037-observatory-download-runs/contracts/download_report.md`.

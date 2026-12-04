@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    {Application.get_env(:live_debugger, :live_debugger_tags)}
+
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="csrf-token" content={get_csrf_token()} />
+    <link rel="icon" type="image/svg+xml" href={~p"/images/favicon.svg"} />
+    <link rel="icon" type="image/x-icon" href={~p"/favicon.ico"} />
+    <link rel="apple-touch-icon" href={~p"/images/favicon.svg"} />
+    <.live_title default="Home" suffix=" · Alternera">
+      {assigns[:page_title]}
+    </.live_title>
+    <link phx-track-static rel="stylesheet" href={~p"/assets/css/app.css"} />
+    <script defer phx-track-static type="text/javascript" src={~p"/assets/js/app.js"}>
+    </script>
+    <%!-- Inline so they run before first paint; the CSP lets them through
+          on the request's nonce (AlterneraWeb.Plugs.PutCspHeaders). --%>
+    <script nonce={assigns[:csp_nonce]}>
+      (() => {
+        const getSystemTheme = () => {
+          return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        };
+
+        const setTheme = (theme) => {
+          if (theme === "system") {
+            localStorage.removeItem("phx:theme");
+            // When system theme is selected, apply the actual system preference
+            // and mark that we're in system mode
+            document.documentElement.setAttribute("data-theme", getSystemTheme());
+            document.documentElement.setAttribute("data-theme-mode", "system");
+          } else {
+            localStorage.setItem("phx:theme", theme);
+            document.documentElement.setAttribute("data-theme", theme);
+            document.documentElement.setAttribute("data-theme-mode", "manual");
+          }
+        };
+
+        if (!document.documentElement.hasAttribute("data-theme")) {
+          setTheme(localStorage.getItem("phx:theme") || "system");
+        }
+
+        // Listen for system theme changes when using system theme
+        window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (e) => {
+          if (!localStorage.getItem("phx:theme")) {
+            // Update to new system preference
+            document.documentElement.setAttribute("data-theme", getSystemTheme());
+          }
+        });
+
+        window.addEventListener("storage", (e) => e.key === "phx:theme" && setTheme(e.newValue || "system"));
+        window.addEventListener("phx:set-theme", (e) => setTheme(e.target.dataset.phxTheme));
+      })();
+    </script>
+    <script nonce={assigns[:csp_nonce]}>
+      // Apply saved table column widths before render to prevent flash.
+      // Not to a table that keeps its widths in a layout (.alternera-layout-table,
+      // the Search page's LayoutTable hook): the Monitor's table of the same
+      // id still keeps its widths here.
+      (() => {
+        const style = document.createElement('style');
+        style.id = 'resizable-table-preload-styles';
+        let css = '';
+
+        // Find all saved table column widths in localStorage
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          if (key && key.startsWith('table_column_widths_')) {
+            try {
+              const dataTableId = key.replace('table_column_widths_', '');
+              // Element ID is resizable-table-{dataTableId}
+              const elementId = 'resizable-table-' + dataTableId;
+              const widths = JSON.parse(localStorage.getItem(key));
+              Object.entries(widths).forEach(([colId, width]) => {
+                css += `#${elementId}:not(.alternera-layout-table) [data-col-id="${colId}"] { width: ${width}px !important; min-width: ${width}px !important; max-width: ${width}px !important; flex: none !important; } `;
+              });
+            } catch (e) {}
+          }
+        }
+
+        if (css) {
+          style.textContent = css;
+          document.head.appendChild(style);
+        }
+      })();
+    </script>
+  </head>
+  <body class="min-h-screen bg-gray-100 dark:bg-gray-900">
+    {@inner_content}
+    <%!-- After the page, so it is drawn over the page's own dialogs. --%>
+    <.workbench conn={assigns[:conn]} />
+  </body>
+</html>

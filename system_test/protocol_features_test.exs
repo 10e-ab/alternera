@@ -1,6 +1,6 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Load protocol helper
 Code.require_file("system_test/support/protocol_request_helper.ex")
@@ -8,7 +8,7 @@ Code.require_file("system_test/support/protocol_request_helper.ex")
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.ProtocolFeaturesTest do
+defmodule Alternera.SystemTest.ProtocolFeaturesTest do
   @moduledoc """
   Parameterized tests for proxy features across HTTP/1.1 and HTTP/2.
 
@@ -50,18 +50,18 @@ defmodule AlterneraProxy.SystemTest.ProtocolFeaturesTest do
           # Fully qualified: the `alias` below is not in scope yet inside
           # this `use` expression.
           # credo:disable-for-next-line Credo.Check.Design.AliasUsage
-          config.protocol == :h2c and AlterneraProxy.SystemTest.TestIdentity.mode() == :basic
+          config.protocol == :h2c and Alternera.SystemTest.TestIdentity.mode() == :basic
         end
       )
 
   require Logger
   require Ash.Query
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.Settings
-  alias AlterneraProxy.SystemTest.ProtocolRequestHelper
-  alias AlterneraProxy.SystemTest.SystemTestHelper
-  alias AlterneraProxy.SystemTest.TrafficBound
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.Settings
+  alias Alternera.SystemTest.ProtocolRequestHelper
+  alias Alternera.SystemTest.SystemTestHelper
+  alias Alternera.SystemTest.TrafficBound
 
   @moduletag :system_test
   @moduletag :protocol_features
@@ -617,7 +617,7 @@ defmodule AlterneraProxy.SystemTest.ProtocolFeaturesTest do
              "#{ctx.protocol_name}: upstream_protocol (upstream) should be HTTP/1.1, got #{exchange.upstream_protocol}"
 
       # Check for spy result headers
-      spy_executed = find_header(response.headers, "alternera-proxy-test-executed")
+      spy_executed = find_header(response.headers, "alternera-test-executed")
       assert spy_executed == "true",
              "#{ctx.protocol_name}: Spy should add execution header"
 
@@ -658,13 +658,13 @@ defmodule AlterneraProxy.SystemTest.ProtocolFeaturesTest do
       assert response.body == "exact-body",
              "#{ctx.protocol_name}: upstream body should pass through after spy buffering"
 
-      assert find_header(response.headers, "alternera-proxy-test-executed") == "true",
+      assert find_header(response.headers, "alternera-test-executed") == "true",
              "#{ctx.protocol_name}: spy should mark request as executed"
 
-      assert find_header(response.headers, "alternera-proxy-test-result") == "success",
+      assert find_header(response.headers, "alternera-test-result") == "success",
              "#{ctx.protocol_name}: passing body assertion should produce result=success"
 
-      assert find_header(response.headers, "alternera-proxy-test-failure-reason") == nil,
+      assert find_header(response.headers, "alternera-test-failure-reason") == nil,
              "#{ctx.protocol_name}: success path should not emit failure-reason"
 
       cleanup_spy(spy)
@@ -754,13 +754,13 @@ defmodule AlterneraProxy.SystemTest.ProtocolFeaturesTest do
       assert response.body == "actual upstream response",
              "#{ctx.protocol_name}: upstream body still passes through under failing spy"
 
-      assert find_header(response.headers, "alternera-proxy-test-executed") == "true",
+      assert find_header(response.headers, "alternera-test-executed") == "true",
              "#{ctx.protocol_name}: spy should mark request as executed"
 
-      assert find_header(response.headers, "alternera-proxy-test-result") == "failure",
+      assert find_header(response.headers, "alternera-test-result") == "failure",
              "#{ctx.protocol_name}: failing body assertion should produce result=failure"
 
-      assert find_header(response.headers, "alternera-proxy-test-failure-reason") != nil,
+      assert find_header(response.headers, "alternera-test-failure-reason") != nil,
              "#{ctx.protocol_name}: failing path must populate failure-reason"
 
       cleanup_spy(spy)
@@ -795,7 +795,7 @@ defmodule AlterneraProxy.SystemTest.ProtocolFeaturesTest do
   end
 
   defp do_wait_for_test_execution(exchange_id, tenant_id, deadline, interval) do
-    case AlterneraProxy.Testing.TestExecution
+    case Alternera.Testing.TestExecution
          |> Ash.Query.filter(http_exchange_id == ^exchange_id)
          |> Ash.Query.filter(id >= ^TrafficBound.id_floor_for(exchange_id))
          |> Ash.read(authorize?: false, tenant: tenant_id) do
@@ -821,7 +821,7 @@ defmodule AlterneraProxy.SystemTest.ProtocolFeaturesTest do
 
   defp create_pipeline(tenant_id, attrs) do
     {:ok, pipeline} =
-      AlterneraProxy.Pipelines.Pipeline
+      Alternera.Pipelines.Pipeline
       |> Ash.Changeset.for_create(:create, attrs |> SystemTestHelper.with_steps() |> Map.put(:tenant_id, tenant_id))
       |> Ash.create(authorize?: false, tenant: tenant_id)
 
@@ -843,7 +843,7 @@ defmodule AlterneraProxy.SystemTest.ProtocolFeaturesTest do
 
   defp create_mock(tenant_id, attrs) do
     {:ok, mock} =
-      AlterneraProxy.Testing.Test
+      Alternera.Testing.Test
       |> Ash.Changeset.for_create(:create, Map.merge(attrs, %{
         tenant_id: tenant_id,
         type: :mock,
@@ -866,7 +866,7 @@ defmodule AlterneraProxy.SystemTest.ProtocolFeaturesTest do
 
   defp create_spy(tenant_id, attrs) do
     {:ok, spy} =
-      AlterneraProxy.Testing.Test
+      Alternera.Testing.Test
       |> Ash.Changeset.for_create(:create, Map.merge(attrs, %{
         tenant_id: tenant_id,
         type: :spy,
@@ -894,10 +894,10 @@ defmodule AlterneraProxy.SystemTest.ProtocolFeaturesTest do
   @test_name_fragments ~w(http1 h2c mock spy test-)
 
   defp cleanup_test_artifacts(tenant_id) do
-    pipelines = filter_artifacts_by_name(AlterneraProxy.Pipelines.Pipeline, tenant_id, @pipeline_name_fragments)
+    pipelines = filter_artifacts_by_name(Alternera.Pipelines.Pipeline, tenant_id, @pipeline_name_fragments)
     Enum.each(pipelines, &Ash.destroy!(&1, authorize?: false, tenant: tenant_id))
 
-    tests = filter_artifacts_by_name(AlterneraProxy.Testing.Test, tenant_id, @test_name_fragments)
+    tests = filter_artifacts_by_name(Alternera.Testing.Test, tenant_id, @test_name_fragments)
     Enum.each(tests, &Ash.destroy!(&1, authorize?: false, tenant: tenant_id))
 
     if pipelines != [], do: SystemTestHelper.invalidate_pipelines_cache(tenant_id)

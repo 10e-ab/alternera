@@ -1,12 +1,12 @@
-defmodule AlterneraProxy.PluginWasmFramework.RuntimeTest do
+defmodule Alternera.PluginWasmFramework.RuntimeTest do
   @moduledoc """
   `Runtime.Wasmex` over the test guest: the cases every runtime keeps
   (`RuntimeCases`), and what is wasmex's own.
   """
   use ExUnit.Case, async: true
 
-  use AlterneraProxy.PluginWasmFramework.RuntimeCases,
-    runtime: AlterneraProxy.PluginWasmFramework.Runtime.Wasmex
+  use Alternera.PluginWasmFramework.RuntimeCases,
+    runtime: Alternera.PluginWasmFramework.Runtime.Wasmex
 
   test "the worker stops when its caller dies during a host call", %{prepared: prepared} do
     test = self()

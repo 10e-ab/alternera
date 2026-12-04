@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Contract.CleanupStatsTest do
+defmodule Alternera.Contract.CleanupStatsTest do
   @moduledoc """
   Contract test for CleanupStats resource.
 
@@ -10,13 +10,13 @@ defmodule AlterneraProxy.Contract.CleanupStatsTest do
   - Status values are constrained correctly
   """
 
-  use AlterneraProxy.DataCase, async: true
+  use Alternera.DataCase, async: true
 
   require Ash.Query
   import Ash.Expr
 
-  alias AlterneraProxy.Accounts.Tenant
-  alias AlterneraProxy.Monitoring.CleanupStats
+  alias Alternera.Accounts.Tenant
+  alias Alternera.Monitoring.CleanupStats
 
   describe "CleanupStats resource" do
     setup do

@@ -1,6 +1,6 @@
-defmodule AlterneraProxy.SSL.ProxyClientCertStoreTest do
+defmodule Alternera.SSL.ProxyClientCertStoreTest do
   @moduledoc """
-  T006 — store contract for `AlterneraProxy.SSL.ProxyClientCertStore`
+  T006 — store contract for `Alternera.SSL.ProxyClientCertStore`
   (specs/029-secure-forward-proxy/data-model.md §4, research.md R4).
 
   Pinned API:
@@ -34,17 +34,17 @@ defmodule AlterneraProxy.SSL.ProxyClientCertStoreTest do
   Written TDD-first (RED): fails with UndefinedFunctionError /
   ArgumentError until the 029 store + resource land.
   """
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
   import ExUnit.CaptureLog
 
-  alias AlterneraProxy.SSL.ProxyClientCertificate
-  alias AlterneraProxy.SSL.ProxyClientCertStore
-  alias AlterneraProxy.Test.MtlsFixtures
-  alias AlterneraProxy.TestHelpers
+  alias Alternera.SSL.ProxyClientCertificate
+  alias Alternera.SSL.ProxyClientCertStore
+  alias Alternera.Test.MtlsFixtures
+  alias Alternera.TestHelpers
 
-  @store AlterneraProxy.SSL.ProxyClientCertStore
-  @config_key AlterneraProxy.SSL.ProxyClientCertStore
+  @store Alternera.SSL.ProxyClientCertStore
+  @config_key Alternera.SSL.ProxyClientCertStore
   @table :proxy_client_cert_store
 
   # Data-model §4 entry shape — the full denormalized map, nothing extra
@@ -87,12 +87,12 @@ defmodule AlterneraProxy.SSL.ProxyClientCertStoreTest do
       :ets.delete_all_objects(:proxy_client_cert_store)
     end
 
-    prev = Application.get_env(:alternera_proxy, @config_key)
+    prev = Application.get_env(:alternera, @config_key)
 
     on_exit(fn ->
       case prev do
-        nil -> Application.delete_env(:alternera_proxy, @config_key)
-        val -> Application.put_env(:alternera_proxy, @config_key, val)
+        nil -> Application.delete_env(:alternera, @config_key)
+        val -> Application.put_env(:alternera, @config_key, val)
       end
     end)
 
@@ -363,7 +363,7 @@ defmodule AlterneraProxy.SSL.ProxyClientCertStoreTest do
       # Staged through the module's `:loader` seam. The sandbox cannot stand
       # in for it: it hands every process a connection, so the read succeeds
       # and the rescue is never reached.
-      Application.put_env(:alternera_proxy, @config_key,
+      Application.put_env(:alternera, @config_key,
         refresh_interval_ms: :disabled,
         loader: fn -> raise ArgumentError, "simulated purge of a loaded resource" end
       )
@@ -397,7 +397,7 @@ defmodule AlterneraProxy.SSL.ProxyClientCertStoreTest do
       # Periodic tick far beyond this test's lifetime: if the match succeeds
       # after the restart, it came from the BOOT load. ⚠️ This is the file's
       # single allowed GenServer.stop (restart intensity, see moduledoc).
-      Application.put_env(:alternera_proxy, @config_key, refresh_interval_ms: 600_000)
+      Application.put_env(:alternera, @config_key, refresh_interval_ms: 600_000)
 
       old_pid = Process.whereis(@store)
       if old_pid, do: GenServer.stop(old_pid, :shutdown)
@@ -445,7 +445,7 @@ defmodule AlterneraProxy.SSL.ProxyClientCertStoreTest do
       # config/test.exs must pin :disabled — a boot load at app start would
       # run with no sandbox owner and crash / pollute the test DB (the exact
       # constraint documented on ClientIdentityStore).
-      assert Application.get_env(:alternera_proxy, @config_key)[:refresh_interval_ms] ==
+      assert Application.get_env(:alternera, @config_key)[:refresh_interval_ms] ==
                :disabled
 
       # The table itself still exists (init always creates it) — only the

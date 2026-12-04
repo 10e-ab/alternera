@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddSetupPending do
+defmodule Alternera.Repo.Migrations.AddSetupPending do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

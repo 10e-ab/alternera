@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddHeldMemoryMetrics do
+defmodule Alternera.Repo.Migrations.AddHeldMemoryMetrics do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

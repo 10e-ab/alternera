@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddPluginFiles do
+defmodule Alternera.Repo.Migrations.AddPluginFiles do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

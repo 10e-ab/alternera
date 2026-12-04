@@ -1,28 +1,28 @@
-defmodule AlterneraProxy.Integration.ReverseProxySpyOnAnswerTest do
+defmodule Alternera.Integration.ReverseProxySpyOnAnswerTest do
   @moduledoc """
   On the HTTP/1.1 reverse door a spy watches the answer a pipeline gives on
   the request (a Respond step), as it does at the forward door
-  (`test/alternera_proxy/proxy/streaming/spy_on_local_answer_test.exs`): the
-  answer carries the spy's `alternera-proxy-test-*` lines and the spy leaves
+  (`test/alternera/proxy/streaming/spy_on_local_answer_test.exs`): the
+  answer carries the spy's `alternera-test-*` lines and the spy leaves
   a test execution. This door routes by a site in `SiteCache`, so it needs a
   real site and listener.
   """
 
   # async: false — shared-mode sandbox so listener/recorder processes can reach
   # Repo + TrafficRepo.
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
   @moduletag :integration
   @moduletag :use_traffic_repo
   @moduletag timeout: 120_000
 
-  import AlterneraProxy.TestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.Pipelines
-  alias AlterneraProxy.Pipelines.Pipeline
-  alias AlterneraProxy.ReverseProxyTestHelpers, as: RP
-  alias AlterneraProxy.Testing.{Test, TestExecutionBuffer, TestMatcher}
-  alias AlterneraProxy.TrafficRepo
+  alias Alternera.Pipelines
+  alias Alternera.Pipelines.Pipeline
+  alias Alternera.ReverseProxyTestHelpers, as: RP
+  alias Alternera.Testing.{Test, TestExecutionBuffer, TestMatcher}
+  alias Alternera.TrafficRepo
 
   setup do
     tenant =
@@ -48,7 +48,7 @@ defmodule AlterneraProxy.Integration.ReverseProxySpyOnAnswerTest do
     Pipeline
     |> Ash.Changeset.for_create(
       :create,
-      AlterneraProxy.PipelineFactory.to_flow(%{
+      Alternera.PipelineFactory.to_flow(%{
         tenant_id: ctx.tenant.id,
         name: "answers",
         host_pattern: ctx.host,
@@ -96,7 +96,7 @@ defmodule AlterneraProxy.Integration.ReverseProxySpyOnAnswerTest do
 
     request = "GET /watched HTTP/1.1\r\nHost: #{ctx.host}\r\nConnection: close\r\n\r\n"
     assert {:ok, %{status: 201, raw: raw}} = RP.raw_h1_request(ctx.http_port, request)
-    assert raw =~ ~r/alternera-proxy-test-result: success\r\n/i
+    assert raw =~ ~r/alternera-test-result: success\r\n/i
     assert RP.upstream_requests(ctx.upstream) == []
 
     assert_eventually(

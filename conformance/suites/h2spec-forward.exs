@@ -48,7 +48,7 @@
 {:ok, _} = Application.ensure_all_started(:ssl)
 {:ok, _} = Application.ensure_all_started(:req)
 
-alias AlterneraProxy.Conformance.H2specRunner
+alias Alternera.Conformance.H2specRunner
 
 case H2specRunner.opts_from_env(:forward, log: &IO.puts/1) do
   {:ok, opts} ->

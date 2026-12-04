@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.ValidateApiAfterOnAnswerTest do
+defmodule Alternera.Integration.ValidateApiAfterOnAnswerTest do
   @moduledoc """
   A Validate API definition step alone in After, on the answer of an
   Implementation of own steps (a Respond), at both reverse doors. The
@@ -20,7 +20,7 @@ defmodule AlterneraProxy.Integration.ValidateApiAfterOnAnswerTest do
 
   # async: false — shared-mode sandbox so listener/recorder processes can reach
   # Repo + TrafficRepo.
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
   @moduletag :integration
   @moduletag :reverse_proxy
@@ -28,14 +28,14 @@ defmodule AlterneraProxy.Integration.ValidateApiAfterOnAnswerTest do
   @moduletag timeout: 120_000
 
   import Bitwise
-  import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
+  import Alternera.PipelineFactory, only: [insert_pipeline: 1]
 
-  alias AlterneraProxy.Pipelines
-  alias AlterneraProxy.Pipelines.ApiDefinition
-  alias AlterneraProxy.Proxy.Streaming.H2FrameRouter
-  alias AlterneraProxy.Proxy.Streaming.H2HpackCodecPair
-  alias AlterneraProxy.ReverseProxyTestHelpers, as: RP
-  alias AlterneraProxy.TestHelpers
+  alias Alternera.Pipelines
+  alias Alternera.Pipelines.ApiDefinition
+  alias Alternera.Proxy.Streaming.H2FrameRouter
+  alias Alternera.Proxy.Streaming.H2HpackCodecPair
+  alias Alternera.ReverseProxyTestHelpers, as: RP
+  alias Alternera.TestHelpers
 
   @h2_preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
 
@@ -79,7 +79,7 @@ defmodule AlterneraProxy.Integration.ValidateApiAfterOnAnswerTest do
   # The service a Request step calls: a price that fits, as JSON.
   defmodule PriceCall do
     @moduledoc false
-    @behaviour AlterneraProxy.Proxy.ForwardCall
+    @behaviour Alternera.Proxy.ForwardCall
 
     @impl true
     def request(_call, _opts) do
@@ -161,13 +161,13 @@ defmodule AlterneraProxy.Integration.ValidateApiAfterOnAnswerTest do
   # The Implementation is a Request step whose body is the answer's, the
   # request body sent on when there is one (the Store's carrier call).
   defp request_pipeline(ctx, before) do
-    previous = Application.get_env(:alternera_proxy, :forward_call)
-    Application.put_env(:alternera_proxy, :forward_call, PriceCall)
+    previous = Application.get_env(:alternera, :forward_call)
+    Application.put_env(:alternera, :forward_call, PriceCall)
 
     on_exit(fn ->
       if previous,
-        do: Application.put_env(:alternera_proxy, :forward_call, previous),
-        else: Application.delete_env(:alternera_proxy, :forward_call)
+        do: Application.put_env(:alternera, :forward_call, previous),
+        else: Application.delete_env(:alternera, :forward_call)
     end)
 
     user = TestHelpers.create_proxy_user(ctx.tenant, %{pipelines_may_act_as: true})

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Contract.PipelinesApi.MatchTestAndDescribeTest do
+defmodule Alternera.Contract.PipelinesApi.MatchTestAndDescribeTest do
   @moduledoc """
   `POST /api/tenants/:tenant_id/pipelines/match-test` runs a request
   through the tenant's pipelines as the editor's match tester does, and
@@ -6,18 +6,18 @@ defmodule AlterneraProxy.Contract.PipelinesApi.MatchTestAndDescribeTest do
   catalogue and the vocabulary (`Pipelines.Catalogue`). Both are reads any
   member may make.
   """
-  use AlterneraProxyWeb.ConnCase, async: true
+  use AlterneraWeb.ConnCase, async: true
 
-  alias AlterneraProxy.Pipelines.Pipeline
-  alias AlterneraProxy.Pipelines.StepKinds
-  alias AlterneraProxy.TestHelpers
+  alias Alternera.Pipelines.Pipeline
+  alias Alternera.Pipelines.StepKinds
+  alias Alternera.TestHelpers
 
   defp key(tenant, role) do
     user = TestHelpers.create_user()
     TestHelpers.create_membership(user, tenant, Atom.to_string(role))
 
     {:ok, key} =
-      AlterneraProxy.Accounts.ApiKey
+      Alternera.Accounts.ApiKey
       |> Ash.Changeset.for_create(
         :create,
         %{

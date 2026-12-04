@@ -1,7 +1,7 @@
-defmodule AlterneraProxy.PluginWasmFramework.MemoryLimitTest do
+defmodule Alternera.PluginWasmFramework.MemoryLimitTest do
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.PluginWasmFramework.MemoryLimit
+  alias Alternera.PluginWasmFramework.MemoryLimit
 
   @mib 1_048_576
 

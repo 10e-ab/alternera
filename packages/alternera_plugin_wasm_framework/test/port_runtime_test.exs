@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.PluginWasmFramework.PortRuntimeTest do
+defmodule Alternera.PluginWasmFramework.PortRuntimeTest do
   @moduledoc """
   `Runtime.Port` over the test guest: the cases every runtime keeps
   (`RuntimeCases`), and what is the port's own: nested calls on one
@@ -9,17 +9,17 @@ defmodule AlterneraProxy.PluginWasmFramework.PortRuntimeTest do
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.PluginWasmFramework.Runtime.Port.Binary
+  alias Alternera.PluginWasmFramework.Runtime.Port.Binary
 
   if not Binary.available?() do
     @moduletag skip: "the WebAssembly host program is not built: #{elem(Binary.available(), 1)}"
   end
 
-  use AlterneraProxy.PluginWasmFramework.RuntimeCases,
-    runtime: AlterneraProxy.PluginWasmFramework.Runtime.Port
+  use Alternera.PluginWasmFramework.RuntimeCases,
+    runtime: Alternera.PluginWasmFramework.Runtime.Port
 
-  alias AlterneraProxy.PluginWasmFramework.Runtime.Port.Compiler
-  alias AlterneraProxy.PluginWasmFramework.Runtime.Port.Pool
+  alias Alternera.PluginWasmFramework.Runtime.Port.Compiler
+  alias Alternera.PluginWasmFramework.Runtime.Port.Pool
 
   defp os_pid_in_call(prepared) do
     test = self()

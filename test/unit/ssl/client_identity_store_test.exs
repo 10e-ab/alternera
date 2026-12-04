@@ -1,7 +1,7 @@
-defmodule AlterneraProxy.SSL.ClientIdentityStoreTest do
+defmodule Alternera.SSL.ClientIdentityStoreTest do
   @moduledoc """
   T003 — selection + cache contract for
-  `AlterneraProxy.SSL.ClientIdentityStore`
+  `Alternera.SSL.ClientIdentityStore`
   (specs/028-upstream-mtls-client/contracts/identity_selection.md §1, §5).
 
   Pinned API:
@@ -26,20 +26,20 @@ defmodule AlterneraProxy.SSL.ClientIdentityStoreTest do
   # async: false — two tests assert on captured logs, and the test env runs
   # `config :logger, level: :none`, so setup raises the global Logger level
   # (the established pattern, see data_masker_invalid_pattern_test.exs).
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
   import ExUnit.CaptureLog
 
-  alias AlterneraProxy.SSL.ClientIdentityStore
-  alias AlterneraProxy.SSL.UpstreamClientCertificate
-  alias AlterneraProxy.Test.MtlsFixtures
-  alias AlterneraProxy.TestHelpers
+  alias Alternera.SSL.ClientIdentityStore
+  alias Alternera.SSL.UpstreamClientCertificate
+  alias Alternera.Test.MtlsFixtures
+  alias Alternera.TestHelpers
 
   setup do
     # Module-scoped: the primary level is global, so raising it here would
     # unmute every other test and background worker for the duration.
-    Logger.put_module_level(AlterneraProxy.SSL.ClientIdentityStore, :warning)
-    on_exit(fn -> Logger.delete_module_level(AlterneraProxy.SSL.ClientIdentityStore) end)
+    Logger.put_module_level(Alternera.SSL.ClientIdentityStore, :warning)
+    on_exit(fn -> Logger.delete_module_level(Alternera.SSL.ClientIdentityStore) end)
 
     fx = MtlsFixtures.fixtures()
     tenant = TestHelpers.create_tenant()
@@ -295,7 +295,7 @@ defmodule AlterneraProxy.SSL.ClientIdentityStoreTest do
       # Corrupt the encrypted key BEHIND Ash's back, then reload the cache
       # the way the periodic/refresh path would.
       {1, _} =
-        AlterneraProxy.Repo.update_all(
+        Alternera.Repo.update_all(
           from(c in "upstream_client_certificates",
             where: c.id == type(^cert.id, :binary_id),
             update: [set: [key_pem_encrypted: "corrupt-not-a-vault-blob"]]

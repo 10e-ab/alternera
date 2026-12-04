@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.ProxyAuthorizationTest do
+defmodule Alternera.SystemTest.ProxyAuthorizationTest do
   @moduledoc """
   System tests for proxy authorization - verifying tenant isolation via proxy authentication.
 
@@ -31,8 +31,8 @@ defmodule AlterneraProxy.SystemTest.ProxyAuthorizationTest do
   # Subject is IP-based tenant attribution (multi-loopback binds) — ip-auth-only (FR-053)
   @moduletag :requires_ip_auth
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.SystemTestHelper
 
   setup_all do
     # Verify services

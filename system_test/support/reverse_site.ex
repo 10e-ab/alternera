@@ -1,10 +1,10 @@
-defmodule AlterneraProxy.SystemTest.ReverseSite do
+defmodule Alternera.SystemTest.ReverseSite do
   @moduledoc """
   A reverse site for the pipeline system tests' reverse door: the system
   test tenant with reverse proxy enabled, a throwaway self-signed
   certificate and a site whose fixed upstream is the test file's upstream.
 
-  Built on `AlterneraProxy.Conformance.Fixtures`, whose `with_*/N` helpers
+  Built on `Alternera.Conformance.Fixtures`, whose `with_*/N` helpers
   run a function and undo their fixture afterwards. A test file needs the
   site for all of its tests, from `setup_all` to its `on_exit`, so
   `start!/3` runs the nested `with_*` calls in a holder process that parks
@@ -20,7 +20,7 @@ defmodule AlterneraProxy.SystemTest.ReverseSite do
 
   require Logger
 
-  alias AlterneraProxy.Conformance.Fixtures
+  alias Alternera.Conformance.Fixtures
 
   @suite_tag "systest-047"
 

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.TestHelpers do
+defmodule Alternera.TestHelpers do
   @moduledoc """
   Helper functions for creating test resources using Ash.
   """
@@ -22,7 +22,7 @@ defmodule AlterneraProxy.TestHelpers do
   success. `fn -> count() == 1 end` passes at once whatever `count()` is;
   write `fn -> assert count() == 1 end`. A `false` return cannot be treated
   as failure because a passing `refute` returns `false`.
-  `AlterneraProxy.Suite.AssertEventuallyBodiesTest` fails on a body that
+  `Alternera.Suite.AssertEventuallyBodiesTest` fails on a body that
   never asserts.
 
   ## Options
@@ -118,7 +118,7 @@ defmodule AlterneraProxy.TestHelpers do
     attrs = Map.merge(default_attrs, attrs)
 
     # Use Ash.create! directly with the Tenant resource
-    AlterneraProxy.Accounts.Tenant
+    Alternera.Accounts.Tenant
     |> Ash.Changeset.for_create(:create, attrs)
     |> Ash.create!(authorize?: false)
   end
@@ -138,7 +138,7 @@ defmodule AlterneraProxy.TestHelpers do
     attrs = Map.merge(default_attrs, attrs)
 
     # Use Ash.create! directly with the ProxyUser resource
-    AlterneraProxy.Accounts.ProxyUser
+    Alternera.Accounts.ProxyUser
     |> Ash.Changeset.for_create(:create, attrs)
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
@@ -158,7 +158,7 @@ defmodule AlterneraProxy.TestHelpers do
     attrs = Map.merge(default_attrs, attrs)
 
     # Use Ash.create! directly with the ProxyIpAddress resource
-    AlterneraProxy.Accounts.ProxyIpAddress
+    Alternera.Accounts.ProxyIpAddress
     |> Ash.Changeset.for_create(:create, attrs)
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
@@ -192,7 +192,7 @@ defmodule AlterneraProxy.TestHelpers do
   end
 
   defp register_user(attrs) do
-    AlterneraProxy.Accounts.User
+    Alternera.Accounts.User
     |> Ash.Changeset.for_create(:register_with_password, %{
       email: get_attr(attrs, :email),
       password: get_attr(attrs, :password),
@@ -276,7 +276,7 @@ defmodule AlterneraProxy.TestHelpers do
   Valid roles: tenant_admin, test_admin, log_viewer
   """
   def create_membership(user, tenant, role \\ "tenant_admin") do
-    AlterneraProxy.Accounts.UserTenantMembership
+    Alternera.Accounts.UserTenantMembership
     |> Ash.Changeset.for_create(:create, %{
       user_id: user.id,
       tenant_id: tenant.id,
@@ -287,11 +287,11 @@ defmodule AlterneraProxy.TestHelpers do
 
   @doc """
   `user` carrying an API key of `role`, the same shape a real request
-  produces (`AlterneraProxy.Accounts.ApiKey.from_actor/1` reads it off
+  produces (`Alternera.Accounts.ApiKey.from_actor/1` reads it off
   `__metadata__`, and `AshAuthentication.Strategy.ApiKey` hangs it there for
   a request that authenticated with an actual key).
 
-  Since `AlterneraProxy.Accounts.EffectiveRole` — and the policy checks built
+  Since `Alternera.Accounts.EffectiveRole` — and the policy checks built
   on it, `ApiKeyRole`/`ApiKeyInsufficientRole` — judge the LOWER of this
   role and `user`'s CURRENT membership role in whatever tenant the action
   names, `role` here is the key's own claim, not automatically the effective
@@ -305,7 +305,7 @@ defmodule AlterneraProxy.TestHelpers do
   CURRENT membership too, a bare map's `EffectiveRole.fetch/2` call falls
   through to "no id, no role" — every check answers `nil`, refusing
   everything regardless of the role passed in. `user` must be a real
-  `AlterneraProxy.Accounts.User` (`create_user/1`) with a membership
+  `Alternera.Accounts.User` (`create_user/1`) with a membership
   (`create_membership/3`) in the tenant the test cares about.
   """
   def with_api_key(user, role),
@@ -336,7 +336,7 @@ defmodule AlterneraProxy.TestHelpers do
 
     attrs = Map.merge(default_attrs, attrs)
 
-    AlterneraProxy.Accounts.ApiKey
+    Alternera.Accounts.ApiKey
     |> Ash.Changeset.for_create(:create, attrs)
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
@@ -355,7 +355,7 @@ defmodule AlterneraProxy.TestHelpers do
       |> Ash.Changeset.for_update(:update, attrs)
       |> Ash.update!(authorize?: false)
 
-    AlterneraProxy.SettingsCache.update_tenant_settings_sync(updated.id, updated)
+    Alternera.SettingsCache.update_tenant_settings_sync(updated.id, updated)
     updated
   end
 
@@ -391,7 +391,7 @@ defmodule AlterneraProxy.TestHelpers do
   real proxy connections, and releases them on exit.
 
   For tests that exercise codecs, pools and listeners through plain
-  `ExUnit.Case` rather than `AlterneraProxy.DataCase`. Two repos are involved:
+  `ExUnit.Case` rather than `Alternera.DataCase`. Two repos are involved:
 
     * `TrafficRepo` takes the recorder's writes. `ConnectionRecorder` writes
       from unlinked processes spawned deep inside the connection handlers —
@@ -424,7 +424,7 @@ defmodule AlterneraProxy.TestHelpers do
   def checkout_proxy_repos!(opts \\ []) do
     shared? = Keyword.get(opts, :shared, true)
 
-    Enum.each([AlterneraProxy.Repo, AlterneraProxy.TrafficRepo], fn repo ->
+    Enum.each([Alternera.Repo, Alternera.TrafficRepo], fn repo ->
       owner = Sandbox.start_owner!(repo, shared: shared?)
       ExUnit.Callbacks.on_exit(fn -> Sandbox.stop_owner(owner) end)
     end)
@@ -449,7 +449,7 @@ defmodule AlterneraProxy.TestHelpers do
   end
 
   @doc """
-  Turns a `AlterneraProxy.Features` runtime flag (`:probes_enabled`,
+  Turns a `Alternera.Features` runtime flag (`:probes_enabled`,
   `:scenarios_enabled`, `:observatory_enabled`, `:workbench_enabled`) on or
   off for the calling test's process tree, on top of whatever feature
   override it already has.
@@ -459,8 +459,8 @@ defmodule AlterneraProxy.TestHelpers do
   @runtime_flags [:probes_enabled, :scenarios_enabled, :observatory_enabled, :workbench_enabled]
 
   def set_feature_flag(flag, enabled?) when flag in @runtime_flags and is_boolean(enabled?) do
-    features = Map.new(AlterneraProxy.Licensing.configured_features())
-    AlterneraProxy.Licensing.put_test_override(:features, Map.put(features, flag, enabled?))
+    features = Map.new(Alternera.Licensing.configured_features())
+    Alternera.Licensing.put_test_override(:features, Map.put(features, flag, enabled?))
   end
 
   @doc """

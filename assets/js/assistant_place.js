@@ -1,5 +1,5 @@
 // The assistant's place: where in the app the user last was, which a
-// message to the assistant carries (AlterneraProxy.Assistant.PageContext,
+// message to the assistant carries (Alternera.Assistant.PageContext,
 // `place`). It lives in this browser: nothing goes to the server until the
 // message is sent, when the AssistantPlace hook puts it in the form.
 //
@@ -206,7 +206,7 @@ function rootCrumb(target) {
     const text = words(tab);
     if (text) return text;
   }
-  const title = (document.title || "").split(" · Alternera Proxy")[0].trim();
+  const title = (document.title || "").split(" · Alternera")[0].trim();
   return title.length > TEXT_MAX ? `${title.slice(0, TEXT_MAX - 1)}…` : title;
 }
 

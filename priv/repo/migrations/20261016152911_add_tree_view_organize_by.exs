@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddTreeViewOrganizeBy do
+defmodule Alternera.Repo.Migrations.AddTreeViewOrganizeBy do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

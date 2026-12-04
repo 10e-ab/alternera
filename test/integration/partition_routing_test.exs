@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.PartitionRoutingTest do
+defmodule Alternera.Integration.PartitionRoutingTest do
   @moduledoc """
   Integration test for partition insert routing.
 
@@ -12,13 +12,13 @@ defmodule AlterneraProxy.Integration.PartitionRoutingTest do
   # parent table and the sandbox transaction holds it for the rest of the test,
   # blocking every other async test's queries against that table. Not async —
   # see `Partition.Manager.create_tenant_partition/2`.
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
-  alias AlterneraProxy.Accounts.Tenant
-  alias AlterneraProxy.Partition.Manager
-  alias AlterneraProxy.Partition.Naming
-  alias AlterneraProxy.Partition.UUIDv7
-  alias AlterneraProxy.Proxy.HttpExchange
+  alias Alternera.Accounts.Tenant
+  alias Alternera.Partition.Manager
+  alias Alternera.Partition.Naming
+  alias Alternera.Partition.UUIDv7
+  alias Alternera.Proxy.HttpExchange
 
   setup do
     # Create test tenant
@@ -173,7 +173,7 @@ defmodule AlterneraProxy.Integration.PartitionRoutingTest do
   end
 
   defp explain(sql, params) do
-    {:ok, %{rows: [[plan]]}} = AlterneraProxy.Repo.query("EXPLAIN (FORMAT JSON) " <> sql, params)
+    {:ok, %{rows: [[plan]]}} = Alternera.Repo.query("EXPLAIN (FORMAT JSON) " <> sql, params)
     inspect(plan)
   end
 
@@ -198,7 +198,7 @@ defmodule AlterneraProxy.Integration.PartitionRoutingTest do
   defp create_exchange(tenant, opts \\ []) do
     requested_at = Keyword.get(opts, :requested_at, DateTime.utc_now())
 
-    id = AlterneraProxy.UUIDv7TestHelper.uuid7_from_datetime(requested_at)
+    id = Alternera.UUIDv7TestHelper.uuid7_from_datetime(requested_at)
 
     HttpExchange
     |> Ash.Changeset.for_create(:create, %{
@@ -218,7 +218,7 @@ defmodule AlterneraProxy.Integration.PartitionRoutingTest do
     WHERE id = $1
     """
 
-    case AlterneraProxy.Repo.query(query, [Ecto.UUID.dump!(exchange_id)]) do
+    case Alternera.Repo.query(query, [Ecto.UUID.dump!(exchange_id)]) do
       {:ok, %{rows: [[partition]]}} -> partition
       _ -> nil
     end

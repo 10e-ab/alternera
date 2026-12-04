@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Integration.SecureIngressH2cTest do
+defmodule Alternera.Integration.SecureIngressH2cTest do
   @moduledoc """
   HTTP/2 prior-knowledge INSIDE the TLS leg (feature 029, amending
   `contracts/listener_behavior.md` §6's "no HTTP/2 on the proxy leg").
@@ -26,17 +26,17 @@ defmodule AlterneraProxy.Integration.SecureIngressH2cTest do
   (`:scheme` = "http") whose bytes happen to arrive inside TLS.
   """
 
-  use AlterneraProxy.DataCase, async: false
+  use Alternera.DataCase, async: false
 
   import Bitwise
-  import AlterneraProxy.SecureIngressTestHelpers
-  import AlterneraProxy.TestHelpers
+  import Alternera.SecureIngressTestHelpers
+  import Alternera.TestHelpers
 
-  alias AlterneraProxy.Proxy.AuthRateLimiter
-  alias AlterneraProxy.Proxy.Streaming.H2HpackCodecPair
-  alias AlterneraProxy.SSL.ProxyClientCertStore
-  alias AlterneraProxy.Test.MtlsFixtures
-  alias AlterneraProxy.TrafficRepo
+  alias Alternera.Proxy.AuthRateLimiter
+  alias Alternera.Proxy.Streaming.H2HpackCodecPair
+  alias Alternera.SSL.ProxyClientCertStore
+  alias Alternera.Test.MtlsFixtures
+  alias Alternera.TrafficRepo
 
   @moduletag :integration
   @moduletag :secure_ingress

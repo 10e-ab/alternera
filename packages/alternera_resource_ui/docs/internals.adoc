@@ -4,9 +4,9 @@
 `packages/alternera_resource_ui` is the contract between a resource package's
 components and the page that draws them. It depends on the resource SDK,
 `packages/alternera_ui_kit` and Phoenix LiveView, never on the proxy: what it
-needs at run time comes through `AlterneraProxy.Resource.UI.Host`.
-`packages/alternera_ui_kit` (`AlterneraProxy.UIKit`) holds the components
-both UI contracts share, the step editor's (`AlterneraProxy.Plugin.Editor`
+needs at run time comes through `Alternera.Resource.UI.Host`.
+`packages/alternera_ui_kit` (`Alternera.UIKit`) holds the components
+both UI contracts share, the step editor's (`Alternera.Plugin.Editor`
 delegates to it) and this one's: `icon`, `callout`, `badge`, `copy_button`
 and `disclosure`. The proxy's `<.callout>` and `<.alternera_badge>` call
 them, so there is one copy of each look.
@@ -17,9 +17,9 @@ them, so there is one copy of each look.
 The SDK declares the UI: a `ui` section inside `alternera_resource`
 (`screen`, `form`, `cell`, `field`, `panel`, `action` with nested
 `argument`s, `view`, `workbench_item`) and an `alternera_ui` section on the
-domain (`page`, `workbench_item`). `AlterneraProxy.Resource.Info.ui/1` and
+domain (`page`, `workbench_item`). `Alternera.Resource.Info.ui/1` and
 `package_ui/1` read them; a top-level `screen` still reads as the `ui`
-one. Rule 10 of `AlterneraProxy.Resource.Verifiers` (`Verifiers.UI`) runs at
+one. Rule 10 of `Alternera.Resource.Verifiers` (`Verifiers.UI`) runs at
 compile time on what the resource alone shows: cells and fields on public
 attributes, once each; unique ids; an action with exactly one of `run` and
 `handler`, no `argument`s on a `run` action, whose Ash action exists with a
@@ -27,9 +27,9 @@ type that fits its `on` (`:create` or `:action` for `:resource`, `:update`
 or `:destroy` for a record or a selection); `screen` set once.
 
 A declared module compiles after the resource, so the resource cannot see
-it. `use AlterneraProxy.Resource.UI, kind` defines
+it. `use Alternera.Resource.UI, kind` defines
 `__alternera_resource_ui__/0`, `%{kind, version}`, and
-`AlterneraProxy.Resource.UI.Check.problems/1` compares each declared module
+`Alternera.Resource.UI.Check.problems/1` compares each declared module
 with the kind its place needs (`:surface` for a screen, page and Workbench
 item; `:slot` for a cell and a field; `:component` for a form, panel and
 view; `:handler` with `handle_action/4` for a handler), refuses a contract
@@ -40,15 +40,15 @@ contract kit's `resource_ui_contract` asserts there are none.
 [[resource-ui-context]]
 === The context and the host
 
-Every component gets `ctx`, an `AlterneraProxy.Resource.UI.Context`
+Every component gets `ctx`, an `Alternera.Resource.UI.Context`
 (`tenant_id`, `actor`, `package_id`, `resource`, `timezone`, `path`, `key`,
 `can_write?`, `licensed?`, `place`). The host builds it from its session.
 `UI.opts/1` is `[tenant:, actor:]`; `UI.system_opts/1` puts
 `%{system: true}` in the actor's place.
 
-`AlterneraProxy.Resource.UI.Records` calls the configured host
+`Alternera.Resource.UI.Records` calls the configured host
 (`config :alternera_resource_ui, :host`): the proxy's
-`AlterneraProxy.Resources.UIHost` looks the resource up in the registry and
+`Alternera.Resources.UIHost` looks the resource up in the registry and
 calls `Resources.Records` with `%{tenant_id, actor}` taken from the context,
 the simple search through `Resources.Query.simple/4` in the resource's
 default search columns unless `:search_in` names others. The package
@@ -75,7 +75,7 @@ the scoped topic `"resource_ui:<package>:<tenant>:<topic>"`. The host keeps
 a map of topic to the components that asked: the first ask for a topic
 subscribes the LiveView, a repeat only adds the component. `broadcast/3`
 goes through the host to every LiveView subscribed to the topic, the
-proxy's over `AlterneraProxy.PubSub`, so on every node, the test host's
+proxy's over `Alternera.PubSub`, so on every node, the test host's
 within the node through `:pg`. A LiveView gets
 `{:alternera_resource_ui_broadcast, topic, {topic, message}}` and
 `send_update`s each component that subscribed with `message:`. The
@@ -85,7 +85,7 @@ resource, another page or the index; a patch of the same page keeps them.
 [[resource-ui-actions]]
 === Actions
 
-`AlterneraProxy.Resource.UI.Actions` is the one place an action runs.
+`Alternera.Resource.UI.Actions` is the one place an action runs.
 `allowed?/2` lets a `read_only` action through and any other only with
 `can_write?`; `offered?/3` adds the `visible` function, whose raise is
 logged and hides the action. `inputs/2` is a handler's `argument`s, or a
@@ -107,7 +107,7 @@ calls the handler, rescuing and logging a raise. A target the Ash action's
 type does not fit (a create on a record, which only a forged event can
 send) is refused with an error, not raised. Every error is logged.
 
-`AlterneraProxy.Resource.UI.ActionRunner` is the dialog: a LiveComponent
+`Alternera.Resource.UI.ActionRunner` is the dialog: a LiveComponent
 the host mounts once per page with the page's context. A button anywhere
 targets it by `ActionRunner.dom_id(ctx)` (from a hash of `ctx.key`) with
 `phx-click="run"`, `action` and `record` (`UI.record_id/1`, the primary
@@ -165,7 +165,7 @@ do not apply to it.
 [[resource-ui-workbench]]
 === Workbench items
 
-`AlterneraProxyWeb.Workbench.ResourceUiItem` is one Workbench item type,
+`AlterneraWeb.Workbench.ResourceUiItem` is one Workbench item type,
 `"resource-ui"`, for every package. A key is
 `"resource-ui:<tenant id>:<owner>:<item id>"`, the owner a package's id for
 a domain's `workbench_item` or a resource's name for a resource's, with
@@ -216,7 +216,7 @@ none.
 [[resource-ui-kit]]
 === The test kit
 
-`AlterneraProxy.Resource.UI.Test.start!/0` configures and starts
+`Alternera.Resource.UI.Test.start!/0` configures and starts
 `UI.Test.Endpoint`. `live_ui/3`, a macro so that `live_isolated` finds the
 test's `@endpoint`, mounts `UI.Test.Harness`, a LiveView that plays the
 host: the component as `subject`, an `ActionRunner` when the context has a

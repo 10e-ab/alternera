@@ -64,12 +64,12 @@ end
 # If you use `mix release`, you need to explicitly enable the server
 # by passing the PHX_SERVER=true when you start it:
 #
-#     PHX_SERVER=true bin/alternera_proxy start
+#     PHX_SERVER=true bin/alternera_server start
 #
 # Alternatively, you can use `mix phx.gen.release` to generate a `bin/server`
 # script that automatically sets the env var above.
 if System.get_env("PHX_SERVER") do
-  config :alternera_proxy, AlterneraProxyWeb.Endpoint, server: true
+  config :alternera, AlterneraWeb.Endpoint, server: true
 end
 
 # Cloak encryption vault configuration
@@ -78,7 +78,7 @@ end
 #
 # The key MUST be stable across restarts: values encrypted under a previous key
 # cannot be decrypted (Cloak surfaces this as the atom :error — see
-# AlterneraProxy.Vault.safe_decrypt/1). Only dev/test fall back to a FIXED,
+# Alternera.Vault.safe_decrypt/1). Only dev/test fall back to a FIXED,
 # world-readable key (fine there: it only guards local dev data, and a per-boot
 # random key would brick every stored secret on every restart). Every other env
 # — prod and anything else — refuses to boot without CLOAK_KEY, so a new or
@@ -182,13 +182,13 @@ vault_ciphers =
       []
     end
 
-config :alternera_proxy, AlterneraProxy.Vault, ciphers: vault_ciphers
+config :alternera, Alternera.Vault, ciphers: vault_ciphers
 
 # Bearer token for the /health monitoring endpoint. When unset, /health
 # rejects every request (fail closed) — dev/test set a fixed token in
 # dev.exs/test.exs.
 if health_token = System.get_env("HEALTH_CHECK_TOKEN") do
-  config :alternera_proxy, :health_check_token, health_token
+  config :alternera, :health_check_token, health_token
 end
 
 # Storage path configuration from environment variables
@@ -196,52 +196,52 @@ end
 storage_paths = [
   ssl_certs_dir:
     System.get_env("SSL_CERTS_DIR") ||
-      Application.get_env(:alternera_proxy, :storage_paths)[:ssl_certs_dir],
+      Application.get_env(:alternera, :storage_paths)[:ssl_certs_dir],
   ca_cert_file:
     System.get_env("CA_CERT_FILE") ||
-      Application.get_env(:alternera_proxy, :storage_paths)[:ca_cert_file],
+      Application.get_env(:alternera, :storage_paths)[:ca_cert_file],
   body_storage_dir:
     System.get_env("BODY_STORAGE_DIR") ||
-      Application.get_env(:alternera_proxy, :storage_paths)[:body_storage_dir],
+      Application.get_env(:alternera, :storage_paths)[:body_storage_dir],
   mcp_export_dir:
     System.get_env("MCP_EXPORT_DIR") ||
-      Application.get_env(:alternera_proxy, :storage_paths)[:mcp_export_dir],
+      Application.get_env(:alternera, :storage_paths)[:mcp_export_dir],
   assistant_dir:
     System.get_env("ASSISTANT_DIR") ||
-      Application.get_env(:alternera_proxy, :storage_paths)[:assistant_dir]
+      Application.get_env(:alternera, :storage_paths)[:assistant_dir]
 ]
 
-config :alternera_proxy, storage_paths: storage_paths
+config :alternera, storage_paths: storage_paths
 
 # PROXY protocol configuration
 # Set PROXY_PROTOCOL_ENABLED=true to enable PROXY protocol v1 header parsing
 # This is typically needed when running behind a load balancer like Fly.io's proxy
-config :alternera_proxy,
+config :alternera,
   proxy_protocol_enabled: System.get_env("PROXY_PROTOCOL_ENABLED") == "true"
 
 # The web port's equivalent: addresses or CIDR blocks (comma-separated) of the
 # HTTP-terminating proxies in front of the Phoenix endpoint, e.g.
 # WEB_TRUSTED_PROXIES=10.0.0.0/8,192.168.1.5. Only a request whose socket peer
 # matches has its client address read from X-Forwarded-For
-# (AlterneraProxyWeb.Plugs.ClientIp); unset — the default — leaves
+# (AlterneraWeb.Plugs.ClientIp); unset — the default — leaves
 # conn.remote_ip as the peer address for everyone, which is what an endpoint
 # with nothing in front of it wants. The raw string is parsed (and a malformed
-# entry raised on) by AlterneraProxy.Application at boot: a release's config
+# entry raised on) by Alternera.Application at boot: a release's config
 # provider runs before the application's own modules are loadable, so it
 # cannot happen here.
-config :alternera_proxy, web_trusted_proxies: System.get_env("WEB_TRUSTED_PROXIES")
+config :alternera, web_trusted_proxies: System.get_env("WEB_TRUSTED_PROXIES")
 
-# ALTERNERA_PROXY_PRO=true makes this the licensable edition: the licence-key
+# ALTERNERA_PRO=true makes this the licensable edition: the licence-key
 # form, the admin panel's License tab and the gated parts of the user guide
 # are shown, and a key entered in the web UI (first-run setup, the tenant
 # page's Configuration tab or the License tab) and stored in the database is
-# what turns features on; `AlterneraProxy.Licensing.Loader` verifies it after
+# what turns features on; `Alternera.Licensing.Loader` verifies it after
 # the Repo starts. The variable licenses nothing by itself. Unset, or any
 # other value, is the Free edition: no key form, the gated sections of the
 # guide hidden, and a stored key ignored. No environment variable carries a
 # key, and the `:pro` flag (licensed without a key) is dev/test only.
-if env = System.get_env("ALTERNERA_PROXY_PRO") do
-  config :alternera_proxy, pro_edition: env == "true"
+if env = System.get_env("ALTERNERA_PRO") do
+  config :alternera, pro_edition: env == "true"
 end
 
 # SSRF connect allowlist — hosts exempt from the loopback/private-address block
@@ -254,39 +254,39 @@ end
 # build, e.g. on a staging/test host:
 # SSRF_CONNECT_ALLOWLIST=localhost@both,127.0.0.1@both
 # With the :multi_user licensing gate on, Admin → Allowed addresses adds hosts
-# of its own (`AlterneraProxy.SsrfAllowlist`); they apply without a restart and can
+# of its own (`Alternera.SsrfAllowlist`); they apply without a restart and can
 # only add to this list, never remove from it.
 if env = System.get_env("SSRF_CONNECT_ALLOWLIST") do
   allowlist = env |> String.split(",", trim: true) |> Enum.map(&String.trim/1)
-  config :alternera_proxy, ssrf_connect_allowlist: allowlist
+  config :alternera, ssrf_connect_allowlist: allowlist
 end
 
 # Operator dashboards (LiveDashboard, Oban Web). Routes require an
 # is_super_admin user on any tier; these flags are runtime kill switches
 # (404 when off). Defaults: on in dev (dev.exs), off elsewhere (config.exs).
 if env = System.get_env("LIVE_DASHBOARD_ENABLED") do
-  config :alternera_proxy, live_dashboard_enabled: env == "true"
+  config :alternera, live_dashboard_enabled: env == "true"
 end
 
 if env = System.get_env("OBAN_DASHBOARD_ENABLED") do
-  config :alternera_proxy, oban_dashboard_enabled: env == "true"
+  config :alternera, oban_dashboard_enabled: env == "true"
 end
 
 # HTTP exchange recording through the ExchangeBuffer (on by default). Setting
 # this to false makes HttpExchangeRecorder insert each exchange inline instead
 # — a kill switch for the buffer that needs no rebuild.
 if env = System.get_env("EXCHANGE_BUFFER_ENABLED") do
-  config :alternera_proxy, exchange_buffer_enabled: env == "true"
+  config :alternera, exchange_buffer_enabled: env == "true"
 end
 
 # Pipeline executions through Pipelines.ExecutionBuffer (on by default);
 # false writes each exchange's executions from a task of their own.
 if env = System.get_env("PIPELINE_EXECUTION_BUFFER_ENABLED") do
-  config :alternera_proxy, pipeline_execution_buffer_enabled: env == "true"
+  config :alternera, pipeline_execution_buffer_enabled: env == "true"
 end
 
 # The WebAssembly module plugin's guards on uploads (defaults in
-# AlterneraProxy.Plugins.WasmModule.upload_settings/0): uploads on, 8 MiB a
+# Alternera.Plugins.WasmModule.upload_settings/0): uploads on, 8 MiB a
 # module, 10 new modules a tenant compiles a minute on a node, 256 MiB of a
 # tenant's stored modules. The framework keeps up to 256 MiB of compiled
 # uploaded modules per node (UploadedModules). Not applied under test.
@@ -349,7 +349,7 @@ end
 # config/test.exs keeps it off and a dev-server shell's value must not leak in.
 if config_env() != :test do
   if env = System.get_env("SIGN_IN_THROTTLE_ENABLED") do
-    config :alternera_proxy, :sign_in_throttle, enabled: env != "false"
+    config :alternera, :sign_in_throttle, enabled: env != "false"
   end
 end
 
@@ -374,14 +374,14 @@ feature_overrides =
   |> Map.new()
 
 if feature_overrides != %{} do
-  existing = Application.get_env(:alternera_proxy, :features, %{})
-  config :alternera_proxy, features: Map.merge(existing, feature_overrides)
+  existing = Application.get_env(:alternera, :features, %{})
+  config :alternera, features: Map.merge(existing, feature_overrides)
 end
 
 # Test mode exposes test API endpoints (/api/test/*)
 # Override compile-time default at runtime via environment variable
 if env = System.get_env("TEST_MODE_ENABLED") do
-  config :alternera_proxy, test_mode_enabled: env == "true"
+  config :alternera, test_mode_enabled: env == "true"
 end
 
 # Observatory runner bundle root (027). In a release the Dockerfile bakes the
@@ -391,7 +391,7 @@ end
 if runner_root =
      System.get_env("OBSERVATORY_RUNNER_ROOT") ||
        (System.get_env("RELEASE_NAME") && "/app/runner") do
-  config :alternera_proxy, observatory_runner_root: runner_root
+  config :alternera, observatory_runner_root: runner_root
 end
 
 # Oban cron schedule. Lives here (not config.exs) so entries can be overridden
@@ -443,52 +443,52 @@ if config_env() != :test do
         end
     end
 
-  config :alternera_proxy, Oban,
+  config :alternera, Oban,
     plugins: [
       {Oban.Plugins.Cron,
        crontab: [
          # Run data cleanup every hour (websocket, pipeline executions, etc. - NOT http_exchanges)
-         {"0 * * * *", AlterneraProxy.Workers.DataCleanupWorker},
+         {"0 * * * *", Alternera.Workers.DataCleanupWorker},
          # Run partition maintenance every 3 hours (creates future partitions, moves misrouted rows)
-         {"0 */3 * * *", AlterneraProxy.Workers.PartitionMaintenanceWorker},
+         {"0 */3 * * *", Alternera.Workers.PartitionMaintenanceWorker},
          # Run partition cleanup every 3 hours (drops expired partitions based on http_exchanges_retention)
-         {"0 */3 * * *", AlterneraProxy.Workers.PartitionCleanupWorker},
-         {test_staleness_cron, AlterneraProxy.Workers.TestStalenessChecker},
-         {recipe_staleness_cron, AlterneraProxy.Workers.RecipeStalenessChecker},
+         {"0 */3 * * *", Alternera.Workers.PartitionCleanupWorker},
+         {test_staleness_cron, Alternera.Workers.TestStalenessChecker},
+         {recipe_staleness_cron, Alternera.Workers.RecipeStalenessChecker},
          # Check for scheduled probe tests every minute
-         {"* * * * *", AlterneraProxy.Workers.ProbeScheduler},
+         {"* * * * *", Alternera.Workers.ProbeScheduler},
          # Check for scheduled scenarios every minute
-         {"* * * * *", AlterneraProxy.Workers.ScenarioScheduler},
+         {"* * * * *", Alternera.Workers.ScenarioScheduler},
          # Check for scheduled pipeline tests every minute (spec 067)
-         {"* * * * *", AlterneraProxy.Workers.PipelineTestScheduler},
+         {"* * * * *", Alternera.Workers.PipelineTestScheduler},
          # Check certificate expiry every 4 hours
-         {"0 */4 * * *", AlterneraProxy.Workers.CertificateExpiryChecker},
+         {"0 */4 * * *", Alternera.Workers.CertificateExpiryChecker},
          # Warn before an API key expires (30/7-day thresholds). An expired key
          # fails closed with a bare 401 — see the worker moduledoc.
-         {"0 */4 * * *", AlterneraProxy.Workers.ApiKeyExpiryChecker},
+         {"0 */4 * * *", Alternera.Workers.ApiKeyExpiryChecker},
          # Licence key standing (expiring / grace / expired / rejected) as one
          # installation-wide notification; resolves itself when the key is fine.
-         {"0 */4 * * *", AlterneraProxy.Workers.LicenseExpiryChecker},
+         {"0 */4 * * *", Alternera.Workers.LicenseExpiryChecker},
          # Mozilla's root list against the managed trust list, on the interval
          # the operator picked (off by default, licensed); a no-op otherwise.
-         {"23 3 * * *", AlterneraProxy.Workers.TrustedRootsUpdateChecker},
+         {"23 3 * * *", Alternera.Workers.TrustedRootsUpdateChecker},
          # Close connection/session rows owned by dead instances every minute
          # (multi-instance orphan cleanup; no-op on a single-instance deploy)
-         {"* * * * *", AlterneraProxy.Workers.OrphanSweepWorker},
+         {"* * * * *", Alternera.Workers.OrphanSweepWorker},
          # Passthrough stats hourly/daily rollups + 30-day cleanup (runs once
          # cluster-wide; replaced the per-node PassthroughStatsAggregator)
-         {"0 * * * *", AlterneraProxy.Workers.PassthroughStatsWorker},
+         {"0 * * * *", Alternera.Workers.PassthroughStatsWorker},
          # Observatory scheduling (027): test schedules live in the DB and are
          # evaluated by the minutely ScheduleWorker tick; the workers no-op
          # when the :observatory_enabled feature flag is off.
-         {"* * * * *", AlterneraProxy.Observatory.ScheduleWorker},
-         {"*/5 * * * *", AlterneraProxy.Observatory.StuckRunCleanupWorker},
+         {"* * * * *", Alternera.Observatory.ScheduleWorker},
+         {"*/5 * * * *", Alternera.Observatory.StuckRunCleanupWorker},
          # Run the node's own health check and raise operator notifications for
          # whatever is down or degraded — /health only reports when asked.
-         {"*/5 * * * *", AlterneraProxy.Workers.HealthCheckWorker},
+         {"*/5 * * * *", Alternera.Workers.HealthCheckWorker},
          # Remove resource-package records whose tenant is gone (spec 069): the
          # resource repo may be another database, so no FK cascades them.
-         {"41 2 * * *", AlterneraProxy.Resources.TenantSweeper}
+         {"41 2 * * *", Alternera.Resources.TenantSweeper}
        ]}
     ]
 end
@@ -499,14 +499,14 @@ end
 #
 # Environment variables:
 # ALTERNERA_PROXY_PORT: The port the proxy listens on
-# ALTERNERA_PROXY_ACCEPT_WORKERS: Number of concurrent accept workers
-# ALTERNERA_PROXY_MAX_PENDING_HANDSHAKES: Max concurrent connections in handshake phase
-# ALTERNERA_PROXY_MAX_TOTAL_CONNECTIONS: Max total connections across all tenants
-# ALTERNERA_PROXY_SHUTDOWN_DRAIN_SECONDS: How long graceful shutdown waits for
+# ALTERNERA_ACCEPT_WORKERS: Number of concurrent accept workers
+# ALTERNERA_MAX_PENDING_HANDSHAKES: Max concurrent connections in handshake phase
+# ALTERNERA_MAX_TOTAL_CONNECTIONS: Max total connections across all tenants
+# ALTERNERA_SHUTDOWN_DRAIN_SECONDS: How long graceful shutdown waits for
 #   in-flight connections to finish before force-killing them. MUST be less than
 #   the container orchestrator's graceful-stop window (Docker stopGracePeriod,
 #   Kubernetes terminationGracePeriodSeconds) minus 5 seconds.
-# ALTERNERA_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS: How long SIGTERM holds BEFORE the
+# ALTERNERA_SHUTDOWN_DRAIN_HOLD_SECONDS: How long SIGTERM holds BEFORE the
 #   supervision tree comes down, with the node marked draining and Phoenix still
 #   serving, so a load balancer polling GET /up sees the 503 and stops sending
 #   new connections. Runs before the drain above, so the orchestrator's
@@ -515,44 +515,44 @@ end
 proxy_overrides =
   [
     if(val = env_int.("ALTERNERA_PROXY_PORT"), do: {:port, val}),
-    if(val = env_int.("ALTERNERA_PROXY_ACCEPT_WORKERS"),
+    if(val = env_int.("ALTERNERA_ACCEPT_WORKERS"),
       do: {:accept_workers, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_MAX_PENDING_HANDSHAKES"),
+    if(val = env_int.("ALTERNERA_MAX_PENDING_HANDSHAKES"),
       do: {:max_pending_handshakes, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_MAX_TOTAL_CONNECTIONS"),
+    if(val = env_int.("ALTERNERA_MAX_TOTAL_CONNECTIONS"),
       do: {:max_total_connections, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_SHUTDOWN_DRAIN_SECONDS"),
+    if(val = env_int.("ALTERNERA_SHUTDOWN_DRAIN_SECONDS"),
       do: {:shutdown_drain_seconds, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS"),
+    if(val = env_int.("ALTERNERA_SHUTDOWN_DRAIN_HOLD_SECONDS"),
       do: {:shutdown_drain_hold_seconds, val}
     ),
     # Security hardening settings
-    if(val = env_int.("ALTERNERA_PROXY_MAX_CONNECTIONS_PER_IP"),
+    if(val = env_int.("ALTERNERA_MAX_CONNECTIONS_PER_IP"),
       do: {:max_connections_per_ip, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_MAX_HEADER_COUNT"),
+    if(val = env_int.("ALTERNERA_MAX_HEADER_COUNT"),
       do: {:max_header_count, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_MAX_HEADER_SIZE_BYTES"),
+    if(val = env_int.("ALTERNERA_MAX_HEADER_SIZE_BYTES"),
       do: {:max_header_size_bytes, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_FAILED_AUTH_MAX_ATTEMPTS"),
+    if(val = env_int.("ALTERNERA_FAILED_AUTH_MAX_ATTEMPTS"),
       do: {:failed_auth_max_attempts, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_FAILED_AUTH_BLOCK_DURATION_MS"),
+    if(val = env_int.("ALTERNERA_FAILED_AUTH_BLOCK_DURATION_MS"),
       do: {:failed_auth_block_duration_ms, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_FAILED_AUTH_CLEANUP_INTERVAL_MS"),
+    if(val = env_int.("ALTERNERA_FAILED_AUTH_CLEANUP_INTERVAL_MS"),
       do: {:failed_auth_cleanup_interval_ms, val}
     )
   ]
   |> Enum.reject(&is_nil/1)
 
-if proxy_overrides != [], do: config(:alternera_proxy, :proxy, proxy_overrides)
+if proxy_overrides != [], do: config(:alternera, :proxy, proxy_overrides)
 
 # Reverse-proxy ingress overrides (feature 026).
 # Defaults live in config.exs under :reverse_proxy; only explicitly set env
@@ -588,7 +588,7 @@ reverse_proxy_overrides =
   |> Enum.reject(&is_nil/1)
 
 if reverse_proxy_overrides != [],
-  do: config(:alternera_proxy, :reverse_proxy, reverse_proxy_overrides)
+  do: config(:alternera, :reverse_proxy, reverse_proxy_overrides)
 
 # Secure forward-proxy ingress overrides (feature 029).
 # Defaults live in config.exs under :secure_ingress; only explicitly set env
@@ -638,94 +638,94 @@ secure_ingress_overrides =
   |> Enum.reject(&is_nil/1)
 
 if secure_ingress_overrides != [],
-  do: config(:alternera_proxy, :secure_ingress, secure_ingress_overrides)
+  do: config(:alternera, :secure_ingress, secure_ingress_overrides)
 
 # Inbound timeouts (client -> proxy) in milliseconds
 # Only set when environment variables are explicitly provided.
 #
 # Environment variables:
-# ALTERNERA_PROXY_INBOUND_INITIAL_REQUEST_TIMEOUT_MS: Wait for client to send first bytes
-# ALTERNERA_PROXY_INBOUND_HEADERS_TIMEOUT_MS: Wait for client to send all headers
-# ALTERNERA_PROXY_INBOUND_BODY_TIMEOUT_MS: Wait for client to send full body
-# ALTERNERA_PROXY_INBOUND_TUNNEL_IDLE_TIMEOUT_MS: CONNECT tunnel idle timeout
-# ALTERNERA_PROXY_INBOUND_HTTP2_MAX_CONCURRENT_STREAMS: HTTP/2 max concurrent streams
-# ALTERNERA_PROXY_INBOUND_BODY_MIN_RATE_BYTES_PER_SEC: Request-body rate floor (0 disables)
+# ALTERNERA_INBOUND_INITIAL_REQUEST_TIMEOUT_MS: Wait for client to send first bytes
+# ALTERNERA_INBOUND_HEADERS_TIMEOUT_MS: Wait for client to send all headers
+# ALTERNERA_INBOUND_BODY_TIMEOUT_MS: Wait for client to send full body
+# ALTERNERA_INBOUND_TUNNEL_IDLE_TIMEOUT_MS: CONNECT tunnel idle timeout
+# ALTERNERA_INBOUND_HTTP2_MAX_CONCURRENT_STREAMS: HTTP/2 max concurrent streams
+# ALTERNERA_INBOUND_BODY_MIN_RATE_BYTES_PER_SEC: Request-body rate floor (0 disables)
 inbound_overrides =
   [
-    if(val = env_int.("ALTERNERA_PROXY_INBOUND_INITIAL_REQUEST_TIMEOUT_MS"),
+    if(val = env_int.("ALTERNERA_INBOUND_INITIAL_REQUEST_TIMEOUT_MS"),
       do: {:initial_request_timeout_ms, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_INBOUND_HEADERS_TIMEOUT_MS"),
+    if(val = env_int.("ALTERNERA_INBOUND_HEADERS_TIMEOUT_MS"),
       do: {:headers_timeout_ms, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_INBOUND_BODY_TIMEOUT_MS"),
+    if(val = env_int.("ALTERNERA_INBOUND_BODY_TIMEOUT_MS"),
       do: {:body_timeout_ms, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_INBOUND_SEND_TIMEOUT_MS"),
+    if(val = env_int.("ALTERNERA_INBOUND_SEND_TIMEOUT_MS"),
       do: {:send_timeout_ms, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_INBOUND_TUNNEL_IDLE_TIMEOUT_MS"),
+    if(val = env_int.("ALTERNERA_INBOUND_TUNNEL_IDLE_TIMEOUT_MS"),
       do: {:tunnel_idle_timeout_ms, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_INBOUND_HTTP2_MAX_CONCURRENT_STREAMS"),
+    if(val = env_int.("ALTERNERA_INBOUND_HTTP2_MAX_CONCURRENT_STREAMS"),
       do: {:http2_max_concurrent_streams, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_INBOUND_HTTP2_INITIAL_MAX_CONCURRENT_STREAMS"),
+    if(val = env_int.("ALTERNERA_INBOUND_HTTP2_INITIAL_MAX_CONCURRENT_STREAMS"),
       do: {:http2_initial_max_concurrent_streams, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_INBOUND_BODY_MIN_RATE_BYTES_PER_SEC"),
+    if(val = env_int.("ALTERNERA_INBOUND_BODY_MIN_RATE_BYTES_PER_SEC"),
       do: {:body_min_rate_bytes_per_sec, val}
     )
   ]
   |> Enum.reject(&is_nil/1)
 
-if inbound_overrides != [], do: config(:alternera_proxy, :inbound, inbound_overrides)
+if inbound_overrides != [], do: config(:alternera, :inbound, inbound_overrides)
 
 # Outbound settings (proxy -> upstream/backend servers)
 # Only set when environment variables are explicitly provided.
 #
 # Environment variables:
-# ALTERNERA_PROXY_OUTBOUND_HTTP1_POOL_TIMEOUT_MS: Timeout to acquire connection from pool
-# ALTERNERA_PROXY_OUTBOUND_HTTP1_IDLE_TIMEOUT_MS: HTTP/1.1 idle connection timeout
-# ALTERNERA_PROXY_OUTBOUND_HTTP2_MAX_CONCURRENT_STREAMS_FALLBACK: Fallback if server doesn't advertise
-# ALTERNERA_PROXY_OUTBOUND_HTTP2_MAX_CONNECTIONS_PER_HOST: Max HTTP/2 connections per host
-# ALTERNERA_PROXY_OUTBOUND_HTTP2_BUSY_THRESHOLD: Threshold (0.0-1.0) for busy connection
-# ALTERNERA_PROXY_OUTBOUND_HTTP2_IDLE_TIMEOUT_MS: Idle close for an upstream HTTP/2 connection
-# ALTERNERA_PROXY_OUTBOUND_RESPONSE_TIMEOUT_MS: Wait for upstream server to respond
+# ALTERNERA_OUTBOUND_HTTP1_POOL_TIMEOUT_MS: Timeout to acquire connection from pool
+# ALTERNERA_OUTBOUND_HTTP1_IDLE_TIMEOUT_MS: HTTP/1.1 idle connection timeout
+# ALTERNERA_OUTBOUND_HTTP2_MAX_CONCURRENT_STREAMS_FALLBACK: Fallback if server doesn't advertise
+# ALTERNERA_OUTBOUND_HTTP2_MAX_CONNECTIONS_PER_HOST: Max HTTP/2 connections per host
+# ALTERNERA_OUTBOUND_HTTP2_BUSY_THRESHOLD: Threshold (0.0-1.0) for busy connection
+# ALTERNERA_OUTBOUND_HTTP2_IDLE_TIMEOUT_MS: Idle close for an upstream HTTP/2 connection
+# ALTERNERA_OUTBOUND_RESPONSE_TIMEOUT_MS: Wait for upstream server to respond
 outbound_overrides =
   [
     # The least a tenant's own `http1_pool_timeout_ms` may be: this value is
     # the checkout wait of every tenant that sets none.
-    if(val = env_int_min.("ALTERNERA_PROXY_OUTBOUND_HTTP1_POOL_TIMEOUT_MS", 100),
+    if(val = env_int_min.("ALTERNERA_OUTBOUND_HTTP1_POOL_TIMEOUT_MS", 100),
       do: {:http1_pool_timeout_ms, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_OUTBOUND_HTTP1_IDLE_TIMEOUT_MS"),
+    if(val = env_int.("ALTERNERA_OUTBOUND_HTTP1_IDLE_TIMEOUT_MS"),
       do: {:http1_idle_timeout_ms, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_OUTBOUND_HTTP2_MAX_CONCURRENT_STREAMS_FALLBACK"),
+    if(val = env_int.("ALTERNERA_OUTBOUND_HTTP2_MAX_CONCURRENT_STREAMS_FALLBACK"),
       do: {:http2_max_concurrent_streams_fallback, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_OUTBOUND_HTTP2_MAX_CONNECTIONS_PER_HOST"),
+    if(val = env_int.("ALTERNERA_OUTBOUND_HTTP2_MAX_CONNECTIONS_PER_HOST"),
       do: {:http2_max_connections_per_host, val}
     ),
-    if(val = env_float.("ALTERNERA_PROXY_OUTBOUND_HTTP2_BUSY_THRESHOLD"),
+    if(val = env_float.("ALTERNERA_OUTBOUND_HTTP2_BUSY_THRESHOLD"),
       do: {:http2_busy_threshold, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_OUTBOUND_HTTP2_IDLE_TIMEOUT_MS"),
+    if(val = env_int.("ALTERNERA_OUTBOUND_HTTP2_IDLE_TIMEOUT_MS"),
       do: {:http2_idle_timeout_ms, val}
     ),
     # Support both old and new env var names for backward compatibility.
     # env_int returns nil when unset, so || chains to the fallback var.
     if(
       val =
-        env_int.("ALTERNERA_PROXY_OUTBOUND_READ_TIMEOUT_MS") ||
-          env_int.("ALTERNERA_PROXY_OUTBOUND_RESPONSE_TIMEOUT_MS"),
+        env_int.("ALTERNERA_OUTBOUND_READ_TIMEOUT_MS") ||
+          env_int.("ALTERNERA_OUTBOUND_RESPONSE_TIMEOUT_MS"),
       do: {:read_timeout_ms, val}
     )
   ]
   |> Enum.reject(&is_nil/1)
 
-if outbound_overrides != [], do: config(:alternera_proxy, :outbound, outbound_overrides)
+if outbound_overrides != [], do: config(:alternera, :outbound, outbound_overrides)
 
 # Body storage thresholds
 # Override the default inline/max body size limits
@@ -737,68 +737,68 @@ if outbound_overrides != [], do: config(:alternera_proxy, :outbound, outbound_ov
 # because their keys live in :proxy_defaults and aren't read via proxy_setting/2.
 body_storage_overrides =
   [
-    if(val = env_int.("ALTERNERA_PROXY_BODY_INLINE_THRESHOLD_BYTES"),
+    if(val = env_int.("ALTERNERA_BODY_INLINE_THRESHOLD_BYTES"),
       do: {:body_inline_threshold_bytes, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_BODY_MAX_SIZE_BYTES"),
+    if(val = env_int.("ALTERNERA_BODY_MAX_SIZE_BYTES"),
       do: {:body_max_size_bytes, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_WEBSOCKET_MAX_BODY_SIZE_BYTES"),
+    if(val = env_int.("ALTERNERA_WEBSOCKET_MAX_BODY_SIZE_BYTES"),
       do: {:websocket_max_body_size_bytes, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_WEBSOCKET_MAX_IN_MEMORY_SESSIONS"),
+    if(val = env_int.("ALTERNERA_WEBSOCKET_MAX_IN_MEMORY_SESSIONS"),
       do: {:websocket_max_in_memory_sessions, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_HELD_MEMORY_BUDGET_BYTES"),
+    if(val = env_int.("ALTERNERA_HELD_MEMORY_BUDGET_BYTES"),
       do: {:held_memory_budget_bytes, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_HELD_MEMORY_CLAIM_WAIT_MS"),
+    if(val = env_int.("ALTERNERA_HELD_MEMORY_CLAIM_WAIT_MS"),
       do: {:held_memory_claim_wait_ms, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_HELD_MEMORY_CLAIM_QUEUE_MAX"),
+    if(val = env_int.("ALTERNERA_HELD_MEMORY_CLAIM_QUEUE_MAX"),
       do: {:held_memory_claim_queue_max, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_HELD_BODY_MAX_BYTES"),
+    if(val = env_int.("ALTERNERA_HELD_BODY_MAX_BYTES"),
       do: {:held_body_max_bytes, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_HELD_DISK_BUDGET_BYTES"),
+    if(val = env_int.("ALTERNERA_HELD_DISK_BUDGET_BYTES"),
       do: {:held_disk_budget_bytes, val}
     )
   ]
   |> Enum.reject(&is_nil/1)
 
 if body_storage_overrides != [] do
-  existing = Application.get_env(:alternera_proxy, :proxy_defaults, [])
-  config :alternera_proxy, :proxy_defaults, Keyword.merge(existing, body_storage_overrides)
+  existing = Application.get_env(:alternera, :proxy_defaults, [])
+  config :alternera, :proxy_defaults, Keyword.merge(existing, body_storage_overrides)
 end
 
 # Cache TTL overrides
 cache_ttl_overrides =
   [
-    if(val = env_int.("ALTERNERA_PROXY_AUTH_CACHE_TTL_MS"),
+    if(val = env_int.("ALTERNERA_AUTH_CACHE_TTL_MS"),
       do: {:auth_cache_ttl_ms, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_API_KEY_CACHE_TTL_MS"),
+    if(val = env_int.("ALTERNERA_API_KEY_CACHE_TTL_MS"),
       do: {:api_key_cache_ttl_ms, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_CLIENT_API_KEY_CACHE_TTL_MS"),
+    if(val = env_int.("ALTERNERA_CLIENT_API_KEY_CACHE_TTL_MS"),
       do: {:client_api_key_cache_ttl_ms, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_CLIENT_JWKS_CACHE_TTL_MS"),
+    if(val = env_int.("ALTERNERA_CLIENT_JWKS_CACHE_TTL_MS"),
       do: {:client_jwks_cache_ttl_ms, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_CLIENT_JWKS_MAX_STALE_MS"),
+    if(val = env_int.("ALTERNERA_CLIENT_JWKS_MAX_STALE_MS"),
       do: {:client_jwks_max_stale_ms, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_SETTINGS_REFRESH_MS"),
+    if(val = env_int.("ALTERNERA_SETTINGS_REFRESH_MS"),
       do: {:settings_refresh_ms, val}
     )
   ]
   |> Enum.reject(&is_nil/1)
 
 if cache_ttl_overrides != [] do
-  existing = Application.get_env(:alternera_proxy, :cache_ttls, [])
-  config :alternera_proxy, :cache_ttls, Keyword.merge(existing, cache_ttl_overrides)
+  existing = Application.get_env(:alternera, :cache_ttls, [])
+  config :alternera, :cache_ttls, Keyword.merge(existing, cache_ttl_overrides)
 end
 
 # PostgreSQL statement_timeout for SearchRepo (ms, default 30_000). Instance-wide
@@ -810,36 +810,36 @@ if val = env_int.("SEARCH_STATEMENT_TIMEOUT_MS") do
     raise ArgumentError, "expected SEARCH_STATEMENT_TIMEOUT_MS to be at least 1000, got: #{val}"
   end
 
-  config :alternera_proxy, AlterneraProxy.SearchRepo, statement_timeout_ms: val
+  config :alternera, Alternera.SearchRepo, statement_timeout_ms: val
 end
 
 # Monitoring overrides
 monitoring_overrides =
   [
-    if(val = env_int.("ALTERNERA_PROXY_SOCKET_WARNING_THRESHOLD"),
+    if(val = env_int.("ALTERNERA_SOCKET_WARNING_THRESHOLD"),
       do: {:socket_warning_threshold, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_SOCKET_CRITICAL_THRESHOLD"),
+    if(val = env_int.("ALTERNERA_SOCKET_CRITICAL_THRESHOLD"),
       do: {:socket_critical_threshold, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_SOCKET_SUSTAINED_SAMPLES"),
+    if(val = env_int.("ALTERNERA_SOCKET_SUSTAINED_SAMPLES"),
       do: {:socket_sustained_samples, val}
     ),
-    if(val = System.get_env("ALTERNERA_PROXY_SOCKET_MONITOR_NOTIFICATIONS"),
+    if(val = System.get_env("ALTERNERA_SOCKET_MONITOR_NOTIFICATIONS"),
       do: {:socket_monitor_notifications, String.downcase(val) in ["true", "1", "yes"]}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_CONNECTION_IDLE_TIMEOUT_S"),
+    if(val = env_int.("ALTERNERA_CONNECTION_IDLE_TIMEOUT_S"),
       do: {:connection_idle_timeout_s, val}
     ),
-    if(val = env_int.("ALTERNERA_PROXY_STATS_FLUSH_INTERVAL_MS"),
+    if(val = env_int.("ALTERNERA_STATS_FLUSH_INTERVAL_MS"),
       do: {:stats_flush_interval_ms, val}
     )
   ]
   |> Enum.reject(&is_nil/1)
 
 if monitoring_overrides != [] do
-  existing = Application.get_env(:alternera_proxy, :monitoring, [])
-  config :alternera_proxy, :monitoring, Keyword.merge(existing, monitoring_overrides)
+  existing = Application.get_env(:alternera, :monitoring, [])
+  config :alternera, :monitoring, Keyword.merge(existing, monitoring_overrides)
 end
 
 # Partition-based retention configuration
@@ -847,7 +847,7 @@ end
 # Unit depends on tenant's partition_interval: days, weeks, or months.
 retention_default = env_int_or.("RETENTION_DEFAULT_WEEKS", 4)
 
-config :alternera_proxy, :retention,
+config :alternera, :retention,
   # Weekly retention (used when partition_interval is :week).
   # min 0 = "keep forever" (automatic time-based cleanup disabled).
   min_weeks: env_int_or.("RETENTION_MIN_WEEKS", 0),
@@ -879,7 +879,7 @@ log_rotation_enabled = System.get_env("LOG_ROTATION_ENABLED", "true") == "true"
 log_dir = System.get_env("LOG_DIR") || "logs"
 
 if log_rotation_enabled do
-  config :alternera_proxy, :log_rotation,
+  config :alternera, :log_rotation,
     enabled: true,
     log_dir: log_dir,
     debug: [
@@ -891,7 +891,7 @@ if log_rotation_enabled do
       compress_on_rotate: true
     ],
     info: [
-      filename: "alternera_proxy.log",
+      filename: "alternera.log",
       # Default 50MB, override with LOG_INFO_MAX_BYTES (in bytes)
       max_no_bytes: env_int_or.("LOG_INFO_MAX_BYTES", 52_428_800),
       # Default 5 files, override with LOG_INFO_MAX_FILES
@@ -907,7 +907,7 @@ if log_rotation_enabled do
       compress_on_rotate: true
     ]
 else
-  config :alternera_proxy, :log_rotation, enabled: false
+  config :alternera, :log_rotation, enabled: false
 end
 
 # Dev/test database and port overrides from environment variables
@@ -920,7 +920,7 @@ if config_env() in [:dev, :test] do
   database =
     System.get_env("DB_NAME") ||
       if config_env() == :test,
-        do: "alternera_proxy_test#{System.get_env("MIX_TEST_PARTITION")}"
+        do: "alternera_test#{System.get_env("MIX_TEST_PARTITION")}"
 
   db_overrides =
     [
@@ -935,24 +935,24 @@ if config_env() in [:dev, :test] do
   if db_overrides != [] do
     # Merge into existing config (config/3 replaces, so we must merge manually)
     for repo <- [
-          AlterneraProxy.Repo,
-          AlterneraProxy.TrafficRepo,
-          AlterneraProxy.ObanRepo,
-          AlterneraProxy.SearchRepo
+          Alternera.Repo,
+          Alternera.TrafficRepo,
+          Alternera.ObanRepo,
+          Alternera.SearchRepo
         ] do
-      existing = Application.get_env(:alternera_proxy, repo, [])
-      config :alternera_proxy, repo, Keyword.merge(existing, db_overrides)
+      existing = Application.get_env(:alternera, repo, [])
+      config :alternera, repo, Keyword.merge(existing, db_overrides)
     end
 
-    resource_repo = Application.get_env(:alternera_resource_sdk, AlterneraProxy.Resource.Repo, [])
+    resource_repo = Application.get_env(:alternera_resource_sdk, Alternera.Resource.Repo, [])
 
     config :alternera_resource_sdk,
-           AlterneraProxy.Resource.Repo,
+           Alternera.Resource.Repo,
            Keyword.merge(resource_repo, db_overrides)
   end
 
   if val = env_int.("PORT") do
-    config :alternera_proxy, AlterneraProxyWeb.Endpoint, http: [ip: {0, 0, 0, 0}, port: val]
+    config :alternera, AlterneraWeb.Endpoint, http: [ip: {0, 0, 0, 0}, port: val]
   end
 end
 
@@ -982,10 +982,10 @@ end
 
 # The assistant's model API keys from the environment. When set, each replaces
 # the key stored under Admin → Assistant
-# (`AlterneraProxy.SystemSettings.assistant_api_key/1`), for operators who keep
+# (`Alternera.SystemSettings.assistant_api_key/1`), for operators who keep
 # secrets out of the database. Never passed to a CLI agent's environment.
 if config_env() != :test do
-  config :alternera_proxy, :assistant_api_keys,
+  config :alternera, :assistant_api_keys,
     anthropic:
       System.get_env("ASSISTANT_PROVIDER_API_KEY") ||
         System.get_env("ASSISTANT_ANTHROPIC_API_KEY"),
@@ -1021,10 +1021,10 @@ if config_env() == :dev do
 
   # 48 bytes base64-encodes to the 64 characters Phoenix requires of
   # secret_key_base, which is also what `mix phx.gen.secret` emits.
-  config :alternera_proxy, AlterneraProxyWeb.Endpoint,
+  config :alternera, AlterneraWeb.Endpoint,
     secret_key_base: dev_secret.("SECRET_KEY_BASE", "secret_key_base", 48)
 
-  config :alternera_proxy,
+  config :alternera,
     token_signing_secret: dev_secret.("TOKEN_SIGNING_SECRET", "token_signing_secret", 24)
 end
 
@@ -1043,7 +1043,7 @@ if config_env() == :prod do
   # instead of dropping the checkout — a dropped authz read used to surface
   # as "you don't have permission". Kept below TrafficRepo's: a human is
   # waiting on these.
-  config :alternera_proxy, AlterneraProxy.Repo,
+  config :alternera, Alternera.Repo,
     # ssl: true,
     url: database_url,
     pool_size: env_int_or.("POOL_SIZE", 10),
@@ -1056,7 +1056,7 @@ if config_env() == :prod do
   # TrafficRepo for high-throughput traffic inserts (synchronous_commit=off)
   # Uses same database but with async commit for faster inserts
   # Higher queue_target/interval to tolerate bursts under heavy proxy load
-  config :alternera_proxy, AlterneraProxy.TrafficRepo,
+  config :alternera, Alternera.TrafficRepo,
     url: database_url,
     pool_size: env_int_or.("TRAFFIC_POOL_SIZE", 20),
     queue_target: 5_000,
@@ -1066,7 +1066,7 @@ if config_env() == :prod do
   # SearchRepo for search queries (separate pool, higher statement_timeout)
   # Higher queue_target/interval so checkout waits for a free connection
   # instead of failing immediately when all 3 are busy with long queries.
-  config :alternera_proxy, AlterneraProxy.SearchRepo,
+  config :alternera, Alternera.SearchRepo,
     url: database_url,
     pool_size: env_int_or.("SEARCH_POOL_SIZE", 3),
     queue_target: 10_000,
@@ -1077,8 +1077,8 @@ if config_env() == :prod do
   # small pool of its own unless RESOURCE_DATABASE_URL names another; the
   # RESOURCE_* block at the end of this file applies the rest. Started only
   # when the licence includes resources and a package is configured
-  # (`AlterneraProxy.Application`).
-  config :alternera_resource_sdk, AlterneraProxy.Resource.Repo,
+  # (`Alternera.Application`).
+  config :alternera_resource_sdk, Alternera.Resource.Repo,
     url: database_url,
     pool_size: 5,
     queue_target: 1_000,
@@ -1090,7 +1090,7 @@ if config_env() == :prod do
   # producers, Oban.Met, the Pruner and the crontab above all contend with the
   # 23 job slots' completion transactions, and a checkout dropped at the
   # default 50ms queue_target loses a cron tick outright.
-  config :alternera_proxy, AlterneraProxy.ObanRepo,
+  config :alternera, Alternera.ObanRepo,
     url: database_url,
     pool_size: env_int_or.("OBAN_POOL_SIZE", 10),
     queue_target: 1_000,
@@ -1138,9 +1138,9 @@ if config_env() == :prod do
   dns_query = System.get_env("DNS_CLUSTER_QUERY")
 
   if dns_query && dns_query != "" do
-    config :alternera_proxy, :dns_cluster_query, dns_query
+    config :alternera, :dns_cluster_query, dns_query
   else
-    config :alternera_proxy, :dns_cluster_query, nil
+    config :alternera, :dns_cluster_query, nil
   end
 
   # LiveView signing salt - should be unique per deployment
@@ -1152,7 +1152,7 @@ if config_env() == :prod do
       You can generate one by calling: :crypto.strong_rand_bytes(8) |> Base.encode64()
       """
 
-  config :alternera_proxy, AlterneraProxyWeb.Endpoint,
+  config :alternera, AlterneraWeb.Endpoint,
     url: [host: host, port: 443, scheme: "https"],
     http: [
       # See the documentation on https://hexdocs.pm/bandit/Bandit.html#t:options/0
@@ -1167,7 +1167,7 @@ if config_env() == :prod do
 
   # An empty secret signs every token with a key anyone can reproduce. A
   # short one is reported at boot and as an installation notification
-  # (`AlterneraProxy.Accounts.SigningSecretCheck`) rather than refused, so an
+  # (`Alternera.Accounts.SigningSecretCheck`) rather than refused, so an
   # installation that runs with one is not stopped by this deploy.
   token_signing_secret =
     case System.get_env("TOKEN_SIGNING_SECRET") do
@@ -1180,7 +1180,7 @@ if config_env() == :prod do
           else: secret
     end
 
-  config :alternera_proxy, token_signing_secret: token_signing_secret
+  config :alternera, token_signing_secret: token_signing_secret
 
   # ## SSL Support
   #
@@ -1190,7 +1190,7 @@ if config_env() == :prod do
   # If you need to add custom SSL certificates (not using a reverse proxy),
   # you can add the `https` key to your endpoint configuration:
   #
-  #     config :alternera_proxy, AlterneraProxyWeb.Endpoint,
+  #     config :alternera, AlterneraWeb.Endpoint,
   #       https: [
   #         port: 443,
   #         cipher_suite: :strong,
@@ -1211,7 +1211,7 @@ if config_env() == :prod do
   # In production you need to configure the mailer to use a different adapter.
   # Here is an example configuration for Mailgun:
   #
-  #     config :alternera_proxy, AlterneraProxy.Mailer,
+  #     config :alternera, Alternera.Mailer,
   #       adapter: Swoosh.Adapters.Mailgun,
   #       api_key: System.get_env("MAILGUN_API_KEY"),
   #       domain: System.get_env("MAILGUN_DOMAIN")
@@ -1269,10 +1269,10 @@ if config_env() != :test do
     |> Enum.reject(&is_nil/1)
 
   if resource_overrides != [] do
-    resource_repo = Application.get_env(:alternera_resource_sdk, AlterneraProxy.Resource.Repo, [])
+    resource_repo = Application.get_env(:alternera_resource_sdk, Alternera.Resource.Repo, [])
 
     config :alternera_resource_sdk,
-           AlterneraProxy.Resource.Repo,
+           Alternera.Resource.Repo,
            Keyword.merge(resource_repo, resource_overrides)
   end
 end

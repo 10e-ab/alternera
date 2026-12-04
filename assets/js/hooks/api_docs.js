@@ -20,7 +20,7 @@
 let loader = null;
 
 function load(src, css) {
-  if (window.AlterneraProxyApiDocs) return Promise.resolve(window.AlterneraProxyApiDocs);
+  if (window.AlterneraApiDocs) return Promise.resolve(window.AlterneraApiDocs);
   if (loader) return loader;
 
   if (css && !document.querySelector(`link[data-api-docs-css]`)) {
@@ -34,7 +34,7 @@ function load(src, css) {
   loader = new Promise((resolve, reject) => {
     const script = document.createElement("script");
     script.src = src;
-    script.onload = () => resolve(window.AlterneraProxyApiDocs);
+    script.onload = () => resolve(window.AlterneraApiDocs);
     script.onerror = () => {
       loader = null;
       reject(new Error(`failed to load ${src}`));
@@ -68,7 +68,7 @@ const ApiDocs = {
   },
 
   destroyed() {
-    if (this.attached && window.AlterneraProxyApiDocs) window.AlterneraProxyApiDocs.detach();
+    if (this.attached && window.AlterneraApiDocs) window.AlterneraApiDocs.detach();
     for (const { timer, resolve } of this.pending.values()) {
       clearTimeout(timer);
       resolve({ error: "The docs closed before the answer came." });
@@ -95,8 +95,8 @@ const ApiDocs = {
       // Another operation asked for (data-operation): move there.
       this.operation = this.el.dataset.operation;
       const target = this.el.querySelector("[data-api-docs-target]");
-      if (target && window.AlterneraProxyApiDocs) {
-        window.AlterneraProxyApiDocs.focus(target, this.operation);
+      if (target && window.AlterneraApiDocs) {
+        window.AlterneraApiDocs.focus(target, this.operation);
       }
     }
   },

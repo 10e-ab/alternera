@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.ServeApiContractTest do
+defmodule Alternera.Plugins.ServeApiContractTest do
   @moduledoc """
   The Serve API definition step keeps the plugin contract, checked with
   the SDK's own kit and no proxy around
@@ -7,11 +7,11 @@ defmodule AlterneraProxy.Plugins.ServeApiContractTest do
   reads.
   """
   use ExUnit.Case, async: true
-  use AlterneraProxy.Plugin.Test.Contract
+  use Alternera.Plugin.Test.Contract
 
-  alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugin.Test, as: PluginTest
-  alias AlterneraProxy.Plugins.ServeApi
+  alias Alternera.Plugin.Location
+  alias Alternera.Plugin.Test, as: PluginTest
+  alias Alternera.Plugins.ServeApi
 
   @document %{
     "openapi" => "3.1.0",

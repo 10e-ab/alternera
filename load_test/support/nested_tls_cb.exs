@@ -4,7 +4,7 @@
 defmodule LoadTest.NestedTlsCb do
   @moduledoc """
   `cb_info` callback module for CLIENT-side nested TLS — the load-test mirror
-  of the proxy's own `AlterneraProxy.Proxy.SecureIngress.TlsInTlsCb`.
+  of the proxy's own `Alternera.Proxy.SecureIngress.TlsInTlsCb`.
 
   Measuring the secure forward proxy's CONNECT paths means speaking TLS
   *inside* the TLS leg, and Mint refuses that outright

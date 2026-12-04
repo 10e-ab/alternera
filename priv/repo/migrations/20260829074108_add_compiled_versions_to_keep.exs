@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddCompiledVersionsToKeep do
+defmodule Alternera.Repo.Migrations.AddCompiledVersionsToKeep do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

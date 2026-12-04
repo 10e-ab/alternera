@@ -1,9 +1,9 @@
-defmodule AlterneraProxy.SSL.CertificateVerifierTest do
-  use AlterneraProxy.DataCase, async: true
+defmodule Alternera.SSL.CertificateVerifierTest do
+  use Alternera.DataCase, async: true
 
-  alias AlterneraProxy.Accounts.Tenant
-  alias AlterneraProxy.SSL.CertificateVerifier
-  alias AlterneraProxy.SSL.UpstreamCaCertificate
+  alias Alternera.Accounts.Tenant
+  alias Alternera.SSL.CertificateVerifier
+  alias Alternera.SSL.UpstreamCaCertificate
 
   setup do
     # Create a test tenant
@@ -18,7 +18,7 @@ defmodule AlterneraProxy.SSL.CertificateVerifierTest do
       )
 
     # Update SettingsCache with tenant struct (not just settings map)
-    AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+    Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
     {:ok, tenant: tenant}
   end
@@ -42,7 +42,7 @@ defmodule AlterneraProxy.SSL.CertificateVerifierTest do
         Tenant.update(tenant, %{ssl_verification_mode: :verify_none}, authorize?: false)
 
       # Update cache with tenant struct
-      AlterneraProxy.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
+      Alternera.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
 
       assert {:ok, ssl_opts} =
                CertificateVerifier.get_ssl_options(updated_tenant.id, "api.example.com")
@@ -63,7 +63,7 @@ defmodule AlterneraProxy.SSL.CertificateVerifierTest do
         )
 
       # Update cache
-      AlterneraProxy.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
+      Alternera.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
 
       # Hostname in skip list should return verify_none
       assert {:ok, ssl_opts} =
@@ -86,7 +86,7 @@ defmodule AlterneraProxy.SSL.CertificateVerifierTest do
           authorize?: false
         )
 
-      AlterneraProxy.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
+      Alternera.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
 
       assert {:ok, ssl_opts} = CertificateVerifier.get_ssl_options(updated_tenant.id, "localhost")
       assert ssl_opts[:verify] == :verify_none
@@ -100,7 +100,7 @@ defmodule AlterneraProxy.SSL.CertificateVerifierTest do
           authorize?: false
         )
 
-      AlterneraProxy.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
+      Alternera.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
 
       # Wildcard should match subdomain
       assert {:ok, ssl_opts} =
@@ -151,7 +151,7 @@ defmodule AlterneraProxy.SSL.CertificateVerifierTest do
           authorize?: false
         )
 
-      AlterneraProxy.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
+      Alternera.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
 
       assert {:ok, ssl_opts} =
                CertificateVerifier.get_ssl_options(updated_tenant.id, "api.example.com")
@@ -170,7 +170,7 @@ defmodule AlterneraProxy.SSL.CertificateVerifierTest do
       {:ok, updated} =
         Tenant.update(tenant, %{ssl_verification_mode: :verify_peer_custom_ca}, authorize?: false)
 
-      AlterneraProxy.SettingsCache.update_tenant_settings_sync(updated.id, updated)
+      Alternera.SettingsCache.update_tenant_settings_sync(updated.id, updated)
       CertificateVerifier.init_cache()
       on_exit(fn -> CertificateVerifier.invalidate_ca_cache(updated.id) end)
 
@@ -255,7 +255,7 @@ defmodule AlterneraProxy.SSL.CertificateVerifierTest do
           authorize?: false
         )
 
-      AlterneraProxy.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
+      Alternera.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
 
       # Skipped hostname
       assert {:ok, ssl_opts1} =
@@ -278,9 +278,9 @@ defmodule AlterneraProxy.SSL.CertificateVerifierTest do
   end
 
   describe "client identity emission (028, contracts/identity_selection.md §2)" do
-    alias AlterneraProxy.SSL.ClientIdentityStore
-    alias AlterneraProxy.SSL.UpstreamClientCertificate
-    alias AlterneraProxy.Test.MtlsFixtures
+    alias Alternera.SSL.ClientIdentityStore
+    alias Alternera.SSL.UpstreamClientCertificate
+    alias Alternera.Test.MtlsFixtures
 
     defp create_client_cert!(tenant, overrides) do
       fx = MtlsFixtures.fixtures()
@@ -341,7 +341,7 @@ defmodule AlterneraProxy.SSL.CertificateVerifierTest do
           authorize?: false
         )
 
-      AlterneraProxy.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
+      Alternera.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
 
       create_client_cert!(tenant, %{})
 
@@ -360,7 +360,7 @@ defmodule AlterneraProxy.SSL.CertificateVerifierTest do
       cert = create_client_cert!(tenant, %{})
 
       {1, _} =
-        AlterneraProxy.Repo.update_all(
+        Alternera.Repo.update_all(
           from(c in "upstream_client_certificates",
             where: c.id == type(^cert.id, :binary_id),
             update: [set: [key_pem_encrypted: "corrupt-not-a-vault-blob"]]

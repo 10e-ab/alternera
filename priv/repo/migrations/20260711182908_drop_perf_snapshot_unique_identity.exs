@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.DropPerfSnapshotUniqueIdentity do
+defmodule Alternera.Repo.Migrations.DropPerfSnapshotUniqueIdentity do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

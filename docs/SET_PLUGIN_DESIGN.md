@@ -25,8 +25,8 @@ and Rewrite, and has to know which plugin reaches which place.
 
 ## The proposal
 
-A new core plugin, `set`, in `lib/alternera_proxy/plugins/set.ex` with its editor
-at `lib/alternera_proxy/plugins/set/editor.ex`. One step holds a list of rows, and
+A new core plugin, `set`, in `lib/alternera/plugins/set.ex` with its editor
+at `lib/alternera/plugins/set/editor.ex`. One step holds a list of rows, and
 each row writes one place:
 
 ```elixir
@@ -69,7 +69,7 @@ A step runs in one phase, and that decides what it can write.
 
 This is Transform's rule, applied to all rows. The runner already carries a body
 step's header writes to the wire (`Proxy.Streaming.ExchangeHeads`,
-`test/alternera_proxy/plugins/transform_source_target_test.exs`).
+`test/alternera/plugins/transform_source_target_test.exs`).
 
 Two places cannot be written from a body phase, because the first line of the
 message has already been settled (`Runner.write_one/5`): the query, on a request
@@ -195,8 +195,8 @@ Parallel and Text. Text needs `settings_schema/0` to hold the rows.
 
 | Area | Change |
 |---|---|
-| `lib/alternera_proxy/plugins/set.ex` | The plugin, using only SDK modules (`Location`, `Template`, `JsonPath`) |
-| `lib/alternera_proxy/plugins/set/editor.ex` | The editor, on `Plugin.Provisional.Editing` as Validate is |
+| `lib/alternera/plugins/set.ex` | The plugin, using only SDK modules (`Location`, `Template`, `JsonPath`) |
+| `lib/alternera/plugins/set/editor.ex` | The editor, on `Plugin.Provisional.Editing` as Validate is |
 | `assets/css/app.css` | Nothing: the `@source` already covers `plugins/*/editor.ex` |
 | `Pipelines.PluginRegistry` | Register the plugin |
 | `Pipelines.SecretParts` | `writes/3` clause and its test |

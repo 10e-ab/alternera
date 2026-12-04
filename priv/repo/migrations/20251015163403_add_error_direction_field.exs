@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddErrorDirectionField do
+defmodule Alternera.Repo.Migrations.AddErrorDirectionField do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

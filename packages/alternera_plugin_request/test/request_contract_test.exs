@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.RequestContractTest do
+defmodule Alternera.Plugins.RequestContractTest do
   @moduledoc """
   The Request step keeps the plugin contract, checked with the SDK's own kit
   and no proxy around (`cd packages/alternera_plugin_request && mix test`):
@@ -7,12 +7,12 @@ defmodule AlterneraProxy.Plugins.RequestContractTest do
   behavioural tests through the runner, the forward side and the codecs.
   """
   use ExUnit.Case, async: true
-  use AlterneraProxy.Plugin.Test.Contract
+  use Alternera.Plugin.Test.Contract
 
-  alias AlterneraProxy.Plugin.CallAdapter
-  alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugin.Test, as: PluginTest
-  alias AlterneraProxy.Plugins.Request
+  alias Alternera.Plugin.CallAdapter
+  alias Alternera.Plugin.Location
+  alias Alternera.Plugin.Test, as: PluginTest
+  alias Alternera.Plugins.Request
 
   @user "0192f0c4-0000-7000-8000-000000000001"
 

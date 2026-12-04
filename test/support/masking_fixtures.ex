@@ -1,23 +1,23 @@
-defmodule AlterneraProxy.MaskingFixtures do
+defmodule Alternera.MaskingFixtures do
   @moduledoc """
   Fixtures for the tests of who sees recorded data masked.
 
-  `AlterneraProxy.TestHelpers.create_user/1` with a `:current_tenant_id`
+  `Alternera.TestHelpers.create_user/1` with a `:current_tenant_id`
   makes the user a tenant admin, and a tenant admin may see the recorded
-  values (`AlterneraProxy.MaskingAccess`). A test that is about what a
+  values (`Alternera.MaskingAccess`). A test that is about what a
   viewer WITHOUT that permission sees, or is allowed to find, needs a member
   in another role; `member/3` makes one, signed in to the tenant.
   """
 
   # Test support that serves both sides (`ref/4` is the web pages' peek
   # ref), so it is a boundary of its own that is not checked, rather than
-  # part of the core's (see `AlterneraProxy`).
+  # part of the core's (see `Alternera`).
   use Boundary, top_level?: true, check: [in: false, out: false]
 
-  import AlterneraProxy.TestHelpers, only: [create_user: 1, create_membership: 3]
+  import Alternera.TestHelpers, only: [create_user: 1, create_membership: 3]
 
-  alias AlterneraProxy.BodyStorage
-  alias AlterneraProxyWeb.Components.MaskedValue
+  alias Alternera.BodyStorage
+  alias AlterneraWeb.Components.MaskedValue
 
   @doc """
   A user who is a member of `tenant` in `role` (`"tenant_admin"`,
@@ -46,7 +46,7 @@ defmodule AlterneraProxy.MaskingFixtures do
   def set_role(user, tenant, role) do
     require Ash.Query
 
-    AlterneraProxy.Accounts.UserTenantMembership
+    Alternera.Accounts.UserTenantMembership
     |> Ash.Query.filter(user_id == ^user.id and tenant_id == ^tenant.id)
     |> Ash.read_one!(authorize?: false, tenant: tenant.id)
     |> Ash.Changeset.for_update(:update, %{role: role})
@@ -62,7 +62,7 @@ defmodule AlterneraProxy.MaskingFixtures do
   def set_role_unannounced(user, tenant, role) do
     require Ash.Query
 
-    AlterneraProxy.Accounts.UserTenantMembership
+    Alternera.Accounts.UserTenantMembership
     |> Ash.Query.filter(user_id == ^user.id and tenant_id == ^tenant.id)
     |> Ash.read_one!(authorize?: false, tenant: tenant.id)
     |> Ash.Seed.update!(%{role: role})
@@ -76,11 +76,11 @@ defmodule AlterneraProxy.MaskingFixtures do
   def grant_view_unmasked(user, tenant) do
     require Ash.Query
 
-    AlterneraProxy.Accounts.UserTenantMembership
+    Alternera.Accounts.UserTenantMembership
     |> Ash.Query.filter(user_id == ^user.id and tenant_id == ^tenant.id)
     |> Ash.read_one!(authorize?: false, tenant: tenant.id)
     |> Ash.Changeset.for_update(:update, %{view_unmasked: true},
-      actor: AlterneraProxy.SystemActor.new()
+      actor: Alternera.SystemActor.new()
     )
     |> Ash.update!()
   end
@@ -90,7 +90,7 @@ defmodule AlterneraProxy.MaskingFixtures do
     do: MaskedValue.peek_ref(kind, row.id, record_id(kind, row), field, key)
 
   # A session's value shown under a message names the message as its row.
-  defp record_id("wss", %AlterneraProxy.Proxy.WebSocketMessage{session_id: id}), do: id
+  defp record_id("wss", %Alternera.Proxy.WebSocketMessage{session_id: id}), do: id
   defp record_id(_kind, row), do: row.id
 
   @doc """

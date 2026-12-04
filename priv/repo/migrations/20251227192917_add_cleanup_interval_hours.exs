@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddCleanupIntervalHours do
+defmodule Alternera.Repo.Migrations.AddCleanupIntervalHours do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

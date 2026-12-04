@@ -1,10 +1,10 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.BridgeH1ToH2AcceptEncodingTest do
+defmodule Alternera.SystemTest.BridgeH1ToH2AcceptEncodingTest do
   @moduledoc """
   Byte-faithful `Accept-Encoding` handling on the H1→H2 bridge.
 
@@ -36,8 +36,8 @@ defmodule AlterneraProxy.SystemTest.BridgeH1ToH2AcceptEncodingTest do
 
   use ExUnit.Case, async: false
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.SystemTestHelper
 
   @moduletag :system_test
   @moduletag :streaming

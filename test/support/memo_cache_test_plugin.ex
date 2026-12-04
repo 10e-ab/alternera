@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.MemoCacheTestPlugin do
+defmodule Alternera.MemoCacheTestPlugin do
   @moduledoc """
   A response cache written on the SDK alone, for the tests of holding
   steps (`Plugin.CallAdapter`): no runner support of its own, no
@@ -19,16 +19,16 @@ defmodule AlterneraProxy.MemoCacheTestPlugin do
   and puts this module and its opts in its place.
   """
 
-  use AlterneraProxy.Plugin,
+  use Alternera.Plugin,
     id: "memo_cache_test",
     name: "Memo cache test",
     description: "A response cache on the SDK alone, for the SDK's tests.",
     feature: nil,
     previews: :enter
 
-  @behaviour AlterneraProxy.Plugin.BodyObserver
+  @behaviour Alternera.Plugin.BodyObserver
 
-  alias AlterneraProxy.Plugin.Inputs
+  alias Alternera.Plugin.Inputs
 
   @no_store %{in: :response_headers, name: "cache-control"}
 
@@ -78,7 +78,7 @@ defmodule AlterneraProxy.MemoCacheTestPlugin do
     end
   end
 
-  @impl AlterneraProxy.Plugin
+  @impl Alternera.Plugin
   def signature(settings, derived),
     do: %{
       derived
@@ -114,20 +114,20 @@ defmodule AlterneraProxy.MemoCacheTestPlugin do
   @impl true
   def editor, do: nil
 
-  @impl AlterneraProxy.Plugin.BodyObserver
+  @impl Alternera.Plugin.BodyObserver
   def open(head, state), do: {:ok, %{state | headers: head.headers}}
 
-  @impl AlterneraProxy.Plugin.BodyObserver
+  @impl Alternera.Plugin.BodyObserver
   def chunk(bytes, state), do: {:ok, %{state | body: [state.body, bytes]}}
 
-  @impl AlterneraProxy.Plugin.BodyObserver
+  @impl Alternera.Plugin.BodyObserver
   def finish(_trailers, state) do
     body = IO.iodata_to_binary(state.body)
     :ets.insert(state.table, {state.key, %{status: 200, headers: state.headers, body: body}})
     :ok
   end
 
-  @impl AlterneraProxy.Plugin.BodyObserver
+  @impl Alternera.Plugin.BodyObserver
   def abort(_reason, state) do
     :ets.update_counter(state.table, :aborts, 1, {:aborts, 0})
     :ok

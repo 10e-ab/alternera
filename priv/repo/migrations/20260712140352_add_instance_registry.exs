@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.AddInstanceRegistry do
+defmodule Alternera.Repo.Migrations.AddInstanceRegistry do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

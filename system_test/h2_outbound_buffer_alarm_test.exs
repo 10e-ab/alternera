@@ -1,6 +1,6 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # Load protocol helpers
 Code.require_file("system_test/support/protocol_assertion.ex")
@@ -8,7 +8,7 @@ Code.require_file("system_test/support/protocol_assertion.ex")
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.H2OutboundBufferAlarmTest do
+defmodule Alternera.SystemTest.H2OutboundBufferAlarmTest do
   @moduledoc """
   Regression test for the H2 outbound pool buffer alarm deadlock.
 
@@ -47,8 +47,8 @@ defmodule AlterneraProxy.SystemTest.H2OutboundBufferAlarmTest do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.Proxy.Authenticator
-  alias AlterneraProxy.SystemTest.SystemTestHelper
+  alias Alternera.Proxy.Authenticator
+  alias Alternera.SystemTest.SystemTestHelper
 
   # Must exceed the 16MB buffer alarm threshold (max_connection_buffer_size_bytes)
   @payload_size 20_000_000

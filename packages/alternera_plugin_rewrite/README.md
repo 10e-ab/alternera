@@ -6,10 +6,10 @@ response before it is returned (headers). It builds on `alternera_plugin_sdk`
 alone and calls nothing of the proxy. It is written in the plugin model,
 `call/3`, with `writes_url: true`.
 
-The plugin keeps its module name, `AlterneraProxy.Plugins.Rewrite`, which
+The plugin keeps its module name, `Alternera.Plugins.Rewrite`, which
 compiled pipelines name. It is shipped: `PluginRegistry` lists it in
 `@shipped`. Its settings shape, a direction and a `rewrites` list, is read by
-`AlterneraProxy.Plugins.Rewrite.Settings`; Transform reads the same shape with
+`Alternera.Plugins.Rewrite.Settings`; Transform reads the same shape with
 a copy of its own, by decision (one plugin per package).
 
 The step editor is the proxy's built-in Transform editor: `editor/0` returns

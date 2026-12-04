@@ -1,6 +1,6 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 
 # TLS client/server fixtures (mtls_client/2, mtls_server/1, cert_cn/1). Not
 # compiled in dev env, so loaded explicitly here (028/029 precedent).
@@ -9,7 +9,7 @@ Code.require_file("test/support/mtls_fixtures.ex")
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.SecureIngressInterceptionTest do
+defmodule Alternera.SystemTest.SecureIngressInterceptionTest do
   @moduledoc """
   End-to-end validation of feature 029 AMENDMENT 5 — inner-TLS interception on
   the TLS leg — against the LIVE proxy (quickstart §10; contract
@@ -64,8 +64,8 @@ defmodule AlterneraProxy.SystemTest.SecureIngressInterceptionTest do
 
   @moduletag :system_test
 
-  alias AlterneraProxy.SystemTest.SystemTestHelper
-  alias AlterneraProxy.Test.MtlsFixtures
+  alias Alternera.SystemTest.SystemTestHelper
+  alias Alternera.Test.MtlsFixtures
 
   @phoenix_port System.get_env("PHOENIX_PORT", "4000")
   @mcp_url "http://localhost:#{@phoenix_port}/mcp"
@@ -546,7 +546,7 @@ defmodule AlterneraProxy.SystemTest.SecureIngressInterceptionTest do
   # the trap described above.
   defp exchange_connection_row(tenant_id, path_fragment) do
     result =
-      AlterneraProxy.Repo.query!(
+      Alternera.Repo.query!(
         """
         SELECT e.inbound_connection_id::text, c.tls_to_proxy, c.auth_method
         FROM http_exchanges e
@@ -593,7 +593,7 @@ tls_on? =
 #    counts as "no CA" — the printout below says which way it went.
 active_ca? =
   try do
-    api_key = AlterneraProxy.SystemTest.SystemTestHelper.get_system_test_api_key()
+    api_key = Alternera.SystemTest.SystemTestHelper.get_system_test_api_key()
 
     response =
       Req.post!("http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/mcp",

@@ -1,11 +1,11 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-AlterneraProxy.SystemTest.Bootstrap.start()
+Alternera.SystemTest.Bootstrap.start()
 Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
-defmodule AlterneraProxy.SystemTest.PipelineBodyCleanupTest do
+defmodule Alternera.SystemTest.PipelineBodyCleanupTest do
   @moduledoc """
   What a held body leaves behind when an exchange ends badly (spec 047,
   T063: B-15…B-17), in every door × evaluation mode × HTTP/1.1 (with a
@@ -27,15 +27,15 @@ defmodule AlterneraProxy.SystemTest.PipelineBodyCleanupTest do
   Run with: ./system_test/run_system_test.sh system_test/pipeline_body_cleanup_test.exs
   """
 
-  alias AlterneraProxy.SystemTest.PipelineMatrix
+  alias Alternera.SystemTest.PipelineMatrix
 
   use ExUnit.Case,
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1, :h2c])
 
-  alias AlterneraProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias AlterneraProxy.SystemTest.PipelineUpstream
-  alias AlterneraProxy.SystemTest.ProxyProbe
+  alias Alternera.SystemTest.PipelineScenarioHelper, as: H
+  alias Alternera.SystemTest.PipelineUpstream
+  alias Alternera.SystemTest.ProxyProbe
 
   @moduletag :system_test
 
@@ -157,7 +157,7 @@ defmodule AlterneraProxy.SystemTest.PipelineBodyCleanupTest do
         assert ProxyProbe.call!(File, :exists?, [old]),
                "the recent-scope sweep reached a 3-day-old directory"
 
-        {:ok, _stats} = ProxyProbe.call!(AlterneraProxy.TempFileCleanup, :trigger_cleanup, [])
+        {:ok, _stats} = ProxyProbe.call!(Alternera.TempFileCleanup, :trigger_cleanup, [])
 
         refute ProxyProbe.call!(File, :exists?, [old]),
                "#{ctx.label}: the full held scan left #{old}"
@@ -195,7 +195,7 @@ defmodule AlterneraProxy.SystemTest.PipelineBodyCleanupTest do
     # The date directory is relative to the proxy's working directory:
     # expanded there, not against this node's.
     relative =
-      ProxyProbe.call!(AlterneraProxy.BodyStorage, :date_dir, [
+      ProxyProbe.call!(Alternera.BodyStorage, :date_dir, [
         ctx.tenant.id,
         Date.add(ProxyProbe.proxy_today(), -days)
       ])

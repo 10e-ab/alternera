@@ -13,7 +13,7 @@ decision, so either can change or leave without the other. The proxy
 enters the gate through the step plugin, a container's wrapper too, and
 reaches the rest of it (the settings vocabulary) through
 `Pipelines.Guards`, a behaviour it declares and a facade over the module the `:circuit_breaker` key of `config
-:alternera_proxy, :guards` names (xref:index.adoc#guard-containers[the
+:alternera, :guards` names (xref:index.adoc#guard-containers[the
 containers]); the package implements the callbacks without naming the
 behaviour, a breaker's `failure_kinds/0` and `default_failures/0`
 included, and the proxy checks them at boot.
@@ -50,7 +50,7 @@ after that half-opens it and gives out at most `trial_calls` monitored
 trial passes. A trial that succeeds closes it, one that fails opens it
 again, and a trial whose caller dies gives its place back. A failure
 reported after the circuit opened changes nothing. Every change is sent
-as `[:alternera_proxy, :pipelines, :circuit_breaker, :state]` and logged,
+as `[:alternera, :pipelines, :circuit_breaker, :state]` and logged,
 a warning on opening. A breaker that cannot be asked lets the call
 through, logged as an error. A closed breaker with no failures counted
 and no held or trial pass out stops after 60 s idle; an open one is kept. A refusal waits the time left
@@ -62,7 +62,7 @@ anything else.
 [[circuit-breaker-step]]
 === The step
 
-`Plugins.CircuitBreaker` is a holding plugin (`use AlterneraProxy.Plugin,
+`Plugins.CircuitBreaker` is a holding plugin (`use Alternera.Plugin,
 refuses: %{"circuit_open" => 503}`,
 xref:plugins.adoc#plugin-sdk-around-shape[`call/3` and `leave/3`]), and
 the same plugin is both the step and a container's wrapper (a container
@@ -106,7 +106,7 @@ facade.
 
 The package's own suite (`cd packages/alternera_plugin_circuit_breaker &&
 mix test`) checks the plugin with the SDK's contract kit and the gate on
-its own; the proxy's `test/alternera_proxy/pipelines/guards_test.exs`
+its own; the proxy's `test/alternera/pipelines/guards_test.exs`
 runs the containers, the facade's order across the kinds and the steps
-through the runner, and `test/alternera_proxy/plugin/holding_container_test.exs` the
+through the runner, and `test/alternera/plugin/holding_container_test.exs` the
 containers' order by rank.

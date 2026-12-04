@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.PartitionPassthroughStats do
+defmodule Alternera.Repo.Migrations.PartitionPassthroughStats do
   @moduledoc """
   Converts passthrough_stats to a partitioned table using composite (tenant_id, week) strategy.
 

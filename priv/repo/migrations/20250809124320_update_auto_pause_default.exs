@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Repo.Migrations.UpdateAutoPauseDefault do
+defmodule Alternera.Repo.Migrations.UpdateAutoPauseDefault do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 

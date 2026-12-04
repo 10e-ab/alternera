@@ -7,7 +7,7 @@
 # listener --> an in-process Bandit WebSocket echo. Tests our SERVER role:
 # the 101 upgrade path, the byte relay, and the closing handshake.
 #
-# Everything interesting lives in AlterneraProxy.Conformance.AutobahnRunner
+# Everything interesting lives in Alternera.Conformance.AutobahnRunner
 # (compiled, unit-tested), including the environment mapping — see
 # `AutobahnRunner.opts_from_env/2`.
 #
@@ -28,7 +28,7 @@
 {:ok, _} = Application.ensure_all_started(:req)
 {:ok, _} = Application.ensure_all_started(:bandit)
 
-alias AlterneraProxy.Conformance.AutobahnRunner
+alias Alternera.Conformance.AutobahnRunner
 
 case AutobahnRunner.opts_from_env(:server, log: &IO.puts/1) do
   {:ok, opts} ->

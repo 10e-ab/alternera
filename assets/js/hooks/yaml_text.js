@@ -48,7 +48,7 @@
 // assistant's place (assets/js/assistant_place.js).
 //
 // "<events>:marks" {id, marks} draws where the others in the draft are and
-// what an agent changed on their lines (AlterneraProxyWeb.EditingTextMarks);
+// what an agent changed on their lines (AlterneraWeb.EditingTextMarks);
 // a "changed" flag's click is its Seen: "editing_mark_seen" {keys}, kept in
 // this browser as the marks seen on the cards are.
 //
