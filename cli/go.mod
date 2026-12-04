@@ -1,4 +1,4 @@
-module github.com/10e-ab/alternera_proxy/cli
+module github.com/10e-ab/alternera/cli
 
 go 1.27
 

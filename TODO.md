@@ -10,13 +10,13 @@ repositories"). Do them right after the visibility flip.
   the self-hosted runner until the `run-ci` label is added; this setting is the
   platform-level guard behind them.
   ```bash
-  gh api -X PUT repos/10e-ab/alternera_proxy/actions/permissions/fork-pr-contributor-approval -f approval_policy=all_external_contributors
+  gh api -X PUT repos/10e-ab/alternera/actions/permissions/fork-pr-contributor-approval -f approval_policy=all_external_contributors
   ```
 - [ ] GitHub private vulnerability reporting is off by default. Enable it in
   the repo's Security settings once the repo is public, or drop that bullet
   from `SECURITY.md`.
   ```bash
-  gh api -X PUT repos/10e-ab/alternera_proxy/private-vulnerability-reporting
+  gh api -X PUT repos/10e-ab/alternera/private-vulnerability-reporting
   ```
 
 ## Web UI

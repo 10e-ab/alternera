@@ -222,7 +222,10 @@ Same list as October, re-checked:
 - **Go module path** `github.com/10e-ab/alternera_proxy/cli` follows the
   GitHub repository name, not the product. Leave it until the repository
   is renamed to `alternera`, then rename both together (GitHub redirects
-  the old URL). The repository rename is a separate decision.
+  the old URL). The repository rename is a separate decision. Done after
+  the rename merged: the repository is `10e-ab/alternera`, the module
+  `github.com/10e-ab/alternera/cli`, and the links in
+  `docs/WRITING_PLUGINS.md` and `TODO.md` follow it.
 - **Camel host jar**: a Java package rename means `mvn package` and a new
   native-metadata recording (`record_native_metadata.sh`). Rebuild it with
   no Camel hosts running.

@@ -17,7 +17,7 @@ import (
 )
 
 // Version is the CLI's version, set at build time with
-// -ldflags "-X github.com/10e-ab/alternera_proxy/cli/internal/client.Version=…".
+// -ldflags "-X github.com/10e-ab/alternera/cli/internal/client.Version=…".
 var Version = "dev"
 
 // Client is one install, with or without an API key.

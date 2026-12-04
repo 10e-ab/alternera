@@ -17,8 +17,8 @@ import (
 	"golang.org/x/term"
 	"gopkg.in/yaml.v3"
 
-	"github.com/10e-ab/alternera_proxy/cli/internal/client"
-	"github.com/10e-ab/alternera_proxy/cli/internal/config"
+	"github.com/10e-ab/alternera/cli/internal/client"
+	"github.com/10e-ab/alternera/cli/internal/config"
 )
 
 // Exit codes.
