@@ -448,6 +448,35 @@ defmodule Alternera.Bench.H2LargeBodyCostBenchTest do
     exchange_streams(conn, dir, authority, div(mb, n), for(i <- 0..(n - 1), do: sid + 2 * i))
   end
 
+  # The HTTP/1.1 side makes the same number of requests for the same bytes,
+  # one after the other on its connection: what a request costs apart from
+  # its body is then in both figures alike.
+  defp exchange(:h1, conn, dir, authority, mb, sid) when sid != 1 and mb >= 8 do
+    n = streams()
+    Enum.reduce(1..n, conn, fn _, conn -> exchange(:h1, conn, dir, authority, div(mb, n), 1) end)
+  end
+
+  defp exchange(:h1, conn, :download, authority, mb, _sid) do
+    :ok =
+      conn.transport.send(conn.sock, "GET /payload/#{mb} HTTP/1.1\r\nHost: #{authority}\r\n\r\n")
+
+    read_h1_response(conn)
+  end
+
+  defp exchange(:h1, conn, :upload, authority, mb, _sid) do
+    total = mb * 1024 * 1024
+
+    :ok =
+      conn.transport.send(
+        conn.sock,
+        "POST /upload HTTP/1.1\r\nHost: #{authority}\r\nContent-Length: #{total}\r\n\r\n"
+      )
+
+    chunk = :binary.copy(<<"y">>, 65_536)
+    for _ <- 1..div(total, 65_536), do: :ok = conn.transport.send(conn.sock, chunk)
+    read_h1_response(conn)
+  end
+
   defp exchange_streams(conn, :download, authority, mb, sids) do
     grant = mb * 1024 * 1024
     total = grant * length(sids)
@@ -560,35 +589,6 @@ defmodule Alternera.Bench.H2LargeBodyCostBenchTest do
           read_h2_responses(conn, open, n)
       end
     end
-  end
-
-  # The HTTP/1.1 side makes the same number of requests for the same bytes,
-  # one after the other on its connection: what a request costs apart from
-  # its body is then in both figures alike.
-  defp exchange(:h1, conn, dir, authority, mb, sid) when sid != 1 and mb >= 8 do
-    n = streams()
-    Enum.reduce(1..n, conn, fn _, conn -> exchange(:h1, conn, dir, authority, div(mb, n), 1) end)
-  end
-
-  defp exchange(:h1, conn, :download, authority, mb, _sid) do
-    :ok =
-      conn.transport.send(conn.sock, "GET /payload/#{mb} HTTP/1.1\r\nHost: #{authority}\r\n\r\n")
-
-    read_h1_response(conn)
-  end
-
-  defp exchange(:h1, conn, :upload, authority, mb, _sid) do
-    total = mb * 1024 * 1024
-
-    :ok =
-      conn.transport.send(
-        conn.sock,
-        "POST /upload HTTP/1.1\r\nHost: #{authority}\r\nContent-Length: #{total}\r\n\r\n"
-      )
-
-    chunk = :binary.copy(<<"y">>, 65_536)
-    for _ <- 1..div(total, 65_536), do: :ok = conn.transport.send(conn.sock, chunk)
-    read_h1_response(conn)
   end
 
   defp send_h2_headers(conn, sid, headers, end_stream?) do
