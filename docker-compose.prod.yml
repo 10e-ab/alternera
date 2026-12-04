@@ -43,6 +43,10 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      # A token that can read github.com/10e-ab/alternera-sdk while it is
+      # private (`ALTERNERA_SDK_TOKEN`); see the Dockerfile.
+      secrets:
+        - alternera_sdk_token
       args:
         # Slim image without the Observatory test-runner bundle. Set to "1"
         # (the Dockerfile default) to bake the runner for compiled-mode
@@ -117,3 +121,7 @@ volumes:
   app_logs:
   caddy_data:
   caddy_config:
+
+secrets:
+  alternera_sdk_token:
+    environment: ALTERNERA_SDK_TOKEN

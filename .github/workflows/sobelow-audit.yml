@@ -35,6 +35,12 @@ jobs:
 
     env:
       MIX_ENV: test
+      # The SDK's repository is private until the release: as in elixir.yml.
+      # Only with the secret set: an empty token would rewrite the URL to one
+      # with an empty password, which fails even on a public repository.
+      GIT_CONFIG_COUNT: ${{ secrets.ALTERNERA_SDK_TOKEN != '' && '1' || '0' }}
+      GIT_CONFIG_KEY_0: url.https://x-access-token:${{ secrets.ALTERNERA_SDK_TOKEN }}@github.com/10e-ab/alternera-sdk.insteadOf
+      GIT_CONFIG_VALUE_0: https://github.com/10e-ab/alternera-sdk
 
     steps:
     - uses: actions/checkout@v7

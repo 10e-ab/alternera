@@ -10,24 +10,34 @@ records of is a resource package instead: see
 
 ## The project
 
+The SDK is its own project, [alternera-sdk](https://github.com/10e-ab/alternera-sdk),
+under the Apache License 2.0, so a plugin is yours to license as you choose.
+
 ```elixir
 # mix.exs
 defp deps do
   [
-    {:alternera_plugin_sdk,
-     git: "https://github.com/10e-ab/alternera.git",
-     subdir: "packages/alternera_plugin_sdk",
-     tag: "<the proxy version you build with>"},
+    {:alternera_plugin_sdk, "~> 0.9.0"},
     # Only with an editor of your own:
-    {:alternera_plugin_editor,
-     git: "https://github.com/10e-ab/alternera.git",
-     subdir: "packages/alternera_plugin_editor",
-     tag: "<the proxy version you build with>"}
+    {:alternera_plugin_editor, "~> 0.9.0"}
   ]
 end
 ```
 
+The packages go to Hex with the 0.9.0 release. Until then, name them in
+that repository at its release tag (the repository is private until the
+release, so this needs read access to it):
+
+```elixir
+{:alternera_plugin_sdk,
+ git: "https://github.com/10e-ab/alternera-sdk.git",
+ tag: "v0.9.0",
+ subdir: "alternera_plugin_sdk"}
+```
+
 Inside a proxy build these resolve to the proxy's own copies.
+`example_plugin/` in the SDK's repository is a small plugin to copy, with
+its tests.
 
 ```elixir
 defmodule MyPlugin do
@@ -208,7 +218,7 @@ plugin's file, read at compile time and embedded in it:
   `get_pipeline_guide` serves it under the plugin's id after the
   catalogue's entry (sides, settings keys). A few lines on what the
   settings mean and how the step is paired or placed; the Validate and
-  Throttle packages under `packages/` have one each.
+  Throttle packages under the proxy's `packages/` have one each.
 - `recipes:` is whole pipelines with their tests, in the format of
   `lib/alternera/mcp/docs/pipeline_recipes.md`: a `#####` heading,
   a one-line description with `category:` and `labels:` lines, a pipeline
@@ -312,9 +322,11 @@ the lock are copied in, before `mix deps.get`, and only `packages/` comes with
 them: a `path:` dependency has to live under `packages/` there, and a private git
 dependency needs build secrets. The dev image builds without plugins.
 
-## An example
+## Examples
 
-`examples/my_script` is a complete plugin: a small language in Gleam, a thin
+`example_plugin/` in the SDK's repository is the smallest plugin worth
+copying: a step that changes its side's body, a step editor, and tests on the
+SDK's kit. `examples/my_script` in the proxy's repository is a complete one: a small language in Gleam, a thin
 Elixir module for the contract, a store write and a pipeline call through
 `Alternera.Plugin.Provisional`, and an editor. Another BEAM language goes
 the same way. A Gleam package exports its compiled Erlang with `gleam export

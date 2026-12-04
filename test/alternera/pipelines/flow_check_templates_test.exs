@@ -10,9 +10,11 @@ defmodule Alternera.Pipelines.FlowCheckTemplatesTest do
   alias Alternera.Plugin.RowError
   alias Alternera.Plugin.Template
 
-  @sdk_lib Path.expand(
-             "../../../packages/alternera_plugin_sdk/lib/alternera/plugin",
-             __DIR__
+  # Wherever the SDK dependency lives: the alternera-sdk checkout under deps/
+  # or the one ALTERNERA_SDK_PATH names.
+  @sdk_lib Path.join(
+             Mix.Project.deps_paths()[:alternera_plugin_sdk],
+             "lib/alternera/plugin"
            )
 
   defp set(value),

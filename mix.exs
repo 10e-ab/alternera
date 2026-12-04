@@ -194,17 +194,17 @@ defmodule Alternera.MixProject do
       # JWT verification at the reverse door (Proxy.JwtSignIn), already locked
       # through joken.
       {:jose, "~> 1.11"},
-      {:alternera_plugin_sdk, path: "packages/alternera_plugin_sdk", override: true},
-      {:alternera_plugin_editor, path: "packages/alternera_plugin_editor", override: true},
+      sdk(:alternera_plugin_sdk),
+      sdk(:alternera_plugin_editor),
       # The proxy's look as components, under both UI contracts.
-      {:alternera_ui_kit, path: "packages/alternera_ui_kit", override: true},
+      sdk(:alternera_ui_kit),
       {:alternera_plugin_map, path: "packages/alternera_plugin_map"},
       # Resource packages (spec 069): the contract, and the first-party
       # reference package, which a build hosts only when `:resource_domains`
       # in config/plugins.exs lists it.
-      {:alternera_resource_sdk, path: "packages/alternera_resource_sdk", override: true},
+      sdk(:alternera_resource_sdk),
       # The contract of a resource package's own UI.
-      {:alternera_resource_ui, path: "packages/alternera_resource_ui", override: true},
+      sdk(:alternera_resource_ui),
       {:alternera_resources_finance, path: "packages/alternera_resources_finance"},
       {:alternera_plugin_throttle, path: "packages/alternera_plugin_throttle"},
       {:alternera_plugin_circuit_breaker, path: "packages/alternera_plugin_circuit_breaker"},
@@ -335,5 +335,28 @@ defmodule Alternera.MixProject do
       # server first. --setup-network needs sudo for the loopback aliases.
       "test.system": ["cmd ./system_test/run_system_test.sh --setup-network --all"]
     ]
+  end
+
+  # The SDK's packages (github.com/10e-ab/alternera-sdk), at its release tag
+  # until they are on Hex, or from a checkout of that repository when
+  # ALTERNERA_SDK_PATH names one, while a contract and this code change
+  # together. Overridden: the SDK's packages name each other by path.
+  defp sdk(app) do
+    case System.get_env("ALTERNERA_SDK_PATH") do
+      unset when unset in [nil, ""] ->
+        {app,
+         git: "https://github.com/10e-ab/alternera-sdk.git",
+         tag: "v0.9.0",
+         subdir: Atom.to_string(app),
+         override: true}
+
+      checkout ->
+        # Absolute only: Mix evaluates a package's mix.exs from that package's
+        # directory, where a relative path names somewhere else.
+        if Path.type(checkout) != :absolute,
+          do: Mix.raise("ALTERNERA_SDK_PATH must be an absolute path, got: #{checkout}")
+
+        {app, path: Path.join(checkout, Atom.to_string(app)), override: true}
+    end
   end
 end

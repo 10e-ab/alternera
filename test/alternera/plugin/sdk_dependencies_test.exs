@@ -1,10 +1,10 @@
 defmodule Alternera.Plugin.SdkDependenciesTest do
   @moduledoc """
-  The SDK in `packages/alternera_plugin_sdk` calls nothing of the application
-  around it, which depends on the SDK and never the other way round: what the
+  The SDK (`alternera_plugin_sdk`, from the alternera-sdk repository) calls
+  nothing of the application around it, which depends on the SDK and never the other way round: what the
   SDK needs comes through `Plugin.Host`. A beam's imports list its remote
   calls, whatever alias wrote them. The editor package,
-  `packages/alternera_plugin_editor`, holds the same rule, and so do the
+  `alternera_plugin_editor`, holds the same rule, and so do the
   plugin packages built on the two (Map, Throttle, Circuit breaker,
   Response cache, Validate JSON, Validate API definition, Set, Transform,
   Script) or on the SDK alone (Rewrite, Request); none of them depends on

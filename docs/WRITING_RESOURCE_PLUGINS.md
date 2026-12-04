@@ -3,7 +3,9 @@
 A resource package adds reference data to the proxy: currencies, units of
 measure, VAT codes, the codes one system uses for another's. You define each
 kind of record as an Ash resource in a Mix project of your own, built on
-`packages/alternera_resource_sdk`, and build the package into your proxy. The
+`alternera_resource_sdk` from the SDK's repository,
+[alternera-sdk](https://github.com/10e-ab/alternera-sdk) (Apache License
+2.0), and build the package into your proxy. The
 proxy then gives every tenant its own records of it, with a page in the UI
 (grid, form, history, CSV), JSON:API routes, MCP tools, a pipeline step and a
 Lua function, and includes it in tenant export and import. You write no UI.
@@ -27,13 +29,19 @@ defmodule MyResources.MixProject do
       app: :my_resources,
       version: "0.1.0",
       elixir: "~> 1.19",
-      deps: [{:alternera_resource_sdk, path: "../alternera_resource_sdk"}]
+      deps: [{:alternera_resource_sdk, "~> 0.9.0"}]
     ]
   end
 
   def application, do: [extra_applications: [:logger]]
 end
 ```
+
+The packages go to Hex with the 0.9.0 release. Until then, name the SDK in
+its repository at the release tag (private until the release, so this needs
+read access to it): `{:alternera_resource_sdk, git: "https://github.com/10e-ab/alternera-sdk.git",
+tag: "v0.9.0", subdir: "alternera_resource_sdk"}`; a package with a UI of its
+own adds `alternera_resource_ui` the same way.
 
 The SDK brings Ash, AshPostgres, AshJsonApi and AshPaperTrail. Inside a proxy
 build they resolve to the proxy's locked versions.
@@ -217,7 +225,7 @@ function call away. The contract is the `alternera_resource_ui` package:
 
 ```elixir
 # mix.exs
-{:alternera_resource_ui, path: "../alternera_resource_ui"},
+{:alternera_resource_ui, "~> 0.9.0"},
 {:lazy_html, ">= 0.1.0", only: :test}
 ```
 

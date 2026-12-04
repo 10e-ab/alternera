@@ -82,7 +82,18 @@ COPY packages packages
 # `mix deps.get` loads config.exs, which imports the environment's file, so
 # that file comes along here too.
 COPY config/config.exs config/${MIX_ENV}.exs config/plugins.ex[s] config/
-RUN mix deps.get --only $MIX_ENV
+# The SDK comes from github.com/10e-ab/alternera-sdk (`sdk/1` in mix.exs),
+# private until the release: pass a token that can read it as the build
+# secret `alternera_sdk_token` (compose: ALTERNERA_SDK_TOKEN in the
+# environment). It reaches git through the environment of this one step,
+# never a file in a layer.
+RUN --mount=type=secret,id=alternera_sdk_token,required=false,mode=0444 \
+    if [ -s /run/secrets/alternera_sdk_token ]; then \
+      export GIT_CONFIG_COUNT=1 \
+        GIT_CONFIG_KEY_0="url.https://x-access-token:$(cat /run/secrets/alternera_sdk_token)@github.com/10e-ab/alternera-sdk.insteadOf" \
+        GIT_CONFIG_VALUE_0=https://github.com/10e-ab/alternera-sdk; \
+    fi; \
+    mix deps.get --only $MIX_ENV
 
 # copy compile-time config files before we compile dependencies
 # to ensure any relevant config change will trigger the dependencies
@@ -125,11 +136,14 @@ COPY rel rel
 # where Runtime.Port.Binary looks for it; the release copies it with priv/.
 COPY --from=wasm-host /out packages/alternera_plugin_wasm_framework/priv/native/
 RUN mix release
-# A package under packages/ with a LICENSE of its own (Apache 2.0) ships it,
-# with its NOTICE, at licenses/<package>/ in the release: the release itself
-# carries only each package's priv/.
-RUN for dir in packages/*/; do \
+# A package with a LICENSE of its own (Apache 2.0) ships it, with its
+# NOTICE, at licenses/<package>/ in the release: the release itself carries
+# only each package's priv/. They are the packages under packages/ and the
+# SDK's under deps/, where a git checkout holds the package in a
+# subdirectory of its own name and a Hex one at its root.
+RUN for dir in packages/*/ deps/alternera_*/; do \
       name="$(basename "$dir")"; \
+      if [ -f "$dir/$name/LICENSE" ]; then dir="$dir/$name"; fi; \
       if [ -f "$dir/LICENSE" ]; then \
         mkdir -p "_build/${MIX_ENV}/rel/alternera_server/licenses/$name" && \
         cp "$dir/LICENSE" "$dir/NOTICE" "_build/${MIX_ENV}/rel/alternera_server/licenses/$name/"; \
@@ -196,7 +210,14 @@ RUN mix local.hex --force \
 
 COPY mix.exs mix.lock ./
 COPY packages packages
-RUN mix deps.get
+# The SDK's repository needs the build secret, as in the builder above.
+RUN --mount=type=secret,id=alternera_sdk_token,required=false,mode=0444 \
+    if [ -s /run/secrets/alternera_sdk_token ]; then \
+      export GIT_CONFIG_COUNT=1 \
+        GIT_CONFIG_KEY_0="url.https://x-access-token:$(cat /run/secrets/alternera_sdk_token)@github.com/10e-ab/alternera-sdk.insteadOf" \
+        GIT_CONFIG_VALUE_0=https://github.com/10e-ab/alternera-sdk; \
+    fi; \
+    mix deps.get
 
 COPY config/config.exs config/dev.exs config/
 RUN mix deps.compile
