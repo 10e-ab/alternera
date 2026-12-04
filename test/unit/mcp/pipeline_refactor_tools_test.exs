@@ -11,11 +11,35 @@ defmodule Alternera.Mcp.PipelineRefactorToolsTest do
   alias Alternera.AssistantEval.ExploreFixture
   alias Alternera.Mcp.PipelineExploreTools
   alias Alternera.Mcp.PipelineRefactorTools
+  alias Alternera.Pipelines.Cache
   alias Alternera.Pipelines.Pipeline
   alias Alternera.TestHelpers
   alias Alternera.Testing.PipelineTestStub
 
-  setup do
+  # The eval's tenant of a hundred pipelines is built once, in the
+  # module's shared sandbox (`DataCase.start_shared_sandbox/0`): each test
+  # rolls back to it on exit, so a test's renames and saves never reach the
+  # next. Building it took most of a second, before each of its tests.
+  setup_all do
+    shared = Alternera.DataCase.start_shared_sandbox()
+    eval = tenant()
+    ExploreFixture.build!(eval)
+    Map.put(shared, :eval, eval)
+  end
+
+  setup ctx do
+    if ctx[:eval_tenant] do
+      # The pipelines cache is no part of the rollback: drop what the test
+      # left in it for the tenant.
+      tenant_id = ctx.eval.tenant.id
+      on_exit(fn -> Cache.forget_tenant(tenant_id) end)
+      ctx.eval
+    else
+      tenant()
+    end
+  end
+
+  defp tenant do
     tenant = TestHelpers.create_tenant()
     AssistantEval.tenant_conventions!(tenant)
     %{tenant: tenant, actor: TestHelpers.member_with_key(tenant, :tenant_admin)}
@@ -49,10 +73,7 @@ defmodule Alternera.Mcp.PipelineRefactorToolsTest do
   end
 
   describe "on the eval's tenant" do
-    setup ctx do
-      ExploreFixture.build!(ctx)
-      :ok
-    end
+    @describetag :eval_tenant
 
     test "a pipeline renamed: its name and the scripts that call it by name", ctx do
       args = %{kind: "pipeline", name: "customer lookup", new_name: "customer finder"}

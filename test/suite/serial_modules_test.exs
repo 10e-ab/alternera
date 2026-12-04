@@ -94,7 +94,9 @@ defmodule Alternera.Suite.SerialModulesTest do
     |> String.split(~r/^(?=defmodule )/m)
     |> Enum.flat_map(fn chunk ->
       with [_, module] <- Regex.run(~r/^defmodule ([\w.]+)/, chunk),
-           [use_line | _] <- Regex.run(~r/^\s*use [\w.]+Case\b.*$/m, chunk),
+           # The `use` with the lines it continues onto (each ending in a
+           # comma), where the formatter puts a long option list.
+           [use_line | _] <- Regex.run(~r/^\s*use [\w.]+Case\b(?:.*,\n)*.*$/m, chunk),
            false <- use_line =~ "async: true" do
         [%{module: "#{relative}:#{module}", reason?: reason?(chunk)}]
       else

@@ -44,6 +44,18 @@ defmodule AlterneraWeb.ResourcesLiveTest do
     record
   end
 
+  # Records written in one insert, as `Records` writes (its system actor),
+  # for a test that needs many and is about something else.
+  defp bulk_create!(ctx, name, inputs) do
+    assert %Ash.BulkResult{status: :success, errors: []} =
+             Ash.bulk_create(inputs, Registry.get(name).module, :create,
+               tenant: ctx.tenant_id,
+               actor: %{system: true},
+               return_errors?: true,
+               stop_on_error?: true
+             )
+  end
+
   defp codes(view) do
     view
     |> render()
@@ -65,13 +77,16 @@ defmodule AlterneraWeb.ResourcesLiveTest do
 
       # As the MCP tools or the API write: through `Records`, not the page.
       eur = currency!(ctx, "EUR", "Euro")
+      reload_now(view)
       assert eventually_codes(view, ~w(EUR SEK))
 
       {:ok, _} = Records.update(currency, ctx, eur, %{"code" => "EUX"})
+      reload_now(view)
       assert eventually_codes(view, ~w(EUX SEK))
 
       {:ok, eux} = Records.get(currency, ctx, {:key, "EUX"})
       :ok = Records.delete(currency, ctx, eux)
+      reload_now(view)
       assert eventually_codes(view, ~w(SEK))
     end
 
@@ -83,13 +98,26 @@ defmodule AlterneraWeb.ResourcesLiveTest do
       someone = create_user(%{current_tenant_id: other.id})
       currency!(%{tenant_id: other.id, actor: someone}, "EUR", "Euro")
 
-      Process.sleep(300)
+      # The write's broadcast is sent before `Records.create/3` returns, so
+      # a message for this page is in its mailbox ahead of the render below;
+      # no reload pending afterwards means none was asked for and none comes.
       assert codes(view) == ~w(SEK)
       assert is_nil(:sys.get_state(view.pid).socket.assigns.records_reload)
     end
   end
 
-  # The page reads its records again a moment after a write.
+  # The page reads its records again a moment (`@records_reload_ms`) after
+  # a write. The write's broadcast is sent before the write returns, so a
+  # render has the page take it: the reload is then pending, and is sent
+  # now rather than waited for. The timer's own message comes later with
+  # the same ref and finds none pending.
+  defp reload_now(view) do
+    render(view)
+    ref = :sys.get_state(view.pid).socket.assigns.records_reload
+    assert is_reference(ref), "the write did not reach the page: no reload pending"
+    send(view.pid, {:reload_changed_records, ref})
+  end
+
   defp eventually_codes(view, expected, tries \\ 40) do
     cond do
       codes(view) == expected -> true
@@ -132,11 +160,15 @@ defmodule AlterneraWeb.ResourcesLiveTest do
     setup %{ctx: ctx} do
       letters = Enum.map(?A..?Z, &<<&1>>)
 
-      for i <- 0..54 do
-        code = "Q" <> Enum.at(letters, div(i, 26)) <> Enum.at(letters, rem(i, 26))
-        currency!(ctx, code, "Currency #{i}", rem(i, 5))
-      end
+      currencies =
+        for i <- 0..54 do
+          code = "Q" <> Enum.at(letters, div(i, 26)) <> Enum.at(letters, rem(i, 26))
+          %{code: code, name: "Currency #{i}", decimals: rem(i, 5)}
+        end
 
+      # One bulk insert, as `Records`' own system actor, rather than 55
+      # creates in every test of the grid.
+      bulk_create!(ctx, "finance.currency", currencies)
       :ok
     end
 
@@ -734,7 +766,8 @@ defmodule AlterneraWeb.ResourcesLiveTest do
       render_async(view)
       # The outcome is the dialog's, not a notification.
       assert has_element?(view, "[role=dialog] [id$='-outcome']", "Deactivate: done")
-      refute_push_event(view, "notification", %{message: "Deactivate: done"})
+      # Pushed with the diff `render_async/1` waited for: already received.
+      refute_push_event(view, "notification", %{message: "Deactivate: done"}, 0)
 
       refute Records.get(Registry.get("finance.vat_code"), ctx, {:id, vat.id})
              |> elem(1)
@@ -787,7 +820,8 @@ defmodule AlterneraWeb.ResourcesLiveTest do
 
       render_async(view)
       assert has_element?(view, "[role=dialog] [id$='-outcome']", "2 KG = 2000 G")
-      refute_push_event(view, "notification", %{type: "success"})
+      # Pushed with the diffs `render_async/1` waited for: already received.
+      refute_push_event(view, "notification", %{type: "success"}, 0)
     end
 
     test "a package page is listed under its package and keeps its params in the URL", %{
@@ -940,20 +974,23 @@ defmodule AlterneraWeb.ResourcesLiveTest do
     end
 
     test "a view that reads its own data is not said to be cut", %{conn: conn, ctx: ctx} do
-      for code <- ~w(EUR SEK), do: currency!(ctx, code, code)
+      [eur, sek] = for code <- ~w(EUR SEK), do: currency!(ctx, code, code)
       today = Date.utc_today()
 
-      csv =
-        Enum.map_join(0..510, "", fn days ->
-          "#{Date.add(today, -days)},EUR,SEK,11.#{rem(days, 90) + 10},test\n"
-        end)
+      # 511 rows, more than the page reads (500), in one bulk insert where a
+      # CSV import (a create per row) took half a second.
+      rates =
+        for days <- 0..510 do
+          %{
+            rate_date: Date.add(today, -days),
+            base_currency_id: eur.id,
+            quote_currency_id: sek.id,
+            rate: Decimal.new("11.#{rem(days, 90) + 10}"),
+            source: "test"
+          }
+        end
 
-      {:ok, %{failed: []}} =
-        Records.import_csv(
-          Registry.get("finance.exchange_rate"),
-          ctx,
-          "rate_date,base_currency_id,quote_currency_id,rate,source\n" <> csv
-        )
+      bulk_create!(ctx, "finance.exchange_rate", rates)
 
       {:ok, view, _html} = live(conn, "/resources/finance.exchange_rate?view=history")
 

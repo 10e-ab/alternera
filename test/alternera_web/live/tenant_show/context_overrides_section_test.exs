@@ -38,10 +38,18 @@ defmodule AlterneraWeb.TenantShow.ContextOverridesSectionTest do
     {:ok, conn: log_in_user(conn, owner), owner: owner, tenant: tenant}
   end
 
+  # The page on its default tab, then patched to Context: the section is
+  # built (`ContextReport.build/3`, about 100 ms) and drawn once, in the
+  # connected view, where a mount at the Context URL builds it for the
+  # disconnected render too. `open_by_url/2` is that mount, kept for one test.
   defp open(conn, tenant) do
-    {:ok, view, _html} =
-      live(conn, "/tenants/#{tenant.id}?tenants_tab=assistant_context")
+    {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}")
+    render_patch(view, "/tenants/#{tenant.id}?tenants_tab=assistant_context")
+    view
+  end
 
+  defp open_by_url(conn, tenant) do
+    {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=assistant_context")
     view
   end
 
@@ -148,7 +156,7 @@ defmodule AlterneraWeb.TenantShow.ContextOverridesSectionTest do
         owner
       )
 
-    view = open(conn, tenant)
+    view = open_by_url(conn, tenant)
 
     assert has_element?(
              view,

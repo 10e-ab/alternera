@@ -551,7 +551,15 @@ defmodule Alternera.AssistantEval do
   """
   def pipeline!(ctx, yaml, names \\ %{}) do
     {:ok, fields} = PipelineText.parse(yaml, names)
+    pipeline_from_fields!(ctx, fields)
+  end
 
+  @doc """
+  Creates a pipeline, as `pipeline!/3` does, from fields its YAML was
+  already parsed into (`PipelineText.parse/2`): a fixture that makes the
+  same pipelines in every test parses them once.
+  """
+  def pipeline_from_fields!(ctx, fields) do
     args =
       fields
       |> Map.reject(fn {_key, value} -> value in [nil, [], %{}] end)
