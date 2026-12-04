@@ -539,10 +539,24 @@ defmodule Alternera.Proxy.BodySpool do
   Removes the file a spool `open_edited(opts, name)` opened left behind,
   with its disk claim: the spool's process ended before it closed or
   discarded it. The file is found by its record id in the tenant's date
-  directory (`BodyStorage.generate_file_path/4`); none there is fine.
+  directory (`BodyStorage.generate_file_path/4`); none there is fine. The
+  name is digits, as `open_edited/2` requires, so it cannot widen the
+  glob; another is logged and removes nothing.
   """
   @spec remove_edited(keyword() | nil, String.t()) :: :ok
   def remove_edited(opts, name) when is_list(opts) and is_binary(name) do
+    if Regex.match?(~r/\A\d+\z/, name) do
+      remove_edited_file(opts, name)
+    else
+      Logger.warning("Not removing a body spool named #{inspect(name)}: a spool name is digits")
+    end
+
+    :ok
+  end
+
+  def remove_edited(_opts, _name), do: :ok
+
+  defp remove_edited_file(opts, name) do
     record_id =
       "#{Keyword.fetch!(opts, :exchange_id)}-held-#{Keyword.fetch!(opts, :side)}-edited-#{name}"
 
@@ -566,11 +580,7 @@ defmodule Alternera.Proxy.BodySpool do
 
       HeldDiskBudget.release(path, budget)
     end
-
-    :ok
   end
-
-  def remove_edited(_opts, _name), do: :ok
 
   @doc """
   Feeds `bytes` (a binary, or an enumerable of binaries fed one at a

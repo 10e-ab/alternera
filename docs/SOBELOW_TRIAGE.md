@@ -2,7 +2,7 @@
 
 **Date**: 2026-08-10 (baseline extended 2026-08-11; second pass 2026-09-26;
 third pass 2026-10-14; fourth pass 2026-10-18; fifth pass 2026-10-31; sixth
-pass 2026-11-09)
+pass 2026-11-09; seventh pass 2026-12-04)
 **Scope**: all 196 findings from the weekly low-threshold audit
 (`.github/workflows/sobelow-audit.yml`, scan of 2026-08-09, issue #62), then
 the 113 call sites added by 2026-09-26 (issue #87), then the 40 added by
@@ -466,3 +466,118 @@ reports were dropped.
   from `TenantConfig.api_backends/0`, a list in the code.
 - **Raw HTML (2)** — `DocsLive` renders the user guide that `UserDocs`
   compiles at build time from `docs/user/*.md`, and its Makeup stylesheet.
+
+## Seventh pass (2026-12-04)
+
+Issue #726 listed 99 findings beyond the baseline. Sobelow 0.18.1 to 0.19.0,
+upgraded in the same change, accounts for 20 of them: `DOS.Regex`, a new
+check, flags every `Regex.compile/1` of a pattern that is not a literal. 5
+were removed from the code and 94 are false positives, now in the baseline.
+Two more sites were hardened although the scan still reports them. The 5
+baselined entries the scan no longer reports were dropped.
+
+A pattern a tenant writes is compiled outside `RegexCache`'s table, so it
+never grows it, and matched under a match limit: 100,000 steps through
+`RegexCache.match_compiled?/2`, `run_compiled/2`, `spans/2` or `replace/3`
+and in `Transform.Regex.safe_replace/3`, which walks the matches the same
+way; 1,000,000 per line in `Pipelines.Explore.Grep`, which runs `:re.run/3`
+itself. PCRE refuses a pattern past its compiled-size limit.
+
+- **Removed from the code (5)** — `ApiExamples.SaveAs` looks a side's
+  stored-body fields up in a literal map instead of building
+  `:"#{side}_…"` atoms, as the sixth pass did for `ExchangeSnapshot`.
+- **Hardened (2)** — `BodySpool.remove_edited/2` globs the tenant's date
+  directory for `<exchange>-held-<side>-edited-<name>_*`. Its only caller,
+  the Script plugin, passes a unique integer, but it now refuses a name
+  that is not digits, as `open_edited/2` already did, so a later SDK caller
+  cannot widen the glob. `Resources.Orphans` counts the rows of a table it
+  read from `information_schema`, and now quotes it with
+  `TenantCleanup.quoted/1`, which refuses a name that is not an identifier.
+- **Regex, tenant patterns matched under the limit (11)** — the request
+  and response assertions (`RequestBodyAssertion`, `RequestHeaderAssertion`,
+  `RequestUrlAssertion`, `ResponseHeaderAssertion`), `IgnoreRuleMatcher`'s
+  text-line rule, `BodyPatterns` (masking and redaction: a pattern that hits
+  the limit withholds the whole body), `Conventions.compile_pattern/1`
+  (at most 200 bytes, no backreferences) and `Transform.Regex.safe_replace/3`
+  (it walks the matches under the same limit before replacing).
+  `Testing.Explore` and `Pipelines.Explore.Grep` search with a pattern from
+  the UI or an MCP caller: lines are cut (`@line_cap`, 2,000 bytes), each
+  match is limited and the search stops at a time budget. `RegexCache`
+  itself is the helper.
+- **Regex, compiled to validate (5)** — `Tenant`'s pattern-list
+  validation, `FlowCheck.regex_error/1`, `Configuration.Overrides.compile_all/1`,
+  `Review.validate_body_rule/1` and `SettingsTab.parse_text_line_pattern/1`
+  compile a pattern only to refuse or drop one that does not compile; what
+  they keep is matched as above.
+- **Regex, built from escaped text (4)** — `IgnoreRuleMatcher`'s field and
+  header wildcards and `SimilarityMatcher.matches_pattern?/2` run the text
+  through `Regex.escape/1` before turning `\*` into `.*`; `Refs.retarget_at/5`
+  wraps an escaped name in literal clauses of `template_form/1`.
+- **Plugin host kinds (11)** — `PluginHosts`, `Cluster`, `Refresher`,
+  `Starter` and `Supervisor` name a kind's registries, `:pg` scope, tables
+  and processes with `Module.concat(kind, …)`. `kind` is the plugin module
+  the Camel or Command package's application starts its supervisor with,
+  carried in process state from there: a fixed set of names.
+- **Body handles (11)** — `Plugin.JsonDoc` (3), `Request.read_prefix/2` and
+  `ContentCoding` (5, the fourth pass's sites at new lines),
+  `BodyRewrite.encode_streamed/3`, `Runner.remove_partial/1` and
+  `BodySpool.remove_edited/2` open,
+  decode beside, or remove the path of a `{:file, path, size}` handle or a
+  record id made from the door's exchange id, a literal side and a unique
+  integer (see "Body handles" in the third pass).
+- **WebAssembly files (12)** — `Port.Compiler` writes each module's bytes
+  and its compiled form as `<sha256 hex>-<fingerprint>-<integer>` under
+  `alternera_wasm_cache-<pid>-<integer>` in `:cache_dir` or the system's
+  temporary directory; `remove_stale/3` removes only names `File.ls/1`
+  finds there with that prefix that `File.lstat/1` shows are directories of
+  this node's uid. `Port.discard/1` removes the path `compile/2` returned.
+  `Modules.read/2` reads a language plugin's own `priv/<lang>.wasm`,
+  `Binary.hash/2` the host program at `ALTERNERA_WASM_HOST_PATH` or under
+  `priv/native`, and `Pool.proc_rss/1` `/proc/<os_pid>/status` for a process
+  it started.
+- **Uploads (4)** — `ApiDefinitionsTab`, `ApiDefinitionItem`,
+  `ResourcesLive` and the WASM `StepEditor` read the path
+  `consume_uploaded_entries/3` hands its callback, LiveView's own temporary
+  file; the client's file name is only logged.
+- **Fixed and configured paths (11)** — `Agent.Claude.suggest/5` writes its
+  prompt under `Paths.suggest_dir/0`, named by a unique integer.
+  `HeldDiskBudget` creates the storage root from config, `MemoryPressure`
+  reads two literal cgroup files, `ChildProcessCpu` reads
+  `/proc/<pid>/stat` for numeric entries of `/proc`, `PipelineProfiles` the
+  WASM module plugin's example from its app directory, and `Host.open_port/3`
+  creates the directory of a host entry's `log_path`, which only the
+  operator's config sets (the default is built from checked slugs and names).
+- **SQL (10)** — `DeletedVersionPruner` interpolates table names from its
+  `@tables` attribute; `ApiDefinitions.revision_column/4` and
+  `ApplyRelease.earlier_pins/3` are private and called with literal columns;
+  `ApiDefinitionImport.sites/1` is a literal query. `ResourceRecords`,
+  `TenantSweeper` and `Orphans` name tables from the compiled resource
+  registry or `information_schema` through `TenantCleanup.quoted/1`, and
+  `Resource.Migrations.migrate/3` creates `"resources_<package id>"`, an id
+  checked against `^[a-z][a-z0-9_]{0,30}$` at compile time and again
+  before the query. Every value is bound.
+- **Compile time and test kits (9)** — `PluginToolSpecs` makes atoms at
+  compile time from the build's own plugins' tool names, which must match
+  `^[a-z][a-z0-9_]*$`. `Resource.Domain.__using__/1` reads the package's
+  `docs:` file; the Spark transformers `AddVersions` and `AddReferenceKeys`
+  concatenate a listed resource with `Version` and build a
+  `<relationship>_<key>` atom from the DSL. `Resource.Test.Contract` (3)
+  and `Resource.UI.Test.Host` run only in a package's own tests.
+- **Raw HTML (3)** — `ApiDefinitions.Traffic` and `Script.JsonEdits` call
+  private functions of their own named `raw`, which read or write body
+  text; neither makes HTML. `ResourcesLive.render_cell/2` marks safe the
+  rendered output of a cell module a resource package declares, whose HEEx
+  has escaped the record's values.
+- **Attachment download (1)** — `AssistantAttachmentController` serves an
+  attachment only to the conversation's own user, an image inline only with
+  the media type `Attachments.signature/1` reads from its bytes (PNG, JPEG,
+  GIF or WebP, never SVG or HTML), always with `nosniff` and
+  `default-src 'none'; sandbox`; PDFs and text are downloads.
+- **Decompression (1)** — the gzip and deflate clause of
+  `Compression.streaming_decompress_chunk/2` has no output cap of its own.
+  Traffic reaches it only through `streaming_decompress_chunk_capped/3`,
+  in 16 KiB input slices, which stops past the cap; the one direct caller
+  checks the brotli encoder's own output.
+- **Hash (1)** — `ApiDefinitions.library_name/2` takes six hex characters
+  of an MD5 of a namespace only to tell generated definitions' names
+  apart.

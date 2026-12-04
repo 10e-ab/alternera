@@ -1249,7 +1249,7 @@ defmodule Alternera.Accounts.User do
     end
 
     read :sign_in_with_api_key do
-      argument :api_key, :string, allow_nil?: false
+      argument :api_key, :string, allow_nil?: false, sensitive?: true
 
       # The key's own disabled/expiry are checked via valid_api_keys; this
       # rejects keys whose OWNER is disabled.

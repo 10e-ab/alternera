@@ -2,7 +2,7 @@ defmodule Alternera.PluginWasmFramework.Runtime.Port do
   @moduledoc """
   `PluginWasmFramework.Runtime` in OS processes: the package's own host
   program, `alternera_wasm_host` (`native/alternera_wasm_host/`, Wasmtime
-  47.0.2, the version wasmex 0.15.1 carries), run as Erlang ports by
+  51.0.0, the version wasmex 0.18.1 carries), run as Erlang ports by
   `Runtime.Port.Pool`. A fault, a hang or a compiler bug costs one OS
   process, never the node.
 

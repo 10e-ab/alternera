@@ -36,11 +36,14 @@
 /* The engine's own stack limit, so deep recursion is a RangeError the
  * script can catch rather than the runtime stopping the call. The engine
  * counts the module's shadow stack (1 MiB, build.sh); the runtime also
- * bounds the native stack the module's frames take, which ran out first
- * at 512 KiB here and not at 256 KiB (javascript_api_test.exs). A deeper
+ * bounds the native stack the module's frames take (Wasmtime's 512 KiB
+ * max_wasm_stack). On Wasmtime 51 that ran out first with the engine at
+ * 256 KiB and not at 192 KiB (javascript_api_test.exs; on Wasmtime 47 the
+ * edge lay between 256 and 512 KiB), so the engine stops at half the
+ * failing size. A deeper
  * native frame per call (callbacks through builtins) can still reach the
  * runtime's limit: the call then fails as "call stack exhausted". */
-#define ALT_MAX_STACK (256 * 1024)
+#define ALT_MAX_STACK (128 * 1024)
 
 /* A body is read from the host in pieces of this size. */
 #define ALT_BODY_PIECE (64 * 1024)

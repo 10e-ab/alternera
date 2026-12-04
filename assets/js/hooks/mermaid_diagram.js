@@ -72,7 +72,16 @@ export default {
     // The dark theme draws edge labels #ccc on #585858, 4.4:1, under
     // WCAG AA's 4.5:1; gray-700 behind them gives 7.6:1.
     const themeVariables = theme === "dark" ? { edgeLabelBackground: "#374151" } : {};
-    mermaid.initialize({ startOnLoad: false, theme, themeVariables, securityLevel: "strict" });
+    // Mermaid 12 lays out with ELK and draws the "neo" look by default;
+    // dagre and "classic" keep the guide's diagrams as they were drawn.
+    mermaid.initialize({
+      startOnLoad: false,
+      theme,
+      themeVariables,
+      securityLevel: "strict",
+      layout: "dagre",
+      look: "classic",
+    });
 
     try {
       const id = `${this.el.id}-svg-${Date.now()}`;

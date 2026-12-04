@@ -55,11 +55,13 @@ call it (`Runtime.Wasmex`), and `alternera_preinit` with it.
 
 Limits inside the module, under the runtime's: a 1 MiB shadow stack
 placed first in memory (`--stack-first`), so overrunning it traps rather
-than overwriting data, and the engine's own stack limit at 256 KiB
+than overwriting data, and the engine's own stack limit at 128 KiB
 (`ALT_MAX_STACK`), so deep recursion is a `RangeError` the script sees.
 The engine's limit has to sit under the native stack the runtime gives
-the module's frames: at 512 KiB the runtime ran out first and the call
-ended as "call stack exhausted"; a recursion through builtins, with more
+the module's frames (Wasmtime's default `max_wasm_stack`, 512 KiB, in
+both runtimes): on Wasmtime 51 the runtime ran out first with the engine
+at 256 KiB, and the call ended as "call stack exhausted", while 192 KiB
+held; the limit is half the size that failed. A recursion through builtins, with more
 native frames per call, can still end that way. No engine memory limit
 is set: the call's limit varies per step and is not in the request
 frame, so the instance's limit and the allocator's refusal flag are the

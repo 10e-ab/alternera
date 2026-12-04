@@ -23,7 +23,7 @@ defmodule AlterneraPluginSdk.MixProject do
     [
       {:jason, "~> 1.2"},
       # JSON Schema 2020-12 and draft 7 (`Plugin.Provisional.JsonSchema`).
-      {:jsv, "~> 0.27.0"},
+      {:jsv, "~> 0.28.3"},
       # JSON Schema drafts 4 and 6, as read before `jsv`.
       {:json_xema, "~> 0.6"}
     ]

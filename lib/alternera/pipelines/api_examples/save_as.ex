@@ -113,19 +113,41 @@ defmodule Alternera.Pipelines.ApiExamples.SaveAs do
 
   defp whole(exchange, side) do
     cut? =
-      Map.get(exchange, :"#{side}_is_truncated") == true or
-        Map.get(exchange, :"#{side}_storage_type") == :capture_failed
+      Map.get(exchange, field(side, :is_truncated)) == true or
+        Map.get(exchange, field(side, :storage_type)) == :capture_failed
 
     if cut?, do: nil, else: stored_body(exchange, side)
   end
+
+  # A side's stored-body fields, looked up rather than built as atoms.
+  @fields %{
+    request: %{
+      is_truncated: :request_is_truncated,
+      storage_type: :request_storage_type,
+      text_body: :request_text_body,
+      binary_body: :request_binary_body,
+      body_file_path: :request_body_file_path
+    },
+    response: %{
+      is_truncated: :response_is_truncated,
+      storage_type: :response_storage_type,
+      text_body: :response_text_body,
+      binary_body: :response_binary_body,
+      body_file_path: :response_body_file_path
+    }
+  }
+
+  defp field(side, name), do: @fields |> Map.fetch!(side) |> Map.fetch!(name)
 
   defp max_bytes(exchange), do: Settings.get_body_inspect_max_bytes(exchange.tenant_id)
 
   # The body as stored: inline text or bytes, or a file (read; a failure
   # logged and taken as no body).
   defp stored_body(exchange, side) do
-    inline = Map.get(exchange, :"#{side}_text_body") || Map.get(exchange, :"#{side}_binary_body")
-    path = Map.get(exchange, :"#{side}_body_file_path")
+    inline =
+      Map.get(exchange, field(side, :text_body)) || Map.get(exchange, field(side, :binary_body))
+
+    path = Map.get(exchange, field(side, :body_file_path))
 
     cond do
       is_binary(inline) ->

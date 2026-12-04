@@ -24,7 +24,7 @@ This puts the jar in the local Maven repository, where a host project's
 `camel-main`, `camel-yaml-dsl`, `camel-direct`, `camel-bean` (the simple
 language's `${body[key]}`), `camel-jackson`, `vertx-core` (the HTTP
 channel) and `jackson-dataformat-msgpack`. It is built against Camel
-4.22.2; a host project's own `camel-bom` import picks the version its host
+4.22.3; a host project's own `camel-bom` import picks the version its host
 runs, and other versions are untested.
 
 ## Native image metadata

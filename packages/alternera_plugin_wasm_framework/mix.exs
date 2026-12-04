@@ -34,7 +34,7 @@ defmodule AlterneraPluginWasmFramework.MixProject do
       # The WebAssembly runtime binding (`PluginWasmFramework.Runtime.Wasmex`),
       # a precompiled NIF. Pinned: 0.16 and later are not taken without
       # asking (0.18.0 pins a runtime release candidate).
-      {:wasmex, "0.15.1"},
+      {:wasmex, "0.18.1"},
       {:jason, "~> 1.2"},
       {:telemetry, "~> 1.0"}
     ]

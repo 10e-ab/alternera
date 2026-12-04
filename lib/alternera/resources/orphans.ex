@@ -66,7 +66,7 @@ defmodule Alternera.Resources.Orphans do
          {:ok, orphans} <- list(),
          %{schema: schema} <-
            Enum.find(orphans, &(&1.package_id == package_id)) || {:error, :not_orphaned} do
-      ResourceRepo.query!(~s|DROP SCHEMA "#{schema}" CASCADE|)
+      ResourceRepo.query!("DROP SCHEMA #{quote_ident(schema)} CASCADE")
 
       Logger.warning(
         "Dropped the orphaned resource package #{package_id} (schema #{schema}) for " <>
@@ -109,10 +109,16 @@ defmodule Alternera.Resources.Orphans do
       )
 
     for [table] <- rows do
-      %{rows: [[count]]} = ResourceRepo.query!(~s|SELECT count(*) FROM "#{schema}"."#{table}"|)
+      %{rows: [[count]]} =
+        ResourceRepo.query!("SELECT count(*) FROM #{quote_ident(schema)}.#{quote_ident(table)}")
+
       %{name: table, rows: count}
     end
   end
+
+  # A name read from `information_schema`, quoted whatever it holds (a `"`
+  # doubled), so a table a migration named in any case is still counted.
+  defp quote_ident(name), do: ~s("#{String.replace(name, ~s("), ~s(""))}")
 
   defp actor_label(%{email: email, id: id}), do: "#{email} (#{id})"
   defp actor_label(%{id: id}), do: to_string(id)

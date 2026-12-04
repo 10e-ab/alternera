@@ -1182,7 +1182,8 @@ the `body_spool` options of the step's context and a name of digits,
 `write_body_spool/2`, `close_body_spool/1`, which answers the body,
 inline within the spool threshold or 64 KiB, whichever is lower, `discard_body_spool/1`, and
 `remove_body_spool/2` for what a process that has no spool left
-behind; the proxy names the file `<side>-edited-<name>` beside the held
+behind, by the same name: one that is not digits is logged and
+removes nothing, since it would widen the file match; the proxy names the file `<side>-edited-<name>` beside the held
 one, counts it against the disk budget, and the runner releases it at
 the end of the body phase unless the phase's result carries it),
 `error_map/1`, the
