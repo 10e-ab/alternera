@@ -466,16 +466,6 @@ defmodule Alternera.MaskedSearch do
   end
 
   @doc """
-  `:ok` or `{:error, reason}` for a mask body pattern about to be saved:
-  inside the supported syntax (`check_pattern_syntax/1`) and accepted by
-  Postgres.
-  """
-  @spec check_mask_pattern(String.t()) :: :ok | {:error, String.t()}
-  def check_mask_pattern(pattern) do
-    with :ok <- check_pattern_syntax(pattern), do: check_postgres_regex(pattern)
-  end
-
-  @doc """
   The saved body patterns that cannot be kept out of search, as
   `{pattern, reason}` — outside the syntax `check_pattern_syntax/1` admits,
   or rejected by Postgres. Authoritative (never cached): the Data Masking
@@ -571,7 +561,7 @@ defmodule Alternera.MaskedSearch do
             )
 
             # The reason the notification carries is the one the settings
-            # card shows (`check_mask_pattern/1`): the syntax check's when
+            # card shows (`pattern_problems/1`): the syntax check's when
             # it fails, Postgres's own otherwise.
             reason =
               case syntax do

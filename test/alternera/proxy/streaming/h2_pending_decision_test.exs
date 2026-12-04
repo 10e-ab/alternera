@@ -34,7 +34,11 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
   alias Alternera.Proxy.Streaming.H2HpackCodecPair
   alias Alternera.Testing.{Test, TestMatcher}
 
+  # How long a `Sleeper` waits when the test does not release it first.
   @sleep_ms 400
+
+  # The name the running test registers under, for `Sleeper` to report to.
+  @gate :h2_pending_decision_test
 
   defmodule Sleeper do
     use Alternera.Plugin,
@@ -56,8 +60,25 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
 
     def signature(_settings, derived), do: derived
 
+    # Tells the test it is running (`{:sleeping, pid}`) and waits for its
+    # `:release`, or 400 ms when no release comes: a test waits on the
+    # event, not on a guess at how long the step takes, and a step left to
+    # run out still outlasts a 50 or 100 ms timeout.
     def call(_inputs, _opts, _context) do
-      Process.sleep(400)
+      case Process.whereis(:h2_pending_decision_test) do
+        nil ->
+          Process.sleep(400)
+
+        test ->
+          send(test, {:sleeping, self()})
+
+          receive do
+            :release -> :ok
+          after
+            400 -> :ok
+          end
+      end
+
       {:ok, []}
     end
 
@@ -82,12 +103,46 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
   end
 
   setup do
+    Process.register(self(), @gate)
     Alternera.TestHelpers.checkout_proxy_repos!()
     tenant = Alternera.TestHelpers.create_tenant()
     pipeline = slow_pipeline(tenant)
 
     {:ok,
      tenant: tenant, pipeline: pipeline, authority: "127.0.0.1:#{start_bandit({EchoPlug, []})}"}
+  end
+
+  # The next `Sleeper` to start, once it is running: its pid.
+  defp await_sleeper do
+    assert_receive {:sleeping, pid}, 5_000
+    pid
+  end
+
+  defp release(pid), do: send(pid, :release)
+
+  # Releases a `Sleeper` and waits for its task to end: whatever it answers
+  # (a late outcome) is in the codec's mailbox before anything the test
+  # sends next. A task the codec stopped already ends at once.
+  defp release_and_await_end(pid) do
+    ref = Process.monitor(pid)
+    send(pid, :release)
+    assert_receive {:DOWN, ^ref, :process, ^pid, _reason}, 5_000
+  end
+
+  # A PING and its ACK: the codec handles frames in order, so the ACK means
+  # every frame sent before it has been handled. Frames that arrive first
+  # are kept for `read_response/2`.
+  defp sync(conn) do
+    payload = :crypto.strong_rand_bytes(8)
+    :ok = :gen_tcp.send(conn.sock, encode_frame(0x6, 0, 0, payload))
+    await_ping_ack(conn, payload, [])
+  end
+
+  defp await_ping_ack(conn, payload, kept) do
+    case recv_frame(conn) do
+      {{:ping, true, ^payload}, conn} -> %{conn | pending: Enum.reverse(kept) ++ conn.pending}
+      {frame, conn} -> await_ping_ack(conn, payload, [frame | kept])
+    end
   end
 
   # The kill a served exchange reports for the Metrics tab
@@ -215,11 +270,13 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
   test "a stream whose decision waits does not hold the next stream", ctx do
     conn = connect(ctx.tenant.id)
     conn = send_request(conn, 1, get_headers(ctx.authority, "/slow"))
+    sleeper = await_sleeper()
     conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
 
     # Stream 3's response is the first content frame: stream 1 is still
     # deciding. Then stream 1's arrives.
     {conn, "200", "echo:", _headers} = read_response(conn, 3)
+    release(sleeper)
     {_conn, "200", "echo:", _headers} = read_response(conn, 1)
   end
 
@@ -227,6 +284,10 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
     conn = connect(ctx.tenant.id)
     body = String.duplicate("payload ", 1_000)
     conn = send_request(conn, 1, post_headers(ctx.authority, "/slow"), body)
+    sleeper = await_sleeper()
+    # The DATA frame is handled (queued) while the decision still runs.
+    conn = sync(conn)
+    release(sleeper)
 
     {_conn, "200", echoed, _headers} = read_response(conn, 1)
     assert echoed == "echo:" <> body
@@ -235,6 +296,7 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
   test "a client reset while the decision is pending is honoured", ctx do
     conn = connect(ctx.tenant.id)
     conn = send_request(conn, 1, get_headers(ctx.authority, "/slow"))
+    sleeper = await_sleeper()
     # RST_STREAM(CANCEL) on stream 1 while its decision sleeps.
     :ok = :gen_tcp.send(conn.sock, encode_frame(0x3, 0, 1, <<0x8::32>>))
 
@@ -242,7 +304,7 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
     {conn, "200", "echo:", _headers} = read_response(conn, 3)
 
     # The late outcome is ignored and the connection serves on.
-    Process.sleep(@sleep_ms + 100)
+    release_and_await_end(sleeper)
     conn = send_request(conn, 5, get_headers(ctx.authority, "/fast"))
     {_conn, "200", "echo:", _headers} = read_response(conn, 5)
   end
@@ -299,6 +361,11 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
     conn = connect(ctx.tenant.id)
     body = String.duplicate("payload ", 1_000)
     conn = send_request(conn, 1, post_headers(ctx.authority, "/slow"), body)
+    sleeper = await_sleeper()
+    # The DATA frame is queued behind the decision, which then hands it on
+    # to the mock.
+    conn = sync(conn)
+    release(sleeper)
     {conn, "200", "stored", _headers} = read_response(conn, 1)
 
     conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
@@ -323,6 +390,9 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
     put_sleeper(ctx.tenant, ctx.pipeline, side: :response, policy: :continue)
     conn = connect(ctx.tenant.id)
     conn = send_request(conn, 1, get_headers(ctx.authority, "/slow"))
+    sleeper = await_sleeper()
+    refute sleeper == conn.codec
+    release(sleeper)
     {_conn, "200", "echo:", _headers} = read_response(conn, 1)
   end
 
@@ -331,10 +401,11 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
     conn = connect(ctx.tenant.id)
     conn = send_request(conn, 1, get_headers(ctx.authority, "/slow"))
     # Stream 1's head is in its response steps before stream 3 is sent.
-    Process.sleep(100)
+    sleeper = await_sleeper()
     conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
 
     {conn, "200", "echo:", _headers} = read_response(conn, 3)
+    release(sleeper)
     {_conn, "200", "echo:", _headers} = read_response(conn, 1)
   end
 
@@ -347,6 +418,13 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
       conn
       |> send_request_streamed(1, post_headers(ctx.authority, "/slow"), body)
       |> open_receive_windows(1, 1_000_000)
+
+    # The head is in its steps; the upstream's body (an echo of what was
+    # already sent) arrives meanwhile. Nothing the test can see marks its
+    # arrival, so the steps are held for a while before they finish.
+    sleeper = await_sleeper()
+    Process.sleep(100)
+    release(sleeper)
 
     {_conn, "200", echoed, _headers} = read_response(conn, 1)
     assert echoed == "echo:" <> body
@@ -366,6 +444,12 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
       ExUnit.CaptureLog.capture_log(fn ->
         conn = connect(tenant.id)
         conn = send_request(conn, 1, get_headers(ctx.authority, "/slow"))
+        # The bodiless response ends the bridge's exchange at once; nothing
+        # the test can see marks the translator's exit, so the steps are
+        # held for a while before they finish.
+        sleeper = await_sleeper()
+        Process.sleep(100)
+        release(sleeper)
         {_conn, "200", "echo:", _headers} = read_response(conn, 1)
       end)
 
@@ -376,39 +460,49 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
     put_sleeper(ctx.tenant, ctx.pipeline, side: :response, policy: :continue)
     conn = connect(ctx.tenant.id)
     conn = send_request(conn, 1, get_headers(ctx.authority, "/slow"))
-    Process.sleep(100)
+    sleeper = await_sleeper()
     :ok = :gen_tcp.send(conn.sock, encode_frame(0x3, 0, 1, <<0x8::32>>))
 
     conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
     {conn, "200", "echo:", _headers} = read_response(conn, 3)
 
     # The steps' late answer is dropped and the connection serves on.
-    Process.sleep(@sleep_ms)
+    release_and_await_end(sleeper)
     conn = send_request(conn, 5, get_headers(ctx.authority, "/fast"))
     {_conn, "200", "echo:", _headers} = read_response(conn, 5)
   end
 
   test "steps that outlast the idle timeout keep the connection open", ctx do
-    # The decision sleeps 400 ms, then the response steps sleep 400 ms,
-    # each past the connection's 200 ms idle timeout with nothing else on it.
+    # The decision is held 250 ms, then the response steps 250 ms, each
+    # past the connection's 100 ms idle timeout with nothing else on it.
     put_sleeper(ctx.tenant, ctx.pipeline, policy: :continue)
-    conn = connect(ctx.tenant.id, idle_timeout_ms: 200)
+    conn = connect(ctx.tenant.id, idle_timeout_ms: 100)
     conn = send_request(conn, 1, get_headers(ctx.authority, "/slow"))
+    hold_past_idle_timeout(await_sleeper())
     {conn, "200", "echo:", _headers} = read_response(conn, 1)
 
     put_sleeper(ctx.tenant, ctx.pipeline, side: :response, policy: :continue)
     conn = send_request(conn, 3, get_headers(ctx.authority, "/slow"))
+    hold_past_idle_timeout(await_sleeper())
     {_conn, "200", "echo:", _headers} = read_response(conn, 3)
+  end
+
+  # The idle timeout has to pass while the step runs: a fixed wait is the
+  # point here.
+  defp hold_past_idle_timeout(sleeper) do
+    Process.sleep(250)
+    release(sleeper)
   end
 
   test "a stream whose response body steps wait does not hold the next stream", ctx do
     put_sleeper(ctx.tenant, ctx.pipeline, side: :response_body, policy: :continue)
     conn = connect(ctx.tenant.id)
     conn = send_request(conn, 1, post_headers(ctx.authority, "/slow"), "held")
-    Process.sleep(100)
+    sleeper = await_sleeper()
     conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
 
     {conn, "200", "echo:", _headers} = read_response(conn, 3)
+    release(sleeper)
     {_conn, "200", "echo:held", _headers} = read_response(conn, 1)
   end
 
@@ -440,10 +534,12 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
     conn = connect(tenant.id)
     conn = send_request(conn, 1, post_headers(ctx.authority, "/slow"), "held")
     # Stream 1's decision is done and its body's pass sleeping.
-    Process.sleep(@sleep_ms + 200)
+    release(await_sleeper())
+    sleeper = await_sleeper()
     conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
 
     {conn, "200", "echo:", _headers} = read_response(conn, 3)
+    release(sleeper)
     {_conn, "200", "echo:held", _headers} = read_response(conn, 1)
   end
 
@@ -453,14 +549,15 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
     conn = connect(tenant.id)
     conn = send_request(conn, 1, post_headers(ctx.authority, "/slow"), "held")
     # The decision on the head is done; the body's pass is sleeping.
-    Process.sleep(@sleep_ms + 200)
+    release(await_sleeper())
+    sleeper = await_sleeper()
     :ok = :gen_tcp.send(conn.sock, encode_frame(0x3, 0, 1, <<0x8::32>>))
 
     conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
     {conn, "200", "echo:", _headers} = read_response(conn, 3)
 
     # The pass's late outcome is dropped and the connection serves on.
-    Process.sleep(@sleep_ms)
+    release_and_await_end(sleeper)
     assert %{held_bytes: 0, claims: 0} = HeldBytesBudget.stats()
     conn = send_request(conn, 5, get_headers(ctx.authority, "/fast"))
     {_conn, "200", "echo:", _headers} = read_response(conn, 5)
@@ -471,9 +568,10 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
     slow_pipeline(tenant, [@path_slow, @body_held])
     conn = connect(tenant.id)
     conn = send_head(conn, 1, post_headers(ctx.authority, "/slow") ++ [{"content-length", "4"}])
-    # The decision on the head takes its time under the default bound; the
-    # body's pass, started at END_STREAM, gets 100 ms.
-    Process.sleep(@sleep_ms + 200)
+    # The decision on the head takes its time under the default bound and
+    # lands; the body's pass, started at END_STREAM, gets 100 ms and is left
+    # to run out its 400 ms.
+    release_and_await_end(await_sleeper())
     Application.put_env(:alternera, :pipeline_decision_timeout_ms, 100)
     on_exit(fn -> Application.delete_env(:alternera, :pipeline_decision_timeout_ms) end)
     started = System.monotonic_time(:millisecond)
@@ -511,10 +609,13 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
       )
 
     # The first pass (two sleepers) is done, the second (one) sleeping.
-    Process.sleep(2 * @sleep_ms + 200)
+    release(await_sleeper())
+    release(await_sleeper())
+    sleeper = await_sleeper()
     conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
 
     {conn, "200", "echo:", _headers} = read_response(conn, 3)
+    release(sleeper)
     {_conn, "200", "echo:held", _headers} = read_response(conn, 1)
   end
 
@@ -522,10 +623,11 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
     put_sleeper(ctx.tenant, ctx.pipeline, side: :request_body, policy: :continue)
     conn = connect(ctx.tenant.id)
     conn = send_request(conn, 1, post_headers(ctx.authority, "/slow"), "held")
-    Process.sleep(100)
+    sleeper = await_sleeper()
     conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
 
     {conn, "200", "echo:", _headers} = read_response(conn, 3)
+    release(sleeper)
     {_conn, "200", "echo:held", _headers} = read_response(conn, 1)
   end
 
@@ -533,7 +635,7 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
     put_sleeper(ctx.tenant, ctx.pipeline, side: :request_body, policy: :continue)
     conn = connect(ctx.tenant.id)
     conn = send_request(conn, 1, post_headers(ctx.authority, "/slow"), "held")
-    Process.sleep(100)
+    sleeper = await_sleeper()
     # The body's claim is kept while its steps run.
     assert HeldBytesBudget.claimants() != []
     :ok = :gen_tcp.send(conn.sock, encode_frame(0x3, 0, 1, <<0x8::32>>))
@@ -543,7 +645,7 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
     assert HeldBytesBudget.claimants() == []
 
     # The steps' late outcome is dropped and the connection serves on.
-    Process.sleep(@sleep_ms)
+    release_and_await_end(sleeper)
     assert HeldBytesBudget.claimants() == []
     # Given back once: nothing is left counted (a second release is a no-op).
     assert %{held_bytes: 0, claims: 0} = HeldBytesBudget.stats()
@@ -576,10 +678,11 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
     on_error_sleeper(tenant)
     conn = connect(tenant.id, auth_info: %{})
     conn = send_request(conn, 1, get_headers("127.0.0.1:#{closed_port()}", "/down"))
-    Process.sleep(100)
+    sleeper = await_sleeper()
     conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
 
     {conn, "200", "echo:", _headers} = read_response(conn, 3)
+    release(sleeper)
     {_conn, "502", "connection", _headers} = read_response(conn, 1)
   end
 
@@ -588,14 +691,14 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
     on_error_sleeper(tenant)
     conn = connect(tenant.id, auth_info: %{})
     conn = send_request(conn, 1, get_headers("127.0.0.1:#{closed_port()}", "/down"))
-    Process.sleep(100)
+    sleeper = await_sleeper()
     :ok = :gen_tcp.send(conn.sock, encode_frame(0x3, 0, 1, <<0x8::32>>))
 
     conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
     {conn, "200", "echo:", _headers} = read_response(conn, 3)
 
     # On error's late answer is dropped and the connection serves on.
-    Process.sleep(@sleep_ms)
+    release_and_await_end(sleeper)
     conn = send_request(conn, 5, get_headers(ctx.authority, "/fast"))
     {_conn, "200", "echo:", _headers} = read_response(conn, 5)
   end
@@ -605,10 +708,11 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
     put_sleeper(ctx.tenant, ctx.pipeline, side: :response, policy: :continue)
     conn = connect(ctx.tenant.id)
     conn = send_request(conn, 1, get_headers(ctx.authority, "/slow"))
-    Process.sleep(100)
+    sleeper = await_sleeper()
     conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
 
     {conn, "200", "echo:", _headers} = read_response(conn, 3)
+    release(sleeper)
     {_conn, "200", "stored", _headers} = read_response(conn, 1)
   end
 
@@ -632,9 +736,12 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
     put_sleeper(ctx.tenant, ctx.pipeline, side: :response, policy: :continue)
     conn = connect(ctx.tenant.id)
     conn = send_head(conn, 1, post_headers(ctx.authority, "/slow") ++ [{"content-length", "8"}])
-    Process.sleep(100)
+    sleeper = await_sleeper()
     :ok = :gen_tcp.send(conn.sock, encode_frame(0x0, 0x0, 1, "late"))
     :ok = :gen_tcp.send(conn.sock, encode_frame(0x0, 0x1, 1, "body"))
+    # The body is handled while the answer is still in its steps.
+    conn = sync(conn)
+    release(sleeper)
 
     {conn, "200", "stored", _headers} = read_response(conn, 1)
     conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
@@ -646,14 +753,14 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
     put_sleeper(ctx.tenant, ctx.pipeline, side: :response, policy: :continue)
     conn = connect(ctx.tenant.id)
     conn = send_request(conn, 1, get_headers(ctx.authority, "/slow"))
-    Process.sleep(100)
+    sleeper = await_sleeper()
     :ok = :gen_tcp.send(conn.sock, encode_frame(0x3, 0, 1, <<0x8::32>>))
 
     conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
     {conn, "200", "echo:", _headers} = read_response(conn, 3)
 
     # The steps' late answer is dropped and the connection serves on.
-    Process.sleep(@sleep_ms)
+    release_and_await_end(sleeper)
     conn = send_request(conn, 5, get_headers(ctx.authority, "/fast"))
     {_conn, "200", "echo:", _headers} = read_response(conn, 5)
   end

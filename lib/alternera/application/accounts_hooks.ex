@@ -160,7 +160,7 @@ defmodule Alternera.Application.AccountsHooks do
   end
 
   @impl true
-  defdelegate check_mask_pattern(pattern), to: MaskedSearch
+  def mask_pattern_problems(patterns), do: MaskedSearch.pattern_problems(patterns)
 
   @impl true
   def mask_pattern_notification_reference(tenant_id),

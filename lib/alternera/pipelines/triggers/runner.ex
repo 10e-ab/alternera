@@ -1148,9 +1148,13 @@ defmodule Alternera.Pipelines.Triggers.Runner do
   end
 
   # Whether every retried message is due back, with the source's rounding
-  # to its own unit to spare.
+  # to its own unit to spare: `@due_slack_ms`, or the app env
+  # `:trigger_due_slack_ms`, which only a test sets so that it need not
+  # wait out a rounding its in-memory source never does.
   defp retries_due?(%{retries_due_at: nil}), do: true
-  defp retries_due?(%{retries_due_at: at}), do: now() >= at + @due_slack_ms
+
+  defp retries_due?(%{retries_due_at: at}),
+    do: now() >= at + Application.get_env(:alternera, :trigger_due_slack_ms, @due_slack_ms)
 
   # Lifts a block: the poll timer that waits it out goes, a timer of an
   # idle delay stays.

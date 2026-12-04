@@ -8,24 +8,27 @@ defmodule AlterneraWeb.PipelinesLive.EditorPreviewTest do
   for the viewer. The exchange is read once per editor session; Refresh
   reads it again. It sends and writes nothing, so a member who may only
   read the pipeline sees it too.
+
+  What follows the tenant's settings (the body-transformation gate, the
+  masking a log viewer sees) is in
+  `AlterneraWeb.PipelinesLive.EditorPreviewSettingsTest`, which stays
+  serial: the LiveView reads those from the application-wide settings
+  cache, not this async test's own instance.
   """
 
-  # async: false — the module-level Logger overrides below are process-global.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
   import ExUnit.CaptureLog
 
-  alias Alternera.DataMasker
   alias Alternera.MaskingFixtures
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Proxy.HttpExchange
 
   setup do
     for module <- [AlterneraWeb.PipelinesLive.PreviewPanel, Alternera.Pipelines.Preview] do
-      Logger.put_module_level(module, :info)
-      on_exit(fn -> Logger.delete_module_level(module) end)
+      Alternera.LogLevelHelpers.raise_module_level(module, :info)
     end
 
     tenant =
@@ -496,293 +499,6 @@ defmodule AlterneraWeb.PipelinesLive.EditorPreviewTest do
              )
     end
 
-    test "a body transformation shows the body before and after", ctx do
-      pipeline =
-        insert_pipeline(ctx.tenant, %{
-          source_exchange_id: ctx.exchange.id,
-          steps: [
-            %{
-              "plugin" => "transform",
-              "settings" => %{
-                "direction" => "request",
-                "actions" => [%{"action" => "append", "value" => "<!>"}]
-              }
-            }
-          ]
-        })
-
-      # The settings cache entry is what the preview reads; write it last.
-      update_tenant_and_sync(ctx.tenant, %{body_transformations_enabled: true})
-
-      {:ok, view, _html} =
-        live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
-
-      assert has_element?(view, "#pipeline-preview-body-request[data-changed='true']")
-
-      # The staleness review's diff: the line before removed, the line after
-      # added, escaped as text, not markup.
-      assert has_element?(view, "#pipeline-preview-body-request-diff", ~s(- {"qty":1}))
-      assert has_element?(view, "#pipeline-preview-body-request-diff", ~s(+ {"qty":1}<!>))
-      refute has_element?(view, "#pipeline-preview-body-request-unchanged")
-
-      # The full bodies sit behind the toggle, hidden until it is pressed.
-      assert has_element?(view, "#pipeline-preview-body-request-toggle")
-      assert has_element?(view, "#pipeline-preview-body-request-full.hidden")
-
-      # Through the body viewer: JSON pretty-printed (the text filter
-      # collapses the indentation) and coloured by its hook; a body that no
-      # longer parses as JSON is shown as it is.
-      assert has_element?(
-               view,
-               "#pipeline-preview-body-request-full pre#pipeline-preview-body-request-before" <>
-                 "[phx-hook='BodyDisplay'][data-is-json='true'][data-is-prettified='true']",
-               ~s({ "qty": 1 })
-             )
-
-      assert has_element?(view, "#pipeline-preview-body-request-before-container", "Before")
-
-      assert has_element?(
-               view,
-               "#pipeline-preview-body-request-full pre#pipeline-preview-body-request-after" <>
-                 "[phx-hook='BodyDisplay'][data-is-prettified='false']",
-               ~s({"qty":1}<!>)
-             )
-
-      assert has_element?(view, "#pipeline-preview-body-request-after-container", "After")
-      # No Prettify / Raw buttons: they re-read a stored body.
-      refute has_element?(view, "#pipeline-preview-body-request-full [phx-click='prettify_body']")
-      refute has_element?(view, "#pipeline-preview-body-request-full [phx-click='show_raw_body']")
-
-      # No response body step: the response body goes through unchanged.
-      assert has_element?(view, "#pipeline-preview-body-response-toggle", "Show body")
-      refute has_element?(view, "#pipeline-preview-body-response-diff")
-    end
-
-    test "a body step's row carries the card's streams / holds the body cue", ctx do
-      pipeline =
-        insert_pipeline(ctx.tenant, %{
-          source_exchange_id: ctx.exchange.id,
-          steps: [
-            %{
-              "plugin" => "transform",
-              "settings" => %{
-                "direction" => "request",
-                "actions" => [%{"action" => "append", "value" => "<!>"}]
-              }
-            },
-            %{
-              "plugin" => "transform",
-              "settings" => %{
-                "direction" => "request",
-                "actions" => [
-                  %{"action" => "regex_replace", "pattern" => "q", "replacement" => "Q"}
-                ]
-              }
-            }
-          ]
-        })
-
-      update_tenant_and_sync(ctx.tenant, %{body_transformations_enabled: true})
-
-      {:ok, view, _html} =
-        live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
-
-      # The preview runs the held path: the streaming step's cue says so.
-      assert has_element?(
-               view,
-               "#pipeline-preview-body-request-steps-1-streams" <>
-                 "[title='Streams on live traffic; the preview holds the body']",
-               "streams"
-             )
-
-      assert has_element?(
-               view,
-               "#pipeline-preview-body-request-steps-2-holds[title*='regex_replace needs the whole body']"
-             )
-    end
-
-    test "a JSON body is diffed pretty-printed, by its content type", ctx do
-      pipeline =
-        insert_pipeline(ctx.tenant, %{
-          source_exchange_id: ctx.exchange.id,
-          steps: [
-            %{
-              "plugin" => "transform",
-              "settings" => %{
-                "direction" => "response",
-                "actions" => [
-                  %{"action" => "json_set", "field" => "ok", "value" => "false"}
-                ]
-              }
-            }
-          ]
-        })
-
-      update_tenant_and_sync(ctx.tenant, %{body_transformations_enabled: true})
-
-      {:ok, view, _html} =
-        live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
-
-      # The text filter collapses whitespace: `-   "ok": true` reads `- "ok": true`.
-      assert has_element?(view, "#pipeline-preview-body-response-diff", ~s(- "ok": true))
-      assert has_element?(view, "#pipeline-preview-body-response-diff", ~s(+ "ok": false))
-    end
-
-    test "a collapsed section sums up its changes and step outcomes; a body sits inside its side",
-         ctx do
-      pipeline =
-        insert_pipeline(ctx.tenant, %{
-          source_exchange_id: ctx.exchange.id,
-          steps: [
-            %{
-              "id" => "append-1",
-              "plugin" => "transform",
-              "settings" => %{
-                "direction" => "response",
-                "actions" => [%{"action" => "append", "value" => "!"}]
-              }
-            },
-            %{
-              "id" => "script-1",
-              "plugin" => "script",
-              # Continue past the failure: under the default policy the
-              # exchange fails closed and the preview shows the 502 instead.
-              "on_error" => "continue",
-              "settings" => %{
-                "direction" => "response",
-                "language" => "lua",
-                "source" => "return 42\n"
-              }
-            }
-          ]
-        })
-
-      update_tenant_and_sync(ctx.tenant, %{body_transformations_enabled: true})
-
-      # A script that returns a number fails its step, which is logged.
-      {{:ok, view, _html}, _log} =
-        with_log(fn ->
-          live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
-        end)
-
-      # Shown by CSS only while the section's toggle reads collapsed.
-      summary = "#pipeline-preview-response-section-summary.hidden"
-
-      assert has_element?(
-               view,
-               summary <> " #pipeline-preview-response-section-changes",
-               "body changed"
-             )
-
-      # The Upstream pivot counts as an applied step of the response side,
-      # with the append.
-      assert has_element?(
-               view,
-               summary <> " [data-outcome-count='applied']",
-               "2 applied"
-             )
-
-      assert has_element?(view, summary <> " [data-outcome-count='failed']", "1 failed")
-      refute has_element?(view, summary <> " [data-outcome-count='skipped']")
-
-      # The body, its diff and its steps' outcomes are inside the Response
-      # section's content, in a collapsible section of their own.
-      content = "#pipeline-preview-response-section-content "
-      assert has_element?(view, content <> "#pipeline-preview-body-response-section-content")
-      assert has_element?(view, content <> "#pipeline-preview-body-response-diff")
-      assert has_element?(view, content <> "#pipeline-preview-body-response-toggle")
-
-      assert has_element?(
-               view,
-               content <> "#pipeline-preview-body-response-steps [data-step-outcome='failed']"
-             )
-
-      assert has_element?(
-               view,
-               "#pipeline-preview-body-response-section-toggle[data-remember='pipelinePreview.response_body']"
-             )
-
-      assert has_element?(view, "#pipeline-preview-body-response-section-status", "changed")
-
-      assert has_element?(
-               view,
-               "#pipeline-preview-body-response-section-counts [data-outcome-count='failed']"
-             )
-
-      # No request body steps: the request body goes through, with no counts.
-      assert has_element?(view, "#pipeline-preview-body-request-section-status", "no body step")
-
-      refute has_element?(
-               view,
-               "#pipeline-preview-body-request-section-counts [data-outcome-count]"
-             )
-
-      refute has_element?(view, "#pipeline-preview-request-section-counts")
-    end
-
-    test "a body transformation that leaves the body as it was says it is unchanged", ctx do
-      pipeline =
-        insert_pipeline(ctx.tenant, %{
-          source_exchange_id: ctx.exchange.id,
-          steps: [
-            %{
-              "plugin" => "transform",
-              "settings" => %{
-                "direction" => "response",
-                "actions" => [
-                  %{"action" => "replace", "value" => ~s({"ok":true})}
-                ]
-              }
-            }
-          ]
-        })
-
-      update_tenant_and_sync(ctx.tenant, %{body_transformations_enabled: true})
-
-      {:ok, view, _html} =
-        live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
-
-      assert has_element?(view, "#pipeline-preview-body-response[data-changed='false']")
-      assert has_element?(view, "#pipeline-preview-body-response-unchanged", "Unchanged")
-      refute has_element?(view, "#pipeline-preview-body-response-diff")
-
-      assert has_element?(
-               view,
-               "#pipeline-preview-body-response-full " <>
-                 "#pipeline-preview-body-response-after[data-is-prettified='true']",
-               ~s({ "ok": true })
-             )
-    end
-
-    test "a body transformation with the tenant gate off says why it is skipped", ctx do
-      pipeline =
-        insert_pipeline(ctx.tenant, %{
-          source_exchange_id: ctx.exchange.id,
-          steps: [
-            %{
-              "plugin" => "transform",
-              "settings" => %{
-                "direction" => "response",
-                "actions" => [%{"action" => "append", "value" => "!"}]
-              }
-            }
-          ]
-        })
-
-      {:ok, view, _html} =
-        live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
-
-      assert has_element?(view, "#pipeline-preview-body-response", "body transformations are off")
-      refute has_element?(view, "#pipeline-preview-body-response-before")
-
-      # The failed step links to the setting that turns them on.
-      assert has_element?(
-               view,
-               ~s(#pipeline-preview-body-response a[href="/tenants/#{ctx.tenant.id}?tenants_tab=settings"]),
-               "Turn on body transformations"
-             )
-    end
-
     test "a pipeline whose exchange is no longer stored says so", ctx do
       pipeline = insert_pipeline(ctx.tenant, %{source_exchange_id: Ecto.UUID.generate()})
 
@@ -855,58 +571,6 @@ defmodule AlterneraWeb.PipelinesLive.EditorPreviewTest do
                "#pipeline-preview-request-headers [data-header='X-Env'][data-status='added']",
                "staging"
              )
-    end
-
-    test "sees the recorded values masked", ctx do
-      masked =
-        DataMasker.mask_headers(ctx.exchange.request_headers, ctx.tenant.id)["authorization"]
-
-      # The tenant's default masking covers authorization.
-      refute masked == "Bearer very-secret-token"
-
-      {:ok, view, _html} =
-        live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
-
-      assert has_element?(
-               view,
-               "#pipeline-preview-request-headers [data-header='authorization']",
-               masked
-             )
-
-      refute render(element(view, "#pipeline-preview")) =~ "very-secret-token"
-    end
-
-    test "sees a recorded header value masked as a value's placeholder", ctx do
-      masked =
-        DataMasker.mask_headers(ctx.exchange.request_headers, ctx.tenant.id)["authorization"]
-
-      refute masked == "Bearer very-secret-token"
-
-      pipeline =
-        insert_pipeline(ctx.tenant, %{
-          source_exchange_id: ctx.exchange.id,
-          steps: [
-            %{
-              "plugin" => "rewrite",
-              "settings" => %{
-                "direction" => "request",
-                "rewrites" => [
-                  %{"type" => "headers", "modify" => %{"Authorization" => ""}}
-                ]
-              }
-            }
-          ]
-        })
-
-      {:ok, view, _html} =
-        live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
-
-      assert has_element?(
-               view,
-               "#pipeline-step-before-0-request-0-modify-0-value[placeholder='#{masked}']"
-             )
-
-      refute render(element(view, "#pipeline-steps")) =~ "very-secret-token"
     end
   end
 

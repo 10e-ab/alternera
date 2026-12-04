@@ -13,9 +13,11 @@ defmodule AlterneraWeb.PipelinesLive.EditorCollabTest do
   at the editor with `with_target/2`, as a page could send it.
   """
 
-  # async: false — editing sessions run under the application's supervisor
-  # and registry, and the gate override reaches them through `$callers`.
-  use AlterneraWeb.ConnCase, async: false
+  # Each test's session is keyed by its own pipeline, and it carries its
+  # opener's `$callers` (sandbox connection, gate override, settings-cache
+  # instance), so the application's supervisor and registry are shared
+  # without one test seeing another's.
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
   import ExUnit.CaptureLog
@@ -70,8 +72,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorCollabTest do
         do: DynamicSupervisor.terminate_child(Alternera.Editing.SessionSupervisor, pid)
     end)
 
-    Logger.put_module_level(Editor, :warning)
-    on_exit(fn -> Logger.delete_module_level(Editor) end)
+    Alternera.LogLevelHelpers.raise_module_level(Editor, :warning)
 
     {:ok,
      ada: log_in_user(conn, ada),
@@ -97,13 +98,23 @@ defmodule AlterneraWeb.PipelinesLive.EditorCollabTest do
   defp open(conn, ctx) do
     {:ok, view, _html} = live(conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
     render(view)
+    Process.put(:collab_pages, [view.pid | Process.get(:collab_pages, [])])
     view
   end
 
-  # Waits until the session has handled what it was sent; a render of a
-  # view after it has the session's messages to it behind it.
+  # Waits until the session has handled what it was sent, then until every
+  # page this test opened has handled what the session sent it. A page
+  # hands a session update to its editor with a `send_update`, a message to
+  # itself: a render that reached the page before the page read the
+  # session's message would be served ahead of that `send_update`, and
+  # under a loaded suite that showed the editor one update behind. Once
+  # the page has answered here, the `send_update` is ahead of any render.
   defp settle(ctx) do
     _ = :sys.get_state(Sessions.lookup(ctx.key))
+
+    # A page closed since (scenario 8's killed tab) has nothing to deliver.
+    for pid <- Process.get(:collab_pages, []), Process.alive?(pid), do: :sys.get_state(pid)
+
     :ok
   end
 

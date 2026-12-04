@@ -43,6 +43,13 @@ defmodule Alternera.Testing.PipelineProfilesTest do
   @routes ~w(/fast /json /list /medium /small /payload /upload)
   @neighbours 24
 
+  # The per-profile tests install two neighbours (`neighbours:`), one on the
+  # run's host and one off it, instead of the default 24: the generated
+  # pipelines and the compiled module scale with the count, and compiling
+  # and formatting that module is most of a compiled install. The default
+  # count is checked by the tests that install without the option.
+  @few_neighbours 2
+
   defp all_pipelines(tenant_id),
     do: Ash.read!(Pipeline, actor: SystemActor.new(), tenant: tenant_id)
 
@@ -123,7 +130,7 @@ defmodule Alternera.Testing.PipelineProfilesTest do
       mode = unquote(mode)
 
       assert {:ok, %{pipeline_ids: ids, compiled_version: version}} =
-               PipelineProfiles.install(tenant_id, profile, mode)
+               PipelineProfiles.install(tenant_id, profile, mode, neighbours: @few_neighbours)
 
       names = pipelines(tenant_id)
       assert length(ids) == length(names)
@@ -139,7 +146,7 @@ defmodule Alternera.Testing.PipelineProfilesTest do
         assert ids == []
       else
         assert length(own) == length(@routes)
-        assert length(neighbours) == @neighbours
+        assert length(neighbours) == @few_neighbours
       end
 
       assert profile in ["secrets", "secrets:body"] == "LOADTEST_KEY" in variable_keys(tenant_id)
@@ -345,7 +352,8 @@ defmodule Alternera.Testing.PipelineProfilesTest do
       ] do
     test "#{profile} rewrites a JSON array on both sides, streams? #{streams?}",
          %{tenant_id: tenant_id} do
-      assert {:ok, _ids} = PipelineProfiles.install(tenant_id, unquote(profile), "interpreted")
+      assert {:ok, _ids} =
+               PipelineProfiles.install(tenant_id, unquote(profile), "interpreted", neighbours: 0)
 
       pipeline =
         pipeline(
@@ -391,7 +399,9 @@ defmodule Alternera.Testing.PipelineProfilesTest do
   for profile <- ~w(script:trivial javascript:trivial lua54:trivial) do
     test "#{profile} returns 1 into a variable on both sides, reading no body",
          %{tenant_id: tenant_id} do
-      assert {:ok, _ids} = PipelineProfiles.install(tenant_id, unquote(profile), "interpreted")
+      assert {:ok, _ids} =
+               PipelineProfiles.install(tenant_id, unquote(profile), "interpreted", neighbours: 0)
+
       pipeline = pipeline(tenant_id, "LOADTEST PROFILE #{profile_name(unquote(profile))} /small")
       assert pipeline.body_max_bytes == nil
 
@@ -483,7 +493,7 @@ defmodule Alternera.Testing.PipelineProfilesTest do
     test "#{profile}'s #{plugin} steps may take 60 s, within a 120 s budget",
          %{tenant_id: tenant_id} do
       assert {:ok, %{pipeline_ids: ids}} =
-               PipelineProfiles.install(tenant_id, unquote(profile), "interpreted")
+               PipelineProfiles.install(tenant_id, unquote(profile), "interpreted", neighbours: 0)
 
       own =
         for id <- ids,

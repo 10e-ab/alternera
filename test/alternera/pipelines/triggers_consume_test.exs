@@ -258,11 +258,12 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
   describe "a consumer" do
     # A runner writes its counts every 2 000 ms and an empty poll of the
     # in-memory queue waits a second: both shorter here, so a test waits on
-    # the write or the poll it needs, not on the production pace. A test
-    # that needs a poll to stay in flight asks for `@long_poll`.
+    # the write or the poll it needs, not on the production pace (a stop
+    # also waits out the poll in flight). A test that needs a poll to stay
+    # in flight asks for `@long_poll`.
     @flush_every_ms 100
-    @short_poll %{"max_wait_ms" => 200}
-    @long_poll %{"max_wait_ms" => 1_000}
+    @short_poll %{"max_wait_ms" => 50}
+    @long_poll %{"max_wait_ms" => 500}
 
     setup ctx do
       previous = Application.get_env(:alternera, :forward_call)
@@ -493,8 +494,9 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
       # One retried run: the next message runs at once.
       assert_receive {:run, second, run}, 5_000
       answer(run, 500)
-      # Two in a row: paused, and the tenant is told.
-      refute_receive {:run, _id, _pid}, 1_000
+      # Two in a row: paused, and the tenant is told. Unpaused, the third
+      # would run at once.
+      refute_receive {:run, _id, _pid}, 300
       assert SystemNotifications.fetch_active(reference(trigger), tenant_id: ctx.tenant.id)
       assert first in ids and second in ids
       stop(pid)
@@ -633,6 +635,17 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
     end
 
     test "retried messages that leave the queue end their run once due and polled empty", ctx do
+      # The in-memory queue does not round a delay up as SQS does: no slack
+      # past the retry's due time.
+      previous_slack = Application.get_env(:alternera, :trigger_due_slack_ms)
+      Application.put_env(:alternera, :trigger_due_slack_ms, 0)
+
+      on_exit(fn ->
+        if previous_slack,
+          do: Application.put_env(:alternera, :trigger_due_slack_ms, previous_slack),
+          else: Application.delete_env(:alternera, :trigger_due_slack_ms)
+      end)
+
       id = MemorySource.push(ctx.queue, "x")
 
       {trigger, pid} =
@@ -878,7 +891,7 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
       {trigger, pid} = start(ctx, %{max_parallel: 1, batch_size: 2, idle_delay_ms: 60_000})
 
       assert_receive {:run, ^first, run_a}, 5_000
-      Process.sleep(1_000)
+      Process.sleep(300)
       answer(run_a, 200)
       assert_receive {:run, ^second, run_b}, 5_000
 
@@ -886,11 +899,11 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
       answer(run_b, 200)
       wait_until(fn -> runner_state(pid).message_failures_in_row == 1 end)
 
-      # It waited a second in the queue: due back a second before a whole
+      # It waited 300 ms in the queue: due back that much before a whole
       # hold from now.
       due = runner_state(pid).retries_due_at
       whole = System.monotonic_time(:millisecond) + Consumer.hold_ms(trigger)
-      assert due <= whole - 900
+      assert due <= whole - 250
       stop(pid)
     end
 
@@ -949,16 +962,16 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
         })
 
       assert_receive {:run, ^first, run_a}, 5_000
-      Process.sleep(1_000)
+      Process.sleep(300)
       answer(run_a, 200)
       assert_receive {:run, ^second, run_b}, 5_000
       answer(run_b, 503)
 
-      # What is left of the 40 000 ms hold after a wait of at least 1 000 ms
-      # in the local queue and the 5 000 ms slack: never more than 34 000 ms.
+      # What is left of the 40 000 ms hold after a wait of at least 300 ms
+      # in the local queue and the 5 000 ms slack: never more than 34 700 ms.
       wait_until(fn -> length(MemorySource.settled(ctx.queue)) == 2 end)
       assert [{^first, :ack}, {^second, {:retry, delay}}] = MemorySource.settled(ctx.queue)
-      assert delay <= 34_000
+      assert delay <= 34_700
       stop(pid)
     end
 
@@ -1265,7 +1278,7 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
 
       assert_receive {:run, _id, run_a}, 5_000
       assert_receive {:run, _id, run_b}, 5_000
-      refute_receive {:run, _id, _pid}, 500
+      refute_receive {:run, _id, _pid}, 300
       answer(run_a, 200)
       answer(run_b, 200)
       assert_receive {:run, _id, run}, 5_000
