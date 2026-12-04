@@ -6,7 +6,7 @@ package main
 import (
 	"os"
 
-	"github.com/10e-ab/alternera_proxy/cli/internal/cmd"
+	"github.com/10e-ab/alternera/cli/internal/cmd"
 )
 
 func main() {

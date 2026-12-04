@@ -12,7 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/10e-ab/alternera_proxy/cli/internal/client"
+	"github.com/10e-ab/alternera/cli/internal/client"
 )
 
 func (a *app) exportCommand() *cobra.Command {

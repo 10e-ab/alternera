@@ -15,12 +15,12 @@ records of is a resource package instead: see
 defp deps do
   [
     {:alternera_plugin_sdk,
-     git: "https://github.com/10e-ab/alternera_proxy.git",
+     git: "https://github.com/10e-ab/alternera.git",
      subdir: "packages/alternera_plugin_sdk",
      tag: "<the proxy version you build with>"},
     # Only with an editor of your own:
     {:alternera_plugin_editor,
-     git: "https://github.com/10e-ab/alternera_proxy.git",
+     git: "https://github.com/10e-ab/alternera.git",
      subdir: "packages/alternera_plugin_editor",
      tag: "<the proxy version you build with>"}
   ]

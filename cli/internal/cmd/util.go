@@ -5,7 +5,7 @@ import (
 	"net/url"
 	"os"
 
-	"github.com/10e-ab/alternera_proxy/cli/internal/client"
+	"github.com/10e-ab/alternera/cli/internal/client"
 )
 
 func getenv(key string) string { return os.Getenv(key) }

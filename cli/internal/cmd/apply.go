@@ -9,8 +9,8 @@ import (
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
-	"github.com/10e-ab/alternera_proxy/cli/internal/archive"
-	"github.com/10e-ab/alternera_proxy/cli/internal/client"
+	"github.com/10e-ab/alternera/cli/internal/archive"
+	"github.com/10e-ab/alternera/cli/internal/client"
 )
 
 // Spec is an apply file: tenants, each with its members and resources. A

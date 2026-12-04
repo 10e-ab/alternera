@@ -8,8 +8,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/10e-ab/alternera_proxy/cli/internal/client"
-	"github.com/10e-ab/alternera_proxy/cli/internal/config"
+	"github.com/10e-ab/alternera/cli/internal/client"
+	"github.com/10e-ab/alternera/cli/internal/config"
 )
 
 func (a *app) contextCommand() *cobra.Command {
