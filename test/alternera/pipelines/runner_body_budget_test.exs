@@ -125,6 +125,22 @@ defmodule Alternera.Pipelines.RunnerBodyBudgetTest do
 
   defp held_bytes, do: HeldBytesBudget.stats().held_bytes
 
+  # A step's claim waits the claim wait (10 s by default) or half the
+  # step's time, whichever is less: five seconds here. A test of a claim
+  # that is refused after its wait needs only some wait, so it sets one
+  # second; the wait it asserts is read through the same setting.
+  defp short_claim_wait do
+    before = Application.get_env(:alternera, :proxy, [])
+
+    Application.put_env(
+      :alternera,
+      :proxy,
+      Keyword.put(before, :held_memory_claim_wait_ms, 1_000)
+    )
+
+    on_exit(fn -> Application.put_env(:alternera, :proxy, before) end)
+  end
+
   # Claims of processes that died are given back by the budget's monitor,
   # a moment after the step's task is gone.
   defp assert_held_back_to(base, turns \\ 50)
@@ -276,6 +292,7 @@ defmodule Alternera.Pipelines.RunnerBodyBudgetTest do
   end
 
   test "a claim the budget cannot take fails the request step at 503 after a wait", %{dir: dir} do
+    short_claim_wait()
     HeldBytesBudget.set_limit(held_bytes() + 25 * 1_048_576)
     {:ok, taken} = HeldBytesBudget.claim(20 * 1_048_576)
     on_exit(fn -> HeldBytesBudget.release(taken) end)
@@ -299,6 +316,7 @@ defmodule Alternera.Pipelines.RunnerBodyBudgetTest do
 
   test "on the response side a claim the budget cannot take fails at 502, with no Retry-After",
        %{dir: dir} do
+    short_claim_wait()
     HeldBytesBudget.set_limit(held_bytes() + 25 * 1_048_576)
     {:ok, taken} = HeldBytesBudget.claim(20 * 1_048_576)
     on_exit(fn -> HeldBytesBudget.release(taken) end)

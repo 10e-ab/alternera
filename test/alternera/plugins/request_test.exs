@@ -727,6 +727,17 @@ defmodule Alternera.Plugins.RequestTest do
     test "a JSON path read the proxy has no room for now fails as its load, 503", %{dir: dir} do
       before = HeldBytesBudget.set_limit(20 * 1_048_576)
       on_exit(fn -> HeldBytesBudget.set_limit(before) end)
+      # The read waits for room as long as the claim wait allows (10 s by
+      # default, at most half the step's time): one second is wait enough.
+      proxy = Application.get_env(:alternera, :proxy, [])
+
+      Application.put_env(
+        :alternera,
+        :proxy,
+        Keyword.put(proxy, :held_memory_claim_wait_ms, 1_000)
+      )
+
+      on_exit(fn -> Application.put_env(:alternera, :proxy, proxy) end)
       by_path = %{"source" => %{"in" => "request_body", "path" => "$.pad"}}
       body = held(dir, ~s({"id":"o-4","pad":"#{:binary.copy("p", 500_000)}"}))
 

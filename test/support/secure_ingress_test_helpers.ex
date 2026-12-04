@@ -42,6 +42,22 @@ defmodule Alternera.SecureIngressTestHelpers do
     AuthRateLimiter.clear_all()
     ExUnit.Callbacks.on_exit(&AuthRateLimiter.clear_all/0)
 
+    # The listener's `terminate/2` polls 300 ms for connections an accept
+    # worker hands over after its snapshot (`ConnectionTracker`'s late
+    # sweep). At a test's end its connections are done, so that window is
+    # spent for nothing on every test that starts a listener; pinned small,
+    # as `http_proxy_server_shutdown_test.exs` does. ExUnit stops the
+    # listener before it runs `on_exit`, so the restore comes after.
+    prev_sweep = Application.get_env(:alternera, :shutdown_late_sweep_max_ms)
+    Application.put_env(:alternera, :shutdown_late_sweep_max_ms, 20)
+
+    ExUnit.Callbacks.on_exit(fn ->
+      case prev_sweep do
+        nil -> Application.delete_env(:alternera, :shutdown_late_sweep_max_ms)
+        val -> Application.put_env(:alternera, :shutdown_late_sweep_max_ms, val)
+      end
+    end)
+
     _pid =
       ExUnit.Callbacks.start_supervised!(
         {HttpProxyServer, [port: 0, accept_workers: accept_workers]}

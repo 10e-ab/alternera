@@ -256,12 +256,26 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
   end
 
   describe "a consumer" do
+    # A runner writes its counts every 2 000 ms and an empty poll of the
+    # in-memory queue waits a second: both shorter here, so a test waits on
+    # the write or the poll it needs, not on the production pace. A test
+    # that needs a poll to stay in flight asks for `@long_poll`.
+    @flush_every_ms 100
+    @short_poll %{"max_wait_ms" => 200}
+    @long_poll %{"max_wait_ms" => 1_000}
+
     setup ctx do
       previous = Application.get_env(:alternera, :forward_call)
+      previous_flush = Application.get_env(:alternera, :trigger_state_flush_every_ms)
       Application.put_env(:alternera, :forward_call, HeldCall)
+      Application.put_env(:alternera, :trigger_state_flush_every_ms, @flush_every_ms)
       Process.register(self(), :consume_test)
 
       on_exit(fn ->
+        if previous_flush,
+          do: Application.put_env(:alternera, :trigger_state_flush_every_ms, previous_flush),
+          else: Application.delete_env(:alternera, :trigger_state_flush_every_ms)
+
         if previous,
           do: Application.put_env(:alternera, :forward_call, previous),
           else: Application.delete_env(:alternera, :forward_call)
@@ -273,13 +287,17 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
     end
 
     defp start(ctx, attrs \\ %{}, loops \\ nil) do
+      settings =
+        %{"queue" => ctx.queue}
+        |> Map.merge(@short_poll)
+        |> Map.merge(Map.get(attrs, :source_settings, %{}))
+
       {:ok, trigger} =
         consumer(
           ctx,
           pipeline(ctx),
           Map.merge(
             %{
-              source_settings: %{"queue" => ctx.queue},
               record_runs: false,
               placement: :spread,
               max_parallel: 2,
@@ -287,7 +305,7 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
               backoff_base_ms: 100,
               backoff_max_ms: 200
             },
-            attrs
+            Map.put(attrs, :source_settings, settings)
           )
         )
 
@@ -672,7 +690,7 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
 
     test "a poll that works ends the failures in a row, retried messages or not", ctx do
       id = MemorySource.push(ctx.queue, "x")
-      {_trigger, pid} = start(ctx, %{notify_after_failures: 3, max_parallel: 1})
+      {trigger, pid} = start(ctx, %{notify_after_failures: 3, max_parallel: 1})
 
       assert_receive {:run, ^id, run}, 5_000
       MemorySource.fail_next(ctx.queue, :receive, "unavailable", "the broker is away")
@@ -680,8 +698,8 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
 
       wait_until(fn -> runner_state(pid).failures_in_row == 1 end)
       assert runner_state(pid).message_failures_in_row == 1
-      polls = runner_state(pid).pending.polls
-      wait_until(fn -> runner_state(pid).pending.polls > polls end)
+      polls = all_polls(trigger, pid)
+      wait_until(fn -> all_polls(trigger, pid) > polls end)
       assert runner_state(pid).failures_in_row == 0
 
       MemorySource.advance(ctx.queue, 1_000)
@@ -711,7 +729,7 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
 
     test "a stop releases what a poll in flight brings, lets a run settle, and ends", ctx do
       id = MemorySource.push(ctx.queue, "first")
-      {trigger, pid} = start(ctx)
+      {trigger, pid} = start(ctx, %{source_settings: @long_poll})
       assert_receive {:run, ^id, run}, 5_000
       # The second slot's poll is waiting on the empty queue.
       wait_until(fn -> runner_state(pid).poll != nil end)
@@ -771,11 +789,13 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
     end
 
     test "empty polls leave a lowered limit; a poll that brings messages counts", ctx do
-      {_trigger, pid} = start(ctx, %{max_parallel: 1, batch_size: 10})
+      {trigger, pid} = start(ctx, %{max_parallel: 1, batch_size: 10})
       :sys.replace_state(pid, &%{&1 | poll_limit: 3, polls_at_limit: 9})
 
-      # The in-memory queue waits a second a poll: three empty ones.
-      Process.sleep(3_500)
+      # Three empty polls after the limit was lowered (and the one that may
+      # have been in flight then).
+      polls = all_polls(trigger, pid)
+      wait_until(fn -> all_polls(trigger, pid) >= polls + 4 end)
       assert %{poll_limit: 3, polls_at_limit: 9} = runner_state(pid)
 
       MemorySource.push(ctx.queue, "1")
@@ -973,7 +993,7 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
 
     test "a release at the stop that fails counts its messages not settled", ctx do
       id = MemorySource.push(ctx.queue, "first")
-      {trigger, pid} = start(ctx)
+      {trigger, pid} = start(ctx, %{source_settings: @long_poll})
       assert_receive {:run, ^id, run}, 5_000
       wait_until(fn -> runner_state(pid).poll != nil end)
       # Only what a crashed run needs is held, never the body.
@@ -997,11 +1017,13 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
     test "an update while the first poll opens the source opens it anew", ctx do
       other = "q#{System.unique_integer([:positive])}"
       {:ok, _agent} = MemorySource.start_queue(other)
-      {trigger, pid} = start(ctx, %{idle_delay_ms: 0, max_parallel: 1})
+
+      {trigger, pid} =
+        start(ctx, %{idle_delay_ms: 0, max_parallel: 1, source_settings: @long_poll})
 
       # The first poll is opening and waiting on the empty queue.
       wait_until(fn -> runner_state(pid).poll != nil and runner_state(pid).source == nil end)
-      Runner.update(pid, %{trigger | source_settings: %{"queue" => other}}, 1)
+      Runner.update(pid, %{trigger | source_settings: Map.put(@short_poll, "queue", other)}, 1)
       assert runner_state(pid).reopen?
 
       id = MemorySource.push(other, "x")
@@ -1299,6 +1321,14 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
       {:ok, state} -> state.polls
       _none -> 0
     end
+  end
+
+  # The polls written and those the runner holds for its next write. The
+  # written ones are read first: a write between the two reads then
+  # undercounts, never counts a poll twice.
+  defp all_polls(trigger, pid) do
+    written = stored_polls(trigger.id)
+    written + :sys.get_state(pid).pending.polls
   end
 
   defp reference(trigger), do: "pipeline_trigger_failing:" <> trigger.id

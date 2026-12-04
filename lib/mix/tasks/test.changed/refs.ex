@@ -13,34 +13,82 @@ defmodule Mix.Tasks.Test.Changed.Refs do
   stale and the file runs regardless until the next run records it again.
   Mix's manifest seeds a file this store has not seen yet, as long as the
   file is no newer than that manifest.
+
+  The store lives in the git common directory, not in `_build`, so that
+  every checkout of the repository shares it: a new worktree starts with
+  every file the other checkouts have recorded instead of running the
+  whole suite. An entry is keyed by the file's path and content digest, so
+  a file that differs between two checkouts has an entry for each version
+  (the newest four of a path are kept). A write
+  merges into the store as it is on disk at that moment and replaces it
+  by a rename, so two checkouts writing at once lose at most the entries
+  of one of them, which then run again. Outside a git repository the
+  store falls back to `_build`, next to Mix's own manifests.
   """
 
   use Boundary, classify_to: AlterneraWeb
 
   @store "compile.test_changed"
-  @vsn 1
+  @shared_store "alternera/test_changed_refs"
+  @vsn 2
+  @versions_kept 4
   @table_key {__MODULE__, :table}
 
-  @typedoc "test file path => {content digest, modules it references}"
-  @type store :: %{Path.t() => {binary(), [module()]}}
+  @typedoc """
+  {test file path, content digest} => {modules it references, when it was
+  written (system time, seconds)}
+  """
+  @type store :: %{{Path.t(), binary()} => {[module()], integer()}}
 
-  @doc "Where the store lives: next to Mix's own manifests."
-  def path, do: Path.join(Mix.Project.manifest_path(), @store)
+  @typedoc "What a run recorded: test file path => {content digest, modules it references}"
+  @type recorded :: %{Path.t() => {binary(), [module()]}}
 
-  @doc "The store, or an empty one when there is none yet or its format is not this one."
+  @doc """
+  Where the store lives: in the git common directory, shared by every
+  worktree, or next to Mix's own manifests outside a git repository.
+  """
+  def path do
+    case System.cmd("git", ["rev-parse", "--git-common-dir"], stderr_to_stdout: true) do
+      {dir, 0} -> Path.expand(Path.join(String.trim(dir), @shared_store))
+      {_out, _status} -> legacy_path()
+    end
+  end
+
+  # Where the store lived before it moved to the git common directory; a
+  # checkout that has one seeds the shared store from it once.
+  defp legacy_path, do: Path.join(Mix.Project.manifest_path(), @store)
+
+  @doc """
+  The store, or an empty one when there is none yet or its format is not
+  this one. While the shared store does not exist yet, a store this
+  checkout's `_build` still holds stands in for it.
+  """
   @spec read() :: store()
   def read do
-    case File.read(path()) do
+    shared = path()
+    legacy = legacy_path()
+
+    if not File.exists?(shared) and shared != legacy and File.exists?(legacy),
+      do: read(legacy),
+      else: read(shared)
+  end
+
+  @doc false
+  # The store at `path`, empty when there is none; tests read a store of
+  # their own.
+  def read(path) do
+    case File.read(path) do
       {:ok, bin} ->
         case :erlang.binary_to_term(bin) do
           {@vsn, %{} = store} ->
             store
 
-          _other ->
-            Mix.shell().info(
-              "#{path()} is from another version of mix test.changed; starting over"
-            )
+          # One entry per path, from before entries were keyed by digest too.
+          {1, %{} = store} ->
+            Map.new(store, fn {path, {digest, refs}} -> {{path, digest}, {refs, 0}} end)
 
+          _other ->
+            Mix.shell().info("#{path} is from another version of mix test.changed; starting over")
             %{}
         end
 
@@ -48,14 +96,56 @@ defmodule Mix.Tasks.Test.Changed.Refs do
         %{}
 
       {:error, reason} ->
-        Mix.raise("cannot read #{path()}: #{:file.format_error(reason)}")
+        Mix.raise("cannot read #{path}: #{:file.format_error(reason)}")
     end
   end
 
-  @spec write(store()) :: :ok
-  def write(store) do
-    File.mkdir_p!(Path.dirname(path()))
-    File.write!(path(), :erlang.term_to_binary({@vsn, store}, [:compressed]))
+  @doc "The modules the file at `path` with content `digest` references, if recorded."
+  @spec lookup(store(), Path.t(), binary()) :: {:ok, [module()]} | :error
+  def lookup(store, path, digest) do
+    case store do
+      %{{^path, ^digest} => {refs, _written}} -> {:ok, refs}
+      _ -> :error
+    end
+  end
+
+  @doc """
+  Merges `recorded` into the store as it is on disk now, keeping the
+  newest #{@versions_kept} versions of each path, and replaces the file by
+  a rename, so a reader never sees half a file and a concurrent writer's
+  entries are kept unless its rename lands between this read and this
+  rename.
+  """
+  @spec merge(recorded(), Path.t() | :default) :: :ok
+  def merge(recorded, path \\ :default) do
+    {path, on_disk} = if path == :default, do: {path(), read()}, else: {path, read(path)}
+    now = System.system_time(:second)
+
+    store =
+      on_disk
+      |> Map.merge(
+        Map.new(recorded, fn {file, {digest, refs}} -> {{file, digest}, {refs, now}} end)
+      )
+      |> prune()
+
+    tmp = "#{path}.#{System.os_time()}.#{:erlang.phash2(self())}.tmp"
+
+    File.mkdir_p!(Path.dirname(path))
+    File.write!(tmp, :erlang.term_to_binary({@vsn, store}, [:compressed]))
+    File.rename!(tmp, path)
+  end
+
+  # Keeps the newest versions of each path; an edited test file adds one
+  # per run, which would otherwise pile up.
+  defp prune(store) do
+    store
+    |> Enum.group_by(fn {{file, _digest}, _value} -> file end)
+    |> Enum.flat_map(fn {_file, versions} ->
+      versions
+      |> Enum.sort_by(fn {_key, {_refs, written}} -> written end, :desc)
+      |> Enum.take(@versions_kept)
+    end)
+    |> Map.new()
   end
 
   @doc "The digest an entry is keyed by."
