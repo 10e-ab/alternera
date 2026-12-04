@@ -34,43 +34,47 @@ defmodule AlterneraWeb.Components.ListView do
 
   def view_toggle(assigns) do
     ~H"""
-    <span class="text-xs text-gray-600 dark:text-gray-300">View:</span>
-    <div role="group" aria-label="View" class="alternera-segmented">
-      <button
-        type="button"
-        id={@id_prefix && "#{@id_prefix}-tree"}
-        phx-click={@event}
-        phx-target={@target}
-        phx-value-mode={@tree_mode}
-        aria-pressed={to_string(@mode == @tree_mode)}
-        class="alternera-segment px-3 py-1.5"
-      >
-        <.icon name="hero-bars-3-bottom-left" class="w-3.5 h-3.5 mr-1 inline" /> Tree
-      </button>
-      <button
-        type="button"
-        id={@id_prefix && "#{@id_prefix}-table"}
-        phx-click={@event}
-        phx-target={@target}
-        phx-value-mode="table"
-        aria-pressed={to_string(@mode == :table)}
-        class="alternera-segment px-3 py-1.5"
-      >
-        <.icon name="hero-table-cells" class="w-3.5 h-3.5 mr-1 inline" /> Table
-      </button>
-      <button
-        :for={view <- @views}
-        type="button"
-        id={@id_prefix && "#{@id_prefix}-#{view.id}"}
-        phx-click={@event}
-        phx-target={@target}
-        phx-value-mode={view.id}
-        aria-pressed={to_string(@mode == {:view, view.id})}
-        title={Map.get(view, :description)}
-        class="alternera-segment px-3 py-1.5"
-      >
-        <.icon name={Map.get(view, :icon) || "hero-squares-2x2"} class="w-3.5 h-3.5 mr-1 inline" /> {view.label}
-      </button>
+    <%!-- One box, so that a row that wraps on a narrow window keeps the
+         label beside its buttons. --%>
+    <div class="inline-flex items-center gap-2">
+      <span class="text-xs text-gray-600 dark:text-gray-300">View:</span>
+      <div role="group" aria-label="View" class="alternera-segmented">
+        <button
+          type="button"
+          id={@id_prefix && "#{@id_prefix}-tree"}
+          phx-click={@event}
+          phx-target={@target}
+          phx-value-mode={@tree_mode}
+          aria-pressed={to_string(@mode == @tree_mode)}
+          class="alternera-segment px-3 py-1.5"
+        >
+          <.icon name="hero-bars-3-bottom-left" class="w-3.5 h-3.5 mr-1 inline" /> Tree
+        </button>
+        <button
+          type="button"
+          id={@id_prefix && "#{@id_prefix}-table"}
+          phx-click={@event}
+          phx-target={@target}
+          phx-value-mode="table"
+          aria-pressed={to_string(@mode == :table)}
+          class="alternera-segment px-3 py-1.5"
+        >
+          <.icon name="hero-table-cells" class="w-3.5 h-3.5 mr-1 inline" /> Table
+        </button>
+        <button
+          :for={view <- @views}
+          type="button"
+          id={@id_prefix && "#{@id_prefix}-#{view.id}"}
+          phx-click={@event}
+          phx-target={@target}
+          phx-value-mode={view.id}
+          aria-pressed={to_string(@mode == {:view, view.id})}
+          title={Map.get(view, :description)}
+          class="alternera-segment px-3 py-1.5"
+        >
+          <.icon name={Map.get(view, :icon) || "hero-squares-2x2"} class="w-3.5 h-3.5 mr-1 inline" /> {view.label}
+        </button>
+      </div>
     </div>
     """
   end

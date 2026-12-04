@@ -22,7 +22,7 @@
     </div>
 
     <div :if={@tenant_id != nil}>
-      <div class="mb-4 flex justify-between items-start">
+      <div class="mb-4 flex flex-wrap justify-between items-start gap-3">
         <div>
           <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
             Pipelines <.help_link topic={:pipelines} />
@@ -31,7 +31,7 @@
             Configure how requests are matched and transformed
           </p>
         </div>
-        <div class="flex items-center gap-2" data-palette-section="Actions">
+        <div class="flex flex-wrap items-center gap-2" data-palette-section="Actions">
           <%!-- Runs every saved pipeline's enabled tests and stores the run
                 (spec 067 FR-033); not gated on the write role, as opening
                 the editor is not. --%>

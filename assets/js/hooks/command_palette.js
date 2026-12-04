@@ -453,7 +453,14 @@ export function commandPaletteData() {
           // Same exception as the buttons above: a menu item rendered as a
           // link (pipelines' "Edit") sits in a menu that is hidden until
           // clicked, and would otherwise be the one item the palette dropped.
-          if (!isVisible(el) && !el.closest("[data-actions-menu]")) return false;
+          // The header's page links fold into a closed menu below lg
+          // (`data-palette-collapsed`, Layouts.app) and stay listed.
+          if (
+            !isVisible(el) &&
+            !el.closest("[data-actions-menu]") &&
+            !el.closest("[data-palette-collapsed]")
+          )
+            return false;
           return !!this._getLinkLabel(el);
         })
         .map((el, i) => ({

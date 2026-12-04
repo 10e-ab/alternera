@@ -296,6 +296,9 @@ defmodule AlterneraWeb.Layouts do
         class="flex-1 flex items-center justify-end gap-1"
         aria-label="Main"
         data-palette-section="Navigation"
+        phx-click-away={close_main_nav()}
+        phx-window-keydown={close_main_nav()}
+        phx-key="Escape"
       >
         <%= if @current_user && @current_user.current_tenant_id && Alternera.Licensing.feature_enabled?(:multi_tenant) do %>
           <.tenant_switcher
@@ -306,113 +309,141 @@ defmodule AlterneraWeb.Layouts do
           />
         <% end %>
 
-        <.nav_link
-          navigate={"/monitor" <> nav_query(@current_uri)}
-          active={@active_section == :monitor}
-          icon="hero-eye"
-          label="Live"
-          label_class="hidden sm:inline"
-          shortcut="G L"
-        />
-        <.nav_link
-          navigate={"/search" <> nav_query(@current_uri)}
-          active={@active_section == :search}
-          icon="hero-magnifying-glass"
-          label="Search"
-          label_class="hidden sm:inline"
-          shortcut="G S"
-        />
-        <.nav_link
-          navigate={"/tests" <> nav_query(@current_uri)}
-          active={@active_section == :tests}
-          icon="hero-beaker"
-          label="Tests"
-          label_class="hidden lg:inline"
-          shortcut="G T"
-        />
-        <.nav_link
-          navigate={"/pipelines" <> nav_query(@current_uri)}
-          active={@active_section == :pipelines}
-          icon="hero-share"
-          label="Pipelines"
-          label_class="hidden lg:inline"
-          shortcut="G P"
-        />
-        <%!-- Resources (spec 069): only with the licence and a resource package in the build. --%>
-        <%= if resources_nav?() do %>
-          <.nav_link
-            navigate={"/resources" <> nav_query(@current_uri)}
-            active={@active_section == :resources}
-            icon="hero-table-cells"
-            label="Resources"
-            label_class="hidden 2xl:inline"
-            shortcut="G R"
-          />
-        <% end %>
-        <%= if Alternera.Features.observatory_enabled?() do %>
-          <.nav_link
-            navigate={"/observatory" <> observatory_nav_query(@current_uri)}
-            active={@active_section == :observatory}
-            icon="hero-chart-bar-square"
-            label="Observatory"
-            label_class="hidden 2xl:inline"
-            shortcut="G O"
-          />
-        <% end %>
-        <.nav_link
-          navigate={"/settings" <> nav_query(@current_uri)}
-          active={@active_section == :settings}
-          icon="hero-cog-6-tooth"
-          label="Settings"
-          label_class="hidden 2xl:inline"
-          shortcut="G ,"
-        />
-        <%= if @current_user do %>
-          <%= cond do %>
-            <% @current_user.is_super_admin && Alternera.Licensing.feature_enabled?(:super_admin_bypass) -> %>
-              <.nav_link
-                navigate={AdminReturn.target(nav_query(@current_uri))}
-                active={@active_section == :admin}
-                icon="hero-shield-check"
-                label="Admin"
-                label_class="hidden xl:inline"
-                shortcut="G A"
-              />
-            <% @current_user.current_tenant_id -> %>
-              <.nav_link
-                navigate={"/tenants/#{@current_user.current_tenant_id}" <> nav_query(@current_uri)}
-                active={@active_section == :admin}
-                icon="hero-shield-check"
-                label="Admin"
-                label_class="hidden xl:inline"
-                shortcut="G A"
-              />
-            <% true -> %>
-          <% end %>
-        <% end %>
-        <.nav_link
-          navigate={~p"/docs"}
-          active={@active_section == :docs}
-          icon="hero-book-open"
-          label="Docs"
-          label_class="hidden 2xl:inline"
-          shortcut="G D"
-        />
+        <%!-- Below lg the page links do not fit beside the pickers and
+             toggles (at 375 px the bar was 552 px wide, at 768 px 789 px,
+             and every page scrolled sideways), so they fold into a menu
+             this button opens: `data-open` on `#main-nav-links` shows it
+             as a panel under the bar (`.alternera-nav-links` in app.css).
+             It closes on Escape, a click outside, and the navigation a
+             pick starts, which renders the page afresh. The links are the
+             same elements at every width, so the G shortcuts find one of
+             each; the palette lists them while folded
+             (`data-palette-collapsed`), and leaves this button out. --%>
+        <button
+          type="button"
+          id="main-nav-toggle"
+          class="alternera-icon-btn p-2 lg:hidden"
+          aria-label="Menu"
+          title="Menu"
+          aria-controls="main-nav-links"
+          aria-expanded="false"
+          phx-click={toggle_main_nav()}
+          data-palette-exclude
+        >
+          <.icon name="hero-bars-3" class="w-5 h-5" />
+        </button>
 
-        <%= if @current_scope do %>
-          <.link
-            href="/sign-out"
-            method="delete"
-            data-palette-section="Actions"
-            data-palette-order="999"
-            class="px-2 py-2 rounded-md text-sm font-medium text-red-600 hover:text-red-700 hover:bg-red-50 dark:text-red-400 dark:hover:text-red-300 dark:hover:bg-red-900/20 whitespace-nowrap"
-            title="Sign Out"
-            aria-label="Sign Out"
-          >
-            <.icon name="hero-arrow-right-on-rectangle" class="w-4 h-4" />
-            <span class="hidden 2xl:inline ml-1">Sign Out</span>
-          </.link>
-        <% end %>
+        <div id="main-nav-links" class="alternera-nav-links" data-palette-collapsed>
+          <.nav_link
+            navigate={"/monitor" <> nav_query(@current_uri)}
+            active={@active_section == :monitor}
+            icon="hero-eye"
+            label="Live"
+            label_class="hidden sm:inline"
+            shortcut="G L"
+          />
+          <.nav_link
+            navigate={"/search" <> nav_query(@current_uri)}
+            active={@active_section == :search}
+            icon="hero-magnifying-glass"
+            label="Search"
+            label_class="hidden sm:inline"
+            shortcut="G S"
+          />
+          <.nav_link
+            navigate={"/tests" <> nav_query(@current_uri)}
+            active={@active_section == :tests}
+            icon="hero-beaker"
+            label="Tests"
+            label_class="hidden lg:inline"
+            shortcut="G T"
+          />
+          <.nav_link
+            navigate={"/pipelines" <> nav_query(@current_uri)}
+            active={@active_section == :pipelines}
+            icon="hero-share"
+            label="Pipelines"
+            label_class="hidden lg:inline"
+            shortcut="G P"
+          />
+          <%!-- Resources (spec 069): only with the licence and a resource package in the build. --%>
+          <%= if resources_nav?() do %>
+            <.nav_link
+              navigate={"/resources" <> nav_query(@current_uri)}
+              active={@active_section == :resources}
+              icon="hero-table-cells"
+              label="Resources"
+              label_class="hidden 2xl:inline"
+              shortcut="G R"
+            />
+          <% end %>
+          <%= if Alternera.Features.observatory_enabled?() do %>
+            <.nav_link
+              navigate={"/observatory" <> observatory_nav_query(@current_uri)}
+              active={@active_section == :observatory}
+              icon="hero-chart-bar-square"
+              label="Observatory"
+              label_class="hidden 2xl:inline"
+              shortcut="G O"
+            />
+          <% end %>
+          <.nav_link
+            navigate={"/settings" <> nav_query(@current_uri)}
+            active={@active_section == :settings}
+            icon="hero-cog-6-tooth"
+            label="Settings"
+            label_class="hidden 2xl:inline"
+            shortcut="G ,"
+          />
+          <%= if @current_user do %>
+            <%= cond do %>
+              <% @current_user.is_super_admin && Alternera.Licensing.feature_enabled?(:super_admin_bypass) -> %>
+                <.nav_link
+                  navigate={AdminReturn.target(nav_query(@current_uri))}
+                  active={@active_section == :admin}
+                  icon="hero-shield-check"
+                  label="Admin"
+                  label_class="hidden xl:inline"
+                  shortcut="G A"
+                />
+              <% @current_user.current_tenant_id -> %>
+                <.nav_link
+                  navigate={"/tenants/#{@current_user.current_tenant_id}" <> nav_query(@current_uri)}
+                  active={@active_section == :admin}
+                  icon="hero-shield-check"
+                  label="Admin"
+                  label_class="hidden xl:inline"
+                  shortcut="G A"
+                />
+              <% true -> %>
+            <% end %>
+          <% end %>
+          <.nav_link
+            navigate={~p"/docs"}
+            active={@active_section == :docs}
+            icon="hero-book-open"
+            label="Docs"
+            label_class="hidden 2xl:inline"
+            shortcut="G D"
+          />
+
+          <%= if @current_scope do %>
+            <.link
+              href="/sign-out"
+              method="delete"
+              data-palette-section="Actions"
+              data-palette-order="999"
+              phx-keydown={close_main_nav_from_link()}
+              phx-key="Escape"
+              class="alternera-nav-sign-out px-2 py-2 rounded-md text-sm font-medium text-red-600 hover:text-red-700 hover:bg-red-50 dark:text-red-400 dark:hover:text-red-300 dark:hover:bg-red-900/20 whitespace-nowrap"
+              title="Sign Out"
+              aria-label="Sign Out"
+            >
+              <.icon name="hero-arrow-right-on-rectangle" class="w-4 h-4" />
+              <span class="hidden max-lg:inline 2xl:inline ml-1">Sign Out</span>
+            </.link>
+          <% end %>
+        </div>
       </nav>
     </header>
 
@@ -1049,6 +1080,25 @@ defmodule AlterneraWeb.Layouts do
     """
   end
 
+  # The folded page-link menu below lg (see the Menu button in app/1).
+  defp toggle_main_nav do
+    JS.toggle_attribute({"data-open", "true"}, to: "#main-nav-links")
+    |> JS.toggle_attribute({"aria-expanded", "true", "false"}, to: "#main-nav-toggle")
+  end
+
+  defp close_main_nav do
+    JS.remove_attribute("data-open", to: "#main-nav-links")
+    |> JS.set_attribute({"aria-expanded", "false"}, to: "#main-nav-toggle")
+  end
+
+  # Escape on a link of the open menu: LiveView runs only the focused
+  # element's own keydown binding, not the window one on the nav, and the
+  # link is about to be hidden, so focus goes back to the Menu button. From
+  # lg the button is hidden and the focus stays on the link.
+  defp close_main_nav_from_link do
+    close_main_nav() |> JS.focus(to: "#main-nav-toggle")
+  end
+
   @doc "How many pending notifications the banner shows at once; the rest wait behind an overflow line."
   def persistent_banner_cap, do: 3
 
@@ -1089,6 +1139,8 @@ defmodule AlterneraWeb.Layouts do
       data-phx-link="redirect"
       data-phx-link-state="push"
       data-shortcut={@shortcut}
+      phx-keydown={close_main_nav_from_link()}
+      phx-key="Escape"
       class={[
         "inline-flex items-center px-2 py-2 rounded-md text-sm font-medium whitespace-nowrap",
         @active && "alternera-pill-blue",
@@ -1103,7 +1155,9 @@ defmodule AlterneraWeb.Layouts do
         <.icon name={@icon} class="delayed-spinner-original w-4 h-4" />
         <.icon name="hero-arrow-path" class="delayed-spinner absolute inset-0 w-4 h-4 animate-spin" />
       </span>
-      <span class={[@label_class, "ml-1"]}>{@label}</span>
+      <%!-- Below lg the link is a row of the folded menu, which always
+           shows its name. --%>
+      <span class={[@label_class, "max-lg:inline ml-1"]}>{@label}</span>
     </a>
     """
   end

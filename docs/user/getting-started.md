@@ -133,7 +133,11 @@ and the links [**Live**](app:/monitor) (the monitor),
 **Admin**, **Docs** (this guide) and **Sign Out**. Below a wide window
 (1536 pixels) **Settings**, **Docs** and **Sign Out** show as icons, and
 on a narrower window the other labels collapse to icons too; hover for
-the name.
+the name. Below 1024 pixels, on a tablet or a phone, the links fold into
+a menu button (three lines) at the right end of the bar, which lists
+each of them with its name; **Escape** or a click beside the menu closes
+it. The keyboard shortcuts and the command palette reach the links
+either way.
 
 **Admin** opens your current [tenant's page](app:/tenants/{tenant}) (its
 pages need a tenant admin), or the [Admin page](app:/admin) for a super
