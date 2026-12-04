@@ -16,13 +16,15 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecBackpressureTest do
   """
   use ExUnit.Case, async: true
 
+  alias Alternera.Proxy.Streaming.H2FlowControl
   alias Alternera.Proxy.Streaming.H2HolderCodec
   alias Alternera.Proxy.Streaming.Recording.Accumulator
 
   @window_update 0x8
-  # Above `H2FlowControl.window_update_to_send/2`'s threshold (½ the RFC default
-  # window = 32,767) so a single DATA frame is enough to trigger a WINDOW_UPDATE.
-  @payload :binary.copy(<<0>>, 40_000)
+  # Above `H2FlowControl.window_update_to_send/2`'s threshold (a thirty-second
+  # of the 4 MiB windows the codec gives a client = 131,072) so a single DATA
+  # frame is enough to trigger a WINDOW_UPDATE.
+  @payload :binary.copy(<<0>>, 140_000)
 
   setup do
     {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
@@ -109,7 +111,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecBackpressureTest do
 
   test "bytes credited while they were buffered for inspection are not credited again",
        %{state: state, ref: ref, client: client} do
-    prefix = 50_000
+    prefix = 150_000
     state = put_in(state.streams[1][:precredited_bytes], prefix)
     state = feed_data(state, 1)
     _ = drain_frames(client)
@@ -128,12 +130,12 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecBackpressureTest do
 
   test "padding never reaches the holder, so it is credited on receipt",
        %{state: state, client: client} do
-    padded = byte_size(@payload) + 40_000
+    padded = byte_size(@payload) + 140_000
 
     _state =
       H2HolderCodec.test_handle_inbound_frame(state, {:data, 1, false, @payload, padded})
 
-    assert [{@window_update, 0, ^padded}, {@window_update, 1, 40_000}] =
+    assert [{@window_update, 0, ^padded}, {@window_update, 1, 140_000}] =
              drain_window_updates(client)
   end
 
@@ -145,6 +147,144 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecBackpressureTest do
     frames = drain_frames(client)
     assert {@window_update, 0} in frames
     assert {@window_update, 1} in frames
+  end
+
+  describe "response DATA of one upstream read for several streams" do
+    setup %{state: state} do
+      # A second holder stream, and send windows towards the client for both.
+      ref2 = make_ref()
+      handle2 = %{holder: self(), upstream_stream_id: 3, ref: ref2}
+
+      flow =
+        Enum.reduce([1, 3], state.flow, fn sid, flow ->
+          {:ok, flow} =
+            H2FlowControl.apply_window_update(flow, sid, 65_535)
+
+          flow
+        end)
+
+      state = %{
+        state
+        | flow: flow,
+          streams: Map.put(state.streams, 3, %{ref: ref2, handle: handle2, rec: %Accumulator{}}),
+          stream_by_ref: Map.put(state.stream_by_ref, ref2, 3)
+      }
+
+      %{state: state, ref2: ref2}
+    end
+
+    test "goes to the client in order and is acked to the holder in one cast",
+         %{state: state, ref: ref, ref2: ref2, client: client} do
+      state =
+        H2HolderCodec.test_handle_holder_streams(state, [
+          {ref, {:data, "first", false}},
+          {ref2, {:data, "second", false}}
+        ])
+
+      assert state.cork == nil
+      assert state.cork_acks == %{}
+
+      {:ok, bytes} = :gen_tcp.recv(client, 0, 1_000)
+
+      assert bytes ==
+               <<5::24, 0, 0, 0::1, 1::31, "first", 6::24, 0, 0, 0::1, 3::31, "second">>
+
+      assert_received {:"$gen_cast", {:ack_recv_many, acks}}
+      assert Enum.sort(acks) == [{1, 5}, {3, 6}]
+      refute_received {:"$gen_cast", {:ack_recv, _, _}}
+    end
+
+    test "one event alone is written and acked as ever", %{state: state, ref: ref, client: client} do
+      _state = H2HolderCodec.test_handle_holder_stream_event(state, ref, {:data, "alone", false})
+
+      assert {:ok, <<5::24, 0, 0, 0::1, 1::31, "alone">>} = :gen_tcp.recv(client, 0, 1_000)
+      assert_received {:"$gen_cast", {:ack_recv, 1, 5}}
+    end
+
+    test "a piece larger than one write arrives whole", %{state: state, ref: ref, client: client} do
+      # 200,000 bytes within a 1 MiB window: four writes of at most 64 KiB.
+      {:ok, flow} =
+        H2FlowControl.apply_window_update(state.flow, 0, 1_000_000)
+
+      {:ok, flow} =
+        H2FlowControl.apply_window_update(flow, 1, 1_000_000)
+
+      body = :crypto.strong_rand_bytes(200_000)
+
+      _state =
+        H2HolderCodec.test_handle_holder_stream_event(
+          %{state | flow: flow},
+          ref,
+          {:data, body, false}
+        )
+
+      assert client |> recv_data_payload(200_000, <<>>, <<>>) == body
+      acked = collect_acks(0)
+      assert acked == 200_000
+    end
+  end
+
+  describe "merge_data_frames/2" do
+    test "joins consecutive DATA frames of one stream, END_STREAM closing the run" do
+      frames = [
+        {:data, 1, false, "ab", 2},
+        {:data, 1, false, "cd", 2},
+        {:data, 1, true, "ef", 2},
+        {:data, 3, false, "x", 1}
+      ]
+
+      assert H2HolderCodec.test_merge_data_frames(frames) == [
+               {:data, 1, true, "abcdef", 6},
+               {:data, 3, false, "x", 1}
+             ]
+    end
+
+    test "leaves padded and empty frames, other streams and other frames where they are" do
+      frames = [
+        {:data, 1, false, "ab", 2},
+        # Padded: flow size past the payload.
+        {:data, 1, false, "cd", 10},
+        {:data, 1, false, "", 0},
+        {:data, 1, false, "ef", 2},
+        {:window_update, 1, 100},
+        {:data, 1, false, "gh", 2},
+        {:data, 3, false, "ij", 2}
+      ]
+
+      assert H2HolderCodec.test_merge_data_frames(frames) == frames
+    end
+
+    test "stops a joined frame at 64 KiB" do
+      chunk = :binary.copy(<<0>>, 16_384)
+      frames = for _ <- 1..6, do: {:data, 1, false, chunk, 16_384}
+
+      assert [{:data, 1, false, first, 65_536}, {:data, 1, false, second, 32_768}] =
+               H2HolderCodec.test_merge_data_frames(frames)
+
+      assert byte_size(first) == 65_536 and byte_size(second) == 32_768
+    end
+  end
+
+  # The payload of the DATA frames the client is sent, until `want` bytes.
+  defp recv_data_payload(_client, want, _buf, acc) when byte_size(acc) >= want, do: acc
+
+  defp recv_data_payload(client, want, buf, acc) do
+    case buf do
+      <<len::24, 0, _flags, _::1, _sid::31, payload::binary-size(len), rest::binary>> ->
+        recv_data_payload(client, want, rest, acc <> payload)
+
+      _ ->
+        {:ok, more} = :gen_tcp.recv(client, 0, 1_000)
+        recv_data_payload(client, want, buf <> more, acc)
+    end
+  end
+
+  defp collect_acks(total) do
+    receive do
+      {:"$gen_cast", {:ack_recv, 1, n}} -> collect_acks(total + n)
+    after
+      0 -> total
+    end
   end
 
   # ── Adaptive-budget SETTINGS re-advertisement (StreamBudget governor) ──────

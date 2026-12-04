@@ -90,6 +90,9 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
   # upstream before it can fill: `H2HolderCodec.accumulate_spy_buffer/5` and
   # `H1ToH2Translator` ack on accumulation, the buffer's own cap bounding it.
   @conn_window_stream_multiple 4
+  # The most request DATA one write to the upstream carries
+  # (`write_pending/7`).
+  @max_write_bytes H2FlowControl.max_write_bytes()
   # 16 MiB at the max stream tier — the hard ceiling on per-holder
   # dispatched-but-unacked receive bytes.
   @max_conn_window_target @stream_window_target * @conn_window_stream_multiple
@@ -981,6 +984,12 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
       the holder has not written yet — queued casts in the mailbox included,
       which no cap inside the holder can see — below its own receive window.
       Defaults to `false`.
+    * `:batch_events` — when `true` the owner takes the response DATA one
+      socket read carried for several of its streams as ONE message,
+      `{:h2_streams, [{ref, {:data, bytes, false}}, ...]}`, in place of an
+      `{:h2_stream, ref, {:data, bytes, false}}` each. A read that carries
+      DATA for one of its streams still arrives as that single message.
+      Defaults to `false`.
     * `:timeout` — how long the call waits for the holder, 30_000 by
       default; a Request step's call passes the time left to its deadline.
   """
@@ -988,11 +997,14 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
           {:ok, stream_handle()} | {:error, :no_capacity | :goaway | term()}
   def open_stream(holder, decoded_headers, end_stream?, opts \\ [])
       when is_list(decoded_headers) do
-    ack_sends? = Keyword.get(opts, :ack_sends, false)
+    stream_opts = %{
+      ack_sends?: Keyword.get(opts, :ack_sends, false),
+      batch_events?: Keyword.get(opts, :batch_events, false)
+    }
 
     GenServer.call(
       holder,
-      {:open_stream, self(), decoded_headers, end_stream?, ack_sends?},
+      {:open_stream, self(), decoded_headers, end_stream?, stream_opts},
       Keyword.get(opts, :timeout, @call_timeout_ms)
     )
   catch
@@ -1074,6 +1086,18 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
       when is_integer(nbytes) and nbytes > 0 do
     GenServer.cast(holder, {:ack_recv, sid, nbytes})
   end
+
+  @doc """
+  `ack_recv/2` for several streams of one holder in one cast:
+  `[{upstream_stream_id, nbytes}]`. For an owner that wrote what one read
+  carried for several of its streams together (`open_stream/4`'s
+  `:batch_events`).
+  """
+  @spec ack_recv_many(pid(), [{pos_integer(), pos_integer()}]) :: :ok
+  def ack_recv_many(_holder, []), do: :ok
+
+  def ack_recv_many(holder, acks) when is_list(acks),
+    do: GenServer.cast(holder, {:ack_recv_many, acks})
 
   @doc """
   Send trailers on a stream as a HEADERS frame with END_STREAM. The
@@ -1246,6 +1270,12 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
           # do_send_data/4. Exact bookkeeping: incremented where a stream's
           # pending grows, decremented on drain and on stream release.
           pending_send_total: 0,
+          # Response DATA batching (`deliver_data/4`): whether it is on,
+          # whether a socket read is being worked through, and the streams
+          # holding DATA of that read for their owners.
+          batch_rx?: Application.get_env(:alternera, :h2_read_batching, true),
+          in_read?: false,
+          rx_dirty: [],
           # Overridable for tests only — production always uses the default.
           max_pending_send_total:
             Keyword.get(opts, :max_pending_send_total, @max_pending_send_total),
@@ -1313,7 +1343,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
   end
 
   @impl true
-  def handle_call({:open_stream, caller, headers, end_stream?, ack_sends?}, _from, state) do
+  def handle_call({:open_stream, caller, headers, end_stream?, stream_opts}, _from, state) do
     # A holder is shared by key and outlives the acquire that started it, so it
     # takes on the chain of the stream it is now serving. `$callers` hand-off
     # for tests: a no-op outside the test build (see `Alternera.ScopedEnv`).
@@ -1330,7 +1360,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
         # do_open_stream cannot fail: oversized header blocks are split into
         # HEADERS + CONTINUATION instead of erroring (RFC 7540 §6.10).
         {:ok, handle, new_state} =
-          do_open_stream(state, caller, headers, end_stream?, ack_sends?)
+          do_open_stream(state, caller, headers, end_stream?, stream_opts)
 
         {:reply, {:ok, handle}, cancel_idle_timer(new_state)}
     end
@@ -1421,13 +1451,25 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
 
     if increment > 0 do
       send_frame(state, encode_window_update(0, increment))
-      %{state | flow: H2FlowControl.grow_connection_recv(state.flow, increment)}
+
+      flow =
+        state.flow
+        |> H2FlowControl.grow_connection_recv(increment)
+        |> pace_connection_credit(state.conn_window_target)
+
+      %{state | flow: flow}
     else
       state
     end
   end
 
   defp maybe_grow_conn_window(state), do: state
+
+  defp pace_connection_credit(flow, window) do
+    if Application.get_env(:alternera, :h2_paced_connection_credit, true),
+      do: H2FlowControl.pace_connection_credit(flow, window),
+      else: flow
+  end
 
   # Defensive normalization of the `:conn_window_target` opt — the acquire
   # path passes `conn_window_target_for/1` of a connector-clamped stream
@@ -1562,6 +1604,20 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
     {:noreply, state |> maybe_send_window_update(0) |> maybe_send_window_update(sid)}
   end
 
+  def handle_cast({:ack_recv_many, acks}, state) do
+    # `{:ack_recv, _, _}` for each stream, then the connection's
+    # WINDOW_UPDATE once and each stream's.
+    flow =
+      Enum.reduce(acks, state.flow, fn {sid, nbytes}, flow ->
+        H2FlowControl.ack_recv(flow, sid, nbytes)
+      end)
+
+    state = maybe_send_window_update(%{state | flow: flow}, 0)
+
+    {:noreply,
+     Enum.reduce(acks, state, fn {sid, _nbytes}, state -> maybe_send_window_update(state, sid) end)}
+  end
+
   def handle_cast(:close_when_idle, state) do
     # Retired by a pool recreation: drop out of selection now and close as
     # soon as nothing is in flight. An already idle holder closes at once
@@ -1587,7 +1643,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
         {empty_continuations, new_router} = H2FrameRouter.take_empty_continuations(new_router)
 
         state =
-          %{state | router: new_router}
+          %{state | router: new_router, in_read?: state.batch_rx?}
           |> charge_control_frames(empty_continuations)
 
         # Stop processing the batch as soon as a fatal frame sets `closing?`.
@@ -1604,6 +1660,9 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
               {:cont, handle_upstream_frame(frame, acc)}
             end
           end)
+
+        # What this read carried for each stream goes to its owner now.
+        state = flush_all_rx(%{state | in_read?: false})
 
         # A fatal frame already sent GOAWAY + broadcast_close and set `closing?`.
         # Stop the holder instead of reading on — otherwise it would zombie,
@@ -1766,7 +1825,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
           maybe_send_window_update(%{state | flow: flow}, 0)
       end
 
-    state = dispatch_to_caller(state, sid, {:data, payload, end_stream?})
+    state = deliver_data(state, sid, payload, end_stream?)
 
     if end_stream? do
       release_stream_after_end(state, sid)
@@ -2222,7 +2281,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
 
   ## ── stream open/send helpers ───────────────────────────────────────────
 
-  defp do_open_stream(state, caller, headers, end_stream?, ack_sends?) do
+  defp do_open_stream(state, caller, headers, end_stream?, stream_opts) do
     sid = state.next_upstream_id
 
     case H2HpackCodecPair.encode(state.codec, headers) do
@@ -2245,6 +2304,11 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
           pending: [],
           pending_size: 0,
           pending_end_stream?: false,
+          # Response DATA received and accounted for but not yet handed to
+          # the owner (see `deliver_data/4`): payloads newest first, and
+          # their byte count.
+          rx_buf: [],
+          rx_size: 0,
           # Trailers handed to send_trailers while window-blocked DATA was
           # still queued in `pending` — held UN-encoded (HPACK encode order
           # must match wire order) and emitted by drain_pending/2 after the
@@ -2253,7 +2317,9 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
           paused?: false,
           # `open_stream/4`'s `:ack_sends` — report every write of this
           # stream's request DATA to the owner (see notify_data_sent/3).
-          ack_sends?: ack_sends?
+          ack_sends?: stream_opts.ack_sends?,
+          # `open_stream/4`'s `:batch_events` (see flush_all_rx/1).
+          batch_events?: stream_opts.batch_events?
         }
 
         # Allocate a stream send window so consume_send/3 can decrement it.
@@ -2480,11 +2546,38 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
   # rides the final frame only when the backlog fully empties AND
   # `end_stream?` is set — a partial drain never carries the flag.
   defp send_pending_frames(state, sid, pending, psize, budget, end_stream?) do
-    {_state, _rest, sent} =
-      result = do_send_pending_frames(state, sid, pending, psize, budget, end_stream?, 0)
-
+    {state, rest, sent} = write_pending(state, sid, pending, psize, budget, end_stream?, 0)
     notify_data_sent(state, sid, sent)
-    result
+    {state, rest, sent}
+  end
+
+  # @max_write_bytes of frames to a write: a 64 KiB piece is four frames at
+  # the default frame size, and a write each costs more than the frames do.
+  # A larger budget (a backlog drained by one WINDOW_UPDATE can be megabytes)
+  # is several writes, because the send timeout bounds ONE write: the
+  # upstream has 30 seconds to take each 64 KiB, where one write of the whole
+  # backlog would time out, and close the connection under every stream on
+  # it, on an upstream that reads slower than the backlog divided by 30 s.
+  defp write_pending(state, sid, pending, psize, budget, end_stream?, sent) do
+    {state, rest, now_sent, frames} =
+      do_send_pending_frames(
+        state,
+        sid,
+        pending,
+        psize,
+        min(budget, @max_write_bytes),
+        end_stream?,
+        sent,
+        []
+      )
+
+    written = now_sent - sent
+    if written > 0, do: send_frame(state, frames)
+    left = budget - written
+
+    if written > 0 and left > 0,
+      do: write_pending(state, sid, rest, psize, left, end_stream?, now_sent),
+      else: {state, rest, now_sent}
   end
 
   # One event per batch of frames, AFTER the blocking socket writes returned:
@@ -2504,12 +2597,12 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
     end
   end
 
-  defp do_send_pending_frames(state, _sid, pending, _psize, budget, _end_stream?, sent)
+  defp do_send_pending_frames(state, _sid, pending, _psize, budget, _end_stream?, sent, frames)
        when budget <= 0 do
-    {state, pending, sent}
+    {state, pending, sent, frames}
   end
 
-  defp do_send_pending_frames(state, sid, pending, psize, budget, end_stream?, sent) do
+  defp do_send_pending_frames(state, sid, pending, psize, budget, end_stream?, sent, frames) do
     frame_len = min(budget, state.peer_max_frame_size)
     {frame_io, rest, taken} = take_from_iodata(pending, frame_len)
 
@@ -2521,13 +2614,25 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
           "wanted #{frame_len} bytes, iodata exhausted (sent=#{sent}, psize=#{psize})"
       )
 
-      {state, rest, sent}
+      {state, rest, sent, frames}
     else
       {:ok, new_flow} = H2FlowControl.consume_send(state.flow, sid, taken)
       state = %{state | flow: new_flow}
       last? = sent + taken == psize
-      send_frame(state, encode_data(sid, IO.iodata_to_binary(frame_io), last? and end_stream?))
-      do_send_pending_frames(state, sid, rest, psize, budget - taken, end_stream?, sent + taken)
+      flags = if last? and end_stream?, do: end_stream_flag(), else: 0
+      # The header as its own binary, the payload by reference: no copy.
+      frame = [<<taken::24, 0x0::8, flags::8, 0::1, sid::31>> | frame_io]
+
+      do_send_pending_frames(
+        state,
+        sid,
+        rest,
+        psize,
+        budget - taken,
+        end_stream?,
+        sent + taken,
+        [frames, frame]
+      )
     end
   end
 
@@ -2804,9 +2909,16 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
     end
   end
 
+  # Any event that is not response DATA: what DATA the stream still holds
+  # for its owner goes first, so the owner sees events in wire order.
   defp dispatch_to_caller(state, sid, event) do
     case Map.fetch(state.streams, sid) do
+      {:ok, %{caller: caller, ref: ref, rx_size: 0}} ->
+        send(caller, {:h2_stream, ref, event})
+        state
+
       {:ok, %{caller: caller, ref: ref}} ->
+        state = flush_rx(state, sid)
         send(caller, {:h2_stream, ref, event})
         state
 
@@ -2814,6 +2926,122 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
         # Stream already released; drop the event.
         state
     end
+  end
+
+  # Response DATA for the stream's owner: one `{:data, bytes, end_stream?}`
+  # event for all the stream's frames in one socket read.
+  #
+  # A DATA frame is at most the 16 KiB we advertise, and an owner pays for
+  # each event apart from its size: a message, its own bookkeeping, a write
+  # to its client and an `ack_recv/2` cast back. So while the frames of one
+  # read are worked through (`in_read?`), a stream's DATA is kept and handed
+  # over once: when the read is done (`flush_all_rx/1`), or ahead of any
+  # other event for the stream (`dispatch_to_caller/3`). Nothing
+  # waits for a later read, so nothing is delayed. Flow control is unchanged:
+  # the bytes were checked and recorded as unacked frame by frame before they
+  # got here, and the owner acks what it writes.
+  # The frame that ends the stream goes on its own, behind what was kept: an
+  # owner that refuses it (an END_STREAM short of the declared length) has
+  # then passed on everything before it, as it would frame by frame. An
+  # empty frame is passed on as it came.
+  # A stream goes into `rx_dirty` each time its kept DATA goes from empty to
+  # not empty, so it is there twice when `dispatch_to_caller/3` handed its
+  # DATA over and more came in the same read. `flush_all_rx/1` needs no
+  # dedup: the second `take_rx/2` finds nothing kept and sends nothing.
+  defp deliver_data(%{in_read?: true} = state, sid, payload, false)
+       when byte_size(payload) > 0 do
+    case Map.fetch(state.streams, sid) do
+      {:ok, stream} ->
+        dirty = if stream.rx_size == 0, do: [sid | state.rx_dirty], else: state.rx_dirty
+
+        stream = %{
+          stream
+          | rx_buf: [payload | stream.rx_buf],
+            rx_size: stream.rx_size + byte_size(payload)
+        }
+
+        %{state | streams: Map.put(state.streams, sid, stream), rx_dirty: dirty}
+
+      :error ->
+        # Stream already released; drop the event.
+        state
+    end
+  end
+
+  defp deliver_data(state, sid, payload, end_stream?),
+    do: dispatch_to_caller(state, sid, {:data, payload, end_stream?})
+
+  defp flush_rx(state, sid) do
+    case take_rx(state, sid) do
+      {nil, state} ->
+        state
+
+      {{caller, ref, bytes}, state} ->
+        send(caller, {:h2_stream, ref, {:data, bytes, false}})
+        state
+    end
+  end
+
+  # The DATA a stream holds for its owner, taken out of the stream.
+  defp take_rx(state, sid) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, %{rx_size: size, rx_buf: buf, caller: caller, ref: ref} = stream} when size > 0 ->
+        bytes =
+          case buf do
+            [one] -> one
+            many -> many |> Enum.reverse() |> IO.iodata_to_binary()
+          end
+
+        state = %{
+          state
+          | streams: Map.put(state.streams, sid, %{stream | rx_buf: [], rx_size: 0})
+        }
+
+        {{caller, ref, bytes}, state}
+
+      _ ->
+        {nil, state}
+    end
+  end
+
+  # The end of a read: every stream's kept DATA goes to its owner. An owner
+  # that asked for it (`open_stream/4`'s `:batch_events`) and has DATA on
+  # several streams gets them in one `{:h2_streams, events}` message, in the
+  # order the streams first had DATA in the read, so it can answer the read
+  # with one write to its own peer.
+  defp flush_all_rx(%{rx_dirty: []} = state), do: state
+
+  defp flush_all_rx(%{rx_dirty: [sid]} = state), do: flush_rx(%{state | rx_dirty: []}, sid)
+
+  defp flush_all_rx(state) do
+    {grouped, state} =
+      state.rx_dirty
+      |> Enum.reverse()
+      |> Enum.reduce({[], state}, fn sid, {grouped, state} ->
+        batch? = match?(%{batch_events?: true}, Map.get(state.streams, sid))
+
+        case take_rx(state, sid) do
+          {nil, state} ->
+            {grouped, state}
+
+          {{caller, ref, bytes}, state} when batch? ->
+            {[{caller, {ref, {:data, bytes, false}}} | grouped], state}
+
+          {{caller, ref, bytes}, state} ->
+            send(caller, {:h2_stream, ref, {:data, bytes, false}})
+            {grouped, state}
+        end
+      end)
+
+    grouped
+    |> Enum.reverse()
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.each(fn
+      {caller, [{ref, event}]} -> send(caller, {:h2_stream, ref, event})
+      {caller, events} -> send(caller, {:h2_streams, events})
+    end)
+
+    %{state | rx_dirty: []}
   end
 
   # Mark the request half of `sid` as ended once we have sent (or queued, on a
@@ -2862,6 +3090,10 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
   end
 
   defp release_stream(state, sid, reason) do
+    # DATA the stream still holds for its owner was received before whatever
+    # ends the stream here, so the owner gets it first.
+    state = flush_rx(state, sid)
+
     case Map.pop(state.streams, sid) do
       {nil, _} ->
         state
@@ -2940,6 +3172,8 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
     if Map.get(state, :close_broadcast?, false) do
       state
     else
+      state = flush_all_rx(state)
+
       Enum.each(state.streams, fn {_sid, %{caller: caller}} ->
         send(caller, {:h2_holder, self(), {:closed, reason}})
       end)

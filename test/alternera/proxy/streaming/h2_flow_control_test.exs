@@ -160,6 +160,42 @@ defmodule Alternera.Proxy.Streaming.H2FlowControlTest do
     end
   end
 
+  describe "pace_connection_credit/2" do
+    test "moves the connection threshold to a thirty-second of the window given" do
+      fc =
+        65_535 |> H2FlowControl.new(4_194_304) |> H2FlowControl.pace_connection_credit(4_194_304)
+
+      at_threshold = H2FlowControl.record_recv(fc, 1, 131_072)
+
+      assert H2FlowControl.window_update_to_send(at_threshold, 0) == :no_update_needed
+
+      past_threshold = H2FlowControl.record_recv(at_threshold, 1, 1)
+      assert {:ok, 131_073} = H2FlowControl.window_update_to_send(past_threshold, 0)
+    end
+
+    test "leaves the stream threshold where it was" do
+      fc =
+        65_535 |> H2FlowControl.new(4_194_304) |> H2FlowControl.pace_connection_credit(4_194_304)
+
+      assert {:ok, 32_768} =
+               fc
+               |> H2FlowControl.record_recv(1, 32_768)
+               |> H2FlowControl.window_update_to_send(1)
+    end
+
+    test "never goes below half the RFC default" do
+      fc = 65_535 |> H2FlowControl.new(65_535) |> H2FlowControl.pace_connection_credit(65_535)
+
+      assert fc |> H2FlowControl.record_recv(1, 32_767) |> H2FlowControl.window_update_to_send(0) ==
+               :no_update_needed
+
+      assert {:ok, 32_768} =
+               fc
+               |> H2FlowControl.record_recv(1, 32_768)
+               |> H2FlowControl.window_update_to_send(0)
+    end
+  end
+
   describe "pace_stream_credit/1" do
     test "moves the stream threshold to a thirty-second of the window we advertised" do
       fc = 65_535 |> H2FlowControl.new(4_194_304) |> H2FlowControl.pace_stream_credit()

@@ -19,6 +19,10 @@ defmodule Alternera.Proxy.Streaming.H2UploadBackpressureE2ETest do
   @max_window 2_147_483_647
   @stream_window 4 * 1024 * 1024
   @frame 16_384
+  # A WINDOW_UPDATE goes out past a thirty-second of the 4 MiB window
+  # (`H2FlowControl.pace_connection_credit/2`), so up to that much can be
+  # drained and not yet credited.
+  @uncredited_at_most div(@stream_window, 32) + 1
 
   setup do
     Alternera.TestHelpers.checkout_proxy_repos!()
@@ -188,14 +192,14 @@ defmodule Alternera.Proxy.Streaming.H2UploadBackpressureE2ETest do
 
     # The connection was credited on receipt, up to what is still under the
     # WINDOW_UPDATE threshold, so other streams on it can keep uploading.
-    assert conn_window(up) > @stream_window - 65_535
+    assert conn_window(up) > @stream_window - @uncredited_at_most
 
     send(upstream, :drain)
     sent = up.sent
     assert_receive {:upstream_read, ^sent}, 15_000
 
     # Everything written, so (up to the threshold again) everything credited.
-    up = apply_credit_until(up, &(stream_window(&1) > @stream_window - 65_535))
-    assert stream_window(up) > @stream_window - 65_535
+    up = apply_credit_until(up, &(stream_window(&1) > @stream_window - @uncredited_at_most))
+    assert stream_window(up) > @stream_window - @uncredited_at_most
   end
 end

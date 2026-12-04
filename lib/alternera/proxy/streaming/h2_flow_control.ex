@@ -49,7 +49,8 @@ defmodule Alternera.Proxy.Streaming.H2FlowControl do
             stream_unacked: %{},
             initial_window_size: @rfc_default_window,
             local_initial_window_size: @rfc_default_window,
-            stream_credit_threshold: div(@rfc_default_window, 2)
+            stream_credit_threshold: div(@rfc_default_window, 2),
+            connection_credit_threshold: div(@rfc_default_window, 2)
 
   @opaque t :: %__MODULE__{
             connection_send: integer,
@@ -62,8 +63,19 @@ defmodule Alternera.Proxy.Streaming.H2FlowControl do
             stream_unacked: %{pos_integer => non_neg_integer},
             initial_window_size: non_neg_integer,
             local_initial_window_size: non_neg_integer,
-            stream_credit_threshold: non_neg_integer
+            stream_credit_threshold: non_neg_integer,
+            connection_credit_threshold: non_neg_integer
           }
+
+  @doc """
+  The most DATA one socket write carries, on either side of a connection:
+  four frames at the 16 KiB default frame size, the size of one read on the
+  HTTP/1.1 path. `H2ConnectionHolder` writes request DATA to the upstream in
+  pieces of this size and `H2HolderCodec` response DATA to the client; the
+  codec also merges a client's request DATA frames up to it.
+  """
+  @spec max_write_bytes() :: pos_integer
+  def max_write_bytes, do: 65_536
 
   @doc """
   `initial_window_size` is the PEER's advertised SETTINGS_INITIAL_WINDOW_SIZE
@@ -412,10 +424,28 @@ defmodule Alternera.Proxy.Streaming.H2FlowControl do
     %__MODULE__{fc | stream_credit_threshold: max(fc.stream_credit_threshold, paced)}
   end
 
+  @doc """
+  Spread connection WINDOW_UPDATEs in proportion to the connection window
+  the caller lifted the peer to (`window`): past a thirty-second of it, never
+  below half the RFC default.
+
+  Every update is a frame of its own on the wire, and at half the RFC default
+  a body earned one for every two 16 KiB DATA frames: 1,024 writes for 32 MiB.
+  A thirty-second of a 4 MiB window is 128 KiB and of 16 MiB 512 KiB, which
+  leaves the peer at least 31/32 of the window to send into while one update
+  is outstanding.
+  """
+  @spec pace_connection_credit(t(), pos_integer) :: t()
+  def pace_connection_credit(%__MODULE__{} = fc, window) when is_integer(window) and window > 0 do
+    paced = div(window, @stream_credits_per_window)
+
+    %__MODULE__{fc | connection_credit_threshold: max(fc.connection_credit_threshold, paced)}
+  end
+
   @spec window_update_to_send(t(), non_neg_integer) ::
           {:ok, pos_integer} | :no_update_needed
   def window_update_to_send(%__MODULE__{} = fc, 0) do
-    threshold = div(@rfc_default_window, 2)
+    threshold = fc.connection_credit_threshold
 
     if fc.connection_drained > threshold do
       {:ok, fc.connection_drained}

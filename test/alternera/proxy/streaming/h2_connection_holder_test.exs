@@ -91,6 +91,20 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolderTest do
     new_hpack
   end
 
+  # Bytes of a stream's DATA events until `want` have arrived.
+  defp collect_until(_ref, got, want) when got >= want, do: got
+
+  defp collect_until(ref, got, want) do
+    assert_receive {:h2_stream, ^ref, {:data, bytes, false}}, 1_000
+    collect_until(ref, got + byte_size(bytes), want)
+  end
+
+  # A stream's DATA events up to the one that ends it, joined.
+  defp collect_data(ref, acc) do
+    assert_receive {:h2_stream, ^ref, {:data, bytes, end_stream?}}, 1_000
+    if end_stream?, do: acc <> bytes, else: collect_data(ref, acc <> bytes)
+  end
+
   defp send_peer_data(peer_sock, sid, payload, end_stream?) do
     flags = if end_stream?, do: 0x1, else: 0
     frame = encode_frame(0x0, flags, sid, payload)
@@ -1130,8 +1144,9 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolderTest do
 
       send_peer_data(peer, sid, "y", true)
 
-      for _ <- 1..5, do: assert_receive({:h2_stream, ^ref, {:data, "x", false}}, 1_000)
-      assert_receive {:h2_stream, ^ref, {:data, "y", true}}, 1_000
+      # The five "x" frames arrive as the reads carried them: one event for
+      # each read's worth.
+      assert collect_data(ref, "") == "xxxxxy"
       assert Process.alive?(holder)
     end
 
@@ -1150,6 +1165,184 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolderTest do
 
       send_ping(peer)
       assert_flood_close(holder, holder_ref, peer, ps)
+    end
+  end
+
+  describe "response DATA of one read" do
+    test "a stream's frames reach its owner as one event, the END_STREAM frame on its own" do
+      {holder, peer} = loopback_pair_with_holder()
+      {sid, ref, _ps} = open_get(holder, peer)
+
+      _ =
+        send_peer_headers(
+          peer,
+          H2HpackCodecPair.new(4096, 4096),
+          sid,
+          [{":status", "200"}],
+          false
+        )
+
+      assert_receive {:h2_stream, ^ref, {:headers, _, false}}, 1_000
+
+      # One write, so one read.
+      :ok =
+        :gen_tcp.send(peer, [
+          encode_frame(0x0, 0, sid, "ab"),
+          encode_frame(0x0, 0, sid, "cd"),
+          encode_frame(0x0, 0x1, sid, "ef")
+        ])
+
+      assert_receive {:h2_stream, ^ref, {:data, "abcd", false}}, 1_000
+      assert_receive {:h2_stream, ^ref, {:data, "ef", true}}, 1_000
+    end
+
+    test "DATA stays ahead of the stream's next event, and apart from another stream's" do
+      {holder, peer} = loopback_pair_with_holder()
+      {sid_a, ref_a, ps} = open_get(holder, peer)
+
+      {:ok, %{upstream_stream_id: sid_b, ref: ref_b}} =
+        H2ConnectionHolder.open_stream(holder, @get, true)
+
+      {{:headers, ^sid_b, true, true, _block}, _ps} = recv_one_frame(peer, ps)
+
+      hpack =
+        send_peer_headers(
+          peer,
+          H2HpackCodecPair.new(4096, 4096),
+          sid_a,
+          [{":status", "200"}],
+          false
+        )
+
+      _ = send_peer_headers(peer, hpack, sid_b, [{":status", "200"}], false)
+      assert_receive {:h2_stream, ^ref_a, {:headers, _, false}}, 1_000
+      assert_receive {:h2_stream, ^ref_b, {:headers, _, false}}, 1_000
+
+      :ok =
+        :gen_tcp.send(peer, [
+          encode_frame(0x0, 0, sid_a, "a1"),
+          encode_frame(0x0, 0, sid_b, "b1"),
+          encode_frame(0x0, 0, sid_a, "a2"),
+          encode_frame(0x3, 0, sid_a, <<0x8::32>>),
+          encode_frame(0x0, 0, sid_b, "b2")
+        ])
+
+      assert_receive {:h2_stream, ^ref_a, {:data, "a1a2", false}}, 1_000
+      assert_receive {:h2_stream, ^ref_a, {:rst_stream, 0x8}}, 1_000
+      assert_receive {:h2_stream, ^ref_b, {:data, "b1b2", false}}, 1_000
+    end
+
+    test "an owner that asked for it gets several streams' DATA of one read in one message" do
+      {holder, peer} = loopback_pair_with_holder()
+
+      {:ok, %{upstream_stream_id: sid_a, ref: ref_a}} =
+        H2ConnectionHolder.open_stream(holder, @get, true, batch_events: true)
+
+      {:ok, %{upstream_stream_id: sid_b, ref: ref_b}} =
+        H2ConnectionHolder.open_stream(holder, @get, true, batch_events: true)
+
+      # A stream opened without the option keeps its own message.
+      {:ok, %{upstream_stream_id: sid_c, ref: ref_c}} =
+        H2ConnectionHolder.open_stream(holder, @get, true)
+
+      hpack =
+        send_peer_headers(
+          peer,
+          H2HpackCodecPair.new(4096, 4096),
+          sid_a,
+          [{":status", "200"}],
+          false
+        )
+
+      hpack = send_peer_headers(peer, hpack, sid_b, [{":status", "200"}], false)
+      _ = send_peer_headers(peer, hpack, sid_c, [{":status", "200"}], false)
+
+      for ref <- [ref_a, ref_b, ref_c],
+          do: assert_receive({:h2_stream, ^ref, {:headers, _, false}}, 1_000)
+
+      :ok =
+        :gen_tcp.send(peer, [
+          encode_frame(0x0, 0, sid_b, "b1"),
+          encode_frame(0x0, 0, sid_c, "c1"),
+          encode_frame(0x0, 0, sid_a, "a1"),
+          encode_frame(0x0, 0, sid_b, "b2")
+        ])
+
+      assert_receive {:h2_streams, events}, 1_000
+      assert events == [{ref_b, {:data, "b1b2", false}}, {ref_a, {:data, "a1", false}}]
+      assert_receive {:h2_stream, ^ref_c, {:data, "c1", false}}, 1_000
+
+      # One of them alone in a read: the single message, as without the option.
+      :ok = :gen_tcp.send(peer, encode_frame(0x0, 0, sid_a, "a2"))
+      assert_receive {:h2_stream, ^ref_a, {:data, "a2", false}}, 1_000
+    end
+
+    test "ack_recv_many/2 credits each stream and the connection once" do
+      {holder, peer} = loopback_pair_with_holder()
+      {sid_a, ref_a, ps} = open_get(holder, peer)
+
+      {:ok, %{upstream_stream_id: sid_b, ref: ref_b}} =
+        H2ConnectionHolder.open_stream(holder, @get, true)
+
+      {{:headers, ^sid_b, true, true, _block}, ps} = recv_one_frame(peer, ps)
+
+      hpack =
+        send_peer_headers(
+          peer,
+          H2HpackCodecPair.new(4096, 4096),
+          sid_a,
+          [{":status", "200"}],
+          false
+        )
+
+      _ = send_peer_headers(peer, hpack, sid_b, [{":status", "200"}], false)
+
+      # 33,000 bytes on one stream and 20,000 on the other: together inside
+      # the 65,535-byte connection window of a holder that did not lift it.
+      frames =
+        for {sid, sizes} <- [{sid_a, [16_384, 16_384, 232]}, {sid_b, [16_384, 3_616]}],
+            size <- sizes,
+            do: encode_frame(0x0, 0, sid, :binary.copy(<<0>>, size))
+
+      :ok = :gen_tcp.send(peer, frames)
+      assert collect_until(ref_a, 0, 33_000) == 33_000
+      assert collect_until(ref_b, 0, 20_000) == 20_000
+      :ok = H2ConnectionHolder.ack_recv_many(holder, [{sid_a, 33_000}, {sid_b, 20_000}])
+
+      # Past 32,767 drained: the connection for both, the first stream for
+      # its own. The second stream's 20,000 stay owed.
+      {{:window_update, 0, 53_000}, ps} = recv_one_frame(peer, ps)
+      {{:window_update, ^sid_a, 33_000}, _ps} = recv_one_frame(peer, ps)
+      _ = H2ConnectionHolder.capacity(holder)
+      assert {:error, :timeout} = :gen_tcp.recv(peer, 0, 100)
+    end
+
+    test "an ack for the whole event credits every frame in it" do
+      {holder, peer} = loopback_pair_with_holder()
+      {sid, ref, ps} = open_get(holder, peer)
+
+      _ =
+        send_peer_headers(
+          peer,
+          H2HpackCodecPair.new(4096, 4096),
+          sid,
+          [{":status", "200"}],
+          false
+        )
+
+      half = :binary.copy(<<0>>, 16_384)
+      :ok = :gen_tcp.send(peer, for(_ <- 1..3, do: encode_frame(0x0, 0, sid, half)))
+
+      assert_receive {:h2_stream, ^ref, {:data, bytes, false}}, 1_000
+      total = collect_until(ref, byte_size(bytes), 3 * 16_384)
+      assert total == 3 * 16_384
+
+      :ok = H2ConnectionHolder.ack_recv(%{holder: holder, upstream_stream_id: sid}, total)
+
+      # 49,152 drained is past the 32,767-byte thresholds of a holder started
+      # without a lifted connection window: both levels are credited in full.
+      {{:window_update, 0, ^total}, ps} = recv_one_frame(peer, ps)
+      {{:window_update, ^sid, ^total}, _ps} = recv_one_frame(peer, ps)
     end
   end
 

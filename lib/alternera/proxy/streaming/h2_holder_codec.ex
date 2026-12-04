@@ -419,6 +419,12 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     do: handle_holder_stream_event(state, ref, event)
 
   @doc false
+  def test_handle_holder_streams(state, events), do: handle_holder_streams(state, events)
+
+  @doc false
+  def test_merge_data_frames(frames), do: merge_data_frames(frames, true)
+
+  @doc false
   def test_check_send_stall(state, sid), do: check_send_stall(state, sid)
 
   @doc false
@@ -660,6 +666,14 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
       client_settings: %{},
       close_initiator: nil,
       goaway_error_code: nil,
+      # Frames kept for one write while a `{:h2_streams, _}` message is
+      # handled (`send_inbound/2`), and the acks that follow that write; nil
+      # outside of that.
+      cork: nil,
+      cork_acks: %{},
+      # The `:h2_read_batching` app setting, as it stood when the connection
+      # started: `merge_data_frames/2` and the holder's `:batch_events`.
+      read_batching?: Application.get_env(:alternera, :h2_read_batching, true),
       # True only while the prefix bytes are being re-parsed AND the caller
       # already answered their control frames (see `:prefix_control_answered`).
       # Set around the one `feed_inbound` call in `handle_connection/2`.
@@ -675,6 +689,11 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # one-shot WINDOW_UPDATE on stream 0 right after SETTINGS so the
   # connection-send window matches the per-stream lift.
   @initial_window_size 4 * 1024 * 1024
+  # The most DATA one write to the client carries (`try_send_data_chunks/4`).
+  @max_write_bytes H2FlowControl.max_write_bytes()
+  # The most request DATA `merge_data_frames/2` makes one frame of, and the
+  # size of one read off the client's socket: the same piece.
+  @merged_data_bytes @max_write_bytes
   @initial_window_delta @initial_window_size - 65_535
 
   # The flow-control state of a new connection. Its receive side starts at
@@ -685,6 +704,20 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     @rfc_default_window
     |> H2FlowControl.new(@initial_window_size)
     |> H2FlowControl.grow_connection_recv(@initial_window_delta)
+    |> pace_client_credit()
+  end
+
+  # WINDOW_UPDATEs to the client are spread over the 4 MiB windows it was
+  # given, stream and connection alike: one past every 128 KiB drained
+  # rather than one past every 32 KiB, each of which is a write of its own.
+  defp pace_client_credit(flow) do
+    if Application.get_env(:alternera, :h2_paced_connection_credit, true) do
+      flow
+      |> H2FlowControl.pace_stream_credit()
+      |> H2FlowControl.pace_connection_credit(@initial_window_size)
+    else
+      flow
+    end
   end
 
   @doc """
@@ -913,6 +946,9 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
 
       {:h2_stream, ref, event} ->
         {:cont, handle_holder_stream_event(state, ref, event)}
+
+      {:h2_streams, events} ->
+        {:cont, handle_holder_streams(state, events)}
 
       {:pipeline_decision, sid, token, outcome} ->
         {:cont, decision_result(state, sid, token, outcome)}
@@ -1183,7 +1219,9 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
           %{state | router: router}
           |> charge_control_frames(empty_continuations)
 
-        Enum.reduce(frames, state, &charge_and_handle_inbound_frame/2)
+        frames
+        |> merge_data_frames(state.read_batching?)
+        |> Enum.reduce(state, &charge_and_handle_inbound_frame/2)
 
       {:error, reason} ->
         # RFC 9113 §4.2: a frame of an invalid LENGTH is FRAME_SIZE_ERROR, not
@@ -1197,10 +1235,36 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
           "[H2HolderCodec] inbound parse error: #{inspect(reason)} — GOAWAY(#{h2_error_name(code)})"
         )
 
-        send_inbound_goaway(state, code)
-        close(state, {:inbound_parse_error, reason})
+        state |> send_inbound_goaway(code) |> close({:inbound_parse_error, reason})
     end
   end
+
+  # Consecutive DATA frames of one stream in one read become one frame: a
+  # client sends at most 16 KiB a frame, and each frame handled costs its
+  # accounting, a cast to the holder, a write there and a `{:data_sent, _}`
+  # back, apart from its size. The sum is what the windows, the declared
+  # length and the holder see either way. A padded frame (`flow_size` past
+  # the payload) and an empty one are left as they are: padding is credited
+  # on its own and an empty DATA frame is charged to the control-frame
+  # allowance. A frame that ends the stream closes the run.
+  defp merge_data_frames(frames, false), do: frames
+  defp merge_data_frames([_one] = frames, true), do: frames
+  defp merge_data_frames(frames, true), do: do_merge_data_frames(frames, [])
+
+  defp do_merge_data_frames(
+         [{:data, sid, false, a, size_a}, {:data, sid, end_stream?, b, size_b} | rest],
+         acc
+       )
+       when byte_size(a) == size_a and byte_size(b) == size_b and size_a > 0 and size_b > 0 and
+              size_a + size_b <= @merged_data_bytes do
+    do_merge_data_frames(
+      [{:data, sid, end_stream?, a <> b, size_a + size_b} | rest],
+      acc
+    )
+  end
+
+  defp do_merge_data_frames([frame | rest], acc), do: do_merge_data_frames(rest, [frame | acc])
+  defp do_merge_data_frames([], acc), do: Enum.reverse(acc)
 
   defp charge_and_handle_inbound_frame(frame, %{open?: true} = state) do
     state =
@@ -7767,8 +7831,9 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
           "[H2HolderCodec] inbound HEADERS without END_HEADERS (CONTINUATION unsupported) — GOAWAY(PROTOCOL_ERROR)"
         )
 
-        send_inbound_goaway(state, @h2_protocol_error)
-        close(state, {:protocol_error, :continuation_unsupported})
+        state
+        |> send_inbound_goaway(@h2_protocol_error)
+        |> close({:protocol_error, :continuation_unsupported})
 
       inbound_done?(state, sid) ->
         # RFC 9113 §5.1, half-closed (remote): the client already sent
@@ -7781,8 +7846,10 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
 
           {:error, reason} ->
             Logger.warning("[H2HolderCodec] HPACK decode error: #{inspect(reason)}")
-            send_inbound_goaway(state, H2HpackCodecPair.error_code(reason))
-            close(state, {:hpack_error, reason})
+
+            state
+            |> send_inbound_goaway(H2HpackCodecPair.error_code(reason))
+            |> close({:hpack_error, reason})
         end
 
       Map.has_key?(state.streams, sid) ->
@@ -8062,8 +8129,9 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
       "[H2HolderCodec] inbound PUSH_PROMISE from client (illegal) — GOAWAY(PROTOCOL_ERROR)"
     )
 
-    send_inbound_goaway(state, @h2_protocol_error)
-    close(state, {:protocol_error, :client_push_promise})
+    state
+    |> send_inbound_goaway(@h2_protocol_error)
+    |> close({:protocol_error, :client_push_promise})
   end
 
   # RFC 9113 §5.3.2 deprecates the priority SCHEME, so a well-formed PRIORITY
@@ -8097,8 +8165,9 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
         "[H2HolderCodec] inbound PRIORITY frame with #{label} on idle stream #{sid} — GOAWAY"
       )
 
-      send_inbound_goaway(state, code)
-      close(state, {:protocol_error, {:priority_error, reason, sid}})
+      state
+      |> send_inbound_goaway(code)
+      |> close({:protocol_error, {:priority_error, reason, sid}})
     else
       Logger.warning(
         "[H2HolderCodec] inbound PRIORITY frame with #{label} sid=#{sid} — RST_STREAM"
@@ -8128,8 +8197,10 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
 
       {:error, reason} ->
         Logger.warning("[H2HolderCodec] HPACK decode error: #{inspect(reason)}")
-        send_inbound_goaway(state, H2HpackCodecPair.error_code(reason))
-        close(state, {:hpack_error, reason})
+
+        state
+        |> send_inbound_goaway(H2HpackCodecPair.error_code(reason))
+        |> close({:hpack_error, reason})
     end
   end
 
@@ -8142,8 +8213,9 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
       "[H2HolderCodec] inbound CONTINUATION frame (unsupported) — GOAWAY(PROTOCOL_ERROR)"
     )
 
-    send_inbound_goaway(state, @h2_protocol_error)
-    close(state, {:protocol_error, :continuation_unsupported})
+    state
+    |> send_inbound_goaway(@h2_protocol_error)
+    |> close({:protocol_error, :continuation_unsupported})
   end
 
   defp handle_inbound_frame(_other, state), do: state
@@ -8432,8 +8504,10 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
 
       {:error, reason} ->
         Logger.warning("[H2HolderCodec] HPACK decode error: #{inspect(reason)}")
-        send_inbound_goaway(state, H2HpackCodecPair.error_code(reason))
-        close(state, {:hpack_error, reason})
+
+        state
+        |> send_inbound_goaway(H2HpackCodecPair.error_code(reason))
+        |> close({:hpack_error, reason})
     end
   end
 
@@ -8560,8 +8634,10 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
 
       {:error, reason} ->
         Logger.warning("[H2HolderCodec] HPACK decode error: #{inspect(reason)}")
-        send_inbound_goaway(state, H2HpackCodecPair.error_code(reason))
-        close(state, {:hpack_error, reason})
+
+        state
+        |> send_inbound_goaway(H2HpackCodecPair.error_code(reason))
+        |> close({:hpack_error, reason})
     end
   end
 
@@ -8640,8 +8716,9 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
       "[H2HolderCodec] #{frame_kind} on stream #{sid}, closed by END_STREAM — GOAWAY(STREAM_CLOSED)"
     )
 
-    send_inbound_goaway(state, @h2_stream_closed)
-    close(state, {:protocol_error, {:stream_closed, frame_kind}})
+    state
+    |> send_inbound_goaway(@h2_stream_closed)
+    |> close({:protocol_error, {:stream_closed, frame_kind}})
   end
 
   # After an inbound RST_STREAM on a sid we may still be holding: tear the
@@ -8699,8 +8776,9 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
         "(highest=#{state.highest_inbound_sid}) — GOAWAY(PROTOCOL_ERROR)"
     )
 
-    send_inbound_goaway(state, @h2_protocol_error)
-    close(state, {:protocol_error, {:idle_stream, frame_kind}})
+    state
+    |> send_inbound_goaway(@h2_protocol_error)
+    |> close({:protocol_error, {:idle_stream, frame_kind}})
   end
 
   # Request trailers: the `content-length` count must be complete once they
@@ -8718,8 +8796,10 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
 
           {:error, hpack_reason} ->
             Logger.warning("[H2HolderCodec] HPACK decode error: #{inspect(hpack_reason)}")
-            send_inbound_goaway(state, H2HpackCodecPair.error_code(hpack_reason))
-            close(state, {:hpack_error, hpack_reason})
+
+            state
+            |> send_inbound_goaway(H2HpackCodecPair.error_code(hpack_reason))
+            |> close({:hpack_error, hpack_reason})
         end
     end
   end
@@ -8733,8 +8813,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
           # W8.10: the client already sent GOAWAY — refuse streams it
           # opens after it (racing its own shutdown). Decoding above
           # still ran, so the shared HPACK dynamic table stays in sync.
-          send_inbound_rst(state, sid, @h2_refused_stream)
-          count_refusal(state, "client_goaway")
+          state |> send_inbound_rst(sid, @h2_refused_stream) |> count_refusal("client_goaway")
         else
           case request_content_length(decoded) do
             declared when end_stream? and is_integer(declared) and declared > 0 ->
@@ -8749,8 +8828,10 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
 
       {:error, reason} ->
         Logger.warning("[H2HolderCodec] HPACK decode error: #{inspect(reason)}")
-        send_inbound_goaway(state, H2HpackCodecPair.error_code(reason))
-        close(state, {:hpack_error, reason})
+
+        state
+        |> send_inbound_goaway(H2HpackCodecPair.error_code(reason))
+        |> close({:hpack_error, reason})
     end
   end
 
@@ -9865,7 +9946,10 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
              acquire_opts
            ),
          {:ok, handle} <-
-           H2ConnectionHolder.open_stream(holder, upstream_headers, end_stream?, ack_sends: true) do
+           H2ConnectionHolder.open_stream(holder, upstream_headers, end_stream?,
+             ack_sends: true,
+             batch_events: state.read_batching?
+           ) do
       state = monitor_holder(state, holder)
 
       stream_send_window =
@@ -12044,6 +12128,18 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
 
   # An event of a stream whose phase is pending queues whole, before its
   # length is counted, and is replayed through here (`replay_phase_queue/3`).
+  # What one upstream read carried for several of our streams
+  # (`H2ConnectionHolder`'s `:batch_events`): handled stream by stream as
+  # ever, with the frames this produces for the client kept (`cork`) and
+  # written together when all of them are handled.
+  defp handle_holder_streams(state, events) do
+    events
+    |> Enum.reduce(%{state | cork: [], cork_acks: %{}}, fn {ref, event}, state ->
+      handle_holder_stream_event(state, ref, event)
+    end)
+    |> uncork()
+  end
+
   defp handle_holder_stream_event(state, ref, event) do
     case Map.fetch(state.stream_by_ref, ref) do
       {:ok, sid} ->
@@ -12066,9 +12162,31 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
         route_upstream_event(state, sid, event)
 
       {:malformed, state, reason, upstream_open?} ->
-        refuse_malformed_response(state, sid, reason, upstream_open?)
+        state
+        |> forward_within_length(sid, event)
+        |> refuse_malformed_response(sid, reason, upstream_open?)
     end
   end
+
+  # DATA that runs past the declared length: the bytes of it that are still
+  # within the length go on before the stream is reset. One event is what a
+  # read carried for the stream, several frames joined, so without this the
+  # frames that came before the one that breaks the count would be withheld
+  # with it, and how much of a malformed response a client got would depend
+  # on how the frames fell into reads. No byte past the length is forwarded.
+  defp forward_within_length(state, sid, {:data, bytes, _end_stream?}) do
+    with {:ok, %{response_length: {declared, received}} = entry} <-
+           Map.fetch(state.streams, sid),
+         within when within > 0 and within < byte_size(bytes) <- declared - received do
+      entry = %{entry | response_length: {declared, declared}}
+      state = %{state | streams: Map.put(state.streams, sid, entry)}
+      route_upstream_event(state, sid, {:data, binary_part(bytes, 0, within), false})
+    else
+      _ -> state
+    end
+  end
+
+  defp forward_within_length(state, _sid, _event), do: state
 
   # RFC 9113 §8.1.1: a response whose DATA does not add up to its
   # `content-length` is malformed, and an intermediary MUST NOT forward it
@@ -13097,54 +13215,81 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     end
   end
 
+  # The frames the windows allow go out @max_write_bytes to a write, and the
+  # upstream is credited once per write: a 64 KiB piece (a batch of upstream
+  # DATA, or a read of the HTTP/1.1 bridge) is four frames at the default
+  # frame size, and a write and an `ack_recv` cast per frame cost more than
+  # the frames themselves. A larger piece (a held body, a mock, a cached
+  # response) is several writes, because the inbound send timeout bounds ONE
+  # write: a client has 30 seconds to take each 64 KiB, about 2 KiB/s,
+  # where a single write of 4 MiB would ask it for 140 KiB/s and close the
+  # connection, with every stream on it, on a client slower than that.
   defp try_send_data_chunks(state, sid, bytes, end_stream?) do
     cap = max_data_frame_size(state)
+    {state, frames, sent, rest} = cut_data_frames(state, sid, bytes, end_stream?, cap, [], 0)
 
-    # RFC 9113 §6.9.1: a sender MUST NOT send a flow-controlled frame longer
-    # than the space available — it does not say to wait until the whole chunk
-    # fits. Sizing by `cap` alone and asking `consume_send/3` for exactly that
-    # meant a partial window sent NOTHING: the peer got HEADERS and then
-    # silence until it credited a full chunk's worth (F19). `available_send/2`
-    # is the lesser of the stream and connection windows, floored at 0.
-    available = H2FlowControl.available_send(state.flow, sid)
-    chunk_size = min(byte_size(bytes), min(cap, available))
-
-    if chunk_size == 0 do
-      # Genuinely blocked (or the stream is no longer tracked): park the
-      # payload in `pending_send` until a WINDOW_UPDATE credits it. `bytes` is
-      # never empty here — the empty payload has its own clause above — so
-      # this is the only way to reach zero.
-      {:partial, state, bytes, end_stream?}
-    else
-      send_one_data_chunk(state, sid, bytes, end_stream?, chunk_size)
-    end
-  end
-
-  defp send_one_data_chunk(state, sid, bytes, end_stream?, chunk_size) do
-    <<chunk::binary-size(^chunk_size), rest::binary>> = bytes
-    last? = byte_size(rest) == 0
-    flags = if end_stream? and last?, do: end_stream_flag(), else: 0
-
-    case H2FlowControl.consume_send(state.flow, sid, chunk_size) do
-      {:ok, new_flow} ->
-        state = %{state | flow: new_flow}
-        state = send_inbound(state, encode_frame(0x0, flags, sid, chunk))
-        # Receive-side backpressure ack: the chunk is on the inbound wire —
+    state =
+      if sent > 0 do
+        state = send_inbound(state, frames)
+        # Receive-side backpressure ack: the chunks are on the inbound wire —
         # confirm consumption to the upstream holder so its WINDOW_UPDATE
         # crediting advances. Covers both the immediate-send path and the
         # pending_send drain (drain_pending_for_stream funnels through here),
         # chaining the upstream's crediting to the inbound peer's own window.
         # No-op for bridge / mock streams (no holder handle).
-        state = credit_upstream_sent(state, sid, chunk_size)
+        credit_upstream_sent(state, sid, sent)
+      else
+        state
+      end
 
-        if last? do
-          {:sent, state}
-        else
-          try_send_data_chunks(state, sid, rest, end_stream?)
-        end
+    cond do
+      rest == <<>> -> {:sent, state}
+      # The write limit stopped it, not a window: the next write.
+      sent >= @max_write_bytes -> try_send_data_chunks(state, sid, rest, end_stream?)
+      true -> {:partial, state, rest, end_stream?}
+    end
+  end
 
-      {:error, :insufficient_window} ->
-        {:partial, state, bytes, end_stream?}
+  # Cuts `bytes` into DATA frames of at most `cap`, consuming send window per
+  # frame, until the bytes or the window run out. Returns the frames as
+  # iodata, how many payload bytes they carry, and what did not fit.
+  #
+  # RFC 9113 §6.9.1: a sender MUST NOT send a flow-controlled frame longer
+  # than the space available — it does not say to wait until the whole chunk
+  # fits. Sizing by `cap` alone and asking `consume_send/3` for exactly that
+  # meant a partial window sent NOTHING: the peer got HEADERS and then
+  # silence until it credited a full chunk's worth (F19). `available_send/2`
+  # is the lesser of the stream and connection windows, floored at 0.
+  defp cut_data_frames(state, _sid, <<>>, _end_stream?, _cap, frames, sent),
+    do: {state, frames, sent, <<>>}
+
+  defp cut_data_frames(state, _sid, bytes, _end_stream?, _cap, frames, sent)
+       when sent >= @max_write_bytes,
+       do: {state, frames, sent, bytes}
+
+  defp cut_data_frames(state, sid, bytes, end_stream?, cap, frames, sent) do
+    available = H2FlowControl.available_send(state.flow, sid)
+    chunk_size = min(byte_size(bytes), min(cap, available))
+
+    # Zero: genuinely blocked (or the stream is no longer tracked). The rest
+    # is parked in `pending_send` until a WINDOW_UPDATE credits it.
+    with true <- chunk_size > 0,
+         {:ok, new_flow} <- H2FlowControl.consume_send(state.flow, sid, chunk_size) do
+      <<chunk::binary-size(^chunk_size), rest::binary>> = bytes
+      flags = if end_stream? and rest == <<>>, do: end_stream_flag(), else: 0
+      frame = encode_frame(0x0, flags, sid, chunk)
+
+      cut_data_frames(
+        %{state | flow: new_flow},
+        sid,
+        rest,
+        end_stream?,
+        cap,
+        [frames | frame],
+        sent + chunk_size
+      )
+    else
+      _blocked -> {state, frames, sent, bytes}
     end
   end
 
@@ -13179,17 +13324,43 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     case Map.get(state.streams, sid) do
       %{uncredited_input: uncredited} = entry ->
         credit = min(nbytes, uncredited)
-        ack_upstream_recv(state, sid, credit)
+        state = ack_sent(state, sid, credit)
         entry = %{entry | uncredited_input: uncredited - credit}
         %{state | streams: Map.put(state.streams, sid, entry)}
 
       _ ->
-        ack_upstream_recv(state, sid, nbytes)
-        state
+        ack_sent(state, sid, nbytes)
     end
   end
 
   defp credit_upstream_sent(state, _sid, _nbytes), do: state
+
+  # `ack_upstream_recv/3`, or under a cork the same ack kept for `uncork/1`,
+  # which sends a holder all its streams' acks in one cast once the frames
+  # they stand for are written.
+  defp ack_sent(%{cork: cork} = state, sid, nbytes)
+       when is_list(cork) and is_integer(nbytes) and nbytes > 0 do
+    case Map.get(state.streams, sid) do
+      %{handle: %{holder: holder, upstream_stream_id: upstream_sid}} ->
+        acks =
+          Map.update(
+            state.cork_acks,
+            holder,
+            [{upstream_sid, nbytes}],
+            &[{upstream_sid, nbytes} | &1]
+          )
+
+        %{state | cork_acks: acks}
+
+      _ ->
+        state
+    end
+  end
+
+  defp ack_sent(state, sid, nbytes) do
+    ack_upstream_recv(state, sid, nbytes)
+    state
+  end
 
   # True when `sid` is an H2->H1 bridge stream (served by an H2ToH1Translator).
   defp bridge_stream?(state, sid) do
@@ -14186,7 +14357,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   defp maybe_send_window_update(state, sid) do
     case H2FlowControl.window_update_to_send(state.flow, sid) do
       {:ok, increment} ->
-        send_inbound(state, encode_frame(0x8, 0, sid, <<0::1, increment::31>>))
+        state = send_inbound(state, encode_frame(0x8, 0, sid, <<0::1, increment::31>>))
 
         %{state | flow: H2FlowControl.window_update_sent(state.flow, sid, increment)}
 
@@ -14197,7 +14368,30 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
 
   ## ── inbound send helpers ───────────────────────────────────────────────
 
-  defp send_inbound(state, frame) do
+  # While several streams' events of one upstream read are handled
+  # (`{:h2_streams, _}` in `step/1`), frames are kept in `cork` and written
+  # by `uncork/1` in one write: a read that carries DATA for eight streams
+  # is then one write to the client, not eight. Nothing else is handled in
+  # between, so the order on the wire is the order of the calls. A caller
+  # that drops the state this returns would drop its frame while the cork
+  # is in: every sender on the response path threads it.
+  defp send_inbound(%{cork: cork} = state, frame) when is_list(cork),
+    do: %{state | cork: [cork, frame]}
+
+  defp send_inbound(state, frame), do: write_inbound(state, frame)
+
+  defp uncork(%{cork: cork, cork_acks: acks} = state) do
+    state = %{state | cork: nil, cork_acks: %{}}
+    state = if cork == [], do: state, else: write_inbound(state, cork)
+
+    Enum.each(acks, fn {holder, stream_acks} ->
+      H2ConnectionHolder.ack_recv_many(holder, stream_acks)
+    end)
+
+    state
+  end
+
+  defp write_inbound(state, frame) do
     # Outbound frames are liveness too (a long streaming response with a
     # quiet client must not be reaped mid-transfer). Per-second deduplicated.
     touch_tracker_activity()
@@ -14296,19 +14490,35 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # socket the client already closed answers `{:error, :einval}` — the
   # activation right after reports that one.
   defp bound_inbound_sends(socket, transport, timeout_ms) do
-    opts = [send_timeout: timeout_ms, send_timeout_close: true]
-
     result =
-      case transport do
-        :tls -> :ssl.setopts(socket, opts)
-        :tcp -> :inet.setopts(socket, opts)
-      end
+      set_inbound_opts(socket, transport, send_timeout: timeout_ms, send_timeout_close: true)
 
     if result != :ok do
       Logger.warning("[H2HolderCodec] could not bound inbound sends: #{inspect(result)}")
     end
 
+    # A call of its own: a socket that refuses the read buffer keeps its
+    # write bound.
+    with [_ | _] = opts <- read_buffer_option(),
+         result when result != :ok <- set_inbound_opts(socket, transport, opts) do
+      Logger.warning("[H2HolderCodec] could not set the inbound read buffer: #{inspect(result)}")
+    end
+
     :ok
+  end
+
+  defp set_inbound_opts(socket, :tls, opts), do: :ssl.setopts(socket, opts)
+  defp set_inbound_opts(socket, :tcp, opts), do: :inet.setopts(socket, opts)
+
+  # The size of one read off the client's socket, for the reason
+  # `H2Connector.tcp_connect_options/0` gives for the upstream's: in active
+  # mode a delivery is at most the driver's `buffer`, 1,460 bytes by default
+  # on Linux, and `merge_data_frames/2` has nothing to merge in a read that
+  # holds less than two frames.
+  defp read_buffer_option do
+    if Application.get_env(:alternera, :h2_read_batching, true),
+      do: [buffer: @merged_data_bytes],
+      else: []
   end
 
   defp summary(state) do

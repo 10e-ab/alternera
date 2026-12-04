@@ -83,7 +83,13 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecContentLengthTest do
           {:data, "cdefgh", false}
         ])
 
-      assert [{:headers, _}, {:data, "ab"}, {:rst, @protocol_error}] = events
+      # The four bytes within the declared length reach the client, in one
+      # DATA frame or two as the upstream's frames fell into reads, and no
+      # byte past it.
+      assert [{:headers, _} | rest] = events
+      {data, [{:rst, @protocol_error}]} = Enum.split_while(rest, &match?({:data, _}, &1))
+      assert Enum.map_join(data, &elem(&1, 1)) == "abcd"
+
       assert_receive {:upstream_rst, @protocol_error}, 5_000
       assert_upstream_protocol_error(row)
       assert row.status_code == 200
@@ -124,7 +130,10 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecContentLengthTest do
           {:headers, [{"x-checksum", "0"}], true}
         ])
 
-      assert [{:headers, _}, {:data, "abc"}, {:data, "def"}, {:headers, :end_stream}] = events
+      # One DATA frame or two, as the upstream's frames fell into reads.
+      assert [{:headers, _} | rest] = events
+      {data, [{:headers, :end_stream}]} = Enum.split_while(rest, &match?({:data, _}, &1))
+      assert Enum.map_join(data, &elem(&1, 1)) == "abcdef"
       assert_delivered(row)
     end
 
@@ -216,8 +225,16 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecContentLengthTest do
       {events, row} = post(tenant, "6", [{:data, "abc", false}, {:data, "def", true}])
 
       assert [{:headers, _}, {:data, {"ok", :end_stream}}] = events
-      assert_receive {:upstream_data, "abc", false}, 5_000
-      assert_receive {:upstream_data, "def", true}, 5_000
+      # One DATA frame or two, as the client's frames fell into reads.
+      assert_receive {:upstream_data, first, end_stream?}, 5_000
+
+      if end_stream? do
+        assert first == "abcdef"
+      else
+        assert first == "abc"
+        assert_receive {:upstream_data, "def", true}, 5_000
+      end
+
       assert_delivered(row)
     end
 
