@@ -7,10 +7,10 @@ defmodule AlterneraWeb.PipelinesLive.EditorRequestTest do
   and the preview says what the step would call, and as whom, without
   sending anything.
 
-  async: false: the forward side's stub is installed through the
-  application env.
+  The forward side is stubbed for this test's process tree only
+  (`Alternera.ScopedEnv`).
   """
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
@@ -19,29 +19,21 @@ defmodule AlterneraWeb.PipelinesLive.EditorRequestTest do
   alias Alternera.Pipelines.Flow
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Proxy.HttpExchange
+  alias Alternera.ScopedEnv
 
   defmodule StubCall do
     @moduledoc false
 
-    # Tells the test, whose pid the env holds, that a call went out.
+    # Tells the test, whose pid its override holds, that a call went out.
     def request(call, _opts) do
-      send(Application.fetch_env!(:alternera, :request_editor_test_pid), {:called, call})
+      send(ScopedEnv.get(:request_editor_test_pid), {:called, call})
       {:ok, %{status: 200, headers: [], body: ~s({"ok":true}), exchange_id: nil}}
     end
   end
 
   setup %{conn: conn} do
-    previous = Application.get_env(:alternera, :forward_call)
-    Application.put_env(:alternera, :forward_call, StubCall)
-    Application.put_env(:alternera, :request_editor_test_pid, self())
-
-    on_exit(fn ->
-      Application.delete_env(:alternera, :request_editor_test_pid)
-
-      if previous,
-        do: Application.put_env(:alternera, :forward_call, previous),
-        else: Application.delete_env(:alternera, :forward_call)
-    end)
+    ScopedEnv.put_test_override(:forward_call, StubCall)
+    ScopedEnv.put_test_override(:request_editor_test_pid, self())
 
     tenant = create_tenant(%{name: "Request Tenant #{System.unique_integer([:positive])}"})
 

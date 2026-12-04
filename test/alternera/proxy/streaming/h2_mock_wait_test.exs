@@ -21,7 +21,11 @@ defmodule Alternera.Proxy.Streaming.H2MockWaitTest do
   alias Alternera.SettingsCache
   alias Alternera.Testing.{MockConcurrency, Test, TestMatcher}
 
-  @delay_ms 400
+  # Long enough to tell a wait apart from the work around it (a PING answered
+  # in under half of it, two waits overlapping in under two of it, an idle
+  # timeout and a mock bound of 100 ms it outlasts), short enough that the
+  # tests that wait it out do not each cost the suite most of a second.
+  @delay_ms 200
 
   defmodule EchoPlug do
     @behaviour Plug

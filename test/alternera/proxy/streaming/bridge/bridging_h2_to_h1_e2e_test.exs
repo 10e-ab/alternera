@@ -779,10 +779,16 @@ defmodule Alternera.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
       # Drain DATA frames without ever sending WINDOW_UPDATE. The
       # codec's initial connection-send + stream-send windows are
       # both 65,535 (RFC 7540 default); once they're exhausted the
-      # remaining body sits in the codec's pending_send queue.
-      {first_burst_sizes, ps} = drain_until_idle(test_sock, ps, 1, [], 500)
+      # remaining body sits in the codec's pending_send queue. The codec
+      # fills the window to its last byte, so the burst is read up to that
+      # count without waiting for silence; the 100 ms quiet window after it
+      # is only for bytes past the window. The upstream sent the whole
+      # 100 KiB at once on loopback, so a codec that ignored the window would
+      # send the excess right behind the first 64 KiB, not 100 ms later.
+      {window_bytes, ps} = drain_data_to_target(test_sock, ps, 1, 65_535)
+      {past_window_sizes, ps} = drain_until_idle(test_sock, ps, 1, [], 100)
 
-      total_first = Enum.sum(first_burst_sizes)
+      total_first = window_bytes + Enum.sum(past_window_sizes)
 
       assert total_first <= 65_535,
              "Without WINDOW_UPDATE the codec must not exceed the default " <>
@@ -1215,11 +1221,13 @@ defmodule Alternera.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
   defmodule SlowPlug do
     @behaviour Plug
 
+    # `test_pid` is told when a request holds the pool's worker.
     @impl Plug
-    def init(opts), do: opts
+    def init(test_pid), do: test_pid
 
     @impl Plug
-    def call(conn, _opts) do
+    def call(conn, test_pid) do
+      send(test_pid, {:slow_plug_called, conn.request_path})
       Process.sleep(4_000)
       Plug.Conn.send_resp(conn, 200, "slow")
     end
@@ -1231,7 +1239,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
     # connection before the stream had its answer.
     test "keeps its quiet connection open until the checkout answers 503" do
       Process.flag(:trap_exit, true)
-      {bandit_sup, upstream_port} = start_bandit_with(SlowPlug)
+      {bandit_sup, upstream_port} = start_bandit_with({SlowPlug, self()})
 
       on_exit(fn ->
         if Process.alive?(bandit_sup) do
@@ -1250,7 +1258,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
         })
         |> Ash.Changeset.for_update(:update_pool_settings, %{
           streaming_h1_pool_size: 1,
-          http1_pool_timeout_ms: 1_500
+          http1_pool_timeout_ms: 500
         })
         |> Ash.update(authorize?: false)
 
@@ -1278,16 +1286,16 @@ defmodule Alternera.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
         )
 
       request.(holder_sock, "/holds-the-worker")
-      Process.sleep(200)
+      assert_receive {:slow_plug_called, "/holds-the-worker"}, 5_000
 
-      # The second waits 1.5 s for a worker on a connection that idles out
-      # after 400 ms without a message.
+      # The second waits 500 ms for a worker on a connection that idles out
+      # after 150 ms without a message.
       {test_sock, _codec_pid, ps, _} =
         setup_codec_connection(upstream_port,
           tenant_id: tenant.id,
           client_ip: "127.0.0.1",
           upstream_scheme: :http,
-          idle_timeout_ms: 400
+          idle_timeout_ms: 150
         )
 
       request.(test_sock, "/waits")

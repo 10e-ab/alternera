@@ -3808,7 +3808,8 @@ forward side its call goes through, which any plugin's call
 (`Provisional.Outbound`) takes too.
 
 The call goes through `Proxy.ForwardCall.request/2`, reached through the
-application env key `:forward_call` (the plugin's tests stub it). It
+application env key `:forward_call`, read with `Alternera.ScopedEnv.get/2`
+(the plugin's tests stub it for their own process tree). It
 checks the depth (`depth >= Runner.max_call_depth/0` is
 `depth_exceeded`), the method (GET, POST, PUT, PATCH, DELETE, HEAD or
 OPTIONS, else `invalid_request`), the URL (`URI.new/1`, which refuses a
@@ -4122,7 +4123,9 @@ so the request it is compared with is redacted the same way first
 `SavedStepOutputs.shown/3`), and a redacted value never reads as changed.
 
 `play: "__upstream__"` sends the forwarded request through the
-`:upstream_play` seam, `Proxy.ReplayExecutor.replay/2` in `:direct` mode
+`:upstream_play` seam (read with `Alternera.ScopedEnv.get/2`, so a test
+stubs it for its own process tree), `Proxy.ReplayExecutor.replay/2` in
+`:direct` mode
 (SSRF guard, the tenant's TLS options, no pipeline, no recording), with
 the exchange's `client_protocol` and a timeout from the request phase's
 `timeout_ms` directive, else `default_timeout_ms/0` (10 s). Only a

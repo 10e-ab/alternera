@@ -86,7 +86,7 @@ defmodule Alternera.Assistant.TurnTest do
 
   # A subagent left working in the background: the agent's first result
   # line is not its last, and ending it 10 s after that line killed the
-  # subagent. The quiet stretch (700 ms) is past the exit wait (200 ms).
+  # subagent. The quiet stretch (400 ms) is past the exit wait (200 ms).
   test "a background task keeps the turn alive past a result line; its end is an event", %{
     dir: dir
   } do
@@ -129,7 +129,7 @@ defmodule Alternera.Assistant.TurnTest do
   # A leftover child holds stdout open: with no task running and nothing
   # written, the agent is still ended once the wait after its result is over.
   test "an agent that does not exit after its result is ended", %{dir: dir} do
-    turn = start_turn(dir, "simple_text", sleep_at_end: 5, exit_wait_ms: 200, grace_ms: 200)
+    turn = start_turn(dir, "simple_text", sleep_at_end: 5, exit_wait_ms: 100, grace_ms: 200)
     started = System.monotonic_time(:millisecond)
     {_events, {:done, info}} = collect(turn)
 
@@ -159,10 +159,10 @@ defmodule Alternera.Assistant.TurnTest do
   end
 
   # A background task reports only when it ends: the silence while it works
-  # (700 ms) is past the ceiling (600 ms, above the fake agent's start-up),
-  # and the turn goes on.
+  # (400 ms) is past the ceiling (300 ms, well above the fake agent's
+  # start-up), and the turn goes on.
   test "silence does not count against the ceiling while a background task runs", %{dir: dir} do
-    turn = start_turn(dir, "background_task", exit_wait_ms: 200, ceiling_ms: 600)
+    turn = start_turn(dir, "background_task", exit_wait_ms: 200, ceiling_ms: 300)
     assert {_events, {:done, info}} = collect(turn)
     assert info.result.num_turns == 3
   end
@@ -170,7 +170,7 @@ defmodule Alternera.Assistant.TurnTest do
   # A foreground task ends with its tool call, maybe without a notification:
   # it does not hold the exit wait after the agent's last result.
   test "a foreground task does not keep a hung agent alive", %{dir: dir} do
-    turn = start_turn(dir, "foreground_task", sleep_at_end: 5, exit_wait_ms: 200, grace_ms: 200)
+    turn = start_turn(dir, "foreground_task", sleep_at_end: 5, exit_wait_ms: 100, grace_ms: 200)
     started = System.monotonic_time(:millisecond)
     assert {_events, {:done, info}} = collect(turn)
     assert info.exit_status != 0
@@ -259,24 +259,26 @@ defmodule Alternera.Assistant.TurnTest do
   end
 
   # The ceiling is silence, not age: an agent that keeps writing (a long
-  # subagent in the foreground, a test run) is not cut off mid-work. Ten
-  # stream lines 60 ms apart run 600 ms, twice the ceiling.
+  # subagent in the foreground, a test run) is not cut off mid-work.
   test "an agent that keeps writing runs past the ceiling", %{dir: dir} do
-    # 17 lines 100 ms apart run ~1.7 s, twice the ceiling, while no gap
-    # comes near it (a busy CI runner stretched a 60 ms gap past 300 ms).
-    turn = start_turn(dir, "simple_text", delay_ms: 100, ceiling_ms: 800)
+    # Ten stream lines 50 ms apart run 500 ms, past the 400 ms ceiling,
+    # while each gap stays an eighth of it, the ratio that held on a busy
+    # CI runner (which once stretched a 60 ms gap past 300 ms).
+    turn = start_turn(dir, "simple_text", delay_ms: 50, ceiling_ms: 400)
     assert {_events, {:done, info}} = collect(turn)
     refute info.stopped?
   end
 
   # ...up to the turn's hard limit, which stops even a busy agent.
   test "the hard limit stops an agent that keeps writing", %{dir: dir} do
-    turn = start_turn(dir, "simple_text", delay_ms: 60, ceiling_ms: 300, max_ms: 250)
+    # The limit is checked when the ceiling's timer fires (150 ms): ten
+    # lines 30 ms apart are still being written then, past the 100 ms limit.
+    turn = start_turn(dir, "simple_text", delay_ms: 30, ceiling_ms: 150, max_ms: 100)
     assert {_events, {:error, :ceiling}} = collect(turn)
   end
 
   test "the ceiling stops a turn that runs too long", %{dir: dir} do
-    turn = start_turn(dir, "simple_text", sleep_before_result: 30, ceiling_ms: 300)
+    turn = start_turn(dir, "simple_text", sleep_before_result: 30, ceiling_ms: 150)
     assert {_events, {:error, :ceiling}} = collect(turn)
   end
 
@@ -308,12 +310,18 @@ defmodule Alternera.Assistant.TurnTest do
 
         {:ok, turn} = Turn.start(self(), spec)
         send(test, {:turn, turn})
+
+        # The agent is up once it has written its first line.
+        receive do
+          {:turn_event, ^turn, {:init, _}} -> send(test, :agent_running)
+        end
+
         Process.sleep(:infinity)
       end)
 
     assert_receive {:turn, turn}, 5_000
     ref = Process.monitor(turn)
-    Process.sleep(300)
+    assert_receive :agent_running, 5_000
     Process.exit(owner, :kill)
     assert_receive {:DOWN, ^ref, :process, ^turn, :normal}, 5_000
   end

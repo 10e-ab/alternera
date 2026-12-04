@@ -396,7 +396,9 @@ defmodule Alternera.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
                        5_000
 
         # The translator does not own the socket: what it wrote is all there.
-        [head, body] = :binary.split(recv_until(test_sock, "never", 300), "\r\n\r\n")
+        # The test owns it, so closing it ends the bytes the client reads.
+        :ok = :gen_tcp.close(server_sock)
+        [head, body] = :binary.split(recv_until(test_sock, "never", 5_000), "\r\n\r\n")
 
         if unquote(close_delimited?) do
           refute head =~ ~r/transfer-encoding/i
@@ -1240,14 +1242,14 @@ defmodule Alternera.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
 
       ref = handle.ref
 
-      # The upstream has answered; give the holder time to dispatch the head
-      # and release the stream before the body's final frame is sent.
+      # The upstream has answered. The client reading the 303 head proves the
+      # holder dispatched it, and with it released the stream on its
+      # END_STREAM, before the body's final frame is sent.
       assert_receive {:upstream_answered}, 5_000
-      Process.sleep(200)
+      raw = recv_until(test_sock, "\r\n\r\n", 5_000)
 
       :ok = H1ToH2Translator.feed_body(handle, "data", true)
 
-      raw = recv_until(test_sock, "\r\n\r\n", 5_000)
       assert String.starts_with?(raw, "HTTP/1.1 303")
       assert raw =~ ~r/location: \/result/i
 
@@ -1285,7 +1287,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
           request_end_stream?: true,
           owner_pid: self(),
           connect_timeout_ms: 10_000,
-          deadline: started + 1_000
+          deadline: started + 400
         )
 
       ref = handle.ref
@@ -1359,8 +1361,15 @@ defmodule Alternera.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
       assert match?({:goaway_refused, _}, reason) or match?({:rst_stream, 0x7}, reason),
              "expected refused-style finalize reason, got: #{inspect(reason)}"
 
-      # And no second upstream connection was dialed.
-      refute_receive {:upstream_conn, 2}, 300
+      # And no second upstream connection was dialed. The exchange is done,
+      # so a retry has dialed by now; the upstream accepts connections in the
+      # order they arrived, so the test's own sentinel connection is the one
+      # it takes only if there was none.
+      {:ok, sentinel} = :gen_tcp.connect({127, 0, 0, 1}, upstream_port, [:binary, active: false])
+      :ok = :gen_tcp.send(sentinel, "sentinel")
+      assert_receive :upstream_sentinel, 5_000
+      refute_received {:upstream_conn, 2}
+      :gen_tcp.close(sentinel)
 
       :gen_tcp.close(test_sock)
       Process.exit(upstream, :kill)
@@ -1408,20 +1417,31 @@ defmodule Alternera.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
       for _ <- 1..128, do: H1ToH2Translator.feed_body(handle, chunk, false)
 
       assert_receive {:h1_to_h2_translator, ^ref, :flow_paused}, 5_000
-      refute_receive {:h1_to_h2_translator, ^ref, :flow_resumed}, 300
+      # Every piece taken and the pause still on: a resume needs three
+      # quarters of the in-flight mark reported written, which a holder
+      # blocked on a peer that reads nothing cannot report. The short window
+      # is for a report already on its way when the barrier was answered.
+      assert :ok = H1ToH2Translator.barrier(handle, 5_000)
+      refute_receive {:h1_to_h2_translator, ^ref, :flow_resumed}, 100
 
-      send(upstream, :drain)
+      send(upstream, {:drain, 128 * 65_536})
 
       assert_receive {:h1_to_h2_translator, ^ref, :flow_resumed}, 10_000
       # Told once each way: the owner's pause state is the last event it saw.
-      refute_receive {:h1_to_h2_translator, ^ref, :flow_paused}, 300
+      # Once the upstream has every byte and the translator has answered a
+      # barrier, nothing is left to cast: what can still come is a written
+      # report, which only lowers what is in flight, so no pause can follow.
+      assert_receive :upstream_drained, 10_000
+      assert :ok = H1ToH2Translator.barrier(handle, 5_000)
+      refute_received {:h1_to_h2_translator, ^ref, :flow_paused}
 
       :gen_tcp.close(test_sock)
     end
   end
 
   # h2c upstream with its windows wide open that reads nothing past the
-  # request HEADERS until told to `:drain`, then reads and discards for ever.
+  # request HEADERS until told to `{:drain, bytes}`, then reads and discards
+  # for ever, telling the test `:upstream_drained` once `bytes` of DATA came.
   defp scripted_stalled_upstream(listener, parent) do
     max_window = 2_147_483_647
     {:ok, sock} = :gen_tcp.accept(listener, 5_000)
@@ -1434,23 +1454,35 @@ defmodule Alternera.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
         encode_frame(0x4, 0x1, 0, <<>>)
       ])
 
-    {_headers, _ps} =
+    {_headers, ps} =
       server_recv_frame_of_type(sock, %{router: H2FrameRouter.new(), pending: []}, :headers)
 
     send(parent, :upstream_ready)
 
     receive do
-      :drain -> :ok
+      {:drain, bytes} -> discard_forever(sock, ps.router, data_bytes(ps.pending), bytes, parent)
     end
-
-    discard_forever(sock)
   end
 
-  defp discard_forever(sock) do
+  defp discard_forever(sock, router, got, target, parent) do
+    if got >= target, do: send(parent, :upstream_drained)
+
     case :gen_tcp.recv(sock, 0, 30_000) do
-      {:ok, _bytes} -> discard_forever(sock)
-      {:error, _} -> :ok
+      {:ok, bytes} ->
+        {:ok, frames, router} = H2FrameRouter.feed(router, bytes)
+        target = if got >= target, do: :infinity, else: target
+        discard_forever(sock, router, got + data_bytes(frames), target, parent)
+
+      {:error, _} ->
+        :ok
     end
+  end
+
+  defp data_bytes(frames) do
+    Enum.reduce(frames, 0, fn
+      {:data, _sid, _end?, payload, _size}, acc -> acc + byte_size(payload)
+      _other, acc -> acc
+    end)
   end
 
   # Connection 1 refuses the stream with GOAWAY; connection 2, the retry's,
@@ -1550,10 +1582,18 @@ defmodule Alternera.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
 
     :ok = :gen_tcp.send(s1, encode_frame(0x7, 0, 0, <<0::1, 0::31, 0::32>>))
 
-    # A retry (which must NOT happen) would dial a second connection.
+    # A retry (which must NOT happen) would dial a second connection; the
+    # test's sentinel connection says "sentinel" where a dial's preface says
+    # "PRI * H".
     case :gen_tcp.accept(listener, 5_000) do
-      {:ok, _s2} -> send(parent, {:upstream_conn, 2})
-      {:error, _} -> :ok
+      {:ok, s2} ->
+        case :gen_tcp.recv(s2, 8, 5_000) do
+          {:ok, "sentinel"} -> send(parent, :upstream_sentinel)
+          _other -> send(parent, {:upstream_conn, 2})
+        end
+
+      {:error, _} ->
+        :ok
     end
 
     receive do

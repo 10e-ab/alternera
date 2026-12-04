@@ -19,6 +19,8 @@ defmodule Alternera.FakeAgent do
   and so do the fixtures.
   """
 
+  alias Alternera.FakeAgent.Server
+
   @dir Path.expand("fake_agent", __DIR__)
 
   @doc "Absolute path of the fake agent script."
@@ -43,7 +45,9 @@ defmodule Alternera.FakeAgent do
   `:document_id` (what `${DOCUMENT_ID}` in a fixture becomes),
   `:int_no_result` (true: SIGINT exits 130 with no result line),
   `:hold` (a path from `hold/0`: every result line waits until
-  `release/1` writes it).
+  `release/1` writes it), `:replay` (`:server`, the default: the replay
+  runs in this VM, `Alternera.FakeAgent.Server`; `:escript`: in a BEAM of
+  its own, as outside the tests).
   """
   @spec fixture_env(String.t(), keyword()) :: [{charlist(), charlist()}]
   def fixture_env(name, opts \\ []) do
@@ -56,9 +60,12 @@ defmodule Alternera.FakeAgent do
       {"FAKE_AGENT_ARGV_LOG", opts[:argv_log]},
       {"FAKE_AGENT_DOCUMENT_ID", opts[:document_id]},
       {"FAKE_AGENT_INT_NO_RESULT", opts[:int_no_result] && "1"},
-      {"FAKE_AGENT_HOLD_FILE", opts[:hold]}
+      {"FAKE_AGENT_HOLD_FILE", opts[:hold]},
+      {"FAKE_AGENT_REPLAY_PORT",
+       Keyword.get(opts, :replay, :server) == :server &&
+         to_string(Server.port())}
     ]
-    |> Enum.reject(fn {_key, value} -> is_nil(value) end)
+    |> Enum.reject(fn {_key, value} -> value in [nil, false] end)
     |> Enum.map(fn {key, value} -> {String.to_charlist(key), String.to_charlist(value)} end)
   end
 

@@ -104,6 +104,17 @@ defmodule Alternera.Assistant.ConversationServerTest do
     end
   end
 
+  # The streamed text, chunk by chunk, until it ends with `suffix`.
+  defp await_text(suffix, acc \\ "") do
+    receive do
+      {:assistant, _, {:text, _turn_id, chunk}} ->
+        text = acc <> chunk
+        if String.ends_with?(text, suffix), do: text, else: await_text(suffix, text)
+    after
+      5_000 -> flunk("the text did not end with #{inspect(suffix)}; got #{inspect(acc)}")
+    end
+  end
+
   defp rows(conversation) do
     {:ok, rows} = Message.for_conversation(conversation.id, authorize?: false)
     rows
@@ -134,7 +145,12 @@ defmodule Alternera.Assistant.ConversationServerTest do
 
       :ok = ConversationServer.send_message(server, "again", ctx.admin)
       await_turn()
-      refute_receive {:assistant, _, {:suggestion, _}}, 500
+
+      # The suggestion task still runs and answers nothing: once the server
+      # has taken its answer (`suggest_for` cleared), any suggestion would
+      # already have been broadcast, so no wait is needed to rule one out.
+      assert_eventually(fn -> :sys.get_state(server).suggest_for == nil end)
+      refute_received {:assistant, _, {:suggestion, _}}
       assert {:ok, %{suggestion: nil}} = ConversationServer.attach(server, self())
     end
   end
@@ -385,7 +401,11 @@ defmodule Alternera.Assistant.ConversationServerTest do
 
     FakeAgent.release(hold)
     await_turn()
-    refute_receive {:assistant, _, {:turn_started, _, %{text: "second"}}}, 300
+    # The next queued message would start in the same callback that ended
+    # the turn; this call is served after it, so its turn_started would be
+    # in the mailbox already.
+    assert queued_ids(server) == []
+    refute_received {:assistant, _, {:turn_started, _, %{text: "second"}}}
     assert user_texts(ctx.conversation) == ["first"]
   end
 
@@ -488,7 +508,8 @@ defmodule Alternera.Assistant.ConversationServerTest do
     assert {:error, {:attachments, {:not_read, :image}}} =
              ConversationServer.resume_queue(server, ctx.admin)
 
-    refute_receive {:assistant, _, {:message, _, %{kind: :error}}}, 200
+    # An error row would be broadcast before the call above replied.
+    refute_received {:assistant, _, {:message, _, %{kind: :error}}}
     assert [_] = queued_ids(server)
   end
 
@@ -499,7 +520,10 @@ defmodule Alternera.Assistant.ConversationServerTest do
     assert_receive {:assistant, _, {:turn_started, turn_id, _}}, 5_000
 
     ConversationServer.stop_turn(server, "an-earlier-turn")
-    refute_receive {:assistant, _, {:turn_stopping, _}}, 300
+    # The stop is a cast: this call is served after it, so a turn_stopping
+    # it broadcast would be in the mailbox already.
+    assert %{turns: _} = ConversationServer.conversation(server)
+    refute_received {:assistant, _, {:turn_stopping, _}}
 
     ConversationServer.stop_turn(server, turn_id)
     assert_receive {:assistant, _, {:turn_stopping, ^turn_id}}, 5_000
@@ -565,12 +589,13 @@ defmodule Alternera.Assistant.ConversationServerTest do
     server = open(ctx, "partial_text", sleep_at_end: 30)
 
     :ok = ConversationServer.send_message(server, "go", ctx.admin)
-    assert_receive {:assistant, _, {:text, _, _}}, 5_000
-    Process.sleep(200)
+    # Every chunk of the partial answer, then the agent sits at its end.
+    streamed = await_text("working on.")
     ConversationServer.stop_turn(server)
     assert %{kind: :result, outcome: :stopped} = await_turn()
     assert [%{text: text}] = Enum.filter(rows(ctx.conversation), &(&1.kind == :assistant))
     assert text =~ "Hello"
+    assert text == streamed
   end
 
   test "a sidebar attaching mid-turn gets the streamed text so far", ctx do
@@ -590,9 +615,9 @@ defmodule Alternera.Assistant.ConversationServerTest do
   end
 
   test "an attached sidebar keeps it running", ctx do
-    server = open(ctx, "simple_text", idle_ms: 50)
+    server = open(ctx, "simple_text", idle_ms: 30)
     {:ok, _} = ConversationServer.attach(server, self())
-    Process.sleep(150)
+    Process.sleep(90)
     assert Process.alive?(server)
   end
 

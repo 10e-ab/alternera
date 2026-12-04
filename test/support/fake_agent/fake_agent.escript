@@ -1,6 +1,8 @@
 #!/usr/bin/env escript
 %% -*- erlang -*-
 %%! -noshell
+-module(fake_agent_replay).
+-export([main/1, replay/2]).
 %% Interpreted: compiling this file on every run (the default) costs about
 %% 60 ms of each turn's start, and a turn replays a few dozen lines.
 -mode(interpret).
@@ -33,22 +35,50 @@
 
 main(Args) ->
     ok = io:setopts(standard_io, [binary, {encoding, latin1}]),
-    Opts = parse_args(Args, #{}),
-    Fixture = os:getenv("FAKE_AGENT_FIXTURE"),
     Dir = filename:join(filename:dirname(escript:script_name()), "fixtures"),
-    {ok, Bin} = file:read_file(filename:join(Dir, Fixture ++ ".ndjson")),
+    Ctx = #{
+        dir => Dir,
+        env => fun os:getenv/1,
+        out => fun(IoData) -> io:put_chars(standard_io, IoData) end,
+        sleep => fun timer:sleep/1,
+        warn => fun(Format, FArgs) -> io:format(standard_error, Format, FArgs) end
+    },
+    ok = replay(Args, Ctx),
+    Fixture = os:getenv("FAKE_AGENT_FIXTURE"),
+    case file:read_file(filename:join(Dir, Fixture ++ ".stderr")) of
+        {ok, Err} -> io:put_chars(standard_error, Err);
+        _ -> ok
+    end,
+    Exit =
+        case file:read_file(filename:join(Dir, Fixture ++ ".exit")) of
+            {ok, X} -> binary_to_integer(string:trim(X));
+            _ -> 0
+        end,
+    halt(Exit).
+
+%% The replay itself, up to the stderr and the exit status: the fixture's
+%% lines to `out`, then FAKE_AGENT_SLEEP_AT_END. `Ctx` brings the fixtures
+%% folder and how to read the env, write a line, pause and warn, so the
+%% test VM's replay server (`Alternera.FakeAgent.Server`) runs this same
+%% code for a connected fake_agent.sh.
+replay(Args, Ctx) ->
+    Opts = parse_args(Args, #{}),
+    Env = maps:get(env, Ctx),
+    Fixture = Env("FAKE_AGENT_FIXTURE"),
+    {ok, Bin} = file:read_file(filename:join(maps:get(dir, Ctx), Fixture ++ ".ndjson")),
     Session = maps:get(session, Opts, <<>>),
     State = #{
+        ctx => Ctx,
         mcp => mcp_config(maps:get(mcp_config, Opts, undefined)),
         prompt_tool => maps:get(prompt_tool, Opts, undefined),
         allowed => maps:get(allowed, Opts, all),
         mcp_session => undefined,
         answers => #{},
         token => <<>>,
-        delay => env_int("FAKE_AGENT_DELAY_MS", 5)
+        delay => env_int(Ctx, "FAKE_AGENT_DELAY_MS", 5)
     },
     Lines = [L || L <- binary:split(Bin, <<"\n">>, [global]), L =/= <<>>],
-    DocumentId = list_to_binary(os:getenv("FAKE_AGENT_DOCUMENT_ID", "")),
+    DocumentId = list_to_binary(env(Ctx, "FAKE_AGENT_DOCUMENT_ID", "")),
     lists:foldl(
         fun(Line, St) ->
             Subst = lists:foldl(
@@ -65,17 +95,8 @@ main(Args) ->
         State,
         Lines
     ),
-    sleep_env("FAKE_AGENT_SLEEP_AT_END"),
-    case file:read_file(filename:join(Dir, Fixture ++ ".stderr")) of
-        {ok, Err} -> io:put_chars(standard_error, Err);
-        _ -> ok
-    end,
-    Exit =
-        case file:read_file(filename:join(Dir, Fixture ++ ".exit")) of
-            {ok, X} -> binary_to_integer(string:trim(X));
-            _ -> 0
-        end,
-    halt(Exit).
+    sleep_env(Ctx, "FAKE_AGENT_SLEEP_AT_END"),
+    ok.
 
 parse_args([Flag, Value | Rest], Acc) when Flag =:= "--session-id"; Flag =:= "--resume" ->
     parse_args(Rest, Acc#{session => list_to_binary(Value)});
@@ -110,31 +131,36 @@ line(Line, St) ->
     Decoded = json:decode(Line),
     case maps:get(<<"type">>, Decoded, undefined) of
         <<"stream_event">> ->
-            out(Line),
-            timer:sleep(maps:get(delay, St)),
+            out(St, Line),
+            sleep(St, maps:get(delay, St)),
             St;
         <<"assistant">> ->
-            out(Line),
+            out(St, Line),
             tool_uses(Decoded, St);
         <<"user">> ->
-            out(splice(Decoded, St)),
+            out(St, splice(Decoded, St)),
             St;
         <<"result">> ->
-            hold_env("FAKE_AGENT_HOLD_FILE"),
-            sleep_env("FAKE_AGENT_SLEEP_BEFORE_RESULT"),
-            out(Line),
+            Ctx = maps:get(ctx, St),
+            hold_env(Ctx, "FAKE_AGENT_HOLD_FILE"),
+            sleep_env(Ctx, "FAKE_AGENT_SLEEP_BEFORE_RESULT"),
+            out(St, Line),
             St;
         %% Not a CLI line: a pause in the replay (a model call that writes
         %% nothing for a while, a background task at work).
         <<"fake_sleep">> ->
-            timer:sleep(maps:get(<<"ms">>, Decoded, 0)),
+            sleep(St, maps:get(<<"ms">>, Decoded, 0)),
             St;
         _ ->
-            out(Line),
+            out(St, Line),
             St
     end.
 
-out(IoData) -> io:put_chars(standard_io, [IoData, $\n]).
+out(#{ctx := #{out := Out}}, IoData) -> Out([IoData, $\n]).
+
+sleep(#{ctx := Ctx}, Ms) -> ctx_sleep(Ctx, Ms).
+
+ctx_sleep(#{sleep := Sleep}, Ms) -> Sleep(Ms).
 
 tool_uses(Decoded, St) ->
     Content = maps:get(<<"content">>, maps:get(<<"message">>, Decoded, #{}), []),
@@ -267,7 +293,7 @@ connect(#{mcp_session := undefined} = St) ->
 connect(St) ->
     St.
 
-post(Body, #{mcp := {Url, Auth}, mcp_session := Session}) ->
+post(Body, #{mcp := {Url, Auth}, mcp_session := Session, ctx := #{warn := Warn}}) ->
     Headers =
         [{"authorization", Auth}, {"accept", "application/json, text/event-stream"}] ++
             case Session of
@@ -279,7 +305,7 @@ post(Body, #{mcp := {Url, Auth}, mcp_session := Session}) ->
         {ok, {{_, _Status, _}, RespHeaders, RespBody}} ->
             {decode_body(RespBody), RespHeaders};
         {error, Reason} ->
-            io:format(standard_error, "fake agent: MCP request failed: ~p~n", [Reason]),
+            Warn("fake agent: MCP request failed: ~p~n", [Reason]),
             {undefined, []}
     end.
 
@@ -293,37 +319,43 @@ decode_body(Body) ->
         [] -> undefined
     end.
 
-env_int(Name, Default) ->
-    case os:getenv(Name) of
+env(#{env := Env}, Name, Default) ->
+    case Env(Name) of
+        false -> Default;
+        Value -> Value
+    end.
+
+env_int(Ctx, Name, Default) ->
+    case env(Ctx, Name, false) of
         false -> Default;
         "" -> Default;
         Value -> list_to_integer(Value)
     end.
 
-sleep_env(Name) ->
-    case os:getenv(Name) of
+sleep_env(Ctx, Name) ->
+    case env(Ctx, Name, false) of
         false -> ok;
         "" -> ok;
-        Value -> timer:sleep(round(list_to_float_or_int(Value) * 1000))
+        Value -> ctx_sleep(Ctx, round(list_to_float_or_int(Value) * 1000))
     end.
 
-hold_env(Name) ->
-    case os:getenv(Name) of
+hold_env(Ctx, Name) ->
+    case env(Ctx, Name, false) of
         false -> ok;
         "" -> ok;
-        Path -> hold(Path, 6000)
+        Path -> hold(Ctx, Path, 6000)
     end.
 
 %% Polled every 10 ms, up to Tries times.
-hold(_Path, 0) ->
+hold(_Ctx, _Path, 0) ->
     ok;
-hold(Path, Tries) ->
+hold(Ctx, Path, Tries) ->
     case filelib:is_file(Path) of
         true ->
             ok;
         false ->
-            timer:sleep(10),
-            hold(Path, Tries - 1)
+            ctx_sleep(Ctx, 10),
+            hold(Ctx, Path, Tries - 1)
     end.
 
 list_to_float_or_int(Value) ->

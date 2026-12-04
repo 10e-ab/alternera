@@ -20,9 +20,11 @@ defmodule AlterneraWeb.WorkbenchSameKindTest do
   `render_hook/3`.
   """
 
-  # async: false — editing sessions run under the application's supervisor
-  # and registry.
-  use AlterneraWeb.ConnCase, async: false
+  # Each test's sessions are keyed by its own tenant, and they carry their
+  # opener's `$callers` (sandbox connection, gate override, settings-cache
+  # instance), so the application's supervisor and registry are shared
+  # without one test seeing another's.
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
   import Alternera.ListFixtures, only: [create_http_exchange: 2]

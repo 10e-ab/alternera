@@ -9,10 +9,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestEditTest do
   sees it all disabled; the Workbench's flow tab hosts it too; and nothing
   there touches the pipeline.
 
-  async: false — an editing session runs, registered by its pipeline's key.
+  Each test's editing session is keyed by its own pipeline, and it carries
+  its opener's `$callers` (sandbox connection, gate override, settings-cache
+  instance), so the application's supervisor and registry are shared
+  without one test seeing another's.
   """
 
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers

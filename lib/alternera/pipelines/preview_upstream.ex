@@ -26,9 +26,10 @@ defmodule Alternera.Pipelines.PreviewUpstream do
 
   Playing sends the forwarded request straight to the upstream through
   `Proxy.ReplayExecutor`'s `:direct` mode (the sender is the
-  `config :alternera, :upstream_play` seam): the SSRF guard and the
-  tenant's TLS verification apply, no pipeline runs and nothing is
-  recorded, so the saved copy is the only trace. Only an exchange of the
+  `config :alternera, :upstream_play` seam, read through
+  `Alternera.ScopedEnv` so a test can stub it for its own process tree):
+  the SSRF guard and the tenant's TLS verification apply, no pipeline
+  runs and nothing is recorded, so the saved copy is the only trace. Only an exchange of the
   forward door plays: a reverse site's upstream is its own configuration,
   not the request URL, and direct mode applies no upstream client
   certificate. The wait is the timeout a Configuration step set
@@ -363,7 +364,7 @@ defmodule Alternera.Pipelines.PreviewUpstream do
     end
   end
 
-  defp sender, do: Application.get_env(:alternera, :upstream_play, ReplayExecutor)
+  defp sender, do: Alternera.ScopedEnv.get(:upstream_play, ReplayExecutor)
 
   defp timeout_ms(directives) when is_map(directives) do
     case Map.get(directives, :timeout_ms) || Map.get(directives, "timeout_ms") do

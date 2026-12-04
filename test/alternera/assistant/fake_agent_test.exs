@@ -43,6 +43,21 @@ defmodule Alternera.Assistant.FakeAgentTest do
     assert result["session_id"] == "11111111-2222-4333-8444-555555555555"
   end
 
+  # The tests replay through the VM's server (`FakeAgent.Server`); the
+  # escript is what runs without it, and must replay the same.
+  test "the escript replays the same lines as the server" do
+    args = ["-p", "--session-id", "11111111-2222-4333-8444-555555555555"]
+    {served, 0} = run("simple_text", args)
+    {escript, 0} = run("simple_text", args, replay: :escript)
+
+    assert escript == served
+  end
+
+  test "the escript keeps the fixture's stderr out of stdout and its exit status" do
+    assert {[line], 1} = run("unknown_session", ["-p", "--resume", "gone"], replay: :escript)
+    assert %{"type" => "result", "is_error" => true} = Jason.decode!(line)
+  end
+
   test "unknown_session exits non-zero" do
     {[line], 1} = run("unknown_session", ["-p", "--resume", "gone"])
     assert %{"type" => "result", "is_error" => true} = Jason.decode!(line)

@@ -119,7 +119,7 @@ defmodule Alternera.Proxy.Streaming.H1RequestBodyTransformTest do
     spawn_link(fn ->
       case :gen_tcp.accept(listener, max(5_000, wait)) do
         {:ok, sock} ->
-          send(parent, {:upstream_request, read_request(sock, <<>>, wait)})
+          send(parent, {:upstream_request, read_request(sock, {:head, <<>>}, wait)})
 
           :gen_tcp.send(
             sock,
@@ -136,35 +136,58 @@ defmodule Alternera.Proxy.Streaming.H1RequestBodyTransformTest do
     port
   end
 
-  defp read_request(sock, acc, wait) do
+  # The request as received. Until the head is in, the bytes are one binary;
+  # after it, the body is kept as a list of reads with its size and its last
+  # five bytes, so a 16 MiB body is not copied whole on every read (`<>` onto
+  # a binary already split for its head copies it).
+  defp read_request(sock, state, wait) do
     case :gen_tcp.recv(sock, 0, wait) do
       {:ok, bytes} ->
-        acc = acc <> bytes
-        if request_complete?(acc), do: acc, else: read_request(sock, acc, wait)
+        state = take_bytes(state, bytes)
+        if request_complete?(state), do: joined(state), else: read_request(sock, state, wait)
 
       _ ->
-        acc
+        joined(state)
     end
   end
 
-  defp request_complete?(bytes) do
-    case :binary.split(bytes, "\r\n\r\n") do
-      [head, body] ->
-        cond do
-          head =~ ~r/transfer-encoding:\s*chunked/i ->
-            String.ends_with?(body, "0\r\n\r\n")
+  defp take_bytes({:head, acc}, bytes) do
+    acc = acc <> bytes
 
-          match = Regex.run(~r/content-length:\s*(\d+)/i, head) ->
-            byte_size(body) >= String.to_integer(Enum.at(match, 1))
-
-          true ->
-            true
-        end
-
-      _ ->
-        false
+    case :binary.split(acc, "\r\n\r\n") do
+      [head, body] -> {:body, head, framing(head), [body], byte_size(body), tail(body)}
+      _ -> {:head, acc}
     end
   end
+
+  defp take_bytes({:body, head, framing, reads, size, last}, bytes),
+    do: {:body, head, framing, [bytes | reads], size + byte_size(bytes), tail(last <> bytes)}
+
+  defp tail(bytes) when byte_size(bytes) <= 5, do: bytes
+  defp tail(bytes), do: binary_part(bytes, byte_size(bytes), -5)
+
+  defp framing(head) do
+    cond do
+      head =~ ~r/transfer-encoding:\s*chunked/i ->
+        :chunked
+
+      match = Regex.run(~r/content-length:\s*(\d+)/i, head) ->
+        String.to_integer(Enum.at(match, 1))
+
+      true ->
+        :none
+    end
+  end
+
+  defp request_complete?({:head, _acc}), do: false
+  defp request_complete?({:body, _head, :chunked, _reads, _size, last}), do: last == "0\r\n\r\n"
+  defp request_complete?({:body, _head, :none, _reads, _size, _last}), do: true
+  defp request_complete?({:body, _head, length, _reads, size, _last}), do: size >= length
+
+  defp joined({:head, acc}), do: acc
+
+  defp joined({:body, head, _framing, reads, _size, _last}),
+    do: IO.iodata_to_binary([head, "\r\n\r\n" | Enum.reverse(reads)])
 
   # Options: `:stream_body`, `:failed`, `:full`, and `:timeout`, the most
   # a read waits for the next bytes (2 s; longer for a body large enough
@@ -172,6 +195,8 @@ defmodule Alternera.Proxy.Streaming.H1RequestBodyTransformTest do
   defp request(tenant, raw, opts \\ []) do
     wait = Keyword.get(opts, :timeout, 2_000)
     upstream_port = start_upstream(wait)
+    # For `refute_upstream_request/0`.
+    send(self(), {:upstream_port, upstream_port})
 
     {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
     {:ok, port} = :inet.port(listener)
@@ -250,6 +275,32 @@ defmodule Alternera.Proxy.Streaming.H1RequestBodyTransformTest do
     request
   end
 
+  # The last `request/3`'s upstream was sent nothing, proved without a quiet
+  # window. `request/3` returns once the forwarder has ended, so a connection
+  # it opened upstream is already in the listener's queue; the upstream
+  # accepts one connection, in the order they arrived. A sentinel request of
+  # the test's own is what it reads only if the forwarder never connected.
+  defp refute_upstream_request do
+    port = last_upstream_port(nil)
+    assert port, "no request/3 in this test"
+    {:ok, sentinel} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false])
+    :ok = :gen_tcp.send(sentinel, "GET /sentinel HTTP/1.1\r\n\r\n")
+    assert_receive {:upstream_request, request}, 2_000
+
+    assert String.starts_with?(request, "GET /sentinel "),
+           "the upstream was sent a request: #{inspect(request, limit: 200)}"
+
+    :gen_tcp.close(sentinel)
+  end
+
+  defp last_upstream_port(last) do
+    receive do
+      {:upstream_port, port} -> last_upstream_port(port)
+    after
+      0 -> last
+    end
+  end
+
   defp allow_transformations(tenant, attrs \\ %{}),
     do: update_settings(tenant, Map.merge(%{body_transformations_enabled: true}, attrs))
 
@@ -324,7 +375,7 @@ defmodule Alternera.Proxy.Streaming.H1RequestBodyTransformTest do
 
       assert head =~ ~r/^HTTP\/1.1 502/
       assert ~s({"error":{"code":") <> _ = answer
-      refute_receive {:upstream_request, _}, 100
+      refute_upstream_request()
 
       assert {%{"status" => "failed"}, summary, false} = await_body_outcome(tenant.id, :request)
 
@@ -563,7 +614,7 @@ defmodule Alternera.Proxy.Streaming.H1RequestBodyTransformTest do
 
       assert head =~ ~r/^HTTP\/1.1 413/
       assert ~s({"error":{"code":") <> _ = answer
-      refute_receive {:upstream_request, _}, 100
+      refute_upstream_request()
 
       assert {%{"status" => "failed", "error" => message}, summary, false} =
                await_body_outcome(tenant.id, :request)
@@ -644,7 +695,7 @@ defmodule Alternera.Proxy.Streaming.H1RequestBodyTransformTest do
 
       assert head =~ ~r/^HTTP\/1.1 413/
       assert ~s({"error":{"code":") <> _ = answer
-      refute_receive {:upstream_request, _}, 100
+      refute_upstream_request()
 
       assert {%{"status" => "failed"}, summary, false} = await_body_outcome(tenant.id, :request)
 
@@ -676,7 +727,7 @@ defmodule Alternera.Proxy.Streaming.H1RequestBodyTransformTest do
 
       assert head =~ ~r/^HTTP\/1.1 413/
       assert head =~ ~r/\r\nconnection: close/i
-      refute_receive {:upstream_request, _}, 100
+      refute_upstream_request()
     end
 
     test "a chunked body that crosses a refusing pipeline's limit is answered 413", %{
@@ -703,7 +754,7 @@ defmodule Alternera.Proxy.Streaming.H1RequestBodyTransformTest do
         )
 
       assert head =~ ~r/^HTTP\/1.1 413/
-      refute_receive {:upstream_request, _}, 100
+      refute_upstream_request()
     end
 
     test "On error answers a refused body", %{tenant: tenant} do
@@ -1134,7 +1185,7 @@ defmodule Alternera.Proxy.Streaming.H1RequestBodyTransformTest do
         )
 
       assert head =~ ~r/^HTTP\/1.1 413/
-      refute_receive {:upstream_request, _}, 100
+      refute_upstream_request()
     end
 
     test "a chunked body that crosses it is answered 413 and its spool removed", %{
@@ -1155,7 +1206,7 @@ defmodule Alternera.Proxy.Streaming.H1RequestBodyTransformTest do
 
       assert head =~ ~r/^HTTP\/1.1 413/
       assert head =~ ~r/\r\nconnection: close/i
-      refute_receive {:upstream_request, _}, 100
+      refute_upstream_request()
       assert_no_held_files(scratch)
     end
 
@@ -1195,7 +1246,7 @@ defmodule Alternera.Proxy.Streaming.H1RequestBodyTransformTest do
 
       assert head =~ ~r/^HTTP\/1.1 503/
       assert head =~ ~r/\r\nretry-after: 2\r\n/i
-      refute_receive {:upstream_request, _}, 100
+      refute_upstream_request()
       assert_no_held_files(scratch)
     end
 
@@ -1229,7 +1280,7 @@ defmodule Alternera.Proxy.Streaming.H1RequestBodyTransformTest do
 
       spawn_link(fn ->
         {:ok, sock} = :gen_tcp.accept(listener, 5_000)
-        request = report_until_complete(sock, parent, <<>>)
+        request = report_until_complete(sock, parent, {:head, <<>>})
         send(parent, {:upstream_request, request})
 
         :gen_tcp.send(
@@ -1243,17 +1294,17 @@ defmodule Alternera.Proxy.Streaming.H1RequestBodyTransformTest do
       port
     end
 
-    defp report_until_complete(sock, parent, acc) do
-      if request_complete?(acc) do
-        acc
+    defp report_until_complete(sock, parent, state) do
+      if request_complete?(state) do
+        joined(state)
       else
         case :gen_tcp.recv(sock, 0, 3_000) do
           {:ok, bytes} ->
             send(parent, {:upstream_part, bytes})
-            report_until_complete(sock, parent, acc <> bytes)
+            report_until_complete(sock, parent, take_bytes(state, bytes))
 
           _ ->
-            acc
+            joined(state)
         end
       end
     end
@@ -1595,7 +1646,8 @@ defmodule Alternera.Proxy.Streaming.H1RequestBodyTransformTest do
     end
 
     # An upstream that tells the test of each connection, reads until it has
-    # seen `seen`, then resets the connection without answering.
+    # seen `seen`, then resets the connection without answering. A connection
+    # that opens with "sentinel" is the test's own (`connections_before_sentinel/1`).
     defp start_resetting_upstream(seen) do
       {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
       {:ok, port} = :inet.port(listener)
@@ -1608,7 +1660,8 @@ defmodule Alternera.Proxy.Streaming.H1RequestBodyTransformTest do
       case :gen_tcp.accept(listener, 5_000) do
         {:ok, sock} ->
           send(parent, :upstream_connection)
-          read_until(sock, seen, <<>>)
+          read = read_until(sock, seen, <<>>)
+          if String.starts_with?(read, "sentinel"), do: send(parent, :upstream_sentinel)
           :ok = :inet.setopts(sock, linger: {true, 0})
           :gen_tcp.close(sock)
           reset_each(listener, parent, seen)
@@ -1620,20 +1673,34 @@ defmodule Alternera.Proxy.Streaming.H1RequestBodyTransformTest do
 
     defp read_until(sock, seen, acc) do
       if String.contains?(acc, seen) do
-        :ok
+        acc
       else
         case :gen_tcp.recv(sock, 0, 2_000) do
           {:ok, bytes} -> read_until(sock, seen, acc <> bytes)
-          {:error, _} -> :ok
+          {:error, _} -> acc
         end
       end
     end
 
-    defp count_connections(n \\ 0) do
+    # The connections the upstream accepted that the test has not counted yet,
+    # without a quiet window: the test dials a sentinel connection of its own,
+    # and the listener accepts in the order the connections arrived, so every
+    # earlier connection's `:upstream_connection` comes before the sentinel's
+    # (one process's messages keep their order). The sentinel's own is not
+    # counted.
+    defp connections_before_sentinel(port, seen) do
+      {:ok, sentinel} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false])
+      :ok = :gen_tcp.send(sentinel, "sentinel " <> seen)
+      assert_receive :upstream_sentinel, 2_000
+      :gen_tcp.close(sentinel)
+      count_received(:upstream_connection, 0) - 1
+    end
+
+    defp count_received(message, n) do
       receive do
-        :upstream_connection -> count_connections(n + 1)
+        ^message -> count_received(message, n + 1)
       after
-        300 -> n
+        0 -> n
       end
     end
 
@@ -1647,7 +1714,8 @@ defmodule Alternera.Proxy.Streaming.H1RequestBodyTransformTest do
     } do
       create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
       tenant = allow_transformations(tenant, %{retry_policy: :all_methods})
-      {client, task, host} = open_client(tenant, start_resetting_upstream("first"))
+      upstream_port = start_resetting_upstream("first")
+      {client, task, host} = open_client(tenant, upstream_port)
 
       :ok =
         :gen_tcp.send(
@@ -1663,7 +1731,8 @@ defmodule Alternera.Proxy.Streaming.H1RequestBodyTransformTest do
       response = recv_all(client)
       refute response =~ "HTTP/1.1 200"
       Task.await(task, 3_000)
-      assert count_connections() == 0
+      # The forwarder has ended, so any second attempt has dialed by now.
+      assert connections_before_sentinel(upstream_port, "first") == 0
     end
   end
 
