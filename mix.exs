@@ -21,7 +21,7 @@ defmodule Alternera.MixProject do
       consolidate_protocols:
         Mix.env() != :dev or System.get_env("CONSOLIDATE_PROTOCOLS") == "true",
       # The release is `alternera_server`, not `alternera`: the command-line
-      # client in `cli/` is the program called `alternera`.
+      # client (github.com/10e-ab/alternera-cli) is the program called `alternera`.
       releases: [alternera_server: [applications: [alternera: :permanent]]],
       # Advisories reviewed and found not to apply; `mix hex.audit` and
       # `mix deps.get` list them under "Ignored" instead of failing.

@@ -13,10 +13,20 @@ scripting a setup. It talks only HTTP, so the installation may be on the
 same machine or across the network, and it keeps no state but its
 contexts.
 
-It is built from `cli/` in the repository (`go build ./cmd/alternera`)
-and has the same version as the installation: `alternera version` shows
-both and warns when they differ, since neither keeps compatibility with
-another version.
+It lives in a repository of its own,
+[alternera-cli](https://github.com/10e-ab/alternera-cli), under the
+Apache License 2.0, and has the same version as the installation:
+`alternera version` shows both and warns when they differ, since neither
+keeps compatibility with another version. Install the release whose
+tag is `v` and your installation's version, with Go (here for 0.9.0):
+
+```bash
+go install github.com/10e-ab/alternera-cli/cmd/alternera@v0.9.0
+```
+
+or take that release's binary for macOS, Linux or Windows from the
+repository's [releases](https://github.com/10e-ab/alternera-cli/releases),
+where its README also lists a package manager that installs it.
 
 ## Contexts and signing in
 
