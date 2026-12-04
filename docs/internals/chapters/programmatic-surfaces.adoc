@@ -899,7 +899,8 @@ session must stick to one node.
   client address, so a per-tenant reset deliberately leaves it alone.
   `health` needs only a valid key. It answers the application's
   version (`Application.spec(:alternera, :vsn)`) beside its status,
-  which the command-line client compares with its own.
+  which the command-line client (a Go program in a repository of its own,
+  `10e-ab/alternera-cli`) compares with its own.
 * `TestController` under `/api/test` exposes test-mode configuration and
   data access for *remote* system tests and the Observatory runners,
   including minting a test identity on a tenant and serving a tenant's CA
