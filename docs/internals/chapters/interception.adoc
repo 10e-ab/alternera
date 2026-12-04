@@ -7719,7 +7719,7 @@ tenant's id as the masking scope, each pipeline's `tests` dropped when
 `environment` (the name) and `promoted_by` (the activator's `name`,
 never the email) in `source`.
 
-`Git.write_branch/4` refuses a branch `branch_name?/1` refuses and a path
+`Git.write_branch/5` refuses a branch `branch_name?/1` refuses and a path
 that is not relative under `release.yaml`, `pipelines/`, `schemas/`,
 `api_definitions/` or `files/`. In one session it runs `git init`, `git
 ls-remote <repository> refs/heads/<branch>` and, when the branch exists,
@@ -7738,7 +7738,10 @@ fresh directory only when `ls-remote` shows the branch moved since it
 was fetched, three attempts in all. A push refused while the branch stood
 still (no right to push, a protected branch), like a bad branch or path,
 answers `{:refused, message}`: the same write would fail the same way.
-Any other failure answers `{:error, message}`.
+Any other failure answers `{:error, message}`. With `only_on:` (a list
+of commits, `nil` standing for no branch) a base outside the list, on
+the first fetch or on a retry, answers `{:error, message}` before
+anything is written.
 A host key the session took is stored through
 `GitConnections.record_known_hosts/2`.
 
@@ -7758,17 +7761,45 @@ nothing the tenant serves changed.
 `EnvironmentReleases.overview/1` carries the newest activation's git
 columns as each column's `git`, which the Releases tab's environment strip
 shows as "Writing to …", "Written to … at <7 characters>" or "Not
-written to …" with the error as its title. A job lost with its node (Oban
+written to …" (in amber with a warning icon) with the error as its
+title. A job lost with its node (Oban
 here has no Lifeline plugin) leaves `writing`: `EnvironmentGit.recover/1`,
 run by each tenant's hourly cleanup (`Workers.DataCleanupWorker`),
 enqueues again each environment's newest activation still `writing` 30
 minutes after it was made, longer than five attempts with Oban's backoff
 take.
 
+An activation can carry a second write: back to the environment's own
+branch, the hotfix path. `after_activation/3` starts it when
+`back_branch/3` finds one: the environment is `local`, takes releases
+and has a `git_branch`, and the release neither came from that branch
+(`imported_from->'git'->>'branch'`, which the poll sets) nor was written
+to it by an activation here (`git_state` `written` with that
+`git_branch`), so a release that arrived by the branch does not go back
+up it. The write back has columns of its own on the activation
+(`write_back_state`, `write_back_branch`, `write_back_commit`,
+`write_back_error`), a job of its own (the activation in
+`back_activation_id` rather than `activation_id`; the worker is unique on
+both keys, so the two writes are told apart and the first keeps its
+arguments), its own lock (`{EnvironmentGit, :back,
+tenant, environment}`) and notice (`environment_git_back_failed:<environment>`),
+and `recover/1` re-enqueues it alike. It passes `Git.write_branch/5`
+`only_on:` the commits this installation has dealt with: the
+`EnvironmentGitRead` row's when it is of the same branch and
+`imported`, `skipped` or `failed`, and the environment's newest written
+`write_back_commit`, or `[nil]` when there are neither. A branch at any
+other commit holds a release not read here (a `held` row, or one the
+poll has not reached), which writing over would lose; the write fails,
+and Oban's next attempts find the branch read. The strip shows it as a
+second line, "Writing back to …", "Written back to … at …" or "Not
+written back to …".
+
 `Pipelines.EnvironmentGitPoll` reads the branches the other way: those
 of the environments that run here. The Oban cron runs it each minute
 without arguments, and `schedule/0` enqueues a read (args `tenant_id`
-and `slot`, unique on both for 120 s, queue `git`, one attempt) for each
+and `slot`, unique on both for 50 s, shorter than the cron's minute so
+its own argument-less job does not swallow the next tick; queue `git`,
+one attempt) for each
 tenant with a git connection and an environment whose `location` is
 `local`, `source` `releases` and `git_branch` set, at each multiple of
 the connection's `poll_interval_seconds` that falls in the coming
@@ -7788,7 +7819,8 @@ branch, or the commit the row already settled for the same `branch` as
 settles nothing. `read_again/2`, behind the Releases tab's **Read
 again** on a failed row, enqueues a read (args `retry`, the
 environment) that takes the commit afresh. A commit an activation of
-this tenant recorded as its `git_commit` is `skipped`. The import saves
+this tenant recorded as its `git_commit` or `write_back_commit` is
+`skipped`. The import saves
 the pipelines over the tenant's, so the commit is `held`, the reason
 as the row's `error`, while release control is off (the default
 environment runs saves) or an environment here follows saves, and read
@@ -7800,10 +7832,11 @@ again on each poll until neither holds. Otherwise `Git.read_branch/2` fetches it
 A release whose files hash (SHA-256 over path, size and bytes) as the
 row's `digest` is `skipped`: the commit changed only files beside it.
 
-`Hooks.import_release_files/3` imports the rest as the system actor
+`Hooks.import_release_files/4` imports the rest as the system actor
 through `Importer.apply_import/4` on a ZIP of the files, in
-`:overwrite_all`: the pipelines saved as they stand on the branch, then
-a ready release with the directory's `source` in `imported_from`. The
+`:overwrite_all` with `git:` set: the pipelines saved as they stand on
+the branch, then a ready release with the directory's `source`, and
+`git` (`branch`, `commit`), in `imported_from`. The
 row is `imported` with the release, or `failed` with the reason; an
 importer refusal while a reason to hold has arisen meanwhile (release
 control turned off) holds instead. An environment with
@@ -7820,6 +7853,24 @@ and the environment is local, which the Releases tab's strip shows as
 imported from …" (with **Read again** for a writer), the last two and a
 release not made live in amber with a warning icon and the reason as
 the title.
+
+`EnvironmentReleases.branch_baselines/2` gives, for each environment
+that runs here and has a branch, what the branch last held of each
+pipeline: per pipeline the highest revision in the `selection` of any
+release imported from it (`imported_from` git branch) or of any release
+an activation of the environment wrote back to it. A release holds only
+its selection, so a pipeline keeps the revision of the last release on
+the branch that held it.
+Before an import the poll takes the pipelines saved past their baseline
+revision, and after it names in the row's `replaced` those whose
+revision the import moved (an edit the import left alone is not named);
+a non-empty `replaced` upserts the read notice ("Release on git replaced
+edits") in place of resolving it, and the strip shows "Replaced edits
+made here to …" in amber. A skip of the same branch keeps the last
+import's `replaced` on the row and the notice up, until the next import. The overview carries the baseline as each
+column's `baseline`, and the pipelines list marks a pipeline whose
+`revision` is past it with a purple "edited here" pill in that
+environment's column, in place of "behind".
 
 [[schema-registry]]
 ==== The schema registry

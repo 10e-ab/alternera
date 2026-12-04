@@ -11,7 +11,7 @@ defmodule Alternera.Pipelines.PipelineReleaseActivation do
   The tenant's default environment (a request in none) keeps its pointer in
   `pipelines.released_revision` and its log in `PipelineRelease` itself;
   rows here are for named environments only. The rows are the log, never
-  changed but for their compile; written by
+  changed but for their compile and their git writes; written by
   `Pipelines.EnvironmentReleases.activate/4`.
 
   `compile_state`, `compiled_version` and `compile_error` say how the
@@ -21,6 +21,11 @@ defmodule Alternera.Pipelines.PipelineReleaseActivation do
   environment whose set compiles the same), or `:failed` with why. Only
   the system writes them (`Pipelines.EnvironmentCompiles`, in SQL), and
   only on an environment's newest row.
+
+  `git_*` say how the release was written to the next environment's git
+  branch, and `write_back_*` how it was written back to the environment's
+  own branch, when it has one and the release did not come from it
+  (`Pipelines.EnvironmentGit`, in SQL).
 
   The environment is a plain column (Pipelines does not depend on
   Testing): the database deletes its rows with it.
@@ -156,6 +161,29 @@ defmodule Alternera.Pipelines.PipelineReleaseActivation do
     attribute :git_error, :string do
       public? true
       description "Why the write failed, while git_state is failed."
+    end
+
+    attribute :write_back_state, :atom do
+      public? true
+      constraints one_of: [:writing, :written, :failed]
+
+      description "Writing the release back to this environment's own git branch, when it " <>
+                    "has one and the release did not come from it (a hotfix): nil otherwise."
+    end
+
+    attribute :write_back_branch, :string do
+      public? true
+      description "The environment's own branch the release was written back to."
+    end
+
+    attribute :write_back_commit, :string do
+      public? true
+      description "The commit the branch holds the release in, while write_back_state is written."
+    end
+
+    attribute :write_back_error, :string do
+      public? true
+      description "Why the write back failed, while write_back_state is failed."
     end
 
     create_timestamp :activated_at, public?: true

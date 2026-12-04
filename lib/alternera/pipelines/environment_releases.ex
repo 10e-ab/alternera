@@ -81,6 +81,14 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   environment that takes releases and has had none made live in it yet,
   which serves the default environment's set. `items` is what it runs,
   pipeline id => revision.
+
+  `git` is how its newest release was written to the next environment's
+  branch, `write_back` how it was written back to its own (a hotfix), and
+  `git_read` what was last read from its own branch. `baseline`, for an
+  environment that runs here and has a branch, is what that branch last
+  held of each pipeline (`branch_baselines/2`): a pipeline saved past it
+  was edited here. Nil for the others, and before anything came from or
+  went to the branch.
   """
   @type column :: %{
           key: String.t() | :default,
@@ -93,7 +101,9 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
           items: %{String.t() => pos_integer()},
           compile: compile() | nil,
           git: git() | nil,
-          git_read: git_read() | nil
+          write_back: git() | nil,
+          git_read: git_read() | nil,
+          baseline: %{String.t() => pos_integer()} | nil
         }
 
   @typedoc """
@@ -134,6 +144,7 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
           commit: String.t(),
           release_id: String.t() | nil,
           error: String.t() | nil,
+          replaced: [String.t()],
           read_at: DateTime.t()
         }
 
@@ -147,6 +158,7 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   @spec overview(String.t()) :: {:ok, [column()]} | :error
   def overview(tenant_id) do
     with {:ok, environments} <- named_environments(tenant_id),
+         {:ok, baselines} <- named_baselines(tenant_id, environments),
          {:ok, newest} <- newest_activations(tenant_id),
          {:ok, default} <- default_column(tenant_id),
          {:ok, saved} <- saved_set(tenant_id),
@@ -155,7 +167,9 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
 
       named =
         Enum.map(environments, fn environment ->
-          named_column(environment, Map.get(by_environment, environment.id), releases, %{
+          environment
+          |> Map.put(:baseline, Map.get(baselines, environment.id))
+          |> named_column(Map.get(by_environment, environment.id), releases, %{
             saved: saved,
             default: default
           })
@@ -364,7 +378,7 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
              # A read row of another branch, or of an environment that no
              # longer runs here, is not the environment's now.
              "SELECT e.id::text, e.name, e.color, e.source, e.git_branch, r.state, r.commit, " <>
-               "r.release_id::text, r.error, r.read_at FROM environments e " <>
+               "r.release_id::text, r.error, r.replaced, r.read_at FROM environments e " <>
                "LEFT JOIN environment_git_reads r ON r.environment_id = e.id " <>
                "AND r.branch = e.git_branch AND e.location = 'local' " <>
                "WHERE e.tenant_id = $1 ORDER BY e.position, e.name",
@@ -394,15 +408,74 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   defp git_read(_branch, [nil | _rest]), do: nil
   defp git_read(nil, _read), do: nil
 
-  defp git_read(branch, [state, commit, release_id, error, read_at]) do
+  defp git_read(branch, [state, commit, release_id, error, replaced, read_at]) do
     %{
       state: git_read_state(state),
       branch: branch,
       commit: commit,
       release_id: release_id,
       error: error,
+      replaced: replaced,
       read_at: read_at
     }
+  end
+
+  defp named_baselines(_tenant_id, []), do: {:ok, %{}}
+  defp named_baselines(tenant_id, _environments), do: branch_baselines(tenant_id)
+
+  @doc """
+  What the git branch of each environment of tenant `tenant_id` that runs
+  here and has one last held, pipeline id => revision: per pipeline the
+  highest revision of any release imported from the branch
+  (`imported_from["git"]`, `EnvironmentGitPoll`) or written back to it
+  (`write_back_state` written, `EnvironmentGit`). A release holds only
+  its own selection, so a pipeline keeps the revision of the last release
+  on the branch that held it. A pipeline
+  saved past its revision here was edited on this installation since.
+  `{:ok, %{environment_id => baseline}}`, an environment with neither left
+  out; `environment_id` narrows it to that one. `{:error, reason}` when
+  the rows could not be read.
+  """
+  @spec branch_baselines(String.t(), String.t() | nil) ::
+          {:ok, %{String.t() => %{String.t() => pos_integer()}}} | {:error, term()}
+  def branch_baselines(tenant_id, environment_id \\ nil) do
+    case SQL.query(
+           Repo,
+           """
+           WITH held AS (
+             SELECT e.id AS environment_id, r.selection FROM environments e
+             JOIN pipeline_releases r ON r.tenant_id = e.tenant_id
+               AND r.imported_from->'git'->>'branch' = e.git_branch
+             WHERE e.tenant_id = $1 AND e.location = 'local' AND e.git_branch IS NOT NULL
+               AND ($2::uuid IS NULL OR e.id = $2::uuid)
+             UNION ALL
+             SELECT e.id, r.selection FROM environments e
+             JOIN pipeline_release_activations a ON a.environment_id = e.id
+               AND a.write_back_state = 'written' AND a.write_back_branch = e.git_branch
+             JOIN pipeline_releases r ON r.id = a.release_id
+             WHERE e.tenant_id = $1 AND e.location = 'local' AND e.git_branch IS NOT NULL
+               AND ($2::uuid IS NULL OR e.id = $2::uuid))
+           SELECT h.environment_id::text, s.key, max(s.value::integer)
+           FROM held h, jsonb_each_text(h.selection) s
+           GROUP BY h.environment_id, s.key
+           """,
+           [Ecto.UUID.dump!(tenant_id), environment_id && Ecto.UUID.dump!(environment_id)]
+         ) do
+      {:ok, %{rows: rows}} ->
+        {:ok,
+         Enum.reduce(rows, %{}, fn [id, pipeline_id, revision], baselines ->
+           Map.update(
+             baselines,
+             id,
+             %{pipeline_id => revision},
+             &Map.put(&1, pipeline_id, revision)
+           )
+         end)}
+
+      {:error, error} ->
+        Logger.error("Failed to read tenant #{tenant_id}'s branch baselines: #{inspect(error)}")
+        {:error, error}
+    end
   end
 
   defp git_read_state("imported"), do: :imported
@@ -418,22 +491,26 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
            Repo,
            "SELECT DISTINCT ON (environment_id) environment_id::text, release_id::text, " <>
              "items, activated_at, compile_state, compiled_version, compile_error, " <>
-             "git_state, git_branch, git_commit, git_error " <>
+             "git_state, git_branch, git_commit, git_error, write_back_state, " <>
+             "write_back_branch, write_back_commit, write_back_error " <>
              "FROM pipeline_release_activations WHERE tenant_id = $1 " <>
              "ORDER BY environment_id, activated_at DESC",
            [Ecto.UUID.dump!(tenant_id)]
          ) do
       {:ok, %{rows: rows}} ->
         {:ok,
-         for [environment_id, release_id, items, activated_at, state, version, error | git] <-
+         for [environment_id, release_id, items, activated_at, state, version, error | writes] <-
                rows do
+           {git, write_back} = Enum.split(writes, 4)
+
            %{
              environment_id: environment_id,
              release_id: release_id,
              items: items,
              activated_at: activated_at,
              compile: %{state: compile_state(state), version: version, error: error},
-             git: git(git)
+             git: git(git),
+             write_back: git(write_back)
            }
          end}
 
@@ -489,7 +566,9 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
          items: items,
          compile: nil,
          git: nil,
-         git_read: nil
+         write_back: nil,
+         git_read: nil,
+         baseline: nil
        }}
     end
   end
@@ -524,7 +603,9 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
       items: %{},
       compile: nil,
       git: nil,
-      git_read: environment.git_read
+      write_back: nil,
+      git_read: environment.git_read,
+      baseline: environment.baseline
     }
 
     case {environment.source, newest} do
@@ -541,7 +622,8 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
             activated_at: newest.activated_at,
             items: newest.items,
             compile: newest.compile,
-            git: newest.git
+            git: newest.git,
+            write_back: newest.write_back
         }
     end
   end

@@ -613,7 +613,9 @@
               </:col>
               <%!-- One column per environment, in the tenant's order with the
                  default one (Live) last (`EnvironmentReleases.overview/1`):
-                 the revision it runs, "saved" for one that follows saves.
+                 the revision it runs, "saved" for one that follows saves,
+                 "edited here" for a pipeline saved past what the
+                 environment's own git branch last held (`baseline`).
                  Only with the environments licence. The header picker's
                  environment is highlighted. Literal spans: a stream row. --%>
               <:col
@@ -625,7 +627,7 @@
                 <% revision = Map.get(column.items, to_string(pipeline.id)) %>
                 <span
                   id={"pipeline-env-#{pipeline.id}-#{environment_column_id(column)}"}
-                  class="inline-flex items-center gap-1 text-xs whitespace-nowrap"
+                  class="flex flex-wrap items-center gap-1 text-xs whitespace-nowrap"
                   data-environment={environment_column_id(column)}
                 >
                   <span
@@ -647,6 +649,20 @@
                         title={"Follows saves: revision #{revision}"}
                       >
                         saved
+                      </span>
+                    <% edited_here?(column, pipeline) -> %>
+                      <span
+                        class="font-mono text-gray-700 dark:text-gray-200"
+                        title={"Runs revision #{revision}; revision #{pipeline.revision} is saved"}
+                      >
+                        r{revision}
+                      </span>
+                      <span
+                        id={"pipeline-env-edited-#{pipeline.id}-#{environment_column_id(column)}"}
+                        class="alternera-pill alternera-pill-purple"
+                        title={"Saved on this installation since #{column.name}'s git branch last held it: an import from the branch saves over it"}
+                      >
+                        edited here
                       </span>
                     <% revision < pipeline.revision -> %>
                       <span

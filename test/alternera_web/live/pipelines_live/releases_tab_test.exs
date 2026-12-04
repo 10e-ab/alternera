@@ -307,6 +307,73 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
       assert view |> element("#release-environment-read-again-#{prod.id}") |> render_click()
     end
 
+    test "a pipeline saved past what Prod's branch holds is edited here; the strip says what " <>
+           "went back and what an import replaced",
+         ctx do
+      licence(true)
+      {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+
+      prod =
+        Alternera.Testing.Environment
+        |> Ash.Changeset.for_create(
+          :create,
+          %{name: "Prod", source: :releases, git_branch: "release/prod"},
+          tenant: ctx.tenant.id
+        )
+        |> Ash.create!(authorize?: false)
+
+      # A release as the poll imports it from Prod's branch, live in Prod.
+      {:ok, imported} = Releases.create(ctx.tenant.id, ctx.user, name: "From QA")
+
+      Repo.query!(
+        "UPDATE pipeline_releases SET imported_from = $2 WHERE id = $1",
+        [
+          Ecto.UUID.dump!(imported.id),
+          %{"git" => %{"branch" => "release/prod", "commit" => "abcdef0123456789"}}
+        ]
+      )
+
+      {:ok, activation} =
+        EnvironmentReleases.activate(ctx.tenant.id, imported.id, prod.id, ctx.user)
+
+      Repo.query!(
+        "INSERT INTO environment_git_reads (environment_id, tenant_id, branch, commit, state, " <>
+          "release_id, replaced, read_at) VALUES ($1, $2, 'release/prod', 'abcdef0123456789', " <>
+          "'imported', $3, $4, now())",
+        [
+          Ecto.UUID.dump!(prod.id),
+          Ecto.UUID.dump!(ctx.tenant.id),
+          Ecto.UUID.dump!(imported.id),
+          [ctx.pipeline.name]
+        ]
+      )
+
+      id = ctx.pipeline.id
+      {:ok, view, _html} = live(ctx.conn, "/pipelines?pipelines_view=table")
+      refute has_element?(view, "#pipeline-env-edited-#{id}-#{prod.id}")
+
+      save_again(ctx, 9)
+      {:ok, view, _html} = live(ctx.conn, "/pipelines?pipelines_view=table")
+      assert view |> element("#pipeline-env-edited-#{id}-#{prod.id}") |> render() =~ "edited here"
+      refute has_element?(view, "#pipeline-env-lags-#{id}-#{prod.id}")
+      # QA has no branch of its own: plainly behind.
+      refute has_element?(view, "#pipeline-env-edited-#{id}-#{ctx.qa.id}")
+
+      Repo.query!(
+        "UPDATE pipeline_release_activations SET write_back_state = 'failed', " <>
+          "write_back_branch = 'release/prod', write_back_error = 'Refused' WHERE id = $1",
+        [Ecto.UUID.dump!(activation.id)]
+      )
+
+      view = open(ctx.conn)
+
+      assert view |> element("#release-environment-write-back-#{prod.id}") |> render() =~
+               "Not written back to release/prod"
+
+      assert view |> element("#release-environment-git-replaced-#{prod.id}") |> render() =~
+               "Replaced edits made here to #{ctx.pipeline.name}"
+    end
+
     test "the list has a column per environment and promotes a pipeline", ctx do
       licence(true)
       {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)

@@ -1,7 +1,7 @@
 defmodule Alternera.Pipelines.EnvironmentGitTest do
   @moduledoc """
   A release made live in an environment is written to the git branch of
-  the environment after it (`Pipelines.EnvironmentGit`, `Git.write_branch/4`),
+  the environment after it (`Pipelines.EnvironmentGit`, `Git.write_branch/5`),
   against a bare repository on disk: what the commit holds and who it
   names, a write that changes nothing, files of others on the branch, an
   environment with no branch after it, and a failure.
@@ -291,7 +291,7 @@ defmodule Alternera.Pipelines.EnvironmentGitTest do
 
     release = ready!(ctx)
     {:ok, _} = EnvironmentReleases.activate(ctx.tenant.id, release.id, ctx.qa.id, ctx.user)
-    reference = EnvironmentGit.notice_reference(ctx.qa.id)
+    reference = EnvironmentGit.notice_reference(:next, ctx.qa.id)
     assert SystemNotifications.fetch_active(reference, tenant_id: ctx.tenant.id)
 
     # Prod gives up its branch: QA has nothing to write any more.

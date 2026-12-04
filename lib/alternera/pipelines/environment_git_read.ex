@@ -12,10 +12,12 @@ defmodule Alternera.Pipelines.EnvironmentGitRead do
 
     * `:imported` — its release landed as ready (`release_id`), and was
       made live when the environment activates on arrival; `error` says
-      why it was not, when that was refused.
+      why it was not, when that was refused; `replaced` names the
+      pipelines edited here since the last import whose edits it saved
+      over.
     * `:skipped` — nothing to import: this installation wrote the commit
       itself, or its release is the one imported last (`digest`, of the
-      release's files).
+      release's files). The last import's `replaced` stays on the row.
     * `:held` — an import would change at once what runs here (release
       control is off, or an environment here follows saves), the reason
       in `error`: nothing lands until neither holds.
@@ -102,6 +104,15 @@ defmodule Alternera.Pipelines.EnvironmentGitRead do
     attribute :error, :string do
       public? true
       description "Why the import failed, or why its release was not made live."
+    end
+
+    attribute :replaced, {:array, :string} do
+      allow_nil? false
+      default []
+      public? true
+
+      description "The pipelines, by name, whose edits made here since the last import " <>
+                    "the import saved over (kept in each pipeline's history)."
     end
 
     attribute :read_at, :utc_datetime_usec do

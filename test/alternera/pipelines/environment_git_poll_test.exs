@@ -6,7 +6,9 @@ defmodule Alternera.Pipelines.EnvironmentGitPollTest do
   another, as the installation that runs the environment. Against a bare
   repository on disk: the import, a commit already settled, activation on
   arrival, release control off, a commit written here, a commit that
-  changes nothing of the release, and a branch that cannot be read.
+  changes nothing of the release, and a branch that cannot be read. And
+  step 5e: edits made here that an import saves over, and a hotfix made
+  live here written back to the branch.
 
   async: false — the licence is overridden for the whole node.
   """
@@ -16,6 +18,7 @@ defmodule Alternera.Pipelines.EnvironmentGitPollTest do
 
   alias Alternera.Licensing
   alias Alternera.Monitoring.SystemNotifications
+  alias Alternera.Pipelines.EnvironmentGit
   alias Alternera.Pipelines.EnvironmentGitPoll
   alias Alternera.Pipelines.EnvironmentReleases
   alias Alternera.Pipelines.EnvironmentSettings
@@ -134,14 +137,21 @@ defmodule Alternera.Pipelines.EnvironmentGitPollTest do
   defp read_row(ctx) do
     %{rows: rows} =
       Alternera.Repo.query!(
-        "SELECT commit, state, release_id::text, error, branch FROM environment_git_reads " <>
-          "WHERE environment_id = $1",
+        "SELECT commit, state, release_id::text, error, branch, replaced " <>
+          "FROM environment_git_reads WHERE environment_id = $1",
         [Ecto.UUID.dump!(ctx.prod.id)]
       )
 
     case rows do
-      [[commit, state, release_id, error, branch]] ->
-        %{commit: commit, state: state, release_id: release_id, error: error, branch: branch}
+      [[commit, state, release_id, error, branch, replaced]] ->
+        %{
+          commit: commit,
+          state: state,
+          release_id: release_id,
+          error: error,
+          branch: branch,
+          replaced: replaced
+        }
 
       [] ->
         nil
@@ -172,6 +182,195 @@ defmodule Alternera.Pipelines.EnvironmentGitPollTest do
     # The same commit again: nothing new.
     assert :ok = EnvironmentGitPoll.read(ctx.reader.tenant.id)
     assert [_one] = releases(ctx.reader)
+  end
+
+  # Saves the reader's Orders: an edit made on the installation that runs
+  # Prod.
+  defp edit!(ctx) do
+    Pipeline
+    |> Ash.read!(tenant: ctx.tenant.id, authorize?: false)
+    |> Enum.find(&(&1.name == "Orders"))
+    |> Ash.Changeset.for_update(
+      :update,
+      %{priority: rem(System.unique_integer([:positive]), 999) + 1},
+      tenant: ctx.tenant.id,
+      actor: ctx.user
+    )
+    |> Ash.update!()
+  end
+
+  defp edited?(ctx, pipeline) do
+    {:ok, baselines} = EnvironmentReleases.branch_baselines(ctx.tenant.id)
+    pipeline.revision > baselines[ctx.prod.id][pipeline.id]
+  end
+
+  defp head(ctx, branch),
+    do: String.trim(git!(ctx.dir, ["--git-dir", ctx.bare, "rev-parse", branch]))
+
+  test "an import over edits made here names them", ctx do
+    commit = write!(ctx)
+    EnvironmentGitPoll.read(ctx.reader.tenant.id)
+
+    assert [%{imported_from: %{"git" => git}}] = releases(ctx.reader)
+    assert git == %{"branch" => "release/prod", "commit" => commit}
+    assert %{replaced: []} = read_row(ctx.reader)
+
+    edited = edit!(ctx.reader)
+    assert edited?(ctx.reader, edited)
+
+    write!(ctx, version: "2.0.0")
+    EnvironmentGitPoll.read(ctx.reader.tenant.id)
+
+    assert %{state: "imported", replaced: ["Orders"]} = read_row(ctx.reader)
+    assert notice?(ctx.reader)
+
+    reference = EnvironmentGitPoll.notice_reference(ctx.reader.prod.id)
+
+    assert SystemNotifications.fetch_active(reference, tenant_id: ctx.reader.tenant.id).message =~
+             "saved over edits made here to Orders"
+
+    # The branch holds it again: no longer edited here.
+    [orders] = Ash.read!(Pipeline, tenant: ctx.reader.tenant.id, authorize?: false)
+    refute edited?(ctx.reader, orders)
+
+    # A commit that brings nothing new keeps the replaced edits named.
+    work = Path.join(ctx.dir, "work")
+    git!(ctx.dir, ["clone", "-q", "--branch", "release/prod", ctx.bare, work])
+    File.write!(Path.join(work, "README.md"), "Prod releases\n")
+    git!(work, ["add", "README.md"])
+
+    git!(work, [
+      "-c",
+      "user.name=Ops",
+      "-c",
+      "user.email=ops@example.com",
+      "commit",
+      "-qm",
+      "Readme"
+    ])
+
+    git!(work, ["push", "-q", "origin", "HEAD:release/prod"])
+
+    EnvironmentGitPoll.read(ctx.reader.tenant.id)
+    assert %{state: "skipped", replaced: ["Orders"]} = read_row(ctx.reader)
+    assert notice?(ctx.reader)
+  end
+
+  test "a release of one pipeline leaves the others' edits marked", ctx do
+    invoices = create!(ctx.writer, "Invoices")
+    write!(ctx)
+    EnvironmentGitPoll.read(ctx.reader.tenant.id)
+
+    # QA promotes Orders alone; Prod's edit to Invoices stays an edit.
+    orders =
+      Enum.find(
+        Ash.read!(Pipeline, tenant: ctx.writer.tenant.id, authorize?: false),
+        &(&1.name == "Orders")
+      )
+
+    edit!(ctx.writer)
+    write!(ctx, pipeline_ids: [orders.id])
+
+    reader_invoices =
+      Pipeline
+      |> Ash.read!(tenant: ctx.reader.tenant.id, authorize?: false)
+      |> Enum.find(&(&1.name == "Invoices"))
+      |> Ash.Changeset.for_update(:update, %{priority: 3},
+        tenant: ctx.reader.tenant.id,
+        actor: ctx.reader.user
+      )
+      |> Ash.update!()
+
+    EnvironmentGitPoll.read(ctx.reader.tenant.id)
+    assert %{state: "imported", replaced: []} = read_row(ctx.reader)
+    assert edited?(ctx.reader, reader_invoices)
+    assert invoices.name == "Invoices"
+  end
+
+  test "a hotfix made live here goes back to the branch, and its commit is skipped", ctx do
+    write!(ctx)
+    EnvironmentGitPoll.read(ctx.reader.tenant.id)
+    [imported] = releases(ctx.reader)
+
+    # The imported release made live in Prod does not go back.
+    {:ok, activation} =
+      EnvironmentReleases.activate(
+        ctx.reader.tenant.id,
+        imported.id,
+        ctx.reader.prod.id,
+        ctx.reader.user
+      )
+
+    assert %{write_back_state: nil} = stored(ctx.reader, activation)
+
+    edited = edit!(ctx.reader)
+    {:ok, hotfix} = Releases.create(ctx.reader.tenant.id, ctx.reader.user, version: "1.0.1")
+
+    {:ok, activation} =
+      EnvironmentReleases.activate(
+        ctx.reader.tenant.id,
+        hotfix.id,
+        ctx.reader.prod.id,
+        ctx.reader.user
+      )
+
+    assert %{
+             write_back_state: :written,
+             write_back_branch: "release/prod",
+             write_back_commit: commit,
+             git_state: nil
+           } = stored(ctx.reader, activation)
+
+    assert head(ctx, "release/prod") == commit
+
+    header = git!(ctx.dir, ["--git-dir", ctx.bare, "show", "#{commit}:release.yaml"])
+    assert header =~ "environment: Prod"
+    assert header =~ "promoted_by: Rita Reader"
+    assert header =~ "1.0.1"
+
+    # On the branch now: no longer edited here, and the poll skips it.
+    refute edited?(ctx.reader, edited)
+    EnvironmentGitPoll.read(ctx.reader.tenant.id)
+    assert %{commit: ^commit, state: "skipped"} = read_row(ctx.reader)
+    assert [_imported] = releases(ctx.reader)
+  end
+
+  test "a write back waits while the branch holds a release not read here", ctx do
+    commit = write!(ctx)
+    {:ok, hotfix} = Releases.create(ctx.reader.tenant.id, ctx.reader.user, version: "0.9.1")
+
+    {:ok, activation} =
+      EnvironmentReleases.activate(
+        ctx.reader.tenant.id,
+        hotfix.id,
+        ctx.reader.prod.id,
+        ctx.reader.user
+      )
+
+    assert %{write_back_state: :failed, write_back_error: error} = stored(ctx.reader, activation)
+    assert error =~ "not yet read here"
+    assert head(ctx, "release/prod") == commit
+
+    reference = EnvironmentGit.notice_reference(:back, ctx.reader.prod.id)
+    assert SystemNotifications.fetch_active(reference, tenant_id: ctx.reader.tenant.id)
+
+    # Read here, the release on the branch may be written over.
+    EnvironmentGitPoll.read(ctx.reader.tenant.id)
+    assert %{state: "imported"} = read_row(ctx.reader)
+
+    assert :ok =
+             EnvironmentGit.write_back(ctx.reader.tenant.id, ctx.reader.prod.id, activation.id)
+
+    assert %{write_back_state: :written, write_back_commit: written} =
+             stored(ctx.reader, activation)
+
+    assert head(ctx, "release/prod") == written
+    refute SystemNotifications.fetch_active(reference, tenant_id: ctx.reader.tenant.id)
+  end
+
+  defp stored(ctx, activation) do
+    PipelineReleaseActivation
+    |> Ash.get!(activation.id, tenant: ctx.tenant.id, authorize?: false)
   end
 
   test "an environment that activates on arrival makes the release live", ctx do

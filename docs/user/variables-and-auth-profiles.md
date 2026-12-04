@@ -242,6 +242,25 @@ again on its own: fix the reason and press **Read again**. A branch that
 cannot be read, a release that is refused and one that waits each raise
 a notice, which clears with the next import.
 
+#### Edits and hotfixes on the installation that runs the environment
+
+A pipeline saved on this installation after the environment's branch last
+held it shows **edited here** in that environment's column of the
+[**Pipelines**](app:/pipelines) list, in place of
+**behind**. The next release that arrives on the branch saves over such
+an edit: it still lands, ready, and the environment's box and a notice
+name the pipelines whose edits it replaced, until the next release
+arrives. Each edit stays in its pipeline's history.
+
+A release made live in the environment that did not come from its branch
+(a hotfix made here) is written back to that branch, so the installation
+before sees what runs here. The box says how it went: **Writing back
+to**, **Written back to** at a commit, or **Not written back to** the
+branch. A write back never lands over a release on the branch that this
+installation has not read yet: it shows **Not written back** with a
+notice at once, and is tried again a few times, so it usually goes
+through after the next read and the notice clears.
+
 ### Compiled environments
 
 Where licensing covers compiled pipelines, every release made live in an

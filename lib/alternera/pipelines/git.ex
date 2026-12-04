@@ -384,20 +384,26 @@ defmodule Alternera.Pipelines.Git do
   `release@alternera.invalid`, never a person's.
 
   A push refused because the branch moved meanwhile is tried again on the
-  new commit, #{@write_attempts} times in all. Answers `{:ok, %{commit: sha,
+  new commit, #{@write_attempts} times in all. `only_on:` (a list of
+  commits, nil for a branch that does not exist) writes only over one of
+  them: a branch found at another commit, fetched or after a refused push,
+  is `{:error, message}`, and nothing is written. Answers `{:ok, %{commit: sha,
   changed: boolean, known_hosts: …}}`, `{:refused, message}` when the same
   write would fail the same way again (a branch name or path git cannot
   take, a push refused while the branch stood still: no right to push, a
   protected branch), or `{:error, message}` for a failure that may pass.
   """
-  @spec write_branch(connection(), String.t(), [{String.t(), binary()}], %{
-          message: String.t(),
-          author: String.t()
-        }) ::
+  @spec write_branch(
+          connection(),
+          String.t(),
+          [{String.t(), binary()}],
+          %{message: String.t(), author: String.t()},
+          keyword()
+        ) ::
           {:ok, %{commit: String.t(), changed: boolean(), known_hosts: String.t() | nil}}
           | {:error, String.t()}
           | {:refused, String.t()}
-  def write_branch(connection, branch, files, commit) do
+  def write_branch(connection, branch, files, commit, opts \\ []) do
     cond do
       not branch_name?(branch) ->
         {:refused, "#{inspect(branch)} is not a branch name git accepts."}
@@ -407,7 +413,9 @@ defmodule Alternera.Pipelines.Git do
         {:refused, "The release holds a path outside the release directory."}
 
       true ->
-        case session(connection, &write_attempt(&1, connection, branch, files, commit, 1)) do
+        write = %{branch: branch, files: files, commit: commit, only_on: opts[:only_on]}
+
+        case session(connection, &write_attempt(&1, connection, write, 1)) do
           {:ok, written, known_hosts} -> {:ok, Map.put(written, :known_hosts, known_hosts)}
           {:error, message} -> {:error, message}
           {:refused, message} -> {:refused, message}
@@ -542,12 +550,14 @@ defmodule Alternera.Pipelines.Git do
     end
   end
 
-  defp write_attempt(%{dir: dir, git: git} = session, connection, branch, files, commit, attempt) do
+  defp write_attempt(%{dir: dir, git: git} = session, connection, write, attempt) do
+    %{branch: branch, files: files, commit: commit} = write
     repo = Path.join(dir, "repo-#{attempt}")
     ref = "refs/heads/" <> branch
 
     with {:ok, _output} <- git.(["init", "-q", repo], []),
          {:ok, base} <- check_out(git, repo, connection.repository, ref),
+         :ok <- expected_base(write, base),
          :ok <- place(repo, files),
          # `--force`: a `.gitignore` on the branch must not leave a release
          # file out; a fresh checkout holds no ignored file of its own.
@@ -564,7 +574,7 @@ defmodule Alternera.Pipelines.Git do
               {:ok, %{commit: String.trim(sha), changed: true}}
 
             {:error, message} ->
-              retry(session, connection, branch, files, commit, attempt, base, message)
+              retry(session, connection, write, attempt, base, message)
           end
         end
       end
@@ -575,17 +585,37 @@ defmodule Alternera.Pipelines.Git do
   # that stood still refused the push itself (no right to push, a protected
   # branch), which a later try would meet again: refused. A branch that
   # could not be read, or kept moving, may pass later.
-  defp retry(session, connection, branch, files, commit, attempt, base, message) do
-    case remote_head(session.git, connection.repository, "refs/heads/" <> branch) do
+  defp retry(session, connection, write, attempt, base, message) do
+    case remote_head(session.git, connection.repository, "refs/heads/" <> write.branch) do
       {:ok, ^base} ->
         {:refused, message}
 
       {:ok, _moved} when attempt < @write_attempts ->
-        Logger.info("Branch #{branch} moved while a release was written to it; writing again")
-        write_attempt(session, connection, branch, files, commit, attempt + 1)
+        Logger.info(
+          "Branch #{write.branch} moved while a release was written to it; writing again"
+        )
+
+        write_attempt(session, connection, write, attempt + 1)
 
       _moving_or_unread ->
         {:error, message}
+    end
+  end
+
+  defp expected_base(%{only_on: nil}, _base), do: :ok
+
+  defp expected_base(%{only_on: commits, branch: branch}, base) do
+    cond do
+      base in commits ->
+        :ok
+
+      is_nil(base) ->
+        Logger.info("Branch #{branch} is gone; not written")
+        {:error, "#{branch} no longer exists."}
+
+      true ->
+        Logger.info("Branch #{branch} is at #{base}, not a commit it may be written over")
+        {:error, "#{branch} holds a commit (#{String.slice(base, 0, 7)}) not yet read here."}
     end
   end
 

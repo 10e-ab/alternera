@@ -18,7 +18,7 @@ defmodule Alternera.Pipelines.EnvironmentGit do
   its frozen tests masked by the tenant's masking rules, or left out when
   the connection says so (`frozen_tests`); `source` names the environment
   it went live in and who made it live, by display name, never an email
-  address. `Git.write_branch/4` commits it to the branch, replacing only
+  address. `Git.write_branch/5` commits it to the branch, replacing only
   the release's own paths, and pushes. A release that changes nothing on
   the branch makes no commit.
 
@@ -42,17 +42,38 @@ defmodule Alternera.Pipelines.EnvironmentGit do
 
   A host key the run took, when the connection stored none, is stored as
   `Test connection` stores it (`GitConnections.record_known_hosts/2`).
+
+  ## Writing back (step 5e)
+
+  An environment that runs here and has a branch of its own (Prod, on the
+  machine that reads `release/prod`) gets its releases from that branch.
+  A release made live in it that did not come from the branch (a hotfix
+  made here: not imported from it, `imported_from["git"]`, nor written to
+  it by this installation) is written back to it too, so the machine
+  before sees what runs here and can take it in. That write is the
+  activation's second, with columns of its own (`write_back_state`,
+  `write_back_branch`, `write_back_commit`, `write_back_error`), a job of
+  its own (the activation in `back_activation_id`), lock and notice
+  (`environment_git_back_failed:<environment>`), and the same rules as the
+  first. It writes only over a commit this installation has dealt with:
+  the one the environment's poll settled (`EnvironmentGitRead`, imported,
+  skipped or failed) or its own newest write back. A branch at any other
+  commit holds a release not read here yet, which the write would lose,
+  so the write fails and Oban tries it again once the poll has read it.
   """
 
-  # One waiting job per activation: `recover/1` re-enqueues a write whose
-  # job was lost, and must not queue a second beside one still waiting. A
-  # job left `executing` by a node that stopped is not counted.
+  # One waiting job per activation and write: `recover/1` re-enqueues a
+  # write whose job was lost, and must not queue a second beside one still
+  # waiting. A job left `executing` by a node that stopped is not counted.
+  # The write back names its activation `back_activation_id`, so the two
+  # writes of one activation are told apart by their keys alone, and the
+  # write to the next branch keeps the args it always had.
   use Oban.Worker,
     queue: :git,
     max_attempts: 5,
     unique: [
       period: :infinity,
-      keys: [:activation_id],
+      keys: [:activation_id, :back_activation_id],
       states: [:available, :scheduled, :retryable]
     ]
 
@@ -74,20 +95,24 @@ defmodule Alternera.Pipelines.EnvironmentGit do
   @doc """
   Marks activation `activation_id` of environment `environment_id`
   `:writing` and enqueues its write, when the environment after it has a
-  branch to write to (see the moduledoc). Always `:ok`: the activation
-  stands whatever the write does.
+  branch to write to, and its write back when the environment's own
+  branch should get it (see the moduledoc). Always `:ok`: the activation
+  stands whatever the writes do.
   """
   @spec after_activation(String.t(), String.t(), String.t()) :: :ok
   def after_activation(tenant_id, environment_id, activation_id) do
-    with true <- Licensing.feature_enabled?(:environments),
-         {:ok, %{git_branch: branch}} when is_binary(branch) <-
-           target(tenant_id, environment_id),
-         {:ok, true} <- connected?(tenant_id) do
-      record(activation_id, :writing, branch, nil, nil)
+    start(:next, tenant_id, environment_id, activation_id)
+    start(:back, tenant_id, environment_id, activation_id)
+  end
 
-      tenant_id
-      |> enqueue(environment_id, activation_id)
-      |> case do
+  defp start(which, tenant_id, environment_id, activation_id) do
+    with true <- Licensing.feature_enabled?(:environments),
+         {:ok, branch} when is_binary(branch) <-
+           branch(which, tenant_id, environment_id, activation_id),
+         {:ok, true} <- connected?(tenant_id) do
+      record(which, activation_id, :writing, branch, nil, nil)
+
+      case enqueue(tenant_id, environment_id, activation_id, which) do
         {:ok, _job} ->
           :ok
 
@@ -97,20 +122,76 @@ defmodule Alternera.Pipelines.EnvironmentGit do
               "branch #{branch}: its job did not start: #{inspect(error)}"
           )
 
-          record(activation_id, :failed, branch, nil, "The write could not be started.")
+          record(which, activation_id, :failed, branch, nil, "The write could not be started.")
           :ok
       end
     else
       # Nothing to write from this environment now: an earlier failure's
       # notice is old news.
       {:ok, _no_branch_or_connection} ->
-        resolve_notice(tenant_id, environment_id)
+        resolve_notice(which, tenant_id, environment_id)
 
       false ->
-        resolve_notice(tenant_id, environment_id)
+        resolve_notice(which, tenant_id, environment_id)
 
       {:error, _logged} ->
         :ok
+    end
+  end
+
+  # The branch the write goes to, as things stand: the next environment's,
+  # or the environment's own for a release that did not come from it.
+  defp branch(:next, tenant_id, environment_id, _activation_id) do
+    with {:ok, target} <- target(tenant_id, environment_id),
+         do: {:ok, target && target.git_branch}
+  end
+
+  defp branch(:back, tenant_id, environment_id, activation_id),
+    do: back_branch(tenant_id, environment_id, activation_id)
+
+  @doc """
+  The environment's own branch, when activation `activation_id` of
+  environment `environment_id` is to be written back to it: the
+  environment runs here and has a branch, and the release came neither
+  from it (`imported_from["git"]`) nor went to it from here (an
+  activation's written `git_branch`). `{:ok, branch}`, `{:ok, nil}`, or
+  `{:error, reason}` (logged).
+  """
+  @spec back_branch(String.t(), String.t(), String.t()) ::
+          {:ok, String.t() | nil} | {:error, term()}
+  def back_branch(tenant_id, environment_id, activation_id) do
+    case SQL.query(
+           Repo,
+           """
+           SELECT e.git_branch FROM environments e
+           JOIN pipeline_release_activations a ON a.environment_id = e.id AND a.id = $3
+           JOIN pipeline_releases r ON r.id = a.release_id
+           WHERE e.tenant_id = $1 AND e.id = $2 AND e.location = 'local'
+             AND e.source = 'releases' AND e.git_branch IS NOT NULL
+             AND (r.imported_from->'git'->>'branch') IS DISTINCT FROM e.git_branch
+             AND NOT EXISTS (SELECT 1 FROM pipeline_release_activations w
+               WHERE w.release_id = r.id AND w.git_state = 'written'
+                 AND w.git_branch = e.git_branch)
+           """,
+           [
+             Ecto.UUID.dump!(tenant_id),
+             Ecto.UUID.dump!(environment_id),
+             Ecto.UUID.dump!(activation_id)
+           ]
+         ) do
+      {:ok, %{rows: [[branch]]}} ->
+        {:ok, branch}
+
+      {:ok, %{rows: []}} ->
+        {:ok, nil}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read whether activation #{activation_id} goes back to its own branch: " <>
+            inspect(error)
+        )
+
+        {:error, error}
     end
   end
 
@@ -150,8 +231,11 @@ defmodule Alternera.Pipelines.EnvironmentGit do
     end
   end
 
-  defp enqueue(tenant_id, environment_id, activation_id) do
-    %{tenant_id: tenant_id, environment_id: environment_id, activation_id: activation_id}
+  defp enqueue(tenant_id, environment_id, activation_id, which) do
+    key = if which == :back, do: :back_activation_id, else: :activation_id
+
+    %{tenant_id: tenant_id, environment_id: environment_id}
+    |> Map.put(key, activation_id)
     |> new()
     |> Oban.insert()
   end
@@ -173,17 +257,25 @@ defmodule Alternera.Pipelines.EnvironmentGit do
     case SQL.query(
            Repo,
            """
-           SELECT a.environment_id::text, a.id::text FROM (
-             SELECT DISTINCT ON (environment_id) id, environment_id, git_state, activated_at
+           SELECT a.environment_id::text, a.id::text, a.git_state = 'writing',
+             a.write_back_state = 'writing' FROM (
+             SELECT DISTINCT ON (environment_id) id, environment_id, git_state,
+               write_back_state, activated_at
              FROM pipeline_release_activations WHERE tenant_id = $1
              ORDER BY environment_id, activated_at DESC) a
-           WHERE a.git_state = 'writing'
+           WHERE (a.git_state = 'writing' OR a.write_back_state = 'writing')
              AND a.activated_at < now() - make_interval(mins => $2)
            """,
            [Ecto.UUID.dump!(tenant_id), @lost_after_minutes]
          ) do
       {:ok, %{rows: rows}} ->
-        {:ok, Enum.count(rows, &requeued?(tenant_id, &1))}
+        {:ok,
+         Enum.sum(
+           for [environment_id, activation_id, next?, back?] <- rows,
+               {which, true} <- [next: next?, back: back?],
+               do:
+                 if(requeued?(tenant_id, [environment_id, activation_id], which), do: 1, else: 0)
+         )}
 
       {:error, error} ->
         Logger.error(
@@ -194,8 +286,8 @@ defmodule Alternera.Pipelines.EnvironmentGit do
     end
   end
 
-  defp requeued?(tenant_id, [environment_id, activation_id]) do
-    case enqueue(tenant_id, environment_id, activation_id) do
+  defp requeued?(tenant_id, [environment_id, activation_id], which) do
+    case enqueue(tenant_id, environment_id, activation_id, which) do
       {:ok, %Oban.Job{conflict?: true}} ->
         false
 
@@ -235,11 +327,19 @@ defmodule Alternera.Pipelines.EnvironmentGit do
         args: %{
           "tenant_id" => tenant_id,
           "environment_id" => environment_id,
+          "back_activation_id" => activation_id
+        }
+      }),
+      do: write_back(tenant_id, environment_id, activation_id)
+
+  def perform(%Oban.Job{
+        args: %{
+          "tenant_id" => tenant_id,
+          "environment_id" => environment_id,
           "activation_id" => activation_id
         }
-      }) do
-    write(tenant_id, environment_id, activation_id)
-  end
+      }),
+      do: write(tenant_id, environment_id, activation_id)
 
   @doc """
   Writes activation `activation_id` of environment `environment_id` to
@@ -251,10 +351,23 @@ defmodule Alternera.Pipelines.EnvironmentGit do
   """
   @spec write(String.t(), String.t(), String.t()) ::
           :ok | {:error, String.t()} | {:cancel, String.t()}
-  def write(tenant_id, environment_id, activation_id) do
+  def write(tenant_id, environment_id, activation_id),
+    do: run(:next, tenant_id, environment_id, activation_id)
+
+  @doc """
+  Writes activation `activation_id` of environment `environment_id` back
+  to the environment's own branch, when it still goes there (the write
+  back's job, see the moduledoc). Answers as `write/3`.
+  """
+  @spec write_back(String.t(), String.t(), String.t()) ::
+          :ok | {:error, String.t()} | {:cancel, String.t()}
+  def write_back(tenant_id, environment_id, activation_id),
+    do: run(:back, tenant_id, environment_id, activation_id)
+
+  defp run(which, tenant_id, environment_id, activation_id) do
     if Licensing.feature_enabled?(:environments) do
-      :global.trans({{__MODULE__, tenant_id, environment_id}, self()}, fn ->
-        write_locked(tenant_id, environment_id, activation_id)
+      :global.trans({{__MODULE__, which, tenant_id, environment_id}, self()}, fn ->
+        write_locked(which, tenant_id, environment_id, activation_id)
       end)
     else
       Logger.info(
@@ -262,81 +375,117 @@ defmodule Alternera.Pipelines.EnvironmentGit do
           "environments licence is off"
       )
 
-      record(activation_id, nil, nil, nil, nil)
-      resolve_notice(tenant_id, environment_id)
+      record(which, activation_id, nil, nil, nil, nil)
+      resolve_notice(which, tenant_id, environment_id)
     end
   end
 
-  defp write_locked(tenant_id, environment_id, activation_id) do
+  defp write_locked(which, tenant_id, environment_id, activation_id) do
     case newest(tenant_id, environment_id) do
       {:ok, ^activation_id} ->
-        write_newest(tenant_id, environment_id, activation_id)
+        write_newest(which, tenant_id, environment_id, activation_id)
 
       {:ok, _newer} ->
-        record(activation_id, nil, nil, nil, nil)
+        record(which, activation_id, nil, nil, nil, nil)
         :ok
 
       {:error, _error} ->
         failed(
-          tenant_id,
-          environment_id,
-          activation_id,
+          which,
+          [tenant_id, environment_id, activation_id],
           nil,
           "The activation could not be read."
         )
     end
   end
 
-  defp write_newest(tenant_id, environment_id, activation_id) do
-    case target(tenant_id, environment_id) do
-      {:ok, %{git_branch: branch}} when is_binary(branch) ->
-        write_branch(tenant_id, environment_id, activation_id, branch)
+  defp write_newest(which, tenant_id, environment_id, activation_id) do
+    case branch(which, tenant_id, environment_id, activation_id) do
+      {:ok, branch} when is_binary(branch) ->
+        write_branch(which, [tenant_id, environment_id, activation_id], branch)
 
-      {:ok, _none} ->
+      {:ok, nil} ->
         Logger.info(
-          "Activation #{activation_id} of tenant #{tenant_id} not written to git: the " <>
-            "environment after it has no branch any more"
+          "Activation #{activation_id} of tenant #{tenant_id} not written to git: it has no " <>
+            "branch to go to any more"
         )
 
-        record(activation_id, nil, nil, nil, nil)
-        resolve_notice(tenant_id, environment_id)
+        record(which, activation_id, nil, nil, nil, nil)
+        resolve_notice(which, tenant_id, environment_id)
 
       {:error, _error} ->
         failed(
-          tenant_id,
-          environment_id,
-          activation_id,
+          which,
+          [tenant_id, environment_id, activation_id],
           nil,
           "The environment could not be read."
         )
     end
   end
 
-  defp write_branch(tenant_id, environment_id, activation_id, branch) do
-    record(activation_id, :writing, branch, nil, nil)
+  defp write_branch(which, [tenant_id, environment_id, activation_id] = ids, branch) do
+    record(which, activation_id, :writing, branch, nil, nil)
 
     with {:ok, connection} <- connection(tenant_id),
          {:ok, activation} <- activation(tenant_id, activation_id),
+         {:ok, opts} <- write_opts(which, tenant_id, environment_id, branch),
          {:ok, files} <- files(tenant_id, environment_id, activation, connection),
          {:ok, written} <-
-           Git.write_branch(connection, branch, files, commit(environment_id, activation)),
+           Git.write_branch(connection, branch, files, commit(environment_id, activation), opts),
          :ok <- GitConnections.record_known_hosts(connection, written.known_hosts) do
       Logger.info(
-        "Release #{activation.release.version} of tenant #{tenant_id} written to git branch " <>
-          "#{branch} at #{written.commit}#{if written.changed, do: "", else: " (unchanged)"}"
+        "Release #{activation.release.version} of tenant #{tenant_id} written " <>
+          "#{if which == :back, do: "back ", else: ""}to git branch #{branch} at " <>
+          "#{written.commit}#{if written.changed, do: "", else: " (unchanged)"}"
       )
 
-      record(activation_id, :written, branch, written.commit, nil)
+      record(which, activation_id, :written, branch, written.commit, nil)
       tell_pages(tenant_id)
-      resolve_notice(tenant_id, environment_id)
+      resolve_notice(which, tenant_id, environment_id)
     else
       {:error, message} ->
-        failed(tenant_id, environment_id, activation_id, branch, message)
+        failed(which, ids, branch, message)
 
       # Another try would meet the same answer: Oban stops here.
       {:refused, message} ->
-        {:error, message} = failed(tenant_id, environment_id, activation_id, branch, message)
+        {:error, message} = failed(which, ids, branch, message)
         {:cancel, message}
+    end
+  end
+
+  # A write back goes only over a commit dealt with here: the one the
+  # environment's poll settled, or its own newest write back (see the
+  # moduledoc); nil, an empty row, lets it start the branch.
+  defp write_opts(:next, _tenant_id, _environment_id, _branch), do: {:ok, []}
+
+  defp write_opts(:back, tenant_id, environment_id, branch) do
+    case SQL.query(
+           Repo,
+           """
+           SELECT r.commit FROM environment_git_reads r
+           WHERE r.environment_id = $1 AND r.branch = $2
+             AND r.state IN ('imported', 'skipped', 'failed')
+           UNION ALL
+           (SELECT a.write_back_commit FROM pipeline_release_activations a
+            WHERE a.environment_id = $1 AND a.write_back_branch = $2
+              AND a.write_back_state = 'written'
+            ORDER BY a.activated_at DESC LIMIT 1)
+           """,
+           [Ecto.UUID.dump!(environment_id), branch]
+         ) do
+      {:ok, %{rows: []}} ->
+        {:ok, only_on: [nil]}
+
+      {:ok, %{rows: rows}} ->
+        {:ok, only_on: List.flatten(rows)}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read what tenant #{tenant_id}'s branch #{branch} was last known at: " <>
+            inspect(error)
+        )
+
+        {:error, "The branch's last known commit could not be read."}
     end
   end
 
@@ -456,15 +605,22 @@ defmodule Alternera.Pipelines.EnvironmentGit do
   end
 
   # Writes the git columns of activation `activation_id` (by id: each
-  # activation keeps what happened to its own write).
-  defp record(activation_id, state, branch, commit, error) do
+  # activation keeps what happened to its own write): `git_*` for the
+  # write to the next environment, `write_back_*` for the one back.
+  defp record(:next, activation_id, state, branch, commit, error),
+    do: record("git", activation_id, state, branch, commit, error)
+
+  defp record(:back, activation_id, state, branch, commit, error),
+    do: record("write_back", activation_id, state, branch, commit, error)
+
+  defp record(prefix, activation_id, state, branch, commit, error) when is_binary(prefix) do
     case SQL.query(
            Repo,
            # A failure that knows no branch (the activation or the order
            # could not be read) keeps the one recorded when it was enqueued.
-           "UPDATE pipeline_release_activations SET git_state = $2, git_branch = " <>
-             "CASE WHEN $2 = 'failed' THEN coalesce($3, git_branch) ELSE $3 END, " <>
-             "git_commit = $4, git_error = $5 WHERE id = $1",
+           "UPDATE pipeline_release_activations SET #{prefix}_state = $2, #{prefix}_branch = " <>
+             "CASE WHEN $2 = 'failed' THEN coalesce($3, #{prefix}_branch) ELSE $3 END, " <>
+             "#{prefix}_commit = $4, #{prefix}_error = $5 WHERE id = $1",
            [Ecto.UUID.dump!(activation_id), state && Atom.to_string(state), branch, commit, error]
          ) do
       {:ok, _result} ->
@@ -479,21 +635,33 @@ defmodule Alternera.Pipelines.EnvironmentGit do
     end
   end
 
-  defp failed(tenant_id, environment_id, activation_id, branch, message) do
+  defp failed(which, [tenant_id, environment_id, activation_id], branch, message) do
     Logger.error(
-      "Activation #{activation_id} of tenant #{tenant_id} not written to git branch " <>
-        "#{branch || "?"}: #{message}"
+      "Activation #{activation_id} of tenant #{tenant_id} not written " <>
+        "#{if which == :back, do: "back ", else: ""}to git branch #{branch || "?"}: #{message}"
     )
 
-    record(activation_id, :failed, branch, nil, message)
+    record(which, activation_id, :failed, branch, nil, message)
     tell_pages(tenant_id)
 
+    {title, text} =
+      case which do
+        :next ->
+          {"Release not written to git",
+           "A release made live in an environment was not written to the next one's git " <>
+             "branch: "}
+
+        :back ->
+          {"Release not written back to git",
+           "A release made live in an environment was not written back to its own git " <>
+             "branch: "}
+      end
+
     SystemNotifications.upsert(
-      notice_reference(environment_id),
+      notice_reference(which, environment_id),
       :warning,
-      "Release not written to git",
-      "A release made live in an environment was not written to the next one's git branch: " <>
-        message,
+      title,
+      text <> message,
       tenant_id: tenant_id,
       category: :system,
       link: "/pipelines?pipelines_tab=releases",
@@ -503,8 +671,8 @@ defmodule Alternera.Pipelines.EnvironmentGit do
     {:error, message}
   end
 
-  defp resolve_notice(tenant_id, environment_id) do
-    SystemNotifications.resolve(notice_reference(environment_id), tenant_id: tenant_id)
+  defp resolve_notice(which, tenant_id, environment_id) do
+    SystemNotifications.resolve(notice_reference(which, environment_id), tenant_id: tenant_id)
     :ok
   end
 
@@ -527,7 +695,12 @@ defmodule Alternera.Pipelines.EnvironmentGit do
     end
   end
 
-  @doc "The reference of the notice a failed write from `environment_id` raises."
-  @spec notice_reference(String.t()) :: String.t()
-  def notice_reference(environment_id), do: "environment_git_failed:#{environment_id}"
+  @doc """
+  The reference of the notice a failed write from `environment_id`
+  raises: to the next environment's branch (`:next`) or back to its own
+  (`:back`).
+  """
+  @spec notice_reference(:next | :back, String.t()) :: String.t()
+  def notice_reference(:next, environment_id), do: "environment_git_failed:#{environment_id}"
+  def notice_reference(:back, environment_id), do: "environment_git_back_failed:#{environment_id}"
 end

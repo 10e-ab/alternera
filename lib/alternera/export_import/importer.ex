@@ -211,7 +211,8 @@ defmodule Alternera.ExportImport.Importer do
          %{release: %{}},
          _tenant_id,
          _actor,
-         %{pipelines: %{failed: failed}} = results
+         %{pipelines: %{failed: failed}} = results,
+         _git
        )
        when failed > 0 do
     message = "The release was not created: #{failed} of its pipelines failed to import."
@@ -219,7 +220,7 @@ defmodule Alternera.ExportImport.Importer do
     Map.put(results, :release_error, message)
   end
 
-  defp land_release(%{release: %{} = release} = parsed, tenant_id, actor, results) do
+  defp land_release(%{release: %{} = release} = parsed, tenant_id, actor, results, git) do
     with {:ok, revisions, triggers} <- landed_revisions(parsed.pipelines, tenant_id),
          {:ok, api_versions} <- landed_api_versions(release, tenant_id),
          {:ok, created} <-
@@ -234,6 +235,7 @@ defmodule Alternera.ExportImport.Importer do
                release
                |> Map.take(["name", "number", "version", "source", "exported_at"])
                |> put_suggestions(parsed)
+               |> put_git(git)
            ) do
       results
       |> Map.put(:release, created.number)
@@ -254,7 +256,14 @@ defmodule Alternera.ExportImport.Importer do
     end
   end
 
-  defp land_release(_parsed, _tenant_id, _actor, results), do: results
+  defp land_release(_parsed, _tenant_id, _actor, results, _git), do: results
+
+  # The branch and commit a release read from git came from
+  # (`EnvironmentGitPoll`): the release is then known as that branch's.
+  defp put_git(imported_from, %{branch: branch, commit: commit}),
+    do: Map.put(imported_from, "git", %{"branch" => branch, "commit" => commit})
+
+  defp put_git(imported_from, nil), do: imported_from
 
   # ---- A release file's API versions -------------------------------------------
 
@@ -1366,6 +1375,9 @@ defmodule Alternera.ExportImport.Importer do
   (`ResourceRecords.apply/5`); `:include_resources` (default `true`)
   leaves them out. A file of a resource this build does not host is
   skipped with its refusal.
+
+  `:git` (`%{branch: …, commit: …}`) is where a release read from a git
+  branch came from: its release keeps it in `imported_from["git"]`.
   """
   def apply_import(data, tenant_id, mode, opts \\ []) do
     actor = opts[:actor]
@@ -1491,7 +1503,7 @@ defmodule Alternera.ExportImport.Importer do
           do:
             parsed
             |> import_pipelines(tenant_id, mode, actor, results)
-            |> then(&land_release(parsed, tenant_id, actor, &1))
+            |> then(&land_release(parsed, tenant_id, actor, &1, opts[:git]))
             |> variables_left(parsed, tenant_id),
           else: results
 

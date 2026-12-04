@@ -467,13 +467,28 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
             >
               {compile_text(column, @overview)}
             </div>
+            <%!-- The newest release's writes: to the next environment's
+                  branch, and back to this one's own (a hotfix), with
+                  `EnvironmentGit`. --%>
             <div
-              :if={column[:git]}
-              id={"release-environment-git-#{column_id(column)}"}
-              class="text-xs text-gray-500 dark:text-gray-300 break-words"
-              title={column.git.error}
+              :for={{kind, write} <- [git: column[:git], write_back: column[:write_back]]}
+              :if={write}
+              id={"release-environment-#{git_write_id(kind)}-#{column_id(column)}"}
+              class={[
+                "text-xs break-words",
+                if(write.state == :failed,
+                  do: "text-amber-700 dark:text-amber-300",
+                  else: "text-gray-500 dark:text-gray-300"
+                )
+              ]}
+              title={write.error}
             >
-              {git_text(column.git)}
+              <.icon
+                :if={write.state == :failed}
+                name="hero-exclamation-triangle"
+                class="w-3.5 h-3.5 align-text-bottom"
+              />
+              {git_text(kind, write)}
             </div>
             <%!-- What this installation last read from the environment's own
                   branch (`EnvironmentGitPoll`). --%>
@@ -506,6 +521,18 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
               >
                 Read again
               </button>
+            </div>
+            <div
+              :if={
+                column[:git_read] && column.git_read.state in [:imported, :skipped] &&
+                  column.git_read.replaced != []
+              }
+              id={"release-environment-git-replaced-#{column_id(column)}"}
+              class="text-xs break-words text-amber-700 dark:text-amber-300"
+              title="Each edit stays in its pipeline's history."
+            >
+              <.icon name="hero-exclamation-triangle" class="w-3.5 h-3.5 align-text-bottom" />
+              Replaced edits made here to {Enum.join(column.git_read.replaced, ", ")}
             </div>
           </li>
         </ol>
@@ -1401,15 +1428,29 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
 
   defp compile_text(_column, _overview), do: nil
 
-  # How the release was written to the next environment's git branch
-  # (`EnvironmentGit`); the column shows nothing when there was none.
-  defp git_text(%{state: :writing, branch: branch}), do: "Writing to #{branch}…"
+  # How the release was written to the next environment's git branch, or
+  # back to the environment's own (`EnvironmentGit`); the column shows
+  # nothing when there was none.
+  defp git_text(kind, write) do
+    to = if kind == :write_back, do: "back to", else: "to"
 
-  defp git_text(%{state: :written, branch: branch, commit: commit}),
-    do: "Written to #{branch} at #{String.slice(commit || "", 0, 7)}"
+    case write do
+      %{state: :writing, branch: branch} ->
+        "Writing #{to} #{branch}…"
 
-  defp git_text(%{state: :failed, branch: nil}), do: "Not written to git"
-  defp git_text(%{state: :failed, branch: branch}), do: "Not written to #{branch}"
+      %{state: :written, branch: branch, commit: commit} ->
+        "Written #{to} #{branch} at #{short(commit)}"
+
+      %{state: :failed, branch: nil} ->
+        "Not written #{to} git"
+
+      %{state: :failed, branch: branch} ->
+        "Not written #{to} #{branch}"
+    end
+  end
+
+  defp git_write_id(:git), do: "git"
+  defp git_write_id(:write_back), do: "write-back"
 
   defp git_read_text(%{state: :imported, error: nil} = read),
     do: "Imported from #{read.branch} at #{short(read.commit)}"

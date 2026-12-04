@@ -20,7 +20,8 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
        already settled for this branch (`:imported`, `:skipped` or
        `:failed`), ends it; `read_again/2` (the Releases tab's **Read
        again**) enqueues a read that takes a failed commit afresh.
-    2. A commit this installation wrote (an activation's `git_commit`) is
+    2. A commit this installation wrote (an activation's `git_commit`, or
+       its `write_back_commit` when a hotfix went back to the branch) is
        `:skipped`: the release is here already.
     3. An import saves the release's pipelines over the tenant's, so it
        would change at once what runs where saves run: with release
@@ -30,12 +31,15 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
     4. `Git.read_branch/2` fetches it; a release whose files hash as the
        one imported last (`digest`) is `:skipped`, the release of a commit
        that changed only files beside it.
-    5. `Hooks.import_release_files/3` imports it as the system actor, as a
+    5. `Hooks.import_release_files/4` imports it as the system actor, as a
        ZIP of it is: the pipelines saved as they stand on the branch, then
-       one ready release, which keeps the `source` of `release.yaml` in
-       `imported_from`. The row says `:imported` with the release, or
-       `:failed` with why (held instead when a reason to hold arose
-       meanwhile).
+       one ready release, which keeps the `source` of `release.yaml`, and
+       the branch and commit, in `imported_from`. The row says `:imported`
+       with the release, or `:failed` with why (held instead when a reason
+       to hold arose meanwhile). A pipeline edited here since the branch
+       last held it (`EnvironmentReleases.branch_baselines/2`) whose
+       revision the import moved is named in the row's `replaced`, and the
+       notice says so: the edit stays in its history.
     6. An environment that activates on arrival makes it live there
        (`EnvironmentReleases.activate/4`); a refusal (a variable missing)
        stays on the row as its `error`, and the release stays ready.
@@ -48,10 +52,13 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
   connection` stores it.
   """
 
+  # Unique inside a window shorter than the cron's minute: the cron's own
+  # job (no args) must not swallow the next tick, and a slot is enqueued
+  # twice only by the same minute's scheduling (another node).
   use Oban.Worker,
     queue: :git,
     max_attempts: 1,
-    unique: [period: 120, keys: [:tenant_id, :slot]]
+    unique: [period: 50, keys: [:tenant_id, :slot]]
 
   require Logger
 
@@ -221,12 +228,20 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
   defp current_read(environment_id) do
     case SQL.query(
            Repo,
-           "SELECT commit, state, digest, branch, error FROM environment_git_reads " <>
+           "SELECT commit, state, digest, branch, error, replaced FROM environment_git_reads " <>
              "WHERE environment_id = $1",
            [Ecto.UUID.dump!(environment_id)]
          ) do
-      {:ok, %{rows: [[commit, state, digest, branch, error]]}} ->
-        {:ok, %{commit: commit, state: state, digest: digest, branch: branch, error: error}}
+      {:ok, %{rows: [[commit, state, digest, branch, error, replaced]]}} ->
+        {:ok,
+         %{
+           commit: commit,
+           state: state,
+           digest: digest,
+           branch: branch,
+           error: error,
+           replaced: replaced
+         }}
 
       {:ok, %{rows: []}} ->
         {:ok, nil}
@@ -277,8 +292,7 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
   defp arrived(tenant_id, environment, connection, commit) do
     cond do
       written_here?(tenant_id, commit) ->
-        record(tenant_id, environment, commit, :skipped, digest(environment), nil, nil)
-        resolve_notice(tenant_id, environment)
+        skip(tenant_id, environment, commit, digest(environment))
         connection
 
       reason = hold_reason(tenant_id) ->
@@ -324,8 +338,8 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
   defp written_here?(tenant_id, commit) do
     case SQL.query(
            Repo,
-           "SELECT 1 FROM pipeline_release_activations WHERE tenant_id = $1 AND git_commit = $2 " <>
-             "LIMIT 1",
+           "SELECT 1 FROM pipeline_release_activations WHERE tenant_id = $1 AND " <>
+             "(git_commit = $2 OR write_back_commit = $2) LIMIT 1",
            [Ecto.UUID.dump!(tenant_id), commit]
          ) do
       {:ok, %{rows: rows}} ->
@@ -368,12 +382,9 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
       {:ok, %{commit: commit, files: files, known_hosts: known_hosts}} ->
         digest = files_digest(files)
 
-        if digest == digest(environment) do
-          record(tenant_id, environment, commit, :skipped, digest, nil, nil)
-          resolve_notice(tenant_id, environment)
-        else
-          import(tenant_id, environment, commit, files, digest)
-        end
+        if digest == digest(environment),
+          do: skip(tenant_id, environment, commit, digest),
+          else: import(tenant_id, environment, commit, files, digest)
 
         took(connection, known_hosts)
 
@@ -383,8 +394,25 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
     end
   end
 
+  # Nothing new to import: the edits the last import saved over stay named
+  # (on the row and in the notice) until the next import.
+  defp skip(tenant_id, environment, commit, digest) do
+    kept = kept_replaced(environment)
+    record(tenant_id, environment, commit, :skipped, digest, nil, nil, kept)
+    replaced_notice(tenant_id, environment, kept)
+  end
+
+  defp kept_replaced(%{branch: branch, read: %{branch: branch, state: state, replaced: replaced}})
+       when state in ["imported", "skipped"],
+       do: replaced
+
+  defp kept_replaced(_environment), do: []
+
   defp import(tenant_id, environment, commit, files, digest) do
-    with {:ok, number} <- Hooks.import_release_files(files, tenant_id, SystemActor.new()),
+    edited = edited(tenant_id, environment)
+    git = %{branch: environment.branch, commit: commit}
+
+    with {:ok, number} <- Hooks.import_release_files(files, tenant_id, SystemActor.new(), git),
          {:ok, release_id} <- release_id(tenant_id, number) do
       Logger.info(
         "Release ##{number} of tenant #{tenant_id} imported from git branch " <>
@@ -392,8 +420,9 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
       )
 
       error = arrive(tenant_id, environment, release_id)
-      record(tenant_id, environment, commit, :imported, digest, release_id, error)
-      resolve_notice(tenant_id, environment)
+      replaced = replaced(tenant_id, edited)
+      record(tenant_id, environment, commit, :imported, digest, release_id, error, replaced)
+      replaced_notice(tenant_id, environment, replaced)
     else
       {:error, message} ->
         # Release control may have gone off meanwhile: the importer refuses
@@ -403,6 +432,76 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
           reason -> hold(tenant_id, environment, commit, reason)
         end
     end
+  end
+
+  # The pipelines edited here since the branch last held them, id =>
+  # {name, revision}: an import that moves one saves over the edit.
+  defp edited(tenant_id, environment) do
+    with {:ok, baselines} <-
+           EnvironmentReleases.branch_baselines(tenant_id, environment.id),
+         %{} = baseline <- Map.get(baselines, environment.id),
+         {:ok, pipelines} <- pipelines(tenant_id) do
+      for {id, name, revision} <- pipelines,
+          is_integer(baseline[id]) and revision > baseline[id],
+          into: %{},
+          do: {id, {name, revision}}
+    else
+      _none_or_logged -> %{}
+    end
+  end
+
+  # The edited pipelines the import moved past the revision they had.
+  defp replaced(_tenant_id, edited) when map_size(edited) == 0, do: []
+
+  defp replaced(tenant_id, edited) do
+    case pipelines(tenant_id) do
+      {:ok, pipelines} ->
+        now = Map.new(pipelines, fn {id, _name, revision} -> {id, revision} end)
+
+        edited
+        |> Enum.filter(fn {id, {_name, revision}} -> Map.get(now, id) != revision end)
+        |> Enum.map(fn {_id, {name, _revision}} -> name end)
+        |> Enum.sort()
+
+      {:error, _logged} ->
+        []
+    end
+  end
+
+  defp pipelines(tenant_id) do
+    case SQL.query(
+           Repo,
+           "SELECT id::text, name, revision FROM pipelines WHERE tenant_id = $1",
+           [Ecto.UUID.dump!(tenant_id)]
+         ) do
+      {:ok, %{rows: rows}} ->
+        {:ok, Enum.map(rows, &List.to_tuple/1)}
+
+      {:error, error} ->
+        Logger.error("Failed to read tenant #{tenant_id}'s pipelines: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  # An import that saved over edits made here says so in a notice of its
+  # own (resolved by the next import or skip); one that did not resolves
+  # what was raised before.
+  defp replaced_notice(tenant_id, environment, []), do: resolve_notice(tenant_id, environment)
+
+  defp replaced_notice(tenant_id, environment, replaced) do
+    Logger.warning(
+      "Release from git branch #{environment.branch} of tenant #{tenant_id} saved over edits " <>
+        "made here to #{Enum.join(replaced, ", ")}"
+    )
+
+    notice(
+      tenant_id,
+      environment,
+      "Release on git replaced edits",
+      "The release imported from #{environment.branch} for #{environment.name} saved over " <>
+        "edits made here to #{Enum.join(replaced, ", ")}. Each edit stays in its " <>
+        "pipeline's history."
+    )
   end
 
   defp import_failed(tenant_id, environment, commit, message) do
@@ -491,16 +590,18 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
     |> Base.encode16(case: :lower)
   end
 
-  defp record(tenant_id, environment, commit, state, digest, release_id, error) do
+  defp record(tenant_id, environment, commit, state, digest, release_id, error, replaced \\ []) do
     case SQL.query(
            Repo,
            """
            INSERT INTO environment_git_reads
-             (environment_id, tenant_id, branch, commit, state, digest, release_id, error, read_at)
-           VALUES ($1, $2, $8, $3, $4, $5, $6, $7, now())
+             (environment_id, tenant_id, branch, commit, state, digest, release_id, error,
+              replaced, read_at)
+           VALUES ($1, $2, $8, $3, $4, $5, $6, $7, $9, now())
            ON CONFLICT (environment_id) DO UPDATE SET branch = EXCLUDED.branch,
              commit = EXCLUDED.commit, state = EXCLUDED.state, digest = EXCLUDED.digest,
-             release_id = EXCLUDED.release_id, error = EXCLUDED.error, read_at = now()
+             release_id = EXCLUDED.release_id, error = EXCLUDED.error,
+             replaced = EXCLUDED.replaced, read_at = now()
            """,
            [
              Ecto.UUID.dump!(environment.id),
@@ -510,7 +611,8 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
              digest,
              release_id && Ecto.UUID.dump!(release_id),
              error,
-             environment.branch
+             environment.branch,
+             replaced
            ]
          ) do
       {:ok, _result} ->

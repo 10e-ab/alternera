@@ -600,13 +600,24 @@ defmodule AlterneraWeb.PipelinesLive.Index do
     assign(socket, :environment_columns, columns)
   end
 
+  # Saved on this installation past what the environment's own git branch
+  # last held of it (`EnvironmentReleases.branch_baselines/2`).
+  defp edited_here?(%{baseline: %{} = baseline}, pipeline) do
+    case Map.get(baseline, to_string(pipeline.id)) do
+      revision when is_integer(revision) -> pipeline.revision > revision
+      _not_on_the_branch -> false
+    end
+  end
+
+  defp edited_here?(_column, _pipeline), do: false
+
   defp environment_column_id(%{key: :default}), do: "default"
   defp environment_column_id(%{key: id}), do: id
 
   defp environment_column_class(column, current) do
     if environment_column_current?(column, current),
-      do: "hidden md:block w-24 alternera-environment-current",
-      else: "hidden md:block w-24"
+      do: "hidden md:block w-32 alternera-environment-current",
+      else: "hidden md:block w-32"
   end
 
   # The header picker's environment (`EnvironmentPicker`): "none" is the

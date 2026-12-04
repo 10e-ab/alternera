@@ -38,7 +38,8 @@ defmodule Alternera.Workers.CronUniquenessTest do
     {Alternera.Observatory.ScheduleWorker, 60},
     {Alternera.Observatory.StuckRunCleanupWorker, 5 * 60},
     {Alternera.Workers.HealthCheckWorker, 5 * 60},
-    {Alternera.Resources.TenantSweeper, 24 * @hourly}
+    {Alternera.Resources.TenantSweeper, 24 * @hourly},
+    {Alternera.Pipelines.EnvironmentGitPoll, 60}
   ]
 
   # The expiry checker deliberately throttles below its cron: the 4-hourly tick
