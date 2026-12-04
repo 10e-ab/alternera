@@ -788,8 +788,8 @@ defmodule Alternera.ExportImport.Exporter do
     @pipeline_key_rank
     | head:
         Enum.uniq(
-          ~w(format_version resource_type name note number version exported_at requires
-             api_versions) ++
+          ~w(format_version resource_type name note number version source exported_at
+             requires api_versions) ++
             @pipeline_key_rank.head
         ),
       tail: (@pipeline_key_rank.tail -- ~w(requires)) ++ ~w(pipelines schemas api_definitions)

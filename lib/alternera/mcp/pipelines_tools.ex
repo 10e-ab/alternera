@@ -1636,6 +1636,13 @@ defmodule Alternera.Mcp.PipelinesTools do
         default: false,
         description: "Carry the modules' bytes (base64, up to megabytes each) in the YAML"
 
+      argument :layout, :atom,
+        default: :file,
+        constraints: [one_of: [:file, :directory]],
+        description:
+          "file: one YAML document. directory: release.yaml and a file per pipeline, " <>
+            "no database ids or export time, the form git carries (files: path, content, encoding)"
+
       run fn input, context -> ReleaseApi.export(input.arguments, context) end
     end
 

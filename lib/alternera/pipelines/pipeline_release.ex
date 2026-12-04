@@ -148,8 +148,16 @@ defmodule Alternera.Pipelines.PipelineRelease do
     end
 
     action :api_export, :map do
-      description "The release's file as YAML, masked for the caller."
+      description "The release's file as YAML, or as a directory of files, masked for the caller."
       argument :id, :uuid, allow_nil?: false
+
+      argument :layout, :atom,
+        default: :file,
+        constraints: [one_of: [:file, :directory]],
+        description:
+          "file: one YAML document (yaml). directory: the form git carries, " <>
+            "release.yaml and a file per pipeline with no database ids or export time " <>
+            "(files, each with path, content and encoding utf8 or base64)."
 
       argument :include_files, :boolean,
         default: true,
@@ -397,7 +405,8 @@ defmodule Alternera.Pipelines.PipelineRelease do
       public? true
 
       description "The release it was imported from: its name, number and export time, " <>
-                    "and the plain values its file suggested for its variables."
+                    "where it was written (source: installation, release, environment, " <>
+                    "promoted_by) and the plain values its file suggested for its variables."
     end
 
     create_timestamp :inserted_at

@@ -18,7 +18,7 @@ defmodule Alternera.ExportImport.Importer do
   alias Alternera.ErrorMessage
   alias Alternera.ExportImport.ApiDefinitionImport
   alias Alternera.ExportImport.{Archive, Exporter, Format, Hooks, Refusals, StepFiles}
-  alias Alternera.ExportImport.{ResourceRecords, TenantResources}
+  alias Alternera.ExportImport.{ReleaseDirectory, ResourceRecords, TenantResources}
   alias Alternera.HostPattern.Upgrade
   alias Alternera.MaskingAccess
   alias Alternera.Pipelines.ApiDefinitions
@@ -232,7 +232,7 @@ defmodule Alternera.ExportImport.Importer do
              note: release["note"],
              imported_from:
                release
-               |> Map.take(["name", "number", "version", "exported_at"])
+               |> Map.take(["name", "number", "version", "source", "exported_at"])
                |> put_suggestions(parsed)
            ) do
       results
@@ -1993,14 +1993,26 @@ defmodule Alternera.ExportImport.Importer do
 
   defp yaml_error(_reason), do: "The file is not valid YAML."
 
-  # `Archive.extract_archive/1` logs its own refusals.
+  # `Archive.read_files/1` logs its own refusals. A ZIP holding
+  # `release.yaml` is a release directory (`ReleaseDirectory`), read back
+  # into the single file it was made from.
   defp parse_archive(data) do
-    case Archive.extract_archive(data) do
-      {:ok, contents} ->
+    with {:ok, files} <- read_archive(data) do
+      if ReleaseDirectory.release?(files) do
+        with {:ok, release} <- ReleaseDirectory.read(files) do
+          {:ok, release |> normalize_single() |> renamed_schedules() |> check_documents()}
+        end
+      else
+        {:ok, contents} = Archive.parse_files(files)
         {:ok, contents |> normalize_archive() |> renamed_schedules() |> check_documents()}
+      end
+    end
+  end
 
-      {:error, reason} ->
-        {:error, [reason]}
+  defp read_archive(data) do
+    case Archive.read_files(data) do
+      {:ok, files} -> {:ok, files}
+      {:error, reason} -> {:error, [reason]}
     end
   end
 
@@ -2283,7 +2295,15 @@ defmodule Alternera.ExportImport.Importer do
       schemas: Enum.map(schemas, &read_source(&1, "body")),
       api_definitions: Enum.map(definitions, &read_source(&1, "document")),
       release:
-        Map.take(data, ["name", "note", "number", "version", "exported_at", "api_versions"]),
+        Map.take(data, [
+          "name",
+          "note",
+          "number",
+          "version",
+          "source",
+          "exported_at",
+          "api_versions"
+        ]),
       requires: data["requires"],
       errors: schema_errors ++ definition_errors
     }

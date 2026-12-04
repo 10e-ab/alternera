@@ -4933,8 +4933,11 @@ holds already moves to its saved revision. On a ready release:
   step](import-export.md#the-variables-step). **Save variables** creates
   or updates what you filled in; **Activate** there turns on once nothing
   is missing.
-- **Export** downloads it as one file at the pinned revisions; [moving
-  a release to another
+- **Export…** downloads it at the pinned revisions, as **One YAML file**
+  or as a **Directory, as a ZIP** with a file per pipeline, the form to
+  keep in git ([a release as a
+  directory](import-export.md#a-release-as-a-directory)); [moving a
+  release to another
   environment](import-export.md#moving-a-release-to-another-environment)
   covers the import. Any release can be exported.
 - **Delete** removes it; the saved pipelines stay. A release made live

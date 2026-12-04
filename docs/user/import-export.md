@@ -133,7 +133,8 @@ in one environment is what goes live in the next.
 
 1. On the source, under
    [**Releases**](app:/pipelines?pipelines_tab=releases), create a
-   release from the pipelines you want and press **Export**. The file
+   release from the pipelines you want and press **Export… → One YAML
+   file**. The file
    holds them at the revisions the release pinned, with their tests as
    they were when the release was made. It also holds the
    [schemas](plugin-validate.md#stored-schemas) and
@@ -186,9 +187,9 @@ in one environment is what goes live in the next.
    you can, or **Skip and import**.
 6. The release appears on the target as **Ready**, marked **imported**.
    If a variable it needs is still missing, the results say it is **not
-   ready to activate** and name what is missing. Pick it under **Preview
-   traffic gets**, make a **New token (30 days)**, and try it on real
-   traffic.
+   ready to activate** and name what is missing. To try it on real
+   traffic first, make it live in an environment with **Make live in…**
+   (see [Releases](pipelines.md#releases)).
 7. Press **Activate** when you are ready. It is refused while a variable
    the release needs is missing or of the other kind, and offers the
    same forms (see [Releases](pipelines.md#releases)). A pipeline of the
@@ -197,6 +198,35 @@ in one environment is what goes live in the next.
 If a pipeline in the file fails to import, the results say so and no
 release is created; the pipelines that did import stay saved and not
 live.
+
+### A release as a directory
+
+**Export… → Directory, as a ZIP** writes the same release as a folder:
+`release.yaml` with its name, version and note, one file per pipeline
+under `pipelines/`, and the schemas, API definitions and step files it
+carries in folders of their own. It holds no database ids, no export
+time and no values for the variables it needs (only their names: the
+values belong to each environment), and pipelines and proxy users go by
+name, so the same release
+always gives the same files and a change between two releases shows as
+a change to the files of the pipelines it touched. That makes it the
+form to keep in git.
+
+`release.yaml` also says where the release came from: the installation
+that wrote it and the release's version. An installation is named by
+the `INSTALLATION_NAME` setting, else by its host name; set it where
+releases move between machines. The imported release keeps that origin.
+
+Import the ZIP as it is, or the folder with the
+[command-line client](cli.md): `alternera releases export 1.4.0 --dir
+release/` writes it, replacing only the release's own files there (it
+refuses a folder that holds a `pipelines` folder but no `release.yaml`),
+and `alternera import release/` brings it in as a ready release, the same
+steps as for a single file. A file in one of the release's folders that
+is not a release file, such as `pipelines/orders.yml`, stops the import
+with its name, as does a `pipelines` folder beside the folder that holds
+`release.yaml` instead of in it. Other files, such as a README, and the
+files your system adds (`.DS_Store`, `__MACOSX`) are ignored.
 
 ## Exporting
 

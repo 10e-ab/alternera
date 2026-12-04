@@ -62,6 +62,15 @@ defmodule Alternera.Pipelines.Hooks do
   @callback export_release_yaml(release :: map(), scope :: term(), include_files? :: boolean()) ::
               {:ok, %{yaml: String.t(), files_left_out: [String.t()]}} | {:error, term()}
 
+  @doc """
+  The release's file as a directory (`ExportImport.ReleaseDirectory`):
+  each path with its bytes, sorted by path. `include_files?` as
+  `c:export_release_yaml/3`.
+  """
+  @callback export_release_files(release :: map(), scope :: term(), include_files? :: boolean()) ::
+              {:ok, %{files: [{String.t(), binary()}], files_left_out: [String.t()]}}
+              | {:error, term()}
+
   @doc "See `c:invalidate_variable_cache/1`."
   def invalidate_variable_cache(tenant_id), do: impl().invalidate_variable_cache(tenant_id)
 
@@ -72,6 +81,10 @@ defmodule Alternera.Pipelines.Hooks do
   @doc "See `c:export_release_yaml/3`."
   def export_release_yaml(release, scope, include_files?),
     do: impl().export_release_yaml(release, scope, include_files?)
+
+  @doc "See `c:export_release_files/3`."
+  def export_release_files(release, scope, include_files?),
+    do: impl().export_release_files(release, scope, include_files?)
 
   @doc """
   `Testing.AssertionSchemas.test_uses/1`: `{name, use}` for each registry

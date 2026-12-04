@@ -303,10 +303,12 @@ defmodule Alternera.Pipelines.ReleaseApi do
 
   @doc """
   The release's file, masked for the caller, which an import lands as a
-  ready release. `include_files: false` leaves out the bytes of the
-  uploaded files its steps pin (WebAssembly modules) and names them by
-  digest in `files_left_out`: an import then needs the tenant to store
-  them already.
+  ready release. `layout: :directory` answers the release as a directory
+  (`ExportImport.ReleaseDirectory`): `files`, each a path, its content and
+  its encoding, in place of `yaml`. `include_files: false` leaves out the
+  bytes of the uploaded files its steps pin (WebAssembly modules) and
+  names them by digest in `files_left_out`: an import then needs the
+  tenant to store them already.
   """
   @spec export(map(), map()) :: result()
   def export(%{id: id} = args, context) do
@@ -314,10 +316,27 @@ defmodule Alternera.Pipelines.ReleaseApi do
     include_files? = Map.get(args, :include_files, true) != false
 
     with {:ok, release} <- Releases.get(context.tenant, id, context.actor),
-         {:ok, %{yaml: yaml, files_left_out: left_out}} <-
-           Hooks.export_release_yaml(release, scope, include_files?) do
-      {:ok, %{id: id, masked: scope != :unmasked, yaml: yaml, files_left_out: left_out}}
+         {:ok, exported} <- export_layout(Map.get(args, :layout), release, scope, include_files?) do
+      {:ok, Map.merge(%{id: id, masked: scope != :unmasked}, exported)}
     end
+  end
+
+  defp export_layout(:directory, release, scope, include_files?) do
+    with {:ok, %{files: files, files_left_out: left_out}} <-
+           Hooks.export_release_files(release, scope, include_files?) do
+      {:ok, %{files: Enum.map(files, &file_view/1), files_left_out: left_out}}
+    end
+  end
+
+  defp export_layout(_file, release, scope, include_files?),
+    do: Hooks.export_release_yaml(release, scope, include_files?)
+
+  # A file of the directory as JSON carries it: text as it is, a step
+  # file's bytes in base64.
+  defp file_view({path, bytes}) do
+    if String.valid?(bytes) and not String.starts_with?(path, "files/"),
+      do: %{path: path, content: bytes, encoding: "utf8"},
+      else: %{path: path, content: Base.encode64(bytes), encoding: "base64"}
   end
 
   @doc """

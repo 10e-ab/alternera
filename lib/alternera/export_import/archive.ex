@@ -372,13 +372,27 @@ defmodule Alternera.ExportImport.Archive do
   # and would only let the limits be checked afterwards.
 
   def extract_archive(zip_binary) when is_binary(zip_binary) do
+    with {:ok, files} <- read_files(zip_binary), do: parse_files(files)
+  end
+
+  @doc """
+  The files of a ZIP, in archive order, each path with its bytes, under
+  the limits `extract_archive/1` reads an archive with: `{:ok, files}` or
+  `{:error, message}` (logged).
+  """
+  @spec read_files(binary()) :: {:ok, [{String.t(), binary()}]} | {:error, String.t()}
+  def read_files(zip_binary) when is_binary(zip_binary) do
     with {:ok, entries} <- list_entries(zip_binary),
          :ok <- check_declared(entries),
          :ok <- check_yaml_entries(entries),
          {:ok, files} <- read_entries(zip_binary, entries) do
-      files |> Enum.reverse() |> parse_entries()
+      {:ok, files |> Enum.reverse() |> Enum.map(fn {name, bytes} -> {to_string(name), bytes} end)}
     end
   end
+
+  @doc "An archive's contents read from the files `read_files/1` gave."
+  @spec parse_files([{String.t(), binary()}]) :: {:ok, map()}
+  def parse_files(files), do: parse_entries(files)
 
   defp list_entries(zip_binary) do
     case :zip.table(zip_binary) do
@@ -423,7 +437,10 @@ defmodule Alternera.ExportImport.Archive do
   defp check_yaml_entries(entries) do
     oversized =
       Enum.find(entries, fn zip_file(name: name) = entry ->
-        yaml_entry?(to_string(name)) and declared_size(entry) > @max_yaml_entry_size
+        name = to_string(name)
+
+        (yaml_entry?(name) or foldered_yaml_entry?(name)) and
+          declared_size(entry) > @max_yaml_entry_size
       end)
 
     case oversized do
@@ -445,6 +462,7 @@ defmodule Alternera.ExportImport.Archive do
   # The entries `classify_and_parse/3` hands to the YAML parser.
   defp yaml_entry?("meta.yaml"), do: true
   defp yaml_entry?("settings.yaml"), do: true
+  defp yaml_entry?("release.yaml"), do: true
 
   defp yaml_entry?(filename) do
     (String.starts_with?(filename, "pipelines/") or String.starts_with?(filename, "tests/") or
@@ -452,6 +470,15 @@ defmodule Alternera.ExportImport.Archive do
        String.starts_with?(filename, "api_definitions/") or
        Enum.any?(TenantResources.groups(), &String.starts_with?(filename, "#{&1}/"))) and
       String.ends_with?(filename, ".yaml")
+  end
+
+  # A release directory zipped with its folder (`release-1.0.0/release.yaml`,
+  # `ReleaseDirectory.read/1`) is parsed below that folder.
+  defp foldered_yaml_entry?(name) do
+    case String.split(name, "/", parts: 2) do
+      [_folder, rest] -> yaml_entry?(rest)
+      [_top] -> false
+    end
   end
 
   defp read_entries(zip_binary, entries) do

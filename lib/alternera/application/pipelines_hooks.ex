@@ -9,6 +9,7 @@ defmodule Alternera.Application.PipelinesHooks do
 
   alias Alternera.Assistant.ContextOverrides
   alias Alternera.ExportImport.Exporter
+  alias Alternera.ExportImport.ReleaseDirectory
   alias Alternera.Testing.VariableSubstitutor
 
   @impl true
@@ -38,13 +39,24 @@ defmodule Alternera.Application.PipelinesHooks do
 
   @impl true
   def export_release_yaml(release, scope, include_files?) do
-    with {:ok, exported} <- Exporter.export_release(release, scope) do
-      {exported, left_out} =
-        if include_files?,
-          do: {exported, []},
-          else: {Map.delete(exported, "files"), Enum.map(exported["files"] || [], & &1["digest"])}
-
+    with {:ok, exported, left_out} <- exported(release, scope, include_files?) do
       {:ok, %{yaml: Exporter.to_yaml(exported), files_left_out: left_out}}
+    end
+  end
+
+  @impl true
+  def export_release_files(release, scope, include_files?) do
+    with {:ok, exported, left_out} <- exported(release, scope, include_files?) do
+      {:ok, %{files: ReleaseDirectory.files(exported), files_left_out: left_out}}
+    end
+  end
+
+  defp exported(release, scope, include_files?) do
+    with {:ok, exported} <- Exporter.export_release(release, scope) do
+      if include_files?,
+        do: {:ok, exported, []},
+        else:
+          {:ok, Map.delete(exported, "files"), Enum.map(exported["files"] || [], & &1["digest"])}
     end
   end
 

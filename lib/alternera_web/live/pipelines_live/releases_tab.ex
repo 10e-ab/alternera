@@ -35,6 +35,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
   alias Alternera.Accounts.Tenant
   alias Alternera.ErrorMessage
   alias Alternera.ExportImport.Exporter
+  alias Alternera.ExportImport.ReleaseDirectory
   alias Alternera.Licensing
   alias Alternera.MaskingAccess
   alias Alternera.Pipelines.ApiDefinitions.ApiVersions
@@ -649,16 +650,38 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
                     </button>
                   </:group>
                 </.actions_menu>
-                <button
-                  type="button"
-                  id={"release-export-#{release.id}"}
-                  phx-click="export"
-                  phx-value-id={release.id}
-                  phx-target={@myself}
-                  class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+                <.actions_menu
+                  id={"release-export-menu-#{release.id}"}
+                  palette_scope={Releases.label(release)}
+                  class="relative inline-block"
+                  trigger_class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+                  fixed
                 >
-                  Export
-                </button>
+                  <:trigger>Export…</:trigger>
+                  <:group>
+                    <button
+                      type="button"
+                      id={"release-export-#{release.id}"}
+                      phx-click="export"
+                      phx-value-id={release.id}
+                      phx-target={@myself}
+                      class="alternera-menu-item"
+                    >
+                      One YAML file
+                    </button>
+                    <button
+                      type="button"
+                      id={"release-export-directory-#{release.id}"}
+                      phx-click="export"
+                      phx-value-id={release.id}
+                      phx-value-layout="directory"
+                      phx-target={@myself}
+                      class="alternera-menu-item"
+                    >
+                      Directory, as a ZIP
+                    </button>
+                  </:group>
+                </.actions_menu>
                 <button
                   :if={status(release, @current_id) == :ready and @can_write}
                   type="button"
@@ -1045,18 +1068,14 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
     end)
   end
 
-  def handle_event("export", %{"id" => id}, socket) do
+  def handle_event("export", %{"id" => id} = params, socket) do
     %{tenant_id: tenant_id, current_user: user} = socket.assigns
     scope = MaskingAccess.scope(user, tenant_id)
 
     with {:ok, release} <- Releases.get(tenant_id, id, user),
-         {:ok, exported} <- Exporter.export_release(release, scope) do
-      {:noreply,
-       push_event(socket, "download", %{
-         filename: "release-#{release.version || release.number}.yaml",
-         content: exported |> Exporter.to_yaml() |> Base.encode64(),
-         content_type: "application/x-yaml"
-       })}
+         {:ok, exported} <- Exporter.export_release(release, scope),
+         {:ok, download} <- download(exported, release, params["layout"]) do
+      {:noreply, push_event(socket, "download", download)}
     else
       {:error, _logged} ->
         {:noreply, notify_error(socket, "The release could not be exported")}
@@ -1564,5 +1583,25 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
     else
       []
     end
+  end
+
+  # A release's file, or its directory (`ReleaseDirectory`) zipped in a
+  # folder named after it, for the Download hook.
+  defp download(exported, release, "directory") do
+    name = "release-#{release.version || release.number}"
+
+    with {:ok, zip} <- exported |> ReleaseDirectory.files() |> ReleaseDirectory.zip(name) do
+      {:ok,
+       %{filename: name <> ".zip", content: Base.encode64(zip), content_type: "application/zip"}}
+    end
+  end
+
+  defp download(exported, release, _file) do
+    {:ok,
+     %{
+       filename: "release-#{release.version || release.number}.yaml",
+       content: exported |> Exporter.to_yaml() |> Base.encode64(),
+       content_type: "application/x-yaml"
+     }}
   end
 end

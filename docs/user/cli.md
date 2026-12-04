@@ -175,6 +175,10 @@ is live in (skipping environments that follow saves, the default one
 last), and `releases rollback VERSION --env NAME` goes back to it there;
 without `--env`, `rollback` goes back in the default one.
 `releases environments` shows what each environment runs, in order.
+`releases export VERSION` writes the release's YAML, and with `--dir DIR`
+the release as a [directory](import-export.md#a-release-as-a-directory),
+the form to keep in git; `import DIR` (or an `import` entry of `apply`
+naming a folder) brings that folder in as a ready release.
 `envs reorder qa staging` puts those first, in that order, and keeps the
 rest after them: the order is the one promotion follows. A
 tenant is deleted only once it is disabled and empty; the answer names

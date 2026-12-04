@@ -7272,6 +7272,60 @@ revisions everything landed at, with `imported_from` naming the source. A failed
 pipeline leaves the rest written and creates no release, since that release
 would hold something other than the file.
 
+*The release directory.* `ExportImport.ReleaseDirectory.files/2` writes the
+same document as a directory, the form git carries between machines
+(environments, step 5): `release.yaml` (the header, with `source`),
+`pipelines/<name>.yaml` one per pipeline without its own
+`format_version` and `resource_type`, `schemas/<name>.yaml`,
+`api_definitions/<name>.yaml`, and `files/<plugin>/<digest>` as raw
+bytes. A file name is the document's name with every run of characters
+outside `[A-Za-z0-9._-]` made `-`; two names that come out the same,
+case ignored, take `-2`, `-3`, … in name order. It leaves out what
+differs between two exports of one release or between machines:
+`exported_at`, `number`, the `value` of each `requires` variable (the
+exporting tenant's, read at export) and the database ids. A pipeline
+loses `id`; a
+step's configuration or a trigger that carries `pipeline_name` or
+`proxy_user_name` loses the `pipeline_id` or `proxy_user_id` beside it;
+an access block's proxy users with a name in `access_proxy_user_names`
+move to `access_proxy_users_by_name`, sorted, and the ones without stay
+in `access_proxy_users`. A frozen test's stub `pipeline_id` and
+staleness key naming one of the release's pipelines become that
+pipeline's `name_id/2`, the id the importer reads it under; the test's
+own pipeline is `owner` already, and an id outside the release stays.
+`source` is `installation`
+(`ReleaseDirectory.installation/0`: the `:installation_name` config,
+`INSTALLATION_NAME`, else the host name) and `release` (the version),
+with `environment` and `promoted_by` when the caller passes them.
+`ReleaseDirectory.read/1` turns the files back into the single
+document: every name gets the id `name_id/2` makes, a UUID in the
+version 5 layout from the SHA-256 of `alternera-release:<kind>:<name>`,
+which no record has, so the importer matches pipelines and proxy users
+by name as for a file from another tenant, and a Call between two
+pipelines of the directory still finds its callee through the importer's
+id map. A file under `pipelines/`, `schemas/`, `api_definitions/` or
+`files/` that is not `<folder>/<name>.yaml` or `files/<plugin>/<digest>`
+is refused by name, and so is one of those folders beside the top folder
+that holds `release.yaml` rather than in it; a path with a segment that
+starts with a dot (`.DS_Store`, `.git`) or under `__MACOSX/` is never
+read, and any other file (a README) is ignored, logged. The importer reads a ZIP whose root, or single top folder, holds
+`release.yaml` this way (`Archive.read_files/1`, then
+`ReleaseDirectory.release?/1`) and lands it as a ready release with
+`source` in `imported_from`; any other ZIP is an archive
+(`Archive.parse_files/1`). The 1 MB limit on a YAML entry
+(`Archive.read_files/1`) applies below a single top folder too, so a
+zipped directory's pipeline files keep it. `ReleaseApi.export/2` answers `files` (path,
+content, encoding `utf8` or `base64` for a step file) for
+`layout: :directory`, the Releases tab's **Export… → Directory, as a
+ZIP** zips them under a folder named after the release
+(`ReleaseDirectory.zip/2`), and the CLI's `releases export --dir` writes
+them, replacing only `release.yaml` and the four folders; it refuses a
+directory that holds one of those folders but no `release.yaml`, and any
+path the install sends that is not `release.yaml` or a path inside one of
+the four folders, with no empty, `.` or `..` segment. The CLI's
+`import DIR` zips plain files only (dot files and folders left out) and
+refuses a link inside DIR; DIR itself may be a link.
+
 *The variable manifest.* `Pipelines.VariableManifest.of/1` lists what a set
 of pipelines needs of the tenant's variables: each `{{NAME}}` and
 `{{secret.NAME}}` its texts reference, read as the save checks read them

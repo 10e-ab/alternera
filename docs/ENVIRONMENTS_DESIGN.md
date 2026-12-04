@@ -7,8 +7,8 @@ Design note, 2026-11-29. Status: agreed in discussion; steps 1 and 2 built
 4c (promotion, the overview, the list's columns and the header picker)
 built (41d950704, d1fe42729), 4d (stores, caches and gates per
 environment) built (24dafff03, 87a22ea5c), 4e (triggers per environment)
-built (4fc872e30), 4f (compiled sets per environment) built and
-uncommitted, 5 not started. Read against `main` at 481577e2b.
+built (4fc872e30), 4f (compiled sets per environment)
+built (7f3496060), 5a (the release directory) built and uncommitted. Read against `main` at 481577e2b.
 
 ## The problem
 
@@ -337,8 +337,38 @@ Each step is usable on its own.
      (`EnvironmentCompiles.recover/1`). The Releases tab's environment strip says "Compiled
      vN, shared with …", "Compiling…" or "Not compiled". Trigger runs and
      environments that follow saves stay interpreted.
-5. **Git transport.** The file format, provenance, writing on promote,
-   polling and import as ready, drift, writing back.
+5. **Git transport**, in five parts:
+   - **5a, the file format.** A release as a directory
+     (`ExportImport.ReleaseDirectory`): `release.yaml`, a file per
+     pipeline, schemas, API definitions and step files apart, sorted
+     keys, no `exported_at`, `number` or database ids (a pipeline and a
+     proxy user go by name; `read/1` gives each name a UUID no record
+     has, so the importer matches by name), so the same release always
+     gives the same bytes. `source` records the installation
+     (`INSTALLATION_NAME`, else the host name), the release and, from
+     5c, the environment and who promoted it; the import keeps it in
+     `imported_from`. A ZIP holding `release.yaml` imports as a ready
+     release; the API and MCP export take `layout: directory`, the
+     Releases tab exports a ZIP, the CLI `releases export --dir` and
+     `import DIR`. No git yet.
+   - **5b.** Each environment's `git_branch`, `location` and
+     `activate_on_arrival`; a git connection per tenant (repository, a
+     Vault-encrypted credential, poll interval, 60 s by default);
+     `git` and `openssh-client` in the runtime image.
+   - **5c.** Writing on promote: an activation writes the release to
+     the next environment's branch (an Oban job), recorded on the
+     activation as the compile is.
+   - **5d.** Polling and import as ready on the machine that runs the
+     environment, activation on arrival when set; a commit the machine
+     wrote itself is skipped. An import refuses only for the default
+     environment without release control.
+   - **5e.** Drift ("edited on Prod"), writing back from Prod, and the
+     remote environment's column from its branch.
+   Decided: shell out to `git`; one connection per tenant; push to the
+   branch, the gate being Prod's activation by hand; recorded values
+   masked by default, frozen tests optionally left out; `promoted_by`
+   a display name, never an email address; an import over Prod's edits
+   lands as ready and names them.
 
 The internals guide and the user guide (`variables-and-auth-profiles.md`,
 `pipelines.md`, `reverse-proxy.md`) change with each step.
@@ -349,11 +379,8 @@ The internals guide and the user guide (`variables-and-auth-profiles.md`,
   in ("mock the payment provider in Dev and QA, never in Prod"), with
   variables taken from the request? That changes what `Test.environment_id`
   means today.
-- **Git credentials and hosts.** One credential per machine, read-only where
-  the environment only follows. Polling interval, and whether a webhook
-  speeds it up.
-- **Recorded values in git.** Masked by default, or frozen tests left out
-  entirely?
+- **A webhook for git.** Polling every interval (5b) may be slow for some;
+  whether a push hook from the git host speeds it up.
 - **Per-environment promote rights.** Developers promote everywhere for now;
   a "may promote here" setting on the membership waits for a customer to ask.
 - **Option b later.** What has to hold for git to become the source of

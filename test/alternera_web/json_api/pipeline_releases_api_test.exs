@@ -136,6 +136,17 @@ defmodule AlterneraWeb.JsonApi.PipelineReleasesApiTest do
 
       assert yaml =~ "resource_type: pipeline_release"
 
+      assert %{"files" => files} =
+               admin.()
+               |> get("#{base(ctx)}/#{id}/export?layout=directory")
+               |> json_response(200)
+
+      assert %{"path" => "release.yaml", "encoding" => "utf8", "content" => header} =
+               List.last(files)
+
+      assert header =~ "resource_type: pipeline_release"
+      assert Enum.any?(files, &String.starts_with?(&1["path"], "pipelines/"))
+
       assert %{"state" => "active"} =
                admin.() |> post("#{base(ctx)}/#{id}/activate", body(%{})) |> json_response(201)
 

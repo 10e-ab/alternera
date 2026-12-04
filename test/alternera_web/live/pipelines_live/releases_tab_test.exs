@@ -122,6 +122,13 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
     assert filename == "release-#{ready.version}.yaml"
     assert Base.decode64!(content) =~ "pipeline_release"
 
+    view |> element("#release-export-directory-#{ready.id}") |> render_click()
+    assert_push_event(view, "download", %{filename: zip_name, content: zip})
+    assert zip_name == "release-#{ready.version}.zip"
+    {:ok, entries} = :zip.list_dir(Base.decode64!(zip))
+    names = for {:zip_file, name, _, _, _, _} <- entries, do: to_string(name)
+    assert "release-#{ready.version}/release.yaml" in names
+
     view |> element("#release-delete-#{ready.id}") |> render_click()
     refute has_element?(view, "#release-#{ready.id}")
   end
