@@ -131,6 +131,9 @@ defmodule Alternera.PluginWasmFramework.Runtime.Port do
       host: host,
       deadline: now() + limits.timeout_ms,
       tenant: Map.get(limits, :tenant),
+      # A guest of a called pipeline takes its first slot as a resuming one
+      # (`Slots.acquire_first/5`).
+      nested?: Map.get(limits, :nested, false),
       slot: nil,
       # The guest's running time so far: a slot is held exactly while it
       # runs (`stopped_running/1`), never during a host call.
@@ -215,7 +218,7 @@ defmodule Alternera.PluginWasmFramework.Runtime.Port do
   end
 
   defp with_slot(call, port, os_pid) do
-    case Slots.acquire(self(), call.tenant, call.deadline) do
+    case Slots.acquire_first(self(), call.tenant, call.deadline, call.nested?) do
       {:ok, slot} ->
         {result, stats, call} = run(started_running(call, slot), port, os_pid, :first)
         call = stopped_running(call)
@@ -327,7 +330,7 @@ defmodule Alternera.PluginWasmFramework.Runtime.Port do
 
     case Pool.reclaim(call.lender, port, call.depth, call.deadline) do
       :ok ->
-        case Slots.acquire(self(), call.tenant, call.deadline) do
+        case Slots.resume(self(), call.tenant, call.deadline) do
           {:ok, slot} ->
             answer(
               started_running(call, slot),

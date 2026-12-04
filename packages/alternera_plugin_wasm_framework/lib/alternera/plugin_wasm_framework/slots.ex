@@ -14,13 +14,17 @@ defmodule Alternera.PluginWasmFramework.Slots do
   back when the owner exits, so a killed process cannot leak one. The
   caller gives it back while the guest waits on a host call (the guest is
   off the processor then, and a `pipeline.call` into another language step
-  needs a slot of its own) and takes one again before the guest resumes. A
+  needs a slot of its own) and takes one again before the guest resumes
+  (`resume/4`), ahead of its tenant's guests not yet started; a guest of
+  a called pipeline takes its first slot that way too
+  (`acquire_first/5`). A
   call that cannot get one before its deadline is a time-out: waiting
   counts against its time.
 
   The slots are shared fairly between tenants: when one frees, it goes to
   the waiting request whose tenant holds the fewest slots, and among
-  equals to the one that waited longest. A lone tenant uses every slot;
+  equals to a resuming guest before a new one, then to the one that
+  waited longest. A lone tenant uses every slot;
   a second one gets the next slot to free, so one tenant's slow modules
   cannot queue every other tenant's steps. No slot is taken back. A call
   that names no tenant (a check on save or upload) counts under `nil`,
@@ -64,9 +68,39 @@ defmodule Alternera.PluginWasmFramework.Slots do
   none came in time.
   """
   @spec acquire(pid(), term(), integer(), GenServer.server()) :: {:ok, reference()} | :busy
-  def acquire(owner, tenant, deadline, server \\ __MODULE__) do
+  def acquire(owner, tenant, deadline, server \\ __MODULE__),
+    do: wait_for_slot(owner, tenant, deadline, :start, server)
+
+  @doc """
+  Takes a slot back for a guest that gave its own up for a host call, as
+  `acquire/4` does, ahead of the tenant's guests not yet started: a guest
+  half way through holds its store and the request's memory, and under a
+  burst it would otherwise wait behind every request that came after it
+  at each host call, while those start and hold stores of their own.
+  """
+  @spec resume(pid(), term(), integer(), GenServer.server()) :: {:ok, reference()} | :busy
+  def resume(owner, tenant, deadline, server \\ __MODULE__),
+    do: wait_for_slot(owner, tenant, deadline, :resume, server)
+
+  @doc """
+  Takes the first slot of a guest: with `resume/4` when it runs in a
+  called pipeline (`nested?`, the step's `call_depth` above 0), since the
+  request that called it is half way through and its caller waits on it;
+  else with `acquire/4`.
+  """
+  @spec acquire_first(pid(), term(), integer(), boolean(), GenServer.server()) ::
+          {:ok, reference()} | :busy
+  def acquire_first(owner, tenant, deadline, nested?, server \\ __MODULE__)
+
+  def acquire_first(owner, tenant, deadline, true, server),
+    do: resume(owner, tenant, deadline, server)
+
+  def acquire_first(owner, tenant, deadline, false, server),
+    do: acquire(owner, tenant, deadline, server)
+
+  defp wait_for_slot(owner, tenant, deadline, kind, server) do
     slot = make_ref()
-    GenServer.cast(server, {:acquire, slot, owner, tenant, self()})
+    GenServer.cast(server, {:acquire, slot, owner, tenant, self(), kind})
 
     receive do
       {^slot, :granted} -> {:ok, slot}
@@ -134,7 +168,8 @@ defmodule Alternera.PluginWasmFramework.Slots do
     # `owners` and `slots` map each request's owner monitor and slot to
     # the other; `held` is the slots granted, each with its tenant, and
     # `holding` how many each tenant holds. `waiting` keeps each tenant's
-    # waiting requests in a tree by arrival number (`seq`), and `pending`
+    # waiting requests in a tree by `{0, seq}` for a resuming guest and
+    # `{1, seq}` for a new one (`seq` the arrival number), and `pending`
     # each waiting slot's tenant and number, so a grant looks at one
     # request per tenant and a withdrawal finds its own at once.
     {:ok,
@@ -153,10 +188,11 @@ defmodule Alternera.PluginWasmFramework.Slots do
   end
 
   @impl GenServer
-  def handle_cast({:acquire, slot, owner, tenant, reply_to}, state) do
+  def handle_cast({:acquire, slot, owner, tenant, reply_to, kind}, state) do
     state = follow_limit(state)
     monitor = Process.monitor(owner)
-    seq = state.seq
+    # A resuming guest sorts before every guest not yet started.
+    seq = {if(kind == :resume, do: 0, else: 1), state.seq}
     queue = Map.get(state.waiting, tenant, :gb_trees.empty())
 
     state = %{
@@ -165,7 +201,7 @@ defmodule Alternera.PluginWasmFramework.Slots do
         slots: Map.put(state.slots, slot, monitor),
         waiting: Map.put(state.waiting, tenant, :gb_trees.insert(seq, {slot, reply_to}, queue)),
         pending: Map.put(state.pending, slot, {tenant, seq}),
-        seq: seq + 1
+        seq: state.seq + 1
     }
 
     {:noreply, grant(state)}
