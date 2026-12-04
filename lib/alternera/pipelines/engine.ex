@@ -724,15 +724,19 @@ defmodule Alternera.Pipelines.Engine do
   # take it over (`fill_pipelines/2`).
   @store_lock_ms 5_000
   # How long a request that missed waits for another's build before it
-  # builds a list of its own, and how often it looks.
+  # builds a list of its own, and how often it looks. The wait is also how
+  # long a read may take while there is something to answer with
+  # (`read_pipelines/1`): `fill_wait_ms/0`, or the app env
+  # `:pipelines_fill_wait_ms`, which only a test sets so that it need not
+  # wait out the two seconds.
   @fill_wait_ms 2_000
   @fill_poll_ms 2
   # After a read of the tenant's pipelines failed, how long a request that
   # misses takes the list last served without reading again (`{tenant_id,
-  # :pipelines_unread}`), and how long a read may take while there is
-  # something to answer with (`read_pipelines/1`).
+  # :pipelines_unread}`).
   @unread_retry_ms 5_000
-  @fallback_read_ms @fill_wait_ms
+
+  defp fill_wait_ms, do: Application.get_env(:alternera, :pipelines_fill_wait_ms, @fill_wait_ms)
 
   # Get pipelines directly from ETS cache without GenServer
   # Returns {pipelines, cache_hit?}
@@ -748,7 +752,7 @@ defmodule Alternera.Pipelines.Engine do
             {pipelines, false}
 
           :read ->
-            {fill_pipelines(tenant_id, System.monotonic_time(:millisecond) + @fill_wait_ms),
+            {fill_pipelines(tenant_id, System.monotonic_time(:millisecond) + fill_wait_ms()),
              false}
         end
     end
@@ -868,7 +872,7 @@ defmodule Alternera.Pipelines.Engine do
 
           (served = served_list(tenant_id)) != :none ->
             Logger.warning(
-              "Pipelines of tenant #{tenant_id} still building after #{@fill_wait_ms}ms: " <>
+              "Pipelines of tenant #{tenant_id} still building after #{fill_wait_ms()}ms: " <>
                 "serving the list last served"
             )
 
@@ -920,7 +924,7 @@ defmodule Alternera.Pipelines.Engine do
   end
 
   # A read with something to answer with besides (a list served before, or
-  # a read that just failed and will refuse) gets `@fallback_read_ms`, the
+  # a read that just failed and will refuse) gets `fill_wait_ms/0`, the
   # time a request waits for another's build: past it the database is
   # taken for away, the read is given up and the list last served answers.
   # With neither, the request has nothing else to run on and waits for the
@@ -929,7 +933,7 @@ defmodule Alternera.Pipelines.Engine do
     result =
       if served_list(tenant_id) == :none and not unread_marked?(tenant_id),
         do: read_now(tenant_id),
-        else: read_within(tenant_id, @fallback_read_ms)
+        else: read_within(tenant_id, fill_wait_ms())
 
     mark_read(tenant_id, result)
     result

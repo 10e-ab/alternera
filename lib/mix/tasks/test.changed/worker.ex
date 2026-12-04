@@ -3,7 +3,7 @@ defmodule Mix.Tasks.Test.Changed.Worker do
   # One partition of a `mix test.changed` run split by
   # `Mix.Tasks.Test.Changed.Partitions`: runs `mix test` on the files listed
   # in FILES_FILE under the reference tracer and writes what each file
-  # referenced to RECORD_FILE, for the parent to merge into the store.
+  # referenced, and how long each took, to RECORD_FILE, for the parent to merge into the store.
   #
   #     mix test.changed.worker FILES_FILE RECORD_FILE [mix test args...]
 
@@ -16,7 +16,7 @@ defmodule Mix.Tasks.Test.Changed.Worker do
   @impl Mix.Task
   def run([files_file, record_file | passthrough]) do
     files = files_file |> File.read!() |> String.split("\n", trim: true)
-    recorded = Changed.record_run(files, passthrough)
-    File.write!(record_file, :erlang.term_to_binary(recorded))
+    # {references, times}
+    File.write!(record_file, :erlang.term_to_binary(Changed.record_run(files, passthrough)))
   end
 end

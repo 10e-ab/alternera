@@ -585,6 +585,19 @@ defmodule Alternera.Pipelines.TriggersTest do
   end
 
   describe "a runner" do
+    # A runner writes what its runs did every 2 000 ms: more often here, so
+    # a test waits on the runs it needs (`counted/3`), not on a write.
+    setup do
+      previous = Application.get_env(:alternera, :trigger_state_flush_every_ms)
+      Application.put_env(:alternera, :trigger_state_flush_every_ms, 100)
+
+      on_exit(fn ->
+        if previous,
+          do: Application.put_env(:alternera, :trigger_state_flush_every_ms, previous),
+          else: Application.delete_env(:alternera, :trigger_state_flush_every_ms)
+      end)
+    end
+
     test "keeps a continuous consumer running and writes what it did", ctx do
       trigger =
         trigger!(ctx, callee(ctx, [return_step("")]), %{
@@ -594,7 +607,7 @@ defmodule Alternera.Pipelines.TriggersTest do
         })
 
       {:ok, pid} = Runner.start_link({trigger, 1})
-      Process.sleep(2_600)
+      wait_until(fn -> counted(trigger, pid, :empty) >= 2 end, 500)
       Runner.stop(pid)
 
       ref = Process.monitor(pid)
@@ -626,12 +639,18 @@ defmodule Alternera.Pipelines.TriggersTest do
           record_runs: false
         })
 
+      started_at = System.monotonic_time(:millisecond)
       {:ok, pid} = Runner.start_link({trigger, 1})
-      Process.sleep(2_600)
+      wait_until(fn -> counted(trigger, pid, :empty) >= 2 end, 500)
+      elapsed = System.monotonic_time(:millisecond) - started_at
       Runner.stop(pid)
 
       ref = Process.monitor(pid)
       assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 10_000
+
+      # The second run started a second after the first did, at the
+      # earliest; back to back, both would have ended within milliseconds.
+      assert elapsed >= 990
 
       state =
         Ash.get!(
@@ -664,7 +683,7 @@ defmodule Alternera.Pipelines.TriggersTest do
         })
 
       {:ok, pid} = Runner.start_link({trigger, 1})
-      Process.sleep(3_600)
+      wait_until(fn -> counted(trigger, pid, :failed) >= 3 end, 500)
       Runner.stop(pid)
 
       ref = Process.monitor(pid)
@@ -686,7 +705,7 @@ defmodule Alternera.Pipelines.TriggersTest do
 
       # A new runner counts on from the stored failures.
       {:ok, again} = Runner.start_link({trigger, 1})
-      Process.sleep(1_300)
+      wait_until(fn -> counted(trigger, again, :failed) > state.failed end, 500)
       Runner.stop(again)
       ref = Process.monitor(again)
       assert_receive {:DOWN, ^ref, :process, ^again, :normal}, 10_000
@@ -712,7 +731,7 @@ defmodule Alternera.Pipelines.TriggersTest do
         trigger!(ctx, callee(ctx, [return_step("")]), %{interval_ms: 60_000, record_runs: false})
 
       {:ok, pid} = Runner.start_link({trigger, 1})
-      Process.sleep(500)
+      wait_until(fn -> counted(trigger, pid, :started) == 1 end)
 
       for n <- 1..3 do
         Runner.update(pid, %{trigger | name: "renamed-#{n}"}, 1)
@@ -881,6 +900,19 @@ defmodule Alternera.Pipelines.TriggersTest do
           "WHERE trigger_id = $1",
         [Ecto.UUID.dump!(trigger_id)]
       )
+
+  # What the runner's runs did, written and held for its next write. The
+  # written count is read first: a write between the two reads then
+  # undercounts, never counts a run twice.
+  defp counted(trigger, pid, key) do
+    written =
+      case Ash.get(TriggerState, trigger.id, authorize?: false) do
+        {:ok, state} -> Map.fetch!(state, key)
+        {:error, _not_written_yet} -> 0
+      end
+
+    written + Map.fetch!(:sys.get_state(pid).pending, key)
+  end
 
   defp wait_until(check, attempts \\ 200) do
     cond do

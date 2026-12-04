@@ -74,6 +74,7 @@ defmodule Mix.Tasks.Test.Changed do
   alias Mix.Tasks.Test.Changed.Partitions
   alias Mix.Tasks.Test.Changed.Refs
   alias Mix.Tasks.Test.Changed.Routes
+  alias Mix.Tasks.Test.Changed.Timings
 
   @router AlterneraWeb.Router
 
@@ -172,15 +173,17 @@ defmodule Mix.Tasks.Test.Changed do
   end
 
   defp run(selected, passthrough, digests, parallel) do
-    {recorded, failed} =
+    {{recorded, times}, failed} =
       case Partitions.count(selected, parallel) do
         1 ->
           {record_run(selected, passthrough), []}
 
         n ->
-          {recorded, failed, dir} = Partitions.run(selected, n, passthrough)
+          {recorded, failed, dir} = Partitions.run(selected, n, passthrough, Timings.read())
           {recorded, Enum.map(failed, &{&1, dir})}
       end
+
+    Timings.merge(times)
 
     # A failing partition's references are as complete as a passing one's.
     Refs.merge(
@@ -200,20 +203,30 @@ defmodule Mix.Tasks.Test.Changed do
 
   @doc """
   Runs `files` through the `test` alias (database setup, then `mix test`)
-  under the tracer and returns what each file referenced, so the next run knows it. A run that raises (a test file
-  that does not compile) records nothing: its references are partial.
+  under the tracer and returns what each file referenced, so the next run
+  knows it, and how long each took (`Mix.Tasks.Test.Changed.Timings`;
+  none when `passthrough` filters the run). A run that raises (a test
+  file that does not compile) records nothing: its references are
+  partial.
   """
-  @spec record_run([Path.t()], [String.t()]) :: %{Path.t() => [module()]}
+  @spec record_run([Path.t()], [String.t()]) :: {%{Path.t() => [module()]}, Timings.t()}
   def record_run(files, passthrough) do
+    timed? = passthrough == []
+    if timed?, do: Timings.install()
     session = Refs.start_tracing()
 
     try do
       Mix.Task.run("test", files ++ passthrough)
-      Refs.stop_tracing(session)
+      recorded = Refs.stop_tracing(session)
+      times = Timings.take()
+      {recorded, if(timed?, do: times, else: %{})}
     catch
       kind, reason ->
         Refs.stop_tracing(session)
+        Timings.take()
         :erlang.raise(kind, reason, __STACKTRACE__)
+    after
+      if timed?, do: Timings.uninstall()
     end
   end
 

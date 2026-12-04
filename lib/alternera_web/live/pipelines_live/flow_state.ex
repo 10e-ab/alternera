@@ -853,15 +853,17 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   # (`client_id`) the flow's step edits are applied as, whether the draft
   # has unsaved changes (`dirty?`), and its document in the stored shape.
   # Nil when nobody, or somebody else, has it open; `:busy` when the
-  # session does not answer within @draft_read_ms: the flow (a page
+  # session does not answer within `draft_read_ms/0`: the flow (a page
   # mounting, the Workbench) draws the saved pipeline rather than wait on a
-  # busy one, and asks it nothing more (`unseen_draft?/2`).
-  @draft_read_ms 1_000
+  # busy one, and asks it nothing more (`unseen_draft?/2`). 1 s; read at
+  # runtime from `:flow_draft_read_ms` so a test of a busy session can wait
+  # less.
+  defp draft_read_ms, do: Application.get_env(:alternera, :flow_draft_read_ms, 1_000)
 
   # The clients this process joined the draft as (`Session.clients_of_process/3`);
   # none when the session does not answer in time (logged).
   defp own_clients(session) do
-    Session.clients_of_process(session, self(), @draft_read_ms)
+    Session.clients_of_process(session, self(), draft_read_ms())
   catch
     :exit, reason ->
       Logger.warning(
@@ -875,8 +877,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
     key = Sessions.key(pipeline.tenant_id, :pipeline, to_string(pipeline.id))
 
     with pid when is_pid(pid) <- Sessions.lookup(key),
-         client_id when is_binary(client_id) <- Session.client_of(pid, user, @draft_read_ms) do
-      snapshot = Session.snapshot(pid, @draft_read_ms)
+         client_id when is_binary(client_id) <- Session.client_of(pid, user, draft_read_ms()) do
+      snapshot = Session.snapshot(pid, draft_read_ms())
 
       %{
         session: pid,
@@ -940,7 +942,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   defp unseen_draft?(nil, pipeline) do
     case Sessions.lookup(draft_key(pipeline)) do
       nil -> false
-      pid -> pid |> Session.snapshot(@draft_read_ms) |> unsaved?()
+      pid -> pid |> Session.snapshot(draft_read_ms()) |> unsaved?()
     end
   catch
     :exit, reason ->
@@ -1260,7 +1262,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   end
 
   defp draft_document(session) do
-    {:ok, Session.snapshot(session, @draft_read_ms).document}
+    {:ok, Session.snapshot(session, draft_read_ms()).document}
   catch
     :exit, reason ->
       Logger.warning("Pipeline flow: the draft could not be read: #{inspect(reason)}")
@@ -3108,7 +3110,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   """
   @spec follow_presence(t()) :: t()
   def follow_presence(%{draft: %{session: session} = draft} = state) do
-    snapshot = Session.snapshot(session, @draft_read_ms)
+    snapshot = Session.snapshot(session, draft_read_ms())
 
     draft =
       draft

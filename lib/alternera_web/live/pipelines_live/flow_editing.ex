@@ -75,7 +75,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
   alias AlterneraWeb.PipelinesLive.OnErrorRaises
   alias AlterneraWeb.PipelinesLive.RenameWizard
 
-  @call_ms 5_000
+  # How long a call to the draft's session waits: 5 s, read at runtime from
+  # `:flow_draft_call_ms` so a test of a busy session can wait less.
+  defp call_ms, do: Application.get_env(:alternera, :flow_draft_call_ms, 5_000)
 
   @doc "Whether the flow offers Edit: a pipeline the user may write, as it is now."
   @spec can_edit?(FlowState.t()) :: boolean()
@@ -288,7 +290,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
     end
   end
 
-  defp document(%{draft: %{session: pid}}), do: Session.snapshot(pid, @call_ms).document
+  defp document(%{draft: %{session: pid}}), do: Session.snapshot(pid, call_ms()).document
 
   # The operations with what keeps every opener and its Close paired
   # (`ExchangePairs`): an add brings its Close, a removal takes its other
@@ -2044,7 +2046,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
       own && Session.held_by?(pid, own, user) ->
         {:ok, own, own}
 
-      editor = Session.client_of(pid, user, @call_ms) ->
+      editor = Session.client_of(pid, user, call_ms()) ->
         {:ok, editor, nil}
 
       true ->

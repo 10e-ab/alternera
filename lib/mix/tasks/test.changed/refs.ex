@@ -47,11 +47,26 @@ defmodule Mix.Tasks.Test.Changed.Refs do
   Where the store lives: in the git common directory, shared by every
   worktree, or next to Mix's own manifests outside a git repository.
   """
-  def path do
+  def path, do: shared_path(@shared_store, @store)
+
+  @doc false
+  # `name` under the git common directory, or `fallback` next to Mix's
+  # manifests outside a git repository.
+  def shared_path(name, fallback) do
     case System.cmd("git", ["rev-parse", "--git-common-dir"], stderr_to_stdout: true) do
-      {dir, 0} -> Path.expand(Path.join(String.trim(dir), @shared_store))
-      {_out, _status} -> legacy_path()
+      {dir, 0} -> Path.expand(Path.join(String.trim(dir), name))
+      {_out, _status} -> Path.join(Mix.Project.manifest_path(), fallback)
     end
+  end
+
+  @doc false
+  # Writes `term` to `path` through a temporary file and a rename, so a
+  # reader never sees half a file.
+  def write_atomically!(path, term) do
+    tmp = "#{path}.#{System.os_time()}.#{:erlang.phash2(self())}.tmp"
+    File.mkdir_p!(Path.dirname(path))
+    File.write!(tmp, :erlang.term_to_binary(term, [:compressed]))
+    File.rename!(tmp, path)
   end
 
   # Where the store lived before it moved to the git common directory; a
@@ -128,11 +143,7 @@ defmodule Mix.Tasks.Test.Changed.Refs do
       )
       |> prune()
 
-    tmp = "#{path}.#{System.os_time()}.#{:erlang.phash2(self())}.tmp"
-
-    File.mkdir_p!(Path.dirname(path))
-    File.write!(tmp, :erlang.term_to_binary({@vsn, store}, [:compressed]))
-    File.rename!(tmp, path)
+    write_atomically!(path, {@vsn, store})
   end
 
   # Keeps the newest versions of each path; an edited test file adds one

@@ -43,8 +43,7 @@ defmodule Alternera.Pipelines.StoreSynchronizedNodesTest do
         else: Application.delete_env(:alternera, :features)
     end)
 
-    a = start_peer()
-    b = start_peer()
+    [a, b] = start_peers(2)
     nodes = [node(), a, b]
     Enum.each(nodes, &await_members(&1, nodes))
     %{tenant: Ecto.UUID.generate(), nodes: nodes, a: a, b: b}
@@ -256,28 +255,45 @@ defmodule Alternera.Pipelines.StoreSynchronizedNodesTest do
     if page.next, do: list_all(tenant, page.next, acc), else: acc
   end
 
-  defp start_peer do
-    {:ok, peer, node} =
-      :peer.start_link(%{
-        name: :peer.random_name(),
-        host: ~c"127.0.0.1",
-        longnames: true,
-        connection: :standard_io,
-        args: Enum.flat_map(:code.get_path(), &[~c"-pa", &1])
-      })
+  # The peers start and boot at once, each in a task (a quarter of a second
+  # apiece one after the other). A task starts its peer unlinked, since a
+  # peer linked to the task would stop when the task ends; the test process
+  # links to it instead, as `:peer.start_link/1` would have.
+  defp start_peers(count) do
+    test_node = node()
 
-    on_exit(fn ->
-      try do
-        :peer.stop(peer)
-      catch
-        :exit, _ -> :ok
-      end
+    1..count
+    |> Enum.map(fn _ ->
+      Task.async(fn ->
+        {:ok, peer, node} =
+          :peer.start(%{
+            name: :peer.random_name(),
+            host: ~c"127.0.0.1",
+            longnames: true,
+            connection: :standard_io,
+            args: Enum.flat_map(:code.get_path(), &[~c"-pa", &1])
+          })
+
+        Node.connect(node)
+        :ok = :erpc.call(node, StoreRingPeer, :boot, [test_node])
+        {peer, node}
+      end)
     end)
+    |> Task.await_many(30_000)
+    |> Enum.map(fn {peer, node} ->
+      Process.link(peer)
 
-    Node.connect(node)
-    :ok = :erpc.call(node, StoreRingPeer, :boot, [node()])
-    Process.put({:peer, node}, peer)
-    node
+      on_exit(fn ->
+        try do
+          :peer.stop(peer)
+        catch
+          :exit, _ -> :ok
+        end
+      end)
+
+      Process.put({:peer, node}, peer)
+      node
+    end)
   end
 
   defp await_members(n, expected, attempts \\ 200) do

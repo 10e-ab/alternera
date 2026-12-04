@@ -398,6 +398,7 @@ defmodule Alternera.Assistant.TurnTest do
       assert path == Claude.mcp_config_path(input)
 
       log = Path.join(dir, "argv.log")
+      hold = FakeAgent.hold()
 
       spec = Claude.spec(input)
 
@@ -407,7 +408,7 @@ defmodule Alternera.Assistant.TurnTest do
             spec.env ++
               FakeAgent.fixture_env("simple_text",
                 delay_ms: 0,
-                sleep_before_result: 1,
+                hold: hold,
                 argv_log: log
               )
       }
@@ -421,6 +422,7 @@ defmodule Alternera.Assistant.TurnTest do
       assert Bitwise.band(File.stat!(Path.dirname(path)).mode, 0o777) == 0o700
       assert File.read!(path) =~ "alternera_secret_key"
 
+      FakeAgent.release(hold)
       {_events, {:done, _}} = collect(turn)
       ref = Process.monitor(turn)
       assert_receive {:DOWN, ^ref, :process, ^turn, _}, 5_000

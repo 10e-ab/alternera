@@ -37,9 +37,32 @@ defmodule Mix.Tasks.Test.Changed.PartitionsTest do
 
     serial_counts = Enum.map(groups, fn g -> Enum.count(g, &(&1 in serial)) end)
     assert Enum.max(serial_counts) - Enum.min(serial_counts) <= 1
+  end
 
-    sizes = Enum.map(groups, &length/1)
-    assert Enum.max(sizes) - Enum.min(sizes) <= 1
+  test "files are dealt by time, so two slow serial files land apart", %{tmp_dir: dir} do
+    [slow1, slow2 | rest] = write_tests(dir, :serial, 10)
+    times = Map.new(rest, &{&1, 1_000}) |> Map.merge(%{slow1 => 20_000, slow2 => 20_000})
+
+    groups = Partitions.split([slow1, slow2 | rest], 2, times)
+
+    assert Enum.find_index(groups, &(slow1 in &1)) != Enum.find_index(groups, &(slow2 in &1))
+    assert Enum.map(groups, &length/1) == [5, 5]
+  end
+
+  test "an async file costs a sixth of its time; an unknown file the median", %{tmp_dir: dir} do
+    [serial] = write_tests(dir, :serial, 1)
+    asyncs = write_tests(dir, :async, 6)
+
+    # 6 x 6000 ms async = 6000 ms of partition time, as much as the serial file.
+    groups = Partitions.split([serial | asyncs], 2, Map.new([serial | asyncs], &{&1, 6_000}))
+    assert Enum.sort(Enum.map(groups, &length/1)) == [1, 6]
+
+    # No time for `unknown`: it costs the median of the other serial files.
+    [a, b, c, unknown] = write_tests(Path.join(dir, "u") |> tap(&File.mkdir_p!/1), :serial, 4)
+    groups = Partitions.split([a, b, c, unknown], 2, %{a => 4_000, b => 1_000, c => 1_000})
+    # unknown costs 1000 ms, so b, c and it together still fit beside a.
+    assert Enum.sort(Enum.map(groups, &Enum.sort/1)) ==
+             Enum.sort([[a], Enum.sort([b, c, unknown])])
   end
 
   test "a selection splits only from 20 serial files, and never with --parallel 1",

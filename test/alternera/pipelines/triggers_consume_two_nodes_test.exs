@@ -47,6 +47,15 @@ defmodule Alternera.Pipelines.TriggersConsumeTwoNodesTest do
 
   test "a spread consumer on two nodes acks every message exactly once" do
     peers = [start_peer(), start_peer()]
+    # The two boots, each a second or so, at once.
+    env = Application.get_all_env(:alternera)
+
+    peers
+    |> Enum.map(
+      &Task.async(fn -> :erpc.call(&1, TriggerConsumerPeer, :boot, [node(), env], 60_000) end)
+    )
+    |> Enum.each(&(:ok = Task.await(&1, 65_000)))
+
     queue = "two-nodes-#{System.unique_integer([:positive])}"
     {:ok, _queue} = MemorySource.start_queue(queue)
     :yes = :global.register_name(TriggerConsumerPeer, self())
@@ -129,7 +138,9 @@ defmodule Alternera.Pipelines.TriggersConsumeTwoNodesTest do
         proxy_user_id: user.id,
         mode: :source,
         source: "memory_queue",
-        source_settings: %{"queue" => queue},
+        # An empty poll of the in-memory queue waits a second, and a
+        # runner's stop waits for the poll in flight: a fifth of that here.
+        source_settings: %{"queue" => queue, "max_wait_ms" => 200},
         placement: :spread,
         max_parallel: 4,
         record_runs: false
@@ -204,8 +215,6 @@ defmodule Alternera.Pipelines.TriggersConsumeTwoNodesTest do
     end)
 
     Node.connect(node)
-    env = Application.get_all_env(:alternera)
-    :ok = :erpc.call(node, TriggerConsumerPeer, :boot, [node(), env], 60_000)
     node
   end
 end

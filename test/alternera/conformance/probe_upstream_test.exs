@@ -18,8 +18,14 @@ defmodule Alternera.Conformance.ProbeUpstreamTest do
   # process (gen_server terminates on a parent EXIT before `handle_info`
   # sees it), and `on_exit` then races a corpse. Unlinked is also what the
   # runner uses.
+  #
+  # The origin's 2 s stall timeout (a started head, a promised body) is
+  # cut to 200 ms here: the tests prove WHAT it does when a read stalls,
+  # and waiting the production value out cost two seconds a case.
+  @read_timeout_ms 200
+
   setup do
-    {:ok, origin} = ProbeUpstream.start()
+    {:ok, origin} = ProbeUpstream.start(body_read_timeout_ms: @read_timeout_ms)
     on_exit(fn -> if Process.alive?(origin), do: ProbeUpstream.stop(origin) end)
     %{origin: origin, port: ProbeUpstream.port(origin)}
   end
@@ -29,19 +35,40 @@ defmodule Alternera.Conformance.ProbeUpstreamTest do
     socket
   end
 
-  # Reads until the origin goes quiet, so a test sees everything it sent
-  # (including a close) without assuming a framing.
-  defp request(port, payload, quiet_ms \\ 300) do
+  defp request(port, payload) do
     socket = connect(port)
     :ok = :gen_tcp.send(socket, payload)
-    response = recv_until_quiet(socket, "", quiet_ms)
+    response = recv_response(socket, "")
     :gen_tcp.close(socket)
     response
   end
 
-  defp recv_until_quiet(socket, acc, quiet_ms) do
-    {response, _why} = recv_until_stop(socket, acc, quiet_ms)
-    response
+  # Reads one whole response: every response this origin sends carries a
+  # `Content-Length` (0 for HEAD), so the read ends as soon as the body is
+  # in rather than after a quiet spell. Whatever has already arrived behind
+  # it is kept too, so a second response the origin should not have sent
+  # still shows up in `body/1`. Stops early on a close or a 5 s stall.
+  defp recv_response(socket, acc) do
+    if complete_response?(acc) do
+      case :gen_tcp.recv(socket, 0, 0) do
+        {:ok, data} -> recv_response(socket, acc <> data)
+        {:error, _closed_or_nothing_yet} -> acc
+      end
+    else
+      case :gen_tcp.recv(socket, 0, 5_000) do
+        {:ok, data} -> recv_response(socket, acc <> data)
+        {:error, _closed_or_timeout} -> acc
+      end
+    end
+  end
+
+  defp complete_response?(acc) do
+    with [head, body] <- :binary.split(acc, "\r\n\r\n"),
+         [_, length] <- Regex.run(~r/\r\nContent-Length: (\d+)\r\n/i, head <> "\r\n") do
+      byte_size(body) >= String.to_integer(length)
+    else
+      _ -> false
+    end
   end
 
   # Distinguishes the two ways a read ends. Once `recv` has returned
@@ -151,7 +178,7 @@ defmodule Alternera.Conformance.ProbeUpstreamTest do
     test "answers 200 even when the head never terminates", %{port: port} do
       # The proxy is waiting for us; a fixture that stalled here would
       # manufacture the very `TimedOut` verdicts the suite scores.
-      response = request(port, "GET / HTTP/1.1\r\nHost: probe\r\nX: unterminated", 2_500)
+      response = request(port, "GET / HTTP/1.1\r\nHost: probe\r\nX: unterminated")
 
       assert status(response) == "HTTP/1.1 200 OK"
     end
@@ -234,14 +261,14 @@ defmodule Alternera.Conformance.ProbeUpstreamTest do
       :ok =
         :gen_tcp.send(socket, "POST / HTTP/1.1\r\nHost: probe\r\nContent-Length: 5\r\n\r\nhello")
 
-      first = recv_until_quiet(socket, "", 300)
+      first = recv_response(socket, "")
       assert body(first) == "hello"
       assert header(first, "connection") == "keep-alive"
 
       # Same connection, second request: proof the first body was consumed
       # exactly and nothing spilled into the next parse.
       :ok = :gen_tcp.send(socket, "GET / HTTP/1.1\r\nHost: probe\r\n\r\n")
-      assert body(recv_until_quiet(socket, "", 300)) == "OK"
+      assert body(recv_response(socket, "")) == "OK"
       :gen_tcp.close(socket)
     end
 
@@ -316,7 +343,7 @@ defmodule Alternera.Conformance.ProbeUpstreamTest do
       # the only way a pass earned by the FIXTURE closing can be told
       # apart from one the proxy earned by refusing.
       unframed =
-        request(port, "POST / HTTP/1.1\r\nHost: probe\r\nContent-Length: +5\r\n\r\nhello", 2_500)
+        request(port, "POST / HTTP/1.1\r\nHost: probe\r\nContent-Length: +5\r\n\r\nhello")
 
       assert header(unframed, ProbeUpstream.framing_header()) == "uncertain"
 
@@ -330,9 +357,9 @@ defmodule Alternera.Conformance.ProbeUpstreamTest do
       :ok =
         :gen_tcp.send(socket, "POST / HTTP/1.1\r\nHost: probe\r\nContent-Length: 100\r\n\r\nhi")
 
-      # The origin answers once its 2 s body read runs out, and then closes,
-      # so the wait normally ends at ~2 s on `:closed`. 3 s left one second of
-      # margin, which a loaded machine (parallel test partitions) overran.
+      # The origin answers once its body read runs out (@read_timeout_ms
+      # here), and then closes, so the wait normally ends there on `:closed`.
+      # The 8 s ceiling is margin for a loaded machine, not an expected wait.
       {response, why} = recv_until_stop(socket, "", 8_000)
       assert status(response) == "HTTP/1.1 200 OK"
       assert header(response, "connection") == "close"

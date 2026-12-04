@@ -76,7 +76,7 @@ defmodule Alternera.Assistant.ConversationServerTest do
 
   defp open(ctx, fixture, opts \\ []) do
     {fake_opts, server_opts} =
-      Keyword.split(opts, [:sleep_before_result, :sleep_at_end, :document_id])
+      Keyword.split(opts, [:sleep_before_result, :sleep_at_end, :document_id, :hold])
 
     {:ok, server} =
       Conversations.open(
@@ -353,7 +353,8 @@ defmodule Alternera.Assistant.ConversationServerTest do
   end
 
   test "a message mid-turn is queued, and runs when the turn ends", ctx do
-    server = open(ctx, "simple_text", sleep_before_result: 1)
+    hold = FakeAgent.hold()
+    server = open(ctx, "simple_text", hold: hold)
 
     :ok = ConversationServer.send_message(server, "first", ctx.admin)
 
@@ -361,6 +362,7 @@ defmodule Alternera.Assistant.ConversationServerTest do
     assert_receive {:assistant, _, {:queue_changed, %{items: [%{text: "second"}], held?: false}}}
     assert user_texts(ctx.conversation) == ["first"]
 
+    FakeAgent.release(hold)
     await_turn()
     assert_receive {:assistant, _, {:turn_started, _, %{text: "second"}}}, 5_000
     assert_receive {:assistant, _, {:queue_changed, %{items: []}}}
@@ -369,7 +371,8 @@ defmodule Alternera.Assistant.ConversationServerTest do
   end
 
   test "a removed message does not run", ctx do
-    server = open(ctx, "simple_text", sleep_before_result: 1)
+    hold = FakeAgent.hold()
+    server = open(ctx, "simple_text", hold: hold)
 
     :ok = ConversationServer.send_message(server, "first", ctx.admin)
     {:ok, :queued} = ConversationServer.send_message(server, "second", ctx.admin)
@@ -380,6 +383,7 @@ defmodule Alternera.Assistant.ConversationServerTest do
     assert :ok = ConversationServer.remove_queued(server, ctx.admin, second)
     assert {:error, :not_found} = ConversationServer.remove_queued(server, ctx.admin, second)
 
+    FakeAgent.release(hold)
     await_turn()
     refute_receive {:assistant, _, {:turn_started, _, %{text: "second"}}}, 300
     assert user_texts(ctx.conversation) == ["first"]
@@ -388,7 +392,8 @@ defmodule Alternera.Assistant.ConversationServerTest do
   test "messages sent while one waits join it, with the newest page context", ctx do
     other = create_tenant()
     create_membership(ctx.admin, other, "tenant_admin")
-    server = open(ctx, "simple_text", sleep_before_result: 1)
+    hold = FakeAgent.hold()
+    server = open(ctx, "simple_text", hold: hold)
 
     :ok = ConversationServer.send_message(server, "first", ctx.admin)
     {:ok, :queued} = ConversationServer.send_message(server, "second", ctx.admin)
@@ -400,6 +405,7 @@ defmodule Alternera.Assistant.ConversationServerTest do
     assert_receive {:assistant, _,
                     {:queue_changed, %{items: [%{id: ^id, text: "second\n\nthird"}]}}}
 
+    FakeAgent.release(hold)
     await_turn()
     assert_receive {:assistant, _, {:turn_started, _, %{text: "second\n\nthird"}}}, 5_000
     await_turn()
@@ -532,12 +538,14 @@ defmodule Alternera.Assistant.ConversationServerTest do
   test "a queued message moves the conversation to its page's tenant", ctx do
     other = create_tenant()
     create_membership(ctx.admin, other, "tenant_admin")
-    server = open(ctx, "simple_text", sleep_before_result: 1)
+    hold = FakeAgent.hold()
+    server = open(ctx, "simple_text", hold: hold)
 
     :ok = ConversationServer.send_message(server, "first", ctx.admin)
     context = PageContext.new(tenant_id: other.id)
     {:ok, :queued} = ConversationServer.queue_message(server, "second", ctx.admin, context)
 
+    FakeAgent.release(hold)
     await_turn()
     assert_receive {:assistant, _, {:turn_started, _, %{text: "second"}}}, 5_000
     assert ConversationServer.conversation(server).tenant_id == other.id

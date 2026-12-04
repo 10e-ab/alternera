@@ -11,10 +11,16 @@ defmodule Mix.Tasks.Test.Changed.Partitions do
 
   A selection is split only when it holds at least `@serial_threshold`
   serial files; a smaller one runs in this BEAM, since each partition pays
-  a BEAM start and a database check of about five seconds. The serial
-  files and the async ones are each dealt round-robin over the partitions
-  (in an order fixed by a hash of the path, so neighbouring files, which
-  tend to be alike in cost, spread out).
+  a BEAM start and a database check of about five seconds.
+
+  Files are dealt longest first, each to the partition with the least
+  time so far (`Mix.Tasks.Test.Changed.Timings` has how long each file
+  took when last run). A serial file costs its time; an async file runs
+  beside up to five others (`max_cases` is twice the schedulers), so it
+  costs a sixth of its time. A file with no time yet costs the median of
+  the known files of its kind, or a second when there are none. Dealing
+  by count instead put two of the slowest serial modules in one partition,
+  which then ran twice as long as the others.
 
   Each partition is a `mix test.changed.worker` process on its database,
   `alternera_test<MIX_TEST_PARTITION><i>`, which runs its files through the
@@ -33,7 +39,11 @@ defmodule Mix.Tasks.Test.Changed.Partitions do
 
   use Boundary, classify_to: AlterneraWeb
 
+  alias Mix.Tasks.Test.Changed.Timings
+
   @serial_threshold 20
+  # An async file shares its partition's BEAM with up to five others.
+  @async_share 6
   @schedulers 3
   @http_port_base 18_080
   @tls_port_base 18_443
@@ -52,17 +62,18 @@ defmodule Mix.Tasks.Test.Changed.Partitions do
   end
 
   @doc """
-  Runs `selected` as `n` partitions and returns what each file referenced,
-  the indexes of the partitions that failed, and the output directory.
+  Runs `selected` as `n` partitions, balanced by `times`, and returns what
+  each file referenced and how long it took, the indexes of the partitions
+  that failed, and the output directory.
   """
-  @spec run([Path.t()], pos_integer(), [String.t()]) ::
-          {%{Path.t() => [module()]}, [pos_integer()], Path.t()}
-  def run(selected, n, passthrough) do
+  @spec run([Path.t()], pos_integer(), [String.t()], Timings.t()) ::
+          {{%{Path.t() => [module()]}, Timings.t()}, [pos_integer()], Path.t()}
+  def run(selected, n, passthrough, times) do
     dir =
       Path.join(System.tmp_dir!(), "alternera_test_changed_#{System.unique_integer([:positive])}")
 
     File.mkdir_p!(dir)
-    groups = split(selected, n)
+    groups = split(selected, n, times)
     n = length(groups)
 
     Mix.shell().info(
@@ -85,9 +96,10 @@ defmodule Mix.Tasks.Test.Changed.Partitions do
     Enum.each(results, &report/1)
     Mix.shell().info("wall clock: #{System.monotonic_time(:second) - started}s")
 
-    recorded = results |> Enum.map(& &1.recorded) |> Enum.reduce(%{}, &Map.merge/2)
+    recorded = results |> Enum.map(&elem(&1.recorded, 0)) |> Enum.reduce(%{}, &Map.merge/2)
+    times = results |> Enum.map(&elem(&1.recorded, 1)) |> Enum.reduce(%{}, &Map.merge/2)
     failed = for %{status: status, index: i} <- results, status != 0, do: i
-    {recorded, failed, dir}
+    {{recorded, times}, failed, dir}
   end
 
   defp run_partition({files, i}, dir, passthrough) do
@@ -106,7 +118,8 @@ defmodule Mix.Tasks.Test.Changed.Partitions do
     recorded =
       case File.read(record_file) do
         {:ok, bin} ->
-          :erlang.binary_to_term(bin)
+          {%{}, %{}} = recorded = :erlang.binary_to_term(bin)
+          recorded
 
         {:error, reason} ->
           # The worker writes the file after `mix test` returns; a run that
@@ -116,7 +129,7 @@ defmodule Mix.Tasks.Test.Changed.Partitions do
               "#{:file.format_error(reason)}); its files run again next time"
           )
 
-          %{}
+          {%{}, %{}}
       end
 
     %{index: i, files: length(files), status: status, output: output_file, recorded: recorded}
@@ -170,21 +183,35 @@ defmodule Mix.Tasks.Test.Changed.Partitions do
   def serial?(path), do: not String.match?(File.read!(path), ~r/async:\s*true/)
 
   @doc false
-  def split(files, n) do
+  # The files in at most `n` non-empty groups of about equal time.
+  def split(files, n, times \\ %{}) do
     {serial, async} = Enum.split_with(files, &serial?/1)
-    # The async files are dealt from the other end, so the partitions that
-    # got one serial file fewer get the extra async ones. A partition left
-    # empty is dropped: given no file, `mix test` runs the whole suite.
-    deal(serial, n)
-    |> Enum.zip_with(Enum.reverse(deal(async, n)), &(&1 ++ &2))
+    serial_default = median_or(Enum.flat_map(serial, &List.wrap(times[&1])), 1_000)
+    async_default = median_or(Enum.flat_map(async, &List.wrap(times[&1])), 1_000)
+
+    costs =
+      Enum.map(serial, &{&1, Map.get(times, &1, serial_default)}) ++
+        Enum.map(async, &{&1, Map.get(times, &1, async_default) / @async_share})
+
+    empty = Map.new(1..n, &{&1, {0, []}})
+
+    costs
+    # Longest first; the path breaks ties, so a split is reproducible.
+    |> Enum.sort_by(fn {file, cost} -> {-cost, file} end)
+    |> Enum.reduce(empty, fn {file, cost}, groups ->
+      {i, {load, files}} = Enum.min_by(groups, fn {i, {load, _files}} -> {load, i} end)
+      Map.put(groups, i, {load + cost, [file | files]})
+    end)
+    |> Enum.sort()
+    |> Enum.map(fn {_i, {_load, files}} -> Enum.reverse(files) end)
+    # Given no file, `mix test` runs the whole suite.
     |> Enum.reject(&(&1 == []))
   end
 
-  defp deal(files, n) do
-    files
-    |> Enum.sort_by(&:erlang.phash2/1)
-    |> Enum.with_index()
-    |> Enum.group_by(fn {_file, index} -> rem(index, n) end, fn {file, _index} -> file end)
-    |> then(fn groups -> for i <- 0..(n - 1), do: Map.get(groups, i, []) end)
+  defp median_or([], default), do: default
+
+  defp median_or(values, _default) do
+    sorted = Enum.sort(values)
+    Enum.at(sorted, div(length(sorted), 2))
   end
 end

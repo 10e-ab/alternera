@@ -1,6 +1,9 @@
 #!/usr/bin/env escript
 %% -*- erlang -*-
 %%! -noshell
+%% Interpreted: compiling this file on every run (the default) costs about
+%% 60 ms of each turn's start, and a turn replays a few dozen lines.
+-mode(interpret).
 %%
 %% The fake coding agent's replay (spec 057), run by fake_agent.sh, which
 %% keeps what needs a shell: --version, the SIGINT answer and the argv log.
@@ -22,7 +25,11 @@
 %%   * a {"type":"fake_sleep","ms":N} line is not written: the replay
 %%     pauses N ms there;
 %% Env: FAKE_AGENT_DELAY_MS (between stream events, default 5),
-%% FAKE_AGENT_SLEEP_BEFORE_RESULT, FAKE_AGENT_SLEEP_AT_END (seconds).
+%% FAKE_AGENT_SLEEP_BEFORE_RESULT, FAKE_AGENT_SLEEP_AT_END (seconds),
+%% FAKE_AGENT_HOLD_FILE (a path: each result line waits until that file
+%% exists, so a test holds a turn open for exactly as long as it needs and
+%% releases it by writing the file; a later turn of the same server finds
+%% it there and runs straight through. Given up after 60 s).
 
 main(Args) ->
     ok = io:setopts(standard_io, [binary, {encoding, latin1}]),
@@ -113,6 +120,7 @@ line(Line, St) ->
             out(splice(Decoded, St)),
             St;
         <<"result">> ->
+            hold_env("FAKE_AGENT_HOLD_FILE"),
             sleep_env("FAKE_AGENT_SLEEP_BEFORE_RESULT"),
             out(Line),
             St;
@@ -297,6 +305,25 @@ sleep_env(Name) ->
         false -> ok;
         "" -> ok;
         Value -> timer:sleep(round(list_to_float_or_int(Value) * 1000))
+    end.
+
+hold_env(Name) ->
+    case os:getenv(Name) of
+        false -> ok;
+        "" -> ok;
+        Path -> hold(Path, 6000)
+    end.
+
+%% Polled every 10 ms, up to Tries times.
+hold(_Path, 0) ->
+    ok;
+hold(Path, Tries) ->
+    case filelib:is_file(Path) of
+        true ->
+            ok;
+        false ->
+            timer:sleep(10),
+            hold(Path, Tries - 1)
     end.
 
 list_to_float_or_int(Value) ->

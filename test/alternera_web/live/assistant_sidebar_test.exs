@@ -748,8 +748,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
 
       eventually(view, "#assistant-queue [id^='assistant-queued-remove-']")
       view |> element("#assistant-queue [id^='assistant-queued-remove-']") |> render_click()
-      Process.sleep(100)
-      refute has_element?(view, "#assistant-queue")
+      refute_eventually(view, "#assistant-queue")
     end
 
     test "Up's history: what the user sent, newest first, across conversations, once", ctx do
@@ -811,14 +810,14 @@ defmodule AlterneraWeb.AssistantSidebarTest do
 
       view |> element("#assistant-queue [id^='assistant-queued-edit-']") |> render_click()
       assert_push_event(view, "assistant:edit", %{text: "second\n\nthird"})
-      Process.sleep(100)
-      refute has_element?(view, "#assistant-queue")
+      refute_eventually(view, "#assistant-queue")
     end
 
     test "Edit keeps a queued message's attachments here, beside the box", ctx do
       log = Path.join(System.tmp_dir!(), "sidebar_argv_#{System.unique_integer([:positive])}")
       on_exit(fn -> File.rm(log) end)
-      conversation_with_server(ctx, "simple_text", sleep_before_result: 2, argv_log: log)
+      hold = FakeAgent.hold()
+      conversation_with_server(ctx, "simple_text", hold: hold, argv_log: log)
       {:ok, view, _html} = live(ctx.conn, ~p"/search")
       render_async(view, 5_000)
 
@@ -840,6 +839,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
       assert has_element?(view, "#assistant-held-attachment-0", "notes.txt")
 
       # Sent again once the turn is over: the held file goes with it.
+      FakeAgent.release(hold)
       assert %{kind: :result} = await_turn(15_000)
       send_message(view, "now")
       assert %{kind: :result} = await_turn()
@@ -1180,8 +1180,8 @@ defmodule AlterneraWeb.AssistantSidebarTest do
     end
 
     test "a navigation mid-turn keeps the turn on the new page", ctx do
-      {conversation, _server} =
-        conversation_with_server(ctx, "simple_text", sleep_before_result: 2)
+      hold = FakeAgent.hold()
+      {conversation, _server} = conversation_with_server(ctx, "simple_text", hold: hold)
 
       {:ok, view, _html} = live(ctx.conn, ~p"/search")
       render_async(view, 5_000)
@@ -1195,6 +1195,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
       assert has_element?(next, "#assistant-working")
       assert has_element?(next, "#assistant-transcript [data-kind='assistant']", "Hello")
 
+      FakeAgent.release(hold)
       assert %{kind: :result} = await_turn()
       eventually(next, "#assistant-transcript [data-kind='result']")
     end

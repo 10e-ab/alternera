@@ -29,6 +29,10 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecOnErrorTest do
   # RFC 9113 §7
   @internal_error 0x2
 
+  # The read timeout the D5 and bridge timeout tests wait out (see
+  # `tenant_with_read_timeout/2`).
+  @short_read_timeout_ms 250
+
   setup do
     Alternera.TestHelpers.checkout_proxy_repos!()
 
@@ -95,6 +99,29 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecOnErrorTest do
   end
 
   defp tenant(attrs \\ %{}), do: Alternera.TestHelpers.create_tenant(attrs)
+
+  # A tenant that leaves `read_timeout_ms` to the installation default, with
+  # that default cut to `ms` for this test. A tenant's own value cannot go
+  # below 1 s (the attribute's constraint), and each test that waited one
+  # out cost a second; the timer and its outcome are the same at any length.
+  # Global env is safe here only because the module is `async: false`.
+  defp tenant_with_read_timeout(ms, attrs \\ %{}) do
+    previous = Application.fetch_env(:alternera, :outbound)
+
+    outbound = Application.get_env(:alternera, :outbound, [])
+    Application.put_env(:alternera, :outbound, Keyword.put(outbound, :read_timeout_ms, ms))
+
+    on_exit(fn ->
+      case previous do
+        {:ok, config} -> Application.put_env(:alternera, :outbound, config)
+        :error -> Application.delete_env(:alternera, :outbound)
+      end
+    end)
+
+    tenant = tenant(attrs)
+    nil = tenant.read_timeout_ms
+    tenant
+  end
 
   # A pipeline matching the loopback upstream whose On error answers with
   # the error's status and type.
@@ -230,7 +257,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecOnErrorTest do
 
   describe "an HTTP/2 upstream that sends no head within the read timeout (D5)" do
     test "On error answers 504 timeout; the row keeps the timeout" do
-      tenant = tenant(%{read_timeout_ms: 1_000})
+      tenant = tenant_with_read_timeout(@short_read_timeout_ms)
       on_error_pipeline!(tenant)
       {_sup, port} = start_owned_bandit(HeldPlug)
       conn = connect_recording(tenant)
@@ -250,7 +277,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecOnErrorTest do
     end
 
     test "a Respond with a literal status still reads the error's status" do
-      tenant = tenant(%{read_timeout_ms: 1_000})
+      tenant = tenant_with_read_timeout(@short_read_timeout_ms)
 
       Pipeline
       |> Ash.Changeset.for_create(:create, %{
@@ -279,7 +306,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecOnErrorTest do
     end
 
     test "with no On error the proxy answers 504" do
-      tenant = tenant(%{read_timeout_ms: 1_000})
+      tenant = tenant_with_read_timeout(@short_read_timeout_ms)
       {_sup, port} = start_owned_bandit(HeldPlug)
       conn = connect_recording(tenant)
       _conn = send_request(conn, 1, get_headers("127.0.0.1:#{port}", "/silent"))
@@ -298,7 +325,8 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecOnErrorTest do
     end
 
     test "a head within the timeout stops the timer" do
-      tenant = tenant(%{read_timeout_ms: 1_000})
+      # Longer than the others: the head has to beat it to the client.
+      tenant = tenant_with_read_timeout(500)
       {_sup, port} = start_owned_bandit(StreamingPlug)
       conn = connect_recording(tenant)
       conn = send_request(conn, 1, get_headers("127.0.0.1:#{port}", "/stream"))
@@ -306,8 +334,9 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecOnErrorTest do
       assert_receive {:upstream_sent_head, plug}, 5_000
       {{:headers, 1, false, true, _block}, conn} = recv_content_frame(conn)
 
-      # Past the timeout: the stream is still open, no 504 and no reset.
-      Process.sleep(1_500)
+      # Past the timeout (twice over): the stream is still open, no 504 and
+      # no reset.
+      Process.sleep(1_000)
       send(plug, :respond)
       assert {_conn, _body} = drain_body(conn, 1, "")
     end
@@ -383,7 +412,11 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecOnErrorTest do
 
   describe "through the H1 bridge" do
     test "no response head within the read timeout: On error answers 504 timeout" do
-      tenant = tenant(%{allowed_outbound_protocols: [:http1, :https1], read_timeout_ms: 1_000})
+      tenant =
+        tenant_with_read_timeout(@short_read_timeout_ms, %{
+          allowed_outbound_protocols: [:http1, :https1]
+        })
+
       on_error_pipeline!(tenant)
       port = h1_upstream(:hold)
       conn = connect_recording(tenant)

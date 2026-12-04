@@ -446,6 +446,21 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
     pipeline: pipeline,
     key: key
   } do
+    # The page's reads of the draft (1 s each, twice before the first
+    # render) and its edit mode's join (5 s, after it) give up sooner: the
+    # session never answers here, and this module runs alone (async: false).
+    for {name, ms} <- [flow_draft_read_ms: 200, flow_draft_call_ms: 500] do
+      previous = Application.fetch_env(:alternera, name)
+      Application.put_env(:alternera, name, ms)
+
+      on_exit(fn ->
+        case previous do
+          {:ok, value} -> Application.put_env(:alternera, name, value)
+          :error -> Application.delete_env(:alternera, name)
+        end
+      end)
+    end
+
     {:ok, session} = Sessions.open(key, idle_ms: 60_000)
     {:ok, _client_id, _snapshot} = Session.join(session, user)
     :ok = :sys.suspend(session)

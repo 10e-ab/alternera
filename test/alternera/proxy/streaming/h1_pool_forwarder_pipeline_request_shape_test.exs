@@ -138,8 +138,10 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderPipelineRequestShapeTest do
 
     assert_receive {:upstream_head, head}, 5_000
     _ = :gen_tcp.recv(client_sock, 0, 2_000)
+    # Close before awaiting: the forwarder's lingering close waits up to
+    # 500 ms for the client to close first, and every call here paid it.
+    :ok = :gen_tcp.close(client_sock)
     Task.await(task, 5_000)
-    _ = :gen_tcp.close(client_sock)
 
     [request_line | headers] = String.split(head, "\r\n")
     assert "X-Rule: applied" in headers, "the rule did not apply; upstream got: #{inspect(head)}"

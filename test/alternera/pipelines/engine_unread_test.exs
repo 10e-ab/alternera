@@ -23,7 +23,21 @@ defmodule Alternera.Pipelines.EngineUnreadTest do
   alias Alternera.Pipelines.Cache
   alias Alternera.Pipelines.Engine
 
+  # The time box is the wait for another's build, 2 000 ms: shorter here,
+  # still long enough for a read that is not held to finish on a loaded
+  # machine, so a test that is held waits out half a second, not two.
+  @fill_wait_ms 500
+
   setup do
+    previous = Application.get_env(:alternera, :pipelines_fill_wait_ms)
+    Application.put_env(:alternera, :pipelines_fill_wait_ms, @fill_wait_ms)
+
+    on_exit(fn ->
+      if previous,
+        do: Application.put_env(:alternera, :pipelines_fill_wait_ms, previous),
+        else: Application.delete_env(:alternera, :pipelines_fill_wait_ms)
+    end)
+
     tenant_id = create_tenant().id
 
     insert_pipeline(%{
@@ -76,7 +90,7 @@ defmodule Alternera.Pipelines.EngineUnreadTest do
   defp unread_key(ctx), do: {ctx.tenant_id, :pipelines_unread}
 
   # Runs `fun` with every query made by this test's processes held for
-  # three seconds, past the two-second time box.
+  # three seconds, past the time box.
   defp slow_reads(fun) do
     test_pid = self()
 

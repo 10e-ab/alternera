@@ -412,9 +412,18 @@ defmodule Alternera.AssistantEval.ExploreFixture do
       |> Ash.create!(tenant: ctx.tenant.id, authorize?: false)
     end
 
-    for yaml <- @helpers ++ @endpoints ++ Enum.map(@filler, &filler/1) do
-      pipeline!(ctx, String.replace(yaml, "__PROXY_USER__", to_string(caller.id)), names(ctx))
-    end
+    # The names the Call steps' `pipeline_name` resolve against: the
+    # pipelines made so far, carried along rather than read back from the
+    # database before each of the hundred (which made the build quadratic).
+    yamls = @helpers ++ @endpoints ++ Enum.map(@filler, &filler/1)
+
+    _names =
+      Enum.reduce(yamls, names(ctx), fn yaml, names ->
+        pipeline =
+          pipeline!(ctx, String.replace(yaml, "__PROXY_USER__", to_string(caller.id)), names)
+
+        Map.put(names, pipeline.name, to_string(pipeline.id))
+      end)
 
     test!(ctx, "orders api", "orders for a known customer", "/orders/1", [
       %{"kind" => "call", "pipeline" => "customer lookup", "step_id" => "fetch-customer"}

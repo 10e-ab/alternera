@@ -54,9 +54,16 @@ defmodule Alternera.Proxy.ExchangeBufferWatchdogTest do
 
     stall = ExchangeBuffer.stall_after_ms(:sys.get_state(pid).config)
 
+    # The stall threshold is three retry back-offs (3 s); rather than sit
+    # through it, the last pass is dated that long ago, which is what a
+    # stopped chain looks like to the watchdog once the time has passed.
+    :sys.replace_state(pid, fn state ->
+      %{state | last_tick_mono: System.monotonic_time(:millisecond) - stall}
+    end)
+
     log =
       capture_log(fn ->
-        Process.sleep(stall + 3 * @watchdog_ms)
+        Process.sleep(3 * @watchdog_ms)
         # The restarted chain keeps ticking.
         assert is_integer(Process.read_timer(:sys.get_state(pid).flush_timer)) or
                  pending_ticks(pid) == 1
