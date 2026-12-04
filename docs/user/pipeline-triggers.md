@@ -94,8 +94,9 @@ the tab lists the runs alone.
 
 ## Triggers in the flow
 
-A pipeline's flow lists the triggers that run it under its Pipeline
-sheet, each with its timing, whether it is on, its last run and, for an
+A pipeline's flow lists the triggers that run it in the **Pipeline**
+panel its card opens, after the pipeline's settings (in the Parallel
+layout, at the end of the Details column), each with its timing, whether it is on, its last run and, for an
 enabled cron trigger, its next run in your time zone; a name
 opens the trigger in the Workbench. **Schedule** and **Source** open a
 new trigger of that kind with the pipeline already picked. The list is
@@ -289,7 +290,7 @@ cannot be read.
 ### Setting it up
 
 Pick **New** › **New source trigger** on the Triggers tab, or **Source**
-under a pipeline's Triggers in its flow. Its editor has a **Source**
+in a pipeline's Triggers, in the **Pipeline** panel of its flow. Its editor has a **Source**
 section:
 
 - **Source**: the installed plugins that offer a message source and

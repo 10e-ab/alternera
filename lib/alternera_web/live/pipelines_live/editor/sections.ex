@@ -275,14 +275,6 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Sections do
     doc:
       "the Configuration steps of the tenant's other pipelines that set plugins' settings (`ConfiguredBy.by_plugin/1`)"
 
-  attr :responses_around, :list,
-    default: [],
-    doc: "what the pipelines that can wrap this one answer (`Responses.around/2`)"
-
-  attr :responses_proxy, :list,
-    default: [],
-    doc: "what the proxy answers itself for this pipeline's requests (`Responses.proxy/2`)"
-
   attr :pipeline_id, :string, default: nil
 
   attr :cascade, :map,
@@ -393,14 +385,6 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Sections do
       ],
       pairs: ExchangePairs.sections_pairs(sections),
       raises: OnErrorRaises.summary(draft, raises),
-      responses:
-        ResponsesList.summary(
-          draft,
-          assigns.responses_around,
-          assigns.responses_proxy,
-          raises,
-          assigns.tenant_id
-        ),
       raises_source_attrs: raises_source_attrs(info, assigns.myself),
       private?: assigns.private?,
       cache_ids: cache_ids(sections, info),
@@ -519,20 +503,6 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Sections do
           any step (a script picks it at run time)
         </span>
       </p>
-
-      <%!-- What the client may get back for a request this pipeline
-           takes (`ResponsesList`), its wrappers and the proxy included:
-           the pipeline's, so above the sections, not in one of them. --%>
-      <div
-        id={@dom_prefix <> "pipeline-responses-wrap"}
-        class="alternera-card -mt-2 mb-4 px-3 py-1"
-      >
-        <ResponsesList.responses_list
-          id={@dom_prefix <> "pipeline-responses"}
-          summary={@ctx.responses}
-          source_attrs={@ctx.raises_source_attrs}
-        />
-      </div>
 
       <%!-- Each section: a coloured rail down its left edge and a header
            that sticks under the Steps header while its steps scroll by
@@ -886,10 +856,37 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Sections do
   end
 
   # The draft as On error's errors list (`OnErrorRaises.summary/2`) and
-  # the pipeline's list of answers (`ResponsesList.summary/5`) read
-  # it, worked out once for both: the ids save gives, so every step is
+  # the pipeline's list of answers (`responses/1`) read it: the ids save gives, so every step is
   # named; the deadline the form's, else the one save gives
   # (`Editor.Save`: a pipeline always has one); the over-limit the form's.
+  @doc """
+  What the client may get back for a request the pipeline as the editor
+  holds it takes (`ResponsesList.summary/5`), its wrappers and the proxy
+  included, and how a step it names is brought into view on a click
+  (`reveal_node`): the Details column's Possible responses
+  (`PipelineSideSections.responses_section/1`). Takes the sections, the
+  previous ids, the form's Deadline and Over the limit, the responses
+  around and of the proxy, the tenant and the editor's `myself`.
+  """
+  @spec responses(map()) :: %{summary: map(), source_attrs: (map() -> list() | nil)}
+  def responses(assigns) do
+    sections = assigns.sections
+    draft = stored_draft(Draft.stored_sections(sections), assigns)
+
+    %{
+      summary:
+        ResponsesList.summary(
+          draft,
+          assigns.responses_around,
+          assigns.responses_proxy,
+          Raises.of(draft),
+          assigns.tenant_id
+        ),
+      source_attrs:
+        raises_source_attrs(Draft.node_info(sections, assigns.previous), assigns.myself)
+    }
+  end
+
   defp stored_draft(stored, assigns) do
     stored
     |> EditorTree.with_ids(assigns.previous)

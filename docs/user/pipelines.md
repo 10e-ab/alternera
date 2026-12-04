@@ -845,10 +845,11 @@ that Choice, or, before there is one, as a new Choice holding just that
 branch.
 
 **Possible responses.** The editor lists, for the pipeline as a whole,
-the statuses the client may get for a request this pipeline takes: in
-a column of its own on the canvas, right of Triggers and API, and above
-the sections in the Parallel layout. They are worked out from the
-settings, nothing run, in three groups, this pipeline's first:
+the statuses the client may get for a request this pipeline takes: at
+the end of the **Pipeline** panel the pipeline's card opens, after
+Triggers and API, and at the end of the Details column in the Parallel
+layout. Every status is listed, none folded away. They are worked out
+from the settings, nothing run, in three groups, this pipeline's first:
 
 - **This pipeline**: each status its steps answer with and which steps
   do, in any section (a [Respond](plugin-respond.md)'s status, 200 when

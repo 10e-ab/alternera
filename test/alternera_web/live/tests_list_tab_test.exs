@@ -206,8 +206,9 @@ defmodule AlterneraWeb.TestsListTabTest do
       |> render_click()
 
       assert has_element?(view, "#test-recent-#{test_record.id} tbody tr", "Passed")
-      # The tree's row has the actions: no button bar in its panel.
-      refute has_element?(view, "#test-details-edit-#{test_record.id}")
+      # The tree's panel has the table's labelled buttons.
+      assert has_element?(view, "#test-details-edit-#{test_record.id}", "Edit")
+      assert has_element?(view, "#test-details-delete-#{test_record.id}", "Delete")
     end
 
     test "labels view auto-groups by available label keys", %{conn: conn, tenant: tenant} do
@@ -1054,6 +1055,42 @@ defmodule AlterneraWeb.TestsListTabTest do
       html = render(view)
 
       assert html =~ "Review 2 updates"
+    end
+
+    # The review steps through every pending candidate, so the button counts
+    # those, not the mocks that hold them.
+    test "the toolbar counts each pending update of a mock", %{conn: conn, tenant: tenant} do
+      t = create_test_record(tenant, %{update_available: true})
+      for diff <- ["- a\n+ b", "- c\n+ d", "- e\n+ f"], do: candidate_for(tenant, t, diff)
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+
+      assert render(view) =~ "Review 3 updates"
+
+      # The three share one diff, so the panel folds them into one entry
+      # and says how many it stands for.
+      expand_test_row(view, t.id)
+
+      assert view
+             |> element("#test-attention-#{t.id}")
+             |> render()
+             |> then(&Regex.scan(~r/phx-click="view_diff"/, &1))
+             |> length() == 1
+
+      assert has_element?(
+               view,
+               "#test-attention-#{t.id} [id^='test-attention-alike-']",
+               "3 alike"
+             )
+    end
+
+    test "the tree's group badge counts each pending update", %{conn: conn, tenant: tenant} do
+      t = create_test_record(tenant, %{update_available: true, labels: %{"app" => "parts"}})
+      for diff <- ["- a\n+ b", "- c\n+ d"], do: candidate_for(tenant, t, diff)
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=labels&tests_group_by=app")
+
+      assert render(view) =~ "2 update(s) to review in this group"
     end
 
     # Dismiss is the one verdict that auto-advances: it means "not this one",

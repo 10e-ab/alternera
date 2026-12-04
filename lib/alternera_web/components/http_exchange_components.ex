@@ -139,6 +139,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
       id={"actions_dropdown_#{@id_prefix}_#{@exchange.id}"}
       palette_scope={display_url(@exchange.url)}
       width="w-80"
+      fixed
     >
       <%!-- The create items carry no id of their own: this renders inside
               stream rows, where every dynamic is sent again per row. They are

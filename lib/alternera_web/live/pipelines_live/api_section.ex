@@ -2,10 +2,12 @@ defmodule AlterneraWeb.PipelinesLive.ApiSection do
   @moduledoc """
   A saved pipeline's **API** section: where it stands against the tenant's
   API definitions (`ApiDefinitions.PipelineStatus`), one line per
-  definition whose hosts and base path it answers. Drawn under the
-  pipeline's card on the flow canvas (`FlowComponents`) and in the
+  definition whose hosts and base path it answers. Drawn in the flow's
+  Pipeline panel (`FlowPipelinePanel`) and in the
   pipeline editor's Details column (`Editor.DetailsColumn`), so every
-  layout of the flow, and the editor's own Workbench tab, shows it.
+  layout of the flow, and the editor's own Workbench tab, shows it; in
+  both it is a section of the sidebar, drawn as the others are
+  (`PipelineSideSections`), its rows in full.
 
   Per definition:
 
@@ -49,7 +51,7 @@ defmodule AlterneraWeb.PipelinesLive.ApiSection do
   alias Alternera.Pipelines.ApiDefinitions.PipelineStatus
   alias Alternera.Pipelines.ApiExamples.Listing
   alias AlterneraWeb.NotificationHelpers
-  alias AlterneraWeb.PipelinesLive.ClampBox
+  alias AlterneraWeb.PipelinesLive.PipelineSideSections
   alias AlterneraWeb.Workbench
   alias AlterneraWeb.Workbench.ApiDefinitionItem
   alias AlterneraWeb.Workbench.ExampleItem
@@ -65,8 +67,7 @@ defmodule AlterneraWeb.PipelinesLive.ApiSection do
          entries: [],
          examples: %{},
          examples_open: MapSet.new(),
-         read_for: nil,
-         class: nil
+         read_for: nil
        )}
 
   @doc """
@@ -167,11 +168,9 @@ defmodule AlterneraWeb.PipelinesLive.ApiSection do
   @impl true
   def render(assigns) do
     ~H"""
-    <div id={@prefix <> "-api"} class={["alternera-flow-called-by", @class]}>
-      <div class="flex items-center justify-between gap-2">
-        <span class="alternera-flow-sheet-label">
-          <.icon name="hero-document-text" class="h-3 w-3" /> API
-        </span>
+    <section id={@prefix <> "-api"} class={PipelineSideSections.section_class()}>
+      <div class="mb-1 flex items-center justify-between gap-2">
+        <h3 class={PipelineSideSections.heading_class()}>API</h3>
         <button
           type="button"
           id={@prefix <> "-api-refresh"}
@@ -181,10 +180,10 @@ defmodule AlterneraWeb.PipelinesLive.ApiSection do
           aria-label="Read the API definitions again"
           class="alternera-icon-btn"
         >
-          <.icon name="hero-arrow-path" class="h-3 w-3" />
+          <.icon name="hero-arrow-path" class="h-3.5 w-3.5" />
         </button>
       </div>
-      <ClampBox.clamp_box id={@prefix <> "-api-rows"} label="API">
+      <div id={@prefix <> "-api-rows"} class="space-y-1 text-xs">
         <div
           :if={@entries == []}
           id={@prefix <> "-api-none"}
@@ -311,7 +310,7 @@ defmodule AlterneraWeb.PipelinesLive.ApiSection do
                   phx-click="add"
                   phx-value-id={entry.id}
                   phx-target={@myself}
-                  class="alternera-btn alternera-btn-secondary alternera-btn-xs shrink-0"
+                  class="alternera-btn alternera-btn-primary alternera-btn-sm shrink-0"
                 >
                   <.icon name="hero-plus" class="h-3 w-3 mr-1" /> Add to {entry.name}
                 </button>
@@ -322,8 +321,8 @@ defmodule AlterneraWeb.PipelinesLive.ApiSection do
               </div>
           <% end %>
         </div>
-      </ClampBox.clamp_box>
-    </div>
+      </div>
+    </section>
     """
   end
 
@@ -360,9 +359,7 @@ defmodule AlterneraWeb.PipelinesLive.ApiSection do
   attr :open, :boolean, required: true
   attr :myself, :any, required: true
 
-  # "N examples" on an operation's line, opening its examples under it. The
-  # list is drawn after the entry's operations, so opening it also opens the
-  # box's rows (`ClampBox`): otherwise it could open below the cut, unseen.
+  # "N examples" on an operation's line, opening its examples under it.
   defp examples_pill(assigns) do
     ~H"""
     <button
@@ -374,7 +371,6 @@ defmodule AlterneraWeb.PipelinesLive.ApiSection do
           value: %{id: @entry.id, operation: @operation.key},
           target: @myself
         )
-        |> then(&if(@open, do: &1, else: ClampBox.expand(&1)))
       }
       aria-expanded={to_string(@open)}
       title="Its examples, to Try through this pipeline"

@@ -684,7 +684,7 @@ defmodule AlterneraWeb.WorkbenchExampleItemTest do
     end
   end
 
-  describe "the flow's API section" do
+  describe "the flow's API section, in its Pipeline panel" do
     test "counts an operation's examples, lists them with Try, and follows a new one", ctx do
       pipeline = get_order_pipeline!(ctx)
       flow_key = "pipeline-flow:#{pipeline.id}"
@@ -692,10 +692,11 @@ defmodule AlterneraWeb.WorkbenchExampleItemTest do
       line = "#{ctx.definition.id}-get-orders-id"
       view = mount_workbench(ctx.conn, flow_key)
 
+      view
+      |> with_target("#" <> Workbench.item_dom_id(flow_key))
+      |> render_hook("select_node", %{"path" => "pipeline"})
+
       assert has_element?(view, "##{flow}-api-examples-#{line}", "1 example")
-      # Opening the examples also opens the box's rows (`ClampBox.expand/1`),
-      # or they could open below its cut.
-      assert view |> element("##{flow}-api-examples-#{line}") |> render() =~ "data-expanded"
       view |> element("##{flow}-api-examples-#{line}") |> render_click()
 
       assert has_element?(

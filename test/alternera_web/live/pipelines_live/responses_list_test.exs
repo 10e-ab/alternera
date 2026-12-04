@@ -93,21 +93,31 @@ defmodule AlterneraWeb.PipelinesLive.ResponsesListTest do
     assert Enum.uniq(ids) == ["-own", "-outer-0", "-proxy"]
   end
 
-  test "Parallel: above the sections, the pipeline's", %{conn: conn, pipeline: pipeline} do
+  test "Parallel: a section at the end of the Details column", %{
+    conn: conn,
+    pipeline: pipeline
+  } do
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     list = "#pipeline-responses"
 
     assert_list(view, list)
-    assert has_element?(view, "#pipeline-responses-wrap #{list}")
-    refute has_element?(view, "#pipeline-section-implementation #{list}")
+
+    assert has_element?(
+             view,
+             "#pipeline-editor-column-details #pipeline-responses-section #{list}"
+           )
+
+    refute has_element?(view, "#pipeline-editor-column-pipeline #{list}")
   end
 
-  test "canvas: a box beside the Pipeline card", %{conn: conn, pipeline: pipeline} do
+  test "flow: a box at the end of the Pipeline panel", %{conn: conn, pipeline: pipeline} do
     {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+    refute has_element?(view, "#pipeline-flow-responses-section")
+    open_pipeline_panel(view)
     list = "#pipeline-flow-responses"
 
     assert_list(view, list)
-    assert has_element?(view, "#pipeline-flow-responses-box #{list}")
+    assert has_element?(view, "#pipeline-flow-details #pipeline-flow-responses-section #{list}")
     refute has_element?(view, "#pipeline-flow-section-implementation #{list}")
   end
 
@@ -116,12 +126,14 @@ defmodule AlterneraWeb.PipelinesLive.ResponsesListTest do
     pipeline: pipeline,
     gate: gate
   } do
-    fold = "#pipeline-flow-responses-box"
+    fold = "#pipeline-flow-responses-section"
 
     {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+    open_pipeline_panel(view)
     assert has_element?(view, fold, "and the upstream's")
 
     {:ok, view, _html} = live(conn, ~p"/pipelines/#{gate}/flow")
+    open_pipeline_panel(view)
     assert has_element?(view, fold, "and the inner pipelines'")
     refute has_element?(view, fold, "pipelines's")
   end
@@ -141,5 +153,10 @@ defmodule AlterneraWeb.PipelinesLive.ResponsesListTest do
     assert result.pivot == "upstream"
     assert [%{name: "gate", class: "matches", answers: [%{status: "401"}]}] = result.outer
     assert Enum.map(result.proxy, & &1.status) == ~w(407 429)
+  end
+
+  # The box sits in the Pipeline panel, which the Pipeline card opens.
+  defp open_pipeline_panel(view) do
+    render_hook(view, "select_node", %{"path" => "pipeline"})
   end
 end

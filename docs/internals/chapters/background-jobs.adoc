@@ -241,7 +241,8 @@ after their transaction, and 2 000 ms after a `nodeup` or `nodedown`.
 The same message goes to the tenant's own topic,
 `"pipeline_triggers:<tenant_id>"` (`Triggers.tenant_topic/1`), which the
 flow page and the Workbench hear for their tenant, to redraw a flow's
-Triggers sheet (`FlowTriggers.refresh/2`). For
+Triggers in its Pipeline panel and in the editor's Details column
+(`FlowTriggers.refresh/2`). For
 each it works out how many loops this node runs (`Coordinator.share/3`):
 
 * `one_node` (every cron and interval trigger, and a continuous one by

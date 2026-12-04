@@ -95,7 +95,9 @@ defmodule Alternera.Testing.PipelineTests do
     pipelines = tenant_pipelines(tenant_id)
     test = run_input(params, owner_id)
 
-    with {:ok, observed} <- snapshot_run(test, pipelines, tenant_id) do
+    ran? = Map.get(params, :ran_on_exchange, true)
+
+    with {:ok, observed} <- snapshot_run(test, pipelines, tenant_id, ran?) do
       expectations = Compare.snapshot(observed)
 
       attrs = %{
@@ -217,7 +219,12 @@ defmodule Alternera.Testing.PipelineTests do
     pipelines = tenant_pipelines(tenant_id)
 
     with {:ok, observed} <-
-           snapshot_run(run_input(params, test.pipeline_id), pipelines, tenant_id),
+           snapshot_run(
+             run_input(params, test.pipeline_id),
+             pipelines,
+             tenant_id,
+             Map.get(params, :ran_on_exchange, true)
+           ),
          {:ok, updated} <-
            write_refresh(test, params, Compare.retake(test.expectations, observed), opts) do
       {:ok, updated}
@@ -403,16 +410,26 @@ defmodule Alternera.Testing.PipelineTests do
   end
 
   # The run on the saved pipelines: its observations, or why it cannot be
-  # a snapshot.
-  defp snapshot_run(test, pipelines, tenant_id) do
+  # a snapshot. `ran?` is false for a pipeline that did not run on the
+  # exchange (`PipelineTestFromExchange.build/4`): one that does not match
+  # never applied, and a call its steps make was never recorded.
+  defp snapshot_run(test, pipelines, tenant_id, ran?) do
     result = TestRun.run(test, pipelines, tenant_id: tenant_id)
 
     case result do
       %{outcome: :passed, observed: %{} = observed} ->
         {:ok, observed}
 
+      %{outcome: :stopped_matching} when not ran? ->
+        {:error, "The pipeline does not apply to this request, so there is nothing to test"}
+
       %{outcome: :stopped_matching} ->
         {:error, "The pipeline no longer applies to this request, so there is nothing to test"}
+
+      %{outcome: :error, detail: %{reason: :no_stub_for_call} = detail} when not ran? ->
+        {:error,
+         "The test could not run on the saved pipelines: #{describe(detail)}. The pipeline " <>
+           "did not run on this exchange, so the calls its steps make were not recorded"}
 
       %{outcome: :answered_by_another, detail: detail} ->
         {:error,

@@ -27,7 +27,11 @@ on an exchange at least one pipeline applied to). The test belongs to
 one pipeline: when several ran (a wrapper and the endpoint inside it), a
 dialog lists them with the innermost, the one that made the response,
 preselected. A notice links to the pipeline's editor. The preview's
-**Save as pipeline test** saves it for the pipeline being edited.
+**Save as pipeline test** saves it for the pipeline being edited, and
+so does **Save as test** on the flow's **Tests** tab, on the exchange
+the preview runs on: that may be one the pipeline never ran on, such as
+the exchange a pipeline was created from, as long as the pipeline
+matches its request.
 
 In the flow, **Save as test** on the **Executions** tab's **Execution**
 panel saves a test of the pipeline from the execution you picked, and

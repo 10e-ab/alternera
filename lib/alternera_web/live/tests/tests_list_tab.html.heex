@@ -314,6 +314,7 @@
             myself={@myself}
             scenarios_enabled={@scenarios_enabled}
             mock_staleness={@mock_staleness}
+            can_create_test={@can_create_test}
             staleness_checking={@staleness_checking}
             node_bulk_running={@node_bulk_running}
             test_executions={@test_executions}
@@ -322,6 +323,7 @@
             masking_scope={@masking_scope}
             test_drafts={@test_drafts}
             change_marks={@change_marks}
+            update_counts={@update_counts}
           />
       <% end %>
     </div>
@@ -556,6 +558,7 @@
             timezone={@timezone}
             scenarios_enabled={@scenarios_enabled}
             mock_staleness={@mock_staleness}
+            staleness_checking={MapSet.member?(@staleness_checking, test.id)}
             can_create_test={@can_create_test}
             masking_scope={@masking_scope}
           />

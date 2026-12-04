@@ -772,6 +772,35 @@ defmodule AlterneraWeb.PipelinesLive.FlowNewTest do
       assert has_element?(blank, "#pipeline-flow-edit-save[disabled]", "Create")
     end
 
+    # The seed connects the exchange, so the draft previews on it before
+    # Create, as a saved pipeline previews on its connected exchange.
+    test "the seeded draft previews on its exchange before Create",
+         %{conn: conn, tenant: tenant} do
+      exchange = seed_exchange(tenant)
+      # The test env logs at `level: :none`. The draft's `new:…` id is no
+      # pipeline's: nothing is read by it, so nothing fails.
+      raise_module_level(Alternera.Pipelines.ApiActions, :error)
+
+      {view, log} =
+        with_log(fn ->
+          {:ok, view, _html} =
+            live(conn, FlowComponents.new_flow_path(%{"from_exchange" => exchange.id}))
+
+          render(view)
+          view
+        end)
+
+      refute log =~ "failed to read"
+
+      assert has_element?(
+               view,
+               "[id$='pipeline-preview-option-source'][data-exchange-id='#{exchange.id}']"
+             )
+
+      {:ok, blank, _html} = live(conn, FlowComponents.new_flow_path(%{}))
+      refute has_element?(blank, "[id$='pipeline-preview-selector']")
+    end
+
     test "a seed the exchange cannot give opens a blank pipeline and says why",
          %{conn: conn} do
       path = FlowComponents.new_flow_path(%{"from_exchange" => Ecto.UUID.generate()})

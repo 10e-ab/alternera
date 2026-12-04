@@ -2933,23 +2933,27 @@ the tab has unsaved changes; a saved result reads the tab again as Save
 does. A check or save still running when the tab is left is lost with
 the component, and the wizard reopens saying so. A saved, non-private
 pipeline's API section (`PipelinesLive.ApiSection`, a LiveComponent) is
-drawn under its card on the flow canvas, after the Schedules sheet (not
-while Parallel or Text hide the canvas, nor at an earlier revision), and
-in the editor's Details column after the Connected Exchange box, so every
-layout shows one. Its rows, like those of Triggers, Called by, Wrapped
-by and Calls and a Script step's callees, sit in
+drawn in the flow's Pipeline panel (`FlowPipelinePanel`, which the
+pipeline's card opens), after its Triggers and before its Possible
+responses (not while Parallel or Text hide the canvas, nor at an earlier
+revision), and at the end of the editor's Details column in the same
+order, so the canvas layouts and Parallel show one. It is mounted only
+while the panel is open, so its drift reports run then. The three are
+sections of the sidebar drawn as its Parameters and Context are
+(`PipelinesLive.PipelineSideSections`: a rule above, a heading with its
+buttons on the right), their rows in full: the sidebar scrolls, so
+nothing is held at a height. The rows of Called by, Wrapped by and Calls
+beside the Pipeline card and a Script step's callees sit in
 `PipelinesLive.ClampBox.clamp_box/1`: held at `--alternera-clamp-max`
 (6rem, about five rows) with a fade, and a Show more that the
 `FlowBoxClamp` hook shows only when they pass it by more than `SLACK_PX`
 (24 px, about a row; a `ResizeObserver` on the rows). The toggle is
 `JS.toggle_attribute` on `data-expanded`, which survives patches; the hook
 mirrors it to the button's `aria-expanded`, and opens the box itself when
-focus moves into a row below the cut. An operation's examples pill opens
-the box too (`ClampBox.expand/1`), since the examples are drawn after the
-entry's operations and would otherwise open out of sight. `FlowCanvas`
-lets a click on the toggle (`data-flow-clamp-toggle`) through without
-picking the step. The canvas's wheel pans and zooms, so the box does not
-scroll. It reads `ApiDefinitions.PipelineStatus.of/3` when it
+focus moves into a row below the cut. `FlowCanvas` lets a click on the
+toggle (`data-flow-clamp-toggle`) through without picking the step. The
+canvas's wheel pans and zooms, so the box does not scroll. The API
+section reads `ApiDefinitions.PipelineStatus.of/3` when it
 first gets the pipeline, again when the saved pipeline's id or
 `updated_at` changes, on its refresh button, and on
 `ApiSection.refresh/1`, which the flow page (subscribed to

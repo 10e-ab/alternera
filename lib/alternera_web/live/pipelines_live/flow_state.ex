@@ -220,7 +220,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   the one a Workbench tab started with), in edit mode. Its id is the
   draft's document id, so `draft_key/1` finds the draft as it finds a
   saved pipeline's. While it is new (`new?/1`) nothing is read by its id:
-  it has no wrappers, last match, Preview or tests. Save creates it
+  it has no wrappers, last match or tests, and its Preview is the exchange
+  the seed connects (none without one). Save creates it
   (`FlowEditing.save/2`, `created`).
 
   `seed` is what the new pipeline starts from (`"from_exchange"`, a
@@ -723,10 +724,16 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   defp read_tests(state, user, false), do: FlowTests.ensure(state, user)
 
   # The preview's exchange, read now: Configuration previews the pipeline
-  # on it live. A refresh hands over the one it has. A new pipeline has
-  # none until it is saved.
-  defp put_preview(state, true = _new?, _user, _opts),
-    do: %{state | preview: :none, last_match: :none}
+  # on it live. A refresh hands over the one it has. A new pipeline has no
+  # last match, but one seeded from an exchange previews on that exchange
+  # before it is saved, as the card shows it connected.
+  defp put_preview(state, true = _new?, user, _opts) do
+    state = %{state | last_match: :none}
+
+    if linked_exchange_id(state),
+      do: load_preview(state, user),
+      else: %{state | preview: :none}
+  end
 
   defp put_preview(state, false = _new?, user, opts) do
     case Keyword.fetch(opts, :preview) do

@@ -597,9 +597,9 @@ them.
 ## From a pipeline
 
 A saved pipeline shows where it stands in the API definitions in an
-**API** section: on the flow, under the pipeline's card beside its
-schedules and the pipelines that wrap it, and in the pipeline editor,
-under the connected exchange. It lists the definitions whose hosts and
+**API** section: on the flow, in the **Pipeline** panel its card
+opens, after its settings and its triggers, and in the Parallel layout
+at the end of the Details column, after its triggers too. It lists the definitions whose hosts and
 base path the pipeline answers:
 
 - a definition with operations this pipeline answers names each one,

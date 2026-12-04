@@ -1163,8 +1163,15 @@ defmodule Alternera.Pipelines.ApiActions do
   end
 
   # The other pipelines' executions of `exchange_id`, the newest first: the
-  # ones whose Call steps may have run `pipeline_id`.
+  # ones whose Call steps may have run `pipeline_id`. None for an id that is
+  # no pipeline's (`saved_id?/1`).
   defp other_executions(pipeline_id, exchange_id, actor, tenant_id) do
+    if saved_id?(pipeline_id),
+      do: read_other_executions(pipeline_id, exchange_id, actor, tenant_id),
+      else: []
+  end
+
+  defp read_other_executions(pipeline_id, exchange_id, actor, tenant_id) do
     PipelineExecution
     |> Ash.Query.filter(id >= ^TrafficQuery.id_floor_for(exchange_id))
     |> Ash.Query.filter(pipeline_id != ^pipeline_id and exchange_id == ^exchange_id)
@@ -1189,6 +1196,17 @@ defmodule Alternera.Pipelines.ApiActions do
   # The execution `pipeline_id` recorded for `exchange_id`: `{:ok, execution}`,
   # `:none` or `:error` (logged). Also read by `Testing.PipelineTestFromExchange`.
   def execution(pipeline_id, exchange_id, actor, tenant_id) do
+    if saved_id?(pipeline_id),
+      do: read_execution(pipeline_id, exchange_id, actor, tenant_id),
+      else: :none
+  end
+
+  # A pipeline not yet saved has an id that is no row's (the flow's draft
+  # id, `new:…`, while it previews an exchange before Create): it has
+  # recorded nothing, and a filter on it is refused as an invalid UUID.
+  defp saved_id?(pipeline_id), do: match?({:ok, _uuid}, Ecto.UUID.cast(pipeline_id))
+
+  defp read_execution(pipeline_id, exchange_id, actor, tenant_id) do
     # `pipeline_executions` is partitioned: `RequireTimeRange` refuses a read
     # it cannot prune. An execution is written at or after its exchange, so
     # the exchange's own id is the floor.

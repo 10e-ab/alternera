@@ -46,6 +46,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowParallel do
   alias AlterneraWeb.PipelinesLive.FlowGraph
   alias AlterneraWeb.PipelinesLive.FlowHistory
   alias AlterneraWeb.PipelinesLive.FlowState
+  alias AlterneraWeb.PipelinesLive.FlowTriggers
 
   @created_message "Pipeline created."
   @reading_note "Read-only on this tab: change the pipeline on Configuration."
@@ -361,7 +362,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowParallel do
       embedded: true,
       text_mode: text?(state),
       force_collapsed: force_collapsed(state.details_tab),
-      diff_marks: diff_marks(state)
+      diff_marks: diff_marks(state),
+      # The Details column's Triggers, as the Pipeline panel has them.
+      triggers: if(FlowTriggers.offered?(state), do: state.triggers)
     }
   end
 

@@ -1,10 +1,10 @@
 defmodule AlterneraWeb.PipelinesLive.ResponsesList do
   @moduledoc """
   The list of what the pipeline may answer the client with, its outer
-  pipelines' and the proxy's answers included, at the pipeline's level in
-  both layouts that draw the steps: the Parallel cards (`Editor.Sections`,
-  above the sections) and the canvas (`FlowComponents`, a box in a column
-  of its own right of Triggers and API). It is On error's errors list's
+  pipelines' and the proxy's answers included, at the pipeline's level:
+  the last section of the flow's Pipeline panel (`FlowPipelinePanel`) and
+  of the editor's Details column in Parallel (`Editor.DetailsColumn`),
+  both drawn by `PipelineSideSections`. It is On error's errors list's
   sibling (`OnErrorRaises`) and reads like it, without buttons: nothing is
   added from it.
 
@@ -28,7 +28,6 @@ defmodule AlterneraWeb.PipelinesLive.ResponsesList do
   use Phoenix.Component
 
   import AlterneraWeb.AlterneraCoreComponents, only: [alternera_badge: 1]
-  import AlterneraWeb.Components.Disclosure, only: [fold_row: 1]
 
   alias Alternera.Pipelines.Responses
   alias AlterneraWeb.PipelinesLive.EditorTree
@@ -64,40 +63,12 @@ defmodule AlterneraWeb.PipelinesLive.ResponsesList do
   end
 
   @doc """
-  The list. `source_attrs` turns one of this pipeline's steps (`%{id,
-  path, plugin, section}`) into the attributes of the button that brings
-  it into view, or nil to show it as text; an outer pipeline's steps are
-  text.
-  """
-  attr :id, :string, required: true
-  attr :summary, :map, required: true
-  attr :source_attrs, :any, default: nil, doc: "fn source -> attribute list | nil"
-  attr :open, :boolean, default: false, doc: "whether the list starts open"
-  attr :class, :any, default: nil
-
-  def responses_list(assigns) do
-    ~H"""
-    <div
-      id={@id}
-      class={["text-left", @class]}
-      data-statuses={Enum.join(statuses(@summary), " ")}
-    >
-      <.fold_row
-        id={@id <> "-fold"}
-        open={@open}
-        label="Possible responses"
-        detail={detail(@summary)}
-      >
-        <.groups id={@id} summary={@summary} source_attrs={@source_attrs} />
-      </.fold_row>
-    </div>
-    """
-  end
-
-  @doc """
-  The list's groups without the fold, for a box that carries its own
-  heading (the canvas's Possible responses box beside the Pipeline card).
-  The element with `id` holds `data-statuses`, as `responses_list/1`'s does.
+  The list's groups, under the heading of the sidebar's Possible responses
+  section (`PipelineSideSections.responses_section/1`). `source_attrs`
+  turns one of this pipeline's steps (`%{id, path, plugin, section}`) into
+  the attributes of the button that brings it into view, or nil to show it
+  as text; an outer pipeline's steps are text. The element with `id`
+  holds `data-statuses`, the statuses listed.
   """
   attr :id, :string, required: true
   attr :summary, :map, required: true

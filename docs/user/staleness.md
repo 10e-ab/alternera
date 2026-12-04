@@ -260,9 +260,9 @@ itself once ignore rules cover every path it reported.
 
 ## Accepting and ignoring
 
-**Review N updates** counts tests on the loaded page and steps through
-their pending entries oldest first, so a mock with three candidates
-takes three steps; the **Review** button on an entry in the expanded row
+**Review N updates** counts the pending entries of the tests on the
+loaded page and steps through them oldest first, so a mock with three
+candidates counts three and takes three steps; the **Review** button on an entry in the expanded row
 opens that one entry alone. Both open **Review Changes**, which shows
 the mock's name, labels and group path, **Previous** / **Next** with a
 position such as "2 of 5" (or "3 remaining" once the current entry is

@@ -64,27 +64,43 @@ defmodule Alternera.Testing.PipelineTestFromExchange do
   end
 
   @doc """
-  `{:ok, params}` for a test owned by `owner_id`: `input`, `input_digest`,
+  `{:ok, params}` for a test owned by `owner_id` (a pipeline that applied
+  to `exchange`, a call test of one called on it, else a request test of a
+  pipeline that did not run on it): `input`, `input_digest`,
   `input_body_is_truncated`, `input_body_size`, `stubs` (maps of
-  `PipelineTestStub`'s attributes), `name`, `source_exchange_id`; or
+  `PipelineTestStub`'s attributes), `name`, `source_exchange_id`,
+  `ran_on_exchange` (false for the last kind); or
   `{:error, message}`.
   """
   @spec build(map(), String.t(), term(), String.t()) :: {:ok, map()} | {:error, String.t()}
   def build(exchange, owner_id, actor, tenant_id) do
     owner_id = to_string(owner_id)
 
-    built =
-      if owner_id in owner_choices(exchange) do
-        parts(exchange, actor, tenant_id)
-      else
-        call_parts(exchange, owner_id, actor, tenant_id)
+    # A pipeline that neither applied nor was called on the exchange (one
+    # written from it, whose connected exchange it is) is tested as a
+    # request test on it, as one that applied: the stubs are the upstream's
+    # answer and the calls of the pipelines that did apply, which the run
+    # passes through as it would. Its own steps' calls were never made, so
+    # a run that makes one is refused (`ran_on_exchange: false` lets the
+    # save say why).
+    {built, ran?} =
+      cond do
+        owner_id in owner_choices(exchange) ->
+          {parts(exchange, actor, tenant_id), true}
+
+        owner_id in call_choices(exchange, actor, tenant_id) ->
+          {call_parts(exchange, owner_id, actor, tenant_id), true}
+
+        true ->
+          {parts(exchange, actor, tenant_id), false}
       end
 
     with {:ok, parts} <- built do
       {:ok,
        Map.merge(parts, %{
          input_digest: digest(parts.input),
-         source_exchange_id: Map.get(exchange, :id)
+         source_exchange_id: Map.get(exchange, :id),
+         ran_on_exchange: ran?
        })}
     end
   end

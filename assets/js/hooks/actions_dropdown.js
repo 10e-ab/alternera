@@ -31,7 +31,8 @@
 //   [data-actions-menu]     the menu, hidden with Tailwind's `hidden`
 //
 // With data-actions-fixed on the hook element, the menu is positioned against
-// the trigger in viewport coordinates each time it opens. That is for a menu
+// the trigger in viewport coordinates each time it opens, and closes when the
+// page or a container scrolls, or the window resizes. That is for a menu
 // escaping a clipping ancestor, where absolute positioning would be cut off.
 // It replaces the old DropdownPosition hook, which found the trigger and menu
 // by guessing ("the last child div") and could only be one hook per element —
@@ -90,6 +91,21 @@ export default {
     this.el.addEventListener("click", this.onClick);
     this.el.addEventListener("keydown", this.onKeydown);
 
+    // A fixed menu is placed against the viewport once, as it opens: a
+    // scroll (of the page or any container, hence capture) or a resize
+    // would leave it where it was while its row moves away, and a pick
+    // would act on a row it no longer sits beside. It closes instead. A
+    // scroll inside the menu itself is its own.
+    if (this.fixed) {
+      this.onViewportChange = (event) => {
+        if (!this.isOpen()) return;
+        if (event.type === "scroll" && this.menu.contains(event.target)) return;
+        this.close();
+      };
+      window.addEventListener("scroll", this.onViewportChange, true);
+      window.addEventListener("resize", this.onViewportChange);
+    }
+
     // aria-expanded has to follow the menu however it was closed — the
     // trigger, a pick, or phx-click-away, which changes the class without
     // telling this hook. Watching the class keeps one source of truth. The
@@ -112,6 +128,10 @@ export default {
 
   destroyed() {
     if (this.observer) this.observer.disconnect();
+    if (this.onViewportChange) {
+      window.removeEventListener("scroll", this.onViewportChange, true);
+      window.removeEventListener("resize", this.onViewportChange);
+    }
   },
 
   positionMenu() {

@@ -27,6 +27,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.DetailsColumn do
   alias AlterneraWeb.PipelinesLive.Editor.Layout
   alias AlterneraWeb.PipelinesLive.Editor.Panels
   alias AlterneraWeb.PipelinesLive.Editor.StepFields
+  alias AlterneraWeb.PipelinesLive.PipelineSideSections
 
   @doc """
   The Details column, its strip while collapsed and its content.
@@ -69,6 +70,14 @@ defmodule AlterneraWeb.PipelinesLive.Editor.DetailsColumn do
   attr :can_write, :boolean,
     default: false,
     doc: "the user may write pipelines (the API section's actions)"
+
+  attr :triggers, :list,
+    default: nil,
+    doc: "the triggers that run the pipeline (`FlowTriggers`); nil where none are offered"
+
+  attr :responses, :map,
+    default: nil,
+    doc: "the possible responses and how a step they name is shown (`Sections.responses/1`)"
 
   attr :myself, :any, required: true
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
@@ -130,20 +139,6 @@ defmodule AlterneraWeb.PipelinesLive.Editor.DetailsColumn do
           opened_exchange_id={@opened_exchange_id}
           myself={@myself}
           dom_prefix={@dom_prefix}
-        />
-        <%!-- The saved pipeline against the tenant's API definitions, as
-           under its card on the flow canvas; not for a private one, which
-           no request reaches. --%>
-        <.live_component
-          :if={@pipeline.id && not Private.private?(@given_pipeline)}
-          module={ApiSection}
-          id={ApiSection.editor_section_id(@dom_prefix, @pipeline.id)}
-          prefix={@dom_prefix <> "pipeline-editor"}
-          class="w-full"
-          pipeline={@given_pipeline}
-          tenant_id={@tenant_id}
-          current_user={@current_user}
-          can_write={@can_write}
         />
         <div class="relative">
           <label
@@ -697,6 +692,35 @@ defmodule AlterneraWeb.PipelinesLive.Editor.DetailsColumn do
             dom_prefix={@dom_prefix}
           />
         </div>
+
+        <%!-- What runs the pipeline besides traffic and calls, where the
+             saved pipeline stands against the API definitions (not for a
+             private one, which no request reaches), and what a client may
+             get back: the sections the flow's Pipeline panel ends with. --%>
+        <PipelineSideSections.triggers_section
+          :if={@triggers}
+          prefix={@dom_prefix <> "pipeline-editor"}
+          triggers={@triggers}
+          pipeline_id={@pipeline.id}
+          tenant_id={@tenant_id}
+          can_write={@can_write}
+        />
+        <.live_component
+          :if={@pipeline.id && not Private.private?(@given_pipeline)}
+          module={ApiSection}
+          id={ApiSection.editor_section_id(@dom_prefix, @pipeline.id)}
+          prefix={@dom_prefix <> "pipeline-editor"}
+          pipeline={@given_pipeline}
+          tenant_id={@tenant_id}
+          current_user={@current_user}
+          can_write={@can_write}
+        />
+        <PipelineSideSections.responses_section
+          :if={@responses}
+          id={@dom_prefix <> "pipeline-responses"}
+          summary={@responses.summary}
+          source_attrs={@responses.source_attrs}
+        />
       </div>
     </div>
     """

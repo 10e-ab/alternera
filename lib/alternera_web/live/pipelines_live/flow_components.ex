@@ -35,7 +35,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
   alias AlterneraWeb.Components.PipelineExecutionComponents
   alias AlterneraWeb.EditingFeedback
   alias AlterneraWeb.Live.Shared.PipelineEditorHost
-  alias AlterneraWeb.PipelinesLive.ApiSection
   alias AlterneraWeb.PipelinesLive.ClampBox
   alias AlterneraWeb.PipelinesLive.EditingPresence
   alias AlterneraWeb.PipelinesLive.Editor.StepFields
@@ -63,7 +62,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
   alias AlterneraWeb.PipelinesLive.FlowTestSidebar
   alias AlterneraWeb.PipelinesLive.FlowTestsPanel
   alias AlterneraWeb.PipelinesLive.FlowTimings
-  alias AlterneraWeb.PipelinesLive.FlowTriggers
   alias AlterneraWeb.PipelinesLive.LastMatch
   alias AlterneraWeb.PipelinesLive.OnErrorRaises
   alias AlterneraWeb.PipelinesLive.PreviewPanel
@@ -71,9 +69,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
   alias AlterneraWeb.PipelinesLive.ReplayPicker
   alias AlterneraWeb.PipelinesLive.ResponsesList
   alias AlterneraWeb.PipelinesLive.TestsPanel
-  alias AlterneraWeb.PipelinesLive.TriggersTab
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
-  alias AlterneraWeb.Workbench.TriggerItem
 
   @doc """
   The Workbench key of a pipeline's flow tab, previewing `exchange_id`
@@ -869,8 +865,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
             <div class="alternera-flow-world" data-flow-world>
               <%!-- The pipeline's card, and under it what is around it:
                    Called by (a private pipeline) or Wrapped by, then Calls.
-                   Triggers and the API definitions stand in a column to
-                   its right, its possible responses in a third. --%>
+                   Its triggers, the API definitions and its possible
+                   responses are in the Pipeline panel the card opens
+                   (`FlowPipelinePanel`). --%>
               <div class="alternera-flow-sheets-row">
                 <div class="alternera-flow-sheets">
                   <.pipeline_box
@@ -893,39 +890,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
                     flow={@state}
                     target={@target}
                   />
-                </div>
-                <div
-                  :if={FlowTriggers.offered?(@state) or api_section?(@state, @ctx, @parallel?)}
-                  class="alternera-flow-sheets"
-                >
-                  <.triggers_box
-                    :if={FlowTriggers.offered?(@state)}
-                    id={@id}
-                    triggers={@state.triggers}
-                    pipeline_id={@state.pipeline.id}
-                    tenant_id={@state.tenant_id}
-                    can_write={@state.can_write?}
-                  />
-                  <%!-- Where the saved pipeline stands against the API
-                     definitions. Not while the canvas is hidden under
-                     Parallel or Text: the editor's Details column shows it
-                     there, and each one runs a drift report. --%>
-                  <.live_component
-                    :if={api_section?(@state, @ctx, @parallel?)}
-                    module={ApiSection}
-                    id={ApiSection.section_id(@id)}
-                    prefix={@id}
-                    pipeline={@state.pipeline}
-                    tenant_id={@state.tenant_id}
-                    current_user={@current_user}
-                    can_write={@state.can_write?}
-                  />
-                </div>
-                <%!-- What the client may get back, this pipeline's
-                   wrappers and the proxy included: the pipeline's, not one
-                   section's, in a column of its own. --%>
-                <div class="alternera-flow-sheets">
-                  <.responses_box id={@id} summary={@ctx.responses} ctx={@ctx} />
                 </div>
               </div>
               <%= if @frames == [] do %>
@@ -1056,6 +1020,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
               flow={@state}
               target={@target}
               current_user={@current_user}
+              responses={@ctx.responses}
+              raises_source_attrs={@ctx.raises_source_attrs}
+              api?={api_section?(@state, @ctx, @parallel?)}
             />
             <FlowAddPanel.panel
               :if={@selection? && @state.selected.kind == :add}
@@ -1464,114 +1431,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
         >
           ↳ {caller.name}
         </.link>
-      </ClampBox.clamp_box>
-    </div>
-    """
-  end
-
-  # The triggers that run this pipeline, under its card as its callers
-  # are (`FlowTriggers`): each opens in the Workbench, and Schedule and
-  # Source open a new one of that kind with this pipeline picked.
-  attr :id, :string, required: true
-  attr :triggers, :list, required: true
-  attr :pipeline_id, :string, required: true
-  attr :tenant_id, :string, required: true
-  attr :can_write, :boolean, default: false
-
-  defp triggers_box(assigns) do
-    ~H"""
-    <div id={"#{@id}-triggers"} class="alternera-flow-called-by">
-      <div class="flex items-center justify-between gap-2">
-        <span class="alternera-flow-sheet-label">
-          <.icon name="hero-clock" class="h-3 w-3" /> Triggers
-        </span>
-        <span :if={@can_write} class="flex items-center gap-1">
-          <button
-            type="button"
-            id={"#{@id}-triggers-add-schedule"}
-            data-workbench-open={TriggerItem.key(@tenant_id, {:new, :schedule, @pipeline_id})}
-            title="Run this pipeline on a cron expression, at an interval, or continuously"
-            class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-          >
-            <.icon name="hero-plus" class="h-3 w-3 mr-1" /> Schedule
-          </button>
-          <button
-            type="button"
-            id={"#{@id}-triggers-add-source"}
-            data-workbench-open={TriggerItem.key(@tenant_id, {:new, :source, @pipeline_id})}
-            title="Run this pipeline once for each message a queue delivers"
-            class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-          >
-            <.icon name="hero-plus" class="h-3 w-3 mr-1" /> Source
-          </button>
-        </span>
-      </div>
-      <ClampBox.clamp_box id={"#{@id}-triggers-rows"} label="Triggers">
-        <span :if={@triggers == []} class="text-gray-500 dark:text-gray-400">
-          none: runs come only from traffic and calls
-        </span>
-        <button
-          :for={trigger <- @triggers}
-          type="button"
-          id={"#{@id}-trigger-#{trigger.id}"}
-          data-workbench-open={TriggerItem.key(@tenant_id, trigger.id)}
-          title={"Open the trigger #{trigger.name}"}
-          class="block w-full text-left"
-        >
-          <span class="flex items-center gap-2">
-            <span class="min-w-0 flex-1 truncate text-blue-600 hover:underline dark:text-blue-400">
-              {trigger.name}
-            </span>
-            <.alternera_badge color={if(trigger.enabled, do: "sky", else: "gray")} class="shrink-0">
-              {if trigger.enabled, do: "On", else: "Off"}
-            </.alternera_badge>
-            <.alternera_badge
-              :if={trigger.last_outcome}
-              color={TriggersTab.outcome_colour(trigger.last_outcome)}
-              class="shrink-0"
-              data-outcome={trigger.last_outcome}
-            >
-              Last: {String.capitalize(trigger.last_outcome)}
-            </.alternera_badge>
-          </span>
-          <span class="block truncate text-gray-500 dark:text-gray-400">
-            {TriggersTab.mode_label(trigger.mode)} · {trigger.timing}
-          </span>
-          <span
-            :if={next = FlowTriggers.next_run(trigger)}
-            id={"#{@id}-trigger-next-#{trigger.id}"}
-            class="block truncate text-gray-500 dark:text-gray-400"
-          >
-            next {next}
-          </span>
-        </button>
-      </ClampBox.clamp_box>
-    </div>
-    """
-  end
-
-  # What the client may get back for a request this pipeline takes
-  # (`ResponsesList`), in a column of its own right of Triggers and API:
-  # this pipeline's answers first, then each outer pipeline's, then the
-  # proxy's. A step of
-  # this pipeline it names is picked on the canvas on a click.
-  attr :id, :string, required: true
-  attr :summary, :map, required: true
-  attr :ctx, :map, required: true
-
-  defp responses_box(assigns) do
-    ~H"""
-    <div id={"#{@id}-responses-box"} class="alternera-flow-called-by">
-      <span class="alternera-flow-sheet-label">
-        <.icon name="hero-arrow-uturn-left" class="h-3 w-3" /> Possible responses
-        <span class="font-mono font-normal normal-case">{ResponsesList.detail(@summary)}</span>
-      </span>
-      <ClampBox.clamp_box id={"#{@id}-responses-rows"} label="Possible responses">
-        <ResponsesList.responses_groups
-          id={"#{@ctx.id}-responses"}
-          summary={@summary}
-          source_attrs={@ctx.raises_source_attrs}
-        />
       </ClampBox.clamp_box>
     </div>
     """

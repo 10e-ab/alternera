@@ -1313,6 +1313,21 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
 
   # The path label offered to a new pipeline (`PathLabel.suggest/2`), its
   # match conditions in the condition editor's row order.
+  # The Details column's Possible responses, from the sections as they
+  # stand and the form's Deadline and Over the limit (`Sections.responses/1`).
+  defp side_responses(assigns) do
+    Sections.responses(%{
+      sections: assigns.sections,
+      previous: assigns.previous,
+      deadline_ms: assigns.form[:deadline_ms].value,
+      over_limit: assigns.form[:over_limit].value,
+      responses_around: assigns[:responses_around] || [],
+      responses_proxy: assigns[:responses_proxy] || [],
+      tenant_id: assigns.tenant_id,
+      myself: assigns.myself
+    })
+  end
+
   defp suggested_path_label(%{id: nil} = pipeline) do
     pipeline
     |> Map.get(:conditions)
@@ -1538,6 +1553,8 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
                   tenant_id={@tenant_id}
                   current_user={@current_user}
                   can_write={not @read_only_access}
+                  triggers={assigns[:triggers]}
+                  responses={side_responses(assigns)}
                   myself={@myself}
                   dom_prefix={@dom_prefix}
                 />
@@ -1603,8 +1620,6 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
                       api_definitions={assigns[:api_definitions] || []}
                       shared_names={assigns[:shared_names] || %{}}
                       configured_by={assigns[:configured_by] || %{}}
-                      responses_around={assigns[:responses_around] || []}
-                      responses_proxy={assigns[:responses_proxy] || []}
                       cascade={cascade_place(@form, @pipeline)}
                       pipeline_id={@pipeline.id}
                       over_limit={@form[:over_limit].value}

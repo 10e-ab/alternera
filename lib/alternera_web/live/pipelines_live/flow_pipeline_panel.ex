@@ -21,6 +21,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowPipelinePanel do
   match**, **Clear**, and **Connect it** for the exchange the flow was opened
   with (`FlowEditing.link_exchange/3`). The Preview's Connected exchange
   follows.
+
+  At the end, after the settings, the sections the editor's Details column
+  ends with too (`PipelineSideSections`): the **Triggers** that run the
+  pipeline (`FlowTriggers`, with Schedule and Source to add one), its
+  **API** section (`ApiSection`, a saved, non-private pipeline outside
+  Parallel and Text, where the Details column draws it) and its
+  **Possible responses** (`ResponsesList`, a step a response names picked
+  on the canvas on a click).
   """
 
   use AlterneraWeb, :html
@@ -35,12 +43,15 @@ defmodule AlterneraWeb.PipelinesLive.FlowPipelinePanel do
   alias Alternera.Pipelines.Flow
   alias Alternera.Pipelines.PathLabel
   alias AlterneraWeb.Components.HostPatternField
+  alias AlterneraWeb.PipelinesLive.ApiSection
   alias AlterneraWeb.PipelinesLive.EditingPresence
   alias AlterneraWeb.PipelinesLive.Editor.AccessFields
   alias AlterneraWeb.PipelinesLive.Editor.Panels
   alias AlterneraWeb.PipelinesLive.FlowEditing
   alias AlterneraWeb.PipelinesLive.FlowGraph
   alias AlterneraWeb.PipelinesLive.FlowState
+  alias AlterneraWeb.PipelinesLive.FlowTriggers
+  alias AlterneraWeb.PipelinesLive.PipelineSideSections
 
   @over_limit [
     {"Refuse — fail the body step", "refuse"},
@@ -68,6 +79,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowPipelinePanel do
   attr :target, :any, default: nil
   attr :current_user, :any, required: true
   attr :collab, :map, default: nil, doc: "what the canvas's marks read"
+  attr :responses, :map, default: nil, doc: "the possible responses (`ResponsesList`)"
+  attr :raises_source_attrs, :any, default: nil, doc: "picks a step a response names"
+  attr :api?, :boolean, default: false, doc: "whether the API section is shown"
 
   def panel(assigns) do
     pipeline = assigns.flow.drawn_from
@@ -477,6 +491,38 @@ defmodule AlterneraWeb.PipelinesLive.FlowPipelinePanel do
             </.alternera_detail_list>
           </section>
         <% end %>
+
+        <%!-- What runs the pipeline besides traffic and calls, where it
+             stands against the API definitions, and what a client may
+             get back: read more than changed, so after the settings. --%>
+        <PipelineSideSections.triggers_section
+          :if={FlowTriggers.offered?(@flow)}
+          prefix={@id}
+          triggers={@flow.triggers}
+          pipeline_id={@flow.pipeline.id}
+          tenant_id={@flow.tenant_id}
+          can_write={@flow.can_write?}
+        />
+        <%!-- Where the saved pipeline stands against the API definitions.
+             Not while the canvas is hidden under Parallel or Text: the
+             editor's Details column shows it there, and each one runs a
+             drift report. --%>
+        <.live_component
+          :if={@api?}
+          module={ApiSection}
+          id={ApiSection.section_id(@id)}
+          prefix={@id}
+          pipeline={@flow.pipeline}
+          tenant_id={@flow.tenant_id}
+          current_user={@current_user}
+          can_write={@flow.can_write?}
+        />
+        <PipelineSideSections.responses_section
+          :if={@responses}
+          id={"#{@id}-responses"}
+          summary={@responses}
+          source_attrs={@raises_source_attrs}
+        />
       </div>
     </aside>
     """

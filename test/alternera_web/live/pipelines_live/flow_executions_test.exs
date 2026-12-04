@@ -1276,10 +1276,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionsTest do
 
     test "a refusal stays on Executions and says why",
          %{conn: conn, tenant: tenant, pipeline: pipeline} do
-      execution = record(tenant, pipeline, exchange(tenant, "/parts/8"))
+      # A request the pipeline does not match (another host): it neither
+      # ran nor would run on it, so there is nothing to test. An exchange it
+      # matches but never ran on saves a request test instead.
+      other = exchange(tenant, "/parts/8", 200, %{url: "https://elsewhere.example.test/parts/8"})
+      execution = record(tenant, pipeline, other)
       view = conn |> executions(pipeline) |> pick(execution)
 
-      # Nothing applied the pipeline to this exchange: nothing to test.
       view |> element("#pipeline-flow-execution-save-test") |> render_click()
 
       assert flow(view).details_tab == :executions

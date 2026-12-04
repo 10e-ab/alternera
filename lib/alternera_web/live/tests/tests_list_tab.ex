@@ -138,6 +138,7 @@ defmodule AlterneraWeb.Tests.TestsListTab do
      |> assign(:review_outside_decision, nil)
      |> assign(:updates_available_count, 0)
      |> assign(:updates_test_ids, [])
+     |> assign(:update_counts, %{})
      |> assign(:failing_count, 0)
      |> assign(:failing_test_ids, [])
      |> assign(:failure_queue, [])
@@ -1898,6 +1899,14 @@ defmodule AlterneraWeb.Tests.TestsListTab do
           :staleness_checking,
           MapSet.put(socket.assigns.staleness_checking, test_id)
         )
+
+      # The table's row is a stream entry: it shows the panel's Check
+      # staleness disabled only once sent again. The tree's leaf reads the
+      # set itself.
+      socket =
+        if socket.assigns.view_mode == :labels,
+          do: socket,
+          else: restream_test_into_list(socket, test_id)
 
       {:noreply, socket}
     end
@@ -4470,6 +4479,7 @@ defmodule AlterneraWeb.Tests.TestsListTab do
   attr :myself, :any, required: true
   attr :scenarios_enabled, :boolean, default: false
   attr :mock_staleness, :boolean, default: false
+  attr :can_create_test, :boolean, default: false
   attr :staleness_checking, :any, default: MapSet.new()
   attr :node_bulk_running, :any, default: MapSet.new()
   attr :test_executions, :map, default: %{}
@@ -4478,6 +4488,7 @@ defmodule AlterneraWeb.Tests.TestsListTab do
   attr :masking_scope, :any, default: nil
   attr :test_drafts, :map, default: %{}
   attr :change_marks, :map, default: %{}
+  attr :update_counts, :map, default: %{}, doc: "pending updates by test id"
 
   def labels_tree_nodes(assigns) do
     ~H"""
@@ -4490,7 +4501,8 @@ defmodule AlterneraWeb.Tests.TestsListTab do
           @staleness_checking,
           @test_executions,
           @dismissed_changes,
-          @change_marks
+          @change_marks,
+          @update_counts
         )
       }
       renderer={__MODULE__}
@@ -4499,6 +4511,7 @@ defmodule AlterneraWeb.Tests.TestsListTab do
           myself: @myself,
           scenarios_enabled: @scenarios_enabled,
           mock_staleness: @mock_staleness,
+          can_create_test: @can_create_test,
           timezone: @timezone,
           masking_scope: @masking_scope,
           drafts: @test_drafts
@@ -4519,14 +4532,18 @@ defmodule AlterneraWeb.Tests.TestsListTab do
          staleness_checking,
          test_executions,
          dismissed_changes,
-         change_marks
+         change_marks,
+         update_counts
        ) do
     AlterneraExpandableTree.entries(
       nodes,
       expanded,
       node_bulk_running,
       fn group ->
-        %{updates: updates_count(group.children), failures: failures_count(group.children)}
+        %{
+          updates: updates_count(group.children, update_counts),
+          failures: failures_count(group.children)
+        }
       end,
       fn test, expanded? ->
         %{
@@ -4627,7 +4644,7 @@ defmodule AlterneraWeb.Tests.TestsListTab do
       phx-target={@ctx.myself}
       phx-value-path={@node.group.path}
       class="alternera-pill alternera-pill-round alternera-pill-amber gap-1 px-1.5 cursor-pointer hover:bg-amber-200 dark:hover:bg-amber-900/50"
-      title={"#{@node.updates} mock(s) in this group have updates to review"}
+      title={"#{@node.updates} update(s) to review in this group"}
     >
       <.icon name="hero-exclamation-circle" class="w-3 h-3" />{@node.updates}
     </span>
@@ -4800,15 +4817,17 @@ defmodule AlterneraWeb.Tests.TestsListTab do
         timezone={@ctx.timezone}
         scenarios_enabled={@ctx.scenarios_enabled}
         masking_scope={Map.get(@ctx, :masking_scope)}
-        buttons={false}
+        mock_staleness={@ctx.mock_staleness}
+        staleness_checking={@state.staleness_checking?}
+        can_create_test={Map.get(@ctx, :can_create_test, false)}
       />
     </.tree_leaf_row>
     """
   end
 
   # A test's expanded panel, the table's and the tree's: what it matches in
-  # one line and its actions (buttons, or a menu where the panel is narrow;
-  # none in the tree, whose row has them), what needs attention (pending
+  # one line and its actions (buttons, or a menu where the panel is narrow),
+  # what needs attention (pending
   # updates, a failing latest run), what it does, its labels, the last
   # day's runs per hour, its newest runs and its id. `executions` is the
   # entry `load_test_executions/2` keeps for the test, nil while unread.
@@ -4818,6 +4837,7 @@ defmodule AlterneraWeb.Tests.TestsListTab do
   attr :timezone, :string, default: "UTC"
   attr :scenarios_enabled, :boolean, default: false
   attr :mock_staleness, :boolean, default: false
+  attr :staleness_checking, :boolean, default: false, doc: "a staleness check of it is running"
   attr :can_create_test, :boolean, default: false
   attr :masking_scope, :any, default: nil
   attr :dismissed, :any, default: nil
@@ -4826,17 +4846,20 @@ defmodule AlterneraWeb.Tests.TestsListTab do
   def test_details(assigns) do
     test = assigns.test
 
-    pending =
+    candidates =
       if test.update_available && Ash.Resource.loaded?(test, :update_candidates) &&
            is_list(test.update_candidates),
-         do: dedup_pending_candidates(test.update_candidates),
+         do: test.update_candidates,
          else: []
+
+    pending = dedup_pending_candidates(candidates)
 
     assigns =
       assigns
       |> assign(:actions, if(assigns.buttons, do: test_actions(assigns), else: []))
       |> assign(:matches, test_match_summary(test, assigns.masking_scope))
       |> assign(:pending, pending)
+      |> assign(:alike, alike_counts(candidates))
       |> assign(
         :failing,
         test.enabled && Map.get(test, :last_execution_result) in [:error, :failure]
@@ -4907,6 +4930,15 @@ defmodule AlterneraWeb.Tests.TestsListTab do
             </span>
             <span :if={!drift_finding?(candidate)} class="text-gray-700 dark:text-gray-300">
               Update available · {candidate_change_label(candidate)}
+              <%!-- Folded entries: the review steps through each, and the
+                   toolbar counts each. --%>
+              <span
+                :if={alike_count(@alike, candidate) > 1}
+                id={"test-attention-alike-#{candidate.id}"}
+                class="text-gray-500 dark:text-gray-400"
+              >
+                · {alike_count(@alike, candidate)} alike
+              </span>
             </span>
             <button
               type="button"
@@ -5190,14 +5222,18 @@ defmodule AlterneraWeb.Tests.TestsListTab do
           navigate: nil,
           attrs: on.("run_probe")
         },
+      # Disabled while a check of it runs, as the tree row's icon is: a
+      # second click would start a second check.
       (test.type == :mock and assigns.mock_staleness) &&
         %{
           key: "staleness",
-          label: "Check staleness",
+          label: if(assigns.staleness_checking, do: "Checking…", else: "Check staleness"),
           icon: "hero-arrow-path-rounded-square",
           tone: :secondary,
           navigate: nil,
-          attrs: on.("check_staleness")
+          attrs:
+            on.("check_staleness") ++
+              if(assigns.staleness_checking, do: [disabled: true], else: [])
         },
       assigns.scenarios_enabled &&
         %{
@@ -5405,6 +5441,17 @@ defmodule AlterneraWeb.Tests.TestsListTab do
     </div>
     """
   end
+
+  # How many pending candidates share each diff_summary: the entries
+  # `dedup_pending_candidates/1` folds into one, which the review and the
+  # toolbar still count one by one.
+  defp alike_counts(candidates) do
+    candidates
+    |> Enum.filter(fn c -> is_nil(c.applied_at) && is_nil(c.dismissed_at) end)
+    |> Enum.frequencies_by(& &1.diff_summary)
+  end
+
+  defp alike_count(alike, candidate), do: Map.get(alike, candidate.diff_summary, 1)
 
   # Deduplicates pending update candidates by diff_summary, keeping the most recent one.
   # Multiple exchanges can produce identical diffs; users only need to see one entry per unique diff.
@@ -7237,40 +7284,80 @@ defmodule AlterneraWeb.Tests.TestsListTab do
 
   # Resolution happens inside the modal, which never reloads the list, so the
   # toolbar scope has to be trimmed here or it keeps offering a test that has
-  # nothing left to review.
+  # nothing left to review. The test's own count is read again (a review
+  # settles one candidate at a time, so this is one query per verdict).
   defp drop_from_updates_scope(socket, test_id) do
-    if test_has_pending_candidates?(test_id, socket.assigns.tenant_id) do
-      socket
-    else
-      ids = List.delete(socket.assigns.updates_test_ids, test_id)
+    counts = pending_counts([test_id], socket.assigns.tenant_id)
 
+    if Map.get(counts, test_id, 0) > 0 do
+      put_update_count(socket, test_id, counts[test_id])
+    else
       socket
-      |> assign(:updates_test_ids, ids)
-      |> assign(:updates_available_count, length(ids))
+      |> assign(:updates_test_ids, List.delete(socket.assigns.updates_test_ids, test_id))
+      |> put_update_count(test_id, nil)
     end
   end
 
-  defp test_has_pending_candidates?(test_id, tenant_id) do
+  # Each test's pending candidates, by test id: what the review steps
+  # through, one step per candidate. The toolbar button and the tree's group
+  # badges both add these up (`update_counts`), so one mock with three
+  # candidates counts three everywhere. Read in one grouped query when the
+  # list loads; a row refreshed on its own counts its loaded candidates.
+  defp pending_counts([], _tenant_id), do: %{}
+
+  defp pending_counts(test_ids, tenant_id) do
     import Ecto.Query
 
-    Alternera.Repo.exists?(
-      from(c in Alternera.Testing.TestUpdateCandidate,
-        where:
-          c.test_id == ^test_id and c.tenant_id == ^tenant_id and
-            is_nil(c.applied_at) and is_nil(c.dismissed_at)
-      )
+    from(c in Alternera.Testing.TestUpdateCandidate,
+      where:
+        c.test_id in ^test_ids and c.tenant_id == ^tenant_id and
+          is_nil(c.applied_at) and is_nil(c.dismissed_at),
+      group_by: c.test_id,
+      select: {c.test_id, count(c.id)}
     )
+    |> Alternera.Repo.all()
+    |> Map.new(fn {test_id, count} -> {to_string(test_id), count} end)
+  end
+
+  # A test's pending count from its loaded `update_candidates`, nil when they
+  # are not loaded.
+  defp loaded_pending_count(test) do
+    case Map.get(test, :update_candidates) do
+      candidates when is_list(candidates) ->
+        Enum.count(candidates, &(is_nil(&1.applied_at) and is_nil(&1.dismissed_at)))
+
+      _not_loaded ->
+        nil
+    end
+  end
+
+  defp put_update_count(socket, test_id, count) do
+    counts =
+      if count in [nil, 0],
+        do: Map.delete(socket.assigns.update_counts, test_id),
+        else: Map.put(socket.assigns.update_counts, test_id, count)
+
+    socket
+    |> assign(:update_counts, counts)
+    |> assign_updates_total()
+  end
+
+  defp assign_updates_total(socket) do
+    %{updates_test_ids: ids, update_counts: counts} = socket.assigns
+    total = Enum.reduce(ids, 0, &(&2 + Map.get(counts, &1, 0)))
+    assign(socket, :updates_available_count, total)
   end
 
   # The review scope is whatever this view has loaded — one page in the table,
-  # the current tree load otherwise. Derived from tests already in hand, so it
-  # costs no query and stays correct as the list grows.
+  # the current tree load otherwise. The tests come from the list just read;
+  # their pending counts take one grouped query.
   defp assign_updates_scope(socket, tests) do
     ids = tests |> Enum.filter(& &1.update_available) |> Enum.map(&to_string(&1.id))
 
     socket
     |> assign(:updates_test_ids, ids)
-    |> assign(:updates_available_count, length(ids))
+    |> assign(:update_counts, pending_counts(ids, socket.assigns.tenant_id))
+    |> assign_updates_total()
   end
 
   # The toolbar counts are computed when the list loads. A row refreshed on its
@@ -7278,13 +7365,38 @@ defmodule AlterneraWeb.Tests.TestsListTab do
   # own state back in, or the review buttons only show up after a page reload.
   defp sync_review_scopes(socket, test) do
     socket
-    |> sync_review_scope(
-      :updates_test_ids,
-      :updates_available_count,
-      test,
-      test.update_available == true
-    )
+    |> sync_updates_scope(test)
     |> sync_review_scope(:failing_test_ids, :failing_count, test, failing?(test))
+  end
+
+  # A row in the updates scope may have gained or lost a candidate. Its
+  # refresh loads them (`restream_test_into_list/2`,
+  # `maybe_update_labels_view/2`), so they are counted without a query; only
+  # a row read without them is counted from the database. A row that was and
+  # stays out of the scope changes nothing.
+  defp sync_updates_scope(socket, test) do
+    id = to_string(test.id)
+    in_scope? = test.update_available == true
+    was? = id in (socket.assigns[:updates_test_ids] || [])
+
+    cond do
+      not in_scope? and not was? ->
+        socket
+
+      not in_scope? ->
+        socket
+        |> sync_review_scope(:updates_test_ids, :updates_available_count, test, false)
+        |> put_update_count(id, nil)
+
+      true ->
+        count =
+          loaded_pending_count(test) ||
+            Map.get(pending_counts([id], socket.assigns.tenant_id), id, 0)
+
+        socket
+        |> sync_review_scope(:updates_test_ids, :updates_available_count, test, true)
+        |> put_update_count(id, count)
+    end
   end
 
   defp sync_review_scope(socket, ids_key, count_key, test, in_scope?) do
@@ -7332,10 +7444,18 @@ defmodule AlterneraWeb.Tests.TestsListTab do
   end
 
   @doc false
-  def updates_count(nodes) do
+  # The pending updates under a group, as the toolbar counts them
+  # (`update_counts`, by test id): a mock flagged before its count is read
+  # counts one.
+  def updates_count(nodes, update_counts) do
     Enum.reduce(nodes, 0, fn
-      {:group, group}, acc -> acc + updates_count(group.children)
-      {:test, test, _path}, acc -> if test.update_available, do: acc + 1, else: acc
+      {:group, group}, acc ->
+        acc + updates_count(group.children, update_counts)
+
+      {:test, test, _path}, acc ->
+        if test.update_available,
+          do: acc + max(Map.get(update_counts, to_string(test.id), 1), 1),
+          else: acc
     end)
   end
 

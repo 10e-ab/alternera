@@ -1068,13 +1068,15 @@ defmodule AlterneraWeb.WorkbenchApiDefinitionItemTest do
     refute has_element?(view, "##{flow}-api")
   end
 
-  test "the flow canvas shows the API section", ctx do
+  test "the flow's Pipeline panel shows the API section", ctx do
     get = pipeline!(ctx, "Get order", [method("GET"), template("/orders/{id}")])
     delete = pipeline!(ctx, "Delete order", [method("DELETE"), template("/orders/{id}")])
 
     flow_key = "pipeline-flow:" <> get.id
     flow = Workbench.item_dom_id(flow_key) <> "-flow"
     view = mount_workbench(ctx.conn, flow_key)
+    refute has_element?(view, "##{flow}-api")
+    open_pipeline_panel(view, flow_key)
 
     # Implements GET /orders/{id}: the operation with its drift, the
     # definition's name opening its tab.
@@ -1100,6 +1102,7 @@ defmodule AlterneraWeb.WorkbenchApiDefinitionItemTest do
     flow_key = "pipeline-flow:" <> delete.id
     flow = Workbench.item_dom_id(flow_key) <> "-flow"
     render_hook(view, "open", %{"item" => flow_key})
+    open_pipeline_panel(view, flow_key)
     view |> element("##{flow}-api-add-#{ctx.definition.id}") |> render_click()
 
     assert definition_key in tab_keys(view)
@@ -1332,5 +1335,13 @@ defmodule AlterneraWeb.WorkbenchApiDefinitionItemTest do
     select_view(view, "document")
     assert has_element?(view, "#p0-api-definition-document-text[data-read-only=true]")
     refute has_element?(view, "#p0-api-definition-reimport-form")
+  end
+
+  # The API section sits in the flow's Pipeline panel, which the Pipeline
+  # card opens.
+  defp open_pipeline_panel(view, flow_key) do
+    view
+    |> with_target("#" <> Workbench.item_dom_id(flow_key))
+    |> render_hook("select_node", %{"path" => "pipeline"})
   end
 end

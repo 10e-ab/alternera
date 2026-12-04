@@ -999,11 +999,13 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabTest do
     end
   end
 
-  describe "the flow's Triggers sheet" do
+  describe "the Pipeline panel's Triggers box" do
     test "lists the pipeline's triggers, opens each, and adds one for it", ctx do
       trigger = trigger!(ctx, %{name: "orders-poll", enabled: true})
 
       {:ok, view, _html} = live(ctx.conn, ~p"/pipelines/#{ctx.pipeline.id}/flow")
+      refute has_element?(view, "#pipeline-flow-triggers")
+      open_pipeline_panel(view)
 
       row = "#pipeline-flow-trigger-#{trigger.id}"
       assert has_element?(view, row, "orders-poll")
@@ -1037,17 +1039,29 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabTest do
         trigger!(ctx, %{mode: :cron, cron: "0 6 * * *", timezone: "Etc/UTC", enabled: true})
 
       {:ok, view, _html} = live(ctx.conn, ~p"/pipelines/#{ctx.pipeline.id}/flow")
+      open_pipeline_panel(view)
 
       assert has_element?(view, "#pipeline-flow-trigger-next-#{trigger.id}", "15:00:00")
     end
 
-    test "its rows are held at a height, with Show more", ctx do
+    test "lists every row in full, with no Show more", ctx do
       trigger = trigger!(ctx, %{name: "nightly"})
       {:ok, view, _html} = live(ctx.conn, ~p"/pipelines/#{ctx.pipeline.id}/flow")
+      open_pipeline_panel(view)
 
-      rows = "#pipeline-flow-triggers-rows[phx-hook='FlowBoxClamp']"
-      assert has_element?(view, "#{rows} #pipeline-flow-trigger-#{trigger.id}")
-      assert has_element?(view, "#{rows} #pipeline-flow-triggers-rows-toggle", "Show more")
+      assert has_element?(view, "#pipeline-flow-triggers #pipeline-flow-trigger-#{trigger.id}")
+      refute has_element?(view, "#pipeline-flow-triggers [phx-hook='FlowBoxClamp']")
+    end
+
+    test "Parallel: a section at the end of the Details column", ctx do
+      trigger = trigger!(ctx, %{name: "nightly"})
+
+      {:ok, view, _html} =
+        live(ctx.conn, ~p"/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
+
+      section = "#pipeline-editor-column-details #pipeline-editor-triggers"
+      assert has_element?(view, "#{section} #pipeline-editor-trigger-#{trigger.id}", "nightly")
+      assert has_element?(view, "#{section} #pipeline-editor-triggers-add-schedule")
     end
 
     test "Schedule opens a new schedule with the pipeline picked", ctx do
@@ -1066,5 +1080,10 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabTest do
       assert has_element?(view, "#p0-trigger-input-queue")
       refute has_element?(view, "#wb-trigger-discard:not([disabled])")
     end
+  end
+
+  # The box sits in the Pipeline panel, which the Pipeline card opens.
+  defp open_pipeline_panel(view) do
+    render_hook(view, "select_node", %{"path" => "pipeline"})
   end
 end

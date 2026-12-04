@@ -104,6 +104,21 @@ defmodule Alternera.Testing.PipelineTestsTest do
       assert %{outcome: :passed} = PipelineTests.run(test, tenant.id)
     end
 
+    # A pipeline created from an exchange recorded before it existed: its
+    # connected exchange, which it never ran on.
+    test "a pipeline that did not run on the exchange saves a request test of it",
+         %{tenant: tenant, admin: admin} do
+      pipeline = add_pipeline(tenant, %{after: [set_header("tag", "X-Part", "1")]})
+      ex = exchange(tenant, pipeline, %{applied_pipeline_ids: []})
+
+      assert {:ok, test} = save(ex, pipeline, admin, tenant)
+
+      assert test.input["url"] == "http://parts.example/parts/1"
+      refute Map.has_key?(test.input, "kind")
+      assert [%{kind: :upstream}] = test.stubs
+      assert %{outcome: :passed} = PipelineTests.run(test, tenant.id)
+    end
+
     test "a header the pipeline makes anew on every run is ignored, and the test passes",
          %{tenant: tenant, admin: admin} do
       # The exchange's request id, as a correlation header: new on every run.
@@ -543,11 +558,41 @@ defmodule Alternera.Testing.PipelineTestsTest do
   end
 
   describe "refusals" do
-    test "an exchange the pipeline did not apply to", %{tenant: tenant, admin: admin} do
+    test "an exchange the pipeline neither ran on nor matches", %{tenant: tenant, admin: admin} do
       pipeline = add_pipeline(tenant, %{})
       other = add_pipeline(tenant, %{host_pattern: "other.example"})
       assert {:error, message} = save(exchange(tenant, pipeline), other, admin, tenant)
-      assert message =~ "applied"
+      assert message =~ "does not apply to this request"
+    end
+
+    # Its steps' calls were never made on the exchange, so none was
+    # recorded: the run is refused rather than calling out, and says why.
+    test "a pipeline that did not run on the exchange and makes a call",
+         %{tenant: tenant, admin: admin} do
+      proxy_user =
+        TestHelpers.create_proxy_user(tenant, %{
+          auth_methods: [:password],
+          auth_match: :any,
+          pipelines_may_act_as: true
+        })
+
+      token = %{
+        "id" => "token",
+        "plugin" => "request",
+        "settings" => %{
+          "url" => "https://auth.example/token",
+          "method" => "POST",
+          "target" => %{"in" => "vars", "name" => "token"},
+          "proxy_user_id" => proxy_user.id
+        }
+      }
+
+      pipeline = add_pipeline(tenant, %{before: [token]})
+      ex = exchange(tenant, pipeline, %{applied_pipeline_ids: []})
+
+      assert {:error, message} = save(ex, pipeline, admin, tenant)
+      assert message =~ "step token made a call the recording has no answer for"
+      assert message =~ "did not run on this exchange"
     end
 
     test "a request the saved pipeline no longer applies to", %{tenant: tenant, admin: admin} do

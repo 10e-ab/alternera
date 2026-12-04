@@ -1,7 +1,8 @@
 defmodule AlterneraWeb.PipelinesLive.FlowTriggers do
   @moduledoc """
   The triggers that run a pipeline (`Pipelines.Trigger`), for the flow's
-  Triggers sheet beside its Pipeline sheet (`FlowComponents`).
+  Triggers section in its Pipeline panel (`FlowPipelinePanel`) and, in
+  Parallel, the editor's Details column (`PipelineSideSections`).
 
   Each is read as the signed-in user, with its last run from its state
   (`Pipelines.TriggerState`), and drawn as a row that opens it in the

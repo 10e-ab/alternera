@@ -141,6 +141,25 @@ defmodule AlterneraWeb.TestsLiveExecutionStreamTest do
       |> Ash.Changeset.for_update(:update, %{update_available: true}, authorize?: false)
       |> Ash.update!(authorize?: false, tenant: tenant.id)
 
+      # The button counts pending candidates, so the check leaves one.
+      Alternera.Testing.TestUpdateCandidate
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: tenant.id,
+          test_id: mock.id,
+          exchange_id: Uniq.UUID.uuid7(),
+          similarity_score: 0.95,
+          diff_summary: %{"content_type" => "json"},
+          response_diff: "- a\n+ b",
+          headers_diff: %{},
+          status_code_changed: false,
+          detected_at: DateTime.utc_now()
+        },
+        authorize?: false
+      )
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
+
       Phoenix.PubSub.broadcast(
         Alternera.PubSub,
         "tenant:#{tenant.id}:tests",
