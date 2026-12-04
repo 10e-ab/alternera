@@ -2944,6 +2944,10 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
   # owner that refuses it (an END_STREAM short of the declared length) has
   # then passed on everything before it, as it would frame by frame. An
   # empty frame is passed on as it came.
+  # A stream goes into `rx_dirty` each time its kept DATA goes from empty to
+  # not empty, so it is there twice when `dispatch_to_caller/3` handed its
+  # DATA over and more came in the same read. `flush_all_rx/1` needs no
+  # dedup: the second `take_rx/2` finds nothing kept and sends nothing.
   defp deliver_data(%{in_read?: true} = state, sid, payload, false)
        when byte_size(payload) > 0 do
     case Map.fetch(state.streams, sid) do

@@ -1087,7 +1087,10 @@ holder starts, exist to measure the old path against this one
 the grouped `{:h2_streams, events}` message and the joining of request
 `DATA` frames. `:h2_paced_connection_credit` set to `false` puts the
 `WINDOW_UPDATE` thresholds above back at 32,767 bytes, except the holder's
-stream threshold, which was paced before.
+stream threshold, which was paced before. Because they are read at the
+start, changing one on a running node reaches only the connections and
+holders started after it: the two paths run side by side until the older
+connections close.
 
 A message whose `DATA` does not add up to its `content-length` is
 malformed (RFC 9113 §8.1.1), and the codec holds both directions to it.
