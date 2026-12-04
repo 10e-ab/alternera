@@ -1062,7 +1062,7 @@ and an empty one are left as they are, since padding is credited apart and
 an empty `DATA` frame is charged to the control-frame allowance. In the
 other direction each side cuts a piece into frames of the peer's
 `SETTINGS_MAX_FRAME_SIZE` within the send windows and writes them 64 KiB
-of payload to a socket write (`@max_write_bytes` in both modules), and the
+of payload to a socket write (`H2FlowControl.max_write_bytes/0`), and the
 codec acknowledges each write to the holder once. The limit is there
 because the send timeout below bounds one write: a peer has 30 seconds to
 take each 64 KiB, about 2 KiB/s, where a held 4 MiB body or a backlog

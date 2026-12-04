@@ -689,12 +689,11 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # one-shot WINDOW_UPDATE on stream 0 right after SETTINGS so the
   # connection-send window matches the per-stream lift.
   @initial_window_size 4 * 1024 * 1024
-  # The most request DATA `merge_data_frames/2` makes one frame of, and the
-  # size of one read off the client's socket: four frames at the frame size
-  # we advertise, the size of one read on the HTTP/1.1 path.
-  @merged_data_bytes 65_536
   # The most DATA one write to the client carries (`try_send_data_chunks/4`).
-  @max_write_bytes 65_536
+  @max_write_bytes H2FlowControl.max_write_bytes()
+  # The most request DATA `merge_data_frames/2` makes one frame of, and the
+  # size of one read off the client's socket: the same piece.
+  @merged_data_bytes @max_write_bytes
   @initial_window_delta @initial_window_size - 65_535
 
   # The flow-control state of a new connection. Its receive side starts at

@@ -92,7 +92,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
   @conn_window_stream_multiple 4
   # The most request DATA one write to the upstream carries
   # (`write_pending/7`).
-  @max_write_bytes 65_536
+  @max_write_bytes H2FlowControl.max_write_bytes()
   # 16 MiB at the max stream tier — the hard ceiling on per-holder
   # dispatched-but-unacked receive bytes.
   @max_conn_window_target @stream_window_target * @conn_window_stream_multiple

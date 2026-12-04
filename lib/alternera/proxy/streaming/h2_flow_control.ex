@@ -68,6 +68,16 @@ defmodule Alternera.Proxy.Streaming.H2FlowControl do
           }
 
   @doc """
+  The most DATA one socket write carries, on either side of a connection:
+  four frames at the 16 KiB default frame size, the size of one read on the
+  HTTP/1.1 path. `H2ConnectionHolder` writes request DATA to the upstream in
+  pieces of this size and `H2HolderCodec` response DATA to the client; the
+  codec also merges a client's request DATA frames up to it.
+  """
+  @spec max_write_bytes() :: pos_integer
+  def max_write_bytes, do: 65_536
+
+  @doc """
   `initial_window_size` is the PEER's advertised SETTINGS_INITIAL_WINDOW_SIZE
   (sizes OUR per-stream send windows; later overwritten by `apply_settings/2`).
   `local_initial_window_size` is the value WE advertised in our own SETTINGS
