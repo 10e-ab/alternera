@@ -88,6 +88,8 @@ phone they are a drop-down above the content. Each has a
 | Testing | [Auto-mock and staleness](app:/tenants/{tenant}?tenants_tab=automock) | `automock` | always |
 | Testing | [Variables](app:/tenants/{tenant}?tenants_tab=variables) | `variables` | always |
 | Testing | [Authorization](app:/tenants/{tenant}?tenants_tab=authorization) | `authorization` | always |
+| Releases | [Environments](app:/tenants/{tenant}?tenants_tab=environments) | `environments` | `environments` |
+| Releases | [Git repository](app:/tenants/{tenant}?tenants_tab=git_repository) | `git_repository` | `environments` |
 | Operations | [Storage](app:/tenants/{tenant}?tenants_tab=storage) | `storage` | always |
 | Operations | [Performance](app:/tenants/{tenant}?tenants_tab=performance) | `performance` | always |
 | Operations | [Notifications](app:/tenants/{tenant}?tenants_tab=notifications) | `notifications` | always |

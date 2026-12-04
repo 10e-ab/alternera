@@ -53,6 +53,16 @@ defmodule Alternera.Pipelines.GitConnectionTest do
       assert {:error, error} = put(ctx, %{"repository" => "-oProxyCommand=x", "auth" => "none"})
       assert Exception.message(error) =~ "must not start with '-'"
 
+      # A token in the address would be logged, shown and visible to `ps`.
+      for address <-
+            ~w(https://ci:secret@git.example.com/a.git https://ghp_secret@git.example.com/a.git) do
+        assert {:error, error} = put(ctx, %{"repository" => address, "auth" => "none"})
+        assert Exception.message(error) =~ "must not hold a password or token"
+      end
+
+      assert {:ok, _} =
+               put(ctx, %{"repository" => "ssh://git@git.example.com/a.git", "auth" => "none"})
+
       assert {:error, error} =
                put(ctx, %{
                  "repository" => "https://git.example.com/a.git",

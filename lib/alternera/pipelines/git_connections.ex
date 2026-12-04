@@ -95,9 +95,14 @@ defmodule Alternera.Pipelines.GitConnections do
     end
   end
 
-  defp record_known_hosts(_connection, nil), do: :ok
+  @doc """
+  Stores `known_hosts`, the host key a run took, as the system: `:ok`, at
+  once for nil, or a message to show (logged).
+  """
+  @spec record_known_hosts(GitConnection.t(), String.t() | nil) :: :ok | {:error, String.t()}
+  def record_known_hosts(_connection, nil), do: :ok
 
-  defp record_known_hosts(connection, known_hosts) do
+  def record_known_hosts(connection, known_hosts) do
     case connection
          |> Ash.Changeset.for_update(:record_known_hosts, %{known_hosts: known_hosts},
            actor: SystemActor.new(),

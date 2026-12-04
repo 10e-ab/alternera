@@ -3,6 +3,7 @@
     title="Git repository"
     description="The repository that carries this tenant's releases between installations. Each environment with a git branch uses a branch of it."
   >
+    <:action><.help_link topic={:git_repository} /></:action>
     <.form
       for={@form}
       id="git-connection-form"
@@ -110,6 +111,20 @@
         />
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
           How often an installation reads the branches of the environments it runs, from 15 seconds to an hour.
+        </p>
+      </div>
+
+      <div>
+        <.input
+          id="git-connection-frozen-tests"
+          field={@form[:frozen_tests]}
+          type="select"
+          label="Frozen tests in releases"
+          options={[{"Masked", "masked"}, {"Left out", "left_out"}]}
+          class="mt-2 block w-40"
+        />
+        <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+          A release written to a branch carries its frozen tests, which hold recorded traffic: masked by the tenant's masking rules, or left out.
         </p>
       </div>
 

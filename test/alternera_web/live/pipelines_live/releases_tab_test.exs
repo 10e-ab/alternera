@@ -10,9 +10,11 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
   alias Alternera.Pipelines.ApiDefinitions.Versions
   alias Alternera.Pipelines.EnvironmentCompiles
   alias Alternera.Pipelines.EnvironmentReleases
+  alias Alternera.Pipelines.GitConnections
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Releases
   alias Alternera.Repo
+  alias Alternera.SystemActor
 
   setup %{conn: conn} do
     tenant = create_tenant()
@@ -228,6 +230,41 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
                "shared with QA"
 
       refute has_element?(view, "#release-environment-compile-default")
+    end
+
+    @tag :tmp_dir
+    test "the strip says where a release was written to git", %{tmp_dir: dir} = ctx do
+      licence(true)
+      bare = Path.join(dir, "releases.git")
+
+      {_, 0} =
+        System.cmd("git", ["init", "-q", "--bare", "--initial-branch=main", bare],
+          env: [{"GIT_CONFIG_NOSYSTEM", "1"}, {"GIT_CONFIG_GLOBAL", "/dev/null"}]
+        )
+
+      {:ok, _} =
+        GitConnections.put(
+          ctx.tenant.id,
+          %{"repository" => "file://" <> bare, "auth" => "none"},
+          actor: SystemActor.new()
+        )
+
+      Alternera.Testing.Environment
+      |> Ash.Changeset.for_create(
+        :create,
+        %{name: "Prod", source: :releases, git_branch: "release/prod"},
+        tenant: ctx.tenant.id
+      )
+      |> Ash.create!(authorize?: false)
+
+      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, name: "Later")
+      {:ok, _} = EnvironmentReleases.activate(ctx.tenant.id, ready.id, ctx.qa.id, ctx.user)
+      view = open(ctx.conn)
+
+      assert view |> element("#release-environment-git-#{ctx.qa.id}") |> render() =~
+               "Written to release/prod at"
+
+      refute has_element?(view, "#release-environment-git-default")
     end
 
     test "the list has a column per environment and promotes a pipeline", ctx do

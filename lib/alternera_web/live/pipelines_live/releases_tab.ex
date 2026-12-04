@@ -393,7 +393,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
               <p class="text-xs text-gray-500 dark:text-gray-300">
                 A release pins these pipelines as they are saved now. Nothing goes live until you activate it.
               </p>
-              <div :if={@workbench?} class="flex items-center gap-2">
+              <div :if={@workbench?} class="flex flex-wrap items-center gap-2 max-w-full">
                 <button
                   type="button"
                   id="pipelines-releases-compare-selected"
@@ -409,7 +409,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
                   name="compare_with"
                   id="pipelines-releases-compare-with"
                   aria-label="What to compare the ticked pipelines with"
-                  class="alternera-input-xs w-56"
+                  class="alternera-input-xs w-56 max-w-full"
                 >
                   <option
                     :for={{label, value} <- compare_with_options(@releases, @current_id)}
@@ -431,12 +431,15 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
         description="What each environment runs now, in the order Promote follows."
       >
         <:action><.help_link topic={:environment_promotion} /></:action>
-        <ol id="pipelines-releases-environments" class="flex flex-wrap items-stretch gap-2 text-sm">
+        <ol
+          id="pipelines-releases-environments"
+          class="grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-2 text-sm"
+        >
           <li
             :for={column <- @overview}
             id={"release-environment-#{column_id(column)}"}
             class={[
-              "alternera-card px-3 py-2 min-w-40",
+              "alternera-card px-3 py-2 min-w-0",
               picked?(column, @current_environment_id) && "alternera-environment-current"
             ]}
             aria-current={picked?(column, @current_environment_id) && "true"}
@@ -463,256 +466,271 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
             >
               {compile_text(column, @overview)}
             </div>
+            <div
+              :if={column[:git]}
+              id={"release-environment-git-#{column_id(column)}"}
+              class="text-xs text-gray-500 dark:text-gray-300 break-words"
+              title={column.git.error}
+            >
+              {git_text(column.git)}
+            </div>
           </li>
         </ol>
       </.alternera_section>
 
       <.alternera_section :if={@releases != []} title="Releases">
-        <table class="alternera-table alternera-table-plain text-sm">
-          <thead>
-            <tr>
-              <th>#</th>
-              <th>Version</th>
-              <th>Name</th>
-              <th>Status</th>
-              <th>When</th>
-              <th>Pipelines</th>
-              <th><span class="sr-only">Actions</span></th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              :for={release <- @releases}
-              id={"release-#{release.id}"}
-              data-palette-scope={String.capitalize(ref(release))}
-            >
-              <td>{release.number}</td>
-              <td id={"release-version-#{release.id}"} class="font-mono">
-                {release.version || "—"}
-              </td>
-              <td>
-                {release.name || "—"}
-                <span
-                  :if={release.imported_from}
-                  class="ml-1 text-xs text-gray-500 dark:text-gray-300"
-                >
-                  imported
-                </span>
-                <div
-                  :if={release.api_versions not in [nil, %{}]}
-                  id={"release-apis-#{release.id}"}
-                  class="text-xs text-gray-500 dark:text-gray-300"
-                >
-                  APIs: {api_versions_text(release, @api_names)}
-                </div>
-                <% live_in = EnvironmentReleases.live_in(@overview, release.id) %>
-                <div
-                  :if={live_in != []}
-                  id={"release-live-in-#{release.id}"}
-                  class="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-gray-500 dark:text-gray-300"
-                >
-                  Live in
-                  <.environment_tag
-                    :for={column <- live_in}
-                    environment={%{name: column.name, color: column.color}}
-                  />
-                </div>
-              </td>
-              <td id={"release-status-#{release.id}"}>
-                <.alternera_badge :if={status(release, @current_id) == :ready} color="blue">
-                  Ready
-                </.alternera_badge>
-                <.alternera_badge
-                  :if={missing_count(@variable_checks, release) > 0}
-                  id={"release-needs-variables-#{release.id}"}
-                  color="orange"
-                  title="Activate is refused until these tenant variables are defined"
-                >
-                  {needs_text(missing_count(@variable_checks, release))}
-                </.alternera_badge>
-                <.alternera_badge :if={status(release, @current_id) == :active} color="green">
-                  Active
-                </.alternera_badge>
-                <.alternera_badge :if={status(release, @current_id) == :earlier} color="gray">
-                  Earlier
-                </.alternera_badge>
-              </td>
-              <td>
-                {FormatHelpers.format_timestamp(
-                  release.activated_at || release.inserted_at,
-                  @timezone
-                )}
-              </td>
-              <td>{map_size(release.selection)}</td>
-              <td class="text-right space-x-1 whitespace-nowrap">
-                <% compare = compare_sides(release, @current_id, @previous_id) %>
-                <button
-                  :if={@workbench? and compare}
-                  type="button"
-                  id={"release-compare-#{release.id}"}
-                  phx-click="compare"
-                  phx-value-from={elem(compare, 0)}
-                  phx-value-to={elem(compare, 1)}
-                  phx-target={@myself}
-                  title={compare_title(release, @current_id)}
-                  class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-                >
-                  Compare
-                </button>
-                <%= if status(release, @current_id) == :ready and @can_write and @tenant.release_control and
+        <div class="overflow-x-auto">
+          <table class="alternera-table alternera-table-plain text-sm min-w-[40rem]">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Version</th>
+                <th>Name</th>
+                <th>Status</th>
+                <th>When</th>
+                <th>Pipelines</th>
+                <th><span class="sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                :for={release <- @releases}
+                id={"release-#{release.id}"}
+                data-palette-scope={String.capitalize(ref(release))}
+              >
+                <td>{release.number}</td>
+                <td id={"release-version-#{release.id}"} class="font-mono">
+                  {release.version || "—"}
+                </td>
+                <td>
+                  {release.name || "—"}
+                  <span
+                    :if={release.imported_from}
+                    class="ml-1 text-xs text-gray-500 dark:text-gray-300"
+                  >
+                    imported
+                  </span>
+                  <div
+                    :if={release.api_versions not in [nil, %{}]}
+                    id={"release-apis-#{release.id}"}
+                    class="text-xs text-gray-500 dark:text-gray-300"
+                  >
+                    APIs: {api_versions_text(release, @api_names)}
+                  </div>
+                  <% live_in = EnvironmentReleases.live_in(@overview, release.id) %>
+                  <div
+                    :if={live_in != []}
+                    id={"release-live-in-#{release.id}"}
+                    class="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-gray-500 dark:text-gray-300"
+                  >
+                    Live in
+                    <.environment_tag
+                      :for={column <- live_in}
+                      environment={%{name: column.name, color: column.color}}
+                    />
+                  </div>
+                </td>
+                <td id={"release-status-#{release.id}"}>
+                  <.alternera_badge :if={status(release, @current_id) == :ready} color="blue">
+                    Ready
+                  </.alternera_badge>
+                  <.alternera_badge
+                    :if={missing_count(@variable_checks, release) > 0}
+                    id={"release-needs-variables-#{release.id}"}
+                    color="orange"
+                    title="Activate is refused until these tenant variables are defined"
+                  >
+                    {needs_text(missing_count(@variable_checks, release))}
+                  </.alternera_badge>
+                  <.alternera_badge :if={status(release, @current_id) == :active} color="green">
+                    Active
+                  </.alternera_badge>
+                  <.alternera_badge :if={status(release, @current_id) == :earlier} color="gray">
+                    Earlier
+                  </.alternera_badge>
+                </td>
+                <td>
+                  {FormatHelpers.format_timestamp(
+                    release.activated_at || release.inserted_at,
+                    @timezone
+                  )}
+                </td>
+                <td>{map_size(release.selection)}</td>
+                <td>
+                  <%!-- The actions wrap on a narrow screen rather than widen the page. --%>
+                  <div class="flex flex-wrap items-center justify-end gap-1">
+                    <% compare = compare_sides(release, @current_id, @previous_id) %>
+                    <button
+                      :if={@workbench? and compare}
+                      type="button"
+                      id={"release-compare-#{release.id}"}
+                      phx-click="compare"
+                      phx-value-from={elem(compare, 0)}
+                      phx-value-to={elem(compare, 1)}
+                      phx-target={@myself}
+                      title={compare_title(release, @current_id)}
+                      class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+                    >
+                      Compare
+                    </button>
+                    <%= if status(release, @current_id) == :ready and @can_write and @tenant.release_control and
                          missing_count(@variable_checks, release) > 0 do %>
-                  <button
-                    type="button"
-                    id={"release-variables-#{release.id}"}
-                    phx-click="open_variables"
-                    phx-value-id={release.id}
-                    phx-target={@myself}
-                    class="alternera-btn alternera-btn-primary alternera-btn-xs"
-                  >
-                    Activate…
-                  </button>
-                <% end %>
-                <%= if status(release, @current_id) == :ready and @can_write and @tenant.release_control and
+                      <button
+                        type="button"
+                        id={"release-variables-#{release.id}"}
+                        phx-click="open_variables"
+                        phx-value-id={release.id}
+                        phx-target={@myself}
+                        class="alternera-btn alternera-btn-primary alternera-btn-xs"
+                      >
+                        Activate…
+                      </button>
+                    <% end %>
+                    <%= if status(release, @current_id) == :ready and @can_write and @tenant.release_control and
                          missing_count(@variable_checks, release) == 0 do %>
-                  <button
-                    type="button"
-                    id={"release-activate-#{release.id}"}
-                    phx-click="activate"
-                    phx-value-id={release.id}
-                    phx-target={@myself}
-                    data-confirm={"Everyone gets #{ref(release)}'s pipelines. Activate?"}
-                    class="alternera-btn alternera-btn-primary alternera-btn-xs"
-                  >
-                    Activate
-                  </button>
-                <% end %>
-                <% target = promote_target(@overview, release, @tenant) %>
-                <button
-                  :if={@can_write and target}
-                  type="button"
-                  id={"release-promote-#{release.id}"}
-                  phx-click="promote"
-                  phx-value-id={release.id}
-                  phx-target={@myself}
-                  data-confirm={promote_confirm(release, target, @variable_checks)}
-                  class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-                >
-                  Promote to {target.name}
-                </button>
-                <% back_in = roll_back_environments(@overview, @been_live, release) %>
-                <.actions_menu
-                  :if={@can_write and back_in != []}
-                  id={"release-roll-back-in-#{release.id}"}
-                  palette_scope={Releases.label(release)}
-                  class="relative inline-block"
-                  trigger_class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-                  fixed
-                >
-                  <:trigger>Roll back in…</:trigger>
-                  <:group>
+                      <button
+                        type="button"
+                        id={"release-activate-#{release.id}"}
+                        phx-click="activate"
+                        phx-value-id={release.id}
+                        phx-target={@myself}
+                        data-confirm={"Everyone gets #{ref(release)}'s pipelines. Activate?"}
+                        class="alternera-btn alternera-btn-primary alternera-btn-xs"
+                      >
+                        Activate
+                      </button>
+                    <% end %>
+                    <% target = promote_target(@overview, release, @tenant) %>
                     <button
-                      :for={column <- back_in}
+                      :if={@can_write and target}
                       type="button"
-                      id={"release-roll-back-#{release.id}-#{column.key}"}
-                      phx-click="roll_back_in"
-                      phx-value-id={release.id}
-                      phx-value-environment={column.key}
-                      phx-target={@myself}
-                      data-confirm={"#{column.name} goes back to #{ref(release)}'s pipelines as they were when it was live there. Roll back?"}
-                      class="alternera-menu-item"
-                    >
-                      {column.name}
-                    </button>
-                  </:group>
-                </.actions_menu>
-                <.actions_menu
-                  :if={status(release, @current_id) == :ready and @can_write and @environments != []}
-                  id={"release-make-live-in-#{release.id}"}
-                  palette_scope={Releases.label(release)}
-                  class="relative inline-block"
-                  trigger_class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-                  fixed
-                >
-                  <:trigger>Make live in…</:trigger>
-                  <:group>
-                    <button
-                      :for={environment <- @environments}
-                      type="button"
-                      id={"release-make-live-#{release.id}-#{environment.id}"}
-                      phx-click="make_live_in"
-                      phx-value-id={release.id}
-                      phx-value-environment={environment.id}
-                      phx-target={@myself}
-                      data-confirm={"#{environment.name} gets #{ref(release)}'s pipelines. Make it live there?"}
-                      class="alternera-menu-item"
-                    >
-                      {environment.name}
-                    </button>
-                  </:group>
-                </.actions_menu>
-                <.actions_menu
-                  id={"release-export-menu-#{release.id}"}
-                  palette_scope={Releases.label(release)}
-                  class="relative inline-block"
-                  trigger_class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-                  fixed
-                >
-                  <:trigger>Export…</:trigger>
-                  <:group>
-                    <button
-                      type="button"
-                      id={"release-export-#{release.id}"}
-                      phx-click="export"
+                      id={"release-promote-#{release.id}"}
+                      phx-click="promote"
                       phx-value-id={release.id}
                       phx-target={@myself}
-                      class="alternera-menu-item"
+                      data-confirm={promote_confirm(release, target, @variable_checks)}
+                      class="alternera-btn alternera-btn-secondary alternera-btn-xs"
                     >
-                      One YAML file
+                      Promote to {target.name}
+                    </button>
+                    <% back_in = roll_back_environments(@overview, @been_live, release) %>
+                    <.actions_menu
+                      :if={@can_write and back_in != []}
+                      id={"release-roll-back-in-#{release.id}"}
+                      palette_scope={Releases.label(release)}
+                      class="relative inline-block"
+                      trigger_class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+                      fixed
+                    >
+                      <:trigger>Roll back in…</:trigger>
+                      <:group>
+                        <button
+                          :for={column <- back_in}
+                          type="button"
+                          id={"release-roll-back-#{release.id}-#{column.key}"}
+                          phx-click="roll_back_in"
+                          phx-value-id={release.id}
+                          phx-value-environment={column.key}
+                          phx-target={@myself}
+                          data-confirm={"#{column.name} goes back to #{ref(release)}'s pipelines as they were when it was live there. Roll back?"}
+                          class="alternera-menu-item"
+                        >
+                          {column.name}
+                        </button>
+                      </:group>
+                    </.actions_menu>
+                    <.actions_menu
+                      :if={
+                        status(release, @current_id) == :ready and @can_write and @environments != []
+                      }
+                      id={"release-make-live-in-#{release.id}"}
+                      palette_scope={Releases.label(release)}
+                      class="relative inline-block"
+                      trigger_class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+                      fixed
+                    >
+                      <:trigger>Make live in…</:trigger>
+                      <:group>
+                        <button
+                          :for={environment <- @environments}
+                          type="button"
+                          id={"release-make-live-#{release.id}-#{environment.id}"}
+                          phx-click="make_live_in"
+                          phx-value-id={release.id}
+                          phx-value-environment={environment.id}
+                          phx-target={@myself}
+                          data-confirm={"#{environment.name} gets #{ref(release)}'s pipelines. Make it live there?"}
+                          class="alternera-menu-item"
+                        >
+                          {environment.name}
+                        </button>
+                      </:group>
+                    </.actions_menu>
+                    <.actions_menu
+                      id={"release-export-menu-#{release.id}"}
+                      palette_scope={Releases.label(release)}
+                      class="relative inline-block"
+                      trigger_class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+                      fixed
+                    >
+                      <:trigger>Export…</:trigger>
+                      <:group>
+                        <button
+                          type="button"
+                          id={"release-export-#{release.id}"}
+                          phx-click="export"
+                          phx-value-id={release.id}
+                          phx-target={@myself}
+                          class="alternera-menu-item"
+                        >
+                          One YAML file
+                        </button>
+                        <button
+                          type="button"
+                          id={"release-export-directory-#{release.id}"}
+                          phx-click="export"
+                          phx-value-id={release.id}
+                          phx-value-layout="directory"
+                          phx-target={@myself}
+                          class="alternera-menu-item"
+                        >
+                          Directory, as a ZIP
+                        </button>
+                      </:group>
+                    </.actions_menu>
+                    <button
+                      :if={status(release, @current_id) == :ready and @can_write}
+                      type="button"
+                      id={"release-delete-#{release.id}"}
+                      phx-click="discard"
+                      phx-value-id={release.id}
+                      phx-target={@myself}
+                      data-confirm={"Delete #{ref(release)}? The saved pipelines stay."}
+                      class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
+                    >
+                      Delete
                     </button>
                     <button
+                      :if={
+                        status(release, @current_id) == :earlier and @can_write and
+                          @tenant.release_control
+                      }
                       type="button"
-                      id={"release-export-directory-#{release.id}"}
-                      phx-click="export"
+                      id={"release-roll-back-#{release.id}"}
+                      phx-click="roll_back"
                       phx-value-id={release.id}
-                      phx-value-layout="directory"
                       phx-target={@myself}
-                      class="alternera-menu-item"
+                      data-confirm={roll_back_confirm(release, @api_names)}
+                      class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
                     >
-                      Directory, as a ZIP
+                      Roll back
                     </button>
-                  </:group>
-                </.actions_menu>
-                <button
-                  :if={status(release, @current_id) == :ready and @can_write}
-                  type="button"
-                  id={"release-delete-#{release.id}"}
-                  phx-click="discard"
-                  phx-value-id={release.id}
-                  phx-target={@myself}
-                  data-confirm={"Delete #{ref(release)}? The saved pipelines stay."}
-                  class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
-                >
-                  Delete
-                </button>
-                <button
-                  :if={
-                    status(release, @current_id) == :earlier and @can_write and
-                      @tenant.release_control
-                  }
-                  type="button"
-                  id={"release-roll-back-#{release.id}"}
-                  phx-click="roll_back"
-                  phx-value-id={release.id}
-                  phx-target={@myself}
-                  data-confirm={roll_back_confirm(release, @api_names)}
-                  class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
-                >
-                  Roll back
-                </button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </.alternera_section>
 
       <% panel = variables_panel(assigns) %>
@@ -1329,6 +1347,16 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
   end
 
   defp compile_text(_column, _overview), do: nil
+
+  # How the release was written to the next environment's git branch
+  # (`EnvironmentGit`); the column shows nothing when there was none.
+  defp git_text(%{state: :writing, branch: branch}), do: "Writing to #{branch}…"
+
+  defp git_text(%{state: :written, branch: branch, commit: commit}),
+    do: "Written to #{branch} at #{String.slice(commit || "", 0, 7)}"
+
+  defp git_text(%{state: :failed, branch: nil}), do: "Not written to git"
+  defp git_text(%{state: :failed, branch: branch}), do: "Not written to #{branch}"
 
   defp compiled_version(%{compile: %{state: :compiled, version: version}}), do: version
   defp compiled_version(_column), do: nil

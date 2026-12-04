@@ -182,7 +182,8 @@ defmodule AlterneraWeb.TenantShow.GitConnectionSection do
       "credential" => "",
       "clear_credential" => "false",
       "known_hosts" => connection.known_hosts || "",
-      "poll_interval_seconds" => to_string(connection.poll_interval_seconds)
+      "poll_interval_seconds" => to_string(connection.poll_interval_seconds),
+      "frozen_tests" => to_string(connection.frozen_tests)
     }
   end
 
@@ -197,9 +198,12 @@ defmodule AlterneraWeb.TenantShow.GitConnectionSection do
     saved = attrs(saved_params(connection))
     typed = attrs(params)
 
-    Enum.any?(~w(repository auth username known_hosts poll_interval_seconds), fn field ->
-      comparable(typed[field]) != comparable(saved[field])
-    end) or comparable(typed["credential"]) != "" or
+    Enum.any?(
+      ~w(repository auth username known_hosts poll_interval_seconds frozen_tests),
+      fn field ->
+        comparable(typed[field]) != comparable(saved[field])
+      end
+    ) or comparable(typed["credential"]) != "" or
       typed["clear_credential"] == true
   end
 
@@ -212,6 +216,7 @@ defmodule AlterneraWeb.TenantShow.GitConnectionSection do
       "username" => if(form["auth"] == "token", do: form["username"]),
       "known_hosts" => if(ssh?(form), do: form["known_hosts"]),
       "poll_interval_seconds" => form["poll_interval_seconds"],
+      "frozen_tests" => form["frozen_tests"],
       "credential" => if(form["auth"] != "none", do: form["credential"]),
       "clear_credential" => form["auth"] != "none" and form["clear_credential"] == "true"
     }
@@ -240,7 +245,8 @@ defmodule AlterneraWeb.TenantShow.GitConnectionSection do
       "credential" => "",
       "clear_credential" => "false",
       "known_hosts" => "",
-      "poll_interval_seconds" => "60"
+      "poll_interval_seconds" => "60",
+      "frozen_tests" => "masked"
     }
   end
 

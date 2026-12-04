@@ -36,6 +36,7 @@ defmodule AlterneraWeb.TenantShowLive do
     CertificatesTab,
     ClientCertificatesTab,
     EnvironmentsTab,
+    GitConnectionSection,
     MembersTab,
     NotificationsTab,
     ProxyUserForm,
@@ -92,6 +93,7 @@ defmodule AlterneraWeb.TenantShowLive do
     "ssl_verification" => "Verification",
     "automock" => "Auto-mock and staleness",
     "environments" => "Environments",
+    "git_repository" => "Git repository",
     "variables" => "Variables",
     "authorization" => "Authorization",
     "storage" => "Storage",
@@ -822,7 +824,7 @@ defmodule AlterneraWeb.TenantShowLive do
     [
       {:assistant, @assistant_pages},
       {:rate_limits, ["rate_limits"]},
-      {:environments, ["environments"]}
+      {:environments, ["environments", "git_repository"]}
     ]
     |> Enum.any?(fn {key, tabs} -> active_tab in tabs and Map.get(tab_modes, key) == :hidden end)
   end

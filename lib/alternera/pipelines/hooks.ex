@@ -71,6 +71,24 @@ defmodule Alternera.Pipelines.Hooks do
               {:ok, %{files: [{String.t(), binary()}], files_left_out: [String.t()]}}
               | {:error, term()}
 
+  @doc """
+  The release as the directory written to git
+  (`Pipelines.EnvironmentGit`): `source` adds `"environment"` and
+  `"promoted_by"` to its `source` (`ReleaseDirectory.files/2`), and
+  `frozen_tests` `:left_out` drops every pipeline's frozen tests. The step
+  files it pins are carried.
+  """
+  @callback git_release_files(
+              release :: map(),
+              scope :: term(),
+              source :: map(),
+              frozen_tests :: :masked | :left_out
+            ) :: {:ok, [{String.t(), binary()}]} | {:error, term()}
+
+  @doc "See `c:git_release_files/4`."
+  def git_release_files(release, scope, source, frozen_tests),
+    do: impl().git_release_files(release, scope, source, frozen_tests)
+
   @doc "See `c:invalidate_variable_cache/1`."
   def invalidate_variable_cache(tenant_id), do: impl().invalidate_variable_cache(tenant_id)
 

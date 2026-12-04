@@ -224,12 +224,6 @@
         <:tab id="ssl_verification" label="Verification" group="Certificates" />
         <:tab id="automock" label="Auto-mock and staleness" group="Testing" />
         <:tab
-          :if={@tab_modes.environments != :hidden}
-          id="environments"
-          label="Environments"
-          group="Testing"
-        />
-        <:tab
           id="variables"
           label="Variables"
           group="Testing"
@@ -238,6 +232,20 @@
           id="authorization"
           label="Authorization"
           group="Testing"
+        />
+        <%!-- How releases travel: the environments' order Promote follows,
+              and the repository that carries releases between installations. --%>
+        <:tab
+          :if={@tab_modes.environments != :hidden}
+          id="environments"
+          label="Environments"
+          group="Releases"
+        />
+        <:tab
+          :if={@tab_modes.environments != :hidden}
+          id="git_repository"
+          label="Git repository"
+          group="Releases"
         />
         <:tab id="storage" label="Storage" group="Operations" />
         <:tab id="performance" label="Performance" group="Operations" />
@@ -432,6 +440,14 @@
               current_user={@current_user}
             />
           <% end %>
+        <% "git_repository" -> %>
+          <.live_component
+            :if={@tab_modes.environments != :hidden}
+            module={GitConnectionSection}
+            id="git-connection"
+            tenant={@tenant}
+            current_user={@current_user}
+          />
         <% "variables" -> %>
           <.live_component
             module={VariablesTab}

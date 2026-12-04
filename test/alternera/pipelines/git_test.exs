@@ -86,7 +86,9 @@ defmodule Alternera.Pipelines.GitTest do
       assert {:error, ssh} =
                Git.branches(%{repository: "ssh://git@localhost:1/a.git", auth: :none})
 
-      assert ssh =~ "connect to host 127.0.0.1 port 1"
+      # ssh dialed the pinned 127.0.0.1; the message names the host back.
+      assert ssh =~ "connect to host localhost port 1"
+      refute ssh =~ "127.0.0.1"
       refute ssh =~ "Bad configuration option"
     end
   end

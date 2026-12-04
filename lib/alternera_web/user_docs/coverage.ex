@@ -629,6 +629,14 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       "tenant_show/environments_tab.html.heex"
     ),
     tab.(
+      :tenant_git_repository,
+      @tenant_bar,
+      "git_repository",
+      "/tenants/:id?tenants_tab=git_repository",
+      :git_repository,
+      "tenant_show/git_connection_section.html.heex"
+    ),
+    tab.(
       :tenant_variables,
       @tenant_bar,
       "variables",

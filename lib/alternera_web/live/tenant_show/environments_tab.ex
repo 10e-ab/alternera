@@ -6,8 +6,8 @@ defmodule AlterneraWeb.TenantShow.EnvironmentsTab do
 
   The form also places the environment on git: its branch, where it runs
   and whether a release arriving on the branch is made live at once. The
-  tenant's repository itself is `TenantShow.GitConnectionSection`, below
-  the list.
+  tenant's repository itself is `TenantShow.GitConnectionSection`, the
+  Git repository page beside this one in the Releases group.
 
   The form holds the environment's settings too: the Configuration step's
   fields (`Components.SettingOverridesFields`), each leaving the tenant's

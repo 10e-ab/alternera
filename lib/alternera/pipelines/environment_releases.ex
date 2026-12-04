@@ -31,7 +31,9 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   compiled set. Each starts a compile of the environment's new set
   (`Pipelines.EnvironmentCompiles`); the engine serves the set interpreted
   until it is compiled, its Call steps finding their callees in the same
-  set either way (`Pipelines.Engine`).
+  set either way (`Pipelines.Engine`). Each also writes the release to the git
+  branch of the environment after it, when that one has a branch
+  (`Pipelines.EnvironmentGit`).
   """
 
   require Logger
@@ -42,6 +44,7 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   alias Alternera.Pipelines.Changes.ApplyRelease
   alias Alternera.Pipelines.Changes.ClearCacheAfterChange
   alias Alternera.Pipelines.EnvironmentCompiles
+  alias Alternera.Pipelines.EnvironmentGit
   alias Alternera.Pipelines.EnvironmentSettings
   alias Alternera.Pipelines.PipelineRelease
   alias Alternera.Pipelines.PipelineReleaseActivation
@@ -88,7 +91,8 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
           activated_at: DateTime.t() | nil,
           follows_default: boolean(),
           items: %{String.t() => pos_integer()},
-          compile: compile() | nil
+          compile: compile() | nil,
+          git: git() | nil
         }
 
   @typedoc """
@@ -99,6 +103,19 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   @type compile :: %{
           state: :compiling | :compiled | :failed | nil,
           version: pos_integer() | nil,
+          error: String.t() | nil
+        }
+
+  @typedoc """
+  How a named environment's newest release was written to the git branch
+  of the environment after it (`EnvironmentGit`): nil state when there was
+  none to write to, `:writing`, `:written` with the commit, or `:failed`
+  with why.
+  """
+  @type git :: %{
+          state: :writing | :written | :failed | nil,
+          branch: String.t() | nil,
+          commit: String.t() | nil,
           error: String.t() | nil
         }
 
@@ -351,20 +368,23 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
     case SQL.query(
            Repo,
            "SELECT DISTINCT ON (environment_id) environment_id::text, release_id::text, " <>
-             "items, activated_at, compile_state, compiled_version, compile_error " <>
+             "items, activated_at, compile_state, compiled_version, compile_error, " <>
+             "git_state, git_branch, git_commit, git_error " <>
              "FROM pipeline_release_activations WHERE tenant_id = $1 " <>
              "ORDER BY environment_id, activated_at DESC",
            [Ecto.UUID.dump!(tenant_id)]
          ) do
       {:ok, %{rows: rows}} ->
         {:ok,
-         for [environment_id, release_id, items, activated_at, state, version, error] <- rows do
+         for [environment_id, release_id, items, activated_at, state, version, error | git] <-
+               rows do
            %{
              environment_id: environment_id,
              release_id: release_id,
              items: items,
              activated_at: activated_at,
-             compile: %{state: compile_state(state), version: version, error: error}
+             compile: %{state: compile_state(state), version: version, error: error},
+             git: git(git)
            }
          end}
 
@@ -377,6 +397,19 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   defp compile_state("compiled"), do: :compiled
   defp compile_state("failed"), do: :failed
   defp compile_state(nil), do: nil
+
+  defp git([nil | _rest]), do: nil
+
+  defp git([state, branch, commit, error]) do
+    state =
+      case state do
+        "writing" -> :writing
+        "written" -> :written
+        "failed" -> :failed
+      end
+
+    %{state: state, branch: branch, commit: commit, error: error}
+  end
 
   defp releases_by_id(_tenant_id, []), do: {:ok, %{}}
 
@@ -405,7 +438,8 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
          activated_at: release && release.activated_at,
          follows_default: false,
          items: items,
-         compile: nil
+         compile: nil,
+         git: nil
        }}
     end
   end
@@ -438,7 +472,8 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
       activated_at: nil,
       follows_default: false,
       items: %{},
-      compile: nil
+      compile: nil,
+      git: nil
     }
 
     case {environment.source, newest} do
@@ -454,7 +489,8 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
           | release: Map.get(releases, newest.release_id),
             activated_at: newest.activated_at,
             items: newest.items,
-            compile: newest.compile
+            compile: newest.compile,
+            git: newest.git
         }
     end
   end
@@ -689,6 +725,8 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
         ClearCacheAfterChange.announce(tenant_id)
         # Interpreted until its set is compiled (`EnvironmentCompiles`).
         EnvironmentCompiles.after_activation(tenant_id, environment_id)
+        # To the next environment's git branch, when it has one (`EnvironmentGit`).
+        EnvironmentGit.after_activation(tenant_id, environment_id, activation.id)
         {:ok, activation}
 
       {:error, error} ->

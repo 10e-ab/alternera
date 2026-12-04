@@ -133,13 +133,14 @@ Git carries releases between installations that share nothing else,
 such as a test machine and Prod's own: a release travels as a
 [directory](import-export.md#a-release-as-a-directory) on a branch of
 the tenant's repository, one branch per environment. The
-**Git repository** section below the list of environments on the
-[**Environments**](app:/tenants/{tenant}?tenants_tab=environments) page
-sets the repository up:
+[**Git repository**](app:/tenants/{tenant}?tenants_tab=git_repository)
+page, beside **Environments** in the tenant's **Releases** group, sets the
+repository up:
 
 - **Repository**, as `git clone` takes it: `git@host:path`,
   `ssh://…` or `https://…`. A local path or any other protocol is
-  refused.
+  refused, and so is a token or password written into the address
+  (`https://user:token@…`): give it as the credential below.
 - **Authentication**: **SSH key** (an ssh repository) with its
   **Private key**, **Token over https** with a **Username** (`git` when
   empty) and the **Token**, or **None (public)**. The key or token needs
@@ -153,6 +154,9 @@ sets the repository up:
   empties them.
 - **Poll interval (seconds)**, how often an installation reads the
   branches of the environments it runs: 60 by default, from 15 to 3600.
+- **Frozen tests in releases**: a release written to a branch carries
+  its pipelines' frozen tests, which hold recorded traffic, **Masked**
+  by the tenant's masking rules (the default) or **Left out**.
 
 The repository's host is held to the same rule as a reverse site's
 upstream: a loopback or private address is refused unless whoever runs
@@ -183,8 +187,33 @@ Each environment's dialog has three **Git** fields:
 The list's **Git** column shows the branch, with **remote** and **live
 on arrival** where they apply. A [tenant export](import-export.md)
 carries an environment's branch, but not where it runs or the arrival
-choice, which differ from machine to machine. Apart from **Test
-connection**, nothing is read from or written to the repository yet.
+choice, which differ from machine to machine.
+
+#### Writing releases to a branch
+
+When a release is made live in an environment, or rolled back to there,
+it is written in the background to the branch of the next environment in
+the order that takes releases (one that follows saves is passed over),
+when that one has a branch: one commit holding the release as a
+[directory](import-export.md#a-release-as-a-directory). Making a release
+live in QA writes it to Prod's branch, ready for Prod's installation.
+The directory's `source` names this installation, the environment it went
+live in and who made it live, by display name: the commit's author is
+that name with the address `release@alternera.invalid`, never anyone's
+email. Only the release's own files are replaced, so a README or CI file
+on the branch stays; a branch that does not exist yet is created, and a
+release that changes nothing on it makes no commit. Variables travel by
+name only, never their values.
+
+The environment's box on the [**Releases**](app:/pipelines?pipelines_tab=releases)
+tab says how its newest release went: **Writing to** the branch,
+**Written to** the branch at a commit, or **Not written to** it, with
+git's reason on hover. A failed write raises a notice and is tried again
+a few times, unless the repository refused it outright (no right to push,
+a protected branch), which another try would not change. The notice
+clears with the next good write, or when there is no longer a branch to
+write to. Reading the branch on the
+other installation comes later.
 
 ### Compiled environments
 

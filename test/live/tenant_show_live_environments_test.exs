@@ -16,6 +16,7 @@ defmodule AlterneraWeb.TenantShowLiveEnvironmentsTest do
   alias AlterneraWeb.TenantShow.EnvironmentsTab
 
   @page "?tenants_tab=environments"
+  @git_page "?tenants_tab=git_repository"
 
   setup do
     unique_id = System.unique_integer([:positive])
@@ -32,15 +33,20 @@ defmodule AlterneraWeb.TenantShowLiveEnvironmentsTest do
   end
 
   describe "the page" do
-    test "is in the side navigation, before Variables", %{conn: conn, user: user, tenant: tenant} do
+    test "is in the side navigation's Releases group, with Git repository after it", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
       {:ok, view, _html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}")
 
       assert has_element?(view, "[phx-value-tab='environments']")
 
       html = render(view)
-      {env_at, _} = :binary.match(html, "phx-value-tab=\"environments\"")
       {var_at, _} = :binary.match(html, "phx-value-tab=\"variables\"")
-      assert env_at < var_at
+      {env_at, _} = :binary.match(html, "phx-value-tab=\"environments\"")
+      {git_at, _} = :binary.match(html, "phx-value-tab=\"git_repository\"")
+      assert var_at < env_at and env_at < git_at
     end
 
     test "shows the empty state when there are no environments", %{
@@ -452,6 +458,20 @@ defmodule AlterneraWeb.TenantShowLiveEnvironmentsTest do
       assert environments(tenant) == []
     end
 
+    test "the Releases group holds Environments and Git repository", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      {:ok, view, _html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}#{@git_page}")
+
+      assert has_element?(view, "#git-connection-form")
+      refute has_element?(view, "#environments-tab")
+
+      {:ok, view, _html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}#{@page}")
+      refute has_element?(view, "#git-connection-form")
+    end
+
     @tag :tmp_dir
     test "the repository is saved with its key unseen, tested and removed", %{
       conn: conn,
@@ -466,7 +486,7 @@ defmodule AlterneraWeb.TenantShowLiveEnvironmentsTest do
           env: [{"GIT_CONFIG_NOSYSTEM", "1"}, {"GIT_CONFIG_GLOBAL", "/dev/null"}]
         )
 
-      {:ok, view, _html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}#{@page}")
+      {:ok, view, _html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}#{@git_page}")
 
       assert has_element?(view, "#git-connection-form")
       refute has_element?(view, "#git-connection-test")
@@ -496,6 +516,16 @@ defmodule AlterneraWeb.TenantShowLiveEnvironmentsTest do
       view |> element("#git-connection-test") |> render_click()
       render_async(view)
       assert has_element?(view, "#git-connection-test-result", "no branches yet")
+
+      # Frozen tests go masked unless left out.
+      assert has_element?(view, "#git-connection-frozen-tests option[value='masked'][selected]")
+
+      view
+      |> form("#git-connection-form", %{"git" => %{"frozen_tests" => "left_out"}})
+      |> render_submit()
+
+      assert {:ok, %{frozen_tests: :left_out}} =
+               GitConnections.get(tenant.id, actor: user)
 
       # An unsaved change turns Test off, says why, and a test keeps it.
       view
@@ -539,7 +569,7 @@ defmodule AlterneraWeb.TenantShowLiveEnvironmentsTest do
     end
 
     test "an error names the field", %{conn: conn, user: user, tenant: tenant} do
-      {:ok, view, _html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}#{@page}")
+      {:ok, view, _html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}#{@git_page}")
 
       html =
         view

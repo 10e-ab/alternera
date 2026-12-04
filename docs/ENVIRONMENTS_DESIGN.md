@@ -8,7 +8,7 @@ Design note, 2026-11-29. Status: agreed in discussion; steps 1 and 2 built
 built (41d950704, d1fe42729), 4d (stores, caches and gates per
 environment) built (24dafff03, 87a22ea5c), 4e (triggers per environment)
 built (4fc872e30), 4f (compiled sets per environment)
-built (7f3496060), 5a (the release directory) built (e3e42f906), 5b (the git settings and connection) built and uncommitted. Read against `main` at 481577e2b.
+built (7f3496060), 5a (the release directory) built (e3e42f906), 5b (the git settings and connection) built (81b9549d1), 5c (writing on promote) built. Read against `main` at 481577e2b.
 
 ## The problem
 

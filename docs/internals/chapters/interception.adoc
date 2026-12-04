@@ -7608,7 +7608,8 @@ describe one machine: Prod is local on its own and remote on Dev's.
 in `git_connections` (deleted with the tenant): `repository`, `auth`
 (`:ssh_key`, `:token` or `:none`), `username` for a token (`git` when
 blank), the Vault-encrypted `credential_encrypted`, `known_hosts` and
-`poll_interval_seconds` (60 by default, 15 to 3600). The credential is
+`poll_interval_seconds` (60 by default, 15 to 3600) and `frozen_tests`
+(`:masked`, the default, or `:left_out`). The credential is
 write-only, set through the `credential` and `clear_credential`
 arguments by `Accounts.Changes.SetEncryptedSecret`; the `has_credential`
 calculation is all a reader sees. On update, `drop_stale/2` empties
@@ -7622,7 +7623,10 @@ Its own table keeps the credential out of the tenant's versions, export
 and settings cache. `Pipelines.GitConnections` reads, saves (a create the
 first time, an update after), tests and removes it as the caller's actor.
 
-`Pipelines.Git.run/3` runs the `git` executable for a connection. Each run
+`Pipelines.Git.run/3` runs the `git` executable for a connection: one
+command in a session (`Git.session/2`), which runs several, each with its
+own deadline, in one working directory after one host check and with one
+credential. Each session
 has a working directory of its own under the system temp directory (mode
 0700, removed afterwards), which is its `HOME` and current directory;
 `GIT_CONFIG_NOSYSTEM=1` and `GIT_CONFIG_GLOBAL=/dev/null` switch off the
@@ -7632,8 +7636,10 @@ credential into a failure, and `SSH_AUTH_SOCK`, `SSH_ASKPASS` and
 `:git_allowed_protocols` config (`ssh` and `https`; the test config adds
 `file`), which `repository_error/1` checks first by `protocol/1`: a URL's
 scheme, `ssh` for `user@host:path`, the transport of `<transport>::…`,
-`file` for a path. It also refuses white space, control characters and a
-leading `-`, which git would read as an option, and a host
+`file` for a path. It also refuses white space, control characters, a
+leading `-`, which git would read as an option, a user part in an http(s)
+URL and a password in any URL (the address is logged, shown and an
+argument of git's, which the process list shows), and a host
 (`Git.endpoint/1`: a URL's host and port, the host of `user@host:path`
 on port 22) written as an IPv6 address or as an address
 `SsrfProtection.check_reverse_upstream_literal/2` refuses. Before each
@@ -7661,7 +7667,9 @@ git leaves its `ssh` or `git-remote-https` child, so neither may stall:
 ssh gives up after three unanswered keep-alives, and
 `GIT_HTTP_LOW_SPEED_LIMIT=1000` with `GIT_HTTP_LOW_SPEED_TIME=20` ends an
 https transfer slower than 1,000 bytes a second for 20 s. A failure
-answers git's own output, at most 1,000 bytes, logged as a warning.
+answers git's own output, at most 1,000 bytes, with the pinned address
+put back to the host's name (ssh names the address it dialed), logged as
+a warning.
 `Git.branches/2` is `git ls-remote --heads`, which
 `GitConnections.test/2` runs for **Test connection**, as any member who
 may read the connection, and stores the host keys a first ssh run took
@@ -7672,14 +7680,90 @@ admin's test pins it too. `GitConnection` normalizes CRLF in
 part of a key.
 
 The Environments page draws the three fields in the environment dialog
-and a Git column in the list, and the repository in
-`TenantShow.GitConnectionSection` below it, shown while the licence is
-on. **Test connection** runs in `start_async`, so the page answers while
+and a Git column in the list. The repository is
+`TenantShow.GitConnectionSection`, the tenant page's `git_repository`
+entry beside `environments` in its Releases group, both shown while the
+licence is on (`TenantShowLive`'s `@licensed_tabs`). **Test connection** runs in `start_async`, so the page answers while
 git does, and it is disabled while the form holds a change not saved
 (`GitConnectionSection.dirty?/2`), since it tests the saved settings; a
 host key it stored is read back into the Host keys field unless that
 field was edited. The runtime image (`Dockerfile`, `final-base`) installs `git` and
 `openssh-client` for this.
+
+`Pipelines.EnvironmentGit` writes a release made live in a named
+environment to the branch of the environment after it.
+`EnvironmentReleases` calls `after_activation/3` after every activation
+and rollback, beside the compile. `target/2` reads the tenant's
+environments in order and takes the first after this one whose `source`
+is `:releases` (the default environment never has a branch). When that
+one has a `git_branch`, the tenant a `git_connections` row and the
+`environments` licence, the activation is marked `:writing` with the
+branch and an Oban job of the worker is enqueued (queue `git`,
+concurrency 2, `max_attempts: 5`, unique by activation among jobs
+`available`, `scheduled` or `retryable`), its arguments the tenant, the
+environment and the activation. With nothing to write (no licence, no
+branch after it, no connection) the activation stays untouched and the
+environment's failure notice, if any, is resolved. The job writes nothing
+once the `environments` licence is off (it clears the activation's git
+columns and resolves the notice).
+Otherwise it runs under
+`:global.trans/2` on `{EnvironmentGit, tenant, environment}` and writes
+only the environment's newest activation; an older one's job clears its
+git columns, since the newer job writes what the environment serves. It
+runs `target/2` again, so an order changed since the activation is
+followed (no branch now: cleared, notice resolved, nothing written), and reads
+the connection as the system actor, and the release through
+`Hooks.git_release_files/4`: `Exporter.export_release/2` with the
+tenant's id as the masking scope, each pipeline's `tests` dropped when
+`frozen_tests` is `:left_out`, and `ReleaseDirectory.files/2` with
+`environment` (the name) and `promoted_by` (the activator's `name`,
+never the email) in `source`.
+
+`Git.write_branch/4` refuses a branch `branch_name?/1` refuses and a path
+that is not relative under `release.yaml`, `pipelines/`, `schemas/`,
+`api_definitions/` or `files/`. In one session it runs `git init`, `git
+ls-remote <repository> refs/heads/<branch>` and, when the branch exists,
+`git fetch --depth 1 --no-tags` of it and `git checkout --detach
+FETCH_HEAD`; deletes those five paths, writes the files, `git add -A
+--force` (a `.gitignore` on the branch must not leave a release file
+out),
+and answers the base commit with `changed: false` when `git status
+--porcelain` is empty. Otherwise it commits with `GIT_AUTHOR_*` and
+`GIT_COMMITTER_*` set to the given name (`Alternera` when it holds no
+letter or digit, as git refuses some such names) and
+`release@alternera.invalid`, the message `Release <version> <name> from
+<environment>` with `Made live in <environment> by <name>.` below, and
+pushes `HEAD:refs/heads/<branch>`. A refused push is tried again from a
+fresh directory only when `ls-remote` shows the branch moved since it
+was fetched, three attempts in all. A push refused while the branch stood
+still (no right to push, a protected branch), like a bad branch or path,
+answers `{:refused, message}`: the same write would fail the same way.
+Any other failure answers `{:error, message}`.
+A host key the session took is stored through
+`GitConnections.record_known_hosts/2`.
+
+The outcome goes on the activation in SQL by id: `git_state` (`writing`,
+`written`, `failed`), `git_branch` (a failure that knows no branch keeps
+the one recorded), `git_commit` and `git_error`. The title leaves out a
+missing version or name, and names the release by its `#number` when it
+has neither. A
+failure is logged, recorded, upserted as the notice
+`environment_git_failed:<environment>` and answered to Oban as an error,
+so it is tried again, or as `{:cancel, message}` when it was refused (or
+the connection or activation is gone), so it is not; a success resolves
+the notice. Both broadcast `{:pipelines_released, tenant}` on
+`pipelines:<tenant>` for the open pages, and nothing else: unlike
+`ClearCacheAfterChange.announce/1` they leave the pipeline caches be, as
+nothing the tenant serves changed.
+`EnvironmentReleases.overview/1` carries the newest activation's git
+columns as each column's `git`, which the Releases tab's environment strip
+shows as "Writing to …", "Written to … at <7 characters>" or "Not
+written to …" with the error as its title. A job lost with its node (Oban
+here has no Lifeline plugin) leaves `writing`: `EnvironmentGit.recover/1`,
+run by each tenant's hourly cleanup (`Workers.DataCleanupWorker`),
+enqueues again each environment's newest activation still `writing` 30
+minutes after it was made, longer than five attempts with Oban's backoff
+take.
 
 [[schema-registry]]
 ==== The schema registry

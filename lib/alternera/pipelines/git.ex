@@ -156,6 +156,9 @@ defmodule Alternera.Pipelines.Git do
       String.starts_with?(repository, "-") ->
         "must not start with '-'"
 
+      secret_in_address?(repository) ->
+        "must not hold a password or token; give it as the credential instead"
+
       protocol not in allowed_protocols() ->
         "uses #{protocol}; this installation reaches a repository over " <>
           Enum.join(allowed_protocols(), " or ")
@@ -169,6 +172,22 @@ defmodule Alternera.Pipelines.Git do
   end
 
   def repository_error(_repository), do: "is needed"
+
+  # `https://user:token@host/…`: the address is logged, shown and passed to
+  # git as an argument, where the process list shows it. Over http(s) any
+  # user part is refused, as a token alone is often given as the user (the
+  # Username field takes the name); over ssh only one with a password.
+  defp secret_in_address?(repository) do
+    case URI.new(repository) do
+      {:ok, %URI{scheme: scheme, userinfo: userinfo}} when is_binary(userinfo) ->
+        String.contains?(repository, "://") and
+          (String.downcase(to_string(scheme)) in ["http", "https"] or
+             String.contains?(userinfo, ":"))
+
+      _no_user_part ->
+        false
+    end
+  end
 
   defp host_error(repository) do
     case endpoint(repository) do
@@ -269,7 +288,34 @@ defmodule Alternera.Pipelines.Git do
   """
   @spec run(connection(), [String.t()], keyword()) ::
           {:ok, binary(), String.t() | nil} | {:error, String.t()}
-  def run(connection, args, opts \\ []) do
+  def run(connection, args, opts \\ []),
+    do: session(connection, fn %{git: git} -> git.(args, opts) end)
+
+  @typedoc """
+  What `session/2` hands its function: the session's directory and `git`,
+  which runs one command there (options as `run/3`'s, plus `:env`, more
+  variables for that command) and answers `{:ok, output}` or `{:error,
+  message}`.
+  """
+  @type session :: %{
+          dir: String.t(),
+          git: ([String.t()], keyword() -> {:ok, binary()} | {:error, String.t()})
+        }
+
+  @doc """
+  Runs `fun` with a session (`t:session/0`): one working directory, one
+  check of the repository's host and one credential for several git
+  commands, each with its own deadline. `fun` answers `{:ok, value}`,
+  `{:error, message}` or `{:refused, message}`; the session answers `{:ok,
+  value, known_hosts}` (the host key taken when none was stored, else nil)
+  or the error.
+  """
+  @spec session(
+          connection(),
+          (session() -> {:ok, term()} | {:error, String.t()} | {:refused, String.t()})
+        ) ::
+          {:ok, term(), String.t() | nil} | {:error, String.t()} | {:refused, String.t()}
+  def session(connection, fun) do
     with nil <- repository_error(connection.repository),
          {:ok, credential} <- credential(connection),
          {:ok, pin} <- pin(connection.repository) do
@@ -280,18 +326,12 @@ defmodule Alternera.Pipelines.Git do
 
         with :ok <- write_private(known_hosts_path, stored_hosts || ""),
              {:ok, env} <- env(connection, credential, files, pin) do
-          case cmd(git_args(connection, pin) ++ args, env, Keyword.put_new(opts, :cd, dir)) do
-            {output, 0} ->
-              {:ok, output, taken_hosts(stored_hosts, known_hosts_path)}
+          git = fn args, opts -> command(connection, pin, env, dir, args, opts) end
 
-            {output, status} ->
-              message = failure_message(output, status)
-
-              Logger.warning(
-                "git #{hd(args)} against #{connection.repository} failed: #{message}"
-              )
-
-              {:error, message}
+          case fun.(%{dir: dir, git: git}) do
+            {:ok, value} -> {:ok, value, taken_hosts(stored_hosts, known_hosts_path)}
+            {:error, message} when is_binary(message) -> {:error, message}
+            {:refused, message} when is_binary(message) -> {:refused, message}
           end
         else
           {:error, reason} = error when is_binary(reason) ->
@@ -305,6 +345,182 @@ defmodule Alternera.Pipelines.Git do
     else
       message when is_binary(message) -> {:error, "The repository #{message}."}
       {:error, _message} = error -> error
+    end
+  end
+
+  defp command(connection, pin, env, dir, args, opts) do
+    {extra_env, opts} = Keyword.pop(opts, :env, [])
+
+    case cmd(git_args(connection, pin) ++ args, env ++ extra_env, Keyword.put_new(opts, :cd, dir)) do
+      {output, 0} ->
+        {:ok, output}
+
+      {output, status} ->
+        message = output |> failure_message(status) |> unpin(pin)
+        Logger.warning("git #{hd(args)} against #{connection.repository} failed: #{message}")
+        {:error, message}
+    end
+  end
+
+  # ssh names the address it dialed (`HostName`), not the host the
+  # connection names: put the name back, so a message reads as the
+  # repository is written.
+  defp unpin(message, nil), do: message
+  defp unpin(message, %{host: host, ip: ip}), do: String.replace(message, ip, host)
+
+  @release_paths ~w(release.yaml pipelines schemas api_definitions files)
+  @write_attempts 3
+
+  @doc """
+  Writes a release directory (`ExportImport.ReleaseDirectory.files/2`) to
+  `branch` of the connection's repository as one commit and pushes it.
+
+  The branch's newest commit is fetched alone (`--depth 1`); the release's
+  paths (`release.yaml`, `pipelines/`, `schemas/`, `api_definitions/`,
+  `files/`) are replaced by `files`, and anything else on the branch (a
+  README, CI files) stays. A missing branch starts with this commit. When
+  nothing changed no commit is made, and the branch's commit is answered.
+  `commit` gives the message and the author's name; the address is
+  `release@alternera.invalid`, never a person's.
+
+  A push refused because the branch moved meanwhile is tried again on the
+  new commit, #{@write_attempts} times in all. Answers `{:ok, %{commit: sha,
+  changed: boolean, known_hosts: …}}`, `{:refused, message}` when the same
+  write would fail the same way again (a branch name or path git cannot
+  take, a push refused while the branch stood still: no right to push, a
+  protected branch), or `{:error, message}` for a failure that may pass.
+  """
+  @spec write_branch(connection(), String.t(), [{String.t(), binary()}], %{
+          message: String.t(),
+          author: String.t()
+        }) ::
+          {:ok, %{commit: String.t(), changed: boolean(), known_hosts: String.t() | nil}}
+          | {:error, String.t()}
+          | {:refused, String.t()}
+  def write_branch(connection, branch, files, commit) do
+    cond do
+      not branch_name?(branch) ->
+        {:refused, "#{inspect(branch)} is not a branch name git accepts."}
+
+      bad = Enum.find(files, &(not release_path?(elem(&1, 0)))) ->
+        Logger.error("Refused to write #{inspect(elem(bad, 0))} to git: not a release path")
+        {:refused, "The release holds a path outside the release directory."}
+
+      true ->
+        case session(connection, &write_attempt(&1, connection, branch, files, commit, 1)) do
+          {:ok, written, known_hosts} -> {:ok, Map.put(written, :known_hosts, known_hosts)}
+          {:error, message} -> {:error, message}
+          {:refused, message} -> {:refused, message}
+        end
+    end
+  end
+
+  defp release_path?(path) do
+    case Path.safe_relative(path) do
+      {:ok, ^path} -> hd(Path.split(path)) in @release_paths
+      _unsafe -> false
+    end
+  end
+
+  defp write_attempt(%{dir: dir, git: git} = session, connection, branch, files, commit, attempt) do
+    repo = Path.join(dir, "repo-#{attempt}")
+    ref = "refs/heads/" <> branch
+
+    with {:ok, _output} <- git.(["init", "-q", repo], []),
+         {:ok, base} <- check_out(git, repo, connection.repository, ref),
+         :ok <- place(repo, files),
+         # `--force`: a `.gitignore` on the branch must not leave a release
+         # file out; a fresh checkout holds no ignored file of its own.
+         {:ok, _output} <- git.(["add", "-A", "--force"], cd: repo),
+         {:ok, status} <- git.(["status", "--porcelain"], cd: repo) do
+      if status == "" and base do
+        {:ok, %{commit: base, changed: false}}
+      else
+        with {:ok, _output} <-
+               git.(["commit", "-q", "-m", commit.message], cd: repo, env: identity(commit)),
+             {:ok, sha} <- git.(["rev-parse", "HEAD"], cd: repo) do
+          case git.(["push", "-q", connection.repository, "HEAD:" <> ref], cd: repo) do
+            {:ok, _output} ->
+              {:ok, %{commit: String.trim(sha), changed: true}}
+
+            {:error, message} ->
+              retry(session, connection, branch, files, commit, attempt, base, message)
+          end
+        end
+      end
+    end
+  end
+
+  # Tried again only when the branch moved since it was fetched. A branch
+  # that stood still refused the push itself (no right to push, a protected
+  # branch), which a later try would meet again: refused. A branch that
+  # could not be read, or kept moving, may pass later.
+  defp retry(session, connection, branch, files, commit, attempt, base, message) do
+    case remote_head(session.git, connection.repository, "refs/heads/" <> branch) do
+      {:ok, ^base} ->
+        {:refused, message}
+
+      {:ok, _moved} when attempt < @write_attempts ->
+        Logger.info("Branch #{branch} moved while a release was written to it; writing again")
+        write_attempt(session, connection, branch, files, commit, attempt + 1)
+
+      _moving_or_unread ->
+        {:error, message}
+    end
+  end
+
+  # The branch's newest commit checked out alone, answered as the base; nil
+  # when the branch does not exist yet.
+  defp check_out(git, repo, repository, ref) do
+    with {:ok, head} when is_binary(head) <- remote_head(git, repository, ref),
+         {:ok, _output} <-
+           git.(["fetch", "-q", "--depth", "1", "--no-tags", repository, ref], cd: repo),
+         {:ok, _output} <- git.(["checkout", "-q", "--detach", "FETCH_HEAD"], cd: repo),
+         {:ok, sha} <- git.(["rev-parse", "HEAD"], cd: repo) do
+      {:ok, String.trim(sha)}
+    end
+  end
+
+  defp remote_head(git, repository, ref) do
+    with {:ok, output} <- git.(["ls-remote", repository, ref], []) do
+      {:ok,
+       Enum.find_value(String.split(output, "\n", trim: true), fn line ->
+         case String.split(line, "\t", parts: 2) do
+           [sha, ^ref] -> sha
+           _other -> nil
+         end
+       end)}
+    end
+  end
+
+  defp place(repo, files) do
+    Enum.each(@release_paths, &File.rm_rf!(Path.join(repo, &1)))
+
+    Enum.reduce_while(files, :ok, fn {path, bytes}, :ok ->
+      target = Path.join(repo, path)
+
+      with :ok <- File.mkdir_p(Path.dirname(target)),
+           :ok <- File.write(target, bytes) do
+        {:cont, :ok}
+      else
+        {:error, reason} ->
+          Logger.error("Could not write #{path} of a release for git: #{inspect(reason)}")
+          {:halt, {:error, "could not write #{path} (#{inspect(reason)})"}}
+      end
+    end)
+  rescue
+    error in File.Error ->
+      Logger.error("Could not clear a release's paths for git: #{Exception.message(error)}")
+      {:error, "could not clear the release's files"}
+  end
+
+  # git refuses some names made of punctuation alone ("<>"): a name with
+  # no letter or digit, or none, commits as Alternera.
+  defp identity(%{author: author}) do
+    name = if Regex.match?(~r/[\p{L}\p{N}]/u, author), do: String.trim(author), else: "Alternera"
+
+    for role <- ~w(AUTHOR COMMITTER), field <- ~w(NAME EMAIL) do
+      {"GIT_#{role}_#{field}", if(field == "NAME", do: name, else: "release@alternera.invalid")}
     end
   end
 

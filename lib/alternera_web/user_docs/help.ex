@@ -121,6 +121,7 @@ defmodule AlterneraWeb.UserDocs.Help do
     server_certificates: {"reverse-proxy", "server-certificates"},
     environments: {"variables-and-auth-profiles", "environments"},
     environment_promotion: {"variables-and-auth-profiles", "promoting-through-the-environments"},
+    git_repository: {"variables-and-auth-profiles", "git-repository"},
     variables: {"variables-and-auth-profiles", "variables"},
     auth_profiles: {"variables-and-auth-profiles", "auth-profiles"},
     tenant_notifications: {"notifications", "tenant-notifications"},

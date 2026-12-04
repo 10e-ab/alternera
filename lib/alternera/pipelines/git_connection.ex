@@ -20,6 +20,9 @@ defmodule Alternera.Pipelines.GitConnection do
       and sets none empties it.
     * `poll_interval_seconds` — how often a machine reads the branches of
       the environments it runs, 60 s by default, 15 s to an hour.
+    * `frozen_tests` — what a release written to git carries of its frozen
+      tests, which hold recorded traffic: `masked` (the default, by the
+      tenant's masking rules) or `left_out`.
 
   Its own table, not columns on `Accounts.Tenant`, so the credential stays
   out of the tenant's version history, export and settings cache. Writes
@@ -36,7 +39,7 @@ defmodule Alternera.Pipelines.GitConnection do
 
   alias Alternera.Pipelines.Git
 
-  @fields [:repository, :auth, :username, :known_hosts, :poll_interval_seconds]
+  @fields [:repository, :auth, :username, :known_hosts, :poll_interval_seconds, :frozen_tests]
 
   postgres do
     table "git_connections"
@@ -272,6 +275,15 @@ defmodule Alternera.Pipelines.GitConnection do
       constraints min: 15, max: 3600
 
       description "How often a machine reads the branches of the environments it runs, in seconds."
+    end
+
+    attribute :frozen_tests, :atom do
+      allow_nil? false
+      default :masked
+      public? true
+      constraints one_of: [:masked, :left_out]
+
+      description "What a release written to git carries of its frozen tests: masked, or left out."
     end
 
     timestamps()

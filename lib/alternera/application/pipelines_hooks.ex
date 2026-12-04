@@ -51,6 +51,21 @@ defmodule Alternera.Application.PipelinesHooks do
     end
   end
 
+  @impl true
+  def git_release_files(release, scope, source, frozen_tests) do
+    with {:ok, exported} <- Exporter.export_release(release, scope) do
+      exported =
+        if frozen_tests == :left_out,
+          do:
+            Map.update(exported, "pipelines", [], fn ps ->
+              Enum.map(ps, &Map.delete(&1, "tests"))
+            end),
+          else: exported
+
+      {:ok, ReleaseDirectory.files(exported, source)}
+    end
+  end
+
   defp exported(release, scope, include_files?) do
     with {:ok, exported} <- Exporter.export_release(release, scope) do
       if include_files?,

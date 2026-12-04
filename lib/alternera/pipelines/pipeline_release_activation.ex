@@ -135,6 +135,29 @@ defmodule Alternera.Pipelines.PipelineReleaseActivation do
       description "Why the compile failed, while compile_state is failed."
     end
 
+    attribute :git_state, :atom do
+      public? true
+      constraints one_of: [:writing, :written, :failed]
+
+      description "Writing the release to the next environment's git branch: nil when " <>
+                    "there is none to write to."
+    end
+
+    attribute :git_branch, :string do
+      public? true
+      description "The branch the release was written to."
+    end
+
+    attribute :git_commit, :string do
+      public? true
+      description "The commit the branch holds the release in, while git_state is written."
+    end
+
+    attribute :git_error, :string do
+      public? true
+      description "Why the write failed, while git_state is failed."
+    end
+
     create_timestamp :activated_at, public?: true
   end
 
