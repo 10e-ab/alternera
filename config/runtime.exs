@@ -466,6 +466,9 @@ if config_env() != :test do
          {"* * * * *", Alternera.Workers.ScenarioScheduler},
          # Check for scheduled pipeline tests every minute (spec 067)
          {"* * * * *", Alternera.Workers.PipelineTestScheduler},
+         # Read the git branches of the environments that run here, on each
+         # tenant's poll interval, and import a new release as ready (step 5d)
+         {"* * * * *", Alternera.Pipelines.EnvironmentGitPoll},
          # Check certificate expiry every 4 hours
          {"0 */4 * * *", Alternera.Workers.CertificateExpiryChecker},
          # Warn before an API key expires (30/7-day thresholds). An expired key

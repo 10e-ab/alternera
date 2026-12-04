@@ -415,6 +415,126 @@ defmodule Alternera.Pipelines.Git do
     end
   end
 
+  @doc """
+  The commit `branch` of the connection's repository points at, by `git
+  ls-remote`: `{:ok, sha, known_hosts}`, `{:ok, nil, known_hosts}` when
+  the branch does not exist, or `{:error, message}`.
+  """
+  @spec head(connection(), String.t()) ::
+          {:ok, String.t() | nil, String.t() | nil} | {:error, String.t()}
+  def head(connection, branch) do
+    if branch_name?(branch),
+      do:
+        session(connection, &remote_head(&1.git, connection.repository, "refs/heads/" <> branch)),
+      else: {:error, "#{inspect(branch)} is not a branch name git accepts."}
+  end
+
+  # A release read from a branch is held in memory to be imported: past
+  # this it is refused rather than read.
+  @read_limit_bytes 256 * 1024 * 1024
+
+  @doc """
+  The release directory on `branch` of the connection's repository: the
+  branch's newest commit fetched alone (`--depth 1`) and its files under
+  the release's paths (`release.yaml`, `pipelines/`, `schemas/`,
+  `api_definitions/`, `files/`), the rest of the branch left out.
+
+  Only regular files are read: a symbolic link or a submodule on the
+  branch is refused, as is a release over #{div(@read_limit_bytes, 1024 * 1024)} MB. Answers
+  `{:ok, %{commit: sha, files: [{path, bytes}], known_hosts: …}}`,
+  `{:ok, %{commit: nil, files: [], …}}` when the branch does not exist,
+  or `{:error, message}`.
+  """
+  @spec read_branch(connection(), String.t()) ::
+          {:ok,
+           %{
+             commit: String.t() | nil,
+             files: [{String.t(), binary()}],
+             known_hosts: String.t() | nil
+           }}
+          | {:error, String.t()}
+  def read_branch(connection, branch) do
+    if branch_name?(branch) do
+      case session(connection, &read_attempt(&1, connection, "refs/heads/" <> branch)) do
+        {:ok, read, known_hosts} -> {:ok, Map.put(read, :known_hosts, known_hosts)}
+        {:error, message} -> {:error, message}
+      end
+    else
+      {:error, "#{inspect(branch)} is not a branch name git accepts."}
+    end
+  end
+
+  defp read_attempt(%{dir: dir, git: git}, connection, ref) do
+    repo = Path.join(dir, "repo")
+
+    with {:ok, _output} <- git.(["init", "-q", repo], []),
+         {:ok, commit} when is_binary(commit) <- check_out(git, repo, connection.repository, ref),
+         {:ok, listing} <-
+           git.(["ls-tree", "-r", "-z", "--full-tree", "HEAD", "--" | @release_paths], cd: repo),
+         {:ok, paths} <- release_blobs(listing),
+         {:ok, files} <- read_files(repo, paths) do
+      {:ok, %{commit: commit, files: files}}
+    else
+      {:ok, nil} -> {:ok, %{commit: nil, files: []}}
+      {:error, message} -> {:error, message}
+    end
+  end
+
+  # `<mode> <type> <sha>\t<path>` per entry, NUL-separated: a regular file
+  # (100644, 100755) is read; a link (120000) or a submodule (160000) on
+  # a release path is refused, as following one would read outside it.
+  defp release_blobs(listing) do
+    listing
+    |> String.split(<<0>>, trim: true)
+    |> Enum.reduce_while({:ok, []}, fn entry, {:ok, paths} ->
+      case entry |> String.split("\t", parts: 2) |> parse_entry() do
+        {:file, path} ->
+          {:cont, {:ok, [path | paths]}}
+
+        {:other, path} ->
+          Logger.warning("A release on git holds #{inspect(path)}, which is not a plain file")
+          {:halt, {:error, "The branch holds #{path}, which is not a plain file."}}
+      end
+    end)
+    |> case do
+      {:ok, paths} -> {:ok, Enum.sort(paths)}
+      error -> error
+    end
+  end
+
+  defp parse_entry([head, path]) do
+    case String.split(head, " ") do
+      [mode, "blob", _sha] when mode in ["100644", "100755"] -> {:file, path}
+      _link_or_submodule -> {:other, path}
+    end
+  end
+
+  defp read_files(repo, paths) do
+    paths
+    |> Enum.reduce_while({:ok, [], 0}, fn path, {:ok, files, size} ->
+      target = Path.join(repo, path)
+
+      with {:ok, %File.Stat{type: :regular, size: bytes}} <- File.lstat(target),
+           true <- size + bytes <= @read_limit_bytes || :too_large,
+           {:ok, data} <- File.read(target) do
+        {:cont, {:ok, [{path, data} | files], size + bytes}}
+      else
+        :too_large ->
+          Logger.warning("A release on git is over #{@read_limit_bytes} bytes; not read")
+
+          {:halt, {:error, "The release is over #{div(@read_limit_bytes, 1024 * 1024)} MB."}}
+
+        other ->
+          Logger.error("Could not read #{path} of a release from git: #{inspect(other)}")
+          {:halt, {:error, "could not read #{path} of the release"}}
+      end
+    end)
+    |> case do
+      {:ok, files, _size} -> {:ok, Enum.reverse(files)}
+      error -> error
+    end
+  end
+
   defp release_path?(path) do
     case Path.safe_relative(path) do
       {:ok, ^path} -> hd(Path.split(path)) in @release_paths

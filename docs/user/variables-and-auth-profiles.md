@@ -212,8 +212,35 @@ git's reason on hover. A failed write raises a notice and is tried again
 a few times, unless the repository refused it outright (no right to push,
 a protected branch), which another try would not change. The notice
 clears with the next good write, or when there is no longer a branch to
-write to. Reading the branch on the
-other installation comes later.
+write to.
+
+#### Reading releases from a branch
+
+An environment that runs on this installation, takes releases and has a
+branch has its branch read on the connection's poll interval. A new
+release there is [imported](import-export.md#a-release-as-a-directory)
+as a ready release: its pipelines are saved as they stand on the
+branch, and the release keeps where it came from (the installation, the
+environment it went live in and who made it live). Make it live by hand,
+or tick **Make a release live as soon as it arrives on the branch** in
+the environment's dialog; a release that needs variables this installation
+does not have yet still lands, ready, and says what it lacks.
+
+Nothing is imported twice: a commit this installation wrote itself, and
+one that changes only files beside the release (a README), are skipped.
+An import saves the release's pipelines over this tenant's, so it would
+change at once what runs wherever saves run. The release therefore
+waits on the branch while release control is off, or while an
+environment on this installation follows saves, and is imported on the
+next read after that no longer holds.
+
+The environment's box on the [**Releases**](app:/pipelines?pipelines_tab=releases)
+tab says what was last read: **Imported from** the branch at a commit,
+**Up to date with** it, **Held** while a release waits, or **Not
+imported**, with the reason on hover. A refused release is not tried
+again on its own: fix the reason and press **Read again**. A branch that
+cannot be read, a release that is refused and one that waits each raise
+a notice, which clears with the next import.
 
 ### Compiled environments
 

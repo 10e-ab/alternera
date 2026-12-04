@@ -92,7 +92,8 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
           follows_default: boolean(),
           items: %{String.t() => pos_integer()},
           compile: compile() | nil,
-          git: git() | nil
+          git: git() | nil,
+          git_read: git_read() | nil
         }
 
   @typedoc """
@@ -117,6 +118,23 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
           branch: String.t() | nil,
           commit: String.t() | nil,
           error: String.t() | nil
+        }
+
+  @typedoc """
+  What this installation last read from the branch of a named environment
+  that runs here (`EnvironmentGitPoll`, `EnvironmentGitRead`): the commit
+  and what came of it, `:imported` (with the release's id, and `error`
+  when it was not made live on arrival), `:skipped`, `:held` with the
+  reason as `error` (release control off, an environment that follows
+  saves), or `:failed` with why. Nil before any read of its branch now.
+  """
+  @type git_read :: %{
+          state: :imported | :skipped | :held | :failed,
+          branch: String.t(),
+          commit: String.t(),
+          release_id: String.t() | nil,
+          error: String.t() | nil,
+          read_at: DateTime.t()
         }
 
   @default_name "Live"
@@ -343,14 +361,25 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
     if Licensing.feature_enabled?(:environments) do
       case SQL.query(
              Repo,
-             "SELECT id::text, name, color, source FROM environments WHERE tenant_id = $1 " <>
-               "ORDER BY position, name",
+             # A read row of another branch, or of an environment that no
+             # longer runs here, is not the environment's now.
+             "SELECT e.id::text, e.name, e.color, e.source, e.git_branch, r.state, r.commit, " <>
+               "r.release_id::text, r.error, r.read_at FROM environments e " <>
+               "LEFT JOIN environment_git_reads r ON r.environment_id = e.id " <>
+               "AND r.branch = e.git_branch AND e.location = 'local' " <>
+               "WHERE e.tenant_id = $1 ORDER BY e.position, e.name",
              [Ecto.UUID.dump!(tenant_id)]
            ) do
         {:ok, %{rows: rows}} ->
           {:ok,
-           for [id, name, color, source] <- rows do
-             %{id: id, name: name, color: color, source: source_atom(source)}
+           for [id, name, color, source, branch | read] <- rows do
+             %{
+               id: id,
+               name: name,
+               color: color,
+               source: source_atom(source),
+               git_read: git_read(branch, read)
+             }
            end}
 
         {:error, error} ->
@@ -360,6 +389,26 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
       {:ok, []}
     end
   end
+
+  # A row is written for an environment that runs here and has a branch.
+  defp git_read(_branch, [nil | _rest]), do: nil
+  defp git_read(nil, _read), do: nil
+
+  defp git_read(branch, [state, commit, release_id, error, read_at]) do
+    %{
+      state: git_read_state(state),
+      branch: branch,
+      commit: commit,
+      release_id: release_id,
+      error: error,
+      read_at: read_at
+    }
+  end
+
+  defp git_read_state("imported"), do: :imported
+  defp git_read_state("skipped"), do: :skipped
+  defp git_read_state("held"), do: :held
+  defp git_read_state("failed"), do: :failed
 
   defp source_atom("saves"), do: :saves
   defp source_atom(_releases), do: :releases
@@ -439,7 +488,8 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
          follows_default: false,
          items: items,
          compile: nil,
-         git: nil
+         git: nil,
+         git_read: nil
        }}
     end
   end
@@ -473,7 +523,8 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
       follows_default: false,
       items: %{},
       compile: nil,
-      git: nil
+      git: nil,
+      git_read: environment.git_read
     }
 
     case {environment.source, newest} do

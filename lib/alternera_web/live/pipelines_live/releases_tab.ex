@@ -40,6 +40,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
   alias Alternera.MaskingAccess
   alias Alternera.Pipelines.ApiDefinitions.ApiVersions
   alias Alternera.Pipelines.ApiDefinitions.DraftLinks
+  alias Alternera.Pipelines.EnvironmentGitPoll
   alias Alternera.Pipelines.EnvironmentReleases
   alias Alternera.Pipelines.Releases
   alias Alternera.Pipelines.Semver
@@ -473,6 +474,38 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
               title={column.git.error}
             >
               {git_text(column.git)}
+            </div>
+            <%!-- What this installation last read from the environment's own
+                  branch (`EnvironmentGitPoll`). --%>
+            <div
+              :if={column[:git_read]}
+              id={"release-environment-git-read-#{column_id(column)}"}
+              class={[
+                "text-xs break-words",
+                if(git_read_attention?(column.git_read),
+                  do: "text-amber-700 dark:text-amber-300",
+                  else: "text-gray-500 dark:text-gray-300"
+                )
+              ]}
+              title={git_read_title(column.git_read)}
+            >
+              <.icon
+                :if={git_read_attention?(column.git_read)}
+                name="hero-exclamation-triangle"
+                class="w-3.5 h-3.5 align-text-bottom"
+              />
+              {git_read_text(column.git_read)}
+              <button
+                :if={@can_write and column.git_read.state == :failed}
+                id={"release-environment-read-again-#{column_id(column)}"}
+                type="button"
+                class="ml-1 underline hover:no-underline"
+                phx-click="read_again"
+                phx-value-environment={column.key}
+                phx-target={@myself}
+              >
+                Read again
+              </button>
             </div>
           </li>
         </ol>
@@ -1036,6 +1069,26 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
     end)
   end
 
+  def handle_event("read_again", %{"environment" => environment_id}, socket) do
+    with_write(socket, "read an environment's git branch again", fn socket ->
+      %{tenant_id: tenant_id, overview: overview} = socket.assigns
+
+      if Enum.any?(overview, &(&1.key == environment_id and &1[:git_read] != nil)) do
+        case EnvironmentGitPoll.read_again(tenant_id, environment_id) do
+          :ok -> notify_info(socket, "Reading the branch again")
+          {:error, _logged} -> notify_error(socket, "The branch could not be read again")
+        end
+      else
+        Logger.warning(
+          "Refused to read environment #{inspect(environment_id)}'s branch again for tenant " <>
+            "#{tenant_id}: it has no branch read here"
+        )
+
+        notify_error(socket, "That environment has no branch read here")
+      end
+    end)
+  end
+
   def handle_event("promote", %{"id" => id}, socket) do
     with_write(socket, "promote a release", fn socket ->
       %{tenant: tenant, current_user: user} = socket.assigns
@@ -1357,6 +1410,28 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
 
   defp git_text(%{state: :failed, branch: nil}), do: "Not written to git"
   defp git_text(%{state: :failed, branch: branch}), do: "Not written to #{branch}"
+
+  defp git_read_text(%{state: :imported, error: nil} = read),
+    do: "Imported from #{read.branch} at #{short(read.commit)}"
+
+  defp git_read_text(%{state: :imported} = read),
+    do: "Imported from #{read.branch} at #{short(read.commit)}, not made live"
+
+  defp git_read_text(%{state: :skipped} = read),
+    do: "Up to date with #{read.branch} at #{short(read.commit)}"
+
+  defp git_read_text(%{state: :held} = read),
+    do: "Held: #{short(read.commit)} waits on #{read.branch}"
+
+  defp git_read_text(%{state: :failed} = read),
+    do: "Not imported from #{read.branch} at #{short(read.commit)}"
+
+  defp git_read_title(%{error: error}), do: error
+
+  defp git_read_attention?(%{state: state, error: error}),
+    do: state in [:held, :failed] or (state == :imported and error != nil)
+
+  defp short(commit), do: String.slice(commit || "", 0, 7)
 
   defp compiled_version(%{compile: %{state: :compiled, version: version}}), do: version
   defp compiled_version(_column), do: nil

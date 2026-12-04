@@ -85,6 +85,23 @@ defmodule Alternera.Pipelines.Hooks do
               frozen_tests :: :masked | :left_out
             ) :: {:ok, [{String.t(), binary()}]} | {:error, term()}
 
+  @doc """
+  A release directory read from git (`Pipelines.EnvironmentGitPoll`)
+  imported into tenant `tenant_id` as `actor`, as a ZIP of it is
+  (`ExportImport.Importer.apply_import/4`): its pipelines saved as they
+  stand in it, then one ready release. `{:ok, release_number}`, or
+  `{:error, message}` saying why no release was made.
+  """
+  @callback import_release_files(
+              files :: [{String.t(), binary()}],
+              tenant_id :: String.t(),
+              actor :: term()
+            ) :: {:ok, pos_integer()} | {:error, String.t()}
+
+  @doc "See `c:import_release_files/3`."
+  def import_release_files(files, tenant_id, actor),
+    do: impl().import_release_files(files, tenant_id, actor)
+
   @doc "See `c:git_release_files/4`."
   def git_release_files(release, scope, source, frozen_tests),
     do: impl().git_release_files(release, scope, source, frozen_tests)

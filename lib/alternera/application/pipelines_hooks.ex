@@ -7,8 +7,11 @@ defmodule Alternera.Application.PipelinesHooks do
 
   @behaviour Alternera.Pipelines.Hooks
 
+  require Logger
+
   alias Alternera.Assistant.ContextOverrides
   alias Alternera.ExportImport.Exporter
+  alias Alternera.ExportImport.Importer
   alias Alternera.ExportImport.ReleaseDirectory
   alias Alternera.Testing.VariableSubstitutor
 
@@ -63,6 +66,35 @@ defmodule Alternera.Application.PipelinesHooks do
           else: exported
 
       {:ok, ReleaseDirectory.files(exported, source)}
+    end
+  end
+
+  @impl true
+  def import_release_files(files, tenant_id, actor) do
+    with {:ok, zip} <- ReleaseDirectory.zip(files, "release"),
+         {:ok, results} <- Importer.apply_import(zip, tenant_id, :overwrite_all, actor: actor) do
+      case results do
+        %{release: number} when is_integer(number) ->
+          {:ok, number}
+
+        %{release_error: message} when is_binary(message) ->
+          {:error, message}
+
+        results ->
+          Logger.error(
+            "Release from git not created for tenant #{tenant_id}: #{inspect(Map.take(results, [:pipelines, :schemas, :api_definitions]))}"
+          )
+
+          {:error, "The release was not created."}
+      end
+    else
+      {:error, [_ | _] = errors} ->
+        Logger.warning("Release from git refused for tenant #{tenant_id}: #{inspect(errors)}")
+        {:error, Enum.join(errors, " ")}
+
+      {:error, reason} ->
+        Logger.error("Release from git not imported for tenant #{tenant_id}: #{inspect(reason)}")
+        {:error, "The release could not be read."}
     end
   end
 

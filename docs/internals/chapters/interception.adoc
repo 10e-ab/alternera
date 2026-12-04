@@ -7765,6 +7765,62 @@ enqueues again each environment's newest activation still `writing` 30
 minutes after it was made, longer than five attempts with Oban's backoff
 take.
 
+`Pipelines.EnvironmentGitPoll` reads the branches the other way: those
+of the environments that run here. The Oban cron runs it each minute
+without arguments, and `schedule/0` enqueues a read (args `tenant_id`
+and `slot`, unique on both for 120 s, queue `git`, one attempt) for each
+tenant with a git connection and an environment whose `location` is
+`local`, `source` `releases` and `git_branch` set, at each multiple of
+the connection's `poll_interval_seconds` that falls in the coming
+minute (`slots/2`: 15 s reads four times a minute, 300 s once in five).
+None is enqueued without the `environments` licence. The read takes
+those environments in order, each under `:global.trans/2` on
+`{EnvironmentGitPoll, tenant, environment}`, passing a host key the
+first one took on to the next. The environment's `EnvironmentGitRead`
+row (table `environment_git_reads`, one per environment, written in SQL)
+is read inside the lock, so a read that waited on another (the next
+slot, another node) sees what that one did rather than import the same
+commit again.
+
+`Git.head/2` runs `git ls-remote` for the branch's commit. A missing
+branch, or the commit the row already settled for the same `branch` as
+`imported`, `skipped` or `failed`, ends it; a row of another branch
+settles nothing. `read_again/2`, behind the Releases tab's **Read
+again** on a failed row, enqueues a read (args `retry`, the
+environment) that takes the commit afresh. A commit an activation of
+this tenant recorded as its `git_commit` is `skipped`. The import saves
+the pipelines over the tenant's, so the commit is `held`, the reason
+as the row's `error`, while release control is off (the default
+environment runs saves) or an environment here follows saves, and read
+again on each poll until neither holds. Otherwise `Git.read_branch/2` fetches it
+(`--depth 1`, checked out detached) and reads the files `git ls-tree -r
+-z` lists under the five release paths: a mode other than `100644` or
+`100755` (a link, a submodule) refuses the read, each file is
+`File.lstat/1`-checked as regular, and past 256 MB the read is refused.
+A release whose files hash (SHA-256 over path, size and bytes) as the
+row's `digest` is `skipped`: the commit changed only files beside it.
+
+`Hooks.import_release_files/3` imports the rest as the system actor
+through `Importer.apply_import/4` on a ZIP of the files, in
+`:overwrite_all`: the pipelines saved as they stand on the branch, then
+a ready release with the directory's `source` in `imported_from`. The
+row is `imported` with the release, or `failed` with the reason; an
+importer refusal while a reason to hold has arisen meanwhile (release
+control turned off) holds instead. An environment with
+`activate_on_arrival` makes the release live through
+`EnvironmentReleases.activate/4`; a refusal (variables missing) is the
+row's `error`, and the release stays ready. A read that cannot reach the
+branch leaves the row as it was. A failure, a refusal and a hold upsert
+the notice `environment_git_read:<environment>`, which an import or a
+skip resolves; every outcome broadcasts `{:pipelines_released, tenant}`
+on `pipelines:<tenant>`. `EnvironmentReleases.overview/1` carries the
+row as each column's `git_read` when its `branch` is the environment's
+and the environment is local, which the Releases tab's strip shows as
+"Imported from …", "Up to date with …", "Held: … waits on …" or "Not
+imported from …" (with **Read again** for a writer), the last two and a
+release not made live in amber with a warning icon and the reason as
+the title.
+
 [[schema-registry]]
 ==== The schema registry
 

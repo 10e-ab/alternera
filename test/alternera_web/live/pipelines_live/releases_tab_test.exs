@@ -267,6 +267,46 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
       refute has_element?(view, "#release-environment-git-default")
     end
 
+    test "the strip says what was last read from an environment's own branch", ctx do
+      licence(true)
+
+      prod =
+        Alternera.Testing.Environment
+        |> Ash.Changeset.for_create(
+          :create,
+          %{name: "Prod", source: :releases, git_branch: "release/prod"},
+          tenant: ctx.tenant.id
+        )
+        |> Ash.create!(authorize?: false)
+
+      read = fn environment, branch, state ->
+        Alternera.Repo.query!(
+          "INSERT INTO environment_git_reads (environment_id, tenant_id, branch, commit, state, " <>
+            "error, read_at) VALUES ($1, $2, $3, 'abcdef0123456789', $4, 'Why', now())",
+          [Ecto.UUID.dump!(environment.id), Ecto.UUID.dump!(ctx.tenant.id), branch, state]
+        )
+      end
+
+      read.(prod, "release/prod", "held")
+      # A row of a branch QA does not have (it has none) is not shown.
+      read.(ctx.qa, "release/old", "failed")
+
+      view = open(ctx.conn)
+      held = element(view, "#release-environment-git-read-#{prod.id}")
+      assert render(held) =~ "Held: abcdef0 waits on release/prod"
+      assert render(held) =~ ~s(title="Why")
+      refute has_element?(view, "#release-environment-read-again-#{prod.id}")
+      refute has_element?(view, "#release-environment-git-read-#{ctx.qa.id}")
+
+      Alternera.Repo.query!(
+        "UPDATE environment_git_reads SET state = 'failed' WHERE environment_id = $1",
+        [Ecto.UUID.dump!(prod.id)]
+      )
+
+      view = open(ctx.conn)
+      assert view |> element("#release-environment-read-again-#{prod.id}") |> render_click()
+    end
+
     test "the list has a column per environment and promotes a pipeline", ctx do
       licence(true)
       {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
