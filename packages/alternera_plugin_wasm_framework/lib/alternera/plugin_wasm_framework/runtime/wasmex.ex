@@ -205,7 +205,7 @@ defmodule Alternera.PluginWasmFramework.Runtime.Wasmex do
     tenant = Map.get(limits, :tenant)
     call = Map.put(call, :tenant, tenant)
 
-    case Slots.acquire(worker, tenant, deadline) do
+    case Slots.acquire_first(worker, tenant, deadline, Map.get(limits, :nested, false)) do
       {:ok, slot} ->
         send(worker, {ref, :go})
 
@@ -230,7 +230,7 @@ defmodule Alternera.PluginWasmFramework.Runtime.Wasmex do
         {reply, state} = host_reply(call.host, request)
         call = %{call | host: %{call.host | state: state}}
 
-        case Slots.acquire(worker, call.tenant, call.deadline) do
+        case Slots.resume(worker, call.tenant, call.deadline) do
           {:ok, slot} ->
             send(worker, {ref, :host_reply, reply})
             serve(%{call | slot: slot, running_since: now_us()}, deadline)

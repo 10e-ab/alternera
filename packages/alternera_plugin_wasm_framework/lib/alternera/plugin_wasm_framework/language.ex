@@ -1168,6 +1168,9 @@ defmodule Alternera.PluginWasmFramework.Language do
         timeout_ms: timeout,
         memory_bytes: MemoryLimit.bytes(opts.memory, body_bytes),
         tenant: Map.get(context, :tenant_id),
+        # A step of a called pipeline: its caller is half way through and
+        # waits on it, so its guest starts as a resuming one.
+        nested: Map.get(context, :call_depth, 0) > 0,
         # The guest's growth past a free floor is claimed against the
         # held-bytes budget, where the runtime sees it grow.
         claim: true

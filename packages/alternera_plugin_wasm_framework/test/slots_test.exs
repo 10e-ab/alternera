@@ -69,6 +69,79 @@ defmodule Alternera.PluginWasmFramework.SlotsTest do
     assert GenServer.call(server, :holding) == %{a: 1, b: 1}
   end
 
+  test "a resuming guest goes before the tenant's guests not yet started", %{server: server} do
+    assert {:ok, slot} = Slots.acquire(self(), :a, soon(1_000), server)
+    test = self()
+
+    ask = fn kind ->
+      spawn(fn ->
+        send(test, {:granted, kind, apply(Slots, kind, [test, :a, soon(1_000), server])})
+      end)
+    end
+
+    # A new guest asks first, then one back from a host call.
+    ask.(:acquire)
+    Process.sleep(20)
+    ask.(:resume)
+    Process.sleep(20)
+
+    Slots.release(slot, server)
+    assert_receive {:granted, :resume, {:ok, resumed}}, 1_000
+    refute_received {:granted, :acquire, _}
+
+    Slots.release(resumed, server)
+    assert_receive {:granted, :acquire, {:ok, _slot}}, 1_000
+  end
+
+  test "a guest of a called pipeline takes its first slot as a resuming guest",
+       %{server: server} do
+    assert {:ok, slot} = Slots.acquire(self(), :a, soon(1_000), server)
+    test = self()
+
+    ask = fn label, nested? ->
+      spawn(fn ->
+        reply = Slots.acquire_first(test, :a, soon(1_000), nested?, server)
+        send(test, {:granted, label, reply})
+      end)
+    end
+
+    # A new request's guest asks first, then one in a called pipeline.
+    ask.(:new, false)
+    Process.sleep(20)
+    ask.(:nested, true)
+    Process.sleep(20)
+
+    Slots.release(slot, server)
+    assert_receive {:granted, :nested, {:ok, nested}}, 1_000
+    refute_received {:granted, :new, _}
+
+    Slots.release(nested, server)
+    assert_receive {:granted, :new, {:ok, _slot}}, 1_000
+  end
+
+  test "a resuming guest does not pass a tenant holding fewer slots" do
+    server = start_supervised!({Slots, name: nil, limit: 2}, id: :fair)
+    test = self()
+
+    assert {:ok, first} = Slots.acquire(self(), :a, soon(1_000), server)
+    assert {:ok, _second} = Slots.acquire(self(), :a, soon(1_000), server)
+
+    ask = fn kind, tenant ->
+      spawn(fn ->
+        send(test, {:granted, tenant, apply(Slots, kind, [test, tenant, soon(1_000), server])})
+      end)
+    end
+
+    ask.(:resume, :a)
+    Process.sleep(20)
+    ask.(:acquire, :b)
+    Process.sleep(20)
+
+    Slots.release(first, server)
+    assert_receive {:granted, :b, {:ok, _slot}}, 1_000
+    refute_received {:granted, :a, _}
+  end
+
   test "a lone tenant takes every slot" do
     server = start_supervised!({Slots, name: nil, limit: 3}, id: :three)
 

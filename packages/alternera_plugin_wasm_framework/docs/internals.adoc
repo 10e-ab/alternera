@@ -110,7 +110,19 @@ gets none is a time-out); the slot goes back when the worker exits, so a
 killed worker leaks none. The calling process gives the slot back while
 it serves a host call, since the guest waits off its thread and a
 `pipeline.call` may run another language step, and takes one again
-before it answers. A worker whose call timed out keeps its slot until a
+before it answers (`Slots.resume/4`). That request goes before every
+request of its tenant for a guest not yet started; between tenants the
+one holding the fewest still goes first. A guest half way through holds
+its store and the request's memory: under a burst of new requests (an
+HTTP/2 client opening every stream at once) it would otherwise queue
+behind each of them at every host call, while they start and hold stores
+of their own. For the same reason a guest of a called pipeline (the
+step's `call_depth` above 0, passed to the runtime as the limits'
+`nested`) takes its first slot that way too (`Slots.acquire_first/5`):
+the request that called it is half way through and waits on it. The
+callee's step runs in a process of its own, since the runner serves a
+step's `pipeline.call` outside the step's task, so the flag travels with
+the call rather than with any process. A worker whose call timed out keeps its slot until a
 store request queued behind the interrupted guest is answered, for at
 most 5,000 ms, so a guest still unwinding counts. On a one-thread node
 the limit is still one, and an endless script can hold that thread past
