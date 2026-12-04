@@ -466,14 +466,32 @@ defmodule Alternera.Proxy.Streaming.H2Connector do
   @doc false
   @spec tcp_connect_options() :: list()
   def tcp_connect_options,
-    do: [
-      :binary,
-      active: false,
-      packet: :raw,
-      nodelay: true,
-      send_timeout: @send_timeout,
-      send_timeout_close: true
-    ]
+    do:
+      [
+        :binary,
+        active: false,
+        packet: :raw,
+        nodelay: true,
+        send_timeout: @send_timeout,
+        send_timeout_close: true
+      ] ++ read_buffer_option()
+
+  # The size of one read off the upstream socket. The holder reads in active
+  # mode, where a delivery is at most the driver's `buffer`: 1,460 bytes by
+  # default on Linux and 9,216 on macOS, so a 16 KiB DATA frame woke the
+  # holder two to twelve times, and no read ever carried two frames for
+  # `H2ConnectionHolder.deliver_data/4` to hand over together. 64 KiB is four
+  # frames, the size of one read on the HTTP/1.1 path. It is the driver's
+  # user-space buffer only: `recbuf` (SO_RCVBUF) is left alone, so Linux
+  # receive autotuning stays on. Set on the TCP dial, which is where a TLS
+  # dial takes its transport options from too.
+  @read_buffer_bytes 65_536
+
+  defp read_buffer_option do
+    if Application.get_env(:alternera, :h2_read_batching, true),
+      do: [buffer: @read_buffer_bytes],
+      else: []
+  end
 
   # TLS base options for upstream H2. Includes TCP_NODELAY for the same
   # reason as the plaintext path — see tcp_connect_options/0.

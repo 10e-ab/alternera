@@ -1012,14 +1012,21 @@ once the consumer has written or bounded-queued them toward the inbound
 side. A stream that dies mid-flight folds its unacknowledged bytes back
 into the connection accounting so the shared window cannot leak.
 
-`H2FlowControl.window_update_to_send/2` decides when drained bytes go back.
-A connection `WINDOW_UPDATE` goes out past half the RFC default, 32,767
-bytes, on both sides, and so does a stream one towards a client. Towards an
-upstream, `pace_stream_credit/1` raises the stream threshold to a
-thirty-second of the window `H2Connector` advertised, never below the same
-32,767 bytes: past 131,072 bytes at the 4 MiB window, past 32,767 at the
-65,535-byte floor of `MemoryPressure`'s lowest tier. A window therefore earns
-an upstream at most 32 stream updates, whatever its size. That count matters
+`H2FlowControl.window_update_to_send/2` decides when drained bytes go back:
+past a threshold that starts at half the RFC default, 32,767 bytes, and is
+raised to a thirty-second of the window the peer was given, never below
+those 32,767 bytes. `pace_connection_credit/2` raises the connection
+threshold: the codec to 131,072 bytes for the 4 MiB it lifts a client's
+connection to, the holder to a thirty-second of the connection target it
+grew to at activation (524,288 bytes at 16 MiB); a holder started without
+that growth keeps 32,767. `pace_stream_credit/1` raises the stream
+threshold, on both sides: past 131,072 bytes at the 4 MiB window, past
+32,767 at the 65,535-byte floor of `MemoryPressure`'s lowest tier. Every
+`WINDOW_UPDATE` is a frame and a socket write of its own, and at 32,767
+bytes a body earned one for every two 16 KiB `DATA` frames on each level,
+which was a third of the writes of a download and half of an upload's. A
+window earns a peer at most 32 updates per level, whatever its size. For an
+upstream's streams that count matters
 because a stream update is a message to the peer's stream, and a stream that
 is busy sending may not read one until its send window runs out. Bandit 1.14
 reads one per `send_data` call and resets a stream with 100 unread messages
@@ -1031,11 +1038,63 @@ blocked sender waits for, and Bandit fails a send 15 seconds after it blocks,
 so such an upstream gives up on a response whose client drains less than one
 threshold in that time, about 9 KiB/s.
 
+`DATA` moves in pieces of one socket read, not of one frame. A `DATA` frame
+is at most the 16 KiB each side advertises, and every piece handled costs
+its accounting, a message between the codec and the holder, an
+acknowledgement back and a socket write, whatever its size; frame by frame
+that made a large body cost three to four times the processor time of the
+HTTP/1.1 path, which moves 64 KiB a read. Three things make a piece larger.
+Both sockets read 64 KiB at a time: they are in active mode, where a
+delivery is at most the driver's `buffer`, 1,460 bytes by default on Linux
+and 9,216 on macOS, so `H2Connector` dials with `buffer: 65_536` and the
+codec sets the same on the client's socket when it takes the connection
+over (`recbuf` is left alone, so receive autotuning stays on). The holder
+hands a stream's owner one `{:data, bytes, false}` event for all the
+stream's `DATA` frames in one read (`deliver_data/4`): the frames are
+checked against the receive windows and recorded as unacknowledged one by
+one, as before, and their payloads are kept until the read is worked
+through, or until another event for the stream (its trailers, a reset, the
+frame that carries `END_STREAM`, which goes on its own) has to follow them.
+Nothing waits for a later read. And the codec joins consecutive `DATA`
+frames of one stream in one read from the client into a single frame of at
+most 64 KiB before it handles them (`merge_data_frames/2`); a padded frame
+and an empty one are left as they are, since padding is credited apart and
+an empty `DATA` frame is charged to the control-frame allowance. In the
+other direction each side cuts a piece into frames of the peer's
+`SETTINGS_MAX_FRAME_SIZE` within the send windows and writes them 64 KiB
+of payload to a socket write (`@max_write_bytes` in both modules), and the
+codec acknowledges each write to the holder once. The limit is there
+because the send timeout below bounds one write: a peer has 30 seconds to
+take each 64 KiB, about 2 KiB/s, where a held 4 MiB body or a backlog
+drained by one `WINDOW_UPDATE` written at once would ask it for 140 KiB/s
+and end the connection, with every stream on it, on a slower one. A
+read that carries `DATA` for several streams of one client connection is
+one write to that client too: the codec opens its holder streams with
+`batch_events: true`, and the holder then sends an owner with `DATA` on
+more than one such stream in a read a single `{:h2_streams, events}`
+message, in the order the streams first had `DATA` in it. The codec handles
+the events one by one as ever, keeps the frames they produce (`cork`),
+writes them together when the last is handled, and then acknowledges all of
+them to the holder in one cast (`ack_recv_many/2`). A read that carries
+`DATA` for one of an owner's streams arrives as the ordinary
+`{:h2_stream, ref, event}`.
+
+Two app settings, both `true` by default and read when a connection or a
+holder starts, exist to measure the old path against this one
+(`test/bench/h2_large_body_cost_bench_test.exs`). `:h2_read_batching` set to
+`false` turns off everything in this paragraph but the single write: the
+64 KiB reads on both sockets, the holder's one event per stream per read,
+the grouped `{:h2_streams, events}` message and the joining of request
+`DATA` frames. `:h2_paced_connection_credit` set to `false` puts the
+`WINDOW_UPDATE` thresholds above back at 32,767 bytes, except the holder's
+stream threshold, which was paced before.
+
 A message whose `DATA` does not add up to its `content-length` is
 malformed (RFC 9113 §8.1.1), and the codec holds both directions to it.
 A client request is counted by `H2ToH1Translator` when it is bridged to
 HTTP/1.1 and by the codec for every other stream it keeps, before any of
-its `DATA` goes on. The frame that breaks the count is not forwarded, the
+its `DATA` goes on. The piece that breaks the count (the frames one read
+carried for the stream, joined) is not forwarded, the
 client stream gets `RST_STREAM(PROTOCOL_ERROR)`, an upstream stream gets
 `CANCEL`, and the row records `proxy_refused` with `request_framing`
 (the termination vocabulary is in <<exchange-termination>>). A
@@ -1043,8 +1102,11 @@ head that ends the stream while declaring a body is refused before the
 stream is dispatched, and records no row. Every response from a holder
 stream is counted against the length its final head declares, except
 the answer to `HEAD` and a `204` or
-`304`, which may declare a length they do not carry. The frame that
-breaks the count is not forwarded: bytes past the length, or an
+`304`, which may declare a length they do not carry. What breaks the count
+is not forwarded: the bytes past the length (of a piece that runs past it,
+the bytes still within the length go on first, `forward_within_length/3`,
+so a client gets exactly the declared bytes however the frames fell into
+reads), or an
 `END_STREAM` short of it on `DATA`, the head or the trailers. The client
 stream gets `RST_STREAM(PROTOCOL_ERROR)`, so does an upstream stream
 that is still open, and the row records `upstream_aborted` with
