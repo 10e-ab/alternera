@@ -15,7 +15,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEvents do
       `flow_overwrite` answer a draft the pipeline was saved under elsewhere.
     * `flow_set_meta`: the settings form changed one of the pipeline's
       fields (`_target` names it), a `set_meta` operation; the access
-      block's fields too, and `flow_clear_access` empties it.
+      block's fields too.
     * `flow_add_label`, `flow_set_label`, `flow_remove_label`: the labels;
       `flow_add_path_label` adds the path label a new pipeline is offered.
     * `flow_add_at` (a **+** on the canvas: `list`, `index`), then
@@ -101,7 +101,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEvents do
   alias AlterneraWeb.PipelinesLive.RenameWizard
 
   @events ~w(editing_mark_seen flow_edit flow_close_stay flow_save flow_discard flow_confirm_resolve flow_take_theirs flow_overwrite flow_dismiss_notice flow_noop flow_layout
-             flow_set_meta flow_clear_access flow_add_label flow_add_path_label flow_set_label flow_remove_label flow_add_at
+             flow_set_meta flow_add_label flow_add_path_label flow_set_label flow_remove_label flow_add_at
              flow_add_filter flow_add flow_add_error_switch flow_move flow_move_by flow_remove flow_move_branch
              flow_test_pick flow_test_edit flow_test_new flow_test_edit_close flow_test_edit_stay
              flow_test_edit_discard run_preview flow_toggle_result flow_toggle_enabled flow_set_node
@@ -207,14 +207,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowEvents do
         op = %{"type" => "set_meta", "field" => field, "value" => cast(field, posted[field])}
         FlowEditing.apply_ops(state, [op], user)
     end
-  end
-
-  # The access block emptied (`AccessFields`), which needs no licence.
-  def handle("flow_clear_access", _params, state, user) do
-    ops =
-      for field <- @access_fields, do: %{"type" => "set_meta", "field" => field, "value" => []}
-
-    FlowEditing.apply_ops(state, ops, user)
   end
 
   def handle("flow_add_label", %{"label" => %{"key" => key, "value" => value}}, state, user) do
@@ -947,9 +939,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEvents do
   defp cast(_field, value), do: value
 
   # The access fields as they post: the groups as comma-separated text, the
-  # proxy users' ids after a blank, in the order the draft has them. Setting
-  # a block is licensed client auth: without the licence only emptying it
-  # goes into the draft (Save would refuse anything else).
+  # proxy users' ids after a blank, in the order the draft has them.
   defp set_access(state, name, posted, user) do
     value =
       case name do
@@ -963,23 +953,11 @@ defmodule AlterneraWeb.PipelinesLive.FlowEvents do
           AccessFields.parse_scopes(posted)
       end
 
-    if value == [] or AccessFields.licensed?() do
-      FlowEditing.apply_ops(
-        state,
-        [%{"type" => "set_meta", "field" => name, "value" => value}],
-        user
-      )
-    else
-      Logger.warning(
-        "Pipeline flow: #{name} not set on #{inspect(state.pipeline.id)}: " <>
-          "the client auth licence does not cover it"
-      )
-
-      %{
-        state
-        | edit_notice: {:error, "Setting who may run a pipeline needs the client auth licence."}
-      }
-    end
+    FlowEditing.apply_ops(
+      state,
+      [%{"type" => "set_meta", "field" => name, "value" => value}],
+      user
+    )
   end
 
   defp set_host(state, value, user) do

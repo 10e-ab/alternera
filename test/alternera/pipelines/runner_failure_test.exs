@@ -25,8 +25,7 @@ defmodule Alternera.Pipelines.RunnerFailureTest do
     use Alternera.Plugin,
       id: "thrower",
       name: "Thrower",
-      description: "Throws in every phase.",
-      feature: nil
+      description: "Throws in every phase."
 
     def init(_settings), do: {:ok, %{}}
     def needs, do: [:request, :response, :request_body]
@@ -39,8 +38,7 @@ defmodule Alternera.Pipelines.RunnerFailureTest do
     use Alternera.Plugin,
       id: "exiter",
       name: "Exiter",
-      description: "Exits in every phase.",
-      feature: nil
+      description: "Exits in every phase."
 
     def init(_settings), do: {:ok, %{}}
     def needs, do: [:request, :response, :request_body]
@@ -53,8 +51,7 @@ defmodule Alternera.Pipelines.RunnerFailureTest do
     use Alternera.Plugin,
       id: "hog",
       name: "Hog",
-      description: "Allocates far past any step's memory limit in the body phase.",
-      feature: nil
+      description: "Allocates far past any step's memory limit in the body phase."
 
     def init(_settings), do: {:ok, %{}}
     def needs, do: [:request_body]
@@ -72,8 +69,7 @@ defmodule Alternera.Pipelines.RunnerFailureTest do
     use Alternera.Plugin,
       id: "slow_body",
       name: "Slow body",
-      description: "Outlasts any short timeout in the body phase.",
-      feature: nil
+      description: "Outlasts any short timeout in the body phase."
 
     def init(_settings), do: {:ok, %{}}
     def needs, do: [:request_body]
@@ -91,8 +87,7 @@ defmodule Alternera.Pipelines.RunnerFailureTest do
     use Alternera.Plugin,
       id: "where_am_i",
       name: "Where am I",
-      description: "Tells the test which process ran it.",
-      feature: nil
+      description: "Tells the test which process ran it."
 
     def init(_settings), do: {:ok, %{}}
     def needs, do: [:request_body]
@@ -110,8 +105,7 @@ defmodule Alternera.Pipelines.RunnerFailureTest do
     use Alternera.Plugin,
       id: "body_raiser",
       name: "Body raiser",
-      description: "Raises in the body phase.",
-      feature: nil
+      description: "Raises in the body phase."
 
     def init(_settings), do: {:ok, %{}}
     def needs, do: [:request_body]
@@ -124,8 +118,7 @@ defmodule Alternera.Pipelines.RunnerFailureTest do
     use Alternera.Plugin,
       id: "answerer",
       name: "Answerer",
-      description: "Answers the exchange.",
-      feature: nil
+      description: "Answers the exchange."
 
     def init(settings), do: {:ok, settings}
     def needs, do: [:request, :response, :request_body]
@@ -150,8 +143,7 @@ defmodule Alternera.Pipelines.RunnerFailureTest do
     use Alternera.Plugin,
       id: "failer",
       name: "Failer",
-      description: "Fails on purpose.",
-      feature: nil
+      description: "Fails on purpose."
 
     def init(settings), do: {:ok, settings}
     def needs, do: [:request, :request_body]
@@ -206,7 +198,6 @@ defmodule Alternera.Pipelines.RunnerFailureTest do
         id: module.__plugin__().id <> "-1",
         path: "on_receive/0",
         module: module,
-        feature: nil,
         opts: %{},
         error: nil,
         needs: module.needs()
@@ -600,8 +591,7 @@ defmodule Alternera.Pipelines.RunnerFailureTest do
       use Alternera.Plugin,
         id: "bad_init",
         name: "Bad init",
-        description: "Raises in init/1.",
-        feature: nil
+        description: "Raises in init/1."
 
       def init(_settings), do: raise(ArgumentError, "cannot prepare")
       def call(_inputs, _opts, _context), do: {:ok, []}
@@ -761,8 +751,7 @@ defmodule Alternera.Pipelines.RunnerFailureTest do
       use Alternera.Plugin,
         id: "ids_raiser",
         name: "Raiser",
-        description: "Raises in the request phase.",
-        feature: nil
+        description: "Raises in the request phase."
 
       def init(_settings), do: {:ok, %{}}
       def call(_inputs, _opts, _context), do: raise("named boom")

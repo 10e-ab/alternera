@@ -35,7 +35,6 @@ defmodule Alternera.Plugins.RateLimit do
     name: "Rate limit",
     description:
       "Refuses a request at once (429, Retry-After) when its key, the caller by default, is over a rate of requests per period.",
-    feature: nil,
     refuses: %{"rate_limited" => 429},
     previews: :skip,
     exchange: true

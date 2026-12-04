@@ -12,8 +12,7 @@ defmodule Alternera.PluginWasmFramework.TestModuleLanguage do
     run_in_task: true,
     body_handles: true,
     name: "Test module",
-    description: "A step running a module uploaded into it, for the framework's tests.",
-    feature: nil
+    description: "A step running a module uploaded into it, for the framework's tests."
 
   alias Alternera.PluginWasmFramework.Language
 

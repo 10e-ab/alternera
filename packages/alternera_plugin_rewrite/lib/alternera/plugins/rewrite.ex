@@ -41,8 +41,7 @@ defmodule Alternera.Plugins.Rewrite do
     writes_url: true,
     name: "Rewrite",
     description:
-      "Changes the head of the request before it is forwarded, or of the response before it is returned: headers, and on the request path, query, host and protocol.",
-    feature: nil
+      "Changes the head of the request before it is forwarded, or of the response before it is returned: headers, and on the request path, query, host and protocol."
 
   alias Alternera.Plugin.Inputs
   alias Alternera.Plugin.Location

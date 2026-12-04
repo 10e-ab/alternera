@@ -762,15 +762,11 @@ where a `super_admin` key satisfies every clause. Several groups (`AdminTools`, 
 `ObservabilityTools`, `ReverseProxyTools`, `VersionTools`) then perform
 the underlying read or write with `authorize?: false`, so the resource's
 policies do not run at all on this path; that is why licence gates are
-restated on this path rather than inherited, in two shapes. `:variables`
-and `:auth_profiles` are `forbid_unless {Policies.FeatureEnabled, ...}`
-clauses in `AdminTools`'s own policy block, so an unlicensed call is a
-policy refusal; `delete_variable` and `delete_auth_profile` sit in
-role-only policies of their own, because a delete is never gated.
-`:multi_tenant`, `:secure_ingress`, `:compiled_pipelines`,
-`:rate_limiting` and `:protocol_bridging` are checked inside the action
-bodies instead, a raise or an error tuple that each action's rescue clause
-turns into a tool error. Either way, changing a resource policy does not
+restated on this path rather than inherited. `:multi_tenant`,
+`:masking_access`, `:compiled_proxy_users`, `:secure_ingress`,
+`:compiled_pipelines` and `:rate_limiting` are checked inside the action
+bodies, a raise or an error tuple that each action's rescue clause turns
+into a tool error. Either way, changing a resource policy does not
 change what MCP allows; the tool's own gate has to move with it. `ash_ai` also filters
 the tool listing through the same policies per actor, so a `log_viewer`
 key and a `tenant_admin` key are offered different tool sets.

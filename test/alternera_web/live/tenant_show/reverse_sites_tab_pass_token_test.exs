@@ -3,9 +3,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabPassTokenTest do
   "Pass the token on to the upstream" in the reverse site form
   (`pass_token_upstream`): a checkbox under the trusted issuers once the
   token method is ticked, a hidden field that keeps the stored choice while
-  Sign-in is Open or the token method is not ticked. Under the
-  `client_auth` licence; without it the stored choice shows read-only and
-  a save keeps it.
+  Sign-in is Open or the token method is not ticked.
   """
 
   use AlterneraWeb.ConnCase, async: true
@@ -13,23 +11,12 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabPassTokenTest do
   import Alternera.TestHelpers
 
   alias Alternera.Accounts.TrustedIssuer
-  alias Alternera.Licensing
   alias Alternera.Proxy.ReverseSite
 
   setup %{conn: conn} do
     tenant = create_tenant()
     admin = create_user(%{current_tenant_id: tenant.id})
-    set_client_auth(true)
     {:ok, conn: log_in_user(conn, admin), tenant: tenant}
-  end
-
-  defp set_client_auth(enabled?) do
-    features = Map.new(Licensing.configured_features())
-
-    Licensing.put_test_override(
-      :features,
-      features |> Map.put(:client_auth, enabled?) |> Map.put(:reverse_proxy, true)
-    )
   end
 
   defp create_issuer(tenant, attrs \\ %{}) do
@@ -121,7 +108,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabPassTokenTest do
   defp stored(tenant, site),
     do: Ash.get!(ReverseSite, site.id, tenant: tenant.id, authorize?: false)
 
-  describe "with the client_auth licence" do
+  describe "pass the token on" do
     test "the checkbox shows with the token method only, off by default", %{
       conn: conn,
       tenant: tenant
@@ -209,64 +196,6 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabPassTokenTest do
       submit(view, %{})
 
       assert %{sign_in: :open, pass_token_upstream: true} = stored(tenant, site)
-    end
-  end
-
-  describe "without the client_auth licence" do
-    setup do
-      set_client_auth(false)
-      :ok
-    end
-
-    test "the stored choice shows read-only and an edit keeps it", %{
-      conn: conn,
-      tenant: tenant
-    } do
-      issuer = create_issuer(tenant)
-
-      site =
-        create_site(tenant, %{
-          sign_in: :required,
-          sign_in_methods: [:jwt],
-          trusted_issuer_ids: [issuer.id],
-          pass_token_upstream: true
-        })
-
-      view = open_edit_form(conn, tenant, site)
-
-      refute has_element?(view, "#reverse-site-pass-token-upstream")
-
-      assert has_element?(
-               view,
-               "#reverse-site-sign-in-unlicensed-pass-token",
-               "Tokens go on to the upstream"
-             )
-
-      # Not a field without the licence; a forged one is not sent on.
-      view
-      |> element("form#reverse-site-form")
-      |> render_submit(%{"site_form" => %{"name" => "Renamed", "pass_token_upstream" => "false"}})
-
-      assert %{name: "Renamed", pass_token_upstream: true} = stored(tenant, site)
-    end
-
-    test "a site that does not pass the token says nothing of it", %{
-      conn: conn,
-      tenant: tenant
-    } do
-      issuer = create_issuer(tenant)
-
-      site =
-        create_site(tenant, %{
-          sign_in: :required,
-          sign_in_methods: [:jwt],
-          trusted_issuer_ids: [issuer.id]
-        })
-
-      view = open_edit_form(conn, tenant, site)
-
-      assert has_element?(view, "#reverse-site-sign-in-unlicensed")
-      refute has_element?(view, "#reverse-site-sign-in-unlicensed-pass-token")
     end
   end
 end

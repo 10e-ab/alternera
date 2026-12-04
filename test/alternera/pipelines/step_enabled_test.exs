@@ -5,14 +5,13 @@ defmodule Alternera.Pipelines.StepEnabledTest do
   runs, interpreted or compiled, asks for no phase (so a disabled body step
   holds no body), and is recorded on the execution as `disabled`, whatever
   its plugin. Its settings are still checked on write; `enabled` is left out
-  of `Step.definition/1`, so switching a stored gated or unknown-plugin step
-  on or off keeps its exemption.
+  of `Step.definition/1`, so switching a stored unknown-plugin step on or
+  off keeps its exemption.
   """
   use Alternera.DataCase, async: true
 
   import ExUnit.CaptureLog
 
-  alias Alternera.Licensing
   alias Alternera.Pipelines
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Preview
@@ -70,8 +69,6 @@ defmodule Alternera.Pipelines.StepEnabledTest do
 
   describe "writes" do
     setup do
-      Licensing.put_test_override(:features, %{configuration_plugin: true})
-      on_exit(fn -> Licensing.delete_test_override(:features) end)
       {:ok, tenant_id: Alternera.TestHelpers.create_tenant().id}
     end
 
@@ -136,28 +133,6 @@ defmodule Alternera.Pipelines.StepEnabledTest do
     test "a pipeline whose steps are all disabled is valid", %{tenant_id: tenant_id} do
       assert {:ok, pipeline} = create_pipeline(tenant_id, [disabled(@header), disabled(@append)])
       assert Enum.all?(request_side(pipeline), &(&1["enabled"] == false))
-    end
-
-    test "disabling and enabling a stored gated step is not changing it",
-         %{tenant_id: tenant_id} do
-      {:ok, pipeline} = create_pipeline(tenant_id, [@timeout])
-      Licensing.put_test_override(:features, %{configuration_plugin: false})
-
-      [stored] = request_side(pipeline)
-      assert {:ok, off} = update_steps(pipeline, [disabled(stored)])
-      assert [%{"enabled" => false, "id" => "configuration-1"}] = request_side(off)
-
-      [stored] = request_side(off)
-      assert {:ok, on} = update_steps(off, [Map.delete(stored, "enabled")])
-      refute Map.has_key?(hd(request_side(on)), "enabled")
-
-      # Changing its settings while disabled still is.
-      changed = put_in(stored, ["settings", "timeout_ms"], 40_000)
-      assert {:error, _} = quietly(fn -> update_steps(off, [changed]) end)
-
-      # And a new disabled gated step is refused.
-      new = disabled(put_in(@timeout, ["settings", "timeout_ms"], 45_000))
-      assert {:error, _} = quietly(fn -> update_steps(on, [hd(request_side(on)), new]) end)
     end
 
     test "disabling a stored unknown-plugin step is not changing it", %{tenant_id: tenant_id} do
@@ -281,10 +256,7 @@ defmodule Alternera.Pipelines.StepEnabledTest do
              } = Runner.run_request(sections, %{headers: %{}, method: "GET"})
     end
 
-    test "disabled wins over unknown, unlicensed and refused settings, and logs nothing" do
-      Licensing.put_test_override(:features, %{configuration_plugin: false})
-      on_exit(fn -> Licensing.delete_test_override(:features) end)
-
+    test "disabled wins over unknown and refused settings, and logs nothing" do
       steps = [
         disabled(%{"plugin" => "future_plugin", "settings" => %{}}),
         disabled(@timeout),
@@ -329,9 +301,6 @@ defmodule Alternera.Pipelines.StepEnabledTest do
         conditions: [],
         on_receive: [disabled(@header), disabled(@append), @timeout]
       }
-
-      Licensing.put_test_override(:features, %{configuration_plugin: true})
-      on_exit(fn -> Licensing.delete_test_override(:features) end)
 
       result =
         Preview.run(pipeline, exchange, body_transformations_enabled: true, body_cap: 1_000)

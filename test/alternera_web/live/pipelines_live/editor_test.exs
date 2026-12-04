@@ -4,7 +4,6 @@ defmodule AlterneraWeb.PipelinesLive.EditorTest do
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
-  alias Alternera.Licensing
   alias Alternera.Pipelines.Flow
   alias Alternera.Pipelines.Pipeline
 
@@ -254,7 +253,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorTest do
       {:ok, conn: log_in_user(conn, user), tenant: tenant, pipeline: pipeline, step: step}
     end
 
-    test "licensed: the stored overrides are selected and editable", %{
+    test "the stored overrides are selected and editable", %{
       conn: conn,
       pipeline: pipeline
     } do
@@ -271,8 +270,6 @@ defmodule AlterneraWeb.PipelinesLive.EditorTest do
                view,
                "#pipeline-step-before-0-protocol-preference option[value='http2'][selected]"
              )
-
-      refute has_element?(view, "#pipeline-step-before-0-unlicensed")
     end
 
     test "Use Tenant Default removes the key from the step", %{
@@ -350,40 +347,6 @@ defmodule AlterneraWeb.PipelinesLive.EditorTest do
       settings = save.(view)
       refute Map.has_key?(settings, "spool_threshold_bytes")
       assert settings["timeout_ms"] == 2000
-    end
-
-    test "unlicensed: the proxy keys are read-only under a licence note and a save keeps the step",
-         %{conn: conn, tenant: tenant, pipeline: pipeline, step: step} do
-      Licensing.put_test_override(:features, %{configuration_plugin: false})
-
-      try do
-        {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
-
-        assert has_element?(view, "#pipeline-step-before-0-unlicensed")
-        assert has_element?(view, "fieldset#pipeline-step-before-0-proxy-settings[disabled]")
-
-        assert has_element?(
-                 view,
-                 "#pipeline-step-before-0-retry-policy option[value='safe'][selected]"
-               )
-
-        assert has_element?(view, "#pipeline-step-before-0-plugin-add")
-
-        view
-        |> form("form[phx-submit='save']", %{
-          "pipeline" => %{
-            "name" => pipeline.name,
-            "host_pattern" => pipeline.host_pattern,
-            "priority" => "50"
-          }
-        })
-        |> render_submit()
-
-        saved = Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id)
-        assert request_steps(saved) == [Map.put(step, "id", "configuration-1")]
-      after
-        Licensing.delete_test_override(:features)
-      end
     end
   end
 

@@ -171,14 +171,13 @@ pinned to it (<<boot-and-supervision>>).
 | `Workers.ProbeScheduler`, `Workers.ScenarioScheduler`
 | every minute
 | Enqueue executions for tests and scenarios whose cron expression matches
-  the current minute; gated by the operational toggles and the license.
+  the current minute; gated by the operational toggles.
 
 | `Workers.PipelineTestScheduler`
 | every minute
 | Enqueues an `execute` job for each enabled pipeline-test schedule whose
   cron expression matches the current minute, unique per schedule for 50
-  seconds; the job runs the schedule's scope. Tick and job both do nothing
-  without the `scheduled_pipeline_tests` licence.
+  seconds; the job runs the schedule's scope.
 
 | `Workers.TrustedRootsUpdateChecker`
 | daily (`23 3 * * *`)
@@ -227,9 +226,8 @@ plugin's message source (source mode, <<source-triggers>>). It does
 not use Oban: a continuous consumer starts its next run the moment the
 last one ends, and a long poll holds a run for up to its `timeout_ms`
 (at most 900 000 ms), which a queue of minute-cadence jobs cannot express.
-Nothing runs without the `pipeline_triggers` licence, nor where
-`config :alternera, :pipeline_triggers_enabled` is false (the test
-suite); `Triggers.running?/0` reads both.
+Nothing runs where `config :alternera, :pipeline_triggers_enabled` is
+false (the test suite); `Triggers.running?/0` reads it.
 
 `Triggers.Supervisor` is the last of the pipelines' service children
 (`Pipelines.ProxyHook.service_children/0`), `rest_for_one` over a
@@ -504,7 +502,7 @@ source's capabilities with them, or messages with the plugin's name
 before each, for a save. For the trigger editor
 (`Workbench.TriggerItem`), `available/0` lists `{id, name}` of every
 plugin that offers a source, the test sources and
-`PluginRegistry.available/0`'s, sorted by name, and `schema/1` answers a
+`PluginRegistry.all/0`'s, sorted by name, and `schema/1` answers a
 source's `source_schema/0`, logged and `{:error, message}` when no
 installed plugin offers it or it raises.
 
@@ -685,11 +683,8 @@ description under it), each drawn by the Configuration step's own input
 `retry_max_ms`; `backoff_base_ms` and `backoff_max_ms` are labelled the
 poll pause there, and Messages per poll (`batch_size`, blank for unset)
 stands beside Messages at once (`max_parallel`). The editor reads the picked source's schema and
-standing once per pick, not per render: a source installed but outside
-the installation's licensing (`PluginRegistry.licensed?/1`) is not
-offered for a new pick and, when saved, is shown under its name with a
-warning; one no installed plugin offers is shown under its id with
-another. A save stores the non-blank settings the schema names, each as
+standing once per pick, not per render: a saved source no installed
+plugin offers is shown under its id with a warning. A save stores the non-blank settings the schema names, each as
 typed or of its field's type (`PluginSettingsGroup.stored_value/2`), and
 a source no installed plugin offers keeps the settings it was saved
 with. A save in any other mode sends `source: nil` and

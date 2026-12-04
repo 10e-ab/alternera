@@ -25,7 +25,7 @@ defmodule Alternera.Resources.Host do
   def system_actor?(actor), do: SuperAdminCheck.user?(actor)
 
   @impl true
-  def licensed?, do: Alternera.Resources.available?()
+  def available?, do: Alternera.Resources.available?()
 
   @impl true
   def role_allows?(nil, _tenant_id, _mode), do: false

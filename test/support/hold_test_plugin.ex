@@ -14,7 +14,6 @@ defmodule Alternera.HoldTestPlugin do
     id: "hold_test",
     name: "Hold test",
     description: "Holds a term for the rest of the exchange, for the SDK's tests.",
-    feature: nil,
     previews: :enter
 
   @behaviour Alternera.Plugin.Provisional.Analysis

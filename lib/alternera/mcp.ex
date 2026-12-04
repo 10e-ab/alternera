@@ -758,7 +758,7 @@ defmodule Alternera.Mcp do
          Alternera.Mcp.PipelinesTools,
          :list_pipeline_test_schedules do
       description """
-      The tenant's pipeline test schedules, each with licensed: whether it runs. The same as GET /tenants/:tenant_id/pipeline-test-schedules.
+      The tenant's pipeline test schedules. The same as GET /tenants/:tenant_id/pipeline-test-schedules.
       """
     end
 
@@ -766,7 +766,7 @@ defmodule Alternera.Mcp do
          Alternera.Mcp.PipelinesTools,
          :set_pipeline_test_schedule do
       description """
-      Schedule the tests of a pipeline (pipeline_id) or of a Pipelines tree node (labels, [[key, value], ...]) with a cron expression. Free to set; it runs only where scheduled_pipeline_tests is licensed, which licensed says. The same as POST /tenants/:tenant_id/pipeline-test-schedules.
+      Schedule the tests of a pipeline (pipeline_id) or of a Pipelines tree node (labels, [[key, value], ...]) with a cron expression. The same as POST /tenants/:tenant_id/pipeline-test-schedules.
       """
     end
 
@@ -1168,7 +1168,7 @@ defmodule Alternera.Mcp do
     tool :create_proxy_user_api_key, Alternera.Mcp.AdminTools, :create_proxy_user_api_key do
       description """
       Mint an API key a proxy user signs in with at reverse sites. Returns
-      the key once. Requires the client_auth license.
+      the key once.
       """
     end
 
@@ -1187,7 +1187,7 @@ defmodule Alternera.Mcp do
     tool :create_trusted_issuer, Alternera.Mcp.AdminTools, :create_trusted_issuer do
       description """
       Trust an identity provider (iss, key set URL, audiences) for JWT
-      sign-in at reverse sites. Requires the client_auth license.
+      sign-in at reverse sites.
       """
     end
 
@@ -1216,7 +1216,7 @@ defmodule Alternera.Mcp do
     tool :save_pipeline_trigger, Alternera.Mcp.TriggerTools, :save_pipeline_trigger do
       description """
       Create a pipeline trigger or change one (trigger_id), switching it
-      on or off with enabled. Runs need the pipeline_triggers licence.
+      on or off with enabled.
       """
     end
 
@@ -1371,13 +1371,12 @@ defmodule Alternera.Mcp do
     tool :create_usage_plan, Alternera.Mcp.UsagePlanTools, :create_usage_plan do
       description """
       Create a usage plan (a rate, a daily or monthly quota, or both) to
-      assign to proxy users, trusted issuers and reverse sites. Requires the
-      client_auth license.
+      assign to proxy users, trusted issuers and reverse sites.
       """
     end
 
     tool :update_usage_plan, Alternera.Mcp.UsagePlanTools, :update_usage_plan do
-      description "Rename, tighten or loosen a usage plan; loosening needs the client_auth license."
+      description "Rename, tighten or loosen a usage plan."
     end
 
     tool :delete_usage_plan, Alternera.Mcp.UsagePlanTools, :delete_usage_plan do
@@ -1411,7 +1410,7 @@ defmodule Alternera.Mcp do
          :create_proxy_user_jwt_subject do
       description """
       Map a trusted issuer's token subject to a proxy user, so that JWT
-      signs in as the user. Requires the client_auth license.
+      signs in as the user.
       """
     end
 
@@ -1456,7 +1455,7 @@ defmodule Alternera.Mcp do
     end
 
     tool :delete_variable, Alternera.Mcp.AdminTools, :delete_variable do
-      description "Delete a variable. Always available, even without a licence."
+      description "Delete a variable."
     end
 
     # Resource tools (spec 069): generic over every hosted resource
@@ -1592,7 +1591,7 @@ defmodule Alternera.Mcp do
     end
 
     tool :delete_auth_profile, Alternera.Mcp.AdminTools, :delete_auth_profile do
-      description "Delete an auth profile. Requires tenant_admin role. Always available, even without a licence."
+      description "Delete an auth profile. Requires tenant_admin role."
     end
 
     tool :set_auth_profile_token, Alternera.Mcp.AdminTools, :set_auth_profile_token do
@@ -1653,9 +1652,6 @@ defmodule Alternera.Mcp do
       nothing off at once, set_tenant_trust_options does),
       pipeline_error_detail (none, pipeline or full: what a pipeline
       failure's error answer tells the client).
-      protocol_bridging and allowed_protocol_bridges need the
-      protocol_bridging licensed feature; without it a non-default value
-      is dropped and the rest applies.
       """
     end
 
@@ -1718,8 +1714,7 @@ defmodule Alternera.Mcp do
          :update_tenant_reverse_proxy do
       description """
       Update reverse-proxy enablement and per-tenant site limit.
-      Fields: reverse_proxy_enabled (turning it on requires the reverse_proxy
-      licensed feature), max_reverse_sites (checked only when a site is
+      Fields: reverse_proxy_enabled, max_reverse_sites (checked only when a site is
       created; lowering it below the current count keeps existing sites
       serving and blocks new ones).
       """
@@ -1958,7 +1953,7 @@ defmodule Alternera.Mcp do
     end
 
     tool :delete_reverse_site, Alternera.Mcp.ReverseProxyTools, :delete_reverse_site do
-      description "Delete a reverse-proxy site. Always available, even without a licence."
+      description "Delete a reverse-proxy site."
     end
 
     tool :list_server_certificates,
@@ -1997,7 +1992,7 @@ defmodule Alternera.Mcp do
     tool :delete_server_certificate,
          Alternera.Mcp.ReverseProxyTools,
          :delete_server_certificate do
-      description "Delete a server certificate (refused while referenced by a reverse site). Always available, even without a licence."
+      description "Delete a server certificate (refused while referenced by a reverse site)."
     end
 
     # Super admin tools

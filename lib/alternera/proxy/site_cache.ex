@@ -28,10 +28,9 @@ defmodule Alternera.Proxy.SiteCache do
   defensively for standalone starts (tests). A SiteCache crash-restart
   therefore serves stale-but-usable entries instead of an empty table.
 
-  The loader applies the four-layer gating state machine (data-model.md
-  "State transitions") via `effective?/1`: installation config flag →
-  license (`Licensing.feature_enabled?/1`, loader-only, never on the hot
-  path) → tenant `reverse_proxy_enabled` → site `enabled`. Any false layer
+  The loader applies the three-layer gating state machine via
+  `effective?/1`: installation config flag → tenant
+  `reverse_proxy_enabled` → site `enabled`. Any false layer
   makes the site absent from the table (indistinguishable from never
   existed).
 
@@ -55,7 +54,6 @@ defmodule Alternera.Proxy.SiteCache do
 
   alias Alternera.Accounts.Tenant
   alias Alternera.HostPattern
-  alias Alternera.Licensing
   alias Alternera.Proxy.ConnectionTracker
   alias Alternera.Proxy.ReverseSite
   alias Alternera.Proxy.ReverseSiteHostname
@@ -122,7 +120,7 @@ defmodule Alternera.Proxy.SiteCache do
   @doc """
   Synchronously reloads the vhost table from the database. Serialized
   through the GenServer when it is running; falls back to an inline load
-  in the caller (license flips in tests, maintenance) when it is not.
+  in the caller (switch flips in tests, maintenance) when it is not.
   """
   @spec refresh() :: :ok | {:error, term()}
   def refresh do
@@ -217,24 +215,20 @@ defmodule Alternera.Proxy.SiteCache do
   end
 
   @doc """
-  The four-layer gating state machine (data-model.md "State transitions"):
-  a site is served iff installation flag AND license AND tenant switch AND
-  site switch are all true.
+  The three-layer gating state machine: a site is served iff installation
+  flag AND tenant switch AND site switch are all true.
   """
   @spec effective?(%{
           installation_enabled: boolean(),
-          licensed: boolean(),
           tenant_enabled: boolean(),
           site_enabled: boolean()
         }) :: boolean()
   def effective?(%{
         installation_enabled: installation_enabled,
-        licensed: licensed,
         tenant_enabled: tenant_enabled,
         site_enabled: site_enabled
       }) do
-    installation_enabled == true and licensed == true and
-      tenant_enabled == true and site_enabled == true
+    installation_enabled == true and tenant_enabled == true and site_enabled == true
   end
 
   @doc """
@@ -412,12 +406,11 @@ defmodule Alternera.Proxy.SiteCache do
 
   defp load_rows do
     installation_enabled = installation_enabled?()
-    licensed = Licensing.feature_enabled?(:reverse_proxy)
 
-    if installation_enabled and licensed do
-      load_rows_from_db(installation_enabled, licensed)
+    if installation_enabled do
+      load_rows_from_db(installation_enabled)
     else
-      # Layers 1/2 off ⇒ every site is absent; skip the DB entirely.
+      # Layer 1 off ⇒ every site is absent; skip the DB entirely.
       {:ok, []}
     end
   rescue
@@ -427,7 +420,7 @@ defmodule Alternera.Proxy.SiteCache do
       {:error, error}
   end
 
-  defp load_rows_from_db(installation_enabled, licensed) do
+  defp load_rows_from_db(installation_enabled) do
     tenant_enabled_by_id =
       Tenant
       |> Ash.read!(authorize?: false)
@@ -457,7 +450,6 @@ defmodule Alternera.Proxy.SiteCache do
           site != nil,
           effective?(%{
             installation_enabled: installation_enabled,
-            licensed: licensed,
             tenant_enabled: Map.get(tenant_enabled_by_id, row.tenant_id, false),
             site_enabled: site.enabled
           }) do

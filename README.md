@@ -273,8 +273,32 @@ Commercial licenses that lift these limitations, and the license keys that
 unlock the gated features, are available from 10e. The Alternera name is a
 trademark of 10:e AB and is not covered by the license.
 
+### Packages under Apache 2.0
+
+The packages for building on Alternera are under the
+[Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) instead.
+Each carries its own `LICENSE` and `NOTICE`:
+
+- the plugin and resource SDKs: `alternera_plugin_sdk`,
+  `alternera_plugin_editor`, `alternera_ui_kit`, `alternera_resource_sdk`,
+  `alternera_resource_ui`;
+- WebAssembly: `alternera_plugin_wasm_framework` (with the Rust host program
+  `alternera_wasm_host`), `alternera_plugin_javascript`,
+  `alternera_plugin_lua54`, `alternera_plugin_wasm_module`;
+- the integrations: `alternera_plugin_camel`, `alternera_plugin_hosts`,
+  `alternera_plugin_command`, `alternera_plugin_sqs`,
+  `alternera_plugin_anypoint_mq`, `alternera_resources_finance`.
+
+Everything else under `packages/`, the core plugins included, is part of
+Alternera and under the Elastic License 2.0. The third-party software the
+WebAssembly packages bundle (QuickJS, Lua, wasi-libc, the Rust crates of the
+host program) is listed with its licences in their
+`priv/THIRD_PARTY_NOTICES.txt`; `scripts/rust_third_party_notices.py`
+regenerates the Rust lists.
+
 ## About
 
 Alternera is developed by [10e](https://www.10e.se).
 
-Copyright 2026 10:e AB. Licensed under the Elastic License 2.0.
+Copyright 2026 10:e AB. Licensed under the Elastic License 2.0, except the
+packages listed above under Apache 2.0.

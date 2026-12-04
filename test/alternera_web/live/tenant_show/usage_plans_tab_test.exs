@@ -2,9 +2,7 @@ defmodule AlterneraWeb.TenantShow.UsagePlansTabTest do
   @moduledoc """
   The Usage plans section of the Reverse Sites tab
   (`TenantShow.UsagePlansTab`): list, create, edit, delete, and the refusal
-  to delete a plan still assigned. Creating one, or an edit that lets
-  callers send more, needs the `client_auth` licence; without it New is
-  disabled under a notice, and tightening and deleting still work.
+  to delete a plan still assigned.
   """
 
   use AlterneraWeb.ConnCase, async: true
@@ -12,22 +10,11 @@ defmodule AlterneraWeb.TenantShow.UsagePlansTabTest do
   import Alternera.TestHelpers
 
   alias Alternera.Accounts.UsagePlan
-  alias Alternera.Licensing
 
   setup %{conn: conn} do
     tenant = create_tenant()
     admin = create_user(%{current_tenant_id: tenant.id})
-    set_client_auth(true)
     {:ok, conn: log_in_user(conn, admin), tenant: tenant}
-  end
-
-  defp set_client_auth(enabled?) do
-    features = Map.new(Licensing.configured_features())
-
-    Licensing.put_test_override(
-      :features,
-      features |> Map.put(:client_auth, enabled?) |> Map.put(:reverse_proxy, true)
-    )
   end
 
   defp create_plan(tenant, attrs) do
@@ -59,7 +46,7 @@ defmodule AlterneraWeb.TenantShow.UsagePlansTabTest do
   defp stored(tenant, plan),
     do: Ash.get!(UsagePlan, plan.id, tenant: tenant.id, authorize?: false)
 
-  describe "with the client_auth licence" do
+  describe "usage plans" do
     test "the list shows a plan's rate and quota", %{conn: conn, tenant: tenant} do
       both =
         create_plan(tenant, %{
@@ -79,7 +66,6 @@ defmodule AlterneraWeb.TenantShow.UsagePlansTabTest do
       assert has_element?(view, "#usage-plan-quota-#{both.id}", "1,000,000 / day")
       assert has_element?(view, "#usage-plan-rate-#{rate_only.id}", "5 / 60 s, burst 5")
       assert has_element?(view, "#usage-plan-quota-#{rate_only.id}", "None")
-      refute has_element?(view, "#usage-plans-unlicensed")
     end
 
     test "a new plan is created from the form", %{conn: conn, tenant: tenant} do
@@ -190,46 +176,6 @@ defmodule AlterneraWeb.TenantShow.UsagePlansTabTest do
       view |> element("#new-reverse-site") |> render_click()
       view |> element("#reverse-site-sign-in-required") |> render_click()
       assert has_element?(view, "#reverse-site-default-usage-plan option[value='#{plan.id}']")
-    end
-  end
-
-  describe "without the client_auth licence" do
-    setup do
-      set_client_auth(false)
-      :ok
-    end
-
-    test "the list shows, New is disabled under a notice", %{conn: conn, tenant: tenant} do
-      plan = create_plan(tenant, %{quota_requests: 100, quota_period: :day})
-      view = open_tab(conn, tenant)
-
-      assert has_element?(view, "#usage-plans-unlicensed", "client auth licence")
-      assert has_element?(view, "#new-usage-plan[disabled]")
-      assert has_element?(view, "#usage-plan-quota-#{plan.id}", "100 / day")
-    end
-
-    test "an edit may tighten a plan but not loosen it", %{conn: conn, tenant: tenant} do
-      plan = create_plan(tenant, %{quota_requests: 100, quota_period: :day})
-      view = open_tab(conn, tenant)
-      view |> element("#edit-usage-plan-#{plan.id}") |> render_click()
-
-      assert has_element?(view, "#usage-plan-form-unlicensed")
-
-      submit(view, %{"quota_requests" => "500"})
-      assert has_element?(view, "#usage-plan-form-error", "needs the client auth licence")
-      assert stored(tenant, plan).quota_requests == 100
-
-      submit(view, %{"name" => "Tighter", "quota_requests" => "50"})
-      refute has_element?(view, "form#usage-plan-form")
-      assert %{name: "Tighter", quota_requests: 50} = stored(tenant, plan)
-    end
-
-    test "deleting still works", %{conn: conn, tenant: tenant} do
-      plan = create_plan(tenant, %{quota_requests: 100, quota_period: :day})
-      view = open_tab(conn, tenant)
-
-      view |> element("#delete-usage-plan-#{plan.id}") |> render_click()
-      assert stored_plans(tenant) == []
     end
   end
 end

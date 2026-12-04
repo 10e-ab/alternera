@@ -20,6 +20,17 @@ switch it on without a key. Every mechanism in this file is therefore "license
 key functionality" in the sense of that clause, from `pro:` in `config.exs` and
 `feature_enabled?/1` down to `strip_unlicensed_settings`.
 
+## Free in every edition
+
+These need no key and no feature flag, and work the same in both editions:
+the reverse proxy (its listeners, sites and server certificates), client
+sign-in at reverse sites (API keys, trusted issuers and token subjects,
+groups, access blocks on pipelines, usage plans, the Assert caller step and
+the token endpoint), pipeline triggers, auth profiles, the protocol bridging
+policy, variables and environments, every setting of the Configuration
+plugin, and scheduled pipeline tests, probes and scenarios. None of them is
+in `@valid_features`, and no code path checks a licence for them.
+
 ## Mechanics
 
 - **Licence key:** stored in the single-row `installation_settings` table
@@ -49,9 +60,9 @@ key functionality" in the sense of that clause, from `pro:` in `config.exs` and
   (one warning at boot), `install_key/1` is refused, and the key form, the admin
   panel's License tab and the gated sections of the user guide are hidden.
   A key with a `features` list enables only those, through `feature_enabled?/1`,
-  without making the installation PRO. Features that are supervisor children
-  (the reverse proxy, metrics collection) read the boot snapshot and start on
-  the next restart after a key is saved.
+  without making the installation PRO. Features read at boot (metrics
+  collection, the resource packages, the secure relay's ALPN offer) read the
+  boot snapshot and take effect on the next restart after a key is saved.
 - **Central check:** `Alternera.Licensing.feature_enabled?/1`
   (`lib/alternera/licensing.ex`). Each feature reads
   `config :alternera, :features` per-feature and falls back to a default. On
@@ -80,7 +91,7 @@ key functionality" in the sense of that clause, from `pro:` in `config.exs` and
 > (`lib/alternera/features.ex`) is a separate, plain on/off toggle set
 > (`probes_enabled`, `scenarios_enabled`, `observatory_enabled`) read from the
 > same `:features` config key. These are operational toggles, **not** licensing.
-> The schedulers check licensing first, then `Features.*`.
+> The probe and scenario schedulers check only `Features.*`.
 
 ## What "licensed" means per feature
 
@@ -100,28 +111,20 @@ Every feature falls into one of three categories:
 | `compiled_pipelines` | Control only | *Compiling* pipelines into versioned modules (`CompilationSupervisor.compile_tenant/2`, MCP activation, Pipelines page controls); evaluation is free | Pipelines run, always interpreted |
 | `compiled_tests` | Control only | The Tests page's compile and activate controls for mocks and spies; evaluation is free | Mocks and spies run, always interpreted |
 | `compiled_proxy_users` | Control only | Per-proxy-user version-pinning dropdowns | Proxy users work; can't pin per-user versions |
-| `protocol_bridging` | Control only | The bridging *restriction policy* dropdown | Unlimited bridging (`:any`); can't restrict pairs |
 | `rate_limiting` | Config only | The Settings rate-limit card; enforcement engine is ungated | Can't configure → stays at disabled default |
-| `scheduled_probes` | Automation only | The cron worker; manual runs are free | Run probes manually; no cron scheduling |
-| `scheduled_scenarios` | Automation only | The cron worker; manual/webhook/API runs are free | Run scenarios manually/webhook/MCP; no cron |
-| `scheduled_pipeline_tests` | Automation only | The cron worker; manual runs, auto-test and stored history are free | Run pipeline tests by hand; schedules are kept but not acted on |
-| `pipeline_triggers` | Automation only | The trigger engine (`Pipelines.Triggers`): its coordinator starts no runner, and Run now (tab and MCP) is refused | Triggers can be saved, edited, exported and imported; none runs |
 | `test_staleness` | Free detection | Kill switch for all staleness detection | Free: manual "Check Staleness" button + candidates + `update_available` |
 | `advanced_staleness` | Automation + tuning | The hourly cron fan-out + tuning of the five `staleness_*` tenant settings | Manual staleness checks with the default tuning only; no background scanning |
 | `metrics` | Fully gated | The collector engine (GenServer not started) + dashboard | No metrics collection, no Metrics tab |
-| `variables` | Fully gated (management) | `Variable` Ash resource (create, read, update; destroy stays free) + UI + MCP | No managing variables or environments; stored ones keep resolving, since the run time reads them as the system |
-| `reverse_proxy` | Fully gated | Reverse-site & server-cert writes (data-layer validation) + listeners (boot supervisor + SiteCache) | No reverse sites; listeners never serve inbound traffic |
 | `secure_ingress` | Free (in `@free_features`) | TLS + client-certificate auth on the shared proxy port (`Proxy.SecureIngress`, `lib/alternera/proxy/secure_ingress.ex`); free so unlicensed installs are not pushed into sending `Proxy-Authorization` in cleartext | Free: TLS on the proxy port with password / IP / client-cert auth |
 | `secure_relay` | Fully gated | The companion relay's channel auth: `Proxy.SecureIngress` withholds the `rpsr/1` ALPN token from its offer when unlicensed (`alpn_offer/0`, boot snapshot), and the handshake path refuses an `rpsr/1` channel as a second line of defence | A relay still connects over `http/1.1` (per-request auth, no channel identity or real-client attribution) |
 | `version_history` | Read-gated (UI + MCP + JSON:API) | Reading paper-trail *version history* for settings, tests, and pipelines across every surface | History still recorded; UI hidden; MCP returns `feature_not_licensed`; JSON:API reads filter to empty |
-| `auth_profiles` | Fully gated | Host-bound authorization profiles — UI tab, MCP tools, data-layer writes, and the runtime token path | No Authorization tab; MCP returns `feature_not_licensed`; writes forbidden; runtime applies no profile token (upstream auth stops) |
 | `advanced_retention` | Config surface | Per-table retention, non-week partition intervals, cleanup-cadence tuning | Free: one weekly retention value (0–12, 0 = keep forever) for **all** tables + fixed 1h cleanup; the worker drives every table from it |
-| `configuration_plugin` | Config surface + runtime | The Configuration step's proxy keys (`retry_policy`, `timeout_ms`, `protocol_preference` and the other twelve): adding or changing one, and applying it | The Configuration step itself and its `plugins` key (other plugins' settings) work as licensed; the editor shows the proxy keys read-only with a note; a stored step's proxy keys are kept and not applied (`call/3` passes on only `plugin_settings`); a write that adds or changes one is refused; import drops a step that sets one, with a warning |
 | `masking_access` | Config surface + read path | The `view_unmasked` flag on a membership and on an API key, and the tenant setting `allow_filter_on_masked_data` | Masking works as before and administrators see recorded values; stored flags are kept but ignored; the search setting is ignored and every search matches stored values |
-| `client_auth` | Config surface + runtime | Groups on proxy users and the `caller_group` pipeline condition that matches them (`Proxy.CallerGroups`), and the `caller_scope` condition on a token's scopes; API keys, trusted issuers and token subjects, where a proxy user may sign in, proxy users with no forward methods, the sign-in policy and methods of reverse sites, access blocks on pipelines, and usage plans: a rate and a quota per caller, assigned to proxy users, issuers and sites (data-layer policies, proxy-users and reverse-sites tabs, pipeline editor, MCP) | No groups, keys, issuers, subjects, sites, sign-in policy or access block can be set; stored ones can be cleared, keys and issuers turned off and deleted. Every caller has no groups, so a stored `caller_group` condition matches nothing. A stored sign-in policy, existing keys and stored access blocks keep working: a lapse does not open a protected API. No plan can be created, loosened or assigned; one can be tightened, unassigned and deleted, and stored plans keep limiting |
 | `synchronized_store` | Config surface + runtime | A pipeline store's `kind: :synchronized` and its `on_unavailable` (`Pipelines.StoreConfig` policy, Stores tab, MCP `update_store_config`), and the routing of its keys to one owner node (`Store.Limits.mode/2`) | No store can be made synchronized; a stored one can be set back to local. A synchronized store whose licence lapses works as a local one at once: each node keeps its own entries |
 | `persistent_store` | Config surface + runtime | A pipeline store's `kind: :persistent`, its `when_full` and `read_cache_ms` (`Pipelines.StoreConfig` policy, Stores tab, MCP `update_store_config`), the routing of its keys to the database (`Store.Limits.mode/2`) and the sweep of its expired rows | No store can be made persistent; a stored one can be set back to local, which deletes its rows. A persistent store whose licence lapses works as a local one at once; its rows stay unread |
 | `scheduled_trust_updates` | Runtime | The scheduled download and apply of Mozilla's list of removed roots (`Workers.TrustedRootsUpdateChecker`), which flags or turns off the roots it names; the Daily/Weekly/Monthly choices on Admin → Trusted roots | The check does not run; a stored interval stays stored. Check for update, the removed-root policies, the root switches and the blocklists keep working |
+| `collaborative_editing` | Runtime (per join) | More than one person editing a pipeline or a test, or reviewing a tenant's failing and stale tests, in one live session (`Editing.Session`, `Review.Session`) | One person edits or reviews at a time, with any number of agents and watchers; a second person is offered watching instead |
+| `resources` | Fully gated (boot + live) | Resource packages' records: the resource repo, the Resources page and Workbench tabs, the JSON:API routes, the MCP tools, export and import of records, Resource lookup steps and Script's resource calls | No Resources entry, routes or tools; Resource lookup steps fail with `resource_error`; existing records stay in the database, and can still be deleted |
 | `assistant` | Free (in `@free_features`) | The assistant sidebar, its Admin → Assistant page, the conversation key and the assistant MCP tools (`Assistant.Availability.licensed?/0`) | Free: a super admin chats with the assistant once a backend is set up on Admin → Assistant |
 
 ## Per-feature detail
@@ -278,121 +281,6 @@ hidden.
 - `lib/alternera_web/live/tenant_show/proxy_users_tab.ex` — `has_any_versions?/2`
 - `lib/alternera_web/live/tenant_show/proxy_users_tab.html.heex` — version dropdowns wrapped
 
-### `client_auth` — Config surface + runtime
-
-Client authentication (`docs/API_GATEWAY_AUTH_DESIGN.md`):
-- `ProxyUser.groups`, names a tenant gives its proxy users, and the
-  `caller_group` pipeline condition that holds when the request's proxy user
-  is in a named group, and the `caller_scope` condition that holds when the
-  token the request signed in with carries a named scope;
-- API keys (`Accounts.ProxyUserApiKey`) a proxy user signs in with at a
-  reverse site, the sites it may sign in at (`ProxyUser.all_reverse_sites`,
-  `ProxyUser.reverse_site_ids`), and a proxy user with no forward-proxy
-  methods, which signs in only that way;
-- trusted issuers (`Accounts.TrustedIssuer`), identity providers whose JWTs
-  a reverse site may sign callers in with, and the token subjects mapped to
-  proxy users (`Accounts.ProxyUserJwtSubject`);
-- a reverse site's sign-in policy (`ReverseSite.sign_in`: `open`, `optional`,
-  `required`), its methods (`sign_in_methods`: `api_key`, `jwt`,
-  `client_certificate`), the header it reads the key from (`api_key_header`)
-  and the issuers it trusts (`trusted_issuer_ids`), obeyed per request by
-  `Proxy.ReverseSignIn`;
-- a pipeline's access block (`Pipeline.access_groups`,
-  `Pipeline.access_proxy_users`, `Pipeline.access_scopes`), checked by
-  `Pipelines.Access` when the pipeline is picked: a caller it does not allow
-  gets 403 `forbidden`.
-- the Assert caller pipeline step (`Plugins.AssertCaller`), which tells an
-  upstream who the caller is in a JWT the tenant signs
-  (`Proxy.CallerAssertion`), and a reverse site that passes a token that
-  signed in on to the upstream (`ReverseSite.pass_token_upstream`).
-- usage plans (`Accounts.UsagePlan`): a rate (requests per period, with a
-  burst) and a quota (requests per calendar day or month in UTC) per
-  caller, assigned to a proxy user (`ProxyUser.usage_plan_id`), to an
-  issuer's callers that map to no proxy user
-  (`TrustedIssuer.unmapped_usage_plan_id`), and to a reverse site's
-  signed-in and anonymous callers (`ReverseSite.default_usage_plan_id`,
-  `ReverseSite.anonymous_usage_plan_id`), with the site's
-  `rate_limit_fields` that tell callers their limits
-  (`Proxy.CallerLimits`).
-
-**Free tier:** proxy users and reverse sites work as before. Setting non-empty
-groups, sites, all sites, no forward methods, a sign-in policy other than open,
-sign-in methods, a key header, trusted issuers or passing tokens on on a
-site is forbidden, and
-so are creating a key, an issuer or a subject mapping, changing what an issuer
-trusts and setting a pipeline's access block; clearing stored values stays
-allowed, and keys and issuers can still be turned off and deleted, so a lapsed
-install is not locked into them. At run time every caller has no groups, so a
-stored `caller_group` condition matches nothing (and a negated one everything)
-from the next request on, and a token caller with no proxy user has none
-either. A stored `caller_scope` condition keeps reading the scopes of the
-tokens that still sign in. A stored sign-in policy keeps applying and existing credentials keep
-signing in: a lapse must not open an API that asked callers to sign
-in. A stored access block keeps applying for the same reason; with no groups,
-one by groups refuses every caller until it is cleared. The condition editor
-offers neither caller type; a stored one still renders. A stored Assert caller step
-is kept but not applied, as any step of an unlicensed plugin; the tenant's
-signing key stays published and can still be rotated, so an exposed key can
-always be replaced. No usage plan can be created or loosened (a higher
-rate or burst, a larger quota, a day quota turned into a month one, a limit
-removed) and none assigned; a plan can be tightened, renamed, unassigned and
-deleted, and a stored plan keeps limiting its callers, so a lapse lifts no
-limit.
-
-**Enforcement:**
-- `lib/alternera/accounts/usage_plan.ex` — `forbid_unless
-  :client_auth` on create, and on an update that loosens the plan
-  (`Policies.LoosensUsagePlan`); destroy is free
-- `lib/alternera/mcp/usage_plan_tools.ex` — the same checks, as the
-  MCP tools run without authorization
-- `lib/alternera/accounts/proxy_user.ex` — policy on `:groups`,
-  `:all_reverse_sites`, `:reverse_site_ids` and `:usage_plan_id` via `ChangingAnyAttribute`,
-  `forbid_unless :client_auth`
-- `lib/alternera/accounts/proxy_user_api_key.ex` — `forbid_unless
-  :client_auth` on create; update and destroy are free
-- `lib/alternera/accounts/trusted_issuer.ex` — policy on what it
-  trusts and `:unmapped_usage_plan_id` via `ChangingAnyAttribute`; name,
-  active and destroy are free
-- `lib/alternera/accounts/proxy_user_jwt_subject.ex` — `forbid_unless
-  :client_auth` on create; destroy is free
-- `lib/alternera/proxy/reverse_site.ex` — policy on `:sign_in`,
-  `:sign_in_methods`, `:api_key_header`, `:trusted_issuer_ids`,
-  `:pass_token_upstream`, `:default_usage_plan_id`,
-  `:anonymous_usage_plan_id` and `:rate_limit_fields` via
-  `ChangingAnyAttribute`
-- `lib/alternera/plugins/assert_caller.ex` — `feature: :client_auth`,
-  so the runner does not call it and the editor does not offer it without
-  the feature
-- `lib/alternera/pipelines/pipeline.ex` — policy on `:access_groups`,
-  `:access_proxy_users` and `:access_scopes` via `ChangingAnyAttribute` (the MCP pipeline tools
-  run with the actor, so the policy applies there too)
-- `lib/alternera/mcp/admin_tools.ex` (`client_auth_gate/2`, the
-  API-key, trusted-issuer and subject tools) and `lib/alternera/mcp/reverse_proxy_tools.ex` — the
-  MCP tools run without authorization, so they check the feature themselves
-- `lib/alternera/proxy/caller_groups.ex` — `groups_for/1` answers `[]`
-  without the feature, as `Proxy.JwtSignIn` does for an unmapped caller's
-  token groups
-- `lib/alternera_web/components/condition_editor.ex` —
-  `caller_offered?/0`
-- `lib/alternera_web/live/tenant_show/proxy_users_tab.ex` — the groups
-  field
-
-### `protocol_bridging` — Control only
-
-Gates the **Protocol Bridging policy** selector — restricting which HTTP-version
-pairings may bridge (`:any` / `:same_only` / `:upgrade_only` / `:explicit`). The
-bridging *engine* is free: the "H2 → H1 / H1 → H2 Streaming Bridge" Auto/Force
-toggles and "Bridge Refusal Action" are **not** gated. `BridgePolicy` defaults to
-`:any` (no restriction), so free tier bridges every combination.
-
-**Free tier:** Unlimited bridging; the policy selector that would restrict
-version-pairs is hidden.
-
-**Enforcement:**
-- `lib/alternera_web/live/tenant_show/settings_tab.ex` — save gated on the feature
-- `lib/alternera_web/live/tenant_show/settings_tab.html.heex` — policy selector / display hidden
-- Policy evaluated in `lib/alternera/proxy/bridge_policy.ex` (`:any` short-circuits to `:ok`)
-
 ### `rate_limiting` — Config only
 
 Gates only the tenant Settings "Rate Limiting" configuration card (view/edit/save
@@ -415,68 +303,6 @@ MCP `update_tenant_rate_limits` tool).
 - `lib/alternera_web/live/tenant_show/settings_tab.ex` — edit/save blocked
 - `lib/alternera_web/live/tenant_show/settings_tab.html.heex` — settings card hidden
 - Enforcement (ungated): `lib/alternera/rate_limiting/rate_limit_checker.ex`
-
-### `scheduled_probes` — Automation only
-
-Gates the `ProbeScheduler` Oban worker (runs every minute to enqueue due,
-schedule-enabled probe tests). When disabled, `perform/1` returns `:ok`
-immediately. Manual probe execution is **not** gated — the UI "run" handlers call
-`ProbeExecutor.execute/…` directly.
-
-**Free tier:** Create and run probe tests manually on demand; `schedule_enabled` /
-cron settings are never acted on.
-
-**Enforcement:**
-- `lib/alternera/workers/probe_scheduler.ex` — worker `perform/1` gate
-- Ungated manual runs: `lib/alternera_web/live/tests_live.ex`,
-  `lib/alternera_web/live/tests/tests_list_tab.ex`
-
-### `scheduled_pipeline_tests` — Automation only
-
-Gates the `PipelineTestScheduler` Oban worker (spec 067), which runs every
-minute and runs the pipeline tests of each due, enabled
-`PipelineTestSchedule` (one pipeline or a node of the Pipelines tree),
-storing each run with `trigger: :schedule`. Disabled → `perform/1` returns
-`:ok` and skips. Saving, running by hand (the editor, Run all tests, a tree
-node), auto-test, the review, the stored history and setting a schedule are
-**not** gated.
-
-**Free tier:** Everything about pipeline tests except the schedule acting.
-
-**Enforcement:**
-- `lib/alternera/workers/pipeline_test_scheduler.ex` — worker `perform/1` gate
-
-### `pipeline_triggers` — Automation only
-
-Gates the running of pipeline triggers (`Pipelines.Trigger`): a
-pipeline run on a cron expression, at an interval, continuously, or once
-per message of a queue. Unlicensed, `Triggers.running?/0` is false, so
-every node's `Triggers.Coordinator` stops its runners and starts none,
-and `Triggers.run_now/1` refuses. Saving, editing, deleting, switching a
-trigger on, exporting, importing and releasing it are **not** gated: a
-lapse stops the runs, and they start again when the licence returns.
-
-**Free tier:** Triggers are kept and editable; none runs.
-
-**Enforcement:**
-- `lib/alternera/pipelines/triggers.ex` — `running?/0`, `run_now/1`
-- `lib/alternera/pipelines/triggers/coordinator.ex` — reconcile wants no runner while not running
-- `lib/alternera_web/live/pipelines_live/triggers_tab.ex` — Run now refused with a reason
-
-### `scheduled_scenarios` — Automation only
-
-Gates the `ScenarioScheduler` Oban worker (enqueues cron-scheduled scenarios).
-Disabled → `perform/1` returns `:ok` and skips. Manual, webhook, and API/MCP
-scenario execution are **not** gated.
-
-**Free tier:** Build and run scenarios manually, via webhook, and via the API/MCP
-`run_scenario` tool. Only cron-based recurring execution is withheld.
-
-**Enforcement:**
-- `lib/alternera/workers/scenario_scheduler.ex` — worker `perform/1` gate
-- Ungated runs: `lib/alternera_web/live/tests/scenarios_tab.ex` (manual),
-  `lib/alternera_web/controllers/webhook_controller.ex` (webhook),
-  `lib/alternera/mcp/testing_tools.ex` (MCP)
 
 ### `test_staleness` — Free detection, PRO scheduled scan
 
@@ -555,85 +381,6 @@ the Metrics section of [the internals guide's Observability chapter](internals/c
   in `Workers.DataCleanupWorker`.
 - `AlterneraWeb.Live.ProxyMonitor.MetricsTab` — the dashboard.
 
-### `variables` — Fully gated
-
-Gates the Variables/Environments feature at the data layer. A policy with
-`forbid_unless {FeatureEnabled, feature: :variables}` precedes the role
-policies on the `Variable` resource for create, read and update, so disabling
-the feature forbids those for every non-bypass actor. Destroy is never gated,
-so a lapsed installation can still remove what it holds. Bypasses
-(AshAuthentication interaction, `SuperAdminCheck`, system actors) are exempt.
-
-The substitution primitive (`Testing.VariableSubstitutor`) is not itself
-licensed and reads as the system actor, which the bypass covers. Variables
-already stored therefore keep resolving `{{VAR}}` on live traffic after a
-lapse; only managing them stops. This follows the rule below that a downgraded
-installation is never locked out of what it already runs.
-
-**Free tier:** No Variables tab, no environment selectors in the test editor or
-scenarios; the `Variable` Ash resource and variable MCP tools are fully forbidden
-for normal actors.
-
-**Enforcement:**
-- `lib/alternera/testing/variable.ex` — top-level `forbid_unless` policy (the real gate)
-- `lib/alternera/mcp/admin_tools.ex` — MCP variable tools
-- UI (on top of the data gate):
-  `lib/alternera_web/live/tenant_show_live.html.heex`,
-  `lib/alternera_web/live/tests_live/editor.ex`,
-  `lib/alternera_web/live/tests/scenarios_tab.ex`
-
-### `reverse_proxy` — Fully gated
-
-Gates the entire Reverse Proxy feature (inbound traffic recording). This is the
-second of **four** independent gate layers, all of which must hold for a reverse
-site to be served: (1) installation flag `config :alternera, :reverse_proxy,
-enabled:` (boot-time), (2) this Licensing gate, (3) tenant `reverse_proxy_enabled`
-(+ `max_reverse_sites`), (4) site `enabled`. `SiteCache.effective?/1` materializes
-a vhost row only when all four are true.
-
-Enforced at two layers, both below the UI: the **data layer** (an Ash *validation*
-that runs during changeset build, before authorization, so it holds for
-super-admin/system actors and under `authorize?: false`) and at **runtime ingress**
-(the reverse-proxy supervisor and both listeners are omitted from the app tree at
-boot when unlicensed; even if running, the SiteCache loader refuses to populate
-vhost rows). Reverting toward the free-tier shape is *not* exempted here — even
-`disable`/`destroy` of a reverse site are gated (a downgraded install can't touch
-existing sites; nothing serves them anyway because the listeners are gone).
-
-**Free tier:** No reverse sites can be created/updated/enabled/disabled/destroyed;
-no server certificates can be created/updated/destroyed; the tenant-level
-`reverse_proxy_enabled` flag cannot be turned on; the listener ports never open and
-no inbound traffic is recorded.
-
-**Enforcement:**
-- `lib/alternera/proxy/reverse_site/validations/feature_licensed.ex` —
-  data-layer validation on `ReverseSite` `create`/`update`/`enable`/`disable`/
-  `destroy` (raises `ReverseSite.Errors.FeatureNotLicensed`, JSON:API 403); plus a
-  redundant `forbid_unless {FeatureEnabled, feature: :reverse_proxy}` policy at
-  `lib/alternera/proxy/reverse_site.ex`
-- `lib/alternera/ssl/server_certificate.ex` — `ServerCertificate`
-  create/update/destroy policy `forbid_unless {FeatureEnabled, feature: :reverse_proxy}`,
-  error overridden to `SSL.Errors.FeatureNotLicensed`
-- `lib/alternera/accounts/tenant.ex` — `update_reverse_proxy` blocks
-  turning `reverse_proxy_enabled` on (turning off stays allowed)
-- `lib/alternera/reverse_proxy/supervisor.ex` —
-  `feature_enabled_at_boot?`; supervisor + both listeners not started when unlicensed
-- `lib/alternera/proxy/site_cache.ex` — loader skips the DB
-  and `effective?/1` ANDs the license into every materialized vhost row
-- MCP: `lib/alternera/mcp/reverse_proxy_tools.ex`
-  (`require_reverse_proxy_license/0` for cert writes; site writes gated via the
-  resource validation), `lib/alternera/mcp/settings_tools.ex`
-  (`update_tenant_reverse_proxy` routes through the gated tenant action)
-- UI (on top of the data gate): the tenant-admin **Reverse Sites** tab (slot +
-  content branch) is hidden on the free tier via
-  `:if feature_enabled?(:reverse_proxy)` in
-  `lib/alternera_web/live/tenant_show_live.html.heex`. That tab renders both
-  the site list and the **Server Certificates** section, whose components carry
-  their own write-control gating in
-  `lib/alternera_web/live/tenant_show/reverse_sites_tab.ex` and
-  `lib/alternera_web/live/tenant_show/server_certificates_tab.ex`
-  (`assign(:licensed, ...)` in `update/2` plus `guard_licensed/2`)
-
 ### `version_history` — Read-gated (UI + MCP + JSON:API)
 
 Gates **reading** the paper-trail version history for tenant settings, tests, and
@@ -659,8 +406,8 @@ change can't persist its version row). See
   and `compare_versions` return `feature_not_licensed`. The export/import MCP tools
   stay free.
 - **JSON:API:** the version endpoints filter to an empty result set (Ash filters
-  unauthorized reads — the same "blocked" shape as the `variables` /
-  `TestUpdateCandidate` read gates); a get-by-id 404s.
+  unauthorized reads — the same "blocked" shape as the `TestUpdateCandidate`
+  read gate); a get-by-id 404s.
 
 **JSON:API surface (pro only, added with this gate):**
 `Test.Version` and `Pipeline.Version` are exposed as
@@ -694,41 +441,6 @@ via the UI and the (gated) MCP tool only.
 - Regression tests: `test/alternera/licensing_enforcement_test.exs`
   (`describe "version_history"`) — read blocked when off, readable when on, and
   paper-trail writes still succeed when off
-
-### `auth_profiles` — Fully gated
-
-Gates **host-bound authorization profiles** (`Testing.AuthProfile`) — per-host
-upstream credentials (static token / OAuth2) that the proxy injects on matching
-requests. This is a **full** gate: every management surface is blocked *and* the
-runtime stops applying profiles, so on the free tier the feature does nothing.
-
-Unlike most gates, this one intentionally **does** cut the runtime path — a
-free-tier tenant that already had profiles configured stops getting the injected
-upstream token (their upstream auth will fail). That was an explicit product
-decision; it is not a revert-safe gate in the usual sense.
-
-**Free tier:**
-- **UI:** the tenant-admin **Authorization** tab is hidden (slot + content branch).
-- **MCP:** all seven tools (`list/get/create/update/delete_auth_profile`,
-  `set/fetch_auth_profile_token`) return `feature_not_licensed`.
-- **Data layer:** every authorized `AuthProfile` action is forbidden (top-level
-  `forbid_unless` policy, after the AshAuthentication/super-admin/system bypasses).
-- **Runtime:** `AuthHostMatcher.match_url/2` returns `:nomatch` before touching the
-  DB/cache, so the forward proxy, probes, and replay inject **no** profile token.
-
-**Enforcement:**
-- `lib/alternera/testing/auth_profile.ex` — top-level `policy always()`
-  `forbid_unless {FeatureEnabled, feature: :auth_profiles}` (+ load-bearing
-  `authorize_if always()`, per the Variable read-semantics note)
-- `lib/alternera/testing/auth_host_matcher.ex` — `match_url/2` short-circuits to
-  `:nomatch` when the feature is off (the runtime path runs `authorize?: false`,
-  so the resource policy above does not cover it — this does)
-- `lib/alternera/mcp/admin_tools.ex` — the two auth-profile MCP policies
-  `forbid_unless` the feature (tools run `authorize?: false`, so gate explicitly)
-- `lib/alternera_web/live/tenant_show_live.html.heex` — Authorization `<:tab>`
-  slot + content branch gated
-- Regression tests: `test/alternera/licensing_enforcement_test.exs`
-  (`describe "auth_profiles"`) — data-layer create, MCP create, and runtime matcher
 
 ### `advanced_retention` — Config surface
 
@@ -774,57 +486,6 @@ that table (keep forever), and nothing else removes its rows.
   `http_exchanges_retention` on free.
 - Regression tests: `test/alternera/licensing_enforcement_test.exs`
   (`describe "advanced_retention"`).
-
-### `configuration_plugin` — Config surface + runtime
-
-Gates the proxy keys of the Configuration plugin
-(`Alternera.Plugins.Configuration`, id `configuration`): the fifteen
-settings read by `Plugins.Configuration.Overrides` (`retry_policy`,
-`timeout_ms`, `protocol_preference`, `spool_threshold_bytes`, the recording,
-redaction and `error_detail` keys), which replace or add to tenant settings
-for the requests the pipeline matches. The plugin itself is in every
-edition: it declares no `feature:`, and each proxy key's schema field
-carries `feature: :configuration_plugin` instead. Its `plugins` key (other
-plugins' settings by match) carries none, so a plugin that needs a key is
-usable in every edition that ships it. Pipelines themselves (matching and
-the other plugins) stay free.
-
-**Free tier:** the Add step picker offers Configuration. The editor
-(`ConfigurationEditor`) shows the proxy keys read-only in a disabled
-fieldset under a licence note and ignores a change to one; its Plugin
-settings group stays editable. On the request path `Plugins.Configuration.call/3`
-passes on only the `plugin_settings` directive and names the proxy keys it
-left in its summary (`unlicensed`), so the forwarders get none of them.
-
-**Licensed:** every key is editable; each step's values become directives,
-`Runner.merge_directives/1` merges them in cascade order across the matched
-pipelines, the last to set a key winning (the innermost; the redaction lists
-are unioned), and the forwarders apply the result per request.
-
-**Enforcement:**
-- Data layer: `Pipelines.FlowCheck` (run by
-  `lib/alternera/pipelines/changes/validate_sections.ex` on every
-  pipeline write: editor, JSON:API, MCP `create_pipeline` /
-  `update_pipeline`, import) refuses a step that sets a field whose own
-  `feature:` is off (`StepKinds.unlicensed_values/2`) unless a stored step of
-  the plugin sets the same values, so a downgraded install can keep a
-  step's proxy keys while changing its `plugins`, or remove them, but not
-  add or change one.
-- Import: `lib/alternera/export_import/importer.ex` drops a step that
-  sets an unlicensed field and the preview warns about each
-  (`unlicensed_step_warnings/1`).
-- Runtime: `Plugins.Configuration.call/3` checks
-  `Licensing.feature_enabled?(:configuration_plugin)` on every call. The
-  forwarders (`H1PoolForwarder`, `H2HolderCodec`) read only the merged
-  directives.
-- UI: `lib/alternera_web/live/pipelines_live/plugins/configuration_editor.ex`.
-- Regression tests: `test/alternera/pipelines/flow_check_licensed_fields_test.exs`,
-  `test/alternera/plugins/configuration_test.exs` (`describe "licensing"`),
-  `test/alternera/pipelines/runner_test.exs`,
-  `test/alternera_web/live/pipelines_live/editor_configuration_plugin_settings_test.exs`,
-  and the forwarder-level
-  `test/alternera/proxy/streaming/h1_pool_forwarder_overrides_test.exs` /
-  `h2_holder_codec_overrides_test.exs`.
 
 ### `masking_access` — Config surface + read path
 
@@ -921,6 +582,73 @@ the schedule is gated.
   Daily/Weekly/Monthly segments are disabled, with a note, and refused on
   submit
 
+### `collaborative_editing` — Runtime (per join)
+
+Live editing sessions (`Alternera.Editing.Session`) let several users and
+their agents edit one pipeline or test at once, and review sessions
+(`Alternera.Review.Session`) let several people work through a tenant's
+failing and stale tests together (**Review N updates**, **Review N
+failures**).
+
+**Free tier:** one editing user per session. The same user may edit from a
+second tab; anyone else who asks to edit is refused with
+`{:editor_cap, names}` and joins as a watcher, which is not limited. Editors
+on other instances count, by their `Editing.Client` rows. Agents (a client
+whose actor is an API key) neither count nor are refused, so one person and
+their agents can work together. Review works the same way:
+`{:review_cap, names}` refuses a second reviewer, who then reviews on
+their own. The feature is read at every join, so a lapse never removes
+anyone already editing.
+
+**Enforcement:**
+- `lib/alternera/editing/session.ex` — `editor_cap/2` on an `:edit` join
+- `lib/alternera/review/session.ex` — `review_cap/2`
+- `lib/alternera_web/live/pipelines_live/editor/session_bridge.ex` and
+  `lib/alternera_web/live/tests_live/editor.ex` — join as watchers on
+  `{:editor_cap, names}` and say who is editing
+
+### `resources` — Fully gated (boot + live)
+
+Resource packages (`docs/WRITING_RESOURCE_PLUGINS.md`): reference data such
+as currencies and VAT codes, kept per tenant in the resource repo and read
+in the UI, over the API and MCP, and from pipelines.
+
+**Free tier:** the resource repo does not start, and no surface shows a
+resource. Records written while licensed stay in the database, unread.
+
+**Read at boot and live:** the repo starts only when the boot snapshot
+includes the feature (`Alternera.Application.start_resource_repo/0`). Every
+surface asks `Alternera.Resources.availability/0`, which needs the live
+licence *and* a running repo. A key that gains the feature after boot
+therefore leaves the node answering `{:error, :restart_needed}` (the
+Resources page says "Restart needed") until it restarts; a key that loses
+it closes every surface at once.
+
+**Enforcement:**
+- `lib/alternera/application.ex` — `start_resource_repo/0` (boot snapshot)
+- `lib/alternera/resources.ex` — `availability/0`, `available?/0`
+- `lib/alternera/resources/host.ex` — `available?/0`, which the resource
+  SDK's `Checks.Available` reads: every resource's policies refuse create,
+  read, update and generic actions without it; destroy is not refused
+- `lib/alternera/plugins/plugin_host.ex` — `resource_get/3` and
+  `resource_run/5` answer `{:error, :unlicensed}` (or `:restart_needed`),
+  so a Resource lookup step fails with `resource_error` and Script's
+  `resources` calls fail. The step itself is not gated: it can be saved,
+  imported and offered in the picker
+- `lib/alternera_web/feature_flag_routes.ex` — JSON:API resource routes
+  hidden and left out of the OpenAPI document
+- `lib/alternera_web/plugs/mcp_normalize_input.ex` — resource MCP tools
+  not listed
+- `lib/alternera_web/components/layouts.ex` — no Resources nav entry
+- `lib/alternera_web/live/resources_live.ex`,
+  `lib/alternera_web/workbench/resource_ui_item.ex` — a callout instead of
+  the records; the Workbench tab is refused
+- `lib/alternera_web/controllers/resource_export_controller.ex` and
+  `lib/alternera/export_import/resource_records.ex` — export carries no
+  records; import skips each file, saying the feature is not licensed
+- `docs/user/resources.md` and resource packages' generated pages —
+  `licensed: resources`
+
 ### `assistant` — Free (flag retained)
 
 **Free by default** — `assistant` is listed in `@free_features`, so
@@ -958,26 +686,11 @@ paths that never touch the UI. This section records, per feature, whether it is
 blocked at a layer that covers **all** entry paths (LiveView events, `.heex`
 templates, HTTP controllers, MCP tools, Ash policies, Oban workers).
 
-**Audited 2026-07-23.** The audit originally found 6 of 12 features properly
-blocked and 6 with bypass routes. **All 6 leaks were fixed the same day** (see
+**Audited 2026-07-23.** The audit found bypass routes in five of the
+features still licensed today. **They were fixed the same day** (see
 "Fixes applied" below); every feature is now enforced at the action/data layer,
 covered by `test/alternera/licensing_enforcement_test.exs`. Verify against
 code before relying on this — enforcement drifts.
-
-> **`reverse_proxy` postdates this audit.** It landed with feature 026 (merged
-> 2026-07-25) and was designed with data-layer + boot-ingress enforcement from the
-> start, so it was never one of the 12 audited features. It is listed as properly
-> blocked below; verify against code as with the rest.
-
-> **`configuration_plugin` postdates this audit.** It landed 2026-09-12 as
-> `rule_overrides` (now `configuration_plugin`) with data-layer enforcement from
-> the start. Since 2026-11-12 it gates the step's proxy keys, not the step:
-> `Pipelines.FlowCheck` runs on every pipeline write (editor, JSON:API, MCP,
-> importer), so a proxy key cannot be added or changed without the feature,
-> and `Plugins.Configuration.call/3` does not pass a stored one on. Covered
-> by `test/alternera/pipelines/flow_check_licensed_fields_test.exs`,
-> `test/alternera/plugins/configuration_test.exs` and the forwarder
-> override tests; verify against code as with the rest.
 
 > **`version_history` is read-gated at the data/tool layer.** Version-history
 > *reads* are blocked across UI, MCP, and JSON:API (resource read policy + MCP
@@ -993,12 +706,6 @@ code before relying on this — enforcement drifts.
 | `super_admin_bypass` | `SuperAdminCheck` Ash policy on ~20 resources; all paths deny on free tier |
 | `multi_user` | Single Ash `create` policy on `User`; MCP `create_user` routes through it (no `authorize?: false`) |
 | `metrics` | Collector GenServer not started; all APIs funnel through `ensure_started/0` → `:disabled` |
-| `variables` | Top-level `forbid_unless` Ash policy on `Variable` blocks all actions incl. read |
-| `scheduled_probes` | Oban worker gate blocks cron cleanly (manual execution intentionally free) |
-| `scheduled_scenarios` | Oban worker gate blocks cron cleanly (manual/webhook/API intentionally free) |
-| `scheduled_pipeline_tests` | Oban worker gate blocks cron cleanly (manual runs, auto-test and setting a schedule intentionally free) |
-| `reverse_proxy` | Data-layer validation on all `ReverseSite` writes (runs pre-auth, under `authorize?: false`) + `ServerCertificate` policy; listeners omitted at boot / SiteCache refuses vhost rows |
-| `configuration_plugin` | `Pipelines.FlowCheck` on every pipeline write refuses a new or changed proxy key (a field with `feature: :configuration_plugin`) + `Plugins.Configuration.call/3` passes on only `plugin_settings` on the request path |
 
 ### Leaks found by the audit (now fixed)
 
@@ -1009,7 +716,6 @@ code before relying on this — enforcement drifts.
 | 3 | `rate_limiting` | MCP `update_tenant_rate_limits` ungated; `PATCH /api/system/tenants/:id` uses `authorize?: false` and accepted rate-limit fields — reachable by any User API key. | HIGH |
 | 4 | `compiled_rules` (now `compiled_pipelines` and `compiled_tests`) | MCP `compile_rules` / `set_active_rule_version` / `deactivate_rules` ungated; `CompilationSupervisor.compile_tenant` choke point had no check. | MEDIUM |
 | 5 | `compiled_proxy_users` | LiveView `update_user_version` handler ungated (the version-pin MCP tools don't expose those fields, so no MCP vector). | MEDIUM |
-| 6 | `protocol_bridging` | MCP `update_tenant_protocol`, `PATCH /api/system/tenants/:id`, and Ash `:update_protocol` all accepted the policy field with no license check. | LOW (only lets a free user *restrict* their own bridging) |
 
 ### Fixes applied (2026-07-23)
 
@@ -1020,7 +726,7 @@ and asserts the enforcing path denies the operation, with a positive control).
 
 **Design rule: reverting to the free-tier default is always allowed.** Every
 gate only blocks moves *away from* the free-tier default. Moves *back to* it —
-`rate_limit_enabled: false`, `protocol_bridging: :any`, clearing a proxy-user
+`rate_limit_enabled: false`, clearing a proxy-user
 version pin (nil), removing a tenant member, deactivating compiled pipelines /
 `activate_compiled_pipelines(null)`, disabling compiled tests — stay open with the
 feature off, so a downgraded install is never locked into licensed settings it
@@ -1037,8 +743,8 @@ install starts there); the comparison lives in
   above. Atomic-update aware: on Ash 3 atomic updates the new value lives in
   `changeset.atomics` (as a cast literal), not `changeset.attributes` — a
   non-literal expression atomic can't be compared statically and conservatively
-  counts as non-default. Used for the rate-limit, protocol-bridging, and
-  proxy-user-version field gates.
+  counts as non-default. Used for the rate-limit, advanced-retention,
+  staleness-tuning, masking-access and proxy-user-version field gates.
 - `Alternera.Licensing.sets_non_default?/3` — true when a value differs from
   the attribute's declared default; shared by the Ash check and the two
   `authorize?: false` source-level gates.
@@ -1050,8 +756,6 @@ the revert rule above):
   `:destroy` is deliberately ungated (removal moves back toward single-user).
 - `Tenant` `:update`/`:update_rate_limits` when a rate-limit field changes →
   `forbid_unless :rate_limiting`.
-- `Tenant` `:update`/`:update_protocol` when `protocol_bridging`/
-  `allowed_protocol_bridges` changes → `forbid_unless :protocol_bridging`.
 - `ProxyUser` create/update when a version-pin field changes →
   `forbid_unless :compiled_proxy_users`.
 - `TestUpdateCandidate` all actions → `forbid_unless :test_staleness`
@@ -1061,12 +765,14 @@ the revert rule above):
 **Source-level gates** — for the two paths that use `authorize?: false` and so
 skip Ash policies (both only gate non-default values, per the revert rule):
 - `SystemController.update_tenant` (`PATCH /api/system/tenants/:id`) strips
-  rate-limit and protocol-bridging fields set to non-default values when the
-  feature is off (`strip_licensed_fields/1`). The streaming-bridge fields stay
+  licensed settings fields set to non-default values when their feature is
+  off (`strip_licensed_fields/1`). The streaming-bridge fields stay
   free.
-- MCP `SettingsTools.do_update` rejects `update_tenant_rate_limits` (when a
-  field is set to a non-default value) and strips non-default bridging fields
-  on `update_tenant_protocol` when disabled.
+- MCP `SettingsTools.do_update` (`gate_licensed_fields/2`, over
+  `Tenant.strip_unlicensed_settings/1`) rejects `update_tenant_rate_limits`
+  when a field is set to a non-default value, and on the other settings tools
+  strips the licensed fields set to non-default values when their feature is
+  off.
 - MCP `AdminTools` add/update membership tools and `SessionTools.switch_tenant`
   gate on `:multi_tenant` explicitly (they run with `authorize?: false`);
   `remove_tenant_member` stays open.
@@ -1091,12 +797,11 @@ skip Ash policies (both only gate non-default values, per the revert rule):
 
 ### Two systemic root causes
 
-Most leaks trace to two shared patterns, not twelve independent bugs:
+Most leaks traced to two shared patterns, not independent bugs:
 
 1. **`SystemController.update_tenant` does `Tenant.update(..., authorize?: false)`**
    (`controllers/system_controller.ex`) with a broad field allowlist
-   → it bypasses *every* Ash policy for `rate_limiting` and
-   `protocol_bridging`, and is reachable by any tenant API key on the `:tenant_api`
+   → it bypasses *every* Ash policy on the licensed settings fields, and is reachable by any tenant API key on the `:tenant_api`
    pipeline. Adding data-layer policies will **not** protect this path; it must
    strip gated fields explicitly on free tier (or stop bypassing authorization).
 2. **`admin_tools.ex extract_context/1` passes `authorize?: false`**
@@ -1107,8 +812,7 @@ Plus a structural gap (**since addressed** — see "Fixes applied" above): the a
 found **no `FeatureEnabled` policy on `Tenant`, `UserTenantMembership`, `ProxyUser`,
 or `TestUpdateCandidate`** — those features were enforced only in LiveView/UI
 handlers, which MCP and controllers bypass. The fix replicated the data-layer Ash
-policy pattern already used by the two airtight features (`multi_user`,
-`variables`), and added explicit source-level strips/guards for the two
+policy pattern already used by `multi_user`, and added explicit source-level strips/guards for the two
 `authorize?: false` paths (`SystemController.update_tenant` and the MCP membership
 tools) that Ash policies cannot cover.
 

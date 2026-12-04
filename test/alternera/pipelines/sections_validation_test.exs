@@ -5,19 +5,14 @@ defmodule Alternera.Pipelines.SectionsValidationTest do
   plugin refuses, a `direction` in a step's settings or a step in a section
   it cannot run in fail the write with the section, the step and the
   plugin's message (`"<section> step <id or path>: …"`). Accepted
-  steps are stored with ids. A licence-gated plugin cannot be added or
-  changed without its feature, but a stored step that is left as it was
-  does not block other edits.
+  steps are stored with ids.
   """
   use Alternera.DataCase, async: true
 
-  alias Alternera.Licensing
   alias Alternera.Pipelines.Pipeline
 
   setup do
     tenant = Alternera.TestHelpers.create_tenant()
-    Licensing.put_test_override(:features, %{configuration_plugin: true})
-    on_exit(fn -> Licensing.delete_test_override(:features) end)
     {:ok, tenant_id: tenant.id}
   end
 
@@ -28,12 +23,6 @@ defmodule Alternera.Pipelines.SectionsValidationTest do
       Map.merge(%{tenant_id: tenant_id, name: name, host_pattern: "api.example.com"}, sections)
     )
     |> Ash.create(authorize?: false, tenant: tenant_id)
-  end
-
-  defp update_pipeline(pipeline, attrs) do
-    pipeline
-    |> Ash.Changeset.for_update(:update, attrs)
-    |> Ash.update(authorize?: false, tenant: pipeline.tenant_id)
   end
 
   defp messages({:error, %Ash.Error.Invalid{errors: errors}}),
@@ -186,35 +175,5 @@ defmodule Alternera.Pipelines.SectionsValidationTest do
 
     assert {:error, _} =
              create_pipeline(tenant_id, %{implementation: [%{"settings" => %{}}]}, "b")
-  end
-
-  test "without the feature a new Configuration step's proxy key is refused", %{
-    tenant_id: tenant_id
-  } do
-    Licensing.put_test_override(:features, %{configuration_plugin: false})
-    result = create_pipeline(tenant_id, %{before: [@timeout], implementation: [@continue]})
-    assert {:error, _} = result
-    assert Enum.any?(messages(result), &(&1 =~ "timeout_ms" and &1 =~ "licen"))
-
-    assert {:ok, _} =
-             create_pipeline(
-               tenant_id,
-               %{before: [@header], implementation: [@continue]},
-               "rewrite only"
-             )
-  end
-
-  test "without the feature a stored Configuration step that is left alone does not block an edit",
-       %{tenant_id: tenant_id} do
-    {:ok, pipeline} =
-      create_pipeline(tenant_id, %{before: [@timeout, @header], implementation: [@continue]})
-
-    Licensing.put_test_override(:features, %{configuration_plugin: false})
-
-    assert {:ok, %{description: "edited"}} = update_pipeline(pipeline, %{description: "edited"})
-    assert {:ok, _} = update_pipeline(pipeline, %{before: [@timeout]})
-
-    changed = %{"plugin" => "configuration", "settings" => %{"timeout_ms" => 60_000}}
-    assert {:error, _} = update_pipeline(pipeline, %{before: [changed, @header]})
   end
 end

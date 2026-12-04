@@ -11,9 +11,7 @@ defmodule AlterneraWeb.PipelinesLive.TestSchedule do
   names the node alone, not the page's label filters, so it shows and
   runs whatever the filters say.
 
-  Setting a schedule is free; `Workers.PipelineTestScheduler` runs it only
-  while `scheduled_pipeline_tests` is licensed. Without it the form stays
-  and says so (`licence_note/1`). Writing needs `tenant_admin` or
+  `Workers.PipelineTestScheduler` runs it. Writing needs `tenant_admin` or
   `test_admin` (`TestWriteAccess`); every member reads.
 
   The form is a plain map form (`as: :schedule`, `cron_schedule` and
@@ -28,20 +26,12 @@ defmodule AlterneraWeb.PipelinesLive.TestSchedule do
   require Ash.Query
   require Logger
 
-  import AlterneraWeb.Components.Callout, only: [callout: 1]
   import AlterneraWeb.Components.EnabledSwitch, only: [switch_button: 1]
   import AlterneraWeb.Components.InputField, only: [input: 1]
 
-  alias Alternera.Licensing
   alias Alternera.Testing.PipelineTestSchedule
   alias AlterneraWeb.NotificationHelpers
   alias Crontab.CronExpression.Parser
-
-  @feature :scheduled_pipeline_tests
-
-  @doc "Whether scheduled runs are licensed (`scheduled_pipeline_tests`)."
-  @spec licensed?() :: boolean()
-  def licensed?, do: Licensing.feature_enabled?(@feature)
 
   # ── reads ──────────────────────────────────────────────────────────────
 
@@ -289,24 +279,6 @@ defmodule AlterneraWeb.PipelinesLive.TestSchedule do
       end
 
     "last run #{Calendar.strftime(local, "%Y-%m-%d %H:%M:%S")}"
-  end
-
-  @doc """
-  The licensing note, shown beside the schedule controls while
-  `scheduled_pipeline_tests` is not licensed.
-  """
-  attr :id, :string, required: true
-  attr :class, :string, default: nil
-
-  def licence_note(assigns) do
-    ~H"""
-    <.callout id={@id} kind={:info} size={:sm} class={@class}>
-      <:title>Scheduled runs are not covered by the current licence</:title>
-      <p>
-        A schedule can still be set and is kept, but it runs only once licensing covers scheduled pipeline tests. Running tests by hand stays free.
-      </p>
-    </.callout>
-    """
   end
 
   @doc """

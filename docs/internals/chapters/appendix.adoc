@@ -33,7 +33,7 @@
 | Port | Listener
 
 | 8888 | Forward proxy: HTTP/1.1, h2c, `CONNECT`, TLS (secure ingress). `ALTERNERA_PROXY_PORT`.
-| 8443 | Reverse proxy, TLS. `ALTERNERA_REVERSE_PROXY_TLS_PORT`. Off unless `ALTERNERA_REVERSE_PROXY_ENABLED=true` and licensed (<<reverse-ingress>>).
+| 8443 | Reverse proxy, TLS. `ALTERNERA_REVERSE_PROXY_TLS_PORT`. Off unless `ALTERNERA_REVERSE_PROXY_ENABLED=true` (<<reverse-ingress>>).
 | 8080 | Reverse proxy, plaintext. `ALTERNERA_REVERSE_PROXY_HTTP_PORT`. Off under the same conditions.
 | 4000 | Web application and every API. `PORT`.
 |===

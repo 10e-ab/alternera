@@ -5,15 +5,12 @@ defmodule Alternera.Proxy.ReverseSiteConnectionCapTest do
   positive value is stored, zero and negative values are refused, and an
   update can clear it again.
   """
-  # async: false — `put_reverse_proxy_feature/1` rewrites the global
-  # :alternera, :features app env.
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
 
   alias Alternera.Proxy.ReverseSite
   alias Alternera.ReverseProxyTestHelpers
 
   setup do
-    ReverseProxyTestHelpers.put_reverse_proxy_feature(true)
     {:ok, tenant: ReverseProxyTestHelpers.create_reverse_tenant!()}
   end
 

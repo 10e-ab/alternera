@@ -13,12 +13,8 @@ defmodule Alternera.Accounts.UsagePlan do
   `Proxy.CallerLimits` counts each caller against the plan that applies, per
   site or at the forward door.
 
-  Creating a plan needs the `client_auth` licence, and so does an update
-  that lets callers send more (`Policies.LoosensUsagePlan`): a higher rate or
-  burst, a bigger quota, a limit removed. Renaming one, tightening it and
-  deleting it never do, so a lapsed installation keeps its stored plans
-  applying and can still make them stricter or remove them. A plan that is
-  assigned anywhere cannot be deleted; the error says how many name it.
+  A plan that is assigned anywhere cannot be deleted; the error says how
+  many name it.
 
   Every write tells each node's plan cache to drop the tenant
   (`Changes.BroadcastCallerLimitsChanged`).
@@ -118,19 +114,6 @@ defmodule Alternera.Accounts.UsagePlan do
                        user_id == ^actor(:id) and disabled == false and role == :tenant_admin
                      )
                    )
-    end
-
-    # A plan is part of the licensed client auth. Without the licence a
-    # stored plan keeps applying (`Proxy.CallerLimits` never asks), and may
-    # be tightened or deleted, never loosened.
-    policy action_type(:create) do
-      forbid_unless {Alternera.Policies.FeatureEnabled, feature: :client_auth}
-      authorize_if always()
-    end
-
-    policy [action_type(:update), Alternera.Policies.LoosensUsagePlan] do
-      forbid_unless {Alternera.Policies.FeatureEnabled, feature: :client_auth}
-      authorize_if always()
     end
   end
 

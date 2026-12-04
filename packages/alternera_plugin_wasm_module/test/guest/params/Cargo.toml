@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
 description = "Test module: one named parameter of each kind, and a host call for each"
-license = "UNLICENSED"
+license = "Apache-2.0"
 publish = false
 
 [lib]

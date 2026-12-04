@@ -23,15 +23,6 @@ defmodule Alternera.Workers.ScenarioScheduler do
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: args}) do
-    # Skip on Free tier
-    if Alternera.Licensing.feature_enabled?(:scheduled_scenarios) do
-      do_perform(args)
-    else
-      :ok
-    end
-  end
-
-  defp do_perform(args) do
     # Skip execution if scenarios feature is disabled
     if Features.scenarios_enabled?() do
       case args do

@@ -9,11 +9,6 @@ defmodule AlterneraWeb.TenantShow.AuthorizationTab do
   or test admin role (`AlterneraWeb.TestWriteAccess`), the one that may
   run a probe by hand; `is_admin` (tenant admin only) is narrower and gates
   the writes.
-
-  License gating: while the `:auth_profiles` licensed feature is off the
-  parent hides the tab, whatever profiles the tenant still holds. Every write
-  handler and "Fetch token now" check the gate themselves as well, for a
-  licence that lapses under an open page.
   """
 
   use AlterneraWeb, :live_component
@@ -69,7 +64,6 @@ defmodule AlterneraWeb.TenantShow.AuthorizationTab do
       |> assign(:tenant, tenant)
       |> assign(:current_user, current_user)
       |> assign(:is_admin, is_admin)
-      |> assign(:licensed, Alternera.Licensing.feature_enabled?(:auth_profiles))
       |> assign(:timezone, TimezoneHelpers.user_timezone(current_user))
 
     socket =
@@ -87,37 +81,33 @@ defmodule AlterneraWeb.TenantShow.AuthorizationTab do
 
   @impl true
   def handle_event("show_create_profile_modal", _params, socket) do
-    guard_licensed(socket, fn ->
-      socket =
-        socket
-        |> assign(:show_profile_modal, true)
-        |> assign(:editing_profile, nil)
-        |> assign(:profile_form, default_profile_form())
-        |> assign(:profile_form_error, nil)
+    socket =
+      socket
+      |> assign(:show_profile_modal, true)
+      |> assign(:editing_profile, nil)
+      |> assign(:profile_form, default_profile_form())
+      |> assign(:profile_form_error, nil)
 
-      {:noreply, socket}
-    end)
+    {:noreply, socket}
   end
 
   def handle_event("edit_profile", %{"id" => id}, socket) do
-    guard_licensed(socket, fn ->
-      case find_profile(socket, id) do
-        nil ->
-          Logger.warning("Auth profile not found for edit: #{id}")
-          notify_parent({:error, "Authorization profile not found"})
-          {:noreply, socket}
+    case find_profile(socket, id) do
+      nil ->
+        Logger.warning("Auth profile not found for edit: #{id}")
+        notify_parent({:error, "Authorization profile not found"})
+        {:noreply, socket}
 
-        profile ->
-          socket =
-            socket
-            |> assign(:show_profile_modal, true)
-            |> assign(:editing_profile, profile)
-            |> assign(:profile_form, profile_to_form(profile, socket.assigns.timezone))
-            |> assign(:profile_form_error, nil)
+      profile ->
+        socket =
+          socket
+          |> assign(:show_profile_modal, true)
+          |> assign(:editing_profile, profile)
+          |> assign(:profile_form, profile_to_form(profile, socket.assigns.timezone))
+          |> assign(:profile_form_error, nil)
 
-          {:noreply, socket}
-      end
-    end)
+        {:noreply, socket}
+    end
   end
 
   def handle_event("profiles_page", %{"page" => page}, socket) do
@@ -133,26 +123,20 @@ defmodule AlterneraWeb.TenantShow.AuthorizationTab do
   end
 
   def handle_event("save_profile", %{"profile_form" => params}, socket) do
-    guard_licensed(socket, fn ->
-      guard_admin(socket, fn ->
-        case socket.assigns.editing_profile do
-          nil -> create_profile(params, socket)
-          profile -> update_profile(profile, params, socket)
-        end
-      end)
+    guard_admin(socket, fn ->
+      case socket.assigns.editing_profile do
+        nil -> create_profile(params, socket)
+        profile -> update_profile(profile, params, socket)
+      end
     end)
   end
 
   def handle_event("toggle_enabled", %{"id" => id}, socket) do
-    guard_licensed(socket, fn ->
-      guard_admin(socket, fn -> toggle_profile_enabled(id, socket) end)
-    end)
+    guard_admin(socket, fn -> toggle_profile_enabled(id, socket) end)
   end
 
   def handle_event("delete_profile", %{"id" => id}, socket) do
-    guard_licensed(socket, fn ->
-      guard_admin(socket, fn -> delete_profile(id, socket) end)
-    end)
+    guard_admin(socket, fn -> delete_profile(id, socket) end)
   end
 
   # A forced fetch spends the profile's credentials at its token endpoint, so
@@ -165,9 +149,7 @@ defmodule AlterneraWeb.TenantShow.AuthorizationTab do
   # endpoint must not freeze the whole tenant page (the LiveComponent shares
   # the LiveView process).
   def handle_event("fetch_token_now", %{"id" => id}, socket) do
-    guard_licensed(socket, fn ->
-      guard_fetch_access(socket, fn -> fetch_token_now(id, socket) end)
-    end)
+    guard_fetch_access(socket, fn -> fetch_token_now(id, socket) end)
   end
 
   @impl true
@@ -254,22 +236,6 @@ defmodule AlterneraWeb.TenantShow.AuthorizationTab do
 
   defp notify_parent(msg) do
     send(self(), {:authorization_tab_notify, msg})
-  end
-
-  defp guard_licensed(socket, fun) do
-    if socket.assigns.licensed do
-      fun.()
-    else
-      Logger.warning(
-        "Refused authorization profile action for tenant #{socket.assigns.tenant.id}: :auth_profiles feature not licensed"
-      )
-
-      notify_parent(
-        {:error, "Licensing does not cover authorization profiles for this installation"}
-      )
-
-      {:noreply, socket}
-    end
   end
 
   defp guard_admin(socket, fun) do

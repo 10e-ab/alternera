@@ -18,8 +18,8 @@ defmodule Alternera.Pipelines.PluginRegistry do
   `:alternera, :experimental_plugins` is `true`. The test suite sets it
   in `test/test_helper.exs` so the plugin's tests keep running, and
   `config/dev.exs` sets it for every dev server; no other config file
-  does, so in prod the plugin is not installed. `all/0`,
-  `fetch/1` and `available/0` read the key on every call (one
+  does, so in prod the plugin is not installed. `all/0`
+  and `fetch/1` read the key on every call (one
   `Application.get_env/3`, an ETS lookup), so flipping it needs no
   recompile.
 
@@ -47,7 +47,6 @@ defmodule Alternera.Pipelines.PluginRegistry do
   `config/config.exs`, not `config/runtime.exs`.
   """
 
-  alias Alternera.Licensing
   alias Alternera.Pipelines.Constructs
 
   @shipped [
@@ -185,10 +184,6 @@ defmodule Alternera.Pipelines.PluginRegistry do
         do: plugin.__plugin__().id
   end
 
-  @doc "The installed plugins this installation may use (the Add Step picker)."
-  @spec available() :: [module()]
-  def available, do: Enum.filter(all(), &licensed?/1)
-
   @doc """
   Whether a step of `plugin` may stand on `side` (`:request`, `:response`
   or `:on_error`, an atom or the string), as the plugin's `sides/0` says.
@@ -198,15 +193,6 @@ defmodule Alternera.Pipelines.PluginRegistry do
 
   def allowed_in?(plugin, side) when is_binary(side),
     do: Enum.any?(plugin.sides(), &(Atom.to_string(&1) == side))
-
-  @doc "Whether this installation may use `plugin` (a plugin without a feature always may)."
-  @spec licensed?(module()) :: boolean()
-  def licensed?(plugin) do
-    case plugin.__plugin__().feature do
-      nil -> true
-      feature -> Licensing.feature_enabled?(feature)
-    end
-  end
 
   @doc """
   Checks the `:plugins` application env key. Raises on a module that does

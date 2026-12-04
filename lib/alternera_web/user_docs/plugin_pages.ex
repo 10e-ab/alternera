@@ -6,8 +6,9 @@ defmodule AlterneraWeb.UserDocs.PluginPages do
   documented the same way as a built-in one.
 
   A page is a written page: the same front matter and the same rules, with
-  `section: Pipeline plugins` required, and the slug `plugin-<id>`. A plugin with a
-  `feature:` gates its page with that feature; a page cannot say otherwise.
+  `section: Pipeline plugins` required, and the slug `plugin-<id>`. A plugin
+  carries no licence gate, so neither does its page: it cannot name
+  `licensed`.
   """
 
   alias Alternera.Pipelines.StepKinds
@@ -29,31 +30,24 @@ defmodule AlterneraWeb.UserDocs.PluginPages do
 
   @doc """
   The page of `plugin`. Raises on a page outside the Pipeline plugins section, or one
-  whose gate is not the plugin's feature: the check is on the built page, so
-  no spelling of the front matter gets around it.
+  that names `licensed`: the check is on the built page, so no spelling of
+  the front matter gets around it.
   """
   @spec page(module()) :: Page.t()
   def page(plugin) do
     markdown = String.replace(plugin.user_doc(), "\r\n", "\n")
-    page = Builder.build_plugin_page(slug(plugin), gated(markdown, plugin))
+    page = Builder.build_plugin_page(slug(plugin), markdown)
 
     if page.section != @section do
       raise ArgumentError, "plugin page #{page.slug}: section must be #{inspect(@section)}"
     end
 
-    if page.licensed != StepKinds.meta(plugin).feature do
+    if page.licensed != nil do
       raise ArgumentError,
-            "plugin page #{page.slug}: the plugin's feature gates it, " <>
-              "so the page cannot name `licensed`"
+            "plugin page #{page.slug}: a plugin carries no licence gate, " <>
+              "so its page cannot name `licensed`"
     end
 
     page
-  end
-
-  defp gated(markdown, plugin) do
-    case StepKinds.meta(plugin).feature do
-      nil -> markdown
-      feature -> String.replace(markdown, "---\n", "---\nlicensed: #{feature}\n", global: false)
-    end
   end
 end

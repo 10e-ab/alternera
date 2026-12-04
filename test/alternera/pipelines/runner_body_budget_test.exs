@@ -25,8 +25,7 @@ defmodule Alternera.Pipelines.RunnerBodyBudgetTest do
     use Alternera.Plugin,
       id: "body_budget_probe",
       name: "Budget probe",
-      description: "Tells the test what the budget held while it ran.",
-      feature: nil
+      description: "Tells the test what the budget held while it ran."
 
     @own_body %{in: :request_body, path: nil}
 
@@ -55,8 +54,7 @@ defmodule Alternera.Pipelines.RunnerBodyBudgetTest do
     use Alternera.Plugin,
       id: "body_budget_response_probe",
       name: "Budget response probe",
-      description: "Tells the test what the budget held and which bodies it read.",
-      feature: nil
+      description: "Tells the test what the budget held and which bodies it read."
 
     @own_body %{in: :response_body, path: nil}
     @request_body %{in: :request_body, path: nil}
@@ -118,7 +116,6 @@ defmodule Alternera.Pipelines.RunnerBodyBudgetTest do
       id: "probe-1",
       path: "on_receive/0",
       module: Probe,
-      feature: nil,
       opts: %{test: self()},
       error: nil,
       needs: [:request_body],
@@ -377,7 +374,6 @@ defmodule Alternera.Pipelines.RunnerBodyBudgetTest do
         id: "response-probe-1",
         path: "on_send/0",
         module: ResponseProbe,
-        feature: nil,
         opts: opts,
         adapter: adapter,
         error: nil,

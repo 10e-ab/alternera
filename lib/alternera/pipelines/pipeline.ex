@@ -601,8 +601,7 @@ defmodule Alternera.Pipelines.Pipeline do
       description """
       What a program needs to build a pipeline, read from the code that
       enforces it (Pipelines.Catalogue): plugins (id, name, description,
-      licence feature, whether this installation may use it, the sides of
-      the sections it may stand in, whether a timeout stops it, its phases and
+      the sides of the sections it may stand in, whether a timeout stops it, its phases and
       settings) and vocabulary (location kinds with the sides they may be
       read and written on, condition types and operators, error types,
       limits).
@@ -652,17 +651,6 @@ defmodule Alternera.Pipelines.Pipeline do
     # Super admins can do anything — but not when using a role-limited API key
     bypass {Alternera.Policies.SuperAdminCheck, []} do
       forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:super_admin]}
-      authorize_if always()
-    end
-
-    # The access block is part of the licensed client auth. Emptying it
-    # stays free, so a lapsed installation can still open a pipeline.
-    policy [
-      action_type([:create, :update]),
-      {Alternera.Policies.ChangingAnyAttribute,
-       attributes: [:access_groups, :access_proxy_users, :access_scopes]}
-    ] do
-      forbid_unless {Alternera.Policies.FeatureEnabled, feature: :client_auth}
       authorize_if always()
     end
 

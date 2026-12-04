@@ -768,8 +768,6 @@ defmodule AlterneraWeb.PipelinesLive.EditorUpstreamTest do
 
   describe "an exchange of an answer-only reverse site (no upstream)" do
     setup %{tenant: tenant} do
-      Alternera.ReverseProxyTestHelpers.put_reverse_proxy_feature(true)
-
       site =
         Alternera.Proxy.ReverseSite
         |> Ash.Changeset.for_create(

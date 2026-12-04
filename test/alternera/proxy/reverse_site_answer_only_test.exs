@@ -6,9 +6,7 @@ defmodule Alternera.Proxy.ReverseSiteAnswerOnlyTest do
   (`Validations.UpstreamAllOrNone`) and in the database
   (`reverse_sites_upstream_all_or_none`).
   """
-  # async: false — `put_reverse_proxy_feature/1` rewrites the global
-  # :alternera, :features app env.
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
 
   alias Alternera.Proxy.ReverseSite
   alias Alternera.Repo
@@ -17,7 +15,6 @@ defmodule Alternera.Proxy.ReverseSiteAnswerOnlyTest do
   @partial "give the upstream's scheme, host and port together, or none of them for a site whose pipelines answer every request"
 
   setup do
-    ReverseProxyTestHelpers.put_reverse_proxy_feature(true)
     {:ok, tenant: ReverseProxyTestHelpers.create_reverse_tenant!()}
   end
 

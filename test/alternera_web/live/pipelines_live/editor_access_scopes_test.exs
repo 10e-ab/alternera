@@ -2,8 +2,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorAccessScopesTest do
   @moduledoc """
   The Scopes field of a pipeline's access block (`access_scopes`,
   `Editor.AccessFields`): typed space- or comma-separated in the Details
-  column and in the flow's pipeline settings, kept by an unrelated save,
-  disabled without the `client_auth` licence, emptied by Clear access, and
+  column and in the flow's pipeline settings, kept by an unrelated save, and
   named in the pipelines list's access pill.
 
   async: false — an editing session runs, registered by its pipeline's key.
@@ -15,7 +14,6 @@ defmodule AlterneraWeb.PipelinesLive.EditorAccessScopesTest do
 
   alias Alternera.Editing.Session
   alias Alternera.Editing.Sessions
-  alias Alternera.Licensing
   alias Alternera.Pipelines.Pipeline
   alias AlterneraWeb.PipelinesLive.Editor.AccessFields
 
@@ -29,13 +27,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorAccessScopesTest do
         role: :tenant_admin
       })
 
-    licence(true)
     {:ok, conn: log_in_user(conn, user), tenant: tenant}
-  end
-
-  defp licence(on?) do
-    features = Map.new(Licensing.configured_features())
-    Licensing.put_test_override(:features, Map.put(features, :client_auth, on?))
   end
 
   defp create_pipeline(tenant, attrs \\ %{}) do
@@ -162,50 +154,6 @@ defmodule AlterneraWeb.PipelinesLive.EditorAccessScopesTest do
     end
   end
 
-  describe "without the client_auth licence" do
-    setup %{tenant: tenant} do
-      pipeline = create_pipeline(tenant, %{access_scopes: ["orders:read"]})
-      licence(false)
-      {:ok, pipeline: pipeline}
-    end
-
-    test "the field is disabled and an unrelated save keeps it", %{
-      conn: conn,
-      pipeline: pipeline
-    } do
-      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=parallel")
-
-      assert has_element?(view, "#pipeline_access_scopes[disabled][value='orders:read']")
-      assert has_element?(view, "#pipeline-access-clear")
-
-      save(view, pipeline, %{
-        "name" => "Renamed unlicensed",
-        "access_groups" => "",
-        "access_scopes" => "orders:read",
-        "access_proxy_users" => [""]
-      })
-
-      stored = stored(pipeline)
-      assert stored.name == "Renamed unlicensed"
-      assert stored.access_scopes == ["orders:read"]
-    end
-
-    test "Clear access empties the scopes", %{conn: conn, pipeline: pipeline} do
-      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=parallel")
-
-      view |> element("#pipeline-access-clear") |> render_click()
-      assert has_element?(view, "#pipeline_access_scopes[value='']")
-
-      save(view, pipeline, %{
-        "access_groups" => "",
-        "access_scopes" => "",
-        "access_proxy_users" => [""]
-      })
-
-      assert stored(pipeline).access_scopes == []
-    end
-  end
-
   describe "the flow's pipeline settings" do
     test "typed scopes go into the draft and are saved", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant)
@@ -225,29 +173,6 @@ defmodule AlterneraWeb.PipelinesLive.EditorAccessScopesTest do
       view |> element("#pipeline-flow-edit-save") |> render_click()
 
       assert stored(pipeline).access_scopes == ["orders:read", "orders:write"]
-    end
-
-    test "without the licence Clear access empties the scopes", %{conn: conn, tenant: tenant} do
-      pipeline = create_pipeline(tenant, %{access_scopes: ["orders:read"]})
-      licence(false)
-      view = open_flow(conn, pipeline)
-
-      assert has_element?(view, "#pipeline-flow-pipeline_access_scopes[disabled]")
-
-      view
-      |> element("#pipeline-flow-pipeline-access-form")
-      |> render_change(%{
-        "_target" => ["pipeline", "access_scopes"],
-        "pipeline" => %{"access_scopes" => "other"}
-      })
-
-      assert draft_document(pipeline)["access_scopes"] == ["orders:read"]
-
-      view |> element("#pipeline-flow-pipeline-access-clear") |> render_click()
-      assert draft_document(pipeline)["access_scopes"] == []
-
-      view |> element("#pipeline-flow-edit-save") |> render_click()
-      assert stored(pipeline).access_scopes == []
     end
   end
 

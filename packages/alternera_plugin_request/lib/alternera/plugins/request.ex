@@ -154,8 +154,7 @@ defmodule Alternera.Plugins.Request do
     writes_url: true,
     name: "Request",
     description:
-      "Calls an HTTP or HTTPS service as a proxy user and writes its response body, status and headers into the exchange, each where its To row says. It reaches outside the proxy: in the editor's preview it sends nothing until you play it, and a played call's output is kept for later previews.",
-    feature: nil
+      "Calls an HTTP or HTTPS service as a proxy user and writes its response body, status and headers into the exchange, each where its To row says. It reaches outside the proxy: in the editor's preview it sends nothing until you play it, and a played call's output is kept for later previews."
 
   require Logger
 

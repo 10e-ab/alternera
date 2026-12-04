@@ -496,14 +496,6 @@ import again.
 
 The preview also warns about what the target cannot satisfy:
 
-- A step whose plugin is gated by a feature this installation lacks, or
-  that sets a setting gated alone — a Configuration step's proxy settings
-  without `configuration_plugin` — is dropped and the
-  rest of the pipeline lands: `Pipeline "<name>": its configuration step
-  will not be imported because this installation is not licensed for
-  it`. A step that references
-  [tenant variables](pipelines.md#tenant-variables-and-secrets) is
-  dropped the same way when variables are not licensed.
 - A pipeline travels with its variable references (`{{NAME}}`,
   `{{secret.NAME}}`); what they need of the target is the [Variables
   step](#the-variables-step)'s, below.
@@ -615,8 +607,7 @@ fields alone, so an export written before a settings group existed
 still imports. A group the actions refuse — a value out of range, or an
 importer without the Administrator role — is skipped while the other
 groups land. A field gated by a feature (`rate_limiting`,
-`protocol_bridging`, `advanced_retention`, `advanced_staleness`,
-`masking_access`) that is not at its default is dropped when the target
+`advanced_retention`, `advanced_staleness`, `masking_access`) that is not at its default is dropped when the target
 lacks the feature, and the rest of its group lands; the drop is noted
 only in the server log, not under **Results**.
 

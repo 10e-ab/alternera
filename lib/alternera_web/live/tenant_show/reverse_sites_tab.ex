@@ -6,10 +6,6 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
   whose pipelines answer every request), toggle serving per site, and
   control the
   tenant-level reverse-proxy master switch (`:update_reverse_proxy`).
-
-  License gating (FR-030): the parent hides the tab and its body while the
-  `:reverse_proxy` licensed feature is off; every write handler still checks
-  the gate itself, so a stale page cannot write after the licence lapses.
   """
 
   use AlterneraWeb, :live_component
@@ -101,8 +97,6 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
       socket
       |> assign(:current_user, current_user)
       |> assign(:workbench?, Workbench.enabled?())
-      |> assign(:licensed, Alternera.Licensing.feature_enabled?(:reverse_proxy))
-      |> assign(:client_auth_licensed, Alternera.Licensing.feature_enabled?(:client_auth))
 
     # The switch and the cap follow whatever tenant the parent holds, so a
     # save on the Configuration tab shows here without a remount; the lists
@@ -131,7 +125,6 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
   @impl true
   # Refused callers (spec 068 S6): the callers refused most at the site in
   # the last hour, read when the modal opens, since the read asks every node.
-  # Reading is not a write, so it is not gated on the licence.
   def handle_event("show_refused", %{"id" => id}, socket) do
     case find_site(socket, id) do
       nil ->
@@ -163,42 +156,38 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
      )}
   end
 
-  # The master switch is a write like any other on this tab, and the one a
-  # stale page is most likely to still have on screen after the licence
-  # lapses — so it takes the same gate as the site handlers below.
+  # The master switch is a write like any other on this tab.
   def handle_event("toggle_reverse_proxy", _params, socket) do
-    guard_licensed(socket, fn ->
-      tenant = socket.assigns.tenant_record
-      new_value = !socket.assigns.reverse_proxy_enabled
+    tenant = socket.assigns.tenant_record
+    new_value = !socket.assigns.reverse_proxy_enabled
 
-      case tenant
-           |> Ash.Changeset.for_update(:update_reverse_proxy, %{reverse_proxy_enabled: new_value},
-             actor: socket.assigns.current_user
-           )
-           |> Ash.update() do
-        {:ok, updated_tenant} ->
-          socket =
-            socket
-            |> assign(:tenant_record, updated_tenant)
-            |> assign(:reverse_proxy_enabled, updated_tenant.reverse_proxy_enabled)
-            |> assign(:max_reverse_sites, updated_tenant.max_reverse_sites)
-            |> assign(:master_switch_error, nil)
+    case tenant
+         |> Ash.Changeset.for_update(:update_reverse_proxy, %{reverse_proxy_enabled: new_value},
+           actor: socket.assigns.current_user
+         )
+         |> Ash.update() do
+      {:ok, updated_tenant} ->
+        socket =
+          socket
+          |> assign(:tenant_record, updated_tenant)
+          |> assign(:reverse_proxy_enabled, updated_tenant.reverse_proxy_enabled)
+          |> assign(:max_reverse_sites, updated_tenant.max_reverse_sites)
+          |> assign(:master_switch_error, nil)
 
-          state = if updated_tenant.reverse_proxy_enabled, do: "enabled", else: "disabled"
-          # The parent re-sends its tenant on every render; hand it the fresh
-          # row or the next render would put the old switch state back.
-          notify_parent({:tenant_updated, updated_tenant})
-          notify_parent({:success, "Reverse proxy #{state} for this tenant"})
-          {:noreply, socket}
+        state = if updated_tenant.reverse_proxy_enabled, do: "enabled", else: "disabled"
+        # The parent re-sends its tenant on every render; hand it the fresh
+        # row or the next render would put the old switch state back.
+        notify_parent({:tenant_updated, updated_tenant})
+        notify_parent({:success, "Reverse proxy #{state} for this tenant"})
+        {:noreply, socket}
 
-        {:error, error} ->
-          Logger.error(
-            "Failed to update reverse_proxy_enabled for tenant #{tenant.id}: #{inspect(error)}"
-          )
+      {:error, error} ->
+        Logger.error(
+          "Failed to update reverse_proxy_enabled for tenant #{tenant.id}: #{inspect(error)}"
+        )
 
-          {:noreply, assign(socket, :master_switch_error, format_ash_error(error))}
-      end
-    end)
+        {:noreply, assign(socket, :master_switch_error, format_ash_error(error))}
+    end
   end
 
   # With the Workbench on, a site is edited in a Workbench tab
@@ -206,55 +195,49 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
   # Workbench switched off. The key names this page's tenant, so the
   # Workbench keeps its own (`tenant: :key`).
   def handle_event("show_create_site_modal", _params, %{assigns: %{workbench?: true}} = socket) do
-    guard_licensed(socket, fn -> {:noreply, open_editor(socket, :new)} end)
+    {:noreply, open_editor(socket, :new)}
   end
 
   def handle_event("edit_site", %{"id" => id}, %{assigns: %{workbench?: true}} = socket) do
-    guard_licensed(socket, fn ->
-      case find_site(socket, id) do
-        nil ->
-          Logger.warning("Reverse site not found for edit: #{id}")
-          notify_parent({:error, "Reverse site not found"})
-          {:noreply, socket}
+    case find_site(socket, id) do
+      nil ->
+        Logger.warning("Reverse site not found for edit: #{id}")
+        notify_parent({:error, "Reverse site not found"})
+        {:noreply, socket}
 
-        site ->
-          {:noreply, open_editor(socket, site.id)}
-      end
-    end)
+      site ->
+        {:noreply, open_editor(socket, site.id)}
+    end
   end
 
   def handle_event("show_create_site_modal", _params, socket) do
-    guard_licensed(socket, fn ->
-      socket =
-        socket
-        |> assign(:show_site_modal, true)
-        |> assign(:editing_site, nil)
-        |> assign(:site_form, ReverseSiteForm.default_form())
-        |> assign(:site_form_error, nil)
+    socket =
+      socket
+      |> assign(:show_site_modal, true)
+      |> assign(:editing_site, nil)
+      |> assign(:site_form, ReverseSiteForm.default_form())
+      |> assign(:site_form_error, nil)
 
-      {:noreply, socket}
-    end)
+    {:noreply, socket}
   end
 
   def handle_event("edit_site", %{"id" => id}, socket) do
-    guard_licensed(socket, fn ->
-      case find_site(socket, id) do
-        nil ->
-          Logger.warning("Reverse site not found for edit: #{id}")
-          notify_parent({:error, "Reverse site not found"})
-          {:noreply, socket}
+    case find_site(socket, id) do
+      nil ->
+        Logger.warning("Reverse site not found for edit: #{id}")
+        notify_parent({:error, "Reverse site not found"})
+        {:noreply, socket}
 
-        site ->
-          socket =
-            socket
-            |> assign(:show_site_modal, true)
-            |> assign(:editing_site, site)
-            |> assign(:site_form, ReverseSiteForm.form_for(site))
-            |> assign(:site_form_error, nil)
+      site ->
+        socket =
+          socket
+          |> assign(:show_site_modal, true)
+          |> assign(:editing_site, site)
+          |> assign(:site_form, ReverseSiteForm.form_for(site))
+          |> assign(:site_form_error, nil)
 
-          {:noreply, socket}
-      end
-    end)
+        {:noreply, socket}
+    end
   end
 
   def handle_event("hide_site_modal", _params, socket) do
@@ -277,81 +260,75 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
   end
 
   def handle_event("save_site", %{"site_form" => params}, socket) do
-    guard_licensed(socket, fn ->
-      case ReverseSiteForm.attrs(params, socket.assigns) do
-        {:error, message} ->
-          Logger.warning(
-            "Reverse site form refused for tenant #{socket.assigns.tenant_id}: #{message}"
-          )
+    case ReverseSiteForm.attrs(params, socket.assigns) do
+      {:error, message} ->
+        Logger.warning(
+          "Reverse site form refused for tenant #{socket.assigns.tenant_id}: #{message}"
+        )
 
-          {:noreply,
-           socket
-           |> assign(:site_form, params)
-           |> assign(:site_form_error, message)}
+        {:noreply,
+         socket
+         |> assign(:site_form, params)
+         |> assign(:site_form_error, message)}
 
-        {:ok, attrs} ->
-          case socket.assigns.editing_site do
-            nil -> create_site(attrs, socket)
-            site -> update_site(site, attrs, socket)
-          end
-      end
-    end)
+      {:ok, attrs} ->
+        case socket.assigns.editing_site do
+          nil -> create_site(attrs, socket)
+          site -> update_site(site, attrs, socket)
+        end
+    end
   end
 
   def handle_event("toggle_site", %{"id" => id}, socket) do
-    guard_licensed(socket, fn ->
-      case find_site(socket, id) do
-        nil ->
-          Logger.warning("Reverse site not found for toggle: #{id}")
-          notify_parent({:error, "Reverse site not found"})
-          {:noreply, socket}
+    case find_site(socket, id) do
+      nil ->
+        Logger.warning("Reverse site not found for toggle: #{id}")
+        notify_parent({:error, "Reverse site not found"})
+        {:noreply, socket}
 
-        site ->
-          case ReverseSiteForm.set_enabled(
-                 site.id,
-                 not site.enabled,
-                 socket.assigns.tenant_id,
-                 socket.assigns.current_user
-               ) do
-            {:ok, _updated} ->
-              label = if site.enabled, do: "disabled", else: "enabled"
-              socket = socket |> assign(:list_error, nil) |> reload_sites()
-              notify_parent({:success, "Reverse site #{label}"})
-              {:noreply, socket}
+      site ->
+        case ReverseSiteForm.set_enabled(
+               site.id,
+               not site.enabled,
+               socket.assigns.tenant_id,
+               socket.assigns.current_user
+             ) do
+          {:ok, _updated} ->
+            label = if site.enabled, do: "disabled", else: "enabled"
+            socket = socket |> assign(:list_error, nil) |> reload_sites()
+            notify_parent({:success, "Reverse site #{label}"})
+            {:noreply, socket}
 
-            {:error, error} ->
-              Logger.error("Failed to switch reverse site #{id} on or off: #{inspect(error)}")
-              {:noreply, assign(socket, :list_error, format_ash_error(error))}
-          end
-      end
-    end)
+          {:error, error} ->
+            Logger.error("Failed to switch reverse site #{id} on or off: #{inspect(error)}")
+            {:noreply, assign(socket, :list_error, format_ash_error(error))}
+        end
+    end
   end
 
   def handle_event("delete_site", %{"id" => id}, socket) do
-    guard_licensed(socket, fn ->
-      case find_site(socket, id) do
-        nil ->
-          Logger.warning("Reverse site not found for delete: #{id}")
-          notify_parent({:error, "Reverse site not found"})
-          {:noreply, socket}
+    case find_site(socket, id) do
+      nil ->
+        Logger.warning("Reverse site not found for delete: #{id}")
+        notify_parent({:error, "Reverse site not found"})
+        {:noreply, socket}
 
-        site ->
-          case ReverseSiteForm.delete(
-                 site,
-                 socket.assigns.tenant_id,
-                 socket.assigns.current_user
-               ) do
-            :ok ->
-              socket = socket |> assign(:list_error, nil) |> reload_sites()
-              notify_parent({:success, "Reverse site deleted"})
-              {:noreply, socket}
+      site ->
+        case ReverseSiteForm.delete(
+               site,
+               socket.assigns.tenant_id,
+               socket.assigns.current_user
+             ) do
+          :ok ->
+            socket = socket |> assign(:list_error, nil) |> reload_sites()
+            notify_parent({:success, "Reverse site deleted"})
+            {:noreply, socket}
 
-            {:error, error} ->
-              Logger.error("Failed to delete reverse site #{id}: #{inspect(error)}")
-              {:noreply, assign(socket, :list_error, format_ash_error(error))}
-          end
-      end
-    end)
+          {:error, error} ->
+            Logger.error("Failed to delete reverse site #{id}: #{inspect(error)}")
+            {:noreply, assign(socket, :list_error, format_ash_error(error))}
+        end
+    end
   end
 
   # Render helpers (public so the .heex template can call them)
@@ -428,20 +405,6 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
 
   defp notify_parent(msg) do
     send(self(), {:reverse_sites_tab_notify, msg})
-  end
-
-  defp guard_licensed(socket, fun) do
-    if socket.assigns.licensed do
-      fun.()
-    else
-      Logger.warning(
-        "Refused reverse-site write for tenant #{socket.assigns.tenant_id}: :reverse_proxy feature not licensed"
-      )
-
-      notify_parent({:error, "The reverse proxy feature is not licensed for this installation"})
-
-      {:noreply, socket}
-    end
   end
 
   defp find_site(socket, id), do: Map.get(socket.assigns.sites_by_id, id)

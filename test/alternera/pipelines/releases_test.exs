@@ -923,17 +923,6 @@ defmodule Alternera.Pipelines.ReleasesTest do
   end
 
   describe "live_access/1" do
-    setup do
-      features = Map.new(Alternera.Licensing.configured_features())
-
-      Alternera.Licensing.put_test_override(
-        :features,
-        Map.put(features, :client_auth, true)
-      )
-
-      :ok
-    end
-
     defp reread(pipeline, ctx),
       do: Ash.get!(Pipeline, pipeline.id, tenant: ctx.tenant.id, authorize?: false)
 

@@ -13,9 +13,7 @@ defmodule AlterneraWeb.TenantShow.CallerAssertionKeysTab do
   current key (it stays published for `CallerAssertion.retired_key_ttl_s/0`
   seconds) and makes the next.
 
-  Licensing: none. Reading the key and rotating it work with or without the
-  `client_auth` licence, so a lapsed install can still retire a key. The
-  tenant page itself is tenant admins' only.
+  The tenant page itself is tenant admins' only.
   """
 
   use AlterneraWeb, :live_component

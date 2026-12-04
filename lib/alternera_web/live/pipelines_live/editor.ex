@@ -96,7 +96,6 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
   alias AlterneraWeb.PipelinesLive.PreviewPanel
   alias AlterneraWeb.PipelinesLive.RenameWizard
   alias AlterneraWeb.PipelinesLive.ReplayPicker
-  alias AlterneraWeb.PipelinesLive.TestSchedule
   alias AlterneraWeb.PipelinesLive.TestsPanel
   alias AlterneraWeb.PipelineWriteAccess
   alias AlterneraWeb.Workbench.ApiDefinitionItem
@@ -508,11 +507,10 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
         ProxyUserCondition.options(assigns[:tenant_id], assigns[:current_user])
       end)
       # The access block's fields (`Editor.AccessFields`): the proxy users
-      # they offer, and whether the licence lets them set a block.
+      # they offer.
       |> assign_new(:access_roster, fn ->
         AccessFields.roster(socket_tenant_id, assigns[:current_user])
       end)
-      |> assign(:client_auth_licensed, AccessFields.licensed?())
       # Whether the saved block is the one callers meet (`Releases.live_access/1`).
       |> assign(:access_live, access_live(given))
       |> assign_new(:granted_proxy_users, fn ->
@@ -580,7 +578,6 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
       # tenant setting, and both reads are settings-cache lookups.
       |> assign(:body_matching_enabled, Settings.body_matching_enabled?(socket_tenant_id))
       |> assign(:body_match_max_bytes, Settings.get_body_match_max_bytes(socket_tenant_id))
-      |> assign(:variables_licensed?, TenantVars.licensed?())
       |> assign_variable_warnings()
       |> assign_new(:editing, fn -> nil end)
       |> assign_new(:editing_diverged, fn -> nil end)
@@ -1535,7 +1532,6 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
                   condition_types={@condition_types}
                   proxy_user_options={@proxy_user_options}
                   access_roster={@access_roster}
-                  client_auth_licensed={@client_auth_licensed}
                   access_live={@access_live}
                   body_matching_enabled={@body_matching_enabled}
                   body_match_max_bytes={@body_match_max_bytes}
@@ -1614,7 +1610,6 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
                       over_limit={@form[:over_limit].value}
                       deadline_ms={@form[:deadline_ms].value}
                       collapsed_sections={@collapsed_sections}
-                      variables_licensed?={@variables_licensed?}
                       site={@site}
                       myself={@myself}
                       var_refs={PreviewFields.var_refs(assigns)}
@@ -1724,7 +1719,6 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
           auto={@tests_auto}
           schedule={@tests_schedule}
           schedule_form={@tests_schedule_form}
-          schedule_licensed={TestSchedule.licensed?()}
           updates={@tests_updates}
           staleness_licensed={
             Alternera.Licensing.feature_enabled?(:test_staleness) and

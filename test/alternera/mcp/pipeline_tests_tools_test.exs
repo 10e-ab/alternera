@@ -7,7 +7,6 @@ defmodule Alternera.Mcp.PipelineTestsToolsTest do
   """
   use Alternera.DataCase, async: true
 
-  alias Alternera.Licensing
   alias Alternera.ListFixtures
   alias Alternera.MaskingFixtures
   alias Alternera.Mcp.PipelinesTools
@@ -191,11 +190,8 @@ defmodule Alternera.Mcp.PipelineTestsToolsTest do
              run(:delete_pipeline_test, %{id: ctx.saved.id}, ctx, :log_viewer)
   end
 
-  test "a schedule is set without its licence and says it will not run", ctx do
-    Licensing.put_test_override(:features, %{scheduled_pipeline_tests: false})
-    on_exit(fn -> Licensing.delete_test_override(:features) end)
-
-    assert {:ok, %{licensed: false, cron_schedule: "*/15 * * * *"}} =
+  test "a schedule is set and listed", ctx do
+    assert {:ok, %{cron_schedule: "*/15 * * * *"}} =
              run(
                :set_pipeline_test_schedule,
                %{pipeline_id: ctx.pipeline.id, cron_schedule: "*/15 * * * *"},

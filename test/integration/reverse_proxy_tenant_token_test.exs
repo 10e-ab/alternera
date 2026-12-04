@@ -4,10 +4,10 @@ defmodule Alternera.Integration.ReverseProxyTenantTokenTest do
   sign-in at a reverse site with its tokens (`tenant_token`) over HTTP/1.1:
   client authentication, scopes, the audience a token is for, and what
   stops a token (another site, a revoked key, an assertion presented as
-  one, the licence).
+  one).
   """
 
-  # async: false — shared reverse listeners, the global :features env and named sign-in caches.
+  # async: false — shared reverse listeners and named sign-in caches.
   use Alternera.DataCase, async: false
 
   @moduletag :integration
@@ -33,8 +33,6 @@ defmodule Alternera.Integration.ReverseProxyTenantTokenTest do
   @endpoint AlterneraWeb.Endpoint
 
   setup do
-    put_client_auth_feature(true)
-
     on_exit(fn ->
       ApiKeySignIn.clear()
       JwtSignIn.clear()
@@ -84,20 +82,6 @@ defmodule Alternera.Integration.ReverseProxyTenantTokenTest do
       tenant: tenant.id
     )
     |> Ash.create!(actor: actor, tenant: tenant.id)
-  end
-
-  defp put_client_auth_feature(enabled?) do
-    original = Application.fetch_env(:alternera, :features)
-
-    on_exit(fn ->
-      case original do
-        {:ok, value} -> Application.put_env(:alternera, :features, value)
-        :error -> Application.delete_env(:alternera, :features)
-      end
-    end)
-
-    features = Map.new(Application.get_env(:alternera, :features, %{}))
-    Application.put_env(:alternera, :features, Map.put(features, :client_auth, enabled?))
   end
 
   defp token_request(tenant_id, form, headers \\ []) do
@@ -341,20 +325,6 @@ defmodule Alternera.Integration.ReverseProxyTenantTokenTest do
 
       assert issue!(ctx)["expires_in"] == 120
     end
-
-    test "without the licence issues nothing", ctx do
-      put_client_auth_feature(false)
-
-      {conn, body} =
-        token_request(
-          ctx.tenant.id,
-          %{"grant_type" => "client_credentials"},
-          basic(ctx.user.id, ctx.key)
-        )
-
-      assert conn.status == 400
-      assert body["error"] == "unauthorized_client"
-    end
   end
 
   describe "a site that accepts tenant tokens" do
@@ -471,13 +441,6 @@ defmodule Alternera.Integration.ReverseProxyTenantTokenTest do
 
       assert {:ok, %{status: 401}} = site_request(ctx, "/tt-assertion", assertion)
       assert upstream_request_count(ctx.upstream) == 0
-    end
-
-    test "refuses its tokens without the licence", ctx do
-      token = issue!(ctx)["access_token"]
-      put_client_auth_feature(false)
-
-      assert {:ok, %{status: 401}} = site_request(ctx, "/tt-unlicensed", token)
     end
 
     test "a token signs in only at a site that lists the method", ctx do

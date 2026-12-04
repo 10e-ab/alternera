@@ -348,6 +348,11 @@ jobs:
     - name: Build
       working-directory: ${{ env.HOST_DIR }}
       run: cargo build --release --locked
+    # The crates compiled into the host and the example modules are listed,
+    # with their licence texts, in the THIRD_PARTY_NOTICES.txt the packages
+    # ship; a lock change that leaves them stale fails here.
+    - name: Third-party notices
+      run: scripts/rust_third_party_notices.py --check
     - uses: actions/upload-artifact@v7
       with:
         name: alternera-wasm-host

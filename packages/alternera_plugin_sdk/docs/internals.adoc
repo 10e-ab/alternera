@@ -35,9 +35,10 @@ borrows from Plug, settings prepared once and the prepared form used on
 every request, and from Livebook Smart Cells, a plugin that owns its
 settings, brings the editor for them and registers under a display name.
 `use Alternera.Plugin` takes an `id` (stored in every step, so it
-never changes once shipped), a `name`, a `description` and a `feature`,
-the licence feature that gates the plugin, or `nil`, and defines
-`__plugin__/0`. A plugin that defines no `call/3` does not compile
+never changes once shipped), a `name` and a `description`, and defines
+`__plugin__/0`. A plugin carries no licence gate: what an installation's
+licence withholds, `Plugin.Host` refuses when the plugin asks for it.
+A plugin that defines no `call/3` does not compile
 (<<plugin-sdk-adapters>>). Four optional files, each a path
 relative to the plugin's file, are read at compile time
 (`@external_resource`) and embedded in the module as a function that
@@ -123,16 +124,10 @@ plugin's guide as topic `migrate:<plugin id>/<slug>`
   host resolves registry references in before `init/1`, see
   `Provisional.JsonSchema` below), `api_definition` (`true`, `:document`
   or `:documents` on a field that names API definitions of the tenant,
-  which the host replaces with the definitions before `init/1`), and
-  `feature`, a licence feature
-  that gates that field alone, as `feature: :configuration_plugin` gates
-  each of Configuration's proxy keys. A step being written may not set a
-  gated field without the feature (a stored step's value may stay), the
-  editor shows it read-only, and the plugin's `call/3` leaves its value
-  unapplied. The contract kit's `Test.schema_field_problems/1` checks
-  them: `configurable` absent, `false` or `:only`, `reveal` a
-  boolean, `feature` an atom, `json_schema` `:one` or `:by_key` on a
-  `:map`. The `reference-plugins`
+  which the host replaces with the definitions before `init/1`). The
+  contract kit's `Test.schema_field_problems/1` checks them:
+  `configurable` absent, `false` or `:only`, `reveal` a boolean,
+  `json_schema` `:one` or `:by_key` on a `:map`. The `reference-plugins`
   page of the user guide is generated from it
   (`AlterneraWeb.UserDocs.Generated.Plugins`). The built-in plugins
   build it from the constants their `init/1` checks against
@@ -1401,8 +1396,7 @@ callback `Plugin.Host` declares.
   `for_call(context, url, renew: rejected)` is the same for a call a step
   makes itself (the Request step's `authorize`), through the host's
   `call_authorization/3`: `{:ok, %{value:, profile:, outbound_us:}}`, or
-  `{:error, message}` (no licence for auth profiles, no profile for the
-  URL, or the call is the profile's own token fetch, which would wait on
+  `{:error, message}` (no profile for the URL, or the call is the profile's own token fetch, which would wait on
   itself), or `{:error, message, outbound_us}` when the token could not
   be fetched. `renew:` the `Authorization` value a call was answered 401
   with drops that token first. The proxy logs every refusal.

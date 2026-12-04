@@ -849,8 +849,8 @@ rows back into `:unknown` rather than mislabelling them.
 a 20-hour uniqueness window over Oban's default states, so it effectively
 performs once a day (<<background-jobs>>). It raises a persistent
 notification for the active tenant certificates, upstream CAs, upstream
-identities and inbound client certificates, and, only when the reverse
-proxy is licensed, the reverse-site server certificates, expiring within
+identities and inbound client certificates, and the reverse-site server
+certificates, expiring within
 30 days, plus one installation-scoped notification for the endpoint
 certificate, visible to super admins. Each is a `:warning` until the
 certificate is within 7 days of expiry, or past it, and an `:error` from

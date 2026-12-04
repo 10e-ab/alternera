@@ -16,13 +16,13 @@ defmodule Alternera.ResourcesAvailabilityTest do
   test "licensed with a running repo, resources are available" do
     assert Resources.availability() == :ok
     assert Resources.available?()
-    assert Host.licensed?()
+    assert Host.available?()
   end
 
   test "without the licence they are unlicensed" do
     Licensing.put_test_override(:features, %{resources: false})
     assert Resources.availability() == {:error, :unlicensed}
-    refute Host.licensed?()
+    refute Host.available?()
   end
 
   test "licensed but without a running repo, a restart is needed and lookups are refused" do
@@ -30,7 +30,7 @@ defmodule Alternera.ResourcesAvailabilityTest do
 
     try do
       assert Resources.availability() == {:error, :restart_needed}
-      refute Host.licensed?()
+      refute Host.available?()
 
       assert PluginHost.resource_get(Ecto.UUID.generate(), "finance.currency", "SEK") ==
                {:error, :unlicensed}

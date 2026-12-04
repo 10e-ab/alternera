@@ -12,7 +12,6 @@ defmodule Alternera.Pipelines.CompiledPayloadShapeTest do
   """
   use ExUnit.Case, async: true
 
-  alias Alternera.Licensing
   alias Alternera.Matching
   alias Alternera.PipelineFactory
   alias Alternera.Pipelines
@@ -44,12 +43,6 @@ defmodule Alternera.Pipelines.CompiledPayloadShapeTest do
     :step_outcomes,
     :tenant_id
   ]
-
-  setup do
-    Licensing.put_test_override(:features, %{configuration_plugin: true})
-    on_exit(fn -> Licensing.delete_test_override(:features) end)
-    :ok
-  end
 
   defp request do
     %{

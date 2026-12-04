@@ -20,7 +20,7 @@ defmodule Alternera.Plugins.AssertCaller do
   so a client cannot speak for someone else. The header is added to the
   exchange's `redact_headers`, so the recording keeps the redaction marker,
   not the token. In the editor's preview it signs nothing: the header
-  names the audience instead. The step needs the `client_auth` licence.
+  names the audience instead.
 
   It is written as `call/3`: the caller and the signature come through
   `Plugin.Provisional.Identity`, which the proxy answers from the request's
@@ -34,8 +34,7 @@ defmodule Alternera.Plugins.AssertCaller do
     docs: "assert_caller/docs/user.md",
     name: "Assert caller",
     description:
-      "Adds a short-lived JWT the tenant signs, naming the signed-in caller (proxy user or token subject, groups, scopes), for an upstream to check against the tenant's key set; fails with unauthenticated for an anonymous caller unless told to skip.",
-    feature: :client_auth
+      "Adds a short-lived JWT the tenant signs, naming the signed-in caller (proxy user or token subject, groups, scopes), for an upstream to check against the tenant's key set; fails with unauthenticated for an anonymous caller unless told to skip."
 
   alias Alternera.Plugin.Location
   alias Alternera.Plugin.Provisional.Identity

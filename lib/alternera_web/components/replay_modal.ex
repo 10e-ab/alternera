@@ -783,16 +783,13 @@ defmodule AlterneraWeb.Components.ReplayModal do
   defp manage_auth_profiles_allowed?(nil, _tenant_id, _tenant_admin), do: false
   defp manage_auth_profiles_allowed?(_user, nil, _tenant_admin), do: false
 
-  defp manage_auth_profiles_allowed?(user, tenant_id, tenant_admin) do
-    # Auth profiles are a licensed feature — hide every management affordance
-    # (the "Manage" link and the no-match "add one" hint) on the free tier.
-    Alternera.Licensing.feature_enabled?(:auth_profiles) and
-      if is_boolean(tenant_admin) do
-        tenant_admin
-      else
-        (user.is_super_admin and Alternera.Licensing.feature_enabled?(:super_admin_bypass)) or
-          TenantRole.tenant_admin?(user, tenant_id)
-      end
+  defp manage_auth_profiles_allowed?(_user, _tenant_id, tenant_admin)
+       when is_boolean(tenant_admin),
+       do: tenant_admin
+
+  defp manage_auth_profiles_allowed?(user, tenant_id, _tenant_admin) do
+    (user.is_super_admin and Alternera.Licensing.feature_enabled?(:super_admin_bypass)) or
+      TenantRole.tenant_admin?(user, tenant_id)
   end
 
   # Recomputes the host-bound auth-profile match (025 FR-008/FR-009/FR-023)

@@ -4,8 +4,8 @@ defmodule AlterneraWeb.SystemControllerUpdateTenantLicensingTest do
   tenant's licence policies never run and the controller has to gate by hand.
   It does that through `Tenant.strip_unlicensed_settings/1` — the table the
   policies read — instead of a list of its own. The hand-copied list this
-  replaces covered rate limits and bridging only and let the per-table
-  retention fields through.
+  replaces covered rate limits and the bridging policy (since freed) only
+  and let the per-table retention fields through.
   """
   use AlterneraWeb.ConnCase, async: true
 
@@ -47,7 +47,6 @@ defmodule AlterneraWeb.SystemControllerUpdateTenantLicensingTest do
   defp unlicensed do
     Alternera.Licensing.put_test_override(:features, %{
       rate_limiting: false,
-      protocol_bridging: false,
       advanced_retention: false,
       advanced_staleness: false
     })
@@ -56,7 +55,6 @@ defmodule AlterneraWeb.SystemControllerUpdateTenantLicensingTest do
   defp licensed do
     Alternera.Licensing.put_test_override(:features, %{
       rate_limiting: true,
-      protocol_bridging: true,
       advanced_retention: true,
       advanced_staleness: true
     })
@@ -75,11 +73,11 @@ defmodule AlterneraWeb.SystemControllerUpdateTenantLicensingTest do
       patch(conn, "/api/system/tenants/#{tenant.id}", %{
         "rate_limit_enabled" => true,
         "rate_limit_http_per_second" => 7,
-        "protocol_bridging" => "same_only",
         "websocket_sessions_retention" => before.websocket_sessions_retention + 3,
         "pipeline_executions_retention" => before.pipeline_executions_retention + 3,
-        # Free-tier field in the same call: it must still land.
-        "redaction_enabled" => !before.redaction_enabled
+        # Free fields in the same call: they must still land.
+        "redaction_enabled" => !before.redaction_enabled,
+        "protocol_bridging" => "same_only"
       })
 
     assert response.status == 200
@@ -87,10 +85,10 @@ defmodule AlterneraWeb.SystemControllerUpdateTenantLicensingTest do
     updated = reload(tenant)
     assert updated.rate_limit_enabled == before.rate_limit_enabled
     assert updated.rate_limit_http_per_second == before.rate_limit_http_per_second
-    assert updated.protocol_bridging == before.protocol_bridging
     assert updated.websocket_sessions_retention == before.websocket_sessions_retention
     assert updated.pipeline_executions_retention == before.pipeline_executions_retention
     assert updated.redaction_enabled == !before.redaction_enabled
+    assert updated.protocol_bridging == :same_only
   end
 
   test "a gated field can be put back to its default after a licence lapse", %{
@@ -101,26 +99,22 @@ defmodule AlterneraWeb.SystemControllerUpdateTenantLicensingTest do
 
     assert patch(conn, "/api/system/tenants/#{tenant.id}", %{
              "rate_limit_enabled" => true,
-             "rate_limit_http_per_second" => 7,
-             "protocol_bridging" => "same_only"
+             "rate_limit_http_per_second" => 7
            }).status == 200
 
     stored = reload(tenant)
     assert stored.rate_limit_enabled
-    assert stored.protocol_bridging == :same_only
 
     unlicensed()
 
     assert patch(conn, "/api/system/tenants/#{tenant.id}", %{
              "rate_limit_enabled" => false,
-             "rate_limit_http_per_second" => nil,
-             "protocol_bridging" => "any"
+             "rate_limit_http_per_second" => nil
            }).status == 200
 
     reverted = reload(tenant)
     refute reverted.rate_limit_enabled
     assert reverted.rate_limit_http_per_second == nil
-    assert reverted.protocol_bridging == :any
   end
 
   test "the gated fields land when their features are enabled", %{conn: conn, tenant: tenant} do

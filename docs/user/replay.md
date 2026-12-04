@@ -172,7 +172,7 @@ against them, each check in words:
   `alternera-test-id` to address a mock or spy, then the common
   request headers, each with a line saying what it is.
 - When an [auth profile](variables-and-auth-profiles.md#auth-profiles)
-  matches the host (gated by `auth_profiles`), the screen names it and
+  matches the host, the screen names it and
   offers **Re-authorize before sending (replaces recorded Authorization
   header)**, on by default: it fetches a token and writes it over the
   recorded credential. Once unticked the box stays unticked while you

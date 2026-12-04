@@ -78,11 +78,9 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
   alias AlterneraWeb.CoreComponents
   alias AlterneraWeb.PipelinesLive.FlowComponents
 
-  alias Alternera.Licensing
   alias Alternera.Pipelines.BodySample
   alias Alternera.Pipelines.ExchangeSnapshot
   alias Alternera.Pipelines.Preview
-  alias Alternera.Plugins.Configuration.Overrides
   alias Alternera.Settings.Defaults
   alias AlterneraWeb.Components.AlterneraDetailsView
   alias AlterneraWeb.Components.BeforeAfterComponents
@@ -2047,31 +2045,22 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
   end
 
   # How to have a body recorded whole next time: a Configuration step's
-  # Large bodies where its licence feature is enabled, and the tenant's
-  # large-payload file domains in any case.
+  # Large bodies, or the tenant's large-payload file domains.
   attr :id, :string, required: true
   attr :link_id, :string, required: true
   attr :host, :string, default: nil
   attr :tenant_id, :string, default: nil
 
   defp record_whole(assigns) do
-    assigns =
-      assign(assigns,
-        configurable?: Licensing.feature_enabled?(Overrides.feature()),
-        host: assigns.host || "the host"
-      )
+    assigns = assign(assigns, host: assigns.host || "the host")
 
     ~H"""
     <p id={@id}>
-      <%= if @configurable? do %>
-        To record it whole next time, add a Configuration step in Before with
-        <span class="font-medium">Large bodies</span>
-        set to <span class="font-medium">Record in full to a file</span>, or add
-        <code class="font-mono">{@host}</code>
-        to the tenant's
-      <% else %>
-        To record it whole next time, add <code class="font-mono">{@host}</code> to the tenant's
-      <% end %>
+      To record it whole next time, add a Configuration step in Before with
+      <span class="font-medium">Large bodies</span>
+      set to <span class="font-medium">Record in full to a file</span>, or add
+      <code class="font-mono">{@host}</code>
+      to the tenant's
       <.link
         :if={@tenant_id}
         id={@link_id}

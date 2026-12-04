@@ -25,8 +25,7 @@ defmodule Alternera.Plugins.Lua54 do
     body_handles: true,
     name: "Lua 5.4",
     description:
-      "Runs a Lua 5.4 script with Script's API on the body as a string and sends on the string it returns: for a change Transform's actions cannot express, on JSON or any other body. It can also set named values in its outputs table, each written where its To row says.",
-    feature: nil
+      "Runs a Lua 5.4 script with Script's API on the body as a string and sends on the string it returns: for a change Transform's actions cannot express, on JSON or any other body. It can also set named values in its outputs table, each written where its To row says."
 
   @behaviour Alternera.Plugin.Provisional.Analysis
   @behaviour Alternera.Plugin.Provisional.Editing

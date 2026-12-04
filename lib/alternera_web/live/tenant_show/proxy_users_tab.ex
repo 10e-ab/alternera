@@ -99,7 +99,6 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
       |> assign(:pipeline_active_version, nil)
       |> assign_compiled_versions_licensed()
       |> assign_secure_relay_licensed()
-      |> assign_client_auth_licensed()
       |> assign(:can_grant_pipelines?, false)
       |> assign(:workbench?, Workbench.enabled?())
 
@@ -246,7 +245,6 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
     socket =
       socket
       |> assign_secure_relay_licensed()
-      |> assign_client_auth_licensed()
       |> assign_can_grant_pipelines()
       |> assign_reverse_sites()
       |> assign_usage_plans()
@@ -372,7 +370,6 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
         socket =
           socket
           |> assign_secure_relay_licensed()
-          |> assign_client_auth_licensed()
           |> assign_can_grant_pipelines()
           |> assign_reverse_sites()
           |> assign_usage_plans()
@@ -782,10 +779,7 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
     end
   end
 
-  # API keys of one proxy user, in a modal like the IP addresses above. The
-  # list, turning a key off and deleting one never need the licence, so a
-  # lapsed install can still revoke keys; creating one does, and the create
-  # form is offered only while `@client_auth_licensed?` holds.
+  # API keys of one proxy user, in a modal like the IP addresses above.
   def handle_event("manage_api_keys", %{"id" => proxy_user_id}, socket) do
     tenant_id = socket.assigns.tenant.id
     current_user = socket.assigns.current_user
@@ -794,7 +788,6 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
       {:ok, proxy_user} ->
         {:noreply,
          socket
-         |> assign_client_auth_licensed()
          |> assign(:managing_keys_user, proxy_user)
          |> assign(
            :managing_api_keys,
@@ -847,24 +840,9 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
   def handle_event("create_api_key", %{"api_key" => params}, socket) do
     proxy_user = socket.assigns.managing_keys_user
 
-    cond do
-      is_nil(proxy_user) ->
-        {:noreply, socket}
-
-      not Alternera.Licensing.feature_enabled?(:client_auth) ->
-        Logger.warning(
-          "[ProxyUsersTab] create_api_key blocked: :client_auth feature not licensed " <>
-            "(proxy_user_id=#{proxy_user.id})"
-        )
-
-        {:noreply,
-         socket
-         |> assign(:client_auth_licensed?, false)
-         |> assign(:api_key_error, "Creating API keys is not covered by the current licence")}
-
-      true ->
-        create_api_key(socket, proxy_user, params)
-    end
+    if is_nil(proxy_user),
+      do: {:noreply, socket},
+      else: create_api_key(socket, proxy_user, params)
   end
 
   def handle_event("toggle_api_key", %{"id" => key_id}, socket) do
@@ -913,7 +891,6 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
 
   # Token subjects of the same proxy user, in the same modal: a JWT from a
   # trusted issuer whose subject claim is the subject signs in as this user.
-  # Listing and removing one never need the licence; adding one does.
   def handle_event("update_jwt_subject_form", %{"jwt_subject" => params}, socket) do
     {:noreply, assign(socket, :jwt_subject_form, params)}
   end
@@ -921,27 +898,9 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
   def handle_event("create_jwt_subject", %{"jwt_subject" => params}, socket) do
     proxy_user = socket.assigns.managing_keys_user
 
-    cond do
-      is_nil(proxy_user) ->
-        {:noreply, socket}
-
-      not Alternera.Licensing.feature_enabled?(:client_auth) ->
-        Logger.warning(
-          "[ProxyUsersTab] create_jwt_subject blocked: :client_auth feature not licensed " <>
-            "(proxy_user_id=#{proxy_user.id})"
-        )
-
-        {:noreply,
-         socket
-         |> assign(:client_auth_licensed?, false)
-         |> assign(
-           :jwt_subject_error,
-           "Adding token subjects is not covered by the current licence"
-         )}
-
-      true ->
-        create_jwt_subject(socket, proxy_user, params)
-    end
+    if is_nil(proxy_user),
+      do: {:noreply, socket},
+      else: create_jwt_subject(socket, proxy_user, params)
   end
 
   def handle_event("delete_jwt_subject", %{"id" => subject_id}, socket) do
@@ -1020,37 +979,24 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
   end
 
   # The tenant's usage plans, offered by the Usage plan field. Read when a
-  # modal opens, and only while the field is shown, so a plan made in the
-  # Usage plans section shows at the next open.
+  # modal opens, so a plan made in the Usage plans section shows at the next
+  # open.
   defp assign_usage_plans(socket) do
-    if socket.assigns.client_auth_licensed? do
-      assign(
-        socket,
-        :usage_plans,
-        ProxyUserForm.load_usage_plans(socket.assigns.tenant.id, socket.assigns.current_user)
-      )
-    else
-      assign(socket, :usage_plans, [])
-    end
+    assign(
+      socket,
+      :usage_plans,
+      ProxyUserForm.load_usage_plans(socket.assigns.tenant.id, socket.assigns.current_user)
+    )
   end
 
-  # A proxy user with no forward sign-in method signs in only at reverse
-  # sites, with an API key, which is the licensed client auth. Without that
-  # licence such a user could do nothing at all, so the modals keep asking
-  # for a method.
-
   # The tenant's reverse sites, offered by the Reverse sites field. Read when
-  # a modal opens, and only while the field is shown.
+  # a modal opens.
   defp assign_reverse_sites(socket) do
-    if socket.assigns.client_auth_licensed? do
-      assign(
-        socket,
-        :reverse_sites,
-        ProxyUserForm.load_reverse_sites(socket.assigns.tenant.id, socket.assigns.current_user)
-      )
-    else
-      assign(socket, :reverse_sites, [])
-    end
+    assign(
+      socket,
+      :reverse_sites,
+      ProxyUserForm.load_reverse_sites(socket.assigns.tenant.id, socket.assigns.current_user)
+    )
   end
 
   defp default_api_key_form, do: %{"name" => "", "expires_on" => ""}
@@ -1110,7 +1056,7 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
   end
 
   # How many token subjects each proxy user of the tenant has, for the row's
-  # summary and whether its sign-in button shows after a licence lapse.
+  # summary.
   defp jwt_subject_counts(tenant_id, current_user) do
     ProxyUserJwtSubject
     |> Ash.Query.select([:id, :proxy_user_id])
@@ -1174,14 +1120,6 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
       key -> {:ok, key}
     end
   end
-
-  # Whether the row offers the API keys button (keys and token subjects):
-  # while the licence covers creating them, and after it lapsed for a user
-  # that still has some, so they can be turned off or removed.
-  defp api_keys_offered?(true, _user), do: true
-
-  defp api_keys_offered?(false, user),
-    do: (Map.get(user, :api_key_count) || 0) > 0 or (Map.get(user, :jwt_subject_count) || 0) > 0
 
   # Whether the current user may change `pipelines_may_act_as`
   # (`ProxyUserForm.can_grant_pipelines?/2`). Read when the tenant is first
@@ -1278,8 +1216,7 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
       # Registered-certificate indicator (029): ids only — cheap, and the
       # row just needs "has any" plus a count.
       |> Ash.Query.load(client_certificates: Ash.Query.select(ProxyClientCertificate, [:id]))
-      # API keys: ids only, for the row's key count and whether the keys
-      # button shows on an install whose licence has lapsed.
+      # API keys: ids only, for the row's key count.
       |> Ash.Query.load(api_keys: Ash.Query.select(ProxyUserApiKey, [:id]))
 
     case Ash.read(query, actor: current_user, tenant: tenant.id) do
@@ -1361,15 +1298,10 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
   attr :assignable_certificates, :list, default: []
   attr :selected_cert_ids, :list, default: []
 
-  attr :client_auth, :boolean,
-    default: false,
-    doc: "licensed client auth: offer the methods only a reverse site checks"
-
   # How the user proves who it is, at both doors (`Accounts.SignInMethods`),
   # and how the methods combine, for the create and edit modals. Each
   # checkbox is paired with a hidden "false" input so unchecked boxes still
-  # submit a value. Without the client auth licence the reverse-only methods
-  # are not offered, and a hidden input keeps what the user has.
+  # submit a value.
   defp auth_methods_fields(assigns) do
     assigns = assign(assigns, :rows, method_rows())
 
@@ -1383,30 +1315,26 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
       </p>
       <div class="mt-2 space-y-2">
         <%= for {key, method, label, where} <- @rows do %>
-          <%= if @client_auth or method not in [:api_key, :jwt] do %>
-            <div>
-              <label class="flex items-center gap-2">
-                <input type="hidden" name={"#{@name}[#{key}]"} value="false" />
-                <input
-                  type="checkbox"
-                  id={"#{@id_prefix}_#{key}"}
-                  name={"#{@name}[#{key}]"}
-                  value="true"
-                  checked={@form[key] == "true"}
-                  class="alternera-check"
-                />
-                <span class="text-sm text-gray-700 dark:text-gray-300">{label}</span>
-              </label>
-              <p
-                id={"#{@id_prefix}_#{key}_hint"}
-                class="ml-6 text-xs text-gray-500 dark:text-gray-300"
-              >
-                {where}
-              </p>
-            </div>
-          <% else %>
-            <input type="hidden" name={"#{@name}[#{key}]"} value={@form[key] || "false"} />
-          <% end %>
+          <div>
+            <label class="flex items-center gap-2">
+              <input type="hidden" name={"#{@name}[#{key}]"} value="false" />
+              <input
+                type="checkbox"
+                id={"#{@id_prefix}_#{key}"}
+                name={"#{@name}[#{key}]"}
+                value="true"
+                checked={@form[key] == "true"}
+                class="alternera-check"
+              />
+              <span class="text-sm text-gray-700 dark:text-gray-300">{label}</span>
+            </label>
+            <p
+              id={"#{@id_prefix}_#{key}_hint"}
+              class="ml-6 text-xs text-gray-500 dark:text-gray-300"
+            >
+              {where}
+            </p>
+          </div>
         <% end %>
       </div>
     </div>
@@ -1584,8 +1512,7 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
   attr :id_prefix, :string, required: true
 
   # The Groups field of the create and edit modals: comma-separated names,
-  # parsed by `parse_groups/1` on submit. The call sites render it only while
-  # `@client_auth_licensed?` holds.
+  # parsed by `parse_groups/1` on submit.
   defp groups_field(assigns) do
     ~H"""
     <div id={"#{@id_prefix}_groups_field"}>
@@ -1616,8 +1543,7 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
   attr :name, :string, required: true
   attr :id_prefix, :string, required: true
 
-  # The Token scopes field of the create and edit modals, rendered like
-  # Groups only while `@client_auth_licensed?` holds.
+  # The Token scopes field of the create and edit modals.
   defp token_scopes_field(assigns) do
     ~H"""
     <div id={"#{@id_prefix}_token_scopes_field"}>
@@ -1653,8 +1579,7 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
   attr :name, :string, required: true
   attr :id_prefix, :string, required: true
 
-  # The Only from field (`allowed_networks`) of the create and edit modals, rendered like
-  # Groups only while `@client_auth_licensed?` holds.
+  # The Only from field (`allowed_networks`) of the create and edit modals.
   defp allowed_networks_field(assigns) do
     ~H"""
     <div id={"#{@id_prefix}_allowed_networks_field"}>
@@ -1699,8 +1624,7 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
   attr :id_prefix, :string, required: true
   attr :reverse_sites, :list, required: true
 
-  # Where the user's API keys sign in, in the create and edit modals. The call
-  # sites render it only while `@client_auth_licensed?` holds. Both inputs
+  # Where the user's API keys sign in, in the create and edit modals. Both inputs
   # have a hidden partner ("false", and "" for the list) so that unticking
   # submits a value; `reverse_sites_change/1` drops the "". The site list is
   # hidden, not removed, while "All reverse sites" is ticked, so the sites
@@ -1761,8 +1685,7 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
   attr :id_prefix, :string, required: true
   attr :usage_plans, :list, required: true
 
-  # The usage plan of the create and edit modals. The call sites render it
-  # only while `@client_auth_licensed?` holds; `usage_plan_change/2` reads it.
+  # The usage plan of the create and edit modals; `usage_plan_change/2` reads it.
   defp usage_plan_field(assigns) do
     ~H"""
     <div id={"#{@id_prefix}_usage_plan_field"}>
@@ -1841,16 +1764,6 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
       socket,
       :secure_relay_licensed?,
       Alternera.Licensing.feature_enabled?(:secure_relay)
-    )
-  end
-
-  # Read when the tab mounts and again each time a modal opens, like the
-  # relay licence above: the Groups field is offered only while it is on.
-  defp assign_client_auth_licensed(socket) do
-    assign(
-      socket,
-      :client_auth_licensed?,
-      Alternera.Licensing.feature_enabled?(:client_auth)
     )
   end
 

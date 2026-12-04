@@ -3,7 +3,7 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabTest do
   The Triggers tab of the Pipelines page (`/pipelines?pipelines_tab=triggers`,
   `PipelinesLive.TriggersTab`) and the trigger editor in the Workbench
   (`Workbench.TriggerItem`): the list with its state, the on/off switch and
-  a refused enable, Run now without the licence, delete, New and Edit
+  a refused enable, Run now while triggers are switched off, delete, New and Edit
   opening the editor, and creating and editing a trigger there; and the
   flow's Triggers sheet (`PipelinesLive.FlowTriggers`).
   """
@@ -16,7 +16,6 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabTest do
 
   require Ash.Query
 
-  alias Alternera.Licensing
   alias Alternera.Pipelines.Trigger
   alias Alternera.Pipelines.Triggers
   alias Alternera.Pipelines.TriggerState
@@ -49,11 +48,6 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabTest do
      user: user,
      proxy_user: proxy_user,
      pipeline: pipeline}
-  end
-
-  defp put_features(overrides) do
-    features = Map.new(Licensing.configured_features())
-    Licensing.put_test_override(:features, Enum.into(overrides, features))
   end
 
   defp trigger!(ctx, attrs \\ %{}) do
@@ -135,14 +129,12 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabTest do
 
   describe "the tab" do
     test "is a tab of the Pipelines page, with its help link and an empty state", ctx do
-      put_features(pipeline_triggers: true)
       {:ok, view, _html} = live(ctx.conn, @tab_path)
 
       assert has_element?(view, "#pipelines-triggers-tab a[data-help-topic=pipeline_triggers]")
       assert has_element?(view, "#pipelines-triggers-empty")
       assert has_element?(view, "#pipelines-triggers-empty-new-schedule", "New schedule")
       assert has_element?(view, "#pipelines-triggers-empty-new-source", "New source trigger")
-      refute has_element?(view, "#pipelines-triggers-unlicensed")
       refute has_element?(view, "#pipelines-filter-form")
     end
 
@@ -369,7 +361,6 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabTest do
     end
 
     test "a cron trigger's next run is in the user's time zone", ctx do
-      put_features(pipeline_triggers: true)
       # Tokyo keeps no summer time, so the hour holds all year.
       set_timezone(ctx.user, "Asia/Tokyo")
 
@@ -397,23 +388,10 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabTest do
 
       refute has_element?(view, "#pipelines-trigger-next-#{off.id}")
 
-      assert {:ok, [at]} = TriggersTab.next_runs(trigger, true, 1, now)
+      assert {:ok, [at]} = TriggersTab.next_runs(trigger, 1, now)
       assert DateTime.to_iso8601(at) == "2026-11-14T06:00:00Z"
-      assert {:ok, []} = TriggersTab.next_runs(trigger, false, 1, now)
-      assert {:ok, []} = TriggersTab.next_runs(off, true, 1, now)
-      assert {:ok, []} = TriggersTab.next_runs(trigger!(ctx, %{enabled: true}), true, 1, now)
-    end
-
-    test "no next run where triggers are unlicensed", ctx do
-      put_features(pipeline_triggers: false)
-
-      trigger =
-        trigger!(ctx, %{mode: :cron, cron: "0 6 * * *", timezone: "Etc/UTC", enabled: true})
-
-      {:ok, view, _html} = live(ctx.conn, @tab_path)
-
-      assert has_element?(view, "#pipelines-triggers-unlicensed")
-      refute has_element?(view, "#pipelines-trigger-next-#{trigger.id}")
+      assert {:ok, []} = TriggersTab.next_runs(off, 1, now)
+      assert {:ok, []} = TriggersTab.next_runs(trigger!(ctx, %{enabled: true}), 1, now)
     end
 
     test "switches a trigger on", ctx do
@@ -449,21 +427,18 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabTest do
       refute has_element?(view, "#pipelines-trigger-body-#{schedule.id}")
     end
 
-    test "Run now on an unlicensed install says why", ctx do
-      put_features(pipeline_triggers: false)
+    # The suite switches triggers off (`:pipeline_triggers_enabled`).
+    test "Run now where triggers are switched off says why", ctx do
       trigger = trigger!(ctx, %{enabled: true})
       raise_module_level(AlterneraWeb.PipelinesLive.TriggersTab, :none)
       {:ok, view, _html} = live(ctx.conn, @tab_path)
 
-      assert has_element?(view, "#pipelines-triggers-unlicensed")
-
       view |> element("#pipelines-trigger-run-#{trigger.id}") |> render_click()
-      assert has_element?(view, "#pipelines-triggers-error-text", "licensed")
+      assert has_element?(view, "#pipelines-triggers-error-text", "switched off")
     end
 
     test "the expanded row runs and edits the trigger as its menu does", ctx do
       set_feature_flag(:workbench_enabled, true)
-      put_features(pipeline_triggers: false)
       trigger = trigger!(ctx, %{enabled: true})
       raise_module_level(AlterneraWeb.PipelinesLive.TriggersTab, :none)
       {:ok, view, _html} = live(ctx.conn, @tab_path)
@@ -471,7 +446,7 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabTest do
       view |> element(row(trigger)) |> render_click()
 
       view |> element("#pipelines-trigger-details-run-#{trigger.id}") |> render_click()
-      assert has_element?(view, "#pipelines-triggers-error-text", "licensed")
+      assert has_element?(view, "#pipelines-triggers-error-text", "switched off")
 
       view |> element("#pipelines-trigger-details-edit-#{trigger.id}") |> render_click()
       edit_key = TriggerItem.key(ctx.tenant.id, trigger.id)
@@ -1026,7 +1001,6 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabTest do
 
   describe "the flow's Triggers sheet" do
     test "lists the pipeline's triggers, opens each, and adds one for it", ctx do
-      put_features(pipeline_triggers: true)
       trigger = trigger!(ctx, %{name: "orders-poll", enabled: true})
 
       {:ok, view, _html} = live(ctx.conn, ~p"/pipelines/#{ctx.pipeline.id}/flow")
@@ -1057,7 +1031,6 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabTest do
     end
 
     test "an enabled cron trigger shows its next run in the user's time zone", ctx do
-      put_features(pipeline_triggers: true)
       set_timezone(ctx.user, "Asia/Tokyo")
 
       trigger =
@@ -1069,19 +1042,12 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabTest do
     end
 
     test "its rows are held at a height, with Show more", ctx do
-      put_features(pipeline_triggers: true)
       trigger = trigger!(ctx, %{name: "nightly"})
       {:ok, view, _html} = live(ctx.conn, ~p"/pipelines/#{ctx.pipeline.id}/flow")
 
       rows = "#pipeline-flow-triggers-rows[phx-hook='FlowBoxClamp']"
       assert has_element?(view, "#{rows} #pipeline-flow-trigger-#{trigger.id}")
       assert has_element?(view, "#{rows} #pipeline-flow-triggers-rows-toggle", "Show more")
-    end
-
-    test "is not drawn where triggers are unlicensed and the pipeline has none", ctx do
-      put_features(pipeline_triggers: false)
-      {:ok, view, _html} = live(ctx.conn, ~p"/pipelines/#{ctx.pipeline.id}/flow")
-      refute has_element?(view, "#pipeline-flow-triggers")
     end
 
     test "Schedule opens a new schedule with the pipeline picked", ctx do

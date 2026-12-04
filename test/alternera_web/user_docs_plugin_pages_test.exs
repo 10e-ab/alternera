@@ -33,76 +33,6 @@ defmodule AlterneraWeb.UserDocsPluginPagesTest do
     def user_doc, do: AlterneraWeb.UserDocsPluginPagesTest.page()
   end
 
-  defmodule Gated do
-    use Alternera.Plugin,
-      id: "gated_doc",
-      name: "Gated",
-      description: "Gated.",
-      feature: :auth_profiles
-
-    def init(settings), do: {:ok, settings}
-    def editor, do: __MODULE__
-    def describe(_settings), do: "gated"
-    def call(_inputs, _opts, _context), do: {:ok, []}
-    def user_doc, do: AlterneraWeb.UserDocsPluginPagesTest.page()
-  end
-
-  defmodule GatedCrlf do
-    use Alternera.Plugin,
-      id: "gated_crlf_doc",
-      name: "Gated CRLF",
-      description: "Gated.",
-      feature: :auth_profiles
-
-    def init(settings), do: {:ok, settings}
-    def editor, do: __MODULE__
-    def describe(_settings), do: "gated"
-    def call(_inputs, _opts, _context), do: {:ok, []}
-
-    def user_doc,
-      do: String.replace(AlterneraWeb.UserDocsPluginPagesTest.page(), "\n", "\r\n")
-  end
-
-  defmodule GatedSpaced do
-    use Alternera.Plugin,
-      id: "gated_spaced_doc",
-      name: "Gated spaced",
-      description: "Gated.",
-      feature: :auth_profiles
-
-    def init(settings), do: {:ok, settings}
-    def editor, do: __MODULE__
-    def describe(_settings), do: "gated"
-    def call(_inputs, _opts, _context), do: {:ok, []}
-
-    def user_doc,
-      do:
-        String.replace(AlterneraWeb.UserDocsPluginPagesTest.page(), "---\n", "--- \n",
-          global: false
-        )
-  end
-
-  defmodule GatedOtherwise do
-    use Alternera.Plugin,
-      id: "gated_otherwise_doc",
-      name: "Gated otherwise",
-      description: "Gated.",
-      feature: :auth_profiles
-
-    def init(settings), do: {:ok, settings}
-    def editor, do: __MODULE__
-    def describe(_settings), do: "gated"
-    def call(_inputs, _opts, _context), do: {:ok, []}
-
-    def user_doc do
-      String.replace(
-        AlterneraWeb.UserDocsPluginPagesTest.page(),
-        "verified:",
-        "licensed: variables\nverified:"
-      )
-    end
-  end
-
   defmodule Misfiled do
     use Alternera.Plugin, id: "misfiled_doc", name: "Misfiled", description: "Misfiled."
     def init(settings), do: {:ok, settings}
@@ -130,7 +60,7 @@ defmodule AlterneraWeb.UserDocsPluginPagesTest do
       String.replace(
         AlterneraWeb.UserDocsPluginPagesTest.page(),
         "verified:",
-        "licensed: auth_profiles\nverified:"
+        "licensed: metrics\nverified:"
       )
     end
   end
@@ -162,28 +92,10 @@ defmodule AlterneraWeb.UserDocsPluginPagesTest do
     assert page.licensed == nil
   end
 
-  test "a plugin with a feature gates its page" do
-    assert PluginPages.page(Gated).licensed == :auth_profiles
-  end
-
-  test "a gated plugin's page with Windows line endings stays gated" do
-    assert PluginPages.page(GatedCrlf).licensed == :auth_profiles
-  end
-
-  test "a gated page the gate cannot be put on is refused" do
-    assert_raise ArgumentError, ~r/cannot name `licensed`/, fn ->
-      PluginPages.page(GatedSpaced)
-    end
-  end
-
-  test "a page that names its own gate is refused" do
+  test "a page that names a gate is refused: a plugin carries none" do
     assert_raise ArgumentError, ~r/cannot name `licensed`/, fn ->
       PluginPages.page(SelfGated)
     end
-  end
-
-  test "a gated plugin's feature outranks a gate its page names" do
-    assert PluginPages.page(GatedOtherwise).licensed == :auth_profiles
   end
 
   test "a word licensed in the page's text is not a gate" do

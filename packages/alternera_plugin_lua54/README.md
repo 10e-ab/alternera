@@ -21,3 +21,12 @@ with `:experimental_plugins` set.
 its own API list with no proxy around (`mix test`). How close it is to
 Script is measured in the proxy's
 `test/alternera/plugins/lua54_conformance_test.exs`.
+
+## Licence
+
+Licensed under the Apache License, Version 2.0 (`LICENSE`, `NOTICE`).
+Alternera itself, the proxy this package plugs into, is under the Elastic
+License 2.0.
+
+The third-party software it bundles (Lua 5.4, wasi-libc and musl) is
+listed with its licences in `priv/THIRD_PARTY_NOTICES.txt`.

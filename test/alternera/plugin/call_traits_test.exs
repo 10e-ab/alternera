@@ -125,6 +125,32 @@ defmodule Alternera.Plugin.CallTraitsTest do
       end
     end
 
+    test "an option the macro does not know is refused at compile time" do
+      assert_raise ArgumentError, ~r/unknown option\(s\) stopable:/, fn ->
+        compile("""
+        defmodule Alternera.Plugin.CallTraitsTest.Misspelt do
+          use Alternera.Plugin, sdk: 1, id: "ms", name: "ms", description: "ms",
+            stopable: true
+          def init(s), do: {:ok, s}
+          def call(_i, _o, _c), do: {:ok, []}
+        end
+        """)
+      end
+    end
+
+    test "feature: is refused with why it went" do
+      assert_raise ArgumentError, ~r/feature: is gone: a plugin carries no licence check/, fn ->
+        compile("""
+        defmodule Alternera.Plugin.CallTraitsTest.Gated do
+          use Alternera.Plugin, sdk: 1, id: "gt", name: "gt", description: "gt",
+            stoppable: true, feature: :metrics
+          def init(s), do: {:ok, s}
+          def call(_i, _o, _c), do: {:ok, []}
+        end
+        """)
+      end
+    end
+
     test "a plugin without call/3 is refused at compile time" do
       assert_raise CompileError, ~r/defines no call\/3/, fn ->
         compile("""

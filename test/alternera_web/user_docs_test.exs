@@ -233,8 +233,8 @@ defmodule AlterneraWeb.UserDocsTest do
         build(dir, "gated", "body", licensed: "nope")
       end
 
-      page = build(dir, "gated-ok", "body", licensed: "reverse_proxy")
-      assert page.licensed == :reverse_proxy
+      page = build(dir, "gated-ok", "body", licensed: "resources")
+      assert page.licensed == :resources
     end
 
     test "a `[pro]` heading marker becomes a badge and leaves the id and toc text clean",
@@ -400,7 +400,7 @@ defmodule AlterneraWeb.UserDocsTest do
     end
 
     test "a page gated as a whole is not part of the Free edition", %{tmp_dir: dir} do
-      page = build(dir, "whole", @gated, licensed: "reverse_proxy")
+      page = build(dir, "whole", @gated, licensed: "resources")
       assert page.free_html == nil
       refute Page.visible?(page, :free)
       assert Page.visible?(page, :pro)

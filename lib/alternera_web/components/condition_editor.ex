@@ -198,8 +198,8 @@ defmodule AlterneraWeb.Components.ConditionEditor do
   @spec match_types(keyword()) :: [{String.t(), String.t()}]
   def match_types(opts \\ []) do
     header_type = Keyword.get(opts, :header_type, "headers")
-    caller_group? = Keyword.get(opts, :caller_group, true) and caller_offered?()
-    caller_scope? = Keyword.get(opts, :caller_scope, true) and caller_offered?()
+    caller_group? = Keyword.get(opts, :caller_group, true)
+    caller_scope? = Keyword.get(opts, :caller_scope, true)
 
     (@match_types ++ @body_types)
     |> Enum.reject(fn {_label, type} ->
@@ -211,14 +211,6 @@ defmodule AlterneraWeb.Components.ConditionEditor do
       type -> type
     end)
   end
-
-  # A caller's groups are read where pipelines run (`Proxy.CallerGroups`),
-  # and only under the `client_auth` licence, which is also what signs in a
-  # caller whose token carries scopes; without it the conditions could
-  # never hold, so they are not offered. A stored one still renders.
-  defp caller_offered?, do: Alternera.Licensing.feature_enabled?(:client_auth)
-
-  @caller_types ~w(caller_group caller_scope)
 
   @doc """
   The types a branch or catch offers on `side` (`"request"`, `"answer"`,
@@ -232,9 +224,7 @@ defmodule AlterneraWeb.Components.ConditionEditor do
   def node_types(side) do
     known = Matcher.node_condition_types()
 
-    Enum.reject(@match_types, fn {_label, type} ->
-      type in @caller_types and not caller_offered?()
-    end) ++
+    @match_types ++
       Enum.filter(@node_types, fn {_label, type} ->
         type in known and not (type in @response_types and side in ["request", "answer"])
       end)

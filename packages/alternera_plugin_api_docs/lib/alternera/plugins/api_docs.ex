@@ -39,8 +39,7 @@ defmodule Alternera.Plugins.ApiDocs do
     guide: "../../../docs/guide.md",
     name: "Serve API docs",
     description:
-      "Answers the request with a page that shows API definitions from the APIs tab as browsable docs, with their examples: one definition by the request's path, or all of them with a picker. Put it in a pipeline at a path such as /docs. Before only.",
-    feature: nil
+      "Answers the request with a page that shows API definitions from the APIs tab as browsable docs, with their examples: one definition by the request's path, or all of them with a picker. Put it in a pipeline at a path such as /docs. Before only."
 
   require Logger
 

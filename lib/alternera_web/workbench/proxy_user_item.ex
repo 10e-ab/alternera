@@ -235,7 +235,6 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
   # Everything the editor shows, read as `current_user` in `tenant_id`.
   defp new_state(tenant_id, user, current_user) do
     licences = %{
-      client_auth: Alternera.Licensing.feature_enabled?(:client_auth),
       secure_relay: Alternera.Licensing.feature_enabled?(:secure_relay),
       secure_ingress: Alternera.Licensing.feature_enabled?(:secure_ingress),
       compiled_versions: Alternera.Licensing.feature_enabled?(:compiled_proxy_users)
@@ -263,16 +262,8 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
       licences: licences,
       can_grant_pipelines: ProxyUserForm.can_grant_pipelines?(current_user, tenant_id),
       certificates: certificates,
-      reverse_sites:
-        if(licences.client_auth,
-          do: ProxyUserForm.load_reverse_sites(tenant_id, current_user),
-          else: []
-        ),
-      usage_plans:
-        if(licences.client_auth,
-          do: ProxyUserForm.load_usage_plans(tenant_id, current_user),
-          else: []
-        ),
+      reverse_sites: ProxyUserForm.load_reverse_sites(tenant_id, current_user),
+      usage_plans: ProxyUserForm.load_usage_plans(tenant_id, current_user),
       versions: ProxyUserForm.version_data(tenant_id),
       new_api_key: nil,
       api_key_form: %{"name" => "", "expires_on" => ""},
@@ -494,20 +485,20 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
     %{state: %{user: user, tenant_id: tenant_id} = state, current_user: current_user} =
       socket.assigns
 
-    with :ok <- licensed(:client_auth, "Creating API keys"),
-         {:ok, new_key} <- ProxyUserForm.create_api_key(user.id, tenant_id, current_user, params) do
-      ProxyUserForm.broadcast_changed(tenant_id)
+    case ProxyUserForm.create_api_key(user.id, tenant_id, current_user, params) do
+      {:ok, new_key} ->
+        ProxyUserForm.broadcast_changed(tenant_id)
 
-      state = %{
-        state
-        | new_api_key: new_key,
-          api_key_form: %{"name" => "", "expires_on" => ""},
-          api_key_error: nil,
-          api_keys: ProxyUserForm.load_api_keys(user.id, tenant_id, current_user)
-      }
+        state = %{
+          state
+          | new_api_key: new_key,
+            api_key_form: %{"name" => "", "expires_on" => ""},
+            api_key_error: nil,
+            api_keys: ProxyUserForm.load_api_keys(user.id, tenant_id, current_user)
+        }
 
-      push_state(socket, state, [{:notify, :success, "API key created"}])
-    else
+        push_state(socket, state, [{:notify, :success, "API key created"}])
+
       {:error, message} ->
         push_state(socket, %{state | api_key_form: params, api_key_error: message})
     end
@@ -565,29 +556,22 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
     %{state: %{user: user, tenant_id: tenant_id} = state, current_user: current_user} =
       socket.assigns
 
-    with :ok <- licensed(:client_auth, "Adding token subjects"),
-         :ok <-
-           ProxyUserForm.create_jwt_subject(
-             user.id,
-             tenant_id,
-             current_user,
-             state.issuers,
-             params
-           ) do
-      ProxyUserForm.broadcast_changed(tenant_id)
+    case ProxyUserForm.create_jwt_subject(user.id, tenant_id, current_user, state.issuers, params) do
+      :ok ->
+        ProxyUserForm.broadcast_changed(tenant_id)
 
-      state = %{
-        state
-        | jwt_subject_form: %{
-            "trusted_issuer_id" => params["trusted_issuer_id"] || "",
-            "subject" => ""
-          },
-          jwt_subject_error: nil,
-          jwt_subjects: ProxyUserForm.load_jwt_subjects(user.id, tenant_id, current_user)
-      }
+        state = %{
+          state
+          | jwt_subject_form: %{
+              "trusted_issuer_id" => params["trusted_issuer_id"] || "",
+              "subject" => ""
+            },
+            jwt_subject_error: nil,
+            jwt_subjects: ProxyUserForm.load_jwt_subjects(user.id, tenant_id, current_user)
+        }
 
-      push_state(socket, state, [{:notify, :success, "Token subject added"}])
-    else
+        push_state(socket, state, [{:notify, :success, "Token subject added"}])
+
       {:error, message} ->
         push_state(socket, %{state | jwt_subject_form: params, jwt_subject_error: message})
     end
@@ -746,15 +730,6 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
     )
 
     {:noreply, socket}
-  end
-
-  defp licensed(feature, what) do
-    if Alternera.Licensing.feature_enabled?(feature) do
-      :ok
-    else
-      Logger.warning("#{@log} #{what} refused: #{inspect(feature)} is not licensed")
-      {:error, "#{what} is not covered by the current licence"}
-    end
   end
 
   # The tab's next state, and what the Workbench does with it.
@@ -1001,12 +976,7 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
 
         <div class="min-w-0 divide-y divide-gray-200 dark:divide-gray-700">
           <.sign_in_section state={@state} methods={@methods} prefix={@dom_prefix} myself={@myself} />
-          <.access_section
-            :if={@state.licences.client_auth}
-            state={@state}
-            prefix={@dom_prefix}
-            myself={@myself}
-          />
+          <.access_section state={@state} prefix={@dom_prefix} myself={@myself} />
           <.permissions_section state={@state} prefix={@dom_prefix} myself={@myself} />
           <.overrides_section
             :if={overrides?(@state)}
@@ -1047,7 +1017,6 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
   # The sections the editor shows, for the list beside them.
   defp sections(state) do
     Enum.filter(@sections, fn
-      {"access", _label} -> state.licences.client_auth
       {"overrides", _label} -> overrides?(state)
       {id, _label} when id in ["usage", "delete"] -> state.user != nil
       _section -> true
@@ -1137,10 +1106,7 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
 
   defp sign_in_section(assigns) do
     rows =
-      for {key, method, label, _where} <- ProxyUserForm.method_rows(),
-          assigns.state.licences.client_auth or method not in [:api_key, :jwt] or
-            has_credentials?(assigns.state, method),
-          do: {key, method, label}
+      for {key, method, label, _where} <- ProxyUserForm.method_rows(), do: {key, method, label}
 
     assigns = assign(assigns, :rows, rows)
 
@@ -1196,7 +1162,6 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
             id={@prefix <> key}
             name={"user[#{key}]"}
             checked={@state.form[key] == "true"}
-            read_only={method in [:api_key, :jwt] and not @state.licences.client_auth}
           >
             <span class="text-sm font-medium text-gray-900 dark:text-white">{label}</span>
           </.enabled_switch>
@@ -1384,7 +1349,6 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
         </li>
       </ul>
       <form
-        :if={@state.licences.client_auth}
         id={@prefix <> "create-api-key"}
         phx-submit="create_api_key"
         phx-change="api_key_form"
@@ -1465,7 +1429,6 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
         </li>
       </ul>
       <%= cond do %>
-        <% not @state.licences.client_auth -> %>
         <% @state.issuers == [] -> %>
           <p id={@prefix <> "no-issuers"} class="text-xs text-gray-500 dark:text-gray-300">
             This tenant trusts no issuer yet. Add one under Trusted issuers on the Reverse Sites tab.
@@ -2051,7 +2014,6 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
         </div>
       </div>
       <form
-        :if={@state.licences.client_auth}
         id={@prefix <> "usage-plan-form"}
         phx-change="change"
         phx-submit="save"

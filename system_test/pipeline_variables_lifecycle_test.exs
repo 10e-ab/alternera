@@ -29,9 +29,6 @@ defmodule Alternera.SystemTest.PipelineVariablesLifecycleTest do
     7. An exchange variable set on receive is read on send; a variable name
        outside the pattern is refused at save.
 
-  Licensing of new references (046 FR-014, V-21) needs a licence toggle on
-  the target and stays covered by `validate_tenant_vars_test.exs`.
-
   Run with: ./system_test/run_system_test.sh system_test/pipeline_variables_lifecycle_test.exs
   """
 

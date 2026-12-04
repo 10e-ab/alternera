@@ -193,6 +193,14 @@ locally built binary (`priv/native/*/`) and every cargo `target/` under
 the package leaves the proxy's repository; the stage then gives way to
 fetching.
 
+The crates compiled into the binary are listed with their licence texts
+in `priv/THIRD_PARTY_NOTICES.txt`, which the release carries beside it.
+`scripts/rust_third_party_notices.py` writes that file from the crate's
+`Cargo.lock` (normal dependencies only, each distinct licence text once)
+and the example modules' `priv/examples/THIRD_PARTY_NOTICES.txt` from
+theirs; rerun it after a lock change. CI's `wasm-host` job runs it with
+`--check`, which fails on a stale file.
+
 The engine: Cranelift at speed, epoch interruption, exceptions on (Lua
 5.4's guest needs them), `memory64` off, copy-on-write memory images and
 the pooling allocator, sized from the program's arguments (the same for

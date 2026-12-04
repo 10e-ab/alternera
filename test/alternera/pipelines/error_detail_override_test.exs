@@ -7,19 +7,15 @@ defmodule Alternera.Pipelines.ErrorDetailOverrideTest do
   called pipeline, and in the `error.answer` a handler reads. Unset, the
   tenant's level applies as before.
   """
-  # async: false — the level is a tenant setting in the global cache, and
-  # the licence override is global.
+  # async: false — the level is a tenant setting in the global cache.
   use Alternera.DataCase, async: false
 
   import Alternera.TestHelpers
 
-  alias Alternera.Licensing
   alias Alternera.Pipelines.Runner
   alias Alternera.Pipelines.Runner.Error
 
   setup do
-    Licensing.put_test_override(:features, %{configuration_plugin: true})
-    on_exit(fn -> Licensing.delete_test_override(:features) end)
     {:ok, tenant: create_tenant()}
   end
 

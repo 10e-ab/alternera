@@ -104,32 +104,32 @@ topic of the pipeline guide, and recipes of its own, whole pipelines with
 tests that the assistant finds beside the shipped ones and the Assistant
 group's [Recipes](assistant.md#recipes) page lists with the plugin's id.
 
-| Plugin        | Plugin id       | What it does                                                    | Gate                   |
-|---------------|-----------------|-----------------------------------------------------------------|------------------------|
-| Rewrite       | `rewrite`       | Changes the head of the request before it is forwarded, or of the response before it is returned ([below](#the-rewrite-and-transform-plugins)) | none |
-| Transform     | `transform`     | Changes the body of the request or of the response ([below](#the-rewrite-and-transform-plugins)) | none |
-| Set           | `set`           | [Sets](plugin-set.md) a header, parameter, body, variable or the status | none |
-| Script        | `script`        | Runs a [Lua script](plugin-script.md) on the exchange | none |
-| Configuration | `configuration` | Replaces tenant settings, or adds to them, and sets other plugins' settings, for the requests the pipeline matches ([below](#the-configuration-plugin)) | none; its proxy settings `configuration_plugin` |
-| Request       | `request`       | [Calls](plugin-request.md) an HTTP or HTTPS service through the forward side | none |
-| Respond       | `respond`       | [Answers](plugin-respond.md) the request with a status, headers and body of its own | none |
-| Fail          | `fail`          | [Stops](plugin-fail.md) its side with an error of the type and message you give | none |
-| Validate JSON | `validate`      | [Checks](plugin-validate.md) a JSON body against a JSON Schema | none |
-| Authorize     | `authorize`     | Sends the request with an [auth profile's](plugin-authorize.md) token | `auth_profiles` |
-| Assert caller | `assert_caller` | [Tells the upstream](plugin-assert_caller.md) who the signed-in caller is, in a token the tenant signs | `client_auth` |
-| Call pipeline | `call`          | [Runs another pipeline](plugin-call.md) on the exchange, with inputs, and gives its result | none |
-| For each      | `for_each`      | [Runs a pipeline](plugin-for_each.md) once for every element of a JSON array | none |
-| Async         | `async`         | [Starts another pipeline or steps of its own](plugin-async.md) in a request of its own and goes on without waiting for it | none |
-| Return        | `return`        | [Ends](plugin-return.md) a called pipeline with the result its Call step gets | none |
-| Throttle      | `throttle`      | Throttles the rest of the exchange from its place in Before, until its Close in After ([Throttle](plugin-throttle.md)) | none |
-| Circuit breaker | `circuit_breaker` | Guards the rest of the exchange with a circuit breaker, from its place in Before until its Close in After ([Circuit breaker](plugin-circuit_breaker.md)) | none |
-| Response cache | `response_cache` | [Caches](plugin-response_cache.md) the response of the rest of the exchange from its place in Before; its Close in After keeps it | none |
-| Close         | `close`         | Ends what a Throttle, Circuit breaker or Response cache step opened; added and removed with it ([the step and its Close](plugin-throttle.md#the-step-and-its-close)) | none |
-| Store         | `store`         | Does one [operation](plugin-store.md) on a key of a store | none |
-| Anypoint MQ   | `anypoint_mq`   | [Publishes](plugin-anypoint_mq.md) a message to an Anypoint MQ queue or exchange, or consumes, acknowledges or releases messages | none; its broker token needs `auth_profiles` |
-| Amazon SQS    | `sqs`           | [Sends](plugin-sqs.md) a message to an Amazon SQS queue, or receives, deletes or releases messages | none |
-| Continue      | `continue`      | An Implementation: the next matched pipeline runs, then the upstream; After runs on what comes back | none |
-| Upstream      | `upstream`      | An Implementation that calls the site's upstream now, skipping inner pipelines | none |
+| Plugin        | Plugin id       | What it does                                                    |
+|---------------|-----------------|-----------------------------------------------------------------|
+| Rewrite       | `rewrite`       | Changes the head of the request before it is forwarded, or of the response before it is returned ([below](#the-rewrite-and-transform-plugins)) |
+| Transform     | `transform`     | Changes the body of the request or of the response ([below](#the-rewrite-and-transform-plugins)) |
+| Set           | `set`           | [Sets](plugin-set.md) a header, parameter, body, variable or the status |
+| Script        | `script`        | Runs a [Lua script](plugin-script.md) on the exchange |
+| Configuration | `configuration` | Replaces tenant settings, or adds to them, and sets other plugins' settings, for the requests the pipeline matches ([below](#the-configuration-plugin)) |
+| Request       | `request`       | [Calls](plugin-request.md) an HTTP or HTTPS service through the forward side |
+| Respond       | `respond`       | [Answers](plugin-respond.md) the request with a status, headers and body of its own |
+| Fail          | `fail`          | [Stops](plugin-fail.md) its side with an error of the type and message you give |
+| Validate JSON | `validate`      | [Checks](plugin-validate.md) a JSON body against a JSON Schema |
+| Authorize     | `authorize`     | Sends the request with an [auth profile's](plugin-authorize.md) token |
+| Assert caller | `assert_caller` | [Tells the upstream](plugin-assert_caller.md) who the signed-in caller is, in a token the tenant signs |
+| Call pipeline | `call`          | [Runs another pipeline](plugin-call.md) on the exchange, with inputs, and gives its result |
+| For each      | `for_each`      | [Runs a pipeline](plugin-for_each.md) once for every element of a JSON array |
+| Async         | `async`         | [Starts another pipeline or steps of its own](plugin-async.md) in a request of its own and goes on without waiting for it |
+| Return        | `return`        | [Ends](plugin-return.md) a called pipeline with the result its Call step gets |
+| Throttle      | `throttle`      | Throttles the rest of the exchange from its place in Before, until its Close in After ([Throttle](plugin-throttle.md)) |
+| Circuit breaker | `circuit_breaker` | Guards the rest of the exchange with a circuit breaker, from its place in Before until its Close in After ([Circuit breaker](plugin-circuit_breaker.md)) |
+| Response cache | `response_cache` | [Caches](plugin-response_cache.md) the response of the rest of the exchange from its place in Before; its Close in After keeps it |
+| Close         | `close`         | Ends what a Throttle, Circuit breaker or Response cache step opened; added and removed with it ([the step and its Close](plugin-throttle.md#the-step-and-its-close)) |
+| Store         | `store`         | Does one [operation](plugin-store.md) on a key of a store |
+| Anypoint MQ   | `anypoint_mq`   | [Publishes](plugin-anypoint_mq.md) a message to an Anypoint MQ queue or exchange, or consumes, acknowledges or releases messages |
+| Amazon SQS    | `sqs`           | [Sends](plugin-sqs.md) a message to an Amazon SQS queue, or receives, deletes or releases messages |
+| Continue      | `continue`      | An Implementation: the next matched pipeline runs, then the upstream; After runs on what comes back |
+| Upstream      | `upstream`      | An Implementation that calls the site's upstream now, skipping inner pipelines |
 
 A plugin checks its settings on every save, in the editor, over the
 JSON:API, through the MCP tools and on import; a step it refuses is
@@ -190,7 +190,7 @@ over several lines if you like, with no other control characters
 share one. It shows in the editor, the preview and the pipelines list,
 travels with an export, and is not recorded on executions. Changing a
 step's id or description does not change the step: a step whose plugin
-is not licensed can still be given another of either.
+is not installed can still be given another of either.
 
 ### Disabling a step
 
@@ -204,8 +204,8 @@ checked on save, so it can be switched back on as it is. `enabled` is
 `true` or `false` ("before step rewrite-1: enabled must be true or
 false" otherwise); a disabled step is stored with `enabled: false`, an
 enabled one without the key. Like the id and description, switching a
-step does not change it: a step whose plugin is not licensed or not
-installed can be disabled or enabled. A choice or a try can be disabled
+step does not change it: a step whose plugin is not installed can be
+disabled or enabled. A choice or a try can be disabled
 the same way: nothing in it runs. A disabled Continue or Upstream is no
 pivot: the Implementation then counts as own steps and, with nothing
 else in it, makes no response.
@@ -1262,7 +1262,7 @@ other pipelines, each saying where. Two steps with one name share one
 throttle or breaker, so picking a name joins it and a new name starts
 its own.
 
-### Tenant variables and secrets [pro]
+### Tenant variables and secrets
 
 A step can use the tenant's own
 [variables](variables-and-auth-profiles.md), stored once on the tenant's
@@ -1374,12 +1374,6 @@ only in the recorded text the replay sends goes out as that text, as a
 client's would; so does every reference in a replay direct to the
 upstream.
 
-Saving a pipeline with a new reference needs the variables licence
-feature; a pipeline saved earlier keeps its references and resolves them
-after a licence lapses, and can still be edited and saved around them.
-An import on an installation not licensed for variables leaves out every
-step that references one, with a warning.
-
 ## Conditions
 
 Every pipeline has a **Host** and any number of match conditions; all
@@ -1410,9 +1404,8 @@ rewritten (a wildcard pattern, a regular expression matching several
 hosts) was disabled, with a notification naming it; give it a host the
 field takes before you enable it again.
 
-The [editor](app:/pipelines/new/flow) offers twelve condition types under
-**Add condition...**, and two more, **Caller Group** and **Caller
-Scope**, where licensing covers client authentication:
+The [editor](app:/pipelines/new/flow) offers fourteen condition types under
+**Add condition...**:
 
 | Condition        | What it compares                                                     |
 |------------------|----------------------------------------------------------------------|
@@ -1425,7 +1418,7 @@ Scope**, where licensing covers client authentication:
 | Port             | The request port                                                     |
 | Client IP        | The client address with **Equals**, **Starts with**, **Contains**, **Regex**, **Wildcard** (`10.0.*`) or **In List** (comma-separated, each entry an exact address) |
 | Proxy User       | The [proxy user](members-and-proxy-users.md#proxy-users) the request authenticated as, picked from a list. A request that authenticated as none (reverse proxy traffic, a replay) never matches. The pipelines list names the user by id |
-| Caller Group     | A [group](members-and-proxy-users.md#groups) of the proxy user the request authenticated as, typed in the form groups take (`partners`). A request that authenticated as none never matches, and without the licence no request does, whatever groups are stored; negated, such a request always matches. A group taken from a user applies to its next request |
+| Caller Group     | A [group](members-and-proxy-users.md#groups) of the proxy user the request authenticated as, typed in the form groups take (`partners`). A request that authenticated as none never matches; negated, such a request always matches. A group taken from a user applies to its next request |
 | Caller Scope     | A scope of the token the request [signed in with](reverse-proxy.md#asking-callers-to-sign-in) at a reverse site, exactly, case included (`orders:write`). A request that signed in with an API key or a client certificate carries no scopes and never matches, nor does an anonymous one; negated, such a request always matches |
 | Request Body     | The request body with **Contains**, **Equals (exact match)** or **Regex** (see [Body conditions](#body-conditions)) |
 | Request Body JSON | A JSON path into the body, e.g. `$.order.kind`, and an expected value; no value tests that the path exists |
@@ -1550,13 +1543,12 @@ Pipelines that stood in for private ones before the switch existed, with
 a host ending in `.callee.invalid` or the host `[private]`, were made
 private with **Any host**; give each the host to group it under.
 
-### Who may run a pipeline [pro]
+### Who may run a pipeline
 
 Conditions decide which pipeline a request gets; they cannot keep a
 caller out. A request that misses a pipeline's **Caller Group** or
 **Caller Scope** condition goes on to the next pipeline that matches, so a catch-all lower down
-would answer it. A pipeline's **Access** settings, where licensing covers
-client authentication, refuse instead:
+would answer it. A pipeline's **Access** settings refuse instead:
 
 - **Groups**: callers in one of these groups may run the pipeline: a
   [proxy user](members-and-proxy-users.md) in the group, or a token
@@ -1579,10 +1571,7 @@ and through the forward proxy as a proxy user. The pipeline's execution
 records the error.
 
 A pipeline that another pipeline calls with a [Call step](plugin-call.md)
-is not checked: the pipeline that calls it was. A pipeline keeps its
-access settings if the licence lapses, and they keep applying: callers
-then belong to no group, so a pipeline open to groups only refuses
-everyone until its access is cleared, which needs no licence. In the
+is not checked: the pipeline that calls it was. In the
 Text layout, an export and over MCP they are `access_groups`,
 `access_proxy_users` and `access_scopes`. An export names the proxy
 users too, so an import into another environment lets in that
@@ -2331,14 +2320,7 @@ forwarder and never changes the request. Its
 [**plugin settings**](#plugin-settings) give other plugins' steps values
 they leave empty.
 
-The step is in every edition; its proxy settings need the
-`configuration_plugin` licence feature. Without it the editor shows them
-read-only under a note, a value a stored step holds is kept but not
-applied, and a save that adds or changes one is refused ("timeout_ms
-needs the configuration_plugin licence feature"); the plugin settings
-stay editable and apply.
-
-### Proxy settings [pro]
+### Proxy settings
 
 | Field                     | Setting key           | Values |
 |---------------------------|-----------------------|--------|
@@ -2982,7 +2964,7 @@ the step id and the plugin in step order, such as **rewrite-1 ·
 Rewrite**; hovering it shows the plugin's one-line summary of the
 step's settings ("1 request transformation", "retry_policy safe,
 timeout_ms 30000") and the step's description. A step that is not
-applied is grey and says why: disabled, not licensed or not installed.
+applied is grey and says why: disabled or not installed.
 Every column header sorts; the default order is priority ascending.
 
 While **Allow body transformations** is off for the tenant, a pipeline
@@ -3461,17 +3443,12 @@ adds one.
 
 ### Steps whose plugin is not available
 
-A stored step whose plugin is gated and not licensed shows the plugin's
-one-line description and a note that it is not applied. It is kept as
-it is on save, can be moved or removed, and cannot be edited; a new or
-changed step of such a plugin is refused, naming the plugin and its
-licence feature. A plugin may also gate some of its settings
-alone, as Configuration does its
-[proxy settings](#the-configuration-plugin): those are shown read-only,
-a stored value is kept but not applied, and a save that adds or changes
-one is refused. A step naming a plugin
-that is not installed says so and must be removed before the pipeline
-can be saved.
+A step naming a plugin that is not installed says so and must be
+removed before the pipeline can be saved. Every installed plugin can be
+added whatever the installation's licensing: a step that needs
+something licensing withholds fails when it runs, as a
+[Resource lookup](plugin-resource_lookup.md) step does with
+`resource_error` when resources are not covered.
 
 ### Stored entries a step no longer takes
 
@@ -4808,7 +4785,6 @@ not recorded.
 | Outcome       | Meaning |
 |---------------|---------|
 | `applied`     | The plugin ran. Below it, what it changed: each header, query parameter, part of the URL, variable or body it set, added or removed, with the value before and after (masked as the exchange's are); and what it recorded, such as a Configuration step's **overrides** |
-| `unlicensed`  | The plugin's gate is not licensed; the step did not run |
 | `unavailable` | The plugin is not installed, or the stored settings could not be prepared; the error is shown |
 | `failed`      | The step failed; its error type and message are shown. Under **on failure: go on** the exchange carried on without it, otherwise [the error was handled or the exchange failed closed](#when-a-step-fails) |
 | `branched`    | A choice; the branch it took (its number and its description or id, `otherwise`, or none) |

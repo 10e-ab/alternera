@@ -13,8 +13,7 @@ defmodule Alternera.Pipelines.Trigger do
   lease, the counters, the last runs) is its `Pipelines.TriggerState`, so
   that a run never writes the row a release, an export or a compare reads.
 
-  Writing one takes `tenant_admin`, as a pipeline does. Setting a trigger
-  is free; it runs only where `pipeline_triggers` is licensed.
+  Writing one takes `tenant_admin`, as a pipeline does.
   """
 
   use Ash.Resource,

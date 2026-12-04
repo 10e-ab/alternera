@@ -11,8 +11,7 @@ defmodule Alternera.Integration.ReverseProxyGatingTest do
 
   Site- and tenant-level toggles are Ash writes: the SiteCache contract says
   hooks give local-node coherence before the write returns, so no manual
-  cache refresh is used for them. The license flip is config-only (no Ash
-  write), so it is followed by an explicit `refresh_site_cache/0`.
+  cache refresh is used for them.
 
   TDD: setup fails on the missing Ash actions until the data layer and
   runtime land — the expected failing state.
@@ -109,26 +108,6 @@ defmodule Alternera.Integration.ReverseProxyGatingTest do
       assert reloaded.upstream_port == ctx.upstream.port
 
       Ash.update!(tenant, %{disabled: false}, action: :update, authorize?: false)
-      assert request_status(ctx.http_port, ctx.host) == 200
-    end
-  end
-
-  describe "license gate" do
-    test "license lapse via :features override behaves like a non-existent hostname; restore resumes without restart",
-         ctx do
-      assert request_status(ctx.http_port, ctx.host) == 200
-
-      put_reverse_proxy_feature(false)
-      refresh_site_cache()
-      assert request_status(ctx.http_port, ctx.host) == 421
-
-      # Config remains stored across the lapse.
-      reloaded = reload_reverse_site!(ctx.site)
-      assert reloaded.enabled == true
-      assert reloaded.upstream_port == ctx.upstream.port
-
-      put_reverse_proxy_feature(true)
-      refresh_site_cache()
       assert request_status(ctx.http_port, ctx.host) == 200
     end
   end

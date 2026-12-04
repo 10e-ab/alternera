@@ -4,7 +4,6 @@ section: Traffic control
 order: 13
 summary: Named values substituted into tests at run time, and stored credentials attached by host to replayed requests and to pipeline calls and traffic.
 verified: "0.1.0"
-licensed: variables
 ---
 
 Variables are named values that tests and pipelines read at run time;
@@ -17,11 +16,7 @@ tenant admins and for super admins with the `super_admin_bypass` gate
 ([the tenant page](tenant-settings.md#the-tenant-page)). The
 [**Variables**](app:/tenants/{tenant}?tenants_tab=variables) and
 [**Authorization**](app:/tenants/{tenant}?tenants_tab=authorization)
-pages appear only when the `variables` and `auth_profiles` features are
-licensed. With `auth_profiles` off no token is attached. Stored
-variables keep being substituted, since the runtime reads them as the
-system. After a licence lapse the pages are gone, but the rows are kept
-and come back with the licence.
+pages are in the tenant page's Testing group.
 
 ## Variables
 
@@ -64,8 +59,7 @@ tenant, up to 100 characters), an optional **Description** and a
 environment will be deleted." and means it. Environments are listed by
 name, ten per page. The API's `is_active` flag on an environment has no
 effect and no control on the page. Tenant admins and test admins create,
-edit and delete environments; creating and editing need the feature
-licensed, deleting does not.
+edit and delete environments.
 
 ### Global and environment variables
 

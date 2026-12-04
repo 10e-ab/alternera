@@ -20,8 +20,8 @@ defmodule Alternera.Pipelines.Triggers.Coordinator do
   (`Runner.update/3`); one this node no longer runs is stopped
   (`Runner.stop/1`), which lets its runs in flight end. A trigger keeps
   its kind (`Trigger.kind/1`), so an update never turns a runner that
-  starts runs into one that reads a source, or back. Without the
-  licence, or with triggers switched off, every runner is stopped.
+  starts runs into one that reads a source, or back. With triggers
+  switched off, every runner is stopped.
   """
 
   use GenServer

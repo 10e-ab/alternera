@@ -1,9 +1,7 @@
 defmodule AlterneraWeb.TenantShow.ProxyUsersTabUsagePlanTest do
   @moduledoc """
   The Usage plan select of the create and edit proxy-user modals
-  (`ProxyUser.usage_plan_id`). Like Groups it needs the `:client_auth`
-  licence: without it the select is not rendered and a save leaves the
-  stored plan alone.
+  (`ProxyUser.usage_plan_id`).
 
   The tab loads its rows via Task + send_update, so row assertions poll with
   `assert_eventually/1`.
@@ -17,7 +15,6 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTabUsagePlanTest do
   require Ash.Query
 
   alias Alternera.Accounts.{ProxyUser, UsagePlan}
-  alias Alternera.Licensing
 
   setup %{conn: conn} do
     tenant = create_tenant()
@@ -34,9 +31,6 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTabUsagePlanTest do
 
     {:ok, conn: log_in_user(conn, admin), tenant: tenant, plan: plan}
   end
-
-  defp license_client_auth(on?),
-    do: Licensing.put_test_override(:features, %{client_auth: on?})
 
   defp open_tab(conn, tenant) do
     {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=proxy")
@@ -67,12 +61,7 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTabUsagePlanTest do
     |> render_submit()
   end
 
-  describe "licensed" do
-    setup do
-      license_client_auth(true)
-      :ok
-    end
-
+  describe "the select" do
     test "create stores the picked plan", %{conn: conn, tenant: tenant, plan: plan} do
       view = open_tab(conn, tenant)
       view |> element("#new-proxy-user") |> render_click()
@@ -117,29 +106,6 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTabUsagePlanTest do
       submit_edit(view, %{"usage_plan_id" => plan.id})
 
       assert reload_user(user, tenant).usage_plan_id == plan.id
-    end
-  end
-
-  describe "unlicensed" do
-    setup do
-      license_client_auth(false)
-      :ok
-    end
-
-    test "the select is not rendered and an edit keeps the stored plan", %{
-      conn: conn,
-      tenant: tenant,
-      plan: plan
-    } do
-      user = create_proxy_user(tenant, %{usage_plan_id: plan.id})
-      view = open_tab(conn, tenant)
-      open_edit_modal(view, user)
-
-      refute has_element?(view, "#edit_proxy_user_usage_plan")
-      submit_edit(view, %{"display_name" => "Renamed"})
-
-      assert %{display_name: "Renamed", usage_plan_id: plan_id} = reload_user(user, tenant)
-      assert plan_id == plan.id
     end
   end
 end

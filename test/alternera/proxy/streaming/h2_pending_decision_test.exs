@@ -41,7 +41,6 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
       id: "h2_pending_sleeper",
       name: "Sleeper",
       description: "Sleeps in the request phase.",
-      feature: nil,
       directional: true
 
     alias Alternera.Plugin.Location

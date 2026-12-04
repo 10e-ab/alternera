@@ -2,8 +2,7 @@ defmodule AlterneraWeb.TenantShow.VariablesTabForbiddenTest do
   @moduledoc """
   A refused variable save rendered the Ash error struct through `inspect` in
   the dialog. Rendered in an isolated host for a `log_viewer` member, so the
-  resource's role policy refuses the create. (An unlicensed feature never
-  gets this far: the tab is hidden then — see licensed_tabs_test.exs.)
+  resource's role policy refuses the create.
   """
 
   use AlterneraWeb.ConnCase, async: true
@@ -45,8 +44,6 @@ defmodule AlterneraWeb.TenantShow.VariablesTabForbiddenTest do
       })
 
     create_membership(viewer, tenant, "log_viewer")
-
-    Alternera.Licensing.put_test_override(:features, %{variables: true})
 
     {:ok, view, _html} =
       live_isolated(build_conn(), HostLive, session: %{"tenant" => tenant, "user" => viewer})

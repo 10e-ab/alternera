@@ -6,51 +6,16 @@ defmodule Alternera.Plugins.ConfigurationTest do
   """
   use ExUnit.Case, async: true
 
-  alias Alternera.Licensing
   alias Alternera.Plugin.CallAdapter
   alias Alternera.Plugin.Test, as: PluginTest
   alias Alternera.Plugins.Configuration
 
-  describe "licensing" do
-    # The plugin is in every edition; its proxy keys are licensed apart.
-    test "the plugin has no feature; each proxy key has Configuration's, plugins none" do
-      assert Configuration.__plugin__().feature == nil
-
-      for field <- Configuration.settings_schema() do
-        if field.key == "plugins",
-          do: refute(Map.has_key?(field, :feature)),
-          else: assert(field.feature == Configuration.Overrides.feature(), field.key)
-      end
-    end
-
-    test "call/3 passes on every override with the feature" do
-      Licensing.put_test_override(:features, %{configuration_plugin: true})
-
+  describe "call/3" do
+    test "call/3 passes on every override" do
       {:ok, opts} =
         Configuration.init(%{"timeout_ms" => 2000, "plugins" => %{"fail" => %{"status" => 418}}})
 
       assert {:ok, [], %{overrides: ^opts}, %{directives: ^opts}} =
-               Configuration.call(%{}, opts, %{})
-    end
-
-    test "call/3 passes on only plugin settings without the feature, naming what it left" do
-      Licensing.put_test_override(:features, %{configuration_plugin: false})
-
-      {:ok, opts} =
-        Configuration.init(%{
-          "timeout_ms" => 2000,
-          "retry_policy" => "safe",
-          "plugins" => %{"fail" => %{"status" => 418}}
-        })
-
-      kept = %{plugin_settings: %{"fail" => %{"status" => 418}}}
-
-      assert {:ok, [], %{overrides: ^kept, unlicensed: [:retry_policy, :timeout_ms]},
-              %{directives: ^kept}} = Configuration.call(%{}, opts, %{})
-
-      {:ok, opts} = Configuration.init(%{"timeout_ms" => 2000})
-
-      assert {:ok, [], %{overrides: %{}, unlicensed: [:timeout_ms]}, %{directives: %{}}} =
                Configuration.call(%{}, opts, %{})
     end
   end

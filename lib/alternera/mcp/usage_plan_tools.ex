@@ -3,11 +3,6 @@ defmodule Alternera.Mcp.UsagePlanTools do
   MCP tools for the tenant's usage plans (`Accounts.UsagePlan`): list,
   create, change and delete them. Assigning one is a field of the proxy
   user, trusted issuer and reverse site tools.
-
-  The tools run with `authorize?: false`, as the other admin tools do, so
-  the `client_auth` gate the resource's policies hold is checked here:
-  creating a plan needs the licence, and so does a change that loosens one
-  (`Policies.LoosensUsagePlan`). Tightening, renaming and deleting never do.
   """
 
   use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
@@ -16,9 +11,7 @@ defmodule Alternera.Mcp.UsagePlanTools do
 
   alias Alternera.Accounts.UsagePlan
   alias Alternera.ErrorMessage
-  alias Alternera.Licensing
   alias Alternera.Mcp.ErrorLog
-  alias Alternera.Policies.LoosensUsagePlan
   alias Alternera.Proxy.CallerLimits
 
   @limit_fields UsagePlan.limit_fields()
@@ -58,8 +51,7 @@ defmodule Alternera.Mcp.UsagePlanTools do
       Create a usage plan: a rate (rate_requests per rate_per_seconds, with
       rate_burst that may pass at once), a quota (quota_requests per
       quota_period, day or month in UTC), or both. Assign it to a proxy user,
-      a trusted issuer or a reverse site to limit callers. Requires the
-      client_auth licence.
+      a trusted issuer or a reverse site to limit callers.
       """
 
       argument :name, :string do
@@ -88,24 +80,19 @@ defmodule Alternera.Mcp.UsagePlanTools do
 
       run fn input, context ->
         with_context(context, "create_usage_plan", fn tenant_id, opts ->
-          if Licensing.feature_enabled?(:client_auth) do
-            attrs =
-              input.arguments
-              |> Map.take([:name, :description | @limit_fields])
-              |> Map.reject(fn {_k, v} -> is_nil(v) end)
-              |> Map.put(:tenant_id, tenant_id)
+          attrs =
+            input.arguments
+            |> Map.take([:name, :description | @limit_fields])
+            |> Map.reject(fn {_k, v} -> is_nil(v) end)
+            |> Map.put(:tenant_id, tenant_id)
 
-            case Ash.create(UsagePlan, attrs, opts) do
-              {:ok, plan} ->
-                {:ok, format(plan)}
+          case Ash.create(UsagePlan, attrs, opts) do
+            {:ok, plan} ->
+              {:ok, format(plan)}
 
-              {:error, error} ->
-                ErrorLog.log("create usage plan", error)
-                {:error, "Failed to create usage plan: #{ErrorMessage.detailed(error)}"}
-            end
-          else
-            Logger.warning("MCP create_usage_plan blocked: :client_auth not licensed")
-            {:error, "feature_not_licensed: usage plans require the client_auth licence"}
+            {:error, error} ->
+              ErrorLog.log("create usage plan", error)
+              {:error, "Failed to create usage plan: #{ErrorMessage.detailed(error)}"}
           end
         end)
       end
@@ -114,8 +101,6 @@ defmodule Alternera.Mcp.UsagePlanTools do
     action :update_usage_plan, :map do
       description """
       Change a usage plan; callers of it see the change within seconds.
-      Renaming, tightening and adding a limit never need a licence; a higher
-      rate or burst, a bigger quota or removing a limit needs client_auth.
       Pass remove_rate or remove_quota to drop that limit.
       """
 
@@ -160,15 +145,13 @@ defmodule Alternera.Mcp.UsagePlanTools do
             {:ok, plan} ->
               attrs = update_attrs(input.arguments)
 
-              with :ok <- licence_gate(plan, attrs) do
-                case Ash.update(plan, attrs, opts) do
-                  {:ok, updated} ->
-                    {:ok, format(updated)}
+              case Ash.update(plan, attrs, opts) do
+                {:ok, updated} ->
+                  {:ok, format(updated)}
 
-                  {:error, error} ->
-                    ErrorLog.log("update usage plan", error)
-                    {:error, "Failed to update usage plan: #{ErrorMessage.detailed(error)}"}
-                end
+                {:error, error} ->
+                  ErrorLog.log("update usage plan", error)
+                  {:error, "Failed to update usage plan: #{ErrorMessage.detailed(error)}"}
               end
 
             {:error, error} ->
@@ -182,7 +165,7 @@ defmodule Alternera.Mcp.UsagePlanTools do
     action :delete_usage_plan, :map do
       description """
       Delete a usage plan. Refused while a proxy user, trusted issuer or
-      reverse site names it: the error says how many. Never needs a licence.
+      reverse site names it: the error says how many.
       """
 
       argument :usage_plan_id, :uuid do
@@ -245,7 +228,7 @@ defmodule Alternera.Mcp.UsagePlanTools do
       description """
                   Start one caller again: forget its rate on every node and delete what
                   it has used of today's and this month's quota, at every site and the
-                  forward proxy port. Changes no plan; never needs a licence.
+                  forward proxy port. Changes no plan.
                   """ <> @caller_args_doc
 
       argument :proxy_user_id, :uuid, description: "UUID of a proxy user"
@@ -320,27 +303,6 @@ defmodule Alternera.Mcp.UsagePlanTools do
   end
 
   defp caller_key(_arguments), do: {:error, "Give proxy_user_id or caller_key"}
-
-  defp licence_gate(plan, attrs) do
-    new = &Map.get(attrs, &1, Map.get(plan, &1))
-
-    loosens? =
-      LoosensUsagePlan.loosens_rate?(
-        {plan.rate_requests, plan.rate_per_seconds, plan.rate_burst},
-        {new.(:rate_requests), new.(:rate_per_seconds), new.(:rate_burst)}
-      ) or
-        LoosensUsagePlan.loosens_quota?(
-          {plan.quota_requests, plan.quota_period},
-          {new.(:quota_requests), new.(:quota_period)}
-        )
-
-    if loosens? and not Licensing.feature_enabled?(:client_auth) do
-      Logger.warning("MCP update_usage_plan blocked: loosening needs :client_auth")
-      {:error, "feature_not_licensed: loosening a usage plan requires the client_auth licence"}
-    else
-      :ok
-    end
-  end
 
   defp format(plan) do
     Map.take(plan, [

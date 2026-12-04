@@ -8,3 +8,9 @@ in `config/plugins.exs` to build it into the proxy. Its tables live in the
 Postgres schema `resources_finance`.
 
 Run its contract tests with `mix test` in this directory.
+
+## Licence
+
+Licensed under the Apache License, Version 2.0 (`LICENSE`, `NOTICE`).
+Alternera itself, the proxy this package plugs into, is under the Elastic
+License 2.0.

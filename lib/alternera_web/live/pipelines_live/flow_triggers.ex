@@ -16,7 +16,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowTriggers do
   require Ash.Query
   require Logger
 
-  alias Alternera.Licensing
   alias Alternera.Pipelines.Trigger
   alias Alternera.Pipelines.Triggers
   alias AlterneraWeb.PipelinesLive.FlowState
@@ -58,11 +57,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowTriggers do
       {:ok, triggers} ->
         states = states(tenant_id, user, triggers)
         timezone = TimezoneHelpers.user_timezone(user)
-        licensed = Licensing.feature_enabled?(:pipeline_triggers)
         now = DateTime.utc_now()
 
         Enum.map(triggers, fn trigger ->
-          upcoming = upcoming(trigger, licensed, timezone, now)
+          upcoming = upcoming(trigger, timezone, now)
           row(trigger, Map.get(states, trigger.id), upcoming)
         end)
 
@@ -82,15 +80,11 @@ defmodule AlterneraWeb.PipelinesLive.FlowTriggers do
   end
 
   @doc """
-  Whether the flow shows the sheet: where triggers are licensed, or where
-  the pipeline has some to show; never for a pipeline not saved yet, which
-  a trigger cannot name.
+  Whether the flow shows the sheet: never for a pipeline not saved yet,
+  which a trigger cannot name.
   """
   @spec offered?(map()) :: boolean()
-  def offered?(state) do
-    not FlowState.new?(state) and
-      (Map.get(state, :triggers, []) != [] or Licensing.feature_enabled?(:pipeline_triggers))
-  end
+  def offered?(state), do: not FlowState.new?(state)
 
   @doc "A row's next run as its viewer reads times, after `now`; nil when it has none."
   @spec next_run(row(), DateTime.t()) :: String.t() | nil
@@ -101,8 +95,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowTriggers do
   end
 
   # The trigger's next runs in the viewer's zone, read once with the list.
-  defp upcoming(trigger, licensed, timezone, now) do
-    case TriggersTab.next_runs(trigger, licensed, @upcoming, now) do
+  defp upcoming(trigger, timezone, now) do
+    case TriggersTab.next_runs(trigger, @upcoming, now) do
       {:ok, times} ->
         Enum.map(times, &{&1, FormatHelpers.format_timestamp(&1, timezone)})
 

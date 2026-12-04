@@ -1,18 +1,14 @@
 defmodule AlterneraWeb.UserDocs.Generated.Plugins do
   @moduledoc """
   The `reference-plugins` page of the user guide: every plugin
-  `Alternera.Plugins` ships, with its id, display name, description, licence
-  feature, the phases it implements and the settings it takes (its
+  `Alternera.Plugins` ships, with its id, display name, description, the
+  phases it implements and the settings it takes (its
   `settings_schema/0`) — emitted as Markdown at compile time
   and built by `AlterneraWeb.UserDocs` like a written page.
 
-  It lists `Alternera.Pipelines.StepKinds.shipped/0`, not `all/0` or `available/0`:
-  the page is compiled once for every installation, so an experimental
-  plugin (installed only with `:experimental_plugins` set) is never
-  documented, and a gated plugin gets a ` [pro]`
-  heading, which the Free edition leaves out and the licensable edition
-  shows with a badge. The settings table sits under an h3 below that
-  heading, so it is gated with it.
+  It lists `Alternera.Pipelines.StepKinds.shipped/0`, not `all/0`: the
+  page is compiled once for every installation, so an experimental plugin
+  (installed only with `:experimental_plugins` set) is never documented.
   """
 
   alias Alternera.Pipelines.Catalogue
@@ -98,17 +94,14 @@ defmodule AlterneraWeb.UserDocs.Generated.Plugins do
 
   defp section(plugin) do
     meta = StepKinds.meta(plugin)
-    marker = if meta.feature, do: " [pro]", else: ""
-    feature = if meta.feature, do: Markdown.code(meta.feature), else: "none"
 
-    "## #{meta.name}#{marker}\n\n" <>
+    "## #{meta.name}\n\n" <>
       meta.description <>
       "\n\n" <>
       page_link(plugin, meta) <>
-      Markdown.table(["Plugin id", "Licence feature", "Stands on", "Phases", "Reaches outside"], [
+      Markdown.table(["Plugin id", "Stands on", "Phases", "Reaches outside"], [
         [
           Markdown.code(meta.id),
-          feature,
           sides_label(plugin),
           Enum.join(phases(plugin), ", "),
           if(Catalogue.side_effect?(plugin), do: "yes, can be run", else: "no")
@@ -157,7 +150,7 @@ defmodule AlterneraWeb.UserDocs.Generated.Plugins do
           type_label(field),
           if(field.required, do: "yes", else: "no"),
           values_cell(field),
-          location_cell(field.description) <> feature_note(field)
+          location_cell(field.description)
         ]
       end
     )
@@ -191,12 +184,6 @@ defmodule AlterneraWeb.UserDocs.Generated.Plugins do
   end
 
   defp only(_variant), do: ""
-
-  # A field gated on a licence feature of its own (Configuration's proxy keys).
-  defp feature_note(%{feature: feature}) when is_atom(feature) and not is_nil(feature),
-    do: " Needs the #{Markdown.code(feature)} licence feature."
-
-  defp feature_note(_field), do: ""
 
   # A location field's shape is printed once, under Locations.
   defp location_cell(description),

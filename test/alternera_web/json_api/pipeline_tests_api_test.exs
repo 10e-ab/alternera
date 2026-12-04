@@ -4,13 +4,12 @@ defmodule AlterneraWeb.JsonApi.PipelineTestsApiTest do
   (`contracts/json-api.md`). Roles as in the UI, recorded values masked by
   the caller's `MaskingAccess` scope, a saved-pipelines run stored as
   `trigger: :api` and a draft run not stored, the review's verdicts, the
-  stored runs, and schedules that work without their licence.
+  stored runs, and schedules.
   """
   use AlterneraWeb.ConnCase, async: true
 
   import Alternera.TestHelpers
 
-  alias Alternera.Licensing
   alias Alternera.ListFixtures
   alias Alternera.MaskingFixtures
   alias Alternera.Pipelines.Pipeline
@@ -357,13 +356,7 @@ defmodule AlterneraWeb.JsonApi.PipelineTestsApiTest do
   end
 
   describe "schedules" do
-    setup do
-      Licensing.put_test_override(:features, %{scheduled_pipeline_tests: false})
-      on_exit(fn -> Licensing.delete_test_override(:features) end)
-      :ok
-    end
-
-    test "a test admin sets a schedule without the licence, and it says it will not run", ctx do
+    test "a test admin sets a schedule", ctx do
       conn = key_conn(ctx.conn, ctx.tenant, :test_admin)
 
       json =
@@ -379,7 +372,7 @@ defmodule AlterneraWeb.JsonApi.PipelineTestsApiTest do
         )
         |> json_response(201)
 
-      assert json["data"]["attributes"]["licensed"] == false
+      assert json["data"]["attributes"]["cron_schedule"] == "0 * * * *"
 
       assert [%{cron_schedule: "0 * * * *"}] =
                Ash.read!(PipelineTestSchedule, tenant: ctx.tenant.id, authorize?: false)

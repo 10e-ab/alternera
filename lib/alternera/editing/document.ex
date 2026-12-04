@@ -662,7 +662,6 @@ defmodule Alternera.Editing.Document do
   defp step_refusal(step, section) do
     with plugin_id when is_binary(plugin_id) <- Node.step_kind(step),
          {:ok, plugin} <- StepKinds.fetch(plugin_id),
-         true <- StepKinds.licensed?(plugin),
          true <- plugin_allowed?(plugin, section) do
       nil
     else

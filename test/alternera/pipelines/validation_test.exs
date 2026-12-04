@@ -10,7 +10,6 @@ defmodule Alternera.Pipelines.ValidationTest do
 
   require Ash.Query
 
-  alias Alternera.Licensing
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Validation
 
@@ -133,8 +132,6 @@ defmodule Alternera.Pipelines.ValidationTest do
   end
 
   test "a step on a side its plugin does not allow", %{tenant_id: t} do
-    Licensing.put_test_override(:features, %{configuration_plugin: true})
-    on_exit(fn -> Licensing.delete_test_override(:features) end)
     config = %{"plugin" => "configuration", "settings" => %{"timeout_ms" => 3000}}
 
     assert %{valid: false, errors: [%{section: "after", node: "after/0", message: message}]} =
@@ -166,8 +163,6 @@ defmodule Alternera.Pipelines.ValidationTest do
 
   describe "against a stored pipeline (update semantics)" do
     setup %{tenant_id: t} do
-      Licensing.put_test_override(:features, %{configuration_plugin: true})
-      on_exit(fn -> Licensing.delete_test_override(:features) end)
       config = %{"plugin" => "configuration", "settings" => %{"timeout_ms" => 3000}}
 
       {:ok, pipeline} =
@@ -181,17 +176,15 @@ defmodule Alternera.Pipelines.ValidationTest do
       {:ok, pipeline: pipeline, config: config}
     end
 
-    test "only the given fields are checked; a stored step left as it was is exempt",
+    test "only the given fields are checked; a changed step is checked again",
          %{tenant_id: t, pipeline: pipeline, config: config} do
-      Licensing.put_test_override(:features, %{configuration_plugin: false})
-
       assert %{valid: true} =
                Validation.validate(%{before: pipeline.before, after: [@header]},
                  tenant_id: t,
                  pipeline: pipeline
                )
 
-      changed = put_in(config, ["settings", "timeout_ms"], 4000)
+      changed = put_in(config, ["settings", "timeout_ms"], 50)
 
       assert %{valid: false, errors: [%{message: message}]} =
                Validation.validate(%{before: [changed]},
@@ -199,7 +192,7 @@ defmodule Alternera.Pipelines.ValidationTest do
                  pipeline: pipeline
                )
 
-      assert message =~ "licence"
+      assert message =~ "timeout_ms"
       assert count(t) == 1
     end
   end

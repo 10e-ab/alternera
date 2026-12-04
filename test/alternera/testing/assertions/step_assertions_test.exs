@@ -155,9 +155,6 @@ defmodule Alternera.Testing.Assertions.StepAssertionsTest do
       assert why.(response([%{step("s", :unavailable) | error: "no such plugin"}])) ==
                String.replace(did_not_run, "%s", "it is unavailable: no such plugin")
 
-      assert why.(response([step("s", :unlicensed)])) ==
-               String.replace(did_not_run, "%s", "its plugin is not licensed")
-
       assert why.(%{pipeline_steps: %{}}) ==
                String.replace(did_not_run, "%s", "its pipeline did not run on this request")
 

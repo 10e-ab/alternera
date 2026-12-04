@@ -9,7 +9,6 @@ defmodule Alternera.Integration.Pipelines.CallerGroupTest do
   import Alternera.PipelineFactory
   import Alternera.TestHelpers, only: [create_tenant: 0, create_proxy_user: 2]
 
-  alias Alternera.Licensing
   alias Alternera.Partition.{Manager, Naming}
   alias Alternera.Pipelines
 
@@ -43,11 +42,6 @@ defmodule Alternera.Integration.Pipelines.CallerGroupTest do
      other: create_proxy_user(tenant, %{groups: ["ops"]})}
   end
 
-  defp set_licence(enabled?) do
-    features = Map.new(Licensing.configured_features())
-    Licensing.put_test_override(:features, Map.put(features, :client_auth, enabled?))
-  end
-
   defp request(tenant_id, proxy_user_id) do
     %{
       method: "GET",
@@ -59,8 +53,6 @@ defmodule Alternera.Integration.Pipelines.CallerGroupTest do
   end
 
   test "applies to a caller in the group only", ctx do
-    set_licence(true)
-
     {:ok, partner, applied} =
       Pipelines.Engine.apply_pipelines(request(ctx.tenant_id, ctx.partner.id), ctx.tenant_id)
 
@@ -76,14 +68,5 @@ defmodule Alternera.Integration.Pipelines.CallerGroupTest do
       Pipelines.Engine.apply_pipelines(request(ctx.tenant_id, nil), ctx.tenant_id)
 
     assert anonymous.url == "http://localhost:8082/orders"
-  end
-
-  test "without the licence no caller is in any group", ctx do
-    set_licence(false)
-
-    {:ok, partner, []} =
-      Pipelines.Engine.apply_pipelines(request(ctx.tenant_id, ctx.partner.id), ctx.tenant_id)
-
-    assert partner.url == "http://localhost:8082/orders"
   end
 end

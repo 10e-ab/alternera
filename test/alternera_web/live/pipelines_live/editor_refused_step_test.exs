@@ -12,13 +12,9 @@ defmodule AlterneraWeb.PipelinesLive.EditorRefusedStepTest do
   import Alternera.TestHelpers
   import ExUnit.CaptureLog
 
-  alias Alternera.Licensing
   alias Alternera.Pipelines.Pipeline
 
   setup %{conn: conn} do
-    Licensing.put_test_override(:features, %{configuration_plugin: true})
-    on_exit(fn -> Licensing.delete_test_override(:features) end)
-
     tenant = create_tenant(%{name: "Refused Step Tenant #{System.unique_integer([:positive])}"})
 
     user =

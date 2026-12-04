@@ -14,15 +14,13 @@ defmodule Alternera.Pipelines.Triggers do
   coordinator over PubSub; it reads the triggers again and starts, stops
   or restarts runners to match.
 
-  Nothing runs without the `pipeline_triggers` licence, or where
-  `config :alternera, :pipeline_triggers_enabled` is false (the
-  test suite).
+  Nothing runs where `config :alternera, :pipeline_triggers_enabled`
+  is false (the test suite).
   """
 
   require Ash.Query
   require Logger
 
-  alias Alternera.Licensing
   alias Alternera.Pipelines.Trigger
   alias Alternera.Pipelines.Triggers.Run
   alias Alternera.Pipelines.Triggers.Runner
@@ -92,12 +90,9 @@ defmodule Alternera.Pipelines.Triggers do
   @spec run_url_prefixes() :: [String.t()]
   def run_url_prefixes, do: [run_url_prefix(), "http://schedules.alternera/"]
 
-  @doc "Whether triggers run on this installation: licensed and switched on."
+  @doc "Whether triggers run on this installation: `config :alternera, :pipeline_triggers_enabled`."
   @spec running?() :: boolean()
-  def running? do
-    Application.get_env(:alternera, :pipeline_triggers_enabled, true) and
-      Licensing.feature_enabled?(:pipeline_triggers)
-  end
+  def running?, do: Application.get_env(:alternera, :pipeline_triggers_enabled, true)
 
   @doc """
   Starts one run of the trigger `trigger_id` now. An enabled trigger's run
@@ -109,7 +104,7 @@ defmodule Alternera.Pipelines.Triggers do
   runs is refused), and is written to the trigger's state as a runner's
   would be, so a trigger can be tried before it is switched on. Returns
   `:ok` once it is asked, or `{:error, message}` when triggers do not run
-  here (unlicensed or switched off) or the off trigger's run is still
+  here (switched off) or the off trigger's run is still
   going.
   """
   @spec run_now(Trigger.t()) :: :ok | {:error, String.t()}
@@ -120,7 +115,7 @@ defmodule Alternera.Pipelines.Triggers do
     if running?() do
       start_once(trigger)
     else
-      {:error, "triggers do not run on this installation: the feature is not licensed"}
+      {:error, "triggers do not run on this installation: they are switched off"}
     end
   end
 
@@ -129,7 +124,7 @@ defmodule Alternera.Pipelines.Triggers do
   defp run_enabled(trigger_id) do
     cond do
       not running?() ->
-        {:error, "triggers do not run on this installation: the feature is not licensed"}
+        {:error, "triggers do not run on this installation: they are switched off"}
 
       pid = Runner.whereis(trigger_id) ->
         GenServer.cast(pid, :run_now)

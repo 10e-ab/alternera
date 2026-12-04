@@ -13,7 +13,6 @@ defmodule Alternera.Proxy.IntrospectionSignInTest do
   import Alternera.JwtTestHelpers
 
   alias Alternera.Accounts.TrustedIssuer
-  alias Alternera.Licensing
   alias Alternera.Proxy.IntrospectionCache
   alias Alternera.Proxy.JwtSignIn
   alias Alternera.Proxy.ReverseSignIn
@@ -24,8 +23,6 @@ defmodule Alternera.Proxy.IntrospectionSignInTest do
   setup do
     Stub.install()
     tenant = TestHelpers.create_tenant()
-    features = Map.new(Licensing.configured_features())
-    Licensing.put_test_override(:features, Map.put(features, :client_auth, true))
 
     site_id = Ecto.UUID.generate()
     profile = create_profile!(tenant)

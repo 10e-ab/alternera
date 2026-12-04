@@ -12,7 +12,6 @@ defmodule Alternera.Proxy.ReverseSignInTest do
 
   import Alternera.JwtTestHelpers
 
-  alias Alternera.Licensing
   alias Alternera.Proxy.JwksCache
   alias Alternera.Proxy.JwtSignIn
   alias Alternera.Proxy.ReverseSignIn
@@ -22,7 +21,6 @@ defmodule Alternera.Proxy.ReverseSignInTest do
 
   setup do
     tenant = TestHelpers.create_tenant()
-    set_licence(true)
     site_id = Ecto.UUID.generate()
     key = signing_key()
     issuer = create_issuer!(tenant)
@@ -51,11 +49,6 @@ defmodule Alternera.Proxy.ReverseSignInTest do
        api_key_header: nil,
        trusted_issuer_ids: [issuer.id]
      }}
-  end
-
-  defp set_licence(enabled?) do
-    features = Map.new(Licensing.configured_features())
-    Licensing.put_test_override(:features, Map.put(features, :client_auth, enabled?))
   end
 
   defp claims(ctx, extra \\ %{}),
@@ -116,19 +109,6 @@ defmodule Alternera.Proxy.ReverseSignInTest do
       assert identity.proxy_user_id == nil
       assert identity.display_name == "stranger"
       assert identity.groups == ["ops"]
-    end
-
-    test "an unmapped caller has no groups without the licence", ctx do
-      update_issuer!(
-        ctx.issuer,
-        %{accept_unmapped_subjects: true, groups_claim: "groups"},
-        ctx.key
-      )
-
-      set_licence(false)
-
-      token = token(ctx.key, claims(ctx, %{"sub" => "stranger", "groups" => ["ops"]}))
-      assert {:signed_in, %{groups: []}, _} = check(ctx, bearer(token))
     end
 
     test "that is expired, not yet valid, for another audience or without exp is refused", ctx do
@@ -345,38 +325,6 @@ defmodule Alternera.Proxy.ReverseSignInTest do
   end
 
   describe "the trusted issuer" do
-    test "needs the licence to be created or to change what it trusts, not to be turned off",
-         ctx do
-      admin = TestHelpers.create_user()
-      TestHelpers.create_membership(admin, ctx.tenant, "tenant_admin")
-      set_licence(false)
-
-      assert {:error, %Ash.Error.Forbidden{}} =
-               Alternera.Accounts.TrustedIssuer
-               |> Ash.Changeset.for_create(
-                 :create,
-                 %{
-                   tenant_id: ctx.tenant.id,
-                   name: "x",
-                   issuer: "https://x.example.com",
-                   jwks_url: "https://x.example.com/jwks",
-                   audiences: ["a"]
-                 },
-                 actor: admin,
-                 tenant: ctx.tenant.id
-               )
-               |> Ash.create(actor: admin, tenant: ctx.tenant.id)
-
-      update = fn attrs ->
-        ctx.issuer
-        |> Ash.Changeset.for_update(:update, attrs, actor: admin, tenant: ctx.tenant.id)
-        |> Ash.update(actor: admin, tenant: ctx.tenant.id)
-      end
-
-      assert {:error, %Ash.Error.Forbidden{}} = update.(%{audiences: ["b"]})
-      assert {:ok, %{active: false}} = update.(%{active: false})
-    end
-
     test "refuses a key set URL in the clear, except on loopback", ctx do
       for url <- ["http://idp.example.com/jwks", "ftp://idp.example.com/jwks", "https:///jwks"] do
         assert_raise Ash.Error.Invalid, fn -> create_issuer!(ctx.tenant, %{jwks_url: url}) end

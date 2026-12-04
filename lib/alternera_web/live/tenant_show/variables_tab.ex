@@ -3,11 +3,6 @@ defmodule AlterneraWeb.TenantShow.VariablesTab do
   LiveComponent for managing environments and variables in tenant page.
   Handles environments, global variables, and environment-specific variables.
 
-  License gating: while the `:variables` licensed feature is off the parent
-  hides the tab, whatever rows the tenant still holds. Every write handler
-  checks the gate itself as well, for a licence that lapses under an open
-  page.
-
   A global variable something outside a step reads (a plugin host's entry,
   `Pipelines.VariableReaders`) carries a badge per reader; deleting it asks
   first, naming them, and saving it says they take the new value. A name
@@ -71,7 +66,6 @@ defmodule AlterneraWeb.TenantShow.VariablesTab do
       socket
       |> assign(:tenant, tenant)
       |> assign(:current_user, current_user)
-      |> assign(:licensed, Alternera.Licensing.feature_enabled?(:variables))
 
     # Load environments and variables if not already loaded or if tenant changed
     socket =
@@ -120,43 +114,39 @@ defmodule AlterneraWeb.TenantShow.VariablesTab do
 
   # Environment modal handlers
   def handle_event("show_create_environment_modal", _params, socket) do
-    guard_licensed(socket, fn ->
-      socket =
-        socket
-        |> assign(:show_environment_modal, true)
-        |> assign(:editing_environment, nil)
-        |> assign(:environment_form, %{"name" => "", "description" => "", "color" => "#6B7280"})
-        |> assign(:environment_form_error, nil)
+    socket =
+      socket
+      |> assign(:show_environment_modal, true)
+      |> assign(:editing_environment, nil)
+      |> assign(:environment_form, %{"name" => "", "description" => "", "color" => "#6B7280"})
+      |> assign(:environment_form_error, nil)
 
-      {:noreply, socket}
-    end)
+    {:noreply, socket}
   end
 
   def handle_event("edit_environment", %{"id" => env_id}, socket) do
-    guard_licensed(socket, fn ->
-      tenant_id = socket.assigns.tenant.id
+    tenant_id = socket.assigns.tenant.id
 
-      case Ash.get(Environment, env_id, tenant: tenant_id, actor: socket.assigns.current_user) do
-        {:ok, env} ->
-          socket =
-            socket
-            |> assign(:show_environment_modal, true)
-            |> assign(:editing_environment, env)
-            |> assign(:environment_form, %{
-              "name" => env.name || "",
-              "description" => env.description || "",
-              "color" => env.color || "#6B7280"
-            })
-            |> assign(:environment_form_error, nil)
+    case Ash.get(Environment, env_id, tenant: tenant_id, actor: socket.assigns.current_user) do
+      {:ok, env} ->
+        socket =
+          socket
+          |> assign(:show_environment_modal, true)
+          |> assign(:editing_environment, env)
+          |> assign(:environment_form, %{
+            "name" => env.name || "",
+            "description" => env.description || "",
+            "color" => env.color || "#6B7280"
+          })
+          |> assign(:environment_form_error, nil)
 
-          {:noreply, socket}
+        {:noreply, socket}
 
-        {:error, error} ->
-          Logger.error("Failed to load environment #{env_id}: #{inspect(error)}")
-          notify_parent({:error, "Environment not found"})
-          {:noreply, socket}
-      end
-    end)
+      {:error, error} ->
+        Logger.error("Failed to load environment #{env_id}: #{inspect(error)}")
+        notify_parent({:error, "Environment not found"})
+        {:noreply, socket}
+    end
   end
 
   def handle_event("hide_environment_modal", _params, socket) do
@@ -168,75 +158,69 @@ defmodule AlterneraWeb.TenantShow.VariablesTab do
   end
 
   def handle_event("save_environment", %{"environment_form" => params}, socket) do
-    guard_licensed(socket, fn ->
-      tenant_id = socket.assigns.tenant.id
+    tenant_id = socket.assigns.tenant.id
 
-      case socket.assigns.editing_environment do
-        nil ->
-          create_environment(params, tenant_id, socket)
+    case socket.assigns.editing_environment do
+      nil ->
+        create_environment(params, tenant_id, socket)
 
-        env ->
-          update_environment(env, params, tenant_id, socket)
-      end
-    end)
+      env ->
+        update_environment(env, params, tenant_id, socket)
+    end
   end
 
   def handle_event("delete_environment", %{"id" => env_id}, socket) do
-    guard_licensed(socket, fn -> delete_environment(env_id, socket) end)
+    delete_environment(env_id, socket)
   end
 
   # Variable modal handlers
   def handle_event("show_create_variable_modal", params, socket) do
-    guard_licensed(socket, fn ->
-      is_global = params["is-global"] == "true"
-      environment_id = params["environment-id"]
+    is_global = params["is-global"] == "true"
+    environment_id = params["environment-id"]
 
-      socket =
-        socket
-        |> assign(:show_variable_modal, true)
-        |> assign(:editing_variable, nil)
-        |> assign(:variable_form, %{
-          "key" => "",
-          "value" => "",
-          "description" => "",
-          "is_secret" => "false",
-          "is_global" => to_string(is_global),
-          "environment_id" => environment_id
-        })
-        |> assign(:variable_form_error, nil)
+    socket =
+      socket
+      |> assign(:show_variable_modal, true)
+      |> assign(:editing_variable, nil)
+      |> assign(:variable_form, %{
+        "key" => "",
+        "value" => "",
+        "description" => "",
+        "is_secret" => "false",
+        "is_global" => to_string(is_global),
+        "environment_id" => environment_id
+      })
+      |> assign(:variable_form_error, nil)
 
-      {:noreply, socket}
-    end)
+    {:noreply, socket}
   end
 
   def handle_event("edit_variable", %{"id" => var_id}, socket) do
-    guard_licensed(socket, fn ->
-      tenant_id = socket.assigns.tenant.id
+    tenant_id = socket.assigns.tenant.id
 
-      case Ash.get(Variable, var_id, tenant: tenant_id, actor: socket.assigns.current_user) do
-        {:ok, var} ->
-          socket =
-            socket
-            |> assign(:show_variable_modal, true)
-            |> assign(:editing_variable, var)
-            |> assign(:variable_form, %{
-              "key" => var.key || "",
-              "value" => if(var.is_secret, do: "", else: var.value || ""),
-              "description" => var.description || "",
-              "is_secret" => to_string(var.is_secret),
-              "is_global" => to_string(var.is_global),
-              "environment_id" => var.environment_id
-            })
-            |> assign(:variable_form_error, nil)
+    case Ash.get(Variable, var_id, tenant: tenant_id, actor: socket.assigns.current_user) do
+      {:ok, var} ->
+        socket =
+          socket
+          |> assign(:show_variable_modal, true)
+          |> assign(:editing_variable, var)
+          |> assign(:variable_form, %{
+            "key" => var.key || "",
+            "value" => if(var.is_secret, do: "", else: var.value || ""),
+            "description" => var.description || "",
+            "is_secret" => to_string(var.is_secret),
+            "is_global" => to_string(var.is_global),
+            "environment_id" => var.environment_id
+          })
+          |> assign(:variable_form_error, nil)
 
-          {:noreply, socket}
+        {:noreply, socket}
 
-        {:error, error} ->
-          Logger.error("Failed to load variable #{var_id}: #{inspect(error)}")
-          notify_parent({:error, "Variable not found"})
-          {:noreply, socket}
-      end
-    end)
+      {:error, error} ->
+        Logger.error("Failed to load variable #{var_id}: #{inspect(error)}")
+        notify_parent({:error, "Variable not found"})
+        {:noreply, socket}
+    end
   end
 
   def handle_event("hide_variable_modal", _params, socket) do
@@ -248,24 +232,22 @@ defmodule AlterneraWeb.TenantShow.VariablesTab do
   end
 
   def handle_event("save_variable", %{"variable_form" => params}, socket) do
-    guard_licensed(socket, fn ->
-      tenant_id = socket.assigns.tenant.id
-      is_secret = params["is_secret"] == "true"
-      is_global = params["is_global"] == "true"
-      environment_id = if is_global, do: nil, else: params["environment_id"]
+    tenant_id = socket.assigns.tenant.id
+    is_secret = params["is_secret"] == "true"
+    is_global = params["is_global"] == "true"
+    environment_id = if is_global, do: nil, else: params["environment_id"]
 
-      case socket.assigns.editing_variable do
-        nil ->
-          create_variable(params, is_secret, is_global, environment_id, tenant_id, socket)
+    case socket.assigns.editing_variable do
+      nil ->
+        create_variable(params, is_secret, is_global, environment_id, tenant_id, socket)
 
-        var ->
-          update_variable(var, params, is_secret, is_global, environment_id, tenant_id, socket)
-      end
-    end)
+      var ->
+        update_variable(var, params, is_secret, is_global, environment_id, tenant_id, socket)
+    end
   end
 
   def handle_event("delete_variable", %{"id" => var_id}, socket) do
-    guard_licensed(socket, fn -> delete_variable(var_id, socket) end)
+    delete_variable(var_id, socket)
   end
 
   # Private helpers
@@ -448,20 +430,6 @@ defmodule AlterneraWeb.TenantShow.VariablesTab do
 
   defp notify_parent(msg) do
     send(self(), {:variables_tab_notify, msg})
-  end
-
-  defp guard_licensed(socket, fun) do
-    if socket.assigns.licensed do
-      fun.()
-    else
-      Logger.warning(
-        "Refused variables write for tenant #{socket.assigns.tenant.id}: :variables feature not licensed"
-      )
-
-      notify_parent({:error, "Licensing does not cover variables for this installation"})
-
-      {:noreply, socket}
-    end
   end
 
   defp read_opts(socket),

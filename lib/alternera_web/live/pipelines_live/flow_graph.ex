@@ -25,7 +25,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowGraph do
       the pipeline a Call step runs (nil otherwise), `output_keys` the
       keys its keyed outputs are known to give (`%{output, key}`, from the
       plugin's `output_keys/1`: a Script's declared named values), `note` says why a step
-      does nothing (`"disabled"`, `"not installed"`, `"not licensed"`);
+      does nothing (`"disabled"`, `"not installed"`);
       `context` is what the node itself does with context
       (`ContextRefs.node_use/1`), read here, from the pipeline the flow
       is built from, so a frame's nodes carry that frame's own;
@@ -517,8 +517,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowGraph do
 
     case StepKinds.fetch(plugin_id) do
       {:ok, plugin} ->
-        licensed? = StepKinds.licensed?(plugin)
-
         %{
           name: StepKinds.meta(plugin).name,
           summary: plugin.describe(with_direction(settings, plugin, path)),
@@ -527,12 +525,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowGraph do
           calls: called_pipeline(plugin_id, settings),
           script_calls: script_calls(plugin_id, settings),
           output_keys: output_keys(node, plugin_id, settings),
-          note:
-            cond do
-              disabled? -> "disabled"
-              not licensed? -> "not licensed"
-              true -> nil
-            end
+          note: if(disabled?, do: "disabled")
         }
 
       :error ->

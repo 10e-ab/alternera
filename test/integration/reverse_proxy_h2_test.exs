@@ -81,7 +81,7 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
         server_certificate_id: cert_b.id
       )
 
-    # Enables the installation flag + licensing feature and binds both ports.
+    # Enables the installation flag and binds both ports.
     %{tls_port: tls_port} = RP.start_reverse_listeners!()
 
     on_exit(fn ->
@@ -770,8 +770,6 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
     end
 
     test "a pipeline's answer and the 404 carry a planned caller's RateLimit fields", ctx do
-      put_client_auth_feature()
-
       plan =
         Alternera.Accounts.UsagePlan
         |> Ash.Changeset.for_create(
@@ -877,7 +875,6 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
   # the connection carries on.
   describe "a site that requires sign-in" do
     setup ctx do
-      put_client_auth_feature()
       RP.update_reverse_site!(ctx.site_a, %{sign_in: :required})
 
       user =
@@ -1291,7 +1288,6 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
   # certificate, the connection's, signs in each stream of it.
   describe "a site that signs callers in with a JWT or a client certificate" do
     setup ctx do
-      put_client_auth_feature()
       Stub.install()
       on_exit(fn -> JwtSignIn.clear() end)
 
@@ -1415,20 +1411,6 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
     end
   end
 
-  defp put_client_auth_feature do
-    original = Application.fetch_env(:alternera, :features)
-
-    on_exit(fn ->
-      case original do
-        {:ok, value} -> Application.put_env(:alternera, :features, value)
-        :error -> Application.delete_env(:alternera, :features)
-      end
-    end)
-
-    features = Map.new(Application.get_env(:alternera, :features, %{}))
-    Application.put_env(:alternera, :features, Map.put(features, :client_auth, true))
-  end
-
   # ── recording helpers ────────────────────────────────────────────────────
 
   defp exchange_rows(tenant_id, url_fragment, cols) do
@@ -1449,20 +1431,8 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
 
   # Value of a header in a RAW request head (the upstream's bytes), by
   # lowercased name. `header_value/2` takes decoded H2 header lists instead.
-  # The `server-timing` values on a stream a Configuration step matched. The
-  # listener's processes are not this test's, so the licence goes in the
-  # application env rather than `Licensing.put_test_override/2`.
+  # The `server-timing` values on a stream a Configuration step matched.
   defp server_timing_with_step(ctx, value) do
-    features = Application.get_env(:alternera, :features, %{})
-
-    Application.put_env(
-      :alternera,
-      :features,
-      Map.put(Map.new(features), :configuration_plugin, true)
-    )
-
-    on_exit(fn -> Application.put_env(:alternera, :features, features) end)
-
     insert_pipeline(%{
       tenant_id: ctx.tenant.id,
       name: "server timing",

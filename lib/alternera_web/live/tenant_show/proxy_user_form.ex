@@ -170,27 +170,21 @@ defmodule AlterneraWeb.TenantShow.ProxyUserForm do
     end
   end
 
-  # What a submit changes about `groups`. The field is rendered only while
-  # licensing covers `:client_auth`, so a submit without the key comes from a
-  # modal that never showed it and leaves the stored groups alone: a lapsed
-  # install never fails a save because of groups set while it was licensed.
-  # The licence is read again here, so a modal opened before the licence
-  # lapsed cannot write either; the resource policy refuses that regardless.
+  # What a submit changes about `groups`. A submit without the key comes
+  # from a form that never showed it and leaves the stored groups alone.
   @doc false
   @spec groups_change(map()) :: map()
   def groups_change(form_params) do
     case form_params["groups"] do
       text when is_binary(text) ->
-        if Alternera.Licensing.feature_enabled?(:client_auth),
-          do: %{groups: parse_groups(text)},
-          else: %{}
+        %{groups: parse_groups(text)}
 
       _ ->
         %{}
     end
   end
 
-  # What a submit changes about `token_scopes`, gated as `groups_change/1`.
+  # What a submit changes about `token_scopes`, as `groups_change/1`.
   # Space- or comma-separated, the first of each kept; the resource refuses a
   # scope in another form.
   @doc false
@@ -198,16 +192,14 @@ defmodule AlterneraWeb.TenantShow.ProxyUserForm do
   def token_scopes_change(form_params) do
     case form_params["token_scopes"] do
       text when is_binary(text) ->
-        if Alternera.Licensing.feature_enabled?(:client_auth),
-          do: %{token_scopes: text |> String.split([" ", ","], trim: true) |> Enum.uniq()},
-          else: %{}
+        %{token_scopes: text |> String.split([" ", ","], trim: true) |> Enum.uniq()}
 
       _ ->
         %{}
     end
   end
 
-  # What a submit changes about `allowed_networks`, gated as `groups_change/1`.
+  # What a submit changes about `allowed_networks`, as `groups_change/1`.
   # Space-, comma- or newline-separated; the resource checks each entry and
   # stores it in canonical form.
   @doc false
@@ -215,9 +207,7 @@ defmodule AlterneraWeb.TenantShow.ProxyUserForm do
   def allowed_networks_change(form_params) do
     case form_params["allowed_networks"] do
       text when is_binary(text) ->
-        if Alternera.Licensing.feature_enabled?(:client_auth),
-          do: %{allowed_networks: String.split(text, [" ", ",", "\n", "\r"], trim: true)},
-          else: %{}
+        %{allowed_networks: String.split(text, [" ", ",", "\n", "\r"], trim: true)}
 
       _ ->
         %{}
@@ -225,51 +215,41 @@ defmodule AlterneraWeb.TenantShow.ProxyUserForm do
   end
 
   # What a submit changes about where the user's API keys sign in. Like
-  # Groups: the fields are rendered only while licensing covers
-  # `:client_auth`, a submit without the keys leaves the stored values alone,
-  # and the licence is read again here. The site list carries a hidden ""
+  # Groups, a submit without the keys leaves the stored values alone. The site list carries a hidden ""
   # partner so that unticking every site still submits an (empty) list, and
   # it stays in the form (hidden) while "All reverse sites" is ticked, so
   # ticking that box does not forget the sites picked before.
   @doc false
   @spec reverse_sites_change(map()) :: map()
   def reverse_sites_change(form_params) do
-    if Alternera.Licensing.feature_enabled?(:client_auth) do
-      all_change =
-        case form_params["all_reverse_sites"] do
-          "true" -> %{all_reverse_sites: true}
-          "false" -> %{all_reverse_sites: false}
-          _ -> %{}
-        end
+    all_change =
+      case form_params["all_reverse_sites"] do
+        "true" -> %{all_reverse_sites: true}
+        "false" -> %{all_reverse_sites: false}
+        _ -> %{}
+      end
 
-      ids_change =
-        case form_params["reverse_site_ids"] do
-          ids when is_list(ids) ->
-            %{reverse_site_ids: ids |> Enum.reject(&(&1 == "")) |> Enum.uniq()}
+    ids_change =
+      case form_params["reverse_site_ids"] do
+        ids when is_list(ids) ->
+          %{reverse_site_ids: ids |> Enum.reject(&(&1 == "")) |> Enum.uniq()}
 
-          _ ->
-            %{}
-        end
+        _ ->
+          %{}
+      end
 
-      Map.merge(all_change, ids_change)
-    else
-      %{}
-    end
+    Map.merge(all_change, ids_change)
   end
 
-  # What a submit changes about the user's usage plan, gated as
-  # `groups_change/1`: the select is rendered only while licensing covers
-  # `:client_auth`, a submit without the key leaves the stored plan alone,
-  # and the licence is read again here. "" (No plan) clears it; a plan the
+  # What a submit changes about the user's usage plan, as `groups_change/1`:
+  # a submit without the key leaves the stored plan alone. "" (No plan) clears it; a plan the
   # modal did not list (deleted since) is none too.
   @doc false
   @spec usage_plan_change(map(), list()) :: map()
   def usage_plan_change(form_params, plans) do
     case form_params["usage_plan_id"] do
       id when is_binary(id) ->
-        if Alternera.Licensing.feature_enabled?(:client_auth),
-          do: %{usage_plan_id: UsagePlansTab.known_plan_id(id, plans)},
-          else: %{}
+        %{usage_plan_id: UsagePlansTab.known_plan_id(id, plans)}
 
       _ ->
         %{}

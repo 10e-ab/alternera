@@ -18,8 +18,7 @@ defmodule Alternera.Pipelines.ExchangeOpenerTest do
     use Alternera.Plugin,
       id: "bad_opener_test",
       name: "Bad opener",
-      description: "Answers exchange_opener/0 with something else, for the tests.",
-      feature: nil
+      description: "Answers exchange_opener/0 with something else, for the tests."
 
     @impl true
     def init(settings), do: {:ok, settings || %{}}

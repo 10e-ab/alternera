@@ -62,8 +62,8 @@ defmodule Alternera.Licensing.FreeEditionTest do
     refute Licensing.feature_enabled?(:compiled_pipelines)
 
     # A subset key grants nothing there either.
-    capture_log(fn -> Licensing.activate(token(priv, %{features: ["variables"]})) end)
-    refute Licensing.feature_enabled?(:variables)
+    capture_log(fn -> Licensing.activate(token(priv, %{features: ["resources"]})) end)
+    refute Licensing.feature_enabled?(:resources)
   end
 
   test "the free features and an explicit :features override still apply" do

@@ -545,8 +545,7 @@ Configuration step's `large_body_recording` from the matched pipelines'
 directives (the exchange metadata's `directives`, `:spill_to_file` for `file`,
 `:truncate` for `truncate`) decides first, so one pipeline can record a
 host's large bodies whole, or cut a listed host's; otherwise the URL's
-host against the tenant's list. An exchange no pipeline matched, or one
-on an installation without the Configuration licence feature, uses the
+host against the tenant's list. An exchange no pipeline matched uses the
 list alone. The H1 forwarder (`start_recording/2`, `start_mock_recording/2`)
 and the H2 holder codec (its four `Recording.start_stream/1` sites) both
 decide it there.

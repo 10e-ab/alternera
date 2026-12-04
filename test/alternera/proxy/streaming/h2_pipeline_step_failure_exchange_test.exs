@@ -31,7 +31,6 @@ defmodule Alternera.Proxy.Streaming.H2PipelineStepFailureExchangeTest do
       id: "h2_exchange_raiser",
       name: "Raiser",
       description: "Raises in the request and response phases.",
-      feature: nil,
       directional: true
 
     def init(settings), do: {:ok, settings}

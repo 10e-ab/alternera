@@ -11,11 +11,7 @@ handing it the caller's own credential. It adds a short-lived token
 (a JWT) that the tenant signs, naming the caller the request signed in
 as, in an `Alternera-Caller` header. The upstream checks the token
 against the tenant's published keys, and trusts what it says instead of
-signing callers in itself. It needs the `client_auth` licence feature:
-without it **Add step...** does not offer it, and a stored step is kept
-but never applied (see
-[Steps whose plugin is not available](pipelines.md#steps-whose-plugin-is-not-available)).
-It stands in Before only. A pipeline on a reverse site that asks callers
+signing callers in itself. It stands in Before only. A pipeline on a reverse site that asks callers
 to [sign in](reverse-proxy.md#asking-callers-to-sign-in):
 
 ```yaml

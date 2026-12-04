@@ -1,9 +1,7 @@
 defmodule AlterneraWeb.ReverseSitesTabTest do
   @moduledoc """
   Tests for the Reverse Sites tab in tenant show (026-reverse-proxy-support,
-  T030): rendering, license gating (tab hidden on the free tier unless rows
-  are left to delete, FR-030), site
-  create happy path, and backend error surfacing (hostname conflict, site
+  T030): rendering, site create happy path, and backend error surfacing (hostname conflict, site
   limit).
 
   Follows the AuthorizationTab test conventions: full-page mounts via
@@ -44,17 +42,6 @@ defmodule AlterneraWeb.ReverseSitesTabTest do
     ReverseSite
     |> Ash.Changeset.for_create(:create, Map.merge(defaults, attrs), tenant: tenant.id)
     |> Ash.create!(authorize?: false, tenant: tenant.id)
-  end
-
-  # Scoped to this test process (and the LiveView it spawns) rather than the
-  # global app env, so the module can stay async. Dies with the test process.
-  defp put_reverse_proxy_feature(enabled) do
-    global = Application.get_env(:alternera, :features, %{})
-
-    Alternera.Licensing.put_test_override(
-      :features,
-      Map.put(global, :reverse_proxy, enabled)
-    )
   end
 
   defp submit_site_form(view, overrides) do
@@ -144,32 +131,9 @@ defmodule AlterneraWeb.ReverseSitesTabTest do
     end
   end
 
-  describe "license gating (FR-030)" do
-    test "tab is hidden when :reverse_proxy is not licensed", %{
-      conn: conn,
-      admin: admin,
-      tenant: tenant
-    } do
-      put_reverse_proxy_feature(false)
-
-      conn = log_in_user(conn, admin)
-
-      # The direct tab URL lands on the default tab...
-      assert {:error, {:live_redirect, %{to: to}}} = live(conn, tab_path(tenant))
-      {:ok, view, _html} = live(conn, to)
-
-      # ...where the tab button is gone from the tab bar and no reverse-site
-      # control renders.
-      refute has_element?(view, "button[data-tab-item]", "Reverse Sites")
-      refute has_element?(view, "#new-reverse-site")
-      refute has_element?(view, "#toggle-reverse-proxy")
-    end
-  end
-
   describe "the New Reverse Site form" do
     test "the Hostnames placeholder breaks its lines",
          %{conn: conn, tenant: tenant, admin: admin} do
-      put_reverse_proxy_feature(true)
       {:ok, view, _html} = conn |> log_in_user(admin) |> live(tab_path(tenant))
       view |> element("#new-reverse-site") |> render_click()
 

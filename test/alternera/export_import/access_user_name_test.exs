@@ -9,13 +9,10 @@ defmodule Alternera.ExportImport.AccessUserNameTest do
   use Alternera.DataCase, async: true
 
   alias Alternera.ExportImport.{Exporter, Importer}
-  alias Alternera.Licensing
   alias Alternera.Pipelines.Pipeline
   alias Alternera.TestHelpers
 
   setup do
-    features = Map.new(Licensing.configured_features())
-    Licensing.put_test_override(:features, Map.put(features, :client_auth, true))
     %{source: TestHelpers.create_tenant(), target: TestHelpers.create_tenant()}
   end
 

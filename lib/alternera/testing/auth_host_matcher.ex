@@ -54,17 +54,6 @@ defmodule Alternera.Testing.AuthHostMatcher do
   def match_url(_tenant_id, url) when url in [nil, ""], do: :nomatch
 
   def match_url(tenant_id, url) when is_binary(url) do
-    if Alternera.Licensing.feature_enabled?(:auth_profiles) do
-      match_licensed(tenant_id, url)
-    else
-      # Auth profiles are a licensed feature. When disabled, the runtime applies
-      # no profile token (the feature does nothing on the free tier), matching
-      # the gated management surfaces.
-      :nomatch
-    end
-  end
-
-  defp match_licensed(tenant_id, url) do
     case target_of(url) do
       nil ->
         :nomatch

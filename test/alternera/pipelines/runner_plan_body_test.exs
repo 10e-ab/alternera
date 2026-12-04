@@ -22,7 +22,6 @@ defmodule Alternera.Pipelines.RunnerPlanBodyTest do
       id: "plan_filter",
       name: "Filter",
       description: "Streams.",
-      feature: nil,
       streams: true
 
     @behaviour Alternera.Plugin.BodyFilter
@@ -87,7 +86,6 @@ defmodule Alternera.Pipelines.RunnerPlanBodyTest do
         id: id,
         path: "on_receive/#{id}",
         module: module,
-        feature: nil,
         opts: opts,
         error: nil,
         needs: [:request_body, :response_body],

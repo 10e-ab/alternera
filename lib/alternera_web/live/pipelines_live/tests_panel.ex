@@ -1043,10 +1043,6 @@ defmodule AlterneraWeb.PipelinesLive.TestsPanel do
   attr :schedule, :any, default: nil, doc: "the pipeline's `PipelineTestSchedule`, or nil"
   attr :schedule_form, :any, default: nil, doc: "the schedule form while it is open"
 
-  attr :schedule_licensed, :boolean,
-    default: true,
-    doc: "`scheduled_pipeline_tests`: without it a note says the schedule waits for licensing"
-
   attr :updates, :map, default: %{}, doc: "pending staleness updates per test id"
 
   attr :staleness_licensed, :boolean,
@@ -1180,7 +1176,6 @@ defmodule AlterneraWeb.PipelinesLive.TestsPanel do
         schedule={@schedule}
         no_tests={@tests == []}
         form={@schedule_form}
-        licensed={@schedule_licensed}
         can_write={@can_write}
         timezone={@timezone}
         target={@target}
@@ -1235,7 +1230,6 @@ defmodule AlterneraWeb.PipelinesLive.TestsPanel do
 
   attr :schedule, :any, default: nil
   attr :form, :any, default: nil
-  attr :licensed, :boolean, required: true
   attr :can_write, :boolean, required: true
   attr :timezone, :string, required: true
   attr :target, :any, required: true
@@ -1299,11 +1293,6 @@ defmodule AlterneraWeb.PipelinesLive.TestsPanel do
         on_toggle="tests_schedule_toggle"
         on_cancel="tests_schedule_cancel"
         target={@target}
-      />
-      <TestSchedule.licence_note
-        :if={!@licensed && (@schedule != nil or @can_write)}
-        id={@dom_prefix <> "pipeline-tests-schedule-licence"}
-        class="mt-2"
       />
     </div>
     """

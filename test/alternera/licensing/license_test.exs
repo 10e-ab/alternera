@@ -74,15 +74,8 @@ defmodule Alternera.Licensing.LicenseTest do
       assert {:ok, %License{issued: nil, features: nil}} =
                License.parse(token(priv, %{issued: :drop}), pub)
 
-      assert {:ok, %License{features: ["metrics", "variables"]}} =
-               License.parse(token(priv, %{features: ["metrics", "variables"]}), pub)
-    end
-
-    test "a feature since renamed is read under its new name", %{pub: pub, priv: priv} do
-      assert {:ok, %License{features: ["pipeline_triggers", "metrics"]} = license} =
-               License.parse(token(priv, %{features: ["pipeline_schedules", "metrics"]}), pub)
-
-      assert License.grants?(license, :pipeline_triggers)
+      assert {:ok, %License{features: ["metrics", "resources"]}} =
+               License.parse(token(priv, %{features: ["metrics", "resources"]}), pub)
     end
   end
 
@@ -131,7 +124,7 @@ defmodule Alternera.Licensing.LicenseTest do
       {:ok, license} = License.parse(token(priv, %{features: ["metrics"]}), pub)
       refute License.full?(license)
       assert License.grants?(license, :metrics)
-      refute License.grants?(license, :variables)
+      refute License.grants?(license, :resources)
     end
   end
 end

@@ -175,8 +175,7 @@ defmodule Alternera.LicensingTest do
 
         for feature <- ~w(
           super_admin_bypass multi_tenant compiled_pipelines compiled_tests compiled_proxy_users
-          protocol_bridging rate_limiting scheduled_probes scheduled_scenarios
-          scheduled_pipeline_tests test_staleness metrics variables configuration_plugin
+          rate_limiting test_staleness metrics resources
         )a do
           assert Licensing.feature_enabled?(feature),
                  "Feature #{feature} should be enabled on PRO"
@@ -191,15 +190,28 @@ defmodule Alternera.LicensingTest do
 
   describe "the pipeline gates" do
     # Pipelines replaced routing rules: the configuration overrides became
-    # the Configuration plugin, and the one compile gate for rules, mocks and
-    # spies became one per half.
+    # the Configuration plugin, which needs no licence, and the one compile
+    # gate for rules, mocks and spies became one per half.
     test "the old keys are gone and the new ones are features" do
-      for old <- [:compiled_rules, :rule_overrides] do
+      for old <- [
+            :compiled_rules,
+            :rule_overrides,
+            :configuration_plugin,
+            :reverse_proxy,
+            :client_auth,
+            :pipeline_triggers,
+            :auth_profiles,
+            :protocol_bridging,
+            :variables,
+            :scheduled_pipeline_tests,
+            :scheduled_probes,
+            :scheduled_scenarios
+          ] do
         refute old in Licensing.features()
         assert_raise ArgumentError, fn -> Licensing.feature_enabled?(old) end
       end
 
-      for new <- [:compiled_pipelines, :compiled_tests, :configuration_plugin] do
+      for new <- [:compiled_pipelines, :compiled_tests] do
         assert new in Licensing.features()
         assert is_binary(Licensing.description(new))
       end
@@ -215,6 +227,30 @@ defmodule Alternera.LicensingTest do
       Licensing.put_test_override(:features, %{compiled_pipelines: false, compiled_tests: true})
       refute Licensing.feature_enabled?(:compiled_pipelines)
       assert Licensing.feature_enabled?(:compiled_tests)
+    end
+  end
+
+  describe "scope/1" do
+    defp key(features) do
+      %Alternera.Licensing.License{
+        id: "k",
+        name: "Test",
+        issued: ~D[2026-01-01],
+        expires: ~D[2027-01-01],
+        features: features
+      }
+    end
+
+    test "a full key licenses all features" do
+      assert Licensing.scope(key(nil)) == "all features"
+    end
+
+    test "a name that became free is left out" do
+      assert Licensing.scope(key(["reverse_proxy", "metrics", "variables"])) == "metrics"
+    end
+
+    test "a key naming only free features licenses none" do
+      assert Licensing.scope(key(["reverse_proxy", "client_auth"])) == "no licensed features"
     end
   end
 
@@ -234,7 +270,7 @@ defmodule Alternera.LicensingTest do
       try do
         # A snapshot written before :secure_relay existed (node booted, code
         # hot-reloaded): the key is absent, as in the 2026-08-18 incident.
-        stale = %{secure_ingress: true, reverse_proxy: true}
+        stale = %{secure_ingress: true, metrics: true}
         :persistent_term.put(@snapshot_key, stale)
 
         Application.put_env(:alternera, :features, %{secure_relay: true})
@@ -262,7 +298,7 @@ defmodule Alternera.LicensingTest do
       original_features = Application.get_env(:alternera, :features)
 
       try do
-        stale = %{secure_ingress: true, reverse_proxy: true}
+        stale = %{secure_ingress: true, metrics: true}
         :persistent_term.put(@snapshot_key, stale)
         Application.put_env(:alternera, :features, %{secure_relay: true})
 

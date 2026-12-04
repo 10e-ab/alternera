@@ -6,7 +6,7 @@ defmodule Alternera.Integration.Pipelines.CallerScopeTest do
   block refuses.
   """
 
-  # async: false — sets the global :features application env (client_auth).
+  # async: false — shared reverse listeners, the stubbed internal HTTP client and named sign-in caches.
   use Alternera.DataCase, async: false
 
   @moduletag :integration
@@ -24,19 +24,7 @@ defmodule Alternera.Integration.Pipelines.CallerScopeTest do
   alias Alternera.Test.StubInternalHttpClient, as: Stub
 
   setup do
-    original = Application.fetch_env(:alternera, :features)
-
-    on_exit(fn ->
-      case original do
-        {:ok, value} -> Application.put_env(:alternera, :features, value)
-        :error -> Application.delete_env(:alternera, :features)
-      end
-
-      JwtSignIn.clear()
-    end)
-
-    features = Map.new(Application.get_env(:alternera, :features, %{}))
-    Application.put_env(:alternera, :features, Map.put(features, :client_auth, true))
+    on_exit(fn -> JwtSignIn.clear() end)
 
     Stub.install()
     key = signing_key()

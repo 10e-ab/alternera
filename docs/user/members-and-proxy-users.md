@@ -251,8 +251,8 @@ listed on the left for jumping to one:
   [API keys](#api-keys), [token subjects](#token-subjects), the
   certificate picker and the [IP addresses](#allowing-a-client-by-ip-address).
   **Any method** / **All methods** says how they combine.
-- **Access**, where licensing covers client authentication: **Only
-  from**, **Reverse sites**, **Groups** and **Token scopes**.
+- **Access**: **Only from**, **Reverse sites**, **Groups** and **Token
+  scopes**.
 - **Permissions**: **Pipelines may act as this user**, **Test-control
   headers** and **Relay client address**.
 - **Overrides**, where there are compiled versions to pin or a pin to
@@ -339,8 +339,7 @@ that made the change, and on the other nodes within five minutes.
 
 ### Groups
 
-**Groups**, where licensing covers client authentication, puts the user
-in named groups, which a pipeline's
+**Groups** puts the user in named groups, which a pipeline's
 [Caller Group](pipelines.md#conditions) condition matches: a pipeline
 for `partners` applies to the requests of every user in `partners`,
 without naming each user. Type the names separated by commas; they are
@@ -351,17 +350,12 @@ form is refused with a message naming it, and nothing is saved. Leave
 the field empty for no groups. A change applies to the user's next
 request.
 
-The list shows a user's groups under its badges. Without the licence
-the field is not shown, saving a user leaves its stored groups as they
-are, and no request is in any group, so a Caller Group condition
-matches nothing; the list still shows the stored groups, and the API and
-the MCP tools can still clear them.
+The list shows a user's groups under its badges.
 
-### Signing in at reverse sites [pro]
+### Signing in at reverse sites
 
 A proxy user can also be the caller of an API the tenant publishes on a
-[reverse site](reverse-proxy.md#asking-callers-to-sign-in), where
-licensing covers client authentication. It signs in there with an
+[reverse site](reverse-proxy.md#asking-callers-to-sign-in). It signs in there with an
 [API key](#api-keys), a token the tenant's token endpoint minted from
 one of its keys, a [token from a trusted issuer](#token-subjects) or
 its [access certificate](#access-certificates), whichever the site
@@ -370,8 +364,6 @@ its form: **API key** covers its keys and the tokens minted from them,
 **Token from a trusted issuer** its token subjects. A key, token or
 certificate of a user without that method is refused like a revoked
 one. A user meant only for reverse sites ticks only those methods.
-Without the licence **API key** and **Token from a trusted issuer** are
-not offered, and a user that has them keeps them.
 
 **Reverse sites**, in the same form, says where the user signs in this
 way: **All reverse sites**, or the sites ticked in the list under it.
@@ -396,10 +388,7 @@ expires. **Turn off** (the pause icon) stops a key and
 change applies to the next request on the node that made it, and on the
 other nodes within 30 seconds.
 
-Without the licence no key can be created, but a user that has keys
-still lists them, and they can still be turned off and deleted. Keys
-that exist keep signing in at the sites that ask for them, so a lapse
-does not open those sites. Over the MCP tools the fields are
+Over the MCP tools the fields are
 `all_reverse_sites` and `reverse_site_ids` on `create_proxy_user` and
 `update_proxy_user` (with `api_key` or `jwt` among `auth_methods`), and
 the keys have `list_proxy_user_api_keys`,
@@ -430,8 +419,7 @@ each an issuer and a subject; **Add subject** takes the issuer and the
 subject's value, and the bin icon removes one after asking. One subject of one issuer maps to one proxy
 user. A change applies as an API key's does.
 
-Without the licence no mapping can be added; those that exist can still
-be removed, and keep signing in. Over the MCP tools:
+Over the MCP tools:
 `list_proxy_user_jwt_subjects`, `create_proxy_user_jwt_subject` and
 `delete_proxy_user_jwt_subject`.
 
@@ -488,10 +476,9 @@ The MCP tools `list_proxy_users`, `create_proxy_user`,
 the same; a minted password comes back once in the tool's response and
 is never listed.
 
-### Limiting where a user may call from [pro]
+### Limiting where a user may call from
 
-**Only from**, right under the methods in the user's form where
-licensing covers client authentication, lists the networks the user may
+**Only from**, right under the methods in the user's form, lists the networks the user may
 call from: IP addresses
 or CIDR blocks such as `203.0.113.0/24` or `2001:db8::/32`, separated by
 commas or spaces, at most 32. Empty, the default, means anywhere. Set,
@@ -517,16 +504,14 @@ from a PROXY protocol header when the installation turns that on, and
 the token endpoint from `X-Forwarded-For` sent by the proxies the
 installation trusts. Over the
 MCP tools the field is `allowed_networks` on `create_proxy_user` and
-`update_proxy_user`; clearing it never needs the licence.
+`update_proxy_user`.
 
 ## Authentication methods
 
 A proxy user has one or more methods, ticked under **How this user signs
 in**, and a **Method Matching** rule. The methods cover both doors: the
 forward proxy port and [reverse sites](#signing-in-at-reverse-sites).
-Each door checks the methods it can and passes over the others.
-**API key** and **Token from a trusted issuer** are offered where
-licensing covers client authentication:
+Each door checks the methods it can and passes over the others:
 
 | Method                          | Evidence                                                                                   | Where |
 |---------------------------------|--------------------------------------------------------------------------------------------|-------|

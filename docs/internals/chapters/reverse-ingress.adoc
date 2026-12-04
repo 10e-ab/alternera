@@ -26,7 +26,7 @@ resources under `lib/alternera/proxy/` and `lib/alternera/ssl/`:
 
 | `ReverseProxy.Supervisor`
 | `:one_for_one` sibling of the forward proxy tree; present only when
-  enabled and licensed at boot (<<boot-and-supervision>>).
+  the installation flag enables it at boot (<<boot-and-supervision>>).
 
 | `ReverseProxy.Listener`
 | One module started twice, `mode: :plain` on 8080 and `mode: :tls` on
@@ -43,14 +43,14 @@ resources under `lib/alternera/proxy/` and `lib/alternera/ssl/`:
 | Per-node ETS tables mapping hostnames to sites, certificate ids to
   decoded `:ssl` certificate and key options, and site ids to upstream
   pool sizes, the hostname rows built through
-  `HostPattern.Index`. Applies the four gate layers when loading.
+  `HostPattern.Index`. Applies the three gate layers when loading.
 
 | `Proxy.ReverseSite`, `Proxy.ReverseSiteHostname`, `SSL.ServerCertificate`
 | The Ash resources: the site, its globally unique hostnames, and the
   uploaded certificate whose key is stored encrypted.
 |===
 
-=== Four gates
+=== Three gates
 
 A site is served only when every layer below is true. The `SiteCache`
 loader evaluates them and a site failing any layer is simply absent from
@@ -61,8 +61,6 @@ the table, indistinguishable from one that never existed:
   boot (the same names without the `ALTERNERA_` prefix are read when the
   prefixed one is unset). With
   it off no reverse process starts and no port is opened.
-. The license, `:reverse_proxy`, checked by the loader and never on the
-  connection path.
 . The tenant: `reverse_proxy_enabled` true *and* the tenant not globally
   disabled. Either one false makes every site of that tenant absent, and
   the two are indistinguishable on the wire. `max_reverse_sites` is not
@@ -70,8 +68,8 @@ the table, indistinguishable from one that never existed:
   `EnforceSiteLimit` change, and never removes a site that already exists.
 . The site's own `enabled` flag.
 
-The first two are supervision concerns; the last two are runtime concerns
-of the cache. A change to any of them takes effect through the cache's
+The first is a supervision concern; the last two are runtime concerns of
+the cache. A change to any of them takes effect through the cache's
 refresh, described below.
 
 [[reverse-tls]]
@@ -91,7 +89,7 @@ the hello extensions, and resolves the site with `SiteCache.match/1`:
 * no SNI, no match, or a site whose certificate cannot be loaded or
   decoded cancels the handshake with a fatal alert. No certificate is ever served
   for a name the cache does not hold and there is no default certificate,
-  so a disabled site, an unlicensed one and a name that was never
+  so a disabled site, one of a switched-off tenant and a name that was never
   registered are indistinguishable from each other: the cache holds none
   of them.
 
@@ -195,8 +193,8 @@ so forwarding stays byte-preserving. Then it applies the wire contract:
   keep-alive connection.
 * On TLS the `Host`-resolved site must also equal the SNI-pinned site,
   else 421.
-* No match at all is a generic 421. Disabled, unlicensed and unknown sites
-  are indistinguishable, because the cache holds none of them.
+* No match at all is a generic 421. Disabled sites, the sites of a
+  switched-off tenant and unknown names are indistinguishable, because the cache holds none of them.
 * Both listeners resolve the same table, and a site cannot require TLS: a
   site with a server certificate is still served in cleartext on 8080 with
   no redirect, because the certificate governs only the TLS door's
@@ -552,8 +550,8 @@ alive five seconds later, the signals a disabled tenant's connections get
 of the table after its handshake, and an HTTP/2 client that sends no
 `:authority` would go on being served by a site that has been disabled or
 deleted. A site leaves the table for any failed gating layer, so the same
-happens when the tenant's reverse switch, the installation flag or the
-licence goes off. Because it rides the reload, it reaches the node that
+happens when the tenant's reverse switch or the installation flag goes
+off. Because it rides the reload, it reaches the node that
 made the write before the write returns and every other node within the
 refresh interval. A site that is still in the table keeps its connections,
 and they keep the configuration they resolved when they were admitted: an
@@ -678,9 +676,7 @@ signs in, or one that does not:
 
 A credential that is presented and does not sign in refuses the request
 whatever else it presents, and two that sign in as different callers (two
-caller keys) refuse it too. A method the site does not accept is not looked at. Only the
-`:tenant_token` method reads the `client_auth` licence, and refuses its
-tokens without it; the others obey a stored policy with or without it.
+caller keys) refuse it too. A method the site does not accept is not looked at.
 
 [[caller-key]]
 The caller key (`ReverseSignIn.caller_key/2`, which delegates to the SDK's
@@ -700,8 +696,7 @@ signature that does not verify, a token of the wrong type or audience, a
 certificate of no proxy user) and `{:unavailable, detail}` when the proxy
 could not check it: a key, issuer or subject mapping that could not be read
 (`ApiKeySignIn`, `JwtSignIn`'s cache), an issuer's key set that cannot be
-had (`JwksCache`), the tenant's own key set, or the `client_auth` licence a
-tenant token needs. `check/3` returns `{:failed, detail}` when any method
+had (`JwksCache`), or the tenant's own key set. `check/3` returns `{:failed, detail}` when any method
 answered an error, and `{:refuse, detail}` for nothing presented where the
 site requires it, two callers, or only unavailable checks. Both are 401.
 A caller that signed in is then held to its proxy user's own methods
@@ -874,7 +869,7 @@ other value gives no scopes (`JwtSignIn.scopes/1`). A mapped caller's
 groups are its proxy user's, stamped later by `CallerGroups`; an
 unmapped one has no proxy user, its
 `display_name` is the subject, and its groups are the list the issuer's
-`groups_claim` names, or none without the `client_auth` licence.
+`groups_claim` names.
 
 Issuers and mapped subjects are cached in the ETS table
 `:proxy_jwt_sign_in` for `client_api_key_cache_ttl_ms`, a subject mapped
@@ -980,8 +975,8 @@ certificate.
 
 ==== Telling the upstream who the caller is
 
-The `assert_caller` step (`Plugins.AssertCaller`, a plugin of the
-`client_auth` feature, request side, written as `call/3`) writes a JWT
+The `assert_caller` step (`Plugins.AssertCaller`, request side, written as
+`call/3`) writes a JWT
 that `Proxy.CallerAssertion` signs with the tenant's key into the header
 it names, `alternera-caller` by default. The write replaces every
 spelling of that header the client sent, keeping the client's spelling;
@@ -1060,8 +1055,7 @@ answer carries `Cache-Control: no-store`; `invalid_client` is 401 with
 `server_error` 500, the other errors 400, each logged with the address
 and never the secret.
 
-`Proxy.AccessToken.issue/3` refuses with `unauthorized_client` without the
-`client_auth` licence. The secret is an API key resolved by
+In `Proxy.AccessToken.issue/3` the secret is an API key resolved by
 `ApiKeySignIn.resolve_client/2` (the hash cache above, the same checks
 without the site), and `client_id` must be its proxy user's id, a user
 with `:api_key` among its methods (`unauthorized_client` otherwise). The
@@ -1093,7 +1087,7 @@ share issuer, key and `sub`.
 At a site that accepts `:tenant_token`, `AccessToken.check/3` takes a
 bearer token (not an API key) as presented when `JwtSignIn.peek/1` reads
 it and its `iss` is the tenant's issuer; any other goes to the other
-methods. It signs in when the licence holds, `typ` is `at+jwt` or
+methods. It signs in when `typ` is `at+jwt` or
 `application/at+jwt` (case aside), `alg` is `ES256`, the key the token's
 `kid` names in `CallerAssertion.key_set/1` verifies it, `exp` and `nbf`
 hold with the leeway of `JwtSignIn.check_time/1`, an `aud` whose host
@@ -1183,11 +1177,7 @@ user (`TrustedIssuer.unmapped_usage_plan_id`) and to a site's callers
 only where `sign_in` is `:optional`). Each assignment is of the same tenant
 (`Accounts.Validations.UsagePlanInTenant`), and its foreign key is `NO
 ACTION`, so a plan in use is not deleted: `RefuseWhileAssigned` counts the
-four columns first and names what holds it. Creating a plan, loosening one
-(`Policies.LoosensUsagePlan`: a higher rate or burst, a larger quota, a day
-quota turned into a month one, a limit removed) and assigning one need the
-`client_auth` licence; tightening, deleting and unassigning do not. Plans
-are not exported, as the users, issuers and sites they are assigned to are
+four columns first and names what holds it. Plans are not exported, as the users, issuers and sites they are assigned to are
 not.
 
 `Proxy.CallerLimits.Plans` keeps a copy of every tenant's plans and
@@ -1395,12 +1385,6 @@ JSON:API error with a stable `code`:
 [cols="2,1,3"]
 |===
 | Code | Status | Raised when
-
-| `feature_not_licensed`
-| 403
-| A site is created, updated, enabled or disabled, or a server certificate
-  is created or updated, without the `:reverse_proxy` licence. Destroying
-  either is never gated, so what a lapse leaves behind can be removed.
 
 | `hostname_taken`
 | 409

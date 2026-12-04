@@ -8,9 +8,6 @@ defmodule Alternera.Pipelines.Changes.ValidateTenantVars do
       setting whose plugin allows one (`templates/1`): never in a
       condition, a Fail message, a Respond answer or anything that goes
       to the client.
-    * **Licensing.** A reference the stored pipeline did not already hold
-      needs the `variables` licence feature, so a lapsed installation can
-      keep, edit around and remove what it has but not add new ones.
     * **Kind.** A reference must match the variable it names: `{{NAME}}` a
       plain variable, `{{secret.NAME}}` a secret one. A name the tenant
       does not define is not refused (an import comes before its
@@ -19,7 +16,7 @@ defmodule Alternera.Pipelines.Changes.ValidateTenantVars do
       skips this check for the same reason.
 
   A reference the stored pipeline already held is not checked for its
-  licence or its kind again, so a write that changes something else is
+  kind again, so a write that changes something else is
   never refused for what it did not touch.
   """
   use Ash.Resource.Change
@@ -63,7 +60,7 @@ defmodule Alternera.Pipelines.Changes.ValidateTenantVars do
 
     import? = Map.get(changeset.context, ValidateSections.import_key()) == true
 
-    # Placement first: it needs no variables and no licence. A step whose
+    # Placement first: it needs no variables. A step whose
     # settings could not be read for references fails closed.
     placement =
       TenantVars.placement_errors(templates) ++
@@ -71,11 +68,6 @@ defmodule Alternera.Pipelines.Changes.ValidateTenantVars do
           TenantVars.unreadable(templates),
           &"the #{&1} step's settings could not be checked for variable references"
         )
-
-    licence =
-      if new_templates != [] and not TenantVars.licensed?(),
-        do: ["a variable reference needs the variables licence feature"],
-        else: []
 
     kind =
       if import? or new_templates == [] do
@@ -86,7 +78,7 @@ defmodule Alternera.Pipelines.Changes.ValidateTenantVars do
         TenantVars.kind_errors(new_templates, TenantVars.scope(tenant_id, environment))
       end
 
-    case Enum.uniq(placement ++ licence ++ kind) do
+    case Enum.uniq(placement ++ kind) do
       [] ->
         changeset
 

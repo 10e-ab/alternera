@@ -2,8 +2,7 @@ defmodule Alternera.Testing.ManifestVariables do
   @moduledoc """
   Writes the tenant variables a release or an import needs
   (`Pipelines.VariableManifest.writes/2`), as the person filling the forms:
-  the variable's own policies decide (a tenant admin or test admin, the
-  `:variables` licence).
+  the variable's own policies decide (a tenant admin or test admin).
 
     * `{:create, name, kind, value}` — a global variable, secret when
       `kind` is `:secret`;

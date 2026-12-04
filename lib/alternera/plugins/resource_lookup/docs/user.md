@@ -43,6 +43,6 @@ a default the step fails with `resource_not_found`, which a
 such as a database that did not answer, fails with `resource_error`.
 Records are the current tenant's own.
 
-The step is behind the licensing gate for resources: without it a save
-refuses the step and a stored one does not run. A script reads the same
+When the licence does not include resources, the step still saves, and
+at run time it fails with `resource_error`. A script reads the same
 records with `resources.get` (see [Resources](resources.md#in-pipelines)).

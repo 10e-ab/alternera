@@ -3,7 +3,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorTenantVariablesTest do
   The editor's notes on tenant variables: a reference to a name the
   tenant does not define is listed above the form (the save is not
   refused), one to a defined variable is not, and the Steps column says
-  how settings reference variables while licensing covers them.
+  how settings reference variables.
   """
 
   use AlterneraWeb.ConnCase, async: true

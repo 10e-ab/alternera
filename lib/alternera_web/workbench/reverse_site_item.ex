@@ -220,8 +220,6 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
 
   # Everything the editor shows, read as `current_user` in `tenant_id`.
   defp new_state(tenant_id, site, current_user) do
-    client_auth = Alternera.Licensing.feature_enabled?(:client_auth)
-
     saved_form =
       normalize(if site, do: ReverseSiteForm.form_for(site), else: ReverseSiteForm.default_form())
 
@@ -232,13 +230,8 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
       saved_form: saved_form,
       error: nil,
       close_warning: false,
-      client_auth_licensed: client_auth,
       server_certificates: ReverseSiteForm.load_certificates(tenant_id, current_user),
-      trusted_issuers:
-        if(client_auth,
-          do: ReverseSiteForm.load_trusted_issuers(tenant_id, current_user),
-          else: []
-        ),
+      trusted_issuers: ReverseSiteForm.load_trusted_issuers(tenant_id, current_user),
       usage_plans: UsagePlansTab.load_plans(tenant_id, current_user)
     }
   end
@@ -309,20 +302,20 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
     # tab may have changed since.
     enable? = state.saved_form["enabled"] != "true"
 
-    with :ok <- licensed("Switching a site on or off"),
-         {:ok, updated} <- ReverseSiteForm.set_enabled(site.id, enable?, tenant_id, current_user) do
-      ReverseSiteForm.broadcast_changed(tenant_id)
-      enabled = to_string(updated.enabled)
+    case ReverseSiteForm.set_enabled(site.id, enable?, tenant_id, current_user) do
+      {:ok, updated} ->
+        ReverseSiteForm.broadcast_changed(tenant_id)
+        enabled = to_string(updated.enabled)
 
-      state = %{
-        refresh_site(state, current_user)
-        | form: Map.put(state.form, "enabled", enabled),
-          saved_form: Map.put(state.saved_form, "enabled", enabled)
-      }
+        state = %{
+          refresh_site(state, current_user)
+          | form: Map.put(state.form, "enabled", enabled),
+            saved_form: Map.put(state.saved_form, "enabled", enabled)
+        }
 
-      word = if updated.enabled, do: "is served", else: "is no longer served"
-      push_state(socket, state, [{:notify, :success, "#{site.name} #{word}"}])
-    else
+        word = if updated.enabled, do: "is served", else: "is no longer served"
+        push_state(socket, state, [{:notify, :success, "#{site.name} #{word}"}])
+
       {:error, message} when is_binary(message) ->
         push_state(socket, state, [{:notify, :error, message}])
 
@@ -339,12 +332,15 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
     %{state: %{site: site, tenant_id: tenant_id} = state, current_user: current_user} =
       socket.assigns
 
-    with :ok <- licensed("Deleting a site"),
-         :ok <- ReverseSiteForm.delete(site, tenant_id, current_user) do
-      ReverseSiteForm.broadcast_changed(tenant_id)
+    case ReverseSiteForm.delete(site, tenant_id, current_user) do
+      :ok ->
+        ReverseSiteForm.broadcast_changed(tenant_id)
 
-      push_state(socket, state, [{:notify, :success, "Reverse site #{site.name} deleted"}, :close])
-    else
+        push_state(socket, state, [
+          {:notify, :success, "Reverse site #{site.name} deleted"},
+          :close
+        ])
+
       {:error, message} when is_binary(message) ->
         push_state(socket, state, [{:notify, :error, message}])
 
@@ -369,15 +365,6 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
     {:noreply, socket}
   end
 
-  defp licensed(what) do
-    if Alternera.Licensing.feature_enabled?(:reverse_proxy) do
-      :ok
-    else
-      Logger.warning("#{@log} #{what} refused: :reverse_proxy is not licensed")
-      {:error, "The reverse proxy feature is not licensed for this installation"}
-    end
-  end
-
   # The tab's next state, and what the Workbench does with it.
   defp push_state(socket, state, effects \\ []) do
     send(self(), {:reverse_site_item, socket.assigns.key, state, effects})
@@ -389,8 +376,7 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
   defp save(socket) do
     %{state: state, current_user: current_user} = socket.assigns
 
-    with :ok <- licensed("Saving a site"),
-         {:ok, attrs} <- ReverseSiteForm.attrs(state.form, state),
+    with {:ok, attrs} <- ReverseSiteForm.attrs(state.form, state),
          {:ok, record} <- write_site(state, attrs, current_user) do
       saved(socket, state, record, current_user)
     else
@@ -525,17 +511,7 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
             <.upstream_section state={@state} prefix={@dom_prefix} />
             <.tls_section state={@state} prefix={@dom_prefix} myself={@myself} />
             <.headers_section state={@state} prefix={@dom_prefix} />
-            <.sign_in_section
-              :if={@state.client_auth_licensed}
-              state={@state}
-              prefix={@dom_prefix}
-              myself={@myself}
-            />
-            <.sign_in_read_only
-              :if={not @state.client_auth_licensed and read_only_sign_in?(@state)}
-              state={@state}
-              prefix={@dom_prefix}
-            />
+            <.sign_in_section state={@state} prefix={@dom_prefix} myself={@myself} />
             <section
               :if={@state.site}
               id={@dom_prefix <> "delete"}
@@ -568,16 +544,10 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
   # The sections the editor shows, for the list beside them.
   defp sections(state) do
     Enum.filter(@sections, fn
-      {"sign-in", _label} -> state.client_auth_licensed or read_only_sign_in?(state)
       {"delete", _label} -> state.site != nil
       _section -> true
     end)
   end
-
-  # Without the client auth licence a stored policy is still obeyed, so an
-  # edit shows it read-only.
-  defp read_only_sign_in?(%{site: nil}), do: false
-  defp read_only_sign_in?(%{site: site}), do: site.sign_in != :open
 
   attr :title, :string, required: true
   attr :id, :string, required: true
@@ -1136,40 +1106,6 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
           </div>
         </div>
       <% end %>
-    </.section>
-    """
-  end
-
-  attr :state, :map, required: true
-  attr :prefix, :string, required: true
-
-  defp sign_in_read_only(assigns) do
-    assigns = assign(assigns, :site, assigns.state.site)
-
-    ~H"""
-    <.section id={@prefix <> "sign-in"} title="Sign-in">
-      <.callout id={@prefix <> "sign-in-unlicensed"} kind={:info} size={:sm}>
-        <:title>Sign-in: {@site.sign_in}</:title>
-        {ReverseSitesTab.sign_in_help(to_string(@site.sign_in))} Callers sign in with: {ReverseSitesTab.sign_in_methods_label(
-          @site.sign_in_methods
-        )}.
-        <span :if={@site.pass_token_upstream && :jwt in (@site.sign_in_methods || [])}>
-          Tokens go on to the upstream.
-        </span>
-        <span :if={@site.default_usage_plan_id}>
-          Plan for signed-in callers: {UsagePlansTab.plan_name(
-            @state.usage_plans,
-            @site.default_usage_plan_id
-          )}.
-        </span>
-        <span :if={@site.anonymous_usage_plan_id}>
-          Plan for anonymous callers: {UsagePlansTab.plan_name(
-            @state.usage_plans,
-            @site.anonymous_usage_plan_id
-          )}.
-        </span>
-        This policy stays in force; changing it needs the client auth licence.
-      </.callout>
     </.section>
     """
   end

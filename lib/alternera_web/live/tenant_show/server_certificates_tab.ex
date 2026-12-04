@@ -7,8 +7,7 @@ defmodule AlterneraWeb.TenantShow.ServerCertificatesTab do
 
   Rendered as a section of the Reverse Sites tab (below `ReverseSitesTab`),
   not as a tab of its own — a server certificate is only ever useful attached
-  to a site. The license notice for `:reverse_proxy` is rendered once, by
-  `ReverseSitesTab`; on every successful write here the parent LiveView
+  to a site. On every successful write here the parent LiveView
   `send_update`s that component so the site form's certificate dropdown stays
   in sync.
 
@@ -23,10 +22,6 @@ defmodule AlterneraWeb.TenantShow.ServerCertificatesTab do
   `:generate_from_tenant_ca` action. A tenant-CA-signed certificate is only
   trusted by clients that already trust that CA, so public hostnames still
   need an upload; the generate form states this inline.
-
-  License gating (FR-030): the parent renders this section only while the
-  `:reverse_proxy` licensed feature is on; every write handler still checks
-  the gate itself, so a stale page cannot write after the licence lapses.
   """
 
   use AlterneraWeb, :live_component
@@ -66,7 +61,6 @@ defmodule AlterneraWeb.TenantShow.ServerCertificatesTab do
     socket =
       socket
       |> assign(:current_user, current_user)
-      |> assign(:licensed, Alternera.Licensing.feature_enabled?(:reverse_proxy))
 
     socket =
       if Map.get(socket.assigns, :tenant_id) != tenant.id do
@@ -93,15 +87,13 @@ defmodule AlterneraWeb.TenantShow.ServerCertificatesTab do
   end
 
   def handle_event("show_upload_certificate_modal", _params, socket) do
-    guard_licensed(socket, fn ->
-      socket =
-        socket
-        |> assign(:show_certificate_modal, true)
-        |> assign(:certificate_form, default_certificate_form())
-        |> assign(:certificate_form_error, nil)
+    socket =
+      socket
+      |> assign(:show_certificate_modal, true)
+      |> assign(:certificate_form, default_certificate_form())
+      |> assign(:certificate_form_error, nil)
 
-      {:noreply, socket}
-    end)
+    {:noreply, socket}
   end
 
   def handle_event("hide_certificate_modal", _params, socket) do
@@ -120,56 +112,52 @@ defmodule AlterneraWeb.TenantShow.ServerCertificatesTab do
   end
 
   def handle_event("save_certificate", %{"certificate_form" => params}, socket) do
-    guard_licensed(socket, fn ->
-      tenant_id = socket.assigns.tenant_id
+    tenant_id = socket.assigns.tenant_id
 
-      attrs = %{
-        name: params["name"],
-        cert_pem: params["cert_pem"],
-        chain_pem: blank_to_nil(params["chain_pem"]),
-        key_pem: params["key_pem"]
-      }
+    attrs = %{
+      name: params["name"],
+      cert_pem: params["cert_pem"],
+      chain_pem: blank_to_nil(params["chain_pem"]),
+      key_pem: params["key_pem"]
+    }
 
-      case ServerCertificate
-           |> Ash.Changeset.for_create(:create, attrs,
-             tenant: tenant_id,
-             actor: socket.assigns.current_user
-           )
-           |> Ash.create() do
-        {:ok, _cert} ->
-          # PEM material is intentionally discarded here: the form is reset so
-          # neither the key nor the certificate body is ever echoed back.
-          socket =
-            socket
-            |> assign(:show_certificate_modal, false)
-            |> assign(:certificate_form, default_certificate_form())
-            |> reload_certificates()
+    case ServerCertificate
+         |> Ash.Changeset.for_create(:create, attrs,
+           tenant: tenant_id,
+           actor: socket.assigns.current_user
+         )
+         |> Ash.create() do
+      {:ok, _cert} ->
+        # PEM material is intentionally discarded here: the form is reset so
+        # neither the key nor the certificate body is ever echoed back.
+        socket =
+          socket
+          |> assign(:show_certificate_modal, false)
+          |> assign(:certificate_form, default_certificate_form())
+          |> reload_certificates()
 
-          notify_parent({:success, "Server certificate uploaded"})
-          {:noreply, socket}
+        notify_parent({:success, "Server certificate uploaded"})
+        {:noreply, socket}
 
-        {:error, error} ->
-          Logger.error(
-            "Failed to upload server certificate for tenant #{tenant_id}: #{inspect(error)}"
-          )
+      {:error, error} ->
+        Logger.error(
+          "Failed to upload server certificate for tenant #{tenant_id}: #{inspect(error)}"
+        )
 
-          {:noreply, assign(socket, :certificate_form_error, format_ash_error(error))}
-      end
-    end)
+        {:noreply, assign(socket, :certificate_form_error, format_ash_error(error))}
+    end
   end
 
   def handle_event("show_generate_certificate_modal", _params, socket) do
-    guard_licensed(socket, fn ->
-      socket =
-        socket
-        |> assign(:show_generate_modal, true)
-        |> assign(:generate_form, default_generate_form())
-        |> assign(:generate_form_error, nil)
-        # Cheap single-row existence read, only on modal open (never per render).
-        |> assign(:tenant_ca_available, tenant_ca_available?(socket.assigns.tenant_id))
+    socket =
+      socket
+      |> assign(:show_generate_modal, true)
+      |> assign(:generate_form, default_generate_form())
+      |> assign(:generate_form_error, nil)
+      # Cheap single-row existence read, only on modal open (never per render).
+      |> assign(:tenant_ca_available, tenant_ca_available?(socket.assigns.tenant_id))
 
-      {:noreply, socket}
-    end)
+    {:noreply, socket}
   end
 
   def handle_event("hide_generate_modal", _params, socket) do
@@ -184,77 +172,73 @@ defmodule AlterneraWeb.TenantShow.ServerCertificatesTab do
   end
 
   def handle_event("generate_certificate", %{"generate_form" => params}, socket) do
-    guard_licensed(socket, fn ->
-      tenant_id = socket.assigns.tenant_id
+    tenant_id = socket.assigns.tenant_id
 
-      attrs =
-        %{
-          name: params["name"],
-          subjects: parse_subjects(params["subjects"])
-        }
-        |> put_validity_days(params["validity_days"])
+    attrs =
+      %{
+        name: params["name"],
+        subjects: parse_subjects(params["subjects"])
+      }
+      |> put_validity_days(params["validity_days"])
 
-      case ServerCertificate
-           |> Ash.Changeset.for_create(:generate_from_tenant_ca, attrs,
-             tenant: tenant_id,
-             actor: socket.assigns.current_user
-           )
-           |> Ash.create() do
-        {:ok, cert} ->
-          socket =
-            socket
-            |> assign(:show_generate_modal, false)
-            |> assign(:generate_form, default_generate_form())
-            |> assign(:generate_form_error, nil)
-            |> reload_certificates()
+    case ServerCertificate
+         |> Ash.Changeset.for_create(:generate_from_tenant_ca, attrs,
+           tenant: tenant_id,
+           actor: socket.assigns.current_user
+         )
+         |> Ash.create() do
+      {:ok, cert} ->
+        socket =
+          socket
+          |> assign(:show_generate_modal, false)
+          |> assign(:generate_form, default_generate_form())
+          |> assign(:generate_form_error, nil)
+          |> reload_certificates()
 
-          # The requested validity is capped at 398 days and at the CA's
-          # remaining lifetime, so say what was actually minted.
-          notify_parent(
-            {:success,
-             "Server certificate generated from the tenant CA, valid until " <>
-               Calendar.strftime(cert.not_after, "%Y-%m-%d")}
-          )
+        # The requested validity is capped at 398 days and at the CA's
+        # remaining lifetime, so say what was actually minted.
+        notify_parent(
+          {:success,
+           "Server certificate generated from the tenant CA, valid until " <>
+             Calendar.strftime(cert.not_after, "%Y-%m-%d")}
+        )
 
-          {:noreply, socket}
+        {:noreply, socket}
 
-        {:error, error} ->
-          Logger.error(
-            "Failed to generate server certificate from tenant CA for tenant #{tenant_id}: #{inspect(error)}"
-          )
+      {:error, error} ->
+        Logger.error(
+          "Failed to generate server certificate from tenant CA for tenant #{tenant_id}: #{inspect(error)}"
+        )
 
-          # Backend messages (TenantCaUnavailable / InvalidSubject /
-          # CertificateGenerationFailed) are written for operators — surface
-          # them verbatim rather than rewording.
-          {:noreply, assign(socket, :generate_form_error, format_ash_error(error))}
-      end
-    end)
+        # Backend messages (TenantCaUnavailable / InvalidSubject /
+        # CertificateGenerationFailed) are written for operators — surface
+        # them verbatim rather than rewording.
+        {:noreply, assign(socket, :generate_form_error, format_ash_error(error))}
+    end
   end
 
   def handle_event("delete_certificate", %{"id" => id}, socket) do
-    guard_licensed(socket, fn ->
-      case Map.get(socket.assigns.certificates_by_id, id) do
-        nil ->
-          Logger.warning("Server certificate not found for delete: #{id}")
-          notify_parent({:error, "Server certificate not found"})
-          {:noreply, socket}
+    case Map.get(socket.assigns.certificates_by_id, id) do
+      nil ->
+        Logger.warning("Server certificate not found for delete: #{id}")
+        notify_parent({:error, "Server certificate not found"})
+        {:noreply, socket}
 
-        cert ->
-          case Ash.destroy(cert,
-                 tenant: socket.assigns.tenant_id,
-                 actor: socket.assigns.current_user
-               ) do
-            :ok ->
-              socket = socket |> assign(:list_error, nil) |> reload_certificates()
-              notify_parent({:success, "Server certificate deleted"})
-              {:noreply, socket}
+      cert ->
+        case Ash.destroy(cert,
+               tenant: socket.assigns.tenant_id,
+               actor: socket.assigns.current_user
+             ) do
+          :ok ->
+            socket = socket |> assign(:list_error, nil) |> reload_certificates()
+            notify_parent({:success, "Server certificate deleted"})
+            {:noreply, socket}
 
-            {:error, error} ->
-              Logger.error("Failed to delete server certificate #{id}: #{inspect(error)}")
-              {:noreply, assign(socket, :list_error, format_ash_error(error))}
-          end
-      end
-    end)
+          {:error, error} ->
+            Logger.error("Failed to delete server certificate #{id}: #{inspect(error)}")
+            {:noreply, assign(socket, :list_error, format_ash_error(error))}
+        end
+    end
   end
 
   # Render helpers (public so the .heex template can call them)
@@ -298,20 +282,6 @@ defmodule AlterneraWeb.TenantShow.ServerCertificatesTab do
 
   defp notify_parent(msg) do
     send(self(), {:server_certificates_tab_notify, msg})
-  end
-
-  defp guard_licensed(socket, fun) do
-    if socket.assigns.licensed do
-      fun.()
-    else
-      Logger.warning(
-        "Refused server-certificate write for tenant #{socket.assigns.tenant_id}: :reverse_proxy feature not licensed"
-      )
-
-      notify_parent({:error, "The reverse proxy feature is not licensed for this installation"})
-
-      {:noreply, socket}
-    end
   end
 
   defp reload_certificates(socket) do

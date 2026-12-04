@@ -14,7 +14,6 @@ defmodule AlterneraWeb.TenantShow.SettingsTabSaveBarTest do
   import Alternera.TestHelpers
 
   alias Alternera.Accounts.Tenant
-  alias Alternera.Licensing
 
   setup %{conn: conn} do
     tenant = create_tenant()
@@ -269,10 +268,7 @@ defmodule AlterneraWeb.TenantShow.SettingsTabSaveBarTest do
       assert_push_event(view, "assistant:scroll_to", %{id: "settings-card-pool-tuning"})
     end
 
-    test "?tenants_tab=reverse_sites still works when licensed", %{conn: conn, tenant: tenant} do
-      global = Application.get_env(:alternera, :features, %{})
-      Licensing.put_test_override(:features, Map.put(global, :reverse_proxy, true))
-
+    test "?tenants_tab=reverse_sites still works", %{conn: conn, tenant: tenant} do
       {:ok, view, _html} = page(conn, tenant, "reverse_sites")
 
       assert has_element?(view, "#reverse-sites-tab")

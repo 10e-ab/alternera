@@ -28,7 +28,6 @@ defmodule Alternera.Proxy.Streaming.H1StepTimeoutTest do
       id: "h1_timeout_sleeper",
       name: "Sleeper",
       description: "Sleeps in the head phase of its side.",
-      feature: nil,
       directional: true
 
     # Its side is its section's (`directional: true`): a step on the

@@ -24,16 +24,14 @@ defmodule Alternera.Plugin.Provisional.Credentials do
 
   The host reads the tenant, the trace and `dry_run?` from the context: a
   preview fetches nothing, and its value names the profile instead of
-  holding a token. Whether the installation is licensed for credentials is
-  the plugin's `feature:`.
+  holding a token.
 
   `for_call/3` is the same for a call the step makes itself
-  (`Provisional.Outbound.call/3`, a Request step's `authorize`), whose
-  plugin is not gated as a whole: the host checks the licence, and refuses
-  a call made while the exchange is that profile's own token request, which
-  could only wait for itself. It answers `{:ok, %{value:, profile:,
-  outbound_us:}}`, `{:error, message}` (nothing was fetched: not licensed,
-  no credentials for the URL, the exchange is the profile's token request)
+  (`Provisional.Outbound.call/3`, a Request step's `authorize`): the host
+  refuses a call made while the exchange is that profile's own token
+  request, which could only wait for itself. It answers `{:ok, %{value:,
+  profile:, outbound_us:}}`, `{:error, message}` (nothing was fetched: no
+  credentials for the URL, the exchange is the profile's token request)
   or `{:error, message, outbound_us}` (the fetch failed). `renew: value`, the
   `Authorization` value a first call was answered `401` with, drops the
   token that value holds and fetches a new one, as an OAuth client refreshes

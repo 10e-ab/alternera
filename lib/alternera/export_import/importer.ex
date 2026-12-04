@@ -44,7 +44,6 @@ defmodule Alternera.ExportImport.Importer do
   alias Alternera.Pipelines.SiteUpstream
   alias Alternera.Pipelines.Step
   alias Alternera.Pipelines.StepKinds
-  alias Alternera.Pipelines.TenantVars
   alias Alternera.Pipelines.Triggers.Transfer
   alias Alternera.Pipelines.VariableManifest
   alias Alternera.Pipelines.YamlSource
@@ -2480,7 +2479,6 @@ defmodule Alternera.ExportImport.Importer do
         probe_skip_warnings(parsed.tests) ++
         flow_warnings(parsed.pipelines) ++
         both_keys_warnings(parsed.pipelines) ++
-        unlicensed_step_warnings(parsed.pipelines) ++
         unknown_plugin_warnings(parsed.pipelines) ++
         unresolved_call_warnings(parsed.pipelines, tenant_id) ++
         unresolved_proxy_user_warnings(parsed.pipelines, tenant_id) ++
@@ -5028,75 +5026,18 @@ defmodule Alternera.ExportImport.Importer do
     }
   end
 
-  # A step whose plugin is licence-gated is dropped on an installation
-  # without the feature, so the rest of the pipeline still lands: the
-  # resource would refuse the WHOLE pipeline otherwise. The same treatment
-  # `Tenant.strip_unlicensed_settings/1` gives the licensed tenant settings.
-  # The preview warns about each dropped step (`unlicensed_step_warnings/1`).
-  # Steps are dropped at any depth of the tree; a step's settings lose a
-  # `direction` an older or hand-written document gave it (the section is
-  # its phase), and a call step its `pipeline_name` (`remap_calls/2` has
-  # used it by then).
+  # A step's settings lose a `direction` an older or hand-written document
+  # gave it (the section is its phase), and a call step its `pipeline_name`
+  # (`remap_calls/2` has used it by then), at any depth of the tree.
   defp import_section(data, name) do
     case Map.get(data, name) do
       nodes when is_list(nodes) ->
-        {kept, dropped} = drop_unlicensed(nodes)
-
-        if dropped > 0 do
-          Logger.warning(
-            "Import: dropping #{dropped} unlicensed step(s) of pipeline #{inspect(data["name"])}"
-          )
-        end
-
-        Node.map_tree(kept, name, fn node, _path -> clean_step(node) end)
+        Node.map_tree(nodes, name, fn node, _path -> clean_step(node) end)
 
       # No key: the document makes no statement about the section.
       _ ->
         nil
     end
-  end
-
-  defp drop_unlicensed(nodes) do
-    Enum.reduce(nodes, {[], 0}, fn node, {kept, dropped} ->
-      cond do
-        not is_map(node) ->
-          {kept ++ [node], dropped}
-
-        Node.type(node) == :step ->
-          if licensed_step?(node), do: {kept ++ [node], dropped}, else: {kept, dropped + 1}
-
-        true ->
-          {node, inner} = drop_in_container(node)
-          {kept ++ [node], dropped + inner}
-      end
-    end)
-  end
-
-  defp drop_in_container(node) do
-    Enum.reduce(["steps", "otherwise", "branches", "catches"], {node, 0}, fn key,
-                                                                             {node, dropped} ->
-      case Map.get(node, key) do
-        list when is_list(list) and key in ["branches", "catches"] ->
-          {list, count} =
-            Enum.map_reduce(list, dropped, fn
-              %{"steps" => steps} = entry, acc when is_list(steps) ->
-                {steps, inner} = drop_unlicensed(steps)
-                {%{entry | "steps" => steps}, acc + inner}
-
-              entry, acc ->
-                {entry, acc}
-            end)
-
-          {Map.put(node, key, list), count}
-
-        list when is_list(list) ->
-          {list, inner} = drop_unlicensed(list)
-          {Map.put(node, key, list), dropped + inner}
-
-        _ ->
-          {node, dropped}
-      end
-    end)
   end
 
   defp clean_step(%{"settings" => %{} = settings} = step) do
@@ -5115,48 +5056,6 @@ defmodule Alternera.ExportImport.Importer do
       end
     end)
     |> Node.steps_in()
-  end
-
-  # A step is kept when licensing covers its plugin and every field it sets
-  # that has a licence feature of its own (Configuration's proxy keys) and,
-  # when it references tenant variables (`Pipelines.TenantVars`), the
-  # `variables` feature.
-  defp licensed_step?(step) do
-    case StepKinds.fetch(to_string(Node.step_kind(step))) do
-      {:ok, plugin} ->
-        StepKinds.licensed?(plugin) and
-          StepKinds.unlicensed_values(plugin, Node.settings(step)) == %{} and
-          variables_licensed?(step)
-
-      # An unknown plugin is kept (`pipeline_import_opts/1`).
-      :error ->
-        true
-    end
-  end
-
-  defp variables_licensed?(step), do: not references_variables?(step) or TenantVars.licensed?()
-
-  defp references_variables?(step) do
-    step
-    |> TenantVars.step_templates("request")
-    |> Enum.map(&elem(&1, 0))
-    |> TenantVars.refs_in()
-    |> TenantVars.none?()
-    |> Kernel.not()
-  end
-
-  defp unlicensed_step_warnings(pipelines) do
-    for pipeline <- pipelines,
-        step <- document_steps(pipeline),
-        not licensed_step?(step) do
-      what =
-        if variables_licensed?(step),
-          do: "it",
-          else: "the tenant variables it references"
-
-      "Pipeline #{inspect(pipeline["name"])}: its #{Node.step_kind(step)} step will not be imported " <>
-        "because this installation is not licensed for #{what}"
-    end
   end
 
   # The variables an imported pipeline references that the tenant does not

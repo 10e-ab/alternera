@@ -10,7 +10,6 @@ defmodule Alternera.MigrationGuideTestPlugin do
     id: "guide_test",
     name: "Guide test",
     description: "Ships a migration guide, for the SDK's tests.",
-    feature: nil,
     migration_guides: "fixtures/migration_guides_plugin.md"
 
   @impl true

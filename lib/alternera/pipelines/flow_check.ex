@@ -71,7 +71,7 @@ defmodule Alternera.Pipelines.FlowCheck do
 
   The exemptions stay, judged on the step's definition (`Step.definition/1`)
   against every step stored anywhere in the pipeline: a stored step whose
-  plugin is not installed, not licensed, or now refuses its settings, may
+  plugin is not installed, or now refuses its settings, may
   stay as it is, or move. An import keeps a step of a plugin that is not
   installed (`import?`).
   """
@@ -2305,10 +2305,8 @@ defmodule Alternera.Pipelines.FlowCheck do
   defp plugin_errors(%{"plugin" => id} = step, path, ctx) do
     case StepKinds.fetch(id) do
       {:ok, plugin} ->
-        with :ok <- init(plugin, step, ctx),
-             :ok <- licensed(plugin, step, ctx) do
-          []
-        else
+        case init(plugin, step, ctx) do
+          :ok -> []
           {:error, message} -> [err(ctx, step, path, message)]
         end
 
@@ -2385,57 +2383,6 @@ defmodule Alternera.Pipelines.FlowCheck do
     else
       :ok
     end
-  end
-
-  defp licensed(plugin, step, ctx) do
-    meta = StepKinds.meta(plugin)
-
-    cond do
-      not StepKinds.licensed?(plugin) and not stored?(step, ctx) ->
-        {:error, "the #{meta.name} plugin needs the #{meta.feature} licence feature"}
-
-      not StepKinds.licensed?(plugin) ->
-        :ok
-
-      true ->
-        licensed_fields(plugin, step, ctx)
-    end
-  end
-
-  # A field gated on a licence feature of its own (`feature:` in the
-  # schema, Configuration's proxy keys) may be set without the feature
-  # only as a stored step of the plugin already sets it: the values of
-  # every such field equal to a stored step's, so the rest of the step
-  # may change around them.
-  defp licensed_fields(plugin, step, ctx) do
-    case StepKinds.unlicensed_values(plugin, Node.settings(step)) do
-      set when set == %{} ->
-        :ok
-
-      set ->
-        kind = Node.step_kind(step)
-
-        if Enum.any?(ctx.stored, &stored_fields?(&1, plugin, kind, set)) do
-          :ok
-        else
-          features =
-            for {key, feature} <- StepKinds.unlicensed_fields(plugin),
-                Map.has_key?(set, key),
-                uniq: true,
-                do: feature
-
-          keys = set |> Map.keys() |> Enum.sort()
-
-          {:error,
-           "#{Enum.join(keys, ", ")} need#{if length(keys) == 1, do: "s", else: ""} the " <>
-             "#{Enum.join(features, ", ")} licence feature"}
-        end
-    end
-  end
-
-  defp stored_fields?(stored, plugin, kind, set) do
-    Node.step_kind(stored) == kind and
-      StepKinds.unlicensed_values(plugin, Node.settings(stored)) == set
   end
 
   # ── ids ────────────────────────────────────────────────────────────────

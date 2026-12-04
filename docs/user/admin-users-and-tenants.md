@@ -261,12 +261,7 @@ first":
   access certificates
 - reverse-proxy sites
 
-Remove those first. Deleting is never gated by licensing: rows of a
-feature the licence no longer covers (reverse sites, server
-certificates, variables, environments, auth profiles) can still be
-removed through the MCP delete tools and the JSON:API `DELETE`s, with
-the role each always needed, though their
-[tabs](tenant-settings.md#the-tenant-page) are hidden. Deleting the
+Remove those first. Deleting the
 tenant also removes its proxy users and their IP addresses,
 memberships, all recorded traffic (its partitions are dropped), version
 history, notifications, rate-limit state, compiled pipeline modules,

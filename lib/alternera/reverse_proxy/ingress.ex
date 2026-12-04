@@ -16,8 +16,9 @@ defmodule Alternera.ReverseProxy.Ingress do
       Host-matched one, else `421` (not an open proxy).
     * Origin-form → routed by Host. TLS connections additionally require
       the Host-resolved site to equal the SNI-pinned site (FR-003 → `421`).
-    * No match → generic `421` (no existence distinction — disabled /
-      unlicensed / unknown are indistinguishable via the SiteCache).
+    * No match → generic `421` (no existence distinction — a disabled
+      site, a disabled tenant and an unknown host are indistinguishable via
+      the SiteCache).
 
   Then: tenant connection quota (`ConnectionAdmission.claim_tenant_slot/1`,
   `503` on exhaustion — FR-020), ONE inbound-connection row per client

@@ -72,15 +72,6 @@ defmodule AlterneraWeb.TenantShowLive do
   # Memory check interval (5 seconds)
   @memory_check_interval 30_000
 
-  # Entries that exist only while their licensed feature is on. Unlicensed
-  # they are hidden, whatever rows the tenant still holds: those rows stay
-  # stored and come back with the licence. `{key, tab ids, feature}`.
-  @licensed_tabs [
-    {:reverse_sites, ~w(reverse_sites caller_sign_in usage_plans), :reverse_proxy},
-    {:variables, ~w(variables), :variables},
-    {:authorization, ~w(authorization), :auth_profiles}
-  ]
-
   # The navigation's labels, for the question asked before leaving a settings
   # page with unsaved changes. The navigation itself is in the template.
   @tab_labels %{
@@ -118,9 +109,7 @@ defmodule AlterneraWeb.TenantShowLive do
 
   # The Assistant group's entries: Settings (`assistant`), Conventions,
   # Context and Recipes. They exist while the installation is licensed for
-  # the assistant (`Availability.licensed?/0`); they are not
-  # `@licensed_tabs`, whose features gate stored rows, but `tab_modes/0`
-  # reports them beside them.
+  # the assistant (`Availability.licensed?/0`), as `tab_modes/1` reports.
   @assistant_pages ~w(assistant assistant_conventions assistant_context assistant_recipes)
 
   # The old sub-tab bar's `?tenants_tab=assistant&assistant_tab=<id>`, and
@@ -346,9 +335,7 @@ defmodule AlterneraWeb.TenantShowLive do
     # computes the real modes.
     |> assign(
       :tab_modes,
-      Map.new(@licensed_tabs, fn {key, _, _} -> {key, :hidden} end)
-      |> Map.put(:assistant, :hidden)
-      |> Map.put(:rate_limits, :hidden)
+      %{assistant: :hidden, rate_limits: :hidden}
     )
     |> assign(:editing_section, nil)
     |> assign(:form_data, %{})
@@ -815,25 +802,20 @@ defmodule AlterneraWeb.TenantShowLive do
     end
   end
 
-  # `:licensed` or `:hidden` per licensed entry, for the Assistant entry and
-  # for Rate limits, which also shows while a lapsed tenant still stores
-  # limits. Recomputed on every navigation: the licence can change under an
-  # open page.
+  # `:licensed` or `:hidden` for the Assistant entry and for Rate limits,
+  # which also shows while a lapsed tenant still stores limits. Recomputed on
+  # every navigation: the licence can change under an open page.
   defp tab_modes(tenant) do
     rate_limits? = match?(%Tenant{}, tenant) and SettingsTab.rate_limits_shown?(tenant)
 
-    @licensed_tabs
-    |> Map.new(fn {key, _tabs, feature} ->
-      mode = if Alternera.Licensing.feature_enabled?(feature), do: :licensed, else: :hidden
-      {key, mode}
-    end)
-    |> Map.put(:assistant, if(Availability.licensed?(), do: :licensed, else: :hidden))
-    |> Map.put(:rate_limits, if(rate_limits?, do: :licensed, else: :hidden))
+    %{
+      assistant: if(Availability.licensed?(), do: :licensed, else: :hidden),
+      rate_limits: if(rate_limits?, do: :licensed, else: :hidden)
+    }
   end
 
   defp tab_hidden?(tab_modes, active_tab) do
     [{:assistant, @assistant_pages}, {:rate_limits, ["rate_limits"]}]
-    |> Enum.concat(Enum.map(@licensed_tabs, fn {key, tabs, _feature} -> {key, tabs} end))
     |> Enum.any?(fn {key, tabs} -> active_tab in tabs and Map.get(tab_modes, key) == :hidden end)
   end
 

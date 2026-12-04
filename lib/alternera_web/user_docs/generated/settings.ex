@@ -92,13 +92,11 @@ defmodule AlterneraWeb.UserDocs.Generated.Settings do
       Markdown.table(["Field", "Type", "Default", "Gate", "Description"], rows)
   end
 
-  # field => licensed feature, from the one table the policies read, plus the
-  # one gate that is a validation rather than a field policy: turning
-  # `reverse_proxy_enabled` on needs `:reverse_proxy`.
+  # field => licensed feature, from the one table the policies read.
   defp field_gates do
     for {feature, fields} <- Tenant.licensed_settings_gates(),
         field <- fields,
-        into: %{reverse_proxy_enabled: :reverse_proxy},
+        into: %{},
         do: {field, feature}
   end
 

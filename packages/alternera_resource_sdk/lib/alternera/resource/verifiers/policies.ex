@@ -2,7 +2,7 @@ defmodule Alternera.Resource.Verifiers.Policies do
   @moduledoc """
   Rule 3: the policy prefix `use Alternera.Resource` writes comes first,
   so no policy of the developer's can let an actor past tenant scoping, the
-  licence or the tenant role.
+  availability or the tenant role.
   """
 
   alias Alternera.Resource.Checks
@@ -22,8 +22,8 @@ defmodule Alternera.Resource.Verifiers.Policies do
        Verifiers.message(
          "3 (policies)",
          "the resource's policies must start with the bypass on " <>
-           "#{inspect(Checks.System)}, then the licence and tenant-role policies " <>
-           "#{inspect(Checks.Licensed)} and #{inspect(Checks.TenantRole)}; " <>
+           "#{inspect(Checks.System)}, then the availability and tenant-role policies " <>
+           "#{inspect(Checks.Available)} and #{inspect(Checks.TenantRole)}; " <>
            "use Alternera.Resource writes them, and policies of your own go after them"
        )}
     end
@@ -32,7 +32,7 @@ defmodule Alternera.Resource.Verifiers.Policies do
   defp prefix?([bypass, gated, destroy | _]) do
     bypass.bypass? == true and checks(bypass) == [{:authorize_if, Ash.Policy.Check.Static}] and
       condition_checks(bypass) == [Checks.System] and
-      checks(gated) == [{:forbid_unless, Checks.Licensed}, {:authorize_if, Checks.TenantRole}] and
+      checks(gated) == [{:forbid_unless, Checks.Available}, {:authorize_if, Checks.TenantRole}] and
       checks(destroy) == [{:authorize_if, Checks.TenantRole}] and
       gated.bypass? != true and destroy.bypass? != true
   end

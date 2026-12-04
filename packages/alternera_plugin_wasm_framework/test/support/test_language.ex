@@ -13,8 +13,7 @@ defmodule Alternera.PluginWasmFramework.TestLanguage do
     run_in_task: true,
     body_handles: true,
     name: "Test language",
-    description: "A language step over the framework's test guest, for its tests.",
-    feature: nil
+    description: "A language step over the framework's test guest, for its tests."
 
   @behaviour Alternera.Plugin.Provisional.Analysis
   @behaviour Alternera.Plugin.Provisional.Editing

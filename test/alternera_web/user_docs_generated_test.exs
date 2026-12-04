@@ -221,23 +221,18 @@ defmodule AlterneraWeb.UserDocsGeneratedTest do
         assert Generated.Plugins.phases(plugin) != [], "#{meta.id} implements no phase"
         assert row =~ Enum.join(Generated.Plugins.phases(plugin), ", ")
         assert row =~ Generated.Plugins.sides_label(plugin)
-
-        if meta.feature,
-          do: assert(row =~ code(meta.feature)),
-          else: assert(row =~ cell("none"))
       end
     end
 
-    test "marks a licence-gated plugin's section as gated" do
+    test "gates no plugin's section" do
       page = page!("reference-plugins")
 
       for plugin <- PluginRegistry.shipped() do
         meta = plugin.__plugin__()
 
-        assert {2, _id, _text, gated?} =
-                 Enum.find(page.toc, fn {_level, _id, text, _pro} -> text == meta.name end)
-
-        assert gated? == (meta.feature != nil), meta.id
+        assert {2, _id, _text, false} =
+                 Enum.find(page.toc, fn {_level, _id, text, _pro} -> text == meta.name end),
+               meta.id
       end
     end
 
@@ -250,11 +245,9 @@ defmodule AlterneraWeb.UserDocsGeneratedTest do
           fields != [] do
         heading = "#{meta.name} settings"
 
-        # Under the plugin's h2, so a gated plugin's settings are gated too.
-        assert {3, heading_id, ^heading, gated?} =
+        assert {3, heading_id, ^heading, false} =
                  Enum.find(page.toc, fn {_level, _id, text, _pro} -> text == heading end)
 
-        assert gated? == (meta.feature != nil)
         settings_html = section_html(page.html, heading_id)
 
         for field <- fields do

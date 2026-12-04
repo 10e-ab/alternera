@@ -5,8 +5,8 @@ defmodule Alternera.Proxy.ReverseSiteUpstreamHostTest do
   and not from a failed request. A name passes (it is checked when dialed),
   and an update that leaves `upstream_host` alone is not held to the rule.
   """
-  # async: false — `put_reverse_proxy_feature/1` rewrites the global
-  # :alternera, :features app env.
+  # async: false — one test rewrites the global
+  # :alternera, :ssrf_connect_allowlist app env.
   use Alternera.DataCase, async: false
 
   alias Alternera.Licensing
@@ -18,7 +18,6 @@ defmodule Alternera.Proxy.ReverseSiteUpstreamHostTest do
   @private "is a loopback, private or reserved address; the operator of this installation has to allow it (SSRF_CONNECT_ALLOWLIST)"
 
   setup do
-    ReverseProxyTestHelpers.put_reverse_proxy_feature(true)
     {:ok, tenant: ReverseProxyTestHelpers.create_reverse_tenant!()}
   end
 
@@ -68,13 +67,13 @@ defmodule Alternera.Proxy.ReverseSiteUpstreamHostTest do
     end
 
     test "refuses a private address", %{tenant: tenant} do
-      Licensing.put_test_override(:features, %{reverse_proxy: true, multi_user: false})
+      Licensing.put_test_override(:features, %{multi_user: false})
       assert {:error, error} = create_site(tenant, "10.0.0.5")
       assert upstream_host_messages(error) == [@private]
     end
 
     test "names Admin → Allowed addresses while the multi_user gate is on", %{tenant: tenant} do
-      Licensing.put_test_override(:features, %{reverse_proxy: true, multi_user: true})
+      Licensing.put_test_override(:features, %{multi_user: true})
       assert {:error, error} = create_site(tenant, "10.0.0.5")
 
       assert upstream_host_messages(error) == [

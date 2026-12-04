@@ -2,32 +2,20 @@ defmodule AlterneraWeb.TenantShow.CallerAssertionKeysTabTest do
   @moduledoc """
   The Caller assertion keys section of the Reverse Sites tab
   (`TenantShow.CallerAssertionKeysTab`): the tenant's issuer and key set
-  URL, the current key or that there is none yet, and Rotate key. None of
-  it needs the `client_auth` licence.
+  URL, the current key or that there is none yet, and Rotate key.
   """
 
   use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
-  alias Alternera.Licensing
   alias Alternera.Proxy.CallerAssertion
 
   setup %{conn: conn} do
     tenant = create_tenant()
     admin = create_user(%{current_tenant_id: tenant.id})
-    set_client_auth(true)
     on_exit(fn -> CallerAssertion.forget(tenant.id) end)
     {:ok, conn: log_in_user(conn, admin), tenant: tenant}
-  end
-
-  defp set_client_auth(enabled?) do
-    features = Map.new(Licensing.configured_features())
-
-    Licensing.put_test_override(
-      :features,
-      features |> Map.put(:client_auth, enabled?) |> Map.put(:reverse_proxy, true)
-    )
   end
 
   defp open_tab(conn, tenant) do
@@ -95,19 +83,5 @@ defmodule AlterneraWeb.TenantShow.CallerAssertionKeysTabTest do
     assert second.kid != first.kid
     assert has_element?(view, "#caller-assertion-current-key", second.kid)
     refute has_element?(view, "#caller-assertion-current-key", first.kid)
-  end
-
-  test "without the licence the section shows and Rotate key works", %{
-    conn: conn,
-    tenant: tenant
-  } do
-    set_client_auth(false)
-    view = open_tab(conn, tenant)
-
-    assert has_element?(view, "#caller-assertion-keys-tab")
-    view |> element("#rotate-caller-assertion-key") |> render_click()
-
-    assert {:ok, %{kid: kid}} = CallerAssertion.current_key(tenant.id)
-    assert has_element?(view, "#caller-assertion-current-key", kid)
   end
 end

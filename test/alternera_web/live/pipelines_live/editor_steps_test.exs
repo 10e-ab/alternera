@@ -3,8 +3,8 @@ defmodule AlterneraWeb.PipelinesLive.EditorStepsTest do
   The step lists of the pipeline editor: steps are added to Before, After
   (around Implementation's pivot) or On error from the installed plugins,
   reordered and removed; each step renders its plugin's editor; a save the
-  resource refuses shows its message at the step it names; and a
-  licence-gated plugin is absent from the picker when it is not licensed.
+  resource refuses shows its message at the step it names; and the picker
+  offers every installed plugin, whatever the licence.
   DOM ids follow the step's path (`pipeline-step-before-0`).
   """
 
@@ -641,72 +641,23 @@ defmodule AlterneraWeb.PipelinesLive.EditorStepsTest do
     end
   end
 
-  describe "without the auth_profiles licence feature" do
+  describe "without the resources licence feature" do
     setup do
       on_exit(fn -> Licensing.delete_test_override(:features) end)
       :ok
     end
 
-    test "Authorize is absent from the picker", %{conn: conn, tenant: tenant} do
+    # A plugin carries no licence gate: Resource lookup fails at run time
+    # when the host refuses the read, so the picker still offers it.
+    test "Resource lookup is still in the picker", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant)
-      Licensing.put_test_override(:features, %{auth_profiles: false})
+      path = "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel"
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
+      Licensing.put_test_override(:features, %{resources: false})
+      {:ok, view, _html} = live(conn, path)
 
       assert has_element?(view, "#pipeline-add-step-before option[value='rewrite']")
-      refute has_element?(view, "#pipeline-add-step-before option[value='authorize']")
-    end
-  end
-
-  describe "without the Configuration licence feature" do
-    setup do
-      on_exit(fn -> Licensing.delete_test_override(:features) end)
-      :ok
-    end
-
-    # The step is in every edition; only its proxy keys are licensed.
-    test "Configuration is in the picker", %{conn: conn, tenant: tenant} do
-      pipeline = create_pipeline(tenant)
-      Licensing.put_test_override(:features, %{configuration_plugin: false})
-
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
-
-      assert has_element?(view, "#pipeline-add-step-before option[value='rewrite']")
-      assert has_element?(view, "#pipeline-add-step-before option[value='configuration']")
-    end
-
-    test "a stored Configuration step's proxy keys are read-only and kept by a save", %{
-      conn: conn,
-      tenant: tenant
-    } do
-      step = %{"plugin" => "configuration", "settings" => %{"timeout_ms" => 2000}}
-      pipeline = create_pipeline(tenant, %{steps: [step]})
-      Licensing.put_test_override(:features, %{configuration_plugin: false})
-
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
-
-      assert has_element?(view, "#pipeline-step-before-0[data-plugin='configuration']")
-      assert has_element?(view, "#pipeline-step-before-0-unlicensed")
-      assert has_element?(view, "#pipeline-step-before-0 [data-step-editor='configuration']")
-      assert has_element?(view, "fieldset#pipeline-step-before-0-proxy-settings[disabled]")
-      assert has_element?(view, "#pipeline-step-before-0-timeout-ms[value='2000']")
-      assert has_element?(view, "#pipeline-step-before-0-remove")
-
-      save(view, pipeline)
-      assert request_steps(stored(pipeline, tenant)) == [Map.put(step, "id", "configuration-1")]
-    end
-
-    test "a stored Configuration step can be removed", %{conn: conn, tenant: tenant} do
-      step = %{"plugin" => "configuration", "settings" => %{"timeout_ms" => 2000}}
-      pipeline = create_pipeline(tenant, %{steps: [step]})
-      Licensing.put_test_override(:features, %{configuration_plugin: false})
-
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
-
-      view |> element("#pipeline-step-before-0-remove") |> render_click()
-      save(view, pipeline)
-
-      assert request_steps(stored(pipeline, tenant)) == []
+      assert has_element?(view, "#pipeline-add-step-before option[value='resource_lookup']")
     end
   end
 end

@@ -34,8 +34,7 @@ defmodule Alternera.Plugins.WasmModule do
     body_handles: true,
     name: "WebAssembly module",
     description:
-      "Runs a compiled WebAssembly (WASM) module uploaded into the step on the body and sends on what it returns: for a transform written in a compiled language. The step's configuration text is handed to the module, and the stores, pipelines, variables and secrets the module declares are bound to the tenant's own in the step.",
-    feature: nil
+      "Runs a compiled WebAssembly (WASM) module uploaded into the step on the body and sends on what it returns: for a transform written in a compiled language. The step's configuration text is handed to the module, and the stores, pipelines, variables and secrets the module declares are bound to the tenant's own in the step."
 
   @behaviour Alternera.Plugin.Provisional.Analysis
   @behaviour Alternera.Plugin.Provisional.Editing

@@ -9,17 +9,10 @@ defmodule Alternera.Pipelines.PreviewTest do
   use ExUnit.Case, async: true
 
   alias Alternera.DataMasker
-  alias Alternera.Licensing
   alias Alternera.PipelineFactory
   alias Alternera.Pipelines.Preview
   alias Alternera.Settings.Defaults
   alias Alternera.Testing.ResponseDiffer
-
-  setup do
-    Licensing.put_test_override(:features, %{configuration_plugin: true})
-    on_exit(fn -> Licensing.delete_test_override(:features) end)
-    :ok
-  end
 
   @tenant "00000000-0000-0000-0000-000000000000"
 

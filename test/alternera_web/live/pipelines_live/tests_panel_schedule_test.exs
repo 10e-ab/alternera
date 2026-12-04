@@ -19,7 +19,6 @@ defmodule AlterneraWeb.PipelinesLive.TestsPanelScheduleTest do
       tests={@tests}
       results={%{}}
       schedule={@schedule}
-      schedule_licensed={true}
       can_write={true}
       target={nil}
     />

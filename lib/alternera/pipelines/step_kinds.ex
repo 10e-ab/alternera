@@ -10,7 +10,7 @@ defmodule Alternera.Pipelines.StepKinds do
   Both answer the descriptive part of the plugin contract under the same
   names (`init/1`, `describe/1`, `raises/1`, `editor/0`, `sides/0`,
   `outputs/0`, `settings_schema/0`, `exchange_templates/1`); `meta/1` gives
-  the name, description and feature of either.
+  the name, description and id of either.
   """
 
   alias Alternera.Pipelines.Constructs
@@ -41,13 +41,9 @@ defmodule Alternera.Pipelines.StepKinds do
   @spec shipped() :: [module()]
   def shipped, do: in_order(PluginRegistry.shipped())
 
-  @doc "Every installed plugin and every construct, in display order."
+  @doc "Every installed plugin and every construct, in display order (the Add step picker)."
   @spec all() :: [module()]
   def all, do: in_order(PluginRegistry.all())
-
-  @doc "The kinds this installation may use (the Add step picker), in display order."
-  @spec available() :: [module()]
-  def available, do: in_order(PluginRegistry.available())
 
   @doc "The kinds the user guide documents: the documented plugins and every construct."
   @spec documented() :: [module()]
@@ -58,45 +54,10 @@ defmodule Alternera.Pipelines.StepKinds do
     placed ++ (Constructs.all() -- placed)
   end
 
-  @doc "A kind's name, description, feature and id (`__plugin__/0` or `__construct__/0`)."
+  @doc "A kind's name, description and id (`__plugin__/0` or `__construct__/0`)."
   @spec meta(module()) :: map()
   def meta(module) do
     if Constructs.module?(module), do: module.__construct__(), else: module.__plugin__()
-  end
-
-  @doc "Whether this installation may use the kind (a construct always may)."
-  @spec licensed?(module()) :: boolean()
-  def licensed?(module),
-    do: Constructs.module?(module) or PluginRegistry.licensed?(module)
-
-  @doc """
-  The fields of the kind's `settings_schema/0` gated on a licence feature
-  of their own (`feature:` on the field) that this installation lacks, as
-  `{key, feature}`: Configuration's proxy keys without
-  `:configuration_plugin`. A construct has none.
-  """
-  @spec unlicensed_fields(module()) :: [{String.t(), atom()}]
-  def unlicensed_fields(module) do
-    if Constructs.module?(module) do
-      []
-    else
-      for %{key: key, feature: feature} <- module.settings_schema(),
-          not Alternera.Licensing.feature_enabled?(feature),
-          do: {key, feature}
-    end
-  end
-
-  @doc """
-  The values `settings` give the kind's unlicensed fields
-  (`unlicensed_fields/1`), empty ones (`Plugin.empty_setting?/1`) left out.
-  """
-  @spec unlicensed_values(module(), map()) :: %{String.t() => term()}
-  def unlicensed_values(module, settings) when is_map(settings) do
-    for {key, _feature} <- unlicensed_fields(module),
-        value = Map.get(settings, key),
-        not Plugin.empty_setting?(value),
-        into: %{},
-        do: {key, value}
   end
 
   @doc "Whether a step of the kind may stand on `side` (its `sides/0`)."

@@ -11,11 +11,6 @@ defmodule AlterneraWeb.TenantShow.UsagePlansTab do
   `ReverseSitesTab` and `TrustedIssuersTab`, so their forms offer the new
   list; the proxy user modals read the plans each time they open.
 
-  Licensing: creating a plan, or an edit that lets callers send more, needs
-  the `client_auth` licence. Without it the list still shows, New is
-  disabled under a notice, and a plan can still be renamed, tightened and
-  deleted. The resource policy is the gate; this only keeps the form honest.
-
   `load_plans/2`, `plan_options/1` and the summaries are shared with the
   forms that assign a plan.
   """
@@ -45,7 +40,6 @@ defmodule AlterneraWeb.TenantShow.UsagePlansTab do
     socket =
       socket
       |> assign(:current_user, current_user)
-      |> assign(:client_auth_licensed, Alternera.Licensing.feature_enabled?(:client_auth))
 
     socket =
       if Map.get(socket.assigns, :tenant_id) != tenant.id do
@@ -59,21 +53,12 @@ defmodule AlterneraWeb.TenantShow.UsagePlansTab do
 
   @impl true
   def handle_event("new_plan", _params, socket) do
-    if socket.assigns.client_auth_licensed do
-      {:noreply,
-       socket
-       |> assign(:show_plan_modal, true)
-       |> assign(:editing_plan, nil)
-       |> assign(:plan_form, default_form())
-       |> assign(:plan_form_error, nil)}
-    else
-      Logger.warning(
-        "Refused a new usage plan for tenant #{socket.assigns.tenant_id}: :client_auth not licensed"
-      )
-
-      notify_parent({:error, "Creating a usage plan needs the client auth licence"})
-      {:noreply, socket}
-    end
+    {:noreply,
+     socket
+     |> assign(:show_plan_modal, true)
+     |> assign(:editing_plan, nil)
+     |> assign(:plan_form, default_form())
+     |> assign(:plan_form_error, nil)}
   end
 
   def handle_event("edit_plan", %{"id" => id}, socket) do
@@ -105,14 +90,6 @@ defmodule AlterneraWeb.TenantShow.UsagePlansTab do
     attrs = plan_attrs(params)
 
     case socket.assigns.editing_plan do
-      nil when not socket.assigns.client_auth_licensed ->
-        Logger.warning(
-          "Refused a new usage plan for tenant #{socket.assigns.tenant_id}: :client_auth not licensed"
-        )
-
-        {:noreply,
-         assign(socket, :plan_form_error, "Creating a usage plan needs the client auth licence")}
-
       nil ->
         write(
           socket,
@@ -254,7 +231,7 @@ defmodule AlterneraWeb.TenantShow.UsagePlansTab do
         {:noreply,
          socket
          |> assign(:plan_form, Map.merge(socket.assigns.plan_form, params))
-         |> assign(:plan_form_error, save_error(error, socket.assigns.client_auth_licensed))}
+         |> assign(:plan_form_error, format_ash_error(error))}
     end
   end
 
@@ -347,11 +324,6 @@ defmodule AlterneraWeb.TenantShow.UsagePlansTab do
 
   # Without the licence the policy that refuses a save is the one on a
   # loosening edit; its breakdown is no message for the form.
-  defp save_error(%Ash.Error.Forbidden{}, false),
-    do: "Letting callers send more needs the client auth licence: raise no limit and remove none"
-
-  defp save_error(error, _licensed), do: format_ash_error(error)
-
   defp format_ash_error(%Ash.Error.Forbidden{}),
     do: "You don't have permission to perform this action"
 

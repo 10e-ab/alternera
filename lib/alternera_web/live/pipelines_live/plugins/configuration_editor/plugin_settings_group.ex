@@ -47,7 +47,7 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.ConfigurationEditor.PluginSettingsG
   def offered do
     left_out = ["configuration", "continue", "upstream" | Node.around_plugins()]
 
-    for module <- PluginRegistry.available(),
+    for module <- PluginRegistry.all(),
         meta = module.__plugin__(),
         meta.id not in left_out do
       {meta.id, meta.name, module}

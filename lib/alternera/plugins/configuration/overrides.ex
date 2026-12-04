@@ -53,16 +53,10 @@ defmodule Alternera.Plugins.Configuration.Overrides do
   `http2_preferred`, `http1_only` for the protocol. Values saved then may
   still carry those strings, so `parse/1` maps them onto today's values;
   anything it cannot map is reported rather than guessed at.
-
-  Applying the values is gated on the licence feature `feature/0`, which
-  each of their schema fields names: without it `Plugins.Configuration.call/3`
-  passes on only the other plugins' settings.
   """
 
   alias Alternera.Proxy.Streaming.RetryPolicy
   alias Alternera.Settings.Defaults
-
-  @feature :configuration_plugin
 
   # Stored key -> parsed key. Kept as an explicit table so the atoms exist
   # at compile time and no `String.to_existing_atom/1` is needed on read.
@@ -161,10 +155,6 @@ defmodule Alternera.Plugins.Configuration.Overrides do
   error).
   """
   @type invalid :: {String.t(), term()} | {String.t(), term(), String.t()}
-
-  @doc "The licence feature that gates the Configuration step's proxy keys."
-  @spec feature() :: atom()
-  def feature, do: @feature
 
   @doc "The settings keys this module owns, as stored (strings)."
   @spec keys() :: [String.t()]

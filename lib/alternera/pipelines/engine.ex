@@ -1226,7 +1226,7 @@ defmodule Alternera.Pipelines.Engine do
   # `summary` is format 2 (`"format" => 2`): `steps` is one entry per node
   # the request phase visited, in execution order: its step id, its `path`
   # and `section`, its plugin (or `type` for a container), its outcome
-  # (`applied`, `unlicensed`, `unavailable`, `failed`, `skipped`,
+  # (`applied`, `unavailable`, `failed`, `skipped`,
   # `disabled`, `responded`, `branched`, `caught`, `called`), the plugin's
   # own summary, the error and its type, a choice's `branch`, a try's
   # `caught`, a call's nested `calls`, and, for a stored step loaded

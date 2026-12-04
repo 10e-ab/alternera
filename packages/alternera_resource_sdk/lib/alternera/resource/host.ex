@@ -16,8 +16,11 @@ defmodule Alternera.Resource.Host do
   @doc "Whether the actor is the system or a super admin: every check passes."
   @callback system_actor?(actor :: term()) :: boolean()
 
-  @doc "Whether the installation's licence includes the `:resources` feature."
-  @callback licensed?() :: boolean()
+  @doc """
+  Whether the host serves resources now. While it does not, every policy
+  but destroy refuses (`Alternera.Resource.Checks.Available`).
+  """
+  @callback available?() :: boolean()
 
   @doc "Whether the actor may read (`:read`) or change (`:write`) records of the tenant."
   @callback role_allows?(actor :: term(), tenant_id :: String.t(), mode()) :: boolean()

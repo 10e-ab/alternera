@@ -12,7 +12,7 @@ defmodule Alternera.Integration.ReverseProxySignInTest do
   HTTP/2 door's twin is in `ReverseProxyH2Test`.
   """
 
-  # async: false — shared reverse listeners, the global :features env and named sign-in caches.
+  # async: false — shared reverse listeners and named sign-in caches.
   use Alternera.DataCase, async: false
 
   @moduletag :integration
@@ -30,7 +30,6 @@ defmodule Alternera.Integration.ReverseProxySignInTest do
   alias Alternera.TrafficRepo
 
   setup do
-    put_client_auth_feature()
     listeners = start_reverse_listeners!()
     tenant = create_reverse_tenant!()
     upstream = start_upstream!(body: "upstream-ok", keep_alive: true)
@@ -486,20 +485,6 @@ defmodule Alternera.Integration.ReverseProxySignInTest do
     end)
 
     :persistent_term.put(key, ms)
-  end
-
-  defp put_client_auth_feature do
-    original = Application.fetch_env(:alternera, :features)
-
-    on_exit(fn ->
-      case original do
-        {:ok, value} -> Application.put_env(:alternera, :features, value)
-        :error -> Application.delete_env(:alternera, :features)
-      end
-    end)
-
-    features = Map.new(Application.get_env(:alternera, :features, %{}))
-    Application.put_env(:alternera, :features, Map.put(features, :client_auth, true))
   end
 
   defp mint_key!(user, tenant, attrs \\ %{}) do

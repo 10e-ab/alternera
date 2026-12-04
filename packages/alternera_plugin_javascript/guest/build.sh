@@ -17,6 +17,9 @@
 #                  against QUICKJS_SHA256 below (QUICKJS_TARBALL names a
 #                  copy already on disk instead)
 #
+# Bumping a pinned source? Update priv/THIRD_PARTY_NOTICES.txt with it: it
+# names each version and carries its licence text.
+#
 # KEEP_UNSTRIPPED=/some/path also writes the module with its function
 # names, for reading trap backtraces; never commit that one.
 set -euo pipefail

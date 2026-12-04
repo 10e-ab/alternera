@@ -30,9 +30,6 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
   announces: a lease that lapsed, the next cron run.
   Every write is checked with `PipelineWriteAccess` and carries the user
   as the actor for the resource's policies.
-
-  Without the `pipeline_triggers` licence triggers are saved and edited
-  but never run; an info callout says so and Run now refuses.
   """
   use AlterneraWeb, :live_component
 
@@ -46,7 +43,6 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
   import AlterneraWeb.Components.EnabledSwitch, only: [switch_button: 1]
 
   alias Alternera.ErrorMessage
-  alias Alternera.Licensing
   alias Alternera.Pipelines.BodySteps
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Trigger
@@ -109,7 +105,6 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
       |> assign(:write_access, access)
       |> assign(:can_write, PipelineWriteAccess.granted?(access))
       |> assign(:tenant_id, assigns.tenant_id)
-      |> assign(:licensed, Licensing.feature_enabled?(:pipeline_triggers))
 
     socket =
       cond do
@@ -250,16 +245,6 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
     end
   end
 
-  defp run_now(%{assigns: %{licensed: false}} = socket, trigger) do
-    Logger.warning("#{@log} Run now of #{trigger.id} refused: :pipeline_triggers unlicensed")
-
-    assign(
-      socket,
-      :error,
-      "#{trigger.name} cannot run: triggers run only where the pipeline triggers feature is licensed."
-    )
-  end
-
   defp run_now(socket, trigger) do
     case Triggers.run_now(trigger) do
       :ok ->
@@ -331,12 +316,12 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
   # folding open) walks no cron. A trigger whose cron or zone is refused
   # is logged once, not on every tick.
   defp put_upcoming(socket) do
-    %{triggers: triggers, licensed: licensed, timezone: timezone} = socket.assigns
+    %{triggers: triggers, timezone: timezone} = socket.assigns
     now = DateTime.utc_now()
 
     {upcoming, warned} =
       Enum.reduce(triggers, {%{}, socket.assigns.upcoming_warned}, fn trigger, {acc, warned} ->
-        case next_runs(trigger, licensed, 1, now) do
+        case next_runs(trigger, 1, now) do
           {:ok, [at | _]} ->
             {Map.put(acc, trigger.id, FormatHelpers.format_timestamp(at, timezone)), warned}
 
@@ -470,11 +455,6 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
           <.help_link topic={:pipeline_triggers} />
         </div>
       </div>
-
-      <.callout :if={not @licensed} id="pipelines-triggers-unlicensed" kind={:info} size={:sm}>
-        <:title>Pipeline triggers need the licence</:title>
-        Triggers are saved and can be edited here, but they run only where the pipeline triggers feature is licensed.
-      </.callout>
 
       <.callout :if={@error} id="pipelines-triggers-error" kind={:error} size={:sm}>
         <div class="flex items-start justify-between gap-2">
@@ -1078,21 +1058,16 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
 
   @doc """
   The next `count` runs after `now` (UTC) of a trigger that will run them:
-  an enabled cron trigger where triggers are `licensed`. None for another
-  mode, a trigger that is off, an unlicensed install or a cron that never
-  fires; the message when the cron or its zone is refused.
+  an enabled cron trigger. None for another mode, a trigger that is off or
+  a cron that never fires; the message when the cron or its zone is
+  refused.
   """
-  @spec next_runs(Trigger.t(), boolean(), pos_integer(), DateTime.t()) ::
+  @spec next_runs(Trigger.t(), pos_integer(), DateTime.t()) ::
           {:ok, [DateTime.t()]} | {:error, String.t()}
-  def next_runs(
-        %{mode: :cron, enabled: true, cron: cron, timezone: zone},
-        true = _licensed,
-        count,
-        now
-      ),
-      do: Timing.next_crons(cron, zone, count, now)
+  def next_runs(%{mode: :cron, enabled: true, cron: cron, timezone: zone}, count, now),
+    do: Timing.next_crons(cron, zone, count, now)
 
-  def next_runs(_trigger, _licensed, _count, _now), do: {:ok, []}
+  def next_runs(_trigger, _count, _now), do: {:ok, []}
 
   defp seconds(ms) when is_integer(ms) and rem(ms, 1000) == 0, do: "#{div(ms, 1000)} s"
   defp seconds(ms) when is_integer(ms), do: "#{ms / 1000} s"

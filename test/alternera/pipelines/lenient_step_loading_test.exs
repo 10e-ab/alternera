@@ -12,7 +12,6 @@ defmodule Alternera.Pipelines.LenientStepLoadingTest do
   import ExUnit.CaptureLog
   import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
 
-  alias Alternera.Licensing
   alias Alternera.Pipelines
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.PluginRegistry
@@ -53,12 +52,6 @@ defmodule Alternera.Pipelines.LenientStepLoadingTest do
     scheme: "http",
     port: 80
   }
-
-  setup do
-    Licensing.put_test_override(:features, %{configuration_plugin: true})
-    on_exit(fn -> Licensing.delete_test_override(:features) end)
-    :ok
-  end
 
   describe "load/1" do
     test "Rewrite keeps the usable rewrites and names the skipped one" do

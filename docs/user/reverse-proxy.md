@@ -4,7 +4,6 @@ section: Tenant administration
 order: 35
 summary: Record inbound traffic by publishing a hostname that the proxy serves in front of an upstream, or answers itself with pipelines.
 verified: "0.1.0"
-licensed: reverse_proxy
 ---
 
 The forward proxy records what your clients send out. The reverse
@@ -18,19 +17,17 @@ with direction `reverse`.
 The listeners are installation-wide and off by default. They open only
 when the operator sets `ALTERNERA_REVERSE_PROXY_ENABLED=true` (ports
 `ALTERNERA_REVERSE_PROXY_TLS_PORT`, default 8443, and `ALTERNERA_REVERSE_PROXY_HTTP_PORT`,
-default 8080) and the `reverse_proxy` feature is licensed at boot. Then
-four gates decide whether a site is served — the installation flag,
-licensing, the tenant's switch and the site's own switch — and a site
-failing any of them is indistinguishable from one that never existed. A
+default 8080). Then three gates decide whether a site is served — the
+installation flag, the tenant's switch and the site's own switch — and a
+site failing any of them is indistinguishable from one that never existed. A
 disabled tenant's sites are off the air the same way.
 
 ## Publishing the first site
 
 The gates open in this order:
 
-1. The operator sets `ALTERNERA_REVERSE_PROXY_ENABLED=true` and, with the
-   `reverse_proxy` feature licensed, restarts: the listeners open only
-   at boot.
+1. The operator sets `ALTERNERA_REVERSE_PROXY_ENABLED=true` and
+   restarts: the listeners open only at boot.
 2. On the tenant's
    [**Sites**](app:/tenants/{tenant}?tenants_tab=reverse_sites)
    page (under **Reverse proxy**) press **Enable Reverse Proxy**.
@@ -52,10 +49,8 @@ The gates open in this order:
 The tenant page's **Reverse proxy** group, with
 [**Sites**](app:/tenants/{tenant}?tenants_tab=reverse_sites),
 [**Caller sign-in**](app:/tenants/{tenant}?tenants_tab=caller_sign_in)
-and [**Usage plans**](app:/tenants/{tenant}?tenants_tab=usage_plans),
-exists while the feature is licensed. Without it the group is gone and a
-direct link lands on **Overview**; sites, server certificates, issuers
-and plans already stored are kept but not served. **Sites** starts with the tenant's **Reverse Proxy** switch: an
+and [**Usage plans**](app:/tenants/{tenant}?tenants_tab=usage_plans).
+**Sites** starts with the tenant's **Reverse Proxy** switch: an
 **Enabled** or **Disabled** pill, **Using n of m sites** against the
 tenant's `max_reverse_sites` (default 10), and **Enable Reverse Proxy**
 / **Disable Reverse Proxy**. Enabling turns on `reverse_proxy_enabled`,
@@ -79,9 +74,7 @@ need the `tenant_admin` role on the tenant you are switched to.
 is open there. The top line holds the name and, for a saved site, a
 **Served** switch that takes it on or off the air at once. Below it the
 sections, listed on the left for jumping to one: **Hostnames**,
-**Upstream**, **TLS**, **Headers**, **Sign-in** (where licensing covers
-it, or read-only when a stored policy is in force without it) and
-**Delete**. The fields are the ones in the table below, under shorter
+**Upstream**, **TLS**, **Headers**, **Sign-in** and **Delete**. The fields are the ones in the table below, under shorter
 labels (**Scheme**, **Host**, **Port**, **Host header**); a new site's
 **Serve it once created** is the table's **Enabled**. **Save** in the
 footer writes them together and **Discard** puts them back; **Close**
@@ -245,11 +238,10 @@ at all: a partial upstream is refused with "give the upstream's scheme,
 host and port together, or none of them for a site whose pipelines
 answer every request".
 
-### Asking callers to sign in [pro]
+### Asking callers to sign in
 
 A site answers anyone who can reach it until it asks its callers to sign
-in. **Sign-in** in the site's form, where licensing covers client
-authentication, does that:
+in. **Sign-in** in the site's form does that:
 
 - **Open**, the default: the site does not sign callers in, and whatever
   credential a request carries goes to the upstream untouched.
@@ -387,10 +379,7 @@ towards the per-address block. A token caller mapped to no proxy user
 has no networks to check.
 
 The list shows a site that signs callers in with a **Sign-in: optional**
-or **Sign-in: required** badge. A site keeps its sign-in policy if the
-licence lapses, and its credentials keep signing in: a protected API does
-not open by itself. Changing the policy then needs the licence, except
-going back to Open. Over the MCP tools the fields are `sign_in` (`open`,
+or **Sign-in: required** badge. Over the MCP tools the fields are `sign_in` (`open`,
 `optional`, `required`), `sign_in_methods` (`api_key`, `jwt`,
 `tenant_token`, `client_certificate`, `client_address`), `api_key_header`, `trusted_issuer_ids` and
 `pass_token_upstream` on `create_reverse_site` and `update_reverse_site`.
@@ -485,9 +474,7 @@ refused with 401 and the next one asks again: an answer kept from before
 is not used past its time.
 
 Turning an issuer off stops its tokens signing anyone in; deleting it
-also removes its token subjects. Creating an issuer, or changing what it
-trusts, needs the licence; renaming, turning off and deleting do not.
-Over the MCP tools: `list_trusted_issuers`, `create_trusted_issuer`,
+also removes its token subjects. Over the MCP tools: `list_trusted_issuers`, `create_trusted_issuer`,
 `update_trusted_issuer`, `delete_trusted_issuer`.
 
 #### Tokens from the tenant
@@ -545,13 +532,11 @@ only at the site it was minted for, and only while the API key it was
 minted with still signs in there: turning the key off, deleting it,
 turning the proxy user off or taking the site from its list stops its
 tokens within 30 seconds. Its scopes are those the proxy user still has.
-The endpoint, and signing in with its tokens, need the licence: without
-it the endpoint answers `unauthorized_client` and a token is refused.
 Over the MCP tools the lifetime is `access_token_lifetime_s` on
 `update_tenant_reverse_proxy`, and the scopes `token_scopes` on
 `create_proxy_user` and `update_proxy_user`.
 
-### Limiting how often each caller calls [pro]
+### Limiting how often each caller calls
 
 A [usage plan](usage-plans.md) gives the callers of a site a rate and a
 quota of their own: give the site's signed-in or anonymous callers a plan
@@ -814,11 +799,7 @@ expiry does not stop serving; the badge and an expiry notification,
 which links to this page, are the warning. MCP:
 `list_server_certificates`, `get_server_certificate`,
 `upload_server_certificate`, `generate_server_certificate` (returns the
-certificate's metadata, never key material), `delete_server_certificate`,
-every one refused with `feature_not_licensed` while the feature is off
-except the deletes — `delete_server_certificate` and
-`delete_reverse_site` stay open, as do the JSON:API `DELETE`s and the
-tab's own **Delete**, so what a lapse leaves behind can still be removed;
+certificate's metadata, never key material), `delete_server_certificate`;
 JSON:API under `/tenants/:tenant_id/server-certificates`, with
 `POST …/generate`.
 
@@ -826,8 +807,8 @@ JSON:API under `/tenants/:tenant_id/server-certificates`, with
 
 | Symptom | What to check |
 |---------|---------------|
-| Connection refused on port 8443 or 8080 | The listeners open only at boot, and only when `ALTERNERA_REVERSE_PROXY_ENABLED=true` is set and the `reverse_proxy` feature is licensed at that moment. Whoever runs the installation restarts it after changing either; the server log then carries one line per listener, `[ReverseProxy.Listener] tls listener bound on port 8443` and the same for `plain` on 8080. |
-| The TLS handshake is cancelled and no certificate is presented | The SNI names no served site: a typo in the hostname, the site's own **Enabled** switch off, the tenant's **Reverse Proxy** switch off, the tenant disabled, the licence lapsed, or the site's **Server Certificate** set to **None**. Compare what the client sends with `openssl s_client -connect <proxy address>:8443 -servername api.example.com`. |
+| Connection refused on port 8443 or 8080 | The listeners open only at boot, and only when `ALTERNERA_REVERSE_PROXY_ENABLED=true` is set. Whoever runs the installation restarts it after changing it; the server log then carries one line per listener, `[ReverseProxy.Listener] tls listener bound on port 8443` and the same for `plain` on 8080. |
+| The TLS handshake is cancelled and no certificate is presented | The SNI names no served site: a typo in the hostname, the site's own **Enabled** switch off, the tenant's **Reverse Proxy** switch off, the tenant disabled, or the site's **Server Certificate** set to **None**. Compare what the client sends with `openssl s_client -connect <proxy address>:8443 -servername api.example.com`. |
 | `421 Misdirected Request` | The `Host` header names a different site than the SNI or the connection's first request selected (a client reusing one connection for several hostnames), names no served site, or the request line carries a foreign authority. |
 | `405` | The client sent `CONNECT`. The reverse ports are not forward-proxy ports; a client configured to use them as an HTTP proxy belongs on the forward proxy port. |
 | `404 Not Found`, recorded as **Proxy refused** · `no_upstream` | The site has [no upstream](#a-site-with-no-upstream) and no pipeline, mock or test answered the request. Check the pipeline's host pattern and conditions against the request, or add a pipeline for the path. |

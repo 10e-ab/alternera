@@ -61,7 +61,7 @@ resource_id, table, schema, domain}`, and writes:
   source (records are really deleted), `tenant_id` as an attribute, a version
   on destroy, and the mixin `Alternera.Resource.VersionMixin`;
 * the policy prefix: `bypass Checks.System`; on create, read, update and
-  generic actions `forbid_unless Checks.Licensed` then `authorize_if
+  generic actions `forbid_unless Checks.Available` then `authorize_if
   Checks.TenantRole`; on destroy `authorize_if Checks.TenantRole` alone, so
   a record can always be deleted;
 * `Changes.RefuseReferencedDelete` on every destroy, and
@@ -188,11 +188,13 @@ multitenancy test.
 === The host and the checks
 
 `Alternera.Resource.Host` is a behaviour with five callbacks:
-`system_actor?/1`, `licensed?/0`, `role_allows?/3` (`:read` or `:write` in a
+`system_actor?/1`, `available?/0`, `role_allows?/3` (`:read` or `:write` in a
 tenant), `changed/3` and `actor_id/1`. `Host.impl/0` reads
 `config :alternera_resource_sdk, :host`; the proxy sets
-`Alternera.Resources.Host`. The three checks are SimpleChecks that ask
-it: `Checks.System`, `Checks.Licensed` and `Checks.TenantRole`, which maps a
+`Alternera.Resources.Host`, which answers `available?/0` from the
+`resources` licence and whether its repo runs; the SDK holds no licence
+check of its own. The three checks are SimpleChecks that ask
+it: `Checks.System`, `Checks.Available` and `Checks.TenantRole`, which maps a
 read, and a generic action listed in `read_only_actions`, to `:read` and
 anything else to `:write`, and refuses, with a warning, when the policy
 context carries no tenant.
@@ -236,6 +238,6 @@ naming another tenant's record through a `belongs_to`, refused on the field. `Te
 valid input from attribute types and constraints, creates required parents
 first, and takes from `samples:` what it cannot guess (a `match:` string, a
 custom type). `Test.Host` is the stand-in host: actors are maps with roles
-per tenant, the licence is per process (`put_licensed/1`, read through
+per tenant, availability is per process (`put_available/1`, read through
 `$callers`), and `changed/3` sends `{:resource_changed, tenant, name, key}`
 to the caller.

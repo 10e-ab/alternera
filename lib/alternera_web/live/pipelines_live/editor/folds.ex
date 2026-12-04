@@ -58,9 +58,8 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Folds do
   defp configuration?(%{kind: :step, plugin: id}) do
     case StepKinds.fetch(id) do
       {:ok, plugin} ->
-        StepKinds.licensed?(plugin) and
-          (match?({:builtin, id} when id in @configuration_editors, plugin.editor()) or
-             StepEditing.configuration_toggle?(plugin))
+        match?({:builtin, id} when id in @configuration_editors, plugin.editor()) or
+          StepEditing.configuration_toggle?(plugin)
 
       :error ->
         false

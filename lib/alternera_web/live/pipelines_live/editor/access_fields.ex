@@ -9,12 +9,8 @@ defmodule AlterneraWeb.PipelinesLive.Editor.AccessFields do
   of the proxy users ticked, after a hidden `""` so that none ticked still
   posts the field).
 
-  Setting a block is licensed client auth (`:client_auth`); without the
-  licence the fields show disabled with a notice, and the block can only be
-  cleared, so a lapsed installation can still save a pipeline that has one.
-  Disabled fields do not post, so hidden fields carry the values shown,
-  in the order they are stored: a save then writes back what is stored,
-  which the resource's gate does not count as a change.
+  Read-only fields are disabled, and disabled fields do not post, so hidden
+  fields carry the values shown, in the order they are stored.
 
   Pure helpers here read what the fields post (`parse_groups/1`,
   `parse_scopes/1`, `parse_ids/2`) and the tenant's proxy users they offer (`roster/2`).
@@ -23,7 +19,6 @@ defmodule AlterneraWeb.PipelinesLive.Editor.AccessFields do
   use Phoenix.Component
 
   import AlterneraWeb.Components.Callout, only: [callout: 1]
-  import AlterneraWeb.Components.Icon, only: [icon: 1]
 
   require Logger
 
@@ -36,10 +31,6 @@ defmodule AlterneraWeb.PipelinesLive.Editor.AccessFields do
 
   @doc "The help line under the block's heading."
   def help, do: @help
-
-  @doc "Whether the client auth licence covers setting a block."
-  @spec licensed?() :: boolean()
-  def licensed?, do: Alternera.Licensing.feature_enabled?(:client_auth)
 
   @doc """
   The tenant's proxy users the fields offer (`%{id, label, username}`, by
@@ -219,9 +210,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.AccessFields do
   attr :proxy_users, :list, required: true
   attr :scopes, :list, default: []
   attr :roster, :map, required: true, doc: "`roster/2`"
-  attr :licensed, :boolean, required: true
   attr :read_only, :boolean, default: false
-  attr :clear_event, :string, required: true
   attr :target, :any, default: nil
   attr :collab, :map, default: nil
   attr :errors, :list, default: []
@@ -233,8 +222,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.AccessFields do
 
     assigns =
       assign(assigns,
-        disabled: assigns.read_only or not assigns.licensed,
-        restricted?: assigns.groups != [] or assigns.proxy_users != [] or assigns.scopes != [],
+        disabled: assigns.read_only,
         # A stored id the roster does not name (a deleted user, or one this
         # member may not see) stays listed, ticked, so it can be removed.
         unknown: Enum.reject(assigns.proxy_users, &MapSet.member?(known, &1)),
@@ -265,16 +253,6 @@ defmodule AlterneraWeb.PipelinesLive.Editor.AccessFields do
         {help()}
       </p>
       <.live_note id={@dom_prefix <> "pipeline-access-live"} live={@live} roster={@roster} />
-
-      <.callout
-        :if={not @licensed}
-        id={@dom_prefix <> "pipeline-access-unlicensed"}
-        kind={:info}
-        size={:sm}
-        class="mb-2"
-      >
-        Setting who may run a pipeline needs the client auth licence. A stored block stays in force and can be cleared.
-      </.callout>
 
       <div class="relative space-y-1">
         <label
@@ -426,17 +404,6 @@ defmodule AlterneraWeb.PipelinesLive.Editor.AccessFields do
       >
         {message}
       </p>
-
-      <button
-        :if={not @licensed and not @read_only and @restricted?}
-        type="button"
-        id={@dom_prefix <> "pipeline-access-clear"}
-        phx-click={@clear_event}
-        phx-target={@target}
-        class="alternera-btn alternera-btn-danger-outline alternera-btn-xs mt-2"
-      >
-        <.icon name="hero-x-mark" class="w-3 h-3 mr-1" /> Clear access
-      </button>
     </section>
     """
   end

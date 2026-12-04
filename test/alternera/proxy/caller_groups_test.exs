@@ -1,11 +1,9 @@
 defmodule Alternera.Proxy.CallerGroupsTest do
   @moduledoc """
-  A proxy user's groups, the `client_auth` licence over them, and the
-  `caller_group` condition that reads them where pipelines run.
+  A proxy user's groups and the `caller_group` condition that reads them where pipelines run.
   """
   use Alternera.DataCase, async: true
 
-  alias Alternera.Licensing
   alias Alternera.Matching
   alias Alternera.Matching.Conditions
   alias Alternera.Pipelines.Condition
@@ -16,13 +14,7 @@ defmodule Alternera.Proxy.CallerGroupsTest do
     tenant = TestHelpers.create_tenant()
     admin = TestHelpers.create_user()
     TestHelpers.create_membership(admin, tenant, "tenant_admin")
-    set_licence(true)
     {:ok, tenant: tenant, admin: admin}
-  end
-
-  defp set_licence(enabled?) do
-    features = Map.new(Licensing.configured_features())
-    Licensing.put_test_override(:features, Map.put(features, :client_auth, enabled?))
   end
 
   defp update_as(user, actor, tenant, attrs) do
@@ -36,7 +28,7 @@ defmodule Alternera.Proxy.CallerGroupsTest do
       assert TestHelpers.create_proxy_user(tenant).groups == []
     end
 
-    test "a tenant admin sets them under the licence", %{tenant: tenant, admin: admin} do
+    test "a tenant admin sets them", %{tenant: tenant, admin: admin} do
       user = TestHelpers.create_proxy_user(tenant)
 
       assert {:ok, updated} = update_as(user, admin, tenant, %{groups: ["partners", "ops.eu"]})
@@ -57,22 +49,6 @@ defmodule Alternera.Proxy.CallerGroupsTest do
       groups = for i <- 1..33, do: "g#{i}"
 
       assert {:error, %Ash.Error.Invalid{}} = update_as(user, admin, tenant, %{groups: groups})
-    end
-
-    test "without the licence setting them is forbidden", %{tenant: tenant, admin: admin} do
-      user = TestHelpers.create_proxy_user(tenant)
-      set_licence(false)
-
-      assert {:error, %Ash.Error.Forbidden{}} =
-               update_as(user, admin, tenant, %{groups: ["partners"]})
-    end
-
-    test "without the licence clearing them stays allowed", %{tenant: tenant, admin: admin} do
-      user = TestHelpers.create_proxy_user(tenant, %{groups: ["partners"]})
-      set_licence(false)
-
-      assert {:ok, cleared} = update_as(user, admin, tenant, %{groups: []})
-      assert cleared.groups == []
     end
   end
 
@@ -95,13 +71,6 @@ defmodule Alternera.Proxy.CallerGroupsTest do
     test "an unknown proxy user has none" do
       stamped = CallerGroups.stamp(%{auth_info: %{proxy_user_id: Ecto.UUID.generate()}})
       assert stamped.auth_info.groups == []
-    end
-
-    test "without the licence every caller has none", %{tenant: tenant} do
-      user = TestHelpers.create_proxy_user(tenant, %{groups: ["partners"]})
-      set_licence(false)
-
-      assert CallerGroups.stamp(%{auth_info: %{proxy_user_id: user.id}}).auth_info.groups == []
     end
 
     test "an already stamped request is left as it is" do

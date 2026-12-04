@@ -68,7 +68,7 @@ defmodule Alternera.Plugins.MapTest do
   describe "init/1" do
     test "is registered under the id map, free" do
       assert {:ok, MapPlugin} = PluginRegistry.fetch("map")
-      assert %{id: "map", name: "Map", feature: nil} = MapPlugin.__plugin__()
+      assert %{id: "map", name: "Map"} = MapPlugin.__plugin__()
     end
 
     test "compiles paths into segments and literals into values" do

@@ -4,8 +4,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabSignInMethodsTest do
   (`sign_in_methods`, `trusted_issuer_ids`): a checkbox per method once
   Sign-in is Optional or Required, the key header only with API key ticked,
   the tenant's trusted issuers with the token method, and a note with
-  Client certificate. All under the `client_auth` licence; without it the
-  stored methods show read-only and a save keeps them.
+  Client certificate.
   """
 
   use AlterneraWeb.ConnCase, async: true
@@ -13,23 +12,12 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabSignInMethodsTest do
   import Alternera.TestHelpers
 
   alias Alternera.Accounts.TrustedIssuer
-  alias Alternera.Licensing
   alias Alternera.Proxy.ReverseSite
 
   setup %{conn: conn} do
     tenant = create_tenant()
     admin = create_user(%{current_tenant_id: tenant.id})
-    set_client_auth(true)
     {:ok, conn: log_in_user(conn, admin), tenant: tenant}
-  end
-
-  defp set_client_auth(enabled?) do
-    features = Map.new(Licensing.configured_features())
-
-    Licensing.put_test_override(
-      :features,
-      features |> Map.put(:client_auth, enabled?) |> Map.put(:reverse_proxy, true)
-    )
   end
 
   defp create_issuer(tenant, attrs \\ %{}) do
@@ -121,7 +109,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabSignInMethodsTest do
   defp stored(tenant, site),
     do: Ash.get!(ReverseSite, site.id, tenant: tenant.id, authorize?: false)
 
-  describe "with the client_auth licence" do
+  describe "sign-in methods" do
     test "the methods show off Open, API key ticked by default", %{conn: conn, tenant: tenant} do
       view = open_new_site_form(conn, tenant)
       refute has_element?(view, "#reverse-site-sign-in-methods")
@@ -251,44 +239,6 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabSignInMethodsTest do
                view,
                "#site-sign-in-#{site.id}[title*='API key, Token from a trusted issuer (JWT or introspection)']"
              )
-    end
-  end
-
-  describe "without the client_auth licence" do
-    setup do
-      set_client_auth(false)
-      :ok
-    end
-
-    test "the stored methods show read-only and an edit keeps them", %{
-      conn: conn,
-      tenant: tenant
-    } do
-      issuer = create_issuer(tenant)
-
-      site =
-        create_site(tenant, %{
-          sign_in: :required,
-          sign_in_methods: [:jwt],
-          trusted_issuer_ids: [issuer.id]
-        })
-
-      view = open_edit_form(conn, tenant, site)
-
-      refute has_element?(view, "#reverse-site-sign-in-methods")
-
-      assert has_element?(
-               view,
-               "#reverse-site-sign-in-unlicensed-methods",
-               "Token from a trusted issuer (JWT or introspection)"
-             )
-
-      submit(view, %{"name" => "Renamed"})
-
-      assert %{name: "Renamed", sign_in_methods: [:jwt], trusted_issuer_ids: [id]} =
-               stored(tenant, site)
-
-      assert id == issuer.id
     end
   end
 end

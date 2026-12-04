@@ -13,16 +13,9 @@ defmodule Alternera.Pipelines.CompiledTemplateParityTest do
 
   use ExUnit.Case, async: true
 
-  alias Alternera.Licensing
   alias Alternera.Matching
   alias Alternera.Pipelines
   alias Alternera.Pipelines.Flow
-
-  setup do
-    Licensing.put_test_override(:features, %{configuration_plugin: true})
-    on_exit(fn -> Licensing.delete_test_override(:features) end)
-    :ok
-  end
 
   @tenant "00000000-0000-0000-0000-000000000000"
 

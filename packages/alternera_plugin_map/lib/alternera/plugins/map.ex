@@ -40,8 +40,7 @@ defmodule Alternera.Plugins.Map do
     json_doc: true,
     name: "Map",
     description:
-      "Maps a JSON body to a new shape with a list of fields: renames, projects and restructures without code.",
-    feature: nil
+      "Maps a JSON body to a new shape with a list of fields: renames, projects and restructures without code."
 
   require Logger
 

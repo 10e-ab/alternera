@@ -11,8 +11,7 @@ defmodule MyScript.Plugin do
     id: "my_script",
     name: "My Script",
     description: "Runs a small script on the body.",
-    directional: true,
-    feature: nil
+    directional: true
 
   @behaviour Alternera.Plugin.Provisional.Analysis
 

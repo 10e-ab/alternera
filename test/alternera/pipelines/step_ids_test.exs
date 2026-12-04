@@ -14,7 +14,6 @@ defmodule Alternera.Pipelines.StepIdsTest do
 
   import ExUnit.CaptureLog
 
-  alias Alternera.Licensing
   alias Alternera.Pipelines
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Runner
@@ -200,8 +199,6 @@ defmodule Alternera.Pipelines.StepIdsTest do
   describe "writes" do
     setup do
       tenant = Alternera.TestHelpers.create_tenant()
-      Licensing.put_test_override(:features, %{configuration_plugin: true})
-      on_exit(fn -> Licensing.delete_test_override(:features) end)
       {:ok, tenant_id: tenant.id}
     end
 
@@ -342,34 +339,6 @@ defmodule Alternera.Pipelines.StepIdsTest do
       assert Enum.any?(messages, &(&1 =~ ~s(before step x.y: id "x.y")))
     end
 
-    test "giving a stored gated step another id or a description is not changing it",
-         %{tenant_id: tenant_id} do
-      {:ok, pipeline} = create_pipeline(tenant_id, [@timeout])
-      Licensing.put_test_override(:features, %{configuration_plugin: false})
-
-      [stored] = request_side(pipeline)
-
-      assert {:ok, renamed} =
-               update_steps(pipeline, %{request: [Map.put(stored, "id", "timeouts")]})
-
-      assert ids(request_side(renamed)) == ["timeouts"]
-
-      [stored] = request_side(renamed)
-
-      assert {:ok, described} =
-               update_steps(renamed, %{
-                 request: [Map.put(stored, "description", "Slow upstream")]
-               })
-
-      assert [%{"id" => "timeouts", "description" => "Slow upstream"}] = request_side(described)
-
-      # Changing the settings still is.
-      changed = put_in(stored, ["settings", "timeout_ms"], 40_000)
-
-      assert {:error, _} =
-               capture_log_result(fn -> update_steps(described, %{request: [changed]}) end)
-    end
-
     test "a description is stored trimmed; a blank one is left out; several steps may share one",
          %{tenant_id: tenant_id} do
       steps = [
@@ -451,12 +420,6 @@ defmodule Alternera.Pipelines.StepIdsTest do
   end
 
   describe "compiled" do
-    setup do
-      Licensing.put_test_override(:features, %{configuration_plugin: true})
-      on_exit(fn -> Licensing.delete_test_override(:features) end)
-      :ok
-    end
-
     defp request do
       %{
         method: "GET",

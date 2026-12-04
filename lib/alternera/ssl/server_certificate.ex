@@ -22,8 +22,6 @@ defmodule Alternera.SSL.ServerCertificate do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshJsonApi.Resource]
 
-  alias Alternera.SSL.Errors.FeatureNotLicensed
-
   postgres do
     table "server_certificates"
     repo Alternera.Repo
@@ -138,36 +136,6 @@ defmodule Alternera.SSL.ServerCertificate do
   end
 
   policies do
-    # Licensing gate for create/update only. Deliberately declared FIRST,
-    # before the bypasses below: `bypass` policies only skip policies
-    # declared AFTER them, so a gate declared after a super-admin/system
-    # bypass would exempt those actors from licensing entirely (see the
-    # documented tradeoff in Alternera.Testing.Variable). That tradeoff
-    # is wrong here — the 403 `feature_not_licensed` contract is asserted
-    # against a super-admin actor, so the gate must apply to every actor.
-    #
-    # `:destroy` is deliberately NOT covered: deleting a certificate moves
-    # the tenant toward the free-tier default (no server certificates) and
-    # must stay possible after a licence lapse — a tenant holding one
-    # would otherwise be permanently stuck on TenantDeletion's
-    # `server_certificates` blocker. The tenant_admin role requirement for
-    # destroy still applies via the plain role policy below (which already
-    # covers `:destroy` alongside `:create`/`:read`/`:update`).
-    #
-    # `error_message` replaces the generic `Ash.Error.Forbidden.Policy`
-    # with `Alternera.SSL.Errors.FeatureNotLicensed` whenever THIS
-    # policy is the one responsible for denying the request, so the
-    # JSON:API layer renders 403 `feature_not_licensed` instead of the
-    # generic `forbidden` code.
-    policy action_type([:create, :update]) do
-      forbid_unless {Alternera.Policies.FeatureEnabled, feature: :reverse_proxy}
-      authorize_if always()
-
-      error_message fn _subject, _context ->
-        FeatureNotLicensed.exception(feature: :reverse_proxy)
-      end
-    end
-
     bypass {Alternera.Policies.SuperAdminCheck, []} do
       authorize_if always()
     end

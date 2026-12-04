@@ -10,7 +10,7 @@ defmodule Alternera.Integration.ReverseProxyCallerLimitsTest do
   open site limits no one. The HTTP/2 door's twin is in `ReverseProxyH2Test`.
   """
 
-  # async: false — shared reverse listeners, the global :features env and the named plan table.
+  # async: false — shared reverse listeners and the named plan table.
   use Alternera.DataCase, async: false
 
   @moduletag :integration
@@ -27,7 +27,6 @@ defmodule Alternera.Integration.ReverseProxyCallerLimitsTest do
   alias Alternera.TrafficRepo
 
   setup do
-    put_client_auth_feature()
     listeners = start_reverse_listeners!()
     tenant = create_reverse_tenant!()
 
@@ -210,20 +209,6 @@ defmodule Alternera.Integration.ReverseProxyCallerLimitsTest do
     assert_eventually(fn -> assert {:ok, %{status: 200}} = get(ctx, "/open") end)
     assert {:ok, %{status: 200, headers: headers}} = get(ctx, "/open-again", signed_in(ctx))
     assert header_value(headers, "ratelimit") == ~s("upstream";r=1;t=1)
-  end
-
-  defp put_client_auth_feature do
-    original = Application.fetch_env(:alternera, :features)
-
-    on_exit(fn ->
-      case original do
-        {:ok, value} -> Application.put_env(:alternera, :features, value)
-        :error -> Application.delete_env(:alternera, :features)
-      end
-    end)
-
-    features = Map.new(Application.get_env(:alternera, :features, %{}))
-    Application.put_env(:alternera, :features, Map.put(features, :client_auth, true))
   end
 
   defp mint_key!(user, tenant) do

@@ -2,12 +2,10 @@ defmodule AlterneraWeb.PipelinesLive.EditorAccessTest do
   @moduledoc """
   A pipeline's access block in the editors (`Editor.AccessFields`): the
   Details column's Access section, which posts with the editor's form, and
-  the flow's pipeline settings, where each change is a `set_meta`. Setting a
-  block needs the `client_auth` licence; without it the fields are disabled
-  under a notice and only Clear access changes the block. With release
-  control on, a block saved but not live says what callers meet. A save that does
-  not touch the block keeps it, and the pipelines list marks a pipeline that
-  has one.
+  the flow's pipeline settings, where each change is a `set_meta`. With
+  release control on, a block saved but not live says what callers meet. A
+  save that does not touch the block keeps it, and the pipelines list marks a
+  pipeline that has one.
 
   async: false — an editing session runs, registered by its pipeline's key.
   """
@@ -18,7 +16,6 @@ defmodule AlterneraWeb.PipelinesLive.EditorAccessTest do
 
   alias Alternera.Editing.Session
   alias Alternera.Editing.Sessions
-  alias Alternera.Licensing
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Releases
 
@@ -36,12 +33,6 @@ defmodule AlterneraWeb.PipelinesLive.EditorAccessTest do
     bo = create_proxy_user(tenant, %{display_name: "Bo"})
 
     {:ok, conn: log_in_user(conn, user), tenant: tenant, ada: ada, bo: bo}
-  end
-
-  # Scoped to this test process and the LiveView it spawns.
-  defp licence(on?) do
-    features = Map.new(Licensing.configured_features())
-    Licensing.put_test_override(:features, Map.put(features, :client_auth, on?))
   end
 
   defp create_pipeline(tenant, attrs \\ %{}) do
@@ -119,8 +110,6 @@ defmodule AlterneraWeb.PipelinesLive.EditorAccessTest do
       assert has_element?(view, "#pipeline-access-known-groups", "partners")
       assert has_element?(view, "#pipeline-access-user-#{ada.id}:not([checked])")
       assert has_element?(view, "#pipeline-access-user-#{bo.id}[checked]")
-      refute has_element?(view, "#pipeline-access-unlicensed")
-      refute has_element?(view, "#pipeline-access-clear")
     end
 
     test "a block typed and ticked is saved", %{conn: conn, tenant: tenant, ada: ada, bo: bo} do
@@ -200,59 +189,6 @@ defmodule AlterneraWeb.PipelinesLive.EditorAccessTest do
     end
   end
 
-  describe "without the client_auth licence" do
-    setup %{tenant: tenant, bo: bo} do
-      pipeline =
-        create_pipeline(tenant, %{access_groups: ["partners"], access_proxy_users: [bo.id]})
-
-      licence(false)
-      {:ok, pipeline: pipeline}
-    end
-
-    test "the fields are disabled under a notice", %{conn: conn, pipeline: pipeline, bo: bo} do
-      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=parallel")
-
-      assert has_element?(view, "#pipeline-access-unlicensed", "client auth licence")
-      assert has_element?(view, "#pipeline_access_groups[disabled][value='partners']")
-      assert has_element?(view, "#pipeline-access-user-#{bo.id}[disabled][checked]")
-      assert has_element?(view, "#pipeline-access-clear")
-    end
-
-    test "an unrelated save keeps the block", %{conn: conn, pipeline: pipeline, bo: bo} do
-      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=parallel")
-
-      # What the browser posts: the hidden copies of the disabled fields.
-      save(view, pipeline, %{
-        "name" => "Renamed unlicensed",
-        "access_groups" => "partners",
-        "access_proxy_users" => ["", bo.id]
-      })
-
-      stored = stored(pipeline)
-      assert stored.name == "Renamed unlicensed"
-      assert stored.access_groups == ["partners"]
-      assert stored.access_proxy_users == [bo.id]
-    end
-
-    test "Clear access empties the block, and Save stores it", %{
-      conn: conn,
-      pipeline: pipeline
-    } do
-      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=parallel")
-
-      view |> element("#pipeline-access-clear") |> render_click()
-
-      assert has_element?(view, "#pipeline_access_groups[value='']")
-      refute has_element?(view, "#pipeline-access-clear")
-
-      save(view, pipeline, %{"access_groups" => "", "access_proxy_users" => [""]})
-
-      stored = stored(pipeline)
-      assert stored.access_groups == []
-      assert stored.access_proxy_users == []
-    end
-  end
-
   describe "the flow's pipeline settings" do
     test "a change to the block goes into the draft and is saved", %{
       conn: conn,
@@ -287,40 +223,6 @@ defmodule AlterneraWeb.PipelinesLive.EditorAccessTest do
       assert stored.access_groups == ["partners", "ops"]
       assert stored.access_proxy_users == [ada.id]
     end
-
-    test "without the licence the block can be cleared, not set", %{
-      conn: conn,
-      tenant: tenant,
-      bo: bo
-    } do
-      pipeline =
-        create_pipeline(tenant, %{access_groups: ["partners"], access_proxy_users: [bo.id]})
-
-      licence(false)
-      view = open_flow(conn, pipeline)
-
-      assert has_element?(view, "#pipeline-flow-pipeline-access-unlicensed")
-      assert has_element?(view, "#pipeline-flow-pipeline_access_groups[disabled]")
-
-      view
-      |> element("#pipeline-flow-pipeline-access-form")
-      |> render_change(%{
-        "_target" => ["pipeline", "access_groups"],
-        "pipeline" => %{"access_groups" => "ops"}
-      })
-
-      assert draft_document(pipeline)["access_groups"] == ["partners"]
-
-      view |> element("#pipeline-flow-pipeline-access-clear") |> render_click()
-      assert draft_document(pipeline)["access_groups"] == []
-      assert draft_document(pipeline)["access_proxy_users"] == []
-
-      view |> element("#pipeline-flow-edit-save") |> render_click()
-
-      stored = stored(pipeline)
-      assert stored.access_groups == []
-      assert stored.access_proxy_users == []
-    end
   end
 
   test "the pipelines list marks a pipeline with a block", %{conn: conn, tenant: tenant, bo: bo} do
@@ -349,7 +251,6 @@ defmodule AlterneraWeb.PipelinesLive.EditorAccessTest do
 
   describe "a block saved but not released" do
     setup %{tenant: tenant} do
-      licence(true)
       pipeline = create_pipeline(tenant)
       user = create_user(%{current_tenant_id: tenant.id, role: :tenant_admin})
       {:ok, _tenant} = Releases.turn_on(tenant, user)

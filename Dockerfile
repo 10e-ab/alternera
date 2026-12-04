@@ -125,6 +125,16 @@ COPY rel rel
 # where Runtime.Port.Binary looks for it; the release copies it with priv/.
 COPY --from=wasm-host /out packages/alternera_plugin_wasm_framework/priv/native/
 RUN mix release
+# A package under packages/ with a LICENSE of its own (Apache 2.0) ships it,
+# with its NOTICE, at licenses/<package>/ in the release: the release itself
+# carries only each package's priv/.
+RUN for dir in packages/*/; do \
+      name="$(basename "$dir")"; \
+      if [ -f "$dir/LICENSE" ]; then \
+        mkdir -p "_build/${MIX_ENV}/rel/alternera_server/licenses/$name" && \
+        cp "$dir/LICENSE" "$dir/NOTICE" "_build/${MIX_ENV}/rel/alternera_server/licenses/$name/"; \
+      fi; \
+    done
 
 # h2spec (HTTP/2 conformance suite) for the Observatory's conformance runs.
 # Built from source so the runner works on arm64 too — upstream publishes
@@ -273,6 +283,13 @@ ENV MIX_ENV="prod"
 
 # Only copy the final release from the build stage
 COPY --from=builder --chown=nobody:root /app/_build/${MIX_ENV}/rel/alternera_server ./
+
+# The licence terms travel with the image: Alternera's at /app/LICENSE, the
+# Apache packages' at /app/licenses/<package>/ (from the builder), and the
+# third-party notices for what the WebAssembly packages bundle in their priv
+# directories, which the release carries:
+# lib/alternera_plugin_*/priv/THIRD_PARTY_NOTICES.txt.
+COPY --chown=nobody:root LICENSE ./LICENSE
 
 USER nobody
 

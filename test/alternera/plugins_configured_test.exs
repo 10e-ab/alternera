@@ -115,7 +115,7 @@ defmodule Alternera.PluginsConfiguredTest do
 
     assert List.last(PluginRegistry.all()) == Outside
     assert {:ok, Outside} = PluginRegistry.fetch("outside_plugin")
-    assert Outside in PluginRegistry.available()
+    assert Outside in PluginRegistry.all()
     refute Outside in PluginRegistry.shipped()
   end
 

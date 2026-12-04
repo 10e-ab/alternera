@@ -83,9 +83,7 @@ Tables and state created here, in order:
   features and the `:features` overrides. Supervisor `init/1` callbacks run again on
   every restart, and none of them may block on a live licensing check, so
   they read this snapshot instead. Every child that consults it starts
-  after the loader; the reverse-proxy supervisor, appended to the list
-  whenever its installation flag is on, returns `:ignore` from `init/1`
-  when the snapshot says the feature is unlicensed. The resource repo
+  after the loader. The resource repo
   (`Alternera.Resource.Repo`) and `Resources.Cache` are inserted
   right after the loader. The repo's child is there only when a resource
   package is registered and the repo's default dynamic repo is itself (in
@@ -508,11 +506,11 @@ meant to mean "truly broken", never "the database is slow".
 
 === The reverse proxy
 
-`Alternera.ReverseProxy.Supervisor` runs only when two gates hold.
-It is appended to the application children when the installation flag
+`Alternera.ReverseProxy.Supervisor` is appended to the application
+children only when the installation flag
 `config :alternera, :reverse_proxy, enabled: true` is set, and its
-`init/1` returns `:ignore` unless the boot licensing snapshot has
-`:reverse_proxy`. With the flag off no reverse
+`init/1` then always starts the site cache and the listeners. With the
+flag off no reverse
 process starts and no reverse port is opened, whatever tenants have
 configured. Tenant-level and site-level gating are runtime concerns of the
 `SiteCache`, not of supervision.

@@ -2,9 +2,7 @@ defmodule AlterneraWeb.TenantShow.TrustedIssuersTabTest do
   @moduledoc """
   The Trusted issuers section of the Reverse Sites tab
   (`TenantShow.TrustedIssuersTab`): list, create, edit, turn off and on,
-  delete. Creating one or changing what it trusts needs the `client_auth`
-  licence; without it New and the trust fields are disabled under a notice,
-  and renaming, turning off and deleting still work.
+  delete.
   """
 
   use AlterneraWeb.ConnCase, async: true
@@ -12,23 +10,12 @@ defmodule AlterneraWeb.TenantShow.TrustedIssuersTabTest do
   import Alternera.TestHelpers
 
   alias Alternera.Accounts.TrustedIssuer
-  alias Alternera.Licensing
   alias Alternera.Testing.AuthProfile
 
   setup %{conn: conn} do
     tenant = create_tenant()
     admin = create_user(%{current_tenant_id: tenant.id})
-    set_client_auth(true)
     {:ok, conn: log_in_user(conn, admin), tenant: tenant}
-  end
-
-  defp set_client_auth(enabled?) do
-    features = Map.new(Licensing.configured_features())
-
-    Licensing.put_test_override(
-      :features,
-      features |> Map.put(:client_auth, enabled?) |> Map.put(:reverse_proxy, true)
-    )
   end
 
   defp create_issuer(tenant, attrs \\ %{}) do
@@ -88,7 +75,7 @@ defmodule AlterneraWeb.TenantShow.TrustedIssuersTabTest do
   defp stored(tenant, issuer),
     do: Ash.get!(TrustedIssuer, issuer.id, tenant: tenant.id, authorize?: false)
 
-  describe "with the client_auth licence" do
+  describe "trusted issuers" do
     test "the list shows an issuer's name, issuer, audiences and state", %{
       conn: conn,
       tenant: tenant
@@ -102,7 +89,6 @@ defmodule AlterneraWeb.TenantShow.TrustedIssuersTabTest do
       assert has_element?(view, "#trusted-issuers-list", "orders-api, billing-api")
       assert has_element?(view, "#trusted-issuer-state-#{issuer.id}", "Active")
       assert has_element?(view, "#trusted-issuer-state-#{off.id}", "Off")
-      refute has_element?(view, "#trusted-issuers-unlicensed")
     end
 
     test "a new issuer is created from the form", %{conn: conn, tenant: tenant} do
@@ -281,52 +267,6 @@ defmodule AlterneraWeb.TenantShow.TrustedIssuersTabTest do
       })
 
       assert has_element?(view, "#trusted-issuer-form-error", "auth profile")
-      assert stored_issuers(tenant) == []
-    end
-  end
-
-  describe "without the client_auth licence" do
-    setup do
-      set_client_auth(false)
-      :ok
-    end
-
-    test "the list shows, New is disabled under a notice", %{conn: conn, tenant: tenant} do
-      issuer = create_issuer(tenant)
-      view = open_tab(conn, tenant)
-
-      assert has_element?(view, "#trusted-issuers-unlicensed", "client auth licence")
-      assert has_element?(view, "#new-trusted-issuer[disabled]")
-      assert has_element?(view, "#trusted-issuer-state-#{issuer.id}", "Active")
-    end
-
-    test "an edit renames, with the trust fields disabled", %{conn: conn, tenant: tenant} do
-      issuer = create_issuer(tenant)
-      view = open_tab(conn, tenant)
-      view |> element("#edit-trusted-issuer-#{issuer.id}") |> render_click()
-
-      assert has_element?(view, "#trusted-issuer-form-unlicensed")
-      assert has_element?(view, "#trusted-issuer-issuer[disabled]")
-      assert has_element?(view, "#trusted-issuer-audiences[disabled]")
-      assert has_element?(view, "#trusted-issuer-jwks-url[disabled]")
-      assert has_element?(view, "#trusted-issuer-kind-introspection[disabled]")
-
-      submit(view, %{"name" => "Renamed"})
-
-      refute has_element?(view, "form#trusted-issuer-form")
-
-      assert %{name: "Renamed", audiences: ["orders-api", "billing-api"]} =
-               stored(tenant, issuer)
-    end
-
-    test "turning off and deleting still work", %{conn: conn, tenant: tenant} do
-      issuer = create_issuer(tenant)
-      view = open_tab(conn, tenant)
-
-      view |> element("#toggle-trusted-issuer-#{issuer.id}") |> render_click()
-      refute stored(tenant, issuer).active
-
-      view |> element("#delete-trusted-issuer-#{issuer.id}") |> render_click()
       assert stored_issuers(tenant) == []
     end
   end

@@ -4,7 +4,7 @@ defmodule AlterneraWeb.TenantShow.TokenEndpointUiTest do
   proxy-user modals (`ProxyUser.token_scopes`), the "Token from this
   tenant's token endpoint" sign-in method of the site form, and the Token
   endpoint section of the Caller sign-in page (its URL and
-  `Tenant.access_token_lifetime_s`). All under the `client_auth` licence.
+  `Tenant.access_token_lifetime_s`).
   """
 
   use AlterneraWeb.ConnCase, async: true
@@ -16,22 +16,12 @@ defmodule AlterneraWeb.TenantShow.TokenEndpointUiTest do
 
   alias Alternera.Accounts.ProxyUser
   alias Alternera.Accounts.Tenant
-  alias Alternera.Licensing
   alias Alternera.Proxy.ReverseSite
 
   setup %{conn: conn} do
     tenant = create_tenant()
     admin = create_user(%{current_tenant_id: tenant.id})
     {:ok, conn: log_in_user(conn, admin), tenant: tenant}
-  end
-
-  defp licence(client_auth?) do
-    features = Map.new(Licensing.configured_features())
-
-    Licensing.put_test_override(
-      :features,
-      features |> Map.put(:client_auth, client_auth?) |> Map.put(:reverse_proxy, true)
-    )
   end
 
   defp open(conn, tenant, tab) do
@@ -47,7 +37,6 @@ defmodule AlterneraWeb.TenantShow.TokenEndpointUiTest do
 
   describe "token scopes on a proxy user" do
     test "create stores the scopes, split on spaces and commas", %{conn: conn, tenant: tenant} do
-      licence(true)
       view = open(conn, tenant, "proxy")
       view |> element("#new-proxy-user") |> render_click()
 
@@ -67,7 +56,6 @@ defmodule AlterneraWeb.TenantShow.TokenEndpointUiTest do
     end
 
     test "edit prefills and replaces them", %{conn: conn, tenant: tenant} do
-      licence(true)
       user = create_proxy_user(tenant, %{token_scopes: ["a", "b"]})
       view = open(conn, tenant, "proxy")
 
@@ -82,19 +70,10 @@ defmodule AlterneraWeb.TenantShow.TokenEndpointUiTest do
       assert Ash.get!(ProxyUser, user.id, tenant: tenant.id, authorize?: false).token_scopes ==
                ["c"]
     end
-
-    test "unlicensed, the field is not shown", %{conn: conn, tenant: tenant} do
-      licence(false)
-      view = open(conn, tenant, "proxy")
-      view |> element("#new-proxy-user") |> render_click()
-
-      refute has_element?(view, "#create_proxy_user_token_scopes")
-    end
   end
 
   describe "the site's sign-in method" do
     test "ticking it shows a note and saves the method", %{conn: conn, tenant: tenant} do
-      licence(true)
       view = open(conn, tenant, "reverse_sites")
       view |> element("#new-reverse-site") |> render_click()
       view |> element("#reverse-site-sign-in-required") |> render_click()
@@ -131,7 +110,6 @@ defmodule AlterneraWeb.TenantShow.TokenEndpointUiTest do
 
   describe "the Token endpoint section" do
     test "shows the URL and saves the lifetime", %{conn: conn, tenant: tenant} do
-      licence(true)
       view = open(conn, tenant, "caller_sign_in")
 
       assert has_element?(view, "#token-endpoint-url-code", "/oauth/#{tenant.id}/token")
@@ -146,7 +124,6 @@ defmodule AlterneraWeb.TenantShow.TokenEndpointUiTest do
     end
 
     test "refuses a lifetime out of range", %{conn: conn, tenant: tenant} do
-      licence(true)
       view = open(conn, tenant, "caller_sign_in")
 
       view
@@ -155,14 +132,6 @@ defmodule AlterneraWeb.TenantShow.TokenEndpointUiTest do
 
       assert Ash.get!(Tenant, tenant.id, authorize?: false).access_token_lifetime_s == 600
       assert render(view) =~ "60"
-    end
-
-    test "unlicensed, shows the notice and a disabled field", %{conn: conn, tenant: tenant} do
-      licence(false)
-      view = open(conn, tenant, "caller_sign_in")
-
-      assert has_element?(view, "#token-endpoint-unlicensed")
-      assert has_element?(view, "#token-lifetime[disabled]")
     end
   end
 end

@@ -5,10 +5,6 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTabJwtSubjectsTest do
   in as this user with, listed by issuer name and subject, added with an
   issuer select and a subject, removed after a confirm.
 
-  Adding one needs the `client_auth` licence; without it the list stays and
-  a subject can still be removed, and a user with subjects but no keys keeps
-  the modal's button.
-
   The tab loads its rows via Task + send_update, so row assertions poll with
   `assert_eventually/1`.
   """
@@ -21,17 +17,11 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTabJwtSubjectsTest do
   require Ash.Query
 
   alias Alternera.Accounts.{ProxyUserJwtSubject, TrustedIssuer}
-  alias Alternera.Licensing
 
   setup %{conn: conn} do
     tenant = create_tenant()
     admin = create_user(%{current_tenant_id: tenant.id})
     {:ok, conn: log_in_user(conn, admin), tenant: tenant}
-  end
-
-  defp license_client_auth(on?) do
-    features = Map.new(Licensing.configured_features())
-    Licensing.put_test_override(:features, Map.put(features, :client_auth, on?))
   end
 
   defp open_tab(conn, tenant) do
@@ -94,12 +84,7 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTabJwtSubjectsTest do
     |> render_submit()
   end
 
-  describe "licensed" do
-    setup do
-      license_client_auth(true)
-      :ok
-    end
-
+  describe "token subjects" do
     test "a subject is added and listed by issuer name", %{conn: conn, tenant: tenant} do
       issuer = create_issuer(tenant, %{name: "Company sign-in"})
       user = create_proxy_user(tenant, %{})
@@ -176,42 +161,6 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTabJwtSubjectsTest do
       assert_eventually(fn ->
         assert has_element?(view, "#proxy-user-reverse-sign-in-#{user.id}", "Token subjects: 2")
       end)
-    end
-  end
-
-  describe "unlicensed" do
-    setup do
-      license_client_auth(false)
-      :ok
-    end
-
-    test "a user with subjects keeps the button; they list and can be removed", %{
-      conn: conn,
-      tenant: tenant
-    } do
-      issuer = create_issuer(tenant, %{name: "Company sign-in"})
-      user = create_proxy_user(tenant, %{})
-      subject = create_subject!(user, issuer, tenant, "kept")
-      view = open_tab(conn, tenant)
-      open_keys_modal(view, user)
-
-      assert has_element?(view, "#jwt-subjects-create-unlicensed")
-      refute has_element?(view, "form#create-jwt-subject-form")
-      assert has_element?(view, "#jwt-subject-#{subject.id}", "Company sign-in")
-
-      view |> element("#delete-jwt-subject-#{subject.id}") |> render_click()
-      assert user_subjects(user, tenant) == []
-    end
-
-    test "a user with neither keys nor subjects has no button", %{conn: conn, tenant: tenant} do
-      user = create_proxy_user(tenant, %{})
-      view = open_tab(conn, tenant)
-
-      assert_eventually(fn ->
-        assert has_element?(view, "#edit-proxy-user-#{user.id}")
-      end)
-
-      refute has_element?(view, "#manage-api-keys-#{user.id}")
     end
   end
 end

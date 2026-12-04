@@ -411,7 +411,6 @@ defmodule Alternera.Proxy.ForwardCallTest do
 
   test "an Assert caller step on the forward side names the original caller, the user in act",
        ctx do
-    put_client_auth_feature()
     on_exit(&CallerAssertion.clear/0)
 
     credentials_pipeline(ctx, [
@@ -456,20 +455,6 @@ defmodule Alternera.Proxy.ForwardCallTest do
     assert claims["token_iss"] == "https://login.example.com/"
     assert claims["scope"] == "orders:read"
     assert claims["act"] == %{"sub" => ctx.user.id}
-  end
-
-  defp put_client_auth_feature do
-    original = Application.fetch_env(:alternera, :features)
-
-    on_exit(fn ->
-      case original do
-        {:ok, value} -> Application.put_env(:alternera, :features, value)
-        :error -> Application.delete_env(:alternera, :features)
-      end
-    end)
-
-    features = Map.new(Application.get_env(:alternera, :features, %{}))
-    Application.put_env(:alternera, :features, Map.put(features, :client_auth, true))
   end
 
   ## ── the trace (spec 054) ──────────────────────────────────────────────

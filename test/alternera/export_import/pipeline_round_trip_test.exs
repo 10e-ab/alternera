@@ -1,15 +1,11 @@
 defmodule Alternera.ExportImport.PipelineRoundTripTest do
   @moduledoc """
   A pipeline survives export and import with its match and its sections,
-  steps in order. Import finds the pipeline to update by id first, then by name. On
-  an installation without a step's licence feature that step is dropped,
-  the rest of the pipeline still lands, and the preview says which step
-  goes.
+  steps in order. Import finds the pipeline to update by id first, then by name.
   """
   use Alternera.DataCase, async: true
 
   alias Alternera.ExportImport.{Exporter, Importer}
-  alias Alternera.Licensing
   alias Alternera.Pipelines.Flow
   alias Alternera.Pipelines.Pipeline
   alias Alternera.TestHelpers
@@ -27,7 +23,6 @@ defmodule Alternera.ExportImport.PipelineRoundTripTest do
   @continue %{"id" => "continue", "type" => "continue"}
 
   setup do
-    on_exit(fn -> Licensing.delete_test_override(:features) end)
     %{source: TestHelpers.create_tenant(), target: TestHelpers.create_tenant()}
   end
 
@@ -254,30 +249,5 @@ defmodule Alternera.ExportImport.PipelineRoundTripTest do
     assert [updated] = read_all(t)
     assert updated.id == existing.id
     assert sections(updated) == sections(original)
-  end
-
-  test "without the licence a Configuration step is dropped and the preview says so", %{
-    source: s,
-    target: t
-  } do
-    document = yaml(create_pipeline(s, %{}))
-    Licensing.put_test_override(:features, %{configuration_plugin: false})
-
-    assert {:ok, preview} = Importer.validate(document, t.id)
-    assert preview.valid
-
-    assert Enum.any?(
-             preview.warnings,
-             &(&1 =~ "Round trip" and &1 =~ "configuration step will not be imported")
-           ),
-           inspect(preview.warnings)
-
-    assert {:ok, %{pipelines: %{created: 1}}} =
-             Importer.apply_import(document, t.id, :create_only)
-
-    assert [imported] = read_all(t)
-
-    assert request_side(imported) == [Map.put(@request_rewrite, "id", "rewrite-1")]
-    assert response_side(imported) == [Map.put(@response_rewrite, "id", "rewrite-2")]
   end
 end

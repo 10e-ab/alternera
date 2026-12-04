@@ -468,9 +468,6 @@ defmodule AlterneraWeb.PipelinesLive.EditorPreviewTest do
     end
 
     test "an existing pipeline shows its directives and response", ctx do
-      Alternera.Licensing.put_test_override(:features, %{configuration_plugin: true})
-      on_exit(fn -> Alternera.Licensing.delete_test_override(:features) end)
-
       pipeline =
         insert_pipeline(ctx.tenant, %{
           source_exchange_id: ctx.exchange.id,

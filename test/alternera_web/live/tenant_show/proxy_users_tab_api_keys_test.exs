@@ -4,11 +4,6 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTabApiKeysTest do
   proxy user, the "Reverse sites" field of the create and edit modals, and
   saving a user with no forward sign-in method.
 
-  Creating a key, choosing sites and a user without methods need the
-  `:client_auth` licence feature. Without it the keys a user already has are
-  still listed and can be turned off or deleted, so a lapsed install can
-  revoke them.
-
   The tab loads its rows via Task + send_update, so row assertions poll with
   `assert_eventually/1`.
   """
@@ -22,7 +17,6 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTabApiKeysTest do
   require Ash.Query
 
   alias Alternera.Accounts.{ProxyUser, ProxyUserApiKey}
-  alias Alternera.Licensing
 
   setup %{conn: conn} do
     tenant = create_tenant()
@@ -32,11 +26,6 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTabApiKeysTest do
 
     {:ok, conn: log_in_user(conn, admin), tenant: tenant}
   end
-
-  # Scoped to this test process and the LiveView it spawns, so the module
-  # stays async.
-  defp license_client_auth(on?),
-    do: Licensing.put_test_override(:features, %{client_auth: on?})
 
   defp open_tab(conn, tenant) do
     {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=proxy")
@@ -58,8 +47,7 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTabApiKeysTest do
     |> Ash.read!(authorize?: false, tenant: tenant.id)
   end
 
-  # Keys are created past the policy, so a test can seed one without the
-  # licence.
+  # Seeds a key past the policy, as the tests that toggle and delete one need.
   defp create_key!(user, tenant, name) do
     ProxyUserApiKey
     |> Ash.Changeset.for_create(:create, %{
@@ -99,12 +87,7 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTabApiKeysTest do
     assert has_element?(view, "form#edit-proxy-user-form")
   end
 
-  describe "API keys, licensed" do
-    setup do
-      license_client_auth(true)
-      :ok
-    end
-
+  describe "API keys" do
     test "a new key is shown once, and not after the modal is reopened", %{
       conn: conn,
       tenant: tenant
@@ -206,65 +189,7 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTabApiKeysTest do
     end
   end
 
-  describe "API keys, unlicensed" do
-    setup do
-      license_client_auth(false)
-      :ok
-    end
-
-    test "a user without keys has no keys button", %{conn: conn, tenant: tenant} do
-      user = create_proxy_user(tenant, %{})
-      view = open_tab(conn, tenant)
-
-      assert_eventually(fn ->
-        assert has_element?(view, "#edit-proxy-user-#{user.id}")
-      end)
-
-      refute has_element?(view, "#manage-api-keys-#{user.id}")
-    end
-
-    test "existing keys are listed and can be turned off and deleted, not created", %{
-      conn: conn,
-      tenant: tenant
-    } do
-      user = create_proxy_user(tenant, %{})
-      key = create_key!(user, tenant, "Legacy")
-      other = create_key!(user, tenant, "Other")
-      view = open_tab(conn, tenant)
-      open_keys_modal(view, user)
-
-      refute has_element?(view, "form#create-api-key-form")
-      assert has_element?(view, "#api-keys-create-unlicensed")
-      assert has_element?(view, "#api-key-#{key.id}")
-
-      view |> element("#toggle-api-key-#{key.id}") |> render_click()
-      assert Enum.find(user_keys(user, tenant), &(&1.id == key.id)).active == false
-
-      view |> element("#delete-api-key-#{other.id}") |> render_click()
-      assert [%{id: id}] = user_keys(user, tenant)
-      assert id == key.id
-    end
-
-    test "a crafted create is refused", %{conn: conn, tenant: tenant} do
-      user = create_proxy_user(tenant, %{})
-      create_key!(user, tenant, "Legacy")
-      view = open_tab(conn, tenant)
-      open_keys_modal(view, user)
-
-      view
-      |> with_target("#proxy-users-tab")
-      |> render_click("create_api_key", %{"api_key" => %{"name" => "Sneaky", "expires_on" => ""}})
-
-      assert [%{name: "Legacy"}] = user_keys(user, tenant)
-    end
-  end
-
-  describe "reverse sites and forward methods, licensed" do
-    setup do
-      license_client_auth(true)
-      :ok
-    end
-
+  describe "reverse sites and forward methods" do
     test "create stores the chosen sites, with only the API key method", %{
       conn: conn,
       tenant: tenant
@@ -388,73 +313,6 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTabApiKeysTest do
 
       refute has_element?(view, "#edit-proxy-user-error")
       assert reload_user(user, tenant).auth_methods == [:api_key]
-    end
-  end
-
-  describe "reverse sites and forward methods, unlicensed" do
-    setup do
-      license_client_auth(false)
-      :ok
-    end
-
-    test "no reverse-sites field, and a user without methods is refused", %{
-      conn: conn,
-      tenant: tenant
-    } do
-      view = open_tab(conn, tenant)
-      open_create_modal(view)
-
-      refute has_element?(view, "#create_proxy_user_reverse_sites_field")
-      refute has_element?(view, "#create_proxy_user_method_api_key")
-      refute has_element?(view, "#create_proxy_user_method_jwt")
-      assert has_element?(view, "#create_proxy_user_methods_hint")
-
-      submit_create(view, %{
-        "display_name" => "Nothing",
-        "method_password" => "false",
-        "method_ip" => "false",
-        "method_client_cert" => "false"
-      })
-
-      assert has_element?(view, "#create-proxy-user-error", "at least one")
-      assert tenant_proxy_users(tenant) == []
-    end
-
-    test "edit refuses dropping every method and leaves stored sites alone", %{
-      conn: conn,
-      tenant: tenant
-    } do
-      site_id = Ecto.UUID.generate()
-
-      user = create_proxy_user(tenant, %{all_reverse_sites: true, reverse_site_ids: [site_id]})
-
-      view = open_tab(conn, tenant)
-      open_edit_modal(view, user)
-      refute has_element?(view, "#edit_proxy_user_reverse_sites_field")
-
-      view
-      |> form("form#edit-proxy-user-form", %{
-        "edit_proxy_user_form" => %{"method_password" => "false"}
-      })
-      |> render_submit()
-
-      assert has_element?(view, "#edit-proxy-user-error", "at least one")
-
-      view
-      |> element("form#edit-proxy-user-form")
-      |> render_submit(%{
-        "edit_proxy_user_form" => %{
-          "display_name" => "Renamed",
-          "method_password" => "true",
-          "all_reverse_sites" => "false",
-          "reverse_site_ids" => [""]
-        }
-      })
-
-      reloaded = reload_user(user, tenant)
-      assert reloaded.display_name == "Renamed"
-      assert reloaded.all_reverse_sites == true
-      assert reloaded.reverse_site_ids == [site_id]
     end
   end
 

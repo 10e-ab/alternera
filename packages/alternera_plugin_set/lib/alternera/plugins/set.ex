@@ -70,8 +70,7 @@ defmodule Alternera.Plugins.Set do
     directional: true,
     name: "Set",
     description:
-      "Sets values: each row writes a header, a query parameter, a body or a body field, a variable or the response status, from another place or from a value of its own.",
-    feature: nil
+      "Sets values: each row writes a header, a query parameter, a body or a body field, a variable or the response status, from another place or from a value of its own."
 
   @behaviour Alternera.Plugin.Provisional.Editing
 

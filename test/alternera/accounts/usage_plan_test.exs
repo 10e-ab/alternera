@@ -1,44 +1,27 @@
 defmodule Alternera.Accounts.UsagePlanTest do
   @moduledoc """
-  `Accounts.UsagePlan`: a rate, a quota or both, the burst's default, the
-  `client_auth` gate (create and loosen need it; tighten, rename and delete
-  do not), deleting a plan in use refused, and the plan fields on a proxy
-  user, a trusted issuer and a reverse site: the licence to set one, none to
-  clear it, the same tenant's plans only, an anonymous plan only where
-  sign-in is optional, and a broadcast on each change.
-
-  async: false — the licence override is global.
+  `Accounts.UsagePlan`: a rate, a quota or both, the burst's default,
+  deleting a plan in use refused, and the plan fields on a proxy user, a
+  trusted issuer and a reverse site: the same tenant's plans only, an
+  anonymous plan only where sign-in is optional, and a broadcast on each
+  change.
   """
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
 
   import Alternera.JwtTestHelpers, only: [create_issuer!: 2]
 
   alias Alternera.Accounts.Changes.BroadcastCallerLimitsChanged
   alias Alternera.Accounts.UsagePlan
-  alias Alternera.Licensing
   alias Alternera.Proxy.ReverseSite
   alias Alternera.ReverseProxyTestHelpers, as: RP
   alias Alternera.TestHelpers
   alias Ash.Resource.Info
 
   setup do
-    original = Licensing.configured_features()
-    on_exit(fn -> Licensing.put_test_override(:features, Map.new(original)) end)
-    set_licence(true)
-
     tenant = RP.create_reverse_tenant!()
     admin = TestHelpers.create_user(%{current_tenant_id: tenant.id})
 
     %{tenant: tenant, admin: admin}
-  end
-
-  defp set_licence(client_auth?) do
-    features = Map.new(Licensing.configured_features())
-
-    Licensing.put_test_override(
-      :features,
-      features |> Map.put(:client_auth, client_auth?) |> Map.put(:reverse_proxy, true)
-    )
   end
 
   defp new_plan(ctx, attrs) do
@@ -127,43 +110,6 @@ defmodule Alternera.Accounts.UsagePlanTest do
     end
   end
 
-  describe "without the client_auth licence" do
-    test "a plan cannot be created or loosened, but can be tightened, renamed and deleted",
-         ctx do
-      plan =
-        new_plan!(ctx, Map.merge(%{@rate | rate_requests: 100}, %{@quota | quota_period: :day}))
-
-      set_licence(false)
-
-      assert {:error, %Ash.Error.Forbidden{}} = new_plan(ctx, @rate)
-
-      for loosen <- [
-            %{rate_requests: 101},
-            %{rate_burst: 200},
-            %{rate_per_seconds: 1, rate_requests: 200},
-            %{rate_requests: nil, rate_per_seconds: nil},
-            %{quota_requests: 1001},
-            %{quota_period: :month, quota_requests: 1001},
-            %{quota_requests: nil, quota_period: nil}
-          ] do
-        assert {:error, %Ash.Error.Forbidden{}} = write(ctx, plan, loosen), inspect(loosen)
-      end
-
-      assert {:ok, plan} = write(ctx, plan, %{rate_requests: 50, rate_burst: 50})
-      assert {:ok, plan} = write(ctx, plan, %{rate_per_seconds: 2})
-      assert {:ok, plan} = write(ctx, plan, %{quota_requests: 500})
-      assert {:ok, plan} = write(ctx, plan, %{quota_period: :month, quota_requests: 500})
-      assert {:ok, plan} = write(ctx, plan, %{name: "lapsed", description: "kept"})
-      assert :ok = remove(ctx, plan)
-    end
-
-    test "adding a limit tightens", ctx do
-      plan = new_plan!(ctx, @rate)
-      set_licence(false)
-      assert {:ok, %{quota_requests: 1000}} = write(ctx, plan, @quota)
-    end
-  end
-
   describe "assigned" do
     setup ctx do
       plan = new_plan!(ctx, @rate)
@@ -205,25 +151,6 @@ defmodule Alternera.Accounts.UsagePlanTest do
         write(ctx, site, %{default_usage_plan_id: nil, anonymous_usage_plan_id: nil})
 
       assert :ok = remove(ctx, ctx.plan)
-    end
-
-    test "needs the licence; clearing one does not", ctx do
-      {:ok, user} = write(ctx, ctx.user, %{usage_plan_id: ctx.plan.id})
-      {:ok, site} = write(ctx, ctx.site, %{default_usage_plan_id: ctx.plan.id})
-      set_licence(false)
-
-      other = TestHelpers.create_proxy_user(ctx.tenant, %{auth_methods: []})
-      assert {:error, %Ash.Error.Forbidden{}} = write(ctx, other, %{usage_plan_id: ctx.plan.id})
-
-      assert {:error, %Ash.Error.Forbidden{}} =
-               write(ctx, ctx.issuer, %{unmapped_usage_plan_id: ctx.plan.id})
-
-      assert {:error, %Ash.Error.Forbidden{}} = write(ctx, site, %{rate_limit_fields: true})
-
-      assert {:ok, %{usage_plan_id: nil}} = write(ctx, user, %{usage_plan_id: nil})
-
-      assert {:ok, %{default_usage_plan_id: nil}} =
-               write(ctx, site, %{default_usage_plan_id: nil})
     end
 
     test "only the same tenant's plans", ctx do
@@ -271,8 +198,10 @@ defmodule Alternera.Accounts.UsagePlanTest do
       {:ok, user} = write(ctx, ctx.user, %{usage_plan_id: ctx.plan.id})
       assert_receive {:caller_limits_changed, ^tenant_id}
 
+      # The topic is global and async tests in other tenants broadcast on it
+      # too: only this tenant's message counts.
       {:ok, _} = write(ctx, user, %{display_name: "renamed"})
-      refute_receive {:caller_limits_changed, _}, 100
+      refute_receive {:caller_limits_changed, ^tenant_id}, 100
 
       {:ok, _} = write(ctx, ctx.site, %{default_usage_plan_id: ctx.plan.id})
       assert_receive {:caller_limits_changed, ^tenant_id}

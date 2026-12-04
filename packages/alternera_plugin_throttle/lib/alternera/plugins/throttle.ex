@@ -29,7 +29,6 @@ defmodule Alternera.Plugins.Throttle do
     name: "Throttle",
     description:
       "Throttles the rest of the exchange: waits for a turn here and holds it until its Close in After. Before only.",
-    feature: nil,
     docs: "../../../docs/throttle.md",
     guide: "../../../docs/guide.md",
     recipes: "../../../docs/recipes.md",

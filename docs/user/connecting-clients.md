@@ -181,7 +181,7 @@ counts as a failure. A request the proxy could not check, because its
 database did not answer, gets the same 407 but does not count, so a
 database outage does not block clients once it is over.
 
-A proxy user given a [usage plan](usage-plans.md), a licensed feature, is limited here
+A proxy user given a [usage plan](usage-plans.md) is limited here
 too: a request over the plan's rate or quota gets `429 Too Many Requests`
 with `Retry-After` and never reaches the origin. Requests the proxy
 decrypts inside a `CONNECT` tunnel count; a tunnel passed through

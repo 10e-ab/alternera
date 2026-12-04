@@ -85,8 +85,7 @@ defmodule Alternera.Plugins.Transform do
     json_doc: true,
     name: "Transform",
     description:
-      "Changes the body of the request before it is forwarded, or of the response before it is returned.",
-    feature: nil
+      "Changes the body of the request before it is forwarded, or of the response before it is returned."
 
   require Logger
 

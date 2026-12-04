@@ -3,14 +3,13 @@ defmodule AlterneraWeb.PipelinesLive.EditorStepEnabledTest do
   The editor's Enabled switch on each step (`toggle_step_enabled`): a
   disabled step's card is muted and badged "Disabled", its fields stay
   editable, and save stores `"enabled" => false` (an enabled step without
-  the key). A stored gated step can be switched while its licence is off.
+  the key).
   """
 
   use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
-  alias Alternera.Licensing
   alias Alternera.PipelineFactory
   alias Alternera.Pipelines.Flow
   alias Alternera.Pipelines.Pipeline
@@ -234,23 +233,5 @@ defmodule AlterneraWeb.PipelinesLive.EditorStepEnabledTest do
     save(view, pipeline)
 
     assert [%{"plugin" => "rewrite", "enabled" => false}] = stored_steps(tenant, pipeline)
-  end
-
-  test "a stored gated step can be switched off while its licence is off",
-       %{conn: conn, tenant: tenant} do
-    Licensing.put_test_override(:features, %{configuration_plugin: true})
-    on_exit(fn -> Licensing.delete_test_override(:features) end)
-
-    timeout = %{"plugin" => "configuration", "settings" => %{"timeout_ms" => 30_000}}
-    pipeline = create_pipeline(tenant, [timeout])
-    Licensing.put_test_override(:features, %{configuration_plugin: false})
-
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
-    assert has_element?(view, "#pipeline-step-before-0-unlicensed")
-
-    toggle(view, 0)
-    save(view, pipeline)
-
-    assert [%{"plugin" => "configuration", "enabled" => false}] = stored_steps(tenant, pipeline)
   end
 end

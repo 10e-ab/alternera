@@ -61,7 +61,7 @@ defmodule AlterneraWeb.Components.PipelineStepOutcomesTest do
           summary: %{transformations: [%{"type" => "rewrite", "new_path" => "/v2"}]}
         },
         %{plugin: "configuration", outcome: :applied, summary: %{overrides: %{timeout_ms: 1000}}},
-        %{plugin: "configuration", outcome: :unlicensed, summary: %{}},
+        %{plugin: "configuration", outcome: :skipped, summary: %{}},
         %{
           plugin: "gone",
           outcome: :unavailable,
@@ -76,7 +76,7 @@ defmodule AlterneraWeb.Components.PipelineStepOutcomesTest do
     assert text(doc, "#steps-1") =~ "/v2"
     assert text(doc, "#steps-2") =~ "2. Configuration"
     assert text(doc, "#steps-2") =~ "timeout_ms: 1000"
-    assert doc |> LazyHTML.query("#steps-3[data-step-outcome='unlicensed']") |> Enum.count() == 1
+    assert doc |> LazyHTML.query("#steps-3[data-step-outcome='skipped']") |> Enum.count() == 1
     assert text(doc, "#steps-4") =~ "4. gone"
     assert text(doc, "#steps-4") =~ "is not installed"
     assert doc |> LazyHTML.query("#steps-5[data-step-outcome='failed']") |> Enum.count() == 1

@@ -1280,13 +1280,8 @@ defmodule AlterneraWeb.TestsLive.Editor do
 
         cms = build_condition_match_status(socket, ed)
 
-        {av, ae} =
-          if Alternera.Licensing.feature_enabled?(:variables) do
-            {load_available_variables(assigns.tenant_id, test, assigns.current_user),
-             load_available_environments(assigns.tenant_id, assigns.current_user)}
-          else
-            {[], []}
-          end
+        av = load_available_variables(assigns.tenant_id, test, assigns.current_user)
+        ae = load_available_environments(assigns.tenant_id, assigns.current_user)
 
         {ed, cms, av, ae}
       else
@@ -8202,7 +8197,6 @@ defmodule AlterneraWeb.TestsLive.Editor do
 
     <%!-- Environment Selection --%>
     <div
-      :if={Alternera.Licensing.feature_enabled?(:variables)}
       class="relative"
       data-editing-node="meta"
       data-editing-field="environment_id"

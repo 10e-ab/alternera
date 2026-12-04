@@ -1,17 +1,15 @@
 defmodule AlterneraWeb.PipelinesLive.EditorAssertCallerTest do
   @moduledoc """
   The Assert caller step editor (`PipelinesLive.Plugins.AssertCallerEditor`)
-  in the pipeline editor: Add step offers the step only with the
-  `client_auth` licence; its Audience, Lifetime, Header and Anonymous
-  caller fields are saved as the plugin reads them, blank fields and Fail
-  (the default) left out.
+  in the pipeline editor: Add step offers the step; its Audience, Lifetime,
+  Header and Anonymous caller fields are saved as the plugin reads them,
+  blank fields and Fail (the default) left out.
   """
 
   use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
-  alias Alternera.Licensing
   alias Alternera.PipelineFactory
   alias Alternera.Pipelines.Flow
   alias Alternera.Pipelines.Pipeline
@@ -28,15 +26,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorAssertCallerTest do
         current_tenant_id: tenant.id
       })
 
-    licence(true)
-
     {:ok, conn: log_in_user(conn, user), tenant: tenant, pipeline: create_pipeline(tenant)}
-  end
-
-  # Scoped to this test process and the LiveView it spawns.
-  defp licence(on?) do
-    features = Map.new(Licensing.configured_features())
-    Licensing.put_test_override(:features, Map.put(features, :client_auth, on?))
   end
 
   defp create_pipeline(tenant) do
@@ -88,20 +78,10 @@ defmodule AlterneraWeb.PipelinesLive.EditorAssertCallerTest do
 
   @card "pipeline-step-before-0"
 
-  test "Add step offers Assert caller with the licence", %{conn: conn, pipeline: pipeline} do
+  test "Add step offers Assert caller", %{conn: conn, pipeline: pipeline} do
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(view, "#pipeline-add-step-before option[value='assert_caller']")
-  end
-
-  test "Add step does not offer Assert caller without the licence", %{
-    conn: conn,
-    pipeline: pipeline
-  } do
-    licence(false)
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
-
-    refute has_element?(view, "#pipeline-add-step-before option[value='assert_caller']")
   end
 
   test "the fields show with their labels, From Configuration picked", %{

@@ -1,26 +1,18 @@
 defmodule Alternera.Mcp.TrustedIssuerToolsTest do
   @moduledoc """
-  The MCP tools for trusted issuers and a proxy user's JWT subjects. The
-  tools run without authorization, so the `client_auth` licence is checked
-  by the tools themselves.
+  The MCP tools for trusted issuers, a proxy user's JWT subjects and the
+  caller assertion keys.
   """
   use Alternera.DataCase, async: true
 
   import Alternera.TestHelpers, only: [create_tenant: 1, create_proxy_user: 2]
 
-  alias Alternera.Licensing
   alias Alternera.Mcp.AdminTools
   alias Alternera.TestHelpers
 
   setup do
     tenant = create_tenant(%{})
-    set_licence(true)
     {:ok, tenant: tenant, actor: TestHelpers.member_with_key(tenant, :tenant_admin)}
-  end
-
-  defp set_licence(enabled?) do
-    features = Map.new(Licensing.configured_features())
-    Licensing.put_test_override(:features, Map.put(features, :client_auth, enabled?))
   end
 
   defp run(action, args, ctx) do
@@ -143,54 +135,8 @@ defmodule Alternera.Mcp.TrustedIssuerToolsTest do
              )
   end
 
-  describe "without the client_auth licence" do
-    setup ctx do
-      {:ok, issuer} = create_issuer(ctx)
-      set_licence(false)
-      {:ok, issuer: issuer}
-    end
-
-    test "creating an issuer or a mapping, or changing what it trusts, is refused", ctx do
-      assert {:error, error} = create_issuer(ctx, %{issuer: "https://other.example.com/"})
-      assert inspect(error) =~ "client_auth"
-
-      user = create_proxy_user(ctx.tenant, %{auth_methods: [:password]})
-
-      assert {:error, error} =
-               run(
-                 :create_proxy_user_jwt_subject,
-                 %{proxy_user_id: user.id, trusted_issuer_id: ctx.issuer.id, subject: "x"},
-                 ctx
-               )
-
-      assert inspect(error) =~ "client_auth"
-
-      assert {:error, error} =
-               run(
-                 :update_trusted_issuer,
-                 %{trusted_issuer_id: ctx.issuer.id, audiences: ["other"]},
-                 ctx
-               )
-
-      assert inspect(error) =~ "client_auth"
-    end
-
-    test "renaming, turning off and deleting stay free", ctx do
-      assert {:ok, %{name: "old idp", active: false}} =
-               run(
-                 :update_trusted_issuer,
-                 %{trusted_issuer_id: ctx.issuer.id, name: "old idp", active: false},
-                 ctx
-               )
-
-      assert {:ok, %{deleted: true}} =
-               run(:delete_trusted_issuer, %{trusted_issuer_id: ctx.issuer.id}, ctx)
-    end
-  end
-
   describe "caller assertion keys" do
-    test "show the issuer and key set URL, and rotate without the licence", ctx do
-      set_licence(false)
+    test "show the issuer and key set URL, and rotate", ctx do
       tenant_id = ctx.tenant.id
 
       assert {:ok, %{issuer: issuer, key_set_url: url, signing_key: nil}} =

@@ -2223,7 +2223,7 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
   name (`1. rewrite-1 · Rewrite`; a step recorded before steps had ids
   shows its plugin's name alone), the step's description when `descriptions`
   has one for its step id (a muted line under the label), its outcome
-  (`applied`, `unlicensed`, `unavailable`, `failed`, `skipped`, `disabled`:
+  (`applied`, `unavailable`, `failed`, `skipped`, `disabled`:
   a disabled step's row is muted), what the
   plugin recorded (a Rewrite step's rewrites, a Configuration
   step's overrides, anything else as key and value) and, for a failed or
@@ -3144,7 +3144,7 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
     """
   end
 
-  @outcome_order ~w(applied responded failed caught branched called hit miss bypass unlicensed unavailable skipped disabled)
+  @outcome_order ~w(applied responded failed caught branched called hit miss bypass unavailable skipped disabled)
 
   defp count_outcomes(steps) do
     steps
@@ -4083,7 +4083,7 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
   def outcome_class("disabled"),
     do: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
 
-  def outcome_class(outcome) when outcome in ["unlicensed", "unavailable"],
+  def outcome_class("unavailable"),
     do: "alternera-pill-amber"
 
   def outcome_class(_outcome),

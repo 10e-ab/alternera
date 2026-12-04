@@ -13,7 +13,6 @@ defmodule Alternera.Plugins.RequestAuthorizeTest do
 
   import ExUnit.CaptureLog
 
-  alias Alternera.Licensing
   alias Alternera.Pipelines.Runner
   alias Alternera.Plugins.Request
   alias Alternera.Test.StubInternalHttpClient, as: Stub
@@ -385,24 +384,6 @@ defmodule Alternera.Plugins.RequestAuthorizeTest do
     assert authorization(second) == "Bearer tok-2"
     assert authorization(third) == "Bearer tok-2"
     assert [%{id: "item", outcome: :applied} | _] = applied.step_outcomes
-  end
-
-  test "without the auth_profiles feature it says so and sends nothing", %{tenant_id: tenant_id} do
-    answers([200])
-    Licensing.put_test_override(:features, %{auth_profiles: false})
-    on_exit(fn -> Licensing.delete_test_override(:features) end)
-
-    p = pipeline(tenant_id, "https://erp.example.test/PartCatalogSet")
-
-    {_request, applied, _continue?} =
-      with_log(fn -> Runner.cascade_step(p, request(tenant_id)) end) |> elem(0)
-
-    refute_received {:called, _}
-
-    assert [%{id: "item", outcome: :failed, error_type: "auth_failed"} = outcome | _] =
-             applied.step_outcomes
-
-    assert outcome.error =~ "not licensed"
   end
 
   describe "AuthTokenCache.authorize/5 with renew" do

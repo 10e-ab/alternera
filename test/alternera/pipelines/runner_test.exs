@@ -2,8 +2,8 @@ defmodule Alternera.Pipelines.RunnerTest do
   @moduledoc """
   `Pipelines.Runner` is the only caller of plugin phases. It walks a
   pipeline's sections in order, merges the steps' directives with the
-  last step to set a key winning, and keeps one faulty, unknown or
-  unlicensed step from affecting the others or the exchange, as its error
+  last step to set a key winning, and keeps one faulty or unknown step
+  from affecting the others or the exchange, as its error
   policy says.
   """
   use ExUnit.Case, async: true
@@ -11,7 +11,6 @@ defmodule Alternera.Pipelines.RunnerTest do
   import ExUnit.CaptureLog
   import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
 
-  alias Alternera.Licensing
   alias Alternera.Pipelines.OutsideWork
   alias Alternera.Pipelines.Runner
   alias Alternera.Pipelines.Runner.Result
@@ -21,8 +20,7 @@ defmodule Alternera.Pipelines.RunnerTest do
     use Alternera.Plugin,
       id: "boom",
       name: "Boom",
-      description: "Raises in every phase.",
-      feature: nil
+      description: "Raises in every phase."
 
     def init(_settings), do: {:ok, %{}}
     def call(_inputs, _opts, _context), do: raise("boom")
@@ -30,25 +28,11 @@ defmodule Alternera.Pipelines.RunnerTest do
     def describe(_settings), do: "boom"
   end
 
-  defmodule Gated do
-    use Alternera.Plugin,
-      id: "gated",
-      name: "Gated",
-      description: "Licensed by the Configuration feature; raises if called.",
-      feature: :configuration_plugin
-
-    def init(_settings), do: {:ok, %{}}
-    def call(_inputs, _opts, _context), do: raise("an unlicensed plugin was called")
-    def editor, do: __MODULE__
-    def describe(_settings), do: "gated"
-  end
-
   defmodule Halter do
     use Alternera.Plugin,
       id: "halter",
       name: "Halter",
-      description: "Returns the old reserved halt result.",
-      feature: nil
+      description: "Returns the old reserved halt result."
 
     def init(_settings), do: {:ok, %{}}
     def call(_inputs, _opts, _context), do: {:halt, %{status: 429}, %{}}
@@ -60,8 +44,7 @@ defmodule Alternera.Pipelines.RunnerTest do
     use Alternera.Plugin,
       id: "spinner",
       name: "Spinner",
-      description: "Does 20,000 additions on the request.",
-      feature: nil
+      description: "Does 20,000 additions on the request."
 
     def init(_settings), do: {:ok, %{}}
 
@@ -78,8 +61,7 @@ defmodule Alternera.Pipelines.RunnerTest do
     use Alternera.Plugin,
       id: "outsider",
       name: "Outsider",
-      description: "Says 1.5 ms of its work ran outside the BEAM.",
-      feature: nil
+      description: "Says 1.5 ms of its work ran outside the BEAM."
 
     def init(_settings), do: {:ok, %{}}
 
@@ -96,8 +78,7 @@ defmodule Alternera.Pipelines.RunnerTest do
     use Alternera.Plugin,
       id: "sleeper",
       name: "Sleeper",
-      description: "Takes 5 ms on the request.",
-      feature: nil
+      description: "Takes 5 ms on the request."
 
     def init(_settings), do: {:ok, %{}}
 
@@ -150,12 +131,10 @@ defmodule Alternera.Pipelines.RunnerTest do
   defp outcomes(%Result{outcomes: outcomes}), do: Enum.map(outcomes, & &1.outcome)
 
   setup do
-    Licensing.put_test_override(:features, %{configuration_plugin: true})
     # config/test.exs silences the logger; the failure logs are part of the contract
     # (preparing logs from `Runner.Prepare`, the walk from `Runner`).
     raise_module_level(Runner, :warning)
     raise_module_level(Runner.Prepare, :warning)
-    on_exit(fn -> Licensing.delete_test_override(:features) end)
 
     :ok
   end
@@ -466,38 +445,6 @@ defmodule Alternera.Pipelines.RunnerTest do
         assert result.message.headers["X-A"] == "1"
         assert outcomes(result) == [:unavailable, :applied]
       end)
-    end
-
-    test "an unlicensed plugin is not called and gives no directives" do
-      Licensing.put_test_override(:features, %{configuration_plugin: false})
-
-      %{flow: %{request: after_steps}} = Runner.prepare(%{on_receive: [header_step("X-A", "1")]})
-      pipeline = pipeline(%{on_receive: [raw(Gated) | after_steps]})
-
-      result = Runner.run_request(pipeline, @request)
-
-      assert result.directives == %{}
-      assert result.message.headers["X-A"] == "1"
-      assert outcomes(result) == [:unlicensed, :applied]
-    end
-
-    # The plugin is in every edition; its proxy keys are licensed apart.
-    test "a Configuration step without its licence feature passes on only plugin settings" do
-      Licensing.put_test_override(:features, %{configuration_plugin: false})
-
-      pipeline =
-        prepared(%{
-          on_receive: [
-            config_step(%{"timeout_ms" => 2000, "plugins" => %{"fail" => %{"status" => 418}}}),
-            header_step("X-A", "1")
-          ]
-        })
-
-      result = Runner.run_request(pipeline, @request)
-
-      assert result.directives == %{plugin_settings: %{"fail" => %{"status" => 418}}}
-      assert result.message.headers["X-A"] == "1"
-      assert outcomes(result) == [:applied, :applied]
     end
 
     # The time a step ran goes on its outcome, applied or failed, as it

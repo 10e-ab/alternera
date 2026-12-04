@@ -14,7 +14,6 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabLiveTest do
   import Alternera.TestHelpers
   import Alternera.PipelineFactory, only: [insert_pipeline: 1]
 
-  alias Alternera.Licensing
   alias Alternera.Pipelines.Trigger
   alias Alternera.Pipelines.Triggers.State
   alias Alternera.Pipelines.TriggerState
@@ -24,9 +23,6 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabLiveTest do
   @tab_path "/pipelines?pipelines_tab=triggers"
 
   setup %{conn: conn} do
-    features = Map.new(Licensing.configured_features())
-    Licensing.put_test_override(:features, Map.put(features, :pipeline_triggers, true))
-
     tenant = create_tenant()
     user = create_user(%{current_tenant_id: tenant.id})
     proxy_user = create_proxy_user(tenant, %{pipelines_may_act_as: true})

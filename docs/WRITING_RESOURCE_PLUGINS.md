@@ -143,7 +143,8 @@ write it yourself:
 - the history: AshPaperTrail in snapshot mode with a version on delete, each
   version carrying the id of the user who made the change;
 - the policies: the system and a super admin pass, everything but a delete
-  needs the licence, a read needs any role in the tenant and a write needs
+  needs resources to be available (in Alternera, the `resources` licence),
+  a read needs any role in the tenant and a write needs
   `tenant_admin`. Policies of your own go after these and can only narrow
   access;
 - every `belongs_to` matched on the tenant: the foreign key is
@@ -470,12 +471,13 @@ end
 For each resource it checks the contract's rules, finds the migrations and
 snapshots, creates, reads, updates and deletes records in two stand-in
 tenants and keeps them apart, finds a version with its actor for every
-write, refuses writes without `tenant_admin` and reads without the licence,
+write, refuses writes without `tenant_admin` and reads while resources are unavailable,
 checks that a cached resource reports its writes, and refuses a create and
 an update whose reference names another tenant's record, on the field. `samples:` gives the
 values the kit cannot guess from the types, such as a string with a `match:`
 pattern. `Alternera.Resource.Test.Host` is the stand-in host:
-`put_licensed(false)` turns the licence off for a test.
+`put_available(false)` makes resources unavailable for a test, as the proxy
+does when its licence lacks `resources`.
 
 ```bash
 mix test

@@ -28,7 +28,6 @@ defmodule Alternera.Matching.SemanticsStampTest do
 
   import Alternera.TestHelpers
 
-  alias Alternera.Licensing
   alias Alternera.Matching
   alias Alternera.PipelineFactory
   alias Alternera.Pipelines
@@ -41,9 +40,6 @@ defmodule Alternera.Matching.SemanticsStampTest do
   @event [:alternera, :matching, :stale_module]
 
   setup do
-    Licensing.put_test_override(:features, %{configuration_plugin: true})
-    on_exit(fn -> Licensing.delete_test_override(:features) end)
-
     tenant = create_tenant(%{name: "Stamp #{System.unique_integer([:positive])}"})
 
     on_exit(fn ->

@@ -848,8 +848,8 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   end
 
   # Per-request configuration overrides from the matched pipelines
-  # (`parsed.metadata.directives`, the licence-gated directives merged
-  # by `Pipelines.Runner.merge_directives/1`). The timeout is the only one that lives on
+  # (`parsed.metadata.directives`, the directives merged by
+  # `Pipelines.Runner.merge_directives/1`). The timeout is the only one that lives on
   # `state`, because the sites that read it have no `parsed` in scope; the
   # protocol preference and the retry policy are read from `parsed` where
   # they are decided (`forward_with_bridge_decision/2`, `retry_permitted?/2`).

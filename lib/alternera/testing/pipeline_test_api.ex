@@ -1123,15 +1123,11 @@ defmodule Alternera.Testing.PipelineTestApi do
 
   # -- schedules (FR-069) --------------------------------------------------
 
-  @doc "The tenant's test schedules, each saying whether it runs (`licensed`)."
+  @doc "The tenant's test schedules."
   @spec list_schedules(map(), map()) :: result()
   def list_schedules(_args, context) do
     with {:ok, tenant_id} <- tenant(context) do
-      case Ash.read(PipelineTestSchedule,
-             actor: context.actor,
-             tenant: tenant_id,
-             load: :licensed
-           ) do
+      case Ash.read(PipelineTestSchedule, actor: context.actor, tenant: tenant_id) do
         {:ok, schedules} -> {:ok, %{schedules: Enum.map(schedules, &schedule_view/1)}}
         {:error, error} -> failed("list test schedules", error)
       end
@@ -1140,8 +1136,7 @@ defmodule Alternera.Testing.PipelineTestApi do
 
   @doc """
   Sets a schedule on `pipeline_id` or on a tree node's `labels`
-  (`[[key, value], …]`). Free; it runs only where
-  `scheduled_pipeline_tests` is licensed, which the answer says.
+  (`[[key, value], …]`).
   """
   @spec set_schedule(map(), map()) :: result()
   def set_schedule(args, context) do
@@ -1149,7 +1144,7 @@ defmodule Alternera.Testing.PipelineTestApi do
 
     with {:ok, tenant_id} <- tenant(context) do
       case PipelineTestSchedule.create(attrs, actor: context.actor, tenant: tenant_id) do
-        {:ok, schedule} -> {:ok, schedule_view(load_licensed(schedule, tenant_id))}
+        {:ok, schedule} -> {:ok, schedule_view(schedule)}
         {:error, error} -> failed("set a test schedule", error)
       end
     end
@@ -1164,7 +1159,7 @@ defmodule Alternera.Testing.PipelineTestApi do
     with {:ok, tenant_id} <- tenant(context),
          {:ok, schedule} <- fetch_schedule(id, context, tenant_id) do
       case PipelineTestSchedule.update(schedule, attrs, actor: context.actor, tenant: tenant_id) do
-        {:ok, updated} -> {:ok, schedule_view(load_licensed(updated, tenant_id))}
+        {:ok, updated} -> {:ok, schedule_view(updated)}
         {:error, error} -> failed("update test schedule #{id}", error)
       end
     end
@@ -1189,17 +1184,6 @@ defmodule Alternera.Testing.PipelineTestApi do
     end
   end
 
-  defp load_licensed(schedule, tenant_id) do
-    case Ash.load(schedule, :licensed, tenant: tenant_id, authorize?: false) do
-      {:ok, loaded} ->
-        loaded
-
-      {:error, error} ->
-        Logger.error("PipelineTestApi: could not load licensed: #{inspect(error)}")
-        schedule
-    end
-  end
-
   defp schedule_view(schedule) do
     Map.take(schedule, [
       :id,
@@ -1207,8 +1191,7 @@ defmodule Alternera.Testing.PipelineTestApi do
       :labels,
       :cron_schedule,
       :enabled,
-      :last_run_at,
-      :licensed
+      :last_run_at
     ])
   end
 
