@@ -1258,7 +1258,11 @@ defmodule Alternera.Pipelines.Runner.Prepare do
   # the head where it stands, `checks_head`, runs in both phases and is
   # not one), and the variables written where a head step cannot see them,
   # by a step of the body phase or in a choice that waits. A Call counts as a
-  # body step but writes on the head, where it runs when its callee does.
+  # body step but writes on the head, where it runs when its callee does,
+  # unless it follows into the body phase (`call_follows?/2`). Of the late
+  # variables, `fixed_vars` are those no step can be held on the head to
+  # write (`soft?/4`), and `body_ids` are the ids of the steps placed in
+  # the body phase: a Call that reads either follows.
   # `pinned` are the variables the pivot reads and `held` those a step that
   # stays on the head reads (`prepare_sections/2`): a phase-neutral step
   # after a body step that writes one stays on the head for it
@@ -1267,6 +1271,8 @@ defmodule Alternera.Pipelines.Runner.Prepare do
     %{
       body_seen?: false,
       late_vars: MapSet.new(),
+      fixed_vars: MapSet.new(),
+      body_ids: MapSet.new(),
       body_steps: [],
       pinned: MapSet.new(pinned),
       held: held
@@ -1275,23 +1281,78 @@ defmodule Alternera.Pipelines.Runner.Prepare do
 
   defp passed_step(passed, step, node, ctx) do
     body? = body_phase?(step, ctx.direction)
-    late? = Map.get(ctx, :waiting) == true or (body? and Map.get(step, :construct) != :call)
+    late? = Map.get(ctx, :waiting) == true or (body? and not head_call?(step, ctx.direction))
+    writes = MapSet.new(VarRefs.writes([node]))
+    id = Map.get(step, :id)
 
     %{
       passed
       | body_seen?: passed.body_seen? or body?,
         body_steps:
           if(body? and body_only?(step, ctx.direction),
-            do: passed.body_steps ++ [Map.get(step, :id) || step.path],
+            do: passed.body_steps ++ [id || step.path],
             else: passed.body_steps
           ),
-        late_vars:
-          if(late?,
-            do: MapSet.union(passed.late_vars, MapSet.new(VarRefs.writes([node]))),
-            else: passed.late_vars
-          )
+        body_ids: put_if(passed.body_ids, body? and is_binary(id), [id]),
+        late_vars: put_if(passed.late_vars, late?, writes),
+        fixed_vars:
+          put_if(passed.fixed_vars, late? and not soft?(step, node, ctx, passed), writes)
     }
   end
+
+  defp put_if(set, true, more), do: MapSet.union(set, MapSet.new(more))
+  defp put_if(set, false, _more), do: set
+
+  # A Call entered on the head (`call_follows?/2`): its callee writes there
+  # what it writes, whatever phases it runs in after.
+  defp head_call?(%{construct: :call} = step, direction) do
+    {head, _body} = direction_phases(direction)
+    head in Map.get(step, :needs, [])
+  end
+
+  defp head_call?(_step, _direction), do: false
+
+  # A step in the body phase only because it is a phase-neutral step listed
+  # after a body step (`neutral_follows?/3`), and reads nothing that only
+  # that phase gives: a step that stays on the head and reads what it writes
+  # holds it there (`writes_held?/2`), so what it writes is late only until
+  # then. Anything else in the body phase, or in a choice that waits for
+  # the body, cannot be held.
+  defp soft?(step, node, ctx, passed) do
+    Map.get(ctx, :waiting) != true and Map.get(step, :neutral?) == true and
+      Map.get(step, :follows?) == true and not reads_fixed?(node, passed)
+  end
+
+  # Whether a step reads what no step on the head can give it: the output
+  # of a step placed in the body phase, an output it names only at run
+  # time, or a variable no step can be held on the head to write.
+  defp reads_fixed?(node, passed) do
+    %{reads: outputs, any?: any?} = VarRefs.step_reads([node])
+
+    any? or Enum.any?(outputs, &MapSet.member?(passed.body_ids, output_step(&1))) or
+      not MapSet.disjoint?(MapSet.new(VarRefs.reads([node])), passed.fixed_vars)
+  end
+
+  # `"id"` or `"id.output"` (`VarRefs.step_reads/1`).
+  defp output_step(read), do: read |> String.split(".", parts: 2) |> hd()
+
+  # A Call resolves its inputs where it is entered, on the head unless it
+  # follows the body step before it into the body phase: it does when it
+  # reads what only that phase gives (`reads_fixed?/2`). One that reads only
+  # what a phase-neutral step listed above it writes stays on the head, and
+  # that step stays there with it (`runs_before/4`), as for a step that runs
+  # only on the head; so does one whose result a step held on the head
+  # reads, or the pivot, which is dialed on the head (`passed.pinned`). On
+  # error and an inline For each run in one phase, and a choice that waits
+  # is reached only in the body phase.
+  defp call_follows?(%{node: node} = ctx, passed) do
+    passed.body_seen? and not one_phase?(ctx) and Map.get(ctx, :waiting) != true and
+      not writes_held?(ctx, passed) and
+      MapSet.disjoint?(MapSet.new(VarRefs.writes([node])), passed.pinned) and
+      reads_fixed?(node, passed)
+  end
+
+  defp call_follows?(_ctx, _passed), do: false
 
   # A phase-neutral step (it reads no body and writes only variables)
   # listed after a body step runs after it, in the body phase, though it
@@ -1329,7 +1390,11 @@ defmodule Alternera.Pipelines.Runner.Prepare do
   # a save warns about (`FlowCheck`), and with the variables it reads
   # (`head_reads`), which a phase-neutral step that writes one stays on the
   # head for (`prepare_sections/2`). So is a step held on the head that
-  # way. In a choice that waits it is `stranded` instead.
+  # way, and a Call entered on the head, which resolves its inputs there
+  # (`call_follows?/2`); one that reads what only the body phase gives,
+  # kept on the head because a step held there or the pivot reads its
+  # result, is marked `early_call_reads`, which a save refuses. In a
+  # choice that waits it is `stranded` instead.
   defp runs_before(step, node, ctx, passed) do
     if passed.body_steps != [] and not one_phase?(ctx) and Map.get(ctx, :waiting) != true do
       held? = held?(step, node, ctx.direction, passed)
@@ -1339,6 +1404,7 @@ defmodule Alternera.Pipelines.Runner.Prepare do
         |> Map.put(:runs_before, passed.body_steps)
         |> Map.put(:held_on_head, held?)
         |> Map.put(:head_reads, VarRefs.reads([node]))
+        |> early_call_reads(node, passed)
       else
         step
       end
@@ -1346,6 +1412,12 @@ defmodule Alternera.Pipelines.Runner.Prepare do
       step
     end
   end
+
+  defp early_call_reads(%{construct: :call} = step, node, passed) do
+    if reads_fixed?(node, passed), do: Map.put(step, :early_call_reads, true), else: step
+  end
+
+  defp early_call_reads(step, _node, _passed), do: step
 
   defp held?(step, node, direction, passed) do
     {head, _body} = direction_phases(direction)
@@ -1360,6 +1432,9 @@ defmodule Alternera.Pipelines.Runner.Prepare do
     {head, _body} = direction_phases(direction)
     head not in Map.get(step, :needs, [])
   end
+
+  # A Call entered on the head reads its inputs there.
+  defp head_only?(%{construct: :call} = step, direction), do: head_call?(step, direction)
 
   defp head_only?(step, direction) do
     {head, _body} = direction_phases(direction)
@@ -1556,7 +1631,10 @@ defmodule Alternera.Pipelines.Runner.Prepare do
           any_phase? = optional_flag.(:any_phase?)
           neutral? = not any_phase? and optional_flag.(:neutral?)
 
-          follows? = follows?(ctx, passed, any_phase?, neutral?, optional_flag)
+          follows? =
+            if construct == :call,
+              do: call_follows?(ctx, passed),
+              else: follows?(ctx, passed, any_phase?, neutral?, optional_flag)
 
           needs =
             StepKinds.requirements(module, opts, adapter)

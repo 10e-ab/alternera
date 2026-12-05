@@ -841,10 +841,17 @@ defmodule Alternera.Pipelines.Runner do
         nil
 
       steps ->
+        # A Call that follows a body step asks for the phase but holds the
+        # body only when its callee does (`runs_in?/3`).
+        holding_needs = Map.put(needs, :holding?, true)
+
         holding =
           if phase == :request_body and keep_request_body?([pipeline]),
             do: "a response step reads the request body",
-            else: Enum.find_value(steps, &holding_reason/1)
+            else:
+              steps
+              |> Enum.filter(&asks_for?(&1, phase, holding_needs))
+              |> Enum.find_value(&holding_reason/1)
 
         if holding, do: %{holds: holding}, else: true
     end
@@ -5048,15 +5055,32 @@ defmodule Alternera.Pipelines.Runner do
         step_context(step, phase, frame)
 
       # A called pipeline's phase-neutral step runs in the first phase its
-      # Call step runs in for the exchange (`run_callee/4`), once.
-      Map.get(frame, :call_entry?) == true and Map.get(step, :neutral?) == true and
-          is_map_key(Map.get(step, :contexts, %{}), phase) ->
+      # Call step runs in for the exchange (`run_callee/4`), once. So does
+      # one that answers or fails wherever the walk reaches it (Return,
+      # Respond, Fail) placed on the head, when that first phase is the
+      # body phase (a Call that follows a body step there, a script's
+      # `pipeline.call` in that phase): the walk never reaches it on the
+      # head, and the steps before it ran.
+      Map.get(frame, :call_entry?) == true and entry_step?(step, phase) ->
         step_context(step, phase, frame)
 
       true ->
         nil
     end
   end
+
+  # A callee's step its call's entry phase runs (`phase_context/2`).
+  defp entry_step?(step, phase) do
+    is_map_key(Map.get(step, :contexts, %{}), phase) and
+      (Map.get(step, :neutral?) == true or
+         (Map.get(step, :any_phase?) == true and missed_head?(step, phase)))
+  end
+
+  # Whether a step placed on its side's head is walked in that side's body
+  # phase.
+  defp missed_head?(step, :request_body), do: step_needs(step) == [:request]
+  defp missed_head?(step, :response_body), do: step_needs(step) == [:response]
+  defp missed_head?(_step, _phase), do: false
 
   # A step that runs in whichever phase of its side a catch or On error
   # handles the error in: one that answers or fails (Respond, Fail) and one
@@ -8125,7 +8149,8 @@ defmodule Alternera.Pipelines.Runner do
   when the proxy does not hold it. A step that answers or fails wherever
   the walk reaches it (Respond, Fail), a phase-neutral one (it reads no
   body and writes only variables) and one that follows the body step
-  before it (`follows?`) do not. A step that streams the body counts: it
+  before it (`follows?`) do not, except a Call that follows one, which
+  holds the body when its callee does. A step that streams the body counts: it
   runs only where the body is held or streamed, never on a body not held.
   """
   @spec holds_body?(
@@ -8136,11 +8161,57 @@ defmodule Alternera.Pipelines.Runner do
         ) :: boolean()
   def holds_body?(step, phase, callees \\ nil, directives \\ nil)
       when phase in [:request_body, :response_body] do
-    needs = %{callees: callees, depth: 0, directives: directives}
+    needs = %{callees: callees, depth: 0, directives: directives, holding?: true}
 
     asks_for?(step, phase, needs) and not phase_free?(step) and
-      Map.get(step, :follows?) != true
+      (Map.get(step, :follows?) != true or call?(step))
   end
+
+  # A Call that follows holds the body when its callee does (`runs_in?/3`).
+  defp call?(step) when not is_map_key(step, :construct), do: call?(with_construct(step))
+  defp call?(step), do: step.construct == :call
+
+  @doc """
+  The steps of the pipeline a Call step runs (looked up now) whose head
+  work it would never do because the call is entered in `phase`, a body
+  phase: those its side's head alone runs, which neither write only
+  variables nor answer or fail wherever the walk reaches them, and those
+  that check the head before their body run (`checks_head: true`), whose
+  head run never happens; the same of the pipelines its own Call steps run,
+  as deep as calls go. Their ids or paths, empty when the callee is not
+  found. A Call that follows the body step before it is entered in that
+  phase (`Prepare`'s `call_follows?`).
+  """
+  @spec unreached_on_body_entry(map(), :request_body | :response_body) :: [String.t()]
+  def unreached_on_body_entry(step, phase) when phase in [:request_body, :response_body],
+    do: step |> unreached_on_entry(phase, nil, 0) |> Enum.uniq()
+
+  defp unreached_on_entry(_step, _phase, _callees, depth) when depth >= @max_call_depth, do: []
+
+  defp unreached_on_entry(step, phase, callees, depth) do
+    case needs_callee(step, callees) do
+      {:ok, callee} ->
+        inner = Map.get(callee, :callees) || callees
+
+        callee
+        |> callee_nodes(phase_side(phase))
+        |> Node.steps_in()
+        |> Enum.reject(&(Map.get(&1, :disabled) == true))
+        |> Enum.flat_map(fn called ->
+          cond do
+            call?(called) -> unreached_on_entry(called, phase, inner, depth + 1)
+            head_work_missed?(called, phase) -> [Map.get(called, :id) || Map.get(called, :path)]
+            true -> []
+          end
+        end)
+
+      :error ->
+        []
+    end
+  end
+
+  defp head_work_missed?(step, phase),
+    do: (missed_head?(step, phase) and not phase_free?(step)) or two_phase?(step)
 
   @doc """
   Whether any step of `pipelines`' sections for `phase` holds the body
@@ -10555,9 +10626,16 @@ defmodule Alternera.Pipelines.Runner do
     do: runs_in?(with_construct(step), phase, needs)
 
   # A call asks for a phase when its callee does (looked up now: the callee
-  # may change after the caller was prepared), at most as deep as calls go.
-  defp runs_in?(%{construct: :call} = step, phase, needs),
-    do: callee_needs?(step, phase, needs)
+  # may change after the caller was prepared), at most as deep as calls go,
+  # and for the body phase it follows the body step before it into
+  # (`Prepare`'s `call_follows?`), which runs then even when nothing else
+  # asks for it; it holds the body there only when its callee does
+  # (`holds_body?/4`).
+  defp runs_in?(%{construct: :call} = step, phase, needs) do
+    callee_needs?(step, phase, needs) or
+      (Map.get(needs, :holding?) != true and Map.get(step, :follows?) == true and
+         phase in Map.get(step, :needs, []))
+  end
 
   defp runs_in?(%{needs: needs}, phase, _needs), do: phase in needs
 
@@ -10574,7 +10652,8 @@ defmodule Alternera.Pipelines.Runner do
         inner = %{
           callees: Map.get(callee, :callees) || needs.callees,
           depth: needs.depth + 1,
-          directives: Map.get(needs, :directives)
+          directives: Map.get(needs, :directives),
+          holding?: Map.get(needs, :holding?)
         }
 
         # The nodes a call runs (`callee_nodes/2`), not the callee's own

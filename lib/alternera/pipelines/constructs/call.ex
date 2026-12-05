@@ -16,8 +16,13 @@ defmodule Alternera.Pipelines.Constructs.Call do
   A called step that reads no body and writes only variables
   (`Plugin.Signature.neutral?/1`) runs in the first phase the Call step runs in on
   that side of the exchange, once: a Call reached first in the body phase
-  (inside a choice that waits for the body) runs it there. The called pipeline's host pattern, conditions, priority, On error and
-  deadline do not apply to a call; it runs on the caller's budget, and its
+  (inside a choice that waits for the body, or after a body step whose
+  value its inputs read) runs it there, and the Return, Respond or Fail
+  the callee placed on the head with it. The call resolves its inputs where
+  it is entered: on the head, unless it follows a body step
+  (`Runner.Prepare`'s `call_follows?`). The called pipeline's host
+  pattern, conditions, priority, On error and deadline do not apply to a
+  call; it runs on the caller's budget, and its
   failures are the calling step's (its error policy, the enclosing try,
   the caller's On error). A disabled or deleted callee fails with
   `not_found`; calls nest at most `Runner.max_call_depth/0` deep, a deeper

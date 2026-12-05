@@ -286,7 +286,35 @@ that writes a variable such a head step reads stays on the head with
 it, so the head step still gets the value, and the save warns about
 that step too ("it stays on the head, before step read listed above
 it"). A Call step counts as a body step there when the pipeline it
-calls works on the body. A [Validate API
+calls works on the body. A Call step resolves its inputs when it starts,
+on the head: a step above it that writes only variables and writes one
+of its inputs stays on the head with it, so the call gets the value (a
+Script that works out `company` between two Call steps, sent by the
+second as `${var.company}`). A Call whose input reads a body step's
+output, or a variable a body step writes, waits for that step and runs
+in the body phase, and so does the pipeline it calls, its Return
+included. Saving is refused where that cannot work: when the called
+pipeline, or one it calls, has steps that work on the head (a header
+write, a Rewrite, the head check of a Validate API definition step),
+which a call made in the body phase would skip, or when a head step
+below the Call or the Upstream step reads its result, which keeps the
+call on the head before its input exists. Three cases work less well, because a Call
+step is placed without looking at the pipeline it calls. A Call whose
+input reads another Call's result (`${steps.verify.body}`) always waits
+for the body, even when that other pipeline works only on the head, so
+saving can be refused although the call would have worked; have the
+first Call write the value to a variable with a To row and read that
+variable instead (a step that copies the result into a variable does not
+help: it waits for the body too). A variable a Call writes counts as
+written on the head: when the pipeline it calls returns in the body
+phase, a step that reads that variable and stays on the head for a later
+Call reads it unset (saving warns that the step stays on the head); read
+the result as the Call's output (`${steps.take.body}`) instead, which
+waits for it. And the check on head-only steps runs when the calling
+pipeline is saved: a step that only the head runs added later to the
+called pipeline is skipped by a Call that waits for the body, until the
+calling pipeline is saved again; a called pipeline imported together
+with its caller is not checked on that import. A [Validate API
 definition](plugin-validate_api.md#the-head-first-then-the-body) step is
 the exception: it checks the request's or response's head where it
 stands, before the head steps after it, and its body once the body is

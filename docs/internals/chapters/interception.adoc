@@ -2221,7 +2221,56 @@ each marked step and the first body step above it, which is where
 moving it up must take it. A Call counts there only
 when its callee runs in that body phase, looked up as the runner looks
 it up (`Runner.holds_body?/4`); after a Call to a head-only callee the
-steps run on the head in list order anyway, and nothing is warned. `prepare_loaded/6` asks the
+steps run on the head in list order anyway, and nothing is warned.
+
+A Call resolves its inputs where it is entered (`run_callee_flow/5`'s
+`callee_inputs/3`), so `prepare_loaded/6` places it by what it reads,
+with `call_follows?/2` in place of the `follows?` flag, which a construct
+does not answer. It follows the body step before it, into the body phase
+alone (`any_phase_needs/5`), when it reads what only that phase gives
+(`reads_fixed?/2`): the output of a step placed there (`passed.body_ids`),
+an output named only at run time, or a variable in `passed.fixed_vars`,
+the late variables no step can be held on the head to write. Those are
+all that `late_vars` gains except what a phase-neutral step writes that
+is in the body phase only by `neutral_follows?/3` and reads nothing fixed
+itself (`soft?/4`). Otherwise the Call is entered on the head, and
+`runs_before/4` marks it as it marks a head-only step (`head_only?/2`,
+`head_call?/2`), so a phase-neutral step listed above it that writes one
+of its inputs is held on the head with it: a Script that writes
+`company` between two Calls, read by the second as `${var.company}`, runs
+on the head. A Call that writes a held variable, or one the pivot reads
+(`passed.pinned`), stays on the head whatever it reads (`writes_held?/2`);
+one that also reads something fixed is marked `early_call_reads`. A Call that follows is prepared with
+`follows?: true` and writes late (`passed_step/4`); `runs_in?/3` has it ask
+for its body phase even when its callee asks for none, so the phase
+runs, while `holds_body?/4` (`holding?: true` in its needs context) asks
+the callee alone whether the body is held, and `body_streaming/1` names
+a holding step only among those (`side_streaming/2`). `FlowCheck`
+(`call_phase_errors/1`) refuses a Call marked `early_call_reads`, and a
+Call that follows whose callee, as found now, or a pipeline that one
+calls (as deep as calls go), has a step that only its side's head runs
+and that is neither phase-neutral nor any-phase, or a `checks_head` step
+(`Runner.unreached_on_body_entry/2`): entered in the body phase, the call
+would skip the first, and the second's head run, so its head check. `runs_before_warnings/1` names no Call: one entered on the
+head reads nothing a body step gives.
+
+The preparation does not look callees up, so the placement takes every
+Call for a body step and has three limits. A Call that reads another
+Call's output (`${steps.verify.body}`) follows it into the body phase
+even when that Call's callee runs only on the head, and the save then
+refuses it if its own callee has a step that only the head runs, though
+on the head it would have worked. A Call's To rows count as written on
+the head (`head_call?/2`), also when its callee returns in the body
+phase: a phase-neutral step that reads such a variable and is held on
+the head for a later Call reads it unset, and the save warns about the
+held step (`runs_before_warnings/1`); a step that reads the result as the
+Call's output (`steps`) follows it instead. `call_phase_errors/1` looks
+the callee up in the tenant's cache (`CallTargets`) when the caller is
+saved, not when the callee is: a callee that gains a step only the head
+runs is not checked against its callers, and a Call that follows skips
+that step at run time; a callee not in the cache yet (one imported with
+its caller, a draft) is not checked at all.
+`prepare_loaded/6` asks the
 `follows?` flag of every step that is not any-phase, neutral or not; a
 plugin answers it from its signature (`Signature.follows?/1`): Transform
 for a neutral step that reads a step output or a variable, as its
@@ -3148,11 +3197,17 @@ phase the Call step runs in on its side of the exchange
 (`call_entry/3`: the phase is kept in the exchange's `decisions` under
 `"call-entry:<side>:<scope>"`, and the callee frame gets
 `call_entry?` true only then), so it runs once, and a Call first reached
-in the body phase (inside a choice that waits) runs it there. The
+in the body phase (inside a choice that waits, a Call that follows a body
+step, a script's `pipeline.call` made in that phase) runs it there. So
+does an any-phase step the callee placed on the head (Return, Respond,
+Fail; `phase_context/2`'s `missed_head?/2`), which the walk would
+otherwise never reach: the call's result is still its Return's value,
+not the last producing step's, and a Fail still fails the call. The
 callee's match, pivot, On error and deadline do not apply (a trigger's run
 is the exception for On error, <<pipeline-triggers,Pipeline triggers>>). A missing or disabled callee fails with `not_found`.
 
-A Call step asks for the phases its callee's steps ask for, looked up
+A Call step asks for the phases its callee's steps ask for, and for the
+body phase it follows a body step into, looked up
 when asked (`asks_for?/3`'s `callee_needs?/3`, as deep as calls go): the
 callee the step carries (`opts.callee`, set by `CallHarness` for a call
 test or a preview, whose pipeline need not be stored), else
