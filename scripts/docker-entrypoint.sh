@@ -20,29 +20,13 @@ if [ ! -f assets/node_modules/.package-lock.json ] ||
   npm ci --prefix assets
 fi
 
-# The WebAssembly host program in the image (ALTERNERA_WASM_HOST_PATH, set by
-# Dockerfile.dev) was built from the framework's crate at the version mix.lock
-# pinned at image build time; the framework the container runs is in deps/
-# (or in the alternera-wasm checkout ALTERNERA_WASM_PATH names). Once that
-# crate differs, the image's binary may speak an older protocol or miss a fix.
-# Drop the image's binary then, so the port runtime takes the framework's own
-# build (`mix alternera.wasm_host`) or says none is there, never silently runs
-# the stale one.
-if [ -n "${ALTERNERA_WASM_PATH:-}" ]; then
-  wasm_host_crate="$ALTERNERA_WASM_PATH/alternera_plugin_wasm_framework/native/alternera_wasm_host"
-else
-  wasm_host_crate=deps/alternera_plugin_wasm_framework/native/alternera_wasm_host
-fi
-if [ -n "${ALTERNERA_WASM_HOST_PATH:-}" ] && [ -f "$ALTERNERA_WASM_HOST_PATH.crate.sha256" ]; then
-  built=$(cat "$ALTERNERA_WASM_HOST_PATH.crate.sha256")
-  mounted=$(scripts/wasm_host_crate_digest.sh "$wasm_host_crate" 2>/dev/null || echo none)
-  if [ "$built" != "$mounted" ]; then
-    echo "WARNING: the image's WebAssembly host program was built from another" >&2
-    echo "version of $wasm_host_crate; not using it." >&2
-    echo "Rebuild the image (docker compose build app) for the port runtime." >&2
-    unset ALTERNERA_WASM_HOST_PATH
-  fi
-fi
+# The WebAssembly port runtime's host program goes into the framework's
+# priv/native/<target>/ under deps/, a volume, so it follows the framework's
+# version: fetched from its release when missing (a new version comes with a
+# new deps/ entry). Without it the language steps fall back to wasmex.
+mix alternera.wasm_host --check >/dev/null 2>&1 \
+  || mix alternera.wasm_host --fetch \
+  || echo "WARNING: no WebAssembly host program; the language steps run on wasmex." >&2
 
 mix ecto.migrate
 mix run priv/repo/seeds.exs

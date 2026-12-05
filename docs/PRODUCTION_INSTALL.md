@@ -103,14 +103,9 @@ run them inside the node instead (wasmex), set
 `ALTERNERA_WASM_RUNTIME=port` a node whose program is missing or does not
 start refuses to start; with the variable unset it falls back to wasmex and
 logs a warning.
-The `Dockerfile` builds it from source in a stage of its own, from the
-WebAssembly framework package at the version `mix.lock` pins, and the stage
-stays cached until that version changes. A cold build compiles Wasmtime, bounded to 4
-parallel jobs. To change that, pass the build argument:
-
-```bash
-docker compose -f docker-compose.prod.yml build --build-arg CARGO_BUILD_JOBS=2
-```
+The `Dockerfile` downloads it from the WebAssembly framework's release
+(`mix alternera.wasm_host --fetch`) and checks it against the SHA-256 the
+package carries; the build needs to reach github.com for it.
 
 `ALTERNERA_WASM_HOST_PATH` names another binary if you bring your own.
 
