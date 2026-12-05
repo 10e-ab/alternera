@@ -45,8 +45,8 @@ jobs:
   # Decides what this run has to do, from the API rather than a checkout.
   # A PR runs the build, and of the plugin packages only those it changed:
   # all of them when it changes this file, and the three that build on
-  # alternera_plugin_wasm_framework when it changes that. A new SDK release changes
-  # every package's mix.exs, so it runs them all.
+  # alternera_plugin_wasm_framework when it changes that. A new SDK release
+  # changes every package's mix.exs, so it runs them all.
   # The plugins-file job runs when the PR changes what that build reads.
   # The nightly run does everything when main has a commit from the last 25
   # hours (an hour of slack for a late schedule) and nothing otherwise; a
