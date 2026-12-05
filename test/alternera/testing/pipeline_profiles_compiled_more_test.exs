@@ -30,13 +30,12 @@ defmodule Alternera.Testing.PipelineProfilesCompiledMoreTest do
   # Two neighbours, as in `pipeline_profiles_compiled_test.exs`.
   @few_neighbours 2
 
-  # A guest profile as named runs on the port runtime, and its install
-  # checks its source in the framework's host program (`mix
-  # alternera.wasm_host`): without it those tests skip.
-  @port_host? port_host?()
-
   for profile <- compiled_profiles(:second) do
-    if profile in guest_profiles() and not @port_host?,
+    # A guest profile as named runs on the port runtime, and its install
+    # checks its source in the framework's host program (`mix
+    # alternera.wasm_host`): without it the test skips. Asked per profile, as
+    # a half may hold no guest profile at all.
+    if profile in guest_profiles() and not port_host?(),
       do: @tag(skip: "the WebAssembly host program is not built (mix alternera.wasm_host)")
 
     test "#{profile} installs and removes cleanly compiled", %{tenant_id: tenant_id} do
