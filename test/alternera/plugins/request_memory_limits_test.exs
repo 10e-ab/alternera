@@ -1,8 +1,9 @@
 defmodule Alternera.Plugins.RequestMemoryLimitsTest do
   @moduledoc """
   The Request plugin's JSON-path read of a source held in a file, at the
-  proxy's memory limits: the step heap limit of the read's own processes,
-  and the held-bytes budget, with no room at all and with no room for now.
+  proxy's memory limits: a body past 16 MiB, the step heap limit of the
+  read's own processes, and the held-bytes budget, with no room at all and
+  with no room for now.
   The rest of the plugin is in `Alternera.Plugins.RequestTest`.
   """
 
@@ -22,7 +23,7 @@ defmodule Alternera.Plugins.RequestMemoryLimitsTest do
     @moduledoc false
     @behaviour Alternera.Proxy.ForwardCall
 
-    # Tells the test what it was asked; none of these tests should get here.
+    # Tells the test what it was asked; only the 16 MiB read gets here.
     @impl true
     def request(call, _opts) do
       [test | _] = Process.get(:"$callers")
@@ -89,6 +90,20 @@ defmodule Alternera.Plugins.RequestMemoryLimitsTest do
   end
 
   describe "a source held in a file" do
+    # No 16 MiB cap of its own: the limit, the claim and the reader's heap
+    # limit bound it. Here rather than in the async `RequestTest`: the read
+    # claims about 17 MiB of the node's held-bytes budget, which the async
+    # tests beside it share, and a refused claim fails the step.
+    test "a JSON path reads a body past 16 MiB when no limit stands in its way", %{dir: dir} do
+      by_path = %{"source" => %{"in" => "request_body", "path" => "$.id"}}
+      pad = :binary.copy("p", 17 * 1024 * 1024)
+
+      assert %Result{status: :cont} =
+               run_held(settings(by_path), held(dir, ~s({"id":"o-2","pad":"#{pad}"})))
+
+      assert_received {:called, %{body: "o-2"}}
+    end
+
     # The read runs in processes of its own under the step heap limit
     # (`StepHeap.max_words/1`): the scan for the body's size, the decode
     # for the value's. One that passes it is killed and the step fails, the

@@ -805,21 +805,29 @@ defmodule AlterneraWeb.PipelinesLive.FlowNewTest do
     end
 
     # The page opens the draft's session and joins it a moment later. A
-    # session no client is in stops after `:editing_idle_ms`, and the join
-    # opens it again: as the page first opened it, seed and blank base, or
-    # the seeded fields would stop being unsaved (1 ms makes that the path
-    # every time; at the test env's 100 ms a loaded run took it now and then).
-    test "a seeded draft that idled out before it was joined is still unsaved",
+    # session no client is in stops after `:editing_idle_ms` and drops a new
+    # document's draft, and the join opens it again with
+    # `FlowState.draft_open_opts/1`: as the page first opened it, seed and
+    # blank base, or the seeded fields would stop being unsaved. Opened here
+    # on a key of its own, so no timing decides whether the reopen happens
+    # (a 1 ms idle stop let a loaded runner's session stop before each of
+    # the join's five tries).
+    test "a seeded draft opened again after an idle stop is still unsaved",
          %{conn: conn, tenant: tenant} do
-      Alternera.ScopedEnv.put_test_override(:editing_idle_ms, 1)
       exchange = seed_exchange(tenant)
       path = FlowComponents.new_flow_path(%{"from_exchange" => exchange.id})
 
       {:ok, view, _html} = live(conn, path)
-      assert has_element?(view, "#pipeline-flow-edit-save:not([disabled])", "Create")
+      flow = :sys.get_state(view.pid).socket.assigns.flow
 
-      {:ok, view, _html} = live(conn, path <> "&pipeline_layout=parallel")
-      assert has_element?(view, "#pipeline-flow-parallel-save:not([disabled])", "Create")
+      key = Alternera.Editing.Sessions.new_key(tenant.id, :pipeline)
+      {:ok, pid} = Alternera.Editing.Sessions.open(key, FlowState.draft_open_opts(flow))
+      assert :sys.get_state(pid).dirty
+
+      # What the reopen used to be given: nothing to measure against.
+      blank_key = Alternera.Editing.Sessions.new_key(tenant.id, :pipeline)
+      {:ok, blank} = Alternera.Editing.Sessions.open(blank_key, seed: %{})
+      refute :sys.get_state(blank).dirty
     end
 
     # The seed connects the exchange, so the draft previews on it before

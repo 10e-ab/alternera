@@ -28,6 +28,9 @@ defmodule Alternera.Proxy.RecordingWatermarkOutageTest do
       label: "[WatermarkOutageTest]"
     }
 
+    # No buffer's flush may set or clear the flag under these tests.
+    Alternera.RecordingBuffers.suspend()
+
     # The shed counts go first: `database_up/0` reports any it finds, and
     # the report writes notifications, which this test has no database for.
     :ets.delete_all_objects(:recording_outage_shed)

@@ -1883,14 +1883,7 @@ defmodule AlterneraWeb.ObservatoryLive do
   # docker on the box running the suite, which a compiled release may not
   # have, and a suite that cannot run should say so in the picker rather
   # than failing a run minutes in.
-  defp conformance_suites do
-    Enum.map(Alternera.Conformance.suites(), fn suite ->
-      Map.merge(suite, %{
-        available?: Alternera.Conformance.suite_available?(suite),
-        unavailable_reason: Alternera.Conformance.unavailable_reason(suite)
-      })
-    end)
-  end
+  defp conformance_suites, do: Alternera.Conformance.availability()
 
   # "All" for the conformance picker means every suite this box can run —
   # an unavailable one is rendered disabled, so it must never be selected.

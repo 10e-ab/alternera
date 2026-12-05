@@ -149,5 +149,19 @@ defmodule Alternera.ConformanceTest do
         assert reason =~ suite.name
       end
     end
+
+    test "availability/1 answers for every suite as the per-suite functions do" do
+      empty = Path.join(System.tmp_dir!(), "no-runner-#{System.unique_integer([:positive])}")
+
+      for root <- [File.cwd!(), empty] do
+        listed = Conformance.availability(root)
+        assert Enum.map(listed, & &1.id) == Enum.map(Conformance.suites(), & &1.id)
+
+        for suite <- listed do
+          assert suite.available? == Conformance.suite_available?(suite, root)
+          assert suite.unavailable_reason == Conformance.unavailable_reason(suite, root)
+        end
+      end
+    end
   end
 end

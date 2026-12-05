@@ -335,17 +335,46 @@ defmodule Alternera.Conformance do
     end
   end
 
-  def unavailable_reason(%{requires: requires} = suite, root) do
+  def unavailable_reason(%{} = suite, root),
+    do: reason(suite, runner_available?(root), &requirement_met?/1)
+
+  # Why `suite` cannot run, given whether the runner is there and a
+  # function that says whether a requirement is met.
+  defp reason(suite, runner?, met?) do
     cond do
-      not runner_available?(root) ->
+      not runner? ->
         "The conformance runner is not bundled with this deployment"
 
-      missing = Enum.find(requires, &(not requirement_met?(&1))) ->
+      missing = Enum.find(suite.requires, &(not met?.(&1))) ->
         "#{suite.name} needs #{requirement_name(missing)} on the machine running the suite"
 
       true ->
         nil
     end
+  end
+
+  @doc """
+  Every suite with `available?` and `unavailable_reason` as
+  `suite_available?/2` and `unavailable_reason/2` give them, the runner and
+  each requirement checked once for all of them rather than once per suite
+  and function. The Observatory page builds its picker from it on each
+  mount; each check is a file-server call (`File.regular?/1`, a `PATH` scan
+  for an executable), and the node has one file server.
+  """
+  @spec availability(Path.t()) :: [map()]
+  def availability(root \\ runner_root()) do
+    runner? = runner_available?(root)
+
+    met =
+      suites()
+      |> Enum.flat_map(& &1.requires)
+      |> Enum.uniq()
+      |> Map.new(&{&1, requirement_met?(&1)})
+
+    Enum.map(suites(), fn suite ->
+      reason = reason(suite, runner?, &Map.fetch!(met, &1))
+      Map.merge(suite, %{available?: reason == nil, unavailable_reason: reason})
+    end)
   end
 
   defp requirement_met?(:docker), do: System.find_executable("docker") != nil

@@ -642,17 +642,6 @@ defmodule Alternera.Plugins.RequestTest do
       assert message =~ "over the exchange's body limit of 1048576 bytes"
     end
 
-    # No 16 MiB cap of its own: the limit, the claim and the reader's heap
-    # limit bound it.
-    test "a JSON path reads a body past 16 MiB when no limit stands in its way", %{dir: dir} do
-      script([{:ok, 200, "{}"}])
-      by_path = %{"source" => %{"in" => "request_body", "path" => "$.id"}}
-      pad = :binary.copy("p", 17 * 1024 * 1024)
-
-      run_held(settings(by_path), held(dir, ~s({"id":"o-2","pad":"#{pad}"})))
-      assert_received {:called, %{body: "o-2"}}
-    end
-
     test "each retry sends the same file again", %{dir: dir} do
       body = held(dir, :binary.copy("r", 100_000))
       script([{:ok, 500, "a"}, {:ok, 200, "{}"}])
