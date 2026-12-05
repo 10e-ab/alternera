@@ -339,9 +339,7 @@ together, check alternera-sdk out, point `ALTERNERA_SDK_PATH` at it, run
 this suite against it (the SDK's own CI runs only its packages' tests), and
 land the SDK change and its new tag before the proxy's change that bumps
 the tag in every `sdk/1`; `test/alternera/sdk_tag_test.exs` fails when they
-disagree. CI reads the
-private repository with the `ALTERNERA_SDK_TOKEN` secret, Docker builds with
-the build secret of that name.
+disagree.
 
 `packages/alternera_plugin_map` is built the same way, on the SDK and the
 editor alone. The contract's behavioural tests stay in `test/`, and `mix

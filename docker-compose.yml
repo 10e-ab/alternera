@@ -48,10 +48,6 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.dev
-      # A token that can read github.com/10e-ab/alternera-sdk while it is
-      # private (`ALTERNERA_SDK_TOKEN`); see the Dockerfile.
-      secrets:
-        - alternera_sdk_token
       args:
         USER_UID: ${USER_UID:-1000}
         USER_GID: ${USER_GID:-1000}
@@ -155,7 +151,3 @@ volumes:
   deps:
   build:
   proxy_data:
-
-secrets:
-  alternera_sdk_token:
-    environment: ALTERNERA_SDK_TOKEN

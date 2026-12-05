@@ -82,18 +82,7 @@ COPY packages packages
 # `mix deps.get` loads config.exs, which imports the environment's file, so
 # that file comes along here too.
 COPY config/config.exs config/${MIX_ENV}.exs config/plugins.ex[s] config/
-# The SDK comes from github.com/10e-ab/alternera-sdk (`sdk/1` in mix.exs),
-# private until the release: pass a token that can read it as the build
-# secret `alternera_sdk_token` (compose: ALTERNERA_SDK_TOKEN in the
-# environment). It reaches git through the environment of this one step,
-# never a file in a layer.
-RUN --mount=type=secret,id=alternera_sdk_token,required=false,mode=0444 \
-    if [ -s /run/secrets/alternera_sdk_token ]; then \
-      export GIT_CONFIG_COUNT=1 \
-        GIT_CONFIG_KEY_0="url.https://x-access-token:$(cat /run/secrets/alternera_sdk_token)@github.com/10e-ab/alternera-sdk.insteadOf" \
-        GIT_CONFIG_VALUE_0=https://github.com/10e-ab/alternera-sdk; \
-    fi; \
-    mix deps.get --only $MIX_ENV
+RUN mix deps.get --only $MIX_ENV
 
 # copy compile-time config files before we compile dependencies
 # to ensure any relevant config change will trigger the dependencies
@@ -210,14 +199,7 @@ RUN mix local.hex --force \
 
 COPY mix.exs mix.lock ./
 COPY packages packages
-# The SDK's repository needs the build secret, as in the builder above.
-RUN --mount=type=secret,id=alternera_sdk_token,required=false,mode=0444 \
-    if [ -s /run/secrets/alternera_sdk_token ]; then \
-      export GIT_CONFIG_COUNT=1 \
-        GIT_CONFIG_KEY_0="url.https://x-access-token:$(cat /run/secrets/alternera_sdk_token)@github.com/10e-ab/alternera-sdk.insteadOf" \
-        GIT_CONFIG_VALUE_0=https://github.com/10e-ab/alternera-sdk; \
-    fi; \
-    mix deps.get
+RUN mix deps.get
 
 COPY config/config.exs config/dev.exs config/
 RUN mix deps.compile

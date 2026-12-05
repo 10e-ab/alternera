@@ -3,12 +3,5 @@ steps:
     with:
       elixir-version: '1.19'
       otp-version: '28'
-  # The SDK comes from github.com/10e-ab/alternera-sdk, private until the
-  # release: git reads it with ALTERNERA_SDK_TOKEN (a secret of the `copilot`
-  # environment), as in elixir.yml. Remove the env once it is public.
   - run: mix deps.get
-    env:
-      GIT_CONFIG_COUNT: ${{ secrets.ALTERNERA_SDK_TOKEN != '' && '1' || '0' }}
-      GIT_CONFIG_KEY_0: url.https://x-access-token:${{ secrets.ALTERNERA_SDK_TOKEN }}@github.com/10e-ab/alternera-sdk.insteadOf
-      GIT_CONFIG_VALUE_0: https://github.com/10e-ab/alternera-sdk
   - run: mix compile

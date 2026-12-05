@@ -104,18 +104,7 @@ ENV MIX_ENV=dev
 # Copy mix files and install dependencies
 COPY --chown=deploy:deploy mix.exs mix.lock ./
 COPY --chown=deploy:deploy packages packages
-# The SDK comes from github.com/10e-ab/alternera-sdk (`sdk/1` in mix.exs),
-# private until the release: pass a token that can read it as the build
-# secret `alternera_sdk_token` (compose: ALTERNERA_SDK_TOKEN in the
-# environment). It reaches git through the environment of this one step,
-# never a file in a layer.
-RUN --mount=type=secret,id=alternera_sdk_token,required=false,mode=0444 \
-    if [ -s /run/secrets/alternera_sdk_token ]; then \
-      export GIT_CONFIG_COUNT=1 \
-        GIT_CONFIG_KEY_0="url.https://x-access-token:$(cat /run/secrets/alternera_sdk_token)@github.com/10e-ab/alternera-sdk.insteadOf" \
-        GIT_CONFIG_VALUE_0=https://github.com/10e-ab/alternera-sdk; \
-    fi; \
-    mix deps.get
+RUN mix deps.get
 
 # Copy config files and compile dependencies
 COPY --chown=deploy:deploy config config/

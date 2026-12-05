@@ -40,15 +40,6 @@ env:
   # Hosted runners have the box to themselves, but `scripts/run_parallel_tests.sh`
   # and the dev box use these flags too and they stay in step (CLAUDE.md).
   ELIXIR_ERL_OPTIONS: "+sbwt none +sbwtdcpu none +sbwtdio none"
-  # The SDK comes from github.com/10e-ab/alternera-sdk at its release tag
-  # (`sdk/1` in mix.exs), and that repository is private until the release:
-  # git reads it with a token that can read its contents. Remove these three
-  # once it is public or the packages are on Hex.
-  # Only with the secret set: an empty token would rewrite the URL to one
-  # with an empty password, which fails even on a public repository.
-  GIT_CONFIG_COUNT: ${{ secrets.ALTERNERA_SDK_TOKEN != '' && '1' || '0' }}
-  GIT_CONFIG_KEY_0: url.https://x-access-token:${{ secrets.ALTERNERA_SDK_TOKEN }}@github.com/10e-ab/alternera-sdk.insteadOf
-  GIT_CONFIG_VALUE_0: https://github.com/10e-ab/alternera-sdk
 
 jobs:
   # Decides what this run has to do, from the API rather than a checkout.
