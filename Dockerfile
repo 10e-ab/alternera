@@ -128,7 +128,8 @@ RUN mix release
 # A package with a LICENSE of its own (Apache 2.0) ships it, with its
 # NOTICE, at licenses/<package>/ in the release: the release itself carries
 # only each package's priv/. They are the packages under packages/ and the
-# SDK's under deps/, where a git checkout holds the package in a
+# ones Alternera takes from Hex under deps/ (the SDK's, the plugin hosts'
+# runtime, Camel and Command), where a git checkout holds the package in a
 # subdirectory of its own name and a Hex one at its root.
 RUN for dir in packages/*/ deps/alternera_*/; do \
       name="$(basename "$dir")"; \

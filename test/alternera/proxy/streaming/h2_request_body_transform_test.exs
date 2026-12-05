@@ -169,8 +169,10 @@ defmodule Alternera.Proxy.Streaming.H2RequestBodyTransformTest do
       assert header(hit, "content-length") == nil
     end
 
-    # The upstream already has part of it: the stream is reset on both sides.
-    test "a client array that breaks off partway resets the stream", ctx do
+    # The upstream already has part of it, but no response head went out:
+    # the upstream side is cancelled and the client answered 400, as the H1
+    # door answers it.
+    test "a client array that breaks off partway is answered 400", ctx do
       create_pipeline(ctx.tenant, [path_condition("/orders")], [], %{
         steps: [
           %{
@@ -190,7 +192,9 @@ defmodule Alternera.Proxy.Streaming.H2RequestBodyTransformTest do
       conn =
         send_request(conn, 1, post_headers(ctx.authority, "/orders"), ~s([{"Id":1},{"Id" 2}]))
 
-      assert reset?(conn, 1)
+      {_conn, status, body, _headers} = read_response(conn, 1)
+      assert status == "400"
+      assert body =~ "a pipeline step could not read the request body"
     end
 
     # What the execution and the exchange record for it:

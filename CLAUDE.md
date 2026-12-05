@@ -340,6 +340,20 @@ publish the SDK change to Hex before the proxy's change that bumps the
 requirement in every `sdk/1`; `test/alternera/sdk_tag_test.exs` fails when
 the copies of `sdk/1` disagree.
 
+The plugin hosts' runtime and the two plugins on it, `alternera_plugin_hosts`,
+`alternera_plugin_camel` (with the Java Camel host) and
+`alternera_plugin_command`, live in
+[10e-ab/alternera-camel](https://github.com/10e-ab/alternera-camel)
+(Apache 2.0), taken through `camel/1` in `mix.exs`: from Hex
+(`~> 0.9.0`), or from a checkout when `ALTERNERA_CAMEL_PATH` names one (an
+absolute path). Their tests through real pipelines stay here
+(`test/alternera/plugins/camel_*`, `command_*`, `test/alternera/plugin_hosts/`)
+and run the Camel host at `HostSpec.default_root()`, the package's
+`plugin_host`: they skip unless it is built, which only a checkout does
+(`alternera_plugin_camel/build_hosts.sh` there). To change these packages
+and the proxy together, point `ALTERNERA_CAMEL_PATH` at the checkout, build
+the host, and run those tests.
+
 `packages/alternera_plugin_map` is built the same way, on the SDK and the
 editor alone. The contract's behavioural tests stay in `test/`, and `mix
 test.changed` does not map a change there to tests, so run them by hand; a

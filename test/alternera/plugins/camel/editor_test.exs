@@ -711,7 +711,7 @@ defmodule Alternera.Plugins.Camel.EditorTest do
   end
 
   describe "with a running host" do
-    @root Path.expand("../../../../packages/alternera_plugin_camel/plugin_host", __DIR__)
+    @root Alternera.Plugins.Camel.HostSpec.default_root()
 
     if not HostSpec.built?(@root) do
       @describetag skip: "the Camel package's plugin_host is not built (mvn package)"
@@ -1294,12 +1294,7 @@ defmodule Alternera.Plugins.Camel.EditorTest do
   end
 
   describe "with a database" do
-    @h2 Path.wildcard(
-          Path.expand(
-            "../../../../packages/alternera_plugin_camel/plugin_host/target/test-lib/h2-*.jar",
-            __DIR__
-          )
-        )
+    @h2 Path.wildcard(Path.join(HostSpec.default_root(), "target/test-lib/h2-*.jar"))
 
     if not HostSpec.built?(@root) or @h2 == [] do
       @describetag skip: "the Camel plugin_host is not built with H2 (mvn package -Ph2)"

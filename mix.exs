@@ -220,9 +220,10 @@ defmodule Alternera.MixProject do
       {:alternera_plugin_request, path: "packages/alternera_plugin_request"},
       {:alternera_plugin_anypoint_mq, path: "packages/alternera_plugin_anypoint_mq"},
       {:alternera_plugin_sqs, path: "packages/alternera_plugin_sqs"},
-      {:alternera_plugin_hosts, path: "packages/alternera_plugin_hosts"},
-      {:alternera_plugin_camel, path: "packages/alternera_plugin_camel"},
-      {:alternera_plugin_command, path: "packages/alternera_plugin_command"},
+      # The plugin hosts' runtime and the Camel and Command steps on it.
+      camel(:alternera_plugin_hosts),
+      camel(:alternera_plugin_camel),
+      camel(:alternera_plugin_command),
       {:alternera_plugin_wasm_framework, path: "packages/alternera_plugin_wasm_framework"},
       {:alternera_plugin_javascript, path: "packages/alternera_plugin_javascript"},
       {:alternera_plugin_lua54, path: "packages/alternera_plugin_lua54"},
@@ -335,6 +336,25 @@ defmodule Alternera.MixProject do
       # server first. --setup-network needs sudo for the loopback aliases.
       "test.system": ["cmd ./system_test/run_system_test.sh --setup-network --all"]
     ]
+  end
+
+  # The plugin hosts' runtime and the Camel and Command plugins from Hex (their
+  # source is github.com/10e-ab/alternera-camel), or from a checkout of that
+  # repository when ALTERNERA_CAMEL_PATH names one, while they and this code
+  # change together. In a checkout the Camel package's host is built there
+  # (`alternera_plugin_camel/build_hosts.sh`), and the host tests run it.
+  defp camel(app) do
+    case System.get_env("ALTERNERA_CAMEL_PATH") do
+      unset when unset in [nil, ""] ->
+        {app, "~> 0.9.0"}
+
+      checkout ->
+        # Absolute only, as ALTERNERA_SDK_PATH below.
+        if Path.type(checkout) != :absolute,
+          do: Mix.raise("ALTERNERA_CAMEL_PATH must be an absolute path, got: #{checkout}")
+
+        {app, path: Path.join(checkout, Atom.to_string(app))}
+    end
   end
 
   # The SDK's packages from Hex (their source is github.com/10e-ab/alternera-sdk),

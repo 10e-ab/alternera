@@ -1,9 +1,0 @@
-# The smallest operation: `greet`, answering with a map built from its input.
-- route:
-    id: greet
-    description: Greets input.name.
-    from:
-      uri: direct:greet
-      steps:
-        - setBody:
-            simple: "Hello ${body[name]}"

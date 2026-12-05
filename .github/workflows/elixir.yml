@@ -44,9 +44,9 @@ env:
 jobs:
   # Decides what this run has to do, from the API rather than a checkout.
   # A PR runs the build, and of the plugin packages only those it changed:
-  # all of them when it changes this file, and the two that build on
-  # alternera_plugin_hosts when it changes that. A new SDK release changes
-  # every package's mix.exs, so it runs them all.
+  # all of them when it changes this file, and the three that build on
+  # alternera_plugin_wasm_framework when it changes that. A new SDK release
+  # changes every package's mix.exs, so it runs them all.
   # The plugins-file job runs when the PR changes what that build reads.
   # The nightly run does everything when main has a commit from the last 25
   # hours (an hour of slack for a late schedule) and nothing otherwise; a
@@ -73,7 +73,7 @@ jobs:
         PACKAGES: >-
           map throttle circuit_breaker response_cache validate validate_api
           serve_api anypoint_mq sqs set rewrite transform script request
-          hosts camel command wasm_framework javascript lua54 wasm_module
+          wasm_framework javascript lua54 wasm_module
         # The resource packages, which test against a database of their own.
         RESOURCE_PACKAGES: resources_finance
       run: |
@@ -86,7 +86,6 @@ jobs:
               selected=""
               for name in $PACKAGES; do
                 case "$name" in
-                  camel | command) own="$name|hosts" ;;
                   javascript | lua54 | wasm_module) own="$name|wasm_framework" ;;
                   *) own="$name" ;;
                 esac

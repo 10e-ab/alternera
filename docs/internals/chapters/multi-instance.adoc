@@ -279,7 +279,7 @@ ring runs, every key is the node's own.
   tenant's entries, so a rotated secret takes effect everywhere with the
   next read; it then tells the plugins (`Pipelines.VariableReaders`), so
   each node restarts its own plugin host members that read the variable
-  (xref:plugins.adoc#plugin-hosts-variables[Tenant variables a host reads]). A tenant's release settings are the other exception
+  (https://github.com/10e-ab/alternera-camel/blob/main/docs/internals.adoc[Tenant variables a host reads, in alternera-camel]). A tenant's release settings are the other exception
   (`{:release_settings_changed, tenant_id, node}` on `"pipelines:releases"`):
   release control and the preview token reach the other nodes at once.
 * Health notifications speak for whichever node ran the tick. Several of

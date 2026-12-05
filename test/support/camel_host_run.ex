@@ -15,9 +15,9 @@ defmodule Alternera.CamelHostRun do
   """
   use Boundary, top_level?: true, check: [in: false, out: false]
 
-  @version_file Path.expand(
-                  "../../packages/alternera_plugin_camel/plugin_host/.graalvm-version",
-                  __DIR__
+  @version_file Path.join(
+                  Alternera.Plugins.Camel.HostSpec.default_root(),
+                  ".graalvm-version"
                 )
   @external_resource @version_file
   @graal_default Path.expand("~/.asdf/installs/java/" <> String.trim(File.read!(@version_file)))

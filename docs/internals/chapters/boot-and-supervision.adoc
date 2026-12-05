@@ -276,7 +276,7 @@ each have an application, which starts a `PluginHosts.Supervisor` for its
 kind with the hosts' registries and pools and, being a dependency, starts
 before the proxy's, so the pools are up before a pipeline or the forward
 side's dial reaches them
-(xref:plugins.adoc#plugin-hosts-supervision[Plugin hosts]).
+(https://github.com/10e-ab/alternera-camel/blob/main/docs/internals.adoc[Plugin hosts, in alternera-camel]).
 
 `Accounts.SignInThrottle` is the last of the group. It owns
 `:sign_in_throttle`, the failed web sign-in counters the sign-in action

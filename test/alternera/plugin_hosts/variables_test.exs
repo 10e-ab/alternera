@@ -27,7 +27,7 @@ defmodule Alternera.PluginHosts.VariablesTest do
   alias Alternera.Plugins.Camel.HostSpec
   alias Alternera.Testing.Variable
 
-  @root Path.expand("../../../packages/alternera_plugin_camel/plugin_host", __DIR__)
+  @root Alternera.Plugins.Camel.HostSpec.default_root()
   @name "erp-vars"
   @secret "hunter2-secret-value"
 

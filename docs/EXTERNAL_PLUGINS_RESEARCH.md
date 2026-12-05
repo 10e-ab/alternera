@@ -9,7 +9,9 @@ Since 2026-11-13 that package is three: the runtime with no plugin,
 `ExternalPlugins.*` modules below), and two plugins built on it,
 `packages/alternera_plugin_camel` (the Camel step, with the Java host in its
 `plugin_host`) and `packages/alternera_plugin_command` (the Command step, for
-any other program). The names below are those of the time.
+any other program). Since 2026-12-05 the three live in the
+[alternera-camel](https://github.com/10e-ab/alternera-camel) repository.
+The names below are those of the time.
 
 The question: how can a pipeline step run code written in another language,
 with Java and Apache Camel first, and reach databases over JDBC, without

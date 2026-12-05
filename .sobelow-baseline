@@ -51,17 +51,6 @@ DOS.ModuleConcat: Atom Creation in Dynamic Module Names|lib/alternera/pipelines/
 DOS.ModuleConcat: Atom Creation in Dynamic Module Names|lib/alternera/testing/tests_compiler.ex|namespace and dynamic value
 DOS.ModuleConcat: Atom Creation in Dynamic Module Names|lib/alternera/testing/validations/expected_updated_at.ex|resource
 DOS.ModuleConcat: Atom Creation in Dynamic Module Names|lib/alternera_web/components/version_history.ex||>
-DOS.ModuleConcat: Atom Creation in Dynamic Module Names|packages/alternera_plugin_hosts/lib/alternera/plugin_hosts.ex|kind
-DOS.ModuleConcat: Atom Creation in Dynamic Module Names|packages/alternera_plugin_hosts/lib/alternera/plugin_hosts.ex|kind
-DOS.ModuleConcat: Atom Creation in Dynamic Module Names|packages/alternera_plugin_hosts/lib/alternera/plugin_hosts/cluster.ex|kind
-DOS.ModuleConcat: Atom Creation in Dynamic Module Names|packages/alternera_plugin_hosts/lib/alternera/plugin_hosts/cluster.ex|kind
-DOS.ModuleConcat: Atom Creation in Dynamic Module Names|packages/alternera_plugin_hosts/lib/alternera/plugin_hosts/cluster.ex|kind
-DOS.ModuleConcat: Atom Creation in Dynamic Module Names|packages/alternera_plugin_hosts/lib/alternera/plugin_hosts/refresher.ex|kind
-DOS.ModuleConcat: Atom Creation in Dynamic Module Names|packages/alternera_plugin_hosts/lib/alternera/plugin_hosts/refresher.ex|kind
-DOS.ModuleConcat: Atom Creation in Dynamic Module Names|packages/alternera_plugin_hosts/lib/alternera/plugin_hosts/starter.ex|kind
-DOS.ModuleConcat: Atom Creation in Dynamic Module Names|packages/alternera_plugin_hosts/lib/alternera/plugin_hosts/starter.ex|kind
-DOS.ModuleConcat: Atom Creation in Dynamic Module Names|packages/alternera_plugin_hosts/lib/alternera/plugin_hosts/starter.ex|kind
-DOS.ModuleConcat: Atom Creation in Dynamic Module Names|packages/alternera_plugin_hosts/lib/alternera/plugin_hosts/supervisor.ex|kind
 DOS.ModuleConcat: Atom Creation in Dynamic Module Names|packages/alternera_resource_sdk/lib/alternera/resource/domain_extension.ex|resource
 DOS.ModuleConcat: Atom Creation in Dynamic Module Names|packages/alternera_resource_sdk/lib/alternera/resource/test/contract.ex|resource
 DOS.ModuleConcat: Atom Creation in Dynamic Module Names|packages/alternera_resource_ui/lib/alternera/resource/ui/test/host.ex|resource
@@ -227,7 +216,6 @@ Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/proxy/
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/proxy/websocket_recorder.ex|dir
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/ssl/leaf_certificate_minter.ex|dir
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/testing/test.ex|Elixir.Path
-Traversal.FileModule: Directory Traversal in `File.mkdir_p`|packages/alternera_plugin_hosts/lib/alternera/plugin_hosts/host.ex|Elixir.Path
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|packages/alternera_plugin_wasm_framework/lib/alternera/plugin_wasm_framework/runtime/port/compiler.ex|root
 Traversal.FileModule: Directory Traversal in `File.mkdir`|packages/alternera_plugin_wasm_framework/lib/alternera/plugin_wasm_framework/runtime/port/compiler.ex|dir
 Traversal.FileModule: Directory Traversal in `File.open`|lib/alternera/assistant/turn.ex|path
