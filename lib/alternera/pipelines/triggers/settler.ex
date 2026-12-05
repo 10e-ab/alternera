@@ -57,6 +57,7 @@ defmodule Alternera.Pipelines.Triggers.Settler do
   require Logger
 
   alias Alternera.Pipelines.Triggers.Source
+  alias Alternera.ScopedEnv
 
   @registry Alternera.Pipelines.Triggers.Registry
 
@@ -74,6 +75,10 @@ defmodule Alternera.Pipelines.Triggers.Settler do
   # replacing.
   @replaced_wait_ms 1_000
   @replaced_every_ms 50
+
+  @doc "How long the asks to settle are gathered before a batch is sent, in ms."
+  @spec gather_ms() :: pos_integer()
+  def gather_ms, do: @gather_ms
 
   @doc "The hold a source that extends holds is received with, in ms."
   @spec short_hold_ms() :: pos_integer()
@@ -93,7 +98,10 @@ defmodule Alternera.Pipelines.Triggers.Settler do
   """
   @spec start_link(String.t()) :: GenServer.on_start()
   def start_link(label),
-    do: GenServer.start_link(__MODULE__, {self(), label}, name: name(self()))
+    do:
+      GenServer.start_link(__MODULE__, {self(), label, ScopedEnv.caller_chain()},
+        name: name(self())
+      )
 
   @doc """
   Settles `handle` with `verdict` on `opened`, in the next batch: the
@@ -157,7 +165,9 @@ defmodule Alternera.Pipelines.Triggers.Settler do
   def forget(settler, handles), do: GenServer.cast(settler, {:forget, handles})
 
   @impl true
-  def init({owner, label}) do
+  def init({owner, label, callers}) do
+    # The runner's `$callers` in the test build (`Runner.start_link/1`).
+    ScopedEnv.adopt_callers(callers)
     Process.monitor(owner)
 
     {:ok,
@@ -260,10 +270,10 @@ defmodule Alternera.Pipelines.Triggers.Settler do
   defp asked(%{asks: asks}),
     do: Enum.reduce(asks, 0, fn {verdicts, _from}, n -> n + length(verdicts) end)
 
-  # The app env `:trigger_settle_gather_ms` replaces `@gather_ms`; only a
-  # test sets it, so that each settle need not wait out the gathering.
+  # The app env `:trigger_settle_gather_ms` (read through `ScopedEnv`)
+  # replaces `@gather_ms`; only a test sets it, so that each settle need not wait out the gathering.
   defp arm_gather(%{gather: nil} = state) do
-    gather_ms = Application.get_env(:alternera, :trigger_settle_gather_ms, @gather_ms)
+    gather_ms = ScopedEnv.get(:trigger_settle_gather_ms, @gather_ms)
     %{state | gather: Process.send_after(self(), :gather, gather_ms)}
   end
 

@@ -7,8 +7,9 @@ defmodule AlterneraWeb.PipelinesLive.EditorCollabTest do
   second editor without the `:collaborative_editing` gate.
 
   The rest is in
-  `AlterneraWeb.PipelinesLive.EditorCollabChangesTest` and
-  `AlterneraWeb.PipelinesLive.EditorCollabSignalsTest`; the three
+  `AlterneraWeb.PipelinesLive.EditorCollabChangesTest`,
+  `AlterneraWeb.PipelinesLive.EditorCollabActivityTest` and
+  `AlterneraWeb.PipelinesLive.EditorCollabSignalsTest`; the four
   files share `AlterneraWeb.EditorCollabHelpers` and run side by side.
   Ada and Bob are tenant admins, Vic a log viewer.
   """

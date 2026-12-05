@@ -5,12 +5,15 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
   spread consumer, and the consumer's counters in the trigger's state.
 
   The source is `"memory_queue"`, the test plugin `config/test.exs` names
-  (`Alternera.MemoryQueuePlugin`, over `Plugin.Test.MemorySource`).
+  (`Alternera.MemoryQueuePlugin`, over `Alternera.MemoryQueueSource`).
 
-  async: false — the state is written with raw upserts outside the
-  sandbox's ownership of an Ash transaction, as `TriggersTest` does.
+  A runner the test starts takes on its `$callers` (`Runner.start_link/1`),
+  and so do its settler and tasks: they write through the test's own
+  sandbox connection and read the knobs the test sets with
+  `Alternera.ScopedEnv.put_test_override/2`. A run's forward call finds the
+  test the same way (`:consume_test_pid`).
   """
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   import Alternera.PipelineFactory, only: [insert_pipeline: 1]
   import Alternera.TestHelpers
@@ -30,6 +33,7 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
   alias Alternera.Pipelines.TriggerState
   alias Alternera.Plugin.Test.MemorySource
   alias Alternera.Repo
+  alias Alternera.ScopedEnv
 
   @moduletag timeout: 60_000
 
@@ -41,7 +45,8 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
 
     @impl true
     def request(call, _opts) do
-      send(:consume_test, {:run, call.url |> String.split("/") |> List.last(), self()})
+      test_pid = ScopedEnv.get(:consume_test_pid)
+      send(test_pid, {:run, call.url |> String.split("/") |> List.last(), self()})
 
       receive do
         {:answer, status} ->
@@ -53,7 +58,7 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
   end
 
   setup do
-    checkout_proxy_repos!()
+    checkout_proxy_repos!(shared: false)
     tenant = create_tenant()
     user = create_proxy_user(tenant, %{pipelines_may_act_as: true})
     %{tenant: tenant, user: user}
@@ -256,36 +261,24 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
   end
 
   describe "a consumer" do
-    # A runner writes its counts every 2 000 ms: shorter here, so a test
-    # waits on the write it needs, not on the production pace. An empty poll
-    # of the in-memory queue waits a second; the SDK's `MemorySource` has no
-    # setting to shorten it, so `@short_poll` and `@long_poll` are both its
-    # default and stay as names for what a test needs. The settler gathers a settle with
-    # others for 50 ms: not here, so a run that settles does not wait for
-    # it (`settles the messages whose runs end together` gathers again).
+    # A runner writes its counts every 2 000 ms and an empty poll of the
+    # in-memory queue waits a second: both shorter here, so a test waits on
+    # the write or the poll it needs, not on the production pace (a stop
+    # also waits out the poll in flight). The wait is the test source's
+    # `"max_wait_ms"` (`Alternera.MemoryQueueSource`). A test that needs a
+    # poll to stay in flight asks for `@long_poll`. The settler gathers a
+    # settle with others for 50 ms: not here, so a run that settles does not
+    # wait for it (`settles the messages whose runs end together` gathers
+    # again).
     @flush_every_ms 25
-    @short_poll %{}
-    @long_poll %{}
+    @short_poll %{"max_wait_ms" => 20}
+    @long_poll %{"max_wait_ms" => 500}
 
     setup ctx do
-      previous = Application.get_env(:alternera, :forward_call)
-      previous_flush = Application.get_env(:alternera, :trigger_state_flush_every_ms)
-      Application.put_env(:alternera, :forward_call, HeldCall)
-      Application.put_env(:alternera, :trigger_state_flush_every_ms, @flush_every_ms)
-      Application.put_env(:alternera, :trigger_settle_gather_ms, 0)
-      Process.register(self(), :consume_test)
-
-      on_exit(fn ->
-        Application.delete_env(:alternera, :trigger_settle_gather_ms)
-
-        if previous_flush,
-          do: Application.put_env(:alternera, :trigger_state_flush_every_ms, previous_flush),
-          else: Application.delete_env(:alternera, :trigger_state_flush_every_ms)
-
-        if previous,
-          do: Application.put_env(:alternera, :forward_call, previous),
-          else: Application.delete_env(:alternera, :forward_call)
-      end)
+      ScopedEnv.put_test_override(:forward_call, HeldCall)
+      ScopedEnv.put_test_override(:consume_test_pid, self())
+      ScopedEnv.put_test_override(:trigger_state_flush_every_ms, @flush_every_ms)
+      ScopedEnv.put_test_override(:trigger_settle_gather_ms, 0)
 
       queue = "q#{System.unique_integer([:positive])}"
       {:ok, _agent} = MemorySource.start_queue(queue)
@@ -663,14 +656,7 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
     test "retried messages that leave the queue end their run once due and polled empty", ctx do
       # The in-memory queue does not round a delay up as SQS does: no slack
       # past the retry's due time.
-      previous_slack = Application.get_env(:alternera, :trigger_due_slack_ms)
-      Application.put_env(:alternera, :trigger_due_slack_ms, 0)
-
-      on_exit(fn ->
-        if previous_slack,
-          do: Application.put_env(:alternera, :trigger_due_slack_ms, previous_slack),
-          else: Application.delete_env(:alternera, :trigger_due_slack_ms)
-      end)
+      ScopedEnv.put_test_override(:trigger_due_slack_ms, 0)
 
       id = MemorySource.push(ctx.queue, "x")
 
@@ -1125,7 +1111,7 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
 
     test "settles the messages whose runs end together in one call", ctx do
       # The production gathering, which this test is about.
-      Application.delete_env(:alternera, :trigger_settle_gather_ms)
+      ScopedEnv.put_test_override(:trigger_settle_gather_ms, Settler.gather_ms())
       ids = for n <- 1..4, do: MemorySource.push(ctx.queue, "#{n}")
       {_trigger, pid} = start(ctx, %{max_parallel: 4})
 

@@ -10,8 +10,7 @@ defmodule Alternera.Proxy.Streaming.H2UploadBackpressureE2ETest do
   the holder does. The CONNECTION credit is given on receipt, so the client's
   other streams are not stalled behind this upload.
   """
-  # async: false — stops every holder in H2HolderRegistry in setup.
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias Alternera.H2TestClient
   alias Alternera.Proxy.Streaming.{H2FrameRouter, H2HolderRegistry, H2HpackCodecPair}
@@ -25,11 +24,19 @@ defmodule Alternera.Proxy.Streaming.H2UploadBackpressureE2ETest do
   @uncredited_at_most div(@stream_window, 32) + 1
 
   setup do
-    Alternera.TestHelpers.checkout_proxy_repos!()
+    # Private ownership: the codec runs in the test's tree, and the holder
+    # it dials through takes on its `$callers`.
+    Alternera.TestHelpers.checkout_proxy_repos!(shared: false)
+
+    # The tenant id is unique to the test, so its holder is its own: kill
+    # the holders working for this test, which the stalled upstream would
+    # otherwise keep waiting.
+    test_pid = self()
 
     on_exit(fn ->
       H2HolderRegistry
       |> Registry.select([{{:_, :"$1", :_}, [], [:"$1"]}])
+      |> Enum.filter(&(test_pid in Alternera.ScopedEnv.callers_of(&1)))
       |> Enum.each(&Process.exit(&1, :kill))
     end)
 

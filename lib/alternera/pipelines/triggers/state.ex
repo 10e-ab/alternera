@@ -51,12 +51,13 @@ defmodule Alternera.Pipelines.Triggers.State do
 
   @doc """
   How often a runner writes what its runs did: #{@flush_every_ms} ms, or
-  the app env `:trigger_state_flush_every_ms`, which only a test sets so
-  that it need not wait out a write.
+  the app env `:trigger_state_flush_every_ms` (read through
+  `Alternera.ScopedEnv`), which only a test sets so that it need not wait
+  out a write.
   """
   @spec flush_every_ms() :: pos_integer()
   def flush_every_ms,
-    do: Application.get_env(:alternera, :trigger_state_flush_every_ms, @flush_every_ms)
+    do: Alternera.ScopedEnv.get(:trigger_state_flush_every_ms, @flush_every_ms)
 
   @doc "How many of the last runs the state keeps."
   @spec history_size() :: pos_integer()

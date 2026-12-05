@@ -2,9 +2,10 @@ defmodule AlterneraWeb.EditorCollabHelpers do
   @moduledoc """
   The setup and helpers of the collaborative pipeline editor tests
   (`AlterneraWeb.PipelinesLive.EditorCollabTest`,
-  `AlterneraWeb.PipelinesLive.EditorCollabChangesTest` and
+  `AlterneraWeb.PipelinesLive.EditorCollabChangesTest`,
+  `AlterneraWeb.PipelinesLive.EditorCollabActivityTest` and
   `AlterneraWeb.PipelinesLive.EditorCollabSignalsTest`). The tests live in
-  three files so that ExUnit runs them side by side: each test mounts the
+  four files so that ExUnit runs them side by side: each test mounts the
   flow page two or more times, and one module's tests run one after
   another.
 

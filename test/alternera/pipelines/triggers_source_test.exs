@@ -63,16 +63,16 @@ defmodule Alternera.Pipelines.TriggersSourceTest do
   A message source opened by the proxy (`Pipelines.Triggers.Source`): its
   settings resolved from the tenant's variables, its secret revealed, its
   calls made as the trigger's proxy user and unrecorded, with no exchange
-  around them.
-
-  async: false — the forward side is stubbed through the application env.
+  around them. The forward side is stubbed for the test's own process tree
+  (`Alternera.ScopedEnv`).
   """
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
 
   import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
   import Alternera.TenantVarFixtures
   import ExUnit.CaptureLog
 
+  alias Alternera.MemoryQueueSource
   alias Alternera.Pipelines.Triggers.Source
   alias Alternera.Pipelines.TriggersSourceTest.CallingSource
   alias Alternera.Plugin.Test.MemorySource
@@ -93,15 +93,7 @@ defmodule Alternera.Pipelines.TriggersSourceTest do
   end
 
   setup do
-    previous = Application.get_env(:alternera, :forward_call)
-    Application.put_env(:alternera, :forward_call, StubCall)
-
-    on_exit(fn ->
-      if previous,
-        do: Application.put_env(:alternera, :forward_call, previous),
-        else: Application.delete_env(:alternera, :forward_call)
-    end)
-
+    Alternera.ScopedEnv.put_test_override(:forward_call, StubCall)
     raise_module_level(Source, :warning)
     tenant = Alternera.TestHelpers.create_tenant()
     create_variable(tenant.id, "QUEUE_HOST", "queue.example")
@@ -121,7 +113,7 @@ defmodule Alternera.Pipelines.TriggersSourceTest do
       assert available == Enum.sort_by(available, fn {_id, name} -> String.downcase(name) end)
 
       assert {:ok, fields} = Source.schema("memory_queue")
-      assert Enum.map(fields, & &1.key) == ["queue", "max_hold_ms", "extend_hold"]
+      assert Enum.map(fields, & &1.key) == ["queue", "max_hold_ms", "extend_hold", "max_wait_ms"]
       assert {:ok, [%{key: "queue_url"} | _]} = Source.schema("sqs")
       assert {:error, _message} = Source.schema("no_such_source")
     end
@@ -277,18 +269,23 @@ defmodule Alternera.Pipelines.TriggersSourceTest do
     test "receive waits the trigger's wait, at most the source's longest", %{tenant: tenant} do
       name = "host-#{System.unique_integer([:positive])}"
       {:ok, _pid} = MemorySource.start_queue(name)
-      {:ok, opened} = Source.open(Sqs, MemorySource, spec(tenant, %{"queue" => name}))
+      settings = %{"queue" => name, "max_wait_ms" => 200}
+      {:ok, opened} = Source.open(Sqs, MemoryQueueSource, spec(tenant, settings))
 
-      # The memory source's longest wait is 1000 ms.
+      # The test source's longest wait is set to 200 ms.
+      assert opened.capabilities.max_wait_ms == 200
+
       {short, {:ok, []}} =
-        :timer.tc(fn -> Source.receive(opened, 1, 1_000, 100) end, :millisecond)
+        :timer.tc(fn -> Source.receive(opened, 1, 1_000, 20) end, :millisecond)
 
-      assert short < 900
+      assert short < 180
 
       {capped, {:ok, []}} =
         :timer.tc(fn -> Source.receive(opened, 1, 1_000, 60_000) end, :millisecond)
 
-      assert capped >= 1_000 and capped < 5_000
+      # The source counts its wait from its own deadline and `:timer.tc`
+      # rounds down to the millisecond, so a full 200 ms wait can read 199.
+      assert capped >= 190 and capped < 4_200
     end
 
     test "a failure of the whole settle is logged once, with its count", %{tenant: tenant} do

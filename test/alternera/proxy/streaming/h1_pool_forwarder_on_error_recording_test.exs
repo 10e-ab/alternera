@@ -6,16 +6,17 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderOnErrorRecordingTest do
   termination, as the HTTP/2 door does; without an answer the row is the
   proxy's own failure row, as before.
   """
-  # async: false — the application's recorder writes the rows, reaching the
-  # sandbox only in shared mode (`checkout_proxy_repos!/0`).
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Proxy.Streaming.H1PoolForwarder
   alias Alternera.TrafficRepo
 
   setup do
-    Alternera.TestHelpers.checkout_proxy_repos!()
+    # Private ownership: the forwarder runs in a `Task.async` of the test,
+    # and the pool worker and recorder writes it starts take on its
+    # `$callers`.
+    Alternera.TestHelpers.checkout_proxy_repos!(shared: false)
     :ok
   end
 

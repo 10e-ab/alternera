@@ -9,6 +9,9 @@ defmodule Alternera.Proxy.ConnectionAdmissionMonitorTest do
   isolated instance can't be started). Assertions use membership of the specific
   pids/tokens this test creates, so concurrent admissions don't interfere.
   """
+  # async: false — several tests suspend the singleton server (`:sys.suspend/1`),
+  # which would stall every other test's admissions, and read its node-wide
+  # pending-handshake count.
   use ExUnit.Case, async: false
 
   alias Alternera.Proxy.ConnectionAdmission
@@ -152,6 +155,9 @@ defmodule Alternera.Proxy.ConnectionAdmissionMonitorTest do
   # never dies, so its monitor never fired either: each such token stayed taken
   # until a restart, and the pool shrank one burst at a time.
   test "a request the server reaches after the caller's timeout is not admitted" do
+    # This test's own call waits 300 ms instead of the 1 s every connection
+    # waits; the server's deadline is still the call's less its margin.
+    Alternera.ScopedEnv.put_test_override(:connection_admission_timeout_ms, 300)
     server = Process.whereis(ConnectionAdmission)
     before = sync().pending_handshakes
 

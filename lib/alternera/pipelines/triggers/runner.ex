@@ -132,6 +132,7 @@ defmodule Alternera.Pipelines.Triggers.Runner do
   alias Alternera.Pipelines.Triggers.Timing
   alias Alternera.Pipelines.Triggers.Unit
   alias Alternera.Pipelines.Triggers.Verdict
+  alias Alternera.ScopedEnv
   alias Alternera.Testing.Environment
 
   @registry Alternera.Pipelines.Triggers.Registry
@@ -164,10 +165,18 @@ defmodule Alternera.Pipelines.Triggers.Runner do
   @spec stopping?(Unit.t()) :: boolean()
   def stopping?(unit), do: Registry.lookup(@registry, {:stopping, unit}) != []
 
-  @doc "Starts a runner of `trigger` with `loops` (its share, for a spread trigger)."
+  @doc """
+  Starts a runner of `trigger` with `loops` (its share, for a spread trigger).
+
+  In the test build the runner takes on the `$callers` chain of the process
+  that starts it (`Alternera.ScopedEnv.adopt_callers/1`), so a test that
+  starts one shares its SQL sandbox and `ScopedEnv` overrides with it, its
+  settler and its tasks; everywhere else the chain is empty and nothing is
+  adopted.
+  """
   @spec start_link({Trigger.t(), pos_integer()}) :: GenServer.on_start()
   def start_link({%Trigger{} = trigger, loops}),
-    do: GenServer.start_link(__MODULE__, {trigger, loops})
+    do: GenServer.start_link(__MODULE__, {trigger, loops, ScopedEnv.caller_chain()})
 
   @doc "Gives the runner the trigger's new settings and share."
   @spec update(pid(), Trigger.t(), pos_integer()) :: :ok
@@ -187,7 +196,8 @@ defmodule Alternera.Pipelines.Triggers.Runner do
   end
 
   @impl true
-  def init({trigger, loops}) do
+  def init({trigger, loops, callers}) do
+    ScopedEnv.adopt_callers(callers)
     Process.flag(:trap_exit, true)
     {:ok, _owner} = Registry.register(@registry, Unit.of(trigger), nil)
     {failures_in_row, message_failures_in_row} = State.in_row(Unit.of(trigger))
@@ -1154,7 +1164,7 @@ defmodule Alternera.Pipelines.Triggers.Runner do
   defp retries_due?(%{retries_due_at: nil}), do: true
 
   defp retries_due?(%{retries_due_at: at}),
-    do: now() >= at + Application.get_env(:alternera, :trigger_due_slack_ms, @due_slack_ms)
+    do: now() >= at + ScopedEnv.get(:trigger_due_slack_ms, @due_slack_ms)
 
   # Lifts a block: the poll timer that waits it out goes, a timer of an
   # idle delay stays.
@@ -1237,7 +1247,7 @@ defmodule Alternera.Pipelines.Triggers.Runner do
   defp after_run(state, _result), do: state
 
   defp empty_run_floor_ms,
-    do: Application.get_env(:alternera, :trigger_empty_run_floor_ms, @empty_run_floor_ms)
+    do: ScopedEnv.get(:trigger_empty_run_floor_ms, @empty_run_floor_ms)
 
   defp count_failures(state, :failed) do
     n = state.failures_in_row + 1

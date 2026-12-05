@@ -56,7 +56,6 @@
        test/alternera/licensing_test.exs:Alternera.LicensingTest
        test/alternera/mcp/proxy_tools_body_masking_test.exs:Alternera.Mcp.ProxyToolsBodyMaskingTest
        test/alternera/policies/super_admin_check_test.exs:Alternera.Policies.SuperAdminCheckTest
-       test/alternera/proxy/connection_admission_monitor_test.exs:Alternera.Proxy.ConnectionAdmissionMonitorTest
        test/alternera/proxy/connection_reaper_test.exs:Alternera.Proxy.ConnectionReaperTest
        test/alternera/proxy/direct_writer_never_drop_test.exs:Alternera.Proxy.DirectWriterNeverDropTest
        test/alternera/proxy/http_exchange_recorder_failed_insert_test.exs:Alternera.Proxy.HttpExchangeRecorderFailedInsertTest
@@ -70,11 +69,9 @@
        test/alternera/proxy/streaming/h1_connection_gate_test.exs:Alternera.Proxy.Streaming.H1ConnectionGateTest
        test/alternera/proxy/streaming/h1_nimble_worker_async_init_test.exs:Alternera.Proxy.Streaming.H1NimbleWorkerAsyncInitTest
        test/alternera/proxy/streaming/h1_pool_sweeper_test.exs:Alternera.Proxy.Streaming.H1PoolSweeperTest
-       test/alternera/proxy/streaming/h1_request_body_assertion_test.exs:Alternera.Proxy.Streaming.H1RequestBodyAssertionTest
        test/alternera/proxy/streaming/h2_acquire_test.exs:Alternera.Proxy.Streaming.H2AcquireTest
        test/alternera/proxy/streaming/h2_holder_codec_protocol_error_test.exs:Alternera.Proxy.Streaming.H2HolderCodecProtocolErrorTest
        test/alternera/proxy/streaming/h2_holder_codec_pipeline_rewrite_mock_test.exs:Alternera.Proxy.Streaming.H2HolderCodecPipelineRewriteMockTest
-       test/alternera/proxy/streaming/h2_holder_codec_termination_test.exs:Alternera.Proxy.Streaming.H2HolderCodecTerminationTest
        test/alternera/proxy/streaming/h2_request_body_assertion_test.exs:Alternera.Proxy.Streaming.H2RequestBodyAssertionTest
        test/alternera/proxy/streaming/recorder_integration_test.exs:Alternera.Proxy.Streaming.RecorderIntegrationTest
        test/alternera/proxy/streaming/recording_response_decompression_test.exs:Alternera.Proxy.Streaming.RecordingResponseDecompressionTest

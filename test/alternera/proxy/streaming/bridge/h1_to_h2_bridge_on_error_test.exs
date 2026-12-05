@@ -10,8 +10,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.H1ToH2BridgeOnErrorTest do
   Harness: as `H1ToH2BridgeTerminationTest` (raw H1 client socket →
   forwarder → Bandit HTTP/2 upstream that reports back and waits).
   """
-  # async: false — switches the bridge on through the application env.
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Proxy.Streaming.H1PoolForwarder
@@ -19,40 +18,43 @@ defmodule Alternera.Proxy.Streaming.Bridge.H1ToH2BridgeOnErrorTest do
   alias Alternera.Testing.{Test, TestMatcher}
   alias Alternera.TrafficRepo
 
-  @gate :h1_to_h2_bridge_on_error_gate
-
   setup do
-    Alternera.TestHelpers.checkout_proxy_repos!()
+    # Private ownership: the forwarder runs in the test's tree, and the
+    # translator, holder and recorder writes it starts take on its
+    # `$callers`.
+    Alternera.TestHelpers.checkout_proxy_repos!(shared: false)
 
-    H2HolderRegistry
-    |> Registry.select([{{:_, :"$1", :_}, [], [:"$1"]}])
-    |> Enum.each(fn pid ->
-      if Process.alive?(pid) do
+    # Every tenant id is unique to its test: stop the holders this test's
+    # exchanges opened.
+    test_pid = self()
+
+    on_exit(fn ->
+      H2HolderRegistry
+      |> Registry.select([{{:_, :"$1", :_}, [], [:"$1"]}])
+      |> Enum.filter(&(test_pid in Alternera.ScopedEnv.callers_of(&1)))
+      |> Enum.each(fn pid ->
         try do
           GenServer.stop(pid, :normal, 1_000)
         catch
           :exit, _ -> :ok
         end
-      end
+      end)
     end)
 
-    Application.put_env(:alternera, :streaming_bridge_h1_to_h2, true)
-    on_exit(fn -> Application.delete_env(:alternera, :streaming_bridge_h1_to_h2) end)
-
-    Alternera.TestHelpers.register_gate!(@gate)
     :ok
   end
 
+  # Holds the request until released, then answers 200. Reports to the
+  # test it was started for (`{HeldPlug, self()}`).
   defmodule HeldPlug do
     @behaviour Plug
-    @gate :h1_to_h2_bridge_on_error_gate
 
     @impl Plug
-    def init(opts), do: opts
+    def init(test), do: test
 
     @impl Plug
-    def call(conn, _opts) do
-      send(@gate, {:upstream_has_request, self()})
+    def call(conn, test) do
+      send(test, {:upstream_has_request, self()})
 
       receive do
         :respond -> :ok
@@ -64,7 +66,8 @@ defmodule Alternera.Proxy.Streaming.Bridge.H1ToH2BridgeOnErrorTest do
     end
   end
 
-  # H2-only outbound makes the forwarder engage the H1→H2 translator.
+  # H2-only outbound makes the forwarder engage the H1→H2 translator (the
+  # tenant's bridge setting is `:auto`).
   defp tenant(attrs \\ %{}),
     do:
       Alternera.TestHelpers.create_tenant(
@@ -200,7 +203,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.H1ToH2BridgeOnErrorTest do
   test "the upstream dies before a head: On error answers in place of the 502" do
     tenant = tenant()
     on_error_pipeline!(tenant)
-    {sup, port} = start_bandit(HeldPlug)
+    {sup, port} = start_bandit({HeldPlug, self()})
     {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
     :ok = :gen_tcp.send(client, get_request(port, "/held"))
 
@@ -230,7 +233,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.H1ToH2BridgeOnErrorTest do
   test "no head within the read timeout: On error answers 504 timeout" do
     tenant = tenant(%{read_timeout_ms: 1_000})
     on_error_pipeline!(tenant)
-    {_sup, port} = start_bandit(HeldPlug)
+    {_sup, port} = start_bandit({HeldPlug, self()})
     {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
     :ok = :gen_tcp.send(client, get_request(port, "/slow"))
 
@@ -265,7 +268,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.H1ToH2BridgeOnErrorTest do
     })
     |> Ash.create!(authorize?: false, tenant: tenant.id)
 
-    {_sup, port} = start_bandit(HeldPlug)
+    {_sup, port} = start_bandit({HeldPlug, self()})
     {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
     :ok = :gen_tcp.send(client, get_request(port, "/held"))
 
@@ -322,7 +325,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.H1ToH2BridgeOnErrorTest do
 
     :ok = TestMatcher.invalidate_test_list_cache(tenant.id)
 
-    {_sup, port} = start_bandit(HeldPlug)
+    {_sup, port} = start_bandit({HeldPlug, self()})
     {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
     :ok = :gen_tcp.send(client, get_request(port, "/held"))
 
@@ -338,7 +341,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.H1ToH2BridgeOnErrorTest do
 
   test "with no On error the client gets the translator's 502" do
     tenant = tenant()
-    {sup, port} = start_bandit(HeldPlug)
+    {sup, port} = start_bandit({HeldPlug, self()})
     {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
     :ok = :gen_tcp.send(client, get_request(port, "/held"))
 
@@ -362,7 +365,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.H1ToH2BridgeOnErrorTest do
       }
     ])
 
-    {sup, port} = start_bandit(HeldPlug)
+    {sup, port} = start_bandit({HeldPlug, self()})
     {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
     :ok = :gen_tcp.send(client, get_request(port, "/held"))
 

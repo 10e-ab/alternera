@@ -7,8 +7,9 @@ defmodule AlterneraWeb.PipelinesLive.EditorCollabSignalsTest do
   carets the `EditingFocus` hook sends.
 
   The rest is in
-  `AlterneraWeb.PipelinesLive.EditorCollabTest` and
-  `AlterneraWeb.PipelinesLive.EditorCollabChangesTest`; the three
+  `AlterneraWeb.PipelinesLive.EditorCollabTest`,
+  `AlterneraWeb.PipelinesLive.EditorCollabChangesTest` and
+  `AlterneraWeb.PipelinesLive.EditorCollabActivityTest`; the four
   files share `AlterneraWeb.EditorCollabHelpers` and run side by side.
   Ada and Bob are tenant admins, Vic a log viewer.
   """

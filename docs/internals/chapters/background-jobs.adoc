@@ -299,6 +299,19 @@ read the environment's row `FOR KEY SHARE` in their transaction
 environment's delete waits for the write and the cleanup after it
 deletes what was written.
 
+In the test build a runner takes on the `$callers` chain of the process
+that called `Runner.start_link/1` (`ScopedEnv.adopt_callers/1`) and hands
+it to its settler; its run, poll, message and settle tasks inherit it, as
+`Task.Supervisor` passes it on. A test that starts a runner itself so
+shares its SQL sandbox connection and its `ScopedEnv` overrides with
+everything the runner starts, and can run async. The knobs only a test
+sets are read through `ScopedEnv.get/2`: the state's write pace
+(`:trigger_state_flush_every_ms`), the settler's gathering
+(`:trigger_settle_gather_ms`), the slack after a retried message is due
+(`:trigger_due_slack_ms`) and the empty run floor
+(`:trigger_empty_run_floor_ms`). Outside the test build the chain is
+empty, nothing is adopted, and each knob is the plain app env.
+
 ==== The lease
 
 The ring decides which node starts a runner; a lease in the database

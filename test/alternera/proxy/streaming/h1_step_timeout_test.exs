@@ -7,10 +7,11 @@ defmodule Alternera.Proxy.Streaming.H1StepTimeoutTest do
   failure, the connection intact; a step that keeps its time runs as
   before.
 
-  async: false — the forwarder runs in a process of its own and reads the
-  tenant's settings and pipelines from the global caches.
+  The forwarder runs in a `Task.async` of the test, so it reads the test's
+  own settings cache; the pipelines cache is keyed by tenant, and each test
+  has its own.
   """
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
 
   @moduletag :use_traffic_repo
 
@@ -21,7 +22,11 @@ defmodule Alternera.Proxy.Streaming.H1StepTimeoutTest do
   alias Alternera.Pipelines.Runner
   alias Alternera.Proxy.Streaming.H1PoolForwarder
 
-  @sleep_ms 400
+  # How long a step sleeps that keeps its time, and one that is stopped at
+  # its 50 ms timeout: the second long enough that an answer under it was
+  # not waited out, however loaded the machine.
+  @kept_sleep_ms 200
+  @stopped_sleep_ms 2_000
 
   defmodule Sleeper do
     use Alternera.Plugin,
@@ -34,8 +39,8 @@ defmodule Alternera.Proxy.Streaming.H1StepTimeoutTest do
     # response side runs in the response head.
     def init(settings), do: {:ok, settings}
 
-    def call(_inputs, _opts, _context) do
-      Process.sleep(400)
+    def call(_inputs, %{"sleep_ms" => sleep_ms}, _context) do
+      Process.sleep(sleep_ms)
       {:ok, []}
     end
 
@@ -86,13 +91,21 @@ defmodule Alternera.Proxy.Streaming.H1StepTimeoutTest do
   end
 
   # `Sleeper` as the last step of the cached pipeline's request side, or
-  # of its response side (`side: :response`), with `step_opts`.
+  # of its response side (`side: :response`), with `step_opts`; it sleeps
+  # `@stopped_sleep_ms` under a `timeout_ms`, `@kept_sleep_ms` otherwise.
   defp put_sleeper(tenant, pipeline, step_opts) do
     {side, step_opts} = Keyword.pop(step_opts, :side, :request)
     cached = Pipelines.Engine.cached_pipelines(tenant.id)
     assert is_list(cached)
     identity = %{tenant_id: tenant.id, pipeline_id: pipeline.id, pipeline_name: "slow"}
-    settings = if side == :response, do: %{"direction" => "response"}, else: %{}
+
+    sleep_ms =
+      if Keyword.has_key?(step_opts, :timeout_ms), do: @stopped_sleep_ms, else: @kept_sleep_ms
+
+    settings =
+      if side == :response,
+        do: %{"direction" => "response", "sleep_ms" => sleep_ms},
+        else: %{"sleep_ms" => sleep_ms}
 
     cached =
       Enum.map(cached, fn %{flow: flow} = entry ->
@@ -223,7 +236,7 @@ defmodule Alternera.Proxy.Streaming.H1StepTimeoutTest do
     put_sleeper(ctx.tenant, ctx.pipeline, policy: :continue, timeout_ms: 50)
     {status_line, _body, took_ms} = get(ctx.tenant, "/slow")
     assert status_line =~ "504"
-    assert took_ms < @sleep_ms
+    assert took_ms < @stopped_sleep_ms
     refute_receive {:upstream_request, _head}, 100
 
     pipeline_id = ctx.pipeline.id
@@ -242,7 +255,7 @@ defmodule Alternera.Proxy.Streaming.H1StepTimeoutTest do
     put_sleeper(ctx.tenant, ctx.pipeline, side: :response, policy: :continue, timeout_ms: 50)
     {status_line, _body, took_ms} = get(ctx.tenant, "/slow")
     assert status_line =~ "504"
-    assert took_ms < @sleep_ms
+    assert took_ms < @stopped_sleep_ms
     # The upstream was called: the kill came in the response phase.
     assert_receive {:upstream_request, _head}, 2_000
     assert_receive {:step_killed, %{step_id: "sleeper", phase: :response}}

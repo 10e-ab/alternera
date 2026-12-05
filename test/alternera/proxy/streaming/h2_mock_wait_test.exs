@@ -9,10 +9,11 @@ defmodule Alternera.Proxy.Streaming.H2MockWaitTest do
   a wait outlasts the connection's idle timeout, and a mock that overruns
   every wait it can have is stopped.
 
-  async: false — the rows are written by the application's recorder
-  buffers, which reach the test's sandbox only in shared mode.
+  The two tests that time a wait against the work around it (two waits
+  overlapping, a PING answered during one) are in `H2MockWaitTimingTest`,
+  which runs serial.
   """
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   import Alternera.H2TestClient
 
@@ -21,10 +22,10 @@ defmodule Alternera.Proxy.Streaming.H2MockWaitTest do
   alias Alternera.SettingsCache
   alias Alternera.Testing.{MockConcurrency, Test, TestMatcher}
 
-  # Long enough to tell a wait apart from the work around it (a PING answered
-  # in under half of it, two waits overlapping in under two of it, an idle
-  # timeout and a mock bound of 100 ms it outlasts), short enough that the
-  # tests that wait it out do not each cost the suite most of a second.
+  # Long enough to tell a wait apart from the work around it (an idle
+  # timeout and a mock bound of 100 ms it outlasts, three waits in turn on
+  # one stream slot), short enough that the tests that wait it out do not
+  # each cost the suite most of a second.
   @delay_ms 200
 
   defmodule EchoPlug do
@@ -38,9 +39,15 @@ defmodule Alternera.Proxy.Streaming.H2MockWaitTest do
   end
 
   setup do
-    Alternera.TestHelpers.checkout_proxy_repos!()
+    # Private ownership: the codec runs in the test's tree, and the mock
+    # tasks, holders and recorder writes it starts take on its `$callers`.
+    Alternera.TestHelpers.checkout_proxy_repos!(shared: false)
     tenant = Alternera.TestHelpers.create_tenant()
+    test_pid = self()
     on_exit(fn -> TestMatcher.invalidate_for_tenant(tenant.id) end)
+    # Every tenant id is unique to its test: stop the holders this test's
+    # upstream streams opened.
+    on_exit(fn -> stop_own_holders(test_pid) end)
     {:ok, tenant: tenant, authority: "127.0.0.1:#{start_bandit({EchoPlug, []})}"}
   end
 
@@ -124,44 +131,20 @@ defmodule Alternera.Proxy.Streaming.H2MockWaitTest do
     end
   end
 
+  defp stop_own_holders(test_pid) do
+    Alternera.Proxy.Streaming.H2HolderRegistry
+    |> Registry.select([{{:_, :"$1", :_}, [], [:"$1"]}])
+    |> Enum.filter(&(test_pid in Alternera.ScopedEnv.callers_of(&1)))
+    |> Enum.each(fn pid ->
+      try do
+        GenServer.stop(pid, :normal, 1_000)
+      catch
+        :exit, _ -> :ok
+      end
+    end)
+  end
+
   defp elapsed_ms(started), do: System.monotonic_time(:millisecond) - started
-
-  test "two delayed mocks on one connection overlap", ctx do
-    mock = mock!(ctx.tenant, "/delayed", %{response_delay_ms: @delay_ms, concurrency_limit: 10})
-
-    started = System.monotonic_time(:millisecond)
-    conn = connect(ctx.tenant.id)
-    conn = send_request(conn, 1, get_headers(ctx.authority, "/delayed"))
-    conn = send_request(conn, 3, get_headers(ctx.authority, "/delayed"))
-
-    # Both in their delay at once: the limit counts streams, not connections.
-    usage_reaches(mock, %{active: 2, queued: 0})
-
-    await_ends(conn, [1, 3])
-    assert elapsed_ms(started) < 2 * @delay_ms
-  end
-
-  test "a PING is answered during a delay", ctx do
-    mock!(ctx.tenant, "/delayed", %{response_delay_ms: @delay_ms})
-
-    conn = connect(ctx.tenant.id)
-    conn = send_request(conn, 1, get_headers(ctx.authority, "/delayed"))
-
-    started = System.monotonic_time(:millisecond)
-    :ok = :gen_tcp.send(conn.sock, encode_frame(0x6, 0, 0, "12345678"))
-    conn = await_ping(conn, "12345678")
-    assert elapsed_ms(started) < div(@delay_ms, 2)
-
-    {_conn, "200", "stored", _headers} = read_response(conn, 1)
-  end
-
-  defp await_ping(conn, payload) do
-    case recv_frame(conn) do
-      {{:ping, true, ^payload}, conn} -> conn
-      {{:settings, _ack, _}, conn} -> await_ping(conn, payload)
-      {{:window_update, _sid, _}, conn} -> await_ping(conn, payload)
-    end
-  end
 
   test "a stream that sends a body queues it behind the delay", ctx do
     mock!(ctx.tenant, "/delayed", %{response_delay_ms: @delay_ms})
@@ -284,8 +267,7 @@ defmodule Alternera.Proxy.Streaming.H2MockWaitTest do
   end
 
   test "a mock past its bound is stopped and the stream goes upstream", ctx do
-    Application.put_env(:alternera, :mock_execution_bound_ms, 100)
-    on_exit(fn -> Application.delete_env(:alternera, :mock_execution_bound_ms) end)
+    Alternera.ScopedEnv.put_test_override(:mock_execution_bound_ms, 100)
 
     mock =
       mock!(ctx.tenant, "/delayed", %{
@@ -338,8 +320,7 @@ defmodule Alternera.Proxy.Streaming.H2MockWaitTest do
   end
 
   test "a mock's stored delay is not cut short by the bound", ctx do
-    Application.put_env(:alternera, :mock_execution_bound_ms, 100)
-    on_exit(fn -> Application.delete_env(:alternera, :mock_execution_bound_ms) end)
+    Alternera.ScopedEnv.put_test_override(:mock_execution_bound_ms, 100)
 
     mock!(ctx.tenant, "/delayed", %{response_delay_ms: @delay_ms})
 

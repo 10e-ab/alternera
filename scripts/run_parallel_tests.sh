@@ -18,7 +18,7 @@
 # It also sizes each BEAM's database pools, which all four share with a
 # running dev server against Postgres' `max_connections` (200):
 #
-#   4 partitions x (Repo max_cases+4 = 10, Traffic 6, Search 2, Oban 4) = 88
+#   4 partitions x (Repo max_cases+4 = 10, Traffic 10, Search 2, Oban 4) = 104
 set -euo pipefail
 
 PARTITIONS="${PARTITIONS:-4}"

@@ -95,9 +95,9 @@ defmodule Alternera.Proxy.ForwardCallTest do
 
   # A call that ends at its deadline. The forward side's own deadline is a
   # fixed `@handler_reserve_ms` before the call's (a tenth of it otherwise,
-  # `ForwardCall.handler_deadline/2`), so its answer has as much room to
-  # arrive as the forward side had to get there, under load too.
-  @deadline_call_ms 600
+  # `ForwardCall.handler_deadline/2`), so its answer has more room to arrive
+  # than the forward side had to get there (200 ms), under load too.
+  @deadline_call_ms 500
   @handler_reserve_ms 300
 
   defp deadline_call(ctx, path, overrides \\ %{}) do
@@ -1488,7 +1488,7 @@ defmodule Alternera.Proxy.ForwardCallTest do
     started = System.monotonic_time(:millisecond)
 
     assert {{:error, "timeout", _, %{exchange_id: _}}, _} =
-             via_call(ctx, "/slow", %{timeout_ms: 300})
+             via_call(ctx, "/slow", %{timeout_ms: 150})
 
     assert System.monotonic_time(:millisecond) - started < 2_000
   end
@@ -1512,7 +1512,7 @@ defmodule Alternera.Proxy.ForwardCallTest do
   end
 
   test "a read timeout shorter than the call is named as the read timeout", ctx do
-    # About 0.34 s of the call are left when the 0.4 s read timeout ends the wait:
+    # About 0.26 s of the call are left when the 0.3 s read timeout ends the wait:
     # less than a read timeout, but the deadline did not end it. The
     # tenant sets none, so the installation's applies, set here for this
     # test's process tree (the tenant's own may not go under 1 s).
@@ -1520,10 +1520,10 @@ defmodule Alternera.Proxy.ForwardCallTest do
              Defaults.pool_defaults().read_timeout_ms
 
     outbound = Alternera.ScopedEnv.get(:outbound, [])
-    Alternera.ScopedEnv.put_test_override(:outbound, Keyword.put(outbound, :read_timeout_ms, 400))
+    Alternera.ScopedEnv.put_test_override(:outbound, Keyword.put(outbound, :read_timeout_ms, 300))
 
     assert {{:error, _type, message, %{exchange_id: _}}, _} =
-             via_call(ctx, "/slow", %{timeout_ms: 760})
+             via_call(ctx, "/slow", %{timeout_ms: 560})
 
     assert message =~ "within the read timeout"
     refute message =~ "deadline"

@@ -3,7 +3,8 @@ defmodule Alternera.PipelineExecutionHelpers do
   Reads what a codec recorded on a tenant's pipeline execution, and how
   its exchange ended. Executions are written from an unlinked Task through
   the `:traffic_repo` app env, which the test config points at the
-  sandboxed `Repo` (`Pipelines.Engine.traffic_repo/0`), so the read polls.
+  sandboxed `Repo` (`Pipelines.Engine.traffic_repo/0`), so the read polls,
+  for up to 8 s: under a loaded async phase that write can take seconds.
   """
 
   import ExUnit.Assertions, only: [flunk: 1]
@@ -15,7 +16,7 @@ defmodule Alternera.PipelineExecutionHelpers do
   """
   @spec await_body_outcome(String.t(), :request | :response, non_neg_integer()) ::
           {map(), map(), boolean()}
-  def await_body_outcome(tenant_id, side, attempts \\ 150) do
+  def await_body_outcome(tenant_id, side, attempts \\ 400) do
     key = Atom.to_string(side)
 
     result =
@@ -56,7 +57,7 @@ defmodule Alternera.PipelineExecutionHelpers do
   `@moduletag :use_traffic_repo` when it is async.
   """
   @spec await_termination(String.t(), non_neg_integer()) :: map()
-  def await_termination(tenant_id, attempts \\ 150) do
+  def await_termination(tenant_id, attempts \\ 400) do
     result =
       Alternera.TrafficRepo.query(
         "SELECT termination, termination_phase, termination_reason FROM http_exchanges " <>

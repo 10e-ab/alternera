@@ -16,10 +16,11 @@ defmodule Alternera.Proxy.Streaming.WebSocketTelemetryTest do
     * `streaming.websocket.session.stop`    — bytes per direction, close_reason
     * `streaming.websocket.message`         — %{count: 1, bytes: n}, direction
 
-  `async: false` + DataCase because the frame-recorder path (which carries
-  the `message` events) needs a real tenant and a WS session row.
+  DataCase because the frame-recorder path (which carries the `message`
+  events) needs a real tenant and a WS session row. The handlers are global,
+  so every assertion takes only this test's tenant's events (`only:`).
   """
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
 
   import Alternera.TestHelpers
   import Alternera.TelemetryHelpers
@@ -37,7 +38,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketTelemetryTest do
   setup do
     ref = attach(@all_events)
     tenant = create_tenant(%{})
-    %{ref: ref, tenant: tenant}
+    %{ref: ref, tenant: tenant, only: %{tenant_id: tenant.id}}
   end
 
   describe "successful upgrade + relay" do
@@ -57,13 +58,15 @@ defmodule Alternera.Proxy.Streaming.WebSocketTelemetryTest do
       assert String.starts_with?(head, "HTTP/1.1 101 Switching Protocols\r\n")
 
       # ── upgrade.stop: the 101 branch ────────────────────────────────
-      assert {%{duration_us: upgrade_us}, upgrade_meta} = assert_event(ctx.ref, @upgrade_stop)
+      assert {%{duration_us: upgrade_us}, upgrade_meta} =
+               assert_event(ctx.ref, @upgrade_stop, only: ctx.only)
+
       assert is_integer(upgrade_us) and upgrade_us >= 0
       assert upgrade_meta.tenant_id == ctx.tenant.id
       assert upgrade_meta.direction_mode == :forward
 
       # ── session.start: before the relay takes over ──────────────────
-      assert {_measurements, start_meta} = assert_event(ctx.ref, @session_start)
+      assert {_measurements, start_meta} = assert_event(ctx.ref, @session_start, only: ctx.only)
       assert start_meta.tenant_id == ctx.tenant.id
       assert is_binary(start_meta.session_id)
 
@@ -77,14 +80,10 @@ defmodule Alternera.Proxy.Streaming.WebSocketTelemetryTest do
       assert {:ok, ^server_frame} = :gen_tcp.recv(ctx.client, byte_size(server_frame), 2_000)
 
       # ── message: one per completed message, per direction ───────────
-      messages = collect_events(ctx.ref, @message, timeout: 1_000)
-      directions = Enum.map(messages, fn {_m, meta} -> meta.direction end)
-
-      assert :c2u in directions,
-             "expected a client→upstream message event, got #{inspect(directions)}"
-
-      assert :u2c in directions,
-             "expected an upstream→client message event, got #{inspect(directions)}"
+      messages =
+        for direction <- [:c2u, :u2c] do
+          assert_event(ctx.ref, @message, only: Map.put(ctx.only, :direction, direction))
+        end
 
       Enum.each(messages, fn {measurements, meta} ->
         assert measurements.count == 1
@@ -96,7 +95,9 @@ defmodule Alternera.Proxy.Streaming.WebSocketTelemetryTest do
       :ok = :gen_tcp.close(ctx.client)
       assert :ok = await_owner(task, 5_000)
 
-      assert {stop_measurements, stop_meta} = assert_event(ctx.ref, @session_stop, timeout: 5_000)
+      assert {stop_measurements, stop_meta} =
+               assert_event(ctx.ref, @session_stop, timeout: 5_000, only: ctx.only)
+
       assert is_integer(stop_measurements.duration_us) and stop_measurements.duration_us >= 0
       assert stop_measurements.bytes_c2u == byte_size(client_frame)
       assert stop_measurements.bytes_u2c == byte_size(server_frame)
@@ -116,14 +117,16 @@ defmodule Alternera.Proxy.Streaming.WebSocketTelemetryTest do
 
       assert {:error, :invalid_ws_request} = WebSocketUpgrade.upgrade_and_relay(state, parsed)
 
-      assert {%{duration_us: duration_us}, meta} = assert_event(ctx.ref, @upgrade_failed)
+      assert {%{duration_us: duration_us}, meta} =
+               assert_event(ctx.ref, @upgrade_failed, only: ctx.only)
+
       assert is_integer(duration_us) and duration_us >= 0
       assert meta.tenant_id == ctx.tenant.id
       assert meta.status == 400
       assert meta.reason == :invalid_ws_request
 
-      refute_event(ctx.ref, @upgrade_stop)
-      refute_event(ctx.ref, @session_start)
+      refute_event(ctx.ref, @upgrade_stop, only: ctx.only)
+      refute_event(ctx.ref, @session_start, only: ctx.only)
     end
 
     test "an upstream that declines the upgrade emits upgrade.failed", ctx do
@@ -143,7 +146,9 @@ defmodule Alternera.Proxy.Streaming.WebSocketTelemetryTest do
 
       assert {:error, {:upstream_status, 200}} = await_owner(task, 5_000)
 
-      assert {_measurements, meta} = assert_event(ctx.ref, @upgrade_failed, timeout: 5_000)
+      assert {_measurements, meta} =
+               assert_event(ctx.ref, @upgrade_failed, timeout: 5_000, only: ctx.only)
+
       assert meta.tenant_id == ctx.tenant.id
       assert meta.status == 200
       assert meta.reason == :upstream_status
@@ -301,8 +306,14 @@ defmodule Alternera.Proxy.Streaming.WebSocketTelemetryTest do
     ref = make_ref()
     go_ref = make_ref()
 
+    # In the test's tree, so the sandbox connection reaches the upgrade and
+    # the relay and recorder it starts.
+    callers = Alternera.ScopedEnv.caller_chain()
+
     pid =
       spawn(fn ->
+        Process.put(:"$callers", callers)
+
         receive do
           {^go_ref, :go} -> :ok
         after

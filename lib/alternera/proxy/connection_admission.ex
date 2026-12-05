@@ -81,7 +81,9 @@ defmodule Alternera.Proxy.ConnectionAdmission do
   @pid_site_table :reverse_site_connection_pids
 
   # How long `request_admission/2` waits, and how much earlier the server
-  # stops admitting for that caller (see `request_admission/2`).
+  # stops admitting for that caller (see `request_admission/2`). The wait is
+  # read through `ScopedEnv` (`:connection_admission_timeout_ms`, unset in
+  # every config), so a test can shorten it for its own calls.
   @admission_timeout_ms 1_000
   @admission_margin_ms 100
 
@@ -127,12 +129,13 @@ defmodule Alternera.Proxy.ConnectionAdmission do
     # is never handed on. The AcceptWorker that called never dies, so its
     # monitor does not free the token either. The margin keeps a token the
     # server does grant arriving while the caller still waits.
-    deadline = System.monotonic_time(:millisecond) + @admission_timeout_ms - @admission_margin_ms
+    timeout_ms = Alternera.ScopedEnv.get(:connection_admission_timeout_ms, @admission_timeout_ms)
+    deadline = System.monotonic_time(:millisecond) + timeout_ms - @admission_margin_ms
 
     GenServer.call(
       __MODULE__,
       {:request_admission, conn_meta, socket, deadline},
-      @admission_timeout_ms
+      timeout_ms
     )
   catch
     :exit, {:timeout, _} ->

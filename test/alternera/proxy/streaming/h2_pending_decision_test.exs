@@ -20,113 +20,38 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
   held body's steps and On error for a dial that failed; and the response
   steps on a mock's answer.
 
-  async: false — the rows are written by the application's recorder
-  buffers, which reach the test's sandbox only in shared mode.
+  The two tests that check the instance's held-bytes budget comes back to
+  nothing after a reset are in `H2PendingDecisionHeldTest`, which runs
+  serial.
   """
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
+  import Alternera.H2PendingDecisionHelpers
   import Alternera.H2TestClient
   import Alternera.PipelineFactory, only: [insert_pipeline: 1]
 
+  alias Alternera.H2PendingSleeper
+  alias Alternera.LogLevelHelpers
   alias Alternera.Pipelines
   alias Alternera.Pipelines.Runner
-  alias Alternera.Proxy.HeldBytesBudget
+  alias Alternera.Proxy.Streaming.H2HolderCodec
   alias Alternera.Proxy.Streaming.H2HpackCodecPair
   alias Alternera.Testing.{Test, TestMatcher}
 
-  # How long a `Sleeper` waits when the test does not release it first.
-  @sleep_ms 400
-
-  # The name the running test registers under, for `Sleeper` to report to.
-  @gate :h2_pending_decision_test
-
-  defmodule Sleeper do
-    use Alternera.Plugin,
-      id: "h2_pending_sleeper",
-      name: "Sleeper",
-      description: "Sleeps in the request phase.",
-      directional: true
-
-    alias Alternera.Plugin.Location
-
-    def init(settings), do: {:ok, settings}
-
-    # The side comes from the section (`directional: true`); a body side
-    # reads the side's own body, so the step runs in that body phase.
-    def signature(%{"side" => side}, derived) when side in ["request_body", "response_body"] do
-      own = %{in: Location.own_body(derived.direction), path: nil}
-      %{derived | reads: derived.reads ++ [%{location: own, at: []}]}
-    end
-
-    def signature(_settings, derived), do: derived
-
-    # Tells the test it is running (`{:sleeping, pid}`) and waits for its
-    # `:release`, or 400 ms when no release comes: a test waits on the
-    # event, not on a guess at how long the step takes, and a step left to
-    # run out still outlasts a 50 or 100 ms timeout.
-    def call(_inputs, _opts, _context) do
-      case Process.whereis(:h2_pending_decision_test) do
-        nil ->
-          Process.sleep(400)
-
-        test ->
-          send(test, {:sleeping, self()})
-
-          receive do
-            :release -> :ok
-          after
-            400 -> :ok
-          end
-      end
-
-      {:ok, []}
-    end
-
-    def editor, do: __MODULE__
-    def describe(_settings), do: "sleeper"
-  end
-
-  defmodule EchoPlug do
-    @behaviour Plug
-
-    @impl Plug
-    def init(opts), do: opts
-
-    @impl Plug
-    def call(conn, _opts) do
-      {:ok, body, conn} = Plug.Conn.read_body(conn)
-
-      conn
-      |> Plug.Conn.put_resp_content_type("text/plain")
-      |> Plug.Conn.send_resp(200, "echo:" <> body)
-    end
-  end
+  @sleep_ms H2PendingSleeper.sleep_ms()
 
   setup do
-    Process.register(self(), @gate)
-    Alternera.TestHelpers.checkout_proxy_repos!()
+    # Private ownership: the codec runs in the test's tree, and the phase
+    # tasks, holders and translators it starts take on its `$callers`.
+    Alternera.TestHelpers.checkout_proxy_repos!(shared: false)
+    # The `H2PendingSleeper` steps this test's streams run report to it.
+    Alternera.ScopedEnv.put_test_override(:h2_pending_decision_gate, self())
+    test_pid = self()
+    on_exit(fn -> stop_own_holders(test_pid) end)
     tenant = Alternera.TestHelpers.create_tenant()
     pipeline = slow_pipeline(tenant)
 
-    {:ok,
-     tenant: tenant, pipeline: pipeline, authority: "127.0.0.1:#{start_bandit({EchoPlug, []})}"}
-  end
-
-  # The next `Sleeper` to start, once it is running: its pid.
-  defp await_sleeper do
-    assert_receive {:sleeping, pid}, 5_000
-    pid
-  end
-
-  defp release(pid), do: send(pid, :release)
-
-  # Releases a `Sleeper` and waits for its task to end: whatever it answers
-  # (a late outcome) is in the codec's mailbox before anything the test
-  # sends next. A task the codec stopped already ends at once.
-  defp release_and_await_end(pid) do
-    ref = Process.monitor(pid)
-    send(pid, :release)
-    assert_receive {:DOWN, ^ref, :process, ^pid, _reason}, 5_000
+    {:ok, tenant: tenant, pipeline: pipeline, authority: "127.0.0.1:#{start_echo_upstream()}"}
   end
 
   # A PING and its ACK: the codec handles frames in order, so the ACK means
@@ -166,106 +91,6 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
     do: send(pid, {:step_killed, meta})
 
   def forward_kill(_event, _measurements, _meta, _config), do: :ok
-
-  @path_slow %{"type" => "path", "operator" => "equals", "pattern" => "/slow"}
-
-  # A stored pipeline matching `/slow` (or `conditions`) whose cached
-  # request side ends with `Sleeper`. The plugin registry is a compile-time
-  # list, so a stored step cannot name a test plugin; the engine's cache
-  # entry is rewritten with the prepared step `Runner.prepare_with/6` makes
-  # for a registered one. Every pipeline the tenant has gets one.
-  defp slow_pipeline(tenant, conditions \\ [@path_slow]) do
-    pipeline =
-      insert_pipeline(%{
-        tenant_id: tenant.id,
-        name: "slow",
-        host_pattern: "127.0.0.1",
-        enabled: true,
-        priority: 10,
-        continue: true,
-        conditions: conditions,
-        request_transformations: [%{"type" => "headers", "add" => %{"x-slow" => "yes"}}]
-      })
-
-    warm_cache(tenant)
-    put_sleeper(tenant, pipeline, policy: :continue)
-  end
-
-  defp warm_cache(tenant) do
-    Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant.id)
-    Pipelines.Evaluator.invalidate_eval_mode_cache(tenant.id)
-    _ = Pipelines.Engine.get_stats()
-    :ets.delete(:pipelines_cache, {tenant.id, :pipelines})
-
-    {:ok, _request, _applied} =
-      Pipelines.Engine.apply_pipelines(
-        %{
-          method: "GET",
-          host: "127.0.0.1",
-          path: "/slow",
-          url: "http://127.0.0.1/slow",
-          headers: %{},
-          tenant_id: tenant.id
-        },
-        tenant.id
-      )
-  end
-
-  # A tenant whose pipelines may read a request's body for their conditions.
-  defp body_matching_tenant do
-    tenant =
-      Alternera.TestHelpers.create_tenant()
-      |> Ash.Changeset.for_update(
-        :update,
-        %{body_matching_enabled: true, body_match_max_bytes: 1_024},
-        authorize?: false
-      )
-      |> Ash.update!(authorize?: false)
-
-    Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
-    tenant
-  end
-
-  @body_held %{"type" => "request_body", "operator" => "contains", "value" => "held"}
-
-  # The cached pipeline's request side, or its response side (`side:
-  # :response`, or `:response_body` for a step on the response body,
-  # `:request_body` for one on the request body), with `Sleeper` as its
-  # last step, with `step_opts` (`Runner.prepare_with/6`); a sleeper put
-  # before is replaced.
-  defp put_sleeper(tenant, pipeline, step_opts) do
-    {phase, step_opts} = Keyword.pop(step_opts, :side, :request)
-
-    side =
-      case phase do
-        :response_body -> :response
-        :request_body -> :request
-        phase -> phase
-      end
-
-    cached = Pipelines.Engine.cached_pipelines(tenant.id)
-    assert is_list(cached)
-    identity = %{tenant_id: tenant.id, pipeline_id: pipeline.id, pipeline_name: "slow"}
-
-    settings =
-      if phase == :request,
-        do: %{},
-        else: %{"side" => Atom.to_string(phase), "direction" => Atom.to_string(side)}
-
-    without = fn steps -> Enum.reject(steps, &(Map.get(&1, :id) == "sleeper")) end
-
-    cached =
-      Enum.map(cached, fn %{flow: flow} = entry ->
-        flow = %{flow | request: without.(flow.request), response: without.(flow.response)}
-        steps = Map.get(flow, side)
-        path = "flow/#{length(steps)}"
-        sleeper = Runner.prepare_with(Sleeper, settings, path, identity, "sleeper", step_opts)
-        %{entry | flow: Map.put(flow, side, steps ++ [sleeper])}
-      end)
-
-    :ets.insert(:pipelines_cache, {{tenant.id, :pipelines}, cached})
-    pipeline
-  end
 
   test "a stream whose decision waits does not hold the next stream", ctx do
     conn = connect(ctx.tenant.id)
@@ -310,7 +135,7 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
   end
 
   test "a step past its timeout is stopped with its task and the stream answered", ctx do
-    # The step sleeps 400 ms under a 50 ms timeout, with a policy of
+    # The step sleeps 1 s under a 50 ms timeout, with a policy of
     # `continue` that cannot apply: the decision's process is killed and
     # the stream answered as a pipeline failure, without the whole sleep.
     watch_kills(ctx.tenant.id)
@@ -436,9 +261,7 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
   test "a bridge that finishes while the response steps wait is no leak", ctx do
     tenant = Alternera.TestHelpers.create_tenant(%{allowed_outbound_protocols: [:http1]})
     put_sleeper(tenant, slow_pipeline(tenant), side: :response, policy: :continue)
-    previous = Logger.level()
-    Logger.configure(level: :error)
-    on_exit(fn -> Logger.configure(level: previous) end)
+    LogLevelHelpers.raise_module_level(H2HolderCodec, :error)
 
     log =
       ExUnit.CaptureLog.capture_log(fn ->
@@ -530,7 +353,7 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
     # The rules run twice: once on the head with the body assumed (the
     # decision), once on the held body at END_STREAM; each sleeps.
     tenant = body_matching_tenant()
-    slow_pipeline(tenant, [@path_slow, @body_held])
+    slow_pipeline(tenant, [path_slow(), body_held()])
     conn = connect(tenant.id)
     conn = send_request(conn, 1, post_headers(ctx.authority, "/slow"), "held")
     # Stream 1's decision is done and its body's pass sleeping.
@@ -543,37 +366,16 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
     {_conn, "200", "echo:held", _headers} = read_response(conn, 1)
   end
 
-  test "a client reset while a held body's rules run releases the stream", ctx do
-    tenant = body_matching_tenant()
-    slow_pipeline(tenant, [@path_slow, @body_held])
-    conn = connect(tenant.id)
-    conn = send_request(conn, 1, post_headers(ctx.authority, "/slow"), "held")
-    # The decision on the head is done; the body's pass is sleeping.
-    release(await_sleeper())
-    sleeper = await_sleeper()
-    :ok = :gen_tcp.send(conn.sock, encode_frame(0x3, 0, 1, <<0x8::32>>))
-
-    conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
-    {conn, "200", "echo:", _headers} = read_response(conn, 3)
-
-    # The pass's late outcome is dropped and the connection serves on.
-    release_and_await_end(sleeper)
-    assert %{held_bytes: 0, claims: 0} = HeldBytesBudget.stats()
-    conn = send_request(conn, 5, get_headers(ctx.authority, "/fast"))
-    {_conn, "200", "echo:", _headers} = read_response(conn, 5)
-  end
-
   test "a held body's rules past the bound are stopped and the stream answered", ctx do
     tenant = body_matching_tenant()
-    slow_pipeline(tenant, [@path_slow, @body_held])
+    slow_pipeline(tenant, [path_slow(), body_held()])
     conn = connect(tenant.id)
     conn = send_head(conn, 1, post_headers(ctx.authority, "/slow") ++ [{"content-length", "4"}])
     # The decision on the head takes its time under the default bound and
     # lands; the body's pass, started at END_STREAM, gets 100 ms and is left
-    # to run out its 400 ms.
+    # to run out its 1 s.
     release_and_await_end(await_sleeper())
-    Application.put_env(:alternera, :pipeline_decision_timeout_ms, 100)
-    on_exit(fn -> Application.delete_env(:alternera, :pipeline_decision_timeout_ms) end)
+    Alternera.ScopedEnv.put_test_override(:pipeline_decision_timeout_ms, 100)
     started = System.monotonic_time(:millisecond)
     :ok = :gen_tcp.send(conn.sock, encode_frame(0x0, 0x1, 1, "held"))
 
@@ -596,7 +398,7 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
       enabled: true,
       priority: 5,
       continue: true,
-      conditions: [@path_slow, @body_held],
+      conditions: [path_slow(), body_held()],
       request_transformations: [%{"type" => "headers", "add" => %{"x-body" => "yes"}}]
     })
 
@@ -629,28 +431,6 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
     {conn, "200", "echo:", _headers} = read_response(conn, 3)
     release(sleeper)
     {_conn, "200", "echo:held", _headers} = read_response(conn, 1)
-  end
-
-  test "a client reset while a held body's steps run releases its hold", ctx do
-    put_sleeper(ctx.tenant, ctx.pipeline, side: :request_body, policy: :continue)
-    conn = connect(ctx.tenant.id)
-    conn = send_request(conn, 1, post_headers(ctx.authority, "/slow"), "held")
-    sleeper = await_sleeper()
-    # The body's claim is kept while its steps run.
-    assert HeldBytesBudget.claimants() != []
-    :ok = :gen_tcp.send(conn.sock, encode_frame(0x3, 0, 1, <<0x8::32>>))
-
-    conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
-    {conn, "200", "echo:", _headers} = read_response(conn, 3)
-    assert HeldBytesBudget.claimants() == []
-
-    # The steps' late outcome is dropped and the connection serves on.
-    release_and_await_end(sleeper)
-    assert HeldBytesBudget.claimants() == []
-    # Given back once: nothing is left counted (a second release is a no-op).
-    assert %{held_bytes: 0, claims: 0} = HeldBytesBudget.stats()
-    conn = send_request(conn, 5, get_headers(ctx.authority, "/fast"))
-    {_conn, "200", "echo:", _headers} = read_response(conn, 5)
   end
 
   test "a held body step past its timeout is stopped and the stream answered", ctx do
@@ -793,7 +573,8 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
     identity = %{tenant_id: tenant.id, pipeline_id: pipeline.id, pipeline_name: "slow"}
     settings = %{"side" => "response", "direction" => "response"}
     # A path of its own: a step's outcome is kept by its path.
-    sleeper = Runner.prepare_with(Sleeper, settings, "on_error/9", identity, "sleeper", [])
+    sleeper =
+      Runner.prepare_with(H2PendingSleeper, settings, "on_error/9", identity, "sleeper", [])
 
     cached =
       Enum.map(Pipelines.Engine.cached_pipelines(tenant.id), fn %{on_error: on_error} = entry ->
@@ -820,8 +601,7 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
   end
 
   test "a decision past its bound is stopped and the stream answered 504", ctx do
-    Application.put_env(:alternera, :pipeline_decision_timeout_ms, 100)
-    on_exit(fn -> Application.delete_env(:alternera, :pipeline_decision_timeout_ms) end)
+    Alternera.ScopedEnv.put_test_override(:pipeline_decision_timeout_ms, 100)
 
     conn = connect(ctx.tenant.id)
     conn = send_request(conn, 1, get_headers(ctx.authority, "/slow"))

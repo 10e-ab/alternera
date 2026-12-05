@@ -6,7 +6,8 @@ defmodule Alternera.Pipelines.TriggersConsumeTwoNodesTest do
   and acked exactly once, both nodes take part, and the trigger's state
   adds both nodes' counts.
 
-  The queue is `Plugin.Test.MemorySource`, an agent on this node
+  The queue is `Plugin.Test.MemorySource` (through the test source
+  `Alternera.MemoryQueueSource`), an agent on this node
   registered with `:global`, which hides a received message for its hold
   as a broker does, so the peers reach it as two consumers reach one
   broker. The runs' forward call is `TriggerConsumerPeer`, which answers
@@ -147,7 +148,10 @@ defmodule Alternera.Pipelines.TriggersConsumeTwoNodesTest do
         proxy_user_id: user.id,
         mode: :source,
         source: "memory_queue",
-        source_settings: %{"queue" => queue},
+        # An empty poll of the in-memory queue waits a second, and a
+        # runner's stop waits for the poll in flight: a tenth of that here
+        # (`Alternera.MemoryQueueSource`'s `"max_wait_ms"`).
+        source_settings: %{"queue" => queue, "max_wait_ms" => 100},
         placement: :spread,
         max_parallel: 4,
         record_runs: false

@@ -104,15 +104,20 @@ defmodule AlterneraWeb.Plugs.CachedApiKeyAuthBearerJwtTest do
   # A cached key went on authenticating for the rest of the cache's minute
   # after its own expiry.
   test "a key stops authenticating at its expiry, cached or not", ctx do
+    # `expires_at` keeps microseconds: an expiry 400 ms out leaves the first
+    # request room to authenticate, and the wait for it stays short.
+    expires_at = DateTime.add(DateTime.utc_now(), 400, :millisecond)
+
     api_key =
-      TestHelpers.create_api_key(ctx.user, ctx.tenant, %{
-        expires_at: DateTime.add(DateTime.utc_now(), 1, :second)
-      }).__metadata__[:plaintext_api_key]
+      TestHelpers.create_api_key(ctx.user, ctx.tenant, %{expires_at: expires_at}).__metadata__[
+        :plaintext_api_key
+      ]
 
     assert request(api_key).status == 200
     assert cached?(api_key)
 
-    Process.sleep(1_200)
+    # Past the expiry, well inside the cache's minute.
+    Process.sleep(max(DateTime.diff(expires_at, DateTime.utc_now(), :millisecond), 0) + 20)
 
     assert request(api_key).status == 401
   end

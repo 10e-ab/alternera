@@ -206,14 +206,17 @@ config :alternera, Alternera.Repo,
   pool_size: db_pool_size
 
 # TrafficRepo for high-throughput traffic inserts (synchronous_commit=off).
-# Opt-in via `@moduletag :use_traffic_repo` — ~38 files, 33 of them async: false.
+# Opt-in via `@moduletag :use_traffic_repo` (about 120 files, over 40 of them
+# async). Every test of such a module checks out a TrafficRepo connection for
+# its whole run, so the pool is sized like Repo's: a pool smaller than the
+# async tests running drops their checkouts (`queue_timeout` in setup).
 config :alternera, Alternera.TrafficRepo,
   username: "postgres",
   password: "postgres",
   hostname: System.get_env("DATABASE_HOST") || System.get_env("DB_HOST") || "localhost",
   database: "alternera_test",
   pool: Ecto.Adapters.SQL.Sandbox,
-  pool_size: 6
+  pool_size: db_pool_size
 
 # SearchRepo for search queries (separate pool, higher statement_timeout).
 # Opt-in via `@moduletag :use_search_repo`, and application code should never
