@@ -15,8 +15,6 @@ defmodule Alternera.Editing.SessionCrashTest do
   import Alternera.TestHelpers
   import ExUnit.CaptureLog
 
-  require Logger
-
   alias Alternera.Editing.Session
   alias Alternera.Editing.SessionCrashes
   alias Alternera.Editing.Sessions
