@@ -39,6 +39,25 @@ defmodule Alternera.SdkTagTest do
     end
   end
 
+  defp sdk_helper(source) do
+    case Regex.run(~r/^  defp sdk\(app\) do\n.*?\n  end\n/ms, source) do
+      [helper] -> helper
+      nil -> nil
+    end
+  end
+
+  # Each copy of the helper is the root's, so the copies cannot drift: a
+  # change to how the SDK is fetched is made in all of them at once.
+  test "every sdk/1 is the root's" do
+    root_helper = sdk_helper(File.read!(Path.join(@root, "mix.exs")))
+    assert root_helper, "mix.exs has no sdk/1"
+
+    for path <- mix_files(), source = File.read!(path), names_sdk?(source) do
+      assert sdk_helper(source) == root_helper,
+             "#{relative(path)}'s sdk/1 differs from the one in mix.exs"
+    end
+  end
+
   test "an SDK package is named only through sdk/1" do
     for path <- mix_files(),
         source = File.read!(path),
