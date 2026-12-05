@@ -310,18 +310,15 @@ if config_env() != :test do
     config :alternera_plugin_wasm_framework, uploaded_cache_bytes: val
   end
 
-  # The language steps' runtime: wasmex in the node (default) or `port`,
-  # guests in OS processes of the framework's host program, which
-  # `mix alternera.wasm_host` builds (Runtime.Port). Its pool: processes
-  # kept warm (default: the node's processors) and at most (four times
-  # that); a process idle past ALTERNERA_WASM_PORT_IDLE_MS goes.
-  case System.get_env("ALTERNERA_WASM_RUNTIME") do
-    nil -> :ok
-    "port" -> config :alternera_plugin_wasm_framework, runtime: :port
-    "wasmex" -> config :alternera_plugin_wasm_framework, runtime: :wasmex
-    other -> raise "ALTERNERA_WASM_RUNTIME must be port or wasmex, got #{inspect(other)}"
-  end
-
+  # The language steps' runtime: `port` (the default), guests in OS
+  # processes of the framework's host program, which the images carry and
+  # `mix alternera.wasm_host` builds (Runtime.Port), or `wasmex`, in the
+  # node. The framework reads ALTERNERA_WASM_RUNTIME itself as it starts
+  # (Runtime.resolve/0): `port` asked for without the host program stops
+  # the node; unset, a missing program falls back to wasmex with a warning.
+  # The port pool: processes kept warm (default: the node's processors) and
+  # at most (four times that); a process idle past
+  # ALTERNERA_WASM_PORT_IDLE_MS goes.
   wasm_pool =
     [
       if(val = env_int.("ALTERNERA_WASM_PORT_MIN"), do: {:port_min, val}),

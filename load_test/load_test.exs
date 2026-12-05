@@ -126,7 +126,7 @@ if opts[:help] do
                        none (default), headers, transform:stream, transform:full,
                        script:stream, script:full, script:trivial, javascript:trivial,
                        javascript:full, lua54:trivial, lua54:full, wasm:full (the guest ones
-                       also with @port: on the port runtime), branching,
+                       also with @wasmex: on wasmex), branching,
                        request_step, secrets, secrets:body, large_body:request, upstream, response_cache,
                        json_index:auto, json_index:off, json_index:always, json_write:auto,
                        json_write:off, validate:split, validate:whole, script_json:decode,
@@ -1120,7 +1120,7 @@ defmodule LoadTest.Scenarios do
   #                       and spooled; Peak is L-3's row (run it with
   #                       --held-budget-mb 32).
   #   transform:stream, script:stream — L-2: up to 100 MiB at c=8, streamed.
-  #   javascript:full, lua54:full, wasm:full (and @port) — the shared table:
+  #   javascript:full, lua54:full, wasm:full (and @wasmex) — the shared table:
   #                       a guest has 128 MiB a call, and JavaScript holds
   #                       about ten times the body.
   #   large_body:request — L-7: a Request step sends each held upload (POST)

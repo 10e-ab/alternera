@@ -174,7 +174,7 @@ show_usage() {
     echo "  --pipeline-profile <name>   none (default), headers, transform:stream, transform:full,"
     echo "                              script:stream, script:full, script:trivial,"
     echo "                              javascript:trivial, javascript:full, lua54:trivial,"
-    echo "                              lua54:full, wasm:full (guest ones also with @port),"
+    echo "                              lua54:full, wasm:full (guest ones also with @wasmex),"
     echo "                              branching, request_step, secrets,"
     echo "                              secrets:body, large_body:request, upstream, response_cache,"
     echo "                              json_index:auto, json_index:off, json_index:always"

@@ -103,8 +103,8 @@ defmodule Alternera.Observatory do
   @pipeline_modes ~w(interpreted compiled)
   @pipeline_profiles ~w(none headers transform:stream transform:full script:stream script:full
                         script:trivial javascript:trivial javascript:full lua54:trivial
-                        lua54:full wasm:full javascript:trivial@port javascript:full@port
-                        lua54:trivial@port lua54:full@port wasm:full@port
+                        lua54:full wasm:full javascript:trivial@wasmex javascript:full@wasmex
+                        lua54:trivial@wasmex lua54:full@wasmex wasm:full@wasmex
                         branching request_step secrets secrets:body
                         large_body:request upstream response_cache
                         json_index:auto json_index:off json_index:always json_write:auto
@@ -122,6 +122,25 @@ defmodule Alternera.Observatory do
 
   @doc "The pipeline profiles a load run can install (`Testing.PipelineProfiles.profiles/0`)."
   def pipeline_profiles, do: @pipeline_profiles
+
+  @doc """
+  A pipeline profile's name today. Before the port runtime became the
+  WebAssembly language steps' default, a guest profile ran on wasmex as
+  named and on the port runtime with `@port`; now it runs on the port
+  runtime as named and on wasmex with `@wasmex`. A `<profile>@port` from
+  then (a queued job, a trigger's arguments) is the plain name now, the
+  same runtime; any other name is answered as it is. The run history was
+  renamed the same way (the `wasm_port_default_profiles` migration).
+  """
+  @spec current_profile(term()) :: term()
+  def current_profile(name) when is_binary(name) do
+    case String.split(name, "@port") do
+      [base, ""] -> if (base <> "@wasmex") in @pipeline_profiles, do: base, else: name
+      _other -> name
+    end
+  end
+
+  def current_profile(name), do: name
 
   @doc "The load protocols the reverse door takes."
   def reverse_door_protocols, do: @reverse_door_protocols
@@ -226,15 +245,15 @@ defmodule Alternera.Observatory do
     # Validate JSON on held bodies: a schema checked one record at a time
     # through the body's document, against the same schema decoded whole,
     # against no pipelines.
-    # The language steps on each WebAssembly runtime: wasmex in the node
-    # against the port runtime's OS processes (`@port`), on a step that
-    # costs only its call (`trivial`, on the head) and on a whole-body
-    # rewrite (`full`), with Script's interpreter beside them.
+    # The language steps on each WebAssembly runtime: the port runtime's OS
+    # processes, the default, against wasmex in the node (`@wasmex`), on a
+    # step that costs only its call (`trivial`, on the head) and on a
+    # whole-body rewrite (`full`), with Script's interpreter beside them.
     "wasm-runtimes" => %{
       "pipeline_profiles" =>
-        ~w(none script:trivial javascript:trivial javascript:trivial@port lua54:trivial
-           lua54:trivial@port javascript:full javascript:full@port lua54:full lua54:full@port
-           wasm:full wasm:full@port),
+        ~w(none script:trivial javascript:trivial javascript:trivial@wasmex lua54:trivial
+           lua54:trivial@wasmex javascript:full javascript:full@wasmex lua54:full
+           lua54:full@wasmex wasm:full wasm:full@wasmex),
       "doors" => ~w(forward),
       "modes" => ~w(interpreted),
       "protocols" => ~w(http),

@@ -337,6 +337,15 @@ config :alternera, :caller_limits,
 # under-declares shows in the plugin's own tests.
 config :alternera_plugin_sdk, :strict_inputs, true
 
+# The WebAssembly port runtime, the language steps' default, warms one host
+# process at start instead of one per processor: the suite runs in several
+# VMs at once (`scripts/run_parallel_tests.sh`, the CI shards), each with its
+# own pool. It still grows on demand to as many as the node's default would
+# allow (`Runtime.Port.Pool`: four times the slot limit).
+config :alternera_plugin_wasm_framework,
+  port_min: 1,
+  port_max: 4 * System.schedulers_online()
+
 # Source plugins a source trigger may name although they are not
 # installed (`Pipelines.Triggers.Source`): an in-memory queue for the tests.
 config :alternera, :trigger_test_sources, %{

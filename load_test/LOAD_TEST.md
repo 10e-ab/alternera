@@ -286,7 +286,7 @@ tenant for the run:
 
 | Option | Values |
 |---|---|
-| `--pipeline-profile <p>` | `none` (default), `headers`, `transform:stream`, `transform:full`, `script:stream`, `script:full`, `script:trivial`, `javascript:trivial`, `javascript:full`, `lua54:trivial`, `lua54:full`, `wasm:full`, each guest profile also with `@port` (`javascript:full@port`, ...), `branching`, `request_step`, `secrets`, `secrets:body`, `large_body:request`, `upstream`, `response_cache`, `json_index:auto`, `json_index:off`, `json_index:always`, `json_write:auto`, `json_write:off`, `validate:split`, `validate:whole`, `script_json:decode`, `script_json:json` |
+| `--pipeline-profile <p>` | `none` (default), `headers`, `transform:stream`, `transform:full`, `script:stream`, `script:full`, `script:trivial`, `javascript:trivial`, `javascript:full`, `lua54:trivial`, `lua54:full`, `wasm:full`, each guest profile also with `@wasmex` (`javascript:full@wasmex`, ...), `branching`, `request_step`, `secrets`, `secrets:body`, `large_body:request`, `upstream`, `response_cache`, `json_index:auto`, `json_index:off`, `json_index:always`, `json_write:auto`, `json_write:off`, `validate:split`, `validate:whole`, `script_json:decode`, `script_json:json` |
 | `--door <d>` | `forward` (default) or `reverse`. The reverse door takes `http`, `https` and `http2` only |
 | `--mode <m>` | `interpreted` (default) or `compiled`; `none` is always interpreted |
 | `--large-table <t>` | `shared` (default) or `stress`: the table a pipeline run takes at `-P large` (below) |
@@ -332,7 +332,7 @@ are tried first and never match: 12 on the same host under
 | `javascript:full` | The same in a JavaScript step by `JSON.parse` and `JSON.stringify`; holds, no body limit, a Body × memory limit |
 | `lua54:full` | The same in a Lua 5.4 step by `json.decode` and `json.encode`; holds, no body limit, a Body × memory limit |
 | `script:trivial`, `javascript:trivial`, `lua54:trivial` | One step per side that returns `1` into a variable, on the head: what a step's call costs with no body |
-| `<guest profile>@port` | The JavaScript, Lua 5.4 and WebAssembly module profiles on the port runtime (pooled OS processes of the framework's host program) instead of wasmex inside the node; pipelines named `... port`. Needs `mix alternera.wasm_host` on the proxy's machine |
+| `<guest profile>@wasmex` | The JavaScript, Lua 5.4 and WebAssembly module profiles on wasmex inside the node instead of the default port runtime (pooled OS processes of the framework's host program, which the plain names need: the images carry it, `mix alternera.wasm_host` builds it); pipelines named `... wasmex` |
 | `wasm:full` | The same in a WebAssembly module step running `json_transform.wasm`, a Rust module (`packages/alternera_plugin_wasm_module/guest/json-transform`) configured with `{"set": {"lt": "MARK"}}`; holds, no body limit, a Body × memory limit. The install stores the module for the tenant as one of its admins |
 | `branching` | A three-way choice on a header and a Fail inside a try that fires on about 1 request in 10 |
 | `request_step` | A Request step to the first mock's `/health`, then a Respond step with its status: the request itself never goes upstream |
@@ -388,7 +388,7 @@ where the profile can take them. Their rows compare only within a profile;
 a profile without one runs the protocol's large table, and the report label
 gains `-stress`.
 
-| Scenario | `transform:full`, `script:full` | `transform:stream`, `script:stream` | `large_body:request` | `javascript:full`, `lua54:full`, `wasm:full` (and `@port`) |
+| Scenario | `transform:full`, `script:full` | `transform:stream`, `script:stream` | `large_body:request` | `javascript:full`, `lua54:full`, `wasm:full` (and `@wasmex`) |
 |---|---|---|---|---|
 | 1 Light load | 2 MB, c=16 | 10 MB, c=8 | 2 MB, c=4 | 1 MB, c=16 |
 | 2 Medium load | 10 MB, c=16 | 50 MB, c=8 | 10 MB, c=4 | 4 MB, c=16 |
@@ -396,7 +396,7 @@ gains `-stress`.
 | 4 Peak load | 10 MB, c=64 | 100 MB, c=16 | 10 MB, c=32 | 4 MB, c=32 |
 | 5 Overload | 50 MB, c=64 | 100 MB, c=32 | 50 MB, c=16 | 8 MB, c=32 |
 
-`javascript:full`, `lua54:full` and `wasm:full` (and their `@port`
+`javascript:full`, `lua54:full` and `wasm:full` (and their `@wasmex`
 variants) take the shared table here too. These
 are the audit's L cases:
 
