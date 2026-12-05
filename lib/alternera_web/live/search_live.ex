@@ -99,8 +99,9 @@ defmodule AlterneraWeb.SearchLive do
   @min_chunk_size 10_000
   # Tests override the opening chunk so a scan of a few dozen rows spans more
   # than one chunk; the adaptive floor follows it down so the override holds.
+  # Read through `ScopedEnv`, so the override can be one test's own.
   defp initial_chunk_size,
-    do: Application.get_env(:alternera, :search_initial_chunk_size, @initial_chunk_size)
+    do: Alternera.ScopedEnv.get(:search_initial_chunk_size, @initial_chunk_size)
 
   defp chunk_size_floor, do: min(@min_chunk_size, initial_chunk_size())
   @max_chunk_size 1_000_000
@@ -112,9 +113,10 @@ defmodule AlterneraWeb.SearchLive do
   # A window holding more matches than this is not skipped past: the scan
   # continues from the oldest row the chunk kept (handle_successful_chunk/11).
   @chunk_result_limit 500
-  # Tests override it so a handful of rows makes a chunk result-limited.
+  # Tests override it so a handful of rows makes a chunk result-limited
+  # (through `ScopedEnv`, so the override can be one test's own).
   defp chunk_result_limit,
-    do: Application.get_env(:alternera, :search_chunk_result_limit, @chunk_result_limit)
+    do: Alternera.ScopedEnv.get(:search_chunk_result_limit, @chunk_result_limit)
 
   # Maximum accumulated results across all chunks — prevents unbounded memory growth
   @max_accumulated_results 10_000

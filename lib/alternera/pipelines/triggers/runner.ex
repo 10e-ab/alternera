@@ -1207,6 +1207,8 @@ defmodule Alternera.Pipelines.Triggers.Runner do
   # a poll that returns at once (an SQS receive whose wait a short timeout
   # rounded to 0) would otherwise run back to back, hundreds of times a
   # second, each run recorded. A long poll that waited is past the floor.
+  # The app env `:trigger_empty_run_floor_ms` replaces the floor; only a
+  # test sets it, so that it need not wait out a second per empty run.
   defp after_run(%{trigger: %{mode: :continuous}} = state, result) do
     delay =
       cond do
@@ -1214,7 +1216,7 @@ defmodule Alternera.Pipelines.Triggers.Runner do
           block_left(state)
 
         result.outcome == :empty ->
-          max(state.trigger.idle_delay_ms, @empty_run_floor_ms - result.duration_ms)
+          max(state.trigger.idle_delay_ms, empty_run_floor_ms() - result.duration_ms)
 
         true ->
           0
@@ -1233,6 +1235,9 @@ defmodule Alternera.Pipelines.Triggers.Runner do
   end
 
   defp after_run(state, _result), do: state
+
+  defp empty_run_floor_ms,
+    do: Application.get_env(:alternera, :trigger_empty_run_floor_ms, @empty_run_floor_ms)
 
   defp count_failures(state, :failed) do
     n = state.failures_in_row + 1

@@ -146,6 +146,31 @@ defmodule Alternera.DataCase do
       Enum.each(optional, &Sandbox.stop_owner/1)
       if pid, do: Sandbox.stop_owner(pid)
     end)
+
+    # Registered after the owner's stop, so it runs before it (`on_exit`
+    # callbacks run last registered, first).
+    test_pid = self()
+    on_exit(fn -> stop_editing_sessions_of(test_pid) end)
+  end
+
+  # Stops the editing sessions this test's processes opened (a session takes
+  # its opener's `$callers`), while the test's connection is still there. A
+  # page opens sessions on keys a test cannot name (a new draft's random
+  # `new:` key); left running, one fails its next write once the owner is
+  # gone and, being `:transient`, is restarted into the same failure until
+  # `Editing.SessionSupervisor` reaches its restart intensity and shuts
+  # down every other test's sessions with it.
+  defp stop_editing_sessions_of(test_pid) do
+    supervisor = Alternera.Editing.SessionSupervisor
+
+    if Process.whereis(supervisor) do
+      for {_id, pid, _type, _modules} <- DynamicSupervisor.which_children(supervisor),
+          is_pid(pid),
+          test_pid in Alternera.ScopedEnv.callers_of(pid),
+          do: DynamicSupervisor.terminate_child(supervisor, pid)
+    end
+
+    :ok
   end
 
   @shared_savepoint "data_case_shared_sandbox"

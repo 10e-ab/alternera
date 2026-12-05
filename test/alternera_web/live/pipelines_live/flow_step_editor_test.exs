@@ -7,11 +7,15 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
   open in the user's editor, puts the change in that draft; the flow then
   draws the draft.
 
-  async: false — the draft cases run an editing session, registered by its
-  pipeline's key, and some set the application-wide `flow_follow_draft_ms`.
+  Each test's editing session is keyed by its own tenant and pipeline, and
+  it carries its opener's `$callers`, so the application's supervisor and
+  registry are shared without one test seeing another's. The waits the
+  flow reads (`flow_follow_draft_ms`, `flow_draft_read_ms`,
+  `flow_draft_call_ms`) are read through `ScopedEnv`, so a test holds or
+  shortens them for its own LiveView only.
   """
 
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -21,6 +25,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Plugin.Provisional.Files
   alias Alternera.PluginWasmFramework.Modules
+  alias Alternera.ScopedEnv
 
   @deny %{"id" => "deny", "plugin" => "fail", "settings" => %{"type" => "failed"}}
 
@@ -216,9 +221,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
     view = conn |> open_deny(pipeline) |> edit_deny()
 
     # Removed by someone else before the flow draws the change.
-    wait = Application.get_env(:alternera, :flow_follow_draft_ms)
-    Application.put_env(:alternera, :flow_follow_draft_ms, 60_000)
-    on_exit(fn -> Application.put_env(:alternera, :flow_follow_draft_ms, wait) end)
+    ScopedEnv.put_test_override(:flow_follow_draft_ms, 60_000)
 
     session = Sessions.lookup(key)
     holder = spawn_link(fn -> Process.sleep(:infinity) end)
@@ -373,9 +376,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
     # The flow's draw of the last change is held back, as it is for the
     # moment after a change that the dry run's result can land in.
     defp hold_follow do
-      wait = Application.get_env(:alternera, :flow_follow_draft_ms)
-      Application.put_env(:alternera, :flow_follow_draft_ms, 60_000)
-      on_exit(fn -> Application.put_env(:alternera, :flow_follow_draft_ms, wait) end)
+      ScopedEnv.put_test_override(:flow_follow_draft_ms, 60_000)
     end
 
     test "the flow's older copy of the step does not undo what was typed since", %{
@@ -448,18 +449,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
   } do
     # The page's reads of the draft (1 s each, twice before the first
     # render) and its edit mode's join (5 s, after it) give up sooner: the
-    # session never answers here, and this module runs alone (async: false).
-    for {name, ms} <- [flow_draft_read_ms: 200, flow_draft_call_ms: 500] do
-      previous = Application.fetch_env(:alternera, name)
-      Application.put_env(:alternera, name, ms)
-
-      on_exit(fn ->
-        case previous do
-          {:ok, value} -> Application.put_env(:alternera, name, value)
-          :error -> Application.delete_env(:alternera, name)
-        end
-      end)
-    end
+    # session never answers here. The overrides reach only this test's
+    # LiveView (`ScopedEnv`, through `$callers`).
+    ScopedEnv.put_test_override(:flow_draft_read_ms, 200)
+    ScopedEnv.put_test_override(:flow_draft_call_ms, 500)
 
     {:ok, session} = Sessions.open(key, idle_ms: 60_000)
     {:ok, _client_id, _snapshot} = Session.join(session, user)
@@ -533,10 +526,20 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
         })
 
       settle(view.pid)
-      # The dry run runs again off the page's process (`FlowState.take_dry_run/2`).
-      render_async(view)
 
-      assert has_element?(view, "[id='pipeline-flow-node-before/0'] .alternera-pill", "disabled")
+      # The dry run runs again off the page's process (`FlowState.take_dry_run/2`),
+      # after the follow timer: under a loaded async phase that can land after
+      # `settle/1`'s fixed wait, so wait for the result itself.
+      assert_eventually(fn ->
+        render_async(view)
+
+        assert has_element?(
+                 view,
+                 "[id='pipeline-flow-node-before/0'] .alternera-pill",
+                 "disabled"
+               )
+      end)
+
       render_hook(view, "select_node", %{"path" => "before/0"})
       assert has_element?(view, "#pipeline-flow-preview-kind", "A dry run of your draft")
     end
@@ -551,9 +554,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
       {:ok, client_id, _snapshot} = Session.join(session, user)
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
 
-      wait = Application.get_env(:alternera, :flow_follow_draft_ms)
-      Application.put_env(:alternera, :flow_follow_draft_ms, 60_000)
-      on_exit(fn -> Application.put_env(:alternera, :flow_follow_draft_ms, wait) end)
+      ScopedEnv.put_test_override(:flow_follow_draft_ms, 60_000)
 
       for id <- ~w(a b c), do: insert_step(session, client_id, id)
       _ = :sys.get_state(view.pid)

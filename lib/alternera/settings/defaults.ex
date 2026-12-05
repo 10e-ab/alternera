@@ -466,8 +466,12 @@ defmodule Alternera.Settings.Defaults do
   then falls back to :proxy_defaults (the single source of truth in config.exs).
   """
   def pool_defaults do
-    # Runtime overrides from env vars (may be empty if no env vars set)
-    outbound_config = Application.get_env(:alternera, :outbound, [])
+    # Runtime overrides from env vars (may be empty if no env vars set).
+    # `ScopedEnv`, like `:inbound` below, so a test can pin a timeout or the
+    # body floor for its own process tree; outside the test build it is
+    # `Application.get_env/3`.
+    outbound_config = Alternera.ScopedEnv.get(:outbound, [])
+    inbound_config = Alternera.ScopedEnv.get(:inbound, [])
     # Base defaults from config.exs
     proxy_defaults = Application.get_env(:alternera, :proxy_defaults, [])
 
@@ -522,7 +526,7 @@ defmodule Alternera.Settings.Defaults do
       # (Apache mod_reqtimeout MinRate). 0 disables the floor.
       inbound_body_min_rate_bytes_per_sec:
         Keyword.get(
-          Application.get_env(:alternera, :inbound, []),
+          inbound_config,
           :body_min_rate_bytes_per_sec,
           Keyword.get(proxy_defaults, :inbound_body_min_rate_bytes_per_sec, 500)
         ),
@@ -535,7 +539,7 @@ defmodule Alternera.Settings.Defaults do
       # Inbound setting — read from :inbound config (env var overrides), not :outbound
       inbound_http2_max_concurrent_streams:
         Keyword.get(
-          Application.get_env(:alternera, :inbound, []),
+          inbound_config,
           :http2_max_concurrent_streams,
           Keyword.get(proxy_defaults, :inbound_http2_max_concurrent_streams, 128)
         )
@@ -561,10 +565,11 @@ defmodule Alternera.Settings.Defaults do
   @doc """
   Default largest result set the Search page sorts by a column other than
   Timestamp.
-  Read from `:proxy_defaults` `sort_row_threshold` at call time.
+  Read from `:proxy_defaults` `sort_row_threshold` at call time, through
+  `ScopedEnv` so a test can lower it for its own process tree.
   """
   def search_sort_row_threshold do
-    Application.get_env(:alternera, :proxy_defaults, [])
+    Alternera.ScopedEnv.get(:proxy_defaults, [])
     |> Keyword.get(:sort_row_threshold, 100_000)
   end
 

@@ -1,32 +1,29 @@
 defmodule Alternera.Testing.PipelineProfilesTest do
   @moduledoc """
   `Testing.PipelineProfiles`: every load-harness profile installs and
-  removes cleanly in both evaluation modes, the body profiles rewrite a JSON
+  removes cleanly in interpreted mode, the body profiles rewrite a JSON
   array as the load harness expects (the stream ones streaming, the full
   ones holding), the install and removal are refused with test mode off,
   and an unknown profile is an error.
   """
-  # async: false — compiling a tenant runs off the test process (the sandbox
-  # must be shared) and loads a module into the one global code server.
-  use Alternera.DataCase, async: false
+  # Async: every install here is interpreted, which compiles nothing, and
+  # picks no runtime but the port runtime, the default. The compiled installs
+  # and the `@wasmex` ones, which switch the global runtime to wasmex, are in
+  # `pipeline_profiles_serial_test.exs`.
+  use Alternera.DataCase, async: true
 
+  import Alternera.PipelineProfilesHelpers
   import Alternera.TestHelpers
 
-  alias Alternera.Accounts.ProxyUser
   alias Alternera.Pipelines.Engine
-  alias Alternera.Pipelines.Evaluator
   alias Alternera.Pipelines.Flow
-  alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.PluginRegistry
-  alias Alternera.Pipelines.Storage
   alias Alternera.Plugin
   alias Alternera.Plugin.CallAdapter
   alias Alternera.Plugin.Location
   alias Alternera.Plugin.Test, as: PluginTest
   alias Alternera.ScopedEnv
-  alias Alternera.SystemActor
   alias Alternera.Testing.PipelineProfiles
-  alias Alternera.Testing.Variable
 
   setup do
     ScopedEnv.put_test_override(:test_mode_enabled, true)
@@ -36,175 +33,34 @@ defmodule Alternera.Testing.PipelineProfilesTest do
     %{tenant_id: tenant.id}
   end
 
-  defp pipelines(tenant_id) do
-    Pipeline |> Ash.read!(actor: SystemActor.new(), tenant: tenant_id) |> Enum.map(& &1.name)
-  end
-
-  @routes ~w(/fast /json /list /medium /small /payload /upload)
+  @routes routes()
   @neighbours 24
 
   # The per-profile tests install two neighbours (`neighbours:`), one on the
   # run's host and one off it, instead of the default 24: the generated
-  # pipelines and the compiled module scale with the count, and compiling
-  # and formatting that module is most of a compiled install. The default
-  # count is checked by the tests that install without the option.
+  # pipelines scale with the count. The default count is checked by the
+  # tests that install without the option.
   @few_neighbours 2
 
-  defp all_pipelines(tenant_id),
-    do: Ash.read!(Pipeline, actor: SystemActor.new(), tenant: tenant_id)
-
-  defp pipeline(tenant_id, name) do
-    Pipeline
-    |> Ash.read!(actor: SystemActor.new(), tenant: tenant_id)
-    |> Enum.find(&(&1.name == name)) || flunk("no pipeline #{name}")
-  end
-
-  # The names of the pipelines a request matches, in the order they ran.
-  defp matched(tenant_id, method, host, path) do
-    request = %{
-      method: method,
-      url: "http://#{host}:9999#{path}",
-      path: path,
-      query_string: "",
-      host: host,
-      headers: %{},
-      tenant_id: tenant_id
-    }
-
-    {:ok, _request, applied} =
-      Evaluator.evaluate(request, tenant_id, nil, evaluation_mode: :interpreted)
-
-    Enum.map(applied, & &1.name)
-  end
-
-  defp pipeline_states(tenant_id) do
-    Pipeline
-    |> Ash.read!(actor: SystemActor.new(), tenant: tenant_id)
-    |> Map.new(&{&1.name, &1.enabled})
-  end
-
-  defp active_version(tenant_id) do
-    case Storage.get_compilation_status(tenant_id) do
-      {:ok, %{active_version: version}} -> version
-      _none -> nil
-    end
-  end
-
-  defp variable_keys(tenant_id) do
-    Variable |> Ash.read!(actor: SystemActor.new(), tenant: tenant_id) |> Enum.map(& &1.key)
-  end
-
-  defp caller_names(tenant_id) do
-    ProxyUser |> Ash.read!(authorize?: false, tenant: tenant_id) |> Enum.map(& &1.display_name)
-  end
-
-  @guest ~w(javascript:trivial javascript:full lua54:trivial lua54:full wasm:full)
-  @all ~w(none headers transform:stream transform:full script:stream script:full
-          script:trivial javascript:trivial javascript:full lua54:trivial lua54:full
-          wasm:full branching request_step secrets secrets:body large_body:request upstream
-          response_cache json_index:auto json_index:off json_index:always json_write:auto
-          json_write:off validate:split validate:whole script_json:decode
-          script_json:json) ++ Enum.map(@guest, &(&1 <> "@wasmex"))
-
-  # A guest profile as named runs on the port runtime, and its install
-  # checks its source in the framework's host program (`mix
-  # alternera.wasm_host`): without it those tests skip.
-  @port_host? Alternera.PluginWasmFramework.Runtime.Port.Binary.available?()
+  @all all_profiles()
 
   test "profiles/0 lists the thirty-three profiles" do
     assert PipelineProfiles.profiles() == @all
     assert length(@all) == 33
   end
 
-  # A profile's pipelines are named by it: `javascript:full@wasmex` is
-  # `javascript full wasmex`.
-  defp profile_name(profile),
-    do: profile |> String.replace(":", " ") |> String.replace("@wasmex", " wasmex")
+  # A guest profile as named runs on the port runtime, and its install
+  # checks its source in the framework's host program (`mix
+  # alternera.wasm_host`): without it those tests skip.
+  @port_host? port_host?()
 
-  for profile <- @all, mode <- ["interpreted", "compiled"] do
-    if profile in @guest and not @port_host?,
+  for profile <- @all, not String.ends_with?(profile, "@wasmex") do
+    if profile in guest_profiles() and not @port_host?,
       do: @tag(skip: "the WebAssembly host program is not built (mix alternera.wasm_host)")
 
-    test "#{profile} installs and removes cleanly #{mode}", %{tenant_id: tenant_id} do
-      profile = unquote(profile)
-      mode = unquote(mode)
-
-      assert {:ok, %{pipeline_ids: ids, compiled_version: version}} =
-               PipelineProfiles.install(tenant_id, profile, mode, neighbours: @few_neighbours)
-
-      names = pipelines(tenant_id)
-      assert length(ids) == length(names)
-      {neighbours, own} = Enum.split_with(names, &(&1 =~ ~r/^LOADTEST PROFILE neighbour \d+$/))
-
-      assert Enum.all?(
-               own,
-               &String.starts_with?(&1, "LOADTEST PROFILE #{profile_name(profile)} /")
-             )
-
-      # One pipeline per route, and the neighbours, but none for the baseline.
-      if profile == "none" do
-        assert ids == []
-      else
-        assert length(own) == length(@routes)
-        assert length(neighbours) == @few_neighbours
-      end
-
-      assert profile in ["secrets", "secrets:body"] == "LOADTEST_KEY" in variable_keys(tenant_id)
-
-      assert profile in ["request_step", "large_body:request"] ==
-               "LOADTEST PROFILE caller" in caller_names(tenant_id)
-
-      # Body steps run only with the tenant's body transformations on.
-      assert Ash.get!(Alternera.Accounts.Tenant, tenant_id, authorize?: false).body_transformations_enabled ==
-               profile in ~w(transform:stream transform:full script:stream script:full
-                             javascript:full lua54:full wasm:full javascript:full@wasmex
-                             lua54:full@wasmex wasm:full@wasmex large_body:request secrets:body
-                             json_index:auto json_index:off json_index:always json_write:auto
-                             json_write:off validate:split validate:whole script_json:decode
-                             script_json:json)
-
-      if mode == "compiled" do
-        assert is_integer(version)
-        assert active_version(tenant_id) == version
-      else
-        assert version == nil
-      end
-
-      assert :ok = PipelineProfiles.remove_all(tenant_id)
-
-      # Kept, disabled: recorded executions still resolve the pipeline.
-      assert length(pipelines(tenant_id)) == length(ids)
-      assert Enum.all?(Map.values(pipeline_states(tenant_id)), &(&1 == false))
-
-      assert Engine.tenant_pipelines(tenant_id) == []
-      assert variable_keys(tenant_id) == []
-      assert caller_names(tenant_id) == []
-      assert active_version(tenant_id) == nil
+    test "#{profile} installs and removes cleanly interpreted", %{tenant_id: tenant_id} do
+      assert_installs_and_removes(tenant_id, unquote(profile), "interpreted", @few_neighbours)
     end
-  end
-
-  test "installing another profile disables the previous one and accepts atoms",
-       %{tenant_id: tenant_id} do
-    assert {:ok, %{pipeline_ids: headers_ids}} =
-             PipelineProfiles.install(tenant_id, "headers", :interpreted)
-
-    assert length(headers_ids) == length(@routes) + @neighbours
-
-    assert {:ok, %{pipeline_ids: ids}} =
-             PipelineProfiles.install(tenant_id, "script:stream", :compiled)
-
-    # The neighbours are the same pipelines; the headers ones are kept, off.
-    neighbour_ids = Enum.take(ids, -@neighbours)
-    assert neighbour_ids == Enum.take(headers_ids, -@neighbours)
-
-    states = pipeline_states(tenant_id)
-    assert map_size(states) == 2 * length(@routes) + @neighbours
-
-    for {name, enabled} <- states do
-      assert enabled == not String.contains?(name, "headers"), name
-    end
-
-    assert :ok = PipelineProfiles.remove_all(tenant_id)
   end
 
   # Body transformations go off only once the engine stores the new list:
@@ -421,36 +277,6 @@ defmodule Alternera.Testing.PipelineProfilesTest do
     end
   end
 
-  # The guest profiles pick the WebAssembly runtime: the port runtime as
-  # named, wasmex with `@wasmex`; anything else, and remove_all, put back
-  # what the first one found.
-  if not @port_host?,
-    do: @tag(skip: "the WebAssembly host program is not built (mix alternera.wasm_host)")
-
-  test "a guest profile sets the runtime and remove_all puts it back", %{tenant_id: tenant_id} do
-    runtime = fn -> Application.get_env(:alternera_plugin_wasm_framework, :runtime) end
-    found = runtime.()
-
-    assert {:ok, _} =
-             PipelineProfiles.install(tenant_id, "javascript:trivial@wasmex", "interpreted")
-
-    assert runtime.() == :wasmex
-    assert pipeline(tenant_id, "LOADTEST PROFILE javascript trivial wasmex /small").enabled
-
-    assert {:ok, _} = PipelineProfiles.install(tenant_id, "javascript:trivial", "interpreted")
-    assert runtime.() == :port
-    refute pipeline(tenant_id, "LOADTEST PROFILE javascript trivial wasmex /small").enabled
-
-    assert {:ok, _} = PipelineProfiles.install(tenant_id, "lua54:full@wasmex", "interpreted")
-    assert runtime.() == :wasmex
-    assert {:ok, _} = PipelineProfiles.install(tenant_id, "headers", "interpreted")
-    assert runtime.() == found
-
-    assert {:ok, _} = PipelineProfiles.install(tenant_id, "wasm:full", "interpreted")
-    assert :ok = PipelineProfiles.remove_all(tenant_id)
-    assert runtime.() == found
-  end
-
   test "remove_all disables the profile pipelines and the next install keeps them, off",
        %{tenant_id: tenant_id} do
     assert {:ok, _} = PipelineProfiles.install(tenant_id, "script:full", "interpreted")
@@ -563,20 +389,6 @@ defmodule Alternera.Testing.PipelineProfilesTest do
 
     assert {:error, :no_tenant_admin} =
              PipelineProfiles.install(tenant.id, "wasm:full", "interpreted")
-  end
-
-  if not @port_host?,
-    do: @tag(skip: "the WebAssembly host program is not built (mix alternera.wasm_host)")
-
-  test "an install that fails leaves the runtime as it found it" do
-    tenant = create_tenant()
-    found = Application.get_env(:alternera_plugin_wasm_framework, :runtime)
-
-    # No tenant admin: wasm:full cannot store its module.
-    assert {:error, :no_tenant_admin} =
-             PipelineProfiles.install(tenant.id, "wasm:full", "interpreted")
-
-    assert Application.get_env(:alternera_plugin_wasm_framework, :runtime) == found
   end
 
   test "an unknown profile and an unknown mode are errors", %{tenant_id: tenant_id} do

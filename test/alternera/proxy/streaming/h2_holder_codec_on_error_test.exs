@@ -12,9 +12,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecOnErrorTest do
   waits, a frame-scripted h2c upstream that resets, and a raw HTTP/1.1
   upstream for the bridge.
   """
-  # async: false — stops every live H2 holder in the global registry and
-  # registers a process name; the recorder needs the shared sandbox.
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   import Alternera.H2TestClient
 
@@ -24,8 +22,6 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecOnErrorTest do
   alias Alternera.Proxy.Streaming.H2HpackCodecPair
   alias Alternera.TrafficRepo
 
-  @gate :h2_on_error_gate
-
   # RFC 9113 §7
   @internal_error 0x2
 
@@ -34,35 +30,43 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecOnErrorTest do
   @short_read_timeout_ms 250
 
   setup do
-    Alternera.TestHelpers.checkout_proxy_repos!()
+    # Private ownership: the module is async. The codec runs in the test's
+    # tree (`H2TestClient.connect/2`), and the holder, the bridge translator
+    # and the recording take on its `$callers`, so the connections and the
+    # `ScopedEnv` overrides below reach them.
+    Alternera.TestHelpers.checkout_proxy_repos!(shared: false)
 
-    H2HolderRegistry
-    |> Registry.select([{{:_, :"$1", :_}, [], [:"$1"]}])
-    |> Enum.each(fn pid ->
-      if Process.alive?(pid) do
-        try do
-          GenServer.stop(pid, :normal, 1_000)
-        catch
-          :exit, _ -> :ok
-        end
-      end
-    end)
-
-    Alternera.TestHelpers.register_gate!(@gate)
+    # Each test has a tenant of its own, so no holder is shared with another
+    # test; stop the ones this test's streams opened.
+    test_pid = self()
+    on_exit(fn -> stop_own_holders(test_pid) end)
     :ok
   end
 
+  defp stop_own_holders(test_pid) do
+    H2HolderRegistry
+    |> Registry.select([{{:_, :"$1", :_}, [], [:"$1"]}])
+    |> Enum.filter(&(test_pid in Alternera.ScopedEnv.callers_of(&1)))
+    |> Enum.each(fn pid ->
+      try do
+        GenServer.stop(pid, :normal, 1_000)
+      catch
+        :exit, _ -> :ok
+      end
+    end)
+  end
+
   # Holds the request until released (or the test ends), then answers 200.
+  # Reports to the test process given as the plug's options.
   defmodule HeldPlug do
     @behaviour Plug
-    @gate :h2_on_error_gate
 
     @impl Plug
-    def init(opts), do: opts
+    def init(test_pid), do: test_pid
 
     @impl Plug
-    def call(conn, _opts) do
-      send(@gate, {:upstream_has_request, self()})
+    def call(conn, test_pid) do
+      send(test_pid, {:upstream_has_request, self()})
 
       receive do
         :respond -> :ok
@@ -74,19 +78,19 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecOnErrorTest do
     end
   end
 
-  # Sends the head and a first chunk, then holds the rest.
+  # Sends the head and a first chunk, then holds the rest. Reports to the
+  # test process given as the plug's options.
   defmodule StreamingPlug do
     @behaviour Plug
-    @gate :h2_on_error_gate
 
     @impl Plug
-    def init(opts), do: opts
+    def init(test_pid), do: test_pid
 
     @impl Plug
-    def call(conn, _opts) do
+    def call(conn, test_pid) do
       conn = Plug.Conn.send_chunked(conn, 200)
       {:ok, conn} = Plug.Conn.chunk(conn, "first")
-      send(@gate, {:upstream_sent_head, self()})
+      send(test_pid, {:upstream_sent_head, self()})
 
       receive do
         :respond -> :ok
@@ -101,22 +105,14 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecOnErrorTest do
   defp tenant(attrs \\ %{}), do: Alternera.TestHelpers.create_tenant(attrs)
 
   # A tenant that leaves `read_timeout_ms` to the installation default, with
-  # that default cut to `ms` for this test. A tenant's own value cannot go
-  # below 1 s (the attribute's constraint), and each test that waited one
-  # out cost a second; the timer and its outcome are the same at any length.
-  # Global env is safe here only because the module is `async: false`.
+  # that default cut to `ms` for this test's process tree (`ScopedEnv`, which
+  # `Defaults.pool_defaults/0` reads `:outbound` through). A tenant's own
+  # value cannot go below 1 s (the attribute's constraint), and each test
+  # that waited one out cost a second; the timer and its outcome are the same
+  # at any length.
   defp tenant_with_read_timeout(ms, attrs \\ %{}) do
-    previous = Application.fetch_env(:alternera, :outbound)
-
-    outbound = Application.get_env(:alternera, :outbound, [])
-    Application.put_env(:alternera, :outbound, Keyword.put(outbound, :read_timeout_ms, ms))
-
-    on_exit(fn ->
-      case previous do
-        {:ok, config} -> Application.put_env(:alternera, :outbound, config)
-        :error -> Application.delete_env(:alternera, :outbound)
-      end
-    end)
+    outbound = Alternera.ScopedEnv.get(:outbound, [])
+    Alternera.ScopedEnv.put_test_override(:outbound, Keyword.put(outbound, :read_timeout_ms, ms))
 
     tenant = tenant(attrs)
     nil = tenant.read_timeout_ms
@@ -371,12 +367,13 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecOnErrorTest do
       tenant = tenant()
       on_error_pipeline!(tenant)
 
-      Alternera.SecureIngressTestHelpers.without_ssrf_allowlist(fn ->
-        conn = connect_recording(tenant)
-        _conn = send_request(conn, 1, get_headers("127.0.0.1:9", "/refused"))
+      # No allowlist for this test's tree (`SsrfAllowlist.configured/0`
+      # reads it through `ScopedEnv`), so the guard refuses the loopback.
+      Alternera.ScopedEnv.put_test_override(:ssrf_connect_allowlist, [])
+      conn = connect_recording(tenant)
+      _conn = send_request(conn, 1, get_headers("127.0.0.1:9", "/refused"))
 
-        assert {:answer, "502", "blocked"} = await_outcome(conn, 1)
-      end)
+      assert {:answer, "502", "blocked"} = await_outcome(conn, 1)
 
       row = fetch_row(tenant.id)
       assert row.termination == "proxy_refused"
@@ -598,7 +595,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecOnErrorTest do
   defp start_owned_bandit(plug) do
     {:ok, sup} =
       Bandit.start_link(
-        plug: plug,
+        plug: {plug, self()},
         scheme: :http,
         port: 0,
         ip: {127, 0, 0, 1},

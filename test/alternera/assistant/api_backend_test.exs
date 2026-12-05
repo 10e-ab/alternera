@@ -630,6 +630,14 @@ defmodule Alternera.Assistant.ApiBackendTest do
     defp open_suggesting(ctx, script),
       do: open(ctx, "openai_api", script, %{}, suggest?: true)
 
+    # Waits until the server has handled the answer of the suggestion task it
+    # started for the last turn (`suggest_for` goes back to nil). The server
+    # broadcasts a suggestion while handling it, and a local broadcast is a
+    # send, so one would be in this mailbox by then.
+    defp await_suggestion_settled(server) do
+      assert_eventually(fn -> assert :sys.get_state(server).suggest_for == nil end)
+    end
+
     test "after an answer, with a sidebar attached, one request; the snapshot keeps it", ctx do
       {_conversation, server, fake} =
         open_suggesting(ctx, [{:text, "Done. Shall I add a spy?"}, {:text, "Yes, add a spy"}])
@@ -681,7 +689,8 @@ defmodule Alternera.Assistant.ApiBackendTest do
 
       # An empty answer is no suggestion; the first one is gone.
       assert_eventually(fn -> assert length(FakeModelApi.requests(fake)) == 4 end)
-      refute_receive {:assistant, _, {:suggestion, _}}, 200
+      await_suggestion_settled(server)
+      refute_received {:assistant, _, {:suggestion, _}}
       assert {:ok, %{suggestion: nil}} = ConversationServer.attach(server, self())
     end
 
@@ -697,7 +706,9 @@ defmodule Alternera.Assistant.ApiBackendTest do
       :ok = ConversationServer.send_message(server, "second", ctx.admin)
       await_turn()
 
-      refute_receive {:assistant, _, {:suggestion, _}}, 300
+      # The task runs (it reads the switch itself) and answers with nothing.
+      await_suggestion_settled(server)
+      refute_received {:assistant, _, {:suggestion, _}}
       assert length(FakeModelApi.requests(fake)) == 2
     end
   end

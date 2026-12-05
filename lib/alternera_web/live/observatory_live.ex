@@ -53,6 +53,12 @@ defmodule AlterneraWeb.ObservatoryLive do
   @pubsub_topic "observatory:runs"
   @page_size 25
 
+  # The run broadcasts' topic (`TestRun`, `TestWorker`). Read through
+  # `ScopedEnv` (`:observatory_runs_topic`, unset outside tests) so an async
+  # test can mount the page on a topic of its own, away from the runs other
+  # tests announce.
+  defp runs_topic, do: Alternera.ScopedEnv.get(:observatory_runs_topic, @pubsub_topic)
+
   # Single source of truth for the protocol list lives in the Observatory
   # domain (027) — evaluated at compile time; the lists are identical.
   @load_test_protocols Alternera.Observatory.protocols()
@@ -159,7 +165,7 @@ defmodule AlterneraWeb.ObservatoryLive do
 
     if Alternera.Features.observatory_enabled?() do
       if connected?(socket) do
-        Phoenix.PubSub.subscribe(Alternera.PubSub, @pubsub_topic)
+        Phoenix.PubSub.subscribe(Alternera.PubSub, runs_topic())
 
         # Pairs with the run_created logging below. If a run is created and NO
         # "[Observatory UI] run_created" line appears at all, then no live view
@@ -170,7 +176,7 @@ defmodule AlterneraWeb.ObservatoryLive do
         # diagnostics are silently discarded — which is exactly how the first
         # attempt at this instrumentation recorded nothing.
         Logger.info(
-          "[Observatory UI] mounted and subscribed to #{@pubsub_topic} (pid=#{inspect(self())})"
+          "[Observatory UI] mounted and subscribed to #{runs_topic()} (pid=#{inspect(self())})"
         )
 
         # Defer expensive queries until after initial render

@@ -104,6 +104,14 @@ defmodule Alternera.Pipelines.RunnerSettleBodyTest do
     try do
       result = fun.()
       :erlang.trace(:all, false, [:call])
+      # Every trace message of the calls made so far is in the mailbox once
+      # this marker is: the count needs no quiet window.
+      delivered = :erlang.trace_delivered(:all)
+
+      receive do
+        {:trace_delivered, :all, ^delivered} -> :ok
+      end
+
       {result, count_calls(module, name, 0)}
     after
       :erlang.trace(:all, false, [:call])
@@ -115,7 +123,7 @@ defmodule Alternera.Pipelines.RunnerSettleBodyTest do
     receive do
       {:trace, _pid, :call, {^module, ^name, _}} -> count_calls(module, name, n + 1)
     after
-      200 -> n
+      0 -> n
     end
   end
 
@@ -1065,7 +1073,7 @@ defmodule Alternera.Pipelines.RunnerSettleBodyTest do
   # used all of it fails `timeout`, and the partial file and its claim go.
   test "a write past the step's time left fails the step and leaves no file",
        %{scratch: scratch, budget: budget} do
-    step = Map.put(write_step("w", "50.id", "changed"), :timeout_ms, 300)
+    step = Map.put(write_step("w", "50.id", "changed"), :timeout_ms, 120)
 
     # The write's task is held still as it opens its spool, so the step's
     # time left runs out while it writes.

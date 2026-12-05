@@ -143,34 +143,38 @@ defmodule AlterneraWeb.AssistantSidebarTest do
   end
 
   # The view handles the same broadcast the test just received; give it a
-  # moment rather than racing it.
+  # moment rather than racing it. A `render/1` first: it is served after
+  # every message already in the view's mailbox, which is most often all it
+  # takes. Then short waits, growing to 50 ms, for work the view does
+  # asynchronously.
   defp eventually(view, selector, text \\ nil, tries \\ 100) do
-    found? = if text, do: has_element?(view, selector, text), else: has_element?(view, selector)
-
-    cond do
-      found? ->
-        true
-
-      tries == 0 ->
-        flunk("#{selector} did not appear")
-
-      true ->
-        Process.sleep(50)
-        eventually(view, selector, text, tries - 1)
+    present? = fn ->
+      if text, do: has_element?(view, selector, text), else: has_element?(view, selector)
     end
+
+    poll(view, present?, tries, "#{selector} did not appear")
   end
 
   defp refute_eventually(view, selector, tries \\ 100) do
+    gone? = fn -> not has_element?(view, selector) end
+    poll(view, gone?, tries, "#{selector} did not go away")
+  end
+
+  defp poll(view, done?, tries, message, wait_ms \\ 0) do
     cond do
-      not has_element?(view, selector) ->
+      done?.() ->
         true
 
       tries == 0 ->
-        flunk("#{selector} did not go away")
+        flunk(message)
+
+      wait_ms == 0 ->
+        _ = render(view)
+        poll(view, done?, tries, message, 5)
 
       true ->
-        Process.sleep(50)
-        refute_eventually(view, selector, tries - 1)
+        Process.sleep(wait_ms)
+        poll(view, done?, tries - 1, message, min(wait_ms * 2, 50))
     end
   end
 
@@ -447,12 +451,11 @@ defmodule AlterneraWeb.AssistantSidebarTest do
         )
 
         # `PipelinesLive` has no `assistant_refresh/1`: the browser mounts it again.
-        conversation_with_server(ctx, unquote(fixture))
+        {_conversation, server} = conversation_with_server(ctx, unquote(fixture))
         {:ok, view, _html} = live(ctx.conn, ~p"/pipelines")
         render_async(view, 5_000)
         send_message(view, "go")
         assert %{kind: :result} = await_turn()
-        _ = render(view)
 
         if unquote(wrote?) do
           # The write really ran (the fake agent calls the proxy's MCP).
@@ -466,8 +469,14 @@ defmodule AlterneraWeb.AssistantSidebarTest do
                      tenant: ctx.tenant.id
                    )
         else
-          refute_receive {:assistant_wrote, _}, 300
-          refute_push_event(view, "assistant:refresh", %{})
+          # The server announces a write in the callback that broadcast the
+          # turn's end; this call is served after it, so the announcement
+          # would be in the mailbox already. The render is served after the
+          # view handled it, and a push it made is forwarded before.
+          _ = :sys.get_state(server)
+          refute_received {:assistant_wrote, _}
+          _ = render(view)
+          refute_push_event(view, "assistant:refresh", %{}, 0)
         end
       end
     end
@@ -482,8 +491,10 @@ defmodule AlterneraWeb.AssistantSidebarTest do
         {:assistant_wrote, Ecto.UUID.generate()}
       )
 
+      # Served after the view handled the broadcast; a push it made then is
+      # forwarded before the render's answer.
       _ = render(view)
-      refute_push_event(view, "assistant:refresh", %{})
+      refute_push_event(view, "assistant:refresh", %{}, 0)
     end
 
     test "a page with assistant_refresh/1 refreshes itself: Search loads the search written",
@@ -518,7 +529,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
       end
 
       assigns = wrote.()
-      refute_push_event(view, "assistant:refresh", %{})
+      refute_push_event(view, "assistant:refresh", %{}, 0)
       assert saved.id in Enum.map(assigns.saved_searches, & &1.id)
       assert assigns.current_saved_search.id == saved.id
 

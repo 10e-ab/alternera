@@ -856,9 +856,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   # session does not answer within `draft_read_ms/0`: the flow (a page
   # mounting, the Workbench) draws the saved pipeline rather than wait on a
   # busy one, and asks it nothing more (`unseen_draft?/2`). 1 s; read at
-  # runtime from `:flow_draft_read_ms` so a test of a busy session can wait
-  # less.
-  defp draft_read_ms, do: Application.get_env(:alternera, :flow_draft_read_ms, 1_000)
+  # runtime from `:flow_draft_read_ms` (through `ScopedEnv`, so an async
+  # test of a busy session can wait less in its own process tree).
+  defp draft_read_ms, do: Alternera.ScopedEnv.get(:flow_draft_read_ms, 1_000)
 
   # The clients this process joined the draft as (`Session.clients_of_process/3`);
   # none when the session does not answer in time (logged).
@@ -3174,7 +3174,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   def schedule_follow(%{follow_timer: ref} = state) when is_reference(ref), do: state
 
   def schedule_follow(state) do
-    wait = Application.get_env(:alternera, :flow_follow_draft_ms, @follow_draft_ms)
+    # Through `ScopedEnv`: an async test holds the follow back in its own
+    # process tree only.
+    wait = Alternera.ScopedEnv.get(:flow_follow_draft_ms, @follow_draft_ms)
     ref = Process.send_after(self(), {:flow_follow_draft, draft_key(state)}, wait)
     %{state | follow_timer: ref}
   end

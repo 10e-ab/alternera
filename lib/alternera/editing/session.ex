@@ -401,8 +401,11 @@ defmodule Alternera.Editing.Session do
     Process.put(:"$callers", Keyword.get(opts, :callers, []))
     Enum.each(Keyword.get(opts, :pdict, []), fn {k, v} -> Process.put(k, v) end)
 
+    # Read through `ScopedEnv` (after `$callers` is set above), so an async
+    # test can hold its own sessions' timings; outside the test build it is
+    # `Application.get_env/3`.
     setting = fn name, env, default ->
-      Keyword.get_lazy(opts, name, fn -> Application.get_env(:alternera, env, default) end)
+      Keyword.get_lazy(opts, name, fn -> Alternera.ScopedEnv.get(env, default) end)
     end
 
     state = %__MODULE__{

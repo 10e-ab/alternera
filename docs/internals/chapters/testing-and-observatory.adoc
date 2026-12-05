@@ -65,7 +65,10 @@ for `:features` and `:pro`. Both are compiled in only when
 used only by a known set of modules can then run `async: true` with an
 ExUnit `group:`, which keeps the group's members from running at the same
 time as each other; the Observatory modules share `group: :observatory`
-because of the global `observatory:runs` topic.
+because of the global `observatory:runs` topic. `ObservatoryLive`
+subscribes to the topic `ScopedEnv` names `:observatory_runs_topic`
+(`observatory:runs` when unset), so a test that delivers the run messages
+to the page itself mounts it on a topic of its own and needs no group.
 
 `$callers` reaches a process only when whatever started it passes the chain
 on, and the proxy's upstream processes are started by supervisors or a bare
@@ -82,7 +85,14 @@ write that a fire-and-forget task makes after its test has ended finds no
 connection and is logged as lost, where shared mode silently put it into
 whichever test ran next. And a `:telemetry` handler receives every test's
 events, so an async test filters with `TelemetryHelpers`' `only:` option.
-Tests that stop every holder in `H2HolderRegistry` stay serial.
+Tests that stop every holder in `H2HolderRegistry` stay serial; a module
+whose tenants are its own stops only the holders that list its test in
+their `$callers` (`ScopedEnv.callers_of/1`), as `H2HolderCodecTest` does.
+The pool defaults (`:outbound` and `:inbound`, which
+`Settings.Defaults.pool_defaults/0` reads) and the configured SSRF
+allowlist (`SsrfAllowlist.configured/0`) are read through `ScopedEnv`, so
+such a test can shorten a read timeout or empty the allowlist for its own
+tree.
 
 What is left of the serial phase is split by `mix test.parallel`
 (`scripts/run_parallel_tests.sh`), which runs the suite as four BEAMs with

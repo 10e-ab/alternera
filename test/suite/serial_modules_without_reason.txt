@@ -79,7 +79,6 @@
        test/alternera/proxy/streaming/h2_holder_codec_protocol_error_test.exs:Alternera.Proxy.Streaming.H2HolderCodecProtocolErrorTest
        test/alternera/proxy/streaming/h2_holder_codec_pipeline_rewrite_mock_test.exs:Alternera.Proxy.Streaming.H2HolderCodecPipelineRewriteMockTest
        test/alternera/proxy/streaming/h2_holder_codec_termination_test.exs:Alternera.Proxy.Streaming.H2HolderCodecTerminationTest
-       test/alternera/proxy/streaming/h2_holder_codec_test.exs:Alternera.Proxy.Streaming.H2HolderCodecTest
        test/alternera/proxy/streaming/h2_request_body_assertion_test.exs:Alternera.Proxy.Streaming.H2RequestBodyAssertionTest
        test/alternera/proxy/streaming/recorder_integration_test.exs:Alternera.Proxy.Streaming.RecorderIntegrationTest
        test/alternera/proxy/streaming/recording_response_decompression_test.exs:Alternera.Proxy.Streaming.RecordingResponseDecompressionTest
@@ -87,7 +86,6 @@
        test/alternera/proxy/websocket_recorder_untracked_session_test.exs:Alternera.Proxy.WebSocketRecorderUntrackedSessionTest
        test/alternera/reverse_proxy/reverse_proxy_telemetry_test.exs:Alternera.ReverseProxy.ReverseProxyTelemetryTest
        test/alternera/pipelines/engine_skips_pipeline_fetch_test.exs:Alternera.Pipelines.EngineSkipsPipelineFetchTest
-       test/alternera/seeds_test.exs:Alternera.SeedsTest
        test/alternera/ssl/tenant_ca_key_migration_test.exs:Alternera.SSL.TenantCaKeyMigrationTest
        test/alternera/stream_buffer_freshness_test.exs:Alternera.StreamBufferFreshnessTest
        test/alternera/telemetry/performance_metrics_termination_test.exs:Alternera.Telemetry.PerformanceMetricsTerminationTest

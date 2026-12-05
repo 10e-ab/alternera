@@ -76,8 +76,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
   alias AlterneraWeb.PipelinesLive.RenameWizard
 
   # How long a call to the draft's session waits: 5 s, read at runtime from
-  # `:flow_draft_call_ms` so a test of a busy session can wait less.
-  defp call_ms, do: Application.get_env(:alternera, :flow_draft_call_ms, 5_000)
+  # `:flow_draft_call_ms` (through `ScopedEnv`, so an async test of a busy
+  # session can wait less in its own process tree).
+  defp call_ms, do: Alternera.ScopedEnv.get(:flow_draft_call_ms, 5_000)
 
   @doc "Whether the flow offers Edit: a pipeline the user may write, as it is now."
   @spec can_edit?(FlowState.t()) :: boolean()

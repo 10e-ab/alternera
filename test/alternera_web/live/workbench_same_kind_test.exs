@@ -477,11 +477,15 @@ defmodule AlterneraWeb.WorkbenchSameKindTest do
       view |> form("#p1-pipeline-editor-form") |> render_submit()
       settle(view, ctx.tenant, [ctx.one, ctx.two])
 
-      assert has_element?(
-               view,
-               "#workbench-tabs-1 [data-workbench-tab='#{ctx.two}']",
-               "Two renamed"
-             )
+      # The retitle reaches the page as a message after the save; under a
+      # loaded async phase it can land after `settle/3`, so wait for it.
+      assert_eventually(fn ->
+        assert has_element?(
+                 view,
+                 "#workbench-tabs-1 [data-workbench-tab='#{ctx.two}']",
+                 "Two renamed"
+               )
+      end)
 
       refute has_element?(
                view,

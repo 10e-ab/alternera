@@ -260,8 +260,12 @@ defmodule Alternera.Pipelines.Triggers.Settler do
   defp asked(%{asks: asks}),
     do: Enum.reduce(asks, 0, fn {verdicts, _from}, n -> n + length(verdicts) end)
 
-  defp arm_gather(%{gather: nil} = state),
-    do: %{state | gather: Process.send_after(self(), :gather, @gather_ms)}
+  # The app env `:trigger_settle_gather_ms` replaces `@gather_ms`; only a
+  # test sets it, so that each settle need not wait out the gathering.
+  defp arm_gather(%{gather: nil} = state) do
+    gather_ms = Application.get_env(:alternera, :trigger_settle_gather_ms, @gather_ms)
+    %{state | gather: Process.send_after(self(), :gather, gather_ms)}
+  end
 
   defp arm_gather(state), do: state
 

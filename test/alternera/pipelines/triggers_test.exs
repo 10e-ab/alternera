@@ -309,19 +309,21 @@ defmodule Alternera.Pipelines.TriggersTest do
       trigger =
         trigger!(
           ctx,
-          callee(ctx, [busy_step(300), return_step("${var.busy}")], %{deadline_ms: 50})
+          callee(ctx, [busy_step(150), return_step("${var.busy}")], %{deadline_ms: 50})
         )
 
       assert %{outcome: :done, error: nil} = Run.run(trigger)
     end
 
+    # A save takes no timeout under a second; the run reads the trigger it
+    # is given, so a shorter one is set on the struct to spare the wait.
     test "fails when it outlasts the trigger's timeout", ctx do
       trigger =
-        trigger!(ctx, callee(ctx, [busy_step(1_300), return_step("${var.busy}")]), %{
+        trigger!(ctx, callee(ctx, [busy_step(600), return_step("${var.busy}")]), %{
           timeout_ms: 1_000
         })
 
-      assert %{outcome: :failed, error: error} = Run.run(trigger)
+      assert %{outcome: :failed, error: error} = Run.run(%{trigger | timeout_ms: 150})
       assert error =~ "deadline"
     end
 
@@ -599,6 +601,11 @@ defmodule Alternera.Pipelines.TriggersTest do
     end
 
     test "keeps a continuous consumer running and writes what it did", ctx do
+      # No floor under the empty runs (the next test is the floor's): two
+      # of them come `idle_delay_ms` apart, not a second.
+      Application.put_env(:alternera, :trigger_empty_run_floor_ms, 0)
+      on_exit(fn -> Application.delete_env(:alternera, :trigger_empty_run_floor_ms) end)
+
       trigger =
         trigger!(ctx, callee(ctx, [return_step("")]), %{
           mode: :continuous,
@@ -607,7 +614,7 @@ defmodule Alternera.Pipelines.TriggersTest do
         })
 
       {:ok, pid} = Runner.start_link({trigger, 1})
-      wait_until(fn -> counted(trigger, pid, :empty) >= 2 end, 500)
+      wait_until(fn -> counted(trigger, pid, :empty) >= 2 end, 2_000)
       Runner.stop(pid)
 
       ref = Process.monitor(pid)
@@ -641,7 +648,7 @@ defmodule Alternera.Pipelines.TriggersTest do
 
       started_at = System.monotonic_time(:millisecond)
       {:ok, pid} = Runner.start_link({trigger, 1})
-      wait_until(fn -> counted(trigger, pid, :empty) >= 2 end, 500)
+      wait_until(fn -> counted(trigger, pid, :empty) >= 2 end, 2_000)
       elapsed = System.monotonic_time(:millisecond) - started_at
       Runner.stop(pid)
 
@@ -682,8 +689,13 @@ defmodule Alternera.Pipelines.TriggersTest do
           record_runs: false
         })
 
+      # A save takes no interval under a second; the runner runs the trigger
+      # it is given, and at 100 ms the ticks fall inside the backoff, so a
+      # run also waits a block out.
+      trigger = %{trigger | interval_ms: 100}
+
       {:ok, pid} = Runner.start_link({trigger, 1})
-      wait_until(fn -> counted(trigger, pid, :failed) >= 3 end, 500)
+      wait_until(fn -> counted(trigger, pid, :failed) >= 3 end, 2_000)
       Runner.stop(pid)
 
       ref = Process.monitor(pid)
@@ -705,7 +717,7 @@ defmodule Alternera.Pipelines.TriggersTest do
 
       # A new runner counts on from the stored failures.
       {:ok, again} = Runner.start_link({trigger, 1})
-      wait_until(fn -> counted(trigger, again, :failed) > state.failed end, 500)
+      wait_until(fn -> counted(trigger, again, :failed) > state.failed end, 2_000)
       Runner.stop(again)
       ref = Process.monitor(again)
       assert_receive {:DOWN, ^ref, :process, ^again, :normal}, 10_000
@@ -733,11 +745,21 @@ defmodule Alternera.Pipelines.TriggersTest do
       {:ok, pid} = Runner.start_link({trigger, 1})
       wait_until(fn -> counted(trigger, pid, :started) == 1 end)
 
+      %{tick: tick} = :sys.get_state(pid)
+
       for n <- 1..3 do
         Runner.update(pid, %{trigger | name: "renamed-#{n}"}, 1)
       end
 
-      Process.sleep(500)
+      # The updates are handled (`:sys.get_state/1` comes after the casts),
+      # and the tick armed by the first run still stands, its minute ahead:
+      # an update that re-armed the trigger replaces it with one due at
+      # once. No run started meanwhile.
+      state = :sys.get_state(pid)
+      assert state.tick == tick
+      assert Process.read_timer(tick) > 50_000
+      assert counted(trigger, pid, :started) == 1
+
       ref = Process.monitor(pid)
       Runner.stop(pid)
       assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 10_000
@@ -914,11 +936,11 @@ defmodule Alternera.Pipelines.TriggersTest do
     written + Map.fetch!(:sys.get_state(pid).pending, key)
   end
 
-  defp wait_until(check, attempts \\ 200) do
+  defp wait_until(check, attempts \\ 800) do
     cond do
       check.() -> :ok
       attempts == 0 -> flunk("the runner never got there")
-      true -> Process.sleep(20) && wait_until(check, attempts - 1)
+      true -> Process.sleep(5) && wait_until(check, attempts - 1)
     end
   end
 

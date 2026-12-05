@@ -7,12 +7,16 @@ defmodule AlterneraWeb.PipelinesLive.FlowNewTest do
   draft (`FlowParallel`), and Create from the editor's footer lands the same
   way, in the same layout. `?from_exchange=` (the page) and
   `pipeline-flow:new?from_exchange=` (the tab) seed it from a recorded
-  exchange.
+  exchange. Create under release control is in `FlowNewReleaseControlTest`
+  (serial: the LiveView reads release control from the shared cache).
 
-  async: false — an editing session runs, registered by its draft's key.
+  Each test's draft session is keyed by its own tenant, and it carries its
+  opener's `$callers` (sandbox connection, gate override, settings-cache
+  instance), so the application's supervisor and registry are shared
+  without one test seeing another's.
   """
 
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
   import ExUnit.CaptureLog
   import Phoenix.LiveViewTest
   import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
@@ -21,7 +25,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowNewTest do
 
   alias Alternera.MaskingFixtures
   alias Alternera.Pipelines.Pipeline
-  alias Alternera.Pipelines.Releases
   alias AlterneraWeb.PipelinesLive.FlowComponents
   alias AlterneraWeb.PipelinesLive.FlowEditing
   alias AlterneraWeb.PipelinesLive.FlowState
@@ -157,26 +160,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowNewTest do
     [id, "flow"] = String.split(rest, "/")
     created = Ash.get!(Pipeline, id, tenant: tenant.id, authorize?: false)
     assert {created.enabled, created.implementation} == {false, []}
-  end
-
-  test "Create says a pipeline under release control is not live yet",
-       %{conn: conn, tenant: tenant, admin: admin} do
-    {:ok, _tenant} = Releases.turn_on(tenant, admin)
-
-    {:ok, view, _html} = live(conn, ~p"/pipelines/new/flow")
-    render_hook(view, "select_node", %{"path" => "pipeline"})
-    set_meta(view, "name", "Not live yet")
-    render_hook(view, "select_node", %{"path" => "match"})
-
-    view
-    |> element("#pipeline-flow-match-host")
-    |> render_change(%{"host_pattern" => "not-live.example.com"})
-
-    add_upstream(view)
-    view |> element("#pipeline-flow-edit-save") |> render_click()
-
-    assert {_path, %{"info" => "Pipeline created. It is not live until it is released."}} =
-             assert_redirect(view)
   end
 
   test "a path condition offers its path as the path label, as in the editor",

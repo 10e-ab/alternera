@@ -10,9 +10,11 @@ defmodule AlterneraWeb.PipelinesLive.TestReviewTest do
   each other.
   """
 
-  # async: false — review sessions live in the application-wide registry,
-  # and the licence override reaches them through `$callers`.
-  use AlterneraWeb.ConnCase, async: false
+  # Review sessions live in the application-wide registry, but each is
+  # keyed by its own test's tenant, and the licence override reaches them
+  # through `$callers`, so tests share the registry without seeing each
+  # other's.
+  use AlterneraWeb.ConnCase, async: true
 
   # 10 s timed out on a busy CI runner.
   @async_ms 30_000

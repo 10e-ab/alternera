@@ -81,7 +81,9 @@ defmodule Alternera.Pipelines.RunnerBodyBudgetTest do
     def describe(_settings), do: "budget response probe"
   end
 
-  @large :binary.copy("x", 1_000_000)
+  # A function, not a module attribute: an attribute's megabyte would be
+  # compiled into every test that names it, seconds of load time.
+  defp large, do: :binary.copy("x", 1_000_000)
   @factor BodyClaim.default_factor()
 
   setup do
@@ -127,15 +129,17 @@ defmodule Alternera.Pipelines.RunnerBodyBudgetTest do
 
   # A step's claim waits the claim wait (10 s by default) or half the
   # step's time, whichever is less: five seconds here. A test of a claim
-  # that is refused after its wait needs only some wait, so it sets one
-  # second; the wait it asserts is read through the same setting.
+  # that is refused after its wait needs only some wait, so it sets 200 ms;
+  # the wait it asserts is read through the same setting.
+  @short_claim_wait_ms 200
+
   defp short_claim_wait do
     before = Application.get_env(:alternera, :proxy, [])
 
     Application.put_env(
       :alternera,
       :proxy,
-      Keyword.put(before, :held_memory_claim_wait_ms, 1_000)
+      Keyword.put(before, :held_memory_claim_wait_ms, @short_claim_wait_ms)
     )
 
     on_exit(fn -> Application.put_env(:alternera, :proxy, before) end)
@@ -158,13 +162,13 @@ defmodule Alternera.Pipelines.RunnerBodyBudgetTest do
   test "a step claims its factor times the bytes it reads while it runs, and gives them back",
        %{dir: dir} do
     base = held_bytes()
-    body = file_body(dir, @large)
+    body = file_body(dir, large())
 
     result = Runner.run_body([pipeline(%{on_receive: [probe()]})], :request_body, body)
 
-    assert result.body == {:inline, @large <> "!"}
+    assert result.body == {:inline, large() <> "!"}
     assert_received {:ran, held}
-    assert held >= base + @factor * byte_size(@large)
+    assert held >= base + @factor * byte_size(large())
     assert_held_back_to(base)
   end
 
@@ -172,22 +176,26 @@ defmodule Alternera.Pipelines.RunnerBodyBudgetTest do
     base = held_bytes()
 
     result =
-      Runner.run_body([pipeline(%{on_receive: [probe()]})], :request_body, {:inline, @large})
+      Runner.run_body([pipeline(%{on_receive: [probe()]})], :request_body, {:inline, large()})
 
-    assert result.body == {:inline, @large <> "!"}
+    assert result.body == {:inline, large() <> "!"}
     assert_received {:ran, held}
-    assert held >= base + @factor * byte_size(@large)
+    assert held >= base + @factor * byte_size(large())
   end
 
   test "a step on a held body records the most memory its process reached and its limit",
        %{dir: dir} do
     result =
-      Runner.run_body([pipeline(%{on_receive: [probe()]})], :request_body, file_body(dir, @large))
+      Runner.run_body(
+        [pipeline(%{on_receive: [probe()]})],
+        :request_body,
+        file_body(dir, large())
+      )
 
     assert [[outcome]] = result.outcomes
     # The body read, and the step's copy of it with "!".
-    assert outcome.memory_peak_bytes >= 2 * byte_size(@large)
-    assert outcome.memory_limit_bytes == StepHeap.max_words(byte_size(@large)) * 8
+    assert outcome.memory_peak_bytes >= 2 * byte_size(large())
+    assert outcome.memory_limit_bytes == StepHeap.max_words(byte_size(large())) * 8
     assert outcome.memory_peak_bytes < outcome.memory_limit_bytes
   end
 
@@ -244,11 +252,11 @@ defmodule Alternera.Pipelines.RunnerBodyBudgetTest do
     step = Map.put(probe(), :memory_factor, 3)
 
     result =
-      Runner.run_body([pipeline(%{on_receive: [step]})], :request_body, file_body(dir, @large))
+      Runner.run_body([pipeline(%{on_receive: [step]})], :request_body, file_body(dir, large()))
 
     assert [[outcome]] = result.outcomes
     assert outcome.memory_factor == 3
-    assert outcome.memory_claim_bytes == 3 * byte_size(@large)
+    assert outcome.memory_claim_bytes == 3 * byte_size(large())
     # It did not wait for the memory.
     refute Map.has_key?(outcome, :memory_claim_wait_ms)
   end
@@ -265,11 +273,11 @@ defmodule Alternera.Pipelines.RunnerBodyBudgetTest do
     base = held_bytes()
     step = Map.put(probe(), :memory_factor, 2)
 
-    Runner.run_body([pipeline(%{on_receive: [step]})], :request_body, file_body(dir, @large))
+    Runner.run_body([pipeline(%{on_receive: [step]})], :request_body, file_body(dir, large()))
 
     assert_received {:ran, held}
-    assert held >= base + 2 * byte_size(@large)
-    assert held < base + @factor * byte_size(@large)
+    assert held >= base + 2 * byte_size(large())
+    assert held < base + @factor * byte_size(large())
   end
 
   test "a small body claims its factor times its bytes with no floor, one within the inline threshold nothing",
@@ -296,7 +304,7 @@ defmodule Alternera.Pipelines.RunnerBodyBudgetTest do
     HeldBytesBudget.set_limit(held_bytes() + 25 * 1_048_576)
     {:ok, taken} = HeldBytesBudget.claim(20 * 1_048_576)
     on_exit(fn -> HeldBytesBudget.release(taken) end)
-    body = file_body(dir, @large)
+    body = file_body(dir, large())
 
     started = System.monotonic_time(:millisecond)
     result = Runner.run_body([pipeline(%{on_receive: [probe()]})], :request_body, body)
@@ -308,7 +316,7 @@ defmodule Alternera.Pipelines.RunnerBodyBudgetTest do
     assert result.error.retry_after_ms == max(HeldBytesBudget.claim_wait_ms(), 2_000)
     assert result.error.message =~ "held-bytes budget could not take"
     assert result.body == body
-    assert waited >= 900
+    assert waited >= @short_claim_wait_ms - 20
     refute_received {:ran, _held}
     # Refused, it reserved nothing.
     refute Enum.any?(List.flatten(result.outcomes), &Map.has_key?(&1, :memory_factor))
@@ -325,7 +333,7 @@ defmodule Alternera.Pipelines.RunnerBodyBudgetTest do
       Runner.run_body(
         [pipeline(%{on_send: [response_probe(false)]})],
         :response_body,
-        file_body(dir, @large),
+        file_body(dir, large()),
         nil,
         Runner.exchange(%{headers: %{}})
       )
@@ -351,21 +359,40 @@ defmodule Alternera.Pipelines.RunnerBodyBudgetTest do
       end)
 
     assert_receive :taken
-    Process.send_after(holder, :release, 200)
+
+    # The holder lets go 50 ms after the step's claim is seen in line, so
+    # the step has waited whatever the machine's speed.
+    spawn(fn ->
+      await_waiting()
+      Process.send_after(holder, :release, 50)
+    end)
 
     result =
-      Runner.run_body([pipeline(%{on_receive: [probe()]})], :request_body, file_body(dir, @large))
+      Runner.run_body(
+        [pipeline(%{on_receive: [probe()]})],
+        :request_body,
+        file_body(dir, large())
+      )
 
     assert result.status == :cont
     assert_received {:ran, _held}
     # How long it waited in line for the memory is on its outcome.
     assert [[%{memory_claim_wait_ms: waited}]] = result.outcomes
-    assert waited >= 150
+    assert waited >= 40
+  end
+
+  defp await_waiting do
+    if HeldBytesBudget.stats().waiting >= 1 do
+      :ok
+    else
+      Process.sleep(1)
+      await_waiting()
+    end
   end
 
   test "a claim larger than the whole budget fails at once as the body's size", %{dir: dir} do
     HeldBytesBudget.set_limit(5 * 1_048_576)
-    body = file_body(dir, @large)
+    body = file_body(dir, large())
 
     started = System.monotonic_time(:millisecond)
     result = Runner.run_body([pipeline(%{on_receive: [probe()]})], :request_body, body)
@@ -416,7 +443,7 @@ defmodule Alternera.Pipelines.RunnerBodyBudgetTest do
 
     test "a step that does not read the request body claims only its own", %{dir: dir} do
       base = held_bytes()
-      request_body = file_body(dir, @large)
+      request_body = file_body(dir, large())
       response_body = file_body(dir, :binary.copy("y", 1_200_000))
 
       result = response_run(response_probe(false), request_body, response_body)
@@ -424,20 +451,20 @@ defmodule Alternera.Pipelines.RunnerBodyBudgetTest do
       assert result.status == :cont
       assert_received {:ran, held, 1_200_000, nil}
       assert held >= base + @factor * 1_200_000
-      assert held < base + @factor * (1_200_000 + byte_size(@large))
+      assert held < base + @factor * (1_200_000 + byte_size(large()))
       assert_held_back_to(base)
     end
 
     test "a step that reads the request body is handed it and claims both", %{dir: dir} do
       base = held_bytes()
-      request_body = file_body(dir, @large)
+      request_body = file_body(dir, large())
       response_body = file_body(dir, :binary.copy("y", 1_200_000))
 
       result = response_run(response_probe(true), request_body, response_body)
 
       assert result.status == :cont
       assert_received {:ran, held, 1_200_000, 1_000_000}
-      assert held >= base + @factor * (1_200_000 + byte_size(@large))
+      assert held >= base + @factor * (1_200_000 + byte_size(large()))
       assert_held_back_to(base)
     end
 
@@ -445,7 +472,7 @@ defmodule Alternera.Pipelines.RunnerBodyBudgetTest do
          %{dir: dir} do
       # 12 MB for the response body alone, 22 MB with the request's.
       HeldBytesBudget.set_limit(15_000_000)
-      request_body = file_body(dir, @large)
+      request_body = file_body(dir, large())
       response_body = file_body(dir, :binary.copy("y", 1_200_000))
 
       assert response_run(response_probe(false), request_body, response_body).status == :cont

@@ -260,9 +260,11 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
     # in-memory queue waits a second: both shorter here, so a test waits on
     # the write or the poll it needs, not on the production pace (a stop
     # also waits out the poll in flight). A test that needs a poll to stay
-    # in flight asks for `@long_poll`.
-    @flush_every_ms 100
-    @short_poll %{"max_wait_ms" => 50}
+    # in flight asks for `@long_poll`. The settler gathers a settle with
+    # others for 50 ms: not here, so a run that settles does not wait for
+    # it (`settles the messages whose runs end together` gathers again).
+    @flush_every_ms 25
+    @short_poll %{"max_wait_ms" => 20}
     @long_poll %{"max_wait_ms" => 500}
 
     setup ctx do
@@ -270,9 +272,12 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
       previous_flush = Application.get_env(:alternera, :trigger_state_flush_every_ms)
       Application.put_env(:alternera, :forward_call, HeldCall)
       Application.put_env(:alternera, :trigger_state_flush_every_ms, @flush_every_ms)
+      Application.put_env(:alternera, :trigger_settle_gather_ms, 0)
       Process.register(self(), :consume_test)
 
       on_exit(fn ->
+        Application.delete_env(:alternera, :trigger_settle_gather_ms)
+
         if previous_flush,
           do: Application.put_env(:alternera, :trigger_state_flush_every_ms, previous_flush),
           else: Application.delete_env(:alternera, :trigger_state_flush_every_ms)
@@ -322,6 +327,20 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
 
     defp runner_state(pid), do: :sys.get_state(pid)
 
+    # No run starts but the `running` ones the test already saw: a run only
+    # starts from a message the runner holds, so with `running` in flight,
+    # `queued` waiting on a slot and no poll in flight, nothing more can
+    # start until a run ends (or a timer the caller checks fires). Proved on
+    # the runner's state, not by waiting for a run that does not come.
+    defp only_running(pid, running, queued \\ 0) do
+      state = runner_state(pid)
+      assert map_size(state.messages) == running
+      assert :queue.len(state.queued) == queued
+      assert state.poll == nil
+      refute_received {:run, _id, _pid}
+      state
+    end
+
     defp stored(trigger_id),
       do:
         Ash.get!(
@@ -369,7 +388,8 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
 
       assert_receive {:run, first, run_a}, 5_000
       assert_receive {:run, second, run_b}, 5_000
-      refute_receive {:run, _id, _pid}, 300
+      # Both slots full: no poll for the third.
+      only_running(pid, 2)
 
       answer(run_a, 200)
       assert_receive {:run, third, run_c}, 5_000
@@ -435,7 +455,10 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
         ExUnit.CaptureLog.capture_log(fn ->
           for n <- 1..3, do: MemorySource.push(ctx.queue, ~s({"n": #{n}}))
           wait_until(fn -> length(MemorySource.settled(ctx.queue)) == 3 end)
-          refute_receive {:run, _id, _pid}, 100
+          # A forward call tells the test before it waits for an answer
+          # that never comes, so a message whose call was made would not
+          # be settled.
+          refute_received {:run, _id, _pid}
           stop(pid)
         end)
 
@@ -446,7 +469,8 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
     test "an idle queue is polled and runs nothing", ctx do
       {trigger, pid} = start(ctx, %{idle_delay_ms: 0})
       wait_until(fn -> runner_state(pid).pending.polls >= 1 or stored_polls(trigger.id) >= 1 end)
-      refute_receive {:run, _id, _pid}, 300
+      assert runner_state(pid).messages == %{}
+      refute_received {:run, _id, _pid}
       stop(pid)
 
       state = stored(trigger.id)
@@ -495,8 +519,10 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
       assert_receive {:run, second, run}, 5_000
       answer(run, 500)
       # Two in a row: paused, and the tenant is told. Unpaused, the third
-      # would run at once.
-      refute_receive {:run, _id, _pid}, 300
+      # would run at once; paused, the next poll waits out the minute.
+      wait_until(fn -> match?({_timer, _token, :block}, runner_state(pid).poll_timer) end)
+      %{poll_timer: {timer, _token, :block}} = only_running(pid, 0)
+      assert Process.read_timer(timer) > 50_000
       assert SystemNotifications.fetch_active(reference(trigger), tenant_id: ctx.tenant.id)
       assert first in ids and second in ids
       stop(pid)
@@ -648,8 +674,14 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
 
       id = MemorySource.push(ctx.queue, "x")
 
+      # Due back a tenth of a second after the retry, not a second.
       {trigger, pid} =
-        start(ctx, %{notify_after_failures: 1, max_parallel: 1, idle_delay_ms: 0})
+        start(ctx, %{
+          notify_after_failures: 1,
+          max_parallel: 1,
+          idle_delay_ms: 0,
+          retry_base_ms: 100
+        })
 
       assert_receive {:run, ^id, run}, 5_000
       answer(run, 500)
@@ -751,7 +783,9 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
       Runner.stop(pid)
       late = MemorySource.push(ctx.queue, "late")
       wait_until(fn -> {late, {:retry, 0}} in MemorySource.settled(ctx.queue) end)
-      refute_receive {:run, ^late, _pid}, 200
+      # Given back, not started: the first message's run is the only one.
+      assert [%{id: ^id}] = Map.values(runner_state(pid).messages)
+      refute_received {:run, ^late, _pid}
 
       answer(run, 200)
       assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 10_000
@@ -840,12 +874,11 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
       # One poll brought all three; two wait on this node, held by the queue.
       wait_until(fn -> :queue.len(runner_state(pid).queued) == 2 end)
       assert MemorySource.pending(ctx.queue) |> length() == 3
-      refute_receive {:run, _id, _pid}, 300
-      assert runner_state(pid).poll == nil
+      only_running(pid, 1, 2)
 
       answer(run_a, 200)
       assert_receive {:run, second, run_b}, 5_000
-      refute_receive {:run, _id, _pid}, 200
+      only_running(pid, 1, 1)
       answer(run_b, 200)
       assert_receive {:run, third, run_c}, 5_000
       answer(run_c, 200)
@@ -891,7 +924,7 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
       {trigger, pid} = start(ctx, %{max_parallel: 1, batch_size: 2, idle_delay_ms: 60_000})
 
       assert_receive {:run, ^first, run_a}, 5_000
-      Process.sleep(300)
+      Process.sleep(100)
       answer(run_a, 200)
       assert_receive {:run, ^second, run_b}, 5_000
 
@@ -899,11 +932,12 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
       answer(run_b, 200)
       wait_until(fn -> runner_state(pid).message_failures_in_row == 1 end)
 
-      # It waited 300 ms in the queue: due back that much before a whole
-      # hold from now.
+      # It waited at least 100 ms in the queue: due back that much before a
+      # whole hold from now (counted from its settle, it would be due a few
+      # ms before).
       due = runner_state(pid).retries_due_at
       whole = System.monotonic_time(:millisecond) + Consumer.hold_ms(trigger)
-      assert due <= whole - 250
+      assert due <= whole - 100
       stop(pid)
     end
 
@@ -934,8 +968,7 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
           {id, run}
         end
 
-      refute_receive {:run, _id, _pid}, 300
-      assert :queue.is_empty(runner_state(pid).queued)
+      only_running(pid, 4)
       # The fifth is still in the source, not held here.
       assert ids -- Enum.map(runs, &elem(&1, 0)) == [List.last(ids)]
 
@@ -962,16 +995,17 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
         })
 
       assert_receive {:run, ^first, run_a}, 5_000
-      Process.sleep(300)
+      Process.sleep(100)
       answer(run_a, 200)
       assert_receive {:run, ^second, run_b}, 5_000
       answer(run_b, 503)
 
-      # What is left of the 40 000 ms hold after a wait of at least 300 ms
-      # in the local queue and the 5 000 ms slack: never more than 34 700 ms.
+      # What is left of the 40 000 ms hold after a wait of at least 100 ms
+      # in the local queue and the 5 000 ms slack: never more than 34 900 ms
+      # (35 000 ms less the run's few ms, had the wait not counted).
       wait_until(fn -> length(MemorySource.settled(ctx.queue)) == 2 end)
       assert [{^first, :ack}, {^second, {:retry, delay}}] = MemorySource.settled(ctx.queue)
-      assert delay <= 34_700
+      assert delay <= 34_900
       stop(pid)
     end
 
@@ -992,8 +1026,7 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
           {third, {:retry, 0}} in MemorySource.settled(ctx.queue)
       end)
 
-      assert :queue.is_empty(runner_state(pid).queued)
-      refute_receive {:run, _id, _pid}, 200
+      only_running(pid, 1)
 
       answer(run, 200)
       assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 10_000
@@ -1091,6 +1124,8 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
     end
 
     test "settles the messages whose runs end together in one call", ctx do
+      # The production gathering, which this test is about.
+      Application.delete_env(:alternera, :trigger_settle_gather_ms)
       ids = for n <- 1..4, do: MemorySource.push(ctx.queue, "#{n}")
       {_trigger, pid} = start(ctx, %{max_parallel: 4})
 
@@ -1140,8 +1175,11 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
       # Once settled it is extended no more.
       answer(run, 200)
       wait_until(fn -> {id, :ack} in MemorySource.settled(ctx.queue) end)
-      send(runner_state(pid).settler, :beat)
-      Process.sleep(200)
+      settler = runner_state(pid).settler
+      send(settler, :beat)
+      # The beat is handled, holds nothing and starts no extend.
+      assert %{holds: holds, extending: extending} = :sys.get_state(settler)
+      assert holds == %{} and extending == %{}
       stop(pid)
 
       assert Enum.count(MemorySource.calls(ctx.queue), &match?({:extend, _n}, &1)) == 1
@@ -1278,7 +1316,8 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
 
       assert_receive {:run, _id, run_a}, 5_000
       assert_receive {:run, _id, run_b}, 5_000
-      refute_receive {:run, _id, _pid}, 300
+      # Two loops: no poll for a third while both run.
+      only_running(pid, 2)
       answer(run_a, 200)
       answer(run_b, 200)
       assert_receive {:run, _id, run}, 5_000
@@ -1346,11 +1385,11 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
 
   defp reference(trigger), do: "pipeline_trigger_failing:" <> trigger.id
 
-  defp wait_until(check, attempts \\ 250) do
+  defp wait_until(check, attempts \\ 1_000) do
     cond do
       check.() -> :ok
       attempts == 0 -> flunk("the consumer never got there")
-      true -> Process.sleep(20) && wait_until(check, attempts - 1)
+      true -> Process.sleep(5) && wait_until(check, attempts - 1)
     end
   end
 

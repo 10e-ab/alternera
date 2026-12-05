@@ -46,15 +46,18 @@ defmodule Alternera.Pipelines.TriggersConsumeTwoNodesTest do
   end
 
   test "a spread consumer on two nodes acks every message exactly once" do
-    peers = [start_peer(), start_peer()]
-    # The two boots, each a second or so, at once.
-    env = Application.get_all_env(:alternera)
+    # The two peers, each started and booted in a second or so, at once.
+    # Their settlers do not gather a settle with others for 50 ms, which
+    # would hold each run's slot that long.
+    env = Keyword.put(Application.get_all_env(:alternera), :trigger_settle_gather_ms, 0)
 
-    peers
-    |> Enum.map(
-      &Task.async(fn -> :erpc.call(&1, TriggerConsumerPeer, :boot, [node(), env], 60_000) end)
-    )
-    |> Enum.each(&(:ok = Task.await(&1, 65_000)))
+    peers =
+      [Task.async(fn -> start_peer(env) end), Task.async(fn -> start_peer(env) end)]
+      |> Enum.map(&Task.await(&1, 65_000))
+      |> Enum.map(fn {peer, node} ->
+        on_exit(fn -> stop_peer(peer) end)
+        node
+      end)
 
     queue = "two-nodes-#{System.unique_integer([:positive])}"
     {:ok, _queue} = MemorySource.start_queue(queue)
@@ -83,9 +86,15 @@ defmodule Alternera.Pipelines.TriggersConsumeTwoNodesTest do
 
         await(fn -> length(MemorySource.settled(queue)) == @messages end)
 
-        for {_peer, pid} <- runners do
-          ref = Process.monitor(pid)
-          Runner.stop(pid)
+        # Both stop at once: each waits out its poll in flight.
+        stopping =
+          for {_peer, pid} <- runners do
+            ref = Process.monitor(pid)
+            Runner.stop(pid)
+            {pid, ref}
+          end
+
+        for {pid, ref} <- stopping do
           assert_receive {:DOWN, ^ref, :process, ^pid, _reason}, 30_000
         end
 
@@ -139,8 +148,8 @@ defmodule Alternera.Pipelines.TriggersConsumeTwoNodesTest do
         mode: :source,
         source: "memory_queue",
         # An empty poll of the in-memory queue waits a second, and a
-        # runner's stop waits for the poll in flight: a fifth of that here.
-        source_settings: %{"queue" => queue, "max_wait_ms" => 200},
+        # runner's stop waits for the poll in flight: a tenth of that here.
+        source_settings: %{"queue" => queue, "max_wait_ms" => 100},
         placement: :spread,
         max_parallel: 4,
         record_runs: false
@@ -196,9 +205,11 @@ defmodule Alternera.Pipelines.TriggersConsumeTwoNodesTest do
     Repo.query!("DELETE FROM tenants WHERE id = $1", [id])
   end
 
-  defp start_peer do
+  # Started in a task, so not linked (a peer stops when the process that
+  # linked it ends): the test stops it on exit (`stop_peer/1`).
+  defp start_peer(env) do
     {:ok, peer, node} =
-      :peer.start_link(%{
+      :peer.start(%{
         name: :peer.random_name(),
         host: ~c"127.0.0.1",
         longnames: true,
@@ -206,15 +217,14 @@ defmodule Alternera.Pipelines.TriggersConsumeTwoNodesTest do
         args: Enum.flat_map(:code.get_path(), &[~c"-pa", &1])
       })
 
-    on_exit(fn ->
-      try do
-        :peer.stop(peer)
-      catch
-        :exit, _ -> :ok
-      end
-    end)
+    true = Node.connect(node)
+    :ok = :erpc.call(node, TriggerConsumerPeer, :boot, [node(), env], 60_000)
+    {peer, node}
+  end
 
-    Node.connect(node)
-    node
+  defp stop_peer(peer) do
+    :peer.stop(peer)
+  catch
+    :exit, _ -> :ok
   end
 end

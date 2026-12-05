@@ -2,7 +2,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecTest do
   # End-to-end test for the streaming H2 codec wired to the holder.
   # Real Bandit H2 upstream + a hand-rolled H2 client on a loopback
   # socket pair drives the codec.
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias Alternera.Proxy.StreamBudget
 
@@ -16,25 +16,31 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecTest do
 
   import Bitwise, only: [|||: 2]
 
-  # Drain the registry between tests.
   setup do
-    # The request path reads settings/pipelines and the dial gets recorded; own
-    # both sandbox connections so neither depends on another test's owner.
-    Alternera.TestHelpers.checkout_proxy_repos!()
+    # The request path reads settings/pipelines and the dial gets recorded.
+    # Private ownership: the module is async, and the codec (started in the
+    # test's tree), holder and bridge translator take on the test's
+    # `$callers`, so the connections reach them.
+    Alternera.TestHelpers.checkout_proxy_repos!(shared: false)
 
+    # Every tenant id is unique to its test, so no holder is shared with
+    # another test; stop the holders this test's streams opened.
+    test_pid = self()
+    on_exit(fn -> stop_own_holders(test_pid) end)
+    :ok
+  end
+
+  defp stop_own_holders(test_pid) do
     H2HolderRegistry
     |> Registry.select([{{:_, :"$1", :_}, [], [:"$1"]}])
+    |> Enum.filter(&(test_pid in Alternera.ScopedEnv.callers_of(&1)))
     |> Enum.each(fn pid ->
-      if Process.alive?(pid) do
-        try do
-          GenServer.stop(pid, :normal, 1_000)
-        catch
-          :exit, _ -> :ok
-        end
+      try do
+        GenServer.stop(pid, :normal, 1_000)
+      catch
+        :exit, _ -> :ok
       end
     end)
-
-    :ok
   end
 
   defmodule HelloPlug do
@@ -62,8 +68,8 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecTest do
       # Slow enough that the inbound stream is still open (entry in
       # `state.streams`, StreamBudget claim held) when the test fires
       # GOAWAY + RST_STREAM at the codec. The racing sends are local and
-      # sub-millisecond, so 200ms is still a ~200x margin — and every test
-      # using this plug pays the hold in full, on the serial async:false tail.
+      # sub-millisecond, so 200ms is still a ~200x margin, and every test
+      # using this plug pays the hold in full (in the async phase).
       Process.sleep(200)
 
       conn
@@ -241,12 +247,12 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecTest do
     # the first inbound frame messages would go to the test process
     # instead of the codec.
     codec_pid =
-      spawn_link(fn ->
+      Alternera.TestHelpers.spawn_link_in_tree(fn ->
         receive do
           :start ->
             result =
               H2HolderCodec.handle_connection(codec_sock,
-                tenant_id: "test-tenant",
+                tenant_id: "e2e-#{System.unique_integer([:positive])}",
                 client_ip: "127.0.0.1",
                 upstream_scheme: :http,
                 idle_timeout_ms: 10_000
@@ -374,7 +380,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecTest do
     prefix_ping = encode_frame(0x6, 0x0, 0, "peekping")
 
     codec_pid =
-      spawn_link(fn ->
+      Alternera.TestHelpers.spawn_link_in_tree(fn ->
         receive do
           :start ->
             result =
@@ -425,10 +431,10 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecTest do
     # entirely on the inbound side.
     {test_sock, codec_sock} = loopback_pair()
     parent = self()
-    tenant_id = "budget-governor-tenant"
+    tenant_id = "budget-governor-#{System.unique_integer([:positive])}"
 
     codec_pid =
-      spawn_link(fn ->
+      Alternera.TestHelpers.spawn_link_in_tree(fn ->
         receive do
           :start ->
             result =
@@ -500,7 +506,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecTest do
     parent = self()
 
     codec_pid =
-      spawn_link(fn ->
+      Alternera.TestHelpers.spawn_link_in_tree(fn ->
         receive do
           :start ->
             result =
@@ -583,12 +589,12 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecTest do
     parent = self()
 
     codec_pid =
-      spawn_link(fn ->
+      Alternera.TestHelpers.spawn_link_in_tree(fn ->
         receive do
           :start ->
             result =
               H2HolderCodec.handle_connection(codec_sock,
-                tenant_id: "reaper-tenant",
+                tenant_id: "reaper-#{System.unique_integer([:positive])}",
                 client_ip: "127.0.0.1",
                 upstream_scheme: :http,
                 # High codec-internal idle timeout so the codec's own `after`
@@ -654,7 +660,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecTest do
     parent = self()
 
     codec_pid =
-      spawn_link(fn ->
+      Alternera.TestHelpers.spawn_link_in_tree(fn ->
         receive do
           :start ->
             result =
@@ -714,20 +720,21 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecTest do
     Process.flag(:trap_exit, true)
 
     # First client establishes the holder.
-    body1 = run_one_client(upstream_port, "shared-tenant")
+    tenant_id = "shared-#{System.unique_integer([:positive])}"
+    body1 = run_one_client(upstream_port, tenant_id)
     assert body1 == "hello from upstream"
 
     # Snapshot the registry — exactly one holder for the upstream key.
     # 5-tuple key: trailing `false` is the feature-026 reverse_trusted? element
     # (false = normal/forward path).
-    key = {"shared-tenant", "127.0.0.1", upstream_port, :http, false, nil, 0}
+    key = {tenant_id, "127.0.0.1", upstream_port, :http, false, nil, 0}
     holders_after_first = Registry.lookup(H2HolderRegistry, key)
     assert length(holders_after_first) == 1
     [{holder_pid_1, _}] = holders_after_first
 
     # Second client to the same upstream: codec is brand new, but
     # acquire/5 should find the existing holder and reuse it.
-    body2 = run_one_client(upstream_port, "shared-tenant")
+    body2 = run_one_client(upstream_port, tenant_id)
     assert body2 == "hello from upstream"
 
     holders_after_second = Registry.lookup(H2HolderRegistry, key)
@@ -777,7 +784,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecTest do
     parent = self()
 
     codec_pid =
-      spawn_link(fn ->
+      Alternera.TestHelpers.spawn_link_in_tree(fn ->
         receive do
           :start ->
             result =
@@ -838,7 +845,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecTest do
     parent = self()
 
     codec_pid =
-      spawn_link(fn ->
+      Alternera.TestHelpers.spawn_link_in_tree(fn ->
         receive do
           :start ->
             result =
@@ -883,17 +890,13 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecTest do
     assert_receive {:codec_done, {:ok, _summary}}, 3_000
   end
 
-  # Pin the app-env bridge tri-state for one test, restoring afterwards.
-  # The tenant ids used are random/unknown, so `SettingsCache.get_settings/1`
-  # returns `%{}` and the codec falls back to this app-env value.
-  # Pin one key of an app-env keyword section for one test, restoring after.
-  # `Defaults.pool_defaults/0` reads `:outbound`/`:inbound` on every call, so
-  # this reaches the translator's `read_timeout_ms` and the rate floor without
-  # a tenant row.
+  # Pin one key of an app-env keyword section for this test's process tree
+  # (`ScopedEnv`). `Defaults.pool_defaults/0` reads `:outbound`/`:inbound`
+  # through it, so this reaches the translator's `read_timeout_ms` and the
+  # rate floor without a tenant row.
   defp pin_env(section, key, value) do
-    prev = Application.get_env(:alternera, section, [])
-    Application.put_env(:alternera, section, Keyword.put(prev, key, value))
-    on_exit(fn -> Application.put_env(:alternera, section, prev) end)
+    current = Alternera.ScopedEnv.get(section, [])
+    Alternera.ScopedEnv.put_test_override(section, Keyword.put(current, key, value))
   end
 
   # `drain_body/4` drops the peer state; this keeps it so the frame AFTER the
@@ -920,16 +923,11 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecTest do
     end
   end
 
+  # Pin the app-env bridge tri-state for this test's process tree. The tenant
+  # ids used are random/unknown, so `SettingsCache.get_settings/1` returns
+  # `%{}` and the codec falls back to this value (read through `ScopedEnv`).
   defp put_bridge_setting(value) do
-    prev = Application.fetch_env(:alternera, :streaming_bridge_h2_to_h1)
-    Application.put_env(:alternera, :streaming_bridge_h2_to_h1, value)
-
-    on_exit(fn ->
-      case prev do
-        {:ok, v} -> Application.put_env(:alternera, :streaming_bridge_h2_to_h1, v)
-        :error -> Application.delete_env(:alternera, :streaming_bridge_h2_to_h1)
-      end
-    end)
+    Alternera.ScopedEnv.put_test_override(:streaming_bridge_h2_to_h1, value)
   end
 
   defp start_codec(upstream_scheme, tenant_id, extra_opts \\ []) do
@@ -937,7 +935,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecTest do
     parent = self()
 
     codec_pid =
-      spawn_link(fn ->
+      Alternera.TestHelpers.spawn_link_in_tree(fn ->
         receive do
           :start ->
             result =
@@ -2031,15 +2029,31 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecTest do
       ])
 
     :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x4, 1, hb))
-    {{:rst_stream, 1, 1}, _ps} = recv_content_frame(test_sock, ps)
+    {{:rst_stream, 1, 1}, ps} = recv_content_frame(test_sock, ps)
 
     # Body bytes the peer already had in flight. These must draw NOTHING —
     # not a second RST, not a GOAWAY.
+    # A PING after them: the codec handles frames in order, so anything it
+    # answered the DATA with is on the wire before the PING's ACK.
     :ok = :gen_tcp.send(test_sock, encode_frame(0x0, 0x1, 1, "in-flight"))
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x6, 0x0, 0, "sentinel"))
 
-    assert {:error, :timeout} = :gen_tcp.recv(test_sock, 0, 400),
-           "a frame on a stream we reset must be ignored, not answered"
+    answers = frames_before_ping_ack(test_sock, ps, "sentinel", [])
+
+    assert answers == [],
+           "a frame on a stream we reset must be ignored, not answered: #{inspect(answers)}"
 
     :gen_tcp.close(test_sock)
+  end
+
+  # The frames the codec sends before its ACK of the PING `payload`, leaving
+  # out the SETTINGS and WINDOW_UPDATE frames it may send at any time.
+  defp frames_before_ping_ack(sock, ps, payload, acc) do
+    case recv_one_frame(sock, ps) do
+      {{:ping, true, ^payload}, _ps} -> Enum.reverse(acc)
+      {{:settings, _ack, _}, ps} -> frames_before_ping_ack(sock, ps, payload, acc)
+      {{:window_update, _sid, _}, ps} -> frames_before_ping_ack(sock, ps, payload, acc)
+      {frame, ps} -> frames_before_ping_ack(sock, ps, payload, [frame | acc])
+    end
   end
 end
