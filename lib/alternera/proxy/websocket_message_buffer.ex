@@ -11,7 +11,7 @@ defmodule Alternera.Proxy.WebSocketMessageBuffer do
   and idles at `flush_interval` once caught up. It never copies the whole table
   and never blocks ingest.
 
-  Never-drop (`docs/WS_RECORDER_DROP_RETHINK.md`): a row leaves the buffer table
+  Never-drop (`docs/design/WS_RECORDER_DROP_RETHINK.md`): a row leaves the buffer table
   only when it is durably inserted or individually quarantined as poison. A
   transient DB error keeps the rows for the next pass. The buffer table is owned
   by `RecordingBufferTables`, so parked rows survive a crash of this process.
@@ -19,7 +19,7 @@ defmodule Alternera.Proxy.WebSocketMessageBuffer do
   ## The watermark
 
   The table is bounded by holding its producers, not by shedding rows
-  (`docs/WS_RECORDER_DROP_RETHINK.md` §L4, `Proxy.RecordingWatermark`). A
+  (`docs/design/WS_RECORDER_DROP_RETHINK.md` §L4, `Proxy.RecordingWatermark`). A
   producer inserts its row and reads the table's size; above
   `high_water_rows` it calls this process and waits until a drain pass has
   brought the table down to `low_water_rows`. The producer is the relay
@@ -79,7 +79,7 @@ defmodule Alternera.Proxy.WebSocketMessageBuffer do
   defp default_max_rows_per_tick, do: Defaults.websocket_message_buffer(:max_rows_per_tick, 5_000)
 
   # The watermark, in rows. The marks come from the load tiers measured in
-  # docs/WS_RECORDER_DROP_RETHINK.md: the heavy tier peaks at about 120,000
+  # docs/design/WS_RECORDER_DROP_RETHINK.md: the heavy tier peaks at about 120,000
   # buffered rows and drains in seconds, so it stays under the high mark and
   # is never held; the overload tier peaks at about 400,000 rows and 1 GB,
   # and is held at half of that.

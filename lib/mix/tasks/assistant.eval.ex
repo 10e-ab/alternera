@@ -5,7 +5,7 @@ defmodule Mix.Tasks.Assistant.Eval do
   Gives the assistant eval's tasks (`Alternera.AssistantEval.Tasks`)
   to a real model through the assistant, and summarises how it did: which
   tasks it got right, and what each cost in model calls, tool calls,
-  tokens and time. Research and method: `docs/LOCAL_AI_ASSISTANT_RESEARCH.md`.
+  tokens and time. Research and method: `docs/design/LOCAL_AI_ASSISTANT_RESEARCH.md`.
 
       mix assistant.eval --model qwen3.6:35b-a3b-coding-nvfp4
       mix assistant.eval --model gpt-oss:20b --tasks script_fix,create_mock

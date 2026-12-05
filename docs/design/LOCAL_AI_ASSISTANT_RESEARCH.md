@@ -1130,7 +1130,7 @@ pipeline has none linked. The local model was not rerun.
 
 ## 17. Tests as the check, and an eval that sees it (2026-11-06)
 
-The proposal in `docs/LOCAL_AI_ASSISTANT_PROPOSAL.md` ranked the next
+A proposal of 2026-11-06 ranked the next
 steps; this section is its items 6 and 1. Nothing here has been run
 against a model yet.
 
@@ -1623,7 +1623,7 @@ run left. The time gap to Haiku is still the call count (201 against
 
 ## 25. Conventions as checks (2026-11-07)
 
-`docs/ASSISTANT_CONTEXT_PLAN.md` step 1: a tenant's naming rules are
+Step 1 of the context plan of 2026-11-07: a tenant's naming rules are
 checks every save runs, not prompt text, and the compact profile's own
 refusal of a new pipeline without tests became the tenant's
 `pipeline_needs_test` rule, on by default. Two new tasks give the
@@ -1665,7 +1665,7 @@ plan leaves the hint in the note.
 
 ## 26. Recipes found one at a time, and the hint (2026-11-07)
 
-`docs/ASSISTANT_CONTEXT_PLAN.md` step 2: `get_pipeline_guide` takes a
+Step 2 of the context plan: `get_pipeline_guide` takes a
 `query` and serves one recipe as `recipe:<slug>`, the user's message
 carries "Recipes that may fit: …" on its bracketed line when a recipe's
 title, description, category or labels fit it, and
@@ -1725,7 +1725,7 @@ Haiku, ×1 on Sonnet, compact tools; §24's numbers are the same tasks ×1:
 
 ## 27. The context view and tenant notes (2026-11-07)
 
-`docs/ASSISTANT_CONTEXT_PLAN.md` step 3: the tenant page's Assistant tab
+Step 3 of the context plan: the tenant page's Assistant tab
 gets a Context sub-tab (`Mcp.ContextReport`) that shows what the
 assistant gives a model to read, part by part, and tenant admins write
 notes (at most 2,048 bytes) that end the system prompt.
@@ -1771,7 +1771,7 @@ gave it room was not scored.
 
 ## 28. A tenant's own recipes (2026-11-07)
 
-`docs/ASSISTANT_CONTEXT_PLAN.md` step 4: a tenant keeps its own recipes
+Step 4 of the context plan: a tenant keeps its own recipes
 (`Pipelines.Recipe`, a pipeline and the tests that prove it, kept only
 while they pass), served as `recipe:tenant/<slug>`, searched and hinted
 with the shipped ones and first on a tie.
@@ -1812,7 +1812,7 @@ Configuration-only count budget went from 167 to 168 for it.
 
 ## 29. Overrides, plugin recipes, and a tenant recipe over a shipped slug (2026-11-08)
 
-The add-only rule of `docs/ASSISTANT_CONTEXT_ANALYSIS.md` §4 was reversed:
+The context analysis's add-only rule was reversed:
 every part a model reads (the system prompt, the guide's core and
 topics, each tool's description) can be replaced per tenant
 (`Assistant.ContextOverride`), a plugin brings a guide topic and

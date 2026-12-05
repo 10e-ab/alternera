@@ -1,6 +1,6 @@
 defmodule Alternera.Proxy.RecordingRetryTest do
   @moduledoc """
-  L1.3 (docs/WS_RECORDER_DROP_RETHINK.md): recording buffers must never
+  L1.3 (docs/design/WS_RECORDER_DROP_RETHINK.md): recording buffers must never
   silently delete rows on insert failure — transient errors keep rows for
   retry, poison rows are quarantined individually so their batchmates land,
   and replaying an already-landed row is an idempotent no-op.

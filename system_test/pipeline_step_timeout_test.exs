@@ -10,7 +10,7 @@ defmodule Alternera.SystemTest.PipelineStepTimeoutTest do
   A step's `timeout_ms` enforced through the live proxy, in every door ×
   evaluation mode × HTTP/1.1, h2c and HTTP/2, in the three sections a step
   runs in: before (the request), the implementation and after (the
-  response) (`docs/STEP_TIMEOUT_ENFORCEMENT.md`).
+  response) (`docs/design/STEP_TIMEOUT_ENFORCEMENT.md`).
 
   Two kinds of step run past their time:
 

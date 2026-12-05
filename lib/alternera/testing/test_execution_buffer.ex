@@ -175,7 +175,7 @@ defmodule Alternera.Testing.TestExecutionBuffer do
 
     # Rows are only ever removed from the buffer table when they are durable
     # in the DB or individually quarantined as poison — never deleted
-    # wholesale on failure (docs/WS_RECORDER_DROP_RETHINK.md). Transient
+    # wholesale on failure (docs/design/WS_RECORDER_DROP_RETHINK.md). Transient
     # failures leave the rows for the next flush tick (always scheduled).
     case RecordingRetry.insert_classified("test_executions", db_records) do
       {:ok, _inserted} ->

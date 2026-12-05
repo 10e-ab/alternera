@@ -383,7 +383,7 @@ defmodule Alternera.StreamBuffer do
 
   # The live tail should only carry live traffic. Rows that land long after
   # capture (a recording-buffer backlog draining after a burst — see
-  # docs/WS_RECORDER_DROP_RETHINK.md) are recorded and visible in history
+  # docs/design/WS_RECORDER_DROP_RETHINK.md) are recorded and visible in history
   # views, but they are not news.
   @live_max_age_seconds 5
 

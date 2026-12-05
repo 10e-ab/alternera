@@ -966,7 +966,7 @@ the SDK's own copy of the header-name rule, to
 running proxy goes through `Plugin.Host` (<<plugin-sdk-host>>).
 
 Every module of the package is in one of three tiers, set out in
-`docs/USER_PLUGINS_DESIGN.md`. Stable is what the behaviour's
+`docs/design/USER_PLUGINS_DESIGN.md`. Stable is what the behaviour's
 "Compatibility" section covers. Provisional is
 `Alternera.Plugin.Provisional.*`: a capability added for a plugin of
 ours, whose moduledoc says so, and a change to it needs a changelog line but

@@ -1694,7 +1694,7 @@ defmodule Alternera.Pipelines.Engine do
   # Runs inside an unlinked task, so retrying with backoff blocks nothing.
   # Before the retry the bare insert_all raised a pool `queue_timeout`
   # straight through the task, and every pipeline execution for the exchange
-  # vanished with it (docs/WS_RECORDER_DROP_RETHINK.md).
+  # vanished with it (docs/design/WS_RECORDER_DROP_RETHINK.md).
   defp insert_direct([], _exchange_id), do: :ok
 
   defp insert_direct(db_records, exchange_id) do

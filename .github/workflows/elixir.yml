@@ -165,8 +165,8 @@ jobs:
       run: runuser -u ci -- mix ash.codegen --check
     # A file with a compile-time dependency on a module recompiles whenever
     # anything that module reaches changes; inside a dependency cycle that is
-    # every file in it. The cycles were taken apart one by one
-    # (docs/COMPILE_DECOUPLING_INVENTORY.md); this keeps a new one out.
+    # every file in it. The cycles were taken apart one by one; this keeps a
+    # new one out.
     - name: Check for compile-connected cycles
       run: runuser -u ci -- mix xref graph --format cycles --label compile-connected --fail-above 0
     - id: done

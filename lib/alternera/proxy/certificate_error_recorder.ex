@@ -20,7 +20,7 @@ defmodule Alternera.Proxy.CertificateErrorRecorder do
 
   Certificate errors are rare and the connection is already failing, so the
   synchronous backoff is an acceptable price for not losing the record to
-  transient DB pressure (L1.6, docs/WS_RECORDER_DROP_RETHINK.md). Callers that
+  transient DB pressure (L1.6, docs/design/WS_RECORDER_DROP_RETHINK.md). Callers that
   cannot afford it — anything on a live connection or codec process — use
   `create_async/1` instead, or pass `backoffs: []` to attempt exactly once.
   """

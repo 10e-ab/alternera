@@ -1,6 +1,6 @@
 defmodule Alternera.Proxy.WebSocketMessageBufferWatermarkTest do
   @moduledoc """
-  The message buffer's watermark (`docs/WS_RECORDER_DROP_RETHINK.md` §L4): a
+  The message buffer's watermark (`docs/design/WS_RECORDER_DROP_RETHINK.md` §L4): a
   producer that finds the buffer above high water waits until the drain has
   brought it down to low water. The producer is the relay process, so a
   waiting producer is a relay that has stopped reading its sockets. Nothing

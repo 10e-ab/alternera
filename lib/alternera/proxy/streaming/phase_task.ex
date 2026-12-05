@@ -4,7 +4,7 @@ defmodule Alternera.Proxy.Streaming.PhaseTask do
   for it, so a step that runs past its timeout is stopped with the task
   (`Pipelines.StepWatchdog`) and never with the client's connection, and a
   phase that hangs ends at the bound (`bound_ms/0`) with an answer instead
-  of a held socket (`docs/STEP_TIMEOUT_ENFORCEMENT.md`).
+  of a held socket (`docs/design/STEP_TIMEOUT_ENFORCEMENT.md`).
 
   The HTTP/1.1 forwarder runs the request decision and every
   response-side phase through `phase/3` and waits: its connection process

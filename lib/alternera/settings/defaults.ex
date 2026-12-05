@@ -622,7 +622,7 @@ defmodule Alternera.Settings.Defaults do
   decompress/redact pipeline: it is stored verbatim, or redacted in its file
   under body patterns (`DataRedactor.StagedFile`). Bounds the gzip-bomb /
   whole-body-in-RAM exposure on the recording path
-  (docs/WS_RECORDER_DROP_RETHINK.md audit). Default 32 MiB.
+  (docs/design/WS_RECORDER_DROP_RETHINK.md audit). Default 32 MiB.
   """
   def max_decompressed_body_bytes do
     proxy_defaults = Application.get_env(:alternera, :proxy_defaults, [])

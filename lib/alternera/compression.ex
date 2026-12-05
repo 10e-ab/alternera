@@ -395,7 +395,7 @@ defmodule Alternera.Compression do
 
   @doc """
   Decompress with an output-size ceiling, for the storage/recording path
-  (docs/WS_RECORDER_DROP_RETHINK.md audit): a 64 KB gzip bomb can legally
+  (docs/design/WS_RECORDER_DROP_RETHINK.md audit): a 64 KB gzip bomb can legally
   inflate to gigabytes, and decompressing it in one call would materialize
   all of it.
 

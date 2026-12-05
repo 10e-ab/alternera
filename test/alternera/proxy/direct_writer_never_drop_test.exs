@@ -1,6 +1,6 @@
 defmodule Alternera.Proxy.DirectWriterNeverDropTest do
   @moduledoc """
-  Never-drop (docs/WS_RECORDER_DROP_RETHINK.md) for the two recording writers
+  Never-drop (docs/design/WS_RECORDER_DROP_RETHINK.md) for the two recording writers
   that have no buffer table behind them.
 
   `TestExecutionRecorder.create/1` is reached directly by four call sites that

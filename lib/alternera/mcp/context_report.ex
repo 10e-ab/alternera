@@ -2,7 +2,7 @@ defmodule Alternera.Mcp.ContextReport do
   @moduledoc """
   What the assistant makes a model read in a tenant, part by part, with the
   bytes of each as a model API backend sends it: the tenant page's Context
-  view (`docs/ASSISTANT_CONTEXT_PLAN.md`, step 3).
+  view.
 
   Two kinds of part:
 

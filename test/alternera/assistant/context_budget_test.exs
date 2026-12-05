@@ -1,7 +1,7 @@
 defmodule Alternera.Assistant.ContextBudgetTest do
   @moduledoc """
   What the assistant makes a model read before the user's first word, held
-  to a budget (`docs/LOCAL_AI_ASSISTANT_RESEARCH.md`).
+  to a budget (`docs/design/LOCAL_AI_ASSISTANT_RESEARCH.md`).
 
   Every request on an API backend opens with the system prompt and the
   tools; a model on a cold cache reads all of it, and a local model reads
@@ -120,7 +120,7 @@ defmodule Alternera.Assistant.ContextBudgetTest do
 
   defp over(what, size, budget) do
     "#{what} is #{size} bytes, over its budget of #{budget} (~#{div(size, 4)} tokens). " <>
-      "A model reads it on every task; see docs/LOCAL_AI_ASSISTANT_RESEARCH.md before raising it."
+      "A model reads it on every task; see docs/design/LOCAL_AI_ASSISTANT_RESEARCH.md before raising it."
   end
 
   for level <- [:config_only, :masked] do

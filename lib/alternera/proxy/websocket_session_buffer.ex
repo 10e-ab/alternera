@@ -433,7 +433,7 @@ defmodule Alternera.Proxy.WebSocketSessionBuffer do
 
       {:error, :retriable, e} ->
         # Transient failure — park the row in the buffer table so the retry
-        # tick lands it later. Never dropped (docs/WS_RECORDER_DROP_RETHINK.md).
+        # tick lands it later. Never dropped (docs/design/WS_RECORDER_DROP_RETHINK.md).
         Logger.warning(
           "[WebSocketSessionBuffer] Single insert hit a transient error, buffering for retry: " <>
             Exception.message(e)
@@ -489,7 +489,7 @@ defmodule Alternera.Proxy.WebSocketSessionBuffer do
 
     # Bulk insert. Rows are only ever removed from the buffer table when they
     # are durable in the DB or individually quarantined as poison — never
-    # deleted wholesale on failure (docs/WS_RECORDER_DROP_RETHINK.md).
+    # deleted wholesale on failure (docs/design/WS_RECORDER_DROP_RETHINK.md).
     case RecordingRetry.insert_classified("websocket_sessions", db_records) do
       {:ok, _inserted} ->
         duration = System.monotonic_time(:microsecond) - start_time

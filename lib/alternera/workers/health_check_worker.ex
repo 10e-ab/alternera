@@ -41,7 +41,7 @@ defmodule Alternera.Workers.HealthCheckWorker do
 
   In a multi-instance deployment Oban runs each tick on whichever node picks
   the job up, so a DEGRADED streak may take more than two ticks to accumulate
-  on any single node. DOWN is unaffected. See `docs/SYSTEM_NOTIFICATIONS.md`.
+  on any single node. DOWN is unaffected. See `docs/design/SYSTEM_NOTIFICATIONS.md`.
 
   ## What this cannot report
 
@@ -188,7 +188,7 @@ defmodule Alternera.Workers.HealthCheckWorker do
             # Recording the observer is the difference between "the listener
             # is down" and "the listener was down on the node that ran the
             # check". See the multi-instance section of
-            # docs/SYSTEM_NOTIFICATIONS.md.
+            # docs/design/SYSTEM_NOTIFICATIONS.md.
             "node" => to_string(Node.self())
           }
         )

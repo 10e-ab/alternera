@@ -1,7 +1,7 @@
 defmodule Alternera.Proxy.RecordingBufferTables do
   @moduledoc """
   Owns the ETS tables behind the recording buffers so queued-but-unflushed
-  rows survive a buffer GenServer crash (docs/WS_RECORDER_DROP_RETHINK.md).
+  rows survive a buffer GenServer crash (docs/design/WS_RECORDER_DROP_RETHINK.md).
 
   Each buffer used to create (and therefore own) its tables in its own
   `init/1` — a crash in a flush loop destroyed every buffered recording row

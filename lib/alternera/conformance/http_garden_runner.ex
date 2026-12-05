@@ -75,7 +75,7 @@ defmodule Alternera.Conformance.HttpGardenRunner do
   exactly the lenient-parse findings this door exists to measure. The
   preflight sends one real request through the relay before any
   container is started and turns each failure mode into an operator
-  message (see `HTTP_GARDEN_FORWARD_PLAN.md`).
+  message (see `docs/design/HTTP_GARDEN_FORWARD_PLAN.md`).
 
   ## Prerequisites are a separate step
 

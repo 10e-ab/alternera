@@ -1,7 +1,7 @@
 defmodule Alternera.AssistantEval do
   @moduledoc """
   The assistant eval (`mix assistant.eval`, research in
-  `docs/LOCAL_AI_ASSISTANT_RESEARCH.md`): realistic tasks given to a real
+  `docs/design/LOCAL_AI_ASSISTANT_RESEARCH.md`): realistic tasks given to a real
   model through the assistant as a user meets it, each judged by a
   deterministic check of what the tenant holds afterwards.
 

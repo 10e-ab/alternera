@@ -16,7 +16,7 @@ defmodule Alternera.Conformance.H2specRunner do
   minimal H2 endpoint the reverse door does not have — and only then the
   same codec. The diff between the two baselines is therefore the peek
   stage, which is the reason the forward suite exists. See
-  `docs/H2SPEC_FORWARD_PLAN.md`.
+  `docs/design/H2SPEC_FORWARD_PLAN.md`.
 
   Both plain h2c, h2c inside the TLS leg and the CONNECT-MITM inner H2 go
   through that same entry, so what this suite finds applies to all three.
@@ -805,7 +805,7 @@ defmodule Alternera.Conformance.H2specRunner do
   defp preflight_hint(_opts, {:error, :no_settings_ack}, _answered) do
     "the proxy never ACKed our SETTINGS (finding F13). h2spec's handshake waits for that " <>
       "ACK before it sends a single HEADERS frame, so the whole run would be timeouts. " <>
-      "See docs/H2SPEC_FORWARD_PLAN.md §3"
+      "See F13 in docs/CONFORMANCE_FINDINGS.md"
   end
 
   defp preflight_hint(_opts, {:error, {:goaway, code}}, _answered) do

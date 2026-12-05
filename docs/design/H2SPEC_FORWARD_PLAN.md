@@ -2,7 +2,7 @@
 
 > **Status of this document:** a dated decision record (2026-08-23). The
 > operator documentation for the suite is
-> [CONFORMANCE_TESTING.md](CONFORMANCE_TESTING.md); code and tests cite
+> [CONFORMANCE_TESTING.md](../CONFORMANCE_TESTING.md); code and tests cite
 > this file by section number for the reasoning behind specific choices.
 
 Date: 2026-08-23. Supersedes the planning brief (since deleted), whose
@@ -14,7 +14,7 @@ runs from `./conformance/run_conformance.sh h2spec-forward`, and its first
 baseline is **147: 92 / 54 / 1**. §12 records where this plan was wrong.
 
 The model was the http11probe plan (since folded into
-[CONFORMANCE_TESTING.md](CONFORMANCE_TESTING.md)): §0 is the
+[CONFORMANCE_TESTING.md](../CONFORMANCE_TESTING.md)): §0 is the
 decision table, §12 is reserved for where the build proves it wrong.
 
 ## 0. Decisions in one screen
@@ -386,7 +386,7 @@ or `5.4.1` flipped, so the blind PING ACK is not a problem in practice.
 The nine are two behaviours: **five blind SETTINGS ACKs** (`6.5.2/1–4`,
 `6.9.2/3`), **three ignored connection-level frames that time out**
 (`6.9/1`, `6.9.1/2`, `8.2/1`), and `3.5/2` closing on an invalid preface
-without a GOAWAY. Recorded as [F15](CONFORMANCE_FINDINGS.md#f15).
+without a GOAWAY. Recorded as [F15](../CONFORMANCE_FINDINGS.md#f15).
 
 **§3.2-B is therefore NOT called for.** A block of nine, all in one stage
 and all shallow, does not justify rewriting `H2HolderCodec`'s state
@@ -407,7 +407,7 @@ because of it — correctly, which is the gate earning its place on day one.
 The runner now pins the tenant's `allowed_outbound_protocols` to
 `[http1]` for the run (`Fixtures.with_outbound_protocols_pinned/4`) and
 records the pin in `observations.upstream_leg`; the behaviour itself is
-[F14](CONFORMANCE_FINDINGS.md#f14).
+[F14](../CONFORMANCE_FINDINGS.md#f14).
 
 **The reverse baseline lookup could not use the probe's rule.** §7 said to
 reuse `reverse_baseline/1` verbatim, whose "newest full run" test is
@@ -449,7 +449,7 @@ occurred — the peek does not decode far enough to reach them.
 ## 13. Starting a fresh session on this
 
 Read, in this order: this file (§0, §3.3, §6–§9, §11), then
-[CONFORMANCE_TESTING.md](CONFORMANCE_TESTING.md) for the host
+[CONFORMANCE_TESTING.md](../CONFORMANCE_TESTING.md) for the host
 prerequisites and the split-horizon and h2spec-CLI facts (the planning
 brief that carried them was deleted). The code to copy from is `Http11ProbeRunner`
 (forward branch: `resolve_gateway/1`, `relay_bind/2`, `with_origin/5`,

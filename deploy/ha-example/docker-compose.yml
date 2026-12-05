@@ -1,7 +1,7 @@
 # HA example: HAProxy in front of TWO alternera instances.
 #
 # Demonstrates the round-one production topology from
-# docs/MULTI_INSTANCE_DEPLOYMENT_PLAN.md ("Production LB rollout") on a single
+# docs/design/MULTI_INSTANCE_DEPLOYMENT_PLAN.md ("Production LB rollout") on a single
 # machine. The database is NOT part of this stack — it connects to the
 # already-running dev Postgres container (`alternera_postgres_18`) over
 # the dev compose project's default network (see `networks:` below).

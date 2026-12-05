@@ -203,8 +203,7 @@ password, IP and client certificate sign-in keep working without it.
    condition. Decided: one key per tenant, the key set on the web port, a
    step rather than a site setting. A Call step's pipeline still does not
    check its access block: the calling pipeline chose to call it.
-6. In part, researched in `docs/API_GATEWAY_AUTH_STEP6_RESEARCH.md`.
-   Built: `${caller.*}` in templates and a script's `req.caller`; `act`
+6. In part. Built: `${caller.*}` in templates and a script's `req.caller`; `act`
    in the caller assertion, naming the proxy user a Request step acts as;
    the tenant's client credentials token endpoint
    (`POST /oauth/<tenant_id>/token`, `Proxy.AccessToken`) with the

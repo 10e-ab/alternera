@@ -1,6 +1,6 @@
 defmodule Alternera.Proxy.WebSocketRecorderUntrackedSessionTest do
   @moduledoc """
-  L1.1 (docs/WS_RECORDER_DROP_RETHINK.md): messages on a session that is NOT
+  L1.1 (docs/design/WS_RECORDER_DROP_RETHINK.md): messages on a session that is NOT
   tracked in WebSocketRecorder's in-memory map (e.g. registered while over
   `websocket_max_in_memory_sessions`) must still be recorded — the session
   context carried on the `record_message` cast replaces the map lookup.

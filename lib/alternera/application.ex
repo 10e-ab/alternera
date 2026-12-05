@@ -339,7 +339,7 @@ defmodule Alternera.Application do
       # outlived its deadline.
       Alternera.Plugins.Script.Reaper,
       # Kills the process running a pipeline step that ran past its time
-      # left (`docs/STEP_TIMEOUT_ENFORCEMENT.md`).
+      # left (`docs/design/STEP_TIMEOUT_ENFORCEMENT.md`).
       Alternera.Pipelines.StepWatchdog,
 
       # Failed web sign-in counters (per address, per account); read by the

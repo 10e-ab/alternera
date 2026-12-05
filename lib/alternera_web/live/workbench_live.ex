@@ -1,6 +1,6 @@
 defmodule AlterneraWeb.WorkbenchLive do
   @moduledoc """
-  The Workbench (a spike, `docs/WORKBENCH_DESIGN.md`, `AlterneraWeb.Workbench`):
+  The Workbench (a spike, `docs/design/WORKBENCH_DESIGN.md`, `AlterneraWeb.Workbench`):
   tabs above whatever page is showing, kept while the user moves between
   pages.
 

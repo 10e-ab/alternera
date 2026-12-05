@@ -1,7 +1,7 @@
 defmodule Alternera.Plugin.ScriptBoundaryTest do
   @moduledoc """
   Script is the acceptance test for the plugin contract: what it does, a plugin
-  from another project should be able to do (`docs/USER_PLUGINS_DESIGN.md`).
+  from another project should be able to do (`docs/design/USER_PLUGINS_DESIGN.md`).
   These lists are how far it still is from that, in both directions, and they
   may only shrink. Each test compares for equality, so a new call fails it and
   so does a call that went away: remove the line.

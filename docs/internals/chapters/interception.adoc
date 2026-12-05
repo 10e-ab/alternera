@@ -3101,7 +3101,7 @@ start past the deadline and fail `deadline` without running, so the
 504 stands.
 
 The time left is enforced for every plugin
-(`docs/STEP_TIMEOUT_ENFORCEMENT.md` is the decision record), in one of
+(`docs/design/STEP_TIMEOUT_ENFORCEMENT.md` is the decision record), in one of
 three ways. Script stops itself: its sandbox's wall clock is
 `time_left_ms` (`Plugins.Script.Sandbox`). A step whose
 `run_in_task?` flag is true (a plugin that declares `run_in_task: true`:

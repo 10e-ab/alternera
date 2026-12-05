@@ -419,7 +419,7 @@ an unsaved edit in the callee shows in the caller's preview.
 ## Named Workbenches (2026-11-25)
 
 Named, saved Workbenches, one browser tab at a time, are in
-`docs/WORKBENCH_SESSIONS_DESIGN.md`.
+`docs/design/WORKBENCH_SESSIONS_DESIGN.md`.
 
 ## Known gaps
 

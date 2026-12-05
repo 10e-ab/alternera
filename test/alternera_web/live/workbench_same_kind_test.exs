@@ -1,7 +1,7 @@
 defmodule AlterneraWeb.WorkbenchSameKindTest do
   @moduledoc """
   Two items of one kind drawn at once in the Workbench's panes
-  (`docs/WORKBENCH_DESIGN.md`, `Workbench.dom_prefix/1`): two pipeline
+  (`docs/design/WORKBENCH_DESIGN.md`, `Workbench.dom_prefix/1`): two pipeline
   editors, two test editors, two traces, two exchanges, two test
   executions and two exchanges' pipeline executions, each pair side by
   side, and two pipeline editors with two test editors in four panes.

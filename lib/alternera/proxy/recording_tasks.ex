@@ -12,7 +12,7 @@ defmodule Alternera.Proxy.RecordingTasks do
   gone. `ExchangeBuffer.terminate/2` drains the table faithfully, but a row
   that never got INTO the table is not in that drain — a silent loss, which is
   the one thing recording is not allowed to do (see
-  `docs/WS_RECORDER_DROP_RETHINK.md`; the policy is backpressure, never drop).
+  `docs/design/WS_RECORDER_DROP_RETHINK.md`; the policy is backpressure, never drop).
   `Application.prep_stop/1`'s hold would cover it, but that is 0 by default.
 
   ## Why a counter and not a supervisor

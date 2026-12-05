@@ -2,7 +2,7 @@ defmodule Alternera.Assistant.ContextBudget do
   @moduledoc """
   What the assistant makes a model read before the user's first word, as
   budgets in bytes of JSON as an API backend sends it (about four bytes
-  make a token of this text; `docs/LOCAL_AI_ASSISTANT_RESEARCH.md`).
+  make a token of this text; `docs/design/LOCAL_AI_ASSISTANT_RESEARCH.md`).
 
   `test/alternera/assistant/context_budget_test.exs` holds the
   assistant to them, and the tenant page's Context view
@@ -13,7 +13,7 @@ defmodule Alternera.Assistant.ContextBudget do
   """
 
   @budgets %{
-    # 168: save_recipe, step 4 of ASSISTANT_CONTEXT_PLAN (the assistant
+    # 168: save_recipe, the tenant-recipes step of the context work (the assistant
     # saves a tenant recipe behind a card); list_recipes and delete_recipe
     # stay off its list. 170 and 206: grep_pipelines and
     # find_pipeline_references, which answer a question about every

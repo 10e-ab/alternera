@@ -1,5 +1,5 @@
 # h2spec against the FORWARD proxy port via h2c prior knowledge — the spike
-# behind docs/H2SPEC_FORWARD_PLAN.md §2.
+# behind docs/design/H2SPEC_FORWARD_PLAN.md §2.
 #
 # SUPERSEDED by the h2spec-forward suite (2026-08-23):
 #

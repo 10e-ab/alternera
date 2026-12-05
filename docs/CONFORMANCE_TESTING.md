@@ -734,7 +734,7 @@ depends on how long the name is.
 Why no pipeline with a `rewrite_host` transformation to reach the echo: a
 transforming pipeline makes the forwarder rebuild the request head from its
 parsed view, which erases exactly the lenient-parse findings this door exists to measure
-([HTTP_GARDEN_FORWARD_PLAN.md](HTTP_GARDEN_FORWARD_PLAN.md) §3).
+([HTTP_GARDEN_FORWARD_PLAN.md](design/HTTP_GARDEN_FORWARD_PLAN.md) §3).
 
 If a reference will not build on your platform, drop it — the verdict works
 with two:
@@ -1120,7 +1120,7 @@ problem the original plan expected them to be.
 Whether to fix it by teaching the peek to validate (a handful of inline
 checks) or by deleting the second endpoint altogether (a codec that starts
 at byte 0 and resolves its upstream at the first HEADERS) is
-[H2SPEC_FORWARD_PLAN.md](H2SPEC_FORWARD_PLAN.md) §3.2's open question; a
+[H2SPEC_FORWARD_PLAN.md](design/H2SPEC_FORWARD_PLAN.md) §3.2's open question; a
 block of nine argues for the cheap fix.
 
 ### The forward run pins the tenant's outbound protocols, on purpose
@@ -1917,7 +1917,7 @@ alive connection that is where a desync starts. Written up as
 [F7](CONFORMANCE_FINDINGS.md#f7).
 
 **Predictions that missed, and why** (from
-[HTTP_GARDEN_FORWARD_PLAN.md](HTTP_GARDEN_FORWARD_PLAN.md) §6):
+[HTTP_GARDEN_FORWARD_PLAN.md](design/HTTP_GARDEN_FORWARD_PLAN.md) §6):
 
 * `ours/tab-first-header` was predicted red and is **green on both
   doors**: its payload has no `Host` at all (`\tContent-Length: 1` is the

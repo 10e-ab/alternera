@@ -2,7 +2,7 @@ defmodule Alternera.Proxy.PreemptiveDrainTest do
   @moduledoc """
   The preemptive drain lever and the `prep_stop/1` hook that makes a SIGTERM
   visible to a load balancer — round-one item 2 of the LB rollout in
-  `docs/MULTI_INSTANCE_DEPLOYMENT_PLAN.md`.
+  `docs/design/MULTI_INSTANCE_DEPLOYMENT_PLAN.md`.
 
   `async: false`: every assertion here flips a node-wide `:persistent_term`.
   """

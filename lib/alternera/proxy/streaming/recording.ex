@@ -2180,7 +2180,7 @@ defmodule Alternera.Proxy.Streaming.Recording do
         {body, original_size, bs, ct, false}
 
       # A spilled body past the realization ceiling is never read back into
-      # memory (docs/WS_RECORDER_DROP_RETHINK.md audit). Without body patterns
+      # memory (docs/design/WS_RECORDER_DROP_RETHINK.md audit). Without body patterns
       # it is stored VERBATIM (the file already holds the full bytes). With
       # them the recorder's async commit task redacts the file chunk by
       # chunk, also for a view that feeds auto-mock: that view never got a
@@ -2297,7 +2297,7 @@ defmodule Alternera.Proxy.Streaming.Recording do
   end
 
   # A capture_failed marker has no bytes to decompress or redact — keep the
-  # honest pre-baked map (L1.5, docs/WS_RECORDER_DROP_RETHINK.md); rerouting
+  # honest pre-baked map (L1.5, docs/design/WS_RECORDER_DROP_RETHINK.md); rerouting
   # would strip the marker and record a plain empty body.
   defp needs_recorder_pipeline?(%{storage_type: :capture_failed}, _redact?, _decompressed?),
     do: false

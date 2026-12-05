@@ -45,4 +45,4 @@ in the SDK's repository is the smallest plugin worth copying.
 `examples/my_script` here is a complete one: a small language in Gleam, a
 thin Elixir module for the contract, a store write and a pipeline call
 through `Alternera.Plugin.Provisional`, and an editor.
-`docs/USER_PLUGINS_DESIGN.md` has the reasons behind the contract.
+`docs/design/USER_PLUGINS_DESIGN.md` has the reasons behind the contract.

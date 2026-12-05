@@ -523,7 +523,7 @@ defmodule Alternera.Proxy.ConnectionRecorder do
   # RecordingRetry.classify/1). A fresh attempt after a short backoff usually
   # lands; only permanent data rejections (poison) and exhausted retries are
   # given up on, and both are logged loudly (L1.6,
-  # docs/WS_RECORDER_DROP_RETHINK.md). The ladder itself is
+  # docs/design/WS_RECORDER_DROP_RETHINK.md). The ladder itself is
   # RecordingRetry.direct_backoffs_ms/0 — one policy for every direct writer,
   # tunable by config, rather than a fourth private copy of the same list.
 

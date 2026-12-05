@@ -51,8 +51,8 @@ Option A was chosen. It is a pure substitution with no judgment calls,
 so a script can do it and re-do it on any branch that is in flight; the
 product is called "Alternera Proxy", so the module prefix says what the
 code is; and it leaves the bare `Alternera` namespace free for the shared
-kernel or the integration product later, when the modular work in
-`MODULARIZATION_RESEARCH.md` gets that far. Option B would have read
+kernel or the integration product later, when the modular work
+gets that far. Option B would have read
 better in module names but mixed a naming redesign into a rename.
 Everything below assumes A.
 
@@ -329,7 +329,7 @@ each of those has a test that proves it.
 
 ## Why first, before the remaining modular work
 
-The remaining steps in `MODULARIZATION_RESEARCH.md` (five Boundary
+The remaining steps of the modular work (five Boundary
 namespaces with explicit exports, the proxy interception hook, the plugin
 SDK) all create new module names. Named before the rename they are
 renamed twice; named after it they are born right. The compile

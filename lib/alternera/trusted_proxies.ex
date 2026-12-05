@@ -11,7 +11,7 @@ defmodule Alternera.TrustedProxies do
   `Alternera.Proxy.AuthRateLimiter` wants: it blocks an address for a
   minute after ten failed authentications, and `WebhookController` keys token
   guesses on it. Put an HTTP-terminating balancer in front — the topology
-  `docs/MULTI_INSTANCE_DEPLOYMENT_PLAN.md` describes for the web port — and
+  `docs/design/MULTI_INSTANCE_DEPLOYMENT_PLAN.md` describes for the web port — and
   every caller arrives from the balancer instead, so ten bad tokens from
   anyone lock out every legitimate webhook caller for the block duration.
 

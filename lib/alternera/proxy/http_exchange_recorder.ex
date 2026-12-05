@@ -13,7 +13,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
       config :alternera, :exchange_buffer_enabled, false
 
   falls back to one retrying insert per exchange straight from the recording
-  task. Both paths honour never-drop (docs/WS_RECORDER_DROP_RETHINK.md), but
+  task. Both paths honour never-drop (docs/design/WS_RECORDER_DROP_RETHINK.md), but
   the direct one only through a bounded retry ladder — see
   `Alternera.Proxy.RecordingRetry.insert_with_retry/3`.
   """
@@ -670,7 +670,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
   # reports failure if the table vanishes underneath it. Either way the row
   # falls back to the direct insert rather than being dropped — the buffer is
   # the stronger never-drop path, not a licence to lose the row when it is
-  # absent (docs/WS_RECORDER_DROP_RETHINK.md).
+  # absent (docs/design/WS_RECORDER_DROP_RETHINK.md).
   #
   # Options: `:kind` labels the log line (a completed exchange and a failed one
   # persist and broadcast identically; the failure callers are on the CONNECT
@@ -736,7 +736,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
   # Direct insert path, used when the ExchangeBuffer cannot take the row. It
   # used to have only a `{1, _}` clause, so any failed insert raised
   # CaseClauseError into the caller's rescue and the row was lost with just a
-  # log line (L1.6, docs/WS_RECORDER_DROP_RETHINK.md).
+  # log line (L1.6, docs/design/WS_RECORDER_DROP_RETHINK.md).
   #
   # The retry ladder is only free on the async commit Task. A scenario request
   # is recorded SYNCHRONOUSLY (record_exchange_async/4 — verify steps must find
@@ -1261,7 +1261,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
     # Twin of Streaming.Recording's staged_too_large?/2: never read a staged
     # file past the realization ceiling back into memory — callers keep it
     # on disk instead (store_large_staged_body/3,
-    # docs/WS_RECORDER_DROP_RETHINK.md audit). Prefer the recorded size, fall
+    # docs/design/WS_RECORDER_DROP_RETHINK.md audit). Prefer the recorded size, fall
     # back to stat.
     cap = Defaults.max_decompressed_body_bytes()
 
@@ -1720,7 +1720,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
     }
   end
 
-  # L1.5 (docs/WS_RECORDER_DROP_RETHINK.md): a body whose bytes were LOST by
+  # L1.5 (docs/design/WS_RECORDER_DROP_RETHINK.md): a body whose bytes were LOST by
   # a storage failure must be distinguishable from a genuinely empty body —
   # `storage_type: :capture_failed` + `is_truncated: true` with the honest
   # original size. Never use plain create_empty_storage_result/0 on a

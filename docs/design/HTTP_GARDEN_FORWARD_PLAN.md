@@ -3,7 +3,7 @@
 > **Status of this document:** a dated decision record (2026-08-22). The
 > suite was built the same day; §12 records where the build departed from
 > the plan. The operator documentation is
-> [CONFORMANCE_TESTING.md](CONFORMANCE_TESTING.md); code and docs cite this
+> [CONFORMANCE_TESTING.md](../CONFORMANCE_TESTING.md); code and docs cite this
 > file by section number for the reasoning behind specific choices.
 
 Date: 2026-08-22. Answers the planning brief (since deleted). The model is
@@ -114,7 +114,7 @@ failures, a preflight makes one.
 `rule_request_to_h1_parsed/2` walks `parsed.headers` (the **parsed** pairs,
 colon-less lines already dropped), re-emits them with original casing and
 **rebuilds `headers_block`** (`rebuild_headers_block/1`) **(verified,
-[h1_pool_forwarder.ex:1389](../lib/alternera/proxy/streaming/h1_pool_forwarder.ex#L1389))**.
+[h1_pool_forwarder.ex:1389](../../lib/alternera/proxy/streaming/h1_pool_forwarder.ex#L1389))**.
 `rewrite_host` always changes the `Host` value, so it is always
 `:transformed`. On the wire, for every case:
 
