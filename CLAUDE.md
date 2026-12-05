@@ -381,9 +381,9 @@ The WebAssembly framework and the plugins on it
 from Hex (`~> 0.9.1`), or from a checkout when `ALTERNERA_WASM_PATH` names
 one. Docker, the dev container and CI take the host program from the
 framework's GitHub release with `mix alternera.wasm_host --fetch`, checked
-against the checksums the Hex package ships. Their tests that need the proxy stay here (Lua 5.4 against Script,
-uploads, export and import, the load profiles): run them against a change
-there before it is released.
+against the checksums the Hex package ships. Their tests that need the
+proxy stay here (Lua 5.4 against Script, uploads, export and import, the
+load profiles): run them against a change there before it is released.
 
 `packages/alternera_plugin_map` is built the same way, on the SDK and the
 editor alone. The contract's behavioural tests stay in `test/`, and `mix

@@ -95,7 +95,6 @@ COPY --chown=deploy:deploy . .
 # Setup assets
 RUN mix assets.setup
 
-
 # Expose ports
 EXPOSE 4000 8888
 
