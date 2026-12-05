@@ -761,6 +761,18 @@ defmodule AlterneraWeb.PipelinesLive.EditorUpstreamTest do
     end
   end
 
+  defp preview_text(view) do
+    if has_element?(view, "#pipeline-preview"),
+      do:
+        view
+        |> element("#pipeline-preview")
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.text()
+        |> String.slice(0, 600),
+      else: "(no preview panel)"
+  end
+
   describe "sampling a large JSON response" do
     setup %{conn: conn, tenant: tenant} do
       update_tenant_and_sync(tenant, %{body_transformations_enabled: true})
@@ -782,7 +794,10 @@ defmodule AlterneraWeb.PipelinesLive.EditorUpstreamTest do
       assert_eventually(
         fn ->
           render_async(view, 10_000)
-          assert has_element?(view, "#pipeline-preview-body-response-sampled")
+
+          # On a failure, say what the preview showed instead.
+          assert has_element?(view, "#pipeline-preview-body-response-sampled"),
+                 "no sample; the preview shows: " <> preview_text(view)
         end,
         timeout: 10_000
       )
