@@ -1983,7 +1983,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
   defp ensure_client(state, user) do
     key = FlowState.draft_key(state)
 
-    case Sessions.with_session(key, [seed: FlowState.draft_seed(state)], fn pid ->
+    case Sessions.with_session(key, FlowState.draft_open_opts(state), fn pid ->
            with {:ok, client_id, own} <- client(pid, state, user),
                 do: {:ok, pid, client_id, own}
          end) do

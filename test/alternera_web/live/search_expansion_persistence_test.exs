@@ -143,6 +143,7 @@ defmodule AlterneraWeb.SearchExpansionPersistenceTest do
       render_click(view, "toggle_expand", %{"id" => exchange.id})
       assert assert_patch(view) =~ "search_expanded="
 
+      await_view_tasks(view)
       render_click(view, "search", %{})
       refute assert_patch(view) =~ "search_expanded="
 
@@ -253,6 +254,7 @@ defmodule AlterneraWeb.SearchExpansionPersistenceTest do
       render_click(view, "toggle_expand", %{"id" => exchange.id})
       assert_patch(view)
 
+      await_view_tasks(view)
       render_click(view, "sort", %{"field" => "response_time_us", "direction" => "asc"})
       path = assert_patch(view)
       assert path =~ "search_sort=response_time_us"
@@ -288,6 +290,7 @@ defmodule AlterneraWeb.SearchExpansionPersistenceTest do
       assert_patch(view)
       assert_row_rendered(view, exchange.id)
 
+      await_view_tasks(view)
       render_click(view, "sort", %{"field" => "response_time_us", "direction" => "asc"})
       path = assert_patch(view)
       assert path =~ "search_sort=response_time_us"
@@ -314,6 +317,7 @@ defmodule AlterneraWeb.SearchExpansionPersistenceTest do
       {:ok, view, _html} = live(conn, "/search?exchange_id=#{exchange.id}")
       assert_row_rendered(view, exchange.id)
 
+      await_view_tasks(view)
       render_click(view, "sort", %{"field" => "response_time_us", "direction" => "asc"})
       assert_patch(view)
       assert next_sort_direction(view, "response_time_us") == "desc"
@@ -337,6 +341,7 @@ defmodule AlterneraWeb.SearchExpansionPersistenceTest do
         )
         |> Ash.create!(tenant: tenant.id)
 
+      await_view_tasks(view)
       render_click(view, "load_search", %{"id" => saved.id})
       assert_patch(view)
 
@@ -463,6 +468,35 @@ defmodule AlterneraWeb.SearchExpansionPersistenceTest do
   # "not loading and no search task alive": under the load of a full run the
   # page was seen settled with a `search_ref` left set and no task behind it,
   # which a wait on the ref alone sat out to its ceiling.
+  # Waits until no task the view started is still running. A new search, or a
+  # sort, terminates the previous search's tasks, and a task terminated while
+  # it holds the test's sandbox connection takes that connection down with it:
+  # every later query of the test, the new search's included, then fails with
+  # a `DBConnection.OwnershipError`. Production loses only that one pooled
+  # connection. Rendering the first row does not mean the timeline and the
+  # chunks behind it are done, and on a loaded machine they were not.
+  defp await_view_tasks(view, tries \\ div(@settle_timeout_ms, @poll_ms)) do
+    running =
+      for pid <- Task.Supervisor.children(Alternera.TaskSupervisor),
+          view.pid in Alternera.ScopedEnv.callers_of(pid),
+          do: pid
+
+    cond do
+      running == [] ->
+        :ok
+
+      tries == 0 ->
+        flunk(
+          "the view's tasks were still running after #{@settle_timeout_ms} ms: " <>
+            inspect(Enum.map(running, &Process.info(&1, :current_stacktrace)))
+        )
+
+      true ->
+        Process.sleep(@poll_ms)
+        await_view_tasks(view, tries - 1)
+    end
+  end
+
   defp await_search_settled(view, tries \\ div(@settle_timeout_ms, @poll_ms)) do
     assigns = :sys.get_state(view.pid).socket.assigns
     task = assigns[:search_task_pid]

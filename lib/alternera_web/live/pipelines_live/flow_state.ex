@@ -242,8 +242,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
 
     # A seeded pipeline's changes are measured against a blank one, so
     # what the seed filled in is unsaved and Create is offered at once.
-    blank = tenant_id |> PipelineEditorHost.blank_pipeline() |> blank_seed()
-    opts = [seed: start_seed(start), base_seed: blank]
+    opts = [seed: start_seed(start), base_seed: SessionBridge.blank_base(tenant_id)]
 
     case Sessions.open(Sessions.key(tenant_id, :pipeline, document_id), opts) do
       {:ok, _pid} ->
@@ -290,36 +289,25 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
     |> Map.new(fn {name, value} -> {name, to_string(value)} end)
   end
 
-  defp blank_seed(blank) do
-    blank
-    |> Map.take([
-      :priority,
-      :enabled,
-      :conditions,
-      :deadline_ms,
-      :over_limit,
-      :failure_log_level,
-      :request_body_index,
-      :response_body_index | Flow.keys()
-    ])
-    |> Map.reject(fn {_field, value} -> is_nil(value) end)
-  end
-
   # What the new pipeline's draft opens on: a seeded pipeline's fields as
   # the editor would seed its own draft (`Editor.SessionBridge.new_seed/1`),
   # a blank one's defaults.
-  defp start_seed(%{name: nil} = blank), do: blank_seed(blank)
+  defp start_seed(%{name: nil} = blank), do: SessionBridge.blank_seed(blank)
   defp start_seed(seeded), do: SessionBridge.new_seed(seeded)
 
   @doc """
-  What the flow's draft starts with if it has to start again: a new
-  pipeline's defaults after its session idled out, nothing for a saved one.
+  The session options the flow's draft starts with if it has to start
+  again, after its session idled out: a new pipeline's as
+  `new_pipeline/4` first opened it (its seed, measured against a blank
+  pipeline, so a seeded draft stays unsaved), nothing for a saved one.
   """
-  @spec draft_seed(t()) :: map()
-  def draft_seed(%{pipeline: %{id: "new:" <> _uuid}, tenant_id: tenant_id}),
-    do: tenant_id |> PipelineEditorHost.blank_pipeline() |> blank_seed()
+  @spec draft_open_opts(t()) :: keyword()
+  def draft_open_opts(%{pipeline: %{id: "new:" <> _uuid}, tenant_id: tenant_id} = state) do
+    start = state.seed_pipeline || PipelineEditorHost.blank_pipeline(tenant_id)
+    [seed: start_seed(start), base_seed: SessionBridge.blank_base(tenant_id)]
+  end
 
-  def draft_seed(_state), do: %{}
+  def draft_open_opts(_state), do: [seed: %{}]
 
   @doc """
   How a new pipeline's draft ended (`Editing.EndedDrafts`): `{:ok, info}`,

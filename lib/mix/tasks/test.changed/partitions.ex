@@ -187,7 +187,9 @@ defmodule Mix.Tasks.Test.Changed.Partitions do
 
   defp report(%{index: i, files: files, status: status, output: output}) do
     Mix.shell().info("\n==> partition #{i} (#{files} files) exited with #{status}:\n")
-    Mix.shell().info(File.read!(output))
+    # As bytes: a test's output need not be valid UTF-8, and `Mix.shell().info/1`
+    # raised on it, which hid the failures it was there to show.
+    IO.binwrite(File.read!(output))
   end
 
   defp summary(output) do

@@ -16,7 +16,23 @@ defmodule Alternera.Proxy.RecordingOutageTest do
 
   @away %DBConnection.ConnectionError{message: "tcp connect: connection refused"}
 
+  # Every recording buffer reports to the node's flag: a flush that lands
+  # calls `database_up/0`. Rows an earlier test left buffered flushed in
+  # the middle of these tests and cleared the outage they had just set.
+  # Suspended between callbacks, a buffer has no flush in flight.
+  @buffers [
+    Alternera.Proxy.ExchangeBuffer,
+    Alternera.Proxy.WebsocketMessageBuffer,
+    Alternera.Proxy.WebsocketSessionBuffer,
+    Alternera.Pipelines.ExecutionBuffer,
+    Alternera.Testing.TestExecutionBuffer
+  ]
+
   setup do
+    suspended = for name <- @buffers, pid = Process.whereis(name), do: pid
+    Enum.each(suspended, &:sys.suspend/1)
+    on_exit(fn -> Enum.each(suspended, &resume/1) end)
+
     RecordingOutage.database_up()
     :ets.delete_all_objects(:recording_outage_shed)
 
@@ -130,5 +146,13 @@ defmodule Alternera.Proxy.RecordingOutageTest do
     RecordingOutage.database_down(@away)
     RecordingOutage.database_up()
     assert SystemNotifications.fetch("recording_outage", []) == nil
+  end
+
+  # A buffer that stopped meanwhile (its supervisor restarted it) has
+  # nothing to resume.
+  defp resume(pid) do
+    :sys.resume(pid)
+  catch
+    :exit, _ -> :ok
   end
 end

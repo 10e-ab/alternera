@@ -337,8 +337,10 @@ reuses a client it has, and the API definition draft), and
 discards the draft row when the session is gone by the second look. The
 editors' *Start editing* calls `Session.join/3` directly: the watcher
 asking is already a client, so the session cannot idle out under it. A
-`new:` key that idled out in the gap opens again as a blank draft, as an
-open after the timer would.
+`new:` key that idled out in the gap opens again on the options it was
+first opened with (`FlowState.draft_open_opts/1` for the flow view,
+`SessionBridge`'s for the editor): the seed, and for a seeded draft the
+blank pipeline as `base_seed`, so the seeded fields stay unsaved.
 
 The working copy is an `Editing.Document`: the pipeline in its stored
 shape, string keys, the fields the `:update` action accepts. Steps and
@@ -1147,7 +1149,8 @@ in the layout it was created in. A seed (`FlowState.seed_params/1`: `from_exchan
 `PipelineEditorHost.new_pipeline/4`'s suggestion
 (`PipelineFromExchange.seed`, `ApiDefinitions.PipelineSeed`) instead, through
 `Editor.SessionBridge.new_seed/1`. Its session is opened with the blank
-pipeline as `base_seed`, what a new document's changes are read against,
+pipeline as `base_seed` (`SessionBridge.blank_base/1`), what a new
+document's changes are read against,
 so the draft starts dirty with the seeded fields as its changes and
 Create is offered without an edit; a blank pipeline's draft starts clean. A seed that cannot be read starts the
 blank pipeline and keeps the notice, which both hosts draw above the flow
@@ -1191,8 +1194,9 @@ observers' message, the editor (`SessionBridge`) goes the way its host would
 on `{:pipeline_saved, {:created_open, _}, _}` or
 `{:pipeline_draft_discarded, _}`, and `new_pipeline/4` answers the error the
 hosts show. A session that idled out records nothing: its row is gone too,
-but the key opens again, the canvas with `FlowState.draft_seed/1`, a new
-pipeline's defaults. `Editing.EndedDrafts` is an ETS table in this instance's
+but the key opens again, the canvas with `FlowState.draft_open_opts/1`: the
+draft's seed (a new pipeline's defaults, or what it was seeded from) and the
+blank base. `Editing.EndedDrafts` is an ETS table in this instance's
 memory, kept at least 24 hours (swept hourly), so a key opened after a restart
 or on another instance is not refused.
 A choice's branches move with `move_branch` (`Editing.Document`: the

@@ -804,6 +804,24 @@ defmodule AlterneraWeb.PipelinesLive.FlowNewTest do
       assert has_element?(blank, "#pipeline-flow-edit-save[disabled]", "Create")
     end
 
+    # The page opens the draft's session and joins it a moment later. A
+    # session no client is in stops after `:editing_idle_ms`, and the join
+    # opens it again: as the page first opened it, seed and blank base, or
+    # the seeded fields would stop being unsaved (1 ms makes that the path
+    # every time; at the test env's 100 ms a loaded run took it now and then).
+    test "a seeded draft that idled out before it was joined is still unsaved",
+         %{conn: conn, tenant: tenant} do
+      Alternera.ScopedEnv.put_test_override(:editing_idle_ms, 1)
+      exchange = seed_exchange(tenant)
+      path = FlowComponents.new_flow_path(%{"from_exchange" => exchange.id})
+
+      {:ok, view, _html} = live(conn, path)
+      assert has_element?(view, "#pipeline-flow-edit-save:not([disabled])", "Create")
+
+      {:ok, view, _html} = live(conn, path <> "&pipeline_layout=parallel")
+      assert has_element?(view, "#pipeline-flow-parallel-save:not([disabled])", "Create")
+    end
+
     # The seed connects the exchange, so the draft previews on it before
     # Create, as a saved pipeline previews on its connected exchange.
     test "the seeded draft previews on its exchange before Create",

@@ -1036,7 +1036,10 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
       Runner.stop(pid)
       MemorySource.fail_next(ctx.queue, :settle, "connection", "away")
       _late = MemorySource.push(ctx.queue, "late")
-      wait_until(fn -> runner_state(pid).releasing == %{} and runner_state(pid).poll == nil end)
+      # One read of the state: two could take `releasing` from before the
+      # poll returned and `poll` from after it, with the release in flight,
+      # and the run's ack below would then share its failing settle.
+      wait_until(fn -> match?(%{releasing: r, poll: nil} when r == %{}, runner_state(pid)) end)
 
       answer(run, 200)
       assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 10_000
@@ -1054,7 +1057,7 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
         start(ctx, %{idle_delay_ms: 0, max_parallel: 1, source_settings: @long_poll})
 
       # The first poll is opening and waiting on the empty queue.
-      wait_until(fn -> runner_state(pid).poll != nil and runner_state(pid).source == nil end)
+      wait_until(fn -> match?(%{poll: p, source: nil} when p != nil, runner_state(pid)) end)
       Runner.update(pid, %{trigger | source_settings: Map.put(@short_poll, "queue", other)}, 1)
       assert runner_state(pid).reopen?
 
