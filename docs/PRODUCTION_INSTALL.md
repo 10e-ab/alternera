@@ -103,8 +103,9 @@ run them inside the node instead (wasmex), set
 `ALTERNERA_WASM_RUNTIME=port` a node whose program is missing or does not
 start refuses to start; with the variable unset it falls back to wasmex and
 logs a warning.
-The `Dockerfile` builds it from source in a stage of its own, which stays
-cached until its code changes. A cold build compiles Wasmtime, bounded to 4
+The `Dockerfile` builds it from source in a stage of its own, from the
+WebAssembly framework package at the version `mix.lock` pins, and the stage
+stays cached until that version changes. A cold build compiles Wasmtime, bounded to 4
 parallel jobs. To change that, pass the build argument:
 
 ```bash

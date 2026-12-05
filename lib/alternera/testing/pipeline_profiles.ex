@@ -69,7 +69,7 @@ defmodule Alternera.Testing.PipelineProfiles do
       Body × memory limit.
     * `wasm:full`: the same in a WebAssembly module step running the
       Rust example module `json_transform.wasm`
-      (`packages/alternera_plugin_wasm_module/guest/json-transform`),
+      (`alternera_plugin_wasm_module/guest/json-transform` in alternera-wasm),
       configured `{"set": {"lt": "req"}}`; it holds the body and writes
       each record as it reads it, with a Body × memory limit. The install stores the module for the
       tenant first, as an upload into the step would (its checks and

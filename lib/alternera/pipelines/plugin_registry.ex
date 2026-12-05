@@ -81,10 +81,10 @@ defmodule Alternera.Pipelines.PluginRegistry do
   # JavaScript and Lua 5.4 (language steps on the WebAssembly framework) and
   # the WebAssembly module step wait for the choice of its runtime binding.
   # They live in `packages/alternera_plugin_map`,
-  # `alternera_plugin_command` (the alternera-camel repository),
-  # `packages/alternera_plugin_javascript`,
-  # `packages/alternera_plugin_lua54` and `packages/alternera_plugin_wasm_module`
-  # and are installed only with `:experimental_plugins` set (the test suite
+  # `alternera_plugin_command` (the alternera-camel repository), and
+  # `alternera_plugin_javascript`, `alternera_plugin_lua54` and
+  # `alternera_plugin_wasm_module` (the alternera-wasm repository), and are
+  # installed only with `:experimental_plugins` set (the test suite
   # and `config/dev.exs` set it).
   @experimental [
     Alternera.Plugins.Map,

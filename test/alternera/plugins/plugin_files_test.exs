@@ -12,9 +12,9 @@ defmodule Alternera.Plugins.PluginFilesTest do
   alias Alternera.TestHelpers
 
   @plugin "wasm_module"
-  @json_fields Path.expand(
-                 "../../../packages/alternera_plugin_wasm_module/priv/examples/json_fields.wasm",
-                 __DIR__
+  @json_fields Path.join(
+                 Mix.Project.deps_paths()[:alternera_plugin_wasm_module],
+                 "priv/examples/json_fields.wasm"
                )
 
   setup do

@@ -20,7 +20,10 @@ proxy keeps it and link into both books throughout. The plugin hosts'
 runtime and the Camel and Command plugins left for the alternera-camel
 repository with their chapters, gathered there in `docs/internals.adoc`
 (https://github.com/10e-ab/alternera-camel/blob/main/docs/internals.adoc[Alternera
-Camel and Command Internals]).
+Camel and Command Internals]). The WebAssembly framework and the plugins
+on it (JavaScript, Lua 5.4, WebAssembly module) took their chapters to
+their own repository,
+https://github.com/10e-ab/alternera-wasm[alternera-wasm].
 
 include::sdk/plugin-sdk.adoc[]
 
@@ -59,10 +62,3 @@ include::../../packages/alternera_plugin_set/docs/internals.adoc[]
 include::../../packages/alternera_plugin_rewrite/docs/internals.adoc[]
 include::../../packages/alternera_plugin_transform/docs/internals.adoc[]
 
-include::../../packages/alternera_plugin_wasm_framework/docs/internals.adoc[]
-
-include::../../packages/alternera_plugin_javascript/docs/internals.adoc[]
-
-include::../../packages/alternera_plugin_lua54/docs/internals.adoc[]
-
-include::../../packages/alternera_plugin_wasm_module/docs/internals.adoc[]

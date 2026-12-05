@@ -165,7 +165,6 @@ Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera/proxy/bo
 Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera/ssl/leaf_certificate_minter.ex|dir
 Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera/ssl/leaf_certificate_minter.ex|key_file
 Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera/ssl/leaf_certificate_minter.ex|path
-Traversal.FileModule: Directory Traversal in `File.chmod`|packages/alternera_plugin_wasm_framework/lib/alternera/plugin_wasm_framework/runtime/port/compiler.ex|dir
 Traversal.FileModule: Directory Traversal in `File.cp!`|lib/alternera/download/maven_runner.ex|Elixir.Path
 Traversal.FileModule: Directory Traversal in `File.cp!`|lib/alternera/download/maven_runner.ex|source
 Traversal.FileModule: Directory Traversal in `File.cp`|lib/alternera/testing/test.ex|destination
@@ -216,8 +215,6 @@ Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/proxy/
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/proxy/websocket_recorder.ex|dir
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/ssl/leaf_certificate_minter.ex|dir
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/testing/test.ex|Elixir.Path
-Traversal.FileModule: Directory Traversal in `File.mkdir_p`|packages/alternera_plugin_wasm_framework/lib/alternera/plugin_wasm_framework/runtime/port/compiler.ex|root
-Traversal.FileModule: Directory Traversal in `File.mkdir`|packages/alternera_plugin_wasm_framework/lib/alternera/plugin_wasm_framework/runtime/port/compiler.ex|dir
 Traversal.FileModule: Directory Traversal in `File.open`|lib/alternera/assistant/turn.ex|path
 Traversal.FileModule: Directory Traversal in `File.open`|lib/alternera/data_masker.ex|file_path
 Traversal.FileModule: Directory Traversal in `File.open`|lib/alternera/data_redactor/staged_file.ex|path
@@ -228,7 +225,6 @@ Traversal.FileModule: Directory Traversal in `File.open`|lib/alternera/proxy/str
 Traversal.FileModule: Directory Traversal in `File.open`|lib/alternera_web/live/tests_live/editor.ex|path
 Traversal.FileModule: Directory Traversal in `File.open`|packages/alternera_plugin_request/lib/alternera/plugins/request.ex|path
 Traversal.FileModule: Directory Traversal in `File.open`|packages/alternera_plugin_request/lib/alternera/plugins/request/content_coding.ex|out
-Traversal.FileModule: Directory Traversal in `File.open`|packages/alternera_plugin_wasm_framework/lib/alternera/plugin_wasm_framework/runtime/port/binary.ex|path
 Traversal.FileModule: Directory Traversal in `File.read!`|lib/alternera/conformance/autobahn_runner.ex|index
 Traversal.FileModule: Directory Traversal in `File.read!`|lib/alternera/conformance/h2spec_runner.ex|paths
 Traversal.FileModule: Directory Traversal in `File.read!`|lib/alternera/conformance/http11_probe_runner.ex|paths
@@ -291,9 +287,6 @@ Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_web/live/
 Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_web/live/pipelines_live/api_definitions_tab.ex|path
 Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_web/live/resources_live.ex|path
 Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_web/workbench/api_definition_item.ex|path
-Traversal.FileModule: Directory Traversal in `File.read`|packages/alternera_plugin_wasm_framework/lib/alternera/plugin_wasm_framework/modules.ex|path
-Traversal.FileModule: Directory Traversal in `File.read`|packages/alternera_plugin_wasm_framework/lib/alternera/plugin_wasm_framework/runtime/port/pool.ex|entry
-Traversal.FileModule: Directory Traversal in `File.read`|packages/alternera_plugin_wasm_framework/lib/alternera/plugin_wasm_framework/step_editor.ex|path
 Traversal.FileModule: Directory Traversal in `File.read`|packages/alternera_resource_sdk/lib/alternera/resource/domain.ex|path
 Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera/accounts/tenant_deletion.ex|path
 Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera/assistant/conversation_server.ex|Elixir.Paths
@@ -305,7 +298,6 @@ Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera/proxy/si
 Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera/ssl/certificate_manager.ex|cert_dir
 Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera/ssl/leaf_certificate_minter.ex|dir
 Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera/ssl/leaf_certificate_minter.ex|dir
-Traversal.FileModule: Directory Traversal in `File.rm_rf`|packages/alternera_plugin_wasm_framework/lib/alternera/plugin_wasm_framework/runtime/port/compiler.ex|path
 Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/assistant/agent/claude.ex|path
 Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/assistant/turn.ex|path
 Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/assistant/turn.ex|path
@@ -339,10 +331,6 @@ Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera_web/live/te
 Traversal.FileModule: Directory Traversal in `File.rm`|packages/alternera_plugin_request/lib/alternera/plugins/request/content_coding.ex|out
 Traversal.FileModule: Directory Traversal in `File.rm`|packages/alternera_plugin_request/lib/alternera/plugins/request/content_coding.ex|out
 Traversal.FileModule: Directory Traversal in `File.rm`|packages/alternera_plugin_request/lib/alternera/plugins/request/content_coding.ex|out
-Traversal.FileModule: Directory Traversal in `File.rm`|packages/alternera_plugin_wasm_framework/lib/alternera/plugin_wasm_framework/runtime/port.ex|path
-Traversal.FileModule: Directory Traversal in `File.rm`|packages/alternera_plugin_wasm_framework/lib/alternera/plugin_wasm_framework/runtime/port/compiler.ex|input
-Traversal.FileModule: Directory Traversal in `File.rm`|packages/alternera_plugin_wasm_framework/lib/alternera/plugin_wasm_framework/runtime/port/compiler.ex|out
-Traversal.FileModule: Directory Traversal in `File.rm`|packages/alternera_plugin_wasm_framework/lib/alternera/plugin_wasm_framework/runtime/port/compiler.ex|out
 Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/conformance/autobahn_runner.ex|log_path
 Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/conformance/autobahn_runner.ex|log_path
 Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/conformance/autobahn_runner.ex|paths
@@ -378,7 +366,6 @@ Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/ssl/cer
 Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/ssl/certificate_manager.ex|config_file
 Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/ssl/endpoint_certificate_provisioner.ex|tmp
 Traversal.FileModule: Directory Traversal in `File.write!`|lib/alternera/testing/load_test_setup.ex|key_file
-Traversal.FileModule: Directory Traversal in `File.write!`|packages/alternera_plugin_wasm_framework/lib/alternera/plugin_wasm_framework/runtime/port/compiler.ex|input
 Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/assistant/agent/claude.ex|path
 Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/assistant/agent/claude.ex|path
 Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/assistant/turn.ex|path

@@ -1429,17 +1429,15 @@ does not name `sdk:`.
   <<resource-packages>>).
 * *JavaScript* (`javascript`), *Lua 5.4* (`lua54`) and *WebAssembly
   module* (`wasm_module`), experimental, no feature, are language steps
-  on `packages/alternera_plugin_wasm_framework`: every callback is
+  on `alternera_plugin_wasm_framework`: every callback is
   `PluginWasmFramework.Language`'s with the plugin's `language/0`, and
   the editor is `PluginWasmFramework.StepEditor` behind the plugin's own
   `Editor`. JavaScript and Lua 5.4 run the step's script in an
   interpreter the package ships as one module (`priv/javascript.wasm`,
   `priv/lua54.wasm`); a WebAssembly module step runs a module the user
-  uploads into the step (`step_module?: true`)
-  (xref:plugins.adoc#wasm-framework[The language framework],
-  xref:plugins.adoc#javascript-plugin[JavaScript],
-  xref:plugins.adoc#lua54-plugin[Lua 5.4],
-  xref:plugins.adoc#wasm-module-plugin[WebAssembly module]).
+  uploads into the step (`step_module?: true`). The four packages live
+  in their own repository, https://github.com/10e-ab/alternera-wasm[alternera-wasm], whose
+  `docs/internals.adoc` holds their chapters.
 
 `Pipelines.Changes.ValidateSections` runs on create and update when a
 section or On error changes, through `Pipelines.FlowCheck.check_with_warnings/3`
