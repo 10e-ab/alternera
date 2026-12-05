@@ -74,7 +74,7 @@ defmodule Alternera.Pipelines.GitTest do
       assert Git.repository_error("https://git.example.com/a.git") == nil
     end
 
-    test "a run connects to the checked address, over https and ssh" do
+    test "a run connects to the checked address over https" do
       # localhost is allowed in tests; nothing listens on port 1, so git's
       # own failure shows the pinned dial ran (a bad option would say so).
       assert {:error, https} =
@@ -82,7 +82,11 @@ defmodule Alternera.Pipelines.GitTest do
 
       assert https =~ "Failed to connect to localhost port 1"
       refute https =~ "unknown option"
+    end
 
+    # CI's image has git but no ssh client.
+    @tag skip: if(System.find_executable("ssh"), do: false, else: "no ssh client installed")
+    test "a run connects to the checked address over ssh" do
       assert {:error, ssh} =
                Git.branches(%{repository: "ssh://git@localhost:1/a.git", auth: :none})
 
