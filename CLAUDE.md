@@ -331,15 +331,14 @@ LiveView; `alternera_ui_kit`, `alternera_resource_sdk` and
 `alternera_resource_ui` complete the five. They live in their own repository,
 [10e-ab/alternera-sdk](https://github.com/10e-ab/alternera-sdk) (Apache 2.0),
 with their own CI and an example plugin, and the proxy and every package
-under `packages/` take them through `sdk/1` in their `mix.exs`: at the
-repository's release tag (until they are on Hex, then `~> <version>`), or
-from a checkout when `ALTERNERA_SDK_PATH` names one (an absolute path;
+under `packages/` take them through `sdk/1` in their `mix.exs`: from Hex
+(`~> 0.9.0`), or from a checkout when `ALTERNERA_SDK_PATH` names one (an absolute path;
 `sdk/1` refuses a relative one). To change a contract and the proxy
 together, check alternera-sdk out, point `ALTERNERA_SDK_PATH` at it, run
 this suite against it (the SDK's own CI runs only its packages' tests), and
-land the SDK change and its new tag before the proxy's change that bumps
-the tag in every `sdk/1`; `test/alternera/sdk_tag_test.exs` fails when they
-disagree.
+publish the SDK change to Hex before the proxy's change that bumps the
+requirement in every `sdk/1`; `test/alternera/sdk_tag_test.exs` fails when
+the copies of `sdk/1` disagree.
 
 `packages/alternera_plugin_map` is built the same way, on the SDK and the
 editor alone. The contract's behavioural tests stay in `test/`, and `mix

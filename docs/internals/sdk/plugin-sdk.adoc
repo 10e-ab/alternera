@@ -3,8 +3,8 @@
 
 The SDK lives in a repository of its own, `10e-ab/alternera-sdk`, under
 the Apache License 2.0, beside the resource SDK, its UI contract and the UI
-kit (<<resource-sdk>>, <<resource-ui>>). The proxy takes the five at that
-repository's release tag (`sdk/1` in `mix.exs`), or from a checkout of it
+kit (<<resource-sdk>>, <<resource-ui>>). The proxy takes the five from Hex
+(`sdk/1` in `mix.exs`), or from a checkout of that repository
 when `ALTERNERA_SDK_PATH` names one, so that a contract and the proxy can
 change together. The plugin SDK is two of them, each a Mix project of its
 own that depends on nothing of the proxy: `alternera_plugin_sdk`, the

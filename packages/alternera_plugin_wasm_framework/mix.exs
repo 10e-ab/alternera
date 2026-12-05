@@ -40,18 +40,14 @@ defmodule AlterneraPluginWasmFramework.MixProject do
     ]
   end
 
-  # The SDK's packages (github.com/10e-ab/alternera-sdk), at its release tag
-  # until they are on Hex, or from a checkout of that repository when
-  # ALTERNERA_SDK_PATH names one, while a contract and this code change
-  # together. Overridden: the SDK's packages name each other by path.
+  # The SDK's packages from Hex (their source is github.com/10e-ab/alternera-sdk),
+  # or from a checkout of that repository when ALTERNERA_SDK_PATH names one,
+  # while a contract and this code change together. Overridden: in a checkout
+  # the SDK's packages name each other by path.
   defp sdk(app) do
     case System.get_env("ALTERNERA_SDK_PATH") do
       unset when unset in [nil, ""] ->
-        {app,
-         git: "https://github.com/10e-ab/alternera-sdk.git",
-         tag: "v0.9.0",
-         subdir: Atom.to_string(app),
-         override: true}
+        {app, "~> 0.9.0", override: true}
 
       checkout ->
         # Absolute only: Mix evaluates a package's mix.exs from that package's
