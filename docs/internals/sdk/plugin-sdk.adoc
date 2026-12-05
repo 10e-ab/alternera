@@ -23,14 +23,14 @@ containers of its kind share with it (xref:plugins.adoc#throttle-plugin[Throttle
 xref:plugins.adoc#circuit-breaker-plugin[Circuit breaker]),
 `alternera_plugin_response_cache`, the Response cache step
 (xref:plugins.adoc#response-cache-plugin[Response cache]),
-`alternera_plugin_validate`, the Validate JSON step
-(xref:plugins.adoc#validate-plugin[Validate JSON]),
-and `alternera_plugin_anypoint_mq`, the Anypoint MQ step
-(xref:plugins.adoc#anypoint-mq-plugin[Anypoint MQ]). `alternera_plugin_sqs`,
-the Amazon SQS step, lives in a repository of its own,
-https://github.com/10e-ab/alternera-sqs[alternera-sqs], and its chapter
-(`docs/internals.adoc`) with it. How the proxy registers the
-plugins and runs their steps is in xref:index.adoc#interception[Interception].
+and `alternera_plugin_validate`, the Validate JSON step
+(xref:plugins.adoc#validate-plugin[Validate JSON]).
+`alternera_plugin_anypoint_mq`, the Anypoint MQ step, and
+`alternera_plugin_sqs`, the Amazon SQS step, each live in a repository of
+their own with their chapter (`docs/internals.adoc`):
+https://github.com/10e-ab/alternera-anypoint-mq[alternera-anypoint-mq] and
+https://github.com/10e-ab/alternera-sqs[alternera-sqs]. How the proxy
+registers the plugins and runs their steps is in xref:index.adoc#interception[Interception].
 
 [[plugin-contract]]
 === The contract

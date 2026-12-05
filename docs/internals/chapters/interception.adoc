@@ -1058,7 +1058,8 @@ shipped plugins, `shipped/0`, are `Plugins.Rewrite` (xref:plugins.adoc#rewrite-p
 `Plugins.ValidateApi` (xref:plugins.adoc#validate-api-plugin[Validate API definition]),
 `Plugins.ServeApi` (xref:plugins.adoc#serve-api-plugin[Serve API definition]),
 `Plugins.ApiDocs`, `Plugins.Store`, `Plugins.ResourceLookup`,
-`Plugins.Request`, `Plugins.AnypointMq` (xref:plugins.adoc#anypoint-mq-plugin[Anypoint MQ]),
+`Plugins.Request`, `Plugins.AnypointMq` (from the
+https://github.com/10e-ab/alternera-anypoint-mq[alternera-anypoint-mq] repository),
 `Plugins.Sqs` and `Plugins.Camel` (https://github.com/10e-ab/alternera-camel/blob/main/docs/internals.adoc[Camel, in alternera-camel]), in that order. The experimental ones,
 `Plugins.Map`, `Plugins.Command`, `Plugins.Javascript`, `Plugins.Lua54`
 and `Plugins.WasmModule`, are in the code base with their tests but not

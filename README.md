@@ -299,7 +299,9 @@ Each carries its own `LICENSE` and `NOTICE`:
 - the Amazon SQS step, in
   [alternera-sqs](https://github.com/10e-ab/alternera-sqs):
   `alternera_plugin_sqs`;
-- and the integrations: `alternera_plugin_anypoint_mq`.
+- and the Anypoint MQ step, in
+  [alternera-anypoint-mq](https://github.com/10e-ab/alternera-anypoint-mq):
+  `alternera_plugin_anypoint_mq`.
 
 Everything else under `packages/`, the core plugins included, is part of
 Alternera and under the Elastic License 2.0. The third-party software the
