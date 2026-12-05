@@ -44,8 +44,9 @@ env:
 jobs:
   # Decides what this run has to do, from the API rather than a checkout.
   # A PR runs the build, and of the plugin packages only those it changed:
-  # all of them when it changes the SDK, the editor package or this file,
-  # and the two that build on alternera_plugin_hosts when it changes that.
+  # all of them when it changes this file, and the two that build on
+  # alternera_plugin_hosts when it changes that. A new SDK release changes
+  # every package's mix.exs, so it runs them all.
   # The plugins-file job runs when the PR changes what that build reads.
   # The nightly run does everything when main has a commit from the last 25
   # hours (an hour of slack for a late schedule) and nothing otherwise; a
@@ -70,18 +71,18 @@ jobs:
         PR: ${{ github.event.pull_request.number }}
         # The packages with tests of their own, in the order they run.
         PACKAGES: >-
-          sdk map throttle circuit_breaker response_cache validate validate_api
+          map throttle circuit_breaker response_cache validate validate_api
           serve_api anypoint_mq sqs set rewrite transform script request
           hosts camel command wasm_framework javascript lua54 wasm_module
         # The resource packages, which test against a database of their own.
-        RESOURCE_PACKAGES: resource_sdk resource_ui resources_finance
+        RESOURCE_PACKAGES: resources_finance
       run: |
         build=true packages="$PACKAGES" plugins_file=true resource_packages="$RESOURCE_PACKAGES"
         case "$EVENT" in
           pull_request)
             files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[].filename')
             changed() { echo "$files" | grep -qE "$1"; }
-            if ! changed '^(packages/alternera_(plugin_(sdk|editor)|ui_kit)/|\.github/workflows/elixir\.yml$)'; then
+            if ! changed '^\.github/workflows/elixir\.yml$'; then
               selected=""
               for name in $PACKAGES; do
                 case "$name" in
@@ -95,19 +96,11 @@ jobs:
               done
               packages="${selected# }"
             fi
-            # All when the SDK or this file changes; else the UI contract and
-            # the finance package (built on it) when the contract or the UI
-            # kit does, the finance package alone when only it does.
-            if ! changed '^(packages/alternera_resource_sdk/|\.github/workflows/elixir\.yml$)'; then
-              if changed '^packages/alternera_(resource_ui|ui_kit)/'; then
-                resource_packages="resource_ui resources_finance"
-              elif changed '^packages/alternera_resources_finance/'; then
-                resource_packages="resources_finance"
-              else
-                resource_packages=""
-              fi
+            # The finance package when it or this file changes.
+            if ! changed '^(packages/alternera_resources_finance/|\.github/workflows/elixir\.yml$)'; then
+              resource_packages=""
             fi
-            changed '^(examples/|config/|packages/alternera_(plugin_(sdk|editor)|ui_kit)/|mix\.(exs|lock)$|plugins\.lock$|\.github/workflows/elixir\.yml$)' \
+            changed '^(examples/|config/|mix\.(exs|lock)$|plugins\.lock$|\.github/workflows/elixir\.yml$)' \
               || plugins_file=false
             ;;
           schedule)
@@ -415,9 +408,9 @@ jobs:
         done
         exit $status
 
-  # The resource packages (`packages/alternera_resource_sdk` and the packages
-  # built on it) test with the SDK's kit and no proxy around, like the plugin
-  # packages, but against a Postgres of their own: their resources are tables.
+  # The resource packages (`packages/alternera_resources_finance`) test with
+  # the resource SDK's kit and no proxy around, like the plugin packages, but
+  # against a Postgres of their own: their resources are tables.
   resource_packages:
     name: Resource packages
     # Only a Credo or Sobelow failure fails a run, and so mails: this job's

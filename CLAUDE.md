@@ -321,17 +321,31 @@ end
 * All test scripts should be placed in the `scripts` directory, such as `scripts/start_server.sh`
 * All docs should be placed in the `docs` directory, such as `docs/STORAGE_CONFIGURATION.md`
 
-## Plugin SDK (`packages/alternera_plugin_sdk`)
+## Plugin SDK (`10e-ab/alternera-sdk`)
 
-`Alternera.Plugin` and the modules under it live in this path dependency,
+`Alternera.Plugin` and the modules under it live in `alternera_plugin_sdk`,
 which depends on nothing of the proxy; what it needs comes through
-`Plugin.Host`. `packages/alternera_plugin_editor` is the step editor contract,
+`Plugin.Host`. `alternera_plugin_editor` is the step editor contract,
 `Alternera.Plugin.Editor`, apart from the SDK so that the SDK stays free of
-LiveView. `packages/alternera_plugin_map` is built the same way, on those two
-alone. Their behavioural tests stay in `test/`, and `mix test.changed` does
-not map a change there to tests, so run them by hand; a package also has a
-`test/` of its own, the contract checked with the SDK's kit
-(`Alternera.Plugin.Test`, `Plugin.Test.Contract`) and no proxy around,
+LiveView; `alternera_ui_kit`, `alternera_resource_sdk` and
+`alternera_resource_ui` complete the five. They live in their own repository,
+[10e-ab/alternera-sdk](https://github.com/10e-ab/alternera-sdk) (Apache 2.0),
+with their own CI and an example plugin, and the proxy and every package
+under `packages/` take them through `sdk/1` in their `mix.exs`: at the
+repository's release tag (until they are on Hex, then `~> <version>`), or
+from a checkout when `ALTERNERA_SDK_PATH` names one (an absolute path;
+`sdk/1` refuses a relative one). To change a contract and the proxy
+together, check alternera-sdk out, point `ALTERNERA_SDK_PATH` at it, run
+this suite against it (the SDK's own CI runs only its packages' tests), and
+land the SDK change and its new tag before the proxy's change that bumps
+the tag in every `sdk/1`; `test/alternera/sdk_tag_test.exs` fails when they
+disagree.
+
+`packages/alternera_plugin_map` is built the same way, on the SDK and the
+editor alone. The contract's behavioural tests stay in `test/`, and `mix
+test.changed` does not map a change there to tests, so run them by hand; a
+package also has a `test/` of its own, the contract checked with the SDK's
+kit (`Alternera.Plugin.Test`, `Plugin.Test.Contract`) and no proxy around,
 run with `cd packages/<name> && mix test` (CI runs it). A package editor's JavaScript is
 a colocated hook in its HEEx (`<script :type={Phoenix.LiveView.ColocatedHook}
 name=".X">`; the web rule against `<script>` in HEEx is the proxy's, not a
@@ -358,9 +372,10 @@ what the spec says; verify against `lib/` and `config/`, never against
 
 - A plugin's own mechanism goes in the `docs/internals.adoc` next to its
   code, included by `docs/internals/plugins.adoc`, a second book that an
-  extracted plugin's chapter leaves with it. The SDK's chapter, the contract
-  included, is `packages/alternera_plugin_sdk/docs/internals.adoc`, first in
-  that book; `docs/internals/` keeps how the proxy registers plugins and how
+  extracted plugin's chapter leaves with it. The SDK's chapters, the contract
+  included, stayed when the SDK left: `docs/internals/sdk/*.adoc`, first in
+  that book, and a change to the contract in alternera-sdk updates them
+  here; `docs/internals/` keeps how the proxy registers plugins and how
   the runner calls them. Link between the two books with
   `xref:plugins.adoc#id[text]` and `xref:index.adoc#id[text]`.
 - Prose: concrete, present tense, mechanism and reasons; no marketing, no

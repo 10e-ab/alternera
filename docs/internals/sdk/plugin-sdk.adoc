@@ -1,0 +1,1847 @@
+[[plugin-sdk]]
+== The plugin SDK
+
+The SDK lives in a repository of its own, `10e-ab/alternera-sdk`, under
+the Apache License 2.0, beside the resource SDK, its UI contract and the UI
+kit (<<resource-sdk>>, <<resource-ui>>). The proxy takes the five at that
+repository's release tag (`sdk/1` in `mix.exs`), or from a checkout of it
+when `ALTERNERA_SDK_PATH` names one, so that a contract and the proxy can
+change together. The plugin SDK is two of them, each a Mix project of its
+own that depends on nothing of the proxy: `alternera_plugin_sdk`, the
+contract and the modules a step builds on, and `alternera_plugin_editor`, the
+contract of a step's editor, apart so that the runtime SDK does not depend on
+LiveView. A plugin package is built on those two alone (Request, Rewrite
+and Transform on the first only) and on no other plugin's package; the
+plugin-host plugins (`alternera_plugin_camel`, `alternera_plugin_command`)
+share the runtime in `alternera_plugin_hosts` besides, and the WebAssembly
+ones (`alternera_plugin_javascript`, `alternera_plugin_lua54`,
+`alternera_plugin_wasm_module`) `alternera_plugin_wasm_framework`. Among
+them: `alternera_plugin_map`, the Map plugin
+(xref:plugins.adoc#map-plugin[Map]), `alternera_plugin_throttle` and
+`alternera_plugin_circuit_breaker`, each a step and the gate the proxy's
+containers of its kind share with it (xref:plugins.adoc#throttle-plugin[Throttle],
+xref:plugins.adoc#circuit-breaker-plugin[Circuit breaker]),
+`alternera_plugin_response_cache`, the Response cache step
+(xref:plugins.adoc#response-cache-plugin[Response cache]),
+`alternera_plugin_validate`, the Validate JSON step
+(xref:plugins.adoc#validate-plugin[Validate JSON]),
+`alternera_plugin_anypoint_mq`, the Anypoint MQ step
+(xref:plugins.adoc#anypoint-mq-plugin[Anypoint MQ]), and
+`alternera_plugin_sqs`, the Amazon SQS step
+(xref:plugins.adoc#sqs-plugin[Amazon SQS]). How the proxy registers the
+plugins and runs their steps is in xref:index.adoc#interception[Interception].
+
+[[plugin-contract]]
+=== The contract
+
+`Alternera.Plugin` (`alternera_plugin_sdk`) is the behaviour
+every plugin implements. Its shape
+borrows from Plug, settings prepared once and the prepared form used on
+every request, and from Livebook Smart Cells, a plugin that owns its
+settings, brings the editor for them and registers under a display name.
+`use Alternera.Plugin` takes an `id` (stored in every step, so it
+never changes once shipped), a `name` and a `description`, and defines
+`__plugin__/0`. A plugin carries no licence gate: what an installation's
+licence withholds, `Plugin.Host` refuses when the plugin asks for it.
+A plugin that defines no `call/3` does not compile
+(<<plugin-sdk-adapters>>). Four optional files, each a path
+relative to the plugin's file, are read at compile time
+(`@external_resource`) and embedded in the module as a function that
+returns the text, nil for a plugin without: `docs:` is the plugin's page
+of the user guide (`user_doc/0`, `AlterneraWeb.UserDocs.PluginPages`);
+`guide:` is what a model reads about the plugin's steps (`guide/0`),
+which `Mcp.PipelineGuide.plugin_topic/2` serves under the plugin's id
+after the catalogue's entry and a `brief/0` if the plugin has one;
+`recipes:` is whole pipelines with their tests (`recipes/0`), in the
+format `Alternera.Plugin.Recipes` reads, the SDK's parser of a
+recipes file (a `#####` section per recipe, its description paragraph
+with `category:` and `labels:` lines, its YAML blocks; `strip/1`,
+`parse/2`, `slug/1`, `intro/1`), which the proxy's `RecipeIndex` reads
+for its own files too. `read_file!/2` runs `Plugin.Recipes.problems/1` on
+a recipes file as the plugin compiles, so a recipe without a description,
+with a category outside the eight, or without its two or three YAML
+blocks stops the build naming the recipe; the test kit's
+`plugin_contract` checks both files again in the plugin's own suite. The
+proxy indexes a plugin's recipes as `recipe:<plugin id>/<slug>` and runs
+each through its save check in CI
+(xref:index.adoc#pipeline-recipes[the recipe index]). And
+`migration_guides:` is guides for an integration from another platform
+(`migration_guides/0`), in the format `Alternera.Plugin.MigrationGuides`
+reads: a `#####` section per guide, its first paragraph a description
+followed by a `platform:` line (the platform it is a migration from,
+which a plugin's guide may name) and an optional `words:` line (the
+platform's own phrases, comma-separated, that a search matches), then
+the guide (`parse/1`, `strip/1`, `slug/1`; the two lines are left out of
+the text a model reads, except inside a code fence).
+`MigrationGuides.problems/1` runs as the plugin compiles and in
+`plugin_contract`, so a guide without a description, a `platform:` line
+or a body, or two guides of one slug, stop the build. The proxy serves a
+plugin's guide as topic `migrate:<plugin id>/<slug>`
+(xref:index.adoc#assistant-migration-guides[migration guides]).
+
+* `init/1` turns settings into prepared options, or refuses them with
+  `{:error, messages}` at the first entry or key it cannot use. It runs on
+  every write, to validate. It is pure: no database, no licence check.
+* `load/1` prepares stored settings, when the interpreted cache fills, in
+  the compiler and in the editor's preview. It is lenient where `init/1`
+  is strict: an entry or key the plugin cannot use (a Rewrite of a type
+  it no longer takes, a Configuration value from no vocabulary it reads)
+  is skipped and named, and it returns `{:ok, opts, skipped}`. It refuses
+  only settings with nothing usable left: no valid direction, a list
+  whose every entry is skipped, a Configuration step with no readable
+  override but something skipped. The default, injected by `use
+  Alternera.Plugin` for a plugin that does not define it, is `init/1`
+  skipping nothing. Rewrite and Transform each keep a copy of theirs
+  (`Plugins.Rewrite.Settings.load/3`, `Plugins.Transform.Settings.load/3`); Configuration's keeps the readable
+  overrides. The options of either must be plain data, because the
+  compiler embeds them in the generated module as a literal.
+* `call/3` runs the step: it reads what it needs through `Plugin.Inputs`
+  and returns what to write, an answer, a hold, a refusal, a skip or a
+  failure (<<plugin-sdk-call-shape>>). Which phases a step runs in comes
+  from its signature (`Signature.requirements/1`): the head of its side,
+  and that side's body phase when the signature reads or writes the
+  side's own body. A holding plugin runs in the request head only. A
+  forwarder rebuilds a response head or holds a body only when some step
+  asks it to, and a directional plugin (Rewrite, Transform) runs on the
+  side its settings pick.
+* `editor/0` and `describe/1` serve the pipelines page: the step's editor
+  and a one-line summary of its settings. A built-in plugin's editor is
+  `{:builtin, id}` (`{:builtin, :transform}`; Rewrite and Transform share
+  one, as Continue and Upstream do), which the pipeline editor maps to its
+  LiveComponent, so no plugin names a web module; a plugin that brings its
+  editor returns the LiveComponent module itself, as `Plugins.Script` does
+  with `Plugins.Script.Editor`.
+* `settings_schema/0` describes the settings `init/1` takes as plain
+  data, one map per key: `key`, `type` (`:enum`, `:integer`, `:string`,
+  `:boolean`, `:map` or `:list`), `required`, `description`, and by type
+  `values` and `aliases` (older spellings an enum still reads, each to
+  today's value), `range` (`{min, max}`, inclusive) or `item`, which is
+  `:string`, the objects of a list told apart by one key,
+  `%{tag: "type", variants: [...]}`, each variant with its `value`,
+  `description`, `fields` and an optional `only`
+  (`%{"direction" => ["request"]}`) limiting it to settings whose other
+  keys hold those values, or objects all of one shape,
+  `%{fields: [...]}` (a Map step's `fields`). Optional keys
+  say more: `role` and the signature's other keys (<<plugin-sdk-adapters>>),
+  `configurable`, `reveal` and the other by-match keys
+  (<<plugin-sdk-settings-by-match>>), `json_schema` (`:one` or `:by_key`
+  on a `:map` field that holds a JSON Schema or names to them, which the
+  host resolves registry references in before `init/1`, see
+  `Provisional.JsonSchema` below), `api_definition` (`true`, `:document`
+  or `:documents` on a field that names API definitions of the tenant,
+  which the host replaces with the definitions before `init/1`). The
+  contract kit's `Test.schema_field_problems/1` checks them:
+  `configurable` absent, `false` or `:only`, `reveal` a boolean,
+  `json_schema` `:one` or `:by_key` on a `:map`. The `reference-plugins`
+  page of the user guide is generated from it
+  (`AlterneraWeb.UserDocs.Generated.Plugins`). The built-in plugins
+  build it from the constants their `init/1` checks against
+  (`Map.Settings.directions/0`, `outputs/0` and `missing_modes/0`,
+  `Script.Settings.directions/0` and `languages/0`, `Rewrite.types/1`, `Rewrite.protocols/0` and `path_actions/0`,
+  `Transform.Body.actions/0`, `Configuration.Overrides.values/1`,
+  `aliases/1` and `timeout_bounds/0`), and a test per plugin feeds every
+  listed type, action and value to `init/1` and checks that a value
+  outside the schema and a missing required field are refused. `use
+  Alternera.Plugin` defines it as `[]` for a plugin that does not.
+* `sides/0` names where a step of the plugin may stand: `:request`
+  (Before, or among the Implementation's own steps), `:response`
+  (After) and `:on_error`; the default, injected like the others, is
+  all three. Configuration answers `[:request]`, and the two pivots (pipeline constructs, which answer it too)
+  `[:pivot]`, whose place is `FlowCheck`'s own rule. `FlowCheck` refuses
+  a step elsewhere ("a Configuration step stands on Before (or
+  Implementation's own steps) only"), and the editor's Add step picker
+  offers a plugin only where it
+  may stand (`StepKinds.allowed_in?/2`; the pivots, pipeline constructs
+  rather than plugins, only in an empty
+  Implementation, or in the empty steps of a Try that is its only
+  node). No picker adds a container next to the pivot; the Upstream
+  card's "Cache its response" wraps the pivot Upstream in a new cache
+  in place (`EditorTree.cache_pivot_upstream/1`), and the response
+  cache's "Remove the cache" takes it out again
+  (`EditorTree.uncache_pivot_upstream/2`).
+* `save_warnings(settings, %{tenant_id: …})` (optional) gives warnings
+  only the plugin's outside world can: a plugin host's check of the
+  routes a Camel step holds. `Plugin.save_warnings/3` calls it, or gives
+  `[]` for a plugin without one or one that raises (logged). The proxy
+  asks it for every enabled step whose settings `init/1` takes when a
+  pipeline is saved (`Pipelines.PluginSaveWarnings`, all at once, each
+  with 6 s before it gives a "could not be checked" warning instead), and
+  never on an import or a draft checked on every edit. A warning never refuses the save.
+* `responses(settings)` (optional) lists the statuses a step answers the
+  client with, on the stored settings, and `:others` for one the
+  settings do not show (Respond's status when it is a template). An
+  error is no answer: `raises/1` names those, a type with the status
+  the client gets for it when the plugin declares one (`{type,
+  status}`, the Response cache's `{"cache_miss", 504}`), one entry per
+  status when the type has several (a Validate API request check's
+  `validation` with 400, 404 and 405). The error answer keeps a
+  failure's status only when it is one declared for its type
+  (`CallAdapter.declared_statuses/2`, each type with its statuses,
+  prepared on the step);
+  any other plugin failure answers 502. `Pipelines.Responses`
+  reads it for the editor's list of what a pipeline may answer
+  (xref:index.adoc#pipeline-responses[What a pipeline may answer]); a
+  plugin without it whose step makes a response
+  (`produces_response?/1`) counts as `:others`. Respond answers its
+  status (200 by default), Fail none (its status is its error's), Serve
+  API 200, Script the literal statuses of its `outputs.status = N`
+  lines plus `:others`.
+
+A WebSocket-message phase is reserved.
+
+[[plugin-sdk-adapters]]
+=== The plugin model
+
+A plugin defines `call(inputs, opts, context)`: it reads what it needs
+through `Plugin.Inputs` and returns what to write, an answer, a hold or a
+refusal; a plugin whose step holds something for the rest of the exchange
+defines `leave/3` beside it. `Plugin.CallAdapter` turns those answers into
+the results the runner speaks (a phase's result, a hold,
+`{:answer_below_close, …}`). The model is stable, under the behaviour's "Compatibility"
+section, which names what of it is the plugin's (`call/3`, `leave/3` and
+`signature/2`, their results, the failure's keys, the `use` options, the
+schema's signature keys and part entries, the `Location` kinds, the
+context keys a `call/3` plugin may rely on, and `Plugin.Inputs`) and what
+is the host's (`Plugin.CallAdapter`).
+
+`use Alternera.Plugin` records the model in `__call__/0`, `%{holds?,
+refuses, previews, streams?, traits}`; a plugin that does not define
+`call/3` does not compile, and neither does one that defines a function
+the adapter generates (`CallAdapter.generated/1`).
+`Plugin.CallAdapter` is also what a host asks of a plugin: `holds?/1`, `streams?/1`,
+`init/2` and `load/2` in place of the plugin's own, `requirements/3`,
+`flag/4` (a boolean answer such as `exchange?` or `body_required?`, from
+the signature or the plugin's trait options), `run/6` and `release/4`.
+The step's opts are the plugin's own. What the model needs besides is the
+host's, `extras/2` of the stored settings, which `Runner.Prepare` keeps
+beside the opts as the step's `adapter` and the runner passes back to
+`CallAdapter.run/6` (`run_plugin/3`): `%{signature: …}`, with `on_refusal: …`
+for a plugin with `refuses:`. A step built by hand without an `adapter`
+gets the extras of empty settings. `FlowCheck`, `ApiActions` and the
+editor's draft check settings with `CallAdapter.init/2`.
+
+[[plugin-sdk-call-shape]]
+==== Inputs in, writes out
+
+`call/3` answers:
+
+* `{:ok, writes}` or `{:ok, writes, summary}`: `writes` are `{location,
+  value}` pairs that the runner writes, as it writes the `writes` a
+  phase's extras carry, holding them to the tenant's limits; the step
+  never returns a changed message;
+* `{:ok, inputs}` or `{:ok, inputs, summary}`: the step wrote into its
+  inputs (`Inputs.with_write/3`) and hands them back. Its writes are the
+  scratch's, in the order it made them (`Inputs.scratch/1`), checked as
+  returned writes are, and the adapter puts `scratch: {view, log}` in the
+  extras beside them, so the runner takes the scratch's view as the
+  exchange after the step instead of writing them again
+  (<<plugin-sdk-scratch,the scratch, adopted>>). A step that got no
+  view has its writes written by the runner;
+* `{:ok, writes, summary, extra}`: the same, with `extra` holding
+  `outputs`, the step's outputs, a map of names its `outputs/0` registers
+  to values (<<plugin-sdk-call-outputs>>), `directives`
+  (<<plugin-sdk-call-directives>>), `calls`, the `Provisional.Calls`
+  handle of a step that ran pipelines (`Calls.start/1`, `Calls.call/3`;
+  the adapter finishes it with `Calls.finish/2`, and the runner goes on
+  from the message or body the calls left, the step's writes on top),
+  `record`, a JSON-ready map of the call a step made, which the runner
+  saves as the step's output when it plays the step in a preview
+  (`context.play?`; nil otherwise, which is dropped), `carry`, for a
+  `checks_head: true` plugin in a head phase only, any term the runner
+  hands the same step's body run as `context.carried`, or any of them,
+  and nothing else;
+* `{:respond, answer, writes}` or `{:respond, answer, writes, summary}`:
+  the step answers the exchange;
+* `{:hold, state}` or `{:hold, state, summary}`, for a holding plugin
+  (<<plugin-sdk-around-shape>>);
+* `{:refuse, type, message, retry_in_ms}`, with a type the plugin's
+  `refuses: %{type => status}` declares;
+* `{:skip, reason}`, a reason that is text or an atom, and `{:return,
+  value}` or `{:return, value, summary}`, which keeps the step's summary
+  (the calls it made) on its outcome;
+* a failure (`Alternera.Plugin.call_failure/0`): `{:error, type,
+  message}`, or `{:error, type, message, %{status: status, outputs:
+  values, target: text, on_purpose: true, outbound_us: us, header_vars:
+  map, request: map, response: map, calls: list, retry_after_ms: ms,
+  summary: map}}`,
+  each key optional: the status (100..599) the error answer takes, the
+  step's outputs as the step failed, what in the request the error is
+  about (`error.target`, text or nil), that the pipeline's author raised
+  it (Fail), so the error answer passes its message and status on, the
+  µs the step waited on a service outside the proxy before it failed
+  (Authorize's token fetch, a Request's call; a whole number, 0 or more),
+  the variables the step's header rows name for redaction, the request
+  it sent and the response it got (cut, as the error shows them), the
+  calls it made, the pause a `429` or `503` asked for (a whole
+  number, 0 or more), and more entries of the failed step's own summary
+  (a plugin host step's `trace` and `exception`), which the runner puts
+  there and the error does not carry. These are the keys a failure's map
+  holds (`CallAdapter.failure_keys/0`); each joined the list with the
+  first plugin that needed it, five with Request and `summary` with the
+  plugin hosts.
+
+A write's value is what the location takes (`Location.write/3`), or an
+op on it. A header name is matched without regard to case, a query
+parameter's name exactly. A header that is there keeps its spelling, a
+new one is stored as the step spelled it.
+
+A step's header names are lower-cased once, when the step is prepared,
+not on each run. A header location carries its name's lower-case form
+beside the name (`:lower`): `Location.parse/1` adds it to a stored one,
+and `Location.header/2` builds one with it, which is how a plugin makes
+the header locations it does not parse (Rewrite's, in its prepared
+settings). `read/2` and `write/3` find the header by `:lower`; a header
+location built without it still works, its name lower-cased at each use.
+Two locations are the same place with or without `:lower`
+(`Location.same?/2`), which is how a write is checked against the
+step's signature.
+
+The runner indexes each head it hands a plugin by lower-case name
+(`Location.with_header_names/1`: lowered name to the key as spelled, for
+the keys not already in lower case, which both doors' are), `read/2` and
+`write/3` keep that index (a new header's entry is its location's
+`:lower`), and a plugin never sees or keeps it. A head indexed again
+takes each name's lower-case form from the index it already carries, so
+a name a step wrote is not lower-cased again; the index goes from one
+pipeline of the cascade to the next in the request's state, from one
+phase to the next on the exchange (`request_header_names`,
+`response_header_names`), and to the doors in the result
+(`Runner.Result`'s `header_names`, `Location.header_names/1`), which take
+a step's name's lower-case form from it and send the name as the step
+spelled it. `Location.headers/1`, a whole head as one map by lower-case
+name, puts each key through `lower/1`, which hands a name already in
+lower case back as it is, so it covers a key the index does not. A head
+nobody indexed, one a plugin's own test builds, has its keys searched in
+any case instead.
+
+* `:remove` drops a named header in every spelling, a named query
+  parameter, the URL's query (the query string becomes `""`) or its port;
+* `{:put_if_present, value}` sets a header or query parameter only where
+  the message already has it, so it never adds one;
+* `{:append, value}` adds a value beside the ones there: a header that
+  holds a list of lines gets another line (a `Set-Cookie` held as text
+  becomes a list), `Cookie` is joined with `"; "` (RFC 9113 8.2.3), any
+  other header with `", "`, a query parameter gets another `name=value`
+  pair.
+
+The URL (`%{in: :url, name: part}`, the part `scheme`, `host`, `port`,
+`path` or `query`, or nil for the whole URL) is writable on the request
+only, before it is forwarded, and only by a plugin that declares
+`writes_url: true`: the runner refuses the write from any other
+(`writes_url?/1`), and refuses it in a body phase, where the request line
+has gone. A write sets the request's own field (`:scheme`, `:host`,
+`:port`, `:path`, `:query_string`) and rebuilds `:url` from them, which
+is what the doors dial from. A host is stored bare, an IPv6 literal in
+brackets, its port on `:port`; a host write may carry a port
+(`backend.example:8443`). A host that is not a name with an optional
+port, a path with a space or a control character, and a scheme other
+than `http` or `https` are refused. After a step's writes the runner
+makes the `Host` header follow a moved host or port, in the client's
+spelling, unless the step wrote `Host` itself (`url_followed/2`). On a
+reverse site the runner then brings `upstream_url` up to date by the
+doors' own rule (`Alternera.UpstreamUrl.refresh/1`), so
+`upstream.url` names where the request goes: a moved host or port is the
+new upstream; a scheme alone changes only the upstream's scheme, its host
+and port being the site's. `method` stays read only.
+
+The runner records every write that changed something as the step's
+`written` on its outcome (`StepOutcomes`): `%{at:, op:, old:, new:}`,
+`at` the location's settings form, `op` `"set"`, `"remove"`,
+`"set_if_present"` or `"append"`, the values before and after cut at
+1 KB, a body as `%{"bytes" => n}`, a stamped secret reference as the
+reference (only where the exchange may hold one). The execution view
+lists them under the step and reads the response headers the steps
+changed from them; masking and the record's redaction treat them as the
+values they are (`StepVars.shown_change/5`, `redact_changes/3`).
+
+`CallAdapter.head/5` and `body/5` make a head phase's `{:cont, message,
+%{writes: …}}` or a body phase's `{:ok, body, summary, %{writes: …}}` of
+the first, a phase's `{:respond, answer, %{writes: …}}` of the second.
+The Set step is written so (`Plugins.Set`).
+
+[[plugin-sdk-call-directives]]
+==== Directives
+
+A step asks something of the rest of the exchange with `directives` in
+its result's `extra`: `{:ok, writes, summary, %{directives: map}}`. The
+keys are atoms, those `CallAdapter.directive_keys/0` lists, seventeen:
+Configuration's fifteen overrides (`retry_policy`, `timeout_ms`,
+`protocol_preference`, `spool_threshold_bytes`, `large_body_recording`,
+`record_exchange`, `record_execution`, `response_decompression`,
+`send_server_timing`, `pipeline_calls_send_traceparent`, the four
+redaction lists `redact_headers`, `redact_query_params`,
+`redact_request_body`, `redact_response_body`, and `error_detail`) and
+`authorization_renewal`, which `Provisional.Credentials` hands Authorize,
+and `plugin_settings`, the values Configuration's `plugins` key sets for
+other plugins (<<plugin-sdk-settings-by-match>>).
+`CallAdapter` checks the keys only, and that the step runs in the request
+head (`context.phase` is `:request`): directives anywhere else fail
+`invalid_result`. It passes them on as the phase's `directives`, which
+the runner merges across the steps
+(xref:index.adoc#interception[Interception]): the last step to set a key
+wins, the redaction lists are unioned, and `plugin_settings` merges per
+plugin and per key. Configuration, Authorize and
+Assert caller set them.
+
+[[plugin-sdk-call-outputs]]
+==== Outputs and the To list
+
+A step's outputs are what later steps read as `${steps.<id>.<name>}` and
+what its To rows write (`Plugin.Targets`). A `call/3` plugin returns them
+and never writes its own rows: a schema field of role `:targets`
+(`Targets.schema_field/2`) is walked as a list whose rows' `to` are
+`:target`s, so the rows' places are in the signature, and `CallAdapter.extras/2`
+parses the stored rows into the step's `targets` (none when they do not
+parse, as `init/1` refuses them). `CallAdapter` checks that `outputs` is
+a map, and that every name is one `outputs/0`
+registers, then writes the rows (`Targets.writes/2`) after the step's own
+writes, both through the write check below; a row's write to a place
+the step wrote itself is dropped, so a step may write a row it must
+handle itself (Request writes a body row with the response body's file
+handle) and leave the others to the SDK. A step learns which of its
+outputs a later step reads from `context.outputs_read` (`:all`, or the
+names), so it can skip an output that costs something to make (a
+Request reads its response body for the `body` output only then), and hands the runner the
+outputs as the phase's `values`, which it keeps on the step's outcome. A
+failure's `outputs` becomes what the rows pick (`Targets.selected/2`),
+the `outputs` of the runner's error, and is dropped when they pick
+nothing. The Validate JSON step is written so
+(xref:plugins.adoc#validate-plugin[Validate JSON]).
+
+Nothing else gets through. A result of any other shape, a summary that
+is no map, outputs that are no map or that `outputs/0` does not
+register, a failure's map with another key or a status out of range, a
+refusal of a type `refuses:` does not declare and a hold from a plugin
+without `leave/3` all fail the step `invalid_result`, logged as an error
+that names the plugin and the result's shape (`CallAdapter.shape/1`),
+never its values, which may hold a secret. So does a write the
+signature does not allow: every result that carries writes
+(`{:ok, …}`, `{:respond, …}`) goes through `Inputs.check_writes/2`
+first, in every mode. Each write must be a `{location, value}` pair
+whose kind (`location.in`) is one the signature writes; a kind that maps
+to no masking part (the response status) is checked the
+same way. That is the check the recording's masking needs, since a
+step's declared writes are the parts the exchange is scanned for
+(`writes/2`); strict mode adds the exact location on top
+(below).
+
+What such a step reads, writes and resolves is its `Plugin.Signature`,
+derived from the stored settings by `Signature.derive/3`, which walks the
+plugin's `settings_schema/0`. A schema field takes an optional `role`:
+`:location` (a `Plugin.Location` the step reads), `:target` (one it
+writes), `:template` (text with `${…}` it resolves, or on a `:map` field
+a map of names to such text, each value a template at `[..., name]`
+labelled `"<template_label> <name>"`; `secrecy`, `:secret` by default,
+`:plain`, or `:upstream`, secret in a request step and plain in a
+response or answer step, for a value that goes to the client there, is
+what `templates/1` answers for it and what `Inputs.resolve/2` allows,
+and its label in
+`exchange_templates/1` is its item's with `label_suffix`, or
+`template_label` outside a list, or none, which leaves it out there) or
+`:targets` (a To list, <<plugin-sdk-call-outputs>>; without the list,
+the settings' single `"target"`, the form `Targets.parse/3` takes, is a
+write at `["target"]`). A `:list` field
+whose `item` holds `fields` is walked item by item, each item named by
+its `item_label`, and one whose `item` is `%{tag: key, variants: [...]}`
+the same way, each item with the fields of the variant its `key` names
+(Rewrite's typed rewrites); a directional plugin's `"direction"` is read
+too. Each
+entry carries `at`, the settings path it came from. A value that does not
+parse adds nothing: `init/1` refuses settings, the signature only
+describes them.
+
+A plugin adds to its signature what its schema cannot say with an
+optional `signature(settings, derived)`. It gets the derived signature
+and returns it with more reads, writes or templates; `Signature.extend/2`
+checks that nothing derived went, that the direction stayed and that no
+read names a whole part unless the signature sets `reads_any`, and a result that breaks a rule raises, so the
+step is prepared unavailable. Only there may a write entry name a whole
+part, `Signature.part_entry/1` (`%{in: :request_headers, name: :any}`,
+or `:response_headers`, `:query`, `:vars`), for a write whose place is
+known only at run time, such as a header named by tenant data. Three
+flags, which `signature/2` may set and never clear, say what the walk
+cannot: `reads_any`, a step that reads the exchange as a whole (Script,
+whose code reads what it names at run time), which may then name whole
+parts among its reads (`:steps` too, every step output) for the ordering
+they give, gets the whole view from `Inputs.view/1` and counts as
+`exchange?`, but must still name each body it reads, since the host
+hands a step only the bodies its signature reads or writes besides its
+phase's own (`Signature.bodies/1`, `Location.only_bodies/2`,
+xref:index.adoc#body-hold[the body hold]; `Plugin.Test.run/5` does the
+same, and strict inputs refuse a body neither named nor handed over);
+and `secret_references`, a step whose settings name a secret where no
+template holds it (a Script's `tenant.secret("…")`),
+which the generated `secret_references?/1` answers; and `tenant_vars`, a
+step that reads the tenant's variables by a name no template shows, for
+which the runner loads them as it does under the `tenant_vars: true`
+option. A part
+entry is a declaration: the write check and strict mode accept any write
+of its kind, masking covers the part (`Signature.parts/1`), and a write
+or a `with_write/3` to the entry itself is refused. The generated
+`__signature__/1` is the one derivation path: the schema walk over the
+settings without `on_refusal`, then `signature/2`; `CallAdapter.extras/2`, `templates/1`, `exchange_templates/1`
+and `writes/2` all read it.
+
+The answers the runner needs follow from the signature or from `use`, so
+a plugin defines none of them (`use` raises a `CompileError` for one it
+does, `CallAdapter.generated/1`). From the signature:
+`requirements` (`Signature.requirements/1`: its side's body phase when it
+reads or writes that side's own body, else its side's head phase; with
+`checks_head: true`, a body step's side's head phase too, first), and
+`neutral?`, `follows?` and `keeps_request_body?`, which a plugin cannot
+override. A step that touches nothing (a Configuration, a static Return)
+runs in its side's head phase too; a step with no phase would never run.
+A step that reads but writes nothing (a Request with no rows) is neutral,
+so a read of an earlier step's output makes it follow that step; one that
+touches nothing is not.
+From `use`: `templates/1`, `exchange_templates/1`, `writes/2` and
+`secret_references?/1` (the signature's `secret_references`; what a
+step resolves is in `templates/1`), and the twelve trait options, each a literal `true` or
+`false` that defaults to `false` (anything else raises `ArgumentError`
+at compile time), kept in `__call__/0`'s `traits` when true
+(`Plugin.trait_options/0`):
+
+* `any_phase: true` (`any_phase?`): the step runs wherever the walk
+  reaches it, a body phase with no body included (Return, Fail, Respond);
+* `body_required: true` (`body_required?`): the step runs with an empty
+  body, to fail, when the body could not be held (Validate);
+* `runs_bodiless: true` (`runs_bodiless?`): with `body_required`, the
+  step runs on a message with no body by the protocol too (a 204, a 304,
+  the response to a HEAD), with `body_absent?` in its context, where
+  another body step is skipped (Validate API definition, which checks
+  the status and headers there);
+* `stoppable: true` (`stoppable?`): the step stops itself in time, so
+  the step watchdog does not arm for it (Request, Script, Call, For each);
+* `run_in_task: true` (`run_in_task?`): the runner runs the step in a
+  task it kills (Request);
+* `body_handles: true` (`body_handles?`): the runner passes a body held in
+  a file as its handle, never read into memory, and `Inputs.read/2` of the
+  whole body answers the handle (`Location.read/2`); a read by a JSON
+  path (<<plugin-sdk-json-index-location,through a `JsonDoc`>>) reads
+  only the value from the file, and only within the exchange's body limit
+  the view carries (`limits.body_bytes`), with a claim through
+  `Host.claim_held_bytes/2` at 14 times the value (refused: `{:error,
+  {:claim_refused, kind, message}}`), each part in a process of its own
+  under `Provisional.StepHeap.max_words/1`, metered by
+  `Provisional.HeapPeak`;
+* `own_body_handle: true` (`own_body_handle?`): the runner passes the
+  step's own body, when held in a file, as its handle, unread, and reads
+  the rest of the view for it; the plugin reads the file itself and may
+  write its result to a file of its own through the host's body spool
+  (Script's per-record run);
+* `exchange: true` (`exchange?`): the step reads the exchange as a whole,
+  beyond what its signature names, so it gets the view and counts as
+  using the exchange (Authorize; a Rate limit keyed on the client
+  address, whose signature touches nothing). `exchange?` is the
+  signature's (`Signature.exchange?/1`) or this option;
+* `writes_url: true` (`writes_url?`): the step may write the request's
+  URL (<<plugin-sdk-call-shape>>) (Rewrite);
+* `tenant_vars: true` (`tenant_vars?`): the runner puts the tenant's
+  variables in the context of every step of the plugin, even when no
+  template of its settings references one, for a step that resolves them
+  from text it reads at run time. A plugin that can tell per step says so
+  in its signature instead (`Signature`'s `tenant_vars`, Script's when
+  its source names `tenant`). A step whose templates reference a tenant
+  variable gets them without either;
+* `checks_head: true` (`checks_head?`): a step whose signature puts it in
+  its side's body phase runs in that side's head phase too, at its place
+  among the head steps (`CallAdapter.requirements/3` answers both, head
+  first), for what it can check without the body (Validate API
+  definition). `context.phase` says which run it is; what the head run
+  returns as `carry` reaches the body run as `context.carried`, and
+  `context.one_phase?` says the step runs in one phase alone (in a catch,
+  On error or a For each), where no second run follows. On the request
+  head `context.body_declared?` says whether the head declares a body
+  (the door's `has_body`, `Runner`'s `with_body_declared/2`), so a head
+  run can tell a bodiless request from one whose body is still to come;
+* `json_doc: true` (`json_doc?`): the step reads its own body through
+  the body's JSON document (<<plugin-sdk-json-index-location>>), so the
+  runner hands it a body held in a file as its handle, unread, as it does
+  a body a step reads and writes only at paths, and the step's end
+  writes out a document it leaves. A plugin that does so for some
+  settings only defines `json_doc?/1` on its prepared settings, and
+  `Plugin.json_doc?/2` holds when the option is set and that function,
+  when there is one, answers `true` (Transform with JSON actions alone,
+  Map with `each` inside the body, Validate JSON, Validate API
+  definition when it checks the body).
+
+`CallAdapter.requirements/3` and `CallAdapter.flag/4` answer all of them;
+`Runner.Prepare` keeps each flag on the prepared step.
+
+`Inputs` is an opaque type. `Inputs.read/2` reads a location;
+`Inputs.view/1` gives the whole view, without the tenant's limits, to a
+step whose signature sets `reads_any` and raises `ArgumentError` for any
+other;
+`resolve(inputs, at)` resolves the template the settings hold at the path
+`at` (`["values", 0, "value"]`), which it finds in the signature with its
+text and `secrecy`: a `:plain` template resolves with `allow_secret?:
+false`, so a secret reference in it raises
+`Plugin.UnresolvedVariableError`, and an `at` that holds no template
+raises `ArgumentError` in every mode, so nothing undeclared resolves.
+`with_write/3` gives back inputs whose later reads see a value the step
+writes, so rows that build on each other see the earlier ones; the
+exchange gets only what `call/3` returns. In strict mode (`config
+:alternera_plugin_sdk, :strict_inputs, true`, which the proxy's
+`config/test.exs` sets) a read, or a scratch or returned write, at a
+location the signature does not declare (exactly, or within a part entry
+of its kind; any read when it sets `reads_any`) raises `ArgumentError`, so a plugin's own tests show a
+signature that under-declares; outside it that check costs nothing.
+
+[[plugin-sdk-scratch,the scratch, adopted]]
+A step that returns its inputs (`{:ok, inputs[, summary]}`) has its
+scratch adopted: the runner takes the scratch's view as the exchange
+after the step instead of writing the writes a second time. `with_write/3`
+logs each write with the view before it, except a `nil` value, which
+writes nothing and is not logged, as the runner skips a returned
+`{location, nil}` write; and `Inputs.scratch/1` gives the
+final view and the log when the host gave the step a view, or only the
+writes when it did not (a step whose `exchange?` is false reads an empty
+exchange, which is not the one to adopt), for the runner to write. The
+runner checks each logged write's URL flag, phase and direction, which
+`Location.write/3` does not, and makes the Changes record from the
+views around each write. The body phase's own body is the view's only
+when a logged write went to it; else it is the body the step returned,
+the handle a spooled body came as, since the view holds the body as read
+for the step (`Runner`'s `body_after/4`). It does not check a variable's size: the view
+the host gives a step carries the tenant's variable cap (`limits`), which
+`Inputs.new/2` keeps, so the scratch's own `Location.write/3` refuses an
+oversized variable; over a view without one (a plugin's own tests) the
+scratch holds no variable to a size, and such a step's writes are the
+runner's to write. Adoption trusts the view: a plugin changes its inputs
+only through `with_write/3`, since a change made to the opaque struct
+by other means would reach the exchange unchecked, and the production
+write check (`check_writes/2`) sees only the logged writes.
+
+Set and Rewrite return their inputs; a plugin whose writes come from
+its outputs or that never reads its own writes back returns writes. The
+double write adoption removes cost about 3 µs per Set step of four rows
+and 3 µs per Rewrite step of four rewrites (a path and a host write
+dearer than a header write).
+
+A refusal of a declared type fails the step (`{:error, type, message,
+%{status, retry_after_ms}}`) or, with the step's `on_refusal` set to
+`"skip_to_after"`, answers with it and skips to After below the step's
+Close (`{:skip_to_after, …}`, request head only). `on_refusal` (`"fail"`,
+the default, or `"skip_to_after"`, `CallAdapter.on_refusal_values/0`) is
+a setting of every step of a plugin with `refuses:`, which the adapter
+takes off before the plugin's `init/1` sees the settings
+(`CallAdapter.init/2`); `raises/1` (each refusal as `{type, status}`,
+none under `skip_to_after`), `responses/1` (the refusals' statuses
+under `skip_to_after`, else none) and `load/1` follow from it, so such a
+plugin defines none of them. A type the plugin did not declare fails the step
+`invalid_result`.
+
+[[plugin-sdk-stream-shape]]
+==== Streaming a body
+
+A plugin declared with `use Alternera.Plugin, streams: true` may
+answer `call/3` with `{:stream, first, {filter, state}, writes}`: `first`
+is the piece sent before the body and `filter` a `Plugin.BodyFilter`, whose
+`chunk(bytes, state)` takes each piece, `finish(state)` ends the body with
+`{:ok, last, summary}`, `{:skip, last, reason}` or a failure, and optional
+`abort(reason, state)` frees what the filter holds when the stream ends
+before its finish (called at most once, never after a finish that
+answered `:ok` or a skip; a finish that failed is aborted with
+`"failed"`). `writes`
+may set only the message's `Content-Type`, since the head goes out before
+the body (`CallAdapter.start_writes/1`; anything else makes the step
+invalid), and a skip keeps it. The runner drives the filter through
+`CallAdapter.stream_init/3`, `stream_chunk/2`, `stream_finish/1` and
+`stream_abort/2` (xref:index.adoc#streaming-steps[streaming steps]), and
+asks whether a step streams with `Plugin.streams/2`, which answers
+`{:holds, "not streamable"}` for a plugin without `streams: true`. An
+optional `stream_hold(opts)` returns a reason the step must hold the body
+with these opts, or `nil`. A step that holds may answer `call/3` as any
+step does (`{:ok, writes, …}`, a skip, a failure) instead of a stream:
+only a stream is fed the body (Transform's step with a source or target
+elsewhere than its body). A streaming plugin runs in whichever phase its
+signature gives it, a head phase included, where it answers as any step
+does.
+
+A body step's write of its own message's `Content-Type` header
+(<<plugin-sdk-call-shape>>) is the body's content type: `CallAdapter`
+takes it out of the step's writes and hands it on as such, which the
+runner checks (`Plugin.check_content_type/1`) and the codec writes into
+the head, as a stream's start writes it; the last one wins. A later step of
+the phase that reads the header reads that type: the runner puts it into
+the step's view.
+
+The signature does not add the plugin's own body: a streaming plugin
+reads and writes it, and says so in `signature/2` with
+`Location.own_body(Location.phase_side(direction))`, as Map does. That
+entry is what gives the step its body phase (`Signature.requirements/1`).
+
+When the codec holds the body anyway (another step holds, or the body is
+coded), `CallAdapter` runs the same filter over it, fed in 64 KiB pieces
+(the codec's own) from `Plugin.Body.stream`; its output stays in memory as
+iodata and is joined once at the finish, so a held body costs its input
+(capped by the hold) plus the output. Nothing went out yet, so a body the
+filter cannot read (`malformed_body`) skips the step and the body goes on
+as it came, where a streamed one fails the step; a piece or a finish
+that fails aborts the filter with `"failed"`. The adapter puts
+`body_held?: true` in the context `call/3` builds the filter in, so a
+filter that answers differently on a held body (Map's scanner takes no
+element cap there and skips a broken array) can tell.
+
+A streamed start reads through the step's signature, as a held one does:
+the runner puts the step's `adapter` in the context it passes to
+`CallAdapter.stream_init/3`, which takes it out and builds
+the `Inputs` from `adapter.signature`.
+
+A filter that skips must have passed its input on unchanged. The kit's
+`Plugin.Test.stream/5` runs a filter over a body cut into small pieces
+and `skip_passes_through?/4` compares the bytes of a skip with the input;
+`Plugin.Test.Contract` checks it for a streaming plugin over a set of
+bodies (empty, blank, not JSON, an object, a string, a cut array, an
+array with a bracket in a string) and the plugin's own `stream_bodies:`.
+
+[[plugin-sdk-around-shape]]
+==== Holding the rest of the exchange
+
+A plugin that defines `leave/3` holds: its step stands in Before
+(`sides/0` is `[:request]`, from `use`), runs in the request head, and
+wraps the rest of the exchange up to its Close in After.
+`CallAdapter.head/5` gives its answers to the runner as:
+
+* `{:hold, state[, summary]}`: a hold, `{:hold, {:entered, state},
+  summary}` (<<plugin-sdk-provisional,`Provisional.Hold`>>), and
+  `leave/3` gets `state` back exactly once with how the exchange ended
+  (`Provisional.Hold.outcome/0`);
+* `{:ok, writes[, summary]}`: the writes, and nothing held, so the Close
+  finds nothing to give back;
+* `{:respond, answer, [][, summary]}`: `{:answer_below_close, answer,
+  summary}`, an answer whose summary carries `skipped_to`, the path of
+  the step's Close in After, as a refusal that skips to After does; with
+  no Close it is an ordinary answer, and an answer that does not pass
+  `check_answer/1` fails the step `invalid_result`. An answer with writes
+  fails the step `invalid_result`: it lands below the Close, past where
+  they would apply. An answer's body may be a file (`Plugin.Body`, which
+  the door streams and releases), and its `trailers`, header lines
+  checked as its headers are, go out after the body (a cached response's).
+
+`previews:` (`:skip` or `:enter`) says whether a step runs in a dry run
+or a pipeline test (`dry_run?`, `Hold.test_run?/1`); a holding step
+skips by default, any other enters. With `:skip` the adapter does not
+call `call/3`: a holding step holds `:none`, with the summary
+`%{entered: false}`, and `leave/3` is not called, so its Close closes it
+as on traffic; any other step passes and writes nothing
+(`CallAdapter.previewed/4`; Rate limit, whose counts a preview must not
+spend). With `:enter` (a cache, which reads in a preview), `call/3` runs
+and reads those keys itself. Either way a preview of an exchange the step refused
+refuses it again from the recording (`Hold.recorded_refusal/1`) when the
+host put the refusal in the context: the proxy does so for a holding
+step's (Throttle, Circuit breaker; `ApiActions` reads the recorded call of
+the flow's opener plugins), not for Rate limit's, so a dry run of an
+exchange a Rate limit step refused passes it. The
+adapter puts `owner` (`Hold.owner/1`) in the context, and
+`time_left_ms`, 10000 when the runner gave none.
+
+At the Close, `leave/3` reads the exchange as it stands there through
+`context.inputs`: `CallAdapter.release/4` takes the `view` and the
+step's `signature` the host put in the context and makes `Inputs` of
+them, so the reads are held to the signature as `call/3`'s are (a cache's
+`store_when` reads the request, the response head and the variables at
+the Close). A hold given back where the exchange ended before its Close
+(an upstream failure, an unwound On error, the door's cleanup) reads an
+empty exchange.
+
+`leave/3` may answer `{:observe_body, {module, state}, summary}` to see
+the response body as it leaves, `module` a `Plugin.BodyObserver`. The
+runner keeps the observer in the exchange's `decisions`
+(`{:body_observer, …}`), and the door hands it to `Store.ResponseFill`
+with the response cache's fills (`Runner.response_fills/1`), which calls
+`module.open(head, state)` (optional) with the upstream's head as it
+arrived, before the response steps changed it, its header names in their
+own case (for an answer made on the request side, that answer's head as
+it reached the Close), then
+`chunk(bytes, state)` for each piece the client is sent, then
+`finish(trailers, state)`, or `abort(reason, state)` when the body does
+not end; an observer that raises is logged and dropped. The end is
+called once, whichever process gets there first: an exchange that ends
+before the door opened the copy aborts the observer with `"abandoned"`
+(`Runner.abandon_response_fills/1`), and that cleanup, which the doors
+run on every way out, does not call an observer a door already ended.
+For an answer made on the request side the observer is opened with that
+answer's head as it reached the Close, then fed the body whole
+(`Runner.store_local_fills/2`, `ResponseFill.observe_whole/2`). A `{:observe_body, …}` from a release
+anywhere but a Close is logged as a warning and keeps only its summary.
+
+At its Close, `leave/3` may write the response's headers besides:
+`{:ok, writes, summary}` or `{:observe_body, observer, writes, summary}`
+(a Response cache step's `X-Cache-Status`). `CallAdapter.release/4`
+checks them as `call/3`'s writes are checked, in every mode, and only a
+`:response_headers` write passes: anything else is logged as an error
+and drops the writes, the rest of the result standing, since nothing the
+client gets depends on a release. The runner applies them to the
+response as the Close sees it (`closing_writes/4`, through `write_all/4`,
+under the tenant's limits) after it handed the observer that head, so
+the observer never sees them; a write the runner refuses is logged and
+dropped. A release anywhere but a Close has no response to write to: its
+writes are dropped with a warning.
+
+The same plugin wraps a container. `Runner.Prepare` gives a `throttle` or
+`circuit_breaker` container its kind's plugin, prepared by its `init/1`
+from the container's settings with the name resolved (`guard_wrapper/3`),
+as a `wrapper` `{module, opts}`, or `{Pipelines.Guards.Unprepared, kind}`,
+which refuses every call, when that fails (logged). It fails too for a
+plugin whose signature over the container's settings touches the exchange,
+or that declares `exchange: true` (`CallAdapter.flag/4`): the container form
+has none to read or write. The runner keeps the
+wrappers of every container around a step in the exchange's `guards`,
+innermost first, and a step that calls out enters them per call:
+`CallAdapter.enter_all/2` calls each in the order of its
+`exchange_opener/0` `rank` (100 without one), so a breaker refuses before
+a throttle spends a turn, with `per_call?: true` in the context and the
+time left shrinking across them; a `{:hold, …}` is entered, an `{:ok, []}`
+holds nothing for the call, and on a refusal it leaves the ones already
+entered with `:not_sent`, innermost first, and returns the refusal with
+the status the refusing plugin's `refuses:` gives its type. The container
+form has no exchange: `call/3` gets empty inputs, and an `{:ok, …}` with
+writes, a failure or any other result leaves the entered ones the same way
+and comes back as `{:error, type, message, %{status: 500, retry_after_ms:
+nil}}` (the failure's own status when it gave one), `invalid_result`
+logged for what is no result.
+`leave_all/3` gives the rest back with the call's outcome.
+
+The kit runs a step as the host does: `Test.step!/2` (the plugin, its
+opts and `adapter`), `run_step/4`, `release/3`, `release/4` (at the Close,
+with the exchange there as `leave/3`'s inputs over the step's signature)
+and `init/2`; `run/5` puts
+the message it is given in the context's view, in the phase's slot when
+that is empty, so a step reads it as from the runner's view. The Throttle
+and Circuit breaker steps hold, and the proxy's
+`test/alternera/plugin/holding_container_test.exs` and
+`holding_cache_test.exs` run holding plugins through the runner, the
+latter with `test/support/memo_cache_test_plugin.ex`, a cache written on
+the SDK alone.
+
+[[plugin-sdk-settings-by-match]]
+==== Settings by match
+
+A Configuration step may set a plugin's settings for the requests it
+matches. Which settings it may set is declared in `settings_schema/0`,
+with no callback of its own. `Alternera.Plugin.configurable_fields/1`
+answers with the top-level fields that qualify. A field is configurable
+unless it decides what the step does:
+
+* it has the role `:location`, `:target` or `:targets`; every location map
+  that `Location.schema_field/3` builds is `configurable: false`;
+* it is a directional plugin's `"direction"`;
+* the plugin marks it `configurable: false`: code, operations, rows, a
+  store's name, a header the step writes, an identity only the step
+  chooses.
+
+`configurable: :only` marks a field that only a Configuration step sets.
+`Plugin.configuration_only_keys/1` lists them, and `CallAdapter.init/2`
+refuses one that holds a value (`Plugin.empty_setting?/1`) on a step's
+stored settings. `CallAdapter.init_filled/2` is the same check without
+that refusal, for settings the runner has filled. Lists and maps are set
+and replaced whole.
+
+Two more keys narrow a configurable field. `configurable_on: :request` or
+`:response`, on a directional plugin, fills the field only on steps of
+that side: `Plugin.configurable_fields/2` and `configurable?/3` take the
+step's stored settings and read its `"direction"` (`response` is the
+response side, `request` and `answer` the request side). The runner's
+fill and the "Set by Configuration steps" list go by these; the
+Configuration step's own editor offers the field whatever the side,
+since it fills steps of both. `skips`, on a
+configurable `:enum`, lists values that skip the step for the requests a
+Configuration step sets them for: `Plugin.skip_values/1` lists them,
+the runner finds one among the filled values (`Runner.Fill.skipping/2`),
+and `Plugin.skip_errors/2`, from `CallAdapter.init/2`, refuses one in a
+step's stored settings. On a `checks_head: true` plugin, `skips_head` and
+`skips_body` list values that skip one run alone
+(`Plugin.part_skip_values/1`, `Runner.Fill.skipping_part/2`): the runner
+leaves that phase out (a skipped body run asks for no body, so none is
+held) and, unlike `skips`, the value reaches `init/1`, so the run that
+is left tells what it checks. `skip_errors/2` refuses them in stored
+settings too. The contract kit checks the keys' shape
+(`schema_field_problems/1`), that the part skips sit on a `checks_head:
+true` plugin (`part_skip_problems/1`) and that a stored skip value is
+refused.
+A field's `label`, when it has one, is the name the proxy's UI shows for
+it outside the plugin's own editor (`Plugin.field_label/1,2`: the
+Configuration step's Plugin settings and card, the "Set by Configuration
+steps" list); YAML and the Text layout keep the key.
+
+A `required` field that is configurable may be empty in the step.
+`init/1` accepts settings without it, so a step can be saved and
+prepared before anything fills it, and the field's absence reaches the
+opts as `nil`. A step that still lacks the field after the fill never
+runs.
+
+A field declared `reveal: true` may reference a secret that the step needs
+in-process, such as a signing key. `CallAdapter.extras/2` keeps those keys
+as `reveal_keys`, and `run/6` puts them in the context.
+`Alternera.Plugin.Secret.reveal/3` takes the context, the key and the
+setting's text: exactly one `{{secret.NAME}}` reference, stamped or not.
+It asks the host (`reveal_secret/2`) for the value and wraps it in a
+`%Plugin.Secret{}`. That struct's `Inspect` prints only the name and its
+`Jason.Encoder` raises, so no log line, crash report or output can carry
+the value. `Plugin.Secret.value/1` unwraps it where it is used. Revealing a
+key that is not declared raises `ArgumentError`. The test host reads the
+context's `:test_secrets`.
+
+A step that sends a whole text out with the values of every reference in
+it, for something outside the proxy to resolve (a Camel step's written
+routes), takes them with `Plugin.Secret.values/4`: the plugin, a key its
+schema declares `reveal: true`, the tenant and the text. It asks the host
+(`tenant_var_values/2`) for each `{{NAME}}` and `{{secret.NAME}}` once and
+answers `{values, errors}`, `values` keyed `NAME` and `secret.NAME`, the
+secrets as plain text, and `errors` saying why each reference that did not
+resolve did not. It needs no context, so the editor and a save can use it
+too. The caller must take the secrets out of what comes back:
+`Plugin.Secret.scrub/2` replaces each secret value of at least four bytes,
+as written and in its URL-encoded forms, by its reference in one pass
+(the longest match at a place wins), in text, maps, lists and tuples at
+any depth. `Plugin.Secret.references/1` lists a text's references, each
+once, for the plugin's templates. `Plugin.Secret.names/1` asks the host
+(`tenant_var_names/1`) for the names of the tenant's variables and
+secrets, `%{plain: names, secret: names}`, sorted, for an editor that
+completes references: the proxy reads the keys and secret flags of the
+variables a step of the tenant resolves against and reads or decrypts no
+value, so a secret it cannot decrypt is still named; a nil tenant has
+none. The test host answers both from `Plugin.Test.stub_tenant_vars/1`,
+set in the calling process.
+
+The contract kit holds a plugin to all this with three tests:
+
+* settings the plugin accepts still pass `init/2` with each required
+  configurable field removed;
+* each configuration-only key is refused on the step;
+* filling each configurable field with `Test.sample_values/1` (every enum
+  value, both booleans, a range's ends, `1` for an integer without one,
+  `"sample"` for a string; none for a list or a map) leaves
+  `Test.prepared_facts/3` unchanged: the signature's direction, reads,
+  writes and `reads_any`, `calls/1` and `raises/1`.
+
+The last test is what keeps the compiled pipeline true: the runner fills
+a step at run time, but the pipeline was prepared on its stored settings.
+The phase tests skip settings that lack a required configurable field
+(`Test.configured?/2`), because the runner never runs such a step.
+
+[[plugin-sdk-modules]]
+=== What a step builds on
+
+`Alternera.Plugin.*` is the SDK a plugin builds on: `Location`,
+`Body`, `StepOutputs`, `Targets` (the To list), `Error` (the error-type
+rule and the failed-call body cap, which `Runner.Error` delegates to),
+`Input`, `ValueType`, `JsonPath`, `JsonIndex` and `JsonDoc`
+(<<plugin-sdk-json-index>>), `Template`,
+`Variables`, the template language `HttpUtils.resolve_variables/2`
+delegates to, `HeaderCatalogue`, the common request and response headers
+an editor suggests (<<plugin-sdk-header-suggestions>>),
+`CallAdapter`, `Signature` and `Inputs`, the plugin model
+(<<plugin-sdk-adapters>>), and `Test` with
+`Test.Contract`, the kit a plugin's own suite checks the contract with (a
+context, `run/5` the way the runner calls a phase, `step!/2` and
+`run_step/4` the way it runs a prepared step, the result shapes as
+predicates, `source_context/2` and `Test.MemorySource`, a message source
+over an `Agent` (globally named, so a runner's task finds it) with a
+clock a test moves on and a failure it arranges, `source_contract/2`, the
+tests a message source is held to (its schema, its settings refused for
+an unknown key, a `${…}` and a secret it does not reveal, and, with a
+`broker:` function of the test module, a receive, a settle of each
+verdict, an empty receive and a failed one), and `plugin_contract/2`,
+the `describe` block of tests the proxy's
+`test/alternera/plugin_contract_test.exs` runs over its registry
+and the `test/` of each package that ships a plugin
+(`packages/alternera_plugin_map/test` and the others) over its own
+plugins alone). The contract's
+major is `Alternera.Plugin.sdk_version/0`;
+its moduledoc's "Compatibility" section says what a minor may change
+(results, options, roles, kinds, keys and callbacks are only added, a new
+option defaults to what plugins did before it), and a
+compiled pipelines module stamps the major it embeds its prepared settings
+under (`plugin_sdk_version/0`, xref:index.adoc#compiling-pipelines-and-tests[Compiling pipelines and tests]). The SDK
+calls no module of the proxy, which
+`test/alternera/plugin/sdk_dependencies_test.exs` checks from the
+compiled modules' imports; the same test holds `Location.header_name?/1`,
+the SDK's own copy of the header-name rule, to
+`Proxy.Streaming.H1Grammar.token?/1`. What needs the
+running proxy goes through `Plugin.Host` (<<plugin-sdk-host>>).
+
+Every module of the package is in one of three tiers, set out in
+`docs/USER_PLUGINS_DESIGN.md`. Stable is what the behaviour's
+"Compatibility" section covers. Provisional is
+`Alternera.Plugin.Provisional.*`: a capability added for a plugin of
+ours, whose moduledoc says so, and a change to it needs a changelog line but
+no new major. Everything else is possible and unsupported. An optional
+callback on the behaviour is stable on arrival, so a new analysis or editor
+callback goes on a behaviour of its own under `Plugin.Provisional`, which the
+proxy dispatches to with `function_exported?/3`.
+
+[[plugin-sdk-json-index]]
+==== Reading JSON through an index
+
+`Plugin.JsonIndex` is a sparse index of a JSON text and `Plugin.JsonDoc`
+reads a text through it, so that a value at a path is found without
+decoding the text, and edits it without a decode and an encode.
+`Location` reads and writes a body path through them
+(<<plugin-sdk-json-index-location>>), and Transform's JSON actions edit through them
+(`Transform.Body.apply_with_doc/3`); nothing else does yet.
+
+`JsonIndex.new/1`, `feed/2` and `finish/1` build it in one pass over the
+text, which may come in pieces cut anywhere (`build/2` is the three for
+a whole text). The pass validates the text with OTP's `:json`
+(`decode_start/3` and `decode_continue/2` over the same pieces, with
+decoders that keep no value), so a text it indexes is one `JsonPath.decode/1`
+decodes too, and `finish/1` answers `{:error, :not_json}` for any other,
+an empty one included. The index is one binary (`"JIX1"`, a 40-byte
+header, 32-byte entries sorted by start, then 64-bit checkpoint offsets)
+and records the root value's start and end, an entry for every value of
+at least `min_entry_bytes` (4,096 by default: object, array, string or
+number), with its end, its number of children and the offset of every
+`checkpoint_every`-th child (32 by default). A smaller value has no entry
+and is found by scanning it, since it lies whole within the next
+`min_entry_bytes` bytes from its start. The scan walks a string's first
+32 bytes one by one and skips the rest to its next quote or backslash
+with `:binary.match/2` on a pattern compiled once per node: a record
+made mostly of long strings costs a few calls, not a reduction a byte.
+
+`JsonDoc.open/2` builds the document of a binary or of a body handle
+(`{:file, path, size}`, read in 64 KiB pieces). `fetch/2` walks the path
+from the root (an object's members in order, the first of a repeated key
+winning; an array element from the checkpoint before it; a value with an
+entry jumped over to its end) and decodes the value it lands on with
+`JsonPath.decode/1`, so it answers what `JsonPath.fetch/2` answers on the
+decoded text, `:error` included; `locate/2` answers the value's
+`{start, length}` instead and `bytes/3` reads a range. A file is read
+through one 64 KiB block with `:file.pread/3` on a raw descriptor, which
+serves only the process that opened it, so each call opens the file and
+closes it before it returns; a file that cannot be read raises
+`File.Error`. `test/alternera/plugin/json_doc_test.exs` holds both
+to `JsonPath` and to Jason on generated texts, with small entry sizes and
+cut pieces.
+
+[[plugin-sdk-json-doc-edits]]
+A document in memory (`{:inline, text}`, `in_memory/2` of a file's; a
+file's raises `ArgumentError`) is edited by `put/3`, `remove/2`,
+`rename/3` and `merge/2`, each answering a new document, and `text/1`
+gives its bytes. `put/3` follows `JsonPath.put/3` (the first of a
+repeated key replaced where it stands, a new key appended after its
+object's last member, a missing or null key on the way given objects, a
+scalar in the way, a missing array index or the root an error with
+`JsonPath.put/3`'s reason); `remove/2`, `rename/3` and `merge/2` follow
+Transform's `json_remove`, `json_rename` and `json_merge` (every member
+of the last key removed; a rename within one object made on the key's
+bytes; a value moved elsewhere carried as its bytes). An edit is a splice
+(`splice/6`, private): the bytes of the value, member or key it changes
+are replaced by the new value's, encoded compact with Jason, a removed
+member takes the comma before it (after it, for the first), and the rest
+of the text keeps its bytes. `merge/2` makes one splice per object it merges into
+(`splice_many/4`): the values it replaces and the members it adds go in
+together, and the objects on both sides are merged into after, each with
+its own; a patch that names a key twice goes key by key, so that the
+later one wins. The index is brought to the new text without a scan
+(`reindex/6`, the edits taken from the last to the first so that each
+one's offsets are still the old text's): entries before an edit stay, those inside
+it go, those after it move by the length change, those around it
+stretch, the inserted text's values get entries of their own
+(`JsonIndex.entries_of/3`, a scan of the fragment alone, unvalidated),
+and each container around the edit gains an entry when it reaches
+`min_entry_bytes`, loses it below, and has its children counted again
+(`count_children/5`) when it gained or lost one or newly has an entry.
+`JsonIndex.parts/1` and `assemble/1` take the index apart and put it
+together. `test/alternera/plugin/json_doc_edit_test.exs` holds the
+edits to the decode, edit and encode they replace, and the index after
+each to the one `JsonIndex.build/2` makes of the new text. An edit of a
+document whose text is in memory copies the whole text once (a merge
+once per object); a step's several writes copy it once each. An edit of
+a document over a file never reads the file whole and never changes it:
+the document becomes a piece table (`{:pieces, file, chunks, size}`,
+private to `JsonDoc`), the ranges of the file and the bytes the edits
+put in, in order, in chunks of at most 128 pieces, each chunk with its
+start in the edited text and its pieces' starts relative to it. Reads
+and further edits go through it, a chunk and then a piece found by
+bisection; an edit takes apart only the chunks it falls in, splits their
+pieces and inserts its bytes, puts them back as even chunks
+(`chunked/1`), and moves the starts of the chunks after them, so its
+cost follows the number of chunks, not the body's size. While a public edit runs
+(`put/3`, `remove/2`, `rename/3`, `merge/2`) the file is held open in
+the process (`with_reader/2`, in the process dictionary, with a 64 KiB
+block cache), opened once however many values the edit reads.
+`JsonDoc.stream/1` gives the edited text as chunks of at most 64 KiB, the
+file read range by range; `to_binary/1` reads it whole; `written/2` puts
+the document on the file its text was written to, keeping its index, or
+answers `{:error, :size}` (logged) when the file is another size; `body/1` is what a view holds for the body: the text,
+the handle, or the document itself for a piece table. The tests hold an
+edit over a file to the same edit in memory, text and index alike.
+
+[[plugin-sdk-json-index-location]]
+`Location.read/2` of a body by a path goes through a document: the one
+the view carries for that body (`:json_docs`, `Location.docs/1`), used
+only when `JsonDoc.reads?/2` says it was built over those very bytes or
+that file; otherwise, for a body in memory of 65,536 bytes or more
+(`@doc_min_bytes`), one built for the read in the calling process and
+noted for the host (`JsonDoc.note_built/2`, only in a view that carries
+`:json_index`, which the runner's do, and not when it says `:off` for the
+body), which the runner keeps for the
+steps after (xref:index.adoc#body-json-index[one document per body]); a
+smaller one is decoded whole with `JsonPath.decode/1`, which costs less
+than the scan. A scan that finds the body is not JSON notes the verdict
+in place of a document, on the same terms (`JsonDoc.not_json/1`, a
+`JsonDoc.verdict/0`), and a read of a body whose verdict the view
+carries answers `{:error, "the body is not JSON"}` without a scan. A
+body held in a file (a step with `body_handles: true`, or one whose
+signature reads and writes that body only at paths,
+`Signature.path_only_bodies/1`), or the document of an edit over one,
+is read through a document always
+(`read_file_path/4`, private), within the exchange's body limit the view
+carries (`limits.body_bytes`), judged from the handle's size before the
+file is opened, in two processes of its own. The first, under
+`Provisional.StepHeap.max_words/1` for the body's size, scans the file
+and locates the value (the view's document for the file, when it has
+one, locates it in the calling process instead); room for the value alone is then claimed
+through `Host.claim_held_bytes/2`, at 14 times its length
+(`@json_read_factor`; refused: `{:error, {:claim_refused,
+kind, message}}`), and the second, under the heap limit for the value's
+length, reads the value's bytes and decodes them. A process stopped at
+its heap limit fails the read with a warning logged; the body itself is
+never loaded, and a value within the inline threshold claims nothing.
+Each such process starts with a heap of 32,768 words, or a
+thirty-second of its limit when that is less (`run_bounded/2`): at the
+default start, an index build over 8 MiB of records collected some
+1,500 times, four trace messages to the one `HeapPeak.Collector` each,
+and with many builds at once every metered step's calls to the collector
+waited behind them. A larger start holds more garbage at its peak, so it
+stays far below the limit.
+
+`Location.write/3` of a body by a path edits the body's document
+(`JsonDoc.put/3`, <<plugin-sdk-json-doc-edits>>) at any size:
+`doc_to_edit/3` takes the view's document for those very bytes (moved
+into memory with `JsonDoc.in_memory/2` for a body in memory), or builds
+one (an empty body is `{}`; a body that is not JSON noted as such and
+refused). A body held in a file is edited over the file: the view's
+document for the handle, or one built on `read/2`'s terms (in a process
+under the step heap limit for the file's size), and a body the view
+holds as an edit's document is edited further, and read whole only
+within the exchange's body limit, its size claimed while it is read in
+a process under the heap limit for it. `edited/3` puts the
+result in the view (`JsonDoc.body/1`: the new text, or for an edit over
+a file the document itself, which the host writes out when the step
+ends), the new document beside it (`:json_docs`; where the view's
+`:json_index` says `:off` for the body, no document is kept for it at
+all, the old one dropped) for the step's next read or write, and notes it on `read/2`'s terms for the host to keep with the
+new body. Both are public, for a plugin that edits a body through `JsonDoc`
+itself; so are `kept_doc/3` (the view's document or not-JSON verdict
+for these bytes, building nothing) and `note_doc/3` (noting one on the
+same terms), which `Inputs.kept_doc/3` and `Inputs.note_doc/3` give a
+step for its whole body.
+
+[[plugin-sdk-json-doc-steps]]
+A `json_doc: true` step works on its whole body through three
+functions of `Inputs`. `json_doc/2` answers the body's document
+(`Location.doc_to_edit/3`: the kept one, or one built over the file
+for a body held in one, never read whole), or `{:error, reason}` for a
+body that is not held, is empty or is not JSON. `edit_json/3` hands
+that document to a function that answers the document it leaves and a
+value of its own; a document other than the one it got goes in the
+scratch as the body (`Location.edited/3`) and is logged as the step's
+write, the same one writes nothing. The runner neither claims a body it
+hands unread nor bounds the step's heap for it, so work the step does on
+that body's scale runs through `held/4` (`Location.held/4`): within the
+exchange's body limit, the bytes claimed through
+`Host.claim_held_bytes/2` at 14 times their number (the JSON path
+read's factor) while it runs, in a process of its own under
+the step heap limit for them, answering `{:ok, result}`,
+`{:error, {:claim_refused, kind, message}}` (answered as the
+application answers its own, `Host.claim_refusal/2`),
+`{:error, {:memory_limit, message}}` or a message (logged), the
+`Location.held_error/0` type. `with_text/3` (`Location.with_text/3`)
+runs a function on the whole body's text that way, the read and the
+function in the one bounded process, for a step whose document path does
+not fit the settings at hand (Validate with a schema that does not
+split); a body in memory, which the runner accounted for, is read as
+`read/2` reads it and the function runs in the caller. `JsonDoc` gives such a
+step `reduce_array/4` (an array's elements in order, each as its text,
+read from the file a block at a time), `put_raw/3` (JSON text the
+caller encoded put at a path unchecked) and, by position in the text,
+`kind/2`, `fold_members/4` (an object's keys and their values' spans,
+the values jumped over) and `fold_elements/4` (an array's elements'
+spans), with `reading/2` holding the file open across a walk of them.
+
+[[plugin-sdk-host]]
+=== The host
+
+`Plugin.Host` is the behaviour the SDK reaches the running proxy through.
+`Plugin.Host.impl/0` reads `:alternera_plugin_sdk, :host` on every call: the
+proxy's `config.exs` names `Plugins.PluginHost`, and the SDK's own default,
+in its `.app`, is `Plugin.Test.Host`, so a plugin's tests in a project with no
+proxy run against the stand-in. Its callbacks are the tenant variables
+(`tenant_var_references?/1`, `resolve_tenant_vars!/4`, `tenant_var_value/4`),
+`${allowed_methods}` (`allowed_methods/1`, `allowed_method_list/1`), the
+limits a step reads (`in_memory_hold_max_bytes/0`,
+`inline_threshold_bytes/0`, `read_timeout_ms/1`,
+`script_cache_max_entries/1`, `saved_body_max_bytes/0`,
+`max_header_size_bytes/0`), the claim on the application's memory for
+work on a body loaded whole, a JSON path read of a spooled body or a
+Script call (`claim_held_bytes/2`, the bytes and the caller's memory
+factor, nil for the application's default, sized by the application,
+`{:error, :busy | :size, message}` when refused;
+`release_held_bytes/1`; `claim_refusal/2`, the step error a refusal is
+in a phase, so a plugin answers it as the application answers its own),
+a file of the step's own for a body it writes (`open_body_spool/2` with
+the `body_spool` options of the step's context and a name of digits,
+`write_body_spool/2`, `close_body_spool/1`, which answers the body,
+inline within the spool threshold or 64 KiB, whichever is lower, `discard_body_spool/1`, and
+`remove_body_spool/2` for what a process that has no spool left
+behind, by the same name: one that is not digits is logged and
+removes nothing, since it would widen the file match; the proxy names the file `<side>-edited-<name>` beside the held
+one, counts it against the disk budget, and the runner releases it at
+the end of the body phase unless the phase's result carries it),
+`error_map/1`, the
+named stores (`store_get/3`, `store_put/5`, `store_update/5`,
+`store_delete/4`, `store_entries/3`, with `store_valid_name?/1`,
+`store_plain?/1`, `store_secret?/2` and a cache container's entries
+removed by its key, `store_invalidate/4`, `Provisional.Store`), the node's cache (`cache_get/2`,
+`cache_put/4`), an outbound call and a recorded body (`outbound_call/3`,
+`recorded_body/2`, a stamped secret reference made readable,
+`unstamp/1`, <<plugin-sdk-outbound>>), a secret's value for
+`Plugin.Secret.reveal/3` (`reveal_secret/2`, which `Plugins.PluginHost`
+reads with `TenantVars.secret_value/2` in the tenant's scope,
+`WireSecrets.scope/1`, an undefined name an error), the key a saved output's
+fingerprint is made with (`fingerprint_key/0`), the tenant's cap on a
+body read for inspection (`body_inspect_max_bytes/1`), a step's rate
+(`rate_check/4`, `Provisional.Rate`), a request's credentials and a
+call's (`authorization/3`, `call_authorization/3`,
+`Provisional.Credentials`) and the signed-in caller
+(`caller_claims/3`, `sign_caller/2`, `Provisional.Identity`), and a
+resource record by its lookup key (`resource_get/3`, spec 069) and a
+resource's generic action run (`resource_run/5`, whose `dry_run?: true`
+leaves an action that may write unrun, `{:ok, :not_run}`), the two optional
+callbacks: `Plugin.Host.resource_get/3` and `Plugin.Host.resource_run/5`
+answer `{:error, :unsupported}` for a host without them. The proxy's
+host sits in its Plugins boundary, which reaches the auth profiles of
+`Testing` that the Pipelines boundary does not.
+
+`Plugin.Test.Host` keeps what it holds in the calling process's dictionary: a
+store, a cache, the stub `Plugin.Test.stub_outbound/1` set for outbound
+calls (without one a call fails `unavailable`), the stub
+`Plugin.Test.stub_authorization/1` set for credentials (without one none
+apply), the stores `Plugin.Test.secret_store/2` marked secret, a cache
+target to invalidate as `%{store: name, key: key}` (nothing resolved on
+the exchange), and the caller `Plugin.Test.sign_in/1` signed in (anonymous
+without one; a signature is `test-assertion.` and the claims as
+`key=value` pairs), the resource records `Plugin.Test.stub_resources/1`
+set (a name it did not set is an unknown resource), the resource actions
+`Plugin.Test.stub_resource_actions/1` set (each a function of the input),
+and it reads a recorded body
+from the exchange map's `request_body` or `response_body`. Its body spool
+keeps the bytes in memory and closes to an inline body (no spool options:
+an error). Its limits are the
+proxy's defaults; its fingerprint key is a fixed string. The proxy's
+`test/alternera/plugin/test_host_test.exs` checks that it answers every
+callback `Plugin.Host` declares.
+
+[[plugin-sdk-provisional]]
+=== The provisional modules
+
+* `Provisional.Analysis` is what the proxy asks a step's settings without
+  running it, through `Pipelines.StepAnalysis`: what it reads
+  (`step_reads/1`), the pipelines it calls, the stores it uses, whether it
+  references a secret, whether it may read tenant variables by a name no
+  template shows (`tenant_vars_unseen?/1`, which a release's variable
+  manifest lists as a warning), renames, warnings, whether it makes the response in an
+  Implementation of own steps (`produces_response?/1`) and which parts of the
+  exchange it writes (`writes/2`). `parts/0`, `location_part/1`,
+  `target_parts/1` and `rows_write_response?/1` are the helpers a plugin with
+  a To list answers the last two with; `location_part/1` maps `outer` and
+  `context` to the variables, which hold them and are recorded with them,
+  and the request line (`query`, `url`, `method`, `upstream`) to the URL.
+  An answer to `writes/2` that names
+  anything but a part is logged and counts every part. `exchange_opener/0`,
+  the one callback without settings, says that the plugin's step opens the
+  rest of the exchange in Before and needs a Close in After: a map of what
+  the Close does, the status a refusal answers with, what the step holds,
+  optionally what always lands below the Close (`lands`) and a `rank` among
+  the openers in Before. The proxy pairs such a step with its Close in the
+  save's check and the editor, and warns about one standing after an opener
+  of a higher rank (xref:index.adoc#guard-containers[Throttle and circuit
+  breaker]); an answer that is not such a map is logged and read as none.
+  The Throttle, Circuit breaker and Response cache steps export it.
+  `shared_names/1`, optional, gives the names under which a step shares
+  its state with other steps of its plugin across the tenant's pipelines.
+  The Throttle and Circuit breaker steps answer their `name`, `[]` when it
+  is blank. `Pipelines.StepAnalysis.shared_names/1` keeps only non-empty
+  strings and logs an answer that is not a list.
+  `Pipelines.SharedNames` collects them for the editors, counting a guard
+  container's `name` under the step plugin of its kind, since a container
+  and a step of one kind with one name enter the same gate. Only names
+  are collected, never the gates' state.
+* `Provisional.Checks` is a step's settings checked where the step
+  stands, on a save. A plugin that exports `flow_errors/2` is called by
+  the proxy's `FlowCheck` with the stored step (string keys) and its place
+  (`section`, `side`) once the proxy's own checks of where the step may
+  stand have passed, and answers messages that the proxy prefixes with the
+  step's label. What it checks with is the host's:
+  `condition_errors/2` (a list of conditions read on `:request` or
+  `:response`, each answered `"condition <n>: …"`),
+  `cache_settings_errors/1` (a cache's key, `ttl`, `wait_ms`, `store`,
+  `response` rules and `limits`, the vocabulary a cache container around
+  Upstream shares) and `cache_key_reads_body?/1`. `Plugins.PluginHost`
+  answers them from `FlowCheck.condition_list_errors/2`,
+  `FlowCheck.cache_settings_errors/1` and `Store.CacheKey.reads_body?/1`,
+  the code the container's own checks run; the test host checks a
+  condition's shape only and finds no cache setting wrong. The place
+  carries no steps before the step: no check reads them yet. The Response
+  cache step is on it
+  (xref:plugins.adoc#response-cache-plugin[Response cache]).
+* `Provisional.ResponseCache` is the host's response cache, for a
+  holding step that caches the response of the rest of the exchange: the
+  config type its `init/1` builds (`new_config/1`, with `default_key/0`;
+  the config keeps the key as the host parsed it once,
+  `response_cache_key_template/1`, so a lookup does not parse it again),
+  `cache_settings/1`, by which the proxy knows such a step and reads its
+  key and store, and three capabilities, each a `Plugin.Host` callback.
+  `look_up/3`, in `call/3`, answers `{:hit, answer, info}`, `{:fill, fill,
+  info}` (this exchange leads the flight), `{:miss, reason, info}`
+  (nothing found and nothing fills: a preview, a HEAD, `on_miss:
+  "fail"`, a flight abandoned or not waited for) or `{:bypass, reason,
+  info}` (not looked up). It reads the whole exchange through
+  `Inputs.view/1`, since the key is a template of the cache's own grammar
+  (the step's signature `reads_any`), and the context's `cache_version`,
+  `owner`, `store_tenant`, `test_run?` and `ignore_cache?`. `keep/3`, in
+  `leave/3` at the Close, checks the response rules and `store_when`
+  against the exchange there and answers a `Plugin.BodyObserver` of the
+  host's that stores the response when its body ends, or `{:bypass,
+  reason, info}`; `give_up/1` ends a fill whose exchange ended before its
+  Close. `info` is what the step's outcome shows of the cache. The proxy
+  answers them from `Store.ResponseLookup`, the code a cache around
+  Upstream runs, and `Store.FillObserver`
+  (xref:index.adoc#response-cache-step[the Response cache step]); the test
+  host keeps entries by method and URL in the calling process
+  (`Test.ResponseCacheFill`).
+* `Provisional.Editing` is what the pipeline editor asks, through
+  `Pipelines.StepEditing` (<<plugin-editor-package>>).
+* `Provisional.Tools` is the MCP tools a plugin adds for agents writing its
+  steps: `tools/0` lists each one's name (the plugin's id and `_` first),
+  description, arguments (`:string`, `:integer`, `:boolean`, `:map`, or a
+  list of strings or maps) and `access` (`:config`, `:data`, `:editing` or
+  `:card`, who may call it and whether the assistant may), and `run_tool/3` runs one with
+  string-keyed arguments for the context's `:tenant_id`, answering a map or
+  `{:error, message}`. The proxy reads `tools/0` at compile time and offers
+  a plugin's tools only while it is installed
+  (xref:index.adoc#mcp[MCP]).
+* `Provisional.Hold` is a step that holds something for the rest of the
+  exchange (`{:hold, held}` or `{:hold, held, summary}` from its
+  `call/3`) and gets it back through its `leave/3` exactly once, with how the
+  exchange ended: the response head as it reached its Close in After,
+  `{:error, type}` for an upstream that failed, or `:not_sent`. The Close
+  is `Pipelines.Constructs.Close`, the proxy's: no plugin but a node of the
+  pipeline language the runner runs, generic for every holding plugin, and the
+  runner keeps the term without reading it
+  (xref:index.adoc#guard-containers[Throttle and circuit breaker]). `owner/1`,
+  `test_run?/1` and `recorded_refusal/1` read the three context keys the
+  host puts there for such a step. A holding plugin's step holds through
+  it, its adapter answering the hold and calling `leave/3`
+  (<<plugin-sdk-around-shape>>); the Throttle and Circuit breaker steps
+  are such plugins.
+* `Provisional.Reads`, `Store` and `Cache` read the proxy beyond templates,
+  the tenant's named stores and a per-node cache of compiled values, each
+  through the host.
+* `Provisional.Store` reads and writes a named store of the tenant
+  (`get/3` with the entry's age, `put/5`, `update/5` with whether it
+  created the key, `delete/4`, `entries/3`; `:dry_run?` answers what a
+  write would have done). `valid_name?/1` and `plain?/1` check a name and
+  a value as the host will. A secret store (`secret?/2`) is one whose
+  values the recording never shows: a step that hands one on sets
+  `secret_outputs: true` in its summary and marks each variable it wrote
+  with `secret_mark/0` in `header_vars`. A cache container's entries are
+  reached only through `invalidate/4`, with the target the host put in
+  the step's options as `:cache_target` when it prepared a pipeline whose
+  step names the container (`operation: :invalidate`, `cache: id`); the
+  host makes the key on the context's view with the step's inputs in
+  place of what the exchange has and removes the entries. The Store step
+  is on it (<<store-plugin>>).
+* [[plugin-sdk-secret-reads,Secret reads]]`Provisional.SecretReads` is what a
+  script run read from a secret store and what follows from it, one plain
+  value (no process) the script's engine keeps beside its own state, the
+  Script step's in a Luerl private key. `new/0` starts a run; `note/4`
+  takes each value the run read from a store and, when `Store.secret?/2`
+  says the store is secret, passes it to `note/2`, which marks the run
+  (`read?/1`, which makes the step answer `{:secret_read, result}`)
+  and collects its strings of at least 4 bytes at any depth and its
+  objects' keys (`texts/1`), up to 1,000, past which the texts are
+  `:overflow` for the rest of the run. `scrub/2` replaces each text in a
+  message by `[secret store value]`, the longest where two overlap, or
+  withholds the whole message after an overflow; `scrub_type/2` answers
+  `"failed"` for an error type that holds a text, or any after an
+  overflow; both take the value or what `texts/1` took out of it, for a
+  called pipeline's failure scrubbed in the step's process.
+  `withhold/2` replaces an error the language runtime raised, after a
+  secret read, by a fixed text, since the value may be in it in a form no
+  replacement finds.
+* `Provisional.ChildEnv` is the environment a plugin gives an OS process
+  it starts, in the shape `Port.open/2`'s `:env` takes.
+  `without_proxy_secrets/1` unsets the proxy's own secrets (the vault
+  keys, the database URLs, the session and signing secrets, the release
+  cookie, the assistant's keys) and leaves every other variable;
+  `only/2` unsets everything outside an allowlist. The plugin hosts use
+  the first and the WASM port host the second.
+* `Provisional.Rate` counts a rate per key, `check(context, key, rate)`
+  answering `:ok` or `{:refuse, retry_in_ms}` through the host's
+  `rate_check/4`, under the tenant and a bucket it builds from the
+  context's pipeline and step (`"step:<pipeline_id>/<step_id>"`), so a
+  plugin names only the key and never another step's or a usage plan's
+  counts. A key of more than 256 bytes is counted under its SHA-256
+  (`PluginHost.rate_check/4`), since the key is resolved from the request
+  and each one is a row. The proxy answers it with the usage plans' counter
+  (<<rate-limit-plugin>>); `Plugin.Test.Host`
+  counts the same way in the calling process.
+* `Provisional.Credentials` asks for the `Authorization` value of the
+  tenant's credentials for the URL a request goes to,
+  `authorization(context, target_url, request_url)`, through the host's
+  `authorization/3`: `{:ok, %{value:, profile:, directives:,
+  outbound_us:}}`, `{:token_request, profile}` for the profile's own
+  token request, `{:error, message}` when none apply, or `{:error,
+  message, outbound_us}` when the token could not be fetched. The host
+  reads the tenant, the trace and `dry_run?` from the context. The proxy
+  answers it with its auth profiles (`Plugins.PluginHost.Credentials`).
+  `for_call(context, url, renew: rejected)` is the same for a call a step
+  makes itself (the Request step's `authorize`), through the host's
+  `call_authorization/3`: `{:ok, %{value:, profile:, outbound_us:}}`, or
+  `{:error, message}` (no profile for the URL, or the call is the profile's own token fetch, which would wait on
+  itself), or `{:error, message, outbound_us}` when the token could not
+  be fetched. `renew:` the `Authorization` value a call was answered 401
+  with drops that token first. The proxy logs every refusal.
+* `Provisional.Identity` is the exchange's signed-in caller:
+  `caller(context, audience, lifetime_seconds)` answers an assertion's
+  claims (string keys, `"sub"` the caller) or `:anonymous`, and
+  `sign(context, claims)` a token signed with the tenant's key, through
+  the host's `caller_claims/3` and `sign_caller/2`. The proxy answers them
+  with `Proxy.CallerAssertion` (`Plugins.PluginHost.Identity`).
+* `Provisional.Calls` runs a pipeline of the tenant from inside a step
+  (xref:index.adoc#pipeline-calls[Pipeline calls]).
+* `Provisional.Reductions` and `StepHeap` are a step's work counter and the
+  heap limit of a body step. A step whose work runs outside the BEAM's
+  schedulers (a WebAssembly guest, a plugin host's process) names it and
+  its wall-clock µs with `Reductions.add_outside/2`; the runner takes the
+  sum per step (`take_outside/0`, `put_outside/1` around a nested step,
+  `note_outside/1` for a sum sent from another process) and records it
+  beside the count, so the views can say the count is incomplete. `Provisional.HeapPeak` is the most memory a
+  step's process reached: a meter (`start/0`, `watch/2`, `done/1`,
+  `stop/1`) has the process's garbage collections traced on the one
+  trace session `HeapPeak.Collector` keeps for the node, and that process
+  keeps the largest size per meter. It is the SDK's only process, started
+  by the SDK's application (`Alternera.Plugin.Application`), so a
+  package's tests have it too; a trace session per meter took about
+  15 ms a step to take down. The waiting process notes the peak with its limit
+  (`note/2`) for the runner to take (`take/0`) onto the step's outcome
+  as `memory_peak_bytes` and `memory_limit_bytes`.
+* `memory_factor/1` (optional) is the bytes a step takes at its peak per
+  byte of the bodies it loads, for the stored settings, which the runner
+  claims from the application's held-bytes budget before the step runs;
+  without it the application's default (10) is claimed. It reads only
+  fields a Configuration step cannot set, since the runner reads it once
+  from the stored settings.
+* `Provisional.JsonSchema` is the JSON Schema check of Validate JSON and the
+  proxy's `json_schema` test assertions. `$schema` names the dialect, and a
+  schema without one is draft 7: 2020-12 and draft 7 are read by `JSV`,
+  2019-09 as 2020-12 (an embedded resource's `$schema` too, though not one
+  inside `const`, `enum`, `default` or `examples`, which are data), drafts
+  4 and 6 by `JsonXema` as before `JSV`, and any other `$schema` is
+  refused. A known `format` is asserted; an unknown one is ignored
+  (`JsonSchema.AnyFormat` claims it and checks nothing, since `JSV` refuses
+  a format no validator claims; should `JSV` refuse one anyway, the schema
+  is built again with formats as annotations and a warning logged). No `$ref` is fetched: `JSV`
+  has no resolver that reaches the network and no `:xema` loader is set.
+  `check/1` builds a schema or says why not; `run/2` checks a value
+  against a schema not checked before, answering `{:invalid_schema,
+  reason}` when it does not build, with one cache lookup; `validate/2` is
+  `run/2` raising `ArgumentError` for such a schema. Each answers one
+  error per failed constraint, sorted by path and message, its path
+  written as `$.texts[0]` and its message saying what the schema asked
+  for, never the value. A keyword that holds members (`properties`,
+  `items` and the like) reports its members' failures instead of its
+  own; `allOf`, `if` and `then` report their members' failures, and
+  `anyOf`, `oneOf` and `not` one failure of their own. A member name the
+  body chose is shown as `*` when it is longer than 64 bytes or holds a
+  control character. `validate_doc/2` checks a body through its
+  `JsonDoc` with the same answer as `validate/2` of the decoded body,
+  errors and their order included: an object whose schema holds only
+  `type`, `properties`, `additionalProperties`, `required`,
+  `minProperties`, `maxProperties`, `propertyNames`,
+  `dependentRequired`, annotations and keywords of other types is checked
+  as its member names (each value `null`, `properties` entries `true`)
+  against those keywords, then each member's value against its own
+  schema; an array whose schema holds only `type`, one `items` schema,
+  `minItems` and `maxItems` (and keywords of other types) is checked as
+  its length (the `minItems` or `maxItems` error written as `JSV` words
+  it, a whole float limit as the integer, so no list as long as the array
+  is built), then each element against `items`. A piece of at most
+  `:small_piece_bytes` (4 KiB by default, `@small_piece_bytes`, never more
+  than `:max_piece_bytes`), the whole document included, that its
+  schema does not pass outright is decoded and checked whole too: walking
+  a small record costs a check per member, more than the decode it saves
+  (on 64,000 records of 139 bytes, 10 MiB, the walk took 390 ms against
+  187 ms for reading, decoding and checking the body whole; with the
+  cutoff, 117 ms). Any other piece is decoded
+  and checked whole, its errors' paths put under the piece's; a piece over
+  `:max_piece_bytes` (1 MiB by default, `@max_piece_bytes`) is not decoded
+  unclaimed, and the answer is `:whole`. Each piece
+  schema is checked with the root's `$schema`, `$defs` and `definitions`
+  beside it and built once per walk. A schema with a `$ref` other than
+  into those definitions (by pointer, or by the `$id` of one of their
+  entries, as a registry schema or an embedded OpenAPI component is
+  named), an `$id` elsewhere below the root, an anchor or a dynamic
+  reference, one in draft 4 or 6, and one that does not split at the
+  root answer `:whole`: the caller decodes the body under its own
+  bounds. `{"$ref": "registry:<name>"}` names a schema the
+  tenant stores, which the host embeds under the root's `$defs` with that
+  `$id` before the plugin sees a settings field marked `json_schema:`
+  (xref:index.adoc#schema-registry[The schema registry]);
+  `registry_references/1` and `unresolved_references/1` list such names,
+  and `check/1` reads one nothing embeds as a schema that allows
+  everything, so a step is checked where no tenant is at hand. A compiled
+  schema is kept through `Provisional.Cache`
+  under the name `json_schema` and the schema as key; a schema that does
+  not build is not kept, and a failure of the cache itself raises rather
+  than reading as an invalid schema. Both libraries
+  compile `pattern` and `patternProperties` with `Regex` themselves: they
+  do not go through the proxy's `RegexCache` and its `match_limit` of
+  100,000, but run under the VM's default limit (10,000,000) in the
+  calling process, so a tenant's catastrophic pattern costs at most that
+  per match, on a body within the tenant's cap.
+* `Plugin.Inputs.resolve_each/2` resolves a template a step declares
+  into its parts, `{:text, text}` and `{:reference, reference, value}`,
+  for a step that treats a reference's value apart from the text around
+  it (a Request encodes each value in its URL path on its own).
+* `Provisional.Inputs` parses, resolves and bounds the named inputs a step
+  passes on (a Call, a For each, a Script); `Pipelines.CallInputs` delegates
+  to it and keeps the analysis of the references inputs make.
+* `Provisional.SavedOutput` is what a step with `side_effect?/0` saves for
+  the editor: `fingerprint/1`, the HMAC of the resolved call, keyed with
+  `Host.fingerprint_key/0` (the proxy's `SavedStepOutputs.fingerprint_key/0`,
+  from the endpoint's `secret_key_base`), and `copy_body/1`, a body cut at
+  `Host.saved_body_max_bytes/0` (`ExchangeSnapshot.max_body_size/0`, 64 KB) on
+  a whole UTF-8 character with `cut/2`, or base64 when it is not text. A body
+  in a file is read only as far as the copy keeps, and judged as text on that
+  prefix. The Request step uses both
+  (xref:index.adoc#run-steps[Running a step from the preview, and saved outputs]).
+* `Provisional.Outbound` and `Provisional.Upstream` are a plugin's own calls
+  out of the proxy (<<plugin-sdk-outbound>>).
+* `Provisional.Source` is a message source: a queue a plugin reads
+  messages from and settles them on, for a runner the proxy owns (a
+  pipeline trigger that consumes a queue). A plugin offers one by
+  exporting `source/0`, answering the module that implements the
+  behaviour; `Source.of/1` finds it with `function_exported?/3`, and
+  `source?/1` checks that every required callback is there. The callbacks are
+  `source_schema/0` (fields as `settings_schema/0`'s), `source_init/1`,
+  `capabilities/1` (`max_batch`, `max_wait_ms`, `max_hold_ms`; a source
+  must delay a retry at the broker), `open/2`, `receive/4` (at most `max`, waiting up to
+  `wait_ms`, each held `hold_ms`), `settle/2` (a list of handle and
+  verdict, `:ack`, `{:retry, delay_ms}` or `:reject`) and `close/2`, and
+  two optional callbacks. `extend/2` takes a list of handle and `hold_ms`
+  and hides each for that long more, counted from the call; a source that
+  implements it says `extend_hold: true` in its capabilities, and
+  `Source.capabilities/2` keeps that `true` only when `extend/2` is
+  exported (a source that declares it without one is logged). The proxy
+  then receives with a short hold and extends it while the message waits
+  and runs. `empty_receive?/2`, for the trigger's
+  `record_source_calls`, says whether a call's request and answer were a
+  receive that brought nothing, which the forward side asks before it
+  records the call at the `messages` level; `Source.empty_receive?/3`
+  rescues it and answers `false`, record, for a source without it. The
+  session `open/2` answers is a handle the later calls take and never hand
+  back, since a runner receives and settles from different processes at
+  once. `Source.init/2` checks settings before `source_init/1` sees them:
+  only keys the schema names, no `${…}` (there is no exchange), and a
+  `{{secret.NAME}}` only in a `reveal: true` field, and there as the whole
+  value or not at all (`Plugin.Secret.reference?/1`): the source reveals
+  it itself, as written. The proxy calls a source only through `Source.of/1`,
+  `reveal_keys/1`, `init/2`, `capabilities/2`, `open/3`, `receive/5`,
+  `settle/3`, `extend/3` and `close/3`, which rescue a raise, throw or exit, check the
+  answer's shape and log what is wrong, answering `source_failed`: a
+  message whose `check_message/1` fails is dropped, messages past `max`
+  are settled `{:retry, 0}` at once, every handle given gets an answer from
+  `settle/3` and `extend/3` (an answer entry of the wrong shape is logged and its handle
+  left unsettled), and `close/3` is always `:ok`. Opts and messages must
+  be plain data (`plain_data?/1`: no pid, port, reference, function or
+  compiled regex). A source makes its calls with `Outbound.call/3` on
+  `Source.call_context/2` of the context `open/2` got, as the proxy user
+  that context names, and passes the context on unchanged: what of its
+  calls is recorded rides in it. The proxy's side is `Triggers.Source`
+  (xref:index.adoc#trigger-sources[Message sources]).
+
+[[plugin-sdk-outbound]]
+=== Outbound calls and reserved names
+
+`Outbound.call/3` makes a call for the step its context belongs to, as a
+Request step's is made: through the forward side
+(xref:index.adoc#request-steps[Request steps and the forward side]), recorded
+as a child of the running exchange and in its trace. It names exactly one of
+`as: {:proxy_user, id}`, a granted proxy user whose pipelines the call
+meets, and `upstream: %{plugin: module, protocol: :http1 | :http2,
+headers: [...]}`, a name the plugin claims. Anything else, and a
+`plugin` that is not a plugin module, raises `ArgumentError` before the host
+is asked; the module becomes its `__plugin__/0` id. `Plugins.PluginHost`
+hands the call to `Pipelines.OutboundCall.request/3`, which the Request step
+shares for the exchange's parts (`context_fields/1`: tenant, parent exchange,
+trace, the secret token, the token fetch, the signed-in caller, the depth,
+and whether the exchange is a release preview, whose calls are previews too).
+It reads them from the view's request, or, for a step without the view
+(`exchange?/1` false), from the context's `exchange_request`, the reference
+to the request head the runner gives every step, so a plugin's call is the
+exchange's child either way. An `upstream:` call goes out only for the plugin
+whose step runs, the context's `plugin`, which the runner sets to the step's
+module; another plugin's id is refused with `invalid_request`. It builds the
+call with `opts[:timeout_ms]`, else the step's `time_left_ms`, else 10 s, the
+`send_traceparent` choice (`:tenant` by default) and the cap, else
+`ForwardCall.max_response_bytes/0` (`Outbound.max_response_bytes/0`, 16 MiB).
+With `references: %{url:, header_values:, source:}`, the templates the
+call was built from, the call's exchange is told which of its parts may
+hold the exchange's stamped secret references
+(`Pipelines.SecretParts.of_call/4`); without it they may be anywhere.
+`Outbound.framing_headers/0` names the headers the forward side writes
+itself, `Outbound.max_header_bytes/0` the most bytes one field line of a
+call's request may hold (`Host.max_header_size_bytes/0`, the proxy's
+`Http1Head.max_header_size_bytes/0`, 8 KB by default), which the plugin
+hosts' `PluginHosts.HttpCall` checks the `Alternera-Inputs` header it
+builds a step's inputs into against before it sends,
+`Outbound.unstamp/1` gives a stamped reference back as the
+setting wrote it, and `Outbound.retry_after_ms/2` reads the pause a `429`
+or `503` asks for (seconds or an HTTP date), as the guards do. The call then passes the guards of the
+containers around the step, the context's `guards`
+(xref:index.adoc#guard-containers[Throttle and circuit breaker]):
+`CallAdapter.enter_all/2` within its timeout, the time spent waiting
+taken off the call's, `CallAdapter.leave_all/3` with what came back, and
+a refusal returned as `{:error, "throttled" | "circuit_open", message,
+%{sent: false, status:, retry_after_ms:}}` without the call being sent
+(<<plugin-sdk-around-shape>>); a call whose time ran out while waiting
+gives its passes back as not sent and fails `timeout` (`sent: false`),
+and a forward call that raises or exits gives them back as not sent and
+its raise goes on (`sent/3`). A failure past the guards is a 4-tuple
+too, its map holding the call's `exchange_id` when the forward side
+recorded it, and every answer carries the µs it waited for its turn
+(`waited_us`, on the response or the failure's map); a call refused
+before the guards (its `as:` or `upstream:`) is `{:error, type,
+message}`. `Outbound.recorded_body/2` reads a body
+of a recorded exchange through `RecordedBody`, an exchange without one as
+empty.
+
+A plugin that serves its steps from processes of its own (a pool of OS
+processes on loopback ports) claims a host suffix with
+`Provisional.Upstream`: `upstream_suffix/0`, `dial/2` and, optionally,
+`tls/1`. `Upstream.valid_suffix?/1` takes a suffix that starts with a dot and
+ends with `.internal`, the top-level domain reserved for private use, with at
+least one lower-case DNS label before it, so no claim covers a public name.
+`Alternera.Application` installs the claims after
+`PluginRegistry.check_build!/0` and `Guards.load!/0`, before any listener starts:
+`ReservedUpstreams.install/1` (the Kernel boundary, so the SSRF guard and the
+TLS settings can ask it) takes every registered plugin exporting
+`upstream_suffix/0`, refuses to boot on an invalid suffix, a claim without
+`dial/2`, or two suffixes where one ends with the other, and keeps the claims
+in a `:persistent_term`. `owner/1` compares a name lower-cased and without a
+trailing dot; the bare suffix and any name under it are the plugin's.
+
+The names are then refused to everyone else. `SsrfProtection` answers
+`:reserved_upstream_name` for a claimed name in `resolve_connection/3`,
+`resolve_reverse_upstream/3` and `check_reverse_upstream_literal/2`, whatever
+the allowlist says, so a client of either door, a reverse site, a site's save,
+a Request step and a replay cannot reach one. The one way in is a plugin's own
+call: `ForwardCall` checks `upstream` before anything is sent (a protocol of
+`:http1` or `:http2`, a URL host the plugin owns, headers that are a list of
+`{name, value}` strings, none given being none, with names that are tokens
+and values without CR, LF or NUL, lower-cased, none of them a field the call
+is framed with, `ForwardCall.framing_headers/0` and `keep-alive`, and none of
+the call's own headers carrying one of those names), else `invalid_request`. The call acts
+as no proxy user: its `auth_info` is `method: "pipeline"` with display name
+`Plugin <id>` and no `proxy_user_id`, so it meets the tenant's pipelines that
+match no proxy user. The handler's `forward_call` option carries `reserved`
+(plugin, normalised host, headers, `http2?`). `H1PoolForwarder` treats the
+request as the plugin's only while its target is still that host and the host
+is still that plugin's (`reserved_target/2`): a forward pipeline that moves
+the call makes it an ordinary request again, checked by the guard and sent
+without the plugin's headers. While it is the plugin's, the forwarder skips
+the tenant's outbound protocol choice for the plugin's `http2?`, dials with
+`reverse_trusted?: :reserved`, which `SsrfProtection.resolve_upstream/4`
+answers with the plugin's `dial/2` (`ReservedUpstreams.dial/2`, which checks
+the port and the answer's shape), and writes the plugin's headers first in
+the head, on the H1 wire or in the H2 bridge's header list, as the request
+leaves: no step and no recording sees them. A header of the same name that a
+forward pipeline step set is dropped there, so the upstream reads only the
+plugin's value; the recording keeps the step's. `:reserved` is part of the pool
+key, so such a connection is pooled apart. For TLS,
+`SSL.CertificateVerifier.get_ssl_options_with_identity/3` asks
+`ReservedUpstreams.tls/1` first: a claimed name takes the plugin's options and
+no client identity, and without `tls/1` the dial fails `:no_tls`. A plugin
+callback that raises, throws, exits or answers out of shape is logged and
+fails the call with `:plugin_failed`; it runs in the dialing process, so it
+reads what it needs from memory.
+
+The exemption belongs to the call, not to the name, and it keeps tenants and
+their clients away from a plugin's processes, not the plugin away from the
+network: a plugin installed in the proxy can call anything the proxy can.
+The check that a step's call reaches only its own plugin's names catches a
+mistake, not a hostile plugin, which runs in the same VM.
+
+[[plugin-editor-package]]
+=== The editor package
+
+What such an
+editor tells the pipeline editor beyond its settings goes through
+`Plugin.Provisional.Editing`, read by `Pipelines.StepEditing` as
+`Pipelines.StepAnalysis` reads `Plugin.Provisional.Analysis`: the settings a new
+step starts with, a starter built from a sample body
+(`Plugin.Editor.request_step_input/3` asks for it, and a step just added gets
+it), whether the editor draws a Configuration toggle for a section's ⋮ menu to
+fold, and whether a step chooses to stream, which earns it a body cue on any
+side. The presence chips on a Configuration line are the proxy's, drawn the
+same way for its own editors and a package's: `Plugin.Editor.section_toggle/1`,
+given the `editing_in` an editor gets, renders the component that
+`config :alternera_plugin_editor, :presence` names
+(`Editor.StepFields.settings_chips/1`) through
+`Phoenix.LiveView.TagEngine.component/3` and marks its line
+`data-settings-heading`; without a host it draws none.
+`Editor.StepFields.section_toggle/1` passes `editing` on. For an editor
+without a toggle the step card's `EditingPresence.in_field` shows them at the
+top of the settings, hidden by CSS when the settings hold such a line.
+
+Conditions go the same way. `Plugin.Editor.Conditions` draws a list of
+them in a step editor, the picker (`picker/1`) and the rows (`rows/1`), by
+rendering the components of the module `config :alternera_plugin_editor,
+:conditions` names, the proxy's `Components.ConditionEditor`, and answers
+`types/1` and `default_condition/1` from it. The condition editor stays in
+the proxy because its types and operators are the matcher's (`Matching`,
+`Pipelines.Matcher`) and its rows draw masked values and the proxy user
+select. The facade passes on only the attributes a step editor needs
+(`id_prefix`, `text_event`, `steps_before`, `numbered_labels`), not the
+match editor's (`name_key`, `enabled_toggle`, masking, presence). The
+events go to the step editor (`target`), which keeps the conditions in its
+settings as lists and names each by a key of its own. Without a host the
+picker and the rows draw a note, `types/1` answers `[]` and
+`default_condition/1` a bare condition. The Response cache editor draws
+its two lists through it.
+
+[[plugin-sdk-header-suggestions]]
+Header fields suggest from `Plugin.HeaderCatalogue`, data compiled into
+the SDK with no LiveView in it: per side (`:request`, `:response`) the
+common header names, spelled as documentation spells them
+(`Content-Type`) and sorted ignoring case, each with a description and
+its typical values, each value with a description too. The framing
+headers (`Content-Length`, `Transfer-Encoding`, `Connection`, `TE`,
+`Upgrade`, `Keep-Alive`) are left out. `values/2` finds a header's
+values by a name in any case and with blanks around it, `[]` for one
+it does not know. The editor package's `Editor.HeaderSuggestions` turns
+it into the entries `SuggestInput` reads: `names/2` puts the recorded
+names first (a list of names, or the `{name, value}` pairs of
+`PipelinesLive.NameHints`), described as `In the source exchange`, then
+the catalogue's, leaving out a name already there in another case
+(`merge/1`, where the first spelling wins); `values/2` gives nil for a
+header without values, so the input renders plain. A value field does
+not watch its name field in the browser: the editor computes its list
+from the name the row holds on the server, so it follows the name's
+`phx-change` on the next render, and the hook mounts when an input that
+had no suggestions gets some. `LocationPicker.hints/2` gives its header
+kinds `names/2`; the Rewrite, Request and Respond editors, the
+condition editor's header conditions, the Replay screen and a probe
+test's request headers use it directly. Nothing lets a plugin add
+headers to the catalogue yet.
+
+Such an editor builds on
+`Alternera.Plugin.Editor` in `alternera_plugin_editor`, apart
+from the SDK so that the runtime SDK does not depend on LiveView: its
+`props/0` names the 31 assigns `StepBodies` passes every step editor,
+`notify_step_settings_changed/2` reports new settings to the pipeline editor,
+`put_text/3` and `put_number/3` put a field as typed into the settings (blank
+left out, a number kept as an integer when it is one and as typed otherwise,
+so the save refuses it by name; the Response cache, Throttle and Circuit
+breaker editors write their fields with them), and `disclosure/1` is the collapsible field group the proxy's own editors
+draw their Advanced and Id & description groups with (`StepFields.disclosure/1`
+wraps it and fills its `heading` slot with the presence chips).
+`callout/1` and `badge/1` are the proxy's status box and pill. All three
+delegate to `Alternera.UIKit` (`alternera_ui_kit`), which the
+proxy's `<.callout>`, `<.alternera_badge>` and `StepFields.disclosure/1`
+call too, so a plugin's editor draws the same markup. `callout_accent/1` is the title colour of a kind,
+`badge_colors/0` the colours a badge takes, each an `alternera-pill-<colour>`
+class in `assets/css/app.css`. The editor package's `lib` is always among the
+Tailwind sources `mix alternera.plugin_assets` writes, so a class named only
+there is generated.
+
+[[plugin-editor-suggestions]]
+Two of those props are lists to suggest from. `store_names` is the
+tenant's store names (`Pipelines.StoreRefs.tenant_names/1`: the stores
+held on this instance and the configured ones, sorted). `shared_names`
+is `[%{name, used_in}]` for the step's plugin, from
+`SharedNames.for_plugin/4`, with the pipeline being edited first as `this
+pipeline`. `Plugin.Editor.shared_name_suggestions/1` turns that list into
+the entries `SuggestInput` reads, each described as `Used in …` with at
+most three pipelines and a count of the rest. The pipeline editor reads
+both lists once on connect (`assign_call_targets`). The flow view's step
+editor reads the store names once, and the shared names only for a
+plugin that exports `shared_names/1` (`StepAnalysis.shares_names?/1`).
+An editor mounted outside them falls back to `[]` through `assign_new`.
+
+[[plugin-editor-by-match]]
+A field a Configuration step may fill (`Plugin.configurable?/2`) says so
+while the step leaves it empty, through `Plugin.Editor.ByMatch`. The
+`configured` prop is what it reads: by setting key, the Configuration
+steps that may set it before the step, each `%{value, from, certain?}`
+(`ByMatch.source/0`), which the proxy builds from the same entries as the
+"Set by Configuration steps" list under the editor
+(`ConfiguredByList.configured/3`). An editor builds one `ByMatch.context/3`
+per render from its plugin, that prop and its settings, and passes it in
+place of the plugin: `field/3` gives an input's placeholder and hover as
+attributes to spread, `choice_label/5` a select's first choice and
+`title/3` its hover. The placeholder and the choice name the effective
+value in brackets ("From Configuration (5000 or 30000, else 60000)"): the
+values set (`value_text/2`, worded by an editor's `labels:`), then the
+default unless one is certain; the proxy leaves out of the prop what a
+certain one overrides. A Configuration step's own
+`pipeline_calls_send_traceparent` reaches a Request step's
+`trace_context` this way too (`ConfiguredBy`, as `send` or `off`,
+marked `override?`), as what the step follows when nothing fills it: a
+by-match value fills the step and so beats it, and never the other way. The hover lists each value with where it
+comes from, and is nil for a key the step sets itself, whose value wins.
+An editor mounted without the prop falls back to `%{}` through
+`assign_new`, and every field then names the default.
+
+A template field suggests from `Editor.TemplateSuggestions`.
+`step_entries/1` takes `name_hints` and `steps_before` from the editor's
+assigns and gives the request's facts, `${input.…}`, `${var.…}`,
+`${path.…}` and `${context.…}` by name, then the error's fields, then the
+caller's (`${caller.key}` to `${caller.scopes}`, always offered, empty
+without a signed-in caller), then the outputs of the steps before.
+`json/2` puts whole values first (a header's typical values), marked
+`literal: true`, and encodes the list; `for_step/2` does both. The
+error's fields come only when `name_hints` carries `:error`. Both
+editors set it, from `TemplateSuggestions.error_hints/0`, for a node that
+runs while an error is handled. The pipeline editor finds those nodes
+with `EditorTree.error_handling_keys/1`, the flow view with
+`FlowEditing.with_error_hints/3`. They are every node of On error and of
+a Try's catches, a Try's body inside one too, and never the steps of an
+inline For each. `outputs` is left out, since it takes a name after it.
+The test checks that every entry passes `Plugin.Template.check/1`.
+
+`SuggestInput` (mode `template`) offers a literal only while the field
+holds no `${`, and a pick replaces the whole value. Its `type="textarea"`
+renders a textarea, which is what Set's **Text** value uses. There ArrowDown
+opens nothing while the list is closed, so it still moves the cursor. The
+Respond body is a CodeMirror editor, not an input: it gets the same
+entries as `data-fields`, and the `json_template` language completes a
+`${` from them (`assets/js/lua_editor/template_completions.js`, tested
+with `node --test`). The Map step's **Each** suggests the arrays of the
+previewed body and **From** the paths inside one element
+(`Plugins.Map.PathSuggestions`). Its value mode takes a JSON literal, not
+a template, so it suggests nothing.
+
+`SuggestInput` mode `list` completes the item of a comma-separated list
+the cursor is in, and mode `lines` the line it is in, for a textarea of
+one entry per line; neither offers an entry the field already holds.
+`Editor.StatusSuggestions` gives a status field its entries: `codes/0`
+the common statuses with their reason phrases, `with_classes/0` the five
+classes (`2xx` …) first, for a field that also takes a class or a range
+(a Request step's success statuses). A catch's **Errors** and a Fail
+step's type list `Runner.Error.types/0`, the catch with `*` first
+(`Draft.catch_error_suggestions/0`).
+
+The flow view's container panel (`FlowContainerPanel`, a function
+component) is rendered by `PipelinesLive.FlowContainerEditor`, a
+LiveComponent that reads what the panel suggests from the database once,
+the first time a container that needs it is shown: the store names for
+a cache, the names the other pipelines share for a Throttle or Circuit
+breaker (`FlowEditing.other_shared_names/3`, which the flow's step
+editor reads them with too). The panel's events still go to the flow's
+own component.

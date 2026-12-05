@@ -279,13 +279,15 @@ The packages for building on Alternera are under the
 [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) instead.
 Each carries its own `LICENSE` and `NOTICE`:
 
-- the plugin and resource SDKs: `alternera_plugin_sdk`,
-  `alternera_plugin_editor`, `alternera_ui_kit`, `alternera_resource_sdk`,
-  `alternera_resource_ui`;
-- WebAssembly: `alternera_plugin_wasm_framework` (with the Rust host program
-  `alternera_wasm_host`), `alternera_plugin_javascript`,
-  `alternera_plugin_lua54`, `alternera_plugin_wasm_module`;
-- the integrations: `alternera_plugin_camel`, `alternera_plugin_hosts`,
+- the plugin and resource SDKs, in a repository of their own,
+  [alternera-sdk](https://github.com/10e-ab/alternera-sdk), which Alternera
+  depends on: `alternera_plugin_sdk`, `alternera_plugin_editor`,
+  `alternera_ui_kit`, `alternera_resource_sdk`, `alternera_resource_ui`;
+- under `packages/` here, WebAssembly: `alternera_plugin_wasm_framework`
+  (with the Rust host program `alternera_wasm_host`),
+  `alternera_plugin_javascript`, `alternera_plugin_lua54`,
+  `alternera_plugin_wasm_module`;
+- and the integrations: `alternera_plugin_camel`, `alternera_plugin_hosts`,
   `alternera_plugin_command`, `alternera_plugin_sqs`,
   `alternera_plugin_anypoint_mq`, `alternera_resources_finance`.
 

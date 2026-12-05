@@ -1,0 +1,244 @@
+[[resource-sdk]]
+== The resource SDK
+
+`alternera_resource_sdk`, in the alternera-sdk repository with the plugin
+SDK (<<plugin-sdk>>), is the contract of a resource package:
+reference data a developer defines as Ash resources and the proxy hosts for
+every tenant (spec 069). It is a Mix project of its own that depends on Ash,
+AshPostgres, AshJsonApi, AshPaperTrail, Spark and picosat, and on nothing of
+the proxy: a package compiles before the proxy and cannot name its modules.
+What a package needs from the proxy at run time goes through
+`Alternera.Resource.Host`. How the proxy registers packages, migrates
+them and builds each surface is in
+xref:index.adoc#resource-packages[Resource packages].
+
+[[resource-sdk-macros]]
+=== The domain and the resource
+
+`use Alternera.Resource.Domain, id: "finance"` expands to `use Ash.Domain`
+with `AshJsonApi.Domain`, `AshPaperTrail.Domain` and
+`Alternera.Resource.DomainExtension`, sets
+`validate_config_inclusion?: false` (a package domain is never in the
+proxy's `ash_domains`) and defines `__resource_package__/0`, `%{id, sdk,
+docs, authorize}`, `docs` the text of the package's user-guide page: `docs:` names a
+Markdown file relative to the domain's source, read at compile time
+(`@external_resource`, so an edit recompiles the domain) and embedded,
+nil without one; a file that cannot be read fails the compile. The id matches `^[a-z][a-z0-9_]{0,30}$`; `sdk` defaults to
+`Alternera.Resource.sdk_version/0`, 1.
+
+`authorize:` (`:always` by default, or `:by_default`) writes the domain's
+`authorization` block and is recorded in `__resource_package__/0`. Under
+`:always` Ash refuses a call that passes `authorize?: false` with
+`Ash.Error.Forbidden.DomainRequiresAuthorization`, so every call on the
+package's resources runs the policies, a package's own UI included; work on
+the system's behalf passes the system actor, `%{system: true}`, which
+`Checks.System` lets through. AshPaperTrail authorises the version it writes
+when the domain says `:always`; a version resource has no policies, so that
+passes. `:by_default` is Ash's own default, for a package whose code skips
+the policies itself.
+
+`DomainExtension`'s transformer lists `<resource>.Version` for every resource
+the domain lists, by name. AshPaperTrail's own `include_versions? true` does
+the same but reads each resource's extensions, which makes the domain's
+compile wait for its resources while each resource's compile reads the
+package id from the domain (`Code.ensure_compiled/1` in the macro): a
+deadlock. Without the version resources in the domain, `ash.codegen` would
+not write their tables.
+
+`use Alternera.Resource, domain:, id:, table:` expands to `use
+Ash.Resource` with AshPostgres, the policy authorizer and the extensions
+`Alternera.Resource.Extension`, `AshJsonApi.Resource` and
+`AshPaperTrail.Resource`, records `__alternera_resource__/0`, `%{package_id,
+resource_id, table, schema, domain}`, and writes:
+
+* `postgres`: `repo Alternera.Resource.Repo`, `schema
+  "resources_<package id>"` and the table (the unique `(tenant_id, <primary
+  key>)` index comes from `Transformers.AddTenantReferences`);
+* `multitenancy` on `:attribute` `tenant_id`, and the attribute itself,
+  private and not writable. There is no foreign key to `tenants`: the
+  resource repo may be another database, and the proxy removes a tenant's
+  rows itself;
+* `paper_trail`: `:snapshot` mode, the action name, no reference to the
+  source (records are really deleted), `tenant_id` as an attribute, a version
+  on destroy, and the mixin `Alternera.Resource.VersionMixin`;
+* the policy prefix: `bypass Checks.System`; on create, read, update and
+  generic actions `forbid_unless Checks.Available` then `authorize_if
+  Checks.TenantRole`; on destroy `authorize_if Checks.TenantRole` alone, so
+  a record can always be deleted;
+* `Changes.RefuseReferencedDelete` on every destroy, and
+  `Changes.CheckTenantReferences` on every create and update.
+
+Other `use Ash.Resource` options pass through. The developer writes the
+`alternera_resource` section, attributes, identities, relationships and
+actions; a second `postgres`, `policies` or `changes` block adds to the
+macro's.
+
+The version mixin puts the versions table in the package's schema with its
+own `tenant_id` index (AshPaperTrail copies only the table and the repo to
+the version resource), and adds `actor_id`, which
+`Changes.SetActorId` fills on the version's create from
+`Host.actor_id/1`. In `:snapshot` mode a version's `changes` holds every
+attribute but the primary key, which is `version_source_id`, so a version
+holds the whole record and a deleted one can be restored from its last.
+
+[[resource-sdk-extension]]
+=== The `alternera_resource` section
+
+`Alternera.Resource.Extension` declares `label` and `list_fields`
+(required), `description`, `lookup_key`, `expose` (`api:` route kinds and
+generic action names, `mcp:` action names, both default `[]`),
+`read_only_actions` (generic actions that change nothing), `screen`, `cache` (`false`,
+`true` or `[ttl_ms: n]`) and a nested `ui` section, the resource's own UI
+(xref:plugins.adoc#resource-ui-declarations[Declarations and the check]);
+`DomainExtension` adds the domain's `alternera_ui` section.
+`Alternera.Resource.Info` reads them, the identity and the cache
+(`nil`, or `%{ttl_ms: n}` with 60 000 for `true`), and `ui/1` and
+`package_ui/1` the UI.
+
+Four transformers act on the resource:
+
+* `Transformers.AddJsonApi`, with `expose api:` set: the JSON:API type
+  `"<package id>.<resource id>"`, the base
+  `/tenants/:tenant_id/resources/<package id>/<resource id>`, and a route per
+  kind on the primary action of its type. AshJsonApi turns a path parameter
+  into an argument of the route's read action or a filter on a _public_
+  attribute, and `tenant_id` is private, so the transformer adds a read
+  action `:alternera_json_api_read` with a `tenant_id` argument nothing uses
+  and offset pagination (default 50, at most 200): the index and get routes
+  run it, the patch and delete routes fetch their record with it. A filter
+  or preparation on the package's own primary read does not apply to it.
+  A generic action named in `expose api:` gets a `route` of its own at
+  `<base>/<name>`: a GET reading its arguments from the query string when
+  `read_only_actions` lists it, else a POST (AshJsonApi answers 201), and
+  the transformer appends the same unused `tenant_id` argument to the
+  action, since AshJsonApi refuses a path parameter that is no argument.
+* `Transformers.AddCacheChange`, with `cache` on: `Changes.NotifyHost` on
+  every create, update and destroy, before Ash's
+  `ValidationsAndChangesForType` collects the global changes.
+
+* `Transformers.AddReferenceKeys`, on every resource, before `AddJsonApi`:
+  for each `belongs_to` whose destination has a `lookup_key` (the resource
+  itself, or one `Code.ensure_compiled/1` loads), with `<field>` =
+  `<relationship>_<key>`, a public calculation `<field>`
+  (`Calculations.ReferenceKey`, the expression `<relationship>.<key>`, so
+  the database answers it and the API filters and sorts on it), and on
+  every create and update action that accepts the reference's attribute a
+  public argument `<field>` with `Changes.SetReferenceByKey`. That change
+  reads the destination by its key in the changeset's tenant as the
+  changeset's actor and sets the attribute to the id (`nil` clears it, a
+  key no record has is an `InvalidArgument` on `<field>`, no argument leaves
+  the attribute alone), atomically on an atomic update. The list is
+  persisted as `:alternera_reference_keys` (`Info.reference_keys/1`), and
+  `AddJsonApi` puts each reference's attribute and relationship in
+  `json_api`'s `hide_fields` and the public attributes plus the key
+  calculations in `default_fields`, so the document carries the key and
+  never the id. Reading the destination's key at compile time makes the
+  destination compile first: two resources referring to each other both
+  ways deadlock the compiler.
+* `Transformers.AddTenantReferences`, on every resource: each `belongs_to`
+  gets an AshPostgres reference with `match_with: [tenant_id: :tenant_id]`
+  and `match_type: :simple` (one the package declared keeps its other
+  options; a new one gets `on_delete: :restrict`), and the resource an
+  identity `:alternera_tenant_key` on its primary key, a unique index on
+  `(tenant_id, <primary key>)` for those keys to point at. `match_with`
+  rather than AshPostgres's `match_tenant?`, and an identity rather than a
+  custom index, because the migration generator orders a composite key
+  after its target's unique index only when it sees both: `match_tenant?`
+  adds the tenant column at render time, after the sort.
+
+`Changes.CheckTenantReferences`, on every create and update, answers the
+database's refusal of a cross-tenant reference as "names no record of this
+tenant" on the reference fields the write set: AshPostgres reports it so for
+a create, but for an update of a resource that references itself as "would
+leave records behind" on the primary key. It runs after the transaction, so
+updates stay atomic.
+
+`NotifyHost` runs after the transaction, on success only: it calls
+`Host.changed(tenant, name, key)` with the record's lookup key value (its
+primary key when it has none), the old value as well as the new on an
+update that changes it.
+
+`RefuseReferencedDelete` turns AshPostgres's "would leave records behind",
+a destroy the database refused for a foreign key, into
+`Errors.Referenced`, which AshJsonApi renders as 409 `referenced`.
+
+[[resource-sdk-rules]]
+=== The rules
+
+`Alternera.Resource.Verifiers` lists ten rules, one module each:
+multitenancy on `tenant_id`, not global (1); AshPostgres on the resource
+repo in the package's schema (2); the policy prefix first (3); a lookup key
+with an identity on it alone (4); every exposed route kind with a primary
+action of its type, every other name in `expose api:` and every name in
+`read_only_actions` a generic action, and every exposed MCP action
+existing (5); list fields
+that are public attributes (6); the paper trail in snapshot mode with a
+version on destroy and the version mixin (7); `cache` `false`, `true` or
+`[ttl_ms: n]` with n > 0 (8); every `belongs_to` matched on `tenant_id` and
+the `:alternera_tenant_key` identity kept (9); a `ui` section that names
+public attributes, unique ids and Ash actions that fit, with `read_only`
+on a handler action only (10). They run from a Spark persister,
+`Transformers.Verify`, after every other transformer of every extension,
+not as Spark verifiers: Spark reports a verifier's error as a compile
+warning, and a resource that breaks the contract must fail the build. The
+error names the resource and each rule it breaks. `Verifiers.problems/1`
+runs the rules on a compiled resource, for the contract kit and the proxy's
+multitenancy test.
+
+[[resource-sdk-host]]
+=== The host and the checks
+
+`Alternera.Resource.Host` is a behaviour with five callbacks:
+`system_actor?/1`, `available?/0`, `role_allows?/3` (`:read` or `:write` in a
+tenant), `changed/3` and `actor_id/1`. `Host.impl/0` reads
+`config :alternera_resource_sdk, :host`; the proxy sets
+`Alternera.Resources.Host`, which answers `available?/0` from the
+`resources` licence and whether its repo runs; the SDK holds no licence
+check of its own. The three checks are SimpleChecks that ask
+it: `Checks.System`, `Checks.Available` and `Checks.TenantRole`, which maps a
+read, and a generic action listed in `read_only_actions`, to `:read` and
+anything else to `:write`, and refuses, with a warning, when the policy
+context carries no tenant.
+
+[[resource-sdk-repo]]
+=== The repo and migrations
+
+`Alternera.Resource.Repo` is an AshPostgres repo of the SDK's
+application. `use AshPostgres.Repo` does not pass `default_dynamic_repo` on
+to Ecto, so the Ecto repo is declared first with
+`default_dynamic_repo: Application.compile_env(:alternera_resource_sdk,
+:dynamic_repo, __MODULE__)` and AshPostgres is told not to declare one. It
+answers `installed_extensions/0` and `min_pg_version/0` (18) as the proxy's
+repo does. Changing `:dynamic_repo` needs the SDK recompiled
+(`mix deps.compile alternera_resource_sdk --force`).
+
+`Migrations.migrate/3` creates the package's schema and runs
+`Ecto.Migrator` with the schema as its prefix, so each package's
+`schema_migrations` lives in its own schema: dropping the schema drops the
+record of what ran, and a package added back migrates from scratch.
+`ash.codegen` in a package takes `--migration-path
+priv/resource_repo/migrations --snapshot-path priv/resource_snapshots`: a
+`priv:` in the repo's config resolves against the SDK's directory.
+
+[[resource-sdk-kit]]
+=== The contract kit
+
+`Alternera.Resource.Test.start_database!/2` creates a package's test
+database when missing, starts the repo, runs the package's migrations and
+puts the sandbox in manual mode. `Test.Contract`'s
+`resource_package_contract Domain, samples:, priv:, snapshots:` generates,
+once per package, a check that no migration drops functions (the `down`
+`ash.codegen` writes for the extensions migration drops Ash's, which on the
+proxy's database are the proxy's too), and per resource: the rules; a migration creating the table and its versions
+table in the schema with the `tenant_id` index, and a snapshot of each;
+create, read, update and destroy in two stand-in tenants, kept apart, with
+the host told of each write when the cache is on and of none when it is
+off; versions with the actor; writes refused without `tenant_admin` and
+reads without the licence, a destroy still allowed; a create and an update
+naming another tenant's record through a `belongs_to`, refused on the field. `Test.Samples` builds
+valid input from attribute types and constraints, creates required parents
+first, and takes from `samples:` what it cannot guess (a `match:` string, a
+custom type). `Test.Host` is the stand-in host: actors are maps with roles
+per tenant, availability is per process (`put_available/1`, read through
+`$callers`), and `changed/3` sends `{:resource_changed, tenant, name, key}`
+to the caller.

@@ -125,11 +125,14 @@ COPY rel rel
 # where Runtime.Port.Binary looks for it; the release copies it with priv/.
 COPY --from=wasm-host /out packages/alternera_plugin_wasm_framework/priv/native/
 RUN mix release
-# A package under packages/ with a LICENSE of its own (Apache 2.0) ships it,
-# with its NOTICE, at licenses/<package>/ in the release: the release itself
-# carries only each package's priv/.
-RUN for dir in packages/*/; do \
+# A package with a LICENSE of its own (Apache 2.0) ships it, with its
+# NOTICE, at licenses/<package>/ in the release: the release itself carries
+# only each package's priv/. They are the packages under packages/ and the
+# SDK's under deps/, where a git checkout holds the package in a
+# subdirectory of its own name and a Hex one at its root.
+RUN for dir in packages/*/ deps/alternera_*/; do \
       name="$(basename "$dir")"; \
+      if [ -f "$dir/$name/LICENSE" ]; then dir="$dir/$name"; fi; \
       if [ -f "$dir/LICENSE" ]; then \
         mkdir -p "_build/${MIX_ENV}/rel/alternera_server/licenses/$name" && \
         cp "$dir/LICENSE" "$dir/NOTICE" "_build/${MIX_ENV}/rel/alternera_server/licenses/$name/"; \

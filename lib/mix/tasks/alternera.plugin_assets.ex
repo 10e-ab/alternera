@@ -28,9 +28,8 @@ defmodule Mix.Tasks.Alternera.PluginAssets do
       `lib` (wherever the dependency lives: `packages/`, `deps/`) and for its
       colocated output, imported by `app.css`.
 
-  Both files are committed, so a fresh clone builds without running
-  anything, and `test/mix/tasks/plugin_assets_test.exs` fails when they are
-  out of date. `mix assets.build` and `mix assets.deploy` run the task
+  Both files are git-ignored, since a build with `config/plugins.exs` writes
+  other content, and `mix assets.build` and `mix assets.deploy` run the task
   first, so a build never bundles a stale pair.
 
       mix alternera.plugin_assets

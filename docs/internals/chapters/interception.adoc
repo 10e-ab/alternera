@@ -1025,7 +1025,8 @@ module attribute. Body masking is stricter and is described in
 ==== Plugins
 
 `Alternera.Plugin` is the behaviour every plugin implements, in the
-SDK package `packages/alternera_plugin_sdk`. The contract (its callbacks,
+SDK package `alternera_plugin_sdk`, which the proxy takes from the
+alternera-sdk repository (`sdk/1` in `mix.exs`). The contract (its callbacks,
 what each returns, the sides a step may stand on), the modules a step builds
 on, `Plugin.Host`, the provisional tier and the editor package are in
 xref:plugins.adoc#plugin-sdk[The plugin SDK], the first chapter of the
@@ -1519,7 +1520,7 @@ MCP tool, an old export) that sends the nodes back without ids.
 
 A resource package contributes reference data (currencies, units of
 measure, VAT codes) as Ash resources, built on
-`packages/alternera_resource_sdk`. Its domain uses
+`alternera_resource_sdk` from the alternera-sdk repository. Its domain uses
 `Alternera.Resource.Domain` with an `id`, and each resource uses
 `Alternera.Resource`, which writes what the proxy relies on: the table
 in the Postgres schema `resources_<package id>` on

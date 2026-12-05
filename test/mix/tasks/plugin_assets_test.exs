@@ -38,7 +38,9 @@ defmodule Mix.Tasks.Alternera.PluginAssetsTest do
     assert js =~ ~s|from "phoenix-colocated/alternera_plugin_map"|
     assert js =~ "export const pluginHooks = {"
     assert css =~ ~s|@source "../../packages/alternera_plugin_map/lib/**/*.ex";|
-    assert css =~ ~s|@source "../../packages/alternera_plugin_editor/lib/**/*.ex";|
+    # The editor contract comes from the SDK's repository, wherever its
+    # checkout is.
+    assert css =~ ~r|@source "[^"]*/alternera_plugin_editor/lib/\*\*/\*\.ex";|
   end
 
   test "the registry names the package applications" do
