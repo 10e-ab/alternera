@@ -7737,8 +7737,9 @@ goes to a file of mode 0600 (line endings normalized, a final line feed
 added) and `GIT_SSH_COMMAND` is `ssh -F /dev/null` with `BatchMode=yes`,
 `IdentitiesOnly=yes`, `ConnectTimeout=15`, `ServerAliveInterval=10`
 with `ServerAliveCountMax=3`, `LogLevel=ERROR` (so a host key taken
-adds no warning to git's output), the run's `known_hosts` file and `-i`
-the key. Stored host keys make it `StrictHostKeyChecking=yes`;
+adds no warning to git's output), the run's `known_hosts` file as the
+only one (`GlobalKnownHostsFile=/dev/null`, so the machine's
+`/etc/ssh/ssh_known_hosts` vouches for no host) and `-i` the key. Stored host keys make it `StrictHostKeyChecking=yes`;
 with none it is `accept-new`, and the keys taken are handed back for the
 caller to store. For `:token`, `-c credential.helper=` empties the helper
 list and a second `-c` adds a shell helper that prints

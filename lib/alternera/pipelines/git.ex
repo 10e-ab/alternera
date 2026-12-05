@@ -12,7 +12,8 @@ defmodule Alternera.Pipelines.Git do
     * **`ssh_key`**: the key is written to a file of mode 0600 there and
       handed to `ssh` with `-i`, `IdentitiesOnly`, `BatchMode` and `-F
       /dev/null`; `SSH_AUTH_SOCK` is unset. With `known_hosts` stored the
-      host key is checked against it (`StrictHostKeyChecking=yes`); with
+      host key is checked against it alone (`StrictHostKeyChecking=yes`,
+      `GlobalKnownHostsFile=/dev/null`); with
       none, the first key the host shows is taken (`accept-new`) and handed
       back, for the caller to store, so later runs check against it.
     * **`token`**: the username and token reach git through the
@@ -807,6 +808,7 @@ defmodule Alternera.Pipelines.Git do
         ["-o", "ServerAliveCountMax=3", "-o", "LogLevel=ERROR"] ++
         ["-o", "StrictHostKeyChecking=#{checking}"] ++
         ["-o", "UserKnownHostsFile=#{shell_quote(files.known_hosts)}"] ++
+        ["-o", "GlobalKnownHostsFile=/dev/null"] ++
         ssh_pin(pin) ++
         if(key_path, do: ["-i", shell_quote(key_path)], else: []),
       " "
