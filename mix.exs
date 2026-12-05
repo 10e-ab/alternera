@@ -400,7 +400,7 @@ defmodule Alternera.MixProject do
   defp wasm(app) do
     case System.get_env("ALTERNERA_WASM_PATH") do
       unset when unset in [nil, ""] ->
-        {app, "~> 0.9.0", override: true}
+        {app, "~> 0.9.1", override: true}
 
       checkout ->
         if Path.type(checkout) != :absolute,

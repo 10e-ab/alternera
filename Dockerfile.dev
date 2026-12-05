@@ -1,39 +1,6 @@
 # Development Dockerfile for Alternera
 # This provides a development environment with hot reload
 
-# The WebAssembly port runtime's host program, built as in `Dockerfile`'s
-# wasm-host stage (keep the two in step; the build fails when RUST_VERSION
-# differs from the crate's rust-toolchain.toml), from the crate in the
-# framework's Hex package at the version mix.lock pins. `.:/app` mounts the
-# checkout over the image's /app, so the binary lives outside it and
-# ALTERNERA_WASM_HOST_PATH below names it. Beside it goes the digest of the
-# crate it was built from, which scripts/docker-entrypoint.sh compares with
-# the crate of the framework the container then runs
-# (scripts/wasm_host_crate_digest.sh).
-ARG RUST_VERSION=1.100.0
-FROM hexpm/elixir:1.20.4-erlang-29.1.2-debian-trixie-20261027-slim AS wasm-host-source
-WORKDIR /src
-COPY mix.lock ./
-RUN mix local.hex --force \
-  && version=$(sed -n 's/.*"alternera_plugin_wasm_framework": {:hex, :alternera_plugin_wasm_framework, "\([^"]*\)".*/\1/p' mix.lock) \
-  && if [ -z "$version" ]; then \
-       echo "mix.lock names no alternera_plugin_wasm_framework from Hex" >&2; exit 1; \
-     fi \
-  && mix hex.package fetch alternera_plugin_wasm_framework "$version" --unpack --output framework
-
-FROM docker.io/rust:${RUST_VERSION}-slim-trixie AS wasm-host
-ARG RUST_VERSION
-ARG CARGO_BUILD_JOBS=4
-WORKDIR /src
-COPY --from=wasm-host-source /src/framework/native/alternera_wasm_host ./
-COPY scripts/wasm_host_crate_digest.sh /usr/local/bin/
-RUN pin=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml) \
-  && if [ "$pin" != "$RUST_VERSION" ]; then \
-       echo "RUST_VERSION $RUST_VERSION differs from rust-toolchain.toml's $pin" >&2; exit 1; \
-     fi \
-  && wasm_host_crate_digest.sh . > /crate.sha256 \
-  && cargo build --release --locked --jobs ${CARGO_BUILD_JOBS}
-
 # Trixie, not bookworm, for OpenSSL 3.5: bookworm's 3.0 has no ML-KEM, so the
 # BEAM offers no post-quantum key exchange on either TLS listener
 # (CONFORMANCE_FINDINGS.md F28 — testssl `FS_KEMs`). Keep in step with
@@ -127,12 +94,6 @@ COPY --chown=deploy:deploy . .
 
 # Setup assets
 RUN mix assets.setup
-
-# The port runtime's host program (Runtime.Port.Binary takes this path
-# before the package's priv/native/, which the mount would hide).
-COPY --from=wasm-host /src/target/release/alternera_wasm_host /usr/local/lib/alternera/alternera_wasm_host
-COPY --from=wasm-host /crate.sha256 /usr/local/lib/alternera/alternera_wasm_host.crate.sha256
-ENV ALTERNERA_WASM_HOST_PATH=/usr/local/lib/alternera/alternera_wasm_host
 
 # Expose ports
 EXPOSE 4000 8888

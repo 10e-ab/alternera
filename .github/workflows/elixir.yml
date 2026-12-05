@@ -180,9 +180,7 @@ jobs:
     # Only a Credo or Sobelow failure fails a run, and so mails: this job's
     # failure keeps its red check on the PR but leaves the run green.
     continue-on-error: true
-    needs: [compile, wasm-host]
-    # wasm-host may fail or be skipped: the shards run all the same, the
-    # language steps then on wasmex (`Runtime.resolve/0` logs the fallback).
+    needs: compile
     if: ${{ !cancelled() && needs.compile.outputs.ok == 'true' }}
     runs-on: ubuntu-latest
     strategy:
@@ -233,25 +231,8 @@ jobs:
 
     steps:
     - uses: actions/checkout@v7
-    # The language steps' default runtime needs it (`Runtime.Port.Binary`).
-    # A build that failed under its job's continue-on-error uploaded
-    # nothing: the shard then runs the language steps on wasmex.
-    # Kept outside deps/, which the cache restores, and named by
-    # ALTERNERA_WASM_HOST_PATH, which `Runtime.Port.Binary` reads first.
-    - uses: actions/download-artifact@v8
-      if: needs.wasm-host.result == 'success'
-      continue-on-error: true
-      with:
-        name: alternera-wasm-host
-        path: .wasm-host
     - name: Fix workspace ownership
-      run: |
-        host="$GITHUB_WORKSPACE/.wasm-host/alternera_wasm_host"
-        if [ -f "$host" ]; then
-          chmod 0755 "$host"
-          echo "ALTERNERA_WASM_HOST_PATH=$host" >> "$GITHUB_ENV"
-        fi
-        chown -R ci:ci "$GITHUB_WORKSPACE"
+      run: chown -R ci:ci "$GITHUB_WORKSPACE"
     # Restore only: `compile` saved this commit's _build.
     - name: Restore dependencies cache
       uses: actions/cache/restore@v6
@@ -267,6 +248,12 @@ jobs:
       run: chown -R ci:ci deps _build 2>/dev/null || true
     - name: Install dependencies
       run: runuser -u ci -- mix deps.get
+    # The language steps' default runtime needs it (`Runtime.Port.Binary`),
+    # from the framework's release. A failed fetch leaves the shard running
+    # the language steps on wasmex (`Runtime.resolve/0` logs the fallback).
+    - name: WebAssembly host program
+      continue-on-error: true
+      run: runuser -u ci -- mix alternera.wasm_host --fetch
     - name: Set up database
       run: runuser -u ci -- sh -c "mix ecto.create && mix ecto.migrate"
     # The test VM sometimes dies mid-suite with "erl_child_setup closed" and
@@ -303,75 +290,6 @@ jobs:
         path: erl_crash.dump
         if-no-files-found: ignore
         retention-days: 7
-
-  # The WebAssembly framework's host program (`Runtime.Port`, the default
-  # runtime of the language steps), built on the runner, which has cargo
-  # (the CI image has no Rust), for the test shards to run the proxy's
-  # language steps on it. The crate comes from the framework's Hex package
-  # at the version mix.lock pins (alternera-wasm), until that repository's
-  # releases carry the binary and `mix alternera.wasm_host --fetch` takes
-  # over. Built with glibc older than the image's, so it runs there. The
-  # target directory is cached by that version: a wasmtime build from
-  # nothing takes minutes, an unchanged one seconds.
-  wasm-host:
-    name: WebAssembly host program
-    # Only a Credo or Sobelow failure fails a run, and so mails: this job's
-    # failure keeps its red check on the PR but leaves the run green.
-    continue-on-error: true
-    needs: changes
-    if: needs.changes.outputs.build == 'true'
-    runs-on: ubuntu-latest
-    env:
-      HOST_DIR: framework/native/alternera_wasm_host
-    steps:
-    - uses: actions/checkout@v7
-    - name: Framework version
-      id: version
-      run: |
-        version=$(sed -n 's/.*"alternera_plugin_wasm_framework": {:hex, :alternera_plugin_wasm_framework, "\([^"]*\)".*/\1/p' mix.lock)
-        if [ -z "$version" ]; then
-          echo "mix.lock names no alternera_plugin_wasm_framework from Hex" >&2
-          exit 1
-        fi
-        echo "version=$version" >> "$GITHUB_OUTPUT"
-    - uses: erlef/setup-beam@v1
-      with:
-        otp-version: "29.1.2"
-        elixir-version: "1.20.4-otp-29"
-    - name: Fetch the crate
-      run: |
-        mix local.hex --force
-        mix hex.package fetch alternera_plugin_wasm_framework ${{ steps.version.outputs.version }} --unpack --output framework
-    - uses: actions/cache@v6
-      with:
-        path: |
-          ~/.cargo/registry
-          ~/.cargo/git
-          ~/.rustup/toolchains
-          ${{ env.HOST_DIR }}/target
-        key: wasm-host-${{ runner.os }}-${{ steps.version.outputs.version }}
-        # A new version starts from the last build's target directory, so
-        # cargo recompiles only what changed rather than all of Wasmtime:
-        # every test shard waits for this job.
-        restore-keys: |
-          wasm-host-${{ runner.os }}-
-    # The crate's toolchain pin (rust-toolchain.toml), installed by name
-    # rather than left to rustup's auto-install, which some rustup versions
-    # turn off. The build runs from the crate's directory, where rustup reads
-    # the pin; --manifest-path from the root would not.
-    - name: Toolchain
-      working-directory: ${{ env.HOST_DIR }}
-      run: |
-        pin=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
-        rustup toolchain install "$pin" --profile minimal --no-self-update
-    - name: Build
-      working-directory: ${{ env.HOST_DIR }}
-      run: cargo build --release --locked
-    - uses: actions/upload-artifact@v7
-      with:
-        name: alternera-wasm-host
-        path: ${{ env.HOST_DIR }}/target/release/alternera_wasm_host
-        retention-days: 1
 
   # The plugin packages test themselves with the SDK's kit and no proxy
   # around; `mix test.changed` does not map a package change to them. Each
