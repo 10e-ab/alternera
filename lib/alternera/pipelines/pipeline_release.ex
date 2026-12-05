@@ -55,11 +55,12 @@ defmodule Alternera.Pipelines.PipelineRelease do
       base "/tenants/:tenant_id/pipeline-releases"
       route :get, "/", :api_list
       route :post, "/", :api_create
-      route :post, "/preview-token", :api_new_preview_token
       route :post, "/control", :api_set_control
-      route :delete, "/preview-token", :api_revoke_preview_token
+      route :get, "/environments", :api_environments
       route :get, "/:id", :api_get
       route :post, "/:id/activate", :api_activate
+      route :post, "/:id/promote", :api_promote
+      route :post, "/:id/rollback", :api_roll_back
       route :get, "/:id/export", :api_export
       route :delete, "/:id", :api_discard
     end
@@ -96,9 +97,48 @@ defmodule Alternera.Pipelines.PipelineRelease do
     end
 
     action :api_activate, :map do
-      description "Make a ready release live, over what is live now. Needs release control."
+      description "Make a ready release live, over what is live now. Needs release control. " <>
+                    "With environment_id, make it live in that environment instead: its " <>
+                    "selection over what the environment serves, any release, no release " <>
+                    "control needed."
+
       argument :id, :uuid, allow_nil?: false
+
+      argument :environment_id, :uuid,
+        description:
+          "An environment that takes releases (licensed): the release goes live there only"
+
       run fn input, context -> ReleaseApi.activate(input.arguments, context) end
+    end
+
+    action :api_promote, :map do
+      description "Make a release live in the next environment, in the tenant's order, after " <>
+                    "the furthest one it is live in; the default environment (Live) is last " <>
+                    "and needs release control. Environments that follow saves are skipped."
+
+      argument :id, :uuid, allow_nil?: false
+      run fn input, context -> ReleaseApi.promote(input.arguments, context) end
+    end
+
+    action :api_roll_back, :map do
+      description "Go back to a release. With environment_id, in that environment: the set " <>
+                    "the release served there when it was last made live in it. Without, " <>
+                    "for the default environment: a new release with its set, which needs " <>
+                    "release control."
+
+      argument :id, :uuid, allow_nil?: false
+
+      argument :environment_id, :uuid,
+        description: "An environment that takes releases (licensed); the default one without"
+
+      run fn input, context -> ReleaseApi.roll_back(input.arguments, context) end
+    end
+
+    action :api_environments, :map do
+      description "What each environment runs, in the tenant's order with the default one " <>
+                    "(Live) last: its release and its pipelines' revisions."
+
+      run fn input, context -> ReleaseApi.environments(input.arguments, context) end
     end
 
     action :api_discard, :map do
@@ -108,8 +148,16 @@ defmodule Alternera.Pipelines.PipelineRelease do
     end
 
     action :api_export, :map do
-      description "The release's file as YAML, masked for the caller."
+      description "The release's file as YAML, or as a directory of files, masked for the caller."
       argument :id, :uuid, allow_nil?: false
+
+      argument :layout, :atom,
+        default: :file,
+        constraints: [one_of: [:file, :directory]],
+        description:
+          "file: one YAML document (yaml). directory: the form git carries, " <>
+            "release.yaml and a file per pipeline with no database ids or export time " <>
+            "(files, each with path, content and encoding utf8 or base64)."
 
       argument :include_files, :boolean,
         default: true,
@@ -120,28 +168,12 @@ defmodule Alternera.Pipelines.PipelineRelease do
       run fn input, context -> ReleaseApi.export(input.arguments, context) end
     end
 
-    action :api_new_preview_token, :map do
-      description "A new preview token, replacing the one before; shown once. " <>
-                    "Needs release control."
-
-      argument :hours, :integer,
-        constraints: [min: 1, max: 720],
-        description: "Hours until it expires (default 720, 30 days)"
-
-      run fn input, context -> ReleaseApi.new_preview_token(input.arguments, context) end
-    end
-
     action :api_set_control, :map do
       description "Switch release control. Turning it on releases what is served, so " <>
                     "traffic does not change."
 
       argument :release_control, :boolean
       run fn input, context -> ReleaseApi.set_control(input.arguments, context) end
-    end
-
-    action :api_revoke_preview_token, :map do
-      description "Revoke the preview token."
-      run fn input, context -> ReleaseApi.revoke_preview_token(input.arguments, context) end
     end
 
     create :prepare do
@@ -243,7 +275,7 @@ defmodule Alternera.Pipelines.PipelineRelease do
     end
 
     # The API's reads: a member of the tenant. The export is masked for it.
-    policy action([:api_list, :api_get, :api_export]) do
+    policy action([:api_list, :api_get, :api_export, :api_environments]) do
       authorize_if {Alternera.Checks.ActorTenantMembership,
                     roles: [:tenant_admin, :test_admin, :log_viewer]}
     end
@@ -251,9 +283,9 @@ defmodule Alternera.Pipelines.PipelineRelease do
     policy action([
              :api_create,
              :api_activate,
+             :api_promote,
+             :api_roll_back,
              :api_discard,
-             :api_new_preview_token,
-             :api_revoke_preview_token,
              :api_set_control
            ]) do
       forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
@@ -373,7 +405,8 @@ defmodule Alternera.Pipelines.PipelineRelease do
       public? true
 
       description "The release it was imported from: its name, number and export time, " <>
-                    "and the plain values its file suggested for its variables."
+                    "where it was written (source: installation, release, environment, " <>
+                    "promoted_by) and the plain values its file suggested for its variables."
     end
 
     create_timestamp :inserted_at

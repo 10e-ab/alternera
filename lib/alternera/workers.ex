@@ -13,6 +13,7 @@ defmodule Alternera.Workers do
         Assistant,
         CompiledVersionPruner,
         DeletedVersionPruner,
+        Pipelines,
         PluginFileCleanup,
         Proxy,
         SSL,

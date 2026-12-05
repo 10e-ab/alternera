@@ -89,11 +89,11 @@ defmodule Alternera.Pipelines.Triggers.Settler do
 
   @doc """
   Starts the calling runner's settler, linked to it and registered as
-  `name/1` of it.
+  `name/1` of it; `label` names the trigger in its log lines.
   """
   @spec start_link(String.t()) :: GenServer.on_start()
-  def start_link(trigger_id),
-    do: GenServer.start_link(__MODULE__, {self(), trigger_id}, name: name(self()))
+  def start_link(label),
+    do: GenServer.start_link(__MODULE__, {self(), label}, name: name(self()))
 
   @doc """
   Settles `handle` with `verdict` on `opened`, in the next batch: the
@@ -157,13 +157,13 @@ defmodule Alternera.Pipelines.Triggers.Settler do
   def forget(settler, handles), do: GenServer.cast(settler, {:forget, handles})
 
   @impl true
-  def init({owner, trigger_id}) do
+  def init({owner, label}) do
     Process.monitor(owner)
 
     {:ok,
      %{
        owner: owner,
-       trigger_id: trigger_id,
+       label: label,
        # source key => %{opened:, asks: [{verdicts, from}] newest first}
        batches: %{},
        gather: nil,
@@ -241,7 +241,7 @@ defmodule Alternera.Pipelines.Triggers.Settler do
     {task, tasks} = Map.pop!(tasks, ref)
 
     Logger.error(
-      "[Triggers.Settler] A #{elem(task, 0)} call of trigger #{state.trigger_id} crashed: " <>
+      "[Triggers.Settler] A #{elem(task, 0)} call of trigger #{state.label} crashed: " <>
         inspect(reason)
     )
 

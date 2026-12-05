@@ -33,6 +33,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
   alias Alternera.Testing.TestFromExchange
   alias AlterneraWeb.Components.BlockedAddressNote
   alias AlterneraWeb.Components.DiffComponents
+  alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.Components.ExchangeChanges
   alias AlterneraWeb.Components.MaskedValue
   alias AlterneraWeb.Components.OutsideMark
@@ -1001,6 +1002,19 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
               id_prefix={"#{@dom_id_prefix}req-caller-#{@full_exchange.id}"}
               show_filter_buttons={@show_filter_buttons}
             />
+
+            <%!-- Put on by the detail's loader (`EnvironmentTag.put_environment/2`),
+                 only while licensing covers environments. --%>
+            <.details_field
+              :if={Map.get(@full_exchange, :environment_label)}
+              label="Environment"
+            >
+              <EnvironmentTag.environment_tag
+                id={"#{@dom_id_prefix}req-environment-#{@full_exchange.id}"}
+                environment={Map.get(@full_exchange, :environment_label)}
+                class="text-sm"
+              />
+            </.details_field>
           </.details_subsection>
 
           <.details_subsection

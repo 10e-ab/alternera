@@ -12,11 +12,17 @@ defmodule Alternera.Plugins.RequestTenantVariablesTest do
   """
   use Alternera.DataCase, async: false
 
+  require Ash.Query
+
   import Alternera.TenantVarFixtures
 
+  alias Alternera.Licensing
   alias Alternera.Pipelines.Runner
   alias Alternera.Pipelines.SavedStepOutputs
   alias Alternera.Pipelines.WireSecrets
+  alias Alternera.Testing.Environment
+  alias Alternera.Testing.Variable
+  alias Alternera.Testing.VariableSubstitutor
 
   defmodule StubCall do
     @moduledoc false
@@ -183,6 +189,88 @@ defmodule Alternera.Plugins.RequestTenantVariablesTest do
     refute inspect(error) =~ token
 
     refute inspect(error, limit: :infinity, printable_limit: :infinity) =~ "s3cr3t"
+  end
+
+  describe "a plain variable in the origin" do
+    setup %{tenant: tenant} do
+      Licensing.put_test_override(
+        :features,
+        Map.merge(Map.new(Licensing.configured_features()), %{environments: true})
+      )
+
+      on_exit(fn -> Licensing.delete_test_override(:features) end)
+
+      create_variable(tenant.id, "API_HOST", "api.example.com")
+
+      qa =
+        Environment
+        |> Ash.Changeset.for_create(:create, %{name: "QA"}, tenant: tenant.id)
+        |> Ash.create!(authorize?: false)
+
+      Variable
+      |> Ash.Changeset.for_create(
+        :create,
+        %{key: "API_HOST", value: "qa.example.com:8443", environment_id: qa.id},
+        tenant: tenant.id
+      )
+      |> Ash.create!(tenant: tenant.id, authorize?: false)
+
+      %{qa: qa}
+    end
+
+    defp host_pipeline(tenant) do
+      sections = %{
+        on_receive: [
+          %{
+            "plugin" => "request",
+            "id" => "call",
+            "settings" => %{
+              "method" => "GET",
+              "url" => "https://{{API_HOST}}/{{VERSION}}/orders",
+              "target" => %{"in" => "vars", "name" => "result"},
+              "proxy_user_id" => @user
+            }
+          }
+        ]
+      }
+
+      identity = %{tenant_id: tenant.id, pipeline_id: "p", pipeline_name: "r"}
+      Map.merge(%{id: "p", name: "r", tenant_id: tenant.id}, Runner.prepare(sections, identity))
+    end
+
+    test "names the host of the request's environment", %{tenant: tenant, qa: qa} do
+      Runner.run_request(host_pipeline(tenant), request(tenant))
+      assert_receive {:called, %{url: "https://api.example.com/v2/orders"}}
+
+      Runner.run_request(
+        host_pipeline(tenant),
+        Map.put(request(tenant), :auth_info, %{environment_id: qa.id})
+      )
+
+      assert_receive {:called, %{url: "https://qa.example.com:8443/v2/orders"}}
+    end
+
+    test "a value that is not a host and port fails the step", %{tenant: tenant, qa: qa} do
+      for value <- ["evil.example.com/steal?x=", "u:p@api.example.com", "a b"] do
+        Variable
+        |> Ash.Query.filter(environment_id == ^qa.id)
+        |> Ash.read_one!(tenant: tenant.id, authorize?: false)
+        |> Ash.Changeset.for_update(:update, %{value: value}, tenant: tenant.id)
+        |> Ash.update!(tenant: tenant.id, authorize?: false)
+
+        VariableSubstitutor.invalidate_cache(tenant.id)
+
+        assert %Runner.Result{status: :error, error: error} =
+                 Runner.run_request(
+                   host_pipeline(tenant),
+                   Map.put(request(tenant), :auth_info, %{environment_id: qa.id})
+                 )
+
+        assert error.type == "invalid_request"
+        assert error.message =~ "not a scheme, host and port"
+        refute_received {:called, _call}
+      end
+    end
   end
 
   # The call's body is the value at its source as it is: it carries the

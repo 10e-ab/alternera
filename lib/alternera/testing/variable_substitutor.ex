@@ -6,10 +6,13 @@ defmodule Alternera.Testing.VariableSubstitutor do
   ## Resolution Order
 
   When loading variables, the resolution order is:
-  1. Environment-specific variables (from active environment)
+  1. Environment-specific variables (of the environment the caller names)
   2. Global variables
 
   Environment variables override global variables with the same key.
+  Without the `environments` licence an environment's variables are not
+  read: every caller gets the global variables only, and the
+  environment's rows stay stored for when the licence returns.
 
   ## Secret Handling
 
@@ -24,6 +27,7 @@ defmodule Alternera.Testing.VariableSubstitutor do
 
   alias Alternera.Testing.Variable
 
+  require Ash.Query
   require Logger
 
   # ETS table for caching variables
@@ -103,6 +107,7 @@ defmodule Alternera.Testing.VariableSubstitutor do
   def load_variables_with_secrets(nil, _environment_id), do: {%{}, []}
 
   def load_variables_with_secrets(tenant_id, environment_id) do
+    environment_id = licensed_environment(environment_id)
     cache_key = {tenant_id, environment_id}
 
     # Check cache first
@@ -135,6 +140,7 @@ defmodule Alternera.Testing.VariableSubstitutor do
   @spec fetch_variables_with_secrets(String.t(), String.t() | nil) ::
           {:ok, {map(), [String.t()]}} | :error
   def fetch_variables_with_secrets(tenant_id, environment_id) do
+    environment_id = licensed_environment(environment_id)
     cache_key = {tenant_id, environment_id}
 
     case lookup_cache(cache_key) do
@@ -147,6 +153,15 @@ defmodule Alternera.Testing.VariableSubstitutor do
           {:ok, result}
         end
     end
+  end
+
+  # The environment a load reads: the one named while `environments` is
+  # licensed, else none (globals only). Decided before the cache key, so a
+  # licence change picks the other key rather than a stale entry.
+  defp licensed_environment(nil), do: nil
+
+  defp licensed_environment(environment_id) do
+    if Alternera.Licensing.feature_enabled?(:environments), do: environment_id
   end
 
   defp lookup_cache(cache_key) do
@@ -245,6 +260,8 @@ defmodule Alternera.Testing.VariableSubstitutor do
   def variable_names(nil, _environment_id), do: %{plain: [], secret: []}
 
   def variable_names(tenant_id, environment_id) do
+    environment_id = licensed_environment(environment_id)
+
     with {:ok, global_vars} <- load_global_variables(tenant_id),
          {:ok, env_vars} <- load_environment_variables(tenant_id, environment_id) do
       kinds = Map.new(global_vars ++ env_vars, &{to_string(&1.key), &1.is_secret == true})
@@ -256,6 +273,81 @@ defmodule Alternera.Testing.VariableSubstitutor do
     else
       :error -> %{plain: [], secret: []}
     end
+  end
+
+  @doc """
+  `variable_names/2` for every environment a request can run in: the
+  global variables alone (`environment: nil`), then each environment that
+  has variables of its own, by name, its kinds over the global ones'. A
+  check that must hold wherever the pipeline runs
+  (`Pipelines.Changes.ValidateTenantVars`) checks each. Without the
+  `environments` licence only the global one. A read that fails is logged
+  and names none.
+  """
+  @spec variable_names_everywhere(String.t() | nil) :: [
+          %{environment: String.t() | nil, plain: [String.t()], secret: [String.t()]}
+        ]
+  def variable_names_everywhere(nil), do: [%{environment: nil, plain: [], secret: []}]
+
+  def variable_names_everywhere(tenant_id) do
+    case Alternera.Testing.Variable
+         |> Ash.Query.for_read(:by_tenant, %{tenant_id: tenant_id})
+         |> Ash.read(tenant: tenant_id, actor: Alternera.SystemActor.new()) do
+      {:ok, vars} ->
+        {global, own} = Enum.split_with(vars, &(&1.is_global == true))
+        global_kinds = kinds(global)
+
+        own =
+          if Alternera.Licensing.feature_enabled?(:environments),
+            do:
+              own |> Enum.reject(&is_nil(&1.environment_id)) |> Enum.group_by(& &1.environment_id),
+            else: %{}
+
+        environments = environment_names(tenant_id, Map.keys(own))
+
+        [
+          Map.put(names_of(global_kinds), :environment, nil)
+          | own
+            |> Enum.map(fn {environment_id, env_vars} ->
+              global_kinds
+              |> Map.merge(kinds(env_vars))
+              |> names_of()
+              |> Map.put(:environment, Map.get(environments, environment_id, environment_id))
+            end)
+            |> Enum.sort_by(& &1.environment)
+        ]
+
+      {:error, error} ->
+        Logger.error("Failed to load the variables of tenant #{tenant_id}: #{inspect(error)}")
+        [%{environment: nil, plain: [], secret: []}]
+    end
+  end
+
+  # The names of the environments `ids`, by id; a failed read is logged and
+  # the ids stand for themselves.
+  defp environment_names(_tenant_id, []), do: %{}
+
+  defp environment_names(tenant_id, ids) do
+    case Alternera.Testing.Environment
+         |> Ash.Query.filter(id in ^ids)
+         |> Ash.Query.select([:id, :name])
+         |> Ash.read(tenant: tenant_id, actor: Alternera.SystemActor.new()) do
+      {:ok, environments} ->
+        Map.new(environments, &{&1.id, &1.name})
+
+      {:error, error} ->
+        Logger.error("Failed to load the environments of tenant #{tenant_id}: #{inspect(error)}")
+        %{}
+    end
+  end
+
+  defp kinds(vars), do: Map.new(vars, &{to_string(&1.key), &1.is_secret == true})
+
+  defp names_of(kinds) do
+    %{
+      plain: for({name, false} <- kinds, do: name) |> Enum.sort(),
+      secret: for({name, true} <- kinds, do: name) |> Enum.sort()
+    }
   end
 
   defp load_global_variables(tenant_id) do

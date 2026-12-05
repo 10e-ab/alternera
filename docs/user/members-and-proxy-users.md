@@ -225,7 +225,9 @@ and on exchanges), a generated username of the form
 (`?tenants_tab=proxy`) lists them with **Name** (display name, username,
 **Active** or **Inactive**), **Authentication**, **Usage** (**Requests
 (24h)** and **Last used**) and **Actions**, by display name, ten rows
-per page. The page itself needs no licence. A row's actions are **Edit**,
+per page, and an **Environment** column names each user's environment
+with its colour, or "—" for none. The page
+itself needs no licence. A row's actions are **Edit**,
 **Deactivate** or **Activate** (pause and play icons) and **Delete**.
 
 The **Authentication** column shows one badge per method (**Password**,
@@ -255,6 +257,13 @@ listed on the left for jumping to one:
   scopes**.
 - **Permissions**: **Pipelines may act as this user**, **Test-control
   headers** and **Relay client address**.
+- **Environment**: the environment the user's requests run in, on both
+  doors: [**Saved**](variables-and-auth-profiles.md#saved-and-live),
+  which runs the pipelines as saved, before a release makes them live, or
+  **None**, the site's environment or what is live. Where licensing
+  covers [environments](variables-and-auth-profiles.md#environments) it
+  offers every one of the tenant's but those on another installation. It
+  wins over a reverse site's.
 - **Overrides**, where there are compiled versions to pin or a pin to
   clear: the [version pins](#pinning-a-version-to-one-proxy-user).
 - **Usage**: requests in the last 24 hours, the last request (in UTC),
@@ -679,15 +688,19 @@ The client-side configuration — which flags to give `curl` — is on
 
 ## Pinning a version to one proxy user [pro]
 
-A tenant activates one compiled mock version, one spy version and one
-pipeline version, and every request uses them. A proxy user can
-override any of the three for its own traffic, which lets one client
-try a new version while everyone else stays on the current one — a
-canary, or a rollback for a single integration.
+A tenant activates one compiled mock version and one spy version, and
+every request uses them. A proxy user can override either for its own
+traffic, which lets one client try a new version while everyone else
+stays on the current one — a canary, or a rollback for a single
+integration.
+
+Pipelines are not pinned per proxy user: the user's **Environment**
+decides which pipelines its requests run (see
+[environments](variables-and-auth-profiles.md#environments)).
 
 The **Overrides** section of a [proxy user's](app:/tenants/{tenant}?tenants_tab=proxy)
-editor has a **Mock**, **Spy** and **Pipeline** select, shown only for
-the types that have compiled versions, and **Save** applies them; with
+editor has a **Mock** and a **Spy** select, shown only for the types
+that have compiled versions, and **Save** applies them; with
 the Workbench off they are selects in the user's row that apply at
 once. Each offers:
 

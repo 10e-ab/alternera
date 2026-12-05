@@ -140,7 +140,7 @@ plugin's guide as topic `migrate:<plugin id>/<slug>`
   build it from the constants their `init/1` checks against
   (`Map.Settings.directions/0`, `outputs/0` and `missing_modes/0`,
   `Script.Settings.directions/0` and `languages/0`, `Rewrite.types/1`, `Rewrite.protocols/0` and `path_actions/0`,
-  `Transform.Body.actions/0`, `Configuration.Overrides.values/1`,
+  `Transform.Body.actions/0`, `Pipelines.SettingOverrides.values/1`,
   `aliases/1` and `timeout_bounds/0`), and a test per plugin feeds every
   listed type, action and value to `init/1` and checks that a value
   outside the schema and a missing required field are refused. `use
@@ -902,8 +902,9 @@ once, for the plugin's templates. `Plugin.Secret.names/1` asks the host
 (`tenant_var_names/1`) for the names of the tenant's variables and
 secrets, `%{plain: names, secret: names}`, sorted, for an editor that
 completes references: the proxy reads the keys and secret flags of the
-variables a step of the tenant resolves against and reads or decrypts no
-value, so a secret it cannot decrypt is still named; a nil tenant has
+variables a step of the tenant resolves against, in any environment,
+leaving out a name that is plain in one and secret in another, and reads
+or decrypts no value, so a secret it cannot decrypt is still named; a nil tenant has
 none. The test host answers both from `Plugin.Test.stub_tenant_vars/1`,
 set in the calling process.
 
@@ -1202,8 +1203,9 @@ removed by its key, `store_invalidate/4`, `Provisional.Store`), the node's cache
 `recorded_body/2`, a stamped secret reference made readable,
 `unstamp/1`, <<plugin-sdk-outbound>>), a secret's value for
 `Plugin.Secret.reveal/3` (`reveal_secret/2`, which `Plugins.PluginHost`
-reads with `TenantVars.secret_value/2` in the tenant's scope,
-`WireSecrets.scope/1`, an undefined name an error), the key a saved output's
+reads with `TenantVars.secret_value/2` in the tenant's scope in the
+environment of the step's request, `TenantVars.context_environment/1`,
+an undefined name an error), the key a saved output's
 fingerprint is made with (`fingerprint_key/0`), the tenant's cap on a
 body read for inspection (`body_inspect_max_bytes/1`), a step's rate
 (`rate_check/4`, `Provisional.Rate`), a request's credentials and a
@@ -1304,7 +1306,8 @@ callback `Plugin.Host` declares.
   info}` (not looked up). It reads the whole exchange through
   `Inputs.view/1`, since the key is a template of the cache's own grammar
   (the step's signature `reads_any`), and the context's `cache_version`,
-  `owner`, `store_tenant`, `test_run?` and `ignore_cache?`. `keep/3`, in
+  `owner`, `store_tenant`, `store_private?`, `test_run?` and
+  `ignore_cache?`. `keep/3`, in
   `leave/3` at the Close, checks the response rules and `store_when`
   against the exchange there and answers a `Plugin.BodyObserver` of the
   host's that stores the response when its body ends, or `{:bypass,
@@ -1346,7 +1349,11 @@ callback `Plugin.Host` declares.
 * `Provisional.Store` reads and writes a named store of the tenant
   (`get/3` with the entry's age, `put/5`, `update/5` with whether it
   created the key, `delete/4`, `entries/3`; `:dry_run?` answers what a
-  write would have done). `valid_name?/1` and `plain?/1` check a name and
+  write would have done). The store's tenant is the context's
+  `:store_tenant` (a pipeline test run's private store, or the stores of
+  the environment the request runs in), else its `:tenant_id`; a dry run
+  writes nothing unless `:store_private?` marks the test run's own store.
+  `valid_name?/1` and `plain?/1` check a name and
   a value as the host will. A secret store (`secret?/2`) is one whose
   values the recording never shows: a step that hands one on sets
   `secret_outputs: true` in its summary and marks each variable it wrote
@@ -1582,7 +1589,7 @@ is asked; the module becomes its `__plugin__/0` id. `Plugins.PluginHost`
 hands the call to `Pipelines.OutboundCall.request/3`, which the Request step
 shares for the exchange's parts (`context_fields/1`: tenant, parent exchange,
 trace, the secret token, the token fetch, the signed-in caller, the depth,
-and whether the exchange is a release preview, whose calls are previews too).
+and the environment the exchange runs in, which its calls run in too).
 It reads them from the view's request, or, for a step without the view
 (`exchange?/1` false), from the context's `exchange_request`, the reference
 to the request head the runner gives every step, so a plugin's call is the

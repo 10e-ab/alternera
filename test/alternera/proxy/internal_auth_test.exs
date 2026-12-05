@@ -42,6 +42,17 @@ defmodule Alternera.Proxy.InternalAuthTest do
       refute Map.has_key?(payload, :token_fetch)
     end
 
+    test "a chosen environment is carried through, none included; unchosen, nothing" do
+      token = InternalAuth.issue("tenant-abc", environment: "env-1")
+      assert {:ok, %{environment: %{id: "env-1"}}} = InternalAuth.consume(token)
+
+      token = InternalAuth.issue("tenant-abc", environment: nil)
+      assert {:ok, %{environment: %{id: nil}}} = InternalAuth.consume(token)
+
+      {:ok, payload} = "tenant-abc" |> InternalAuth.issue() |> InternalAuth.consume()
+      refute Map.has_key?(payload, :environment)
+    end
+
     test "an unknown token fails" do
       assert :error = InternalAuth.consume("never-issued")
     end

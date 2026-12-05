@@ -40,7 +40,9 @@ defmodule Alternera.Workers.ObanUniquePeriodTest do
     offenders =
       for worker <- oban_workers(),
           period = get_in(worker.__opts__(), [:unique, :period]),
-          period != nil,
+          # `:infinity` cannot be a millisecond slip, and a worker that
+          # names it limits its states to the waiting ones.
+          period not in [nil, :infinity],
           seconds = Oban.Period.to_seconds(period),
           is_integer(seconds) and seconds > @max_sane_period_seconds do
         {worker, period, Float.round(seconds / 86_400, 1)}

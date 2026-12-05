@@ -1032,6 +1032,8 @@ config :alternera, Oban,
     scenarios: 3,
     # Scheduled pipeline tests (spec 067): in-process, a run per schedule.
     pipeline_tests: 2,
+    # Releases written to an environment's git branch (`Pipelines.EnvironmentGit`).
+    git: 2,
     observatory: 1,
     # Schedule tick/dispatch must never queue behind a job on :observatory
     # (concurrency 1: the pull and the stuck-run cleanup; a test run and its

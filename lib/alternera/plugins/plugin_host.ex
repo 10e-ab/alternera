@@ -115,7 +115,13 @@ defmodule Alternera.Plugins.PluginHost do
   # `reveal: true` (`Plugin.Secret.reveal/3`), which wraps it.
   @impl true
   def reveal_secret(name, context) do
-    case TenantVars.secret_value(name, WireSecrets.scope(Map.get(context, :tenant_id))) do
+    scope =
+      case Map.get(context, :tenant_id) do
+        nil -> nil
+        tenant_id -> TenantVars.scope(tenant_id, TenantVars.context_environment(context))
+      end
+
+    case TenantVars.secret_value(name, scope) do
       {:ok, value} -> {:ok, value}
       :unknown -> {:error, "variable {{secret.#{name}}} is not defined"}
       {:error, message} -> {:error, message}
@@ -369,7 +375,7 @@ defmodule Alternera.Plugins.PluginHost do
         version: Map.get(context, :cache_version) || "0"
     }
 
-    if Map.get(context, :test_run?) == true and is_nil(Map.get(context, :store_tenant)) do
+    if Map.get(context, :test_run?) == true and Map.get(context, :store_private?) != true do
       {:bypass, "test_run", ResponseLookup.step_info({:bypass, "test_run"}, %{})}
     else
       request = view |> Map.get(:request) |> Kernel.||(%{}) |> with_owner(context)
@@ -392,18 +398,18 @@ defmodule Alternera.Plugins.PluginHost do
   defp lookup_facts(cache, view, context) do
     request = Map.get(view, :request) || %{}
     tenant = Map.get(context, :tenant_id) || Map.get(request, :tenant_id)
-    scoped = Map.get(context, :store_tenant)
+    private? = Map.get(context, :store_private?) == true
 
     %{
       tenant: tenant,
-      store_tenant: scoped || tenant,
+      store_tenant: Map.get(context, :store_tenant) || tenant,
       ref: ResponseLookup.ref(cache, Map.get(context, :pipeline_id)),
       vars: Map.get(view, :vars) || %{},
       steps: Map.get(view, :steps) || %{},
-      environment: nil,
+      environment: TenantVars.context_environment(context),
       dry_run?:
         (Map.get(context, :dry_run?) == true or Map.get(context, :play?) == true) and
-          is_nil(scoped),
+          not private?,
       ignore_cache?: Map.get(context, :ignore_cache?) == true
     }
   end

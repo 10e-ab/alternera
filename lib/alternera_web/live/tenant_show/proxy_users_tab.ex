@@ -18,10 +18,13 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
 
   alias Alternera.Partition.UUIDv7
   alias Alternera.SSL.ProxyClientCertificate
+  alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.Live.Shared.Pagination
   alias AlterneraWeb.TenantShow.{CallerUsage, ProxyUserForm, UsagePlansTab}
   alias AlterneraWeb.Workbench
   alias AlterneraWeb.Workbench.ProxyUserItem
+
+  import EnvironmentTag, only: [environment_tag: 1]
 
   import ProxyUserForm,
     only: [
@@ -88,6 +91,7 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
       |> assign(:jwt_subject_error, nil)
       |> assign(:reverse_sites, [])
       |> assign(:usage_plans, [])
+      |> assign(:environments, [])
       |> assign(:usage_user, nil)
       |> assign(:usage_plan, nil)
       |> assign(:usage, nil)
@@ -95,8 +99,6 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
       |> assign(:can_reset_usage, false)
       |> assign(:available_versions, %{})
       |> assign(:active_versions, %{})
-      |> assign(:pipeline_available_versions, [])
-      |> assign(:pipeline_active_version, nil)
       |> assign_compiled_versions_licensed()
       |> assign_secure_relay_licensed()
       |> assign(:can_grant_pipelines?, false)
@@ -248,6 +250,7 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
       |> assign_can_grant_pipelines()
       |> assign_reverse_sites()
       |> assign_usage_plans()
+      |> assign_environments()
       |> assign(:show_create_proxy_user_modal, true)
       |> assign(:create_proxy_user_form, ProxyUserForm.default_form())
       |> assign(:create_proxy_user_error, nil)
@@ -373,6 +376,7 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
           |> assign_can_grant_pipelines()
           |> assign_reverse_sites()
           |> assign_usage_plans()
+          |> assign_environments()
           |> assign(:editing_proxy_user, proxy_user)
           # Certificates already bound to this user start checked, so saving
           # without touching them is a no-op rather than a mass unbind.
@@ -989,6 +993,18 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
     )
   end
 
+  # The environments the Environment field offers (`EnvironmentTag.stages/2`:
+  # every one with the licence, else the built-in Saved one). Read when a
+  # modal opens, so one made on the Environments page shows at the next
+  # open.
+  defp assign_environments(socket) do
+    assign(
+      socket,
+      :environments,
+      EnvironmentTag.stages(socket.assigns.tenant.id, socket.assigns.current_user)
+    )
+  end
+
   # The tenant's reverse sites, offered by the Reverse sites field. Read when
   # a modal opens.
   defp assign_reverse_sites(socket) do
@@ -1208,9 +1224,10 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
         :reverse_site_ids,
         # The row offers Plan usage only for a user with a plan.
         :usage_plan_id,
+        # The Environment column.
+        :environment_id,
         :mock_version,
-        :spy_version,
-        :compiled_pipelines_version
+        :spy_version
       ])
       |> Ash.Query.load(ip_addresses: Ash.Query.select(ProxyIpAddress, [:id, :ip_address]))
       # Registered-certificate indicator (029): ids only — cheap, and the
@@ -1224,6 +1241,9 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
         # Fetch stats for all proxy users in a single efficient query
         stats = fetch_proxy_user_stats(tenant.id)
         subject_counts = jwt_subject_counts(tenant.id, current_user)
+        # Every environment, so a stored one the licence no longer covers
+        # is named, marked (`EnvironmentTag.stored_label/2`).
+        environments = EnvironmentTag.load(tenant.id, current_user)
 
         # Merge stats into proxy users
         Enum.map(results, fn user ->
@@ -1235,6 +1255,10 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
           |> Map.put(:client_certificate_count, length(user.client_certificates || []))
           |> Map.put(:api_key_count, length(user.api_keys || []))
           |> Map.put(:jwt_subject_count, Map.get(subject_counts, user.id, 0))
+          |> Map.put(
+            :environment_label,
+            EnvironmentTag.stored_label(environments, user.environment_id)
+          )
         end)
 
       {:error, error} ->
@@ -1705,6 +1729,29 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
   attr :form, :map, required: true
   attr :name, :string, required: true
   attr :id_prefix, :string, required: true
+  attr :environments, :list, required: true
+
+  # The environment of the create and edit modals: Saved, and with the
+  # licence every environment. `EnvironmentTag.change/1` reads it.
+  defp environment_field(assigns) do
+    ~H"""
+    <div id={"#{@id_prefix}_environment_field"}>
+      <.alternera_select
+        id={"#{@id_prefix}_environment"}
+        label="Environment"
+        name={"#{@name}[environment_id]"}
+        value={@form["environment_id"]}
+        options={EnvironmentTag.select_options(@environments, @form["environment_id"])}
+        prompt="None"
+        help="The environment this user's requests run in, at the forward door and at every reverse site. It wins over a reverse site's environment. Saved runs the pipelines as saved, before a release makes them live. None: the site's, or what is live."
+      />
+    </div>
+    """
+  end
+
+  attr :form, :map, required: true
+  attr :name, :string, required: true
+  attr :id_prefix, :string, required: true
   attr :lapsed, :boolean, default: false
 
   # The relay opt-in of the create and edit modals, in the same form as the
@@ -1770,16 +1817,12 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
   # The full selectors need the licence AND something to select. The licence is
   # read once per update into `@compiled_versions_licensed?` so every row of a
   # render agrees with `lapsed_version_pins/2`.
-  defp has_any_versions?(false, _available_versions, _rule_available_versions), do: false
+  defp has_any_versions?(false, _available_versions), do: false
 
-  defp has_any_versions?(true, available_versions, pipeline_available_versions)
-       when is_map(available_versions) do
-    Enum.any?(available_versions, fn {_type, versions} -> versions != [] end) or
-      pipeline_available_versions != []
-  end
+  defp has_any_versions?(true, available_versions) when is_map(available_versions),
+    do: Enum.any?(available_versions, fn {_type, versions} -> versions != [] end)
 
-  defp has_any_versions?(true, _, pipeline_available_versions),
-    do: pipeline_available_versions != []
+  defp has_any_versions?(true, _available_versions), do: false
 
   defp assign_compiled_versions_licensed(socket) do
     assign(

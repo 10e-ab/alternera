@@ -95,12 +95,12 @@ new username and password there.
 | `users` | accounts: list, get, create (a super admin key with no tenant) |
 | `members` | list, get, add, set-role, remove, by email |
 | `sites` | reverse sites: list, get, create, update, save, enable, disable, delete |
-| `envs` | environments |
+| `envs` | environments: list, get, create, update, save, delete, and `reorder NAME...` |
 | `vars` | variables: list, get, set, unset (`--env` for an environment's) |
 | `proxy-users` | proxy users; create prints the new password once |
 | `apis` | API definitions: list, get, import, update, release, releases, activate, delete |
 | `pipelines`, `tests` | list, get, create, update, save, delete |
-| `releases` | pipeline releases: list, get, create, activate, export, and `control on\|off` |
+| `releases` | pipeline releases: list, get, create, activate, promote, rollback, environments, export, and `control on\|off` |
 | `server-certs` | server certificates the reverse door presents |
 | `client-certs` | upstream client certificates; activate, deactivate |
 | `ca-certs` | upstream CA certificates the proxy trusts |
@@ -167,7 +167,21 @@ refused rather than guessed.
 Releases are read and made by a member of the tenant: a super admin's
 key works on them only where its user is a member (`members add`).
 Activating one needs release control on (`releases control on`);
-`releases create --activate` makes the new release the active one. A
+`releases create --activate` makes the new release the active one.
+With [environments](variables-and-auth-profiles.md#environments),
+`releases activate VERSION --env NAME` makes it live in one environment
+instead, `releases promote VERSION` in the next one after the furthest it
+is live in (skipping environments that follow saves, the default one
+last), and `releases rollback VERSION --env NAME` goes back to it there;
+without `--env`, `rollback` goes back in the default one.
+`releases environments` shows what each environment runs, in order.
+`releases export VERSION` writes the release's YAML, and with `--dir DIR`
+the release as a [directory](import-export.md#a-release-as-a-directory),
+the form to keep in git; `import DIR` (or an `import` entry of `apply`
+naming a folder) brings that folder in as a ready release.
+`envs reorder qa staging` puts those first, in that order, after the
+built-in Saved environment, which always stays first, and keeps the rest
+after them: the order is the one promotion follows. A
 tenant is deleted only once it is disabled and empty; the answer names
 what is left.
 
@@ -182,6 +196,8 @@ tenants:
       - {email: ops@example.com, role: tenant_admin}
     environments:
       - name: staging
+        source: releases
+        settings: {error_detail: full, timeout_ms: 60000}
         variables:
           - {key: API_URL, value: https://staging.example.com}
           - {key: TOKEN, secret: true, from_env: STAGING_TOKEN}
@@ -203,8 +219,15 @@ and then imports the archives under `import`. It shows the plan first
 and asks; `--dry-run` stops there. A secret takes its value from
 `from_env`, `from_file` or `value`, and keeps the stored one when it
 has none; where the tenant stores none (a new tenant, a new secret) the
-plan refuses it. Sites and proxy users are written in the fields an export
-writes them in.
+plan refuses it. Environments are created in the order they are
+listed, after those the tenant has; one it has keeps its place. An
+environment's `source` is what it
+[runs](variables-and-auth-profiles.md#environments), `releases` or
+`saves`, and its `settings` are its
+[setting overrides](variables-and-auth-profiles.md#environments), keyed
+as on a Configuration step; stated, they replace the environment's
+whole set. Sites and
+proxy users are written in the fields an export writes them in.
 
 A record is written in the fields the file states; a field it leaves
 out keeps its value, so applying the same file twice changes nothing

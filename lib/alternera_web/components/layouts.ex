@@ -140,6 +140,15 @@ defmodule AlterneraWeb.Layouts do
     page.
     """
 
+  attr :environment_picker, :map,
+    default: nil,
+    doc: """
+    `%{environments, current}` from `AlterneraWeb.EnvironmentPicker`'s
+    `:environment_picker` assign: the header's environment picker, shown
+    when set. Like `user_tenants`, it arrives only when the page writes
+    `environment_picker={@environment_picker}` on its `<Layouts.app>` tag.
+    """
+
   attr :static_changed?, :boolean,
     default: false,
     doc: """
@@ -308,6 +317,12 @@ defmodule AlterneraWeb.Layouts do
             default_tenant_id={@default_tenant_id}
           />
         <% end %>
+
+        <.environment_picker
+          :if={@environment_picker}
+          picker={@environment_picker}
+          current_uri={@current_uri}
+        />
 
         <%!-- Below lg the page links do not fit beside the pickers and
              toggles (at 375 px the bar was 552 px wide, at 768 px 789 px,
@@ -593,6 +608,109 @@ defmodule AlterneraWeb.Layouts do
   defp resources_nav? do
     Alternera.Resources.available?() and
       Alternera.Resources.Registry.all() != []
+  end
+
+  attr :picker, :map, required: true, doc: "`%{environments, current}`"
+  attr :current_uri, :string, default: nil
+
+  @doc """
+  The header's environment picker (`AlterneraWeb.EnvironmentPicker`):
+  the environment this tab looks at, as the `environment` URL parameter.
+  Each choice navigates to the current page with the parameter set (Any
+  drops it); Live is the default environment, `none`.
+  """
+  def environment_picker(assigns) do
+    assigns =
+      assign(
+        assigns,
+        :chosen,
+        Enum.find(assigns.picker.environments, &(&1.id == assigns.picker.current))
+      )
+
+    ~H"""
+    <.actions_menu
+      id="environment-picker"
+      palette_scope="Environment"
+      class="relative inline-block"
+      trigger_class="flex items-center gap-1.5 px-3 py-2 rounded-md text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
+    >
+      <:trigger>
+        <span
+          class="w-2.5 h-2.5 rounded-full shrink-0 border border-gray-400 dark:border-gray-500"
+          style={"background-color: #{picker_colour(@chosen, @picker.current)}"}
+          aria-hidden="true"
+        ></span>
+        <span class="sr-only">Environment:</span>
+        <span id="environment-picker-current" class="hidden sm:inline whitespace-nowrap">
+          {picker_label(@chosen, @picker.current)}
+        </span>
+        <.icon name="hero-chevron-down" class="w-4 h-4" />
+      </:trigger>
+      <:group>
+        <.link
+          id="environment-picker-any"
+          navigate={environment_href(@current_uri, nil)}
+          class="alternera-menu-item"
+          aria-current={is_nil(@picker.current) && "true"}
+        >
+          Any environment
+        </.link>
+        <.link
+          :for={environment <- @picker.environments}
+          id={"environment-picker-#{environment.id}"}
+          navigate={environment_href(@current_uri, environment.id)}
+          class="alternera-menu-item"
+          aria-current={@picker.current == environment.id && "true"}
+          title={environment.source == :saves && "Follows saves: runs what is saved"}
+        >
+          <span class="inline-flex items-center gap-1.5">
+            <span
+              class="w-2.5 h-2.5 rounded-full shrink-0"
+              style={"background-color: #{environment.color || "#6B7280"}"}
+              aria-hidden="true"
+            ></span>
+            {environment.name}
+            <span
+              :if={environment.source == :saves}
+              class="text-xs text-gray-500 dark:text-gray-300"
+            >
+              saves
+            </span>
+          </span>
+        </.link>
+        <.link
+          id="environment-picker-none"
+          navigate={environment_href(@current_uri, AlterneraWeb.EnvironmentPicker.none())}
+          class="alternera-menu-item"
+          aria-current={@picker.current == AlterneraWeb.EnvironmentPicker.none() && "true"}
+          title="Requests in no environment"
+        >
+          Live (default)
+        </.link>
+      </:group>
+    </.actions_menu>
+    """
+  end
+
+  defp picker_label(nil, "none"), do: "Live"
+  defp picker_label(nil, _current), do: "Any environment"
+  defp picker_label(environment, _current), do: environment.name
+
+  defp picker_colour(%{color: color}, _current) when is_binary(color), do: color
+  defp picker_colour(_environment, _current), do: "transparent"
+
+  # The current page with `environment` set to `value`, or dropped for nil.
+  defp environment_href(current_uri, value) do
+    uri = URI.parse(current_uri || "/")
+
+    query =
+      (uri.query || "")
+      |> URI.query_decoder()
+      |> Enum.reject(fn {key, _value} -> key == "environment" end)
+      |> then(&if(value, do: &1 ++ [{"environment", value}], else: &1))
+
+    path = uri.path || "/"
+    if query == [], do: path, else: path <> "?" <> URI.encode_query(query)
   end
 
   defp nav_query(nil), do: ""

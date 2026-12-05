@@ -21,11 +21,16 @@ defmodule Alternera.Pipelines.Triggers do
   require Ash.Query
   require Logger
 
+  alias Alternera.Licensing
+  alias Alternera.Monitoring.SystemNotifications
   alias Alternera.Pipelines.Trigger
   alias Alternera.Pipelines.Triggers.Run
   alias Alternera.Pipelines.Triggers.Runner
   alias Alternera.Pipelines.Triggers.State
+  alias Alternera.Pipelines.Triggers.Unit
   alias Alternera.Pipelines.TriggerState
+  alias Alternera.Repo
+  alias Alternera.Testing.Environment
 
   @topic "pipeline_triggers"
 
@@ -53,16 +58,21 @@ defmodule Alternera.Pipelines.Triggers do
   end
 
   @doc """
-  The states (`Pipelines.TriggerState`) of `tenant_id`'s triggers, by
-  trigger id. `opts`: `:actor`, or `authorize?: false`; `:trigger_ids`
-  to read those only. `{:error, error}` is the caller's to log.
+  The states (`Pipelines.TriggerState`) of `tenant_id`'s triggers in one
+  environment (`Triggers.Unit`), by trigger id. `opts`: `:actor`, or
+  `authorize?: false`; `:trigger_ids` to read those only;
+  `:environment_id`, the environment (nil, the default, for Live).
+  `{:error, error}` is the caller's to log.
   """
   @spec states(String.t(), keyword()) :: {:ok, %{String.t() => struct()}} | {:error, term()}
   def states(tenant_id, opts \\ []) do
     {ids, opts} = Keyword.pop(opts, :trigger_ids)
+    {environment_id, opts} = Keyword.pop(opts, :environment_id)
+    environment_id = environment_id || Unit.live_uuid()
 
     TriggerState
     |> Ash.Query.for_read(:for_tenant, %{tenant_id: tenant_id})
+    |> Ash.Query.filter(environment_id == ^environment_id)
     |> then(fn query ->
       if ids, do: Ash.Query.filter(query, trigger_id in ^ids), else: query
     end)
@@ -90,51 +100,139 @@ defmodule Alternera.Pipelines.Triggers do
   @spec run_url_prefixes() :: [String.t()]
   def run_url_prefixes, do: [run_url_prefix(), "http://schedules.alternera/"]
 
+  @doc """
+  Takes deleted environment `environment_id` out of `tenant_id`'s
+  triggers and drops their states there (`Triggers.Unit`), then tells
+  every node (`changed/1`), whose runners in it stop, and resolves the
+  failing notices those triggers raised there. A trigger that ran only
+  there runs nowhere until it is given another place. `:ok`, or
+  `{:error, error}` (logged).
+  """
+  @spec forget_environment(String.t(), String.t()) :: :ok | {:error, term()}
+  def forget_environment(tenant_id, environment_id) do
+    params = [Ecto.UUID.dump!(environment_id), Ecto.UUID.dump!(tenant_id)]
+
+    Repo.transaction(fn ->
+      %{rows: rows} =
+        Repo.query!(
+          "UPDATE pipeline_triggers SET environment_ids = array_remove(environment_ids, $1), " <>
+            "updated_at = now() WHERE tenant_id = $2 AND $1 = ANY(environment_ids) " <>
+            "RETURNING id::text",
+          params
+        )
+
+      Repo.query!(
+        "DELETE FROM pipeline_trigger_states WHERE environment_id = $1 AND tenant_id = $2",
+        params
+      )
+
+      Enum.map(rows, fn [id] -> id end)
+    end)
+    |> case do
+      {:ok, trigger_ids} ->
+        # Logged by `SystemNotifications` when one fails.
+        for id <- trigger_ids do
+          SystemNotifications.resolve(Unit.notice_reference({id, environment_id}),
+            tenant_id: tenant_id
+          )
+        end
+
+        changed(tenant_id)
+
+      {:error, error} ->
+        Logger.error(
+          "[Triggers] Could not take environment #{environment_id} out of tenant " <>
+            "#{tenant_id}'s triggers: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  rescue
+    error ->
+      Logger.error(
+        "[Triggers] Could not take environment #{environment_id} out of tenant " <>
+          "#{tenant_id}'s triggers: #{inspect(error)}"
+      )
+
+      {:error, error}
+  end
+
   @doc "Whether triggers run on this installation: `config :alternera, :pipeline_triggers_enabled`."
   @spec running?() :: boolean()
   def running?, do: Application.get_env(:alternera, :pipeline_triggers_enabled, true)
 
   @doc """
-  Starts one run of the trigger `trigger_id` now. An enabled trigger's run
-  starts on the node that runs it: this one's runner if it has one, else
-  the request goes to every node's coordinator (`Triggers.Coordinator`),
-  and the node holding the trigger starts it (a spread consumer, one on
-  each node running its loops). A trigger that is off has no runner: its
-  one run starts on this node, one at a time (a second Run now while it
-  runs is refused), and is written to the trigger's state as a runner's
-  would be, so a trigger can be tried before it is switched on. Returns
-  `:ok` once it is asked, or `{:error, message}` when triggers do not run
-  here (switched off) or the off trigger's run is still
-  going.
+  Starts one run of `trigger` now, in `environment_id` (nil for Live,
+  `Triggers.Unit`). Where the trigger runs (enabled, and in that
+  environment), the run starts on the node that runs it there: this one's
+  runner if it has one, else the request goes to every node's coordinator
+  (`Triggers.Coordinator`), and the node holding the unit starts it (a
+  spread consumer, one on each node running its loops). Anywhere else (a
+  trigger that is off, or an environment it does not run in) there is no
+  runner: its one run starts on this node, one at a time (a second Run
+  now while it runs is refused), and is written to the unit's state as a
+  runner's would be, so a trigger can be tried before it is switched on.
+  Returns `:ok` once it is asked, or `{:error, message}` when triggers do
+  not run here (switched off), when the environment is not
+  one the licence allows, or the last such run is still going.
   """
-  @spec run_now(Trigger.t()) :: :ok | {:error, String.t()}
-  def run_now(%Trigger{mode: :source}),
+  @spec run_now(Trigger.t(), String.t() | nil) :: :ok | {:error, String.t()}
+  def run_now(trigger, environment_id \\ nil)
+
+  def run_now(%Trigger{mode: :source}, _environment_id),
     do: {:error, "a source trigger runs when a message arrives; it has no run to start"}
 
-  def run_now(%Trigger{enabled: false} = trigger) do
-    if running?() do
-      start_once(trigger)
-    else
-      {:error, "triggers do not run on this installation: they are switched off"}
-    end
-  end
+  def run_now(%Trigger{} = trigger, environment_id) do
+    trigger = Unit.put(trigger, environment_id)
 
-  def run_now(%Trigger{id: trigger_id}), do: run_enabled(trigger_id)
-
-  defp run_enabled(trigger_id) do
     cond do
       not running?() ->
         {:error, "triggers do not run on this installation: they are switched off"}
 
-      pid = Runner.whereis(trigger_id) ->
-        GenServer.cast(pid, :run_now)
+      environment_id && not Licensing.feature_enabled?(:environments) ->
+        {:error, "running in a named environment needs the environments licence"}
+
+      environment_id && not tenant_environment?(trigger.tenant_id, environment_id) ->
+        {:error, "#{environment_id} is not an environment of the tenant"}
+
+      trigger.enabled and environment_id in Unit.environments(trigger) ->
+        run_enabled(Unit.of(trigger))
 
       true ->
-        Phoenix.PubSub.broadcast(Alternera.PubSub, @topic, {:run_now, trigger_id})
+        start_once(trigger)
     end
   end
 
-  # Starts the run of a trigger that is off, unless one started here is
+  # Whether `environment_id` is one of `tenant_id`'s environments: an
+  # environment's settings are read by its id alone, so a run in another
+  # tenant's would take them on. A failed read is logged and refuses.
+  defp tenant_environment?(tenant_id, environment_id) do
+    Environment
+    |> Ash.Query.filter(id == ^environment_id)
+    |> Ash.Query.select([:id])
+    |> Ash.read_one(tenant: tenant_id, authorize?: false)
+    |> case do
+      {:ok, found} ->
+        found != nil
+
+      {:error, error} ->
+        Logger.error(
+          "[Triggers] Could not read environment #{environment_id} of tenant #{tenant_id}: " <>
+            inspect(error)
+        )
+
+        false
+    end
+  end
+
+  defp run_enabled(unit) do
+    case Runner.whereis(unit) do
+      nil -> Phoenix.PubSub.broadcast(Alternera.PubSub, @topic, {:run_now, unit})
+      pid -> GenServer.cast(pid, :run_now)
+    end
+  end
+
+  # Starts the run of a trigger where it has no runner, unless one started here is
   # still going: the task takes `{:run_once, id}` in the triggers'
   # registry for as long as it runs, so clicks or an agent's calls do not
   # pile up runs no `max_parallel` bounds. The caller waits only for the
@@ -145,7 +243,7 @@ defmodule Alternera.Pipelines.Triggers do
 
     {:ok, _pid} =
       Task.Supervisor.start_child(Alternera.TaskSupervisor, fn ->
-        case Registry.register(Runner.registry(), {:run_once, trigger.id}, nil) do
+        case Registry.register(Runner.registry(), {:run_once, Unit.of(trigger)}, nil) do
           {:ok, _owner} ->
             send(caller, {ref, :started})
             run_once(trigger)
@@ -169,7 +267,7 @@ defmodule Alternera.Pipelines.Triggers do
     end
   end
 
-  # The one run of a trigger that is off (`run_now/1`): its result is
+  # The one run of a trigger where it has no runner (`run_now/2`): its result is
   # written as a runner's are, keeping the runs-in-row counts the state
   # holds, since one try does not start or end a stretch of failures.
   # Counted as the runner counts (`Runner`'s `count_failures/2`): a failed
@@ -178,7 +276,8 @@ defmodule Alternera.Pipelines.Triggers do
   # raises no notice of its own: it is a try, and nothing runs after it.
   defp run_once(trigger) do
     result = Run.run(trigger)
-    {failures, messages} = State.in_row(trigger.id)
+    unit = Unit.of(trigger)
+    {failures, messages} = State.in_row(unit)
 
     failures =
       case result.outcome do
@@ -191,6 +290,6 @@ defmodule Alternera.Pipelines.Triggers do
       end
 
     pending = State.empty() |> State.add_started() |> State.add_run(result)
-    State.flush(trigger.id, trigger.tenant_id, pending, failures, messages)
+    State.flush(unit, trigger.tenant_id, pending, failures, messages)
   end
 end

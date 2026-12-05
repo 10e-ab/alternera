@@ -23,6 +23,7 @@ defmodule Alternera.Pipelines.TriggersAnypointConsumeTest do
 
   alias Alternera.Pipelines.Trigger
   alias Alternera.Pipelines.Triggers.Runner
+  alias Alternera.Pipelines.Triggers.Unit
   alias Alternera.Pipelines.TriggerState
   alias Alternera.Proxy.ForwardCall
   alias Alternera.Test.StubInternalHttpClient, as: Stub
@@ -276,7 +277,14 @@ defmodule Alternera.Pipelines.TriggersAnypointConsumeTest do
   end
 
   defp state(trigger_id) do
-    case Ash.get(TriggerState, trigger_id, authorize?: false) do
+    case Ash.get(
+           TriggerState,
+           %{
+             trigger_id: trigger_id,
+             environment_id: Unit.live_uuid()
+           },
+           authorize?: false
+         ) do
       {:ok, state} -> state
       {:error, _not_yet} -> %{acked: 0, retried: 0, rejected: 0}
     end

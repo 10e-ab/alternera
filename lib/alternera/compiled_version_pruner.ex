@@ -9,7 +9,10 @@ defmodule Alternera.CompiledVersionPruner do
 
   The tenant setting `compiled_versions_to_keep` bounds that: per kind
   (pipelines, mocks, spies) only the newest N versions are kept. `0` disables
-  pruning for the tenant.
+  pruning for the tenant. The pipeline versions named environments' compiles
+  built (`Pipelines.EnvironmentCompiles`, a `share_key` in their metadata)
+  have N of their own, so promotions do not push the tenant's own versions
+  out of its picker.
 
   ## Versions that are never deleted, regardless of N
 
@@ -17,16 +20,23 @@ defmodule Alternera.CompiledVersionPruner do
   delete set:
 
   * the tenant's **active** version — `compilation_status.active_version`
-    for pipelines, `test_compilation_status.active_versions[type]` for tests;
+    for pipelines, `test_compilation_status.active_versions[type]` for
+    tests;
     `set_active_version` validates that the active version is listed in
     `available_versions`, so deleting it would wedge the status row;
-  * any version **pinned on a proxy user** — `proxy_users.compiled_pipelines_version`,
-    `mock_version`, `spy_version`; a pinned user routes through that exact
-    version and would silently lose its routing.
+  * any mock or spy version **pinned on a proxy user** —
+    `proxy_users.mock_version`, `spy_version`; a pinned user routes through
+    that exact version and would silently lose its routing. A proxy user
+    pins no pipeline version: its environment decides which pipelines it
+    runs;
+  * the pipeline version each named environment runs: its newest
+    activation's `compiled_version` (`Pipelines.EnvironmentCompiles`).
 
-  After deleting, the compilation-status `available_versions` (pipelines) /
-  `available_versions_by_type` (tests) are re-derived from the surviving rows
-  so the version pickers stop listing dead versions.
+  After deleting, the compilation-status `available_versions` (pipelines,
+  without the versions environments' compiles built: those are not the
+  tenant's to pick) / `available_versions_by_type` (tests) are re-derived
+  from the surviving rows so the version pickers stop listing dead
+  versions.
 
   Called by `Alternera.Workers.DataCleanupWorker` on its per-tenant tick;
   `prune_tenant/1` is also safe to call by hand for a one-off reclaim.
@@ -45,9 +55,11 @@ defmodule Alternera.CompiledVersionPruner do
   alias Alternera.Pipelines.CompilationStatus
   alias Alternera.Pipelines.CompiledModule
   alias Alternera.Pipelines.Storage, as: PipelinesStorage
+  alias Alternera.Repo
   alias Alternera.Settings.Defaults
   alias Alternera.Testing.CompiledTestModule
   alias Alternera.Testing.TestsStorage
+  alias Ecto.Adapters.SQL
 
   @test_types [:mock, :spy]
 
@@ -74,7 +86,7 @@ defmodule Alternera.CompiledVersionPruner do
         {:ok, pins} ->
           pipelines =
             count_or_zero(
-              prune_pipelines(tenant_id, keep, pins.pipelines),
+              prune_pipelines(tenant_id, keep),
               tenant_id,
               "pipelines"
             )
@@ -99,7 +111,9 @@ defmodule Alternera.CompiledVersionPruner do
 
   @doc """
   Prunes compiled PIPELINE modules for a tenant, keeping the newest `keep`
-  versions plus the active version plus every version in `protected`.
+  of the tenant's own versions and the newest `keep` that environments'
+  compiles built, plus the active version, the versions environments run
+  and every version in `protected`.
 
   Returns `{:ok, deleted_count}`.
   """
@@ -107,14 +121,30 @@ defmodule Alternera.CompiledVersionPruner do
           {:ok, non_neg_integer()} | {:error, term()}
   def prune_pipelines(tenant_id, keep, protected \\ []) when keep > 0 do
     with {:ok, status} <- pipeline_status(tenant_id),
-         protected = MapSet.new(protected ++ active_pipeline_versions(status)),
+         {:ok, running} <- environment_versions(tenant_id),
+         protected = MapSet.new(protected ++ active_pipeline_versions(status) ++ running),
          {:ok, modules} <- list_pipeline_modules(tenant_id),
+         # Each kind keeps its newest `keep`: the tenant's own first in the
+         # list, so `destroy_stale/6` keeps those, and the environments'
+         # newest protected. Both lists stay newest-first.
+         {environments_built, own} = Enum.split_with(modules, &environment_built?/1),
+         protected =
+           MapSet.union(protected, MapSet.new(Enum.take(environments_built, keep), & &1.version)),
          {:ok, deleted, survivors} <-
-           destroy_stale(CompiledModule, modules, keep, protected, tenant_id, "pipelines") do
+           destroy_stale(
+             CompiledModule,
+             own ++ environments_built,
+             min(keep, length(own)),
+             protected,
+             tenant_id,
+             "pipelines"
+           ) do
       # Always reconcile, not only after a delete: a compile racing an earlier
       # prune can rewrite available_versions from its pre-prune read and
-      # resurrect dead versions in the picker; this tick heals it.
-      sync_pipeline_status(tenant_id, status, survivors)
+      # resurrect dead versions in the picker; this tick heals it. An
+      # environment's version is not the tenant's to pick.
+      environments_own = MapSet.new(environments_built, & &1.version)
+      sync_pipeline_status(tenant_id, status, Enum.reject(survivors, &(&1 in environments_own)))
       {:ok, deleted}
     end
   end
@@ -141,23 +171,22 @@ defmodule Alternera.CompiledVersionPruner do
   end
 
   @doc """
-  Versions pinned on the tenant's proxy users, per kind:
-  `{:ok, %{pipelines: [..], mock: [..], spy: [..]}}`. `nil` (tenant default) and
-  `0` (interpreted) are not versions and are dropped.
+  Mock and spy versions pinned on the tenant's proxy users, per kind:
+  `{:ok, %{mock: [..], spy: [..]}}`. `nil` (tenant default) and `0`
+  (interpreted) are not versions and are dropped.
   """
   @spec pinned_versions(binary()) ::
-          {:ok, %{pipelines: [integer()], mock: [integer()], spy: [integer()]}} | {:error, term()}
+          {:ok, %{mock: [integer()], spy: [integer()]}} | {:error, term()}
   def pinned_versions(tenant_id) do
     query =
       ProxyUser
       |> Ash.Query.filter(tenant_id == ^tenant_id)
-      |> Ash.Query.select([:id, :compiled_pipelines_version, :mock_version, :spy_version])
+      |> Ash.Query.select([:id, :mock_version, :spy_version])
 
     case Ash.read(query, actor: Alternera.SystemActor.new(), tenant: tenant_id) do
       {:ok, users} ->
         {:ok,
          %{
-           pipelines: pins(users, :compiled_pipelines_version),
            mock: pins(users, :mock_version),
            spy: pins(users, :spy_version)
          }}
@@ -228,11 +257,45 @@ defmodule Alternera.CompiledVersionPruner do
     end
   end
 
+  # The versions named environments run: each one's newest activation,
+  # compiled (`Pipelines.EnvironmentCompiles`). Fails the pipelines' prune
+  # (logged) when unread: nothing could be proven safe to delete.
+  defp environment_versions(tenant_id) do
+    case SQL.query(
+           Repo,
+           """
+           SELECT compiled_version FROM (
+             SELECT DISTINCT ON (environment_id) compile_state, compiled_version
+             FROM pipeline_release_activations WHERE tenant_id = $1
+             ORDER BY environment_id, activated_at DESC) newest
+           WHERE compile_state = 'compiled' AND compiled_version IS NOT NULL
+           """,
+           [Ecto.UUID.dump!(tenant_id)]
+         ) do
+      {:ok, %{rows: rows}} ->
+        {:ok, List.flatten(rows)}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read the compiled versions tenant #{tenant_id}'s environments run: " <>
+            inspect(error)
+        )
+
+        {:error, error}
+    end
+  end
+
+  # A version an environment's compile built: its metadata has a share key.
+  defp environment_built?(%{metadata: %{} = metadata}),
+    do: Map.has_key?(metadata, "share_key") or Map.has_key?(metadata, :share_key)
+
+  defp environment_built?(_module), do: false
+
   defp list_pipeline_modules(tenant_id) do
     # Never load :beam_bytecode here — thousands of rows × tens of KB each.
     CompiledModule
     |> Ash.Query.for_read(:versions_by_tenant, %{tenant_id: tenant_id})
-    |> Ash.Query.select([:id, :version, :tenant_id])
+    |> Ash.Query.select([:id, :version, :tenant_id, :metadata])
     |> Ash.read(actor: Alternera.SystemActor.new(), tenant: tenant_id)
     |> log_list_error(tenant_id, "pipelines")
   end

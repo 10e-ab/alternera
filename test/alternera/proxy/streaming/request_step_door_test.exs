@@ -22,7 +22,6 @@ defmodule Alternera.Proxy.Streaming.RequestStepDoorTest do
   import Alternera.PipelineFactory, only: [insert_pipeline: 1]
   import Alternera.TestHelpers
 
-  alias Alternera.DataRedactor.Scope
   alias Alternera.Pipelines
   alias Alternera.Proxy.ForwardCall
   alias Alternera.Proxy.Streaming.Bridge.{HeaderTranslator, TrailerTranslator}
@@ -289,32 +288,6 @@ defmodule Alternera.Proxy.Streaming.RequestStepDoorTest do
 
     test "the forbidden trailer list names the depth header" do
       assert ForwardCall.depth_header() in H1Grammar.forbidden_trailer_fields()
-    end
-
-    test "the H1 door never sends a release preview token on as a trailer", ctx do
-      raw =
-        "POST /orders HTTP/1.1\r\nHost: {upstream}\r\nTransfer-Encoding: chunked\r\n" <>
-          "Trailer: alternera-release-preview\r\nConnection: close\r\n\r\n" <>
-          "7\r\n{\"a\":1}\r\n0\r\nAlternera-Release-Preview: secret\r\n\r\n"
-
-      assert h1(ctx.tenant, raw) =~ "400"
-
-      receive do
-        {:upstream_request, upstream} -> refute upstream =~ "secret"
-      after
-        0 -> :ok
-      end
-    end
-
-    test "the H2 paths drop a release preview token from a trailer section" do
-      trailers = [{"alternera-release-preview", "secret"}, {"grpc-status", "0"}]
-
-      assert TrailerTranslator.h2_trailers_to_chunked(trailers) == [{"grpc-status", "0"}]
-      assert TrailerTranslator.chunked_trailers_to_h2(trailers) == [{"grpc-status", "0"}]
-    end
-
-    test "the forbidden trailer list names the release preview header" do
-      assert Scope.release_token_header() in H1Grammar.forbidden_trailer_fields()
     end
 
     test "an exchange that arrives at the cap is failed before any step", ctx do

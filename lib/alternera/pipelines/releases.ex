@@ -12,31 +12,16 @@ defmodule Alternera.Pipelines.Releases do
   not wait for a release. `live_pipelines/1` is what the engine's list and a
   compile are built from.
 
-  Preview traffic gets the candidate: a request with the tenant's preview
-  token (`ALTERNERA-RELEASE-PREVIEW`, or the query parameter
-  `alternera_release_preview` where a browser cannot set a header), or from a
-  proxy user in `release_preview_proxy_user_ids`, or a replay with a
-  single-use pass (`replay_pass/1`). `preview/2` answers per request. A
-  preview can be aimed at a ready release instead, so what is tested is what
-  its activation serves (`preview_pipelines/1`). With release control on the
-  token never goes upstream, valid or not, and `DataRedactor.Scope` redacts
-  it from what is recorded. With it off `preview/2` reads nothing of the
-  request, so a tenant that does not use releases pays nothing for them: the
-  name is then ordinary traffic. `turn_off/2` revokes the token, so what a
-  client still sends by then is no credential.
-
-  A candidate request runs interpreted from a list read for it alone: it
-  bypasses the tenant's caches rather than keep a second set, and its Call
-  steps find the candidates through `:pipeline_call_targets`, as a pipeline
-  test's do. So one preview request costs a database read, which is why the
-  token has to pass before anything is read.
+  A request in a named environment gets what that environment serves
+  instead (`Pipelines.EnvironmentReleases`): what is saved, or the releases
+  made live in it. Trying a release before it goes live here is making it
+  live in such an environment first.
   """
 
   require Ash.Query
   require Logger
 
   alias Alternera.Accounts.Tenant
-  alias Alternera.DataRedactor.Scope
   alias Alternera.Pipelines.CallTargets
   alias Alternera.Pipelines.ChangeRevert
   alias Alternera.Pipelines.Changes.ClearCacheAfterChange
@@ -49,59 +34,9 @@ defmodule Alternera.Pipelines.Releases do
   alias Alternera.Pipelines.Storage
   alias Alternera.Pipelines.Triggers.Transfer
   alias Alternera.Pipelines.VariableManifest
-  alias Alternera.Proxy.InternalAuth
   alias Alternera.Repo
   alias Alternera.SettingsCache
   alias Alternera.SystemActor
-
-  @header Scope.release_token_header()
-  @replay_pass_prefix "replay."
-  @query_param Scope.release_token_query_param()
-  @token_bytes 32
-  @default_token_hours 30 * 24
-
-  @doc "The request header that carries the preview token."
-  def header, do: @header
-
-  @doc "The query parameter that carries the preview token."
-  def query_param, do: @query_param
-
-  # ── What a request gets ────────────────────────────────────────────────
-
-  @doc """
-  What `request` gets: `{:live, request}` or `{:candidate, request}`, the
-  request without its token. A request that was already told so (the
-  decision pass after the body was read) keeps its answer.
-  """
-  @spec preview(map(), String.t() | nil) :: {:live | :candidate, map()}
-  def preview(%{release_candidate: true} = request, _tenant_id), do: {:candidate, request}
-
-  def preview(request, tenant_id) when is_binary(tenant_id) do
-    settings = SettingsCache.get_settings(tenant_id)
-
-    if Map.get(settings, :release_control) == true do
-      {token, stripped} = take_token(request)
-
-      if candidate?(settings, token, request, tenant_id),
-        do: {:candidate, Map.put(stripped, :release_candidate, true)},
-        else: {:live, stripped}
-    else
-      {:live, request}
-    end
-  end
-
-  def preview(request, _tenant_id), do: {:live, request}
-
-  @doc """
-  A value for the token header that lets one replay of `tenant_id` through,
-  whether or not the tenant has a token. The token is stored only as a hash,
-  so Replay cannot send it; this is spent by the request it was made for and
-  dies in `InternalAuth`'s TTL otherwise.
-  """
-  @spec replay_pass(String.t()) :: String.t()
-  def replay_pass(tenant_id) when is_binary(tenant_id) do
-    @replay_pass_prefix <> InternalAuth.issue(tenant_id, release_preview: true)
-  end
 
   @doc "A release as a person reads it."
   @spec label(PipelineRelease.t()) :: String.t()
@@ -110,22 +45,6 @@ defmodule Alternera.Pipelines.Releases do
 
   def label(%{number: number, name: nil}), do: "Release #{number}"
   def label(%{number: number, name: name}), do: "Release #{number}: #{name}"
-
-  @doc "What preview traffic of `tenant_id` gets, as a sentence's end."
-  @spec preview_target(String.t()) :: String.t()
-  def preview_target(tenant_id) do
-    case Map.get(SettingsCache.get_settings(tenant_id), :release_preview_release_id) do
-      nil -> "the saved pipelines"
-      id -> preview_target(tenant_id, id)
-    end
-  end
-
-  defp preview_target(tenant_id, release_id) do
-    case get(tenant_id, release_id, SystemActor.new()) do
-      {:ok, release} -> label(release)
-      {:error, _logged} -> "the release preview"
-    end
-  end
 
   @doc "Whether saves in `tenant_id` wait for a release."
   @spec control?(String.t() | nil) :: boolean()
@@ -185,162 +104,6 @@ defmodule Alternera.Pipelines.Releases do
         &{&1, Enum.map(Map.get(pipeline, &1) || [], fn v -> to_string(v) end)}
       )
 
-  defp candidate?(settings, token, request, tenant_id) do
-    replay_pass_valid?(token, tenant_id) or token_valid?(settings, token) or
-      request_proxy_user(request) in (Map.get(settings, :release_preview_proxy_user_ids) || [])
-  end
-
-  defp request_proxy_user(request) do
-    case request[:auth_info] do
-      %{proxy_user_id: id} when is_binary(id) -> id
-      _none -> :no_proxy_user
-    end
-  end
-
-  # Only what carries the prefix reaches `InternalAuth`, whose refusals are
-  # logged as attacks: a wrong token here is an ordinary typing mistake.
-  defp replay_pass_valid?(@replay_pass_prefix <> pass, tenant_id) do
-    match?({:ok, %{tenant_id: ^tenant_id, release_preview: true}}, InternalAuth.consume(pass))
-  end
-
-  defp replay_pass_valid?(_token, _tenant_id), do: false
-
-  defp token_valid?(_settings, nil), do: false
-
-  defp token_valid?(settings, token) do
-    with hash when is_binary(hash) <- Map.get(settings, :release_preview_token_hash),
-         %DateTime{} = expires_at <- Map.get(settings, :release_preview_expires_at) do
-      DateTime.compare(expires_at, DateTime.utc_now()) == :gt and
-        Plug.Crypto.secure_compare(hash, hash_token(token))
-    else
-      _none -> false
-    end
-  end
-
-  # The token out of the headers and the query, and the request without it.
-  # Only a request that carries one is rewritten: `release_token_stripped`
-  # tells the engine this request cannot go out as the bytes received.
-  #
-  # A `Referer` on the request's own host also carries it: a page previewed
-  # with the query parameter loads its own scripts and styles with a URL
-  # the page wrote, without the token, and the browser names the page in
-  # `Referer`. The parameter leaves every `Referer`, whichever host, so it
-  # never goes on.
-  defp take_token(request) do
-    {from_header, headers} = take_header(request[:headers])
-    {from_referer, headers, referer?} = take_referer(headers, request[:host])
-    {from_query, query} = take_query(request[:query_string])
-
-    case {from_header || from_query || from_referer, referer?} do
-      {nil, false} ->
-        {nil, request}
-
-      {token, _referer?} ->
-        {token,
-         request
-         |> Map.put(:release_token_stripped, true)
-         |> put_headers(headers)
-         |> put_query(query, from_query)}
-    end
-  end
-
-  defp take_header(headers) when is_map(headers) do
-    # Names keep the client's case, so one request can hold several of these.
-    case Enum.filter(Map.keys(headers), &(String.downcase(to_string(&1)) == @header)) do
-      [] -> {nil, headers}
-      [key | _more] = keys -> {to_string(Map.get(headers, key)), Map.drop(headers, keys)}
-    end
-  end
-
-  defp take_header(headers), do: {nil, headers}
-
-  # `{token, headers, rewritten?}`: the token from a `Referer` on `host`
-  # (nil from another host), and the headers with the parameter out of
-  # every `Referer`.
-  defp take_referer(headers, host) when is_map(headers) do
-    Enum.reduce(headers, {nil, headers, false}, fn {key, value}, {token, acc, rewritten?} ->
-      with "referer" <- String.downcase(to_string(key)),
-           true <- is_binary(value),
-           [base, query] <- String.split(value, "?", parts: 2),
-           {found, rest} when is_binary(found) <- take_query(query) do
-        referer = if rest == "", do: base, else: base <> "?" <> rest
-        token = token || if(same_host?(base, host), do: found)
-        {token, Map.put(acc, key, referer), true}
-      else
-        _not_ours -> {token, acc, rewritten?}
-      end
-    end)
-  end
-
-  defp take_referer(headers, _host), do: {nil, headers, false}
-
-  defp same_host?(url, host) when is_binary(host) do
-    case URI.parse(url) do
-      %URI{host: referer_host} when is_binary(referer_host) ->
-        String.downcase(referer_host) == host |> String.downcase() |> bare_host()
-
-      _no_host ->
-        false
-    end
-  end
-
-  defp same_host?(_url, _host), do: false
-
-  # `Host` may carry a port; an IPv6 literal keeps its brackets in `Host`
-  # and loses them in a parsed URI.
-  defp bare_host("[" <> rest), do: rest |> String.split("]") |> hd()
-
-  defp bare_host(host) do
-    case String.split(host, ":") do
-      [name, _port] -> name
-      _bare_or_ipv6 -> host
-    end
-  end
-
-  defp take_query(query) when is_binary(query) and query != "" do
-    {ours, others} =
-      query
-      |> String.split("&")
-      |> Enum.split_with(&(&1 == @query_param or String.starts_with?(&1, @query_param <> "=")))
-
-    case ours do
-      [] -> {nil, query}
-      [pair | _more] -> {decoded_value(pair), Enum.join(others, "&")}
-    end
-  end
-
-  defp take_query(query), do: {nil, query}
-
-  # A value that does not decode is a wrong token: it still has to come off.
-  defp decoded_value(pair) do
-    pair |> String.split("=", parts: 2) |> List.last() |> URI.decode_www_form()
-  rescue
-    ArgumentError -> ""
-  end
-
-  defp put_headers(request, headers),
-    do: if(is_map(headers), do: Map.put(request, :headers, headers), else: request)
-
-  defp put_query(request, _query, nil), do: request
-
-  defp put_query(request, query, _token) do
-    empty? = query == ""
-
-    request
-    |> Map.put(:query_string, if(empty?, do: nil, else: query))
-    |> Map.update(:query_params, %{}, &Map.delete(&1 || %{}, @query_param))
-    |> Map.update(:url, nil, &strip_url_token(&1, empty?, query))
-  end
-
-  defp strip_url_token(nil, _empty?, _query), do: nil
-
-  defp strip_url_token(url, empty?, query) do
-    case String.split(to_string(url), "?", parts: 2) do
-      [base, _query] -> if empty?, do: base, else: base <> "?" <> query
-      [_no_query] -> url
-    end
-  end
-
   @doc """
   The pipelines everyone gets, in evaluation order: `{:ok, pipelines}` or
   `:error` (logged). A released revision that cannot be read fails the
@@ -365,7 +128,7 @@ defmodule Alternera.Pipelines.Releases do
       else: ""
   end
 
-  @doc "The stored pipelines preview traffic gets: `{:ok, pipelines}` or `:error` (logged)."
+  @doc "The stored pipelines, enabled: `{:ok, pipelines}` or `:error` (logged)."
   @spec candidate_pipelines(String.t()) :: {:ok, [Pipeline.t()]} | :error
   def candidate_pipelines(tenant_id) do
     case Pipeline.list_enabled_pipelines_by_tenant(tenant_id,
@@ -405,55 +168,14 @@ defmodule Alternera.Pipelines.Releases do
   defp refused_query?(_error), do: false
 
   @doc """
-  What preview traffic gets: the release it is aimed at
-  (`release_preview_release_id`), which is what is live with that release's
-  pinned revisions over it, so what is tested is what Activate serves; or
-  what is stored. `{:ok, pipelines}` or `:error` (logged).
-  """
-  @spec preview_pipelines(String.t()) :: {:ok, [Pipeline.t()]} | :error
-  def preview_pipelines(tenant_id) do
-    with {:ok, pipelines, _api_versions} <- preview_set(tenant_id), do: {:ok, pipelines}
-  end
-
-  @doc """
-  `preview_pipelines/1` with the API versions that preview traffic reads
-  for a step with no version of its own (`ApiDefinitions.ApiVersions`):
-  those the aimed-at release recorded, from the same read of it, or nil
-  for the Draft of every definition (no release aimed at, or one that
-  recorded none). `{:ok, pipelines, api_versions}` or `:error` (logged).
-  """
-  @spec preview_set(String.t()) :: {:ok, [Pipeline.t()], map() | nil} | :error
-  def preview_set(tenant_id) do
-    case SettingsCache.get_setting(tenant_id, :release_preview_release_id, nil) do
-      nil ->
-        with {:ok, pipelines} <- candidate_pipelines(tenant_id), do: {:ok, pipelines, nil}
-
-      release_id ->
-        release_pipelines(tenant_id, release_id)
-    end
-  end
-
-  defp release_pipelines(tenant_id, release_id) do
-    case get(tenant_id, release_id, SystemActor.new()) do
-      {:ok, release} ->
-        with {:ok, pipelines} <- released_pipelines(tenant_id, release.selection),
-             do: {:ok, pipelines, release.api_versions}
-
-      {:error, _logged} ->
-        :error
-    end
-  end
-
-  @doc """
   What one side of a comparison serves, for `ReleaseCompare`: `:live`,
   what everyone gets now (`live_pipelines/1`); `:saved`, what is stored
   (`candidate_pipelines/1`); `{:selected, ids}`, what a release of just
   those pipelines at their saved revisions would serve once activated
   (what is live with them over it, the set the Releases tab's Create
   release pins); or a release: a ready one as its activation
-  would serve it now (what is live with its selection over it, as a
-  preview aimed at it gets), an activated one as it served when it went
-  live (its `items`, each read back at its revision, a pipeline deleted
+  would serve it now (what is live with its selection over it), an
+  activated one as it served when it went live (its `items`, each read back at its revision, a pipeline deleted
   since included; disabled at that revision left out).
 
   `{:ok, pipelines, unreadable}`, in evaluation order, `unreadable` the ids
@@ -508,7 +230,7 @@ defmodule Alternera.Pipelines.Releases do
   defp with_none_unreadable({:ok, pipelines}), do: {:ok, pipelines, []}
   defp with_none_unreadable(:error), do: :error
 
-  @doc "The candidates as a preview request's Call steps find them."
+  @doc "A set run interpreted as its Call steps find it."
   @spec call_targets([map()], String.t()) :: map()
   def call_targets(pipelines, tenant_id), do: CallTargets.by_id_and_name(pipelines, tenant_id)
 
@@ -618,7 +340,6 @@ defmodule Alternera.Pipelines.Releases do
          {:ok, activated} <- change_release(release, :activate, actor) do
       follow_compiled(tenant.id)
       OverLimitNotices.release_activated(tenant.id, activated.items)
-      clear_preview_target(tenant, release_id, actor)
       {:ok, activated}
     end
   end
@@ -832,10 +553,8 @@ defmodule Alternera.Pipelines.Releases do
   @doc "Deletes a ready release."
   @spec discard(Tenant.t(), String.t(), term()) :: :ok | {:error, term()}
   def discard(%Tenant{} = tenant, release_id, actor) do
-    with {:ok, release} <- get(tenant.id, release_id, actor),
-         :ok <- destroy_release(release, actor) do
-      clear_preview_target(tenant, release_id, actor)
-      :ok
+    with {:ok, release} <- get(tenant.id, release_id, actor) do
+      destroy_release(release, actor)
     end
   end
 
@@ -890,16 +609,6 @@ defmodule Alternera.Pipelines.Releases do
         Logger.error("Failed to delete release #{release.id}: #{inspect(error)}")
         {:error, error}
     end
-  end
-
-  # A preview aimed at a release that is live or gone would show nothing
-  # new: it goes back to what is saved.
-  defp clear_preview_target(tenant, release_id, actor) do
-    if SettingsCache.get_setting(tenant.id, :release_preview_release_id, nil) == release_id do
-      set_preview_release(tenant, nil, actor)
-    end
-
-    :ok
   end
 
   defp write(tenant_id, actor, input) do
@@ -1105,7 +814,7 @@ defmodule Alternera.Pipelines.Releases do
     end)
   end
 
-  # ── The switch and the token ───────────────────────────────────────────
+  # ── The switch ─────────────────────────────────────────────────────────
 
   @doc """
   Turns release control on: what the tenant serves now is released first,
@@ -1123,62 +832,13 @@ defmodule Alternera.Pipelines.Releases do
 
   @doc """
   Turns release control off: what is stored goes live, unreleased changes
-  included, and the preview token is revoked.
+  included.
   """
   @spec turn_off(Tenant.t(), term()) :: {:ok, Tenant.t()} | {:error, term()}
-  def turn_off(%Tenant{} = tenant, actor) do
-    with {:ok, tenant} <- revoke_preview_token(tenant, actor) do
-      set_control(tenant, false, actor)
-    end
-  end
+  def turn_off(%Tenant{} = tenant, actor), do: set_control(tenant, false, actor)
 
   defp set_control(tenant, control, actor) do
     update_tenant(tenant, :set_release_control, %{release_control: control}, actor)
-  end
-
-  @doc """
-  A new preview token, replacing the one before: `{:ok, token, tenant}`.
-  The token is shown once; only its hash is stored. `opts`: `:hours` until
-  it expires (default #{@default_token_hours}).
-  """
-  @spec new_preview_token(Tenant.t(), term(), keyword()) ::
-          {:ok, String.t(), Tenant.t()} | {:error, term()}
-  def new_preview_token(%Tenant{} = tenant, actor, opts \\ []) do
-    token = Base.url_encode64(:crypto.strong_rand_bytes(@token_bytes), padding: false)
-    hours = Keyword.get(opts, :hours, @default_token_hours)
-
-    params = %{
-      release_preview_token_hash: hash_token(token),
-      release_preview_expires_at: DateTime.add(DateTime.utc_now(), hours * 3600, :second)
-    }
-
-    with {:ok, tenant} <- update_tenant(tenant, :set_release_preview, params, actor) do
-      {:ok, token, tenant}
-    end
-  end
-
-  @doc "Revokes the preview token."
-  @spec revoke_preview_token(Tenant.t(), term()) :: {:ok, Tenant.t()} | {:error, term()}
-  def revoke_preview_token(%Tenant{} = tenant, actor) do
-    params = %{release_preview_token_hash: nil, release_preview_expires_at: nil}
-    update_tenant(tenant, :set_release_preview, params, actor)
-  end
-
-  @doc """
-  Aims preview traffic at a ready release, or with nil back at what is saved.
-  """
-  @spec set_preview_release(Tenant.t(), String.t() | nil, term()) ::
-          {:ok, Tenant.t()} | {:error, term()}
-  def set_preview_release(%Tenant{} = tenant, release_id, actor) do
-    update_tenant(tenant, :set_release_preview, %{release_preview_release_id: release_id}, actor)
-  end
-
-  @doc "Sets which proxy users always get the candidates."
-  @spec set_preview_proxy_users(Tenant.t(), [String.t()], term()) ::
-          {:ok, Tenant.t()} | {:error, term()}
-  def set_preview_proxy_users(%Tenant{} = tenant, proxy_user_ids, actor) do
-    params = %{release_preview_proxy_user_ids: proxy_user_ids}
-    update_tenant(tenant, :set_release_preview, params, actor)
   end
 
   defp update_tenant(tenant, action, params, actor) do
@@ -1198,8 +858,8 @@ defmodule Alternera.Pipelines.Releases do
   end
 
   # `updated` is the caller's struct with this change on it: a page holds one
-  # from when it loaded, and caching that would put back a token someone made
-  # since. The cache takes the row as it is now.
+  # from when it loaded, and caching that would put back a switch someone
+  # flipped since. The cache takes the row as it is now.
   defp refresh_settings(updated) do
     case Ash.get(Tenant, updated.id, authorize?: false) do
       {:ok, fresh} ->
@@ -1224,8 +884,7 @@ defmodule Alternera.Pipelines.Releases do
 
   @doc """
   Reads the tenant's settings into this node's `SettingsCache`, for a change
-  of them made on another node. `preview/2` and `DataRedactor.Scope` read that
-  cache per request, so a switch or a token must not wait for its reload.
+  of them made on another node. `control?/1` reads that cache per request, so a switch must not wait for its reload.
   """
   @spec reload_settings(String.t()) :: :ok | {:error, term()}
   def reload_settings(tenant_id) do
@@ -1238,6 +897,4 @@ defmodule Alternera.Pipelines.Releases do
         {:error, error}
     end
   end
-
-  defp hash_token(token), do: Base.encode16(:crypto.hash(:sha256, token), case: :lower)
 end

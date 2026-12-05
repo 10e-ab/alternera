@@ -40,7 +40,7 @@ defmodule Alternera.Pipelines.ReleasesTwoNodesTest do
     %{peer: start_peer()}
   end
 
-  test "the other node follows the switch, the token and a release", %{peer: peer} do
+  test "the other node follows the switch and a release", %{peer: peer} do
     Sandbox.unboxed_run(Repo, fn ->
       tenant = create_tenant()
       user = create_user(%{current_tenant_id: tenant.id})
@@ -51,10 +51,6 @@ defmodule Alternera.Pipelines.ReleasesTwoNodesTest do
 
         {:ok, tenant} = Releases.turn_on(tenant, user)
         await(peer, Releases, :control?, [tenant.id], true)
-
-        {:ok, token, tenant} = Releases.new_preview_token(tenant, user)
-        request = %{headers: %{Releases.header() => token}, query_string: nil}
-        await_preview(peer, request, tenant.id, :candidate)
 
         # What stands in for the engine's list: served once, then a save that
         # waits for a release, and the release.
@@ -70,9 +66,6 @@ defmodule Alternera.Pipelines.ReleasesTwoNodesTest do
         {:ok, ready} = Releases.create(tenant.id, user)
         {:ok, _active} = Releases.activate(tenant, ready.id, user)
         await_served(peer, tenant.id, saved.revision)
-
-        {:ok, tenant} = Releases.revoke_preview_token(tenant, user)
-        await_preview(peer, request, tenant.id, :live)
 
         {:ok, _tenant} = Releases.turn_off(tenant, user)
         await(peer, Releases, :control?, [tenant.id], false)
@@ -113,16 +106,6 @@ defmodule Alternera.Pipelines.ReleasesTwoNodesTest do
       served_revision(peer, tenant_id) == revision -> :ok
       attempts == 0 -> flunk("the other node never served revision #{revision}")
       true -> Process.sleep(10) && await_served(peer, tenant_id, revision, attempts - 1)
-    end
-  end
-
-  defp await_preview(peer, request, tenant_id, expected, attempts \\ 200) do
-    {answer, _request} = :erpc.call(peer, Releases, :preview, [request, tenant_id])
-
-    cond do
-      answer == expected -> :ok
-      attempts == 0 -> flunk("the other node kept answering #{answer}")
-      true -> Process.sleep(10) && await_preview(peer, request, tenant_id, expected, attempts - 1)
     end
   end
 

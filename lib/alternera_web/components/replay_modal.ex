@@ -144,6 +144,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
   alias Alternera.DataMasker
   alias Alternera.DataRedactor
   alias Alternera.HeaderUtils
+  alias Alternera.Licensing
   alias Alternera.MaskingAccess
   alias Alternera.Pipelines.ApiDefinitions.ExampleExpect
   alias Alternera.Pipelines.ExchangeSnapshot
@@ -152,9 +153,11 @@ defmodule AlterneraWeb.Components.ReplayModal do
   alias Alternera.Plugin.Editor.HeaderSuggestions
   alias Alternera.Proxy.HttpExchange
   alias Alternera.Proxy.ReplayExecutor
+  alias Alternera.Proxy.RequestEnvironment
   alias Alternera.Testing.AuthHostMatcher
   alias Alternera.Testing.AuthProfile
   alias Alternera.Testing.AuthTokenCache
+  alias Alternera.Testing.Environment
   alias AlterneraWeb.Components.EditorFind
   alias AlterneraWeb.Components.MaskedValue
   alias AlterneraWeb.Components.PipelineExecutionComponents
@@ -261,6 +264,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
         {:ok,
          socket
          |> assign(open: true, source: source, exchange_id: source_exchange_id(source))
+         |> load_environments()
          |> load_source(source)}
     end
   end
@@ -400,7 +404,8 @@ defmodule AlterneraWeb.Components.ReplayModal do
     |> assign_new(:reauthorize_touched, fn -> false end)
     |> assign_new(:pipeline, fn -> nil end)
     |> assign_new(:draft?, fn -> false end)
-    |> assign_new(:release_preview_choice, fn -> nil end)
+    |> assign_new(:environments, fn -> [] end)
+    |> assign_new(:environment_choice, fn -> nil end)
     |> assign_new(:trace_id, fn -> nil end)
     |> assign_new(:run, fn -> nil end)
   end
@@ -559,7 +564,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
       active_tab: if(problem, do: "body", else: "params"),
       mode: "proxy",
       record_exchange: true,
-      release_preview_choice: nil,
+      environment_choice: nil,
       replay_summary: nil,
       sending: false,
       response: nil,
@@ -861,9 +866,9 @@ defmodule AlterneraWeb.Components.ReplayModal do
   When `reauthorize?` is false, or there is no matching enabled profile, the
   base tuples are returned byte-identically — zero behavior change from the
   pre-025 replay path (FR-021). When true and a profile matches, a token is
-  fetched (`AuthTokenCache.ensure_token/4`, with a `nil` environment_id — replay
-  has no environment concept; `opts` `:trace_id` is the trace the fetch is
-  recorded in, the replay's) and written into the Authorization header
+  fetched (`AuthTokenCache.ensure_token/4`) for the environment the replay
+  runs in (`opts` `:environment_id`, nil for none; `opts` `:trace_id` is
+  the trace the fetch is recorded in, the replay's) and written into the Authorization header
   (`AuthTokenCache.authorize/5`, preserving any existing header's
   casing). A token-fetch failure surfaces its detail as an error — the replay
   is not sent (FR-024).
@@ -880,8 +885,10 @@ defmodule AlterneraWeb.Components.ReplayModal do
   def resolve_outgoing_headers(false, _profile, _tenant_id, headers, _opts), do: {:ok, headers}
   def resolve_outgoing_headers(_reauthorize, nil, _tenant_id, headers, _opts), do: {:ok, headers}
 
-  def resolve_outgoing_headers(true, %AuthProfile{} = profile, tenant_id, headers, opts),
-    do: AuthTokenCache.authorize(headers, tenant_id, profile, nil, opts)
+  def resolve_outgoing_headers(true, %AuthProfile{} = profile, tenant_id, headers, opts) do
+    {environment_id, opts} = Keyword.pop(opts, :environment_id)
+    AuthTokenCache.authorize(headers, tenant_id, profile, environment_id, opts)
+  end
 
   @impl true
   def handle_event(event, params, socket) do
@@ -958,7 +965,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
         record_exchange: reverse?(socket.assigns) or form_params["record_exchange"] == "true"
       )
       |> assign(reauthorize: form_params["reauthorize"] == "true")
-      |> assign_release_preview(target, form_params)
+      |> assign_environment(target, form_params)
 
     # An explicit flip of the re-authorize toggle is remembered for the rest
     # of this modal session so compute_auth_match never overrides it.
@@ -1411,33 +1418,124 @@ defmodule AlterneraWeb.Components.ReplayModal do
   defp replay_refusal_message(:unknown),
     do: TestWriteAccess.refusal_message(:unknown, "replay a request")
 
-  # Only a flip of the box itself counts: a disabled box posts nothing.
-  defp assign_release_preview(socket, ["release_preview"], form_params) do
-    assign(socket, release_preview_choice: form_params["release_preview"] == "true")
-  end
+  # The tenant's environments that run here, for the Environment select;
+  # without the licence the built-in Saved one alone. A remote
+  # one serves its requests on its own installation, so a send here
+  # cannot run in it: it is not offered, and `assign_environment/3`
+  # refuses it.
+  defp load_environments(socket) do
+    tenant_id = socket.assigns[:tenant_id]
 
-  defp assign_release_preview(socket, _target, _form_params), do: socket
+    environments =
+      if is_binary(tenant_id) do
+        licensed? = Licensing.feature_enabled?(:environments)
 
-  # Sent from a pipeline, a replay is there to try what was saved, so it
-  # starts as a preview; from the monitor it starts as what traffic gets.
-  defp release_preview?(assigns) do
-    Releases.control?(assigns[:tenant_id]) and assigns.mode == "proxy" and
-      case assigns.release_preview_choice do
-        nil -> assigns.pipeline != nil
-        choice -> choice
+        case Environment.by_tenant(tenant_id,
+               actor: socket.assigns[:current_user],
+               tenant: tenant_id
+             ) do
+          {:ok, environments} ->
+            for environment <- environments,
+                environment.location != :remote,
+                licensed? or environment.builtin,
+                do: Map.take(environment, [:id, :name, :source])
+
+          {:error, error} ->
+            Logger.error(
+              "Failed to read the environments of tenant #{tenant_id} for a replay: " <>
+                inspect(error)
+            )
+
+            []
+        end
+      else
+        []
       end
+
+    assign(socket, environments: environments)
   end
+
+  # Only one of the tenant's environments, as the select lists them: the
+  # id travels on the replay's internal token, which the door takes as
+  # given (`RequestEnvironment.put/2`).
+  defp assign_environment(socket, ["environment"], form_params) do
+    case form_params["environment"] do
+      id when id in [nil, ""] ->
+        assign(socket, environment_choice: {:chosen, nil})
+
+      id ->
+        if Enum.any?(socket.assigns.environments, &(&1.id == id)) do
+          assign(socket, environment_choice: {:chosen, id})
+        else
+          Logger.warning(
+            "[ReplayModal] Ignoring environment #{inspect(id)}: not one of tenant " <>
+              "#{socket.assigns[:tenant_id]}'s"
+          )
+
+          socket
+        end
+    end
+  end
+
+  defp assign_environment(socket, _target, _form_params), do: socket
+
+  # The environment a send through the forward door runs in: the one
+  # picked, else the one the exchange ran in. Through the reverse door the
+  # site decides, and without environments there is nothing to pick.
+  defp chosen_environment(%{environments: []}), do: nil
+
+  defp chosen_environment(assigns) do
+    if assigns.mode == "proxy" and not reverse?(assigns) do
+      case assigns.environment_choice do
+        {:chosen, id} -> id
+        nil -> recorded_environment(assigns)
+      end
+    end
+  end
+
+  defp recorded_environment(%{exchange_record: %{} = exchange, environments: environments}) do
+    id = Map.get(exchange, :environment_id)
+    if Enum.any?(environments, &(&1.id == id)), do: id
+  end
+
+  defp recorded_environment(_assigns), do: nil
+
+  defp environment_picker?(assigns),
+    do: assigns.environments != [] and assigns.mode == "proxy" and not reverse?(assigns)
+
+  # The environment the send runs in: through the forward door the one
+  # chosen; through the reverse door what the site resolves to (or the
+  # proxy user its key signs in as, `RequestEnvironment.resolve/2`), read
+  # from the exchange being replayed. A direct send runs no pipelines.
+  defp run_environment(%{mode: "proxy"} = assigns) do
+    if reverse?(assigns), do: site_environment(assigns), else: chosen_environment(assigns)
+  end
+
+  defp run_environment(_assigns), do: nil
+
+  defp site_environment(%{exchange_record: %{} = exchange}) do
+    RequestEnvironment.resolve(
+      Map.get(exchange, :proxy_user_id),
+      Map.get(exchange, :reverse_site_id)
+    )
+  end
+
+  defp site_environment(_assigns), do: nil
 
   defp runs_what(assigns) do
-    cond do
-      not Releases.control?(assigns[:tenant_id]) ->
-        "Runs saved revision #{assigns.pipeline.revision}."
+    revision = assigns.pipeline.revision
 
-      release_preview?(assigns) ->
-        "Runs #{Releases.preview_target(assigns.tenant_id)}."
+    case Enum.find(assigns.environments, &(&1.id == run_environment(assigns))) do
+      %{source: :saves, name: name} ->
+        "Runs saved revision #{revision}, as #{name} follows saves."
 
-      true ->
-        "Runs what is live, which may not be saved revision #{assigns.pipeline.revision}."
+      %{name: name} ->
+        "Runs what #{name} serves, which may not be saved revision #{revision}."
+
+      nil ->
+        if Releases.control?(assigns[:tenant_id]),
+          do: "Runs what is live, which may not be saved revision #{revision}.",
+          else: "Runs saved revision #{revision}."
     end
   end
 
@@ -1554,7 +1652,8 @@ defmodule AlterneraWeb.Components.ReplayModal do
       record_exchange: socket.assigns.record_exchange
     }
 
-    release_preview? = release_preview?(socket.assigns)
+    environment =
+      if environment_picker?(socket.assigns), do: {:chosen, chosen_environment(socket.assigns)}
 
     socket =
       socket
@@ -1586,7 +1685,8 @@ defmodule AlterneraWeb.Components.ReplayModal do
         with {:ok, profile} <- fresh_auth_profile(reauthorize, had_match?, tenant_id, request.url),
              {:ok, headers} <-
                resolve_outgoing_headers(reauthorize, profile, tenant_id, request.headers,
-                 trace_id: trace_id
+                 trace_id: trace_id,
+                 environment_id: run_environment(socket.assigns)
                ),
              {:ok, body} <- outgoing_wire_body(request.body, headers, body_decompressed) do
           ReplayExecutor.replay(
@@ -1594,13 +1694,16 @@ defmodule AlterneraWeb.Components.ReplayModal do
             |> Map.put(:headers, headers)
             |> Map.put(:body, body)
             |> Map.put(:trace_id, trace_id)
-            |> Map.put(:release_pass, if(release_preview?, do: Releases.replay_pass(tenant_id)))
+            |> put_environment(environment)
           )
         end
       end)
 
     socket
   end
+
+  defp put_environment(request, nil), do: request
+  defp put_environment(request, environment), do: Map.put(request, :environment, environment)
 
   # The modal sends the recorded value of a masked row, and a body with
   # masked content as recorded, without the viewer ever seeing them. That is
@@ -2608,22 +2711,24 @@ defmodule AlterneraWeb.Components.ReplayModal do
             </label>
 
             <label
-              :if={Releases.control?(@tenant_id)}
-              class={[
-                "flex items-center gap-2",
-                @mode == "direct" && "opacity-50 cursor-not-allowed"
-              ]}
+              :if={environment_picker?(assigns)}
+              class="flex items-center gap-2"
             >
-              <input
-                id={@dom_prefix <> "replay-release-preview"}
-                type="checkbox"
-                name="release_preview"
-                value="true"
-                checked={release_preview?(assigns)}
-                disabled={@mode == "direct"}
-                class="alternera-check"
-              />
-              <span class="text-gray-600 dark:text-gray-300">Send as release preview</span>
+              <span class="text-gray-600 dark:text-gray-300">Environment</span>
+              <select
+                id={@dom_prefix <> "replay-environment"}
+                name="environment"
+                class={[input_class(), "py-1.5"]}
+              >
+                <option value="" selected={chosen_environment(assigns) == nil}>None</option>
+                <option
+                  :for={environment <- @environments}
+                  value={environment.id}
+                  selected={chosen_environment(assigns) == environment.id}
+                >
+                  {environment.name}{if environment.source == :saves, do: " (follows saves)"}
+                </option>
+              </select>
             </label>
 
             <span :if={@mode == "direct"} class="text-xs text-gray-600 dark:text-gray-300">

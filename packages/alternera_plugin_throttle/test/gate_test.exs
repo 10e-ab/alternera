@@ -146,6 +146,21 @@ defmodule Alternera.Plugins.Throttle.GateTest do
 
       Server.release(pass, {:response, 200, []})
     end
+
+    test "each environment keeps a state of its own under the same name" do
+      guard = throttle(%{max_concurrent: 1, max_wait_ms: 50})
+      qa = Map.put(guard, :environment_id, "qa")
+      {:ok, pass} = Server.acquire(guard, 1_000)
+
+      # The default environment's turn is taken; QA's is not.
+      assert {:ok, qa_pass} = Server.acquire(qa, 1_000)
+
+      assert [%{environment_id: nil, state: %{out: 1}}, %{environment_id: "qa", state: %{out: 1}}] =
+               Enum.filter(Gate.list(@tenant), &(&1.name == guard.name))
+
+      Server.release(pass, {:response, 200, []})
+      Server.release(qa_pass, {:response, 200, []})
+    end
   end
 
   describe "Gate" do

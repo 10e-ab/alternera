@@ -32,6 +32,11 @@ config :alternera,
 config :alternera,
   assistant_executable: Path.expand("../test/support/fake_agent/fake_agent.sh", __DIR__)
 
+# No compile in the background after an environment's activation
+# (`Pipelines.EnvironmentCompiles`): it would outlive its test. Tests that
+# want one call `EnvironmentCompiles.compile/2`.
+config :alternera, environment_compiles: false
+
 # No suggested next message after a test's turns (an extra request or agent
 # run each); the tests of it open their server with `suggest?: true`.
 config :alternera, assistant_suggest_next: false
@@ -351,3 +356,7 @@ config :alternera_plugin_wasm_framework,
 config :alternera, :trigger_test_sources, %{
   "memory_queue" => Alternera.MemoryQueuePlugin
 }
+
+# Tests reach a bare repository on disk (`Pipelines.Git`); installations do
+# not: a local path or file:// would read the machine's own files.
+config :alternera, :git_allowed_protocols, ~w(ssh https file)

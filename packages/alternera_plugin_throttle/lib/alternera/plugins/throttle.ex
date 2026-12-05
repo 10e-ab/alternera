@@ -72,6 +72,7 @@ defmodule Alternera.Plugins.Throttle do
     guard = %{
       kind: :throttle,
       tenant_id: Map.get(context, :tenant_id),
+      environment_id: Map.get(context, :environment_id),
       name: opts.name || "#{Map.get(context, :pipeline_id)}/#{Map.get(context, :step)}",
       settings: opts.settings
     }

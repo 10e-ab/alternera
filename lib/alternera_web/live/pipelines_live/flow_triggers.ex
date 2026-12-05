@@ -4,8 +4,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowTriggers do
   Triggers section in its Pipeline panel (`FlowPipelinePanel`) and, in
   Parallel, the editor's Details column (`PipelineSideSections`).
 
-  Each is read as the signed-in user, with its last run from its state
-  (`Pipelines.TriggerState`), and drawn as a row that opens it in the
+  Each is read as the signed-in user, with its last run from its Live
+  state (`Pipelines.TriggerState`; the Triggers tab shows the other
+  environments'), and drawn as a row that opens it in the
   Workbench (`Workbench.TriggerItem`). The sheet's Add trigger opens a
   new trigger with this pipeline picked.
 

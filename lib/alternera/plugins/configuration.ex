@@ -19,7 +19,7 @@ defmodule Alternera.Plugins.Configuration do
         "redact_query_params" => ["sig"], "redact_request_body" => ["secret=\\w+"],
         "redact_response_body" => [], "error_detail" => "pipeline"}
 
-  read by `Configuration.Overrides`, which keeps the value ranges and the
+  read by `Pipelines.SettingOverrides`, which keeps the value ranges and the
   2025-10 legacy vocabulary. A value it cannot read is refused on a write
   rather than guessed at. A stored step is loaded leniently (`load/1`): an
   unreadable value or an unknown key is skipped, logged and recorded on the
@@ -41,10 +41,10 @@ defmodule Alternera.Plugins.Configuration do
     description:
       "Replaces the tenant's retry policy, read timeout, upstream protocol, spool threshold, large-body recording, recording, response decompression, pipeline call traceparent or error answer detail, adds to its redaction, or replaces a reverse site's Server-Timing, for the requests the pipeline matches, and sets other plugins' settings."
 
-  alias Alternera.Plugins.Configuration.Overrides
+  alias Alternera.Pipelines.SettingOverrides
   alias Alternera.Plugins.Configuration.PluginSettings
 
-  @keys Overrides.keys() ++ ["plugins"]
+  @keys SettingOverrides.keys() ++ ["plugins"]
 
   # Its overrides apply to the upstream call, decided before it starts.
   @impl true
@@ -55,7 +55,7 @@ defmodule Alternera.Plugins.Configuration do
     unknown = settings |> Map.keys() |> Enum.map(&to_string/1) |> Kernel.--(@keys)
     {plugins, refused} = PluginSettings.parse(plugins_of(settings))
 
-    case {unknown, Overrides.parse(settings), refused} do
+    case {unknown, SettingOverrides.parse(settings), refused} do
       {[_ | _], _, _} ->
         {:error, ["Unknown Configuration setting(s): #{Enum.join(unknown, ", ")}"]}
 
@@ -69,7 +69,7 @@ defmodule Alternera.Plugins.Configuration do
         {:error,
          [
            "Unreadable configuration value(s): " <>
-             Enum.map_join(invalid, ", ", &Overrides.describe_invalid/1)
+             Enum.map_join(invalid, ", ", &SettingOverrides.describe_invalid/1)
          ] ++ refused}
     end
   end
@@ -82,12 +82,15 @@ defmodule Alternera.Plugins.Configuration do
   @impl true
   def load(settings) when is_map(settings) do
     unknown = settings |> Map.keys() |> Enum.map(&to_string/1) |> Kernel.--(@keys)
-    {overrides, invalid} = Overrides.parse(settings)
+    {overrides, invalid} = SettingOverrides.parse(settings)
     {plugins, refused} = PluginSettings.parse(plugins_of(settings))
 
     skipped =
       Enum.map(unknown, &"Unknown Configuration setting: #{&1}") ++
-        Enum.map(invalid, &"Unreadable configuration value: #{Overrides.describe_invalid(&1)}") ++
+        Enum.map(
+          invalid,
+          &"Unreadable configuration value: #{SettingOverrides.describe_invalid(&1)}"
+        ) ++
         refused
 
     if overrides == %{} and plugins == %{} and skipped != [] do
@@ -117,11 +120,11 @@ defmodule Alternera.Plugins.Configuration do
   def editor, do: {:builtin, :configuration}
 
   # Every key is optional: an absent one, or one holding a "use the tenant
-  # setting" spelling (`Overrides.no_override/0`), leaves the tenant's value.
+  # setting" spelling (`SettingOverrides.no_override/0`), leaves the tenant's value.
   @impl true
   def settings_schema do
-    {min, max} = Overrides.timeout_bounds()
-    {spool_min, spool_max} = Overrides.spool_threshold_bounds()
+    {min, max} = SettingOverrides.timeout_bounds()
+    {spool_min, spool_max} = SettingOverrides.spool_threshold_bounds()
 
     [
       enum_field(
@@ -213,8 +216,8 @@ defmodule Alternera.Plugins.Configuration do
       key: key,
       type: :enum,
       required: false,
-      values: Overrides.values(key),
-      aliases: Overrides.aliases(key),
+      values: SettingOverrides.values(key),
+      aliases: SettingOverrides.aliases(key),
       description: description <> " " <> keeps_setting(owner)
     }
   end
@@ -236,17 +239,17 @@ defmodule Alternera.Plugins.Configuration do
   defp keeps_tenant_setting, do: keeps_setting("the tenant")
 
   defp keeps_setting(owner) do
-    spellings = for s <- Overrides.no_override(), s != "", do: "`#{s}`"
+    spellings = for s <- SettingOverrides.no_override(), s != "", do: "`#{s}`"
     "#{Enum.join(spellings, ", ")} or an empty value keep #{owner}'s setting."
   end
 
   @impl true
   def describe(settings) do
-    {overrides, _invalid} = Overrides.parse(settings)
+    {overrides, _invalid} = SettingOverrides.parse(settings)
     {plugins, _refused} = PluginSettings.parse(plugins_of(settings))
 
     own =
-      Enum.flat_map(Overrides.keys(), fn key ->
+      Enum.flat_map(SettingOverrides.keys(), fn key ->
         case Map.fetch(overrides, String.to_existing_atom(key)) do
           {:ok, value} -> ["#{key} #{describe_value(key, value)}"]
           :error -> []
@@ -282,7 +285,8 @@ defmodule Alternera.Plugins.Configuration do
     "#{length(value)} #{noun}#{if length(value) == 1, do: "", else: "s"}"
   end
 
-  defp describe_value(key, value), do: Overrides.stored(String.to_existing_atom(key), value)
+  defp describe_value(key, value),
+    do: SettingOverrides.stored(String.to_existing_atom(key), value)
 
   # It fails with no type of its own: what is wrong with its settings the
   # save refuses, and what it cannot do when it runs it skips.

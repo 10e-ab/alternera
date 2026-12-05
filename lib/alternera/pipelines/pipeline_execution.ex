@@ -19,8 +19,8 @@ defmodule Alternera.Pipelines.PipelineExecution do
   `reductions` is the steps' reductions in all; `success` is false and
   `error_message` set when a step failed. `step_time_us` is
   this pipeline's own steps' time; `response_time_us`, `status_code`,
-  `caller_key`, `caller_name` and `usage_plan_id` are the exchange's, copied
-  onto the row when it is written.
+  `caller_key`, `caller_name`, `usage_plan_id` and `environment_id` are the
+  exchange's, copied onto the row when it is written.
 
   The table is partitioned (list by tenant, range by UUIDv7 id) and has no
   foreign keys: rows are written by a raw `TrafficRepo` insert in
@@ -80,7 +80,8 @@ defmodule Alternera.Pipelines.PipelineExecution do
         :status_code,
         :caller_key,
         :caller_name,
-        :usage_plan_id
+        :usage_plan_id,
+        :environment_id
       ]
     end
 
@@ -302,6 +303,12 @@ defmodule Alternera.Pipelines.PipelineExecution do
     end
 
     attribute :usage_plan_id, :uuid do
+      public? true
+    end
+
+    # The environment the exchange ran in (`Proxy.RequestEnvironment`),
+    # copied like the caller. Nil when it ran in none.
+    attribute :environment_id, :uuid do
       public? true
     end
 

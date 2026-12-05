@@ -40,11 +40,15 @@ response. Add one to a pipeline from [**Pipelines**](app:/pipelines).
 
 ## What the step sends
 
-- **Method** (`method`) and **URL** (`url`): the URL's scheme, host and
-  port are fixed in the step; its path and query may hold templates
-  (`${var.lang}`, `${path}`, `${path.id}`) and
+- **Method** (`method`) and **URL** (`url`): its path and query may hold
+  templates (`${var.lang}`, `${path}`, `${path.id}`) and
   [tenant variables](pipelines.md#tenant-variables-and-secrets)
-  (`{{VERSION}}`, `{{secret.API_KEY}}`).
+  (`{{VERSION}}`, `{{secret.API_KEY}}`). The scheme, host and port take
+  no template and no secret, only a plain variable
+  (`https://{{API_HOST}}/v2`), so each
+  [environment](variables-and-auth-profiles.md#environments) can call its
+  own service. A value that is not a host, or a host and port, fails the
+  step with `invalid_request` and nothing is called.
 - **Headers** (`headers`): name and value rows; a value takes the same
   templates and variables. A name field suggests the common request
   headers and a value field the typical values of the header its row
@@ -166,10 +170,9 @@ caller, so an [Assert caller](plugin-assert_caller.md) step on the
 forward side tells the service who the call is for, with the proxy user
 as the one acting for it.
 
-Under [release control](pipelines.md#releases), the call runs what the
-exchange that made it runs: a release preview's call reaches the same
-saved pipelines or release, whatever proxy user it acts as; live
-traffic's call reaches what is live.
+Under [release control](pipelines.md#releases), the call runs in the
+environment of the exchange that made it, whatever proxy user it acts
+as: it reaches the same saved pipelines or release.
 
 A call's exchange links to the exchange whose pipeline made it, and back:
 in the [HTTP](app:/monitor?monitor_tab=http) tab the call shows **Called

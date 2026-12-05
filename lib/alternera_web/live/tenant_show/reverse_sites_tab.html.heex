@@ -105,6 +105,14 @@
           </.alternera_badge>
         </div>
       </:col>
+      <:col :let={site} label="Environment" class="w-36 flex-shrink-0">
+        <.environment_tag
+          id={"site-environment-#{site.id}"}
+          environment={EnvironmentTag.stored_label(@environment_names, site.environment_id)}
+          none="—"
+          class="text-sm truncate"
+        />
+      </:col>
       <:col :let={site} label="Upstream" class="w-56 flex-shrink-0">
         <div class="font-mono text-gray-700 dark:text-gray-300 truncate">
           {upstream_label(site)}
@@ -454,6 +462,19 @@
           step="1"
           placeholder="Tenant's"
           help={upstream_http2_connections_help()}
+        />
+
+        <%!-- Saved, and with the licence every environment
+             (`EnvironmentTag.stages/2`, `EnvironmentTag.change/1`). --%>
+        <.alternera_select
+          :if={@environments != []}
+          id="reverse-site-environment"
+          label="Environment"
+          name="site_form[environment_id]"
+          value={@site_form["environment_id"]}
+          options={EnvironmentTag.select_options(@environments, @site_form["environment_id"])}
+          prompt="None"
+          help="The environment this site's requests run in. A signed-in proxy user's own environment wins over it. Saved runs the pipelines as saved, before a release makes them live. None: what is live."
         />
 
         <div id="reverse-site-sign-in" class="space-y-3">

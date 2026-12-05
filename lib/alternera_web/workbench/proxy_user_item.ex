@@ -49,6 +49,7 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
   import AlterneraWeb.Components.SectionJump, only: [section_jump: 1]
 
   alias Alternera.Accounts.ProxyUser
+  alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.TenantShow.{CallerUsage, ProxyUserForm}
   alias AlterneraWeb.Workbench
   alias AlterneraWeb.Workbench.EditorActions
@@ -60,6 +61,7 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
     {"sign-in", "Sign-in"},
     {"access", "Access"},
     {"permissions", "Permissions"},
+    {"environment", "Environment"},
     {"overrides", "Overrides"},
     {"usage", "Usage"},
     {"delete", "Delete"}
@@ -76,8 +78,7 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
 
   @pin_types [
     {"mock", "Mock", :mock_version},
-    {"spy", "Spy", :spy_version},
-    {"pipeline", "Pipeline", :compiled_pipelines_version}
+    {"spy", "Spy", :spy_version}
   ]
 
   # ---- Keys ------------------------------------------------------------------
@@ -264,6 +265,7 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
       certificates: certificates,
       reverse_sites: ProxyUserForm.load_reverse_sites(tenant_id, current_user),
       usage_plans: ProxyUserForm.load_usage_plans(tenant_id, current_user),
+      environments: EnvironmentTag.stages(tenant_id, current_user),
       versions: ProxyUserForm.version_data(tenant_id),
       new_api_key: nil,
       api_key_form: %{"name" => "", "expires_on" => ""},
@@ -978,6 +980,12 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
           <.sign_in_section state={@state} methods={@methods} prefix={@dom_prefix} myself={@myself} />
           <.access_section state={@state} prefix={@dom_prefix} myself={@myself} />
           <.permissions_section state={@state} prefix={@dom_prefix} myself={@myself} />
+          <.environment_section
+            :if={@state.environments != []}
+            state={@state}
+            prefix={@dom_prefix}
+            myself={@myself}
+          />
           <.overrides_section
             :if={overrides?(@state)}
             state={@state}
@@ -1017,6 +1025,7 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
   # The sections the editor shows, for the list beside them.
   defp sections(state) do
     Enum.filter(@sections, fn
+      {"environment", _label} -> state.environments != []
       {"overrides", _label} -> overrides?(state)
       {id, _label} when id in ["usage", "delete"] -> state.user != nil
       _section -> true
@@ -1027,8 +1036,7 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
     versions = state.versions
 
     if state.licences.compiled_versions do
-      Enum.any?(versions.available_versions, fn {_type, list} -> list != [] end) or
-        versions.pipeline_available_versions != []
+      Enum.any?(versions.available_versions, fn {_type, list} -> list != [] end)
     else
       state.user != nil and ProxyUserForm.lapsed_version_pins(state.user, false) != []
     end
@@ -1866,6 +1874,58 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
     """
   end
 
+  # ---- Environment ----
+
+  attr :state, :map, required: true
+  attr :prefix, :string, required: true
+  attr :myself, :any, required: true
+
+  # Saved, and with the licence every environment (`EnvironmentTag.stages/2`);
+  # `EnvironmentTag.change/1` reads the select at the save.
+  defp environment_section(assigns) do
+    ~H"""
+    <section id={@prefix <> "environment"} class="py-5">
+      <h3 class="text-sm font-medium text-gray-900 dark:text-white">Environment</h3>
+      <p class="text-xs text-gray-500 dark:text-gray-300 mb-3">
+        The environment this user's requests run in, at the forward door and at every reverse
+        site. It wins over a reverse site's. Saved runs the pipelines as saved, before a
+        release makes them live. None: the site's, or what is live.
+      </p>
+      <form
+        id={@prefix <> "environment-form"}
+        phx-change="change"
+        phx-submit="save"
+        phx-target={@myself}
+        class="flex flex-wrap items-center gap-3"
+      >
+        <label
+          for={@prefix <> "environment-select"}
+          class="text-sm text-gray-600 dark:text-gray-300 w-32"
+        >
+          Environment
+        </label>
+        <select
+          id={@prefix <> "environment-select"}
+          name="user[environment_id]"
+          class="alternera-input-sm"
+        >
+          <option value="" selected={@state.form["environment_id"] in [nil, ""]}>None</option>
+          <option
+            :for={
+              {id, name} <-
+                EnvironmentTag.select_options(@state.environments, @state.form["environment_id"])
+            }
+            value={id}
+            selected={@state.form["environment_id"] == id}
+          >
+            {name}
+          </option>
+        </select>
+      </form>
+    </section>
+    """
+  end
+
   # ---- Overrides ----
 
   attr :state, :map, required: true
@@ -1951,11 +2011,7 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
     end
   end
 
-  defp available_versions(versions, "pipeline"), do: versions.pipeline_available_versions
   defp available_versions(versions, type), do: Map.get(versions.available_versions, type, [])
-
-  defp default_label(versions, "pipeline"),
-    do: "Tenant default" <> active_suffix(versions.pipeline_active_version)
 
   defp default_label(versions, type),
     do: "Tenant default" <> active_suffix(Map.get(versions.active_versions, type))

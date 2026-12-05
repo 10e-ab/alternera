@@ -49,7 +49,8 @@ defmodule Alternera.Accounts.Hooks do
               boolean()
 
   @doc """
-  Gives a tenant just committed what it starts with outside the Kernel: the
+  Gives a tenant just committed what it starts with outside the Kernel: its
+  built-in Saved environment (`Testing.Environment.ensure_saved/1`) and the
   default conventions (`Pipelines.Conventions.seed_defaults/1`).
   """
   @callback tenant_created(tenant_id :: String.t()) :: :ok

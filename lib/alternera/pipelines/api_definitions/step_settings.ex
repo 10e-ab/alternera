@@ -16,9 +16,10 @@ defmodule Alternera.Pipelines.ApiDefinitions.StepSettings do
       `draft` the revision the traffic reads (the stored one, or the
       active release's pin, `ApiDefinitions.pinned/1`). With none, the
       step follows the definition's versions (`ApiDefinitions.ApiVersions`):
-      the Draft for preview traffic and pipeline tests (or the versions a
-      ready release aimed at by the preview recorded, `:api_versions` in
-      the identity), the Live version for live traffic. A pipeline release
+      the Draft for traffic in an environment that follows saves and
+      pipeline tests, the versions a named environment's release recorded
+      when it went live there (`:api_versions` in the identity), the Live
+      version for live traffic. A pipeline release
       refuses `draft`, and no version where the definition has no Active
       version (`ApiDefinitions.DraftLinks`).
       Its registry schemas come from the same lookup the step's own schema
@@ -434,9 +435,10 @@ defmodule Alternera.Pipelines.ApiDefinitions.StepSettings do
   end
 
   # What a step reads (see `ApiDefinitions.ApiVersions`): its own version
-  # when it gives one (a range, or `draft`); else the version a preview
-  # aimed at a ready release recorded, the Draft for other preview traffic
-  # and pipeline tests, and the Live version for live traffic. A definition
+  # when it gives one (a range, or `draft`); else the version recorded
+  # when a named environment's release went live there, the Draft for
+  # traffic in an environment that follows saves and pipeline tests, and
+  # the Live version for live traffic. A definition
   # with no such version reads what it read before versions were recorded
   # (`:draft`: the stored row, or the active release's pin).
   defp read_what(definition, version, identity, source) do
@@ -457,12 +459,14 @@ defmodule Alternera.Pipelines.ApiDefinitions.StepSettings do
   end
 
   # The list's versions when its builder read them once for it
-  # (`:api_versions` in the identity, `Engine`), else read here.
-  defp followed(definition, identity, :live) do
+  # (`:api_versions` in the identity, `Engine`), else read here: those
+  # live traffic reads, or those an environment's release recorded.
+  defp followed(definition, identity, source) do
     versions =
-      case Map.fetch(identity, :api_versions) do
-        {:ok, versions} -> {:ok, versions}
-        :error -> ApiVersions.live(definition.tenant_id)
+      case {Map.fetch(identity, :api_versions), source} do
+        {{:ok, versions}, _source} -> {:ok, versions}
+        {:error, {:release, release}} -> {:ok, release.api_versions}
+        {:error, :live} -> ApiVersions.live(definition.tenant_id)
       end
 
     case versions do
@@ -613,8 +617,8 @@ defmodule Alternera.Pipelines.ApiDefinitions.StepSettings do
 
   defp revision(definition, :newest), do: {:ok, stored(definition)}
 
-  defp revision(definition, :live) do
-    case ApiDefinitions.pinned(definition.tenant_id) do
+  defp revision(definition, source) do
+    case pins(definition, source) do
       {:ok, nil} ->
         {:ok, stored(definition)}
 
@@ -629,6 +633,9 @@ defmodule Alternera.Pipelines.ApiDefinitions.StepSettings do
         {:error, "the active release could not be read"}
     end
   end
+
+  defp pins(_definition, {:release, release}), do: {:ok, release.pinned_definitions}
+  defp pins(definition, :live), do: ApiDefinitions.pinned(definition.tenant_id)
 
   defp stored(definition),
     do: %{

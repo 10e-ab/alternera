@@ -146,8 +146,7 @@ defmodule Alternera.Pipelines.CallTargets do
   `pipeline` (or each of `pipelines`) carrying the callees its run finds
   (`find/3`) under `:callees`, so that the phase checks, which get no
   request, find the same ones (`Runner.needs_phase?/2` and its siblings): a
-  release preview's candidates, a pipeline test run's pipelines, a
-  preview's drafts. Nothing to carry leaves it as it is.
+  pipeline test run's pipelines, a preview's drafts. Nothing to carry leaves it as it is.
   """
   @spec with_callees(map() | [map()], map()) :: map() | [map()]
   def with_callees(pipelines, callees) when is_list(pipelines),
@@ -161,8 +160,8 @@ defmodule Alternera.Pipelines.CallTargets do
 
   @doc """
   `pipelines` prepared as a run's own callees (`:pipeline_call_targets`),
-  each under its id and its name: a release preview's candidates, which
-  arrive prepared.
+  each under its id and its name: the set an environment serves
+  (`Engine`), which arrives prepared.
   """
   @spec by_id_and_name([map()], String.t()) :: %{String.t() => map()}
   def by_id_and_name(pipelines, tenant_id) do
@@ -174,6 +173,22 @@ defmodule Alternera.Pipelines.CallTargets do
       |> Map.put(to_string(pipeline_id(pipeline)), prepared)
       |> then(&if(name, do: Map.put(&1, name, prepared), else: &1))
     end)
+  end
+
+  @doc """
+  The pipeline of id `pipeline_id` among `pipelines`, as
+  `by_id_and_name/2` holds it, or nil: one lookup that prepares that
+  pipeline alone, for a caller that wants a single one each time (a
+  trigger's run in an environment, `Triggers.Run`).
+  """
+  @spec by_id([map()], String.t(), String.t()) :: map() | nil
+  def by_id(pipelines, tenant_id, pipeline_id) do
+    wanted = to_string(pipeline_id)
+
+    case Enum.find(pipelines, &(to_string(pipeline_id(&1)) == wanted)) do
+      nil -> nil
+      pipeline -> prepare(Map.put_new(pipeline, :tenant_id, tenant_id))
+    end
   end
 
   @doc """

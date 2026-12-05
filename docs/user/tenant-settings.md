@@ -58,7 +58,8 @@ and proxy users keep their own enabled state, so Enable restores their
 access as it was. Delete asks for confirmation and refuses while the
 tenant is still enabled or still holds members, environments, variables,
 tests, pipelines, saved searches, auth profiles, API keys, certificates
-or reverse sites; proxy users and all recorded traffic go with it. With
+or reverse sites; proxy users, the built-in Saved environment and all
+recorded traffic go with it. With
 the `multi_tenant` feature **← Back to Tenants** returns to the admin
 page's [Tenants](app:/admin?admin_tab=tenants) tab, and while you are
 here the navbar's **Admin** link comes back to this tenant.
@@ -88,6 +89,8 @@ phone they are a drop-down above the content. Each has a
 | Testing | [Auto-mock and staleness](app:/tenants/{tenant}?tenants_tab=automock) | `automock` | always |
 | Testing | [Variables](app:/tenants/{tenant}?tenants_tab=variables) | `variables` | always |
 | Testing | [Authorization](app:/tenants/{tenant}?tenants_tab=authorization) | `authorization` | always |
+| Releases | [Environments](app:/tenants/{tenant}?tenants_tab=environments) | `environments` | `environments` |
+| Releases | [Git repository](app:/tenants/{tenant}?tenants_tab=git_repository) | `git_repository` | `environments` |
 | Operations | [Storage](app:/tenants/{tenant}?tenants_tab=storage) | `storage` | always |
 | Operations | [Performance](app:/tenants/{tenant}?tenants_tab=performance) | `performance` | always |
 | Operations | [Notifications](app:/tenants/{tenant}?tenants_tab=notifications) | `notifications` | always |
@@ -745,7 +748,7 @@ card on the **Performance** page caps the tenant's
 
 | Field | Range | Default | What it bounds |
 |-------|-------|---------|----------------|
-| **Trigger runs in flight** | 0 to 1,000 | 20 | The sum of the parallel runs (the loops, for a continuous trigger) over the tenant's triggers that are on. |
+| **Trigger runs in flight** | 0 to 1,000 | 20 | The sum of the parallel runs (the loops, for a continuous trigger) over the tenant's triggers that are on, counted once for each place a trigger runs in. |
 
 The cap is checked when a trigger is saved or switched on: a save or a
 switch that would take the sum past it is refused with a message saying

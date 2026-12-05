@@ -302,6 +302,21 @@ defmodule Alternera.Testing.Variable do
         :ok
       end
     end
+
+    # An environment's variables are the `environments` feature: without it
+    # one is neither created nor changed (nor read at run time, see
+    # `VariableSubstitutor`). Deleting one stays possible, as for the
+    # environment itself.
+    validate fn changeset, _context ->
+      is_global = Ash.Changeset.get_attribute(changeset, :is_global)
+
+      if is_global != true and not Alternera.Licensing.feature_enabled?(:environments) do
+        {:error,
+         field: :environment_id, message: "environment variables need the environments licence"}
+      else
+        :ok
+      end
+    end
   end
 
   multitenancy do

@@ -3769,11 +3769,16 @@ or https URL whose host one of the definition's hosts matches by
 `Matcher.host_pattern_matches?/2`, text headers and body), then sends it
 under `start_async({:api_docs_try, ref}, …)` with `ReplayExecutor.replay/1`
 in `:proxy` mode, recorded, by
-the door `ReplayRequest.direction/2` names for the host. Under release
-control it carries `Releases.replay_pass/1` as its `release_pass`, as a
-Replay sent from a pipeline does, unless the panel's **Send as release
-preview** box (`docs_release_preview`, on by default) is off;
-`ApiDocsTry.runs_what/2` words what runs on the line above the docs. The answer is
+the door `ReplayRequest.direction/2` names for the host. It runs, as a
+Replay sent from a pipeline does, in the environment of the panel's
+**Run in** select (`docs_environment`), passed as the replay's
+`environment: {:chosen, id}`: Live or one of the tenant's environments
+that run here (`ApiDocsTry.environments/2`, the built-in Saved one
+alone without the `environments` licence). The panel starts on the
+first that follows saves (`ApiDocsTry.default_environment/1`), which is
+Saved for every tenant since it always comes first, else
+Live, and `ApiDocsTry.runs_what/3` words what runs on the line above the
+docs. The answer is
 an `api_docs_try_result` push event, matched by `ref`, with the status,
 the headers and the body (base64 when not UTF-8), or the reason for a
 refusal or a failed send; the bundle builds a `Response` of it. The hook

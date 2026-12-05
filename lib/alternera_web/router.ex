@@ -364,10 +364,11 @@ defmodule AlterneraWeb.Router do
         :list_pipeline_releases,
         :create_pipeline_release,
         :activate_pipeline_release,
+        :promote_pipeline_release,
+        :roll_back_pipeline_release,
+        :list_environments,
         :discard_pipeline_release,
         :export_pipeline_release,
-        :new_release_preview_token,
-        :revoke_release_preview_token,
         :set_pipeline_release_control,
         # Pipeline tests tools
         :list_pipeline_tests,

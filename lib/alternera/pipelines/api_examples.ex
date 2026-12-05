@@ -5,7 +5,7 @@ defmodule Alternera.Pipelines.ApiExamples do
   out with, for the traffic or the release it is written for.
 
     * `stored/2`: the definition's examples as they are stored now:
-      Download, preview traffic, pipeline tests, and live traffic without
+      Download, traffic in an environment that follows saves, pipeline tests, and live traffic without
       release control;
     * `live/2`: with release control on, the revisions the active pipeline
       release pinned (`PipelineRelease.pinned_examples`, every example of
@@ -114,8 +114,15 @@ defmodule Alternera.Pipelines.ApiExamples do
   `:live`, as `SchemaRegistry.lookup/2` takes it): see the moduledoc.
   `{:ok, [example]}` or `:error` (logged).
   """
-  @spec for_traffic(String.t(), String.t(), :newest | :live) :: {:ok, [example()]} | :error
+  @spec for_traffic(String.t(), String.t(), :newest | :live | {:release, map()}) ::
+          {:ok, [example()]} | :error
   def for_traffic(tenant_id, definition_id, :newest), do: stored(tenant_id, definition_id)
+
+  def for_traffic(tenant_id, definition_id, {:release, %{pinned_examples: nil}}),
+    do: stored(tenant_id, definition_id)
+
+  def for_traffic(tenant_id, definition_id, {:release, %{pinned_examples: pins}}),
+    do: pinned_examples(tenant_id, definition_id, pins)
 
   def for_traffic(tenant_id, definition_id, :live) do
     case pinned(tenant_id) do

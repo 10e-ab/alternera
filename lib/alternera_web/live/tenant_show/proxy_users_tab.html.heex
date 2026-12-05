@@ -154,7 +154,7 @@
           <%!-- Version selectors (only show when compiled versions exist). Each is
                a form, not a bare select: LiveView's client refuses a phx-change
                from an input outside a form, and reads phx-value-* off the form. --%>
-          <%= if not @workbench? and has_any_versions?(@compiled_versions_licensed?, @available_versions, @pipeline_available_versions) do %>
+          <%= if not @workbench? and has_any_versions?(@compiled_versions_licensed?, @available_versions) do %>
             <div class="flex flex-wrap items-center gap-3 gap-y-1.5 mt-1.5 ml-1">
               <%= if Map.get(@available_versions, "mock", []) != [] do %>
                 <form
@@ -224,43 +224,6 @@
                     </option>
                     <%= for v <- version_options(Map.get(@available_versions, "spy", []), user.spy_version) do %>
                       <option value={v} selected={user.spy_version == v}>
-                        v{v}
-                      </option>
-                    <% end %>
-                  </select>
-                </form>
-              <% end %>
-              <%= if @pipeline_available_versions != [] do %>
-                <form
-                  id={"proxy-user-version-pipeline-#{user.id}"}
-                  phx-change="update_user_version"
-                  phx-target={@myself}
-                  class="flex items-center gap-1"
-                >
-                  <input type="hidden" name="user-id" value={user.id} />
-                  <input type="hidden" name="type" value="pipeline" />
-                  <label
-                    for={"proxy-user-version-pipeline-#{user.id}-select"}
-                    class="text-xs text-gray-500 dark:text-gray-300"
-                  >
-                    Pipeline:
-                  </label>
-                  <select
-                    id={"proxy-user-version-pipeline-#{user.id}-select"}
-                    name="version"
-                    class="alternera-input-xs"
-                  >
-                    <option value="" selected={user.compiled_pipelines_version == nil}>
-                      Tenant Default {if(@pipeline_active_version,
-                        do: " (v#{@pipeline_active_version})",
-                        else: ""
-                      )}
-                    </option>
-                    <option value="0" selected={user.compiled_pipelines_version == 0}>
-                      Interpreted
-                    </option>
-                    <%= for v <- version_options(@pipeline_available_versions, user.compiled_pipelines_version) do %>
-                      <option value={v} selected={user.compiled_pipelines_version == v}>
                         v{v}
                       </option>
                     <% end %>
@@ -454,6 +417,15 @@
             </p>
           <% end %>
         </div>
+      </:col>
+
+      <:col :let={user} label="Environment" class="w-40">
+        <.environment_tag
+          id={"proxy-user-environment-#{user.id}"}
+          environment={user.environment_label}
+          none="—"
+          class="text-sm"
+        />
       </:col>
 
       <:col :let={user} label="Usage" class="w-48">
@@ -666,6 +638,14 @@
             id_prefix="create_proxy_user"
             usage_plans={@usage_plans}
           />
+
+          <.environment_field
+            :if={@environments != []}
+            form={@create_proxy_user_form}
+            name="create_proxy_user_form"
+            id_prefix="create_proxy_user"
+            environments={@environments}
+          />
         </div>
       </form>
     </:body>
@@ -794,6 +774,14 @@
               name="edit_proxy_user_form"
               id_prefix="edit_proxy_user"
               usage_plans={@usage_plans}
+            />
+
+            <.environment_field
+              :if={@environments != []}
+              form={@edit_proxy_user_form}
+              name="edit_proxy_user_form"
+              id_prefix="edit_proxy_user"
+              environments={@environments}
             />
           </div>
         </form>

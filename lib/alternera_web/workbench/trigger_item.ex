@@ -75,6 +75,7 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
   alias Alternera.Pipelines.Triggers.Timing
   alias Alternera.Pipelines.Triggers.Validate
   alias Alternera.Settings
+  alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.PipelinesLive.Plugins.ConfigurationEditor.PluginSettingsGroup
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraWeb.Settings.Shared.TimezoneHelpers
@@ -133,6 +134,8 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
     "timeout_s" => "60",
     "inputs" => %{},
     "record_runs" => "true",
+    "runs_in_live" => "true",
+    "environment_ids" => [],
     "idle_delay_ms" => "0",
     "backoff_base_ms" => "1000",
     "backoff_max_ms" => "300000",
@@ -404,6 +407,11 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
       errors: %{},
       error: nil,
       close_warning: false,
+      # A remote environment runs its triggers on its own installation.
+      environments:
+        tenant_id
+        |> EnvironmentTag.load_if_licensed(current_user)
+        |> EnvironmentTag.placeable(List.wrap(trigger && trigger.environment_ids)),
       sources: Source.available(),
       source_view: nil,
       for_pipeline: for_pipeline,
@@ -525,6 +533,9 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
       "timeout_s" => seconds_text(trigger.timeout_ms, @defaults["timeout_s"]),
       "inputs" => Map.new(trigger.inputs || %{}, fn {k, v} -> {to_string(k), to_string(v)} end),
       "record_runs" => to_string(trigger.record_runs),
+      "runs_in_live" => to_string(trigger.runs_in_live),
+      "environment_ids" =>
+        trigger.environment_ids |> List.wrap() |> Enum.map(&to_string/1) |> Enum.sort(),
       "idle_delay_ms" => to_string(trigger.idle_delay_ms),
       "backoff_base_ms" => to_string(trigger.backoff_base_ms),
       "backoff_max_ms" => to_string(trigger.backoff_max_ms),
@@ -776,6 +787,13 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
 
       # A choice takes only a value it offers (`set_choice` is how one is
       # picked; a posted one is held to the same list).
+      # The environments it runs in: checkboxes after a blank hidden one,
+      # so clearing every box still posts the list.
+      {"environment_ids", posted}, acc when is_list(posted) ->
+        # Sorted as `form_for/3` keeps them, so the order the boxes post
+        # in is no change.
+        Map.put(acc, "environment_ids", posted |> Enum.reject(&(&1 == "")) |> Enum.sort())
+
       {name, value}, acc when is_map_key(@choices, name) and is_binary(value) ->
         if Map.has_key?(@choices[name], value), do: Map.put(acc, name, value), else: acc
 
@@ -931,6 +949,7 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
          record_runs: form["record_runs"] == "true",
          inputs: inputs
        })
+       |> Map.merge(places_attrs(state))
        |> Map.merge(source_attrs(state, mode))
        # Always sent, so a blanked field (or another mode) clears it.
        |> Map.put(:batch_size, Map.get(parsed, :batch_size))
@@ -939,6 +958,20 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
       {:error, errors}
     end
   end
+
+  # Where it runs, sent only while the environments licence shows the
+  # field, so a save without it keeps the trigger's own places.
+  defp places_attrs(%{environments: [_ | _]} = state) do
+    known = MapSet.new(state.environments, &to_string(&1.id))
+
+    %{
+      runs_in_live: state.form["runs_in_live"] == "true",
+      environment_ids:
+        Enum.filter(state.form["environment_ids"] || [], &MapSet.member?(known, &1))
+    }
+  end
+
+  defp places_attrs(_state), do: %{}
 
   # The mode a save sends: a source trigger's one; a schedule's from the
   # form, interval when it names no schedule mode.
@@ -1390,6 +1423,59 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
                 Record runs
               </.enabled_switch>
             </div>
+            <fieldset
+              :if={@state.environments != []}
+              id={@dom_prefix <> "runs-in"}
+              class="space-y-1"
+            >
+              <legend class="block text-sm font-medium text-gray-700 dark:text-gray-200 mb-1">
+                Runs in
+              </legend>
+              <input type="hidden" name="trigger_form[runs_in_live]" value="false" />
+              <input type="hidden" name="trigger_form[environment_ids][]" value="" />
+              <div class="flex flex-wrap gap-x-5 gap-y-1">
+                <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                  <input
+                    type="checkbox"
+                    id={@dom_prefix <> "runs-in-live"}
+                    name="trigger_form[runs_in_live]"
+                    value="true"
+                    checked={@form["runs_in_live"] == "true"}
+                    class="alternera-check"
+                  />
+                  <span class="font-medium">Live</span>
+                </label>
+                <label
+                  :for={environment <- @state.environments}
+                  class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300"
+                >
+                  <input
+                    type="checkbox"
+                    id={@dom_prefix <> "runs-in-" <> to_string(environment.id)}
+                    name="trigger_form[environment_ids][]"
+                    value={environment.id}
+                    checked={to_string(environment.id) in List.wrap(@form["environment_ids"])}
+                    class="alternera-check"
+                  />
+                  <span class="font-medium">{environment.name}</span>
+                  <span
+                    :if={environment.location == :remote}
+                    class="text-xs text-gray-500 dark:text-gray-300"
+                  >
+                    (on another installation)
+                  </span>
+                </label>
+              </div>
+              <p class="text-xs text-gray-500 dark:text-gray-300">
+                Each place runs the trigger on its own, with its own counters, failures and limits, and calls the pipeline that place serves.
+              </p>
+              <p
+                :if={first_error(@errors, "environment_ids")}
+                class="text-sm text-red-600 dark:text-red-400"
+              >
+                {first_error(@errors, "environment_ids")}
+              </p>
+            </fieldset>
           </section>
 
           <section id={@dom_prefix <> "inputs"} class="py-5 space-y-3">

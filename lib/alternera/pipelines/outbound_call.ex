@@ -16,6 +16,7 @@ defmodule Alternera.Pipelines.OutboundCall do
   require Logger
 
   alias Alternera.Pipelines.SecretParts
+  alias Alternera.Pipelines.TenantVars
   alias Alternera.Plugin.CallAdapter
   alias Alternera.Proxy.CallerAssertion
   alias Alternera.Proxy.ForwardCall
@@ -28,8 +29,8 @@ defmodule Alternera.Pipelines.OutboundCall do
   the trace the call joins, the secret token its stamped references resolve
   with, the auth-profile token fetch the exchange is (so a call does not wait
   on its own token), the signed-in caller the call is made for, and the
-  call's depth, and whether the exchange is a release preview, whose calls
-  are previews too.
+  call's depth, and the environment the exchange runs in, which its calls
+  run in too.
   """
   @spec context_fields(map()) :: map()
   def context_fields(context) do
@@ -46,10 +47,11 @@ defmodule Alternera.Pipelines.OutboundCall do
       secret_token: request_string(request, :secret_token),
       token_fetch: token_fetch(request),
       on_behalf_of: CallerAssertion.on_behalf_of(Map.get(request, :auth_info)),
-      depth: Map.get(context, :call_depth, 0) + 1,
-      # A preview request's call is a preview too: it reaches the stored
-      # pipelines, as the request's Call steps do, not the released ones.
-      release_candidate: Map.get(context, :release_candidate?) == true
+      # The call runs in the exchange's environment, whichever proxy user it
+      # is made as (`Proxy.RequestEnvironment.put/2`); a message source's
+      # context, which has no exchange, names its trigger's own.
+      environment_id: TenantVars.environment(request) || Map.get(context, :environment_id),
+      depth: Map.get(context, :call_depth, 0) + 1
     }
     |> with_record_exchange(request, context)
   end
@@ -166,7 +168,12 @@ defmodule Alternera.Pipelines.OutboundCall do
   # never left says so (`sent: false`), with the refusal's status and pause.
   defp guarded(call, guards, context, cap) do
     started = System.monotonic_time(:microsecond)
-    guard_context = %{tenant_id: Map.get(context, :tenant_id), time_left_ms: call.timeout_ms}
+    # A gate keeps its state per environment (`environment_id`).
+    guard_context = %{
+      tenant_id: Map.get(context, :tenant_id),
+      environment_id: Map.get(context, :environment_id),
+      time_left_ms: call.timeout_ms
+    }
 
     case CallAdapter.enter_all(guards, guard_context) do
       {:ok, passes} ->

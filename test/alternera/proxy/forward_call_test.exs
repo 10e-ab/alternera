@@ -913,24 +913,6 @@ defmodule Alternera.Proxy.ForwardCallTest do
     assert parity_fields(port_row) == parity_fields(call_row)
   end
 
-  test "a release preview's call is a preview: it reaches the unreleased pipeline", ctx do
-    actor = create_user(%{current_tenant_id: ctx.tenant.id})
-    {:ok, _tenant} = Pipelines.Releases.turn_on(ctx.tenant, actor)
-
-    # Saved after release control went on: stored, not released.
-    credentials_pipeline(ctx, [
-      %{"plugin" => "respond", "settings" => %{"status" => 201, "body" => "candidate"}}
-    ])
-
-    assert {{:ok, %{status: 200}}, _} = via_call(ctx, "/call-live")
-    assert_received {:upstream_request, _}
-
-    assert {{:ok, %{status: 201, body: "candidate"}}, _} =
-             via_call(ctx, "/call-preview", %{release_candidate: true})
-
-    refute_received {:upstream_request, _}
-  end
-
   test "a non-success status is a response, not an error: the step decides", ctx do
     assert {{:ok, %{status: 503, body: "nay"}}, _} = via_call(ctx, "/status/503")
   end

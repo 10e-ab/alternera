@@ -76,7 +76,9 @@ defmodule Alternera.Resources.TenantCleanupTest do
     seed!(gone)
     seed!(kept)
 
-    # As if the cleanup had failed: the tenant row goes without its destroy.
+    # As if the cleanup had failed: the tenant row goes without its destroy
+    # (its built-in Saved environment first, which the destroy purges).
+    Repo.query!("DELETE FROM environments WHERE tenant_id = $1", [Ecto.UUID.dump!(gone.id)])
     Repo.query!("DELETE FROM tenants WHERE id = $1", [Ecto.UUID.dump!(gone.id)])
 
     raise_module_level(TenantSweeper, :warning)

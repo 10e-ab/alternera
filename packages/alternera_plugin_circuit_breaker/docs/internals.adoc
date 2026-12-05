@@ -3,7 +3,7 @@
 
 `packages/alternera_plugin_circuit_breaker` holds the gate that the
 Circuit breaker containers and steps share (`Plugins.CircuitBreaker.Gate`,
-with one `Plugins.CircuitBreaker.Server` process per tenant and name), the
+with one `Plugins.CircuitBreaker.Server` process per tenant, environment and name), the
 step plugin (`Plugins.CircuitBreaker`) and its editor
 (`Plugins.CircuitBreaker.Editor`). It depends on the SDK and the editor
 contract alone, and not on the Throttle's package
@@ -33,13 +33,18 @@ refuses. It sees only breakers: a call's containers are entered by
 their ranks (`exchange_opener/0`, `CallAdapter.enter_all/2`), every
 breaker before any throttle, so an open circuit spends no throttle turn
 (xref:index.adoc#guard-containers[the containers]). The state of each
-breaker is one `CircuitBreaker.Server` process per tenant and name,
-registered in `Plugins.CircuitBreaker.Registry` under `{tenant_id, name}`
+breaker is one `CircuitBreaker.Server` process per tenant, environment and name,
+registered in `Plugins.CircuitBreaker.Registry` under
+`{tenant_id, environment_id, name}`
 and started on first use under `Plugins.CircuitBreaker.Supervisor`
 (`restart: :temporary`); the settings travel with each call and the
 latest call's are in force. A call that finds the process gone between
 the lookup and the call (it stopped idle) starts it again once.
-`Gate.list/1` reads every breaker state of a tenant on this node.
+`Gate.list/1` reads every breaker state of a tenant on this node, one per environment a name is used in.
+The environment is the context's `environment_id`, which the runner sets
+to the exchange's (nil for the default one) and `OutboundCall` passes on
+to a container's call, so each environment has its own turns and its own
+circuit under one name.
 
 The breaker is `:closed`, `:open` or `:half_open`. A closed pass is not
 kept: its report says it is one, so a caller that never reports leaves

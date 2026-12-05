@@ -30,6 +30,7 @@ defmodule Alternera.Pipelines.Triggers.Lease do
 
   require Logger
 
+  alias Alternera.Pipelines.Triggers.Unit
   alias Alternera.Repo
 
   @ttl_ms 15_000
@@ -66,58 +67,23 @@ defmodule Alternera.Pipelines.Triggers.Lease do
   def renew_every_ms, do: @renew_every_ms
 
   @doc """
-  Takes or renews the lease of `trigger_id` (of `tenant_id`) for this
+  Takes or renews the lease of `unit` (`Triggers.Unit`, of `tenant_id`) for this
   instance (`holder/0`; a test names another). `{:ok, :renewed | :free |
   :expired}`, or `:held` when another holds a valid one, or `:error` when
   the database could not be asked.
   """
-  @spec acquire(String.t(), String.t(), String.t() | atom()) ::
+  @spec acquire(Unit.t(), String.t(), String.t() | atom()) ::
           {:ok, :renewed | :free | :expired} | :held | :error
-  def acquire(trigger_id, tenant_id, holder \\ holder()) do
+  def acquire(unit, tenant_id, holder \\ holder()) do
     me = to_string(holder)
-    id = Ecto.UUID.dump!(trigger_id)
+    [id, environment] = Unit.params(unit)
     tenant = Ecto.UUID.dump!(tenant_id)
 
     Repo.transaction(fn ->
-      Repo.query!(
-        """
-        INSERT INTO pipeline_trigger_states (trigger_id, tenant_id, last_runs, updated_at)
-        VALUES ($1, $2, '{}', now())
-        ON CONFLICT (trigger_id) DO NOTHING
-        """,
-        [id, tenant]
-      )
-
-      %{rows: [[holder, valid?]]} =
-        Repo.query!(
-          """
-          SELECT lease_node, lease_expires_at IS NOT NULL AND lease_expires_at > now()
-          FROM pipeline_trigger_states WHERE trigger_id = $1 FOR UPDATE
-          """,
-          [id]
-        )
-
-      how =
-        cond do
-          holder == me -> :renewed
-          holder == nil -> :free
-          valid? -> :held
-          true -> :expired
-        end
-
-      if how != :held do
-        Repo.query!(
-          """
-          UPDATE pipeline_trigger_states
-          SET lease_node = $2, lease_expires_at = now() + ($3 * interval '1 millisecond'),
-              updated_at = now()
-          WHERE trigger_id = $1
-          """,
-          [id, me, @ttl_ms]
-        )
-      end
-
-      how
+      # An environment deleted meanwhile gets no state row back
+      # (`Unit.place_held?/1`): held, so the runner there runs nothing
+      # until the coordinator stops it.
+      if Unit.place_held?(unit), do: take(id, environment, tenant, me), else: :held
     end)
     |> case do
       {:ok, :held} ->
@@ -128,7 +94,7 @@ defmodule Alternera.Pipelines.Triggers.Lease do
 
       {:error, error} ->
         Logger.error(
-          "[Triggers.Lease] Could not take trigger #{trigger_id}'s lease: #{inspect(error)}"
+          "[Triggers.Lease] Could not take trigger #{Unit.label(unit)}'s lease: #{inspect(error)}"
         )
 
         :error
@@ -136,29 +102,73 @@ defmodule Alternera.Pipelines.Triggers.Lease do
   rescue
     error ->
       Logger.error(
-        "[Triggers.Lease] Could not take trigger #{trigger_id}'s lease: #{inspect(error)}"
+        "[Triggers.Lease] Could not take trigger #{Unit.label(unit)}'s lease: #{inspect(error)}"
       )
 
       :error
   end
 
-  @doc "Gives up this instance's lease of `trigger_id`, if it holds it."
-  @spec release(String.t(), String.t() | atom()) :: :ok
-  def release(trigger_id, holder \\ holder()) do
+  defp take(id, environment, tenant, me) do
+    Repo.query!(
+      """
+      INSERT INTO pipeline_trigger_states
+        (trigger_id, environment_id, tenant_id, last_runs, updated_at)
+      VALUES ($1, $2, $3, '{}', now())
+      ON CONFLICT (trigger_id, environment_id) DO NOTHING
+      """,
+      [id, environment, tenant]
+    )
+
+    %{rows: [[holder, valid?]]} =
+      Repo.query!(
+        """
+        SELECT lease_node, lease_expires_at IS NOT NULL AND lease_expires_at > now()
+        FROM pipeline_trigger_states WHERE trigger_id = $1 AND environment_id = $2
+        FOR UPDATE
+        """,
+        [id, environment]
+      )
+
+    how =
+      cond do
+        holder == me -> :renewed
+        holder == nil -> :free
+        valid? -> :held
+        true -> :expired
+      end
+
+    if how != :held do
+      Repo.query!(
+        """
+        UPDATE pipeline_trigger_states
+        SET lease_node = $3, lease_expires_at = now() + ($4 * interval '1 millisecond'),
+            updated_at = now()
+        WHERE trigger_id = $1 AND environment_id = $2
+        """,
+        [id, environment, me, @ttl_ms]
+      )
+    end
+
+    how
+  end
+
+  @doc "Gives up this instance's lease of `unit`, if it holds it."
+  @spec release(Unit.t(), String.t() | atom()) :: :ok
+  def release(unit, holder \\ holder()) do
     Repo.query!(
       """
       UPDATE pipeline_trigger_states
       SET lease_node = NULL, lease_expires_at = NULL, updated_at = now()
-      WHERE trigger_id = $1 AND lease_node = $2
+      WHERE trigger_id = $1 AND environment_id = $2 AND lease_node = $3
       """,
-      [Ecto.UUID.dump!(trigger_id), to_string(holder)]
+      Unit.params(unit) ++ [to_string(holder)]
     )
 
     :ok
   rescue
     error ->
       Logger.error(
-        "[Triggers.Lease] Could not release trigger #{trigger_id}'s lease: #{inspect(error)}"
+        "[Triggers.Lease] Could not release trigger #{Unit.label(unit)}'s lease: #{inspect(error)}"
       )
 
       :ok

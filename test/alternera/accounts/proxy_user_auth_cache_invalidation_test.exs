@@ -34,23 +34,23 @@ defmodule Alternera.Accounts.ProxyUserAuthCacheInvalidationTest do
 
   # The exact shape Authenticator writes for a basic-auth hit —
   # {proxy_user_id, tenant_id, display_name, mock_version, spy_version,
-  # compiled_pipelines_version, auth_methods, auth_match}. Seeding a shorter tuple would
+  # auth_methods, auth_match}. Seeding a shorter tuple would
   # still be cleared by the match spec, so these tests would pass even if
-  # the 8-tuple clause were dropped from invalidate_proxy_user_cache/1 —
+  # the 7-tuple clause were dropped from invalidate_proxy_user_cache/1 —
   # the very regression that would silently restore the five-minute
   # revocation lag.
   defp seed_auth_cache(proxy_user_id) do
     :ets.insert(
       Authenticator.auth_table_name(),
-      {"cache-key-#{proxy_user_id}",
-       {proxy_user_id, "tenant", "name", 1, 1, 1, [:password], :any}, far_future()}
+      {"cache-key-#{proxy_user_id}", {proxy_user_id, "tenant", "name", 1, 1, [:password], :any},
+       far_future()}
     )
   end
 
   defp seed_ip_cache(proxy_user_id) do
     :ets.insert(
       Authenticator.ip_table_name(),
-      {"1.2.3.4", proxy_user_id, :a, :b, :c, :d, :e, :f, :g}
+      {"1.2.3.4", proxy_user_id, :a, :b, :c, :d, :e, :f}
     )
   end
 
@@ -68,7 +68,7 @@ defmodule Alternera.Accounts.ProxyUserAuthCacheInvalidationTest do
   defp ip_cached?(proxy_user_id) do
     Authenticator.ip_table_name()
     |> :ets.tab2list()
-    |> Enum.any?(&(is_tuple(&1) and tuple_size(&1) == 9 and elem(&1, 1) == proxy_user_id))
+    |> Enum.any?(&(is_tuple(&1) and tuple_size(&1) == 8 and elem(&1, 1) == proxy_user_id))
   end
 
   # The fake entry planted by seed_ip_cache/1 — distinguishable from entries
@@ -182,7 +182,7 @@ defmodule Alternera.Accounts.ProxyUserAuthCacheInvalidationTest do
 
       refute stale_seed_cached?()
 
-      assert [{_, _, _, _, _, _, _, _, _}] =
+      assert [{_, _, _, _, _, _, _, _}] =
                :ets.lookup(Authenticator.ip_table_name(), "203.0.113.11")
     end
 
@@ -229,14 +229,14 @@ defmodule Alternera.Accounts.ProxyUserAuthCacheInvalidationTest do
       # refresh (no :last_refresh manipulation involved).
       :ets.match_delete(
         Authenticator.ip_table_name(),
-        {:_, ctx.proxy_user.id, :_, :_, :_, :_, :_, :_, :_}
+        {:_, ctx.proxy_user.id, :_, :_, :_, :_, :_, :_}
       )
 
       refute ip_cached?(ctx.proxy_user.id)
 
       Authenticator.invalidate_proxy_user_cache(ctx.proxy_user.id)
 
-      assert [{_, _, _, _, _, _, _, _, _}] =
+      assert [{_, _, _, _, _, _, _, _}] =
                :ets.lookup(Authenticator.ip_table_name(), "203.0.113.42")
     end
 

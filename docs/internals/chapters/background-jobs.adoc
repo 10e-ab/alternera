@@ -66,7 +66,8 @@ pinned to it (<<boot-and-supervision>>).
   (<<assistant>>), then enqueues one job per tenant. The per-tenant job deletes acknowledged and
   recovered notifications older than 30 days, prunes the tenant's
   `pipeline_metric_snapshots` past its performance-metrics retention and
-  its old compiled module versions, removes the expired versions of deleted pipelines,
+  its old compiled module versions, compiles again the environment sets whose compile was
+  left undone (`EnvironmentCompiles.recover/1`, <<interception>>), removes the expired versions of deleted pipelines,
   mocks and spies (`DeletedVersionPruner`, <<interception>>), then removes
   the uploaded step files (`plugin_files`) nothing refers to any more and
   stored over 24 hours ago (`PluginFileCleanup`: no pipeline, pipeline
@@ -231,7 +232,7 @@ false (the test suite); `Triggers.running?/0` reads it.
 
 `Triggers.Supervisor` is the last of the pipelines' service children
 (`Pipelines.ProxyHook.service_children/0`), `rest_for_one` over a
-`Registry` (`Triggers.Registry`, runners by trigger id), a
+`Registry` (`Triggers.Registry`, runners by unit, below), a
 `DynamicSupervisor` (`Triggers.RunnerSupervisor`) and the
 `Triggers.Coordinator`. The coordinator reads every tenant's enabled
 triggers (the global `:enabled` read) every 15 000 ms, on a
@@ -243,11 +244,13 @@ The same message goes to the tenant's own topic,
 flow page and the Workbench hear for their tenant, to redraw a flow's
 Triggers in its Pipeline panel and in the editor's Details column
 (`FlowTriggers.refresh/2`). For
-each it works out how many loops this node runs (`Coordinator.share/3`):
+each unit it works out how many loops this node runs (`Coordinator.share/3`):
 
 * `one_node` (every cron and interval trigger, and a continuous one by
   default): all of `max_parallel` when this node is the ring owner of
-  `{tenant_id, "triggers", id}` (`PipelineHook.ring_owner/1`), else none;
+  `{tenant_id, "triggers", id}`, or `{tenant_id, "triggers", id,
+  environment_id}` for a named environment's unit
+  (`PipelineHook.ring_owner/1`), else none;
 * `spread` (continuous and message only): `max_parallel` divided evenly over
   `Ring.members()`, the remainder one each to the members from the ring
   owner on.
@@ -255,12 +258,46 @@ each it works out how many loops this node runs (`Coordinator.share/3`):
 It starts a `Triggers.Runner` where the share is above zero, hands a
 runner whose trigger's `updated_at` or share changed the new settings
 (`Runner.update/3`), and stops the rest (`Runner.stop/1`), letting their
-runs in flight end. A stopping runner leaves the registry's trigger id
-for `{:stopping, id}` (`Runner.stopping?/1`); the coordinator starts no new
-runner of that trigger while it is there, and the runner sends it
+runs in flight end. A stopping runner leaves the registry's unit
+for `{:stopping, unit}` (`Runner.stopping?/1`); the coordinator starts no new
+runner of that unit while it is there, and the runner sends it
 `:reconcile` as it ends, so a spread trigger, which has no lease, never
 runs more loops than its share across a stop. A failed read keeps the
 runners it has.
+
+==== Where a trigger runs
+
+A trigger runs in Live when `runs_in_live` is true (the default) and in
+each environment of `environment_ids` (`Testing.Environment` ids of its
+tenant, checked by `Triggers.Validate`, which refuses them without the
+`environments` licence, the built-in Saved one included, and refuses a
+remote one, whose triggers run on its own installation; the editor's Runs in leaves remote environments
+out, unless the trigger names one already). Each place is a unit, `{trigger_id,
+environment_id}` with nil for Live (`Triggers.Unit`), and each unit runs on
+its own: a runner, a lease and a `pipeline_trigger_states` row of its own,
+so a trigger listed in two places runs twice and fails, backs off and
+notifies apart in each. `Unit.environments/1` lists a trigger's places;
+without the licence that is Live alone, so a lapsed licence stops the
+named environments' runners at the next reconcile. The coordinator reads
+which of the listed environments still exist and run here (`location`
+`local`) in the same pass and leaves out a deleted or remote one. A runner's trigger carries its environment as Ash
+metadata (`Unit.put/2`, read back with `Unit.environment/1`), so the
+runner, `Triggers.Run` and `Triggers.Source` take the environment from
+the trigger they hold. `max_trigger_runs` counts each enabled trigger's
+`max_parallel` once per place.
+
+Deleting an environment (`Testing.Environment`'s destroy) runs
+`Triggers.forget_environment/2`: one transaction that removes the id from
+every trigger's `environment_ids` and deletes the environment's state
+rows; then it resolves the failing notices those triggers raised there
+and calls `Triggers.changed/1`, so its runners stop at the next
+reconcile. Until they do, their writes find the environment gone: a
+state write (`State.flush/5`) and a lease take (`Lease.acquire/3`) first
+read the environment's row `FOR KEY SHARE` in their transaction
+(`Unit.place_held?/1`), write nothing when it is gone (the lease answers
+`:held`, so the runner runs nothing), and otherwise hold the row, so the
+environment's delete waits for the write and the cleanup after it
+deletes what was written.
 
 ==== The lease
 
@@ -268,7 +305,7 @@ The ring decides which node starts a runner; a lease in the database
 decides which runner may run, so two nodes that briefly disagree about the
 ring never run a `one_node` trigger twice. The lease is the
 `lease_node` and `lease_expires_at` of the trigger's
-`pipeline_trigger_states` row (`Triggers.Lease.acquire/3`). The holder
+`pipeline_trigger_states` row of the unit (`Triggers.Lease.acquire/3`). The holder
 is `Lease.holder/0`, the node name and `#` and a token made once per boot,
 so two unclustered instances, which are both `nonode@nohost`, never take
 each other's lease for their own; the UI and the MCP tools show the node
@@ -326,7 +363,9 @@ run is a task under `Alternera.TaskSupervisor`
   `n`-th failure in a row, at most `backoff_max_ms`. A tick that falls
   inside the wait arms one `:retry` for when it ends. At
   `notify_after_failures` in a row the tenant gets a `:warning` system
-  notification (`pipeline_trigger_failing:<id>`), resolved by the next run
+  notification (`pipeline_trigger_failing:<id>`, with `:<environment id>`
+  after it for a named environment's unit, whose message names the
+  environment), resolved by the next run
   that is done or empty. A new runner counts on from the stored count
   (`State.in_row/1`), so a restart or a move to another node does
   not delay it; a backoff in progress is not carried over.
@@ -335,11 +374,15 @@ run is a task under `Alternera.TaskSupervisor`
 
 * A source trigger runs its own loop (<<source-triggers>>).
 
-`Triggers.run_now/1` casts `:run_now` to this node's runner, or
-broadcasts `{:run_now, id}` for the coordinator of the node that runs it.
-A trigger that is off has no runner: its one run starts on this node,
+`Triggers.run_now/2` runs the trigger in Live or in the environment
+given, which needs the `environments` licence and must be one of the
+trigger's tenant (an environment's settings are read by its id alone). Where the trigger is on
+and runs in that place it casts `:run_now` to this node's runner of the
+unit, or broadcasts `{:run_now, unit}` for the coordinator of the node
+that runs it.
+A trigger that is off, or does not run in that place, has no runner there: its one run starts on this node,
 under `Alternera.TaskSupervisor`. No `max_parallel` bounds it, so the
-task holds `{:run_once, id}` in the triggers' registry while it runs and
+task holds `{:run_once, unit}` in the triggers' registry while it runs and
 a second Run now meanwhile is refused. `State.flush/5` writes its result
 as a runner's, and counts it as `Runner` counts a run: a failed run adds
 one to `failures_in_row`, a done or empty one sets it to 0 and resolves
@@ -359,9 +402,15 @@ call's result. The trigger's `timeout_ms` is that Call step's
 `timeout_ms` and the harness's `deadline_ms`, as well as the wall clock
 `Triggers.Run` gives the forward call, so a run has the trigger's
 timeout as its budget: the called pipeline runs on its caller's budget,
-and its own `deadline_ms` does not apply. The pipeline is the one `CallTargets.fetch/2` serves (its
-released revision under release control, enabled, prepared), private or
-not; its pivot is skipped, so no upstream is dialed. When it finds none,
+and its own `deadline_ms` does not apply. The pipeline is the one the
+run's environment serves: in Live, and in an environment that serves
+Live's list, the one `CallTargets.fetch/2` serves (its released revision
+under release control, enabled, prepared); in an environment with a set
+of its own (one that follows saves, or one a release was made live in),
+the enabled one of that id in `Engine.served_set/2`, found and prepared
+alone (`CallTargets.by_id/3`), whose Call steps
+find their callees in the same set (`:pipeline_call_targets`). Private
+or not; its pivot is skipped, so no upstream is dialed. When it finds none,
 the run fails without a call ("the pipeline is disabled, not served, or
 no longer exists", the result marked `unserved`). The trigger's runner
 logs a warning naming the trigger and the pipeline at the first such run
@@ -378,8 +427,12 @@ of the pipelines the host matches, so the request to
 recorded before the rename are under `http://schedules.alternera/`;
 `Triggers.run_url_prefixes/0` names both, and the Executions tab's
 Triggered sub-tab keeps both out of Traffic. The
-exchange is made as the trigger's proxy user. Its Request steps are
-child exchanges in the run's trace.
+exchange is made as the trigger's proxy user, but in the run's
+environment whatever that user's is: the call carries the unit's
+`environment_id` (nil for Live), and `ForwardCall` marks it inherited
+(`Proxy.RequestEnvironment.put/2`), so the run reads that environment's
+variables, settings, stores and gates and is recorded in it. Its Request steps
+are child exchanges in the run's trace.
 
 Unlike a Call step's callee, the triggered pipeline's On error applies:
 `trigger_caller/3` sets the harness's `on_error` to the pipeline's
@@ -415,7 +468,9 @@ trigger row, so a run never writes what an export, a release or a compare
 reads and a state write restarts nothing. A runner collects them and
 writes at most every 2 000 ms, and only when something happened
 (`Triggers.State.flush/5`): one upsert that adds the counts and prepends
-the new runs, capped at 50. A write that fails keeps the counts for the
+the new runs, capped at 50. The row is the unit's: its key is
+`(trigger_id, environment_id)`, with the nil UUID for Live, since a key
+column cannot be null. A write that fails keeps the counts for the
 next one, except when the trigger (or its tenant) was deleted under its
 runner: the row's foreign key refuses it, and the counts are dropped with a
 warning, since no later write could keep them. A trigger never changes kind
@@ -427,14 +482,18 @@ keeps the counts.
 
 Each write is announced on the tenant's `State.topic/1`
 (`pipeline_trigger_states:<tenant>`) as
-`{:trigger_state_changed, tenant_id, trigger_id}`. The Pipelines page
+`{:trigger_state_changed, tenant_id, trigger_id}`, whichever place wrote. The Pipelines page
 subscribes to it and to `Triggers.tenant_topic/1` while it is open
 (`PipelinesLive.TriggerUpdates`) and, while its Triggers tab is shown,
 gathers what it hears into one read of the tab 1 000 ms after the first
 message. When only state writes came, the tab reads just those triggers'
 states (`refresh: {:states, ids}`); a trigger write among them reads
 everything (`refresh: :all`). The tab also reads on a 30 000 ms tick, for
-what no write announces: a lease that lapsed, the next cron run.
+what no write announces: a lease that lapsed, the next cron run. The tab
+reads the states of the header picker's environment
+(`Triggers.states/2` with `environment_id`, Live's when none is
+picked), and under a trigger's name says where it runs when that is more
+than one place, or that it does not run in the picked one.
 
 A source trigger adds its own counters, which the same upsert adds:
 `received`, `acked`, `retried`, `rejected`, `settle_failed`, `polls` and
@@ -481,6 +540,15 @@ import writes none until then. `Releases.activate/3` first refuses with
 of one of the other kind here (`Transfer.kind_clashes/3`), which
 `ReleaseApi` answers as an `InvalidArgument` on `triggers`.
 
+A document names where its trigger runs by environment name:
+`environments`, the names sorted, when it runs in any, and
+`runs_in_live: false` when it does not run in Live; a trigger that runs
+in Live alone has neither, so its document, and a compare of it, is what
+it was before environments. A new trigger takes the environments of the
+same names here (with the `environments` licence; an unknown name is
+dropped) and the document's `runs_in_live`; one that exists keeps its own
+places, as it keeps `enabled`.
+
 A file exported while triggers were called schedules is read as one with
 the new keys (`Importer`, `renamed_schedules/1`): a pipeline's `schedules`
 are its `triggers`, a document's `mode` `consume` is `source`, and the
@@ -508,11 +576,13 @@ source's `source_schema/0`, logged and `{:error, message}` when no
 installed plugin offers it or it raises.
 
 `open/1` (or `open/3`, the plugin and module already found) resolves
-every `{{NAME}}` in the settings in the tenant's scope
-(`TenantVars.resolve/4` on `WireSecrets.scope/1`, secrets refused) except
+every `{{NAME}}` in the settings in the scope of the unit's environment
+(`TenantVars.resolve/4` on `WireSecrets.scope/1`, secrets refused; the
+tenant's global scope for Live) except
 in the `reveal: true` fields, checks them (`Source.init/2`), reads the
 capabilities and calls `open/2` with a context of the tenant, the proxy
-user, the reveal keys, the plugin, `record_exchange` (`record_exchange/2`,
+user, the unit's `environment_id` (which `OutboundCall.context_fields/1`
+and `TenantVars` read for the source's own calls), the reveal keys, the plugin, `record_exchange` (`record_exchange/2`,
 below), a
 `time_left_ms` of the source's `max_wait_ms` plus 10 s, the time a call
 that names none takes, so a long poll's call outlasts its wait, and

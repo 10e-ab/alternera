@@ -62,6 +62,7 @@ defmodule Alternera.Pipelines.Compiler do
     version = Keyword.fetch!(opts, :version)
     include_source = Keyword.get(opts, :include_source, true)
     compiler_options = Keyword.get(opts, :compiler_options, %{})
+    view = view(opts)
 
     start_time = System.monotonic_time(:microsecond)
 
@@ -70,9 +71,22 @@ defmodule Alternera.Pipelines.Compiler do
       pipelines,
       version,
       include_source,
-      compiler_options,
+      {compiler_options, view},
       start_time
     )
+  end
+
+  # What the compiled steps read of the schema registry and the API
+  # definitions (`:schemas` and `:api_versions` in each step's identity):
+  # `:live` and each step's own read for the tenant's live set; a named
+  # environment's set reads its release's (`{:release, release}`, the
+  # versions its activation recorded), as its interpreted set does
+  # (`Engine`).
+  defp view(opts) do
+    %{
+      schemas: Keyword.get(opts, :schemas, :live),
+      api_versions: Keyword.get(opts, :api_versions, :unset)
+    }
   end
 
   defp do_compile_pipelines(
@@ -80,7 +94,7 @@ defmodule Alternera.Pipelines.Compiler do
          pipelines,
          version,
          include_source,
-         compiler_options,
+         {compiler_options, view},
          start_time
        ) do
     module_name = module_name_for_tenant(tenant_id, version)
@@ -89,7 +103,7 @@ defmodule Alternera.Pipelines.Compiler do
 
     source_code =
       module_name
-      |> generate_optimized_module(pipelines, compiler_options)
+      |> generate_optimized_module(pipelines, compiler_options, view)
       |> format_generated_source(tenant_id)
 
     case Code.compile_string(source_code, "#{module_name}.ex") do
@@ -160,14 +174,14 @@ defmodule Alternera.Pipelines.Compiler do
     Module.concat([Alternera.CompiledPipelines, :"Tenant#{clean_tenant_id}_v#{version}"])
   end
 
-  defp build_entries(pipelines, lookup) do
+  defp build_entries(pipelines, view) do
     pipelines
-    |> Enum.map(&build_entry(&1, lookup))
+    |> Enum.map(&build_entry(&1, view))
     |> Enum.reject(&(&1 == :never_matches))
     |> Enum.with_index()
   end
 
-  defp generate_optimized_module(module_name, pipelines, compiler_options) do
+  defp generate_optimized_module(module_name, pipelines, compiler_options, view) do
     sorted_pipelines =
       pipelines
       |> Enum.filter(&(&1["enabled"] != false))
@@ -182,10 +196,14 @@ defmodule Alternera.Pipelines.Compiler do
     entries =
       case sorted_pipelines do
         [%{"tenant_id" => tenant_id} | _] ->
-          SchemaRegistry.with_snapshot(tenant_id, :live, &build_entries(sorted_pipelines, &1))
+          SchemaRegistry.with_snapshot(
+            tenant_id,
+            view.schemas,
+            &build_entries(sorted_pipelines, Map.put(view, :lookup, &1))
+          )
 
         none ->
-          build_entries(none, nil)
+          build_entries(none, Map.put(view, :lookup, nil))
       end
 
     """
@@ -278,14 +296,26 @@ defmodule Alternera.Pipelines.Compiler do
   # interpreted evaluation produces (`Pipelines.Evaluator` passes it
   # through). The generated cascade fills in `directives` and
   # `step_outcomes` when it runs the steps.
-  defp matched_pipeline_data(pipeline, lookup) do
-    identity =
-      %{
-        tenant_id: pipeline["tenant_id"],
-        pipeline_id: pipeline["id"],
-        pipeline_name: pipeline["name"]
-      }
-      |> then(&if(lookup, do: Map.put(&1, :schema_lookup, lookup), else: &1))
+  # What a step's preparation reads (`Runner.prepare/2`): the pipeline, and
+  # the view's schemas, their bodies read ahead and its API versions.
+  defp step_identity(pipeline, %{lookup: lookup} = view) do
+    %{
+      tenant_id: pipeline["tenant_id"],
+      pipeline_id: pipeline["id"],
+      pipeline_name: pipeline["name"]
+    }
+    |> then(&if(view.schemas == :live, do: &1, else: Map.put(&1, :schemas, view.schemas)))
+    |> then(&if(lookup, do: Map.put(&1, :schema_lookup, lookup), else: &1))
+    |> then(
+      &if(view.api_versions == :unset,
+        do: &1,
+        else: Map.put(&1, :api_versions, view.api_versions)
+      )
+    )
+  end
+
+  defp matched_pipeline_data(pipeline, view) do
+    identity = step_identity(pipeline, view)
 
     # Prepared once here (`Runner.prepare/2`): the sections and On error,
     # plugin modules, their prepared settings and each phase's context,
@@ -360,12 +390,12 @@ defmodule Alternera.Pipelines.Compiler do
   @head_slots [:method, :path, :host, :port, :header, :query]
 
   # A private pipeline (`Pipelines.Private`) matches no request.
-  defp build_entry(%{"private" => true}, _lookup), do: :never_matches
+  defp build_entry(%{"private" => true}, _view), do: :never_matches
 
-  defp build_entry(%{"host_pattern" => host_pattern} = pipeline, lookup)
+  defp build_entry(%{"host_pattern" => host_pattern} = pipeline, view)
        when is_binary(host_pattern) do
     case Pipelines.Matcher.parse_host_pattern(host_pattern) do
-      {:ok, _parsed} -> build_parsed_entry(pipeline, host_pattern, lookup)
+      {:ok, _parsed} -> build_parsed_entry(pipeline, host_pattern, view)
       # The interpreted matcher matches no host with it (and logs why).
       {:error, _reason} -> :never_matches
     end
@@ -373,14 +403,14 @@ defmodule Alternera.Pipelines.Compiler do
 
   # compile_pattern(nil) returns nil and host_matches? is then false, so a
   # pipeline without a usable host pattern can never match.
-  defp build_entry(_pipeline, _lookup), do: :never_matches
+  defp build_entry(_pipeline, _view), do: :never_matches
 
-  defp build_parsed_entry(pipeline, host_pattern, lookup) do
+  defp build_parsed_entry(pipeline, host_pattern, view) do
     conditions = pipeline["conditions"] || []
     conditions = if is_list(conditions), do: conditions, else: []
 
     head = Matching.heads(conditions, host_pattern, slots: @head_slots, suffix_hosts: true)
-    data = matched_pipeline_data(pipeline, lookup)
+    data = matched_pipeline_data(pipeline, view)
 
     residual =
       conditions

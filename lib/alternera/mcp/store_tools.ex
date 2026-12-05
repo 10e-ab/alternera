@@ -10,6 +10,11 @@ defmodule Alternera.Mcp.StoreTools do
   synchronized (one value per key across the cluster) or persistent (in
   the database). Store configs are in the database and shared.
 
+  Each environment has stores of its own (`Store.Scope.environment/2`):
+  the entry tools take an `environment_id`, the default environment's
+  stores without one. Store settings are the tenant's, shared by every
+  environment.
+
   A value from a store marked secret is never returned: only its kind and
   size. Every other value is returned as JSON-ready data
   (`Store.Readable.json/2`), a cache container's `$cache/` entry included.
@@ -26,7 +31,9 @@ defmodule Alternera.Mcp.StoreTools do
   alias Alternera.Pipelines.Store
   alias Alternera.Pipelines.Store.Limits
   alias Alternera.Pipelines.Store.Readable
+  alias Alternera.Pipelines.Store.Scope
   alias Alternera.Pipelines.StoreConfig
+  alias Alternera.Testing.Environment
 
   @per_instance "Entries are kept in memory on this proxy instance only, and are lost when it restarts."
   @synchronized "A synchronized store: one value per key across the cluster's instances, kept in memory on the instance that owns the key and lost when it restarts."
@@ -35,23 +42,25 @@ defmodule Alternera.Mcp.StoreTools do
 
   actions do
     action :list_stores, :map do
-      description "The tenant's stores, with their counters, settings and a note on how each keeps its entries (a local store's counters are this instance's)."
+      description "The tenant's stores with counters, settings and how each keeps its entries."
 
-      run fn _input, context -> list_stores(context) end
+      argument :environment_id, :string, description: "Default environment if omitted"
+      run fn input, context -> list_stores(input.arguments, context) end
     end
 
     action :get_store_entry, :map do
-      description "One key of a named store: its value (never for a secret store), kind, size, age and time to live."
+      description "One key of a named store: value (never a secret store's), kind, size, age, TTL."
 
-      argument :store, :string, allow_nil?: false, description: "The store name"
+      argument :store, :string, allow_nil?: false, description: "Store name"
       argument :key, :string, allow_nil?: false, description: "The key"
+      argument :environment_id, :string, description: "Default environment if omitted"
       run fn input, context -> get_entry(input.arguments, context) end
     end
 
     action :list_store_keys, :map do
-      description "The keys of a named store, oldest first, with sizes and lifetimes."
+      description "A named store's keys, oldest first, with sizes and lifetimes."
 
-      argument :store, :string, allow_nil?: false, description: "The store name"
+      argument :store, :string, allow_nil?: false, description: "Store name"
 
       argument :limit, :integer do
         description "Keys per page (1-1000)"
@@ -59,66 +68,67 @@ defmodule Alternera.Mcp.StoreTools do
         constraints min: 1, max: 1000
       end
 
-      argument :after, :integer,
-        description: "The `next` of the previous page, when it is a number (a local store)"
+      argument :after, :integer, description: "Previous page's numeric `next` (local store)"
 
       argument :cursor, :string,
-        description:
-          "The `next` of the previous page, when it is text (a synchronized or persistent store)"
+        description: "Previous page's text `next` (synchronized or persistent store)"
 
+      argument :environment_id, :string, description: "Default environment if omitted"
       run fn input, context -> list_keys(input.arguments, context) end
     end
 
     action :delete_store_entry, :map do
-      description "Delete one key of a named store: on this instance for a local store, everywhere for a synchronized or persistent one."
+      description "Delete one key of a named store (a local store: this instance only)."
 
-      argument :store, :string, allow_nil?: false, description: "The store name"
+      argument :store, :string, allow_nil?: false, description: "Store name"
       argument :key, :string, allow_nil?: false, description: "The key"
+      argument :environment_id, :string, description: "Default environment if omitted"
       run fn input, context -> delete_entry(input.arguments, context) end
     end
 
     action :clear_store, :map do
-      description "Delete every key of a named store: on this instance for a local store, everywhere for a synchronized or persistent one."
+      description "Delete every key of a named store (a local store: this instance only)."
 
-      argument :store, :string, allow_nil?: false, description: "The store name"
+      argument :store, :string, allow_nil?: false, description: "Store name"
+      argument :environment_id, :string, description: "Default environment if omitted"
       run fn input, context -> clear(input.arguments, context) end
     end
 
     action :update_store_config, :map do
-      description "Set a store's limits, secret flag and kind (shared by every instance). Only the arguments you pass change; null clears a limit back to the tenant default."
+      description "Set a store's limits, secret flag and kind. Only the arguments passed change; null resets a limit to the tenant default."
 
-      argument :store, :string, allow_nil?: false, description: "The store name"
+      argument :store, :string, allow_nil?: false, description: "Store name"
 
       argument :default_ttl_seconds, :integer,
         description: "Lifetime of a new entry; 0 never expires"
 
       argument :max_entries, :integer,
-        description: "Most entries kept; the least recently read go first"
+        description: "Most entries; the least recently read go first"
 
       argument :max_value_bytes, :integer, description: "Largest value a step may write"
       argument :max_bytes, :integer, description: "Memory budget of the store"
-      argument :secret, :boolean, description: "Never record or show the store's values"
-      argument :description, :string, description: "What the store is for (up to 500 characters)"
+      argument :secret, :boolean, description: "Never record or show its values"
+      argument :description, :string, description: "What the store is for (max 500 characters)"
 
       argument :kind, :atom,
         constraints: [one_of: [:local, :synchronized, :persistent]],
         description:
-          "local: each proxy instance keeps its own entries in memory; synchronized: one value per key across the cluster, in memory (needs the synchronized_store licence); persistent: in the database, shared and kept through restarts (needs the persistent_store licence)"
+          "local: in memory on each instance; synchronized: one value per key across the cluster, in memory (synchronized_store licence); persistent: in the database, kept through restarts (persistent_store licence)"
 
       argument :on_unavailable, :atom,
         constraints: [one_of: [:fail, :local]],
         description:
-          "For a synchronized store, when the instance that owns a key cannot be reached: fail (store_unavailable) or local (keep the key on this instance until the owner is back)"
+          "Synchronized store whose key owner is unreachable: fail (store_unavailable) or local (keep the key here until the owner is back)"
 
       argument :when_full, :atom,
         constraints: [one_of: [:refuse, :evict]],
         description:
-          "For a persistent store holding max_entries or max_bytes: refuse a new key (store_full) or evict the entries that expire soonest, then the oldest"
+          "Persistent store at max_entries or max_bytes: refuse a new key (store_full) or evict those expiring soonest, then the oldest"
 
       argument :read_cache_ms, :integer,
         constraints: [min: 0, max: 60_000],
         description:
-          "For a persistent store: how long each instance may answer a read from its own copy, in milliseconds (0: always ask the database)"
+          "Persistent store: ms an instance may answer a read from its own copy (0: always the database)"
 
       run fn input, context -> update_config(input.arguments, context) end
     end
@@ -140,9 +150,10 @@ defmodule Alternera.Mcp.StoreTools do
 
   # -- reads --
 
-  defp list_stores(context) do
-    with {:ok, tenant} <- tenant(context),
-         {:ok, configs} <- configs(tenant) do
+  defp list_stores(arguments, context) do
+    with {:ok, config_tenant} <- tenant(context),
+         {:ok, tenant} <- store_key(config_tenant, arguments),
+         {:ok, configs} <- configs(config_tenant) do
       live = Store.list_stores(tenant)
 
       named =
@@ -191,8 +202,9 @@ defmodule Alternera.Mcp.StoreTools do
     }
   end
 
-  defp get_entry(%{store: store, key: key}, context) do
-    with {:ok, tenant} <- tenant(context),
+  defp get_entry(%{store: store, key: key} = arguments, context) do
+    with {:ok, config_tenant} <- tenant(context),
+         {:ok, tenant} <- store_key(config_tenant, arguments),
          {:ok, ref} <- ref(store) do
       secret? = Limits.secret?(tenant, ref)
 
@@ -231,7 +243,8 @@ defmodule Alternera.Mcp.StoreTools do
   end
 
   defp list_keys(arguments, context) do
-    with {:ok, tenant} <- tenant(context),
+    with {:ok, config_tenant} <- tenant(context),
+         {:ok, tenant} <- store_key(config_tenant, arguments),
          {:ok, ref} <- ref(arguments.store) do
       page =
         Store.list_keys(tenant, ref,
@@ -245,8 +258,9 @@ defmodule Alternera.Mcp.StoreTools do
 
   # -- writes --
 
-  defp delete_entry(%{store: store, key: key}, context) do
-    with {:ok, tenant} <- tenant(context),
+  defp delete_entry(%{store: store, key: key} = arguments, context) do
+    with {:ok, config_tenant} <- tenant(context),
+         {:ok, tenant} <- store_key(config_tenant, arguments),
          {:ok, ref} <- ref(store) do
       case Store.delete(tenant, ref, key) do
         {:ok, deleted} ->
@@ -265,8 +279,9 @@ defmodule Alternera.Mcp.StoreTools do
     end
   end
 
-  defp clear(%{store: store}, context) do
-    with {:ok, tenant} <- tenant(context),
+  defp clear(%{store: store} = arguments, context) do
+    with {:ok, config_tenant} <- tenant(context),
+         {:ok, tenant} <- store_key(config_tenant, arguments),
          {:ok, ref} <- ref(store) do
       case Store.clear(tenant, ref) do
         {:ok, count} ->
@@ -364,6 +379,30 @@ defmodule Alternera.Mcp.StoreTools do
       _none ->
         Logger.warning("Store tool called without a tenant")
         {:error, "Stores belong to a tenant; this call has none"}
+    end
+  end
+
+  # The store key of the environment the call names (`Store.Scope`): the
+  # tenant's own without one, and a refusal for an id that is not one of
+  # the tenant's environments.
+  defp store_key(tenant, arguments) do
+    case Map.get(arguments, :environment_id) do
+      nil ->
+        {:ok, tenant}
+
+      environment_id ->
+        # The read is the tenant's: another tenant's environment is not found.
+        case Ash.get(Environment, environment_id, tenant: tenant, authorize?: false) do
+          {:ok, _environment} ->
+            {:ok, Scope.environment(tenant, environment_id)}
+
+          {:error, error} ->
+            Logger.warning(
+              "Store tool: environment #{environment_id} not read: #{inspect(error)}"
+            )
+
+            {:error, "Environment #{environment_id} was not found"}
+        end
     end
   end
 

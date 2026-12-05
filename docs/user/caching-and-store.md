@@ -45,6 +45,32 @@ page lists the operations (get, put, update, delete, list, invalidate),
 their outputs and errors. Scripts use the
 [Lua store functions](#lua-store-functions).
 
+## Stores in environments [pro]
+
+Each [environment](variables-and-auth-profiles.md#environments) has stores
+of its own. A request that runs in an environment reads and writes that
+environment's entries: a Store step, a script's store functions, a cache
+container and a response cache all use them, so a counter, a token or a
+cached response kept in QA is never seen in Prod, nor by requests in no
+environment, which keep the tenant's own. The stores share their names
+and settings (lifetime, limits, **Secret**, **Kind**): a store set up once
+is set up in every environment. Each environment's entries count against
+those limits on their own, so a store limited to 1,000 entries holds up
+to 1,000 in each. [Throttles](plugin-throttle.md) and
+[circuit breakers](plugin-circuit_breaker.md) keep their state per
+environment too.
+
+The [Stores tab](#the-stores-tab) shows the entries of the environment
+the header's environment picker names, and the MCP store tools take an
+`environment_id`. A [trigger's](pipeline-triggers.md#where-a-trigger-runs)
+run uses the stores of the environment it runs in (the tenant's own in
+Live), and a pipeline test its private one. Deleting an
+environment deletes its entries, persistent ones included. Without the
+environments licence a request runs in Live or in the built-in
+[Saved](variables-and-auth-profiles.md#saved-and-live) environment, which
+keeps its stores; the other environments' entries stay where they are
+until the environment is deleted.
+
 ## Lua store functions
 
 A Script step has the same operations in Lua's own style:
@@ -133,7 +159,12 @@ and so does a pipeline the script passed the value to as an input.
 The [**Stores**](app:/pipelines?pipelines_tab=stores) tab of the
 Pipelines page lists the tenant's stores on the instance that serves the
 page: entries, memory, evictions, hits and misses per store, and the
-tenant's totals.
+tenant's totals. It shows the entries of the environment the header's
+picker names, and says which: the built-in
+[Saved](variables-and-auth-profiles.md#saved-and-live) environment keeps
+entries apart from Live's, as every
+[environment](#stores-in-environments) does where licensing covers
+them. The settings are the same in every environment.
 
 Opening a named store lists its keys and looks a key up (a secret
 store's value is never shown); **Find in value** marks every match in
@@ -158,7 +189,8 @@ the pipeline's steps empties them.
 
 The MCP tools `list_stores`, `list_store_keys`, `get_store_entry`,
 `delete_store_entry`, `clear_store` and `update_store_config` do the
-same for an assistant or a script ([MCP](mcp.md)).
+same for an assistant or a script ([MCP](mcp.md)); all but the last take
+an `environment_id` for an environment's entries.
 
 ## Several proxy instances
 

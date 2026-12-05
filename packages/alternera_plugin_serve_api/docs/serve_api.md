@@ -32,7 +32,7 @@ the definition when its pipeline is prepared, not on every request.
 
 The step names the definition and, as a rule, no version: the version
 is chosen on the definition, as its **Active** version (**Make active**
-on its **Releases** tab). Preview traffic and pipeline tests get the
+on its **Releases** tab). Traffic in an environment that follows saves and pipeline tests get the
 draft, the definition as it is stored; saving the definition makes the
 next request read it again. With release control on, a pipeline release
 takes each definition's Active version and live traffic gets what the
@@ -58,7 +58,7 @@ release refuses it. Leave it empty to follow the Active version.
 
 The document is the version the step reads (the Active or Live
 release, the release its own version picks, or the definition as stored
-for preview traffic, pipeline tests and `draft`), made to stand on its
+for traffic in an environment that follows saves, pipeline tests and `draft`), made to stand on its
 own: every
 registry schema it refers to is written under `components.schemas` (a
 schema under the definition's namespace by its short name, any other by

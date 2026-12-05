@@ -195,7 +195,8 @@ defmodule Alternera.Pipelines.Store.Limits do
     if Scope.scoped?(tenant_id) do
       :local
     else
-      case config_for(tenant_id, store_ref) do
+      # An environment's store key has its tenant's settings.
+      case config_for(Scope.config_tenant(tenant_id), store_ref) do
         %{kind: :synchronized, on_unavailable: on_unavailable} ->
           if Licensing.feature_enabled?(:synchronized_store),
             do: {:synchronized, on_unavailable},

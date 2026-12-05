@@ -1733,6 +1733,10 @@ defmodule Alternera.Proxy.Streaming.Recording do
       # engine's bookkeeping, the test decision window, and the facts the
       # `metadata` column keeps.
       |> Map.merge(exchange_fields(meta))
+      # The environment the request ran in (`Proxy.RequestEnvironment`), as
+      # the codecs put it in ctx from its `auth_info`; a request refused
+      # before sign-in has none set, and the recorder resolves it itself.
+      |> put_environment(Map.get(ctx, :environment))
       |> maybe_put(:first_byte_response_time_us, first_byte_response_time_us)
       |> maybe_put(:request_body_received_us, request_body_received_us)
       # Realizing a truncated-inline capture drops the pre-baked storage map
@@ -2095,6 +2099,11 @@ defmodule Alternera.Proxy.Streaming.Recording do
 
   defp log_trace(acc, ctx),
     do: TraceContext.to_hex(trace_id(acc, ctx) || acc.record_id)
+
+  defp put_environment(record, {:ok, environment_id}),
+    do: Map.put(record, :environment_id, environment_id)
+
+  defp put_environment(record, _unset), do: record
 
   defp maybe_put(map, _key, nil), do: map
   defp maybe_put(map, key, value), do: Map.put(map, key, value)

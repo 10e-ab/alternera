@@ -66,6 +66,19 @@ defmodule Alternera.Plugins.CircuitBreaker.GateTest do
       assert attempt(guard, {:response, 200, []}) == :sent
     end
 
+    test "each environment keeps a state of its own under the same name" do
+      guard = breaker(%{failures: 1, open_ms: 5_000})
+      qa = Map.put(guard, :environment_id, "qa")
+
+      assert attempt(guard, {:response, 502, []}) == :sent
+      assert attempt(guard, {:response, 200, []}) == :refused
+      # QA's circuit is still closed.
+      assert attempt(qa, {:response, 200, []}) == :sent
+
+      assert [%{environment_id: nil, state: %{state: :open}}, %{environment_id: "qa"}] =
+               Enum.filter(Gate.list(@tenant), &(&1.name == guard.name))
+    end
+
     test "a failed trial opens it again" do
       guard = breaker(%{failures: 1, open_ms: 100})
       attempt(guard, {:error, "connection"})

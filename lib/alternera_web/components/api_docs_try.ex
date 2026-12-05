@@ -13,17 +13,22 @@ defmodule AlterneraWeb.Components.ApiDocsTry do
   refuses it: only an http or https URL on one of the definition's hosts
   (`Pipelines.Matcher.host_pattern_matches?/2`, wildcards included), so the
   form is not a way to send anywhere else, a known method, and string
-  headers and body. On a tenant under release control it goes, as a
-  Replay sent from a pipeline does, as a release preview unless the reader
-  turned that off (`release_preview?`): with a pass
-  (`Pipelines.Releases.replay_pass/1`) it runs what the tenant previews,
-  not what is live. `reply/2` is what goes back to the hook: the status,
+  headers and body. It runs, as a Replay sent from a pipeline does, in
+  the environment the reader picks (`environments/2`, Live for none);
+  the panel starts on the first that follows saves, so a Try on a tenant
+  under release control runs what is saved rather than what is live
+  unless the reader picks otherwise. `reply/2` is what goes back to the
+  hook: the status,
   the headers and the body, as text when it is UTF-8 and else base64.
   """
 
+  require Logger
+
+  alias Alternera.Licensing
   alias Alternera.Pipelines.Matcher
   alias Alternera.Pipelines.Releases
   alias Alternera.Proxy.ReplayExecutor
+  alias Alternera.Testing.Environment
   alias AlterneraWeb.PipelinesLive.ReplayRequest
 
   @type reply :: %{required(:ref) => String.t(), optional(atom()) => term()}
@@ -32,12 +37,12 @@ defmodule AlterneraWeb.Components.ApiDocsTry do
   The replay attributes of a Try sent by the hook (`params`: `method`,
   `url`, `headers` as a map, `body` a string or nil) for a definition with
   `hosts` in `tenant_id`, or `{:error, message}` saying why it is not sent.
-  `release_preview?` (default true) sends it as a release preview when the
-  tenant is under release control.
+  `environment` is `{:chosen, id}` (nil for Live) when the reader had
+  environments to pick from, and nil when there were none.
   """
-  @spec request(map(), [String.t()], String.t(), boolean()) ::
+  @spec request(map(), [String.t()], String.t(), {:chosen, String.t() | nil} | nil) ::
           {:ok, map()} | {:error, String.t()}
-  def request(params, hosts, tenant_id, release_preview? \\ true) do
+  def request(params, hosts, tenant_id, environment \\ nil) do
     with {:ok, method} <- method(params["method"]),
          {:ok, url, host} <- url(params["url"], hosts),
          {:ok, headers} <- headers(params["headers"]),
@@ -54,36 +59,67 @@ defmodule AlterneraWeb.Components.ApiDocsTry do
          record_exchange: true,
          trace_id: Uniq.UUID.uuid7()
        }
-       |> put_release_pass(release_preview?(tenant_id, release_preview?), tenant_id)}
+       |> put_environment(environment)}
     end
   end
 
   @doc """
-  Whether a Try in `tenant_id` goes as a release preview: under release
-  control, unless the reader turned it off.
+  The environments of `tenant_id` a Try can run in, read as `actor`: the
+  ones that run here (a remote one serves its requests on its own
+  installation), `%{id, name, source}`. Without the environments licence
+  the built-in Saved one alone.
   """
-  @spec release_preview?(String.t(), boolean()) :: boolean()
-  def release_preview?(tenant_id, choice), do: choice != false and Releases.control?(tenant_id)
+  @spec environments(String.t(), term()) :: [map()]
+  def environments(tenant_id, actor) do
+    licensed? = Licensing.feature_enabled?(:environments)
 
-  @doc "What a Try in `tenant_id` runs, as a sentence, given the reader's choice."
-  @spec runs_what(String.t(), boolean()) :: String.t()
-  def runs_what(tenant_id, choice) do
-    cond do
-      not Releases.control?(tenant_id) ->
-        "Try it out runs the saved pipelines."
+    case Environment.by_tenant(tenant_id, actor: actor, tenant: tenant_id) do
+      {:ok, environments} ->
+        for environment <- environments,
+            environment.location != :remote,
+            licensed? or environment.builtin,
+            do: Map.take(environment, [:id, :name, :source])
 
-      release_preview?(tenant_id, choice) ->
-        "Try it out runs #{Releases.preview_target(tenant_id)}."
+      {:error, error} ->
+        Logger.error(
+          "[ApiDocsTry] Could not read the environments of tenant #{tenant_id}: " <>
+            inspect(error)
+        )
 
-      true ->
-        "Try it out runs what is live."
+        []
     end
   end
 
-  defp put_release_pass(attrs, true, tenant_id),
-    do: Map.put(attrs, :release_pass, Releases.replay_pass(tenant_id))
+  @doc """
+  The environment a Try starts in: the first of `environments` that
+  follows saves, else Live (nil).
+  """
+  @spec default_environment([map()]) :: String.t() | nil
+  def default_environment(environments) do
+    Enum.find_value(environments, fn environment ->
+      if environment.source == :saves, do: environment.id
+    end)
+  end
 
-  defp put_release_pass(attrs, false, _tenant_id), do: attrs
+  @doc "What a Try in `tenant_id` runs in `environment_id` (nil for Live), as a sentence."
+  @spec runs_what(String.t(), [map()], String.t() | nil) :: String.t()
+  def runs_what(tenant_id, environments, environment_id) do
+    case Enum.find(environments, &(&1.id == environment_id)) do
+      %{source: :saves, name: name} ->
+        "Try it out runs the saved pipelines, as #{name} follows saves."
+
+      %{name: name} ->
+        "Try it out runs what #{name} serves."
+
+      nil ->
+        if Releases.control?(tenant_id),
+          do: "Try it out runs what is live.",
+          else: "Try it out runs the saved pipelines."
+    end
+  end
+
+  defp put_environment(attrs, {:chosen, _id} = chosen), do: Map.put(attrs, :environment, chosen)
+  defp put_environment(attrs, nil), do: attrs
 
   defp method(method) when is_binary(method) do
     method = String.upcase(method)

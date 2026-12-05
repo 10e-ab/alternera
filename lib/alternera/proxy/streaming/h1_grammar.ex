@@ -425,18 +425,13 @@ defmodule Alternera.Proxy.Streaming.H1Grammar do
   # the raw H1 -> H1 replay, on response bodies too, where it answers 502.
   # Spelled out because this list is read at compile time and `ForwardCall`
   # calls this module; a test holds the two names together.
-  #
-  # `alternera-release-preview` is the proxy's as well (`DataRedactor.Scope`):
-  # `Pipelines.Releases` takes it off the header section and the query, and
-  # never reads a trailer. Refused whether or not the tenant has release
-  # control: nothing here knows the tenant, and a trailer is no place for it.
   @forbidden_trailer_fields ~w(content-length transfer-encoding host trailer te
     authorization proxy-authorization content-encoding content-type content-range
-    alternera-depth alternera-release-preview)
+    alternera-depth)
 
   @doc """
   The field names forbidden in a trailer section: those of RFC 9110 §6.5.1 and
-  the proxy's own call depth and release preview headers.
+  the proxy's own call depth header.
 
   Lowercased. See `forbidden_trailer_field?/1` for the membership test.
   """

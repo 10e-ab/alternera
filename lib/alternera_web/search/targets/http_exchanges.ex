@@ -25,6 +25,7 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
   alias Alternera.Search.Types
   alias AlterneraWeb.Components.BlockedAddressNote
   alias AlterneraWeb.Components.Duration
+  alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.Components.OutsideMark
   alias AlterneraWeb.Live.Shared.ExchangePipelineChanges
   alias AlterneraWeb.Live.Shared.MaskingReveal
@@ -322,6 +323,7 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
          |> Map.put(:expanded, true)
          |> Map.put(:proxy_user_name, proxy_user_name(loaded_exchange))
          |> RecordedCaller.put_plan_name(tenant_id)
+         |> EnvironmentTag.put_environment(tenant_id)
          |> ExchangePipelineChanges.put(actor, tenant_id)
          |> BlockedAddressNote.put_reverse_site_upstream(actor, tenant_id)}
 

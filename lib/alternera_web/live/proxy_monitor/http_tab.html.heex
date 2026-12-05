@@ -383,6 +383,17 @@
           ]}
           id="on-error-filter"
         />
+        <%!-- Environment Filter: the environment the request ran in
+              (`http_exchanges.environment_id`: the proxy user's, else the
+              reverse site's): Saved, and with the licence every one. --%>
+        <.alternera_filter_select
+          :if={@environments != []}
+          label="Environment"
+          name="filters[environment]"
+          value={@filters["environment"] || ""}
+          options={EnvironmentTag.filter_options(@environments)}
+          id="environment-filter"
+        />
         <%!-- Response Time Min --%>
         <.alternera_filter_text_input
           label="Min Time (ms)"

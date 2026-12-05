@@ -1,7 +1,21 @@
 defmodule AlterneraWeb.TenantShow.VariablesTab do
   @moduledoc """
-  LiveComponent for managing environments and variables in tenant page.
-  Handles environments, global variables, and environment-specific variables.
+  LiveComponent for the tenant's variables, as one table: a row per key, a
+  Global column, then a column per environment in the tenant's order
+  (`EnvironmentTag.load/2`). A request in an environment takes that
+  environment's value of a key; a key the environment does not set falls
+  through to Global, which the cell says ("uses Global"). The environments
+  themselves are managed on their own page
+  (`AlterneraWeb.TenantShow.EnvironmentsTab`).
+
+  A cell opens the variable dialog for its key and column: editing the
+  variable the cell holds, or creating one for that key there, prefilled
+  with the global's secret flag. The tab reads all of the tenant's
+  variables in one query and its environments in another, and pages by
+  key.
+
+  The environment columns show only while `:environments` is licensed;
+  `Variable` refuses a non-global write without it.
 
   A global variable something outside a step reads (a plugin host's entry,
   `Pipelines.VariableReaders`) carries a badge per reader; deleting it asks
@@ -11,40 +25,32 @@ defmodule AlterneraWeb.TenantShow.VariablesTab do
 
   use AlterneraWeb, :live_component
 
-  import AlterneraWeb.AlterneraEmptyState
+  import AlterneraWeb.Components.EnvironmentTag, only: [environment_tag: 1]
+
   require Logger
   require Ash.Query
 
   alias Alternera.ErrorMessage
   alias Alternera.Pipelines.Conventions
   alias Alternera.Pipelines.VariableReaders
-  alias Alternera.Testing.{Environment, Variable}
+  alias Alternera.Testing.Variable
+  alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.Live.Shared.Pagination
 
   @impl true
   def mount(socket) do
     socket =
       socket
-      |> assign(:environments_empty?, true)
+      |> assign(:loaded?, false)
       |> assign(:environments_list, [])
-      |> Pagination.assign_page(:environments, [], 1)
       |> assign(:all_global_variables, [])
       |> assign(:variable_readers, [])
       |> assign(:missing_variables, [])
-      |> assign(:global_variables, [])
-      |> assign(:global_variables_page, 1)
-      |> assign(:global_variables_total_pages, 1)
-      |> assign(:global_variables_total_count, 0)
-      |> assign(:all_env_variables, [])
-      |> assign(:env_variables, [])
-      |> assign(:env_variables_page, 1)
-      |> assign(:env_variables_total_pages, 1)
-      |> assign(:env_variables_total_count, 0)
-      |> assign(:selected_env_id, nil)
-      |> assign(:show_environment_modal, false)
-      |> assign(:editing_environment, nil)
-      |> assign(:environment_form, %{"name" => "", "description" => "", "color" => "#6B7280"})
-      |> assign(:environment_form_error, nil)
+      |> assign(:all_variable_rows, [])
+      |> assign(:variable_rows, [])
+      |> assign(:variable_rows_page, 1)
+      |> assign(:variable_rows_total_pages, 1)
+      |> assign(:variable_rows_total_count, 0)
       |> assign(:show_variable_modal, false)
       |> assign(:editing_variable, nil)
       |> assign(:variable_form, %{
@@ -66,13 +72,17 @@ defmodule AlterneraWeb.TenantShow.VariablesTab do
       socket
       |> assign(:tenant, tenant)
       |> assign(:current_user, current_user)
+      |> assign(
+        :environments_licensed,
+        Alternera.Licensing.feature_enabled?(:environments)
+      )
 
     # Load environments and variables if not already loaded or if tenant changed
     socket =
-      if socket.assigns[:environments_empty?] == true ||
-           Map.get(socket.assigns, :tenant_id) != tenant.id do
+      if not socket.assigns.loaded? or Map.get(socket.assigns, :tenant_id) != tenant.id do
         socket
         |> assign(:tenant_id, tenant.id)
+        |> assign(:loaded?, true)
         |> load_environments_and_variables()
       else
         socket
@@ -82,112 +92,28 @@ defmodule AlterneraWeb.TenantShow.VariablesTab do
   end
 
   @impl true
-  def handle_event("select_env_tab", %{"id" => env_id}, socket) do
-    env_variables = load_env_variables(socket, env_id)
-
-    socket =
-      socket
-      |> assign(:selected_env_id, env_id)
-      |> assign(:all_env_variables, env_variables)
-      |> paginate_env_variables(1)
-
-    {:noreply, socket}
+  def handle_event("variables_page", %{"page" => page}, socket) do
+    {:noreply, paginate_rows(socket, Pagination.parse_page(page))}
   end
 
-  def handle_event("environments_page", %{"page" => page}, socket) do
-    {:noreply,
-     Pagination.assign_page(
-       socket,
-       :environments,
-       socket.assigns.environments_list,
-       Pagination.parse_page(page)
-     )}
-  end
-
-  def handle_event("global_variables_page", %{"page" => page}, socket) do
-    {:noreply, paginate_global_variables(socket, Pagination.parse_page(page))}
-  end
-
-  def handle_event("env_variables_page", %{"page" => page}, socket) do
-    {:noreply, paginate_env_variables(socket, Pagination.parse_page(page))}
-  end
-
-  # Environment modal handlers
-  def handle_event("show_create_environment_modal", _params, socket) do
-    socket =
-      socket
-      |> assign(:show_environment_modal, true)
-      |> assign(:editing_environment, nil)
-      |> assign(:environment_form, %{"name" => "", "description" => "", "color" => "#6B7280"})
-      |> assign(:environment_form_error, nil)
-
-    {:noreply, socket}
-  end
-
-  def handle_event("edit_environment", %{"id" => env_id}, socket) do
-    tenant_id = socket.assigns.tenant.id
-
-    case Ash.get(Environment, env_id, tenant: tenant_id, actor: socket.assigns.current_user) do
-      {:ok, env} ->
-        socket =
-          socket
-          |> assign(:show_environment_modal, true)
-          |> assign(:editing_environment, env)
-          |> assign(:environment_form, %{
-            "name" => env.name || "",
-            "description" => env.description || "",
-            "color" => env.color || "#6B7280"
-          })
-          |> assign(:environment_form_error, nil)
-
-        {:noreply, socket}
-
-      {:error, error} ->
-        Logger.error("Failed to load environment #{env_id}: #{inspect(error)}")
-        notify_parent({:error, "Environment not found"})
-        {:noreply, socket}
-    end
-  end
-
-  def handle_event("hide_environment_modal", _params, socket) do
-    {:noreply, assign(socket, :show_environment_modal, false)}
-  end
-
-  def handle_event("update_environment_form", %{"environment_form" => params}, socket) do
-    {:noreply, assign(socket, :environment_form, params)}
-  end
-
-  def handle_event("save_environment", %{"environment_form" => params}, socket) do
-    tenant_id = socket.assigns.tenant.id
-
-    case socket.assigns.editing_environment do
-      nil ->
-        create_environment(params, tenant_id, socket)
-
-      env ->
-        update_environment(env, params, tenant_id, socket)
-    end
-  end
-
-  def handle_event("delete_environment", %{"id" => env_id}, socket) do
-    delete_environment(env_id, socket)
-  end
-
-  # Variable modal handlers
+  # Variable modal handlers. With no params it is a new global variable;
+  # a cell passes its key and column (`environment-id`, or `is-global`),
+  # and a new variable of an environment starts with the global's secret
+  # flag.
   def handle_event("show_create_variable_modal", params, socket) do
-    is_global = params["is-global"] == "true"
-    environment_id = params["environment-id"]
+    environment_id = blank_to_nil(params["environment-id"])
+    key = params["key"] || ""
 
     socket =
       socket
       |> assign(:show_variable_modal, true)
       |> assign(:editing_variable, nil)
       |> assign(:variable_form, %{
-        "key" => "",
+        "key" => key,
         "value" => "",
         "description" => "",
-        "is_secret" => "false",
-        "is_global" => to_string(is_global),
+        "is_secret" => to_string(global_secret?(socket, key)),
+        "is_global" => to_string(is_nil(environment_id)),
         "environment_id" => environment_id
       })
       |> assign(:variable_form_error, nil)
@@ -251,47 +177,6 @@ defmodule AlterneraWeb.TenantShow.VariablesTab do
   end
 
   # Private helpers
-
-  defp delete_environment(env_id, socket) do
-    tenant_id = socket.assigns.tenant.id
-    current_user = socket.assigns.current_user
-
-    case Ash.get(Environment, env_id, read_opts(socket)) do
-      {:ok, env} ->
-        case Ash.destroy(env, tenant: tenant_id, actor: current_user) do
-          :ok ->
-            environments = load_environments(socket)
-            selected_env_id = if(environments != [], do: hd(environments).id, else: nil)
-
-            env_variables =
-              if selected_env_id,
-                do: load_env_variables(socket, selected_env_id),
-                else: []
-
-            socket =
-              socket
-              |> assign(:environments_empty?, environments == [])
-              |> assign(:environments_list, environments)
-              |> Pagination.assign_page(:environments, environments, 1)
-              |> assign(:selected_env_id, selected_env_id)
-              |> assign(:all_env_variables, env_variables)
-              |> paginate_env_variables(1)
-
-            notify_parent({:success, "Environment deleted"})
-            {:noreply, socket}
-
-          {:error, error} ->
-            Logger.error("Failed to delete environment #{env_id}: #{inspect(error)}")
-            notify_parent({:error, "Failed to delete environment"})
-            {:noreply, socket}
-        end
-
-      {:error, error} ->
-        Logger.warning("Environment not found #{env_id}: #{inspect(error)}")
-        notify_parent({:error, "Environment not found"})
-        {:noreply, socket}
-    end
-  end
 
   defp delete_variable(var_id, socket) do
     tenant_id = socket.assigns.tenant.id
@@ -417,6 +302,9 @@ defmodule AlterneraWeb.TenantShow.VariablesTab do
   def readers_of(readers, var), do: VariableReaders.of(readers, var.key, var.is_secret)
 
   @doc false
+  def delete_confirmation(_readers, %{is_global: false}),
+    do: "Are you sure you want to delete this variable?"
+
   def delete_confirmation(readers, var) do
     case readers_of(readers, var) do
       [] ->
@@ -434,63 +322,6 @@ defmodule AlterneraWeb.TenantShow.VariablesTab do
 
   defp read_opts(socket),
     do: [tenant: socket.assigns.tenant.id, actor: socket.assigns.current_user]
-
-  defp create_environment(params, tenant_id, socket) do
-    create_attrs = %{
-      name: params["name"],
-      description: params["description"],
-      color: params["color"],
-      tenant_id: tenant_id
-    }
-
-    case Environment
-         |> Ash.Changeset.for_create(:create, create_attrs,
-           tenant: tenant_id,
-           actor: socket.assigns.current_user
-         )
-         |> Ash.create() do
-      {:ok, _env} ->
-        socket =
-          socket
-          |> assign(:show_environment_modal, false)
-          |> load_environments_and_variables()
-
-        notify_parent({:success, "Environment created"})
-        {:noreply, socket}
-
-      {:error, error} ->
-        Logger.error("Failed to create environment: #{inspect(error)}")
-        {:noreply, assign(socket, :environment_form_error, format_ash_error(error))}
-    end
-  end
-
-  defp update_environment(env, params, tenant_id, socket) do
-    update_attrs = %{
-      name: params["name"],
-      description: params["description"],
-      color: params["color"]
-    }
-
-    case env
-         |> Ash.Changeset.for_update(:update, update_attrs,
-           tenant: tenant_id,
-           actor: socket.assigns.current_user
-         )
-         |> Ash.update() do
-      {:ok, _updated_env} ->
-        socket =
-          socket
-          |> assign(:show_environment_modal, false)
-          |> load_environments_and_variables()
-
-        notify_parent({:success, "Environment updated"})
-        {:noreply, socket}
-
-      {:error, error} ->
-        Logger.error("Failed to update environment #{env.id}: #{inspect(error)}")
-        {:noreply, assign(socket, :environment_form_error, format_ash_error(error))}
-    end
-  end
 
   defp create_variable(params, is_secret, is_global, environment_id, tenant_id, socket) do
     create_attrs = %{
@@ -576,119 +407,187 @@ defmodule AlterneraWeb.TenantShow.VariablesTab do
   end
 
   defp reload_variables(socket) do
-    global_variables = load_global_variables(socket)
-
-    env_variables =
-      if socket.assigns.selected_env_id,
-        do: load_env_variables(socket, socket.assigns.selected_env_id),
-        else: []
-
     socket
-    |> assign(:all_global_variables, global_variables)
-    |> assign_readers()
-    |> paginate_global_variables(socket.assigns.global_variables_page)
-    |> assign(:all_env_variables, env_variables)
-    |> paginate_env_variables(socket.assigns.env_variables_page)
+    |> assign_variables(load_variables(socket))
+    |> paginate_rows(socket.assigns.variable_rows_page)
   end
 
   defp load_environments_and_variables(socket) do
-    environments = load_environments(socket)
-    global_variables = load_global_variables(socket)
+    socket
+    |> assign(:environments_list, load_environments(socket))
+    |> assign_variables(load_variables(socket))
+    |> paginate_rows(1)
+  end
 
-    # Select first environment if any exist
-    selected_env_id =
-      case environments do
-        [first | _] -> first.id
-        _ -> nil
-      end
+  # The globals (for the readers) and the table's rows: one per key, by
+  # key, of the globals and the variables of the environments shown. A
+  # variable of an environment not shown (none while `:environments` is
+  # unlicensed) adds no row.
+  defp assign_variables(socket, variables) do
+    shown = MapSet.new(socket.assigns.environments_list, & &1.id)
+    globals = Enum.filter(variables, & &1.is_global)
 
-    env_variables =
-      if selected_env_id,
-        do: load_env_variables(socket, selected_env_id),
-        else: []
+    rows =
+      variables
+      |> Enum.filter(&(&1.is_global or MapSet.member?(shown, &1.environment_id)))
+      |> Enum.group_by(& &1.key)
+      |> Enum.sort_by(fn {key, _vars} -> key end)
+      |> Enum.map(fn {key, vars} -> variable_row(key, vars) end)
 
     socket
-    |> assign(:environments_empty?, environments == [])
-    |> assign(:environments_list, environments)
-    |> Pagination.assign_page(:environments, environments, 1)
-    |> assign(:all_global_variables, global_variables)
+    |> assign(:all_global_variables, globals)
+    |> assign(:all_variable_rows, rows)
     |> assign_readers()
-    |> paginate_global_variables(1)
-    |> assign(:all_env_variables, env_variables)
-    |> paginate_env_variables(1)
-    |> assign(:selected_env_id, selected_env_id)
   end
 
-  defp load_environments(socket) do
+  defp variable_row(key, vars) do
+    {globals, own} = Enum.split_with(vars, & &1.is_global)
+    %{key: key, global: List.first(globals), by_env: Map.new(own, &{&1.environment_id, &1})}
+  end
+
+  # The tenant's environments in their order, a column each; none while
+  # `:environments` is unlicensed, as the columns are hidden then.
+  defp load_environments(%{assigns: %{environments_licensed: false}}), do: []
+
+  defp load_environments(socket),
+    do: EnvironmentTag.load(socket.assigns.tenant.id, socket.assigns.current_user)
+
+  # Every variable of the tenant, global and of each environment, in one
+  # read.
+  defp load_variables(socket) do
     tenant_id = socket.assigns.tenant.id
 
-    # Only select fields needed for display
     query =
-      Environment
+      Variable
       |> Ash.Query.filter(tenant_id == ^tenant_id)
-      |> Ash.Query.sort(name: :asc)
-      |> Ash.Query.select([:id, :name, :description, :color])
-
-    case Ash.read(query, read_opts(socket)) do
-      {:ok, environments} ->
-        environments
-
-      {:error, error} ->
-        Logger.warning("Failed to load environments for tenant #{tenant_id}: #{inspect(error)}")
-        []
-    end
-  end
-
-  defp load_global_variables(socket) do
-    tenant_id = socket.assigns.tenant.id
-
-    # Only select fields needed for display, filter by is_global
-    query =
-      Variable
-      |> Ash.Query.filter(tenant_id == ^tenant_id and is_global == true)
       |> Ash.Query.sort(key: :asc)
-      |> Ash.Query.select([:id, :key, :value, :description, :is_secret])
+      |> Ash.Query.select([
+        :id,
+        :key,
+        :value,
+        :description,
+        :is_secret,
+        :is_global,
+        :environment_id
+      ])
 
     case Ash.read(query, read_opts(socket)) do
       {:ok, variables} ->
         variables
 
       {:error, error} ->
-        Logger.warning(
-          "Failed to load global variables for tenant #{tenant_id}: #{inspect(error)}"
-        )
-
+        Logger.warning("Failed to load variables for tenant #{tenant_id}: #{inspect(error)}")
         []
     end
   end
 
-  defp load_env_variables(socket, environment_id) do
-    # Only select fields needed for display
-    query =
-      Variable
-      |> Ash.Query.filter(environment_id == ^environment_id)
-      |> Ash.Query.sort(key: :asc)
-      |> Ash.Query.select([:id, :key, :value, :description, :is_secret])
+  defp paginate_rows(socket, page) do
+    Pagination.assign_page(socket, :variable_rows, socket.assigns.all_variable_rows, page)
+  end
 
-    case Ash.read(query, read_opts(socket)) do
-      {:ok, variables} ->
-        variables
+  defp global_secret?(socket, key) do
+    Enum.any?(socket.assigns.all_global_variables, &(&1.key == key and &1.is_secret))
+  end
 
-      {:error, error} ->
-        Logger.warning(
-          "Failed to load env variables for env #{environment_id}: #{inspect(error)}"
-        )
+  defp blank_to_nil(value) when value in [nil, ""], do: nil
+  defp blank_to_nil(value), do: value
 
-        []
+  @doc false
+  # What a cell of `row` in `column` (nil for Global, else an environment)
+  # holds: `{:own, var}`, `:uses_global` for an environment that does not
+  # set a key Global does, `:unset` otherwise.
+  def cell_state(%{global: global}, nil), do: if(global, do: {:own, global}, else: :unset)
+
+  def cell_state(%{global: global, by_env: by_env}, %{id: env_id}) do
+    case Map.fetch(by_env, env_id) do
+      {:ok, var} -> {:own, var}
+      :error when not is_nil(global) -> :uses_global
+      :error -> :unset
     end
   end
 
-  defp paginate_global_variables(socket, page) do
-    Pagination.assign_page(socket, :global_variables, socket.assigns.all_global_variables, page)
-  end
+  @doc false
+  def column_id(nil), do: "global"
+  def column_id(%{id: id}), do: id
 
-  defp paginate_env_variables(socket, page) do
-    Pagination.assign_page(socket, :env_variables, socket.assigns.all_env_variables, page)
+  attr :row, :map, required: true
+  attr :column, :map, default: nil, doc: "nil for Global, else an environment"
+  attr :readers, :list, required: true
+  attr :myself, :any, required: true
+
+  # One cell of the table. A held value is a button that edits it, with a
+  # delete beside it; an empty cell is a button that creates one for the
+  # key in this column. "uses Global" and "—" (not set) differ in words,
+  # not only in shade.
+  defp variable_cell(assigns) do
+    assigns =
+      assigns
+      |> assign(:state, cell_state(assigns.row, assigns.column))
+      |> assign(:col_id, column_id(assigns.column))
+
+    ~H"""
+    <td id={"variable-cell-#{@row.key}-#{@col_id}"} class="align-top">
+      <%= case @state do %>
+        <% {:own, var} -> %>
+          <div class="flex items-center gap-1 min-w-0">
+            <button
+              id={"edit-variable-#{var.id}"}
+              type="button"
+              phx-click="edit_variable"
+              phx-value-id={var.id}
+              phx-target={@myself}
+              title={var.description || "Edit"}
+              aria-label={"Edit #{@row.key}"}
+              class="group flex items-center gap-1 min-w-0 max-w-[16rem] rounded px-1 -mx-1 text-left hover:bg-gray-100 dark:hover:bg-gray-700"
+            >
+              <%= if var.is_secret do %>
+                <span class="inline-flex items-center gap-1 font-mono text-gray-500 dark:text-gray-300">
+                  <.icon name="hero-key" class="w-4 h-4 shrink-0" />
+                  <span class="sr-only">Secret</span> ••••••••
+                </span>
+              <% else %>
+                <span class="font-mono truncate text-gray-900 dark:text-white">{var.value}</span>
+              <% end %>
+              <.icon
+                name="hero-pencil-square"
+                class="w-3.5 h-3.5 shrink-0 text-gray-400 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"
+              />
+            </button>
+            <button
+              id={"delete-variable-#{var.id}"}
+              type="button"
+              phx-click="delete_variable"
+              phx-value-id={var.id}
+              phx-target={@myself}
+              data-confirm={delete_confirmation(@readers, var)}
+              class="alternera-icon-btn text-red-600 dark:text-red-400 shrink-0"
+              title="Delete"
+              aria-label={"Delete #{@row.key}"}
+            >
+              <.icon name="hero-trash" class="w-4 h-4" />
+            </button>
+          </div>
+        <% state -> %>
+          <button
+            id={"new-variable-#{@row.key}-#{@col_id}"}
+            type="button"
+            phx-click="show_create_variable_modal"
+            phx-value-key={@row.key}
+            phx-value-is-global={to_string(is_nil(@column))}
+            phx-value-environment-id={@column && @column.id}
+            phx-target={@myself}
+            title={"Set #{@row.key} here"}
+            class="rounded px-1 -mx-1 text-left text-gray-400 dark:text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-700"
+          >
+            <%= if state == :uses_global do %>
+              <span class="italic">uses Global</span>
+            <% else %>
+              <span aria-hidden="true">—</span><span class="sr-only">Not set</span>
+            <% end %>
+          </button>
+      <% end %>
+    </td>
+    """
   end
 
   defp format_ash_error(error) when is_binary(error), do: error

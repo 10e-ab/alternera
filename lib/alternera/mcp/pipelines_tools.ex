@@ -1576,11 +1576,44 @@ defmodule Alternera.Mcp.PipelinesTools do
 
     action :activate_pipeline_release, :map do
       description """
-      Make a ready release live, over what is live now: traffic gets its revisions at once. Needs release control on the tenant. The same as POST /tenants/:tenant_id/pipeline-releases/:id/activate.
+      Make a release live, over what is live now: traffic gets its revisions at once. Without environment_id, in the default environment (requests in no environment), which needs release control on the tenant; with it, in that environment, which must take releases. The same as POST /tenants/:tenant_id/pipeline-releases/:id/activate.
       """
 
       argument :id, :uuid, allow_nil?: false, description: "The release"
+
+      argument :environment_id, :uuid, description: "An environment; the default one if omitted"
+
       run fn input, context -> ReleaseApi.activate(input.arguments, context) end
+    end
+
+    action :promote_pipeline_release, :map do
+      description """
+      Make a release live in the next environment, in the tenant's order, after the furthest one it is live in. Environments that follow saves are skipped; the default environment (Live) comes last and needs release control. Answers the release with environment, where it went. The same as POST /tenants/:tenant_id/pipeline-releases/:id/promote.
+      """
+
+      argument :id, :uuid, allow_nil?: false, description: "The release"
+      run fn input, context -> ReleaseApi.promote(input.arguments, context) end
+    end
+
+    action :roll_back_pipeline_release, :map do
+      description """
+      Go back to a release. With environment_id: in that environment, the set it served there when it was last made live in it. Without: in the default environment, as a new release with its set, which needs release control. The same as POST /tenants/:tenant_id/pipeline-releases/:id/rollback.
+      """
+
+      argument :id, :uuid, allow_nil?: false, description: "The release"
+
+      argument :environment_id, :uuid,
+        description: "An environment that takes releases; the default environment when omitted"
+
+      run fn input, context -> ReleaseApi.roll_back(input.arguments, context) end
+    end
+
+    action :list_environments, :map do
+      description """
+      The tenant's environments in order, the default one (id null, "Live") last, each with its source (saves, releases or default), the release it serves, whether it still follows the default one, and pipelines: pipeline id => the revision it runs there. The same as GET /tenants/:tenant_id/pipeline-releases/environments.
+      """
+
+      run fn input, context -> ReleaseApi.environments(input.arguments, context) end
     end
 
     action :discard_pipeline_release, :map do
@@ -1603,20 +1636,14 @@ defmodule Alternera.Mcp.PipelinesTools do
         default: false,
         description: "Carry the modules' bytes (base64, up to megabytes each) in the YAML"
 
+      argument :layout, :atom,
+        default: :file,
+        constraints: [one_of: [:file, :directory]],
+        description:
+          "file: one YAML document. directory: release.yaml and a file per pipeline, " <>
+            "no database ids or export time, the form git carries (files: path, content, encoding)"
+
       run fn input, context -> ReleaseApi.export(input.arguments, context) end
-    end
-
-    action :new_release_preview_token, :map do
-      description """
-      A new preview token, replacing the one before, with the header and query parameter that carry it. It is shown here and never again. Needs release control on the tenant. The same as POST /tenants/:tenant_id/pipeline-releases/preview-token.
-      """
-
-      argument :hours, :integer do
-        description "Hours until it expires (default 720, 30 days)"
-        constraints min: 1, max: 720
-      end
-
-      run fn input, context -> ReleaseApi.new_preview_token(input.arguments, context) end
     end
 
     action :set_pipeline_release_control, :map do
@@ -1627,14 +1654,6 @@ defmodule Alternera.Mcp.PipelinesTools do
       argument :release_control, :boolean, description: "On (true) or off (false)"
 
       run fn input, context -> ReleaseApi.set_control(input.arguments, context) end
-    end
-
-    action :revoke_release_preview_token, :map do
-      description """
-      Revoke the preview token. The same as DELETE /tenants/:tenant_id/pipeline-releases/preview-token.
-      """
-
-      run fn input, context -> ReleaseApi.revoke_preview_token(input.arguments, context) end
     end
 
     action :list_pipeline_tests, :map do
@@ -1913,7 +1932,8 @@ defmodule Alternera.Mcp.PipelinesTools do
              :check_pipeline_text,
              :list_recipes,
              :list_pipeline_releases,
-             :export_pipeline_release
+             :export_pipeline_release,
+             :list_environments
            ]) do
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
     end
@@ -1922,9 +1942,9 @@ defmodule Alternera.Mcp.PipelinesTools do
     policy action([
              :create_pipeline_release,
              :activate_pipeline_release,
+             :promote_pipeline_release,
+             :roll_back_pipeline_release,
              :discard_pipeline_release,
-             :new_release_preview_token,
-             :revoke_release_preview_token,
              :set_pipeline_release_control,
              :create_pipeline,
              :create_pipeline_from_exchange,

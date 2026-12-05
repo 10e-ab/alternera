@@ -1,7 +1,8 @@
 defmodule Alternera.Pipelines.Triggers.State do
   @moduledoc """
   Writes a trigger's counters and last runs to its
-  `Pipelines.TriggerState` row.
+  `Pipelines.TriggerState` row, one per environment it runs in: every
+  function takes the unit (`Triggers.Unit`).
 
   A runner gathers its runs' results and skips in memory and writes them
   with `flush/5` at most every `flush_every_ms/0`. The write adds to the
@@ -28,6 +29,7 @@ defmodule Alternera.Pipelines.Triggers.State do
 
   require Logger
 
+  alias Alternera.Pipelines.Triggers.Unit
   alias Alternera.Repo
 
   @flush_every_ms 2_000
@@ -178,7 +180,7 @@ defmodule Alternera.Pipelines.Triggers.State do
   end
 
   @doc """
-  Writes `pending` for `trigger_id` of `tenant_id`, with `failures_in_row`
+  Writes `pending` for `unit` of `tenant_id`, with `failures_in_row`
   and a consumer's `message_failures_in_row` (its retried messages in a
   row), both as the trigger's and as this node's (`in_row_by_node`), and
   announces the write on `topic/1`. `:ok`, or `:error` (logged), in which
@@ -186,24 +188,67 @@ defmodule Alternera.Pipelines.Triggers.State do
   its counts are dropped, since no later write could keep them.
   """
   @spec flush(
-          String.t(),
+          Unit.t(),
           String.t(),
           pending(),
           non_neg_integer(),
           non_neg_integer()
         ) :: :ok | :error
-  def flush(trigger_id, tenant_id, pending, failures_in_row, message_failures_in_row) do
+  def flush(unit, tenant_id, pending, failures_in_row, message_failures_in_row) do
+    # Nothing is written for an environment deleted meanwhile
+    # (`Unit.place_held?/1`); the runner there stops at the next reconcile.
+    {:ok, _written?} =
+      Repo.transaction(fn ->
+        Unit.place_held?(unit) and
+          write(unit, tenant_id, pending, failures_in_row, message_failures_in_row)
+      end)
+
+    announce(tenant_id, unit)
+  rescue
+    # The trigger, or its tenant, was deleted while a runner still held
+    # counts for it: its runner is being stopped, and there is no row to
+    # write them to now or later, so they are dropped rather than kept for
+    # a write that can only fail again.
+    error in Postgrex.Error ->
+      if foreign_key_violation?(error) do
+        Logger.warning(
+          "[Triggers.State] Trigger #{Unit.label(unit)} is gone: its last counts were not written"
+        )
+
+        :ok
+      else
+        write_failed(unit, error)
+      end
+
+    error ->
+      write_failed(unit, error)
+  end
+
+  defp foreign_key_violation?(%Postgrex.Error{postgres: %{code: :foreign_key_violation}}),
+    do: true
+
+  defp foreign_key_violation?(_error), do: false
+
+  defp write_failed(unit, error) do
+    Logger.error(
+      "[Triggers.State] Could not write trigger #{Unit.label(unit)}'s state: #{inspect(error)}"
+    )
+
+    :error
+  end
+
+  defp write(unit, tenant_id, pending, failures_in_row, message_failures_in_row) do
     Repo.query!(
       """
       INSERT INTO pipeline_trigger_states
-        (trigger_id, tenant_id, started, done, empty, failed, skipped, failures_in_row,
+        (trigger_id, environment_id, tenant_id, started, done, empty, failed, skipped, failures_in_row,
          last_runs, received, acked, retried, rejected, settle_failed, polls, empty_polls,
          last_received_at, last_consumer_error, last_consumer_error_at,
          message_failures_in_row, in_row_by_node, last_polled_at, updated_at)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb[], $10, $11, $12, $13, $14, $15, $16,
-              $17, $18, $19, $20, jsonb_build_object($21::text, jsonb_build_array($8::bigint, $20::bigint)),
-              $22, now())
-      ON CONFLICT (trigger_id) DO UPDATE SET
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb[], $11, $12, $13, $14, $15, $16, $17,
+              $18, $19, $20, $21, jsonb_build_object($22::text, jsonb_build_array($9::bigint, $21::bigint)),
+              $23, now())
+      ON CONFLICT (trigger_id, environment_id) DO UPDATE SET
         started = pipeline_trigger_states.started + EXCLUDED.started,
         done = pipeline_trigger_states.done + EXCLUDED.done,
         empty = pipeline_trigger_states.empty + EXCLUDED.empty,
@@ -235,17 +280,17 @@ defmodule Alternera.Pipelines.Triggers.State do
                    EXCLUDED.last_consumer_error_at),
         updated_at = now()
       """,
-      [
-        Ecto.UUID.dump!(trigger_id),
-        Ecto.UUID.dump!(tenant_id),
-        pending.started,
-        pending.done,
-        pending.empty,
-        pending.failed,
-        pending.skipped,
-        failures_in_row,
-        pending.runs
-      ] ++
+      Unit.params(unit) ++
+        [
+          Ecto.UUID.dump!(tenant_id),
+          pending.started,
+          pending.done,
+          pending.empty,
+          pending.failed,
+          pending.skipped,
+          failures_in_row,
+          pending.runs
+        ] ++
         Enum.map(@consumer_counters, &Map.fetch!(pending, &1)) ++
         [pending.last_received_at | consumer_error(pending.consumer_error)] ++
         [
@@ -255,59 +300,28 @@ defmodule Alternera.Pipelines.Triggers.State do
         ]
     )
 
-    announce(tenant_id, trigger_id)
-  rescue
-    # The trigger, or its tenant, was deleted while a runner still held
-    # counts for it: its runner is being stopped, and there is no row to
-    # write them to now or later, so they are dropped rather than kept for
-    # a write that can only fail again.
-    error in Postgrex.Error ->
-      if foreign_key_violation?(error) do
-        Logger.warning(
-          "[Triggers.State] Trigger #{trigger_id} is gone: its last counts were not written"
-        )
-
-        :ok
-      else
-        write_failed(trigger_id, error)
-      end
-
-    error ->
-      write_failed(trigger_id, error)
-  end
-
-  defp foreign_key_violation?(%Postgrex.Error{postgres: %{code: :foreign_key_violation}}),
-    do: true
-
-  defp foreign_key_violation?(_error), do: false
-
-  defp write_failed(trigger_id, error) do
-    Logger.error(
-      "[Triggers.State] Could not write trigger #{trigger_id}'s state: #{inspect(error)}"
-    )
-
-    :error
+    true
   end
 
   @doc """
-  Takes this node's counts out of `trigger_id`'s `in_row_by_node`, as a
+  Takes this node's counts out of `unit`'s `in_row_by_node`, as a
   runner that stops leaves them: a node that no longer runs the trigger
   does not speak for it. Announced like a write; `:ok`, or `:error`
   (logged).
   """
-  @spec leave(String.t(), String.t()) :: :ok | :error
-  def leave(trigger_id, tenant_id) do
+  @spec leave(Unit.t(), String.t()) :: :ok | :error
+  def leave(unit, tenant_id) do
     Repo.query!(
-      "UPDATE pipeline_trigger_states SET in_row_by_node = in_row_by_node - $2 " <>
-        "WHERE trigger_id = $1",
-      [Ecto.UUID.dump!(trigger_id), Atom.to_string(node())]
+      "UPDATE pipeline_trigger_states SET in_row_by_node = in_row_by_node - $3 " <>
+        "WHERE trigger_id = $1 AND environment_id = $2",
+      Unit.params(unit) ++ [Atom.to_string(node())]
     )
 
-    announce(tenant_id, trigger_id)
+    announce(tenant_id, unit)
   rescue
     error ->
       Logger.error(
-        "[Triggers.State] Could not take this node out of trigger #{trigger_id}'s " <>
+        "[Triggers.State] Could not take this node out of trigger #{Unit.label(unit)}'s " <>
           "state: #{inspect(error)}"
       )
 
@@ -342,7 +356,7 @@ defmodule Alternera.Pipelines.Triggers.State do
 
   # The write stands whether or not the pages hear of it: a failed
   # announcement is logged and the flush is still `:ok`.
-  defp announce(tenant_id, trigger_id) do
+  defp announce(tenant_id, {trigger_id, _environment_id} = unit) do
     case Phoenix.PubSub.broadcast(
            Alternera.PubSub,
            topic(tenant_id),
@@ -353,7 +367,8 @@ defmodule Alternera.Pipelines.Triggers.State do
 
       {:error, error} ->
         Logger.warning(
-          "[Triggers.State] Could not announce trigger #{trigger_id}'s state: #{inspect(error)}"
+          "[Triggers.State] Could not announce trigger #{Unit.label(unit)}'s state: " <>
+            inspect(error)
         )
 
         :ok
@@ -365,17 +380,17 @@ defmodule Alternera.Pipelines.Triggers.State do
 
   @doc """
   The failed runs in a row and a consumer's retried messages in a row the
-  state holds for `trigger_id`, where a new runner goes on counting from
+  state holds for `unit`, where a new runner goes on counting from
   (a restart, a move to another node), so the notification still comes at
   `notify_after_failures` and one raised before is still resolved. `{0, 0}`
   when there is no state yet, or when it cannot be read (logged).
   """
-  @spec in_row(String.t()) :: {non_neg_integer(), non_neg_integer()}
-  def in_row(trigger_id) do
+  @spec in_row(Unit.t()) :: {non_neg_integer(), non_neg_integer()}
+  def in_row(unit) do
     case Repo.query(
            "SELECT failures_in_row, message_failures_in_row FROM pipeline_trigger_states " <>
-             "WHERE trigger_id = $1",
-           [Ecto.UUID.dump!(trigger_id)]
+             "WHERE trigger_id = $1 AND environment_id = $2",
+           Unit.params(unit)
          ) do
       {:ok, %{rows: [[failures, messages]]}} when is_integer(failures) and is_integer(messages) ->
         {failures, messages}
@@ -385,7 +400,8 @@ defmodule Alternera.Pipelines.Triggers.State do
 
       {:error, error} ->
         Logger.error(
-          "[Triggers.State] Could not read trigger #{trigger_id}'s failures: #{inspect(error)}"
+          "[Triggers.State] Could not read trigger #{Unit.label(unit)}'s failures: " <>
+            inspect(error)
         )
 
         {0, 0}

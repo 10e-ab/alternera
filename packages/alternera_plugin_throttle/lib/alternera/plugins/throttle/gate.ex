@@ -21,7 +21,7 @@ defmodule Alternera.Plugins.Throttle.Gate do
   the same gate for the rest of the exchange: it enters its own guard,
   holds the pass, and its Close in After leaves it.
 
-  Each throttle's state is one process per tenant and name on this node
+  Each throttle's state is one process per tenant, environment and name on this node
   (`Throttle.Server`), started on first use under
   `Plugins.Throttle.Supervisor` and found through
   `Plugins.Throttle.Registry`, both started by the package's application:
@@ -42,6 +42,7 @@ defmodule Alternera.Plugins.Throttle.Gate do
   @type guard :: %{
           required(:kind) => :throttle,
           required(:tenant_id) => String.t() | nil,
+          optional(:environment_id) => String.t() | nil,
           required(:name) => String.t(),
           required(:settings) => map()
         }
@@ -199,7 +200,7 @@ defmodule Alternera.Plugins.Throttle.Gate do
   end
 
   @doc "The process of a throttle's state, started on first use."
-  @spec whereis({String.t() | nil, String.t()}) :: pid()
+  @spec whereis({String.t() | nil, String.t() | nil, String.t()}) :: pid()
   def whereis(key) do
     case Registry.lookup(@registry, key) do
       [{pid, _value}] ->
@@ -218,19 +219,33 @@ defmodule Alternera.Plugins.Throttle.Gate do
 
   @doc """
   Every throttle state of `tenant_id` on this node, for the screens that
-  show them: `%{kind, tenant_id, name, state}`.
+  show them: `%{kind, tenant_id, environment_id, name, state}`, one per
+  environment a name is used in.
   """
   @spec list(String.t() | nil) :: [map()]
   def list(tenant_id) do
     @registry
-    |> Registry.select([{{{:"$1", :"$2"}, :"$3", :_}, [], [{{:"$1", :"$2", :"$3"}}]}])
-    |> Enum.filter(fn {tenant, _name, _pid} -> tenant == tenant_id end)
-    |> Enum.flat_map(fn {tenant, name, pid} ->
+    |> Registry.select([
+      {{{:"$1", :"$2", :"$3"}, :"$4", :_}, [], [{{:"$1", :"$2", :"$3", :"$4"}}]}
+    ])
+    |> Enum.filter(fn {tenant, _environment, _name, _pid} -> tenant == tenant_id end)
+    |> Enum.flat_map(fn {tenant, environment, name, pid} ->
       case Server.info(pid) do
-        {:ok, state} -> [%{kind: :throttle, tenant_id: tenant, name: name, state: state}]
-        :gone -> []
+        {:ok, state} ->
+          [
+            %{
+              kind: :throttle,
+              tenant_id: tenant,
+              environment_id: environment,
+              name: name,
+              state: state
+            }
+          ]
+
+        :gone ->
+          []
       end
     end)
-    |> Enum.sort_by(& &1.name)
+    |> Enum.sort_by(&{&1.name, &1.environment_id || ""})
   end
 end

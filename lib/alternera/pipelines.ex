@@ -37,6 +37,8 @@ defmodule Alternera.Pipelines do
     resource Alternera.Pipelines.Pipeline
     resource Alternera.Pipelines.PipelineExecution
     resource Alternera.Pipelines.PipelineRelease
+    resource Alternera.Pipelines.PipelineReleaseActivation
+    resource Alternera.Pipelines.EnvironmentGitRead
     resource Alternera.Pipelines.PluginFile
     resource Alternera.Pipelines.CompilationStatus
     resource Alternera.Pipelines.StoreConfig
@@ -50,6 +52,7 @@ defmodule Alternera.Pipelines do
     resource Alternera.Pipelines.ApiDefinitionRelease
     resource Alternera.Pipelines.ApiExample
     resource Alternera.Pipelines.TriggerState
+    resource Alternera.Pipelines.GitConnection
   end
 
   authorization do

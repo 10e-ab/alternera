@@ -24,8 +24,12 @@ defmodule Alternera.Pipelines.Triggers.Validate do
   - a required call input of the pipeline that `inputs` leaves out, and a
     constant input that does not convert to its parameter's type or that
     its schema refuses;
+  - `environment_ids` that are not the tenant's environments, one that
+    runs on another installation (`location` `remote`: its triggers run
+    there), and any without the `environments` licence;
   - for an enabled trigger, a sum of `max_parallel` over the tenant's
-    enabled triggers past the tenant's `max_trigger_runs`.
+    enabled triggers, each counted once per environment it runs in
+    (`Triggers.Unit`), past the tenant's `max_trigger_runs`.
 
   The pipeline, proxy user and input checks run when the write changes
   them or enables the trigger, so a trigger whose proxy user lost its
@@ -38,6 +42,7 @@ defmodule Alternera.Pipelines.Triggers.Validate do
   require Logger
 
   alias Alternera.Accounts.ProxyUser
+  alias Alternera.Licensing
   alias Alternera.Pipelines.Declarations
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.SchemaRegistry
@@ -45,7 +50,9 @@ defmodule Alternera.Pipelines.Triggers.Validate do
   alias Alternera.Pipelines.Triggers.Consumer
   alias Alternera.Pipelines.Triggers.Source
   alias Alternera.Pipelines.Triggers.Timing
+  alias Alternera.Pipelines.Triggers.Unit
   alias Alternera.SystemActor
+  alias Alternera.Testing.Environment
 
   @impl true
   def validate(changeset, _opts, _context) do
@@ -59,7 +66,8 @@ defmodule Alternera.Pipelines.Triggers.Validate do
          :ok <- record_source_calls(changeset),
          :ok <- source(changeset),
          :ok <- pipeline_and_inputs(changeset),
-         :ok <- proxy_user(changeset) do
+         :ok <- proxy_user(changeset),
+         :ok <- environments(changeset) do
       tenant_cap(changeset)
     end
   end
@@ -407,9 +415,10 @@ defmodule Alternera.Pipelines.Triggers.Validate do
   # Only an enabled trigger counts, and only a write that enables it or
   # raises its parallelism can take the sum past the cap.
   defp tenant_cap(changeset) do
-    if value(changeset, :enabled) == true and checking?(changeset, [:max_parallel]) do
+    if value(changeset, :enabled) == true and
+         checking?(changeset, [:max_parallel, :runs_in_live, :environment_ids]) do
       tenant_id = value(changeset, :tenant_id)
-      own = value(changeset, :max_parallel)
+      own = value(changeset, :max_parallel) * places(changeset.data, changeset)
 
       with {:ok, cap} <- max_trigger_runs(tenant_id),
            {:ok, others} <- others_parallel(tenant_id, changeset.data.id) do
@@ -432,17 +441,83 @@ defmodule Alternera.Pipelines.Triggers.Validate do
     end
   end
 
+  # How many environments the trigger as written runs in.
+  defp places(data, changeset) do
+    trigger = %{
+      data
+      | runs_in_live: value(changeset, :runs_in_live),
+        environment_ids: value(changeset, :environment_ids)
+    }
+
+    trigger |> Unit.environments() |> length()
+  end
+
+  defp environments(changeset) do
+    ids = value(changeset, :environment_ids) || []
+
+    cond do
+      ids == [] or not checking?(changeset, [:environment_ids]) ->
+        :ok
+
+      not Licensing.feature_enabled?(:environments) ->
+        {:error,
+         field: :environment_ids,
+         message: "running a trigger in a named environment needs the environments licence"}
+
+      true ->
+        tenant_environments(value(changeset, :tenant_id), ids)
+    end
+  end
+
+  defp tenant_environments(tenant_id, ids) do
+    wanted = Enum.map(ids, &to_string/1)
+
+    Environment
+    |> Ash.Query.filter(id in ^wanted)
+    |> Ash.Query.select([:id, :name, :location])
+    |> Ash.read(tenant: tenant_id, authorize?: false)
+    |> case do
+      {:ok, found} ->
+        remote = for environment <- found, environment.location == :remote, do: environment.name
+
+        case {Enum.uniq(wanted) -- Enum.map(found, &to_string(&1.id)), remote} do
+          {[], []} ->
+            :ok
+
+          {[], remote} ->
+            {:error,
+             field: :environment_ids,
+             message:
+               "#{Enum.join(remote, ", ")} runs on another installation: " <>
+                 "its triggers run there, not here"}
+
+          {missing, _remote} ->
+            {:error,
+             field: :environment_ids,
+             message: "not an environment of the tenant: #{Enum.join(missing, ", ")}"}
+        end
+
+      {:error, error} ->
+        Logger.error(
+          "[Triggers.Validate] Could not read tenant #{tenant_id}'s environments: " <>
+            inspect(error)
+        )
+
+        {:error, field: :environment_ids, message: "could not check the environments"}
+    end
+  end
+
   defp others_parallel(tenant_id, own_id) do
     Trigger
     |> Ash.Query.filter(tenant_id == ^tenant_id and enabled == true)
-    |> Ash.Query.select([:id, :max_parallel])
+    |> Ash.Query.select([:id, :max_parallel, :runs_in_live, :environment_ids])
     |> Ash.read(actor: SystemActor.new(), authorize?: false)
     |> case do
       {:ok, triggers} ->
         {:ok,
          triggers
          |> Enum.reject(&(&1.id == own_id))
-         |> Enum.map(& &1.max_parallel)
+         |> Enum.map(&(&1.max_parallel * length(Unit.environments(&1))))
          |> Enum.sum()}
 
       {:error, error} ->

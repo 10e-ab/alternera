@@ -44,12 +44,11 @@ defmodule Alternera.DeletedVersionPruner do
     * the day before the oldest partition of those tables that still
       exists, whatever the retention says: the partition cleanup runs on
       a cadence of its own (up to 168 hours) and a drop can fail;
-    * for pipelines, an hour before the oldest compiled version that can
-      still run, the tenant's active one and those pinned on a proxy user:
-      a compiled version keeps running the pipelines it was compiled from,
-      deleted since or not, and its exchanges name them. A stored version
-      that is neither is not counted; activating one later runs deleted
-      pipelines whose versions may be gone.
+    * for pipelines, an hour before the tenant's active compiled version
+      was stored: a compiled version keeps running the pipelines it was
+      compiled from, deleted since or not, and its exchanges name them. A
+      stored version that is not active is not counted; activating one
+      later runs deleted pipelines whose versions may be gone.
 
   A disabled tenant keeps everything: the partition cleanup does not visit
   it, so its recordings stay. So does a tenant whose partitions or
@@ -212,14 +211,8 @@ defmodule Alternera.DeletedVersionPruner do
     SELECT min(m.inserted_at)
     FROM compiled_pipeline_modules m
     WHERE m.tenant_id = $1
-      AND (
-        m.version IN (
-          SELECT s.active_version FROM pipeline_compilation_status s WHERE s.tenant_id = $1
-        )
-        OR m.version IN (
-          SELECT u.compiled_pipelines_version FROM proxy_users u
-          WHERE u.tenant_id = $1 AND u.compiled_pipelines_version > 0
-        )
+      AND m.version IN (
+        SELECT s.active_version FROM pipeline_compilation_status s WHERE s.tenant_id = $1
       )
     """
 

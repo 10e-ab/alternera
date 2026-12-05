@@ -31,6 +31,7 @@ defmodule Alternera.Plugins.PluginHost.Credentials do
   require Logger
 
   alias Alternera.Pipelines.OutboundCall
+  alias Alternera.Pipelines.TenantVars
   alias Alternera.Proxy.AuthRenewal
   alias Alternera.Testing.AuthHostMatcher
   alias Alternera.Testing.AuthTokenCache
@@ -58,8 +59,10 @@ defmodule Alternera.Plugins.PluginHost.Credentials do
     tenant_id = fields.tenant_id
 
     with {:ok, profile} <- call_profile(tenant_id, url),
-         :ok <- not_own_fetch(fields.token_fetch, profile) do
-      case AuthTokenCache.authorize_timed([], tenant_id, profile, nil,
+         :ok <- not_own_fetch(fields.token_fetch, profile, fields.environment_id) do
+      # The token of the environment the exchange runs in: the profile's
+      # `{{VARS}}` resolve there (`Pipelines.TenantVars.environment/1`).
+      case AuthTokenCache.authorize_timed([], tenant_id, profile, fields.environment_id,
              renew: Keyword.get(opts, :renew),
              trace_id: fields.trace_id
            ) do
@@ -88,13 +91,15 @@ defmodule Alternera.Plugins.PluginHost.Credentials do
     end
   end
 
-  defp not_own_fetch(%{profile_id: id, environment_id: nil}, %{id: id} = profile),
+  # The fetch of the same profile in the same environment is the one key
+  # the call would wait on; another environment's is another key.
+  defp not_own_fetch(%{profile_id: id, environment_id: env}, %{id: id} = profile, env),
     do:
       {:error,
        "the exchange is auth profile #{inspect(profile.name)}'s own token request, " <>
          "so a call cannot wait for that token"}
 
-  defp not_own_fetch(_token_fetch, _profile), do: :ok
+  defp not_own_fetch(_token_fetch, _profile, _environment_id), do: :ok
 
   # The call's scheme, host, port and path, as its error names the call:
   # the query may hold a secret.
@@ -119,7 +124,11 @@ defmodule Alternera.Plugins.PluginHost.Credentials do
     request = Map.get(context, :exchange_request) || %{}
     trace_id = Map.get(request, :trace_id) || Map.get(request, :id)
 
-    case AuthTokenCache.authorize_timed(%{}, tenant_id, profile, nil, trace_id: trace_id) do
+    environment_id = TenantVars.environment(request)
+
+    case AuthTokenCache.authorize_timed(%{}, tenant_id, profile, environment_id,
+           trace_id: trace_id
+         ) do
       {{:ok, headers}, outbound_us} ->
         value = AuthRenewal.authorization(headers)
 

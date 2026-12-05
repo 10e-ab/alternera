@@ -35,7 +35,7 @@ else between double braces is not a reference and is left alone.
 | An auth profile's token URL, client ID, scope and username | Yes         |
 | Mock response status, headers and bodies | No — served as stored          |
 | Recorded traffic and replay             | No                             |
-| Pipeline steps and conditions           | Yes, global variables only; a secret as `{{secret.NAME}}`, see [pipelines](pipelines.md#tenant-variables-and-secrets) |
+| Pipeline steps and conditions           | Yes, in the request's environment; a secret as `{{secret.NAME}}`, see [pipelines](pipelines.md#tenant-variables-and-secrets) |
 | A plugin host's own routes              | Yes, the global variables the host's configuration lists, read when each of its processes starts |
 
 Substitution is one pass: a value that itself contains `{{X}}` is
@@ -48,30 +48,424 @@ Pipelines name a secret by its kind, `{{secret.NAME}}`, and refuse a
 plain `{{NAME}}` that names a secret; mocks, spies and auth profiles
 resolve a secret through `{{NAME}}`.
 
-### Creating and deleting environments
+### Saved and Live
 
-The **Variables** page opens with
-[**Environments**](app:/tenants/{tenant}?tenants_tab=variables): named
-sets such as Development or Staging, each with a **Name** (unique per
-tenant, up to 100 characters), an optional **Description** and a
-**Color** shown as a dot beside the name. **New Environment** and
-**Edit** open the same dialog; **Delete** warns "All variables in this
-environment will be deleted." and means it. Environments are listed by
-name, ten per page. The API's `is_active` flag on an environment has no
-effect and no control on the page. Tenant admins and test admins create,
-edit and delete environments.
+Every tenant can send a request to one of two places without setting
+anything up. **Live** is where a request that names no environment runs:
+the active [release](pipelines.md#releases) while release control is on,
+otherwise every pipeline as saved. **Saved** is the tenant's built-in
+environment: it runs every pipeline as last saved, released or not, with
+the draft of each API definition, so a change can be tried on real
+traffic before a release makes it live. Saved is made with the tenant,
+comes first in the order of the environments, runs on this installation
+and cannot be deleted. A tenant that already had an environment named
+Saved when the built-in one arrived has it as **Saved (built-in)**.
+
+A proxy user's **Environment** set to **Saved** sends its requests there
+on either door; a reverse site's sends the requests of a proxy user that
+names none, and of a caller that does not sign in. A
+[replay's](replay.md#replaying-from-a-pipeline) **Environment** and the
+**Run in** of [Try it out](api-definitions.md#docs) pick it for one
+request. Each exchange and pipeline execution records the environment it
+ran in, the expanded row names it, and the **Environment** filter in
+[**HTTP**](app:/monitor?monitor_tab=http) and in a pipeline's executions
+narrows to **Saved**, **None** (Live) or **Any**. Saved keeps store
+entries of its own, apart from Live's.
+
+The header's environment picker chooses the environment a browser tab
+looks at, beside the tenant switcher: **Saved** (or, with the licence,
+any of the tenant's environments), **Live** for the default one, or
+**Any environment**. It is the `environment` parameter of the page's
+address, so each tab keeps its own and a link carries it, and it is the
+[**HTTP**](app:/monitor?monitor_tab=http) tab's **Environment** filter.
+The Executions tab's **Environment** filter starts from it, and the
+[**Stores**](app:/pipelines?pipelines_tab=stores) tab shows the entries
+of the environment it names. With the licence, the Pipelines list also
+shades its column, the Releases tab marks it **Picked**, and the
+[**Triggers**](app:/pipelines?pipelines_tab=triggers) tab shows each
+trigger's runs and counts there. An environment that follows saves,
+Saved among them, is marked **saves** in the picker.
+
+Without licensing for environments, Saved is the only environment a
+request runs in: a proxy user, reverse site, replay or Try it out offers
+it and **None**, and nothing else. It then has no variables or settings
+of its own, so its requests read the global variables and the tenant's
+settings, and no trigger runs in it. With the licence, Saved is listed
+on the Environments page below and takes variables, settings and a
+trigger's **Runs in** like any other environment.
+
+### Environments [pro]
+
+An environment is a named set of variables, such as Development or
+Staging, whose values override the global ones, and of settings that
+override the tenant's. The
+[**Environments**](app:/tenants/{tenant}?tenants_tab=environments) page
+lists them in their order, each with its **Color** dot, **Name**,
+**Description**, **Runs**, **Settings**, the number of settings it
+overrides (**Tenant's** for none), and **Git**, its branch.
+**New environment** and **Edit** open
+the same dialog: a **Name** (unique per tenant, up to 100 characters),
+an optional **Description**, a **Color**, **Runs**, the
+[**Git**](#git-repository) fields and the
+**Settings**. A new environment goes last; **Move
+up** and **Move down** change the order, which every list of
+environments follows. **Delete** warns "All variables and stores of
+this environment will be deleted." and means it; the triggers that ran
+in it stop running there. Tenant admins and test
+admins create, edit, reorder and delete environments.
+
+[Saved](#saved-and-live) heads the list with a **built-in** badge. It
+has no **Delete**, its move buttons are disabled, and nothing moves
+above it: an
+order through the API or the CLI keeps it first wherever the order lists
+it. Its dialog takes a new **Name**, **Description**,
+**Color**, **Git** branch and **Settings**, and shows a note in place of
+**Runs** and **Where it runs**: Saved always runs what is saved, on this
+installation.
+
+A request can run in an environment. A proxy user's **Environment**
+applies to every request it signs in for, on either door; a reverse
+site's applies to its requests otherwise. When both name one, the proxy
+user's wins, so a tester's account reaches QA through any of the
+tenant's hostnames. The environment is recorded with each exchange and
+its pipeline executions, shown in the exchange's details, and the
+**Environment** filter in
+[**HTTP**](app:/monitor?monitor_tab=http) and in a pipeline's
+executions narrows to it. Deleting an environment takes it off the proxy
+users and sites that named it; exchanges already recorded keep it.
+
+A pipeline reads the tenant's variables in the environment its request
+runs in: an environment's value of a key wins over the global one, and a
+key the environment does not set falls back to the global value. That
+holds for step settings, match conditions, secrets (the value written to
+the upstream is the environment's) and the auth-profile token a step
+asks for. A Request step's call runs in the environment of the request
+that made it, whichever proxy user it is made as. A run from a
+[trigger](pipeline-triggers.md#where-a-trigger-runs) runs in the place
+it was started for, Live or an environment the trigger lists, whatever
+its proxy user's environment; a run in Live, like a request in no
+environment, reads the global variables and is recorded with no
+environment. An auth
+profile's token request runs in the environment whose token it fetches,
+and a [replay](replay.md#replaying-from-a-pipeline) through the proxy in
+the one its **Environment** picks.
+
+Each environment also has [stores of its own](caching-and-store.md#stores-in-environments):
+a request in QA counts, caches and throttles apart from Prod and from
+requests in no environment.
+
+**Runs** says which pipelines an environment's requests run:
+
+- **Releases made live in it**, the default: the set of the
+  [release](pipelines.md#releases) last made live in the environment.
+  Until one is, the environment runs what a request in no environment
+  runs.
+- **What is saved**: every pipeline as last saved, released or not, with
+  the draft of each API definition. Use it for a Dev environment that
+  follows each save.
+
+A ready release is made live in an environment with **Make live in…**
+on the [**Releases**](app:/pipelines?pipelines_tab=releases) tab, or
+through the [API](api.md):
+`POST /tenants/:tenant_id/pipeline-releases/:id/activate` with an
+`environment_id`. It puts the release's pipelines over what the
+environment runs and changes nothing anywhere else: a request in no
+environment, other environments, triggers and the release's state on
+the Releases tab stay as they were. It needs no release control, any
+release can go live in any environment, and the tenant's missing
+variables refuse it as they refuse Activate. Such a release cannot be
+deleted afterwards. **Roll back in…** on a release, or `POST
+…/pipeline-releases/:id/rollback` with an `environment_id`, takes an
+environment back to a release that was live in it before, with the
+pipelines and API versions it served then. A pipeline's Call steps
+find the called pipeline in the same environment's set, and its API
+definitions, schemas and examples are those the release pinned. A
+trigger's run in the environment calls the pipeline of that set too.
+
+### Git repository [pro]
+
+Git carries releases between installations that share nothing else,
+such as a test machine and Prod's own: a release travels as a
+[directory](import-export.md#a-release-as-a-directory) on a branch of
+the tenant's repository, one branch per environment. The
+[**Git repository**](app:/tenants/{tenant}?tenants_tab=git_repository)
+page, beside **Environments** in the tenant's **Releases** group, sets the
+repository up:
+
+- **Repository**, as `git clone` takes it: `git@host:path`,
+  `ssh://…` or `https://…`. A local path or any other protocol is
+  refused, and so is a token or password written into the address
+  (`https://user:token@…`): give it as the credential below.
+- **Authentication**: **SSH key** (an ssh repository) with its
+  **Private key**, **Token over https** with a **Username** (`git` when
+  empty) and the **Token**, or **None (public)**. The key or token needs
+  to read and write the repository. It is stored encrypted and never
+  shown again: the field stays empty, an empty one on **Save** keeps the
+  stored one, and **Remove stored key** or **Remove stored token** takes
+  it away. Picking another kind of authentication drops the stored one.
+- **Host keys**, the ssh host's keys as in a `known_hosts` file. Left
+  empty, the first key the host shows is stored, and every later
+  connection checks it; changing the repository without giving keys
+  empties them.
+- **Poll interval (seconds)**, how often an installation reads the
+  branches of the environments it runs: 60 by default, from 15 to 3600.
+- **Frozen tests in releases**: a release written to a branch carries
+  its pipelines' frozen tests, which hold recorded traffic, **Masked**
+  by the tenant's masking rules (the default) or **Left out**.
+
+The repository's host is held to the same rule as a reverse site's
+upstream: a loopback or private address is refused unless whoever runs
+the installation has [allowed the host](blocked-upstream-addresses.md),
+a link-local or cloud metadata address always is, and so is an IPv6
+address; git connects only to the address that was checked, and does
+not follow a redirect.
+
+**Test connection** lists the repository's branches, or shows git's
+error. It tests the saved settings, so it waits for **Save** after a
+change. **Remove** deletes the connection and its key or token. Only
+tenant admins set the repository up; removing it needs no licence, and
+any member who can see it may test it.
+
+Each environment's dialog has three **Git** fields:
+
+- **Git branch**, the branch its releases travel on; empty keeps it off
+  git. Two environments cannot share one, and git's rules apply: names
+  of letters, digits, `.`, `_` and `-` between single slashes, such as
+  `release/prod`.
+- **Where it runs**: **On this installation**, or **On another
+  installation** for an environment reached only through its branch,
+  such as Prod seen from the test machine. Such an environment needs a
+  branch and takes releases.
+- **Make a release live as soon as it arrives on the branch**, which
+  needs a branch.
+
+An environment on another installation runs no requests here: a
+proxy user's or reverse site's **Environment**, a trigger's **Runs in**
+and a replay's **Environment** do not offer it, and an environment
+cannot be moved there while a proxy user, reverse site or trigger still
+names it.
+Making a release live in it does not check its variables here; its own
+installation checks them when it makes the release live.
+
+The list's **Git** column shows the branch, with **remote** and **live
+on arrival** where they apply. A [tenant export](import-export.md)
+carries an environment's branch, but not where it runs or the arrival
+choice, which differ from machine to machine.
+
+#### Writing releases to a branch
+
+When a release is made live in an environment, or rolled back to there,
+it is written in the background to the branch of the next environment in
+the order that takes releases (one that follows saves is passed over),
+when that one has a branch: one commit holding the release as a
+[directory](import-export.md#a-release-as-a-directory). Making a release
+live in QA writes it to Prod's branch, ready for Prod's installation.
+The directory's `source` names this installation, the environment it went
+live in and who made it live, by display name: the commit's author is
+that name with the address `release@alternera.invalid`, never anyone's
+email. Only the release's own files are replaced, so a README or CI file
+on the branch stays; a branch that does not exist yet is created, and a
+release that changes nothing on it makes no commit. Variables travel by
+name only, never their values.
+
+The environment's box on the [**Releases**](app:/pipelines?pipelines_tab=releases)
+tab says how its newest release went: **Writing to** the branch,
+**Written to** the branch at a commit, or **Not written to** it, with
+git's reason on hover. A failed write raises a notice and is tried again
+a few times, unless the repository refused it outright (no right to push,
+a protected branch), which another try would not change. The notice
+clears with the next good write, or when there is no longer a branch to
+write to.
+
+#### Reading releases from a branch
+
+An environment that runs on this installation, takes releases and has a
+branch has its branch read on the connection's poll interval. A new
+release there is [imported](import-export.md#a-release-as-a-directory)
+as a ready release: its pipelines are saved as they stand on the
+branch, and the release keeps where it came from (the installation, the
+environment it went live in and who made it live). Make it live by hand,
+or tick **Make a release live as soon as it arrives on the branch** in
+the environment's dialog; a release that needs variables this installation
+does not have yet still lands, ready, and says what it lacks.
+
+Nothing is imported twice: a commit this installation wrote itself, and
+one that changes only files beside the release (a README), are skipped.
+An import saves the release's pipelines over this tenant's, so it would
+change at once what runs wherever saves run. The release therefore
+waits on the branch while release control is off, or while an
+environment on this installation other than Saved follows saves, and is
+imported on the next read after that no longer holds. Saved does not
+hold it: Saved shows what is saved, and an import is a save.
+
+The environment's box on the [**Releases**](app:/pipelines?pipelines_tab=releases)
+tab says what was last read: **Imported from** the branch at a commit,
+**Up to date with** it, **Held** while a release waits, or **Not
+imported**, with the reason on hover. A refused release is not tried
+again on its own: fix the reason and press **Read again**. A branch that
+cannot be read, a release that is refused and one that waits each raise
+a notice, which clears with the next import.
+
+#### Edits and hotfixes on the installation that runs the environment
+
+A pipeline saved on this installation after the environment's branch last
+held it shows **edited here** in that environment's column of the
+[**Pipelines**](app:/pipelines) list, in place of
+**behind**. The next release that arrives on the branch saves over such
+an edit: it still lands, ready, and the environment's box and a notice
+name the pipelines whose edits it replaced, until the next release
+arrives. Each edit stays in its pipeline's history.
+
+A release made live in the environment that did not come from its branch
+(a hotfix made here) is written back to that branch, so the installation
+before sees what runs here. The box says how it went: **Writing back
+to**, **Written back to** at a commit, or **Not written back to** the
+branch. A write back never lands over a release on the branch that this
+installation has not read yet: it shows **Not written back** with a
+notice at once, and is tried again a few times, so it usually goes
+through after the next read and the notice clears.
+
+#### An environment on another installation
+
+An environment that runs on another installation and has a branch (Prod,
+seen from the test machine) has its branch read too, on the same poll
+interval, but nothing on it is imported on its own. Its column shows
+what is on the branch, not what runs there: its box on the
+[**Releases**](app:/pipelines?pipelines_tab=releases) tab says
+**Release … on** the branch, or **Nothing written to** it yet, and its
+column in the [**Pipelines**](app:/pipelines) list holds the revisions
+the branch last carried.
+
+Promoting a release into it, or **Make live in…** it, writes the release
+to its branch for that installation to take in; the box then says
+**Writing to**, **Written to** or **Not written to** the branch.
+
+A release on the branch that this installation did not make (a hotfix
+made live there and written back) shows as **On release/prod: not made
+here** (with its own branch), with a line naming the release and who made it live, and a
+notice. **Import** takes it in as a ready release: like a release that
+arrives on the branch of an environment that runs here, it saves its
+pipelines over the ones here, so an environment that follows saves runs
+them at once, and the confirmation names such environments. It is
+refused while release control is off, and when the branch has moved
+since the page read it (import what the next read shows). Until it is
+taken in, no release is written over it, to that branch or as a promotion
+into that environment: the write shows **Not written to** with the
+reason, and is written once the hotfix is imported.
+
+Without a git connection, **Make live in…** an environment on another
+installation writes nothing: it only records the release as sent there,
+and the confirmation says so.
+
+### Compiled environments
+
+Where licensing covers compiled pipelines, an environment that takes
+releases on this installation can compile them: tick **Compile a release
+when it is made live** in its dialog (off by default; the list shows
+**compiled** beside **Releases**). Every release then made live in it,
+or rolled back to there, is
+[compiled](pipelines.md#compiling-a-version) in the background: its
+pipelines at the revisions the environment runs, with the API
+definitions, schemas and examples the release pinned. Until the compile
+is done the environment's requests run interpreted, then they run the
+compiled version; nothing else changes, and Live's own compiled version
+is not touched. The **Environments** strip on the
+[**Releases**](app:/pipelines?pipelines_tab=releases) tab says
+**Compiling…**, **Compiled v12**, or **Not compiled: runs interpreted**
+with the reason when you point at it; a failed compile also raises a
+notice. Environments that run the same pipelines share one version
+("Compiled v12, shared with Prod"), so promoting a release from QA to
+Prod costs no second compile, and rolling back reuses the version built
+the first time. A compile that did not finish, because the proxy
+stopped during it or the licence came later, or that failed, is tried
+again when the proxy starts and at each storage cleanup; so is one an
+upgrade made unusable, which runs interpreted until then. These versions
+are not offered as Live's versions, and old ones are cleaned up with the
+others, never one an environment still runs; they count apart from
+Live's, so promotions do not push Live's own versions out. A trigger's run in an environment runs interpreted, as it does in
+Live. An environment that follows saves always runs interpreted, and so
+does one without the box ticked. Ticking it compiles the release the
+environment runs now; unticking it makes its requests run interpreted at
+once. An environment on another installation does not offer it: its
+requests run there, and that installation compiles for itself.
+
+An environment's **Settings** are the fields of a pipeline's
+[Configuration step](pipelines.md#proxy-settings): retry policy,
+timeout, protocol preference, spool threshold, large bodies, whether the
+exchange and its executions are recorded, response decompression,
+Server-Timing, pipeline call traceparent, the four redaction lists and
+the error answer detail. They apply to every request that runs in the
+environment, whether a pipeline matches it or not. Each field left at
+**Use Tenant Default**, or empty, keeps the tenant's setting (the
+site's, for Server-Timing). A Configuration step that sets the same
+field wins for the requests its pipeline matches; the redaction lists
+add to the tenant's, to the environment's and to each other, so a
+pipeline can add a redaction but not drop one. A value that cannot be
+read is refused on save and named in the dialog. A change applies at
+once on the node it was saved on and within five minutes on the others.
+They apply to a trigger's run in the environment as well; a run in Live
+uses the tenant's. Retention is not among
+them: what is kept, and for how long, is the tenant's
+[**Storage**](app:/tenants/{tenant}?tenants_tab=storage) setting for
+every environment.
+
+Environments are gated by the `environments` feature; variables are
+not. Without it the page is gone,
+environment variables are not substituted anywhere (a test that names
+an environment gets the global variables only), no environment's
+settings apply, Saved's included, and requests run only in
+[Saved](#saved-and-live) or in Live: a proxy user's choice of another
+environment counts as none, so its requests run in the site's, and a
+site's in Live. No environment is created or changed, none but Saved is
+set on a proxy user or site, and triggers run in Live alone; deleting
+one, or clearing a proxy user's or site's, still works. A proxy user's
+or site's dialog shows a stored choice it no longer offers as "Another
+environment (needs the environments licence)", so a save that leaves
+the field alone keeps it. The environments and their variables are kept
+and come back with the licence.
+
+### Promoting through the environments [pro]
+
+The order of the environments is the order a release moves through
+them, and the default environment, the one a request in no environment
+runs in, comes after all of them as **Live**. **Promote to …** on a
+release on the [**Releases**](app:/pipelines?pipelines_tab=releases) tab
+makes it live in the next environment after the furthest one it is live
+in: a ready release goes to the first environment that takes releases,
+one live in QA to the environment after QA, and from the last one to
+Live, which is the same as **Activate** and needs release control on.
+Environments that follow saves are skipped, since no release goes live
+in them. The tab's **Environments** strip shows what each one runs now,
+in that order, and each release says where it is live.
+
+On the [**Pipelines**](app:/pipelines) list each
+environment has a column, Live last, with the revision of the pipeline
+it runs: **saved** for one that follows saves, **—** for one that does
+not have the pipeline, and **behind** where a newer revision is saved.
+The arrow beside a revision promotes that pipeline alone: it makes a
+release of the pipeline at that revision, named after the environment it
+came from, and makes it live in the next environment, so a fix tried in
+Dev reaches QA without releasing the rest. Through the
+[API](api.md#pipelines), `POST …/pipeline-releases/:id/promote`
+does the same as the release's button, and `GET
+…/pipeline-releases/environments` lists what each environment runs.
 
 ### Global and environment variables
 
-Two lists follow.
-[**Global Variables**](app:/tenants/{tenant}?tenants_tab=variables)
-apply everywhere. **Environment Variables** belong to the environment
-chosen in the **Environment** select above the list, one at a time, and
-override a global variable with the same key. **New Variable** adds to
-the global list and **Add Variable** to the environment list; a
-variable's scope is fixed when it is created. Both lists show **Key**,
-**Value**, **Description** and **Actions** (**Edit**, **Delete**),
-sorted by key, ten rows per page.
+[**Variables**](app:/tenants/{tenant}?tenants_tab=variables) is one
+table: a row per key, sorted by key, ten keys per page, with a **Global**
+column and, where licensing covers environments, one column per
+environment in their order. A global variable applies everywhere; an
+environment's value of the same key overrides it for requests that run
+in that environment. A cell shows its value, a secret as dots; an
+environment cell without a value of its own reads **uses Global** when
+the global column has the key and **—** (not set) when nothing sets it.
+Click a value to edit it, or the trash button beside it to delete it;
+click an empty cell to create the key in that column, the global's
+**Secret** box already set to match. **New Variable** creates a global
+variable; a variable's column is fixed when it is created. The global's
+description shows under the key, and each cell's own description on
+hover.
 
 A global variable that one of the tenant's plugin hosts reads (its
 configuration lists it, as `NAME` or `secret.NAME`) carries a badge
@@ -99,8 +493,9 @@ may write; a log viewer sees the lists.
 
 ### Choosing the environment a test uses
 
-A test picks its environment in the editor's **Environment** field;
-**(Global variables only)** is the default. The choice applies when a
+A test picks its environment in the editor's **Environment** field,
+shown when environments are licensed; **(Global variables only)** is the
+default. The choice applies when a
 mock or spy matches and asserts on proxied traffic, and in the editor's
 condition preview.
 
@@ -137,7 +532,8 @@ request.
 The MCP tools are `list_variables`, `get_variable`, `create_variable`,
 `update_variable` and `delete_variable`. There are none for
 environments, so an environment id comes from the page's URL or the
-JSON:API. A field left out of `update_variable` is unchanged;
+JSON:API, whose `POST /tenants/{tenant}/environments/reorder` takes every
+environment id in the new order. A field left out of `update_variable` is unchanged;
 `create_variable` makes a global variable unless an `environment_id` is
 given.
 
@@ -278,9 +674,11 @@ Tokens are kept in memory per profile and environment:
   instance, and a restart clears them all. An instance that missed the
   change, cut off from the others, catches up within five minutes.
 
-The page's status column, **Fetch token now**, a replay and a pipeline's
-Request or Authorize step have no environment: `{{VARS}}` in a profile
-resolve from global variables only.
+The page's status column, **Fetch token now** and a replay have no
+environment: `{{VARS}}` in a profile resolve from global variables only.
+A pipeline's Request or Authorize step asks for the token of the
+environment its request runs in, so the profile's `{{VARS}}` take that
+environment's values, and each environment keeps a token of its own.
 
 Failures read "token endpoint returned HTTP <status>" with the server's
 `error` and `error_description` when it sent them, "token response

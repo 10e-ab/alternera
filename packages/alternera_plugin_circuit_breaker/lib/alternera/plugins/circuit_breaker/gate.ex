@@ -23,7 +23,7 @@ defmodule Alternera.Plugins.CircuitBreaker.Gate do
   Before uses the same gate for the rest of the exchange: it enters its
   own guard, holds the pass, and its Close in After leaves it.
 
-  Each breaker's state is one process per tenant and name on this node
+  Each breaker's state is one process per tenant, environment and name on this node
   (`CircuitBreaker.Server`), started on first use under
   `Plugins.CircuitBreaker.Supervisor` and found through
   `Plugins.CircuitBreaker.Registry`, both started by the package's
@@ -44,6 +44,7 @@ defmodule Alternera.Plugins.CircuitBreaker.Gate do
   @type guard :: %{
           required(:kind) => :circuit_breaker,
           required(:tenant_id) => String.t() | nil,
+          optional(:environment_id) => String.t() | nil,
           required(:name) => String.t(),
           required(:settings) => map()
         }
@@ -237,7 +238,7 @@ defmodule Alternera.Plugins.CircuitBreaker.Gate do
   def failure?({:error, type}, on), do: type in on
 
   @doc "The process of a breaker's state, started on first use."
-  @spec whereis({String.t() | nil, String.t()}) :: pid()
+  @spec whereis({String.t() | nil, String.t() | nil, String.t()}) :: pid()
   def whereis(key) do
     case Registry.lookup(@registry, key) do
       [{pid, _value}] ->
@@ -256,20 +257,34 @@ defmodule Alternera.Plugins.CircuitBreaker.Gate do
 
   @doc """
   Every breaker state of `tenant_id` on this node, for the screens that
-  show them: `%{kind, tenant_id, name, state}`.
+  show them: `%{kind, tenant_id, environment_id, name, state}`, one per
+  environment a name is used in.
   """
   @spec list(String.t() | nil) :: [map()]
   def list(tenant_id) do
     @registry
-    |> Registry.select([{{{:"$1", :"$2"}, :"$3", :_}, [], [{{:"$1", :"$2", :"$3"}}]}])
-    |> Enum.filter(fn {tenant, _name, _pid} -> tenant == tenant_id end)
-    |> Enum.flat_map(fn {tenant, name, pid} ->
+    |> Registry.select([
+      {{{:"$1", :"$2", :"$3"}, :"$4", :_}, [], [{{:"$1", :"$2", :"$3", :"$4"}}]}
+    ])
+    |> Enum.filter(fn {tenant, _environment, _name, _pid} -> tenant == tenant_id end)
+    |> Enum.flat_map(fn {tenant, environment, name, pid} ->
       case Server.info(pid) do
-        {:ok, state} -> [%{kind: :circuit_breaker, tenant_id: tenant, name: name, state: state}]
-        :gone -> []
+        {:ok, state} ->
+          [
+            %{
+              kind: :circuit_breaker,
+              tenant_id: tenant,
+              environment_id: environment,
+              name: name,
+              state: state
+            }
+          ]
+
+        :gone ->
+          []
       end
     end)
-    |> Enum.sort_by(& &1.name)
+    |> Enum.sort_by(&{&1.name, &1.environment_id || ""})
   end
 
   defp seconds(ms) when ms < 1000, do: "#{ms} ms"

@@ -31,6 +31,8 @@ It takes the container's settings:
   that fails opens it again.
 - **Name** (`name`): steps and containers with the same name share one
   circuit across the tenant's pipelines. A step without a name has its own.
+  Each [environment](variables-and-auth-profiles.md#environments) has its own circuit under
+  a name: failures in QA never open Prod's.
   The field suggests the names circuit breakers already use, in this
   pipeline and the tenant's others, each saying where.
 

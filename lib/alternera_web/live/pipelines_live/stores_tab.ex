@@ -42,8 +42,12 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
 
   The parent passes `tenant_id`, `current_user` and `write_access` (the
   `PipelineWriteAccess.check/2` result it computed for the same user and
-  tenant). The lists load when the component first renders and when the
-  tenant changes; the Refresh button and every write reload them, a
+  tenant), and the header picker's `environment_picker` and
+  `current_environment_id`: the tab shows the entries of the environment
+  the picker names (`Store.Scope.environment/2`), the default
+  environment's for none or no picker. A store's settings are the
+  tenant's, the same in every environment. The lists load when the
+  component first renders and when the tenant or the environment changes; the Refresh button and every write reload them, a
   parent re-render does not. Writes are checked in every `handle_event`
   with `AlterneraWeb.PipelineWriteAccess` (tenant admin or licensed
   super admin), and the StoreConfig writes also carry the user as the
@@ -72,8 +76,10 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
   alias Alternera.Pipelines.Store
   alias Alternera.Pipelines.Store.Limits
   alias Alternera.Pipelines.Store.Readable
+  alias Alternera.Pipelines.Store.Scope
   alias Alternera.Pipelines.StoreConfig
   alias AlterneraWeb.Components.EditorFind
+  alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.PipelinesLive.FlowComponents
   alias AlterneraWeb.PipelineWriteAccess
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
@@ -127,6 +133,7 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
     {:ok,
      socket
      |> assign(:tenant_id, :unset)
+     |> assign(:store_key, :unset)
      |> assign(:instance_id, InstanceIdentity.id())
      |> assign(:tenant_stats, @empty_stats)
      |> assign(:stores, [])
@@ -137,7 +144,9 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
 
   @impl true
   def update(assigns, socket) do
-    tenant_changed? = assigns.tenant_id != socket.assigns.tenant_id
+    environment = picked_environment(assigns)
+    store_key = Scope.environment(assigns.tenant_id, environment && environment.id)
+    tenant_changed? = store_key != socket.assigns.store_key
     access = assigns.write_access
 
     socket =
@@ -146,6 +155,9 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
       |> assign(:write_access, access)
       |> assign(:can_write, PipelineWriteAccess.granted?(access))
       |> assign(:tenant_id, assigns.tenant_id)
+      |> assign(:store_key, store_key)
+      |> assign(:environment, environment)
+      |> assign(:environment_picker, Map.get(assigns, :environment_picker))
       |> assign(:return_to, Map.get(assigns, :return_to))
       |> assign(:synchronized_licensed, feature?(:synchronized_store))
       |> assign(:persistent_licensed, feature?(:persistent_store))
@@ -157,6 +169,18 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
         else: socket
 
     {:ok, socket}
+  end
+
+  # The environment the header picker names, `%{id, name, color}`; nil for
+  # the default environment, no choice or no picker.
+  defp picked_environment(assigns) do
+    case {Map.get(assigns, :environment_picker), Map.get(assigns, :current_environment_id)} do
+      {%{environments: environments}, id} when is_binary(id) ->
+        Enum.find(environments, &(&1.id == id))
+
+      _none ->
+        nil
+    end
   end
 
   defp reset_selection(socket) do
@@ -222,12 +246,12 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
   end
 
   def handle_event("lookup", %{"lookup" => %{"key" => key}}, socket) do
-    %{tenant_id: tenant_id, selected: name} = socket.assigns
+    %{store_key: store_key, selected: name} = socket.assigns
     form = lookup_form(key)
 
     if is_binary(name) and is_binary(key) and key != "" do
       {:noreply,
-       socket |> assign(:lookup_form, form) |> assign(:lookup, lookup(tenant_id, name, key))}
+       socket |> assign(:lookup_form, form) |> assign(:lookup, lookup(store_key, name, key))}
     else
       {:noreply, socket |> assign(:lookup_form, form) |> assign(:lookup, nil)}
     end
@@ -235,9 +259,9 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
 
   def handle_event("delete_key", %{"key" => key}, socket) do
     with_write(socket, "delete a store entry", fn socket ->
-      %{tenant_id: tenant_id, selected: name} = socket.assigns
+      %{tenant_id: tenant_id, store_key: store_key, selected: name} = socket.assigns
 
-      case Store.delete(tenant_id, {:named, name}, key) do
+      case Store.delete(store_key, {:named, name}, key) do
         {:ok, deleted?} ->
           message = if deleted?, do: "Deleted #{key}", else: "#{key} was already gone"
 
@@ -260,10 +284,10 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
 
   def handle_event("clear_store", %{"name" => name}, socket) do
     with_write(socket, "clear a store", fn socket ->
-      tenant_id = socket.assigns.tenant_id
+      %{tenant_id: tenant_id, store_key: store_key} = socket.assigns
 
       if Store.valid_name?(name) do
-        case Store.clear(tenant_id, {:named, name}) do
+        case Store.clear(store_key, {:named, name}) do
           {:ok, count} ->
             socket
             |> notify_success(
@@ -600,8 +624,8 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
   end
 
   defp load(socket) do
-    %{tenant_id: tenant_id, current_user: user} = socket.assigns
-    listed = Store.list_stores(tenant_id)
+    %{tenant_id: tenant_id, store_key: store_key, current_user: user} = socket.assigns
+    listed = Store.list_stores(store_key)
     configs = configs(tenant_id, user)
 
     named = for %{ref: {:named, name}, stats: stats} <- listed, into: %{}, do: {name, stats}
@@ -615,7 +639,7 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
 
         %{
           name: name,
-          stats: Map.merge(@empty_stats, store_stats(tenant_id, name, named, config)),
+          stats: Map.merge(@empty_stats, store_stats(store_key, name, named, config)),
           config: config
         }
       end)
@@ -633,7 +657,7 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
     private = put_pipeline_names(private, tenant_id, user)
 
     socket
-    |> assign(:tenant_stats, Map.merge(@empty_stats, Store.tenant_stats(tenant_id)))
+    |> assign(:tenant_stats, Map.merge(@empty_stats, Store.tenant_stats(store_key)))
     |> assign(:stores, stores)
     |> assign(:private_stores, private)
   end
@@ -724,8 +748,8 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
   defp load_keys(%{assigns: %{selected: nil}} = socket), do: socket
 
   defp load_keys(socket) do
-    %{tenant_id: tenant_id, selected: name, keys_after: from} = socket.assigns
-    page = Store.list_keys(tenant_id, {:named, name}, limit: @keys_page, after: from)
+    %{store_key: store_key, selected: name, keys_after: from} = socket.assigns
+    page = Store.list_keys(store_key, {:named, name}, limit: @keys_page, after: from)
 
     socket
     |> assign(:keys, page.keys)
@@ -754,11 +778,11 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
     assign(socket, :config_form, config_form(params))
   end
 
-  defp lookup(tenant_id, name, key) do
+  defp lookup(store_key, name, key) do
     ref = {:named, name}
-    secret? = Limits.secret?(tenant_id, ref)
+    secret? = Limits.secret?(store_key, ref)
 
-    case Store.lookup(tenant_id, ref, key) do
+    case Store.lookup(store_key, ref, key) do
       {:ok, entry} ->
         %{
           key: key,
@@ -775,7 +799,7 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
 
       {:error, reason} ->
         Logger.warning(
-          "StoresTab lookup of #{inspect(key)} in store #{name} of tenant #{tenant_id} " <>
+          "StoresTab lookup of #{inspect(key)} in store #{name} of #{store_key} " <>
             "failed: #{inspect(reason)}"
         )
 

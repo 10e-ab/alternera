@@ -94,7 +94,7 @@ defmodule Alternera.Accounts.ProxyUser do
       :pipelines_may_act_as,
       :mock_version,
       :spy_version,
-      :compiled_pipelines_version,
+      :environment_id,
       :inserted_at,
       :updated_at
     ]
@@ -186,7 +186,7 @@ defmodule Alternera.Accounts.ProxyUser do
         :pipelines_may_act_as,
         :mock_version,
         :spy_version,
-        :compiled_pipelines_version
+        :environment_id
       ]
 
       change fn changeset, _context ->
@@ -256,7 +256,7 @@ defmodule Alternera.Accounts.ProxyUser do
         :pipelines_may_act_as,
         :mock_version,
         :spy_version,
-        :compiled_pipelines_version
+        :environment_id
       ]
 
       # Password lifecycle, kept symmetric so a password is only ever usable
@@ -351,8 +351,8 @@ defmodule Alternera.Accounts.ProxyUser do
       authorize_if always()
     end
 
-    # Compiled proxy-user version pinning (mock_version/spy_version/compiled_pipelines_version)
-    # is a licensed feature. `:create` and `:update` both accept these fields
+    # Compiled proxy-user version pinning (mock_version/spy_version) is a
+    # licensed feature. `:create` and `:update` both accept these fields
     # alongside free-tier fields (display_name, active, auth_methods,
     # auth_match), so this only engages when a pinned-version field is
     # actually changing to a non-default (non-nil) value — clearing a pin
@@ -360,10 +360,20 @@ defmodule Alternera.Accounts.ProxyUser do
     # EXTRA gate on top of the tenant-admin role policy below.
     policy [
       action_type([:create, :update]),
-      {Alternera.Policies.ChangingAnyAttribute,
-       attributes: [:mock_version, :spy_version, :compiled_pipelines_version]}
+      {Alternera.Policies.ChangingAnyAttribute, attributes: [:mock_version, :spy_version]}
     ] do
       forbid_unless {Alternera.Policies.FeatureEnabled, feature: :compiled_proxy_users}
+      authorize_if always()
+    end
+
+    # Running a proxy user's requests in an environment is licensed, but
+    # for the tenant's built-in Saved one; clearing it back to none stays
+    # free.
+    policy [
+      action_type([:create, :update]),
+      {Alternera.Policies.ChangingAnyAttribute, attributes: [:environment_id]}
+    ] do
+      forbid_unless Alternera.Policies.EnvironmentAllowed
       authorize_if always()
     end
 
@@ -439,6 +449,8 @@ defmodule Alternera.Accounts.ProxyUser do
   validations do
     validate {Alternera.Accounts.Validations.UsagePlanInTenant, attributes: [:usage_plan_id]},
       on: [:create, :update]
+
+    validate Alternera.Accounts.Validations.EnvironmentInTenant, on: [:create, :update]
   end
 
   multitenancy do
@@ -641,11 +653,14 @@ defmodule Alternera.Accounts.ProxyUser do
       description "Override compiled spy version: nil=tenant default, 0=interpreted, N=specific version"
     end
 
-    attribute :compiled_pipelines_version, :integer do
+    # A plain id, not a `belongs_to`: `Testing.Environment` sits in a
+    # boundary above Accounts. The foreign key (on delete set null) is in
+    # the migration; `EnvironmentInTenant` keeps it to the user's tenant.
+    attribute :environment_id, :uuid do
       allow_nil? true
       public? true
 
-      description "Override compiled pipeline version: nil=tenant default, 0=interpreted, N=specific version"
+      description "The environment this proxy user's requests run in, on both doors; it wins over a reverse site's. Empty: the site's, or none."
     end
 
     create_timestamp :inserted_at, public?: true

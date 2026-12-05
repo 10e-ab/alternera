@@ -281,7 +281,7 @@ ring runs, every key is the node's own.
   each node restarts its own plugin host members that read the variable
   (https://github.com/10e-ab/alternera-camel/blob/main/docs/internals.adoc[Tenant variables a host reads, in alternera-camel]). A tenant's release settings are the other exception
   (`{:release_settings_changed, tenant_id, node}` on `"pipelines:releases"`):
-  release control and the preview token reach the other nodes at once.
+  release control reaches the other nodes at once.
 * Health notifications speak for whichever node ran the tick. Several of
   the dependencies `Workers.HealthCheckWorker` checks are facts about one
   node — the listener process, this BEAM's memory, this node's ETS buffers —

@@ -3,7 +3,7 @@
 
 `packages/alternera_plugin_throttle` holds the gate that the Throttle
 containers and steps share (`Plugins.Throttle.Gate`, with one
-`Plugins.Throttle.Server` process per tenant and name), the step plugin
+`Plugins.Throttle.Server` process per tenant, environment and name), the step plugin
 (`Plugins.Throttle`) and its editor (`Plugins.Throttle.Editor`). It
 depends on the SDK and the editor contract alone, and not on the Circuit
 breaker's package (xref:plugins.adoc#circuit-breaker-plugin[Circuit
@@ -32,13 +32,18 @@ sees only throttles: the order across the two kinds, every breaker
 before any throttle, is the ranks' (`exchange_opener/0`), by which
 `CallAdapter.enter_all/2` enters a call's containers
 (xref:index.adoc#guard-containers[the containers]). The state of each
-throttle is one `Throttle.Server` process per tenant and name, registered
-in `Plugins.Throttle.Registry` under `{tenant_id, name}` and started on
+throttle is one `Throttle.Server` process per tenant, environment and name,
+registered in `Plugins.Throttle.Registry` under
+`{tenant_id, environment_id, name}` and started on
 first use under `Plugins.Throttle.Supervisor` (`restart: :temporary`);
 the settings travel with each call and the latest call's are in force. A
 call that finds the process gone between the lookup and the call (it
 stopped idle) starts it again once. `Gate.list/1` reads every throttle
-state of a tenant on this node.
+state of a tenant on this node, one per environment a name is used in.
+The environment is the context's `environment_id`, which the runner sets
+to the exchange's (nil for the default one) and `OutboundCall` passes on
+to a container's call, so each environment has its own turns and its own
+circuit under one name.
 
 The throttle keeps the start times of its last `calls` calls, so no
 window of `per_ms` holds more starts than `calls`, whatever window the

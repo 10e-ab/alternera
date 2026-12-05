@@ -1343,6 +1343,98 @@ columns, copied with the exchange's outcome when their rows are written
 and Search offers the same fields and levels on them; the advanced
 conditions of both live in `Search.CallerConditions`.
 
+[[request-environment]]
+==== The environment a request runs in
+
+`http_exchanges.environment_id` and `pipeline_executions.environment_id`
+name the `Testing.Environment` the request ran in.
+`Proxy.RequestEnvironment.resolve/2` takes a proxy user id and a reverse
+site id and answers the proxy user's `environment_id` if it has one, else
+the site's, else nil. A proxy user wins so that a tester's account reaches
+its environment through any hostname, on either door. Without the
+`environments` licence only the tenant's built-in Saved environment
+(`Testing.Environment`'s `builtin`, <<saved-environment>>) counts: a
+stored id of any other is taken as none, so a user's unlicensed choice
+gives way to the site's Saved, and a site's to nil.
+
+Both doors put it on the request's `auth_info` after sign-in, in the same
+place they put the usage plan (`H1PoolForwarder`'s `limited_request/3`,
+`H2HolderCodec`'s `limited_stream/6`, per stream):
+`RequestEnvironment.put/2` sets `environment_id` on every request, nil
+included. `H1PoolForwarder`'s loop drops it before reading the next head
+of a keep-alive connection (`RequestEnvironment.forget/1`), so a request
+refused before `put/2` is not recorded in the last one's; an HTTP/2
+stream's is on its own `auth_info`, never the connection's. A Request
+step's call keeps its caller's: `OutboundCall.context_fields/1` passes
+the exchange's environment and `ForwardCall` puts it on the call's
+`auth_info` with `inherited_environment: true`, which `put/2` and
+`forget/1` leave alone, so the call runs in the caller's environment
+whichever proxy user it is made as. A trigger's call carries none, so it
+runs and is recorded in no environment. An auth profile's token fetch
+runs in the environment whose token it fetches, the
+`token_fetch.environment_id` `Proxy.InternalAuth` puts on its
+`auth_info`. A replay through the forward door runs in the environment
+its Environment select chose (`ReplayModal`, `ReplayExecutor`): the
+single-use `InternalAuth` token carries `environment: %{id: id}`, the
+authenticator puts it on `auth_info` as `chosen_environment`, and
+`put/2` takes its id over the sign-in's, nil for None, and without the
+`environments` licence nil for any but Saved
+(`RequestEnvironment.builtin?/1`). The select offers only the
+environments that run here, Saved alone without the licence: a remote one is left out, and the modal ignores one posted
+past the select, as it does an id that is not the tenant's. The reverse door takes no internal token,
+so a replay there runs in the site's environment.
+
+The pipeline reads it from the request's `auth_info`
+(`TenantVars.environment/1`, <<interception>>), for its variables and
+for the environment's settings, which go beneath the pipelines'
+directives (<<environment-settings>>). The codecs pass it to the
+recording as `environment` in the recording context
+(`RequestEnvironment.fetch/1`, `{:ok, id}` once set), and
+`Streaming.Recording` puts it on the prepared request.
+`HttpExchangeRecorder.route_exchange/5`, which every exchange row passes
+through, stamps that value on the database row and the broadcast map; a
+row whose context does not carry one (a request refused before sign-in,
+the CONNECT path) is resolved there from its `proxy_user_id` and
+`reverse_site_id`. The execution rows copy it with the caller
+(`PipelineHook.exchange_outcome/1`).
+
+Both ids are read with one SQL query each and cached in a `TtlCache`
+(`:proxy_request_environment_cache`) for `auth_cache_ttl_ms`, keyed
+`{:proxy_users, id}` and `{:reverse_sites, id}`. The query joins
+`environments` (`LEFT JOIN`), so an entry is `{environment_id, builtin?}`,
+or nil for none; `builtin?/1` caches an environment's own flag under
+`{:environments, id}`.
+`Authenticator.invalidate_proxy_user_cache/1` drops a user's entry,
+`SiteCache.RefreshChange` a site's, and an environment's destroy clears
+the table; other nodes keep theirs until the TTL runs out. A failed read
+is logged, gives nil for that request and is not cached.
+
+`ProxyUser` and `ReverseSite` carry `environment_id` as a plain uuid, not
+a `belongs_to`: `Testing` sits in a boundary above `Accounts` and `Proxy`.
+The migration adds the foreign keys by hand (`ON DELETE SET NULL`), and
+`Accounts.Validations.EnvironmentInTenant` refuses another tenant's
+environment with a SQL lookup, and a remote one (`location` `remote`,
+which runs its requests on another installation). Setting it is a policy
+of both resources, `forbid_unless Alternera.Policies.EnvironmentAllowed`
+on a create or update that changes `environment_id`: true with the
+`environments` licence, and without it when the new value is nil or the
+built-in Saved environment (one SQL read of `builtin`; a failed read is
+logged and refuses). The Environment selects offer
+`EnvironmentTag.stages/2`, every environment with the licence and Saved
+alone without it, and leave remote environments out
+(`EnvironmentTag.select_options/2`), unless the record names one already,
+marked "(on another installation)". A stored choice the list lacks (an
+environment `stages/2` leaves out once the licence lapsed) is added last
+as "Another environment (needs the environments licence)", so a save
+that does not touch the select keeps it; `EnvironmentTag.change/1` sets
+an id only with the licence or for Saved.
+`Testing.Environment` refuses turning an environment remote while a
+reverse site, proxy user or trigger names it, and the migration that
+added `compile_releases` cleared every such reference to an environment
+that was remote already. The traffic columns are soft references
+with no index, like `reverse_site_id`: a deleted environment's id stays on
+the rows.
+
 `CallerLimits.Fields` writes what a check found in the shape of the IETF
 draft's `RateLimit-Policy` and `RateLimit` fields, a `"rate"` and a
 `"quota"` item: `q` the burst or quota, `w` the plan's period or the

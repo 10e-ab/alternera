@@ -407,7 +407,8 @@ defmodule Alternera.PipelineFactory do
       reductions: attrs[:reductions],
       caller_key: attrs[:caller_key],
       caller_name: attrs[:caller_name],
-      usage_plan_id: attrs[:usage_plan_id]
+      usage_plan_id: attrs[:usage_plan_id],
+      environment_id: attrs[:environment_id]
     }
   end
 

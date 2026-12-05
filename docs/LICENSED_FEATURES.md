@@ -35,7 +35,7 @@ the reverse proxy (its listeners, sites and server certificates), client
 sign-in at reverse sites (API keys, trusted issuers and token subjects,
 groups, access blocks on pipelines, usage plans, the Assert caller step and
 the token endpoint), pipeline triggers, auth profiles, the protocol bridging
-policy, variables and environments, every setting of the Configuration
+policy, variables, every setting of the Configuration
 plugin, and scheduled pipeline tests, probes and scenarios. None of them is
 in `@valid_features`, and no code path checks a licence for them.
 
@@ -123,6 +123,7 @@ Every feature falls into one of three categories:
 | `test_staleness` | Free detection | Kill switch for all staleness detection | Free: manual "Check Staleness" button + candidates + `update_available` |
 | `advanced_staleness` | Automation + tuning | The hourly cron fan-out + tuning of the five `staleness_*` tenant settings | Manual staleness checks with the default tuning only; no background scanning |
 | `metrics` | Fully gated | The collector engine (GenServer not started) + dashboard | No metrics collection, no Metrics tab |
+| `environments` | Config surface + runtime | `Environment` writes and `reorder` (destroy stays free), writes of a non-global `Variable`, setting `environment_id` on a `ProxyUser` or `ReverseSite` (clearing stays free), the Environments page and the environment selects and filters, the reading of an environment's variables (`VariableSubstitutor`), the environment a request runs in (`RequestEnvironment`) and the applying of its settings (`EnvironmentSettings`), all for every environment but the tenant's built-in Saved one | The built-in Saved environment only: proxy users, reverse sites, replays and Try it out can run requests in it, on the saved pipelines, with the global variables and the tenant's settings; everything else resolves the global variables and runs in none; stored environments, their variables and the users' and sites' choices stay and come back with the licence |
 | `secure_ingress` | Free (in `@free_features`) | TLS + client-certificate auth on the shared proxy port (`Proxy.SecureIngress`, `lib/alternera/proxy/secure_ingress.ex`); free so unlicensed installs are not pushed into sending `Proxy-Authorization` in cleartext | Free: TLS on the proxy port with password / IP / client-cert auth |
 | `secure_relay` | Fully gated | The companion relay's channel auth: `Proxy.SecureIngress` withholds the `rpsr/1` ALPN token from its offer when unlicensed (`alpn_offer/0`, boot snapshot), and the handshake path refuses an `rpsr/1` channel as a second line of defence | A relay still connects over `http/1.1` (per-request auth, no channel identity or real-client attribution) |
 | `version_history` | Read-gated (UI + MCP + JSON:API) | Reading paper-trail *version history* for settings, tests, and pipelines across every surface | History still recorded; UI hidden; MCP returns `feature_not_licensed`; JSON:API reads filter to empty |
@@ -273,13 +274,13 @@ activating no version stay open.
 ### `compiled_proxy_users` — Control only
 
 Gates only the per-proxy-user version-pinning selectors (assigning a specific
-compiled mock, spy or pipeline version to an individual proxy user). Proxy-user
-CRUD is ungated, and the per-user version attributes (`mock_version`,
-`spy_version`, `compiled_pipelines_version`) are honored at runtime
-unconditionally.
+compiled mock or spy version to an individual proxy user; which pipelines a
+proxy user runs follows its environment, not a pin). Proxy-user CRUD is ungated,
+and the per-user version attributes (`mock_version`, `spy_version`) are honored
+at runtime unconditionally.
 
 **Redundancy note:** the dropdown only appears when compiled versions exist, and
-those can only be created via `compiled_pipelines` or `compiled_tests`. With no compiled versions there is
+those can only be created via `compiled_tests`. With no compiled versions there is
 nothing to pin regardless, so this gate is largely secondary.
 
 **Free tier:** Proxy users work normally; per-user compiled-version dropdowns
@@ -388,6 +389,62 @@ the Metrics section of [the internals guide's Observability chapter](internals/c
   per-minute rows (one per node), pruned by the installation retention default
   in `Workers.DataCleanupWorker`.
 - `AlterneraWeb.Live.ProxyMonitor.MetricsTab` — the dashboard.
+
+### `environments` — Config surface + runtime
+
+Named environments in an order, each with variables that override the global
+ones and settings (the Configuration step's keys) that override the tenant's
+for the requests that run in it. `forbid_unless {FeatureEnabled, feature: :environments}` precedes the
+role policies on `Testing.Environment` for create, update and the generic
+`reorder`; destroy is never gated, so a lapsed installation can remove what it
+holds (environments are a `TenantDeletion` blocker, Saved aside).
+
+Every tenant has one built-in environment, Saved (`builtin`), made with the
+tenant (`Environment.ensure_saved/1`): first in the order, following saves,
+on this installation, never deleted. It is the free tier's one environment,
+so a free tenant can send traffic to what is saved before a release makes
+it live. `Testing.Variable`
+refuses to create or change a non-global variable without the feature (a
+validation, since the `variables` policy covers the rest of the resource).
+
+Unlike `variables`, the run time follows the licence: without it
+`VariableSubstitutor` reads no environment's variables, so a test, a scenario
+run or an auth-profile token fetch that names an environment resolves the
+global variables only. The environment is dropped before the cache key is
+built, so a licence change never serves a stale entry. This is a deliberate
+exception to the rule that a downgraded installation keeps running what it
+has: the free tier is the global variables, and an environment's values would
+otherwise keep resolving with no page left to see or change them.
+
+A proxy user and a reverse site name the environment their requests run in
+(`environment_id`). Setting one goes through a `ChangingAnyAttribute` policy
+with `forbid_unless Alternera.Policies.EnvironmentAllowed`: the licence, or
+the built-in Saved environment; clearing it back to none stays free.
+`Proxy.RequestEnvironment` answers Saved or none without the licence,
+whatever else is stored, so a lapsed installation records the rest of its
+traffic under no environment. `Pipelines.EnvironmentSettings` applies an
+environment's settings only with the licence too, and reads Saved as
+following saves without it; they do not need `configuration_plugin`, which
+gates the same keys on a Configuration step.
+
+**Free tier:** Saved beside Live: the proxy user and reverse site forms, the
+Workbench's proxy user and site tabs, Replay, Try it out, the header picker
+and the Environment filter of the monitor and the executions offer Saved
+alone (`AlterneraWeb.Components.EnvironmentTag.stages/2`). No Environments
+page, no other environment, no environment variables or settings, no
+environment selects in the test editor, scenarios or triggers.
+
+**Enforcement:**
+- `lib/alternera/testing/environment.ex` — `forbid_unless` policy
+- `lib/alternera/testing/variable.ex` — validation on non-global writes
+- `lib/alternera/testing/variable_substitutor.ex` — `licensed_environment/1`
+- `lib/alternera/accounts/proxy_user.ex`, `lib/alternera/proxy/reverse_site.ex`
+  (`lib/alternera/policies/environment_allowed.ex`)
+  — `ChangingAnyAttribute` policy on `environment_id`
+- `lib/alternera/proxy/request_environment.ex` — `resolve/2`
+- UI: `lib/alternera_web/live/tenant_show_live.ex` (`tab_modes/1`),
+  `lib/alternera_web/live/tests_live/editor.ex`,
+  `lib/alternera_web/live/tests/scenarios_tab.ex`
 
 ### `version_history` — Read-gated (UI + MCP + JSON:API)
 
@@ -714,6 +771,7 @@ code before relying on this — enforcement drifts.
 | `super_admin_bypass` | `SuperAdminCheck` Ash policy on ~20 resources; all paths deny on free tier |
 | `multi_user` | Single Ash `create` policy on `User`; MCP `create_user` routes through it (no `authorize?: false`) |
 | `metrics` | Collector GenServer not started; all APIs funnel through `ensure_started/0` → `:disabled` |
+| `environments` | `forbid_unless` on `Environment` writes and on setting a proxy user's or site's `environment_id` (Saved aside); `VariableSubstitutor` reads no environment's variables and `RequestEnvironment` resolves none but Saved without it |
 
 ### Leaks found by the audit (now fixed)
 

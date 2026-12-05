@@ -15,7 +15,12 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
   @type phase_us :: map()
   @type outcome :: map()
   @type stream_failure :: map()
+  alias Alternera.Proxy.RequestEnvironment
+
   @type token :: String.t() | nil
+
+  @typedoc "Whose secrets a write resolves (`secret_owner/2`)."
+  @type secret_owner :: String.t() | {String.t(), String.t()} | nil
   @type fill :: struct() | nil
 
   # Matching and the request's steps.
@@ -35,6 +40,7 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
   @callback decision_pdict_entries() :: [{term(), term()}]
   @callback stopped_decision(pid(), map()) :: {:ok, map()} | :none
   @callback decision_failed(map(), String.t(), String.t()) :: map()
+  @callback decision_errored(map()) :: map()
   @callback stopped_phase(pid(), exchange() | nil) :: {:ok, exchange()} | :none
   @callback phase_failed(exchange() | nil, String.t(), String.t()) :: exchange()
   @callback refused_phase(exchange() | nil, String.t(), String.t(), 100..599, keyword()) ::
@@ -91,10 +97,10 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
   # anything is kept.
   @callback new_token() :: String.t()
   @callback references?(term()) :: boolean()
-  @callback resolve_head(iodata(), iodata(), binary() | nil, token()) :: term()
-  @callback resolve_headers(list(), binary() | nil, token()) :: term()
-  @callback resolve_url(binary(), binary() | nil, token()) :: term()
-  @callback resolve_body(binary(), binary() | nil, token()) :: term()
+  @callback resolve_head(iodata(), iodata(), secret_owner(), token()) :: term()
+  @callback resolve_headers(list(), secret_owner(), token()) :: term()
+  @callback resolve_url(binary(), secret_owner(), token()) :: term()
+  @callback resolve_body(binary(), secret_owner(), token()) :: term()
   @callback unstamp(binary()) :: binary()
   @callback unstamp_term(term()) :: term()
   @callback unstamp_exchange(map(), term()) :: {map(), term()}
@@ -205,6 +211,13 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
     do: impl().decision_failed(request, type, message)
 
   @doc """
+  The request a decision that raised goes on with, as if no pipeline
+  matched: what the engine hands back for such a request, with the
+  settings of the environment it runs in as its directives.
+  """
+  def decision_errored(request), do: impl().decision_errored(request)
+
+  @doc """
   The exchange a response-side phase that died answers with, when a
   step's timeout stopped the task running it: `{:ok, exchange}` with the
   stop that fails the exchange closed naming the step (`stop/1` reads
@@ -297,6 +310,24 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
   def new_token, do: impl().new_token()
   def references?(text), do: impl().references?(text)
 
+  @doc """
+  Whose secrets a request's writes resolve: the tenant's, in the
+  environment the door put on its `auth_info`
+  (`Proxy.RequestEnvironment`), so the upstream gets the value the steps
+  resolved in. Pass it as the tenant of `resolve_head/4` and the other
+  `resolve_*` functions.
+  """
+  @spec secret_owner(String.t() | nil, map() | nil) :: secret_owner()
+  def secret_owner(tenant_id, auth_info) do
+    case RequestEnvironment.of(auth_info) do
+      environment_id when is_binary(tenant_id) and is_binary(environment_id) ->
+        {tenant_id, environment_id}
+
+      _none ->
+        tenant_id
+    end
+  end
+
   def resolve_head(request_line, headers_block, tenant_id, token),
     do: impl().resolve_head(request_line, headers_block, tenant_id, token)
 
@@ -328,8 +359,9 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
   chart them per pipeline without a join. A terminated exchange's response
   time is time nobody waited for, as `Search.TimelineResponseTime` counts it,
   so it is left out. The rows carry the exchange's caller too
-  (`caller_key`, `caller_name`, `usage_plan_id`, `Proxy.RecordedCaller`),
-  the plan id dumped for the raw insert. Plain data, read by the proxy: no
+  (`caller_key`, `caller_name`, `usage_plan_id`, `Proxy.RecordedCaller`)
+  and the environment it ran in (`environment_id`,
+  `Proxy.RequestEnvironment`), the ids dumped for the raw insert. Plain data, read by the proxy: no
   implementation needed.
   """
   @spec exchange_outcome(map()) :: %{
@@ -337,7 +369,8 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
           status_code: integer() | nil,
           caller_key: String.t() | nil,
           caller_name: String.t() | nil,
-          usage_plan_id: binary() | nil
+          usage_plan_id: binary() | nil,
+          environment_id: binary() | nil
         }
   def exchange_outcome(exchange) do
     %{
@@ -346,15 +379,16 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
       status_code: Map.get(exchange, :status_code),
       caller_key: Map.get(exchange, :caller_key),
       caller_name: Map.get(exchange, :caller_name),
-      usage_plan_id: dump_plan_id(Map.get(exchange, :usage_plan_id))
+      usage_plan_id: dump_id(Map.get(exchange, :usage_plan_id)),
+      environment_id: dump_id(Map.get(exchange, :environment_id))
     }
   end
 
-  # The exchange map carries the plan id as a string; a raw-binary id is
-  # already in the insert's form.
-  defp dump_plan_id(nil), do: nil
-  defp dump_plan_id(<<_::128>> = raw), do: raw
-  defp dump_plan_id(id) when is_binary(id), do: Ecto.UUID.dump!(id)
+  # The exchange map carries the plan and environment ids as strings; a
+  # raw-binary id is already in the insert's form.
+  defp dump_id(nil), do: nil
+  defp dump_id(<<_::128>> = raw), do: raw
+  defp dump_id(id) when is_binary(id), do: Ecto.UUID.dump!(id)
 
   @doc "Puts `exchange_outcome/1` on each of an exchange's execution records."
   @spec put_exchange_outcome([map()], map()) :: [map()]

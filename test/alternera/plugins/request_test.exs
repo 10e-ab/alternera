@@ -181,18 +181,18 @@ defmodule Alternera.Plugins.RequestTest do
       refute opts.follow_redirects
       assert opts.success_statuses == [200..299]
 
-      assert {:error, ["Request: the url's scheme, host and port are fixed" <> _]} =
+      assert {:error, ["Request: the url's scheme, host and port take no ${…}" <> _]} =
                Request.init(settings(%{"url" => "https://${var.host}/x"}))
 
-      # A tenant variable may not pick the host either: a secret there would
-      # send the value to a host its text chose (046 FR-016).
-      for url <- [
-            "https://{{API_HOST}}/x",
-            "https://api.example.com:{{PORT}}/x",
-            "https://{{secret.TOKEN}}.example.com/x"
-          ] do
-        assert {:error, ["Request: the url's scheme, host and port are fixed" <> _]} =
-                 Request.init(settings(%{"url" => url}))
+      # A secret may not pick the host: it would send the value to a host
+      # its text chose (046 FR-016). A plain variable may, so an
+      # environment can name its own service.
+      assert {:error, ["Request: the url's scheme, host and port take no ${…}" <> _]} =
+               Request.init(settings(%{"url" => "https://{{secret.TOKEN}}.example.com/x"}))
+
+      for url <- ["https://{{API_HOST}}/x", "https://api.example.com:{{PORT}}/x"] do
+        assert {:ok, %{origin: origin}} = Request.init(settings(%{"url" => url}))
+        assert url == origin <> "/x"
       end
 
       assert {:error, ["Request: url must be an http:// or https:// URL" <> _]} =

@@ -1,8 +1,9 @@
-defmodule Alternera.Plugins.Configuration.Overrides do
+defmodule Alternera.Pipelines.SettingOverrides do
   @moduledoc """
-  Reads the settings of a Configuration step: the seventeen keys that
-  replace or add to a tenant or reverse-site setting for the requests the
-  step's pipeline matches.
+  Reads the fifteen keys that replace or add to a tenant or reverse-site
+  setting for one request: a Configuration step's settings, for the
+  requests its pipeline matches, and an environment's `settings`, for the
+  requests that run in it (`Pipelines.EnvironmentSettings`).
 
   | key                   | values                                         | replaces                                  |
   |-----------------------|------------------------------------------------|-------------------------------------------|
@@ -45,8 +46,11 @@ defmodule Alternera.Plugins.Configuration.Overrides do
   `with_error_detail/2`).
 
   This module is the single parser: `Plugins.Configuration.init/1` (every
-  write, the interpreted cache and the compiler) and the step editor read
-  values through it, so a value is read the same way everywhere.
+  write, the interpreted cache and the compiler), the step editor and an
+  environment's write and read (`Testing.Environment`,
+  `Pipelines.EnvironmentSettings`) read values through it, so a value is
+  read the same way everywhere. It sits under `Pipelines` so all of them
+  can reach it.
 
   The first reader of these keys (2025-10) used a different vocabulary:
   `safe_methods`/`none` for the retry policy and `http2_only`,

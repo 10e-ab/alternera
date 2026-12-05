@@ -10,8 +10,8 @@ defmodule Alternera.Pipelines.SchemaRegistry do
   Which body a name stands for depends on who the pipeline is prepared
   for (`lookup/2`):
 
-  * `:newest`: the stored row. Preview traffic, pipeline tests and the
-    save checks read it, and so does live traffic without release control.
+  * `:newest`: the stored row. Traffic in an environment that follows
+    saves, pipeline tests and the save checks read it, and so does live traffic without release control.
   * `:live`: with release control on, the revision the active release
     pinned (`PipelineRelease.pinned_schemas`, every schema of the tenant at
     the moment the release was made), read from the schema's versions, so
@@ -48,7 +48,14 @@ defmodule Alternera.Pipelines.SchemaRegistry do
 
   require Ash.Query
 
-  @type source :: :newest | :live
+  @typedoc """
+  Whose schemas: `:newest` the stored rows, `:live` what live traffic
+  reads (the active release's pins under release control), `{:release,
+  release}` what the traffic of an environment that release is active in
+  reads (`Pipelines.EnvironmentReleases`): its pins, or the stored rows
+  when it pinned none.
+  """
+  @type source :: :newest | :live | {:release, PipelineRelease.t()}
 
   @doc """
   A lookup from a name to its body for `Closure.resolve/2`, for a pipeline
@@ -69,6 +76,12 @@ defmodule Alternera.Pipelines.SchemaRegistry do
   # many reads ahead with `snapshot/2` or `with_snapshot/3`, as
   # `Runner.Prepare` does for each pipeline it prepares.
   defp stored_lookup(tenant_id, :live), do: &live_body(tenant_id, &1)
+
+  defp stored_lookup(tenant_id, {:release, %{pinned_schemas: nil}}),
+    do: &newest_body(tenant_id, &1)
+
+  defp stored_lookup(tenant_id, {:release, %{pinned_schemas: pins}}),
+    do: &pinned_body(tenant_id, pins, &1)
 
   defp live_body(tenant_id, name) do
     case pinned(tenant_id) do
@@ -311,6 +324,12 @@ defmodule Alternera.Pipelines.SchemaRegistry do
       :error -> :error
     end
   end
+
+  defp stored_bodies(tenant_id, {:release, %{pinned_schemas: nil}}),
+    do: stored_bodies(tenant_id, :newest)
+
+  defp stored_bodies(tenant_id, {:release, %{pinned_schemas: pins}}),
+    do: pinned_bodies(tenant_id, pins)
 
   defp stored_bodies(tenant_id, :live) do
     case pinned(tenant_id) do

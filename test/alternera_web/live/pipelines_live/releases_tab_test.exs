@@ -8,9 +8,14 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
 
   alias Alternera.Pipelines.ApiDefinition
   alias Alternera.Pipelines.ApiDefinitions.Versions
+  alias Alternera.Pipelines.EnvironmentCompiles
+  alias Alternera.Pipelines.EnvironmentReleases
+  alias Alternera.Pipelines.GitConnections
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Releases
   alias Alternera.Repo
+  alias Alternera.SystemActor
+  alias Alternera.Testing.Environment
 
   setup %{conn: conn} do
     tenant = create_tenant()
@@ -49,7 +54,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
     view = open(ctx.conn)
 
     view |> element("#pipelines-releases-control") |> render_click()
-    assert has_element?(view, "#pipelines-releases-new-token")
+    assert has_element?(view, ~s(#pipelines-releases-control[aria-checked="true"]))
     refute has_element?(view, "#pipelines-releases-row-#{ctx.pipeline.id}")
 
     ctx.pipeline
@@ -110,25 +115,383 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
     refute has_element?(view, "#release-activate-#{ready.id}")
   end
 
-  test "a ready release is previewed, exported and deleted", ctx do
+  test "a ready release is exported and deleted", ctx do
     {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
     {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, name: "Later")
     view = open(ctx.conn)
-
-    view
-    |> form("#pipelines-releases-preview-target", %{"release_id" => ready.id})
-    |> render_change()
-
-    assert has_element?(view, "#pipelines-releases-preview-choice option[selected]", "Later")
 
     view |> element("#release-export-#{ready.id}") |> render_click()
     assert_push_event(view, "download", %{filename: filename, content: content})
     assert filename == "release-#{ready.version}.yaml"
     assert Base.decode64!(content) =~ "pipeline_release"
 
+    view |> element("#release-export-directory-#{ready.id}") |> render_click()
+    assert_push_event(view, "download", %{filename: zip_name, content: zip})
+    assert zip_name == "release-#{ready.version}.zip"
+    {:ok, entries} = :zip.list_dir(Base.decode64!(zip))
+    names = for {:zip_file, name, _, _, _, _} <- entries, do: to_string(name)
+    assert "release-#{ready.version}/release.yaml" in names
+
     view |> element("#release-delete-#{ready.id}") |> render_click()
     refute has_element?(view, "#release-#{ready.id}")
-    refute has_element?(view, "#pipelines-releases-preview-choice option", "Later")
+  end
+
+  describe "Make live in…" do
+    setup ctx do
+      on_exit(fn -> Alternera.Licensing.delete_test_override(:features) end)
+
+      qa =
+        Alternera.Testing.Environment
+        |> Ash.Changeset.for_create(
+          :create,
+          %{name: "QA", source: :releases, compile_releases: true},
+          tenant: ctx.tenant.id
+        )
+        |> Ash.create!(authorize?: false)
+
+      %{qa: qa}
+    end
+
+    defp licence(enabled?) do
+      Alternera.Licensing.put_test_override(
+        :features,
+        Map.merge(Map.new(Alternera.Licensing.configured_features()), %{
+          environments: enabled?
+        })
+      )
+    end
+
+    test "makes a ready release live in an environment that takes releases", ctx do
+      licence(true)
+      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, name: "Later")
+      view = open(ctx.conn)
+
+      view |> element("#release-make-live-#{ready.id}-#{ctx.qa.id}") |> render_click()
+
+      assert {:ok, active} = EnvironmentReleases.active(ctx.tenant.id, ctx.qa.id)
+      assert active.activation.release_id == ready.id
+      # The default environment did not take it.
+      assert {:ok, %{activated_at: nil}} = Releases.get(ctx.tenant.id, ready.id, ctx.user)
+    end
+
+    test "is not offered without the licence", ctx do
+      licence(false)
+      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, name: "Later")
+
+      view = open(ctx.conn)
+      refute has_element?(view, "#release-make-live-in-#{ready.id}")
+      refute has_element?(view, "#pipelines-releases-environments")
+      refute has_element?(view, "#release-promote-#{ready.id}")
+    end
+
+    test "the strip shows what each environment runs, Live last", ctx do
+      licence(true)
+      {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+      view = open(ctx.conn)
+
+      assert view |> element("#release-environment-#{ctx.qa.id}") |> render() =~ "Follows Live"
+      assert view |> element("#release-environment-default") |> render() =~ "Live"
+
+      # The built-in Saved environment first, as every tenant has it.
+      assert [_saved, _qa, _live] =
+               view
+               |> render()
+               |> LazyHTML.from_fragment()
+               |> LazyHTML.query("#pipelines-releases-environments > li")
+               |> Enum.to_list()
+    end
+
+    test "the strip says how each environment runs its release, and what it shares", ctx do
+      licence(true)
+      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, name: "Later")
+
+      prod =
+        Alternera.Testing.Environment
+        |> Ash.Changeset.for_create(
+          :create,
+          %{name: "Prod", source: :releases, compile_releases: true},
+          tenant: ctx.tenant.id
+        )
+        |> Ash.create!(authorize?: false)
+
+      {:ok, _} = EnvironmentReleases.activate(ctx.tenant.id, ready.id, ctx.qa.id, ctx.user)
+      view = open(ctx.conn)
+      # Not compiled yet: nothing to say.
+      refute has_element?(view, "#release-environment-compile-#{ctx.qa.id}")
+
+      {:ok, version} =
+        EnvironmentCompiles.compile(ctx.tenant.id, ctx.qa.id)
+
+      {:ok, _} = EnvironmentReleases.activate(ctx.tenant.id, ready.id, prod.id, ctx.user)
+
+      {:ok, ^version} =
+        EnvironmentCompiles.compile(ctx.tenant.id, prod.id)
+
+      view = open(ctx.conn)
+
+      assert view |> element("#release-environment-compile-#{ctx.qa.id}") |> render() =~
+               "Compiled v#{version}, shared with Prod"
+
+      assert view |> element("#release-environment-compile-#{prod.id}") |> render() =~
+               "shared with QA"
+
+      refute has_element?(view, "#release-environment-compile-default")
+    end
+
+    @tag :tmp_dir
+    test "the strip says where a release was written to git", %{tmp_dir: dir} = ctx do
+      licence(true)
+      bare = Path.join(dir, "releases.git")
+
+      {_, 0} =
+        System.cmd("git", ["init", "-q", "--bare", "--initial-branch=main", bare],
+          env: [{"GIT_CONFIG_NOSYSTEM", "1"}, {"GIT_CONFIG_GLOBAL", "/dev/null"}]
+        )
+
+      {:ok, _} =
+        GitConnections.put(
+          ctx.tenant.id,
+          %{"repository" => "file://" <> bare, "auth" => "none"},
+          actor: SystemActor.new()
+        )
+
+      Alternera.Testing.Environment
+      |> Ash.Changeset.for_create(
+        :create,
+        %{name: "Prod", source: :releases, git_branch: "release/prod"},
+        tenant: ctx.tenant.id
+      )
+      |> Ash.create!(authorize?: false)
+
+      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, name: "Later")
+      {:ok, _} = EnvironmentReleases.activate(ctx.tenant.id, ready.id, ctx.qa.id, ctx.user)
+      view = open(ctx.conn)
+
+      assert view |> element("#release-environment-git-#{ctx.qa.id}") |> render() =~
+               "Written to release/prod at"
+
+      refute has_element?(view, "#release-environment-git-default")
+    end
+
+    test "the strip says what was last read from an environment's own branch", ctx do
+      licence(true)
+
+      prod =
+        Alternera.Testing.Environment
+        |> Ash.Changeset.for_create(
+          :create,
+          %{name: "Prod", source: :releases, git_branch: "release/prod"},
+          tenant: ctx.tenant.id
+        )
+        |> Ash.create!(authorize?: false)
+
+      read = fn environment, branch, state ->
+        Alternera.Repo.query!(
+          "INSERT INTO environment_git_reads (environment_id, tenant_id, branch, commit, state, " <>
+            "error, read_at) VALUES ($1, $2, $3, 'abcdef0123456789', $4, 'Why', now())",
+          [Ecto.UUID.dump!(environment.id), Ecto.UUID.dump!(ctx.tenant.id), branch, state]
+        )
+      end
+
+      read.(prod, "release/prod", "held")
+      # A row of a branch QA does not have (it has none) is not shown.
+      read.(ctx.qa, "release/old", "failed")
+
+      view = open(ctx.conn)
+      held = element(view, "#release-environment-git-read-#{prod.id}")
+      assert render(held) =~ "Held: abcdef0 waits on release/prod"
+      assert render(held) =~ ~s(title="Why")
+      refute has_element?(view, "#release-environment-read-again-#{prod.id}")
+      refute has_element?(view, "#release-environment-git-read-#{ctx.qa.id}")
+
+      Alternera.Repo.query!(
+        "UPDATE environment_git_reads SET state = 'failed' WHERE environment_id = $1",
+        [Ecto.UUID.dump!(prod.id)]
+      )
+
+      view = open(ctx.conn)
+      assert view |> element("#release-environment-read-again-#{prod.id}") |> render_click()
+    end
+
+    test "a pipeline saved past what Prod's branch holds is edited here; the strip says what " <>
+           "went back and what an import replaced",
+         ctx do
+      licence(true)
+      {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+
+      prod =
+        Alternera.Testing.Environment
+        |> Ash.Changeset.for_create(
+          :create,
+          %{name: "Prod", source: :releases, git_branch: "release/prod"},
+          tenant: ctx.tenant.id
+        )
+        |> Ash.create!(authorize?: false)
+
+      # A release as the poll imports it from Prod's branch, live in Prod.
+      {:ok, imported} = Releases.create(ctx.tenant.id, ctx.user, name: "From QA")
+
+      Repo.query!(
+        "UPDATE pipeline_releases SET imported_from = $2 WHERE id = $1",
+        [
+          Ecto.UUID.dump!(imported.id),
+          %{"git" => %{"branch" => "release/prod", "commit" => "abcdef0123456789"}}
+        ]
+      )
+
+      {:ok, activation} =
+        EnvironmentReleases.activate(ctx.tenant.id, imported.id, prod.id, ctx.user)
+
+      Repo.query!(
+        "INSERT INTO environment_git_reads (environment_id, tenant_id, branch, commit, state, " <>
+          "release_id, replaced, read_at) VALUES ($1, $2, 'release/prod', 'abcdef0123456789', " <>
+          "'imported', $3, $4, now())",
+        [
+          Ecto.UUID.dump!(prod.id),
+          Ecto.UUID.dump!(ctx.tenant.id),
+          Ecto.UUID.dump!(imported.id),
+          [ctx.pipeline.name]
+        ]
+      )
+
+      id = ctx.pipeline.id
+      {:ok, view, _html} = live(ctx.conn, "/pipelines?pipelines_view=table")
+      refute has_element?(view, "#pipeline-env-edited-#{id}-#{prod.id}")
+
+      save_again(ctx, 9)
+      {:ok, view, _html} = live(ctx.conn, "/pipelines?pipelines_view=table")
+      assert view |> element("#pipeline-env-edited-#{id}-#{prod.id}") |> render() =~ "edited here"
+      refute has_element?(view, "#pipeline-env-lags-#{id}-#{prod.id}")
+      # QA has no branch of its own: plainly behind.
+      refute has_element?(view, "#pipeline-env-edited-#{id}-#{ctx.qa.id}")
+
+      Repo.query!(
+        "UPDATE pipeline_release_activations SET write_back_state = 'failed', " <>
+          "write_back_branch = 'release/prod', write_back_error = 'Refused' WHERE id = $1",
+        [Ecto.UUID.dump!(activation.id)]
+      )
+
+      view = open(ctx.conn)
+
+      assert view |> element("#release-environment-write-back-#{prod.id}") |> render() =~
+               "Not written back to release/prod"
+
+      assert view |> element("#release-environment-git-replaced-#{prod.id}") |> render() =~
+               "Replaced edits made here to #{ctx.pipeline.name}"
+    end
+
+    test "a remote environment's box shows its branch, and a release made elsewhere can be " <>
+           "imported",
+         ctx do
+      licence(true)
+      {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+
+      prod =
+        Alternera.Testing.Environment
+        |> Ash.Changeset.for_create(
+          :create,
+          %{name: "Prod", source: :releases, location: :remote, git_branch: "release/prod"},
+          tenant: ctx.tenant.id
+        )
+        |> Ash.create!(authorize?: false)
+
+      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, version: "3.0.0")
+      view = open(ctx.conn)
+
+      assert view |> element("#release-environment-#{prod.id}") |> render() =~
+               "Nothing written to release/prod yet"
+
+      # No git connection here: nothing would be written, and it says so.
+      assert view |> element("#release-make-live-#{ready.id}-#{prod.id}") |> render() =~
+               "No git connection is set up, so release 3.0.0 is not written to release/prod"
+
+      Repo.query!(
+        "INSERT INTO environment_git_reads (environment_id, tenant_id, branch, commit, state, " <>
+          "release_info, read_at) VALUES ($1, $2, 'release/prod', 'abcdef0123456789', 'seen', " <>
+          "$3, now())",
+        [
+          Ecto.UUID.dump!(prod.id),
+          Ecto.UUID.dump!(ctx.tenant.id),
+          %{"version" => "2.0.1", "source" => %{"environment" => "Prod", "promoted_by" => "Rita"}}
+        ]
+      )
+
+      view = open(ctx.conn)
+      box = view |> element("#release-environment-#{prod.id}") |> render()
+      assert box =~ "On release/prod: not made here"
+
+      assert view |> element("#release-environment-elsewhere-#{prod.id}") |> render() =~
+               "Release 2.0.1 on release/prod, made live in Prod by Rita, was not made here"
+
+      refute has_element?(view, "#release-environment-git-read-#{prod.id}")
+
+      # No git connection here: the import says why it did not happen.
+      view |> element("#release-environment-take-in-#{prod.id}") |> render_click()
+
+      assert_push_event(view, "notification", %{
+        type: "error",
+        message: "The release was not imported: No git connection is set up."
+      })
+    end
+
+    test "the list has a column per environment and promotes a pipeline", ctx do
+      licence(true)
+      {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+
+      # The built-in Saved environment, first, follows saves.
+      {:ok, dev} = Environment.saved(ctx.tenant.id)
+
+      saved = save_again(ctx, 7)
+      id = saved.id
+      {:ok, view, _html} = live(ctx.conn, "/pipelines?pipelines_view=table")
+
+      assert view |> element("#pipeline-env-#{id}-#{dev.id}") |> render() =~ "saved"
+      assert view |> element("#pipeline-env-#{id}-#{ctx.qa.id}") |> render() =~ "r1"
+      assert has_element?(view, "#pipeline-env-lags-#{id}-#{ctx.qa.id}")
+      assert view |> element("#pipeline-env-#{id}-default") |> render() =~ "r1"
+      # Live runs what QA runs: nothing to promote from QA.
+      refute has_element?(view, "#pipeline-promote-#{id}-#{ctx.qa.id}")
+
+      view |> element("#pipeline-promote-#{id}-#{dev.id}") |> render_click()
+
+      assert view |> element("#pipeline-env-#{id}-#{ctx.qa.id}") |> render() =~ "r2"
+      refute has_element?(view, "#pipeline-env-lags-#{id}-#{ctx.qa.id}")
+      assert has_element?(view, "#pipeline-promote-#{id}-#{ctx.qa.id}")
+    end
+
+    test "the list has no environment columns without the licence", ctx do
+      licence(false)
+      {:ok, view, _html} = live(ctx.conn, "/pipelines?pipelines_view=table")
+      refute has_element?(view, "#pipeline-env-#{ctx.pipeline.id}-default")
+    end
+
+    test "Promote walks a release to QA, then Live; Roll back in… goes back", ctx do
+      licence(true)
+      {:ok, tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+      first = newest(ctx)
+      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, name: "Next")
+      view = open(ctx.conn)
+
+      assert view |> element("#release-promote-#{ready.id}") |> render() =~ "Promote to QA"
+      view |> element("#release-promote-#{ready.id}") |> render_click()
+
+      assert has_element?(view, "#release-live-in-#{ready.id}")
+      assert view |> element("#release-promote-#{ready.id}") |> render() =~ "Promote to Live"
+      view |> element("#release-promote-#{ready.id}") |> render_click()
+
+      assert {:ok, %{activated_at: %DateTime{}}} = Releases.get(tenant.id, ready.id, ctx.user)
+      refute has_element?(view, "#release-promote-#{ready.id}")
+
+      # The first release, made live in QA before, can go back there.
+      {:ok, _} = EnvironmentReleases.activate(tenant.id, first.id, ctx.qa.id, ctx.user)
+      {:ok, _} = EnvironmentReleases.activate(tenant.id, ready.id, ctx.qa.id, ctx.user)
+      view = open(ctx.conn)
+
+      view |> element("#release-roll-back-#{first.id}-#{ctx.qa.id}") |> render_click()
+      assert {:ok, active} = EnvironmentReleases.active(tenant.id, ctx.qa.id)
+      assert active.activation.release_id == first.id
+      refute has_element?(view, "#release-roll-back-in-#{first.id}")
+    end
   end
 
   test "the list marks a pipeline saved since the release", ctx do
@@ -143,16 +506,6 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
 
     {:ok, view, _html} = live(ctx.conn, "/pipelines?pipelines_view=table")
     assert has_element?(view, "#pipeline-not-released-#{ctx.pipeline.id}")
-  end
-
-  test "a new token is shown once", ctx do
-    {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
-    view = open(ctx.conn)
-
-    view |> element("#pipelines-releases-new-token") |> render_click()
-    assert has_element?(view, "#pipelines-releases-token-code")
-
-    refute has_element?(open(ctx.conn), "#pipelines-releases-token-code")
   end
 
   test "a Call outside the chosen pipelines is named and can be added", ctx do
@@ -200,32 +553,6 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
     |> render_submit(%{"pipeline_ids" => [to_string(caller.id), to_string(ctx.pipeline.id)]})
 
     assert map_size(newest(ctx).selection) == 2
-  end
-
-  test "filtering the proxy users hides rows and keeps who is chosen", ctx do
-    Alternera.Licensing.put_test_override(:features, [:compiled_proxy_users])
-    {:ok, tenant} = Releases.turn_on(ctx.tenant, ctx.user)
-    wanted = create_proxy_user(tenant, %{display_name: "Wanted"})
-    other = create_proxy_user(tenant, %{display_name: "Other"})
-    {:ok, _tenant} = Releases.set_preview_proxy_users(tenant, [other.id], ctx.user)
-
-    view = open(ctx.conn)
-
-    view
-    |> element("#pipelines-releases-proxy-users")
-    |> render_change(%{"_target" => ["proxy_user_filter"], "proxy_user_filter" => "want"})
-
-    assert has_element?(view, "#pipelines-releases-proxy-user-#{wanted.id}.flex")
-    assert has_element?(view, "#pipelines-releases-proxy-user-#{other.id}.hidden")
-
-    {:ok, tenant} = Ash.get(Alternera.Accounts.Tenant, tenant.id, authorize?: false)
-    assert tenant.release_preview_proxy_user_ids == [other.id]
-
-    view
-    |> element("#pipelines-releases-proxy-users")
-    |> render_change(%{"_target" => ["proxy_user_filter"], "proxy_user_filter" => "nobody"})
-
-    assert has_element?(view, "#pipelines-releases-proxy-users-none")
   end
 
   test "Activate offers the forms while a variable is missing", ctx do
@@ -443,7 +770,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
     view |> element("#pipelines-releases-control") |> render_click()
 
     refute has_element?(view, "#pipelines-releases-control-refusal")
-    assert has_element?(view, "#pipelines-releases-new-token")
+    assert has_element?(view, ~s(#pipelines-releases-control[aria-checked="true"]))
   end
 
   test "draft links are listed before a release as a refusal", ctx do

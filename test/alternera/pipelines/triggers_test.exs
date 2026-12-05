@@ -25,6 +25,7 @@ defmodule Alternera.Pipelines.TriggersTest do
   alias Alternera.Pipelines.Triggers.Runner
   alias Alternera.Pipelines.Triggers.State
   alias Alternera.Pipelines.Triggers.Timing
+  alias Alternera.Pipelines.Triggers.Unit
   alias Alternera.Pipelines.TriggerState
   alias Alternera.Repo
   alias Alternera.TrafficRepo
@@ -468,9 +469,9 @@ defmodule Alternera.Pipelines.TriggersTest do
     test "is free, then renewed, held against another node, and taken when it expired", ctx do
       trigger = trigger!(ctx, callee(ctx, [return_step("x")]))
 
-      assert {:ok, :free} = Lease.acquire(trigger.id, ctx.tenant.id, :a@host)
-      assert {:ok, :renewed} = Lease.acquire(trigger.id, ctx.tenant.id, :a@host)
-      assert :held = Lease.acquire(trigger.id, ctx.tenant.id, :b@host)
+      assert {:ok, :free} = Lease.acquire({trigger.id, nil}, ctx.tenant.id, :a@host)
+      assert {:ok, :renewed} = Lease.acquire({trigger.id, nil}, ctx.tenant.id, :a@host)
+      assert :held = Lease.acquire({trigger.id, nil}, ctx.tenant.id, :b@host)
 
       Repo.query!(
         "UPDATE pipeline_trigger_states SET lease_expires_at = now() - interval '1 second' " <>
@@ -478,14 +479,14 @@ defmodule Alternera.Pipelines.TriggersTest do
         [Ecto.UUID.dump!(trigger.id)]
       )
 
-      assert {:ok, :expired} = Lease.acquire(trigger.id, ctx.tenant.id, :b@host)
+      assert {:ok, :expired} = Lease.acquire({trigger.id, nil}, ctx.tenant.id, :b@host)
     end
 
     test "tells apart instances that share a node name, as unclustered ones do", ctx do
       trigger = trigger!(ctx, callee(ctx, [return_step("x")]))
 
-      assert {:ok, :free} = Lease.acquire(trigger.id, ctx.tenant.id, "nonode@nohost#one")
-      assert :held = Lease.acquire(trigger.id, ctx.tenant.id, "nonode@nohost#two")
+      assert {:ok, :free} = Lease.acquire({trigger.id, nil}, ctx.tenant.id, "nonode@nohost#one")
+      assert :held = Lease.acquire({trigger.id, nil}, ctx.tenant.id, "nonode@nohost#two")
       assert Lease.node_name("nonode@nohost#one") == "nonode@nohost"
       assert Lease.holder() =~ ~r/^#{Regex.escape(to_string(node()))}#.+/
       assert Lease.holder() == Lease.holder()
@@ -494,9 +495,9 @@ defmodule Alternera.Pipelines.TriggersTest do
     test "released at shutdown is free for the next node", ctx do
       trigger = trigger!(ctx, callee(ctx, [return_step("x")]))
 
-      assert {:ok, :free} = Lease.acquire(trigger.id, ctx.tenant.id, :a@host)
-      :ok = Lease.release(trigger.id, :a@host)
-      assert {:ok, :free} = Lease.acquire(trigger.id, ctx.tenant.id, :b@host)
+      assert {:ok, :free} = Lease.acquire({trigger.id, nil}, ctx.tenant.id, :a@host)
+      :ok = Lease.release({trigger.id, nil}, :a@host)
+      assert {:ok, :free} = Lease.acquire({trigger.id, nil}, ctx.tenant.id, :b@host)
     end
   end
 
@@ -521,10 +522,18 @@ defmodule Alternera.Pipelines.TriggersTest do
           exchange_id: nil
         })
 
-      :ok = State.flush(trigger.id, ctx.tenant.id, first, 0, 0)
-      :ok = State.flush(trigger.id, ctx.tenant.id, second, 1, 0)
+      :ok = State.flush({trigger.id, nil}, ctx.tenant.id, first, 0, 0)
+      :ok = State.flush({trigger.id, nil}, ctx.tenant.id, second, 1, 0)
 
-      state = Ash.get!(TriggerState, trigger.id, authorize?: false)
+      state =
+        Ash.get!(
+          TriggerState,
+          %{
+            trigger_id: trigger.id,
+            environment_id: Unit.live_uuid()
+          },
+          authorize?: false
+        )
 
       assert %{started: 1, done: 1, failed: 1, skipped: 1, failures_in_row: 1} = state
 
@@ -542,7 +551,7 @@ defmodule Alternera.Pipelines.TriggersTest do
 
       log =
         capture_log([level: :warning], fn ->
-          assert :ok = State.flush(trigger.id, ctx.tenant.id, pending, 0, 0)
+          assert :ok = State.flush({trigger.id, nil}, ctx.tenant.id, pending, 0, 0)
         end)
 
       assert log =~ "Trigger #{trigger.id} is gone"
@@ -591,7 +600,16 @@ defmodule Alternera.Pipelines.TriggersTest do
       ref = Process.monitor(pid)
       assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 10_000
 
-      state = Ash.get!(TriggerState, trigger.id, authorize?: false)
+      state =
+        Ash.get!(
+          TriggerState,
+          %{
+            trigger_id: trigger.id,
+            environment_id: Unit.live_uuid()
+          },
+          authorize?: false
+        )
+
       assert state.empty >= 2
       assert state.failed == 0
       assert state.lease_node == nil
@@ -615,7 +633,16 @@ defmodule Alternera.Pipelines.TriggersTest do
       ref = Process.monitor(pid)
       assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 10_000
 
-      state = Ash.get!(TriggerState, trigger.id, authorize?: false)
+      state =
+        Ash.get!(
+          TriggerState,
+          %{
+            trigger_id: trigger.id,
+            environment_id: Unit.live_uuid()
+          },
+          authorize?: false
+        )
+
       assert state.empty in 2..4
     end
 
@@ -643,7 +670,16 @@ defmodule Alternera.Pipelines.TriggersTest do
       ref = Process.monitor(pid)
       assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 10_000
 
-      state = Ash.get!(TriggerState, trigger.id, authorize?: false)
+      state =
+        Ash.get!(
+          TriggerState,
+          %{
+            trigger_id: trigger.id,
+            environment_id: Unit.live_uuid()
+          },
+          authorize?: false
+        )
+
       assert state.failed >= 3
       assert state.failures_in_row == state.failed
       assert [%{"outcome" => "failed", "error" => "500 queue said no"} | _] = state.last_runs
@@ -655,7 +691,16 @@ defmodule Alternera.Pipelines.TriggersTest do
       ref = Process.monitor(again)
       assert_receive {:DOWN, ^ref, :process, ^again, :normal}, 10_000
 
-      after_restart = Ash.get!(TriggerState, trigger.id, authorize?: false)
+      after_restart =
+        Ash.get!(
+          TriggerState,
+          %{
+            trigger_id: trigger.id,
+            environment_id: Unit.live_uuid()
+          },
+          authorize?: false
+        )
+
       assert after_restart.failures_in_row == after_restart.failed
       assert after_restart.failed > state.failed
     end
@@ -678,7 +723,15 @@ defmodule Alternera.Pipelines.TriggersTest do
       Runner.stop(pid)
       assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 10_000
 
-      assert Ash.get!(TriggerState, trigger.id, authorize?: false).started == 1
+      assert Ash.get!(
+               TriggerState,
+               %{
+                 trigger_id: trigger.id,
+                 environment_id: Unit.live_uuid()
+               },
+               authorize?: false
+             ).started == 1
+
       refute Runner.stopping?(trigger.id)
     end
 
@@ -695,12 +748,12 @@ defmodule Alternera.Pipelines.TriggersTest do
       send(pid, :renew)
       _sync = :sys.get_state(pid)
 
-      assert :held = Lease.acquire(trigger.id, ctx.tenant.id, :next@host)
+      assert :held = Lease.acquire({trigger.id, nil}, ctx.tenant.id, :next@host)
 
       end_run(pid, open)
       assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 10_000
 
-      assert {:ok, :free} = Lease.acquire(trigger.id, ctx.tenant.id, :next@host)
+      assert {:ok, :free} = Lease.acquire({trigger.id, nil}, ctx.tenant.id, :next@host)
     end
 
     # A node that shuts down (a rolling restart) ends its runs in the
@@ -720,13 +773,13 @@ defmodule Alternera.Pipelines.TriggersTest do
       send(pid, :renew)
       wait_until(fn -> lease_valid?(trigger.id) end)
 
-      assert :held = Lease.acquire(trigger.id, ctx.tenant.id, :next@host)
+      assert :held = Lease.acquire({trigger.id, nil}, ctx.tenant.id, :next@host)
 
       end_run(pid, open)
       assert_receive {:DOWN, ^ref, :process, ^pid, :shutdown}, 10_000
       Task.await(stopper)
 
-      assert {:ok, :free} = Lease.acquire(trigger.id, ctx.tenant.id, :next@host)
+      assert {:ok, :free} = Lease.acquire({trigger.id, nil}, ctx.tenant.id, :next@host)
     end
 
     # Another node took the lease (this runner was cut off): the stopping
@@ -740,7 +793,7 @@ defmodule Alternera.Pipelines.TriggersTest do
       Runner.stop(pid)
 
       expire_lease(trigger.id)
-      assert {:ok, :expired} = Lease.acquire(trigger.id, ctx.tenant.id, :next@host)
+      assert {:ok, :expired} = Lease.acquire({trigger.id, nil}, ctx.tenant.id, :next@host)
 
       log =
         capture_log([level: :warning], fn ->
@@ -749,11 +802,11 @@ defmodule Alternera.Pipelines.TriggersTest do
         end)
 
       assert log =~ "could not keep its lease (:held)"
-      assert {:ok, :renewed} = Lease.acquire(trigger.id, ctx.tenant.id, :next@host)
+      assert {:ok, :renewed} = Lease.acquire({trigger.id, nil}, ctx.tenant.id, :next@host)
 
       end_run(pid, open)
       assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 10_000
-      assert {:ok, :renewed} = Lease.acquire(trigger.id, ctx.tenant.id, :next@host)
+      assert {:ok, :renewed} = Lease.acquire({trigger.id, nil}, ctx.tenant.id, :next@host)
     end
 
     # A lease released or reset under a stopping runner is not taken back,
@@ -773,7 +826,7 @@ defmodule Alternera.Pipelines.TriggersTest do
         assert %{holding?: false} = :sys.get_state(pid)
       end)
 
-      assert {:ok, :free} = Lease.acquire(trigger.id, ctx.tenant.id, :next@host)
+      assert {:ok, :free} = Lease.acquire({trigger.id, nil}, ctx.tenant.id, :next@host)
 
       end_run(pid, open)
       assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 10_000
@@ -854,12 +907,34 @@ defmodule Alternera.Pipelines.TriggersTest do
 
       assert :ok = Triggers.run_now(trigger)
 
-      wait_until(fn -> match?({:ok, _}, Ash.get(TriggerState, trigger.id, authorize?: false)) end)
-      state = Ash.get!(TriggerState, trigger.id, authorize?: false)
+      wait_until(fn ->
+        match?(
+          {:ok, _},
+          Ash.get(
+            TriggerState,
+            %{
+              trigger_id: trigger.id,
+              environment_id: Unit.live_uuid()
+            },
+            authorize?: false
+          )
+        )
+      end)
+
+      state =
+        Ash.get!(
+          TriggerState,
+          %{
+            trigger_id: trigger.id,
+            environment_id: Unit.live_uuid()
+          },
+          authorize?: false
+        )
+
       assert %{started: 1, failures_in_row: 0} = state
       assert state.done + state.empty == 1
       assert [_one] = state.last_runs
-      refute Runner.whereis(trigger.id)
+      refute Runner.whereis({trigger.id, nil})
     end
 
     # Counted as a runner counts: a failed run adds to the failures in a
@@ -874,7 +949,7 @@ defmodule Alternera.Pipelines.TriggersTest do
 
       pipeline = callee(ctx, [return_step("x")])
       trigger = trigger!(ctx, pipeline, %{record_runs: false})
-      :ok = State.flush(trigger.id, ctx.tenant.id, State.empty(), 4, 0)
+      :ok = State.flush({trigger.id, nil}, ctx.tenant.id, State.empty(), 4, 0)
 
       # One run, to the end: its state written, its key in the registry let go.
       run = fn trigger ->
@@ -888,8 +963,14 @@ defmodule Alternera.Pipelines.TriggersTest do
         was = started.()
         assert :ok = Triggers.run_now(trigger)
         wait_until(fn -> started.() != was end)
-        wait_until(fn -> Registry.lookup(Runner.registry(), {:run_once, trigger.id}) == [] end)
-        Ash.get!(TriggerState, trigger.id, authorize?: false)
+
+        wait_until(fn ->
+          Registry.lookup(Runner.registry(), {:run_once, {trigger.id, nil}}) == []
+        end)
+
+        Ash.get!(TriggerState, %{trigger_id: trigger.id, environment_id: Unit.live_uuid()},
+          authorize?: false
+        )
       end
 
       pipeline
@@ -900,7 +981,7 @@ defmodule Alternera.Pipelines.TriggersTest do
 
       # A run that works ends the stretch.
       working = trigger!(ctx, callee(ctx, [return_step("x")]), %{record_runs: false})
-      :ok = State.flush(working.id, ctx.tenant.id, State.empty(), 4, 0)
+      :ok = State.flush({working.id, nil}, ctx.tenant.id, State.empty(), 4, 0)
       assert %{failures_in_row: 0} = run.(working)
     end
 
@@ -915,11 +996,20 @@ defmodule Alternera.Pipelines.TriggersTest do
       end)
 
       trigger = trigger!(ctx, callee(ctx, [return_step("")]), %{record_runs: false})
-      {:ok, _owner} = Registry.register(Runner.registry(), {:run_once, trigger.id}, nil)
+      {:ok, _owner} = Registry.register(Runner.registry(), {:run_once, {trigger.id, nil}}, nil)
 
       assert {:error, message} = Triggers.run_now(trigger)
       assert message =~ "still going"
-      assert {:error, _none} = Ash.get(TriggerState, trigger.id, authorize?: false)
+
+      assert {:error, _none} =
+               Ash.get(
+                 TriggerState,
+                 %{
+                   trigger_id: trigger.id,
+                   environment_id: Unit.live_uuid()
+                 },
+                 authorize?: false
+               )
     end
   end
 end

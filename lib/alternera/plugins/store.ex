@@ -413,7 +413,8 @@ defmodule Alternera.Plugins.Store do
   end
 
   # A pipeline test run's steps use its private store (spec 067,
-  # `Store.Scope`): the scoped tenant the runner puts in the context.
+  # `Store.Scope`), and a request in an environment that environment's
+  # stores: the store key the runner puts in the context.
   defp tenant(context) do
     case Map.get(context, :store_tenant) || Map.get(context, :tenant_id) do
       tenant when is_binary(tenant) ->
@@ -571,9 +572,9 @@ defmodule Alternera.Plugins.Store do
     do: if(dry_run?(context), do: Map.put(summary, :skipped, "dry_run"), else: summary)
 
   # A dry run skips its writes, unless it has a private store to write to
-  # (a pipeline test run, spec 067).
+  # (a pipeline test run, spec 067). An environment's store is not one.
   defp dry_run?(context),
-    do: Map.get(context, :dry_run?) == true and is_nil(Map.get(context, :store_tenant))
+    do: Map.get(context, :dry_run?) == true and Map.get(context, :store_private?) != true
 
   defp mode_value(%{mode: :increment, by: by}, _inputs), do: {:ok, {:increment, by}}
 

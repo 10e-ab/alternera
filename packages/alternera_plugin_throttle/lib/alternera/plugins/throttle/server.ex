@@ -60,7 +60,7 @@ defmodule Alternera.Plugins.Throttle.Server do
   # A process that stopped idle between the lookup and the call is
   # started again, once.
   defp call(guard, message, timeout, retried? \\ false) do
-    pid = Gate.whereis({guard.tenant_id, guard.name})
+    pid = Gate.whereis({guard.tenant_id, Map.get(guard, :environment_id), guard.name})
     GenServer.call(pid, message, timeout)
   catch
     :exit, {reason, _call} when reason in [:noproc, :normal] and not retried? ->
@@ -74,10 +74,11 @@ defmodule Alternera.Plugins.Throttle.Server do
   ## Server
 
   @impl true
-  def init({tenant_id, name}) do
+  def init({tenant_id, environment_id, name}) do
     {:ok,
      %{
        tenant_id: tenant_id,
+       environment_id: environment_id,
        name: name,
        settings: nil,
        starts: :queue.new(),
@@ -258,13 +259,13 @@ defmodule Alternera.Plugins.Throttle.Server do
   defp log_refusal(state, reason, now) do
     if is_nil(state.refusal_logged_at) or now - state.refusal_logged_at >= @refusal_log_ms do
       Logger.warning(
-        "[Throttle] #{state.name} (tenant #{state.tenant_id}) refused #{state.refused} call(s): #{reason}"
+        "[Throttle] #{state.name} (#{where(state)}) refused #{state.refused} call(s): #{reason}"
       )
 
       :telemetry.execute(
         [:alternera, :pipelines, :throttle, :refused],
         %{count: state.refused},
-        %{tenant_id: state.tenant_id, name: state.name}
+        %{tenant_id: state.tenant_id, environment_id: state.environment_id, name: state.name}
       )
 
       %{state | refused: 0, refusal_logged_at: now}
@@ -303,4 +304,10 @@ defmodule Alternera.Plugins.Throttle.Server do
   defp reply({:reply, value, state}), do: {:reply, value, state, @idle_ms}
 
   defp now, do: System.monotonic_time(:millisecond)
+
+  # Whose state it is, for a log line.
+  defp where(%{environment_id: nil} = state), do: "tenant #{state.tenant_id}"
+
+  defp where(state),
+    do: "tenant #{state.tenant_id}, environment #{state.environment_id}"
 end

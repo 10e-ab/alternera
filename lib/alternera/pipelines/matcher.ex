@@ -657,7 +657,7 @@ defmodule Alternera.Pipelines.Matcher do
   def condition_variables(conditions, request) do
     with true <- Matching.needs_variables?(conditions),
          tenant_id when is_binary(tenant_id) <- Map.get(request, :tenant_id),
-         %{} = scope <- TenantVars.scope(tenant_id, TenantVars.environment(nil)) do
+         %{} = scope <- TenantVars.scope(tenant_id, TenantVars.environment(request)) do
       Map.drop(scope.values, MapSet.to_list(scope.secret_keys))
     else
       _ -> %{}

@@ -17,6 +17,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
   alias Alternera.Accounts.TrustedIssuer
   alias Alternera.Proxy.ReverseSite
   alias Alternera.SSL.ServerCertificate
+  alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.TenantShow.UsagePlansTab
 
   @sign_in_methods ~w(api_key jwt tenant_token client_certificate client_address)
@@ -52,7 +53,8 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
       "pass_token_upstream" => "false",
       "default_usage_plan_id" => "",
       "anonymous_usage_plan_id" => "",
-      "rate_limit_fields" => "false"
+      "rate_limit_fields" => "false",
+      "environment_id" => ""
     }
   end
 
@@ -92,18 +94,21 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
     |> Map.merge(usage_plan_form(site))
   end
 
+  # The usage plans and the environment: the site's other references.
   defp usage_plan_form(site) do
     %{
       "default_usage_plan_id" => site.default_usage_plan_id || "",
       "anonymous_usage_plan_id" => site.anonymous_usage_plan_id || "",
-      "rate_limit_fields" => to_string(site.rate_limit_fields == true)
+      "rate_limit_fields" => to_string(site.rate_limit_fields == true),
+      "environment_id" => site.environment_id || ""
     }
   end
 
   @doc """
   The resource's attributes for `form`, or the message of what it lacks.
   `context` holds what the form may name: `trusted_issuers` and
-  `usage_plans`.
+  `usage_plans`. The Environment select's change is
+  `EnvironmentTag.change/1`, which reads the licence itself.
   """
   @spec attrs(map(), map()) :: {:ok, map()} | {:error, String.t()}
   def attrs(form, context) do
@@ -113,7 +118,11 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
 
       hostnames ->
         with {:ok, sign_in} <- sign_in_attrs(form, context) do
-          {:ok, form |> site_attrs(hostnames) |> Map.merge(sign_in)}
+          {:ok,
+           form
+           |> site_attrs(hostnames)
+           |> Map.merge(sign_in)
+           |> Map.merge(EnvironmentTag.change(form))}
         end
     end
   end

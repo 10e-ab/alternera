@@ -541,7 +541,7 @@ priority order without duplicates, and `HEAD` is never implied.
 
 The list has to come from the pipelines the request was evaluated
 against, which differ between the two engines when a tenant edits
-pipelines without recompiling or runs a pinned version.
+pipelines without recompiling.
 `Pipelines.Evaluator.evaluate/4` puts `:pipeline_set` on the request
 before the cascade, the compiled module or `:interpreted` (an atom, so a
 request map stays JSON-encodable; `Engine`'s `@pipeline_meta_fields` keeps
@@ -1297,7 +1297,7 @@ does not name `sdk:`.
   `describe/1` reads `Response: each of resultSet1 → 30 fields` and
   `Response: Lua, 12 lines`.
 * *Configuration* (`configuration`, in every edition) holds up to
-  fifteen proxy keys parsed by `Plugins.Configuration.Overrides` and the
+  fifteen proxy keys parsed by `Pipelines.SettingOverrides` and the
   `plugins` key. Five
   replace a forwarding or storage setting:
   `retry_policy` (`disabled`, `safe`, `idempotent`, `all_methods`),
@@ -1320,7 +1320,8 @@ does not name `sdk:`.
   pipelines run: the runner carries the directives set so far on the
   exchange (`exchange.directives`, kept across pipelines in
   `:pipeline_state`) and passes them as `context.directives`, so a call
-  made before the Configuration step runs follows the tenant.
+  made before the Configuration step runs follows the request's
+  environment's setting, else the tenant's.
   Four lists add to the tenant's redaction: `redact_headers` and
   `redact_query_params` (names), `redact_request_body` and
   `redact_response_body` (regexes, each compiled on `init/1` and refused
@@ -1338,11 +1339,49 @@ does not name `sdk:`.
   step's `Runner.Error` (`error.error_detail`, `with_error_detail/2`; an
   error already stamped keeps its level, so a called pipeline's failure
   keeps the level it failed under), and so does a refusal skipped to
-  After. A failure no step raised carries none. It is written as
+  After. A failure no step raised carries none; a step that fails before
+  any Configuration step ran is stamped with the request's environment's
+  level, when it sets one. It is written as
   `call/3` and its signature touches nothing, so it runs in the request
   head, its side's: it writes nothing and answers `{:ok, [], %{overrides:
   overrides}, %{directives: overrides}}`, which `Plugin.CallAdapter`
   passes to the runner as the phase's `directives`.
++
+[[environment-settings]]
+The same keys, read by the same parser, are an environment's `settings`
+(`Testing.Environment`, normalized on write by
+`Testing.Changes.NormalizeEnvironmentSettings`, which refuses an unknown
+key or an unreadable value and stores today's spellings). They are the
+lowest layer of an exchange's directives:
+`Pipelines.EnvironmentSettings.under/2` merges the directives of the
+environment on the request's `auth_info` (`TenantVars.environment/1`)
+beneath the given ones with `Runner.merge_directives/1`, so a step's key
+wins and the redaction lists are unioned, the environment's first.
+`Engine.apply_pipelines/3` applies it to the directives it hands the
+doors, also when no pipeline matched, and `Runner.exchange/1` starts
+`exchange.directives` from it, so `context.directives` and the
+`error_detail` stamp see it before any Configuration step runs (merging
+it again on every call changes nothing). A decision that could not be
+made takes them too: `ProxyHook.decision_failed/3` (and
+`stopped_decision/2`) puts them on the request it hands back, and
+`decision_errored/1` on the one a door goes on with after a decision
+raised. An error stop that no step stamped, a failed decision's, is
+answered at the environment's `error_detail` before the tenant's
+(`Runner.fail_closed_answer/3`). A run with no request
+(a trigger) has no environment and gets none. They need the
+`environments` feature: without it the built-in Saved environment
+(<<saved-environment>>) reads as following saves with no directives,
+and any other as nothing. Each environment's
+parsed settings, `source` and `builtin` are read with one SQL query and
+cached in a `TtlCache`
+(`:pipelines_environment_settings_cache`) for `auth_cache_ttl_ms`, and
+the licence is checked on the cached row;
+`EnvironmentSettings.builtin?/1` reads the flag from the same entry;
+writing or deleting the environment drops its entry on that node
+(`EnvironmentSettings.forget/1`), and other nodes keep theirs until the
+TTL runs out. A failed read is logged and applies nothing for that
+request; a stored value the parser no longer reads is logged and
+skipped.
 * *Authorize* (`authorize`) stands on the
   request side only (`sides/0` is `[:request]`) and takes no settings:
   `init/1` accepts `%{}` and refuses anything else. It is written as
@@ -1372,8 +1411,9 @@ does not name `sdk:`.
   API's host it meets the step, which would otherwise wait on its own
   fetch in `AuthTokenCache` until the internal client's timeout. Any
   other request gets the header's value from
-  `Testing.AuthTokenCache.authorize_timed/5` (environment `nil`, so the
-  profile's `{{NAME}}` resolve from global variables), and the step
+  `Testing.AuthTokenCache.authorize_timed/5` in the request's environment
+  (`TenantVars.environment/1`, so the profile's `{{NAME}}` resolve there
+  and each environment has a token of its own), and the step
   writes it to the `Authorization` header, which keeps the spelling of
   one the request already has. The matcher's list
   and the token cache are per node, so `AuthProfile` broadcasts a committed
@@ -2407,7 +2447,11 @@ ungated. `visit_guard/2` walks the steps with the wrapper pushed onto the
 exchange's `guards` (innermost first) and puts the list back after them,
 so a step's context carries every guard around it (`run_step_ready/6`),
 and a callee of a Call, For each or a script's `pipeline.call` inherits
-them, since its frame shares the exchange.
+them, since its frame shares the exchange. The gate a wrapper enters is
+the tenant's, the environment's and the name's: the step's context, and
+the context `OutboundCall` hands `enter_all/2`, carry the exchange's
+`environment_id`, so each environment has its own turns and its own
+circuit under one name.
 Three kinds of step read the list. A plugin's call out
 (`Plugin.Provisional.Outbound.call/3`, `Pipelines.OutboundCall.request/3`)
 passes it once per call, as one attempt below
@@ -3214,8 +3258,8 @@ test or a preview, whose pipeline need not be stored), else
 `CallTargets.find/3`, the lookup the run's `callee/3` makes too: the
 run's own targets, then its drafts, then `CallTargets.fetch/2`. The
 phase checks get no request, so a run that brings its own callees puts
-them on its pipelines as `:callees` (`CallTargets.with_callees/2`: a
-release preview's candidates in `Engine`'s `apply_candidates/3`, a
+them on its pipelines as `:callees` (`CallTargets.with_callees/2`: an
+environment's set in `Engine`'s `apply_prepared/4`, a
 pipeline test run's pipelines, a preview's drafts on the previewed
 pipeline and its way-out cascade). Each pipeline-level check starts a
 context from them (`needs_context/1`: the callees and a call depth of 0)
@@ -3260,8 +3304,9 @@ there (`Releases.control?/1`) it reads the saved pipelines
 (`Releases.candidate_pipelines/1`, one read per preview) and adds those
 its calls reach, at any depth (`CalledDrafts.reachable/3` over the saved
 set with the given drafts over it), to the drafts, behind any the caller
-gave (`with_saved_callees/3`); preview traffic's calls find the saved set
-the same way, through `:pipeline_call_targets`. A failed read (logged)
+gave (`with_saved_callees/3`); the calls of a request in an environment
+that follows saves find the saved set the same way, through
+`:pipeline_call_targets`. A failed read (logged)
 leaves the calls to the released list.
 
 A Call step's `inputs` (`Pipelines.CallInputs`, parsed by `Call.init/1`,
@@ -3807,8 +3852,8 @@ dial, the pool, the recording.
 
 The handler's `:forward_call` option is `%{exchange_id,
 parent_exchange_id, trace_id, trace_flags, tracestate, secret_token,
-secrets, release_candidate, reserved, report: {pid, ref}, deadline,
-candidates, no_bypass}`, nil on every client connection:
+secrets, reserved, report: {pid, ref}, deadline, candidates, no_bypass}`,
+nil on every client connection:
 
 * `exchange_id` is the id the call's exchange is recorded under, minted
   by `ForwardCall` and used by the first request of the connection
@@ -3853,9 +3898,6 @@ candidates, no_bypass}`, nil on every client connection:
   the refusal's `status` and `retry_after_ms`; a call whose time ran out
   waiting fails `timeout` with `sent: false` alone. Without a report,
   the response read to the close is the result, whatever its status.
-* `release_candidate` is true for a call made by a release preview's
-  pipeline: the forwarder puts it on the request, so the forward side
-  runs the preview's pipelines too (<<release-preview>>).
 * `deadline` is when the forward side's pipelines must be done
   (<<pipeline-time>>): the forwarder puts it on the request as
   `call_deadline`.
@@ -4950,9 +4992,11 @@ naming it (`_G["ten" .. "ant"]`) finds no variables, and its call fails
 `unresolved_variable`.
 
 *Resolution.* `run_step` puts `TenantVars.scope(tenant_id,
-TenantVars.environment(pipeline))` in the context of a `tenant_vars?`
-step (an ETS read; `environment/1` answers nil, the global variables,
-and is the one place that would give a pipeline an environment), with
+TenantVars.environment(request))` in the context of a `tenant_vars?`
+step (an ETS read; `environment/1` answers the `environment_id` the door
+put on the request's `auth_info`, <<request-environment>>, else nil, the
+global variables alone, and is the one place that decides it; a run with
+no request, a schedule's or a consumer's, gets nil), with
 the exchange's secret token from the request's `:secret_token`
 (`TenantVars.with_token/2`) and without the secrets' values
 (`TenantVars.for_step/1`: the step's scope holds the secret names and the
@@ -4987,7 +5031,8 @@ streaming step, turn it into the step's failure of type
 than skipping the rewrite.
 
 *Conditions.* `Matcher.condition_variables/2` gives a match, branch or
-catch condition the tenant's plain variables, the secret names dropped,
+catch condition the tenant's plain variables in the request's
+environment, the secret names dropped,
 so a condition can never test a guess at a secret; an unresolved name is
 compared literally, as in a mock. The compiler already keeps a condition
 carrying `{{` out of clause heads.
@@ -4995,11 +5040,20 @@ carrying `{{` out of clause heads.
 *Save.* `Pipelines.Changes.ValidateTenantVars` runs after
 `ValidateSections` on create and update: a secret reference in a
 `:plain` text or a condition is refused (`TenantVars.placement_errors/1`),
-and one whose kind disagrees with the tenant's variable is refused (`kind_errors/2`, skipped on import). A name the
-tenant does not define is accepted; `TenantVars.warnings/3` names it for
-the editor. An import and a release check the whole set against the tenant
-instead, through the variable manifest (below). The run reads variables
-as the system.
+and one whose kind disagrees with the tenant's variable is refused
+(`kind_errors_everywhere/2`, skipped on import): the kinds come from
+`Hooks.variable_names_everywhere/1`, the global variables and each
+environment that has variables of its own, its kinds over the global
+ones', names only, and a reference is checked against each, since a
+pipeline runs in all of them. A name the tenant does not define in any of
+them is accepted; `TenantVars.warnings/3` names it for the editor, and
+names one Global does not define but some environment does
+(`partly_defined/2`), with those environments' names, since it resolves
+nowhere else. `TenantVars.names/1`, the names the editors suggest, is the
+union, less a name that is plain in one place and secret in another,
+which no reference can pass. An import and a release check the whole set
+against the tenant instead, through the variable manifest (below). The
+run reads variables as the system.
 
 *The token.* Each exchange gets a secret token when its request head
 has been read: `WireSecrets.new_token/0`, 16 random bytes as 22
@@ -5019,7 +5073,11 @@ handler in its `:forward_call` option, and the child takes it as its own
 *Where the value goes in.* `Pipelines.WireSecrets` resolves the
 references stamped with the exchange's token at the writes that leave
 the proxy, after the recording has taken the request as the steps left
-it, and nowhere else:
+it, and nowhere else. Each takes whose secrets to resolve as
+`PipelineHook.secret_owner/2`: the tenant's id, or `{tenant_id,
+environment_id}` for a request whose `auth_info` names an environment,
+so the value written is the one the steps resolved in
+(`WireSecrets.scope/1`):
 
 * the H1 pool, in `H1PoolForwarder.do_proxy_exchange/3` just before
   `H1Connection.send_request_head/3` (`resolve_head/4`: the request line
@@ -5380,7 +5438,11 @@ not under `$cache/`, and `clear/2`, `entries/3`, `list_keys/3`,
 `delete_prefix/3`, `lifetime_ms/3` and the entry and byte counts of
 `stats/2`, to `Store.Persistent`, which runs SQL on `Repo` against
 `pipeline_store_entries` (`Pipelines.StoreEntry`, primary key
-`(tenant_id, store, key)`, rows deleted with their tenant). The writers
+`(tenant_id, environment_id, store, key)`, rows deleted with their
+tenant). `environment_id` is the environment of the store key
+(`Scope.split/1`, below), the nil UUID for the tenant's own key: a key
+column cannot be null, so it has no foreign key, and an environment's
+destroy deletes its rows (`Store.drop_environment/2`). The writers
 take no part: the database serialises a key.
 
 * A value is stored as `:erlang.term_to_binary/1` and read with
@@ -5408,7 +5470,12 @@ take no part: the database serialises a key.
   evictions.
 * Reads skip expired rows. With the licence on, `Store.Sweeper` deletes
   them in each pass, 1 000 at a time and at most 10 batches
-  (`Persistent.sweep_expired/0`); `config/test.exs` turns that off
+  (`Persistent.sweep_expired/0`). Once at start and every 60 minutes
+  after, it also deletes the rows of environments that no longer exist,
+  in the same batches (`Persistent.sweep_deleted_environments/0`): a
+  request still running when its environment was deleted can write one
+  after the destroy's delete. That query reads the whole table, hence the
+  longer interval. `config/test.exs` turns both off
   (`sweep_persistent: false`), since the sweeper has no sandbox
   connection.
 * Every statement has a 2 000 ms timeout. An error is logged and answered
@@ -5478,7 +5545,11 @@ to remove the rows whose time has passed. On the same pass, and 2 s
 after a `"pipelines:changes"` message for a tenant, it drops the cache
 containers' own stores whose pipeline version is not the one the engine
 has loaded (<<cache-container>>), with their counters (`Store.drop_store/2`);
-a tenant whose list the engine has not loaded waits for a later pass. A
+a tenant whose list the engine has not loaded waits for a later pass. An
+environment's key (below) is compared with the set that environment
+serves (`Engine.served_set/2`, the tenant's loaded list for one that
+serves Live's), so the pass after a promotion drops what the old release
+left; a set the engine cannot read is logged and the key waits. A
 pipeline test run's scope is never swept this way
 (`Sweeper.sweep_loaded_versions/1` skips a `Scope.scoped?/1` key): the
 run prepared its pipelines at a version the engine need not hold, and it
@@ -5488,8 +5559,13 @@ releases the file when it is replaced, evicted, expired, deleted or
 cleared. When the sweeper starts it removes every `tenants/*/cache`
 directory under the body storage root: the files of entries that died
 with the previous run. Tenant deletion runs `Store.drop_tenant/1`
-(`Accounts.TenantDeletion.invalidate_caches/2`), and the database
-cascade removes the tenant's StoreConfig rows.
+(`Accounts.TenantDeletion.invalidate_caches/2`), which drops its
+environments' keys on every node too (`drop_environments_here/1`: the
+keys of the stats, by-tenant and read-cache tables whose
+`Scope.config_tenant/1` is the tenant, each node dropping its own read
+copies), and the database cascade removes the tenant's StoreConfig rows.
+Each part runs whatever another answered, and the first error is
+returned.
 
 *A pipeline test run's private store (spec 067).* A test run must not
 depend on what this instance happens to hold, nor change it, so it uses
@@ -5522,6 +5598,34 @@ A seed is written with `put/5`'s `:age_ms`, which back-dates
 `Store.drop_tenant/1` on its scope. The sweeper's pass also drops any
 scope made more than 10 minutes ago (`Sweeper.drop_stale_scopes/1`,
 logged as a warning): only a crashed run leaves one behind.
+
+*An environment's stores.* A request that runs in an environment
+(<<request-environment>>) uses the store key
+`"<tenant_id>@env-<environment_id>"` (`Store.Scope.environment/2`); the
+default environment keeps the tenant's own key. `Runner.exchange/1` keeps
+the request's environment (`TenantVars.environment/1`) as
+`store_environment`, and `store_tenant/2` picks the run's scope first,
+then that key, for the cache containers and the response cache. A step's
+context carries the key as `store_tenant` (`with_store_scope/2`), which
+the Store step, Script, the WebAssembly languages and the Response cache
+step read, and the exchange's environment as `environment_id`. Only a
+run's scope sets `store_private?`, the flag under which a dry run writes
+and a pipeline test's Response cache step looks up: an environment's key
+is not a private store, so a dry run in an environment still writes
+nothing.
+
+Unlike a run's scope, an environment's key is a full store key:
+`Limits.mode/2` reads the tenant's StoreConfig rows for it
+(`Scope.config_tenant/1`), so a synchronized store keeps its entries on
+their ring owners and a persistent store writes rows with the
+environment in their key; the sweeper's scope pass leaves it alone. Its
+limits and the tenant's caps are counted for each key apart, so each
+environment may hold as much as the tenant's own key. Deleting an
+environment runs `Triggers.forget_environment/2` (<<pipeline-triggers>>)
+and then `Store.drop_environment/2` (`Testing.Environment`'s destroy): its key's
+entries and counters on every node, and its persistent rows, deleted
+even when a node could not be reached, since nothing else would delete
+them before the sweeper's next hourly pass.
 
 *Store steps and Lua.* The Store step resolves its key and value as
 templates. In a dry run (`context.dry_run?`) without a private store it
@@ -6064,7 +6168,7 @@ the step's context, which `Prepare.context/5` gives the pipeline's
 live under `{:private, pipeline id, version, step id}` as a container's
 do. The key reads the view (the request, the variables and the step's
 scope outputs). A pipeline test without a store of its own bypasses
-(`test_run`), a test with one reads and writes it (`store_tenant`), and a
+(`test_run`), a test with one reads and writes it (`store_private?`), and a
 dry run without one, and a preview with `ignore_cache?` in its context
 (`with_ignore_cache/2`), only looks. A dry run looks with `Store.peek/3`
 and counts no hit, miss or bypass, so a preview, or the hover of a
@@ -6203,11 +6307,10 @@ process. A caller that names the pipelines itself, with
 `:candidate_pipelines` in the options (a trigger's run,
 `Pipelines.Triggers.Run`, whose forward call carries them and which
 `H1PoolForwarder.pipeline_opts/1` passes on), gets `apply_given/3`: the
-pipelines it gave run interpreted, with no host check and no
-`Releases.preview/2`, whatever the request's host. Any other request
-goes through `Releases.preview/2` first (<<release-preview>>). It
-resolves the tenant's evaluation mode once
-(`Evaluator.get_evaluation_mode/2`, honouring a version pin) and hands
+pipelines it gave run interpreted, with no host check, whatever the
+request's host. Any other request resolves the tenant's evaluation mode
+once (`Evaluator.get_evaluation_mode/2`, honouring a
+`:compiled_version_override` option when a caller passes one) and hands
 it
 to the host check and to the evaluation. Its fast path asks whether *any* pipeline's host pattern matches
 this host; most requests to most hosts end here without evaluating a
@@ -6346,8 +6449,8 @@ and until then a miss takes the list last served at once without reading
 (`Engine.recently_unread/1`); a read that succeeds deletes it. During an
 outage one request per tenant every five seconds pays at most the two
 seconds. `Pipelines.Cache.clear/2` deletes the lock, then the row, the
-unread row (a save reached the database), the release preview's prepared
-rows and the resolved assertion schemas, then erases the tenant's keys. A builder checks its lock after it
+unread row (a save reached the database), the environments' kept sets
+(<<environment-releases>>) and the resolved assertion schemas, then erases the tenant's keys. A builder checks its lock after it
 has stored, and a lock gone means a clear came while it read: it deletes
 its row and erases its key, so a list read before a save never outlives
 the save's clear. A put of a new persistent term costs nothing more; an
@@ -6544,10 +6647,9 @@ good. The second is the day before the oldest partition the tenant
 still has of `http_exchanges`, `pipeline_executions`, `test_executions`,
 `pipeline_test_runs` and `pipeline_test_results`, since the partition
 cleanup runs on its own cadence and a drop can fail. The third is an
-hour before the oldest compiled pipeline version that can still run,
-the tenant's active one and those pinned on a proxy user, was stored: a
+hour before the tenant's active compiled pipeline version was stored: a
 compiled version runs the pipelines it was compiled from whether or not
-they were deleted since. A stored version that is neither does not
+they were deleted since. A stored version that is not active does not
 count. A disabled tenant keeps every version, because the partition
 cleanup does not visit it, and so does one whose partitions or compiled
 versions cannot be read.
@@ -6974,7 +7076,7 @@ before choosing a path. An answer a response step gives after the
 upstream answered (`answer_response/7`, `answer_in_place/4`) is not
 replaced.
 
-[[release-preview]]
+[[pipeline-releases]]
 ==== Releases
 
 `Pipelines.Releases` decides which saved state of a tenant's pipelines a
@@ -7012,8 +7114,7 @@ revision, pinned (`Revisions.pin/2`) with their tests frozen into
 `pinned_tests`, others taken out; it refuses an activated release and one it
 would leave empty; `revisions` pins an exact revision instead of the
 current one (`Revisions.whole_revisions/2` lists those a whole version
-holds). Nothing live moves, and a preview aimed at the release reads the
-new selection on its next request. `Releases.leave_out/5` takes single
+holds). Nothing live moves. `Releases.leave_out/5` takes single
 changes out and keeps them saved: a release holds whole revisions, so in
 one transaction it saves the revision the release holds with the picked
 changes undone as the live revision has them (`Pipelines.ChangeRevert`,
@@ -7032,7 +7133,7 @@ Workbench's `ReleaseCompareItem`: `:live` and `:saved` are
 `live_pipelines/1` and `candidate_pipelines/1`; `{:selected, ids}` is
 what is live with those pipelines' saved revisions over it, what a release
 of just them would serve; a ready release is what is
-live with its `selection` over it, as a preview aimed at it gets; an
+live with its `selection` over it, what activating it would serve; an
 activated one is its `items`, each read back with `Revisions.fetch_whole/3`,
 so a pipeline deleted since is still in it and one disabled at that
 revision is not. A revision no whole version holds is left out and named,
@@ -7045,7 +7146,7 @@ History draws on the canvas.
 `Pipelines.ReleaseApi` is the same operations for the JSON:API
 (`/tenants/:tenant_id/pipeline-releases`, `PipelineRelease`'s generic actions)
 and MCP (`Mcp.PipelinesTools`). A write needs a tenant admin. It refuses Activate
-and a new token without release control. `ReleaseApi.set_control/2`
+without release control. `ReleaseApi.set_control/2`
 (`POST …/control`, `set_pipeline_release_control`) switches release control as
 the tab's switch does, only when given and different. Each release it answers
 carries `api_versions`, the API versions it recorded by definition name
@@ -7066,44 +7167,26 @@ already running refuses the second request, so before activating it calls
 `pipeline_revisions` in the active version's metadata, which is what the
 tenant serves, and leaves that version active.
 
-`Engine.apply_pipelines/3` asks `Releases.preview/2` first. Only with
-release control on does it read anything of the request: it takes
-`alternera-release-preview` out of the headers and
-`alternera_release_preview` out of the query and out of every `Referer`,
-valid or not (a trailer section
-never carries it: `H1Grammar.forbidden_trailer_fields/0` refuses the name on the
-H1 -> H1 path, whatever the tenant's settings, and the H2 paths drop it), and compares the
-SHA-256 of the value with `release_preview_token_hash` and its expiry, both
-from `SettingsCache`, which is per node: every write of these settings
-broadcasts `{:release_settings_changed, tenant_id, node}` on `pipelines:releases`
-and each other node's `Pipelines.Engine` reads the tenant into its cache
-(`Releases.reload_settings/1`), so a revoked token does not wait for the
-periodic reload. The Pipelines page listens on the same topic for its own
-tenant: an open Releases tab reads its Release control switch again
-(`ReleasesTab.update/2` with `settings_changed: :settings`), and everything
-again on a release made live anywhere (`{:pipelines_released, tenant_id}`
-on `pipelines:<tenant_id>`, `settings_changed: :released`). The switch sends
+`Engine.apply_pipelines/3` reads nothing of the request to choose what
+runs: a caller that names the pipelines (`:candidate_pipelines`, a
+trigger's run) gets them interpreted, with no host check
+(`apply_given/3`), and every other request gets what the environment it
+runs in serves (<<environment-releases>>). Trying pipelines before they are
+live is a matter of running in another environment, chosen by the proxy
+user, the reverse site or a replay, not of a token on the request.
+`release_control` is read per request from `SettingsCache`, which is per
+node: every write of it broadcasts `{:release_settings_changed, tenant_id,
+node}` on `pipelines:releases` and each other node's `Pipelines.Engine`
+reads the tenant into its cache (`Releases.reload_settings/1`), so a
+switch does not wait for the periodic reload. The Pipelines page listens
+on the same topic for its own tenant: an open Releases tab reads its
+Release control switch again (`ReleasesTab.update/2` with
+`settings_changed: :settings`), and everything again on a release made
+live anywhere (`{:pipelines_released, tenant_id}` on
+`pipelines:<tenant_id>`, `settings_changed: :released`). The switch sends
 the state it asks for, which the handler compares with the tenant read
-afresh, so a switch drawn before the API or an agent turned control on does not
-make a second release. A `Referer` whose host is the request's (port dropped) supplies the
-token when neither the header nor the query does: a page previewed with
-the query parameter names its own scripts and styles without it, and the
-browser sends the page's URL in `Referer`. `DataRedactor.redact_headers/2`
-redacts the tenant's redacted query parameters, the token among them,
-inside a recorded `Referer`. A proxy user in `release_preview_proxy_user_ids`
-qualifies without a token, and so does a value from
-`Releases.replay_pass/1`: `replay.` and a single-use `InternalAuth` token
-marked `:release_preview`, which `ReplayModal` makes and `ReplayExecutor` puts
-in the header through either door, leaving it off a direct send. Replay needs it because only the
-hash of the tenant's token is stored. With release control off `preview/2` reads nothing of the request, so the
-name goes upstream as ordinary traffic, and `Releases.turn_off/2` revokes the
-token so that what a client still sends is no credential. A request that lost
-a token carries
-`:release_token_stripped`, and `apply_with_decision/3` answers
-`:transformed` for it even with no pipeline applied, because the
-byte-preserving path would otherwise send the token upstream. It also keeps
-`:release_candidate`, so the pass after the body was read gets the same
-answer from a request without a token.
+afresh, so a switch drawn before the API or an agent turned control on
+does not make a second release.
 
 A pinned revision has to read back after the pipeline's next save, and a
 version need not exist: a pipeline older than its versions has none for its
@@ -7194,6 +7277,60 @@ revisions everything landed at, with `imported_from` naming the source. A failed
 pipeline leaves the rest written and creates no release, since that release
 would hold something other than the file.
 
+*The release directory.* `ExportImport.ReleaseDirectory.files/2` writes the
+same document as a directory, the form git carries between machines
+(environments, step 5): `release.yaml` (the header, with `source`),
+`pipelines/<name>.yaml` one per pipeline without its own
+`format_version` and `resource_type`, `schemas/<name>.yaml`,
+`api_definitions/<name>.yaml`, and `files/<plugin>/<digest>` as raw
+bytes. A file name is the document's name with every run of characters
+outside `[A-Za-z0-9._-]` made `-`; two names that come out the same,
+case ignored, take `-2`, `-3`, … in name order. It leaves out what
+differs between two exports of one release or between machines:
+`exported_at`, `number`, the `value` of each `requires` variable (the
+exporting tenant's, read at export) and the database ids. A pipeline
+loses `id`; a
+step's configuration or a trigger that carries `pipeline_name` or
+`proxy_user_name` loses the `pipeline_id` or `proxy_user_id` beside it;
+an access block's proxy users with a name in `access_proxy_user_names`
+move to `access_proxy_users_by_name`, sorted, and the ones without stay
+in `access_proxy_users`. A frozen test's stub `pipeline_id` and
+staleness key naming one of the release's pipelines become that
+pipeline's `name_id/2`, the id the importer reads it under; the test's
+own pipeline is `owner` already, and an id outside the release stays.
+`source` is `installation`
+(`ReleaseDirectory.installation/0`: the `:installation_name` config,
+`INSTALLATION_NAME`, else the host name) and `release` (the version),
+with `environment` and `promoted_by` when the caller passes them.
+`ReleaseDirectory.read/1` turns the files back into the single
+document: every name gets the id `name_id/2` makes, a UUID in the
+version 5 layout from the SHA-256 of `alternera-release:<kind>:<name>`,
+which no record has, so the importer matches pipelines and proxy users
+by name as for a file from another tenant, and a Call between two
+pipelines of the directory still finds its callee through the importer's
+id map. A file under `pipelines/`, `schemas/`, `api_definitions/` or
+`files/` that is not `<folder>/<name>.yaml` or `files/<plugin>/<digest>`
+is refused by name, and so is one of those folders beside the top folder
+that holds `release.yaml` rather than in it; a path with a segment that
+starts with a dot (`.DS_Store`, `.git`) or under `__MACOSX/` is never
+read, and any other file (a README) is ignored, logged. The importer reads a ZIP whose root, or single top folder, holds
+`release.yaml` this way (`Archive.read_files/1`, then
+`ReleaseDirectory.release?/1`) and lands it as a ready release with
+`source` in `imported_from`; any other ZIP is an archive
+(`Archive.parse_files/1`). The 1 MB limit on a YAML entry
+(`Archive.read_files/1`) applies below a single top folder too, so a
+zipped directory's pipeline files keep it. `ReleaseApi.export/2` answers `files` (path,
+content, encoding `utf8` or `base64` for a step file) for
+`layout: :directory`, the Releases tab's **Export… → Directory, as a
+ZIP** zips them under a folder named after the release
+(`ReleaseDirectory.zip/2`), and the CLI's `releases export --dir` writes
+them, replacing only `release.yaml` and the four folders; it refuses a
+directory that holds one of those folders but no `release.yaml`, and any
+path the install sends that is not `release.yaml` or a path inside one of
+the four folders, with no empty, `.` or `..` segment. The CLI's
+`import DIR` zips plain files only (dot files and folders left out) and
+refuses a link inside DIR; DIR itself may be a link.
+
 *The variable manifest.* `Pipelines.VariableManifest.of/1` lists what a set
 of pipelines needs of the tenant's variables: each `{{NAME}}` and
 `{{secret.NAME}}` its texts reference, read as the save checks read them
@@ -7263,45 +7400,618 @@ unstated and filling a default. What is kept stays in the file's order. A picked
 there is nothing to put back. A release with every pipeline left out is
 refused; a plain file may import none of its pipelines.
 
-The exchange records the client's URL and, on a head a pipeline changed,
-the client's head (`original_request`), both from before the token was
-taken out. `DataRedactor.Scope.build/2` therefore adds the header and the
-query parameter to the scope of a tenant with release control on, whatever
-its redaction lists and its `redaction_enabled` say, so every recorded copy
-holds the redaction marker. The names live in `Scope` because the kernel
-may not call up into `Pipelines`.
+[[saved-environment]]
+==== The built-in Saved environment
 
-A preview runs what is stored, unless `release_preview_release_id` aims it
-at a ready release: `Releases.preview_pipelines/1` then builds the live list
-with that release's `selection` over `released_revision`, read back from the
-versions as a released revision is, so it serves what activating the
-release would. Activating or deleting the release clears the field.
+Every tenant has one `Testing.Environment` with `builtin` true, named
+Saved: colour `#0EA5E9`, `source` `:saves`, `location` `:local`,
+`position` 1. `Environment.ensure_saved/1` makes it with the
+`create_saved` action unless the tenant has one;
+`Application.AccountsHooks.tenant_created/1` calls it after the tenant's
+create commits (a failure is logged and the tenant stands without it,
+until `EnvironmentTag.stages/2`, the list the screens offer, finds no
+built-in row and calls `ensure_saved/1` again; one made late moves the
+tenant's other environments down one so it comes first).
+The migration `SavedEnvironment` added the column, a partial unique
+index (`environments_one_builtin_per_tenant_index`, `WHERE builtin`, the
+`one_builtin_per_tenant` identity), moved every environment down one and
+inserted a Saved for every tenant, named "Saved (built-in)" where the
+tenant had an environment named Saved already.
 
-A candidate request skips the host check, whose index is built from the
-live list, and reads the enabled rows for itself, so it sees every save and
-the release it is aimed at, and runs interpreted with
-`:candidate_pipelines` in the options (`Engine.apply_candidates/3`). When
-that read (`Releases.preview_set/1`) fails, logged by the read, the
-request runs the live list with `release_candidate` taken off it: a
-failed preview is no reason to run what nobody asked the request to
-test. Preparing the rows is what costs
-(about 100 ms for 92 pipelines), so `prepared_candidates/3` keeps each
-row's prepared form in `:pipelines_cache` under `{tenant_id,
-:candidates_prepared}`, by its id, its `updated_at` and a 32-bit hash of
-the whole row, and prepares a row again only when that key changed; each
-read keeps only its own rows and writes the entry only when a row was
-prepared or left, and `Pipelines.Cache.clear/2` drops the entry with the
-live list. Its Call
-steps find the candidates through `:pipeline_call_targets`, the field a
-pipeline test run sets. Its Request steps' calls are previews too:
-`Runner.exchange/1` keeps `release_candidate` on the exchange, the
-runner hands it to every step as `release_candidate?`,
-`OutboundCall.context_fields/1` puts it on the call, `ForwardCall`
-passes it in the handler's `:forward_call`, and the H1 forwarder puts
-`release_candidate: true` on the call's request, which
-`Releases.preview/2` takes as decided, whatever the call's proxy user. `allowed_methods` still resolves against the live
-list for such a request. A forward CONNECT decides its tunnel before the
-request head is visible, so the token cannot affect that decision.
+Saved cannot be destroyed (`validate_not_builtin/2`, with or without the
+licence); an update keeps its `source` `:saves` and `location` `:local`
+(`validate_builtin/2`), and with the licence may change the rest. The
+`reorder` action's `Testing.Actions.ReorderEnvironments` puts it first
+wherever `ids` lists it, so a client that sends the environments it names
+first (the CLI's `envs reorder`) needs no knowledge of it. `Accounts.TenantDeletion` does not count it as a blocker,
+and it goes with the tenant row: the `environments` foreign key to
+`tenants` cascades (migration `SavedEnvironmentCascade`). The Environments page marks it with a
+"built-in" badge, draws no Delete button for it, disables its move
+buttons and every move above it (`TenantShow.EnvironmentsTab`'s
+`move_buttons/3`), and its dialog posts `source` and `location` as
+hidden fields with a note in place of the Runs and Where it runs
+selects. The Variables tab's hint to make environments shows while the
+tenant has only built-in ones. `ExportImport.TenantResources` exports
+Saved with `builtin: true`, and an import matches that document to the
+target's own Saved whatever either is named, writing it first so that a
+rename frees the old name; no other document matches the target's Saved,
+and one that would take its name is refused unless the file renames it.
+
+Without the `environments` licence Saved is the one environment requests
+run in: `Proxy.RequestEnvironment.resolve/2` and `put/2` keep it and no
+other (<<request-environment>>), `Pipelines.EnvironmentSettings` answers
+it as `:saves` with no directives (<<environment-settings>>), and
+`Testing.VariableSubstitutor` still resolves the global variables only.
+The screens offer `AlterneraWeb.Components.EnvironmentTag.stages/2`,
+every environment with the licence and Saved alone without it: the
+proxy user and reverse site selects and list columns (the tenant page and
+the Workbench), the monitor's and the Executions tab's Environment
+filters, the Replay modal's Environment, the API docs' Run in
+(`ApiDocsTry.environments/2`) and the header picker. A recorded row's
+label names whichever environment it ran in
+(`EnvironmentTag.put_environment/2`, `put_environments/2`), with or
+without the licence.
+
+[[environment-releases]]
+==== Releases per environment
+
+`Pipelines.EnvironmentReleases` decides what a request that runs in a
+named environment gets. `Engine.apply_pipelines/3` asks it for every
+request whose caller did not name the pipelines: `served/1` reads the environment from the request's `auth_info`
+(`TenantVars.environment/1`) and its `source` from the cached row
+`Pipelines.EnvironmentSettings` already keeps for its settings
+(`EnvironmentSettings.source/1`, nil without the `environments`
+licence, but `:saves` for the built-in Saved environment,
+<<saved-environment>>). `:default` (no environment, no licence) takes `apply_live/3`,
+the tenant's live list. `:saves` takes `apply_saved/3`: the enabled
+rows, prepared on the `:newest` registry source with no release's API
+versions, and kept under `{tenant_id, :saved_pipelines}`
+(`saved_set/1`). `{:releases, id}` takes `apply_environment/4`: the set
+of the environment's newest `PipelineReleaseActivation`, or the live
+list while it has none. The saved set runs interpreted through
+`apply_prepared/4`, which sets `:pipeline_call_targets` from the same
+list, so a Call step's callee is the environment's own revision. An
+environment's set does too until its activation records a compiled
+version (<<environment-compiles>>); with one, `apply_compiled/5` resolves
+it through `Evaluator.get_evaluation_mode/2` (a module that cannot be
+used answers `:interpreted`, and the set runs through `apply_prepared/4`),
+answers `:no_host_pipelines` when the module's `has_pipelines_for_host?/1`
+says no, and otherwise evaluates the module with
+`:pipeline_call_targets` from the prepared set; the applied pipelines
+carry the same targets under `:callees`
+(`CallTargets.with_callees/2`) for the phase checks.
+
+`environment_set/2` keeps an environment's prepared set, as
+`%{pipelines: prepared, compiled_version: version}` (the version only
+while the activation's `compile_state` is `compiled`), in
+`:pipelines_cache` under `{tenant_id, :environment_pipelines, id}`,
+`:default` included; `saved_set/1` keeps its set the same way
+(`kept_set/2`). A read writes `{:reading, ref}` there first, with a ref
+of its own, and swaps what it read in for that mark with
+`:ets.select_replace/2`, which writes only if the key still holds it:
+`Pipelines.Cache.clear/2` deletes every such key of the tenant and a read
+begun after it writes its own mark, so a set read before a clear is not
+kept after it. A set it cannot read (an activation or a revision,
+logged) is not kept, and the request is refused with
+`pipelines_unavailable` (`refuse_unread/3`); so is a request in a
+`:saves` environment whose rows cannot be read. A set is prepared with
+`SchemaRegistry.with_snapshot/3` on the source `{:release, release}`:
+the release's `pinned_schemas` (the newest bodies when nil), and the
+same source reaches `StepSettings` and `ApiExamples.for_traffic/3`
+through `identity.schemas`, which read `pinned_definitions` and
+`pinned_examples` and the activation's `api_versions`;
+`Versions.cutoff/2` answers its `api_releases_as_of`.
+
+`EnvironmentReleases.activate/4` refuses an environment that follows
+saves (`:not_releases`) and a release whose variables are missing
+(`Releases.variable_check/1`), the latter only for an environment whose
+`location` is `local`: a remote one's variables are on its own
+installation, which checks them when it activates the imported
+release. Under the tenant's release lock
+(`ApplyRelease.lock/1`) it reads what the environment serves (its
+newest activation's `items`, or the default environment's set:
+`released_revision` under release control, `revision` without), puts
+the release's `selection` over it, drops pipelines deleted since,
+checks the selection's draft links (`DraftLinks.check/3`) with the
+release's recorded `api_versions` (the Active ones for a release made
+before they were recorded), pins the revisions (`Revisions.pin/2`) and
+inserts the row with `api_releases_as_of` now. `roll_back/4` inserts a
+row with the `items`, `api_versions` and `api_releases_as_of` of the
+release's newest row in the same environment (`:never_active_here`
+without one), dropping pipelines deleted since. After the
+commit, `ClearCacheAfterChange.announce/1` clears the tenant's lists on
+every node and `EnvironmentCompiles.after_activation/2` starts the
+environment's compile (<<environment-compiles>>). Neither touches
+`pipelines.released_revision`, the release's own `activated_at`, its
+triggers or the tenant's compiled set: the
+default environment's release log stays `PipelineRelease`. The table's
+`environment_id` has its foreign key written into the migration by hand
+(`Pipelines` does not depend on `Testing`), so deleting an environment
+deletes its rows. A release with a row cannot be discarded:
+`Changes.GuardDiscard` asks `EnvironmentReleases.never_live/1` under the
+same lock, since its rows would go with it and the environment would
+fall back to an older set. `ReleaseApi.activate/2` takes `environment_id` for
+this path, with no release control needed.
+
+`overview/1` answers what each environment runs, in the tenant's order
+(`position`, then `name`) with the default environment last as a column
+keyed `:default` and named "Live": for each, its `source`, the release it
+serves and `items`, pipeline id => revision. The environments and their
+newest activations (`DISTINCT ON (environment_id)`) are read with SQL, for
+the same dependency reason as the foreign key; without the `environments`
+licence only the default column comes back. A `:saves` column holds
+`revision` of every pipeline; a `:releases` one with no activation has
+`follows_default` true and the default column's release and items; the
+default column's release is the `PipelineRelease` with the newest
+`activated_at` under release control, none without. A `:releases` column
+with an activation carries `compile`, the activation's `compile_state`,
+`compiled_version` and `compile_error`; every other column nil.
+
+[[environment-compiles]]
+==== Compiled sets per environment
+
+`Pipelines.EnvironmentCompiles` compiles the set a named environment
+that takes releases serves, when the environment's `compile_releases`
+is on (off by default; `Testing.Environment` refuses it on a `remote`
+environment, whose traffic runs elsewhere). After the commit,
+`activate/4` and `roll_back/4` call `after_activation/2`, which starts
+`compile/2` under `Alternera.TaskSupervisor` while both the
+`environments` and the `compiled_pipelines` licences are on and the
+`:environment_compiles` application setting is not false (the test suite
+sets it false, so a compile never outlives its test). `compile/2` runs
+inside `:global.trans/2` on `{EnvironmentCompiles, tenant_id,
+environment_id}`, so one environment compiles one set at a time on every
+node. It answers `:off` when the environment's row does not have
+`compile_releases` and `location` `local`, reads the newest activation
+(`:none` without one), marks it `compiling`, reads its
+pipelines at their revisions (`EnvironmentReleases.pipelines/2`), and
+computes the share key (`key/2`): a SHA-256 of the activation's `items`,
+the release's `pinned_schemas`, `pinned_definitions` and
+`pinned_examples`, the activation's `api_versions`, the count and newest
+`inserted_at` of the tenant's `api_definition_releases` at or before its
+`api_releases_as_of`, `Matching.semantics_version/0` and
+`Plugin.sdk_version/0`. A `compiled_pipeline_modules` row whose
+`metadata->>'share_key'` matches is taken without building, the newest
+first; otherwise `CompilationSupervisor.compile_set/3` builds one. A
+taken version is read again before it is written: one the pruner deleted
+since the lookup (it protects a version only once an activation records
+it) is built again instead.
+
+`compile_set/3` allocates the next version and stores it through the
+same `compile_and_store_with_retry` as `compile_tenant/2`, with
+`schemas: {:release, release}` and the activation's `api_versions`
+handed to `Compiler.compile_pipelines/3` (which puts them in each step's
+identity, as the interpreted set's `compile_pipeline/4` does) and
+`share_key` and `environment_id` added to the metadata. It does not write
+the tenant's compilation status: `active_version`, `available_versions`
+and the status's `status` describe the tenant's own compiles.
+
+The result is written with one `UPDATE` whose `WHERE` matches the
+activation only while it is the environment's newest (`activated_at`
+order) and the environment still has `compile_releases` on and runs
+here, so a compile overtaken by a newer activation, or by the setting
+turned off, writes nothing and answers `:superseded`. `compiled` with the version resolves the notice
+`environment_compile_failed:<environment_id>` and calls
+`ClearCacheAfterChange.announce/1`, which clears every node's lists so
+the next request reads the version. A failure (an unread set, a compile
+error) is logged, written as `failed` with `compile_error`, raised as
+that notice, and announced the same way so the Releases tab shows it;
+the environment runs interpreted. The Releases tab's environment strip
+shows "Compiling…", "Compiled vN" (", shared with …" when another
+column's version is the same) or "Not compiled: runs interpreted" with
+the error as its title.
+
+`Testing.Environment`'s update calls `setting_changed/3` after its
+transaction when `compile_releases` changed. Turned on, it calls
+`after_activation/2`, compiling what the environment runs now. Turned
+off, it clears `compile_state`, `compiled_version` and `compile_error` on
+every activation of the environment, resolves the failure notice and
+announces the cache clear, so the next request runs interpreted; the
+version is left to the pruner. It takes no lock: a compile running then
+finds the setting off when it writes. The migration that added the
+column turned it on for every local environment with a compile recorded,
+and cleared the compiles of remote environments. It also took remote
+environments off reverse sites, proxy users and triggers, which may no
+longer name one (<<reverse-ingress>>).
+
+`recover/1` compiles again, for one tenant, every environment that has
+`compile_releases` on and runs here whose newest activation is not
+`compiled` (never compiled, `compiling`, or
+`failed`) or names a version whose `compiled_pipeline_modules` row is
+gone or whose metadata's `semantics_version` or `plugin_sdk_version`
+differs from the running code's (a module the engine would refuse, so
+the environment would run interpreted under "Compiled vN"). Each one goes
+through `:global.trans/4` on the same lock with no retries: an
+environment whose compile holds the lock on any node is left to it,
+which is how a `compiling` row whose node stopped is told from one in
+progress. Inside the lock the environment is read again and compiled
+only if still undone, so two nodes recovering at once compile it once.
+It answers `{:ok, count}` of those now compiled, `{:ok, 0}` without the
+licences. `recover_all/0` does the same for every tenant; each node
+starts it in a task at boot (`Alternera.Application`), which
+catches a compile cut short by a stop and every environment an upgrade
+of the semantics or the SDK major left stale. `DataCleanupWorker` runs
+`recover/1` on each tenant's cleanup, after the compiled-version prune,
+which catches a licence added since the activation and a version pruned
+in the race above. Both callers check `background?/0`, the licences and
+the `:environment_compiles` setting, so neither runs in the test suite.
+A `failed` set is tried again on each of those runs, and its notice
+stays until one succeeds.
+
+`promote/3` makes a release live in `promote_target/2`: after the last
+column whose own release it is (not one that only follows the default),
+the first column whose `source` is `:releases` or `:default`, so `:saves`
+environments are skipped and an unreleased release goes to the first that
+takes releases. A named target goes through `activate/4`; the default one
+through `Releases.activate/3`, refused with `:release_control_off` while
+release control is off. With no target it answers `:no_next_environment`.
+`promote_pipeline/4` reads the revision the pipeline runs in the column it
+is promoted from, makes a release of that pipeline alone at that revision
+(`Releases.create/3` with `revisions`, named "Promoted from <environment>"),
+and makes it live in `next_after/2`, the next column that takes releases.
+`been_live_in/1` answers, per release, the environments it has rows in:
+the Releases tab's Roll back in… lists those that serve another release
+now. `ReleaseApi` answers these as `POST …/:id/promote`,
+`POST …/:id/rollback` (`roll_back/4` with `environment_id`,
+`Releases.roll_back/4` without) and `GET …/environments`, and the MCP tools
+`promote_pipeline_release`, `roll_back_pipeline_release` and
+`list_environments` call them.
+
+`AlterneraWeb.EnvironmentPicker` is the header's picker: `LiveUserAuth`
+mounts it on every signed-in page, with or without the licence. It offers
+`EnvironmentTag.stages/2` (every environment with the licence, the
+built-in Saved one alone without it), and for a tenant with any it
+assigns `:current_environment_id` from the
+`environment` URL parameter, an environment id of the tenant or `none` for
+the default environment, and follows it on every `handle_params` through
+an `attach_hook`. Nothing is stored: the parameter travels with the
+navigation links (`nav_query/1`), and it is the monitor HTTP tab's
+Environment filter parameter, so the two are one.
+
+==== Releases over git
+
+Git carries releases between installations that share nothing else; the
+release directory above is what it carries. Three fields of
+`Testing.Environment` place an environment on it: `git_branch` (the branch
+of the tenant's repository its releases travel on; blank is nil, and the
+identity `unique_git_branch_per_tenant` keeps one environment per branch,
+nils never colliding), `location` (`:local`, run here, or `:remote`, another
+installation's) and `activate_on_arrival`. `validate_git/2` takes a branch
+only when `Pipelines.Git.branch_name?/1` does: names of
+`[A-Za-z0-9._-]` between single slashes, none starting with `.` or ending
+in `.lock`, no `..`, the whole not starting with `-` nor ending in `.`, a
+narrower rule than `git check-ref-format`. A `:remote` environment needs a
+branch and `source: :releases`, since saves never leave the installation;
+`activate_on_arrival` needs a branch. The tenant export carries
+`git_branch` (`ExportImport.TenantResources`) but not the other two, which
+describe one machine: Prod is local on its own and remote on Dev's.
+
+`Pipelines.GitConnection` is the tenant's repository, one row per tenant
+in `git_connections` (deleted with the tenant): `repository`, `auth`
+(`:ssh_key`, `:token` or `:none`), `username` for a token (`git` when
+blank), the Vault-encrypted `credential_encrypted`, `known_hosts` and
+`poll_interval_seconds` (60 by default, 15 to 3600) and `frozen_tests`
+(`:masked`, the default, or `:left_out`). The credential is
+write-only, set through the `credential` and `clear_credential`
+arguments by `Accounts.Changes.SetEncryptedSecret`; the `has_credential`
+calculation is all a reader sees. On update, `drop_stale/2` empties
+`known_hosts` when the repository changes and no host keys come with it,
+and the credential when `auth` changes. `validate_connection/2` refuses a
+repository `Git.repository_error/1` refuses, an SSH key for a repository
+that is not ssh, a token for one that is not http(s), and a missing
+credential for `:ssh_key` or `:token`. Creating and updating need the
+`environments` licence and a tenant admin; removing needs only the role.
+Its own table keeps the credential out of the tenant's versions, export
+and settings cache. `Pipelines.GitConnections` reads, saves (a create the
+first time, an update after), tests and removes it as the caller's actor.
+
+`Pipelines.Git.run/3` runs the `git` executable for a connection: one
+command in a session (`Git.session/2`), which runs several, each with its
+own deadline, in one working directory after one host check and with one
+credential. Each session
+has a working directory of its own under the system temp directory (mode
+0700, removed afterwards), which is its `HOME` and current directory;
+`GIT_CONFIG_NOSYSTEM=1` and `GIT_CONFIG_GLOBAL=/dev/null` switch off the
+machine's git configuration, `GIT_TERMINAL_PROMPT=0` turns a missing
+credential into a failure, and `SSH_AUTH_SOCK`, `SSH_ASKPASS` and
+`GIT_ASKPASS` are unset. `GIT_ALLOW_PROTOCOL` holds the
+`:git_allowed_protocols` config (`ssh` and `https`; the test config adds
+`file`), which `repository_error/1` checks first by `protocol/1`: a URL's
+scheme, `ssh` for `user@host:path`, the transport of `<transport>::…`,
+`file` for a path. It also refuses white space, control characters, a
+leading `-`, which git would read as an option, a user part in an http(s)
+URL and a password in any URL (the address is logged, shown and an
+argument of git's, which the process list shows), and a host
+(`Git.endpoint/1`: a URL's host and port, the host of `user@host:path`
+on port 22) written as an IPv6 address or as an address
+`SsrfProtection.check_reverse_upstream_literal/2` refuses. Before each
+run `SsrfProtection.resolve_reverse_upstream/3` checks every address the
+host resolves to, with the installation's allowlist, as a reverse site's
+upstream is checked, and git connects to the first IPv4 address it
+answered: over http(s) `-c http.curloptResolve=<host>:<port>:<ip>`
+stands in for git's own lookup and `-c http.followRedirects=false` keeps
+a redirect from leading past the check; over ssh `HostName` is the
+address and `HostKeyAlias` the name (`[host]:port` off port 22), so host
+keys stay under the name. For `:ssh_key` the key
+goes to a file of mode 0600 (line endings normalized, a final line feed
+added) and `GIT_SSH_COMMAND` is `ssh -F /dev/null` with `BatchMode=yes`,
+`IdentitiesOnly=yes`, `ConnectTimeout=15`, `ServerAliveInterval=10`
+with `ServerAliveCountMax=3`, `LogLevel=ERROR` (so a host key taken
+adds no warning to git's output), the run's `known_hosts` file as the
+only one (`GlobalKnownHostsFile=/dev/null`, so the machine's
+`/etc/ssh/ssh_known_hosts` vouches for no host) and `-i` the key. Stored host keys make it `StrictHostKeyChecking=yes`;
+with none it is `accept-new`, and the keys taken are handed back for the
+caller to store. For `:token`, `-c credential.helper=` empties the helper
+list and a second `-c` adds a shell helper that prints
+`ALTERNERA_GIT_USERNAME` and `ALTERNERA_GIT_TOKEN` from the environment, so
+the token is never an argument. The program runs through a port with a
+30 s deadline, killed past it as `SSL.OpenSSL` kills `openssl`. Killing
+git leaves its `ssh` or `git-remote-https` child, so neither may stall:
+ssh gives up after three unanswered keep-alives, and
+`GIT_HTTP_LOW_SPEED_LIMIT=1000` with `GIT_HTTP_LOW_SPEED_TIME=20` ends an
+https transfer slower than 1,000 bytes a second for 20 s. A failure
+answers git's own output, at most 1,000 bytes, with the pinned address
+put back to the host's name (ssh names the address it dialed), logged as
+a warning.
+`Git.branches/2` is `git ls-remote --heads`, which
+`GitConnections.test/2` runs for **Test connection**, as any member who
+may read the connection, and stores the host keys a first ssh run took
+through the `:record_known_hosts` action as the system actor: it pins the
+key of the host a tenant admin named and changes nothing else, so a test
+admin's test pins it too. `GitConnection` normalizes CRLF in
+`known_hosts`, which a browser's textarea sends and ssh would read as
+part of a key.
+
+The Environments page draws the three fields in the environment dialog
+and a Git column in the list. The repository is
+`TenantShow.GitConnectionSection`, the tenant page's `git_repository`
+entry beside `environments` in its Releases group, both shown while the
+licence is on (`TenantShowLive`'s `@licensed_tabs`). **Test connection** runs in `start_async`, so the page answers while
+git does, and it is disabled while the form holds a change not saved
+(`GitConnectionSection.dirty?/2`), since it tests the saved settings; a
+host key it stored is read back into the Host keys field unless that
+field was edited. The runtime image (`Dockerfile`, `final-base`) installs `git` and
+`openssh-client` for this.
+
+`Pipelines.EnvironmentGit` writes a release made live in a named
+environment to the branch of the environment after it.
+`EnvironmentReleases` calls `after_activation/3` after every activation
+and rollback, beside the compile. `target/2` reads the tenant's
+environments in order and takes the first after this one whose `source`
+is `:releases` (the default environment never has a branch). When that
+one has a `git_branch`, the tenant a `git_connections` row and the
+`environments` licence, the activation is marked `:writing` with the
+branch and an Oban job of the worker is enqueued (queue `git`,
+concurrency 2, `max_attempts: 5`, unique by activation among jobs
+`available`, `scheduled` or `retryable`), its arguments the tenant, the
+environment and the activation. With nothing to write (no licence, no
+branch after it, no connection) the activation stays untouched and the
+environment's failure notice, if any, is resolved. The job writes nothing
+once the `environments` licence is off (it clears the activation's git
+columns and resolves the notice).
+Otherwise it runs under
+`:global.trans/2` on `{EnvironmentGit, tenant, environment}` and writes
+only the environment's newest activation; an older one's job clears its
+git columns, since the newer job writes what the environment serves. It
+runs `target/2` again, so an order changed since the activation is
+followed (no branch now: cleared, notice resolved, nothing written), and reads
+the connection as the system actor, and the release through
+`Hooks.git_release_files/4`: `Exporter.export_release/2` with the
+tenant's id as the masking scope, each pipeline's `tests` dropped when
+`frozen_tests` is `:left_out`, and `ReleaseDirectory.files/2` with
+`environment` (the name) and `promoted_by` (the activator's `name`,
+never the email) in `source`.
+
+`Git.write_branch/5` refuses a branch `branch_name?/1` refuses and a path
+that is not relative under `release.yaml`, `pipelines/`, `schemas/`,
+`api_definitions/` or `files/`. In one session it runs `git init`, `git
+ls-remote <repository> refs/heads/<branch>` and, when the branch exists,
+`git fetch --depth 1 --no-tags` of it and `git checkout --detach
+FETCH_HEAD`; deletes those five paths, writes the files, `git add -A
+--force` (a `.gitignore` on the branch must not leave a release file
+out),
+and answers the base commit with `changed: false` when `git status
+--porcelain` is empty. Otherwise it commits with `GIT_AUTHOR_*` and
+`GIT_COMMITTER_*` set to the given name (`Alternera` when it holds no
+letter or digit, as git refuses some such names) and
+`release@alternera.invalid`, the message `Release <version> <name> from
+<environment>` with `Made live in <environment> by <name>.` below, and
+pushes `HEAD:refs/heads/<branch>`. A refused push is tried again from a
+fresh directory only when `ls-remote` shows the branch moved since it
+was fetched, three attempts in all. A push refused while the branch stood
+still (no right to push, a protected branch), like a bad branch or path,
+answers `{:refused, message}`: the same write would fail the same way.
+Any other failure answers `{:error, message}`. With `only_on:` (a list
+of commits, `nil` standing for no branch) a base outside the list, on
+the first fetch or on a retry, answers `{:error, message}` before
+anything is written.
+A host key the session took is stored through
+`GitConnections.record_known_hosts/2`.
+
+The outcome goes on the activation in SQL by id: `git_state` (`writing`,
+`written`, `failed`), `git_branch` (a failure that knows no branch keeps
+the one recorded), `git_commit` and `git_error`. The title leaves out a
+missing version or name, and names the release by its `#number` when it
+has neither. A
+failure is logged, recorded, upserted as the notice
+`environment_git_failed:<environment>` and answered to Oban as an error,
+so it is tried again, or as `{:cancel, message}` when it was refused (or
+the connection or activation is gone), so it is not; a success resolves
+the notice. Both broadcast `{:pipelines_released, tenant}` on
+`pipelines:<tenant>` for the open pages, and nothing else: unlike
+`ClearCacheAfterChange.announce/1` they leave the pipeline caches be, as
+nothing the tenant serves changed.
+`EnvironmentReleases.overview/1` carries the newest activation's git
+columns as each column's `git`, which the Releases tab's environment strip
+shows as "Writing to …", "Written to … at <7 characters>" or "Not
+written to …" (in amber with a warning icon) with the error as its
+title. A job lost with its node (Oban
+here has no Lifeline plugin) leaves `writing`: `EnvironmentGit.recover/1`,
+run by each tenant's hourly cleanup (`Workers.DataCleanupWorker`),
+enqueues again each environment's newest activation still `writing` 30
+minutes after it was made, longer than five attempts with Oban's backoff
+take.
+
+An activation can carry a second write: back to the environment's own
+branch, the hotfix path. `after_activation/3` starts it when
+`back_branch/3` finds one: the environment takes releases and has a
+`git_branch` (for a `remote` one this is the release sent to it, below),
+and the release neither came from that branch
+(`imported_from->'git'->>'branch'`, which the poll sets) nor was written
+to it by an activation here (`git_state` `written` with that
+`git_branch`), so a release that arrived by the branch does not go back
+up it. The write back has columns of its own on the activation
+(`write_back_state`, `write_back_branch`, `write_back_commit`,
+`write_back_error`), a job of its own (the activation in
+`back_activation_id` rather than `activation_id`; the worker is unique on
+both keys, so the two writes are told apart and the first keeps its
+arguments), its own lock (`{EnvironmentGit, :back,
+tenant, environment}`) and notice (`environment_git_back_failed:<environment>`),
+and `recover/1` re-enqueues it alike. It passes `Git.write_branch/5`
+`only_on:` the commits this installation has dealt with: the
+`EnvironmentGitRead` row's when it is of the same branch and
+`imported`, `skipped` or `failed`, and the environment's newest written
+`write_back_commit`, or `[nil]` when there are neither. A branch at any
+other commit holds a release not read here (a `held` row, or one the
+poll has not reached), which writing over would lose; the write fails,
+and Oban's next attempts find the branch read. The strip shows it as a
+second line, "Writing back to …", "Written back to … at …" or "Not
+written back to …".
+
+`Pipelines.EnvironmentGitPoll` reads the branches the other way. The Oban cron runs it each minute
+without arguments, and `schedule/0` enqueues a read (args `tenant_id`
+and `slot`, unique on both for 50 s, shorter than the cron's minute so
+its own argument-less job does not swallow the next tick; queue `git`,
+one attempt) for each
+tenant with a git connection and an environment whose `source` is
+`releases` and `git_branch` set, local or remote, at each multiple of
+the connection's `poll_interval_seconds` that falls in the coming
+minute (`slots/2`: 15 s reads four times a minute, 300 s once in five).
+None is enqueued without the `environments` licence. The read takes
+those environments in order, each under `:global.trans/2` on
+`{EnvironmentGitPoll, tenant, environment}`, passing a host key the
+first one took on to the next. The environment's `EnvironmentGitRead`
+row (table `environment_git_reads`, one per environment, written in SQL)
+is read inside the lock, so a read that waited on another (the next
+slot, another node) sees what that one did rather than import the same
+commit again.
+
+`Git.head/2` runs `git ls-remote` for the branch's commit. A missing
+branch, or the commit the row already settled for the same `branch` as
+`imported`, `skipped` or `failed`, ends it; a row of another branch
+settles nothing. `read_again/2`, behind the Releases tab's **Read
+again** on a failed row, enqueues a read (args `retry`, the
+environment) that takes the commit afresh. A commit an activation of
+this tenant recorded as its `git_commit` or `write_back_commit` is
+`skipped`. The import saves
+the pipelines over the tenant's, so the commit is `held`, the reason
+as the row's `error`, while release control is off (the default
+environment runs saves) or an environment here other than the built-in
+Saved one follows saves (`saves_environments/1` reads them with `NOT
+builtin`: Saved shows what is saved, and an import is a save), and read
+again on each poll until neither holds. Otherwise `Git.read_branch/2` fetches it
+(`--depth 1`, checked out detached) and reads the files `git ls-tree -r
+-z` lists under the five release paths: a mode other than `100644` or
+`100755` (a link, a submodule) refuses the read, each file is
+`File.lstat/1`-checked as regular, and past 256 MB the read is refused.
+A release whose files hash (SHA-256 over path, size and bytes) as the
+row's `digest` is `skipped`: the commit changed only files beside it.
+
+`Hooks.import_release_files/4` imports the rest as the system actor
+through `Importer.apply_import/4` on a ZIP of the files, in
+`:overwrite_all` with `git:` set: the pipelines saved as they stand on
+the branch, then a ready release with the directory's `source`, and
+`git` (`branch`, `commit`), in `imported_from`. The
+row is `imported` with the release, or `failed` with the reason; an
+importer refusal while a reason to hold has arisen meanwhile (release
+control turned off) holds instead. An environment with
+`activate_on_arrival` makes the release live through
+`EnvironmentReleases.activate/4`; a refusal (variables missing) is the
+row's `error`, and the release stays ready. A read that cannot reach the
+branch leaves the row as it was. A failure, a refusal and a hold upsert
+the notice `environment_git_read:<environment>`, which an import or a
+skip resolves; every outcome broadcasts `{:pipelines_released, tenant}`
+on `pipelines:<tenant>`. `EnvironmentReleases.overview/1` carries the
+row as each column's `git_read` when its `branch` is the environment's
+and the environment is local, which the Releases tab's strip shows as
+"Imported from …", "Up to date with …", "Held: … waits on …" or "Not
+imported from …" (with **Read again** for a writer), the last two and a
+release not made live in amber with a warning icon and the reason as
+the title.
+
+`EnvironmentReleases.branch_baselines/2` gives, for each environment
+that runs here and has a branch, what the branch last held of each
+pipeline: per pipeline the highest revision in the `selection` of any
+release imported from it (`imported_from` git branch) or of any release
+an activation of the environment wrote back to it. A release holds only
+its selection, so a pipeline keeps the revision of the last release on
+the branch that held it.
+Before an import the poll takes the pipelines saved past their baseline
+revision, and after it names in the row's `replaced` those whose
+revision the import moved (an edit the import left alone is not named);
+a non-empty `replaced` upserts the read notice ("Release on git replaced
+edits") in place of resolving it, and the strip shows "Replaced edits
+made here to …" in amber. A skip of the same branch keeps the last
+import's `replaced` on the row and the notice up, until the next import. The overview carries the baseline as each
+column's `baseline`, and the pipelines list marks a pipeline whose
+`revision` is past it with a purple "edited here" pill in that
+environment's column, in place of "behind".
+
+A `remote` environment's branch is read in the same pass and under the
+same lock by `observe/3`, and never imported on its own: its row is
+`seen`. A commit `Git.head/2` reports that the row already saw for the
+same branch ends it. A commit this tenant knows, an activation's
+`git_commit` or `write_back_commit` on that branch or a release's
+`imported_from` git commit, is recorded with that release and resolves
+the read notice. Any other commit is a release made on the other
+installation: `Git.read_branch/2` fetches it, `Hooks.release_header/1`
+(`ReleaseDirectory.read/1` without the files) gives the row's
+`release_info` (`name`, `number`, `version`, `source`, `exported_at`),
+and the notice `environment_git_read:<environment>` says "Release on git
+made elsewhere". `take_in/4`, the Releases tab's **Import** on that
+column, refuses while release control is off (the import would make the
+pipelines live at once, as the poll's hold says), fetches the branch
+again under the lock, refuses a commit other than the one the page
+showed ("has moved since it was read"), imports it through
+`Hooks.import_release_files/4` as the user (the pipelines saved as they
+stand on the branch, a ready release with `imported_from` git), records
+the row `seen` with the new release and calls
+`EnvironmentGit.resend_failed/2`, which starts again the write of each
+environment whose newest activation failed to write to that branch.
+
+`EnvironmentGit` sends a release to a remote environment through the
+second write: making it live there (the Releases tab's **Make live in…**)
+records an activation as the log, and `back_branch/3` names the
+environment's branch. `remote?/1` leaves `environment` out of
+`release.yaml`'s `source` and makes the commit "Release … for
+<environment>" with "Sent to <environment> by <name>." below. Its
+`only_on:` adds the row's `seen` commit and the tenant's newest
+`git_commit` written to that branch (a next write from the environment
+before). Both writes pass `never_on:` the commits of `seen` rows with no
+release of the remote environments whose branch it is (a row left from
+before an environment turned local or changed branch is ignored): a
+release made elsewhere not taken in. `Git.write_branch/5` answers
+`{:refused, message}` for a base among them, so the job is cancelled and
+the activation shows "Not written to …" until the take-in resends it. A
+write that changed the branch of a remote environment upserts that
+environment's row as `seen` at the new commit with the activation's
+release (`seen_written/4`), so the row always names the newest release
+known on the branch and the poll finds the commit seen.
+
+`overview/1` gives such a column, through `on_branch/4`, what is on the
+branch rather than what it runs: `named_written/2` takes per branch the
+newest activation that wrote there (either column) and every commit
+written there. A row at one of those commits stands for the newest
+write; a row at any other commit came after every write (a write would
+have replaced it) and stands for itself. The column's `release` is that
+release, `items` its `selection` (the branch's baselines when the release
+is not known here), and `elsewhere` the row's `release_info` for a
+release made elsewhere. `baseline` stays nil for a remote column, so its pipelines
+show "behind" and never "edited here". The Releases tab's box says
+"Release … on <branch>", "On <branch>: not made here" or "Nothing
+written to <branch> yet", the second with a line naming the release and
+an **Import** button whose confirmation names the environments that
+follow saves (the import saves over them at once).
 
 [[schema-registry]]
 ==== The schema registry
@@ -7367,7 +8077,8 @@ refusal does.
 
 Which body a name stands for depends on what the pipeline is prepared for,
 `identity.schemas` (`SchemaRegistry.lookup/2`): `:newest` reads the stored
-row, and is what preview traffic (`Engine`'s candidates), pipeline tests,
+row, and is what an environment that follows saves (`Engine`'s
+`saved_set/1`), pipeline tests,
 the preview panel and `Validation` pass; `:live`, the default, is what the
 engine's list and the compiler get. Without release control `:live` reads
 the stored row too. With it, it reads the revision the active release (the
@@ -8058,10 +8769,9 @@ release's pin (`pinned/1`, `revision_snapshot/3`; a definition the
 release did not pin fails the step's preparation). With no version the
 step follows the definition's versions (`ApiDefinitions.ApiVersions`):
 `:newest` traffic reads the stored row (the Draft), or, when the identity
-carries `:api_versions` (a preview aimed at a ready release, which
-`Engine` takes from the same read of that release as its pipelines,
-`Releases.preview_set/1`, and keys its prepared candidates by), the
-release of the version recorded there; `:live` traffic reads the release
+carries `:api_versions` (a named environment's release, which `Engine`
+takes from the activation that made it live there), the release of the
+version recorded there; `:live` traffic reads the release
 of the version `ApiVersions.live/1` gives, the active pipeline release's
 `api_versions` under release control and the Active versions without.
 `Engine` reads that once per build of the live list and passes it in the
@@ -10739,12 +11449,19 @@ The pipeline around both compilers is the same shape:
   `:erlang.module_loaded/1`, so a purged module is never handed out.
 . `CompiledVersionPruner`, run by the data cleanup worker, keeps
   `compiled_versions_to_keep` versions per tenant *per kind*; `0`
-  disables pruning. The tenant's active version and any version pinned on
-  a proxy user are never deleted whatever the count says: deleting the
-  active one would wedge the compilation-status row, and deleting a pinned
-  one would silently reroute that user. Afterwards the status row's
-  available-version lists are re-derived so the pickers stop offering dead
-  versions. It had no caller for a long time, and the accumulated versions
+  disables pruning. The pipeline versions environments' compiles built
+  (a `share_key` in their metadata) count apart from the tenant's own:
+  the newest N of each are kept, so promotions never push the tenant's
+  own versions out of its picker. The tenant's active version, the version each named
+  environment's newest activation records as `compiled`
+  (<<environment-compiles>>; an unread list fails the pipelines' prune)
+  and any mock or spy version pinned on a proxy user are never deleted
+  whatever the count says: deleting the active one would wedge the
+  compilation-status row, one an environment runs would drop it to
+  interpreted, and deleting a pinned one would silently reroute that user.
+  Afterwards the status row's available-version lists are re-derived so
+  the pickers stop offering dead versions; a version with a `share_key`
+  in its metadata, an environment's, is left out of the pipelines' list. It had no caller for a long time, and the accumulated versions
   eventually froze the page that listed them.
 
 Stored bytecode outlives the code that generated it, so a module built
@@ -10795,12 +11512,16 @@ needed" badge on both pages and the `needs_recompile` field of
 `get_pipelines_compilation_status`. A deploy that bumps the version
 therefore runs every compiled tenant interpreted until it recompiles.
 
-A proxy user can be pinned to a pipeline, mock and spy version, and those
+A proxy user can be pinned to a mock and a spy version, and those
 versions travel in the authentication result of every request
-(`compiled_pipelines_version`, `mock_version`, `spy_version`), which is how
-two clients of one tenant can run against different pipeline sets at once. Compilation
-itself, and per-user pinning, are license-gated controls; interpreted
-evaluation runs everywhere.
+(`mock_version`, `spy_version`), which is how two clients of one tenant
+can run against different test sets at once. Pipelines are not pinned per
+user: every request evaluates the tenant's active compiled version (or
+interpreted), and which pipelines a proxy user's requests run follows its
+environment (`ProxyUser.environment_id`). The exchange still records the
+compiled version that served it (`compiled_pipelines_version`, nil when
+interpreted). Compilation itself, and per-user pinning, are license-gated
+controls; interpreted evaluation runs everywhere.
 
 === Tests
 

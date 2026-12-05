@@ -31,10 +31,12 @@ defmodule Alternera.Mcp.TriggerTools do
       this installation.
       """
 
-      run fn _input, context ->
+      argument :environment_id, :uuid, description: "Whose state; Live if omitted"
+
+      run fn input, context ->
         with_context(context, "list_pipeline_triggers", fn tenant_id, opts ->
           with {:ok, triggers} <- Trigger.list_for_tenant(tenant_id, opts),
-               {:ok, states} <- states(tenant_id) do
+               {:ok, states} <- states(tenant_id, input.arguments) do
             {:ok,
              %{
                triggers: Enum.map(triggers, &format(&1, Map.get(states, &1.id), last_runs: 1)),
@@ -56,11 +58,12 @@ defmodule Alternera.Mcp.TriggerTools do
       """
 
       argument :trigger_id, :uuid, allow_nil?: false, description: "UUID of the trigger"
+      argument :environment_id, :uuid, description: "Whose state; Live if omitted"
 
       run fn input, context ->
         with_context(context, "get_pipeline_trigger", fn tenant_id, opts ->
           with {:ok, trigger} <- Ash.get(Trigger, input.arguments.trigger_id, opts),
-               {:ok, states} <- states(tenant_id) do
+               {:ok, states} <- states(tenant_id, input.arguments) do
             {:ok, format(trigger, Map.get(states, trigger.id), last_runs: :all)}
           else
             {:error, error} -> failed("get pipeline trigger", error)
@@ -167,6 +170,11 @@ defmodule Alternera.Mcp.TriggerTools do
         description:
           "source: how long one poll waits for a first message, 1000-60000 ms, at most the source's own longest (20000 for SQS, Anypoint MQ and Camel; a longer one is refused); unset (null) waits that longest. Shorter answers an empty poll sooner, so an idle trigger polls more often"
 
+      argument :runs_in_live, :boolean, description: "Runs in Live (default true)"
+
+      argument :environment_ids, {:array, :uuid},
+        description: "Named environments it also runs in, each apart"
+
       argument :record_source_calls, :atom do
         description "source: which of the source's own broker calls are recorded as exchanges, in a trace whose id is the trigger's id: off (default), messages (receives that brought messages and every settle call; nothing while idle) or all (empty polls too: one row per long poll while idle, about 4,320 a day for a source that waits 20 s, as Amazon SQS and Anypoint MQ do). Any other mode takes only off"
         constraints one_of: [:off, :messages, :all]
@@ -209,11 +217,12 @@ defmodule Alternera.Mcp.TriggerTools do
       """
 
       argument :trigger_id, :uuid, allow_nil?: false, description: "UUID of the trigger"
+      argument :environment_id, :uuid, description: "Where it runs; Live if omitted"
 
       run fn input, context ->
         with_context(context, "run_pipeline_trigger_now", fn _tenant_id, opts ->
           with {:ok, trigger} <- Ash.get(Trigger, input.arguments.trigger_id, opts),
-               :ok <- Triggers.run_now(trigger) do
+               :ok <- Triggers.run_now(trigger, Map.get(input.arguments, :environment_id)) do
             {:ok, %{started: true, id: trigger.id, name: trigger.name}}
           else
             {:error, message} when is_binary(message) ->
@@ -272,7 +281,12 @@ defmodule Alternera.Mcp.TriggerTools do
     {:error, "Failed to #{operation}: #{ErrorMessage.detailed(error)}"}
   end
 
-  defp states(tenant_id), do: Triggers.states(tenant_id, authorize?: false)
+  defp states(tenant_id, arguments) do
+    Triggers.states(tenant_id,
+      authorize?: false,
+      environment_id: Map.get(arguments, :environment_id)
+    )
+  end
 
   defp format(trigger, state, last_runs: shown) do
     trigger

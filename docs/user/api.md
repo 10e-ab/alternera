@@ -250,10 +250,17 @@ whichever way it points.
 
 ### Gated resources
 
-Resources of a gated feature answer `403` without it: setting a proxy
-user's pinned versions (`compiled_proxy_users`; clearing one is always
-allowed) and version reads (`version_history`). Gated tenant settings
-follow the rule under
+Resources of a gated feature answer `403` without it: writes to
+environments (`environments`; a variable of an environment is refused as
+invalid instead), setting a proxy user's or reverse site's
+`environment_id` to any environment but the built-in Saved one
+(`environments`; clearing it is always allowed), setting a proxy user's
+pinned mock or spy version (`compiled_proxy_users`; clearing one is
+always allowed) and version reads (`version_history`). A `DELETE` of an
+environment is never gated, only held to its usual role, because the
+rows block deleting the tenant. The built-in Saved environment
+(`builtin: true`) cannot be deleted at all, and goes with its tenant.
+Gated tenant settings follow the rule under
 [gated groups](tenant-settings.md#gated-groups-and-a-licence-lapse).
 
 ### Custom actions
@@ -305,9 +312,29 @@ edit the pipeline.
 JSON: `GET` the list, `POST` a ready release (`pipeline_ids`, `name`,
 `note`; every pipeline without `pipeline_ids`), `GET …/:id`,
 `POST …/:id/activate`, `GET …/:id/export` (the file as YAML, masked for
-the caller) and `DELETE …/:id` for a ready release.
-`POST …/preview-token` (`hours`, at most 720) answers the token, once,
-and `DELETE …/preview-token` revokes it. `POST …/control` takes
+the caller) and `DELETE …/:id` for a ready release. `POST …/:id/activate`
+with an `environment_id` makes any release live in that
+[environment](variables-and-auth-profiles.md#environments) alone,
+with no release control needed, and answers the release with
+`environment_id`, `environment_items` (what the environment now runs)
+and `environment_activated_at`. `POST …/:id/promote` makes a release
+live in the next environment after the furthest one it is live in,
+skipping those that follow saves, the default one last (which needs
+release control), and answers the release with `environment` (`id`,
+`name`; `id` null for the default one). `POST …/:id/rollback` goes back
+to a release: with an `environment_id`, in that environment, to the set
+it served there when it was last made live in it; without one, in the
+default environment, as a new release with its set, which needs release
+control. `GET …/environments` lists the environments in that order,
+each with `id`, `name`, `color`, `source` (`saves`, `releases` or
+`default`), `release` (`id`, `number`, `version`, `name`),
+`follows_default`, `activated_at`, `pipelines`, pipeline id =>
+revision it runs, and `compile`: for an environment that runs a release
+of its own, `state` (null before any compile, `compiling`, `compiled` or
+`failed`), `version` and `error`
+([compiled environments](variables-and-auth-profiles.md#compiled-environments));
+null for the others.
+`POST …/control` takes
 `release_control` and switches it as the tab's switch does; it answers
 it and the active release. Each release answers `api_versions`, the
 version of each API definition it recorded (`api_definition`, `version`). Members read and tenant admins

@@ -209,8 +209,9 @@ With [release control](pipelines.md#releases) on, live traffic reads the
 revision of each schema that the active release pinned instead: a release
 pins every schema of the tenant at the moment it is made, so a schema
 edit reaches live traffic only with a new release, and a rollback brings
-back the revisions its release was made with. Preview traffic and
-[pipeline tests](pipeline-tests.md) always read the newest revision.
+back the revisions its release was made with. Requests in an
+environment that follows saves and [pipeline tests](pipeline-tests.md)
+always read the newest revision.
 
 ## Versions of a schema
 

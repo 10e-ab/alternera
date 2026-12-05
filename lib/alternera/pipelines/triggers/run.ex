@@ -1,6 +1,8 @@
 defmodule Alternera.Pipelines.Triggers.Run do
   @moduledoc """
-  One run of a `Pipelines.Trigger`.
+  One run of a `Pipelines.Trigger` in one environment (`Triggers.Unit`):
+  the pipeline as the environment serves it, in an exchange that runs in
+  it.
 
   A run is a call of the trigger's pipeline, made as
   `Pipelines.CallHarness.trigger_caller/3` makes one: the pipeline's
@@ -33,8 +35,10 @@ defmodule Alternera.Pipelines.Triggers.Run do
 
   alias Alternera.Pipelines.CallHarness
   alias Alternera.Pipelines.CallTargets
+  alias Alternera.Pipelines.Engine
   alias Alternera.Pipelines.OutboundCall
   alias Alternera.Pipelines.Trigger
+  alias Alternera.Pipelines.Triggers.Unit
   alias Alternera.Plugin.Body
 
   @host "triggers.alternera"
@@ -113,14 +117,15 @@ defmodule Alternera.Pipelines.Triggers.Run do
     end
   end
 
-  # The pipeline as a Call step finds it (`Pipelines.CallTargets`): the one
-  # the proxy serves (its released revision under releases), enabled, with
-  # its sections prepared. `build` may refuse the run with `{:unfit,
+  # The pipeline as a Call step in the run's environment finds it
+  # (`Pipelines.CallTargets`): the one the environment serves
+  # (`Engine.served_set/2`; Live's is its released revision under
+  # releases), enabled, with its sections prepared. `build` may refuse the run with `{:unfit,
   # reason}` (`MessageRun`: a message the pipeline cannot take): no call
   # is made, and the result is marked `unfit`. A pipeline it does not find
   # is `{:unserved, message}`, logged by the runner (`Triggers.Runner`).
   defp harness(trigger, build) do
-    case CallTargets.fetch(trigger.tenant_id, trigger.pipeline_id) do
+    case served(trigger) do
       {:ok, prepared} ->
         case build.(prepared, tenant_id: trigger.tenant_id, timeout_ms: trigger.timeout_ms) do
           {:unfit, reason} -> {:unfit, reason}
@@ -132,6 +137,23 @@ defmodule Alternera.Pipelines.Triggers.Run do
     end
   end
 
+  defp served(trigger) do
+    case Engine.served_set(trigger.tenant_id, Unit.environment(trigger)) do
+      :default ->
+        CallTargets.fetch(trigger.tenant_id, trigger.pipeline_id)
+
+      {:ok, prepared} ->
+        case CallTargets.by_id(prepared, trigger.tenant_id, trigger.pipeline_id) do
+          nil -> :error
+          pipeline -> if Map.get(pipeline, :enabled) == false, do: :error, else: {:ok, pipeline}
+        end
+
+      # Logged where it was read.
+      :error ->
+        :error
+    end
+  end
+
   defp call(trigger, harness, exchange_id, extra) do
     call =
       Map.merge(
@@ -139,6 +161,9 @@ defmodule Alternera.Pipelines.Triggers.Run do
           method: "GET",
           tenant_id: trigger.tenant_id,
           proxy_user_id: trigger.proxy_user_id,
+          # The run's environment (`Triggers.Unit`): its variables, stores,
+          # settings and gates, and its callees (`Engine.served_set/2`).
+          environment_id: Unit.environment(trigger),
           timeout_ms: trigger.timeout_ms,
           headers: [],
           depth: 0,

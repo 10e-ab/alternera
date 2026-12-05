@@ -152,6 +152,7 @@ defmodule Alternera.Pipelines.Runner do
   alias Alternera.Pipelines.Constructs
   alias Alternera.Pipelines.Constructs.Pivot
   alias Alternera.Pipelines.Declarations
+  alias Alternera.Pipelines.EnvironmentSettings
   alias Alternera.Pipelines.ErrorAnswer
   alias Alternera.Pipelines.Guards
   alias Alternera.Pipelines.Matcher
@@ -176,6 +177,7 @@ defmodule Alternera.Pipelines.Runner do
   alias Alternera.Pipelines.Store.Flight
   alias Alternera.Pipelines.Store.ResponseFill
   alias Alternera.Pipelines.Store.ResponseLookup
+  alias Alternera.Pipelines.Store.Scope
   alias Alternera.Pipelines.TenantVars
   alias Alternera.Pipelines.WireSecrets
   alias Alternera.Plugin.Body
@@ -316,7 +318,6 @@ defmodule Alternera.Pipelines.Runner do
           optional(:budgets) => map(),
           optional(:call_depth) => non_neg_integer(),
           optional(:call_deadline) => integer() | nil,
-          optional(:release_candidate) => boolean(),
           optional(:error) => Error.t() | nil,
           optional(:stop) => map() | nil,
           optional(:secrets) => [ExchangeMetadata.secret_part()],
@@ -379,7 +380,7 @@ defmodule Alternera.Pipelines.Runner do
           optional(:dry_run?) => boolean(),
           optional(:run_step_id) => String.t() | nil,
           optional(:step_outputs) => map() | nil,
-          optional(:schemas) => :newest | :live,
+          optional(:schemas) => :newest | :live | {:release, map()},
           optional(:schema_lookup) => (String.t() -> {:ok, map()} | :error)
         }
 
@@ -908,7 +909,6 @@ defmodule Alternera.Pipelines.Runner do
       budgets: %{},
       call_depth: 0,
       call_deadline: nil,
-      release_candidate: false,
       error: nil,
       stop: nil,
       secrets: [],
@@ -980,6 +980,10 @@ defmodule Alternera.Pipelines.Runner do
       # the pipelines it calls too. Under it a dry run writes, into the
       # scope (`store_dry_run?/2`).
       store_scope: Map.get(request, :pipeline_store_scope),
+      # The environment whose stores, response caches and gates the
+      # exchange uses (`Store.Scope.environment/2`), in the pipelines it
+      # calls too; nil for the default one. A test run's scope wins.
+      store_environment: TenantVars.environment(request),
       # A pipeline test run (spec 067): every step that reaches outside is
       # answered from the test's stubs, one per call in order
       # (`recorded_output/3`, `call_ordinals`), or fails `no_stub`; its
@@ -1006,9 +1010,6 @@ defmodule Alternera.Pipelines.Runner do
       # answer, the door says (`Proxy.ForwardCall`): no step's time left
       # reaches past it (`run_step/3`).
       call_deadline: Map.get(request, :call_deadline),
-      # A preview request (`Pipelines.Releases`): its Request steps' calls
-      # are previews too (`OutboundCall.context_fields/1`).
-      release_candidate: Map.get(request, :release_candidate) == true,
       error: nil,
       stop: nil,
       # The parts the steps left a stamped secret reference in so far: the
@@ -1035,8 +1036,10 @@ defmodule Alternera.Pipelines.Runner do
       var_owner: Map.get(state, :var_owner),
       # The directives set so far, across the pipelines: the forwarder reads
       # the merged ones when the pipelines are done, a step that acts while
-      # they run reads these (`context.directives`).
-      directives: Map.get(state, :directives, %{}),
+      # they run reads these (`context.directives`). They start from the
+      # settings of the environment the request runs in
+      # (`EnvironmentSettings.under/2`, the same each time it is merged in).
+      directives: EnvironmentSettings.under(Map.get(state, :directives, %{}), request),
       # What the head runs of `checks_head: true` steps handed their body
       # runs (`put_carry/3`).
       carried: Map.get(state, :carried, %{}),
@@ -3402,7 +3405,10 @@ defmodule Alternera.Pipelines.Runner do
   (`Pipelines.ErrorAnswer`): at the level a Configuration step set for
   the exchange before the step failed (`error.error_detail`, stamped by
   `with_error_detail/2`; for a cause chain, the outermost error's), else
-  the `pipeline_error_detail` of the request's tenant, naming the
+  the one the environment the request runs in sets
+  (`EnvironmentSettings`; an error no step raised, such as a decision
+  that could not be made, is not stamped), else the
+  `pipeline_error_detail` of the request's tenant, naming the
   request's id (the exchange's record id), in `content_type`
   (`fail_closed_type/3`). Every error stop carries it as
   `fail_closed_answer`.
@@ -3410,7 +3416,11 @@ defmodule Alternera.Pipelines.Runner do
   @spec fail_closed_answer(Error.t(), map() | nil, String.t()) :: LocalAnswer.answer()
   def fail_closed_answer(%Error{} = error, request, content_type) do
     request = request || %{}
-    level = error.error_detail || Settings.get_pipeline_error_detail(Map.get(request, :tenant_id))
+
+    level =
+      error.error_detail || Map.get(EnvironmentSettings.for_request(request), :error_detail) ||
+        Settings.get_pipeline_error_detail(Map.get(request, :tenant_id))
+
     ErrorAnswer.build(error, level, Map.get(request, :id) || "", content_type)
   end
 
@@ -4081,7 +4091,7 @@ defmodule Alternera.Pipelines.Runner do
           view,
           :tenant_vars,
           tenant_id
-          |> TenantVars.scope(TenantVars.environment(frame.pipeline))
+          |> TenantVars.scope(TenantVars.environment(exchange_request(frame)))
           |> TenantVars.for_step()
         )
     end
@@ -4542,7 +4552,7 @@ defmodule Alternera.Pipelines.Runner do
       body: if(node.waits?, do: frame.body),
       tenant_vars:
         if(CacheKey.tenant_vars?(node.key_template),
-          do: TenantVars.scope(tenant, TenantVars.environment(frame.pipeline))
+          do: TenantVars.scope(tenant, TenantVars.environment(exchange_request(frame)))
         )
     }
   end
@@ -4698,7 +4708,7 @@ defmodule Alternera.Pipelines.Runner do
       ref: ResponseLookup.ref(cache, pipeline_id(last)),
       vars: Map.get(request, :pipeline_vars) || %{},
       steps: Map.get(ex.steps || %{}, top_scope_key(last), %{}),
-      environment: TenantVars.environment(last),
+      environment: TenantVars.environment(request),
       dry_run?: store_dry_run?(ex, Map.get(ex, :dry_run?) == true or cache.dry_run?),
       ignore_cache?: Map.get(ex, :ignore_cache?) == true
     }
@@ -5195,13 +5205,15 @@ defmodule Alternera.Pipelines.Runner do
         provisional?: provisional?(frame),
         dry_run?: dry_run?,
         test_run?: Map.get(frame.ex, :test_run?) == true,
-        release_candidate?: Map.get(frame.ex, :release_candidate) == true,
         # The outputs a later step reads, or all of them for the step whose
         # body output is its pipeline's result: a step that must read a
         # body to give it as an output (Request's spooled response) reads
         # it only then.
         outputs_read: outputs_read(step),
         guards: Map.get(frame.ex, :guards, []),
+        # The exchange's environment, nil for the default one: a gate
+        # (Throttle, Circuit breaker) keeps its state per environment.
+        environment_id: Map.get(frame.ex, :store_environment),
         owner: flight_owner(frame),
         exchange_request: exchange_request(frame),
         plugin: Map.get(step, :module),
@@ -5587,8 +5599,8 @@ defmodule Alternera.Pipelines.Runner do
   defp body_refusal?(_error, _frame), do: false
 
   # The error answer's detail level the exchange's Configuration steps set
-  # so far (`error_detail`, the last to set it winning,
-  # `merge_directives/1`), stamped on a failing step's error so every
+  # so far, over the request's environment's (`error_detail`, the last to
+  # set it winning, `merge_directives/1`, `EnvironmentSettings`), stamped on a failing step's error so every
   # door's answer to it reads it
   # (`fail_closed_answer/3`). A failure that already carries one keeps it:
   # a called pipeline's step failing is stamped where it failed, then
@@ -7121,7 +7133,7 @@ defmodule Alternera.Pipelines.Runner do
           context,
           :tenant_vars,
           tenant_id
-          |> TenantVars.scope(TenantVars.environment(frame.pipeline))
+          |> TenantVars.scope(TenantVars.environment(exchange_request(frame)))
           |> TenantVars.with_token(secret_token(frame))
           |> TenantVars.for_step()
         )
@@ -8854,20 +8866,35 @@ defmodule Alternera.Pipelines.Runner do
     end
   end
 
-  # The tenant whose store a read or write uses: a pipeline test run's
-  # scoped tenant (spec 067, `Store.Scope`), else the tenant's own.
-  defp store_tenant(ex, tenant), do: Map.get(ex, :store_scope) || tenant
+  # The store key a read or write uses: a pipeline test run's scoped
+  # tenant (spec 067, `Store.Scope`), else the exchange's environment's
+  # (`Store.Scope.environment/2`), the tenant's own for the default one.
+  defp store_tenant(ex, tenant),
+    do: Map.get(ex, :store_scope) || Scope.environment(tenant, Map.get(ex, :store_environment))
 
   # Whether a store write is skipped: a dry run's is, unless the run has a
   # private store of its own to write to (a pipeline test run).
   defp store_dry_run?(ex, dry_run?), do: dry_run? and is_nil(Map.get(ex, :store_scope))
 
-  # A step of a pipeline test run reads and writes the run's private store
-  # (`Plugins.Store`, Lua `store.*`).
+  # A step reads and writes the store key `store_tenant/2` picks
+  # (`Plugins.Store`, Lua `store.*`, a Response cache step): a pipeline
+  # test run's private store, marked `store_private?` (a dry run writes
+  # there), else its environment's. The context of the default
+  # environment's steps carries neither, and they use the tenant's own.
   defp with_store_scope(context, ex) do
-    case Map.get(ex, :store_scope) do
-      nil -> context
-      scoped -> Map.put(context, :store_tenant, scoped)
+    case {Map.get(ex, :store_scope), Map.get(ex, :store_environment)} do
+      {nil, nil} ->
+        context
+
+      {nil, environment_id} ->
+        tenant = Map.get(context, :tenant_id)
+
+        if is_binary(tenant),
+          do: Map.put(context, :store_tenant, Scope.environment(tenant, environment_id)),
+          else: context
+
+      {scoped, _environment_id} ->
+        context |> Map.put(:store_tenant, scoped) |> Map.put(:store_private?, true)
     end
   end
 
@@ -10674,8 +10701,8 @@ defmodule Alternera.Pipelines.Runner do
   # finds it (`callee/3`): the one the step carries (`CallHarness`: a call
   # test's or a preview's pipeline, which need not be stored), else among
   # `callees` (the ones its pipeline carries, `CallTargets.with_callees/2`:
-  # a release preview's candidates, a test run's pipelines, a preview's
-  # drafts; or the run's own), else the tenant's.
+  # a test run's pipelines, a preview's drafts; or the run's own), else
+  # the tenant's.
   defp needs_callee(%{opts: %{callee: %{} = callee}}, _callees), do: {:ok, callee}
 
   defp needs_callee(step, callees) do

@@ -6,6 +6,7 @@ defmodule Alternera.Plugins.ConfigurationTest do
   """
   use ExUnit.Case, async: true
 
+  alias Alternera.Pipelines.SettingOverrides
   alias Alternera.Plugin.CallAdapter
   alias Alternera.Plugin.Test, as: PluginTest
   alias Alternera.Plugins.Configuration
@@ -32,7 +33,7 @@ defmodule Alternera.Plugins.ConfigurationTest do
       assert opts == %{retry_policy: :safe, timeout_ms: 30_000, protocol_preference: :http1}
     end
 
-    test "maps the legacy vocabulary as Overrides.parse/1 does" do
+    test "maps the legacy vocabulary as SettingOverrides.parse/1 does" do
       for settings <- [
             %{"retry_policy" => "safe_methods"},
             %{"retry_policy" => "none"},
@@ -40,7 +41,7 @@ defmodule Alternera.Plugins.ConfigurationTest do
             %{"protocol_preference" => "http2_preferred"},
             %{"protocol_preference" => "http1_only"}
           ] do
-        {parsed, []} = Configuration.Overrides.parse(settings)
+        {parsed, []} = SettingOverrides.parse(settings)
         assert {:ok, ^parsed} = Configuration.init(settings)
       end
     end
@@ -149,7 +150,10 @@ defmodule Alternera.Plugins.ConfigurationTest do
     # The generated reference documents it; this holds it to what init/1 takes.
     test "lists exactly the keys, values, aliases and range init/1 takes" do
       schema = Configuration.settings_schema()
-      assert Enum.map(schema, & &1.key) == Configuration.Overrides.keys() ++ ["plugins"]
+
+      assert Enum.map(schema, & &1.key) ==
+               SettingOverrides.keys() ++ ["plugins"]
+
       assert Enum.all?(schema, &(&1.required == false))
 
       for %{type: :enum, key: key, values: values, aliases: aliases} <- schema do
@@ -158,14 +162,18 @@ defmodule Alternera.Plugins.ConfigurationTest do
         for value <- values do
           atom = String.to_existing_atom(key)
           assert {:ok, %{} = opts} = Configuration.init(%{key => value}), "#{key} #{value}"
-          assert Configuration.Overrides.stored(atom, Map.fetch!(opts, atom)) == value
+
+          assert SettingOverrides.stored(atom, Map.fetch!(opts, atom)) ==
+                   value
         end
 
         for {alias, value} <- aliases do
           atom = String.to_existing_atom(key)
           assert value in values
           assert {:ok, opts} = Configuration.init(%{key => alias}), "#{key} #{alias}"
-          assert Configuration.Overrides.stored(atom, Map.fetch!(opts, atom)) == value
+
+          assert SettingOverrides.stored(atom, Map.fetch!(opts, atom)) ==
+                   value
         end
 
         assert {:error, _} = Configuration.init(%{key => "bogus"}), key
@@ -179,8 +187,8 @@ defmodule Alternera.Plugins.ConfigurationTest do
       assert schema |> Enum.filter(&(&1.type == :list)) |> Enum.map(& &1.key) ==
                ~w(redact_headers redact_query_params redact_request_body redact_response_body)
 
-      for key <- Configuration.Overrides.keys(),
-          spelling <- Configuration.Overrides.no_override() do
+      for key <- SettingOverrides.keys(),
+          spelling <- SettingOverrides.no_override() do
         assert {:ok, %{}} == Configuration.init(%{key => spelling}), "#{key} #{inspect(spelling)}"
       end
 

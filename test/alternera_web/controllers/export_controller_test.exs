@@ -99,7 +99,8 @@ defmodule AlterneraWeb.ExportControllerTest do
                "api_definitions" => 1,
                "settings" => 1,
                # Format 17: none of these in the fixture tenant.
-               "environments" => 0,
+               # The built-in Saved environment.
+               "environments" => 1,
                "variables" => 0,
                "reverse_sites" => 0,
                "proxy_users" => 0,

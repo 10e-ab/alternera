@@ -263,7 +263,7 @@ timer, and kills the process running a step that ran past its time left
 the steps armed at the time to the decision bound.
 
 The Throttle and Circuit breaker gates' state, one temporary process per
-tenant and name started on the first call that needs it, is not in this
+tenant, environment and name started on the first call that needs it, is not in this
 tree: each kind's package, `alternera_plugin_throttle` and
 `alternera_plugin_circuit_breaker`, has its own application that starts
 its `Registry` and `DynamicSupervisor`, and, being a dependency, starts

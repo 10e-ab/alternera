@@ -8,6 +8,13 @@ defmodule Alternera.Pipelines.Store.Persistent do
   (`Store.Limits.mode/2`); the functions take the store's name and the
   key as stored (a key over 1 KiB by its hash).
 
+  A row's key is the tenant, the environment, the store's name and the
+  key: an environment's store key (`Store.Scope.environment/2`) writes its
+  own rows, and the default environment's rows carry the nil UUID
+  (all zeros), since a key column cannot be null. Deleting an environment deletes its rows
+  (`Environment`'s destroy); the tenant's go with the tenant (a foreign
+  key).
+
   **Atomicity** is the database's. A put is one statement
   (`INSERT … ON CONFLICT`); `if_absent` refuses a live row and replaces an
   expired one in that statement. An update locks the row
@@ -41,6 +48,7 @@ defmodule Alternera.Pipelines.Store.Persistent do
 
   alias Alternera.Pipelines.Store.Ops
   alias Alternera.Pipelines.Store.ReadCache
+  alias Alternera.Pipelines.Store.Scope
   alias Alternera.Pipelines.Store.Table
   alias Alternera.Repo
 
@@ -50,7 +58,10 @@ defmodule Alternera.Pipelines.Store.Persistent do
   @sweep_batch 1_000
   @sweep_batches 10
   @live "(expires_at IS NULL OR expires_at > now())"
-  @pk "tenant_id = $1 AND store = $2 AND key = $3"
+  @pk "tenant_id = $1 AND environment_id = $2 AND store = $3 AND key = $4"
+  # The default environment's rows (`Store.Scope`): a key column cannot be
+  # null.
+  @default_environment "00000000-0000-0000-0000-000000000000"
 
   @typedoc "A persistent store's own settings, from its `StoreConfig` row."
   @type settings :: %{when_full: :refuse | :evict, read_cache_ms: non_neg_integer()}
@@ -75,7 +86,7 @@ defmodule Alternera.Pipelines.Store.Persistent do
                query(
                  "SELECT value, value_bytes, #{ms("written_at")}, #{ms("expires_at")} " <>
                    "FROM #{@table} WHERE #{@pk} AND #{@live}",
-                 [uuid, name, key],
+                 uuid ++ [name, key],
                  {tenant, name, "read"}
                ),
              {:ok, found} <- found(rows, {tenant, name}) do
@@ -108,7 +119,7 @@ defmodule Alternera.Pipelines.Store.Persistent do
          {:ok, rows} <-
            query(
              "SELECT #{ms("expires_at")} - #{ms("written_at")} FROM #{@table} WHERE #{@pk} AND #{@live}",
-             [uuid, name, key],
+             uuid ++ [name, key],
              {tenant, name, "read the lifetime"}
            ) do
       case rows do
@@ -126,9 +137,9 @@ defmodule Alternera.Pipelines.Store.Persistent do
          {:ok, rows} <-
            query(
              "SELECT readable_key, value, #{ms("written_at")} FROM #{@table} " <>
-               "WHERE tenant_id = $1 AND store = $2 AND #{@live} AND starts_with(readable_key, $3) " <>
-               "ORDER BY written_at, key LIMIT $4",
-             [uuid, name, prefix, limit + 1],
+               "WHERE tenant_id = $1 AND environment_id = $2 AND store = $3 AND #{@live} AND starts_with(readable_key, $4) " <>
+               "ORDER BY written_at, key LIMIT $5",
+             uuid ++ [name, prefix, limit + 1],
              {tenant, name, "list the entries"}
            ) do
       {taken, rest} = Enum.split(rows, limit)
@@ -158,9 +169,9 @@ defmodule Alternera.Pipelines.Store.Persistent do
          {:ok, rows} <-
            query(
              "SELECT key, readable_key, value_bytes, #{ms("written_at")}, #{ms("expires_at")} " <>
-               "FROM #{@table} WHERE tenant_id = $1 AND store = $2 AND key > $3 AND #{@live} " <>
-               "ORDER BY key LIMIT $4",
-             [uuid, name, after_key, limit + 1],
+               "FROM #{@table} WHERE tenant_id = $1 AND environment_id = $2 AND store = $3 AND key > $4 AND #{@live} " <>
+               "ORDER BY key LIMIT $5",
+             uuid ++ [name, after_key, limit + 1],
              {tenant, name, "list the keys"}
            ) do
       {taken, rest} = Enum.split(rows, limit)
@@ -262,9 +273,9 @@ defmodule Alternera.Pipelines.Store.Persistent do
   defp upsert(row, if_absent, store) do
     sql =
       "INSERT INTO #{@table} AS e " <>
-        "(tenant_id, store, key, readable_key, value, value_bytes, written_at, expires_at) " <>
-        "VALUES ($1, $2, $3, $4, $5, $6, #{written_at(7)}, #{expires_at(7, 8)}) " <>
-        "ON CONFLICT (tenant_id, store, key) DO UPDATE SET readable_key = EXCLUDED.readable_key, " <>
+        "(tenant_id, environment_id, store, key, readable_key, value, value_bytes, written_at, expires_at) " <>
+        "VALUES ($1, $2, $3, $4, $5, $6, $7, #{written_at(8)}, #{expires_at(8, 9)}) " <>
+        "ON CONFLICT (tenant_id, environment_id, store, key) DO UPDATE SET readable_key = EXCLUDED.readable_key, " <>
         "value = EXCLUDED.value, value_bytes = EXCLUDED.value_bytes, " <>
         "written_at = EXCLUDED.written_at, expires_at = EXCLUDED.expires_at " <>
         if(if_absent, do: "WHERE e.expires_at IS NOT NULL AND e.expires_at <= now() ", else: "") <>
@@ -283,7 +294,7 @@ defmodule Alternera.Pipelines.Store.Persistent do
   defp put_when_full(row, true = _if_absent, store) do
     case query(
            "SELECT 1 FROM #{@table} WHERE #{@pk} AND #{@live}",
-           [row.uuid, row.name, row.key],
+           row.uuid ++ [row.name, row.key],
            store_what(store, "write")
          ) do
       {:ok, [_row]} -> {:error, :store_key_exists}
@@ -294,8 +305,8 @@ defmodule Alternera.Pipelines.Store.Persistent do
 
   defp put_when_full(row, false, store) do
     sql =
-      "UPDATE #{@table} SET readable_key = $4, value = $5, value_bytes = $6, " <>
-        "written_at = #{written_at(7)}, expires_at = #{expires_at(7, 8)} WHERE #{@pk} AND #{@live}"
+      "UPDATE #{@table} SET readable_key = $5, value = $6, value_bytes = $7, " <>
+        "written_at = #{written_at(8)}, expires_at = #{expires_at(8, 9)} WHERE #{@pk} AND #{@live}"
 
     case execute(sql, row_params(row), store_what(store, "write")) do
       {:ok, 1} -> {:ok, false}
@@ -374,7 +385,7 @@ defmodule Alternera.Pipelines.Store.Persistent do
     case query!(
            "SELECT value, (expires_at IS NULL OR expires_at > now()) FROM #{@table} " <>
              "WHERE #{@pk} FOR UPDATE",
-           [uuid, name, key]
+           uuid ++ [name, key]
          ) do
       [] -> :missing
       [[bin, true]] -> {:live, decode!(bin, store)}
@@ -413,8 +424,8 @@ defmodule Alternera.Pipelines.Store.Persistent do
   defp write_update!(:missing, row, _ttl) do
     sql =
       "INSERT INTO #{@table} " <>
-        "(tenant_id, store, key, readable_key, value, value_bytes, written_at, expires_at) " <>
-        "VALUES ($1, $2, $3, $4, $5, $6, #{written_at(7)}, #{expires_at(7, 8)}) " <>
+        "(tenant_id, environment_id, store, key, readable_key, value, value_bytes, written_at, expires_at) " <>
+        "VALUES ($1, $2, $3, $4, $5, $6, $7, #{written_at(8)}, #{expires_at(8, 9)}) " <>
         "ON CONFLICT DO NOTHING RETURNING 1"
 
     if query!(sql, row_params(row)) == [], do: Repo.rollback(:retry)
@@ -424,16 +435,16 @@ defmodule Alternera.Pipelines.Store.Persistent do
   # type a parameter the statement does not use.
   defp write_update!(_there, row, :keep) do
     query!(
-      "UPDATE #{@table} SET readable_key = $4, value = $5, value_bytes = $6, " <>
-        "written_at = #{written_at(7)} WHERE #{@pk}",
-      Enum.take(row_params(row), 7)
+      "UPDATE #{@table} SET readable_key = $5, value = $6, value_bytes = $7, " <>
+        "written_at = #{written_at(8)} WHERE #{@pk}",
+      Enum.take(row_params(row), 8)
     )
   end
 
   defp write_update!(_there, row, {:set, _ms}) do
     query!(
-      "UPDATE #{@table} SET readable_key = $4, value = $5, value_bytes = $6, " <>
-        "written_at = #{written_at(7)}, expires_at = #{expires_at(7, 8)} WHERE #{@pk}",
+      "UPDATE #{@table} SET readable_key = $5, value = $6, value_bytes = $7, " <>
+        "written_at = #{written_at(8)}, expires_at = #{expires_at(8, 9)} WHERE #{@pk}",
       row_params(row)
     )
   end
@@ -445,7 +456,7 @@ defmodule Alternera.Pipelines.Store.Persistent do
          {:ok, rows} <-
            query(
              "DELETE FROM #{@table} WHERE #{@pk} RETURNING value_bytes",
-             [uuid, name, key],
+             uuid ++ [name, key],
              {tenant, name, "delete"}
            ) do
       ReadCache.drop({tenant, name, key})
@@ -467,8 +478,8 @@ defmodule Alternera.Pipelines.Store.Persistent do
     with {:ok, uuid} <- uuid(tenant),
          {:ok, count} <-
            execute(
-             "DELETE FROM #{@table} WHERE tenant_id = $1 AND store = $2",
-             [uuid, name],
+             "DELETE FROM #{@table} WHERE tenant_id = $1 AND environment_id = $2 AND store = $3",
+             uuid ++ [name],
              {tenant, name, "clear"}
            ) do
       ReadCache.drop_store(tenant, name)
@@ -483,12 +494,28 @@ defmodule Alternera.Pipelines.Store.Persistent do
     with {:ok, uuid} <- uuid(tenant),
          {:ok, count} <-
            execute(
-             "DELETE FROM #{@table} WHERE tenant_id = $1 AND store = $2 AND starts_with(readable_key, $3)",
-             [uuid, name, prefix],
+             "DELETE FROM #{@table} WHERE tenant_id = $1 AND environment_id = $2 AND store = $3 AND starts_with(readable_key, $4)",
+             uuid ++ [name, prefix],
              {tenant, name, "delete by prefix"}
            ) do
       ReadCache.drop_store(tenant, name)
       {:ok, count}
+    end
+  end
+
+  @doc """
+  Removes every row of an environment's store key (`Store.Scope`), the
+  environment being deleted: `{:ok, count}`. The nodes' read copies go
+  with `Store.drop_tenant/1`.
+  """
+  @spec drop_environment(binary()) :: {:ok, non_neg_integer()} | {:error, atom()}
+  def drop_environment(tenant) do
+    with {:ok, uuid} <- uuid(tenant) do
+      execute(
+        "DELETE FROM #{@table} WHERE tenant_id = $1 AND environment_id = $2",
+        uuid,
+        {tenant, "*", "remove the entries of a deleted environment"}
+      )
     end
   end
 
@@ -508,6 +535,31 @@ defmodule Alternera.Pipelines.Store.Persistent do
 
     case execute(sql, [], {"*", "*", "remove expired entries"}) do
       {:ok, @sweep_batch} -> sweep_expired(batches - 1, total + @sweep_batch)
+      {:ok, count} -> {:ok, total + count}
+      error -> error
+    end
+  end
+
+  @doc """
+  Deletes the rows of environments that no longer exist,
+  #{@sweep_batch} at a time and at most #{@sweep_batches} batches a pass
+  (`Store.Sweeper`). An environment's destroy deletes its rows
+  (`drop_environment/1`); a request that was still running then can write
+  one after it, and no foreign key reaches the column.
+  """
+  @spec sweep_deleted_environments() :: {:ok, non_neg_integer()} | {:error, atom()}
+  def sweep_deleted_environments, do: sweep_deleted_environments(@sweep_batches, 0)
+
+  defp sweep_deleted_environments(0, total), do: {:ok, total}
+
+  defp sweep_deleted_environments(batches, total) do
+    sql =
+      "DELETE FROM #{@table} WHERE ctid IN (SELECT e.ctid FROM #{@table} e " <>
+        "WHERE e.environment_id <> '#{@default_environment}' AND NOT EXISTS " <>
+        "(SELECT 1 FROM environments v WHERE v.id = e.environment_id) LIMIT #{@sweep_batch})"
+
+    case execute(sql, [], {"*", "*", "remove the entries of deleted environments"}) do
+      {:ok, @sweep_batch} -> sweep_deleted_environments(batches - 1, total + @sweep_batch)
       {:ok, count} -> {:ok, total + count}
       error -> error
     end
@@ -544,8 +596,8 @@ defmodule Alternera.Pipelines.Store.Persistent do
     with {:ok, [[entries, bytes]]} <-
            query(
              "SELECT count(*), coalesce(sum(value_bytes), 0)::bigint FROM #{@table} " <>
-               "WHERE tenant_id = $1 AND store = $2 AND #{@live}",
-             [uuid, name],
+               "WHERE tenant_id = $1 AND environment_id = $2 AND store = $3 AND #{@live}",
+             uuid ++ [name],
              {tenant, name, "count the entries"}
            ) do
       counts = %{entries: entries, bytes: bytes}
@@ -560,11 +612,11 @@ defmodule Alternera.Pipelines.Store.Persistent do
   defp evict!(%{uuid: uuid, name: name, key: key}, {tenant, _name} = store) do
     rows =
       query!(
-        "DELETE FROM #{@table} WHERE tenant_id = $1 AND store = $2 AND key IN (" <>
-          "SELECT key FROM #{@table} WHERE tenant_id = $1 AND store = $2 AND key <> $3 " <>
+        "DELETE FROM #{@table} WHERE tenant_id = $1 AND environment_id = $2 AND store = $3 AND key IN (" <>
+          "SELECT key FROM #{@table} WHERE tenant_id = $1 AND environment_id = $2 AND store = $3 AND key <> $4 " <>
           "ORDER BY expires_at ASC NULLS LAST, written_at ASC LIMIT #{@evict_batch} " <>
           "FOR UPDATE SKIP LOCKED) RETURNING key, value_bytes",
-        [uuid, name, key]
+        uuid ++ [name, key]
       )
 
     for [evicted, _bytes] <- rows, do: ReadCache.drop({tenant, name, evicted})
@@ -580,7 +632,7 @@ defmodule Alternera.Pipelines.Store.Persistent do
   # -- SQL ------------------------------------------------------------------
 
   defp row_params(row),
-    do: [row.uuid, row.name, row.key, row.readable, row.bin, row.bytes, row.age_ms, row.ttl_ms]
+    do: row.uuid ++ [row.name, row.key, row.readable, row.bin, row.bytes, row.age_ms, row.ttl_ms]
 
   # `$age` ms ago (a pipeline test's seed is written as that old).
   defp written_at(age), do: "now() - $#{age}::bigint * interval '1 millisecond'"
@@ -659,9 +711,15 @@ defmodule Alternera.Pipelines.Store.Persistent do
     end
   end
 
+  # The row key's first two columns for a store key (`Store.Scope`): the
+  # tenant and the environment, the nil UUID for the default one.
   defp uuid(tenant) do
-    case Ecto.UUID.dump(tenant) do
-      {:ok, uuid} -> {:ok, uuid}
+    {tenant_id, environment_id} = Scope.split(tenant)
+
+    with {:ok, tenant_uuid} <- Ecto.UUID.dump(tenant_id),
+         {:ok, environment_uuid} <- Ecto.UUID.dump(environment_id || @default_environment) do
+      {:ok, [tenant_uuid, environment_uuid]}
+    else
       :error -> {:error, :store_invalid_value}
     end
   end

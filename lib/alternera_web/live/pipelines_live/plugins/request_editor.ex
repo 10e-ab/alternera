@@ -112,7 +112,8 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.RequestEditor do
   @trace_context_values Enum.map(@trace_contexts, &elem(&1, 1))
   @trace_headers ~w(traceparent tracestate)
 
-  @fixed_origin "The scheme, host and port are fixed; only the path and query take ${…}"
+  @fixed_origin "The scheme, host and port take no ${…} and no secret; " <>
+                  "a plain variable ({{NAME}}) may name the host or port"
 
   @input_class "alternera-input-sm w-full"
   @select_class "alternera-input-sm"
@@ -460,7 +461,7 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.RequestEditor do
   defp url_error(url) when is_binary(url) do
     cond do
       Request.origin(url) != nil -> nil
-      String.contains?(url, "${") -> @fixed_origin
+      String.contains?(url, ["${", "{{"]) -> @fixed_origin
       true -> "An http:// or https:// URL with a host."
     end
   end

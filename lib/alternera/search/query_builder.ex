@@ -1037,6 +1037,33 @@ defmodule Alternera.Search.QueryBuilder do
     query
   end
 
+  @doc """
+  Filter exchanges, or pipeline executions, by the environment they ran in
+  (`environment_id`, `Proxy.RequestEnvironment`).
+
+      apply_environment_filter(query, "none")   # ran in no environment
+      apply_environment_filter(query, env_id)   # ran in that environment
+      apply_environment_filter(query, "")       # all traffic
+
+  A value that is neither is ignored, as for `apply_upstream_filter/2`.
+  """
+  def apply_environment_filter(query, value) when value in [nil, ""], do: query
+  def apply_environment_filter(query, "none"), do: filter(query, is_nil(environment_id))
+
+  def apply_environment_filter(query, value) do
+    case Ecto.UUID.cast(value) do
+      {:ok, id} ->
+        filter(query, environment_id == ^id)
+
+      :error ->
+        Logger.warning(
+          "[QueryBuilder] Ignoring unknown environment filter value: #{inspect(value)}"
+        )
+
+        query
+    end
+  end
+
   @doc "See `Proxy.QueryFilters.apply_parent_exchange_filter/2`."
   defdelegate apply_parent_exchange_filter(query, value), to: QueryFilters
 

@@ -22,8 +22,8 @@ defmodule Alternera.Pipelines.ApiDefinition do
   with `make_active` (`ApiDefinitions.ActiveVersion` checks it exists): the
   version a pipeline release takes and records (`api_versions`), and what
   live traffic reads without release control. A step that names the
-  definition with no version follows it; preview traffic and pipeline tests
-  read the definition as stored, the Draft (`ApiDefinitions.StepSettings`).
+  definition with no version follows it; traffic in an environment that
+  follows saves and pipeline tests read the definition as stored, the Draft (`ApiDefinitions.StepSettings`).
 
   A Validate API definition step names a definition by `name`; a delete
   or a rename is refused while a stored pipeline's step names it

@@ -38,14 +38,21 @@ defmodule Alternera.Contract.EnvironmentsApi.ListTest do
       {:ok, tenant_id: tenant.id, conn: conn, admin_user: admin_user}
     end
 
-    test "returns empty list when no environments exist", %{conn: conn, tenant_id: tenant_id} do
+    test "a new tenant lists its built-in Saved environment alone", %{
+      conn: conn,
+      tenant_id: tenant_id
+    } do
       conn =
         conn
         |> put_req_header("accept", "application/vnd.api+json")
         |> get("/api/tenants/#{tenant_id}/environments")
 
       assert json = json_response(conn, 200)
-      assert json["data"] == []
+      assert [saved] = json["data"]
+      assert saved["attributes"]["name"] == "Saved"
+      assert saved["attributes"]["builtin"] == true
+      assert saved["attributes"]["source"] == "saves"
+      assert saved["attributes"]["position"] == 1
     end
 
     test "returns list of environments", %{conn: conn, tenant_id: tenant_id} do
@@ -76,11 +83,8 @@ defmodule Alternera.Contract.EnvironmentsApi.ListTest do
         |> get("/api/tenants/#{tenant_id}/environments")
 
       assert json = json_response(conn, 200)
-      assert length(json["data"]) == 2
-
       names = Enum.map(json["data"], & &1["attributes"]["name"])
-      assert "Development" in names
-      assert "Production" in names
+      assert names == ["Saved", "Development", "Production"]
     end
 
     test "includes required fields in response", %{conn: conn, tenant_id: tenant_id} do
@@ -100,12 +104,13 @@ defmodule Alternera.Contract.EnvironmentsApi.ListTest do
         |> get("/api/tenants/#{tenant_id}/environments")
 
       assert json = json_response(conn, 200)
-      assert [env] = json["data"]
+      assert [_saved, env] = json["data"]
 
       # Required fields per contract
       assert env["id"]
       assert env["attributes"]["name"] == "Test"
-      assert env["attributes"]["is_active"] == true
+      assert env["attributes"]["position"] == 2
+      assert env["attributes"]["builtin"] == false
 
       # Optional fields
       assert env["attributes"]["description"] == "Test environment"
@@ -133,8 +138,7 @@ defmodule Alternera.Contract.EnvironmentsApi.ListTest do
         |> get("/api/tenants/#{tenant_id}/environments")
 
       assert json = json_response(conn, 200)
-      assert length(json["data"]) == 1
-      assert hd(json["data"])["attributes"]["name"] == "My Env"
+      assert Enum.map(json["data"], & &1["attributes"]["name"]) == ["Saved", "My Env"]
     end
   end
 end

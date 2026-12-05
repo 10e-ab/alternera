@@ -62,17 +62,13 @@ defmodule Alternera.CompiledVersionPrunerTest do
   end
 
   describe "prune_pipelines/3" do
-    test "keeps the newest N plus the active and pinned versions", %{tenant: tenant} do
+    test "keeps the newest N plus the active and protected versions", %{tenant: tenant} do
       store_pipeline_versions(tenant.id, 1..10)
       {:ok, _} = PipelinesStorage.set_active_version(tenant.id, 2)
-      create_proxy_user(tenant, %{compiled_pipelines_version: 5})
 
-      {:ok, pins} = CompiledVersionPruner.pinned_versions(tenant.id)
-      assert pins == %{pipelines: [5], mock: [], spy: []}
+      assert {:ok, 5} = CompiledVersionPruner.prune_pipelines(tenant.id, 3, [5])
 
-      assert {:ok, 5} = CompiledVersionPruner.prune_pipelines(tenant.id, 3, pins.pipelines)
-
-      # newest 3 (8, 9, 10) + active 2 + pinned 5
+      # newest 3 (8, 9, 10) + active 2 + protected 5
       assert pipeline_versions(tenant.id) == [2, 5, 8, 9, 10]
 
       # The status row no longer lists the dead versions and the active one is intact.
@@ -114,7 +110,7 @@ defmodule Alternera.CompiledVersionPrunerTest do
       create_proxy_user(tenant, %{mock_version: 2, spy_version: 1})
 
       {:ok, pins} = CompiledVersionPruner.pinned_versions(tenant.id)
-      assert pins == %{pipelines: [], mock: [2], spy: [1]}
+      assert pins == %{mock: [2], spy: [1]}
 
       assert {:ok, 2} = CompiledVersionPruner.prune_tests(tenant.id, :mock, 2, pins.mock)
       # newest 2 (5, 6) + active 1 + pinned 2

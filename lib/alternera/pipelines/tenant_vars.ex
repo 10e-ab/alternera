@@ -30,11 +30,11 @@ defmodule Alternera.Pipelines.TenantVars do
 
   `scope/2` reads the variables a pipeline resolves in from
   `Testing.VariableSubstitutor`'s cache: the tenant's global variables,
-  over which an environment's would go once pipelines have one.
-  `environment/1` answers which environment a pipeline resolves in; it is
-  the one place that decides it, and answers `nil` (globals only) until
-  pipelines get an environment of their own. Every load on the pipeline
-  path goes through those two functions.
+  with an environment's own values over them. `environment/1` answers
+  which environment that is, from the request the pipeline runs for (the
+  proxy user's, else the reverse site's, `Proxy.RequestEnvironment`); it
+  is the one place that decides it. Every load on the pipeline path goes
+  through those two functions.
   """
 
   require Logger
@@ -65,12 +65,31 @@ defmodule Alternera.Pipelines.TenantVars do
   def pattern, do: @ref
 
   @doc """
-  The environment `pipeline` resolves its references in: `nil`, the
-  tenant's global variables, for every pipeline today. The only function
-  that decides it, so giving pipelines an environment changes this one.
+  The environment a pipeline running for `request` resolves its references
+  in: the one the door put on the request's `auth_info`
+  (`Proxy.RequestEnvironment.put/2`), else `nil`, the tenant's global
+  variables alone. A run with no request (a schedule, a consumed message)
+  or a request in no environment gets `nil`. The only function that
+  decides it.
   """
   @spec environment(map() | nil) :: String.t() | nil
-  def environment(_pipeline), do: nil
+  def environment(%{auth_info: %{environment_id: environment_id}})
+      when is_binary(environment_id),
+      do: environment_id
+
+  def environment(_request), do: nil
+
+  @doc """
+  `environment/1` for a step's plugin context: the request of its view,
+  else the runner's `exchange_request`, else the context's own
+  `environment_id` (a trigger's message source, `Triggers.Source`, runs
+  outside any exchange).
+  """
+  @spec context_environment(map()) :: String.t() | nil
+  def context_environment(%{view: %{request: %{} = request}}), do: environment(request)
+  def context_environment(%{exchange_request: %{} = request}), do: environment(request)
+  def context_environment(%{environment_id: id}) when is_binary(id), do: id
+  def context_environment(_context), do: nil
 
   @doc """
   The variables a step resolves against: the values (secrets decrypted;
@@ -122,12 +141,31 @@ defmodule Alternera.Pipelines.TenantVars do
   def with_token(scope, token), do: Map.put(scope, :token, token)
 
   @doc """
-  The names of the variables a step of the tenant resolves against
-  (`Hooks.variable_names/2`, in `environment/1`'s environment): no value
-  is read or decrypted.
+  The names of the variables a step of the tenant can resolve against, in
+  any environment it runs in (`Hooks.variable_names_everywhere/1`): no
+  value is read or decrypted. A name that is plain in one environment and
+  secret in another is in neither list, as no reference to it passes the
+  save check (`kind_errors_everywhere/2`).
   """
   @spec names(String.t() | nil) :: %{plain: [String.t()], secret: [String.t()]}
-  def names(tenant_id), do: Hooks.variable_names(tenant_id, environment(nil))
+  def names(nil), do: %{plain: [], secret: []}
+
+  def names(tenant_id) do
+    %{plain: plain, secret: secret} = union(Hooks.variable_names_everywhere(tenant_id))
+    mixed = MapSet.intersection(MapSet.new(plain), MapSet.new(secret))
+
+    %{
+      plain: Enum.reject(plain, &MapSet.member?(mixed, &1)),
+      secret: Enum.reject(secret, &MapSet.member?(mixed, &1))
+    }
+  end
+
+  defp union(everywhere) do
+    %{
+      plain: everywhere |> Enum.flat_map(& &1.plain) |> Enum.uniq() |> Enum.sort(),
+      secret: everywhere |> Enum.flat_map(& &1.secret) |> Enum.uniq() |> Enum.sort()
+    }
+  end
 
   @doc "Whether `text` holds a reference."
   @spec references?(term()) :: boolean()
@@ -373,6 +411,30 @@ defmodule Alternera.Pipelines.TenantVars do
     errors
   end
 
+  @doc """
+  `kind_errors/2` wherever a pipeline of `tenant_id` can run: against the
+  global variables and against each environment's
+  (`Hooks.variable_names_everywhere/1`, names only), so a reference is
+  refused when its kind is wrong in any of them and accepted when the
+  variable is defined in only some.
+  """
+  @spec kind_errors_everywhere([{String.t(), atom()}], String.t() | nil) :: [String.t()]
+  def kind_errors_everywhere(_templates, nil), do: []
+
+  def kind_errors_everywhere(templates, tenant_id) do
+    tenant_id
+    |> Hooks.variable_names_everywhere()
+    |> Enum.flat_map(fn %{plain: plain, secret: secret} ->
+      kind_errors(templates, %{
+        tenant_id: tenant_id,
+        environment: nil,
+        values: Map.new(plain, &{&1, ""}),
+        secret_keys: MapSet.new(secret)
+      })
+    end)
+    |> Enum.uniq()
+  end
+
   defp problem(:secret, name, :plain, _scope),
     do: {:error, "a secret reference ({{secret.#{name}}}) cannot be used in this setting"}
 
@@ -553,8 +615,51 @@ defmodule Alternera.Pipelines.TenantVars do
         []
 
       templates ->
-        {_errors, warnings} = check(templates, scope(tenant_id, environment(nil)))
-        warnings
+        # A name no environment defines is warned about as undefined; one
+        # only some environments define, with the places it does not
+        # resolve: Global, for a request in no environment, and every
+        # other environment.
+        everywhere = Hooks.variable_names_everywhere(tenant_id)
+        %{plain: plain, secret: secret} = union(everywhere)
+
+        scope = %{
+          tenant_id: tenant_id,
+          environment: nil,
+          values: Map.new(plain, &{&1, ""}),
+          secret_keys: MapSet.new(secret)
+        }
+
+        {_errors, warnings} = check(templates, scope)
+        warnings ++ partly_defined(templates, everywhere)
     end
   end
+
+  # The references of `templates` to a name Global does not define but some
+  # environment does: it resolves only in those.
+  defp partly_defined(templates, [%{environment: nil} = global | environments]) do
+    defined = fn entry, name -> name in entry.plain or name in entry.secret end
+
+    templates
+    |> Enum.flat_map(fn {text, _allowed} ->
+      %{plain: plain, secret: secret} = refs(text)
+      Enum.map(plain, &{:plain, &1}) ++ Enum.map(secret, &{:secret, &1})
+    end)
+    |> Enum.uniq()
+    |> Enum.flat_map(fn {kind, name} ->
+      case for(entry <- environments, defined.(entry, name), do: entry.environment) do
+        [] ->
+          []
+
+        in_environments ->
+          if defined.(global, name),
+            do: [],
+            else: [
+              "references #{text(kind, name)}, which only #{Enum.join(in_environments, ", ")} " <>
+                "define; a request in no environment or in another one does not resolve it"
+            ]
+      end
+    end)
+  end
+
+  defp partly_defined(_templates, _everywhere), do: []
 end

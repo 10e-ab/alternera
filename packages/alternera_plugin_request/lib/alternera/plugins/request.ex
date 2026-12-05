@@ -21,9 +21,11 @@ defmodule Alternera.Plugins.Request do
 
   ## The call
 
-  The URL's scheme, host and port are fixed in the settings; only its path
-  and query may hold templates (`${var.lang}`), resolved against the
-  exchange (FR-041). Header values may hold templates too (FR-040). The
+  The URL's scheme, host and port take no template (FR-041) and no
+  secret, only a plain tenant variable (`{{API_HOST}}`), resolved in the
+  request's environment and refused unless it gives a host and port; its
+  path and query may hold templates (`${var.lang}`), resolved against the
+  exchange. Header values may hold templates too (FR-040). The
   `source`, when set, is the body sent; a value that is not text is sent
   as JSON. What the call returned goes where the To list says
   (`"targets"`, `Plugin.Targets`): the step registers `body`, `status`
@@ -188,6 +190,9 @@ defmodule Alternera.Plugins.Request do
   @max_redirects 5
   @redirect_statuses [301, 302, 303, 307, 308]
 
+  # A plain tenant variable, the one reference the URL's origin may hold.
+  @plain_variable ~r/\{\{[A-Z0-9_]+\}\}/
+
   # A secret reference as `resolve_path/2` percent-encodes it, unstamped.
   @encoded_reference ~r/%7[Bb]%7[Bb]secret\.([A-Z0-9_]+)%7[Dd]%7[Dd]/
 
@@ -248,8 +253,10 @@ defmodule Alternera.Plugins.Request do
     end
   end
 
-  # The scheme, host and port are fixed (FR-041): no template before the
-  # path. The rest is kept as a template. Required, but a Configuration
+  # The scheme, host and port take no `${…}` template (FR-041) and no
+  # secret: only a plain tenant variable (`{{API_HOST}}`), so an
+  # environment can point the call at its own service, and a value chosen
+  # by the request never can. The rest is kept as a template. Required, but a Configuration
   # step may fill it: the runner fails the step `not_configured` when it is
   # still empty.
   defp url(settings) do
@@ -263,10 +270,11 @@ defmodule Alternera.Plugins.Request do
     with url when is_binary(url) <- Map.get(settings, "url"),
          [_, scheme, authority, rest] <-
            Regex.run(~r{\A(https?)://([^/?#]+)(.*)\z}s, url) || :not_http,
-         false <- String.contains?(authority, ["${", "{{"]),
-         false <- String.contains?(authority, "@") && :userinfo,
+         bare = Regex.replace(@plain_variable, authority, "1"),
+         false <- String.contains?(bare, ["${", "{{"]),
+         false <- String.contains?(bare, "@") && :userinfo,
          {:ok, %URI{host: host}} when is_binary(host) and host != "" <-
-           URI.new("#{scheme}://#{authority}/") do
+           URI.new("#{scheme}://#{bare}/") do
       {:ok, "#{scheme}://#{authority}", if(rest == "", do: "/", else: rest)}
     else
       nil ->
@@ -277,7 +285,8 @@ defmodule Alternera.Plugins.Request do
 
       true ->
         {:error,
-         "the url's scheme, host and port are fixed: only the path and query take ${…} and {{…}}"}
+         "the url's scheme, host and port take no ${…} and no secret: " <>
+           "only the path and query do, and a plain variable ({{NAME}}) may name the host or port"}
 
       :userinfo ->
         {:error,
@@ -288,7 +297,10 @@ defmodule Alternera.Plugins.Request do
     end
   end
 
-  @doc "The fixed origin of a URL the settings hold, or nil (the editor's check)."
+  @doc """
+  The origin of a URL the settings hold, as written (a plain variable in
+  it kept as its reference), or nil (the editor's check).
+  """
   @spec origin(term()) :: String.t() | nil
   def origin(url) do
     case url(%{"url" => url}) do
@@ -974,13 +986,13 @@ defmodule Alternera.Plugins.Request do
   # knowing which of its parts may hold a stamped secret reference
   # (`references`).
   defp resolve_call(inputs, opts) do
-    with {:ok, path} <- resolve_path(inputs, opts),
+    with {:ok, origin, path} <- resolve_path(inputs, opts),
          {:ok, body, content_type} <- outgoing_body(inputs, opts) do
       {:ok,
        %{
          method: opts.method,
-         url: opts.origin <> path,
-         shown_url: opts.origin <> shown_path(path),
+         url: origin <> path,
+         shown_url: origin <> shown_path(path),
          headers: outgoing_headers(inputs, opts.headers, content_type),
          body: body,
          proxy_user_id: opts.proxy_user_id,
@@ -1210,16 +1222,29 @@ defmodule Alternera.Plugins.Request do
   # text around the templates is sent as written.
   # A `${…}` placeholder or a tenant variable (`{{NAME}}`,
   # `{{secret.NAME}}`): each resolved and encoded on its own.
+  #
+  # The origin comes first: a plain variable in it (`init/1`) resolved in
+  # the request's environment, and refused unless what it gives is still
+  # one scheme, host and port (`invalid_request`).
   defp resolve_path(inputs, opts) do
-    parts =
+    {origin_parts, parts} =
       inputs
       |> Inputs.resolve_each(["url"])
-      |> Enum.map(fn
+      |> split_origin(opts.origin)
+
+    with {:ok, origin} <- resolved_origin(origin_parts, opts.origin),
+         {:ok, path} <- resolved_path(parts) do
+      {:ok, origin, path}
+    end
+  end
+
+  defp resolved_path(parts) do
+    parts =
+      Enum.map(parts, fn
         {:reference, "${path." <> _, value} -> {:segment, value}
         {:reference, _reference, value} -> {:value, value}
         {:text, text} -> {:text, text}
       end)
-      |> without_origin(opts.origin)
 
     if Enum.any?(parts, &dot_segment?/1) do
       {:error, "invalid_request", "a template value in the URL holds a . or .. segment"}
@@ -1235,12 +1260,50 @@ defmodule Alternera.Plugins.Request do
     end
   end
 
-  # The URL's scheme, host and port hold no template (`init/1`): its first
-  # text starts with them, and what follows is the path and query.
-  defp without_origin([{:text, text} | rest], origin),
-    do: [{:text, String.replace_prefix(text, origin, "")} | rest]
+  # The URL's parts split where its origin as written ends: the parts that
+  # spell it, and the path and query after. A text part may hold the end
+  # of the origin and the start of the path.
+  defp split_origin(parts, origin), do: split_origin(parts, byte_size(origin), [])
 
-  defp without_origin(parts, _origin), do: parts
+  defp split_origin(rest, 0, taken), do: {Enum.reverse(taken), rest}
+  defp split_origin([], _left, taken), do: {Enum.reverse(taken), []}
+
+  defp split_origin([{:text, text} | rest], left, taken) when byte_size(text) > left do
+    <<head::binary-size(^left), tail::binary>> = text
+    {Enum.reverse([{:text, head} | taken]), [{:text, tail} | rest]}
+  end
+
+  defp split_origin([{:text, text} = part | rest], left, taken),
+    do: split_origin(rest, left - byte_size(text), [part | taken])
+
+  defp split_origin([{:reference, reference, _value} = part | rest], left, taken),
+    do: split_origin(rest, left - byte_size(reference), [part | taken])
+
+  defp resolved_origin([{:text, origin}], origin), do: {:ok, origin}
+
+  defp resolved_origin(parts, written) do
+    origin =
+      Enum.map_join(parts, fn
+        {:text, text} -> text
+        {:reference, _reference, value} -> to_string(value)
+      end)
+
+    case Regex.run(~r{\A(https?)://([^/?#@\s]+)\z}, origin) do
+      [_, scheme, authority] ->
+        case URI.new("#{scheme}://#{authority}/") do
+          {:ok, %URI{host: host}} when is_binary(host) and host != "" -> {:ok, origin}
+          _invalid -> bad_origin(written, origin)
+        end
+
+      nil ->
+        bad_origin(written, origin)
+    end
+  end
+
+  defp bad_origin(written, origin) do
+    {:error, "invalid_request",
+     "the url's origin #{written} resolves to #{inspect(origin)}, not a scheme, host and port"}
+  end
 
   # The path as the step's records show it: a secret reference percent-
   # encoded by `resolve_path/2` shown as the setting writes it,
@@ -1901,7 +1964,7 @@ defmodule Alternera.Plugins.Request do
         role: :template,
         template_label: "URL",
         description:
-          "The URL called, http:// or https://. Its scheme, host and port are fixed; the path and query may hold templates (`${var.name}`, `${path}`, `${path.name}` for a value of the pipeline's path template, its `/` encoded too) and tenant variables (`{{NAME}}`, `{{secret.NAME}}`), each value percent-encoded."
+          "The URL called, http:// or https://. Its scheme, host and port take only a plain tenant variable (`{{API_HOST}}`), never a template or a secret; the path and query may hold templates (`${var.name}`, `${path}`, `${path.name}` for a value of the pipeline's path template, its `/` encoded too) and tenant variables (`{{NAME}}`, `{{secret.NAME}}`), each value percent-encoded."
       },
       %{
         key: "headers",

@@ -37,6 +37,8 @@ defmodule Alternera.Application do
   alias Alternera.Observatory.LiveOutput
   alias Alternera.Observatory.LocalTargetSeeder
   alias Alternera.Observatory.TestRun, as: ObservatoryTestRun
+  alias Alternera.Pipelines.EnvironmentCompiles
+  alias Alternera.Pipelines.EnvironmentSettings
   alias Alternera.Pipelines.ExchangeCopyRefresh
   alias Alternera.Pipelines.Guards
   alias Alternera.Pipelines.OutsideWork
@@ -138,6 +140,9 @@ defmodule Alternera.Application do
 
     # Initialize variable substitutor cache
     VariableSubstitutor.init_cache()
+
+    # The settings of each environment a request runs in
+    EnvironmentSettings.init_cache()
 
     # Initialize host-bound authorization profile matcher cache
     AuthHostMatcher.init_cache()
@@ -416,6 +421,8 @@ defmodule Alternera.Application do
         if Application.get_env(:alternera, :refresh_exchange_copies_on_boot, true) do
           Task.start(fn -> ExchangeCopyRefresh.run() end)
         end
+
+        recover_environment_compiles()
 
         # Ensure the "local" Observatory target exists (027). Idempotent —
         # never overwrites an existing local target. Only when Observatory is
@@ -702,6 +709,16 @@ defmodule Alternera.Application do
   # while this node was down. Only with a running resource repo, which the
   # licence decides at boot. Off in test.exs: it would write outside the
   # sandbox.
+  # Environment sets whose compile was left undone: by a stop during it, a
+  # licence added since, or an upgrade that changed what a compiled module
+  # must match (`Pipelines.EnvironmentCompiles`). Off in test.exs with the
+  # compiles themselves: a boot-time Task would write outside the sandbox.
+  defp recover_environment_compiles do
+    if EnvironmentCompiles.background?() do
+      Task.start(fn -> EnvironmentCompiles.recover_all() end)
+    end
+  end
+
   defp queue_resource_sweep do
     alias Alternera.Resources.TenantCleanup
     alias Alternera.Resources.TenantSweeper

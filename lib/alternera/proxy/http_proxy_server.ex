@@ -851,7 +851,6 @@ defmodule Alternera.Proxy.HttpProxyServer do
       tenant_id: entry.tenant_id,
       display_name: entry.display_name,
       proxy_user_id: entry.proxy_user_id,
-      compiled_pipelines_version: entry.compiled_pipelines_version,
       mock_version: entry.mock_version,
       spy_version: entry.spy_version
     }
@@ -1275,7 +1274,6 @@ defmodule Alternera.Proxy.HttpProxyServer do
       tenant_id: entry.tenant_id,
       display_name: entry.display_name,
       proxy_user_id: entry.proxy_user_id,
-      compiled_pipelines_version: entry.compiled_pipelines_version,
       mock_version: entry.mock_version,
       spy_version: entry.spy_version,
       inbound_connection_id: inbound_id
@@ -2061,11 +2059,9 @@ defmodule Alternera.Proxy.HttpProxyServer do
             :tenant_id,
             :display_name,
             :proxy_user_id,
-            # Per-proxy-user dispatch overrides. Without these the BFF
-            # rule engine never sees the user's pinned compiled_pipelines_version
-            # (ProxyUserRuleVersionTest), and the mock/spy version
-            # selection collapses to whatever the tenant has active.
-            :compiled_pipelines_version,
+            # Per-proxy-user dispatch overrides. Without these the
+            # mock/spy version selection collapses to whatever the tenant
+            # has active.
             :mock_version,
             :spy_version,
             # Internal-token replays may opt out of being recorded; the flag
@@ -2079,6 +2075,8 @@ defmodule Alternera.Proxy.HttpProxyServer do
             # The token an auth-profile token fetch is fetching: a pipeline
             # call must not wait for it (`Plugins.Request`).
             :token_fetch,
+            # The environment a replay chose (`Proxy.RequestEnvironment`).
+            :chosen_environment,
             # One of the assistant's own model calls (`Alternera.AssistantTraffic`).
             :assistant_traffic
           ])

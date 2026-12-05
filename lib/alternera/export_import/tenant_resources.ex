@@ -8,8 +8,20 @@ defmodule Alternera.ExportImport.TenantResources do
   Every reference travels by name, never by id, since ids mean nothing in
   another tenant or install:
 
-    * an **environment** is `name`, `description` and `color`. Which one is
-      active is the target tenant's choice and does not travel.
+    * an **environment** is `name`, `description`, `color`, `settings`
+      (its setting overrides, `{}` for none), `git_branch` when it has one
+      (not `location`, `activate_on_arrival` or `compile_releases`, which
+      describe one machine: Prod is local on its own and remote on Dev's)
+      and
+      `position`, its place in
+      the exporting tenant's order. The import creates new
+      environments in that order, after the ones the target has; an
+      environment the target already holds keeps its place there, so
+      `position` is never compared nor written. The tenant's built-in
+      Saved environment carries `builtin: true` and matches the target's
+      built-in one whatever either is named (an update renames it); no
+      other environment of the file matches the target's built-in one, and
+      one that would take its name is refused unless the file renames it.
     * a **variable** is its `key`, `environment` (a name, absent for a
       global one), `global`, `description` and `secret`. A plain one
       carries its `value`; a **secret carries no value**: the import takes
@@ -17,14 +29,21 @@ defmodule Alternera.ExportImport.TenantResources do
       otherwise), keeps the stored one when the tenant has the variable,
       and refuses to create one without a value.
     * a **reverse site** is its settings and `hostnames`, with its usage
-      plans, trusted issuers and server certificate by name. A name this
+      plans, trusted issuers, server certificate and environment by name. A name this
       tenant has not got is left unset and the preview says so. The client
       CA bundle (`client_ca_pem`) is a public certificate and travels.
     * a **proxy user** is matched by its `display_name` and carries its
-      access settings, with its reverse sites and usage plan by name. Its
+      access settings, with its reverse sites, usage plan and environment
+      by name. Its
       credentials do not travel: one created here gets a new username and,
       for password sign-in, a new password; API keys, client certificates
       and reserved addresses are made here.
+
+  An import with an actor runs the resources' policies, so setting a site's
+  or proxy user's environment needs the `environments` licence (but for the
+  built-in Saved one); one without (`write_opts/2`) writes it regardless.
+  That is harmless: without the licence `Proxy.RequestEnvironment` runs a
+  request only in Saved, whatever else is stored.
 
   The variables' group is `:tenant_variables` (its archive directory is
   `variables/`): the importer's results and preview already have a
@@ -59,6 +78,7 @@ defmodule Alternera.ExportImport.TenantResources do
   alias Alternera.HostPattern
   alias Alternera.Proxy.ReverseSite
   alias Alternera.SSL.ServerCertificate
+  alias Alternera.Testing.Changes.NormalizeEnvironmentSettings
   alias Alternera.Testing.Environment
   alias Alternera.Testing.Variable
 
@@ -151,7 +171,16 @@ defmodule Alternera.ExportImport.TenantResources do
   defp sort(docs, group), do: Enum.sort_by(docs, &key(group, &1))
 
   defp environment_doc(env) do
-    %{"name" => env.name, "description" => env.description, "color" => env.color}
+    %{
+      "name" => env.name,
+      "description" => env.description,
+      "color" => env.color,
+      "position" => env.position,
+      "source" => to_string(env.source || :releases),
+      "settings" => env.settings || %{},
+      "git_branch" => env.git_branch,
+      "builtin" => if(env.builtin, do: true)
+    }
     |> compact()
   end
 
@@ -176,6 +205,7 @@ defmodule Alternera.ExportImport.TenantResources do
       "server_certificate" => Map.get(refs.certificate_names, site.server_certificate_id),
       "default_usage_plan" => Map.get(refs.plan_names, site.default_usage_plan_id),
       "anonymous_usage_plan" => Map.get(refs.plan_names, site.anonymous_usage_plan_id),
+      "environment" => Map.get(refs.env_names, site.environment_id),
       "trusted_issuers" =>
         site.trusted_issuer_ids
         |> List.wrap()
@@ -192,6 +222,7 @@ defmodule Alternera.ExportImport.TenantResources do
     |> Map.merge(%{
       "display_name" => user.display_name,
       "usage_plan" => Map.get(refs.plan_names, user.usage_plan_id),
+      "environment" => Map.get(refs.env_names, user.environment_id),
       "reverse_sites" =>
         user.reverse_site_ids
         |> List.wrap()
@@ -469,13 +500,17 @@ defmodule Alternera.ExportImport.TenantResources do
   # skipped: [doc], refused: [{label, reason}]}`.
   defp plan(group, entries, stored, refs, mode, secrets) do
     entries
+    |> in_file_order(group)
     |> Enum.reverse()
     |> Enum.uniq_by(&key(group, &1))
     |> Enum.reverse()
     |> Enum.reduce(%{write: [], unchanged: [], skipped: [], refused: []}, fn doc, acc ->
       name = label(group, key(group, doc))
 
-      case Map.get(stored, key(group, doc)) do
+      case stored_for(group, doc, stored, entries) do
+        {:refuse, reason} ->
+          refuse(acc, name, reason)
+
         :ambiguous ->
           refuse(acc, name, "two records here have that name; rename one first")
 
@@ -486,6 +521,40 @@ defmodule Alternera.ExportImport.TenantResources do
     |> Map.new(fn {k, v} -> {k, Enum.reverse(v)} end)
     |> check_hostnames(group, refs)
   end
+
+  # Environments are written in the order the file gives (`position`, one
+  # without it last), so new ones arrive in that order; the position itself
+  # stays the target's, and is dropped before anything is compared. The
+  # sort is stable, so a file without positions keeps its listed order.
+  defp in_file_order(entries, :environments) do
+    entries
+    # The built-in one first: a rename of it frees its name for another.
+    |> Enum.sort_by(fn doc ->
+      case doc do
+        %{"builtin" => true} -> {0, 0}
+        %{"position" => position} when is_integer(position) -> {1, position}
+        _ -> {2, 0}
+      end
+    end)
+    |> Enum.map(&(&1 |> Map.delete("position") |> canonical_settings()))
+  end
+
+  defp in_file_order(entries, _group), do: entries
+
+  # An environment's settings as the environment stores them
+  # (`NormalizeEnvironmentSettings.read/1`), so a file that spells a value
+  # another way (`"60000"`, `safe_methods`, a `default` entry) compares
+  # equal to what its last import stored. Settings with an unknown key or
+  # a value that cannot be read stay as written: the write refuses them,
+  # naming each.
+  defp canonical_settings(%{"settings" => settings} = doc) when is_map(settings) do
+    case NormalizeEnvironmentSettings.read(settings) do
+      {:ok, stored} -> Map.put(doc, "settings", stored)
+      {:error, _message} -> doc
+    end
+  end
+
+  defp canonical_settings(doc), do: doc
 
   defp plan_entry(acc, group, doc, existing, refs, mode, secrets, name) do
     supplied = Map.get(secrets, name)
@@ -518,6 +587,27 @@ defmodule Alternera.ExportImport.TenantResources do
   end
 
   defp refuse(acc, name, reason), do: %{acc | refused: [{name, reason} | acc.refused]}
+
+  # The stored record `doc` updates, nil for none. The file's built-in
+  # environment is the target's built-in one, whatever their names; any
+  # other environment never is, and takes the built-in one's name only
+  # when the file renames that.
+  defp stored_for(:environments, %{"builtin" => true}, stored, _entries),
+    do: Map.get(stored, :builtin)
+
+  defp stored_for(:environments, doc, stored, entries) do
+    case Map.get(stored, key(:environments, doc)) do
+      %{record: %{builtin: true}} ->
+        if Enum.any?(entries, &(&1["builtin"] == true and &1["name"] != doc["name"])),
+          do: nil,
+          else: {:refuse, "the built-in Saved environment here has that name; rename one first"}
+
+      other ->
+        other
+    end
+  end
+
+  defp stored_for(group, doc, stored, _entries), do: Map.get(stored, key(group, doc))
 
   # Hostnames are claimed across the installation, so a site moved from
   # another tenant of the same one finds its names taken; said in the
@@ -677,7 +767,13 @@ defmodule Alternera.ExportImport.TenantResources do
 
   defp attrs(:environments, doc, _existing, _refs, _supplied) do
     attrs =
-      stated(%{name: doc["name"]}, doc, description: doc["description"], color: doc["color"])
+      stated(%{name: doc["name"]}, doc,
+        description: doc["description"],
+        color: doc["color"],
+        source: doc["source"],
+        settings: doc["settings"],
+        git_branch: doc["git_branch"]
+      )
 
     {:ok, attrs, []}
   end
@@ -705,6 +801,7 @@ defmodule Alternera.ExportImport.TenantResources do
       {plan, w2} = lookup(refs.plan_ids, doc["default_usage_plan"], "usage plan")
       {anon, w3} = lookup(refs.plan_ids, doc["anonymous_usage_plan"], "usage plan")
       {issuers, w4} = lookup_all(refs.issuer_ids, doc["trusted_issuers"], "trusted issuer")
+      {env, w5} = lookup(refs.env_ids, doc["environment"], "environment")
 
       attrs =
         fields
@@ -713,10 +810,11 @@ defmodule Alternera.ExportImport.TenantResources do
           server_certificate: {:server_certificate_id, cert},
           default_usage_plan: {:default_usage_plan_id, plan},
           anonymous_usage_plan: {:anonymous_usage_plan_id, anon},
-          trusted_issuers: {:trusted_issuer_ids, issuers}
+          trusted_issuers: {:trusted_issuer_ids, issuers},
+          environment: {:environment_id, env}
         )
 
-      {:ok, attrs, w1 ++ w2 ++ w3 ++ w4}
+      {:ok, attrs, w1 ++ w2 ++ w3 ++ w4 ++ w5}
     else
       {:error, reason} -> {:error, reason}
       _ -> {:error, "it has no hostnames"}
@@ -732,6 +830,7 @@ defmodule Alternera.ExportImport.TenantResources do
 
       {plan, w1} = lookup(refs.plan_ids, doc["usage_plan"], "usage plan")
       {sites, w2} = lookup_all(refs.site_ids, doc["reverse_sites"], "reverse site")
+      {env, w3} = lookup(refs.env_ids, doc["environment"], "environment")
 
       credentials =
         if existing,
@@ -746,10 +845,11 @@ defmodule Alternera.ExportImport.TenantResources do
         |> Map.put(:display_name, doc["display_name"])
         |> stated(doc,
           usage_plan: {:usage_plan_id, plan},
-          reverse_sites: {:reverse_site_ids, Enum.reject(sites, &(&1 == :in_file))}
+          reverse_sites: {:reverse_site_ids, Enum.reject(sites, &(&1 == :in_file))},
+          environment: {:environment_id, env}
         )
 
-      {:ok, attrs, credentials ++ w1 ++ w2}
+      {:ok, attrs, credentials ++ w1 ++ w2 ++ w3}
     end
   end
 
@@ -876,11 +976,20 @@ defmodule Alternera.ExportImport.TenantResources do
 
       {:ok,
        %{
-         environments: by_key(:environments, envs, &environment_doc/1),
+         environments: :environments |> by_key(envs, &environment_doc/1) |> put_builtin(envs),
          tenant_variables: by_key(:tenant_variables, vars, &variable_doc(&1, env_names)),
          reverse_sites: by_key(:reverse_sites, sites, &site_doc(&1, refs)),
          proxy_users: by_key(:proxy_users, users, &user_doc(&1, site_names, refs))
        }}
+    end
+  end
+
+  # The built-in Saved environment under `:builtin` too, which the file's
+  # built-in one matches (`stored_for/4`).
+  defp put_builtin(by_key, envs) do
+    case Enum.find(envs, & &1.builtin) do
+      nil -> by_key
+      env -> Map.put(by_key, :builtin, %{record: env, doc: environment_doc(env)})
     end
   end
 
@@ -908,6 +1017,7 @@ defmodule Alternera.ExportImport.TenantResources do
        %{
          tenant_id: tenant_id,
          env_ids: unique_ids(envs, :name),
+         env_names: Map.new(envs, &{&1.id, &1.name}),
          site_ids: unique_ids(sites, :name),
          plan_ids: unique_ids(plans, :name),
          plan_names: Map.new(plans, &{&1.id, &1.name}),

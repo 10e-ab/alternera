@@ -31,6 +31,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
   alias Alternera.Proxy.RecordedCaller
   alias Alternera.Proxy.RecordingRetry
   alias Alternera.Proxy.RecordingTasks
+  alias Alternera.Proxy.RequestEnvironment
   alias Alternera.Proxy.Response
   alias Alternera.Proxy.RewrittenBodies
   alias Alternera.Proxy.Streaming.Termination
@@ -679,6 +680,11 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
   # caller is a connection process, which forbids sleeping; see
   # `do_direct_insert/5`.
   defp route_exchange(db_record, exchange, prepared_request, attrs, opts) do
+    # The environment the request ran in (`RequestEnvironment`), stamped
+    # here so every row the three commit paths write carries it; the
+    # execution rows copy it from the exchange.
+    {db_record, exchange} = stamp_environment(db_record, exchange, prepared_request)
+
     # Built once and threaded into BOTH routes: the buffer broadcasts from it
     # after the flush, and the direct path broadcasts from it inline. They are
     # normally mutually exclusive, but the table can vanish between
@@ -698,6 +704,32 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
       end
     else
       do_direct_insert(db_record, exchange, broadcast_exchange, prepared_request, opts)
+    end
+  end
+
+  # The codecs pass the environment the request ran in, which its pipelines
+  # read their variables in; a path that does not is resolved here from
+  # the row's proxy user and site.
+  defp stamp_environment(db_record, exchange, prepared_request) do
+    environment_id =
+      case Map.fetch(prepared_request, :environment_id) do
+        {:ok, environment_id} ->
+          environment_id
+
+        :error ->
+          RequestEnvironment.resolve(
+            Map.get(exchange, :proxy_user_id),
+            Map.get(exchange, :reverse_site_id)
+          )
+      end
+
+    case environment_id do
+      nil ->
+        {db_record, Map.put(exchange, :environment_id, nil)}
+
+      environment_id ->
+        {Map.put(db_record, :environment_id, Ecto.UUID.dump!(environment_id)),
+         Map.put(exchange, :environment_id, environment_id)}
     end
   end
 

@@ -75,6 +75,12 @@ in a trigger's expanded row.
 A trigger starts switched off. Switching it on starts it on one of the
 proxy's instances within a few seconds.
 
+The counts, last runs and instance shown are those of the environment
+the header's environment picker names (**Live** when it names none), and **Run now** runs the trigger
+there. Under a trigger's name the tab says where it runs when that is
+more than one place ("Runs in Live, QA; shown: QA"), or that it does not
+run in the picked one.
+
 A trigger runs the pipeline the proxy serves: an enabled one and, where
 the tenant uses releases, the revision of its active release. The editor
 warns under **Pipeline** when the pipeline picked is not served, a
@@ -101,6 +107,27 @@ enabled cron trigger, its next run in your time zone; a name
 opens the trigger in the Workbench. **Schedule** and **Source** open a
 new trigger of that kind with the pipeline already picked. The list is
 shown for every saved pipeline.
+
+## Where a trigger runs [pro]
+
+A trigger runs in **Live**, the environment of requests that name none,
+and with the `environments` licence also in the
+[environments](variables-and-auth-profiles.md#environments) its editor's
+**Runs in** ticks; an environment on another installation is not
+offered, since its triggers run there. Each place runs it on its own: a trigger ticked for
+Live and QA runs twice as often as one ticked for Live alone, and each
+place has its own counts, last runs, failures in a row, notification and
+instance. A run in an environment calls the pipeline that environment
+runs (its release's, or what is saved), reads that environment's
+variables and settings, counts in its stores and is recorded in it; a
+source trigger's settings are filled in from that environment's
+variables, so a QA consumer can read a QA queue. The tenant's **Trigger runs in
+flight** counts a trigger's **Parallel runs** once for each place.
+
+Deleting an environment takes it off the triggers that ran in it. Without
+the licence triggers run in Live alone, not in Saved either, and those
+ticked only for environments do not run; the environments they list are kept and come
+back with it.
 
 ## Editing a trigger
 
@@ -157,6 +184,10 @@ shown for every saved pipeline.
   thousands of times a day. A consumer's own calls to its queue are a
   separate setting, **Record the source's calls**
   ([Seeing the source's calls](#seeing-the-sources-calls)).
+- **Runs in** (with the `environments` licence): **Live** and each of the
+  tenant's environments, ticked where the trigger runs
+  ([Where a trigger runs](#where-a-trigger-runs)). A new trigger runs in
+  Live alone.
 - **Wait after an empty run** (continuous), **backoff** and **notify
   after**: after a failed run the next waits longer each time, up to the
   backoff's cap, and after the set number of failures in a row the
@@ -467,7 +498,10 @@ rounds the wait down.
 ## Import, export and releases
 
 Triggers are exported with the pipelines and proxy users they name, by
-name, and they travel with a release's pipelines. A trigger that an
+name, and they travel with a release's pipelines. The environments a
+trigger runs in travel by name too: a new trigger arrives in the
+environments of the same names here, without those this tenant does not
+have, and an existing one keeps where it runs. A trigger that an
 import or a release creates always arrives switched off, so that two
 environments reading the same queue do not both start consuming. A
 trigger that already exists keeps whether it is on. One that exists under

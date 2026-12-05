@@ -918,6 +918,7 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
       current_scope={@current_scope}
       current_user={@current_user}
       user_tenants={@user_tenants}
+      environment_picker={assigns[:environment_picker]}
       default_tenant_id={@default_tenant_id}
       static_changed?={@static_changed?}
       current_uri={@current_uri}

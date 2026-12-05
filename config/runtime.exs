@@ -231,6 +231,14 @@ config :alternera,
 # cannot happen here.
 config :alternera, web_trusted_proxies: System.get_env("WEB_TRUSTED_PROXIES")
 
+# The name a release directory records as where it was written
+# (`ExportImport.ReleaseDirectory`, `source.installation`). Unset, the
+# machine's host name, which in a container is its id: set it where
+# releases travel between machines.
+if name = System.get_env("INSTALLATION_NAME") do
+  config :alternera, installation_name: name
+end
+
 # ALTERNERA_PRO=true makes this the licensable edition: the licence-key
 # form, the admin panel's License tab and the gated parts of the user guide
 # are shown, and a key entered in the web UI (first-run setup, the tenant
@@ -458,6 +466,9 @@ if config_env() != :test do
          {"* * * * *", Alternera.Workers.ScenarioScheduler},
          # Check for scheduled pipeline tests every minute (spec 067)
          {"* * * * *", Alternera.Workers.PipelineTestScheduler},
+         # Read the git branches of the environments that run here, on each
+         # tenant's poll interval, and import a new release as ready (step 5d)
+         {"* * * * *", Alternera.Pipelines.EnvironmentGitPoll},
          # Check certificate expiry every 4 hours
          {"0 */4 * * *", Alternera.Workers.CertificateExpiryChecker},
          # Warn before an API key expires (30/7-day thresholds). An expired key

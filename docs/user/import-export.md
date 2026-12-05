@@ -51,7 +51,8 @@ name.
    settings group is listed there by name with its reason.
 7. On a target with [release control](pipelines.md#releases) on, the
    imported pipelines are not live yet: put them in a release, try it
-   with a preview token, then activate it. To carry a tested set rather
+   by [making it live in an environment](pipelines.md#releases) first,
+   then activate it. To carry a tested set rather
    than what happens to be saved,
    [move a release](#moving-a-release-to-another-environment) instead.
 8. Recreate what does not travel: variables, auth profiles,
@@ -132,7 +133,8 @@ in one environment is what goes live in the next.
 
 1. On the source, under
    [**Releases**](app:/pipelines?pipelines_tab=releases), create a
-   release from the pipelines you want and press **Export**. The file
+   release from the pipelines you want and press **Export… → One YAML
+   file**. The file
    holds them at the revisions the release pinned, with their tests as
    they were when the release was made. It also holds the
    [schemas](plugin-validate.md#stored-schemas) and
@@ -185,9 +187,9 @@ in one environment is what goes live in the next.
    you can, or **Skip and import**.
 6. The release appears on the target as **Ready**, marked **imported**.
    If a variable it needs is still missing, the results say it is **not
-   ready to activate** and name what is missing. Pick it under **Preview
-   traffic gets**, make a **New token (30 days)**, and try it on real
-   traffic.
+   ready to activate** and name what is missing. To try it on real
+   traffic first, make it live in an environment with **Make live in…**
+   (see [Releases](pipelines.md#releases)).
 7. Press **Activate** when you are ready. It is refused while a variable
    the release needs is missing or of the other kind, and offers the
    same forms (see [Releases](pipelines.md#releases)). A pipeline of the
@@ -196,6 +198,35 @@ in one environment is what goes live in the next.
 If a pipeline in the file fails to import, the results say so and no
 release is created; the pipelines that did import stay saved and not
 live.
+
+### A release as a directory
+
+**Export… → Directory, as a ZIP** writes the same release as a folder:
+`release.yaml` with its name, version and note, one file per pipeline
+under `pipelines/`, and the schemas, API definitions and step files it
+carries in folders of their own. It holds no database ids, no export
+time and no values for the variables it needs (only their names: the
+values belong to each environment), and pipelines and proxy users go by
+name, so the same release
+always gives the same files and a change between two releases shows as
+a change to the files of the pipelines it touched. That makes it the
+form to keep in git.
+
+`release.yaml` also says where the release came from: the installation
+that wrote it and the release's version. An installation is named by
+the `INSTALLATION_NAME` setting, else by its host name; set it where
+releases move between machines. The imported release keeps that origin.
+
+Import the ZIP as it is, or the folder with the
+[command-line client](cli.md): `alternera releases export 1.4.0 --dir
+release/` writes it, replacing only the release's own files there (it
+refuses a folder that holds a `pipelines` folder but no `release.yaml`),
+and `alternera import release/` brings it in as a ready release, the same
+steps as for a single file. A file in one of the release's folders that
+is not a release file, such as `pipelines/orders.yml`, stops the import
+with its name, as does a `pipelines` folder beside the folder that holds
+`release.yaml` instead of in it. Other files, such as a README, and the
+files your system adds (`.DS_Store`, `__MACOSX`) are ignored.
 
 ## Exporting
 
@@ -349,11 +380,24 @@ while they run. A disabled pipeline needs nothing and adds nothing.
 The **Export all** ZIP also carries the tenant's environments,
 variables, reverse sites and proxy users, each naming what it refers to
 by name, never by id. A variable names its environment; a reverse site
-its hostnames, server certificate, usage plans and trusted issuers; a
-proxy user its usage plan and reverse sites. A **secret variable
+its hostnames, server certificate, usage plans, trusted issuers and
+environment; a proxy user its usage plan, reverse sites and environment. A **secret variable
 travels without its value**, and a **proxy user without its
 credentials**: no username, password, API key or client certificate.
-Which environment is active is the target's choice and does not travel.
+An environment carries its place in the source tenant's order: the
+import creates new environments in that order, after the target's own,
+and an environment the target already has keeps its place. It carries
+its [settings](variables-and-auth-profiles.md#environments) and what it
+**Runs** (`source`) too, and its
+[**Git branch**](variables-and-auth-profiles.md#git-repository), and an
+update replaces the target environment's with them. Which release is
+live in it, where it runs and whether a release arriving on its branch
+goes live stay the target's. The built-in
+[Saved](variables-and-auth-profiles.md#saved-and-live) environment
+travels marked as built-in and meets the target's own Saved whatever
+either is called: an update gives the target's the name it has in the
+file, and it keeps its first place. Another environment that would take
+the name of the target's Saved is refused; rename one of them first.
 
 It also carries the records of every [resource](resources.md) the
 build hosts, one JSON file per resource, `resources/finance.currency.json`
@@ -760,7 +804,7 @@ file names with `stored` (the tenant has it) and `supplied`. A variable
 the tenant has keeps its stored value when none is sent, and one sent
 equal to the stored value is **Unchanged**; a new one without a value is a warning in the preview and a failure in the
 results. A reverse site or proxy user naming a certificate, usage plan,
-issuer or site the tenant lacks is written without it, and the preview
+issuer, site or environment the tenant lacks is written without it, and the preview
 says so. A proxy user created by an import gets a new username and,
 for password sign-in, a new password; read them on the
 [**Proxy users**](app:/tenants/{tenant}?tenants_tab=proxy) page.

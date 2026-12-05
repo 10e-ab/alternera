@@ -47,7 +47,7 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTabLapsedPinsTest do
       pinned =
         tenant
         |> create_proxy_user()
-        |> pin!(tenant, %{mock_version: 3, compiled_pipelines_version: 0})
+        |> pin!(tenant, %{mock_version: 3, spy_version: 0})
 
       plain = create_proxy_user(tenant)
       put_features(%{compiled_proxy_users: false})
@@ -70,11 +70,9 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTabLapsedPinsTest do
 
       assert has_element?(
                view,
-               "#proxy-user-lapsed-pin-pipeline-#{pinned.id} option[value='0'][selected][disabled]",
+               "#proxy-user-lapsed-pin-spy-#{pinned.id} option[value='0'][selected][disabled]",
                "Interpreted (pinned)"
              )
-
-      refute has_element?(view, "#proxy-user-lapsed-pin-spy-#{pinned.id}")
 
       # The pinned option is disabled, so the form must be told the new value.
       view |> form(mock, %{"version" => ""}) |> render_change()
@@ -85,14 +83,14 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTabLapsedPinsTest do
 
       reloaded = reload(pinned, tenant)
       assert reloaded.mock_version == nil
-      assert reloaded.compiled_pipelines_version == 0
+      assert reloaded.spy_version == 0
 
-      # The pipeline pin is still held, so the row and the notice stay.
-      assert has_element?(view, "#proxy-user-lapsed-pin-pipeline-#{pinned.id}")
+      # The spy pin is still held, so the row and the notice stay.
+      assert has_element?(view, "#proxy-user-lapsed-pin-spy-#{pinned.id}")
       assert has_element?(view, "#proxy-users-lapsed-pins-notice")
 
       view
-      |> form("#proxy-user-lapsed-pin-pipeline-#{pinned.id}", %{"version" => ""})
+      |> form("#proxy-user-lapsed-pin-spy-#{pinned.id}", %{"version" => ""})
       |> render_change()
 
       assert_eventually(fn ->
@@ -100,7 +98,7 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTabLapsedPinsTest do
         refute has_element?(view, "#proxy-users-lapsed-pins-notice")
       end)
 
-      assert reload(pinned, tenant).compiled_pipelines_version == nil
+      assert reload(pinned, tenant).spy_version == nil
     end
 
     test "rows without pins show no selector and no notice", %{conn: conn, tenant: tenant} do

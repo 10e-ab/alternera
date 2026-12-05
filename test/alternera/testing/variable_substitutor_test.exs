@@ -54,6 +54,66 @@ defmodule Alternera.Testing.VariableSubstitutorTest do
       assert result["ENV_URL"] == "https://prod.com"
     end
 
+    test "without the environments feature an environment's variables are not read", %{
+      tenant_id: tenant_id
+    } do
+      {:ok, env} =
+        Alternera.Testing.Environment
+        |> Ash.Changeset.for_create(:create, %{name: "Production"}, tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
+
+      for {key, value, env_id} <- [
+            {"URL", "https://global.com", nil},
+            {"URL", "https://prod.com", env.id}
+          ] do
+        Alternera.Testing.Variable
+        |> Ash.Changeset.for_create(
+          :create,
+          %{key: key, value: value, is_global: is_nil(env_id), environment_id: env_id},
+          tenant: tenant_id
+        )
+        |> Ash.create!(tenant: tenant_id, authorize?: false)
+      end
+
+      assert VariableSubstitutor.load_variables(tenant_id, env.id)["URL"] == "https://prod.com"
+
+      Alternera.Licensing.put_test_override(:features, %{environments: false})
+
+      assert VariableSubstitutor.load_variables(tenant_id, env.id)["URL"] == "https://global.com"
+
+      assert {:ok, {%{"URL" => "https://global.com"}, []}} =
+               VariableSubstitutor.fetch_variables_with_secrets(tenant_id, env.id)
+    end
+
+    test "without the environments feature an environment variable is not written", %{
+      tenant_id: tenant_id
+    } do
+      {:ok, env} =
+        Alternera.Testing.Environment
+        |> Ash.Changeset.for_create(:create, %{name: "Production"}, tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
+
+      Alternera.Licensing.put_test_override(:features, %{environments: false})
+
+      assert {:error, %Ash.Error.Invalid{}} =
+               Alternera.Testing.Variable
+               |> Ash.Changeset.for_create(
+                 :create,
+                 %{key: "URL", value: "x", environment_id: env.id},
+                 tenant: tenant_id
+               )
+               |> Ash.create(tenant: tenant_id, authorize?: false)
+
+      assert {:ok, _global} =
+               Alternera.Testing.Variable
+               |> Ash.Changeset.for_create(
+                 :create,
+                 %{key: "URL", value: "x", is_global: true},
+                 tenant: tenant_id
+               )
+               |> Ash.create(tenant: tenant_id, authorize?: false)
+    end
+
     test "environment variables override global variables", %{tenant_id: tenant_id} do
       {:ok, env} =
         Alternera.Testing.Environment

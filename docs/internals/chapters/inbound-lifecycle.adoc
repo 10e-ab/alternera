@@ -412,8 +412,8 @@ outside them, answered as any failed authentication (an unreadable list is
 `{:error, :authentication_unavailable}`, answered 407 and not counted), and the
 certificate leg (`SecureIngress.resolve_identity/3`) refuses the handshake
 with that reason. The authentication result carries the tenant,
-the display name, and the pinned pipeline, mock and spy versions the request
-will be evaluated against.
+the display name, and the pinned mock and spy versions the request
+will be matched against.
 
 ==== From authenticated to dispatched
 
@@ -466,7 +466,7 @@ instruction to fall back to HTTP/1.1. Otherwise
 `Http2Handler.dispatch_streaming_or_handle/3` takes over with that tenant
 and with the identity the address resolved as the connection's
 `auth_info`, the map an HTTP/1.1 connection from the same address carries,
-so the codec applies that proxy user's pinned pipeline and test versions, its
+so the codec applies that proxy user's pinned mock and spy versions, its
 recording opt-out and its opt-in to the test-control headers.
 
 When the address resolves no one, the handler passes

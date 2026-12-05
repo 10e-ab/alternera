@@ -3,8 +3,8 @@ defmodule Alternera.Pipelines.ApiDefinitions.ApiVersions do
   Which version of each API definition a step that names one, and no
   version of its own, reads. Three words, used the same way everywhere:
 
-    * **Draft**: the definition as stored. Preview traffic and pipeline
-      tests read it, so a version being built can be tried before it is
+    * **Draft**: the definition as stored. Traffic in an environment that
+      follows saves and pipeline tests read it, so a version being built can be tried before it is
       released.
     * **Active**: one exact release of the definition, chosen on it
       (`ApiDefinition.active_version`, "Make active"). The next pipeline
@@ -24,9 +24,10 @@ defmodule Alternera.Pipelines.ApiDefinitions.ApiVersions do
   happens only to a release made live at once (turning release control on,
   a rollback).
 
-  A preview aimed at a ready release (`Releases.preview_set/1`) reads
-  the versions that release recorded, so what is tried is what Activate
-  serves.
+  Traffic in a named environment that serves releases reads the versions
+  recorded when its release was made live there
+  (`PipelineReleaseActivation.api_versions`), so what is tried there is
+  what Activate serves.
   """
 
   require Ash.Query

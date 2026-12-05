@@ -12,18 +12,9 @@ defmodule Alternera.DataRedactor.Scope do
   handed to everything that stores a copy of it, so every copy is
   redacted alike. A caller that passes a tenant id to `DataRedactor`
   instead gets the tenant-only scope (`build/2` with no directives).
-
-  A tenant under release control has its preview token redacted whatever
-  its lists say: the token is a secret that opens unreleased pipelines, and
-  the recorded head and URL are the client's, from before it is stripped
-  (`Pipelines.Releases`).
   """
 
   alias Alternera.DataRedactor
-  alias Alternera.SettingsCache
-
-  @release_token_header "alternera-release-preview"
-  @release_token_query_param "alternera_release_preview"
 
   @enforce_keys [:tenant_id]
   defstruct tenant_id: nil, headers: [], query_params: [], request_body: [], response_body: []
@@ -35,14 +26,6 @@ defmodule Alternera.DataRedactor.Scope do
           request_body: [String.t()],
           response_body: [String.t()]
         }
-
-  @doc "The header a release preview token comes in."
-  @spec release_token_header() :: String.t()
-  def release_token_header, do: @release_token_header
-
-  @doc "The query parameter a release preview token comes in."
-  @spec release_token_query_param() :: String.t()
-  def release_token_query_param, do: @release_token_query_param
 
   @doc """
   The scope of `tenant_id` with `directives` (an exchange's merged
@@ -60,13 +43,13 @@ defmodule Alternera.DataRedactor.Scope do
 
     body_patterns = list(tenant, :redact_body_patterns)
 
-    add_release_token(tenant_id, %__MODULE__{
+    %__MODULE__{
       tenant_id: tenant_id,
       headers: add(list(tenant, :redact_headers), directives, :redact_headers),
       query_params: add(list(tenant, :redact_query_params), directives, :redact_query_params),
       request_body: add(body_patterns, directives, :redact_request_body),
       response_body: add(body_patterns, directives, :redact_response_body)
-    })
+    }
   end
 
   @doc "Whether the scope redacts nothing at all."
@@ -88,20 +71,6 @@ defmodule Alternera.DataRedactor.Scope do
 
   def body_patterns(%__MODULE__{} = scope, :both),
     do: Enum.uniq(scope.request_body ++ scope.response_body)
-
-  defp add_release_token(tenant_id, scope) when is_binary(tenant_id) do
-    if SettingsCache.get_setting(tenant_id, :release_control, false) == true do
-      %{
-        scope
-        | headers: Enum.uniq([@release_token_header | scope.headers]),
-          query_params: Enum.uniq([@release_token_query_param | scope.query_params])
-      }
-    else
-      scope
-    end
-  end
-
-  defp add_release_token(_tenant_id, scope), do: scope
 
   defp list(settings, key), do: Map.get(settings, key) || []
 

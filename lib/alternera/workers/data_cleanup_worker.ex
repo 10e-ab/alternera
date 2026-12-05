@@ -11,7 +11,9 @@ defmodule Alternera.Workers.DataCleanupWorker do
   pipeline/mock/spy module versions (`Alternera.CompiledVersionPruner`,
   bounded by the tenant's `compiled_versions_to_keep`) and the versions of
   deleted pipelines, mocks and spies that the tenant's retention has
-  expired (`Alternera.DeletedVersionPruner`), then the uploaded step
+  expired (`Alternera.DeletedVersionPruner`), the environment compiles
+  left undone (`Pipelines.EnvironmentCompiles.recover/1`), the release writes
+  to git whose job was lost (`Pipelines.EnvironmentGit.recover/1`), then the uploaded step
   files nothing refers to any more (`Alternera.PluginFileCleanup`).
 
   ## Manual runs
@@ -53,6 +55,8 @@ defmodule Alternera.Workers.DataCleanupWorker do
   alias Alternera.Monitoring.CleanupStats
   alias Alternera.Partition.Period
   alias Alternera.Partition.UUIDv7
+  alias Alternera.Pipelines.EnvironmentCompiles
+  alias Alternera.Pipelines.EnvironmentGit
   alias Alternera.PluginFileCleanup
   alias Alternera.Settings.Defaults
   alias Alternera.Telemetry.PipelineMetricSnapshot
@@ -367,6 +371,8 @@ defmodule Alternera.Workers.DataCleanupWorker do
     with {:ok, stats} <- cleanup_old_notifications(tenant, stats),
          {:ok, stats} <- prune_pipeline_metric_snapshots(tenant, stats),
          {:ok, stats} <- prune_compiled_versions(tenant, stats),
+         {:ok, stats} <- recover_environment_compiles(tenant, stats),
+         {:ok, stats} <- recover_git_writes(tenant, stats),
          {:ok, stats} <- prune_deleted_versions(tenant, stats) do
       remove_unreferenced_files(tenant, stats)
     end
@@ -492,6 +498,30 @@ defmodule Alternera.Workers.DataCleanupWorker do
       CompiledVersionPruner.prune_tenant(tenant)
 
     {:ok, Map.put(stats, :compiled_versions_deleted, pipelines + mocks + spies)}
+  end
+
+  # After the prune: an environment whose version it deleted (a race with
+  # a compile taking it) is built again in the same run, with every other
+  # environment compile left undone (`Pipelines.EnvironmentCompiles`). A
+  # failure is logged there and leaves the rest of the run's work standing.
+  defp recover_environment_compiles(tenant, stats) do
+    if EnvironmentCompiles.background?() do
+      case EnvironmentCompiles.recover(tenant.id) do
+        {:ok, count} -> {:ok, Map.put(stats, :environment_compiles_recovered, count)}
+        {:error, _logged} -> {:ok, stats}
+      end
+    else
+      {:ok, stats}
+    end
+  end
+
+  # A release write to an environment's git branch whose job was lost
+  # (`Pipelines.EnvironmentGit.recover/1`). A failure is logged there.
+  defp recover_git_writes(tenant, stats) do
+    case EnvironmentGit.recover(tenant.id) do
+      {:ok, count} -> {:ok, Map.put(stats, :git_writes_recovered, count)}
+      {:error, _logged} -> {:ok, stats}
+    end
   end
 
   # The versions of deleted pipelines, mocks and spies, once every recording

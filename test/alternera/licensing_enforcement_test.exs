@@ -26,6 +26,7 @@ defmodule Alternera.LicensingEnforcementTest do
   alias Alternera.Pipelines.CompilationSupervisor
   alias Alternera.Settings.Defaults
   alias Alternera.TestHelpers
+  alias Alternera.Testing.Environment
   alias Alternera.Testing.TestUpdateCandidate
   alias Alternera.Workers.TestStalenessChecker
 
@@ -429,11 +430,11 @@ defmodule Alternera.LicensingEnforcementTest do
     test "MCP update_proxy_user sets a pin when licensed", %{tenant: tenant} do
       proxy_user = TestHelpers.create_proxy_user(tenant)
 
-      assert {:ok, %{compiled_pipelines_version: 5}} =
+      assert {:ok, %{mock_version: 5}} =
                run_mcp(
                  AdminTools,
                  :update_proxy_user,
-                 %{proxy_user_id: proxy_user.id, compiled_pipelines_version: 5},
+                 %{proxy_user_id: proxy_user.id, mock_version: 5},
                  tenant,
                  :tenant_admin
                )
@@ -808,6 +809,60 @@ defmodule Alternera.LicensingEnforcementTest do
         {:ok, reloaded} = Ash.get(Alternera.Accounts.Tenant, tenant.id, authorize?: false)
         assert reloaded.http_exchanges_retention == 6
         refute reloaded.websocket_sessions_retention == 9
+      end)
+    end
+  end
+
+  describe "environments (destroy exemption)" do
+    test "creating an environment is still blocked when disabled (positive control)", %{
+      tenant: tenant
+    } do
+      admin = TestHelpers.create_user()
+      TestHelpers.create_membership(admin, tenant, "tenant_admin")
+
+      with_feature_disabled(:environments, fn ->
+        assert {:error, %Ash.Error.Forbidden{}} =
+                 Environment
+                 |> Ash.Changeset.for_create(:create, %{name: "Still blocked"},
+                   actor: admin,
+                   tenant: tenant.id
+                 )
+                 |> Ash.create(actor: admin, tenant: tenant.id)
+      end)
+    end
+
+    test "destroying an environment stays allowed for test_admin when disabled", %{
+      tenant: tenant
+    } do
+      user = TestHelpers.create_user()
+      TestHelpers.create_membership(user, tenant, "test_admin")
+
+      {:ok, env} =
+        Environment
+        |> Ash.Changeset.for_create(:create, %{name: "To drop"}, tenant: tenant.id)
+        |> Ash.create(authorize?: false, tenant: tenant.id)
+
+      with_feature_disabled(:environments, fn ->
+        assert :ok = Ash.destroy(env, action: :destroy, actor: user, tenant: tenant.id)
+      end)
+    end
+
+    test "destroying an environment is still refused for a log_viewer when disabled", %{
+      tenant: tenant
+    } do
+      viewer = TestHelpers.create_user()
+      TestHelpers.create_membership(viewer, tenant, "log_viewer")
+
+      {:ok, env} =
+        Environment
+        |> Ash.Changeset.for_create(:create, %{name: "Stays"}, tenant: tenant.id)
+        |> Ash.create(authorize?: false, tenant: tenant.id)
+
+      with_feature_disabled(:environments, fn ->
+        assert {:error, %Ash.Error.Forbidden{}} =
+                 env
+                 |> Ash.Changeset.for_destroy(:destroy, %{}, actor: viewer, tenant: tenant.id)
+                 |> Ash.destroy(actor: viewer, tenant: tenant.id)
       end)
     end
   end
