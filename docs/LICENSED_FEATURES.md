@@ -1,5 +1,13 @@
 # Licensed Features
 
+> **Note.** There is no licensed tier on offer yet, and the features in this
+> file may move to the free tier later, as many already have. Until a feature
+> has moved, it is not free to use: it needs a license key, and enabling it
+> without one is a breach of the license. The license gate
+> also serves as an incubator: a new feature can sit behind it until it is
+> ready to be released, so some entries below are features that have not been
+> released yet rather than features held back for a paid tier.
+
 This document catalogs every feature gated behind the license/"PRO" system, what
 each gate actually blocks, and how the installation behaves on the free tier.
 

@@ -35,8 +35,8 @@ defmodule AlterneraWeb.Components.LicenseCard do
   alias Alternera.Licensing.License
 
   @apply_note "A saved key applies immediately here and within a minute on other instances " <>
-                "sharing this database. The reverse proxy and metrics collection start at " <>
-                "boot, so enabling those needs one restart."
+                "sharing this database. Metrics collection, resource packages and the secure " <>
+                "relay start at boot, so enabling those needs one restart."
 
   @doc "The wording every card shows about when a saved key takes effect."
   @spec apply_note() :: String.t()

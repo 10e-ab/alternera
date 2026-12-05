@@ -40,6 +40,33 @@ and checked for staleness when the upstream they were captured from drifts.
 an AI agent or a script can search exchanges, fetch bodies, create tests and run
 suites.
 
+## It is also an API gateway
+
+The reverse proxy publishes your own APIs, so the same node can stand in
+front of them as a gateway, and everything above still applies to what
+passes through it:
+
+- **Callers sign in** at a site with an API key, a JWT or an introspected
+  token from an identity provider the site trusts, a token from the
+  tenant's own token endpoint, a client certificate, or a reserved client
+  address. A site can require sign-in, make it optional, or leave it open.
+- **Usage plans** give each caller a rate, a burst and a daily or monthly
+  quota, answer `429` to one over it, and count each caller's usage.
+- **Pipeline steps** control the traffic itself: a circuit breaker for an
+  upstream that keeps failing, a response cache, a throttle that makes
+  exchanges take turns, and checks of who the caller is.
+- **API definitions** keep an OpenAPI document of each API, with
+  versioned releases and an active version. Requests and responses can be
+  validated against it, **drift** shows where the definition and the
+  pipelines disagree, and a definition can be generated from a pipeline.
+- **Docs** for each definition are served as a browsable page with
+  examples, saved by hand or taken from recorded traffic, and the
+  definition itself as an OpenAPI document.
+
+There is no developer portal where callers sign up for their own keys,
+and no billing: keys and plans are given out by the tenant's
+administrators.
+
 ## How it works
 
 One node opens three kinds of front door, all sharing one database:
@@ -47,7 +74,7 @@ One node opens three kinds of front door, all sharing one database:
 | Port | Surface | Accepts |
 |---|---|---|
 | `8888` | Forward proxy | Plain HTTP/1.1 proxy requests, HTTP/2 cleartext (prior knowledge or `Upgrade: h2c`), `CONNECT` tunnels, and TLS. TLS here is the *secure ingress*: terminated with the proxy's own certificate, optionally authenticating the client by certificate. |
-| `8443` / `8080` | Reverse proxy | HTTPS and HTTP for hostnames registered as reverse sites. Off by default, and licensed. |
+| `8443` / `8080` | Reverse proxy | HTTPS and HTTP for hostnames registered as reverse sites. Off by default. |
 | `4000` | Web application | LiveView UI, JSON:API under `/api`, MCP under `/mcp`, health probes. |
 
 A request on the forward door passes through admission control, protocol
@@ -109,8 +136,7 @@ and seeds on every start.
 
    On the first visit the app asks you to set the administrator password —
    the seeds deliberately create no usable password. Complete this before
-   exposing the instance to a network. Afterwards, sign in with `admin`
-   (or `admin@example.com` on a licensed installation).
+   exposing the instance to a network. Afterwards, sign in with `admin`.
 
    Lost it? Run `mix alternera.reset_admin_password` on the server.
 
@@ -164,38 +190,6 @@ HTTP/1.1 pool checkout, 30s HTTP/2 call.
 
 Several subsystems are dark until switched on: `PROBES_ENABLED`,
 `SCENARIOS_ENABLED` and `OBSERVATORY_ENABLED` all default to false.
-
-## Free mode and licensed features
-
-An installation without a commercial (PRO) license runs in **Free mode**: a
-single user and no license key needed. The proxy engine itself is not gated —
-recording, pipelines, mocks, spies, tests, search, the monitor, HTTPS interception
-and the streaming forwarding path all work.
-
-A license is one signed key string, entered in the web UI: on the first-run
-setup page, or later on the tenant page's Configuration tab (and, on a
-licensed installation, the admin panel's License tab). The key is verified in
-the browser before it is saved, stored in the database, and applies at once
-on the instance that saved it and within a minute on any other instance
-sharing that database. There is no environment variable for the key itself.
-`ALTERNERA_PRO=true` makes the installation licensable — it shows the key
-form and the License tab, and the user guide describes the gated features —
-but licenses nothing on its own; without it the installation is the Free
-edition, which holds no key and hides those surfaces. Expiry comes with a 30-day warning, then a 14-day grace period before
-licensed features switch off, and a key that stops verifying is reported as a
-notification rather than breaking anything. No network access is involved:
-the key is checked locally against the project's public key, and nothing
-phones home. Two licensed subsystems, the reverse proxy and metrics
-collection, start at boot, so switching those on needs one restart after the
-key is saved; the page says so.
-
-Some surfaces are licensed. Notably, metrics collection, variables and
-environments, the reverse proxy, host-bound authorization profiles, the
-Configuration plugin and multi-user operation are unavailable in Free mode;
-pipelines, mocks and spies run interpreted rather than compiled. The full table of what each gate blocks —
-and what Free mode still gives you in each case — is in
-[docs/LICENSED_FEATURES.md](docs/LICENSED_FEATURES.md), and Free mode itself is
-described in [docs/FREE_MODE.md](docs/FREE_MODE.md).
 
 ## Testing
 
@@ -272,6 +266,14 @@ The full text is short and is the only authoritative statement of the terms.
 Commercial licenses that lift these limitations, and the license keys that
 unlock the gated features, are available from 10e. The Alternera name is a
 trademark of 10:e AB and is not covered by the license.
+
+**Feature gates.** Some features in the code sit behind a license gate and
+cannot be used without a license key. There is no licensed tier on offer yet.
+The gates hold features that are still in development until they are ready for
+release, and gated features may move to the free tier, as many already have.
+Everything this README describes is free to use.
+[docs/LICENSED_FEATURES.md](docs/LICENSED_FEATURES.md) lists the gated
+features.
 
 ### Packages under Apache 2.0
 
