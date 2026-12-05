@@ -7,7 +7,9 @@ defmodule Alternera.Proxy.Streaming.H2StreamedBodyFailureRecordingTest do
   that blames the side at fault. A step that failed on its own account (a
   Script's `each` that raised) is the pipeline's, `proxy_error` /
   `pipeline_failed`; bytes it could not read (`malformed_body`) are the
-  sender's, as before.
+  sender's, as before. A request body the step cannot read is answered
+  400 while no response head went out; every other failure resets the
+  stream.
 
   async: false — the rows are written by the application's recorder buffer,
   which reaches the test's sandbox only in shared mode.
@@ -191,9 +193,14 @@ defmodule Alternera.Proxy.Streaming.H2StreamedBodyFailureRecordingTest do
                await_termination(ctx.tenant.id)
     end
 
-    test "an array that breaks off: the step failed, the client blamed", ctx do
+    test "an array that breaks off: answered 400, the step failed, the client blamed", ctx do
       create_pipeline(ctx.tenant, map("request"))
-      assert reset?(post(ctx, ~s([{"Id":1},{"Id" 2}])), 1)
+
+      # No response head went out yet: the client is answered 400, as the
+      # H1 door answers it, not reset.
+      {_conn, status, body, _headers} = read_response(post(ctx, ~s([{"Id":1},{"Id" 2}])), 1)
+      assert status == "400"
+      assert body =~ "a pipeline step could not read the request body"
 
       {outcome, summary, success} = await_body_outcome(ctx.tenant.id, :request)
       refute success

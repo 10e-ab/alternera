@@ -9689,8 +9689,15 @@ What the client sees:
   400 for the client's bytes (`request_failure_status/1`), or the
   pipeline error answer for the pipeline's failure
   (`request_failure_answer/3`, <<local-answers>>).
-* H2, either side: `stream_failed/5` resets the stream (`RST_STREAM`
-  `INTERNAL_ERROR`) and releases it with the termination.
+* H2 request: `stream_failed/5` cancels the upstream stream
+  (`abort_upstream_side/3`). For the client's bytes
+  (`{:stream_filter_failed, error}`) with no response head sent yet, the
+  client gets 400 (`answer_before_head/5`, followed by `RST_STREAM`
+  `NO_ERROR` while the client is still uploading). Otherwise the stream
+  is reset as on the response side.
+* H2 response, and an H2 request failure that is not answered 400:
+  `stream_failed/5` resets the stream (`RST_STREAM` `INTERNAL_ERROR`) and
+  releases it with the termination.
 
 A filter decides what it can before it sends anything: Map sends nothing
 until it has seen the array's opening bracket, so a body that is not an

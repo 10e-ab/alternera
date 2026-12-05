@@ -3073,26 +3073,61 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # A streaming step could not go on with the body: the failed step and
   # its error go on the executions, and the termination names who is to
   # blame (`BodyRewrite.record_stream_failure/4`); the runner logged the
-  # step's failure as an error. What went out cannot be taken back, so the
-  # stream is reset on both sides and recorded with that termination
-  # (`Termination.classify/1`).
+  # step's failure as an error.
+  #
+  # On the request side the upstream is still reading the body, so its
+  # stream is cancelled (`abort_upstream_side/3`: `release_stream/3` never
+  # touches it). A request body the step cannot read (`{:stream_filter_failed,
+  # _}`, the client's fault) is answered 400 while no response head has
+  # reached the client, as the H1 door answers it (`H1PoolForwarder`'s
+  # `request_failure_status/1`). Otherwise the stream is reset and recorded
+  # with that termination (`Termination.classify/1`): what went out cannot
+  # be taken back.
   defp stream_failed(state, sid, side, plan, failure) do
     meta = stream_metadata(state, sid)
     {meta, termination} = BodyRewrite.record_stream_failure(meta, side, plan, failure)
-
-    Logger.warning(
-      "[H2HolderCodec] sid=#{sid}: a streaming step could not go on with the #{side} body: " <>
-        "#{failure.error.type}: #{failure.error.message}; stream reset"
-    )
 
     # The runner aborted the failed side's filters where they failed; the
     # release aborts any others still running (`abort_stream_filters/2`).
     filters_key = if side == :request, do: :request_filters, else: :response_filters
 
-    state
-    |> update_stream_entry(sid, &(&1 |> Map.put(:metadata, meta) |> Map.delete(filters_key)))
-    |> send_inbound_rst(sid, @h2_internal_error)
-    |> release_stream(sid, termination: termination)
+    state =
+      update_stream_entry(
+        state,
+        sid,
+        &(&1 |> Map.put(:metadata, meta) |> Map.delete(filters_key))
+      )
+
+    state = if side == :request, do: abort_upstream_side(state, sid, @h2_cancel), else: state
+
+    if match?({:stream_filter_failed, _}, termination) and not stream_head_sent?(state, sid) do
+      Logger.warning(
+        "[H2HolderCodec] sid=#{sid}: a streaming step could not go on with the request body: " <>
+          "#{failure.error.type}: #{failure.error.message}; answered 400"
+      )
+
+      body =
+        "Bad request - a pipeline step could not read the request body " <>
+          "(#{failure.error.message})\r\n"
+
+      answer_before_head(state, sid, 400, body, termination)
+    else
+      Logger.warning(
+        "[H2HolderCodec] sid=#{sid}: a streaming step could not go on with the #{side} body: " <>
+          "#{failure.error.type}: #{failure.error.message}; stream reset"
+      )
+
+      state
+      |> send_inbound_rst(sid, @h2_internal_error)
+      |> release_stream(sid, termination: termination)
+    end
+  end
+
+  defp stream_head_sent?(state, sid) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, entry} -> Map.get(entry, :head_sent?, false)
+      :error -> true
+    end
   end
 
   # Streamed body filters still on a stream that ends: they never got to
