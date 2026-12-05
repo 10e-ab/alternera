@@ -273,3 +273,14 @@ end
 if Process.whereis(Alternera.SearchRepo) do
   Ecto.Adapters.SQL.Sandbox.mode(Alternera.SearchRepo, :manual)
 end
+
+Alternera.Test.MemoHashProvider.start()
+
+# Start from an empty body store (config/test.exs gives each test BEAM its
+# own). Only a folder named as the test config names it is emptied, never one
+# BODY_STORAGE_DIR points somewhere else.
+body_root = Alternera.BodyStorage.storage_root()
+
+if String.starts_with?(Path.basename(body_root), "test_body_storage") do
+  File.rm_rf!(body_root)
+end

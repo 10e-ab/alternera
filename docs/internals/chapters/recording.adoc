@@ -555,7 +555,10 @@ tree, `{storage_dir}/tenants/{tenant_id}/[ws/]{YYYY}/{MM}/{DD}/`, and the
 row references the path. Retention also sweeps a second layout, the
 period tree, which nothing writes, so files an installation has there are
 reclaimed. The storage root is `BODY_STORAGE_DIR`, or
-`priv/body_storage` under the working directory when unset.
+`priv/body_storage` under the working directory when unset. The test
+suite gives each test BEAM `tmp/test_body_storage<MIX_TEST_PARTITION>`
+instead (`config/test.exs`), which `test/test_helper.exs` empties when
+the run starts.
 
 The threshold itself is read from `:persistent_term`, cached there by
 `HttpProxyServer.init/1` so the hot path pays nothing for it, falling back

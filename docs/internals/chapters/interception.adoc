@@ -1073,7 +1073,11 @@ processes.
 `all/0` returns
 the shipped list, followed by the experimental one when the key is set,
 in display order, and is what the Add Step picker offers; `fetch/1`
-finds a plugin of `all/0` by id. No plugin carries a licence gate: what
+finds a plugin of `all/0` by id, through an index of the shipped and
+experimental ids kept in `:persistent_term` (keyed by the registry's
+module checksum, so a recompile builds it again) and then the configured
+plugins in order, since a step's preparation and the editor fetch a
+plugin per step. No plugin carries a licence gate: what
 a licence withholds, the host refuses when a plugin asks for it (a
 Resource lookup's read, <<resource-packages>>). The two read
 the key on every call, one `Application.get_env/3`, so it needs no

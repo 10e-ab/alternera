@@ -111,7 +111,14 @@ defmodule Alternera.Accounts.User do
     strategies do
       password :password do
         identity_field :email
-        hash_provider AshAuthentication.BcryptProvider
+        # The test suite hashes each distinct password once
+        # (`Alternera.Test.MemoHashProvider`); bcrypt everywhere else.
+        hash_provider Application.compile_env(
+                        :alternera,
+                        :user_hash_provider,
+                        AshAuthentication.BcryptProvider
+                      )
+
         registration_enabled? false
         # Hand the one-time sign-in token to the token exchange in a POST body.
         # The default GET puts it in the URL, where browser history and request

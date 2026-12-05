@@ -348,10 +348,9 @@ defmodule Alternera.Assistant.Availability do
     defp caller_override([]), do: nil
 
     defp caller_override([pid | rest]) do
-      with {:dictionary, dict} <- Process.info(pid, :dictionary),
-           {@pdict_key, value} <- List.keyfind(dict, @pdict_key, 0) do
-        {:ok, value}
-      else
+      # The one key, not the whole dictionary (`ScopedEnv.caller_override/2`).
+      case Process.info(pid, {:dictionary, @pdict_key}) do
+        {_, value} when value != :undefined -> {:ok, value}
         _ -> caller_override(rest)
       end
     end

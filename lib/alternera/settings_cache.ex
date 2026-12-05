@@ -140,10 +140,9 @@ defmodule Alternera.SettingsCache do
     end
 
     defp caller_entry(pid, key) do
-      with {:dictionary, dict} <- Process.info(pid, :dictionary),
-           {^key, value} <- List.keyfind(dict, key, 0) do
-        value
-      else
+      # The one key, not the whole dictionary (`ScopedEnv.caller_override/2`).
+      case Process.info(pid, {:dictionary, key}) do
+        {_, value} when value != :undefined -> value
         _ -> nil
       end
     end

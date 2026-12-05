@@ -151,6 +151,16 @@ config :alternera, :sign_in_throttle, enabled: false
 config :alternera, Alternera.Email.OAuthToken, backoff_ms: [10, 20]
 
 config :bcrypt_elixir, log_rounds: 1
+# Hash each distinct user password once per BEAM (test/support/memo_hash_provider.ex).
+config :alternera, :user_hash_provider, Alternera.Test.MemoHashProvider
+
+# Each test BEAM keeps its body files in a folder of its own, which
+# test/test_helper.exs empties when the run starts. In priv/body_storage,
+# shared with the dev server and never emptied, they had grown to 2,700
+# tenant folders, and a scan of every tenant's spool grew with them.
+config :alternera, :storage_paths,
+  body_storage_dir: "tmp/test_body_storage#{System.get_env("MIX_TEST_PARTITION")}"
+
 config :ash, policies: [show_policy_breakdowns?: true], disable_async?: true
 
 # Disable proxy server in test environment

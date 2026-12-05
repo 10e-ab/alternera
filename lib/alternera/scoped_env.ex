@@ -14,7 +14,10 @@ defmodule Alternera.ScopedEnv do
 
   Compile-time gated by `config :alternera, :scoped_env_test_overrides,
   true` (config/test.exs). Everywhere else `get/2` compiles to a plain
-  `Application.get_env/3` and `put_test_override/2` raises.
+  `Application.get_env/3` and `put_test_override/2` raises. An override
+  cannot be `:undefined`: a caller is asked for the one key
+  (`Process.info(pid, {:dictionary, key})`), which reads `:undefined` when
+  the key is absent.
 
   `Licensing.put_test_override/2` is the same mechanism for `:features` and
   `:pro`, which `Licensing` reads itself.
@@ -71,16 +74,10 @@ defmodule Alternera.ScopedEnv do
     @doc "`pid`'s `$callers` chain, `pid` first; `[]` if it has exited."
     @spec callers_of(pid()) :: [pid()]
     def callers_of(pid) when is_pid(pid) do
-      case Process.info(pid, :dictionary) do
-        # The dictionary has non-atom keys too, so not `Keyword.get/3`.
-        {:dictionary, dict} ->
-          case List.keyfind(dict, :"$callers", 0) do
-            {_, callers} -> [pid | callers]
-            nil -> [pid]
-          end
-
-        nil ->
-          []
+      case Process.info(pid, {:dictionary, :"$callers"}) do
+        {_, callers} when is_list(callers) -> [pid | callers]
+        {_, :undefined} -> [pid]
+        nil -> []
       end
     end
 
@@ -99,10 +96,11 @@ defmodule Alternera.ScopedEnv do
     defp caller_override(_key, []), do: nil
 
     defp caller_override(key, [pid | rest]) do
-      with {:dictionary, dict} <- Process.info(pid, :dictionary),
-           {^key, value} <- List.keyfind(dict, key, 0) do
-        {:ok, value}
-      else
+      # Asks for the one key: `Process.info(pid, :dictionary)` copies the
+      # whole dictionary, and this runs on every read, in every test. An
+      # absent key reads `:undefined`, so an override cannot be that atom.
+      case Process.info(pid, {:dictionary, key}) do
+        {_, value} when value != :undefined -> {:ok, value}
         _ -> caller_override(key, rest)
       end
     end
