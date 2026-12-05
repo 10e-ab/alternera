@@ -12,6 +12,7 @@ defmodule AlterneraWeb.Tests.TestsListTab do
   import AlterneraWeb.NotificationHelpers
   alias Alternera.Accounts.Tenant
   alias Alternera.Editing.Sessions
+  alias Alternera.Editing.SessionWatch
   alias Alternera.Proxy.TrafficQuery
   alias Alternera.Review.Session, as: ReviewSession
   alias Alternera.Review.Sessions, as: ReviewSessions
@@ -6168,6 +6169,8 @@ defmodule AlterneraWeb.Tests.TestsListTab do
     # (`Review.Sessions.open_and_join/4`).
     case ReviewSessions.open_and_join(tenant_id, socket.assigns.current_user, pid: self()) do
       {:ok, pid, client_id, snapshot} ->
+        SessionWatch.watch(pid, {:review, tenant_id})
+
         assign(socket,
           review_session: pid,
           review_client_id: client_id,
@@ -6322,6 +6325,30 @@ defmodule AlterneraWeb.Tests.TestsListTab do
 
   defp handle_review_message(%{assigns: %{review_client_id: nil}} = socket, _message),
     do: socket
+
+  # The session went down (`Editing.SessionWatch`): let go of, so that
+  # `sync_review_session/1` (after every review message) joins again while
+  # the review is open and claims the item shown. One about a session
+  # already left is old news.
+  defp handle_review_message(
+         %{assigns: %{review_session: pid}} = socket,
+         {:session_down, pid, reason}
+       ) do
+    Logger.warning(
+      "[TestsListTab] Review session of tenant #{socket.assigns.tenant_id} went down " <>
+        "(#{inspect(reason)}), joining again"
+    )
+
+    assign(socket,
+      review_session: nil,
+      review_client_id: nil,
+      review_join_tried?: false,
+      review_clients: [],
+      review_focus: nil
+    )
+  end
+
+  defp handle_review_message(socket, {:session_down, _pid, _reason}), do: socket
 
   defp handle_review_message(socket, {:presence, clients}),
     do: assign(socket, :review_clients, clients)

@@ -444,6 +444,15 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionItem do
     do:
       {:ok, if(Map.get(state, :draft), do: state, else: ApiDefinitionDraft.join(state, user)), []}
 
+  # The shared draft's session went down (`Editing.SessionWatch`): joined
+  # again.
+  def handle_info(
+        {:editing, key, {:session_down, pid, reason}},
+        %{state: %{draft: %{key: key, pid: pid}} = state},
+        %{current_user: user}
+      ),
+      do: {:ok, ApiDefinitionDraft.rejoin(state, reason, user), []}
+
   # The shared draft's messages (`Editing.Session`, routed here by
   # `editing_key/1`): another client's edits, a resync, who is in it.
   def handle_info({:editing, key, message}, %{state: %{draft: %{key: key}} = state}, _ctx),

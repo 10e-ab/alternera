@@ -47,7 +47,7 @@ defmodule Alternera.Review.Session do
   The count is `Editing.Session`'s.
   """
 
-  use GenServer, restart: :transient
+  use GenServer, restart: :temporary
 
   require Ash.Query
   require Logger

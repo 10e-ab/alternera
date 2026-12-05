@@ -81,6 +81,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
   alias Alternera.Editing.Document
   alias Alternera.Editing.Session
   alias Alternera.Editing.Sessions
+  alias Alternera.Editing.SessionWatch
   alias Alternera.Pipelines.Flow
   alias Alternera.Pipelines.Node
   alias Alternera.Pipelines.Step
@@ -120,7 +121,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
   end
 
   defp do_join_session(socket) do
-    %{tenant_id: tenant_id, current_user: user, given_pipeline: given} = socket.assigns
+    %{tenant_id: tenant_id, given_pipeline: given} = socket.assigns
 
     # A new pipeline's draft is a session of its own under a random id; a
     # host that shows the editor again later (the Workbench's tab, after a
@@ -132,12 +133,22 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
         true -> Sessions.new_key(tenant_id, :pipeline)
       end
 
+    join_key(socket, key)
+  end
+
+  # Joins the session of `key`: the first join, or again under the same
+  # key once the session went down (a new pipeline's draft keeps its key).
+  defp join_key(socket, key) do
+    %{current_user: user, given_pipeline: given} = socket.assigns
+
     mode = if socket.assigns.read_only_access, do: :watch, else: :edit
 
     # A session that idles out as it is joined is opened again
     # (`Sessions.with_session/3`).
     case Sessions.with_session(key, [seed: seed(given)], &join_as(&1, user, mode)) do
       {:ok, pid, client_id, snapshot, watching} ->
+        SessionWatch.watch(pid, {:editing, key})
+
         socket
         |> assign(:editing, %{
           pid: pid,
@@ -687,10 +698,21 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
         "PipelinesLive.Editor: the editing session is gone (#{inspect(reason)}), joining again"
       )
 
-      socket |> assign(:editing, nil) |> join_session()
+      rejoin(socket, editing.key)
   end
 
   defp resync(socket), do: socket
+
+  # The session went down (`SessionWatch`) or stopped answering: joined
+  # again under the same key, which starts a fresh session from the draft
+  # row. Not connected or without a tenant, it is left to `join_session/1`.
+  defp rejoin(socket, key) do
+    socket = assign(socket, :editing, nil)
+
+    if connected?(socket) and socket.assigns[:tenant_id],
+      do: join_key(socket, key),
+      else: socket
+  end
 
   # The pipeline fields another client set: a Save does not take them from
   # the submitted form until this page changes them again
@@ -883,6 +905,22 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
     socket
     |> assign(:editing, nil)
     |> assign(:form_error, "This pipeline was deleted, or its draft discarded, elsewhere.")
+  end
+
+  # The session this editor is in went down (`Editing.SessionWatch`): it
+  # joins the same draft again. One about a session it already left, or
+  # rejoined since, is old news.
+  def on_session_message(
+        %{assigns: %{editing: %{pid: pid, key: key}}} = socket,
+        {:session_down, pid, reason}
+      ) do
+    Editor.log(
+      :warning,
+      "PipelinesLive.Editor: the editing session of #{inspect(key)} went down " <>
+        "(#{inspect(reason)}), joining again"
+    )
+
+    rejoin(socket, key)
   end
 
   def on_session_message(socket, _message), do: socket

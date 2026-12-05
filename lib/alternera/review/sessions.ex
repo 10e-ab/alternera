@@ -9,6 +9,7 @@ defmodule Alternera.Review.Sessions do
   require Logger
 
   alias Alternera.Editing.Rejoin
+  alias Alternera.Editing.SessionCrashes
   alias Alternera.Editing.SessionSupervisor
   alias Alternera.Review.Session
 
@@ -26,6 +27,9 @@ defmodule Alternera.Review.Sessions do
   @doc """
   The review session of `tenant_id`, started when none runs. Options go to
   `Review.Session`: `idle_ms`, `heartbeat_ms`, `lease_ms`, `rate_per_s`.
+  One that keeps crashing is not started for a while: `{:error,
+  :crash_loop}` (`Editing.SessionCrashes`, under the key
+  `{:review, tenant_id}`).
   """
   @spec open(String.t(), keyword()) :: {:ok, pid()} | {:error, term()}
   def open(tenant_id, opts \\ []), do: open(tenant_id, opts, 5)
@@ -55,8 +59,13 @@ defmodule Alternera.Review.Sessions do
   defp open(tenant_id, opts, attempts) do
     result =
       case lookup(tenant_id) do
-        nil -> start(tenant_id, opts)
-        pid -> {:ok, pid}
+        nil ->
+          if SessionCrashes.crash_loop?({:review, tenant_id}),
+            do: {:error, :crash_loop},
+            else: start(tenant_id, opts)
+
+        pid ->
+          {:ok, pid}
       end
 
     case result do
@@ -89,6 +98,7 @@ defmodule Alternera.Review.Sessions do
 
     case DynamicSupervisor.start_child(SessionSupervisor, spec) do
       {:ok, pid} ->
+        SessionCrashes.track(pid, {:review, tenant_id})
         {:ok, pid}
 
       {:error, {:already_started, pid}} ->

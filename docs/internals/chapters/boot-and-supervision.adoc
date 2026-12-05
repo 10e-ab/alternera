@@ -160,11 +160,15 @@ The children, in start order:
   `Resources.Cache` (above), `SsrfAllowlist.Loader`,
   `SSL.TrustStore.Loader`, Oban and `DNSCluster`.
 * Sessions: `LiveViewRegistry` (LiveView pause states), the
-  `Editing.SessionRegistry` and `Review.SessionRegistry` registries,
-  `Editing.SessionSupervisor` (a `DynamicSupervisor` of at most 200
-  `:transient` sessions, one per open document; review sessions, one per
+  `Editing.SessionRegistry`, `Review.SessionRegistry` and
+  `Editing.SessionWatchRegistry` registries, `Editing.SessionCrashes`
+  (counts each session key's crashes, so a key that keeps crashing is not
+  started again for a minute), `Editing.SessionSupervisor` (a `DynamicSupervisor` of at most 200
+  `:temporary` sessions, one per open document; review sessions, one per
   tenant reviewing its failing and stale tests, start under it and share
-  its cap), `Editing.EndedDrafts` (an ETS table of how a new pipeline's
+  its cap; a crashed session is not restarted, so no number of crashes
+  reaches the supervisor's restart intensity or the other sessions,
+  <<web-editing-sessions>>), `Editing.EndedDrafts` (an ETS table of how a new pipeline's
   draft ended, created or discarded, kept for 24 hours so a client holding
   the key of an ended draft is refused rather than handed a blank one),
   `Assistant.ConversationRegistry` and `Assistant.ConversationSupervisor`

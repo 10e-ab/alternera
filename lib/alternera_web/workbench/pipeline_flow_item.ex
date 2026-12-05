@@ -399,6 +399,19 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
     end
   end
 
+  # The draft's editing session went down (`Editing.SessionWatch`): the
+  # tab joins it again or reads it again (`FlowEditing.session_down/4`),
+  # drawn or not, so its own client is not left in a session that is gone.
+  def handle_info(
+        {:editing_observed_down, key, {:session_down, pid, reason}},
+        %{state: state},
+        ctx
+      ) do
+    if key == FlowState.draft_key(state),
+      do: {:ok, FlowEditing.session_down(state, pid, reason, ctx.current_user), []},
+      else: :unhandled
+  end
+
   # A pipeline saved, by anyone (the Workbench's tenant topic): a shown
   # tab drawing it, as itself, a wrapper or a callee, reads it again
   # (`FlowState.follow_saved/4`). Not drawn, it is read again when shown.

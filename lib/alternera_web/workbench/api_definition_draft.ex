@@ -22,7 +22,8 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionDraft do
       snapshot older than what this tab already sent is ignored;
     * `commit/1` and `discard/1`: Save and Discard through the session, so
       the save is the draft's own and the other clients follow it;
-    * `leave/1` when the tab is no longer drawn; the draft stays.
+    * `leave/1` when the tab is no longer drawn; the draft stays;
+    * `rejoin/3` when the session went down (`Editing.SessionWatch`).
 
   State: `draft` is nil (no session: the tab saves on its own, as before)
   or `%{key, pid, client_id, rev, doc, mode, clients, diverged}`.
@@ -32,6 +33,7 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionDraft do
 
   alias Alternera.Editing.Session
   alias Alternera.Editing.Sessions
+  alias Alternera.Editing.SessionWatch
   alias Alternera.Pipelines.ApiDefinitions.DraftDocument
   alias AlterneraWeb.PipelinesLive.ApiDefinitionForm
 
@@ -54,6 +56,8 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionDraft do
     # (`Sessions.with_session/3`).
     case Sessions.with_session(key, [], &join_as(&1, user, mode)) do
       {:ok, pid, client_id, snapshot, mode} ->
+        SessionWatch.watch(pid, {:editing, key})
+
         draft = %{
           key: key,
           pid: pid,
@@ -83,6 +87,57 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionDraft do
       Logger.error("#{@log} draft of #{state.definition.id} not joined: #{inspect(reason)}")
       Map.put(state, :draft, nil)
   end
+
+  @doc """
+  Joins the draft again after its session went down
+  (`Editing.SessionWatch`, `reason` its exit): a fresh session from the
+  draft row, or `draft` nil when none can be joined (logged).
+
+  What the tab changed and had not sent yet (text held back by the
+  throttle, `@text_every_ms`) is not in the row: it is taken from the
+  tab's copy against the draft's copy it last had, and sent to the new
+  session after the join, which takes the row's copy as the tab's.
+  """
+  def rejoin(state, reason, user) do
+    Logger.warning(
+      "#{@log} the draft session of #{state.definition.id} went down (#{inspect(reason)}), " <>
+        "joining again"
+    )
+
+    unsent =
+      case state.draft do
+        %{mode: :edit, doc: doc} -> ops(doc, wanted(state))
+        _none_or_watching -> []
+      end
+
+    state |> Map.put(:draft, nil) |> join(user) |> resend(unsent)
+  end
+
+  # The unsent changes, on the new session's copy: only what still differs
+  # from it is sent (a clean draft's join has already sent the tab's copy).
+  defp resend(%{draft: %{mode: :edit} = draft} = state, [_ | _] = unsent) do
+    case ops(draft.doc, apply_ops(draft.doc, unsent)) do
+      [] ->
+        state
+
+      ops ->
+        case send_ops(draft, ops) do
+          {:ok, rev} ->
+            doc = apply_ops(draft.doc, ops)
+            %{state | draft: %{draft | doc: doc, rev: rev}} |> take(doc, draft.doc)
+
+          {:error, reason} ->
+            Logger.error(
+              "#{@log} draft #{inspect(draft.key)} refused the changes not sent before its " <>
+                "session went down: #{inspect(reason)}"
+            )
+
+            state
+        end
+    end
+  end
+
+  defp resend(state, _unsent), do: state
 
   defp join_as(pid, user, mode) do
     case Session.join(pid, user, mode: mode) do

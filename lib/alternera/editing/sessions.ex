@@ -15,6 +15,7 @@ defmodule Alternera.Editing.Sessions do
   alias Alternera.Editing.EndedDrafts
   alias Alternera.Editing.Rejoin
   alias Alternera.Editing.Session
+  alias Alternera.Editing.SessionCrashes
   alias Alternera.Editing.SessionSupervisor
   alias Alternera.Pipelines.LoopOrphans
 
@@ -328,7 +329,9 @@ defmodule Alternera.Editing.Sessions do
   against, `seed` when not given: a document seeded apart from it starts
   with those changes unsaved), `idle_ms`. A new pipeline's draft that was created or
   discarded stays closed: `{:error, {:draft_ended, info}}`
-  (`Editing.EndedDrafts`). One that merely idled out starts again.
+  (`Editing.EndedDrafts`). One that merely idled out starts again. One
+  whose session keeps crashing is not started for a while:
+  `{:error, :crash_loop}` (`Editing.SessionCrashes`).
   """
   @spec open(key(), keyword()) :: {:ok, pid()} | {:error, term()}
   def open(key, opts \\ []), do: open(key, opts, 5)
@@ -369,9 +372,14 @@ defmodule Alternera.Editing.Sessions do
   defp open(key, opts, attempts) do
     result =
       case {EndedDrafts.fetch(key), lookup(key)} do
-        {{:ok, info}, _session} -> {:error, {:draft_ended, info}}
-        {:error, nil} -> start(key, opts)
-        {:error, pid} -> {:ok, pid}
+        {{:ok, info}, _session} ->
+          {:error, {:draft_ended, info}}
+
+        {:error, nil} ->
+          if SessionCrashes.crash_loop?(key), do: {:error, :crash_loop}, else: start(key, opts)
+
+        {:error, pid} ->
+          {:ok, pid}
       end
 
     case result do
@@ -406,6 +414,7 @@ defmodule Alternera.Editing.Sessions do
 
     case DynamicSupervisor.start_child(SessionSupervisor, spec) do
       {:ok, pid} ->
+        SessionCrashes.track(pid, key)
         {:ok, pid}
 
       {:error, {:already_started, pid}} ->
