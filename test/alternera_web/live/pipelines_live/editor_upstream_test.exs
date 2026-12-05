@@ -446,9 +446,11 @@ defmodule AlterneraWeb.PipelinesLive.EditorUpstreamTest do
             URI.encode_query(from_exchange: exchange.id)
         )
 
-      render_async(view)
-      refute has_element?(view, "#pipeline-preview-updating")
-      assert has_element?(view, "#pipeline-preview-response-status", "200")
+      assert_eventually(fn ->
+        render_async(view)
+        refute has_element?(view, "#pipeline-preview-updating")
+        assert has_element?(view, "#pipeline-preview-response-status", "200")
+      end)
 
       # Two changes in a row: the second comes while the first preview runs
       # (or right after); either way the preview ends on the second.
@@ -460,11 +462,11 @@ defmodule AlterneraWeb.PipelinesLive.EditorUpstreamTest do
       |> form("form[phx-submit='save']", %{"pipeline" => %{"host_pattern" => "shop.example.test"}})
       |> render_change()
 
-      render_async(view)
-      render_async(view)
-
-      refute has_element?(view, "#pipeline-preview-updating")
-      assert has_element?(view, "#pipeline-preview-match[data-matched='true']")
+      assert_eventually(fn ->
+        render_async(view)
+        refute has_element?(view, "#pipeline-preview-updating")
+        assert has_element?(view, "#pipeline-preview-match[data-matched='true']")
+      end)
     end
   end
 
@@ -769,7 +771,13 @@ defmodule AlterneraWeb.PipelinesLive.EditorUpstreamTest do
             URI.encode_query(from_exchange: exchange.id)
         )
 
-      render_async(view)
+      # The large body's preview runs in the background and, under load, can
+      # land after one `render_async`: wait until its sample shows.
+      assert_eventually(fn ->
+        render_async(view)
+        assert has_element?(view, "#pipeline-preview-body-response-sampled")
+      end)
+
       {:ok, view: view}
     end
 
@@ -840,8 +848,10 @@ defmodule AlterneraWeb.PipelinesLive.EditorUpstreamTest do
       })
       |> render_change()
 
-      render_async(view)
-      assert has_element?(view, @sampled, "first 3 items of each array")
+      assert_eventually(fn ->
+        render_async(view)
+        assert has_element?(view, @sampled, "first 3 items of each array")
+      end)
 
       view
       |> form("#pipeline-preview-sampling", %{"sampling" => %{"enabled" => "false"}})
