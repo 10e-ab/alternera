@@ -20,6 +20,12 @@ defmodule Alternera.Editing.SessionCrashes do
 
   A shutdown (the supervisor or the node stopping) is not a crash of the
   session's own making and is not counted.
+
+  Only a session that started is counted. One whose `init` fails (the
+  database down, its document deleted) never gets a pid to track: the open
+  returns that error and the client goes on without a session, and nothing
+  opens it again on its own, since clients join again only after a running
+  session went down. The open path is not rate-limited for such failures.
   """
 
   use GenServer
