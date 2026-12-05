@@ -15,9 +15,7 @@ defmodule AlterneraWeb.WorkbenchSplitTest do
   `render_hook/3`.
   """
 
-  # async: false — editing sessions run under the application's supervisor
-  # and registry.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
   import Alternera.ListFixtures, only: [create_http_exchange: 2]

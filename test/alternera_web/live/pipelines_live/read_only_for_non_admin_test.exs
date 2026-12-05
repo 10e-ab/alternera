@@ -7,17 +7,15 @@ defmodule AlterneraWeb.PipelinesLive.ReadOnlyForNonAdminTest do
 
   The refusals asserted here come from the pages' own checks, so the tests
   hold whether or not the resource policy refuses the write as well.
-
-  async: false — the node bulk actions run in an unsupervised Task, which
-  only reaches the DB when the sandbox is in shared mode.
   """
 
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
   import Alternera.PipelineFactory
   import ExUnit.CaptureLog
+  import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
 
   alias Alternera.MaskingFixtures
   alias Alternera.Pipelines.Pipeline
@@ -38,14 +36,14 @@ defmodule AlterneraWeb.PipelinesLive.ReadOnlyForNonAdminTest do
 
   setup do
     # The test env runs at `level: :none`. Module-scoped levels let the
-    # refusals through without unmuting anything else.
+    # refusals through without unmuting anything else; `raise_module_level`
+    # keeps them raised while any async test still holds them.
     for module <- [
           AlterneraWeb.PipelineWriteAccess,
           AlterneraWeb.PipelinesLive.Flow,
           Alternera.Pipelines.Revisions
         ] do
-      Logger.put_module_level(module, :warning)
-      on_exit(fn -> Logger.delete_module_level(module) end)
+      raise_module_level(module, :warning)
     end
 
     tenant = create_tenant(%{name: "T#{System.unique_integer([:positive])}"})

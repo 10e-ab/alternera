@@ -11,9 +11,14 @@ defmodule AlterneraWeb.AssistantSidebarTest do
   so the sidebar gets that server.
   """
 
-  # async: false — spawns the fake agent's OS processes, and sets the argv
-  # sink and the assistant storage folder in the application env.
-  use AlterneraWeb.ConnCase, async: false
+  # Async: the argv sink, the MCP url and the assistant folder are the
+  # test's own (`Alternera.ScopedEnv`), which the conversation's server and
+  # its turn see through `$callers`; the endpoint the fake agent calls is
+  # served on a port of the test's own (`Alternera.SandboxedEndpoint`); and
+  # a test stops only its own servers.
+  use AlterneraWeb.ConnCase, async: true
+
+  import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
@@ -44,9 +49,11 @@ defmodule AlterneraWeb.AssistantSidebarTest do
     )
 
     # The servers' turns go first: one still starting would `cd` into the
-    # removed folder (`FakeAgent.stop_conversations/0`).
+    # removed folder (`FakeAgent.stop_conversations/1`).
+    test = self()
+
     on_exit(fn ->
-      FakeAgent.stop_conversations()
+      FakeAgent.stop_conversations(test)
       File.rm_rf(dir)
     end)
 
@@ -56,17 +63,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
     {:ok, conn: log_in_user(conn, admin), admin: admin, tenant: tenant}
   end
 
-  defp put_env(key, value) do
-    previous = Application.fetch_env(:alternera, key)
-    Application.put_env(:alternera, key, value)
-
-    on_exit(fn ->
-      case previous do
-        {:ok, value} -> Application.put_env(:alternera, key, value)
-        :error -> Application.delete_env(:alternera, key)
-      end
-    end)
-  end
+  defp put_env(key, value), do: Alternera.ScopedEnv.put_test_override(key, value)
 
   defp open_sidebar!(user) do
     user
@@ -85,7 +82,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
         extra_env: FakeAgent.fixture_env(fixture, Keyword.put(fake_opts, :delay_ms, 0))
       )
 
-    on_exit(fn -> stop_servers() end)
+    stop_servers_on_exit()
     Phoenix.PubSub.subscribe(Alternera.PubSub, ConversationServer.topic(conversation.id))
     {conversation, server}
   end
@@ -111,7 +108,12 @@ defmodule AlterneraWeb.AssistantSidebarTest do
   end
 
   # The servers and their turns, which they do not stop for us.
-  defp stop_servers, do: FakeAgent.stop_conversations()
+  # The test's own servers, once it has exited (`on_exit` runs in another
+  # process, so the test's pid is taken here).
+  defp stop_servers_on_exit do
+    test = self()
+    on_exit(fn -> FakeAgent.stop_conversations(test) end)
+  end
 
   defp send_message(view, text) do
     view |> form("#assistant-form", %{"assistant" => %{"text" => text}}) |> render_submit()
@@ -391,12 +393,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
 
     test "a tool result that is JSON shows in the body viewer, marked as JSON", ctx do
       # The fake agent calls the proxy's real MCP endpoint for the tool.
-      {:ok, listener} =
-        start_supervised(
-          {Bandit, plug: AlterneraWeb.Endpoint, port: 0, ip: :loopback, startup_log: false}
-        )
-
-      {:ok, {_ip, port}} = ThousandIsland.listener_info(listener)
+      port = Alternera.SandboxedEndpoint.start()
       put_env(:assistant_mcp_url, "http://127.0.0.1:#{port}/mcp")
 
       conversation_with_server(ctx, "tool_call")
@@ -410,12 +407,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
     end
 
     test "Show tool calls hides the tool cards, keeps the choice, and shows them again", ctx do
-      {:ok, listener} =
-        start_supervised(
-          {Bandit, plug: AlterneraWeb.Endpoint, port: 0, ip: :loopback, startup_log: false}
-        )
-
-      {:ok, {_ip, port}} = ThousandIsland.listener_info(listener)
+      port = Alternera.SandboxedEndpoint.start()
       put_env(:assistant_mcp_url, "http://127.0.0.1:#{port}/mcp")
 
       conversation_with_server(ctx, "tool_call")
@@ -437,12 +429,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
     for {fixture, wrote?} <- [{"tool_call", false}, {"write_call", true}] do
       test "a turn that ran #{fixture} #{if wrote?, do: "refreshes", else: "leaves"} the page at its end",
            ctx do
-        {:ok, listener} =
-          start_supervised(
-            {Bandit, plug: AlterneraWeb.Endpoint, port: 0, ip: :loopback, startup_log: false}
-          )
-
-        {:ok, {_ip, port}} = ThousandIsland.listener_info(listener)
+        port = Alternera.SandboxedEndpoint.start()
         put_env(:assistant_mcp_url, "http://127.0.0.1:#{port}/mcp")
 
         Phoenix.PubSub.subscribe(
@@ -553,12 +540,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
     end
 
     test "a tool call card shows the input the agent sent, folded", ctx do
-      {:ok, listener} =
-        start_supervised(
-          {Bandit, plug: AlterneraWeb.Endpoint, port: 0, ip: :loopback, startup_log: false}
-        )
-
-      {:ok, {_ip, port}} = ThousandIsland.listener_info(listener)
+      port = Alternera.SandboxedEndpoint.start()
       put_env(:assistant_mcp_url, "http://127.0.0.1:#{port}/mcp")
 
       conversation_with_server(ctx, "propose_form")
@@ -600,7 +582,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
         Conversation.start(%{tenant_id: ctx.tenant.id, backend: "openai_api"}, actor: ctx.admin)
 
       {:ok, _server} = Conversations.open(conversation.id, turn_opts: [batch_ms: 20])
-      on_exit(fn -> stop_servers() end)
+      stop_servers_on_exit()
       Phoenix.PubSub.subscribe(Alternera.PubSub, ConversationServer.topic(conversation.id))
 
       {:ok, view, _html} = live(ctx.conn, ~p"/search")
@@ -636,7 +618,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
       view |> form("#assistant-effort-form", %{"effort" => "low"}) |> render_change()
       send_message(view, "hi")
 
-      on_exit(fn -> stop_servers() end)
+      stop_servers_on_exit()
       eventually(view, "#assistant-conversation-heading")
       assert [%{backend: "openai_api", effort: "low"}] = Conversations.list_mine(ctx.admin)
     end
@@ -680,7 +662,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
         Conversation.start(%{tenant_id: ctx.tenant.id, backend: "openai_api"}, actor: ctx.admin)
 
       {:ok, _server} = Conversations.open(conversation.id, turn_opts: [batch_ms: 20])
-      on_exit(fn -> stop_servers() end)
+      stop_servers_on_exit()
 
       {:ok, view, _html} = live(ctx.conn, ~p"/search")
       render_async(view, 5_000)
@@ -703,7 +685,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
 
       send_message(view, "hi")
 
-      on_exit(fn -> stop_servers() end)
+      stop_servers_on_exit()
       eventually(view, "#assistant-conversation-heading")
       assert [%{permission_mode: "acceptEdits"}] = Conversations.list_mine(ctx.admin)
     end
@@ -718,11 +700,10 @@ defmodule AlterneraWeb.AssistantSidebarTest do
       |> render_change()
 
       put_openai_backend()
-      on_exit(fn -> stop_servers() end)
+      stop_servers_on_exit()
 
       # The sent message clears the notice, so the warning is what shows it.
-      Logger.put_module_level(AlterneraWeb.Components.AssistantSidebar, :warning)
-      on_exit(fn -> Logger.delete_module_level(AlterneraWeb.Components.AssistantSidebar) end)
+      raise_module_level(AlterneraWeb.Components.AssistantSidebar, :warning)
 
       log =
         ExUnit.CaptureLog.capture_log(fn ->
@@ -1148,7 +1129,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
       # conversation is what this checks.
       send_message(view, "hi")
 
-      on_exit(fn -> stop_servers() end)
+      stop_servers_on_exit()
       eventually(view, "#assistant-conversation-heading")
       assert [%{title: "hi"}] = Conversations.list_mine(ctx.admin)
     end
@@ -1162,7 +1143,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
       {:ok, view, _html} = live(ctx.conn, ~p"/tenants/#{other.id}")
       render_async(view, 5_000)
       send_message(view, "hi")
-      on_exit(fn -> stop_servers() end)
+      stop_servers_on_exit()
 
       # It starts in the tab's tenant, which the heading named, and stays
       # there: the page's tenant refuses it.
@@ -1185,7 +1166,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
       view |> form("#assistant-model-form", %{"model" => "sonnet"}) |> render_change()
       send_message(view, "hi")
 
-      on_exit(fn -> stop_servers() end)
+      stop_servers_on_exit()
       eventually(view, "#assistant-conversation-heading")
       assert [%{model: "sonnet"}] = Conversations.list_mine(ctx.admin)
     end

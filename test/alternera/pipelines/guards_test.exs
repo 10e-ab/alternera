@@ -9,11 +9,14 @@ defmodule Alternera.Pipelines.GuardsTest do
   `packages/alternera_plugin_circuit_breaker/test/gate_test.exs`).
 
   Every test names its guards apart (`unique/1`), so the processes of one
-  test never serve another's calls.
-
-  async: false — the stub is installed through the application env.
+  test never serve another's calls. The stub is installed for the test's
+  own process tree (`Alternera.ScopedEnv`) and answers from a script of the
+  test's own, so the module runs async; `load!/0`, which swaps the
+  application's gates, is tested in `GuardsLoadTest`.
   """
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
+
+  import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
 
   alias Alternera.HoldTestPlugin
   alias Alternera.Pipelines.ErrorAnswer
@@ -36,7 +39,7 @@ defmodule Alternera.Pipelines.GuardsTest do
       test = List.last(Process.get(:"$callers"))
       send(test, {:called, System.monotonic_time(:millisecond)})
 
-      case Agent.get_and_update(__MODULE__, fn
+      case Agent.get_and_update(Alternera.ScopedEnv.get(:guards_test_script), fn
              [next | rest] -> {next, rest}
              [] -> {{:ok, 200, []}, []}
            end) do
@@ -57,24 +60,14 @@ defmodule Alternera.Pipelines.GuardsTest do
   @tenant "tenant-guards"
 
   setup do
-    previous = Application.get_env(:alternera, :forward_call)
-    Application.put_env(:alternera, :forward_call, StubCall)
-
-    start_supervised!(%{
-      id: StubCall,
-      start: {Agent, :start_link, [fn -> [] end, [name: StubCall]]}
-    })
-
-    on_exit(fn ->
-      if previous,
-        do: Application.put_env(:alternera, :forward_call, previous),
-        else: Application.delete_env(:alternera, :forward_call)
-    end)
-
+    Alternera.ScopedEnv.put_test_override(:forward_call, StubCall)
+    script = start_supervised!({Agent, fn -> [] end})
+    Alternera.ScopedEnv.put_test_override(:guards_test_script, script)
     :ok
   end
 
-  defp script(entries), do: Agent.update(StubCall, fn _ -> entries end)
+  defp script(entries),
+    do: Agent.update(Alternera.ScopedEnv.get(:guards_test_script), fn _ -> entries end)
 
   defp unique(prefix), do: "#{prefix}-#{System.unique_integer([:positive])}"
 
@@ -133,49 +126,18 @@ defmodule Alternera.Pipelines.GuardsTest do
       breaker = facade_guard(:circuit_breaker, %{"failures" => 1})
       turn = facade_guard(:throttle, %{"max_concurrent" => 1})
       {:ok, passes} = Guards.enter([breaker, turn], 100)
-      Logger.put_module_level(Guards, :error)
+      raise_module_level(Guards, :error)
 
       log =
         ExUnit.CaptureLog.capture_log(fn ->
           assert :ok = Guards.leave([:not_a_pass | passes], {:response, 500, []})
         end)
 
-      Logger.delete_module_level(Guards)
-
       assert log =~ "skipped a pass it does not know: :not_a_pass"
       # The breaker counted the failure and the throttle's turn came back.
       assert {:error, "circuit_open", _message, _retry} = Guards.enter([breaker], 100)
       assert {:ok, again} = Guards.enter([turn], 100)
       Guards.leave(again, {:response, 200, []})
-    end
-
-    test "load!/0 wants a gate for each kind, and a breaker's vocabulary of the breaker" do
-      configured = Application.fetch_env!(:alternera, :guards)
-
-      try do
-        Application.put_env(:alternera, :guards, Map.delete(configured, :throttle))
-
-        assert_raise ArgumentError,
-                     ~r/for throttle, which is not a loaded module/,
-                     &Guards.load!/0
-
-        # The throttle's gate has no failure_kinds/0: it cannot be a breaker.
-        Application.put_env(
-          :alternera,
-          :guards,
-          Map.put(configured, :circuit_breaker, configured.throttle)
-        )
-
-        assert_raise ArgumentError,
-                     ~r/for circuit_breaker lacks failure_kinds\/0/,
-                     &Guards.load!/0
-
-        Application.put_env(:alternera, :guards, configured.throttle)
-        assert_raise ArgumentError, ~r/not a map/, &Guards.load!/0
-      after
-        Application.put_env(:alternera, :guards, configured)
-        Guards.load!()
-      end
     end
 
     test "the vocabulary and the refusals come from each kind's gate" do
@@ -323,7 +285,7 @@ defmodule Alternera.Pipelines.GuardsTest do
       node = %{
         "type" => "around",
         "plugin" => "throttle",
-        "settings" => %{"name" => name, "calls" => 2, "per_ms" => 300},
+        "settings" => %{"name" => name, "calls" => 2, "per_ms" => 100},
         "id" => "t",
         "steps" => [%{"id" => "call", "plugin" => "request", "settings" => settings()}]
       }
@@ -335,7 +297,7 @@ defmodule Alternera.Pipelines.GuardsTest do
 
       assert Enum.all?(results, &(&1.status == :cont))
       [a, b, c, d] = Enum.sort(calls_made())
-      assert c - a >= 290 and d - b >= 290
+      assert c - a >= 95 and d - b >= 95
     end
 
     test "every retry passes the throttle, and the step's retry waits out Retry-After" do
@@ -891,7 +853,7 @@ defmodule Alternera.Pipelines.GuardsTest do
     test "a release that raises is logged, and the Close is applied all the same" do
       p = holder("raising", [close("raising")])
       first = request_side(p)
-      Logger.put_module_level(Runner, :error)
+      raise_module_level(Runner, :error)
 
       log =
         ExUnit.CaptureLog.capture_log(fn ->
@@ -901,7 +863,6 @@ defmodule Alternera.Pipelines.GuardsTest do
                    close_outcome(back, "raising")
         end)
 
-      Logger.delete_module_level(Runner)
       assert log =~ "step raising (Alternera.HoldTestPlugin) failed to release its hold"
       assert log =~ "the release broke"
     end

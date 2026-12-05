@@ -473,10 +473,10 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
   end
 
   test "steps that outlast the idle timeout keep the connection open", ctx do
-    # The decision is held 250 ms, then the response steps 250 ms, each
-    # past the connection's 100 ms idle timeout with nothing else on it.
+    # The decision is held 125 ms, then the response steps 125 ms, each
+    # past the connection's 50 ms idle timeout with nothing else on it.
     put_sleeper(ctx.tenant, ctx.pipeline, policy: :continue)
-    conn = connect(ctx.tenant.id, idle_timeout_ms: 100)
+    conn = connect(ctx.tenant.id, idle_timeout_ms: 50)
     conn = send_request(conn, 1, get_headers(ctx.authority, "/slow"))
     hold_past_idle_timeout(await_sleeper())
     {conn, "200", "echo:", _headers} = read_response(conn, 1)
@@ -490,7 +490,7 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
   # The idle timeout has to pass while the step runs: a fixed wait is the
   # point here.
   defp hold_past_idle_timeout(sleeper) do
-    Process.sleep(250)
+    Process.sleep(125)
     release(sleeper)
   end
 

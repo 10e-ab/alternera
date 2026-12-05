@@ -9,9 +9,12 @@ defmodule Alternera.Assistant.ApiBackendTest do
   one, and a provider error.
   """
 
-  # async: false — serves the endpoint on a real port (shared sandbox) and
-  # sets the MCP url and API keys in the application env.
-  use Alternera.DataCase, async: false
+  # Async: the endpoint is served on a port of the test's own, whose
+  # requests take the test's `$callers` (`Alternera.SandboxedEndpoint`), and
+  # the MCP url, the API keys, the assistant folder and the size limits are
+  # the test's own (`Alternera.ScopedEnv`), which the conversation's server
+  # and turn see through the same chain.
+  use Alternera.DataCase, async: true
 
   import Alternera.TestHelpers
 
@@ -35,12 +38,7 @@ defmodule Alternera.Assistant.ApiBackendTest do
   alias Alternera.SystemSettings
 
   setup do
-    {:ok, listener} =
-      start_supervised(
-        {Bandit, plug: AlterneraWeb.Endpoint, port: 0, ip: :loopback, startup_log: false}
-      )
-
-    {:ok, {_ip, port}} = ThousandIsland.listener_info(listener)
+    port = Alternera.SandboxedEndpoint.start()
     put_env(:assistant_mcp_url, "http://127.0.0.1:#{port}/mcp")
     put_env(:assistant_api_keys, anthropic: "test-anthropic-key", openai: "test-openai-key")
 
@@ -71,17 +69,7 @@ defmodule Alternera.Assistant.ApiBackendTest do
     %{tenant: tenant, admin: admin}
   end
 
-  defp put_env(key, value) do
-    previous = Application.fetch_env(:alternera, key)
-    Application.put_env(:alternera, key, value)
-
-    on_exit(fn ->
-      case previous do
-        {:ok, value} -> Application.put_env(:alternera, key, value)
-        :error -> Application.delete_env(:alternera, key)
-      end
-    end)
-  end
+  defp put_env(key, value), do: Alternera.ScopedEnv.put_test_override(key, value)
 
   defp open(ctx, backend, script, config \\ %{}, server_opts \\ []) do
     fake = FakeModelApi.start(script)
@@ -873,8 +861,11 @@ defmodule Alternera.Assistant.ApiBackendTest do
         event <- [[:turn, :start], [:model_request, :stop], [:tool_call, :stop], [:turn, :stop]],
         do: [:alternera, :assistant | event]
       ),
+      # Only this test's turn: the server and its turn list the test in
+      # `$callers`, the turns of the tests beside it do not.
       fn event, measurements, metadata, _config ->
-        send(test_pid, {:telemetry, Enum.drop(event, 2), measurements, metadata})
+        if test_pid in [self() | Process.get(:"$callers", [])],
+          do: send(test_pid, {:telemetry, Enum.drop(event, 2), measurements, metadata})
       end,
       nil
     )

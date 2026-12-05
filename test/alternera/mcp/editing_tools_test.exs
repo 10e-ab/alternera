@@ -5,11 +5,12 @@ defmodule Alternera.Mcp.EditingToolsTest do
   process client, applies operations the human receives, saves, leaves.
   """
 
-  # async: false — sessions are registered in the application-wide
-  # registry and started under its supervisor.
-  use Alternera.DataCase, async: false
+  # Each test's sessions are keyed by its own tenants, so the application's
+  # registry and supervisor are shared without one test seeing another's.
+  use Alternera.DataCase, async: true
 
   import Alternera.EditingSessionHelpers
+  import Alternera.TestHelpers
 
   require Ash.Query
 
@@ -38,14 +39,6 @@ defmodule Alternera.Mcp.EditingToolsTest do
     args = Map.put_new(args, :document_id, ctx.pipeline.id)
     {:ok, result} = call(:join_editing_session, args, actor || agent(ctx.bob), ctx.tenant)
     result
-  end
-
-  defp flush do
-    receive do
-      _message -> flush()
-    after
-      50 -> :ok
-    end
   end
 
   describe "list_editing_sessions" do
@@ -198,10 +191,10 @@ defmodule Alternera.Mcp.EditingToolsTest do
   describe "apply_editing_ops" do
     test "per-operation results, what others did, and the human receives the op by the key's name" do
       ctx = setup_session()
-      {_pid, a, _snap} = join_as(ctx.session, ctx.ada, :a)
+      {a_pid, a, _snap} = join_as(ctx.session, ctx.ada, :a)
       %{"token" => token} = join!(ctx)
       {:ok, 1} = Session.apply(ctx.session, a, set_tag("timeout_ms", 500))
-      flush()
+      flush_client(ctx.session, a_pid, :a)
 
       ops = [
         %{
@@ -444,9 +437,9 @@ defmodule Alternera.Mcp.EditingToolsTest do
 
     test "the changed text lands as the agent's operations, which the human receives" do
       ctx = setup_session()
-      {_pid, _a, _snap} = join_as(ctx.session, ctx.ada, :a)
+      {a_pid, _a, _snap} = join_as(ctx.session, ctx.ada, :a)
       %{"token" => token, "text" => text} = join!(ctx, nil, %{text: true})
-      flush()
+      flush_client(ctx.session, a_pid, :a)
 
       changed =
         text
@@ -692,7 +685,12 @@ defmodule Alternera.Mcp.EditingToolsTest do
     test "a lease that ran out is gone" do
       ctx = setup_session(lease_ms: 50, heartbeat_ms: 20)
       %{"token" => token} = join!(ctx)
-      Process.sleep(300)
+      id = decode_client(token)
+
+      # The heartbeat drops the lease nobody renewed.
+      assert_eventually(fn ->
+        refute Enum.any?(Session.snapshot(ctx.session).clients, &(&1.id == id))
+      end)
 
       assert {:error, message} =
                call(

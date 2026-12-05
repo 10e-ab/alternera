@@ -79,7 +79,10 @@ defmodule Alternera.Pipelines.EngineUnreadTest do
   end
 
   test "a save's clear drops the mark: the next miss reads", ctx do
-    slow_reads(fn -> names(ctx.tenant_id) end)
+    # The mark a failed read leaves (the first test proves a slow read sets
+    # it), set directly: the clear is what this test is about.
+    retry_at = System.monotonic_time(:millisecond) + 60_000
+    :ets.insert(:pipelines_cache, {unread_key(ctx), retry_at})
 
     Cache.clear(ctx.tenant_id)
     assert :ets.lookup(:pipelines_cache, unread_key(ctx)) == []

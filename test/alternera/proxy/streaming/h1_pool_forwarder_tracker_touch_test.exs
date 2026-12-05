@@ -72,6 +72,11 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTrackerTouchTest do
       assert Process.alive?(forwarder) or forwarder_finished?()
 
       send(upstream, :close)
+      # The client reads to the end of the response and closes, so the
+      # forwarder's lingering close (`LingeringClose`) ends at once instead of
+      # draining its quiet window.
+      :ok = recv_to_close(client)
+      :ok = :gen_tcp.close(client)
       assert_receive {:forwarder_done, _}, 3_000
       ConnectionTracker.unregister(conn_id)
     end
@@ -158,6 +163,13 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTrackerTouchTest do
         true
     after
       0 -> false
+    end
+  end
+
+  defp recv_to_close(sock) do
+    case :gen_tcp.recv(sock, 0, 3_000) do
+      {:ok, _bytes} -> recv_to_close(sock)
+      {:error, :closed} -> :ok
     end
   end
 

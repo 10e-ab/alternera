@@ -5,9 +5,11 @@ defmodule AlterneraWeb.TestsLive.EditorFlowTest do
   contents in the panel beside it, the last run's outcomes on the nodes.
   """
 
-  # async: false — editing sessions run under the application's supervisor
-  # and registry, and hear test writes on the tenant's PubSub topic.
-  use AlterneraWeb.ConnCase, async: false
+  # Each test's session is keyed by its own tenant and test, and the
+  # PubSub topic it hears test writes on is the tenant's, so the
+  # application's supervisor and registry are shared without one test
+  # seeing another's.
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 

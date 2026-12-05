@@ -69,7 +69,12 @@ registered by the conversation id and started by
 retrying a few times when the registry still names a server that just
 stopped. The opener's `$callers` and settings-cache entries go with it, so
 under the test sandbox the server reaches the opener's database
-connection and its licensing and availability overrides.
+connection and its licensing and availability overrides; a turn
+(`Assistant.Turn`, `Assistant.Turn.Api`) takes the server's `$callers` in
+turn (`ScopedEnv.adopt_callers/1`, a no-op outside the test build), and
+so do the API turn's worker and the settings it reads through
+`ScopedEnv.get/2` (the MCP url, the assistant folder, the API keys from
+the environment, the size limits).
 
 A server is `:temporary`. Nothing it holds outlives it but what is in the
 database: the current turn dies with it, and the key's plaintext, which

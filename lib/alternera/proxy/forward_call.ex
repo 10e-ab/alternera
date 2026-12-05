@@ -584,7 +584,18 @@ defmodule Alternera.Proxy.ForwardCall do
   # call's time when that is less (`System.monotonic_time(:millisecond)`).
   @spec handler_deadline(integer(), pos_integer()) :: integer()
   def handler_deadline(deadline, timeout_ms),
-    do: deadline - min(@handler_reserve_ms, div(timeout_ms, 10))
+    do: deadline - handler_reserve_ms(timeout_ms)
+
+  # `:forward_call_handler_reserve_ms` is unset outside the tests, which
+  # read it through `ScopedEnv` for their own process tree: a deadline test
+  # gives its call a short time and the forward side a fixed reserve of it,
+  # instead of a tenth, so the answer has room to arrive under load.
+  defp handler_reserve_ms(timeout_ms) do
+    case Alternera.ScopedEnv.get(:forward_call_handler_reserve_ms) do
+      ms when is_integer(ms) and ms >= 0 -> min(ms, timeout_ms)
+      _ -> min(@handler_reserve_ms, div(timeout_ms, 10))
+    end
+  end
 
   defp reserved(%{upstream: upstream}, uri) do
     %{

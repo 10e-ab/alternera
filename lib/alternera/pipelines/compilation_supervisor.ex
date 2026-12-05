@@ -133,15 +133,27 @@ defmodule Alternera.Pipelines.CompilationSupervisor do
   @impl GenServer
   def handle_call(
         {:compile_tenant, tenant_id, force, load_after_compile, compiler_options},
-        _from,
+        {caller, _tag},
         state
       ) do
-    case start_compilation_sync(tenant_id, force, load_after_compile, compiler_options, state) do
-      {:ok, new_state} ->
-        {:reply, :ok, new_state}
+    # A synchronous compile runs in this process on the caller's behalf: in
+    # the test build it takes the caller's `$callers` chain for the length of
+    # the call, so the caller's SQL sandbox and `ScopedEnv` overrides reach
+    # it (and the tasks it starts), and puts its own back after. A no-op
+    # outside the test build (see `Alternera.ScopedEnv`).
+    own = Process.get(:"$callers")
+    Alternera.ScopedEnv.adopt_callers(Alternera.ScopedEnv.callers_of(caller))
 
-      {:error, _reason} = error ->
-        {:reply, error, state}
+    try do
+      case start_compilation_sync(tenant_id, force, load_after_compile, compiler_options, state) do
+        {:ok, new_state} ->
+          {:reply, :ok, new_state}
+
+        {:error, _reason} = error ->
+          {:reply, error, state}
+      end
+    after
+      if own, do: Process.put(:"$callers", own), else: Process.delete(:"$callers")
     end
   end
 

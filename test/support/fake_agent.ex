@@ -89,17 +89,22 @@ defmodule Alternera.FakeAgent do
   def release(path), do: File.write!(path, "")
 
   @doc """
-  Stops every conversation server and waits for the turn each was running
-  to exit. Call it before removing the assistant folder a test set: a turn
-  is not linked to its server and may open its agent's port after the
-  server is gone, and a `cd` into a removed folder takes the VM down.
+  Stops the conversation servers `owner` started, directly or through a
+  process that lists it in `$callers` (a LiveView, a task), and waits for
+  the turn each was running to exit. Call it
+  before removing the assistant folder a test set: a turn is not linked to
+  its server and may open its agent's port after the server is gone, and a
+  `cd` into a removed folder takes the VM down. An async test passes its
+  own pid (captured in the test: `on_exit` runs in another process), so it
+  leaves the servers of the tests beside it alone.
   """
-  @spec stop_conversations() :: :ok
-  def stop_conversations do
+  @spec stop_conversations(pid()) :: :ok
+  def stop_conversations(owner) when is_pid(owner) do
     supervisor = Alternera.Assistant.ConversationSupervisor
 
     for {_id, server, _type, _modules} <- DynamicSupervisor.which_children(supervisor),
-        is_pid(server) do
+        is_pid(server),
+        owner in Alternera.ScopedEnv.callers_of(server) do
       turn =
         try do
           case :sys.get_state(server) do

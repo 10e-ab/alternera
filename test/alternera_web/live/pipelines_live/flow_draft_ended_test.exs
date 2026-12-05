@@ -4,11 +4,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowDraftEndedTest do
   on the page and the Workbench's tab, shown or hidden, on the canvas and in
   Parallel, the flow follows a Create to the pipeline and leaves on a Discard,
   and the draft's key is never opened again as a blank draft.
-
-  async: false — an editing session runs, registered by its draft's key.
   """
 
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 

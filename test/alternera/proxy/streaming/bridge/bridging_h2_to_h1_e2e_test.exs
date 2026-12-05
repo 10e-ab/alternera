@@ -11,7 +11,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
   T036/T037 load tests rather than here.
   """
 
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
   import Bitwise
 
   alias Alternera.Proxy.Streaming.{
@@ -22,31 +22,54 @@ defmodule Alternera.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
   }
 
   setup do
-    # The request path reads settings/pipelines and the dial gets recorded; own
-    # both sandbox connections so neither depends on another test's owner.
-    Alternera.TestHelpers.checkout_proxy_repos!()
+    # The request path reads settings/pipelines and the dial gets recorded.
+    # Private ownership: the module is async. The codec runs in the test's
+    # tree (`spawn_link_in_tree/1`), and the translator and any holder take
+    # on its `$callers`, so the connections and the `ScopedEnv` override
+    # below reach them.
+    Alternera.TestHelpers.checkout_proxy_repos!(shared: false)
 
-    # Clear holder registry between tests (we use bridge, not holder, but
-    # the codec also instantiates registry state in some code paths).
+    # The tenant ids are fresh UUIDs (or a tenant of the test's own), so the
+    # codec falls back to this value (read through `ScopedEnv`).
+    Alternera.ScopedEnv.put_test_override(:streaming_bridge_h2_to_h1, true)
+
+    # The codec also opens holder state in some code paths; no holder is
+    # shared with another test, so stop the ones this test opened.
+    test_pid = self()
+    on_exit(fn -> stop_own_holders(test_pid) end)
+    :ok
+  end
+
+  defp stop_own_holders(test_pid) do
     H2HolderRegistry
     |> Registry.select([{{:_, :"$1", :_}, [], [:"$1"]}])
+    |> Enum.filter(&(test_pid in Alternera.ScopedEnv.callers_of(&1)))
     |> Enum.each(fn pid ->
-      if Process.alive?(pid) do
-        try do
-          GenServer.stop(pid, :normal, 1_000)
-        catch
-          :exit, _ -> :ok
-        end
+      try do
+        GenServer.stop(pid, :normal, 1_000)
+      catch
+        :exit, _ -> :ok
       end
     end)
+  end
 
-    Application.put_env(:alternera, :streaming_bridge_h2_to_h1, true)
+  # Attaches `handler_id` to `events` for the events this test's processes
+  # emit: the handler runs in the emitting process (the codec or the
+  # translator, both in the test's tree) and sees every test's.
+  defp attach_own(handler_id, events, fun) do
+    test_pid = self()
 
-    on_exit(fn ->
-      Application.delete_env(:alternera, :streaming_bridge_h2_to_h1)
-    end)
+    :telemetry.attach_many(
+      handler_id,
+      events,
+      fn event, measurements, metadata, _ ->
+        if test_pid in Alternera.ScopedEnv.caller_chain(),
+          do: send(test_pid, fun.(event, measurements, metadata))
+      end,
+      nil
+    )
 
-    :ok
+    on_exit(fn -> :telemetry.detach(handler_id) end)
   end
 
   defmodule EchoPlug do
@@ -175,7 +198,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
     parent = self()
 
     codec_pid =
-      spawn_link(fn ->
+      Alternera.TestHelpers.spawn_link_in_tree(fn ->
         receive do
           :start ->
             result = H2HolderCodec.handle_connection(codec_sock, opts)
@@ -331,19 +354,9 @@ defmodule Alternera.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
       end)
 
       # Subscribe to bridge :refused telemetry
-      ref = make_ref()
-      test_pid = self()
-
-      :telemetry.attach(
-        {__MODULE__, ref},
-        [:alternera, :streaming, :bridge, :refused],
-        fn _event, _measurements, metadata, _ ->
-          send(test_pid, {:bridge_refused, metadata})
-        end,
-        nil
-      )
-
-      on_exit(fn -> :telemetry.detach({__MODULE__, ref}) end)
+      attach_own({__MODULE__, make_ref()}, [[:alternera, :streaming, :bridge, :refused]], fn
+        _event, _measurements, metadata -> {:bridge_refused, metadata}
+      end)
 
       {test_sock, _codec_pid, ps, _} =
         setup_codec_connection(upstream_port,
@@ -661,7 +674,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
       parent = self()
 
       codec_pid =
-        spawn_link(fn ->
+        Alternera.TestHelpers.spawn_link_in_tree(fn ->
           receive do
             :start ->
               result =
@@ -831,20 +844,14 @@ defmodule Alternera.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
 
       # Observe the backpressure edges via telemetry (the codec is a plain
       # receive loop, not a GenServer, so :sys.get_state can't inspect it).
-      test_pid = self()
-      handler_id = {:w2_flow, make_ref()}
-
-      :telemetry.attach_many(
-        handler_id,
+      attach_own(
+        {:w2_flow, make_ref()},
         [
           [:alternera, :streaming, :bridge, :flow_paused],
           [:alternera, :streaming, :bridge, :flow_resumed]
         ],
-        fn event, meas, _meta, _ -> send(test_pid, {:flow_evt, List.last(event), meas}) end,
-        nil
+        fn event, meas, _meta -> {:flow_evt, List.last(event), meas} end
       )
-
-      on_exit(fn -> :telemetry.detach(handler_id) end)
 
       {test_sock, _codec_pid, ps, _} =
         setup_codec_connection(upstream_port,
@@ -1258,7 +1265,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
         })
         |> Ash.Changeset.for_update(:update_pool_settings, %{
           streaming_h1_pool_size: 1,
-          http1_pool_timeout_ms: 500
+          http1_pool_timeout_ms: 300
         })
         |> Ash.update(authorize?: false)
 
@@ -1288,14 +1295,14 @@ defmodule Alternera.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
       request.(holder_sock, "/holds-the-worker")
       assert_receive {:slow_plug_called, "/holds-the-worker"}, 5_000
 
-      # The second waits 500 ms for a worker on a connection that idles out
-      # after 150 ms without a message.
+      # The second waits 300 ms for a worker on a connection that idles out
+      # after 100 ms without a message.
       {test_sock, _codec_pid, ps, _} =
         setup_codec_connection(upstream_port,
           tenant_id: tenant.id,
           client_ip: "127.0.0.1",
           upstream_scheme: :http,
-          idle_timeout_ms: 150
+          idle_timeout_ms: 100
         )
 
       request.(test_sock, "/waits")

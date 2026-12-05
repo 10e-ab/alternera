@@ -9,35 +9,42 @@ defmodule Alternera.Proxy.Streaming.Bridge.BridgingH1ToH2E2ETest do
   a real Bandit upstream, response flows back over the inbound H1 socket.
   """
 
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias Alternera.Proxy.Streaming.H1PoolForwarder
   alias Alternera.Proxy.Streaming.H2HolderRegistry
+  alias Alternera.TrafficRepo
+
+  import Alternera.TestHelpers, only: [assert_eventually: 1]
 
   setup do
-    # The request path reads settings/pipelines and the dial gets recorded; own
-    # both sandbox connections so neither depends on another test's owner.
-    Alternera.TestHelpers.checkout_proxy_repos!()
+    # The request path reads settings/pipelines and the dial gets recorded.
+    # Private ownership: the module is async. The forwarder runs in a task of
+    # the test's, and the translator and holder take on its `$callers`, so
+    # the connections and the `ScopedEnv` override below reach them.
+    Alternera.TestHelpers.checkout_proxy_repos!(shared: false)
 
+    # The tenant ids are fresh UUIDs, unknown to `SettingsCache`, so the
+    # bridge falls back to this value (read through `ScopedEnv`).
+    Alternera.ScopedEnv.put_test_override(:streaming_bridge_h1_to_h2, true)
+
+    # No holder is shared with another test; stop the ones this test opened.
+    test_pid = self()
+    on_exit(fn -> stop_own_holders(test_pid) end)
+    :ok
+  end
+
+  defp stop_own_holders(test_pid) do
     H2HolderRegistry
     |> Registry.select([{{:_, :"$1", :_}, [], [:"$1"]}])
+    |> Enum.filter(&(test_pid in Alternera.ScopedEnv.callers_of(&1)))
     |> Enum.each(fn pid ->
-      if Process.alive?(pid) do
-        try do
-          GenServer.stop(pid, :normal, 1_000)
-        catch
-          :exit, _ -> :ok
-        end
+      try do
+        GenServer.stop(pid, :normal, 1_000)
+      catch
+        :exit, _ -> :ok
       end
     end)
-
-    Application.put_env(:alternera, :streaming_bridge_h1_to_h2, true)
-
-    on_exit(fn ->
-      Application.delete_env(:alternera, :streaming_bridge_h1_to_h2)
-    end)
-
-    :ok
   end
 
   defmodule EchoPlug do
@@ -111,6 +118,30 @@ defmodule Alternera.Proxy.Streaming.Bridge.BridgingH1ToH2E2ETest do
     {client_sock, task}
   end
 
+  # The client has its response and closes, as a client that sent
+  # `Connection: close` does: the forwarder's lingering close
+  # (`LingeringClose`) sees the close at once instead of draining its
+  # quiet window.
+  #
+  # The exchange's row is written after the forwarder is done with it; the
+  # test waits for it, so the write does not outlive the test's sandbox
+  # owner (an insert that fails on that marks `RecordingOutage` down for
+  # every test).
+  defp close_and_await(client_sock, task, tenant_id) do
+    :ok = :gen_tcp.close(client_sock)
+    Task.await(task, 5_000)
+
+    assert_eventually(fn ->
+      assert {:ok, %{rows: [[n]]}} =
+               TrafficRepo.query(
+                 "SELECT count(*) FROM http_exchanges WHERE tenant_id = $1",
+                 [Ecto.UUID.dump!(tenant_id)]
+               )
+
+      assert n >= 1
+    end)
+  end
+
   defp recv_until(sock, terminator, timeout_ms) do
     recv_until_loop(sock, terminator, <<>>, timeout_ms)
   end
@@ -139,9 +170,11 @@ defmodule Alternera.Proxy.Streaming.Bridge.BridgingH1ToH2E2ETest do
       end
     end)
 
+    tenant_id = Ecto.UUID.generate()
+
     {client_sock, task} =
       start_forwarder(
-        tenant_id: Ecto.UUID.generate(),
+        tenant_id: tenant_id,
         upstream_scheme: :http
       )
 
@@ -161,7 +194,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.BridgingH1ToH2E2ETest do
     assert String.contains?(response, "x-path: /h1-bridge\r\n")
     assert response =~ "h2-upstream-echoed:"
 
-    Task.await(task, 5_000)
+    close_and_await(client_sock, task, tenant_id)
   end
 
   test "POST request body forwarded through bridge to H2 upstream" do
@@ -177,9 +210,11 @@ defmodule Alternera.Proxy.Streaming.Bridge.BridgingH1ToH2E2ETest do
       end
     end)
 
+    tenant_id = Ecto.UUID.generate()
+
     {client_sock, task} =
       start_forwarder(
-        tenant_id: Ecto.UUID.generate(),
+        tenant_id: tenant_id,
         upstream_scheme: :http
       )
 
@@ -202,7 +237,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.BridgingH1ToH2E2ETest do
     assert String.starts_with?(response, "HTTP/1.1 200")
     assert response =~ "h2-upstream-echoed:hello-from-h1"
 
-    Task.await(task, 5_000)
+    close_and_await(client_sock, task, tenant_id)
   end
 
   test "bridge policy refusal — :same_only refuses H1→H2 with 502" do
@@ -226,7 +261,9 @@ defmodule Alternera.Proxy.Streaming.Bridge.BridgingH1ToH2E2ETest do
       {__MODULE__, ref},
       [:alternera, :streaming, :bridge, :decided],
       fn _event, _measurements, metadata, _ ->
-        send(test_pid, {:bridge_decided, metadata})
+        # Only this test's forwarder: the handler sees every test's.
+        if test_pid in Alternera.ScopedEnv.caller_chain(),
+          do: send(test_pid, {:bridge_decided, metadata})
       end,
       nil
     )
@@ -243,9 +280,11 @@ defmodule Alternera.Proxy.Streaming.Bridge.BridgingH1ToH2E2ETest do
     # explicit-refusal coverage is in `bridging_h2_to_h1_e2e_test.exs`
     # (Phase B) and will be extended to H1-in cells in T048.
 
+    tenant_id = Ecto.UUID.generate()
+
     {client_sock, task} =
       start_forwarder(
-        tenant_id: Ecto.UUID.generate(),
+        tenant_id: tenant_id,
         upstream_scheme: :http
       )
 
@@ -258,13 +297,13 @@ defmodule Alternera.Proxy.Streaming.Bridge.BridgingH1ToH2E2ETest do
           "\r\n"
       )
 
-    _ = recv_until(client_sock, "\r\n\r\n", 5_000)
+    _ = recv_until(client_sock, "h2-upstream-echoed:", 5_000)
 
     assert_receive {:bridge_decided, metadata}, 2_000
     assert metadata.bridge_key in [:http1_h2c, :https1_h2]
     # With default policy `:any`, outcome is `:allowed`.
     assert metadata.outcome == :allowed
 
-    Task.await(task, 5_000)
+    close_and_await(client_sock, task, tenant_id)
   end
 end

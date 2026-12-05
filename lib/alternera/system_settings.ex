@@ -291,7 +291,7 @@ defmodule Alternera.SystemSettings do
   end
 
   defp env_api_key(name) do
-    case Keyword.get(Application.get_env(:alternera, :assistant_api_keys, []), name) do
+    case Keyword.get(Alternera.ScopedEnv.get(:assistant_api_keys, []), name) do
       key when is_binary(key) and key != "" -> key
       _ -> nil
     end

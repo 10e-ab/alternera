@@ -98,7 +98,7 @@ defmodule Alternera.Assistant.Turn do
   """
   @spec start(pid(), map(), keyword()) :: GenServer.on_start()
   def start(owner, spec, opts \\ []) do
-    GenServer.start(__MODULE__, {owner, spec, opts})
+    GenServer.start(__MODULE__, {owner, spec, opts, Alternera.ScopedEnv.caller_chain()})
   end
 
   @doc "Asks the agent to stop (SIGINT, then SIGTERM, then SIGKILL)."
@@ -106,8 +106,12 @@ defmodule Alternera.Assistant.Turn do
   def stop(turn), do: GenServer.cast(turn, :stop)
 
   @impl true
-  def init({owner, spec, opts}) do
+  def init({owner, spec, opts, chain}) do
     Process.flag(:trap_exit, true)
+    # The starter's `$callers` chain: under the test sandbox it reaches the
+    # test's overrides. A no-op outside the test build (see
+    # `Alternera.ScopedEnv`).
+    Alternera.ScopedEnv.adopt_callers(chain)
     owner_ref = Process.monitor(owner)
 
     state = %{

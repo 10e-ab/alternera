@@ -67,11 +67,8 @@
        test/alternera/proxy/recording_buffer_shutdown_flush_test.exs:Alternera.Proxy.RecordingBufferShutdownFlushTest
        test/alternera/proxy/recording_retry_test.exs:Alternera.Proxy.RecordingRetryTest
        test/alternera/proxy/require_time_range_test.exs:Alternera.Proxy.RequireTimeRangeTest
-       test/alternera/proxy/streaming/bridge/bridging_h1_to_h2_e2e_test.exs:Alternera.Proxy.Streaming.Bridge.BridgingH1ToH2E2ETest
-       test/alternera/proxy/streaming/bridge/bridging_h2_to_h1_e2e_test.exs:Alternera.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest
        test/alternera/proxy/streaming/bridge/h1_to_h2_bridge_termination_test.exs:Alternera.Proxy.Streaming.Bridge.H1ToH2BridgeTerminationTest
        test/alternera/proxy/streaming/h1_connection_gate_test.exs:Alternera.Proxy.Streaming.H1ConnectionGateTest
-       test/alternera/proxy/streaming/h1_connection_pool_test.exs:Alternera.Proxy.Streaming.H1ConnectionPoolTest
        test/alternera/proxy/streaming/h1_nimble_worker_async_init_test.exs:Alternera.Proxy.Streaming.H1NimbleWorkerAsyncInitTest
        test/alternera/proxy/streaming/h1_pool_sweeper_test.exs:Alternera.Proxy.Streaming.H1PoolSweeperTest
        test/alternera/proxy/streaming/h1_request_body_assertion_test.exs:Alternera.Proxy.Streaming.H1RequestBodyAssertionTest

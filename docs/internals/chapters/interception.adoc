@@ -3023,7 +3023,8 @@ ride from the request phase to the later ones in the request's
 An exchange that is a Request step's call has a wall-clock limit as
 well. `ForwardCall` gives its handler a `deadline` 250 ms before the
 call's own (a tenth of the call's time when that is less,
-`ForwardCall.handler_deadline/2`), the H1 forwarder puts it on the
+`ForwardCall.handler_deadline/2`; the `:forward_call_handler_reserve_ms`
+key, unset outside the tests, replaces that reserve), the H1 forwarder puts it on the
 request as `call_deadline` (monotonic milliseconds) and `Runner.exchange/1`
 keeps it on the exchange for every phase. `run_step/3` takes
 `time_left_ms` as the least of the timeout, the budget and the time to

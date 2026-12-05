@@ -7,8 +7,10 @@ defmodule Alternera.Testing.PipelineProfilesTest do
   and an unknown profile is an error.
   """
   # Async: every install here is interpreted, which compiles nothing, and
-  # picks no runtime but the port runtime, the default. The compiled installs
-  # and the `@wasmex` ones, which switch the global runtime to wasmex, are in
+  # picks no runtime but the port runtime, the default. The compiled installs are in
+  # `pipeline_profiles_compiled_test.exs` and
+  # `pipeline_profiles_compiled_more_test.exs`, the `@wasmex` ones, which switch
+  # the global runtime to wasmex, in
   # `pipeline_profiles_serial_test.exs`.
   use Alternera.DataCase, async: true
 

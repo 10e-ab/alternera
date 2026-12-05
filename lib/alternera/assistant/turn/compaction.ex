@@ -54,10 +54,10 @@ defmodule Alternera.Assistant.Turn.Compaction do
   """
   @spec at_bytes(pos_integer() | nil) :: pos_integer() | nil
   def at_bytes(context_window) do
-    case Application.fetch_env(:alternera, :assistant_compact_at_bytes) do
-      {:ok, bytes} -> bytes
+    case Alternera.ScopedEnv.get(:assistant_compact_at_bytes, :error) do
       :error when is_integer(context_window) -> div(context_window * 4 * 7, 10)
       :error -> nil
+      bytes -> bytes
     end
   end
 

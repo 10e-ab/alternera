@@ -59,7 +59,7 @@ defmodule Alternera.Assistant.Paths do
   @doc "The proxy's MCP endpoint as the local agent reaches it."
   @spec mcp_url() :: String.t()
   def mcp_url do
-    case Application.get_env(:alternera, :assistant_mcp_url) do
+    case Alternera.ScopedEnv.get(:assistant_mcp_url) do
       url when is_binary(url) ->
         url
 
@@ -72,7 +72,7 @@ defmodule Alternera.Assistant.Paths do
   end
 
   defp assistant_dir do
-    (Application.get_env(:alternera, :storage_paths) || [])[:assistant_dir] ||
+    (Alternera.ScopedEnv.get(:storage_paths) || [])[:assistant_dir] ||
       "priv/assistant"
   end
 

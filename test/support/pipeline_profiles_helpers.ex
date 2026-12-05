@@ -2,8 +2,9 @@ defmodule Alternera.PipelineProfilesHelpers do
   @moduledoc """
   The checks and readers `Testing.PipelineProfiles`' tests share: the
   interpreted installs run async in `pipeline_profiles_test.exs`, the
-  compiled ones and those that pick the WebAssembly port runtime run
-  serially in `pipeline_profiles_serial_test.exs`.
+  compiled ones async in `pipeline_profiles_compiled_test.exs` and
+  `pipeline_profiles_compiled_more_test.exs`, and those that pick the
+  wasmex runtime (`@wasmex`) serially in `pipeline_profiles_serial_test.exs`.
   """
 
   # Test support that reaches into the pipelines and `Testing`: a boundary
@@ -43,6 +44,16 @@ defmodule Alternera.PipelineProfilesHelpers do
   `@wasmex` variant on wasmex.
   """
   def guest_profiles, do: @guest
+
+  @doc """
+  One half of the profiles but the `@wasmex` ones, for the two modules whose
+  compiled installs run side by side.
+  """
+  def compiled_profiles(half) do
+    profiles = Enum.reject(@all, &String.ends_with?(&1, "@wasmex"))
+    {first, second} = Enum.split(profiles, div(length(profiles), 2))
+    if half == :first, do: first, else: second
+  end
 
   @doc """
   Whether the framework's host program is built (`mix alternera.wasm_host`):

@@ -4,86 +4,31 @@ defmodule AlterneraWeb.TestsLive.EditorCollabTest do
   here, edits that reach the other without a reload, who is in which field
   and who is typing in it (nothing is held: the last change wins), a
   response header added above a row the other edits, a condition, the
-  Activity and Changes panels, Discard draft, masking, and watching: a log
-  viewer always, a second editor without the `:collaborative_editing`
-  gate.
+  Activity and Changes panels, Discard draft, and watching: a log viewer
+  always, a second editor without the `:collaborative_editing` gate.
+  Masking is in `AlterneraWeb.TestsLive.EditorCollabMaskingTest`; the
+  setup is `AlterneraWeb.TestsEditorCollabHelpers`.
 
-  Ada and Bob are tenant admins, Tess a test admin (shown the tenant's
-  masked values masked), Vic a log viewer. Focus is what the
+  Ada and Bob are tenant admins, Vic a log viewer. Focus is what the
   `EditingFocus` hook pushes (`render_hook` on the form that carries it).
   """
 
-  # async: false — editing sessions run under the application's supervisor
-  # and registry, the gate override reaches them through `$callers`, and
-  # the LiveView reads the application-wide settings cache for the
-  # tenant's mask lists.
-  use AlterneraWeb.ConnCase, async: false
+  # Each test's session is keyed by its own mock, and it carries its
+  # opener's `$callers` (sandbox connection, gate override), so the
+  # application's supervisor and registry are shared without one test
+  # seeing another's. The masking tests read the tenant's mask lists from
+  # the application-wide settings cache and are in the serial
+  # `AlterneraWeb.TestsLive.EditorCollabMaskingTest`.
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
-  import Alternera.TestHelpers
   import ExUnit.CaptureLog
+  import AlterneraWeb.TestsEditorCollabHelpers
 
-  alias Alternera.Editing.Draft
   alias Alternera.Editing.Session
   alias Alternera.Editing.Sessions
   alias Alternera.Licensing
-  alias Alternera.MaskingFixtures
-  alias Alternera.SettingsCache
-  alias Alternera.SystemActor
-  alias Alternera.Testing.Test
-  alias AlterneraWeb.TestsLive.Editor
 
-  @secret "cust-SEKRIT-value"
-
-  setup %{conn: conn} do
-    tenant =
-      create_tenant(%{
-        name: "Tests collab #{System.unique_integer([:positive])}",
-        mask_headers: ["x-customer-ref"]
-      })
-
-    SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
-
-    ada = MaskingFixtures.member(tenant, "tenant_admin", %{name: "Ada"})
-    bob = MaskingFixtures.member(tenant, "tenant_admin", %{name: "Bob"})
-    tess = MaskingFixtures.member(tenant, "test_admin", %{name: "Tess"})
-    vic = MaskingFixtures.member(tenant, "log_viewer", %{name: "Vic"})
-
-    mock =
-      Test
-      |> Ash.Changeset.for_create(:create, %{
-        tenant_id: tenant.id,
-        name: "Collab mock #{System.unique_integer([:positive])}",
-        type: :mock,
-        enabled: true,
-        priority: 50,
-        status_code: 200,
-        host_pattern: "collab.example.com",
-        response_headers: %{"content-type" => "application/json", "X-Customer-Ref" => @secret},
-        response_text_body: ~s({"ok":true}),
-        conditions: %{"0" => %{"type" => "method", "operator" => "equals", "value" => "GET"}}
-      })
-      |> Ash.create!(authorize?: false, tenant: tenant.id)
-
-    key = Sessions.key(tenant.id, :test, mock.id)
-
-    on_exit(fn ->
-      if pid = Sessions.lookup(key),
-        do: DynamicSupervisor.terminate_child(Alternera.Editing.SessionSupervisor, pid)
-    end)
-
-    Logger.put_module_level(Editor, :warning)
-    on_exit(fn -> Logger.delete_module_level(Editor) end)
-
-    {:ok,
-     ada: log_in_user(conn, ada),
-     bob: log_in_user(build_conn(), bob),
-     bob_user: bob,
-     tess: log_in_user(build_conn(), tess),
-     vic: log_in_user(build_conn(), vic),
-     tenant: tenant,
-     mock: mock,
-     key: key}
-  end
+  setup :setup_tests_editor_collab
 
   defp gate(on?) do
     Licensing.put_test_override(
@@ -92,67 +37,11 @@ defmodule AlterneraWeb.TestsLive.EditorCollabTest do
     )
   end
 
-  # The tests list under the editor is read on the socket after the first
-  # render; let it land, so the page is idle when the test drives the editor
-  # and a presence update forwarded to the editor is not overtaken by the
-  # test's next call.
-  defp open(conn, ctx) do
-    {:ok, view, _html} = live(conn, "/tests/#{ctx.mock.id}/edit")
-    render(view)
-    view
-  end
-
-  defp settle(ctx) do
-    _ = :sys.get_state(Sessions.lookup(ctx.key))
-    :ok
-  end
-
-  defp draft(ctx) do
-    Draft
-    |> Ash.Query.for_read(:by_key, %{kind: :test, document_id: ctx.mock.id})
-    |> Ash.read_one!(actor: SystemActor.new(), tenant: ctx.tenant.id)
-  end
-
-  defp stored(ctx), do: Ash.get!(Test, ctx.mock.id, authorize?: false, tenant: ctx.tenant.id)
-
   defp focus(view, node, field) do
     view
     |> element("#test-editor-form")
     |> render_hook("editing_focus", %{"node" => node, "field" => field})
   end
-
-  # With the `_target` a browser sends: without one the editor takes every
-  # posted field (`EditingPostedFields.take/3`), and this client's form may
-  # still hold a value another client has just changed — the agent's
-  # status code would be written back.
-  defp type_name(view, name) do
-    view
-    |> form("#test-editor-form", %{"test" => %{"name" => name}})
-    |> render_change(%{"_target" => ["test", "name"]})
-  end
-
-  # The UI key and the editing id of the response header row named `name`.
-  defp header_row(view, name) do
-    doc = view |> render() |> LazyHTML.from_fragment()
-
-    [key] =
-      doc
-      |> LazyHTML.query(~s(input[phx-value-field="name"][value="#{name}"]))
-      |> LazyHTML.attribute("phx-value-key")
-
-    [id] =
-      doc |> LazyHTML.query("#response-header-#{key}") |> LazyHTML.attribute("data-editing-node")
-
-    {key, id}
-  end
-
-  defp set_header(view, key, field, value) do
-    view
-    |> element("#response-header-#{field}-#{key}")
-    |> render_blur(%{"value" => value})
-  end
-
-  defp row(ctx, id), do: Enum.find(draft(ctx).document["response_headers"], &(&1["id"] == id))
 
   test "each is in the other's header; a name change reaches the other", ctx do
     a = open(ctx.ada, ctx)
@@ -318,55 +207,6 @@ defmodule AlterneraWeb.TestsLive.EditorCollabTest do
   defp show_activity(view) do
     view |> element("#test-tab-activity") |> render_click()
     assert has_element?(view, "#test-tab-activity[aria-checked='true']")
-  end
-
-  test "a masked value the viewer does not touch stays real in the draft and the save", ctx do
-    a = open(ctx.ada, ctx)
-    t = open(ctx.tess, ctx)
-    refute render(t) =~ @secret
-
-    {t_key, id} = header_row(t, "X-Customer-Ref")
-    assert has_element?(t, "#response-header-value-#{t_key}-masked")
-
-    # Tess edits another field and the row's enabled switch, never the value.
-    type_name(t, "Renamed by Tess")
-
-    t
-    |> element("#response-header-#{t_key} input[phx-click='toggle_response_header']")
-    |> render_click()
-
-    t
-    |> element("#response-header-#{t_key} input[phx-click='toggle_response_header']")
-    |> render_click()
-
-    settle(ctx)
-    assert row(ctx, id)["value"] == @secret
-
-    # What Ada changes reaches Tess masked.
-    {a_key, ^id} = header_row(a, "X-Customer-Ref")
-    a |> element("#response-header-value-#{a_key}-reveal") |> render_click()
-    set_header(a, a_key, "value", "cust-NEW-secret")
-    settle(ctx)
-    refute render(t) =~ "cust-NEW-secret"
-
-    # The changes panel is masked for her too.
-    refute t |> element("#test-editing-draft-changes") |> render() =~ "cust-NEW-secret"
-
-    t |> form("#test-editor-form") |> render_submit()
-    saved = stored(ctx)
-    assert saved.name == "Renamed by Tess"
-    assert saved.response_headers["X-Customer-Ref"] == "cust-NEW-secret"
-  end
-
-  test "a masked header the viewer renames does not take its hidden value along", ctx do
-    t = open(ctx.tess, ctx)
-    {key, id} = header_row(t, "X-Customer-Ref")
-
-    set_header(t, key, "name", "X-Visible")
-    settle(ctx)
-
-    refute row(ctx, id)["value"] == @secret
-    assert row(ctx, id)["name"] == "X-Visible"
   end
 
   test "a log viewer watches the live copy: every input disabled, no Save, no Discard", ctx do

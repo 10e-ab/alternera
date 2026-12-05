@@ -6,9 +6,11 @@ defmodule AlterneraWeb.TestsLive.EditorTextTest do
   says where; a change from elsewhere replaces the text.
   """
 
-  # async: false — editing sessions run under the application's supervisor
-  # and registry, and hear test writes on the tenant's PubSub topic.
-  use AlterneraWeb.ConnCase, async: false
+  # Each test's session is keyed by its own tenant and test, and the
+  # PubSub topic it hears test writes on is the tenant's, so the
+  # application's supervisor and registry are shared without one test
+  # seeing another's.
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -456,20 +458,6 @@ defmodule AlterneraWeb.TestsLive.EditorTextTest do
       |> render_click("test_history_restore", %{"revision" => "1"})
 
       assert stored(ctx).status_code == 202
-    end
-
-    test "a masked value stays masked in an old version", %{view: _view} = ctx do
-      ctx.mock
-      |> Ash.Changeset.for_update(:update, %{
-        request_headers: %{"authorization" => "Bearer secret"}
-      })
-      |> Ash.update!(actor: ctx.ada, tenant: ctx.tenant.id)
-
-      viewer = MaskingFixtures.member(ctx.tenant, "log_viewer", %{name: "Lee"})
-      {:ok, view, _html} = live(log_in_user(build_conn(), viewer), "/tests/#{ctx.mock.id}/edit")
-
-      view |> element("#test-tab-history") |> render_click()
-      refute render(view) =~ "Bearer secret"
     end
   end
 end

@@ -7,9 +7,12 @@ defmodule Alternera.Assistant.ConversationServerTest do
   served on a test port.
   """
 
-  # async: false — spawns OS processes, serves the endpoint on a real port
-  # (shared sandbox), and sets the argv sink and MCP url in the application env.
-  use Alternera.DataCase, async: false
+  # Async: the endpoint is served on a port of the test's own, whose
+  # requests take the test's `$callers` (`Alternera.SandboxedEndpoint`); the
+  # MCP url, the argv sink and the assistant folder are the test's own
+  # (`Alternera.ScopedEnv`), which the conversation's server and its turn
+  # see through the same chain; and a test stops only its own servers.
+  use Alternera.DataCase, async: true
 
   import Alternera.TestHelpers
 
@@ -30,12 +33,7 @@ defmodule Alternera.Assistant.ConversationServerTest do
   alias Alternera.SystemActor
 
   setup do
-    {:ok, listener} =
-      start_supervised(
-        {Bandit, plug: AlterneraWeb.Endpoint, port: 0, ip: :loopback, startup_log: false}
-      )
-
-    {:ok, {_ip, port}} = ThousandIsland.listener_info(listener)
+    port = Alternera.SandboxedEndpoint.start()
     put_env(:assistant_mcp_url, "http://127.0.0.1:#{port}/mcp")
     put_env(:assistant_argv_sink, self())
 
@@ -47,9 +45,11 @@ defmodule Alternera.Assistant.ConversationServerTest do
     )
 
     # The servers' turns go first: one still starting would `cd` into the
-    # removed folder (`FakeAgent.stop_conversations/0`).
+    # removed folder (`FakeAgent.stop_conversations/1`).
+    test = self()
+
     on_exit(fn ->
-      FakeAgent.stop_conversations()
+      FakeAgent.stop_conversations(test)
       File.rm_rf(dir)
     end)
 
@@ -62,17 +62,7 @@ defmodule Alternera.Assistant.ConversationServerTest do
     %{tenant: tenant, admin: admin, conversation: conversation}
   end
 
-  defp put_env(key, value) do
-    previous = Application.fetch_env(:alternera, key)
-    Application.put_env(:alternera, key, value)
-
-    on_exit(fn ->
-      case previous do
-        {:ok, value} -> Application.put_env(:alternera, key, value)
-        :error -> Application.delete_env(:alternera, key)
-      end
-    end)
-  end
+  defp put_env(key, value), do: Alternera.ScopedEnv.put_test_override(key, value)
 
   defp open(ctx, fixture, opts \\ []) do
     {fake_opts, server_opts} =
@@ -91,7 +81,8 @@ defmodule Alternera.Assistant.ConversationServerTest do
       )
 
     # The server and its turn, which it does not stop for us.
-    on_exit(fn -> FakeAgent.stop_conversations() end)
+    test = self()
+    on_exit(fn -> FakeAgent.stop_conversations(test) end)
 
     server
   end

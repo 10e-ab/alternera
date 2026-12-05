@@ -1,14 +1,13 @@
 defmodule Alternera.Testing.PipelineProfilesSerialTest do
   @moduledoc """
-  `Testing.PipelineProfiles`: every load-harness profile installs and
-  removes cleanly in compiled mode, and a `@wasmex` profile in both modes; a
-  guest profile picks the WebAssembly runtime and puts it back. The
-  interpreted installs are in `pipeline_profiles_test.exs`, which runs
-  async.
+  `Testing.PipelineProfiles`: a `@wasmex` profile installs and removes
+  cleanly in both modes, and a guest profile picks the WebAssembly runtime
+  and puts it back. The other profiles' installs run async, interpreted in
+  `pipeline_profiles_test.exs` and compiled in
+  `pipeline_profiles_compiled_test.exs`.
   """
-  # async: false — compiling a tenant runs off the test process (the sandbox
-  # must be shared) and loads a module into the one global code server; a
-  # `@wasmex` profile sets the WebAssembly framework's global `:runtime` env.
+  # async: false — a `@wasmex` profile sets the WebAssembly framework's global
+  # `:runtime` env, which every guest step of every test reads.
   use Alternera.DataCase, async: false
 
   import Alternera.PipelineProfilesHelpers
@@ -25,14 +24,10 @@ defmodule Alternera.Testing.PipelineProfilesSerialTest do
     %{tenant_id: tenant.id}
   end
 
-  @routes routes()
-  @neighbours 24
-
   # The per-profile tests install two neighbours (`neighbours:`), one on the
   # run's host and one off it, instead of the default 24: the generated
   # pipelines and the compiled module scale with the count, and compiling
-  # and formatting that module is most of a compiled install. The default
-  # count is checked by the tests that install without the option.
+  # and formatting that module is most of a compiled install.
   @few_neighbours 2
 
   # A guest profile as named runs on the port runtime, and its install
@@ -41,38 +36,14 @@ defmodule Alternera.Testing.PipelineProfilesSerialTest do
   @port_host? port_host?()
 
   for profile <- all_profiles(),
-      mode <- ["interpreted", "compiled"],
-      mode == "compiled" or String.ends_with?(profile, "@wasmex") do
+      String.ends_with?(profile, "@wasmex"),
+      mode <- ["interpreted", "compiled"] do
     if profile in guest_profiles() and not @port_host?,
       do: @tag(skip: "the WebAssembly host program is not built (mix alternera.wasm_host)")
 
     test "#{profile} installs and removes cleanly #{mode}", %{tenant_id: tenant_id} do
       assert_installs_and_removes(tenant_id, unquote(profile), unquote(mode), @few_neighbours)
     end
-  end
-
-  test "installing another profile disables the previous one and accepts atoms",
-       %{tenant_id: tenant_id} do
-    assert {:ok, %{pipeline_ids: headers_ids}} =
-             PipelineProfiles.install(tenant_id, "headers", :interpreted)
-
-    assert length(headers_ids) == length(@routes) + @neighbours
-
-    assert {:ok, %{pipeline_ids: ids}} =
-             PipelineProfiles.install(tenant_id, "script:stream", :compiled)
-
-    # The neighbours are the same pipelines; the headers ones are kept, off.
-    neighbour_ids = Enum.take(ids, -@neighbours)
-    assert neighbour_ids == Enum.take(headers_ids, -@neighbours)
-
-    states = pipeline_states(tenant_id)
-    assert map_size(states) == 2 * length(@routes) + @neighbours
-
-    for {name, enabled} <- states do
-      assert enabled == not String.contains?(name, "headers"), name
-    end
-
-    assert :ok = PipelineProfiles.remove_all(tenant_id)
   end
 
   # The guest profiles pick the WebAssembly runtime: the port runtime as
