@@ -354,6 +354,17 @@ and run the Camel host at `HostSpec.default_root()`, the package's
 and the proxy together, point `ALTERNERA_CAMEL_PATH` at the checkout, build
 the host, and run those tests.
 
+The Amazon SQS plugin, `alternera_plugin_sqs`, left the same way, for
+[10e-ab/alternera-sqs](https://github.com/10e-ab/alternera-sqs) (Apache
+2.0, its own CI, its internals chapter with it): the proxy takes it
+through `split_dep/3` in `mix.exs`, from Hex or from a checkout named by
+`ALTERNERA_SQS_PATH` (absolute). Its proxy-side tests
+(`test/alternera/plugins/sqs_run_test.exs`, the SQS trigger tests under
+`test/alternera/pipelines/`) stay here. To change it and the proxy
+together, point `ALTERNERA_SQS_PATH` at a checkout, run those tests, and
+publish the package to Hex before the proxy change that needs the new
+version.
+
 `packages/alternera_plugin_map` is built the same way, on the SDK and the
 editor alone. The contract's behavioural tests stay in `test/`, and `mix
 test.changed` does not map a change there to tests, so run them by hand; a
