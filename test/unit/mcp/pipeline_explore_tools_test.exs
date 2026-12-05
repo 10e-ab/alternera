@@ -14,13 +14,37 @@ defmodule Alternera.Mcp.PipelineExploreToolsTest do
   alias Alternera.ExportImport.PipelineText
   alias Alternera.Mcp.PipelineExploreTools
   alias Alternera.Mcp.PipelinesTools
+  alias Alternera.Pipelines.Cache
   alias Alternera.Pipelines.Explore.Grep
   alias Alternera.Pipelines.Flow
   alias Alternera.TestHelpers
   alias Alternera.Testing.PipelineTest
   alias Alternera.Testing.PipelineTests
 
-  setup do
+  # The eval's tenant of a hundred pipelines is built once, in the
+  # module's shared sandbox (`DataCase.start_shared_sandbox/0`): each test
+  # rolls back to it on exit. Building it took most of a second, before
+  # each of its tests.
+  setup_all do
+    shared = Alternera.DataCase.start_shared_sandbox()
+    eval = tenant()
+    ExploreFixture.build!(eval)
+    Map.put(shared, :eval, eval)
+  end
+
+  setup ctx do
+    if ctx[:eval_tenant] do
+      # The pipelines cache is no part of the rollback: drop what the test
+      # left in it for the tenant.
+      tenant_id = ctx.eval.tenant.id
+      on_exit(fn -> Cache.forget_tenant(tenant_id) end)
+      ctx.eval
+    else
+      tenant()
+    end
+  end
+
+  defp tenant do
     tenant = TestHelpers.create_tenant()
     AssistantEval.tenant_conventions!(tenant)
     %{tenant: tenant, actor: TestHelpers.member_with_key(tenant, :tenant_admin)}
@@ -41,10 +65,7 @@ defmodule Alternera.Mcp.PipelineExploreToolsTest do
   defp expected(question), do: Enum.sort(ExploreFixture.answers()[question].expected)
 
   describe "on the eval's tenant" do
-    setup ctx do
-      ExploreFixture.build!(ctx)
-      :ok
-    end
+    @describetag :eval_tenant
 
     test "answers each explore question in one call", ctx do
       # Every pipeline with a Request step of its own.

@@ -12,9 +12,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorPreviewInputsTest do
       head, not that it holds the body.
   """
 
-  # async: false — the editor reads the body transformations setting from
-  # the application-wide settings cache.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers

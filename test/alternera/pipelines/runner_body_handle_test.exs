@@ -209,27 +209,29 @@ defmodule Alternera.Pipelines.RunnerBodyHandleTest do
     )
   end
 
-  @large :binary.copy("x", 70_000)
+  # A function, not a module attribute: an attribute is a literal compiled
+  # into every test that names it, which made loading this file take seconds.
+  defp large, do: :binary.copy("x", 70_000)
 
   describe "a file-backed body" do
     test "reaches the step as a binary, in a process of its own", %{dir: dir} do
-      body = file_body(dir, @large)
+      body = file_body(dir, large())
       Runner.run_body([pipeline(%{on_receive: [probe(%{})]})], :request_body, body)
 
       assert_received {:ran, pid, seen, _view}
       refute pid == self()
-      assert seen == @large
+      assert seen == large()
     end
 
     test "comes back as the same handle when no step changed it", %{dir: dir} do
-      body = file_body(dir, @large)
+      body = file_body(dir, large())
       result = Runner.run_body([pipeline(%{on_receive: [probe(%{})]})], :request_body, body)
       assert result.status == :cont
       assert result.body == body
     end
 
     test "comes back inline when a step changed it", %{dir: dir} do
-      body = file_body(dir, @large)
+      body = file_body(dir, large())
 
       result =
         Runner.run_body(
@@ -238,12 +240,12 @@ defmodule Alternera.Pipelines.RunnerBodyHandleTest do
           body
         )
 
-      assert result.body == {:inline, @large <> "!"}
+      assert result.body == {:inline, large() <> "!"}
     end
 
     # The step runs in a task, so the process measuring it spends almost nothing.
     test "counts the reductions the step spent in its own process", %{dir: dir} do
-      body = file_body(dir, @large)
+      body = file_body(dir, large())
       step = %{probe(%{}) | module: Burner, plugin: "body_handle_burner", needs: [:request_body]}
 
       result = Runner.run_body([pipeline(%{on_receive: [step]})], :request_body, body)
@@ -253,7 +255,7 @@ defmodule Alternera.Pipelines.RunnerBodyHandleTest do
     end
 
     test "is read under a heap limit sized from the handle", %{dir: dir} do
-      body = file_body(dir, @large)
+      body = file_body(dir, large())
       step = %{probe(%{}) | module: Hog, plugin: "body_handle_hog", needs: [:request_body]}
 
       capture_log(fn ->
@@ -265,7 +267,7 @@ defmodule Alternera.Pipelines.RunnerBodyHandleTest do
     end
 
     test "is kept as a handle for the response when a step keeps the request body", %{dir: dir} do
-      body = file_body(dir, @large)
+      body = file_body(dir, large())
       step = probe(%{}, %{keeps_request_body?: true})
 
       result = Runner.run_body([pipeline(%{on_receive: [step]})], :request_body, body)
@@ -274,7 +276,7 @@ defmodule Alternera.Pipelines.RunnerBodyHandleTest do
 
     test "a response step reads a file-backed request body through its view as a binary",
          %{dir: dir} do
-      request_body = file_body(dir, @large)
+      request_body = file_body(dir, large())
       exchange = %{Runner.exchange(nil) | request_body: request_body}
       step = probe(%{}, %{path: "on_send/0"})
 
@@ -287,7 +289,7 @@ defmodule Alternera.Pipelines.RunnerBodyHandleTest do
       )
 
       assert_received {:ran, pid, "small", %{request_body: seen}}
-      assert seen == @large
+      assert seen == large()
       refute pid == self()
     end
   end
@@ -300,19 +302,20 @@ defmodule Alternera.Pipelines.RunnerBodyHandleTest do
 
     test "gets the file and its view's file as handles; the next step still gets bytes",
          %{dir: dir} do
-      body = file_body(dir, @large)
+      body = file_body(dir, large())
       plain = probe(%{}, %{id: "probe-2", path: "on_receive/1"})
 
       Runner.run_body([pipeline(%{on_receive: [handles(), plain]})], :request_body, body)
 
       assert_received {:ran, _pid, ^body, %{request_body: ^body}}
-      assert_received {:ran, _pid, @large, %{request_body: @large}}
+      large = large()
+      assert_received {:ran, _pid, ^large, %{request_body: ^large}}
     end
 
     test "a response step gets the response and the kept request body as handles",
          %{dir: dir} do
-      request_body = file_body(dir, @large)
-      response_body = file_body(dir, @large)
+      request_body = file_body(dir, large())
+      response_body = file_body(dir, large())
       exchange = %{Runner.exchange(nil) | request_body: request_body}
       step = handles(%{}, %{path: "on_send/0", keeps_request_body?: true})
 
@@ -329,7 +332,7 @@ defmodule Alternera.Pipelines.RunnerBodyHandleTest do
     end
 
     test "runs on a file it cannot read: nothing read it", %{dir: dir} do
-      {:file, path, _size} = body = file_body(dir, @large)
+      {:file, path, _size} = body = file_body(dir, large())
       File.chmod!(path, 0o000)
 
       if File.read(path) == {:error, :eacces} do
@@ -343,7 +346,7 @@ defmodule Alternera.Pipelines.RunnerBodyHandleTest do
     end
 
     test "the handle it hands back goes on, and the runner leaves the file", %{dir: dir} do
-      {:file, path, _size} = body = file_body(dir, @large)
+      {:file, path, _size} = body = file_body(dir, large())
       result = Runner.run_body([pipeline(%{on_receive: [handles()]})], :request_body, body)
       assert result.body == body
       assert File.exists?(path)
@@ -434,7 +437,7 @@ defmodule Alternera.Pipelines.RunnerBodyHandleTest do
     end
 
     test "a whole-body row takes the handle, unread", %{dir: dir, tenant: t} do
-      {:file, path, _size} = body = file_body(dir, @large)
+      {:file, path, _size} = body = file_body(dir, large())
 
       result =
         Runner.run_body([caller(t, %{in: :request_body, path: nil})], :request_body, body)
@@ -445,12 +448,12 @@ defmodule Alternera.Pipelines.RunnerBodyHandleTest do
     end
 
     test "a variable row reads a result within the cap", %{dir: dir, tenant: t} do
-      body = file_body(dir, @large)
+      body = file_body(dir, large())
 
       result = Runner.run_body([caller(t, %{in: :vars, name: "part"})], :request_body, body)
 
       assert result.status == :cont
-      assert result.exchange.vars["part"] == @large
+      assert result.exchange.vars["part"] == large()
     end
 
     test "a variable row refuses a result over the cap, unread", %{dir: dir, tenant: t} do
@@ -514,11 +517,12 @@ defmodule Alternera.Pipelines.RunnerBodyHandleTest do
     end
 
     test "within the cap the callee reads the body's bytes", %{dir: dir, tenant: t} do
-      body = file_body(dir, @large)
+      body = file_body(dir, large())
       result = Runner.run_body([body_caller(t)], :request_body, body)
 
       assert result.status == :cont
-      assert_received {:input, %{"doc" => @large}}
+      large = large()
+      assert_received {:input, %{"doc" => ^large}}
     end
 
     test "over the cap the Call step fails with input_error, nothing read", %{dir: dir, tenant: t} do
@@ -573,7 +577,7 @@ defmodule Alternera.Pipelines.RunnerBodyHandleTest do
     end
 
     test "a whole-body row takes the handle, unread", %{dir: dir, tenant: t} do
-      {:file, path, _size} = body = file_body(dir, @large)
+      {:file, path, _size} = body = file_body(dir, large())
 
       call = %{
         plugin: "call",
@@ -608,7 +612,7 @@ defmodule Alternera.Pipelines.RunnerBodyHandleTest do
     end
 
     test "with body_handles: true gets the handle, unread, in its own process", %{dir: dir} do
-      body = file_body(dir, @large)
+      body = file_body(dir, large())
       step = call_step(CallReader)
       assert %{body_handles?: true, needs: [:request_body]} = step
 
@@ -621,13 +625,14 @@ defmodule Alternera.Pipelines.RunnerBodyHandleTest do
     end
 
     test "without it gets the bytes", %{dir: dir} do
-      body = file_body(dir, @large)
+      body = file_body(dir, large())
       step = call_step(CallBytes)
       refute step.body_handles?
 
       result = Runner.run_body([pipeline(%{on_receive: [step]})], :request_body, body)
 
-      assert_received {:call_read, _pid, {:ok, @large}}
+      large = large()
+      assert_received {:call_read, _pid, {:ok, ^large}}
       assert result.body == body
     end
   end

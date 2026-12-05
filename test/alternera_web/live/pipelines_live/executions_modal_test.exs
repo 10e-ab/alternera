@@ -6,9 +6,10 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsModalTest do
   View pipeline opens the pipeline's flow, previewing the exchange.
   """
 
-  # async: false — the editor's editing sessions run under the application's
-  # supervisor and registry.
-  use AlterneraWeb.ConnCase, async: false
+  # Each test's editing sessions are keyed by its own tenant and stopped
+  # when it exits, so the application's registry and supervisor are
+  # shared without one test seeing another's.
+  use AlterneraWeb.ConnCase, async: true
 
   import ExUnit.CaptureLog
   import Phoenix.LiveViewTest

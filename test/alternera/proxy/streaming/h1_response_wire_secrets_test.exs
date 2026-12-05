@@ -3,10 +3,7 @@ defmodule Alternera.Proxy.Streaming.H1ResponseWireSecretsTest do
   # into a response header, a held response body or an answer reaches the
   # client as the setting writes it, `{{secret.NAME}}`, never stamped with
   # the exchange's token and never the value (`Pipelines.WireSecrets`).
-  #
-  # async: false — the forwarder runs in a process of its own and reads the
-  # tenant's settings from the global cache.
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
 
   @moduletag :use_traffic_repo
 

@@ -14,6 +14,7 @@ defmodule Alternera.Proxy.Streaming.H1ResponseCacheStreamingTest do
   # sandbox only in shared mode (`checkout_proxy_repos!/0`).
   use ExUnit.Case, async: false
 
+  import Alternera.TestHelpers, only: [assert_eventually: 1]
   import ExUnit.CaptureLog
 
   alias Alternera.Pipelines
@@ -220,16 +221,10 @@ defmodule Alternera.Proxy.Streaming.H1ResponseCacheStreamingTest do
 
   # The entry, once the door has written it (it does so as the body ends,
   # which can trail the client's last byte on a loaded machine).
-  defp stored_body(tenant, attempts \\ 40) do
-    case entries(tenant) do
-      [%{stored_key: key}] ->
-        {:ok, %{value: value}} = Store.lookup(tenant.id, {:named, @store}, key)
-        value["body"]
-
-      [] when attempts > 0 ->
-        Process.sleep(50)
-        stored_body(tenant, attempts - 1)
-    end
+  defp stored_body(tenant) do
+    [%{stored_key: key}] = assert_eventually(fn -> assert [_entry] = entries(tenant) end)
+    {:ok, %{value: value}} = Store.lookup(tenant.id, {:named, @store}, key)
+    value["body"]
   end
 
   defp cache_files(tenant) do
@@ -240,8 +235,13 @@ defmodule Alternera.Proxy.Streaming.H1ResponseCacheStreamingTest do
     |> Enum.filter(&File.regular?/1)
   end
 
-  # The forwarder has finished with the request and the store with its write.
-  defp settle, do: Process.sleep(100)
+  # The door stores the copy (`ResponseFill.finalize/1`, a synchronous
+  # `Store.put/5`) or drops it in the connection's own process, before
+  # `H1PoolForwarder.handle_connection/2` returns: once the test has awaited
+  # that task, an entry that is not there will not come. Only the removal of
+  # a dropped copy's file can trail it, when the runner's cleanup ends the
+  # fill (`ResponseFill.abandon/2`).
+  defp no_cache_files(tenant), do: assert_eventually(fn -> assert cache_files(tenant) == [] end)
 
   # A function, not an attribute: a large literal makes the compile crawl.
   defp big, do: :binary.copy("0123456789abcdef", 131_072)
@@ -264,7 +264,6 @@ defmodule Alternera.Proxy.Streaming.H1ResponseCacheStreamingTest do
     Task.await(task, 10_000)
     assert miss.body == big()
 
-    settle()
     assert {:file, path, size} = stored_body(t)
     assert size == byte_size(big())
     assert [^path] = cache_files(t)
@@ -282,7 +281,6 @@ defmodule Alternera.Proxy.Streaming.H1ResponseCacheStreamingTest do
     up = upstream(first, rest, framing: :length)
 
     assert exchange(t, up).body == big()
-    settle()
     assert {:file, _path, _size} = stored_body(t)
     assert exchange(t, up).body == big()
     assert calls(up) == 1
@@ -294,7 +292,7 @@ defmodule Alternera.Proxy.Streaming.H1ResponseCacheStreamingTest do
 
     miss = exchange(t, up)
     assert miss.body == "hello world"
-    settle()
+    assert stored_body(t) == "hello world"
 
     hit = exchange(t, up)
     assert calls(up) == 1
@@ -312,9 +310,8 @@ defmodule Alternera.Proxy.Streaming.H1ResponseCacheStreamingTest do
     up = upstream(first, rest)
 
     assert exchange(t, up).body == big()
-    settle()
     assert entries(t) == []
-    assert cache_files(t) == []
+    no_cache_files(t)
     assert exchange(t, up).body == big()
     assert calls(up) == 2
   end
@@ -330,10 +327,9 @@ defmodule Alternera.Proxy.Streaming.H1ResponseCacheStreamingTest do
     assert_receive {:upstream_waiting, upstream}
     send(upstream, :go)
     Task.await(task, 10_000)
-    settle()
 
     assert entries(t) == []
-    assert cache_files(t) == []
+    no_cache_files(t)
   end
 
   test "an upstream that breaks off leaves nothing stored", %{tenant: t} do
@@ -341,7 +337,6 @@ defmodule Alternera.Proxy.Streaming.H1ResponseCacheStreamingTest do
     up = upstream("part", "ial", framing: {:truncate, 100})
 
     _cut = exchange(t, up)
-    settle()
     assert entries(t) == []
     _cut = exchange(t, up)
     assert calls(up) == 2
@@ -352,7 +347,7 @@ defmodule Alternera.Proxy.Streaming.H1ResponseCacheStreamingTest do
     pipeline!(t)
     up = upstream(big(), "", framing: :length)
     assert exchange(t, up).body == big()
-    settle()
+    assert {:file, _path, _size} = stored_body(t)
     assert [_file] = cache_files(t)
 
     {client, task} = open(t, up)
@@ -400,8 +395,8 @@ defmodule Alternera.Proxy.Streaming.H1ResponseCacheStreamingTest do
     {waiter, waiter_task} = open(t, up)
     flight_key = {t.id, {:named, @store}, "$cache/rc/page\n"}
 
-    assert wait_for_waiters(flight_key) == 1,
-           "the second miss did not wait on the first one's flight"
+    # The second miss waits on the first one's flight.
+    assert_eventually(fn -> assert Flight.waiters(flight_key) == 1 end)
 
     send(upstream, :go)
     miss = parse(early <> drain(client))
@@ -413,17 +408,6 @@ defmodule Alternera.Proxy.Streaming.H1ResponseCacheStreamingTest do
     assert hit.body == big()
     assert hit.head =~ "Age:"
     assert calls(up) == 1
-  end
-
-  defp wait_for_waiters(flight_key, attempts \\ 40) do
-    case Flight.waiters(flight_key) do
-      0 when attempts > 0 ->
-        Process.sleep(50)
-        wait_for_waiters(flight_key, attempts - 1)
-
-      count ->
-        count
-    end
   end
 
   # -- the streamed path (a Map step in After streams the array) ---------------
@@ -448,7 +432,6 @@ defmodule Alternera.Proxy.Streaming.H1ResponseCacheStreamingTest do
 
     miss = exchange(t, up)
     assert miss.body == ~s([{"id":1},{"id":2}])
-    settle()
     assert stored_body(t) == ~s([{"Id":1},{"Id":2}])
 
     hit = exchange(t, up)
@@ -467,7 +450,6 @@ defmodule Alternera.Proxy.Streaming.H1ResponseCacheStreamingTest do
     up = upstream(first, rest, type: "application/json")
 
     assert exchange(t, up).body == expected
-    settle()
     assert {:file, _path, _size} = stored_body(t)
 
     # The steps' output is a spool the recording keeps a link of: it goes
@@ -487,7 +469,6 @@ defmodule Alternera.Proxy.Streaming.H1ResponseCacheStreamingTest do
     up = upstream(first, rest, type: "application/json")
 
     assert exchange(t, up).body =~ ~s([{"id":1},)
-    settle()
     assert {:file, _path, _size} = stored_body(t)
 
     fails = %{
@@ -524,7 +505,6 @@ defmodule Alternera.Proxy.Streaming.H1ResponseCacheStreamingTest do
     cut = drain(client)
     Task.await(task, 10_000)
     refute String.ends_with?(cut, "0\r\n\r\n")
-    settle()
     assert entries(t) == []
   end
 
@@ -547,7 +527,6 @@ defmodule Alternera.Proxy.Streaming.H1ResponseCacheStreamingTest do
     up = upstream("held ", "body")
 
     assert exchange(t, up).body == "held body!"
-    settle()
     assert stored_body(t) == "held body"
     assert exchange(t, up).body == "held body!"
     assert calls(up) == 1

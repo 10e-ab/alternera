@@ -3,54 +3,29 @@ defmodule AlterneraWeb.TenantShow.ContextOverridesSectionTest do
   The Context page's overrides (`TenantShow.ContextSection`): Edit opens
   a textarea with the live size against the part's budget and Save keeps
   the tenant's text with a Modified badge; Compare draws the shipped text
-  against the tenant's; Restore deletes it; a part whose shipped text
-  changed since the edit says so with Keep; Restore all restores every
-  part; a text over the budget is refused; the tools are listed with
-  their descriptions editable; and a member who is not a tenant admin
-  gets none of the controls.
+  against the tenant's; Restore deletes it; the system prompt is edited as
+  a template; Restore all restores every part; and a member who is not a
+  tenant admin gets none of the controls.
+
+  A part whose shipped text changed, a text over the budget and the tools
+  are in `AlterneraWeb.TenantShow.ContextOverridesPartsTest`; the two share
+  `AlterneraWeb.ContextOverridesHelpers` and run side by side.
   """
 
   use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
+  import AlterneraWeb.ContextOverridesHelpers
 
   alias Alternera.Assistant.ContextBudget
   alias Alternera.Assistant.ContextOverrides
-  alias Alternera.Licensing
   alias Alternera.Mcp.PipelineGuide
   alias AlterneraWeb.TenantShow.ContextSection
 
   @form "#context-override-form"
 
-  defp features(overrides),
-    do:
-      Licensing.put_test_override(
-        :features,
-        Map.merge(Map.new(Licensing.configured_features()), overrides)
-      )
-
-  setup %{conn: conn} do
-    features(%{multi_user: true, multi_tenant: true, assistant: true})
-    tenant = create_tenant()
-    # Setting the current tenant makes the user its tenant admin.
-    owner = create_user(%{current_tenant_id: tenant.id})
-    {:ok, conn: log_in_user(conn, owner), owner: owner, tenant: tenant}
-  end
-
-  defp open(conn, tenant) do
-    {:ok, view, _html} =
-      live(conn, "/tenants/#{tenant.id}?tenants_tab=assistant_context")
-
-    view
-  end
-
-  # The row as stored: the test's settings cache is its own instance, which
-  # the view's writes do not drop, so the table is read.
-  defp stored(tenant, part) do
-    {:ok, rows} = ContextOverrides.list(tenant.id)
-    Enum.find(rows, &(&1.part == part))
-  end
+  setup :setup_context_overrides
 
   test "Edit, Save, Compare and Restore on the guide's core", %{conn: conn, tenant: tenant} do
     view = open(conn, tenant)
@@ -133,47 +108,6 @@ defmodule AlterneraWeb.TenantShow.ContextOverridesSectionTest do
     assert shown =~ "You have no file or command tools here"
   end
 
-  test "a part whose shipped text changed says so, with Keep and Restore", %{
-    conn: conn,
-    owner: owner,
-    tenant: tenant
-  } do
-    # Written against a shipped text that no longer exists.
-    {:ok, _} =
-      ContextOverrides.put(
-        tenant.id,
-        "guide:conditions",
-        "Our conditions.",
-        "an older shipped text",
-        owner
-      )
-
-    view = open(conn, tenant)
-
-    assert has_element?(
-             view,
-             "#context-stale-callout",
-             "A release changed shipped text you edited"
-           )
-
-    assert has_element?(view, "#context-part-stale-guide-conditions", "shipped text changed")
-    assert has_element?(view, "#context-overridden-count", "1 with a changed shipped text")
-
-    view |> element("#context-part-compare-guide-conditions") |> render_click()
-
-    assert has_element?(
-             view,
-             "#context-part-stale-notice-guide-conditions",
-             "The shipped text changed since you edited this"
-           )
-
-    view |> element("#context-part-keep-guide-conditions") |> render_click()
-    refute has_element?(view, "#context-stale-callout")
-    assert has_element?(view, "#context-part-modified-guide-conditions", "Modified")
-    {:ok, shipped} = PipelineGuide.guide("conditions")
-    assert stored(tenant, "guide:conditions").shipped_hash == ContextOverrides.hash(shipped)
-  end
-
   test "Restore all restores every part", %{conn: conn, owner: owner, tenant: tenant} do
     {:ok, core} = PipelineGuide.guide(nil)
     {:ok, _} = ContextOverrides.put(tenant.id, "guide:core", "a", core, owner)
@@ -184,50 +118,6 @@ defmodule AlterneraWeb.TenantShow.ContextOverridesSectionTest do
     view |> element("#context-restore-all") |> render_click()
     refute has_element?(view, "#context-restore-all")
     assert {:ok, []} = ContextOverrides.list(tenant.id)
-  end
-
-  test "a text over the part's budget is refused under the field", %{conn: conn, tenant: tenant} do
-    view = open(conn, tenant)
-    view |> element("#context-part-edit-guide-core") |> render_click()
-    over = String.duplicate("x", ContextBudget.get(:guide_core) + 5)
-
-    view |> form(@form, %{"override" => %{"text" => over}}) |> render_change()
-    assert has_element?(view, "#context-override-count", "5 B over the budget")
-
-    view |> form(@form, %{"override" => %{"text" => over}}) |> render_submit()
-
-    assert has_element?(
-             view,
-             @form,
-             "this part's budget is #{ContextBudget.get(:guide_core)} bytes"
-           )
-
-    assert stored(tenant, "guide:core") == nil
-  end
-
-  test "the tools are listed under the tool list, each description editable", %{
-    conn: conn,
-    tenant: tenant
-  } do
-    view = open(conn, tenant)
-    refute has_element?(view, "#context-tools-table")
-
-    view |> element("#context-tools-toggle") |> render_click()
-    assert has_element?(view, "#context-tools", "every MCP client in this tenant")
-
-    assert has_element?(
-             view,
-             "#context-tools-table #context-part-tool-list_pipelines",
-             "list_pipelines"
-           )
-
-    assert has_element?(view, "#context-part-edit-tool-list_pipelines")
-
-    view |> element("#context-part-edit-tool-list_pipelines") |> render_click()
-    assert has_element?(view, "#context-override-tool-note", "every MCP client")
-    view |> form(@form, %{"override" => %{"text" => "Lists our pipelines."}}) |> render_submit()
-    assert %{text: "Lists our pipelines."} = stored(tenant, "tool:list_pipelines")
-    assert has_element?(view, "#context-tools-table #context-part-modified-tool-list_pipelines")
   end
 
   test "a member who is not a tenant admin gets no override controls", %{

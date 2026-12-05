@@ -3,11 +3,12 @@ defmodule AlterneraWeb.PipelinesLive.ForEachInlineFlowTest do
   A For each that holds its own steps on the canvas: its lane takes a step,
   moves one and removes one, in the draft; a save keeps them; and Make it a
   pipeline from the step's details moves them to a private pipeline.
-
-  async: false — an editing session runs, registered by its pipeline's key.
   """
 
-  use AlterneraWeb.ConnCase, async: false
+  # Each test's editing sessions are keyed by its own tenant and stopped
+  # when it exits, so the application's registry and supervisor are
+  # shared without one test seeing another's.
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 

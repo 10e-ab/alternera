@@ -121,11 +121,16 @@ defmodule Alternera.Assistant.Turn.Api do
   `:message`. Options: `:batch_ms`, `:ceiling_ms`, `:label`.
   """
   @spec start(pid(), map(), keyword()) :: GenServer.on_start()
-  def start(owner, spec, opts \\ []), do: GenServer.start(__MODULE__, {owner, spec, opts})
+  def start(owner, spec, opts \\ []),
+    do: GenServer.start(__MODULE__, {owner, spec, opts, Alternera.ScopedEnv.caller_chain()})
 
   @impl true
-  def init({owner, spec, opts}) do
+  def init({owner, spec, opts, chain}) do
     Process.flag(:trap_exit, true)
+    # The starter's `$callers` chain, for the worker below too: under the
+    # test sandbox it reaches the test's overrides. A no-op outside the
+    # test build (see `Alternera.ScopedEnv`).
+    Alternera.ScopedEnv.adopt_callers(chain)
     turn = self()
     callers = [turn | Process.get(:"$callers", [])]
 
@@ -829,19 +834,19 @@ defmodule Alternera.Assistant.Turn.Api do
   # `context_window` tokens (nil when none is set).
   @spec max_result_bytes(pos_integer() | nil) :: pos_integer()
   def max_result_bytes(context_window) do
-    case Application.fetch_env(:alternera, :assistant_max_result_bytes) do
-      {:ok, bytes} ->
-        bytes
-
-      :error when is_integer(context_window) ->
+    case Alternera.ScopedEnv.get(:assistant_max_result_bytes) do
+      nil when is_integer(context_window) ->
         context_window
         |> Kernel.*(4)
         |> div(16)
         |> max(@min_result_bytes)
         |> min(@max_result_bytes)
 
-      :error ->
+      nil ->
         @max_result_bytes
+
+      bytes when is_integer(bytes) and bytes > 0 ->
+        bytes
     end
   end
 

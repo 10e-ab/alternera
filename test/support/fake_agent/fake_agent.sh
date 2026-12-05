@@ -14,7 +14,8 @@
 # FAKE_AGENT_SLEEP_BEFORE_RESULT, FAKE_AGENT_SLEEP_AT_END (read by the
 # escript), FAKE_AGENT_ARGV_LOG (file the argv, one value per line, and the
 # stdin line are appended to), FAKE_AGENT_INT_NO_RESULT (set: SIGINT exits
-# 130 with no result line, as the real CLI does while it is starting).
+# 130 with no result line, as the real CLI does while it is starting),
+# FAKE_AGENT_REPLAY_PORT (the test VM's replay server, below).
 set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -73,7 +74,34 @@ on_int() {
 }
 trap on_int INT
 
-# In the background, so `wait` returns at once when SIGINT arrives.
+# The test VM's replay server (`Alternera.FakeAgent.Server`), when
+# FAKE_AGENT_REPLAY_PORT names it: it runs the escript's replay in the VM
+# that is already up, which spares each turn a BEAM's start (~100 ms). The
+# header is NUL-separated (an argument may hold a newline): the argument
+# count, the arguments, then the FAKE_AGENT_* values the replay reads ("" for
+# unset). The server writes the fixture's lines and closes; the stderr and
+# the exit status are the fixture's files, as in the escript.
+if [ -n "${FAKE_AGENT_REPLAY_PORT:-}" ] &&
+  exec 3<>"/dev/tcp/127.0.0.1/$FAKE_AGENT_REPLAY_PORT"; then
+  printf '%s\0' "$#" "$@" "$FAKE_AGENT_FIXTURE" "${FAKE_AGENT_DELAY_MS:-}" \
+    "${FAKE_AGENT_SLEEP_BEFORE_RESULT:-}" "${FAKE_AGENT_SLEEP_AT_END:-}" \
+    "${FAKE_AGENT_DOCUMENT_ID:-}" "${FAKE_AGENT_HOLD_FILE:-}" >&3
+  # In the background, so `wait` returns at once when SIGINT arrives.
+  cat <&3 &
+  REPLAY=$!
+  wait "$REPLAY"
+  exec 3<&-
+  if [ -f "$HERE/fixtures/$FAKE_AGENT_FIXTURE.stderr" ]; then
+    cat "$HERE/fixtures/$FAKE_AGENT_FIXTURE.stderr" >&2
+  fi
+  if [ -f "$HERE/fixtures/$FAKE_AGENT_FIXTURE.exit" ]; then
+    exit "$(tr -d '[:space:]' <"$HERE/fixtures/$FAKE_AGENT_FIXTURE.exit")"
+  fi
+  exit 0
+fi
+
+# Without the server (or when it cannot be reached): the escript, a BEAM of
+# its own. In the background, so `wait` returns at once when SIGINT arrives.
 escript "$HERE/fake_agent.escript" "$@" </dev/null &
 REPLAY=$!
 wait "$REPLAY"

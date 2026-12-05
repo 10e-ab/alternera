@@ -11,11 +11,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionsAsRecordedTest do
   The pipeline holds a response cache: its execution was recorded as a
   miss whose Close kept the response, which a preview (a dry run, that
   never stores) says it would not keep.
-
-  async: false — the response cache stores and an editing session are shared.
   """
 
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers

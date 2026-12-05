@@ -3,10 +3,7 @@ defmodule Alternera.Proxy.Streaming.H1HasRequestBodyTest do
   # for mocks. Both are evaluated before the request body has arrived, so the
   # answer comes from what the request head declares: a Content-Length above
   # zero or a chunked transfer coding.
-  #
-  # async: false — the forwarder runs in a process of its own and reads the
-  # tenant's settings from the global cache.
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
 
   @moduletag :use_traffic_repo
 

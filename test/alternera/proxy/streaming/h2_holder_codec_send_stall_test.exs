@@ -13,10 +13,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecSendStallTest do
       per-connection cap; the stream that would cross it is reset.
   """
 
-  # async: false — `setup` stops every holder in the global `H2HolderRegistry`,
-  # sets the :streaming_bridge_h2_to_h1 app env and attaches a :telemetry handler.
-
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   import Alternera.H2TestClient
 
@@ -31,6 +28,56 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecSendStallTest do
 
   @cancel 0x8
   @rst_stream 0x3
+
+  # How long a queue may send nothing before its stream is reset, in the
+  # tests that drive a whole connection.
+  @send_timeout_ms 150
+
+  # Private ownership: the module is async. The codec runs in the test's tree
+  # (`H2TestClient.connect/2`), and the holder and the bridge translator take
+  # on its `$callers`, so the connections and the `ScopedEnv` override reach
+  # them. Every tenant id is a fresh UUID, so no holder is shared with
+  # another test; stop the ones this test's streams opened.
+  defp connection_setup do
+    Alternera.TestHelpers.checkout_proxy_repos!(shared: false)
+    Alternera.ScopedEnv.put_test_override(:streaming_bridge_h2_to_h1, true)
+    test_pid = self()
+    on_exit(fn -> stop_own_holders(test_pid) end)
+    :ok
+  end
+
+  defp stop_own_holders(test_pid) do
+    H2HolderRegistry
+    |> Registry.select([{{:_, :"$1", :_}, [], [:"$1"]}])
+    |> Enum.filter(&(test_pid in Alternera.ScopedEnv.callers_of(&1)))
+    |> Enum.each(fn pid ->
+      try do
+        GenServer.stop(pid, :normal, 1_000)
+      catch
+        :exit, _ -> :ok
+      end
+    end)
+  end
+
+  # Attaches `handler` to `event` for the events this test's processes emit
+  # (the handler runs in the emitting process: the codec or the translator,
+  # both in the test's tree).
+  defp attach_own(event, fun) do
+    test_pid = self()
+    id = "#{inspect(event)}-#{inspect(test_pid)}"
+
+    :telemetry.attach(
+      id,
+      event,
+      fn _event, measurements, metadata, _ ->
+        if test_pid in Alternera.ScopedEnv.caller_chain(),
+          do: send(test_pid, fun.(measurements, metadata))
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(id) end)
+  end
 
   defmodule BodyPlug do
     @behaviour Plug
@@ -68,24 +115,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecSendStallTest do
 
   describe "a connection whose client keeps its window closed" do
     setup do
-      Alternera.TestHelpers.checkout_proxy_repos!()
-
-      H2HolderRegistry
-      |> Registry.select([{{:_, :"$1", :_}, [], [:"$1"]}])
-      |> Enum.each(fn pid ->
-        if Process.alive?(pid) do
-          try do
-            GenServer.stop(pid, :normal, 1_000)
-          catch
-            :exit, _ -> :ok
-          end
-        end
-      end)
-
-      Application.put_env(:alternera, :streaming_bridge_h2_to_h1, true)
-      on_exit(fn -> Application.delete_env(:alternera, :streaming_bridge_h2_to_h1) end)
-
-      :ok
+      connection_setup()
     end
 
     test "the stalled stream is reset after the send timeout and the connection goes on" do
@@ -93,20 +123,14 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecSendStallTest do
       authority = "127.0.0.1:#{port}"
 
       conn =
-        connect(Ecto.UUID.generate(), upstream_scheme: :http, inbound_send_timeout_ms: 300)
+        connect(Ecto.UUID.generate(),
+          upstream_scheme: :http,
+          inbound_send_timeout_ms: @send_timeout_ms
+        )
 
-      test_pid = self()
-
-      :telemetry.attach(
-        "send-stall-#{inspect(test_pid)}",
-        [:alternera, :streaming, :send_queue, :stalled],
-        fn _event, measurements, metadata, _ ->
-          send(test_pid, {:stalled, measurements, metadata})
-        end,
-        nil
-      )
-
-      on_exit(fn -> :telemetry.detach("send-stall-#{inspect(test_pid)}") end)
+      attach_own([:alternera, :streaming, :send_queue, :stalled], fn measurements, metadata ->
+        {:stalled, measurements, metadata}
+      end)
 
       # SETTINGS_INITIAL_WINDOW_SIZE = 0: the response body cannot be sent.
       :ok = :gen_tcp.send(conn.sock, encode_frame(0x4, 0, 0, <<0x4::16, 0::32>>))
@@ -134,10 +158,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecSendStallTest do
 
   describe "a client that opens its window a byte at a time" do
     setup do
-      Alternera.TestHelpers.checkout_proxy_repos!()
-      Application.put_env(:alternera, :streaming_bridge_h2_to_h1, true)
-      on_exit(fn -> Application.delete_env(:alternera, :streaming_bridge_h2_to_h1) end)
-      :ok
+      connection_setup()
     end
 
     # Any byte sent used to count as progress, so a WINDOW_UPDATE of 1 inside
@@ -148,7 +169,10 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecSendStallTest do
       authority = "127.0.0.1:#{port}"
 
       conn =
-        connect(Ecto.UUID.generate(), upstream_scheme: :http, inbound_send_timeout_ms: 300)
+        connect(Ecto.UUID.generate(),
+          upstream_scheme: :http,
+          inbound_send_timeout_ms: @send_timeout_ms
+        )
 
       :ok = :gen_tcp.send(conn.sock, encode_frame(0x4, 0, 0, <<0x4::16, 0::32>>))
       conn = send_request(conn, 1, get_headers(authority, "/big"))
@@ -160,14 +184,14 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecSendStallTest do
     end
   end
 
-  # A one-byte WINDOW_UPDATE every 100 ms, reading what comes back, until the
-  # stream is reset or the deadline passes.
+  # A one-byte WINDOW_UPDATE every 50 ms (a third of the send timeout),
+  # reading what comes back, until the stream is reset or the deadline passes.
   defp drip_until_reset(conn, deadline) do
     if System.monotonic_time(:millisecond) > deadline do
       :still_open
     else
       :ok = :gen_tcp.send(conn.sock, encode_frame(0x8, 0, 1, <<0::1, 1::31>>))
-      Process.sleep(100)
+      Process.sleep(div(@send_timeout_ms, 3))
       drain_frames(conn, deadline)
     end
   end
@@ -189,10 +213,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecSendStallTest do
 
   describe "a stalled stream whose upstream is HTTP/1.1" do
     setup do
-      Alternera.TestHelpers.checkout_proxy_repos!()
-      Application.put_env(:alternera, :streaming_bridge_h2_to_h1, true)
-      on_exit(fn -> Application.delete_env(:alternera, :streaming_bridge_h2_to_h1) end)
-      :ok
+      connection_setup()
     end
 
     test "gives its upstream connection back when it is reset" do
@@ -201,16 +222,14 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecSendStallTest do
       test_pid = self()
 
       conn =
-        connect(Ecto.UUID.generate(), upstream_scheme: :http, inbound_send_timeout_ms: 300)
+        connect(Ecto.UUID.generate(),
+          upstream_scheme: :http,
+          inbound_send_timeout_ms: @send_timeout_ms
+        )
 
-      :telemetry.attach(
-        "bridge-paused-#{inspect(test_pid)}",
-        [:alternera, :streaming, :bridge, :flow_paused],
-        fn _event, _measurements, metadata, _ -> send(test_pid, {:bridge_paused, metadata}) end,
-        nil
-      )
-
-      on_exit(fn -> :telemetry.detach("bridge-paused-#{inspect(test_pid)}") end)
+      attach_own([:alternera, :streaming, :bridge, :flow_paused], fn _measurements, metadata ->
+        {:bridge_paused, metadata}
+      end)
 
       :ok = :gen_tcp.send(conn.sock, encode_frame(0x4, 0, 0, <<0x4::16, 0::32>>))
 
@@ -275,10 +294,27 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecSendStallTest do
       H2HolderCodec.test_handle_holder_stream_event(state, ref, {:data, bytes, false})
     end
 
-    defp frames_written(sock, acc \\ <<>>) do
-      case :gen_tcp.recv(sock, 0, 200) do
-        {:ok, bytes} -> frames_written(sock, acc <> bytes)
-        {:error, _} -> parse_frames(acc)
+    # The frames the codec wrote to `codec_sock` so far. The codec state is
+    # driven in this process and writes with `:gen_tcp.send/2`, so a frame
+    # this process writes after it arrives after all of them: read up to it.
+    @sentinel {0xFF, 0, "sentinel"}
+
+    defp frames_written(client, codec_sock) do
+      {type, sid, payload} = @sentinel
+      :ok = :gen_tcp.send(codec_sock, encode_frame(type, 0, sid, payload))
+      read_to_sentinel(client, <<>>)
+    end
+
+    defp read_to_sentinel(client, acc) do
+      frames = parse_frames(acc)
+
+      case Enum.split_while(frames, &(&1 != @sentinel)) do
+        {written, [@sentinel]} ->
+          written
+
+        {_frames, []} ->
+          {:ok, bytes} = :gen_tcp.recv(client, 0, 2_000)
+          read_to_sentinel(client, acc <> bytes)
       end
     end
 
@@ -303,7 +339,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecSendStallTest do
       refute Map.has_key?(state.streams, 1)
       refute Map.has_key?(state.pending_send, 1)
       assert_received {:"$gen_cast", {:reset_stream, 1, @cancel}}
-      assert {@rst_stream, 1, <<@cancel::32>>} in frames_written(client)
+      assert {@rst_stream, 1, <<@cancel::32>>} in frames_written(client, codec_sock)
     end
 
     test "a queue that is still draining is left alone, and watched again",
@@ -321,7 +357,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecSendStallTest do
       state = H2HolderCodec.test_check_send_stall(state, 1)
 
       assert Map.has_key?(state.streams, 1)
-      refute Enum.any?(frames_written(client), &match?({@rst_stream, 1, _}, &1))
+      refute Enum.any?(frames_written(client, codec_sock), &match?({@rst_stream, 1, _}, &1))
 
       # Nothing more drains: the next check ends it.
       assert_receive {:send_stall_check, 1}, 1_000
@@ -344,7 +380,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecSendStallTest do
       assert Map.keys(state.streams) == [1, 3]
       assert state.pending_send_bytes == %{1 => 40_000, 3 => 40_000}
       assert_received {:"$gen_cast", {:reset_stream, 5, @cancel}}
-      assert {@rst_stream, 5, <<@cancel::32>>} in frames_written(client)
+      assert {@rst_stream, 5, <<@cancel::32>>} in frames_written(client, codec_sock)
     end
 
     test "the connection cap is four times the stream cap" do

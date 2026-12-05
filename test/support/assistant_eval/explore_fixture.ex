@@ -28,8 +28,9 @@ defmodule Alternera.AssistantEval.ExploreFixture do
 
   use Boundary, top_level?: true, check: [in: false, out: false]
 
-  import Alternera.AssistantEval, only: [pipeline!: 3, pipeline: 2]
+  import Alternera.AssistantEval, only: [pipeline!: 3, pipeline: 2, pipeline_from_fields!: 2]
 
+  alias Alternera.ExportImport.PipelineText
   alias Alternera.TestHelpers
   alias Alternera.Testing.PipelineTestDraft
   alias Alternera.Testing.Variable
@@ -412,8 +413,22 @@ defmodule Alternera.AssistantEval.ExploreFixture do
       |> Ash.create!(tenant: ctx.tenant.id, authorize?: false)
     end
 
-    for yaml <- @helpers ++ @endpoints ++ Enum.map(@filler, &filler/1) do
-      pipeline!(ctx, String.replace(yaml, "__PROXY_USER__", to_string(caller.id)), names(ctx))
+    # The names the Call steps' `pipeline_name` resolve against: the
+    # pipelines made so far, carried along rather than read back from the
+    # database before each of the hundred (which made the build quadratic).
+    names =
+      Enum.reduce(@helpers ++ @endpoints, names(ctx), fn yaml, names ->
+        pipeline =
+          pipeline!(ctx, String.replace(yaml, "__PROXY_USER__", to_string(caller.id)), names)
+
+        Map.put(names, pipeline.name, to_string(pipeline.id))
+      end)
+
+    # The fillers name no pipeline and no proxy user, so what their text
+    # parses to is the same for every tenant: parsed once per VM, not per
+    # build (the YAML parse was about a quarter of a build).
+    for fields <- filler_fields(names) do
+      pipeline_from_fields!(ctx, fields)
     end
 
     test!(ctx, "orders api", "orders for a known customer", "/orders/1", [
@@ -494,6 +509,31 @@ defmodule Alternera.AssistantEval.ExploreFixture do
 
   @doc "A right answer naming the expected names, for a task's reference."
   def reference_answer(question), do: Enum.join(answers()[question].expected, ", ")
+
+  # The fillers' parsed fields, kept in `:persistent_term` (written once
+  # per VM; two tests that race to write it write the same value).
+  # `names` is passed only to check the claim that the fillers call no
+  # pipeline: parsed with and without it, a filler must read the same.
+  defp filler_fields(names) do
+    key = {__MODULE__, :filler_fields}
+
+    case :persistent_term.get(key, nil) do
+      nil ->
+        fields =
+          for filler <- @filler do
+            yaml = filler(filler)
+            {:ok, fields} = PipelineText.parse(yaml, %{})
+            {:ok, ^fields} = PipelineText.parse(yaml, names)
+            fields
+          end
+
+        :persistent_term.put(key, fields)
+        fields
+
+      fields ->
+        fields
+    end
+  end
 
   defp filler({service, region}) do
     """

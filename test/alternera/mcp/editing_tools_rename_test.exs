@@ -6,9 +6,10 @@ defmodule Alternera.Mcp.EditingToolsRenameTest do
   `Editing.RenameApply`).
   """
 
-  # async: false — an editing session runs, registered by its pipeline's
-  # key in the application-wide registry, and hears the tenant's topic.
-  use Alternera.DataCase, async: false
+  # Each test's editing sessions are keyed by its own tenant and stopped
+  # when it exits, so the application's registry and supervisor are
+  # shared without one test seeing another's.
+  use Alternera.DataCase, async: true
 
   import Alternera.TestHelpers
 

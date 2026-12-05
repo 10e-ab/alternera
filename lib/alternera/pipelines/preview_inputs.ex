@@ -188,6 +188,39 @@ defmodule Alternera.Pipelines.PreviewInputs do
   end
 
   @doc """
+  `load/5` and `load_parameters/4` on the same exchange with one read of
+  its executions: `{inputs, parameters}` of the pipeline `pipeline_id`
+  (priority `priority`) and of `pipeline` as `load_parameters/4` takes it.
+  Each answers as its own function does, a failed read included (logged
+  once).
+  """
+  @spec load_with_parameters(
+          String.t() | nil,
+          String.t() | nil,
+          integer() | nil,
+          map(),
+          term(),
+          String.t()
+        ) :: {t(), [parameter()]}
+  def load_with_parameters(nil, _pipeline_id, _priority, pipeline, _actor, _tenant_id),
+    do: {@empty, parameters(pipeline, [])}
+
+  def load_with_parameters(exchange_id, pipeline_id, priority, pipeline, actor, tenant_id) do
+    case read_executions(exchange_id, actor, tenant_id) do
+      {:ok, executions} ->
+        inputs =
+          if is_nil(pipeline_id),
+            do: @empty,
+            else: executions |> of_executions(pipeline_id, priority) |> with_states(tenant_id)
+
+        {inputs, pipeline |> parameters(executions) |> with_parameter_states(tenant_id)}
+
+      :error ->
+        {@empty, parameters(pipeline, [])}
+    end
+  end
+
+  @doc """
   The fields with a recorded value the record cut short or `tenant_id`
   redacts marked as such (`source` `:cut` or `:redacted`) and emptied: as
   the variables' are (`with_states/2`), such a value is never run, so the

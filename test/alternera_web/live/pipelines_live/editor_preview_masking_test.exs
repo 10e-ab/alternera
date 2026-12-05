@@ -8,9 +8,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorPreviewMaskingTest do
   `MaskingAccess` lets see unmasked values too.
   """
 
-  # async: false — the LiveView process reads the application-wide settings
-  # cache, so the tenant's mask lists have to be in the global one.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
   alias Alternera.PipelineFactory
 
   import Phoenix.LiveViewTest

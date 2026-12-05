@@ -7,10 +7,10 @@ defmodule Alternera.Editing.SessionTestKindTest do
   `"tests:<tenant>"`, a new test created, and who may edit.
   """
 
-  # async: false — sessions are registered in the application-wide
-  # registry and started under its supervisor, and a session hears test
-  # writes on the tenant's PubSub topic.
-  use Alternera.DataCase, async: false
+  # Each test's editing sessions are keyed by its own tenant and stopped
+  # when it exits, so the application's registry and supervisor are
+  # shared without one test seeing another's.
+  use Alternera.DataCase, async: true
 
   import Alternera.TestHelpers
 

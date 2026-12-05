@@ -10,7 +10,10 @@ defmodule Alternera.Pipelines.RunnerJsonDocSetTest do
   reads the whole file (`Runner`'s `handed?/3`).
   """
   # async: false — counts calls with a global call trace, which other
-  # tests' scans would add to.
+  # tests' scans would add to. (A trace session of the test's own, with a
+  # sequential-trace label to tell its calls apart, made the module async
+  # but stalled a concurrent fake-agent turn for its whole timeout: setting
+  # a call trace pattern while other tests run is not safe.)
   use ExUnit.Case, async: false
 
   alias Alternera.Pipelines.Runner
@@ -78,6 +81,10 @@ defmodule Alternera.Pipelines.RunnerJsonDocSetTest do
     try do
       result = fun.()
       :erlang.trace(:all, false, [:call])
+      # Every trace message of the calls made so far is in the mailbox once
+      # this arrives, so the count needs no quiet window after it.
+      delivered = :erlang.trace_delivered(:all)
+      assert_receive {:trace_delivered, :all, ^delivered}, 5_000
       {result, count_calls(module, name, 0)}
     after
       :erlang.trace(:all, false, [:call])
@@ -89,7 +96,7 @@ defmodule Alternera.Pipelines.RunnerJsonDocSetTest do
     receive do
       {:trace, _pid, :call, {^module, ^name, _}} -> count_calls(module, name, n + 1)
     after
-      200 -> n
+      0 -> n
     end
   end
 

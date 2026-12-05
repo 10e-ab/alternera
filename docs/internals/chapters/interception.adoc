@@ -1067,11 +1067,17 @@ in that order. The experimental ones, `Plugins.Map` and `Plugins.Command`,
 are in the code base with their tests but not shipped: they are installed only while the application env key
 `:alternera, :experimental_plugins` is `true`, which
 `test/test_helper.exs` sets with `Application.put_env/3` and `config/dev.exs`
-sets for every dev server; no other config sets it.
+sets for every dev server; no other config sets it. The registry reads it
+through `Alternera.ScopedEnv`, so a test can switch it for its own
+processes.
 `all/0` returns
 the shipped list, followed by the experimental one when the key is set,
 in display order, and is what the Add Step picker offers; `fetch/1`
-finds a plugin of `all/0` by id. No plugin carries a licence gate: what
+finds a plugin of `all/0` by id, through an index of the shipped and
+experimental ids kept in `:persistent_term` (keyed by the registry's
+module checksum, so a recompile builds it again) and then the configured
+plugins in order, since a step's preparation and the editor fetch a
+plugin per step. No plugin carries a licence gate: what
 a licence withholds, the host refuses when a plugin asks for it (a
 Resource lookup's read, <<resource-packages>>). The two read
 the key on every call, one `Application.get_env/3`, so it needs no
@@ -3023,7 +3029,8 @@ ride from the request phase to the later ones in the request's
 An exchange that is a Request step's call has a wall-clock limit as
 well. `ForwardCall` gives its handler a `deadline` 250 ms before the
 call's own (a tenth of the call's time when that is less,
-`ForwardCall.handler_deadline/2`), the H1 forwarder puts it on the
+`ForwardCall.handler_deadline/2`; the `:forward_call_handler_reserve_ms`
+key, unset outside the tests, replaces that reserve), the H1 forwarder puts it on the
 request as `call_deadline` (monotonic milliseconds) and `Runner.exchange/1`
 keeps it on the exchange for every phase. `run_step/3` takes
 `time_left_ms` as the least of the timeout, the budget and the time to
@@ -3808,7 +3815,8 @@ forward side its call goes through, which any plugin's call
 (`Provisional.Outbound`) takes too.
 
 The call goes through `Proxy.ForwardCall.request/2`, reached through the
-application env key `:forward_call` (the plugin's tests stub it). It
+application env key `:forward_call`, read with `Alternera.ScopedEnv.get/2`
+(the plugin's tests stub it for their own process tree). It
 checks the depth (`depth >= Runner.max_call_depth/0` is
 `depth_exceeded`), the method (GET, POST, PUT, PATCH, DELETE, HEAD or
 OPTIONS, else `invalid_request`), the URL (`URI.new/1`, which refuses a
@@ -4026,7 +4034,10 @@ pipeline with no execution of its own for the exchange (a callee previewed
 on its own, opened from its caller's editor) reads, in `recorded_entries/4`,
 the `calls` of the first call entry that ran it in the newest of up
 to ten other executions of the exchange; `recorded_calls/4`, behind **Use
-the recorded call**, reads the same entries.
+the recorded call**, reads the same entries. The flow's Preview reads
+them once (`recorded_steps/4`) and hands them to both
+(`recorded_outputs/5`, `recorded_calls_of/1`), except on the linked
+exchange, which may be previewed on its copy.
 
 `outside/3` wraps the plugin's result in `call_head/3` and
 `call_held_body/3`. For the played step it pops `record` from the extras
@@ -4122,7 +4133,9 @@ so the request it is compared with is redacted the same way first
 `SavedStepOutputs.shown/3`), and a redacted value never reads as changed.
 
 `play: "__upstream__"` sends the forwarded request through the
-`:upstream_play` seam, `Proxy.ReplayExecutor.replay/2` in `:direct` mode
+`:upstream_play` seam (read with `Alternera.ScopedEnv.get/2`, so a test
+stubs it for its own process tree), `Proxy.ReplayExecutor.replay/2` in
+`:direct` mode
 (SSRF guard, the tenant's TLS options, no pipeline, no recording), with
 the exchange's `client_protocol` and a timeout from the request phase's
 `timeout_ms` directive, else `default_timeout_ms/0` (10 s). Only a
@@ -6441,8 +6454,10 @@ unbounded, a request on a cold cache takes 24-30 s before it runs on the
 list last served. Two bounds keep that to milliseconds (`Engine.read_pipelines/1`).
 A read with something to answer with besides, a list last served or a
 `{tenant_id, :pipelines_unread}` row from a read that failed, runs in a
-task given `@fallback_read_ms` (2,000 ms, the wait for another's build)
-and is then killed and taken for failed, logged; with neither, the
+task given the wait for another's build (2,000 ms, `@fill_wait_ms`; a
+test shortens both for its own calls with the `ScopedEnv` key
+`:pipelines_fill_wait_ms`) and is
+then killed and taken for failed, logged; with neither, the
 request has nothing else to run on and waits for the read. A failed read
 writes that row with a retry time `@unread_retry_ms` (5,000 ms) ahead,
 and until then a miss takes the list last served at once without reading
@@ -10766,8 +10781,9 @@ SQL and the Elixir builder on one exchange; the backfill holds no recording.
 
 The two retentions are independent, so the copy's recording is used when
 no execution of the exchange is stored, whether or not the exchange is:
-`PreviewSetup.load/5`, given the executions read and `copy?`, takes the
-inputs, the parameters and the call outputs from
+`PreviewSetup.load/5`, given the executions read and `copy?` (and the
+exchange as `ExchangeExecutions.load/3` read it, which it then does not
+read again), takes the inputs, the parameters and the call outputs from
 `ExchangeExecutions.from_copy/3` (each with its pipeline as stored now, so an outer pipeline's steps run) and `ExchangeSnapshot.recorded_outputs/2` (a saved step
 output goes first), and `FlowState` shows those executions on the diagram.
 `ApiActions`' preview does the same for the copy of a deleted exchange.
@@ -10950,7 +10966,8 @@ spec 059 Q10) are left out of `start` and listed in `inner` one per name
 as `outer.<name>` (an entry with `:outer` set); `values/2` puts them
 and their edits back under `vars["@outer"][name]`. For a pipeline
 another calls, `PreviewInputs.parameters/2` (`load_parameters/4` on the
-same executions) gives one field per declared input parameter, or per input the
+same executions; the flow's `PreviewSetup.load/5` takes both off one read,
+`load_with_parameters/6`) gives one field per declared input parameter, or per input the
 steps read when nothing is declared, started from the `inputs` of the
 last Call step entry naming the pipeline, at any depth of the summaries
 (a Call outcome records the inputs after binding, `with_calls/2`, cut and
@@ -11446,7 +11463,10 @@ The pipeline around both compilers is the same shape:
   read and calls the process only to load one: on the first request after a
   boot or a restart (the table dies with the process), after a version
   switch, or for a version it has not loaded. A hit is also checked with
-  `:erlang.module_loaded/1`, so a purged module is never handed out.
+  `:erlang.module_loaded/1`, so a purged module is never handed out. In
+  the test build the process takes the calling process's `$callers` for
+  the length of a load (`ScopedEnv.adopt_callers/1`), so the bytecode is
+  read through the caller's SQL sandbox.
 . `CompiledVersionPruner`, run by the data cleanup worker, keeps
   `compiled_versions_to_keep` versions per tenant *per kind*; `0`
   disables pruning. The pipeline versions environments' compiles built

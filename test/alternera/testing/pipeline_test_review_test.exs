@@ -7,9 +7,7 @@ defmodule Alternera.Testing.PipelineTestReviewTest do
   reviewer read, broadcast as `"pipeline_failure:<id>"`, and followed by a
   stored run of the owner's tests.
   """
-  # async: false — a tenant-wide ignore is read through SettingsCache, which
-  # its own process refills and which cannot see a sandboxed transaction.
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
 
   import Alternera.TestHelpers
 

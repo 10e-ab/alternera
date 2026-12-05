@@ -12,10 +12,7 @@ defmodule AlterneraWeb.ProxyMonitor.MaskingRevealTest do
   viewer, the masked body for everyone else.
   """
 
-  # async: false — the LiveView process reads the application-wide settings
-  # cache, not the per-test instance an async test gets, so the tenant's
-  # mask lists have to be in the global one.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
@@ -32,7 +29,13 @@ defmodule AlterneraWeb.ProxyMonitor.MaskingRevealTest do
   @param "tok-http-123"
   @card "4111-2222-3333"
 
-  setup %{conn: conn} do
+  # The tenant and its members are built once, on one sandbox connection
+  # each test joins behind a savepoint it rolls back to
+  # (`DataCase.start_shared_sandbox/1`), so a test's exchanges and role
+  # changes are gone before the next one starts.
+  setup_all do
+    shared = Alternera.DataCase.start_shared_sandbox()
+
     tenant =
       create_tenant(%{
         mask_headers: ["authorization"],
@@ -41,14 +44,19 @@ defmodule AlterneraWeb.ProxyMonitor.MaskingRevealTest do
         allow_filter_on_masked_data: false
       })
 
-    SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
-
     admin = MaskingFixtures.member(tenant, "tenant_admin")
     viewer = MaskingFixtures.member(tenant, "log_viewer")
     # Replays take the test admin role, which may not see masked values either.
     tester = MaskingFixtures.member(tenant, "test_admin")
 
-    {:ok, conn: conn, tenant: tenant, admin: admin, viewer: viewer, tester: tester}
+    Map.merge(shared, %{tenant: tenant, admin: admin, viewer: viewer, tester: tester})
+  end
+
+  # Each test has a settings cache instance of its own, which the LiveView
+  # it starts reads (through `$callers`): the tenant's mask lists go there.
+  setup %{tenant: tenant} do
+    :ok = SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+    :ok
   end
 
   defp exchange(tenant, attrs \\ %{}) do

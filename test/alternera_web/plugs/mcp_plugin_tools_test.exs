@@ -6,9 +6,10 @@ defmodule AlterneraWeb.Plugs.McpPluginToolsTest do
   a plugin that is not installed has none listed. What the tools answer
   against a running host is in `Plugins.CamelWrittenTest`.
 
-  async: false — it switches the global `:experimental_plugins` app-env key.
+  `:experimental_plugins` is switched for this test's processes only:
+  `PluginRegistry` reads it through `Alternera.ScopedEnv`.
   """
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Alternera.TestHelpers
   import AlterneraWeb.McpRpc
@@ -31,10 +32,6 @@ defmodule AlterneraWeb.Plugs.McpPluginToolsTest do
       |> put_req_header("authorization", "Bearer #{key.__metadata__[:plaintext_api_key]}")
       |> put_req_header("content-type", "application/json")
       |> put_req_header("accept", "application/json, text/event-stream")
-
-    previous = Application.get_env(:alternera, :experimental_plugins)
-
-    on_exit(fn -> Application.put_env(:alternera, :experimental_plugins, previous) end)
 
     %{conn: conn, tenant: tenant}
   end
@@ -98,7 +95,7 @@ defmodule AlterneraWeb.Plugs.McpPluginToolsTest do
   end
 
   test "shipped, they stay listed with the experimental plugins off", %{conn: conn} do
-    Application.put_env(:alternera, :experimental_plugins, false)
+    Alternera.ScopedEnv.put_test_override(:experimental_plugins, false)
 
     assert Enum.sort(PluginTools.installed_names(PluginRegistry.all())) ==
              [:camel_check_route, :camel_describe_host]

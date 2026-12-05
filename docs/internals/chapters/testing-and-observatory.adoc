@@ -41,9 +41,11 @@ The sandbox is manual, and `test/test_helper.exs` pre-creates the shared
 fixtures that need DDL, then drops tenant partitions orphaned by earlier
 runs, because thousands of stale partitions inflate the planner's work on
 every partitioned-table query until the shared sandbox connection starves.
-`assert_receive_timeout` is raised to 500 ms because LiveViewTest's
-`assert_patch` and `assert_redirect` read it, and a suite that went
-broadly async regularly missed the stock 100 ms under scheduling pressure.
+`assert_receive_timeout` is raised to 2,000 ms because LiveViewTest's
+`assert_patch`, `assert_redirect` and `render_async` read it, and a suite
+that went broadly async regularly missed the stock 100 ms under scheduling
+pressure, and later 500 ms with four partitions on a loaded machine. It is
+an upper bound: an assertion returns as soon as its message arrives.
 
 ExUnit runs the `async: false` modules one at a time, after every async
 module has finished, so they set the suite's wall time more than its
@@ -65,7 +67,10 @@ for `:features` and `:pro`. Both are compiled in only when
 used only by a known set of modules can then run `async: true` with an
 ExUnit `group:`, which keeps the group's members from running at the same
 time as each other; the Observatory modules share `group: :observatory`
-because of the global `observatory:runs` topic.
+because of the global `observatory:runs` topic. `ObservatoryLive`
+subscribes to the topic `ScopedEnv` names `:observatory_runs_topic`
+(`observatory:runs` when unset), so a test that delivers the run messages
+to the page itself mounts it on a topic of its own and needs no group.
 
 `$callers` reaches a process only when whatever started it passes the chain
 on, and the proxy's upstream processes are started by supervisors or a bare
@@ -82,15 +87,45 @@ write that a fire-and-forget task makes after its test has ended finds no
 connection and is logged as lost, where shared mode silently put it into
 whichever test ran next. And a `:telemetry` handler receives every test's
 events, so an async test filters with `TelemetryHelpers`' `only:` option.
-Tests that stop every holder in `H2HolderRegistry` stay serial.
+Tests that stop every holder in `H2HolderRegistry` stay serial; a module
+whose tenants are its own stops only the holders that list its test in
+their `$callers` (`ScopedEnv.callers_of/1`), as `H2HolderCodecTest` does.
+The pool defaults (`:outbound` and `:inbound`, which
+`Settings.Defaults.pool_defaults/0` reads) and the configured SSRF
+allowlist (`SsrfAllowlist.configured/0`) are read through `ScopedEnv`, so
+such a test can shorten a read timeout or empty the allowlist for its own
+tree.
+
+An async test also gets a settings cache of its own
+(`SettingsCache.start_test_instance/2`), recorded in the test process's
+dictionary. In the test build `SettingsCache.server_name/0` and
+`table_name/0` look along `$callers` when the calling process has no
+instance of its own, so a LiveView, Task or editing session the test
+started reads the test's instance rather than the application-wide cache,
+which an async test never writes; the answer is not remembered, because a
+pool or holder takes on a different test's chain at each checkout. A test
+that needs the LiveView to see a tenant's settings pushes them with
+`SettingsCache.update_tenant_settings_sync/2` from its own process. A
+serial test has no instance, so its processes read the application-wide
+cache as before. When a test stops, `DataCase.setup_sandbox/1` also stops
+the editing sessions its processes opened, before its sandbox owner goes:
+a session left running would fail its next write and, restarted, fail
+again until `Editing.SessionSupervisor` reached its restart limit and took
+every other test's sessions down with it.
 
 What is left of the serial phase is split by `mix test.parallel`
-(`scripts/run_parallel_tests.sh`), which runs the suite as four BEAMs with
-a database each — `config/runtime.exs` appends `MIX_TEST_PARTITION` to every
-repo's name — and one line of output per partition. About 60s against 95s
-for a single run. Each BEAM sizes its pools from its own scheduler count,
-so the script holds the schedulers down to keep all four inside the
-server's `max_connections`, which a dev server shares.
+(`scripts/run_parallel_tests.sh`, which runs `mix test.changed --all`):
+the suite as four BEAMs with a database each — `config/runtime.exs`
+appends `MIX_TEST_PARTITION` to every repo's name — and one line of
+output per partition. The files are dealt by recorded time, as for a
+`mix test.changed` selection below, and the run records every file's
+time and references again; `mix test --partitions`, which deals by a
+hash of the file name, left one partition 25 s behind the fastest. Each
+BEAM sizes its pools from its own scheduler count; the partitions run with
+`+S 4` (`+S 3` on a machine with fewer than 16 cores, `SCHEDULERS` to set
+it), whose four pools of 30 stay inside the server's `max_connections`,
+which a dev server shares. On the 18-core development machine four BEAMs
+of four schedulers ran the suite in 114 s against 129 s with three.
 
 For one change, `mix test.changed` runs the test files that reference
 what changed instead of the suite: a Monitor tab edit runs the files
@@ -107,17 +142,42 @@ by name, or by navigating to a path the router maps to it, since a
 LiveView test calls `live(conn, "/monitor")` rather than naming the
 LiveView. Which modules a file names is recorded by the task itself
 through a compiler tracer each time it runs the file
-(`Mix.Tasks.Test.Changed.Refs`, `compile.test_changed` next to Mix's
-manifests), keyed by the file's content, so an edited test file runs
-regardless until recorded again; a file never recorded falls back to
-Mix's `--stale` manifest while it is no newer than that manifest, and
-runs regardless otherwise. `mix test --stale` itself walks the same
+(`Mix.Tasks.Test.Changed.Refs`), keyed by the file's content, so an
+edited test file runs regardless until recorded again; a file never
+recorded falls back to Mix's `--stale` manifest while it is no newer than
+that manifest, and runs regardless otherwise. The record lives in the git
+common directory (`.git/alternera/test_changed_refs`), not in `_build`,
+so every worktree of a clone shares it: with a record per `_build`, each
+new worktree's first run was the whole suite. An entry is keyed by path
+and content digest, so two checkouts with different versions of a test
+file each find theirs; the newest four versions of a path are kept. A
+write merges into the record as it is on disk and replaces it by a rename, so two checkouts
+writing at once lose at most one run's entries, which then run again. `mix test --stale` itself walks the same
 graph without either bound and selects 83% of the suite from any web
 module, because `Router` is one hop from every LiveView and every
 ConnCase test references it; given file arguments or a partition it
 also prunes its manifest to those files, so the task refuses to pass
 `--stale` or `--partitions` through. `--list` prints the selection;
-anything else is passed to `mix test`. It is a heuristic: a config
+anything else is passed to `mix test`, which the task runs through the
+`test` alias, so the database is created and migrated first. A
+selection with 20 or more `async: false` files runs as `--parallel`
+partitions (default 4; `Mix.Tasks.Test.Changed.Partitions`), each a
+`mix` process with a database and reverse-proxy ports of its own and
+`+S 4` (or 3) with the busy-wait flags added to any `ELIXIR_ERL_OPTIONS`, as
+`mix test.parallel` runs them, which records its files' references
+through `mix test.changed.worker` for the parent to merge. Files are dealt
+longest first to the partition with the least time so far, by how long
+each took when last run (`Mix.Tasks.Test.Changed.Timings`, an ExUnit
+formatter added beside the configured ones, kept in
+`.git/alternera/test_changed_timings` by path); an async file counts a
+sixth of its time, since it shares its BEAM with up to five others, and a
+file with no time yet the median of its kind. Dealt by count, two of the
+slowest serial modules once shared a partition that ran twice as long as
+the rest. There are never more partitions than files, since `mix test`
+given no file runs the whole suite. Only a run that passes nothing on to
+`mix test` records times, as a filter runs part of a file. A smaller selection runs in one BEAM:
+each partition costs a BEAM start and a database check of about five
+seconds. It is a heuristic: a config
 change, or a test that reaches the change only through a hub, is not
 selected, and CI runs the whole suite.
 
@@ -154,10 +214,20 @@ test's one sandbox connection, which the kill breaks.
 `mix precommit` is the gate before a commit: compile with warnings as
 errors, refuse a dependency cycle with a compile-time edge in it
 (`mix xref graph --format cycles --label compile-connected --fail-above 0`),
-unlock unused dependencies, format, `credo --strict`, then
+unlock unused dependencies, format, `credo --strict` on the changed
+Elixir files (`mix credo.changed`, which keeps to the directories
+`.credo.exs` includes; the nightly lint job checks the tree), then
 `mix test.changed` for the uncommitted changes. The alias runs under the
 test environment, which is why the formatter's dependencies must be present
-there too.
+there too. The formatter's Spark plugin is `Alternera.SparkFormatter`
+(`packages/alternera_spark_formatter`), which calls `Spark.Formatter` only
+for a file that `use`s a DSL named in `config :spark, :formatter`
+(`Ash.Resource`, `Ash.Domain`) and formats every other file with
+`Code.format_string!/2`, as `Spark.Formatter` would after parsing it with
+Sourceror: that parse of every file was about four fifths of
+`mix format`'s time. It is a dependency rather than a project module
+because `mix format` compiles the project before loading a plugin defined
+in it.
 
 CI (`.github/workflows/elixir.yml`) runs on every pull request that
 changes something besides `docs/` and Markdown files, and once a

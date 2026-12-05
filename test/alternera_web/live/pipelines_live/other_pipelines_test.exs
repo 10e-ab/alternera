@@ -3,14 +3,11 @@ defmodule AlterneraWeb.PipelinesLive.OtherPipelinesTest do
   An open editor reads what it lists of the tenant's other pipelines again
   when one is saved or deleted elsewhere (`PipelinesLive.OtherPipelines`):
   the card editor on the Pipelines page and in a Workbench tab, and the
-  flow view's step editor. A burst of saves is read a few times, not once
-  per save.
-
-  async: false — the Workbench case sets the application-wide
-  `workbench_enabled` flag.
+  flow view's step editor. That a burst of saves is read a few times, not
+  once per save, is in `OtherPipelinesBurstTest`.
   """
 
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -76,19 +73,12 @@ defmodule AlterneraWeb.PipelinesLive.OtherPipelinesTest do
   defp configured_by(id), do: "[data-configured-key='message'] a[href='/pipelines/#{id}/flow']"
   defp call_target(id), do: "select[id$='-pipeline'] option[value='#{id}']"
 
-  # Within a second of the save, as the editor reads again a moment after it.
-  defp eventually(view, selector, present? \\ true, tries \\ 20) do
-    cond do
-      has_element?(view, selector) == present? ->
-        :ok
-
-      tries == 0 ->
-        flunk("#{selector} #{if present?, do: "never appeared", else: "never went"}")
-
-      true ->
-        Process.sleep(50)
-        eventually(view, selector, present?, tries - 1)
-    end
+  # Soon after the save, as the editor reads again `refresh_ms` after it.
+  defp eventually(view, selector, present? \\ true) do
+    assert_eventually(fn ->
+      assert has_element?(view, selector) == present?,
+             "#{selector} #{if present?, do: "never appeared", else: "never went"}"
+    end)
   end
 
   test "the Pipelines page's editor lists a pipeline saved after it opened, and drops it deleted",
@@ -144,42 +134,6 @@ defmodule AlterneraWeb.PipelinesLive.OtherPipelinesTest do
     eventually(view, "#pipeline-flow-step-editor " <> configured_by(other.id))
   end
 
-  test "a burst of saves is read a few times, not once per save", %{
-    conn: conn,
-    tenant: tenant,
-    pipeline: pipeline
-  } do
-    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
-    render_hook(view, "select_node", %{"path" => "before/0"})
-    _ = render(view)
-
-    pid = view.pid
-    test_pid = self()
-    handler = "other-pipelines-#{System.unique_integer([:positive])}"
-
-    :telemetry.attach(
-      handler,
-      [:alternera, :repo, :query],
-      fn _event, _measurements, metadata, _config ->
-        if self() == pid and metadata[:source] == "pipelines",
-          do: send(test_pid, {:read, handler})
-      end,
-      nil
-    )
-
-    try do
-      for n <- 1..20, do: create_pipeline(tenant, "Burst #{n}", [])
-      Process.sleep(OtherPipelines.refresh_ms() * 2)
-      _ = render(view)
-
-      reads = count(handler, 0)
-      assert reads >= 1
-      assert reads <= 3, "the step editor read the pipelines #{reads} times for 20 saves"
-    after
-      :telemetry.detach(handler)
-    end
-  end
-
   test "a save of the editor's own pipeline alone reads nothing" do
     socket = %Phoenix.LiveView.Socket{assigns: %{__changed__: %{}, myself: nil}}
     assert OtherPipelines.note(socket, ["own"], "own") == socket
@@ -196,13 +150,5 @@ defmodule AlterneraWeb.PipelinesLive.OtherPipelinesTest do
 
     assert OtherPipelines.changed_ids({:pipeline_changed, "other", "p", %{}}, "t") == nil
     assert OtherPipelines.changed_ids({:pipelines_released, "t"}, "t") == nil
-  end
-
-  defp count(handler, n) do
-    receive do
-      {:read, ^handler} -> count(handler, n + 1)
-    after
-      50 -> n
-    end
   end
 end

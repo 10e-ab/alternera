@@ -5,10 +5,10 @@ defmodule AlterneraWeb.TestWriteAccessTest do
   nobody else. A membership that could not be read is `:unknown`, which is
   not the same answer as `:denied`.
   """
-  # async: false — the module-level Logger override below is process-global.
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
 
   import ExUnit.CaptureLog
+  import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
 
   import Alternera.TestHelpers,
     only: [create_user: 1, create_tenant: 1, create_membership: 3]
@@ -19,8 +19,7 @@ defmodule AlterneraWeb.TestWriteAccessTest do
   setup do
     # The test env mutes logging (`level: :none`).
     for {module, level} <- [{TestWriteAccess, :warning}, {EffectiveRole, :error}] do
-      Logger.put_module_level(module, level)
-      on_exit(fn -> Logger.delete_module_level(module) end)
+      raise_module_level(module, level)
     end
 
     %{tenant: create_tenant(%{}), user: create_user(%{})}
@@ -117,17 +116,19 @@ defmodule AlterneraWeb.TestWriteAccessTest do
           TestWriteAccess.log_refusal("TestsLive save_test", user, tenant.id, :denied)
         end)
 
-      assert denied =~ "TestsLive save_test refused for user \"#{user.id}\""
-      assert denied =~ tenant.id
-      assert denied =~ "neither a tenant admin nor a test admin"
+      # `capture_log/1` takes the whole node's log: one line, this test's ids.
+      assert denied =~
+               ~s(TestsLive save_test refused for user "#{user.id}" in tenant "#{tenant.id}": ) <>
+                 "user is neither a tenant admin nor a test admin"
 
       unknown =
         capture_log(fn ->
           TestWriteAccess.log_refusal("TestsLive save_test", nil, tenant.id, :unknown)
         end)
 
-      assert unknown =~ "refused for user nil"
-      assert unknown =~ "could not be determined"
+      assert unknown =~
+               ~s(TestsLive save_test refused for user nil in tenant "#{tenant.id}": ) <>
+                 "the user's role could not be determined"
     end
   end
 end

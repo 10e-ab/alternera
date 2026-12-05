@@ -24,14 +24,19 @@ defmodule AlterneraWeb.ObservatoryRunsFilterOracleTest do
   run rather than once at the end, and only the predicate admitting a run the
   query excludes is visible — which is the direction that matters.
 
-  `async: false`, and not in the `:observatory` group: the `observatory:runs`
-  topic is global, and a broadcast from any concurrent test (the async
-  TestWorker tests are outside every group) names a run this sandbox cannot
-  read. The page answers that with a full reload, which erases exactly the
-  wrong insert this property is looking for.
+  ## Isolation
+
+  The `observatory:runs` topic is global, and a broadcast from any
+  concurrent test (the async TestWorker tests are outside every group) names
+  a run this sandbox cannot read. The page answers that with a full reload,
+  which erases exactly the wrong insert this property is looking for. So the
+  page here subscribes to a topic of this test's own
+  (`ScopedEnv` `:observatory_runs_topic`, which `ObservatoryLive` reads), and
+  every message it gets is one this test delivered; the module runs async
+  and outside the `:observatory` group.
   """
 
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
   use ExUnitProperties
 
   import Phoenix.LiveViewTest
@@ -46,6 +51,12 @@ defmodule AlterneraWeb.ObservatoryRunsFilterOracleTest do
   @page "/observatory"
 
   setup %{conn: conn} do
+    # A topic no broadcaster uses: the page hears only what `deliver/2` sends.
+    Alternera.ScopedEnv.put_test_override(
+      :observatory_runs_topic,
+      "observatory:runs:oracle-#{System.unique_integer([:positive])}"
+    )
+
     features = Application.get_env(:alternera, :features, %{})
 
     Alternera.Licensing.put_test_override(

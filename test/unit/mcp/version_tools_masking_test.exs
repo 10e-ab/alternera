@@ -6,8 +6,7 @@ defmodule Alternera.Mcp.VersionToolsMaskingTest do
   controllers do.
   """
 
-  # async: false — writes the tenant's settings into SettingsCache, which is global state.
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
 
   alias Alternera.DataMasker
   alias Alternera.ExportImport.Archive

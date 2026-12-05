@@ -17,6 +17,9 @@ defmodule Alternera.Proxy.RecordingOutageTest do
   @away %DBConnection.ConnectionError{message: "tcp connect: connection refused"}
 
   setup do
+    # No buffer's flush may set or clear the flag under these tests.
+    Alternera.RecordingBuffers.suspend()
+
     RecordingOutage.database_up()
     :ets.delete_all_objects(:recording_outage_shed)
 

@@ -7,10 +7,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestsTest do
   is shown runs them again; the run's steps are kept by pipeline
   (`Pipelines.TestRun`'s `pipeline_steps`) and not stored.
 
-  async: false — an editing session runs, registered by its pipeline's key.
+  Each test's editing session is keyed by its own tenant and pipeline, and
+  it carries its opener's `$callers` (sandbox connection, gate override,
+  settings-cache instance), so the application's supervisor and registry
+  are shared without one test seeing another's.
   """
 
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers

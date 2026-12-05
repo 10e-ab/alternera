@@ -7,8 +7,7 @@ defmodule Alternera.ExportImport.ImportPreviewMaskingTest do
   (finding INT-4 of `docs/PROXY_SECURITY_REVIEW.md`).
   """
 
-  # async: false — writes the tenant's settings into SettingsCache, which is global state.
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
 
   import Alternera.TestHelpers
 

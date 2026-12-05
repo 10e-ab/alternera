@@ -88,6 +88,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
   alias Alternera.Plugins.Configuration.StepDefaults
   alias AlterneraWeb.EditingFeedback
   alias AlterneraWeb.EditingPostedFields
+  alias AlterneraWeb.Live.Shared.PipelineEditorHost
   alias AlterneraWeb.PipelinesLive.EditingInside
   alias AlterneraWeb.PipelinesLive.EditingPresence
   alias AlterneraWeb.PipelinesLive.Editor
@@ -145,7 +146,9 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
 
     # A session that idles out as it is joined is opened again
     # (`Sessions.with_session/3`).
-    case Sessions.with_session(key, [seed: seed(given)], &join_as(&1, user, mode)) do
+    open_opts = open_opts(given, socket.assigns.tenant_id)
+
+    case Sessions.with_session(key, open_opts, &join_as(&1, user, mode)) do
       {:ok, pid, client_id, snapshot, watching} ->
         SessionWatch.watch(pid, {:editing, key})
 
@@ -321,8 +324,42 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
 
   # What a pipeline not saved yet starts with: the fields the page gave the
   # editor (a seed from an exchange), the session's defaults for the rest.
-  defp seed(%{id: nil} = given), do: new_seed(given)
-  defp seed(_given), do: %{}
+  # What the session opens on when this join is the one that starts it: the
+  # flow page opened it first (`FlowState.new_pipeline/4`), but a session
+  # that idled out before this join is started again here, and a seeded
+  # pipeline's draft has to start as it did, measured against a blank one,
+  # or what the seed filled in stops being unsaved and Create is not
+  # offered.
+  defp open_opts(%{id: nil, name: nil} = given, _tenant_id), do: [seed: new_seed(given)]
+
+  defp open_opts(%{id: nil} = given, tenant_id),
+    do: [seed: new_seed(given), base_seed: blank_base(tenant_id)]
+
+  defp open_opts(_given, _tenant_id), do: [seed: %{}]
+
+  @doc """
+  What a seeded new pipeline's changes are measured against: the tenant's
+  blank pipeline's defaults (`blank_seed/1`).
+  """
+  @spec blank_base(String.t()) :: map()
+  def blank_base(tenant_id), do: tenant_id |> PipelineEditorHost.blank_pipeline() |> blank_seed()
+
+  @doc "A blank new pipeline's draft fields: its defaults and its steps."
+  @spec blank_seed(map()) :: map()
+  def blank_seed(blank) do
+    blank
+    |> Map.take([
+      :priority,
+      :enabled,
+      :conditions,
+      :deadline_ms,
+      :over_limit,
+      :failure_log_level,
+      :request_body_index,
+      :response_body_index | Flow.keys()
+    ])
+    |> Map.reject(fn {_field, value} -> is_nil(value) end)
+  end
 
   @doc """
   What a new pipeline's draft opens on, from the pipeline it starts as (a

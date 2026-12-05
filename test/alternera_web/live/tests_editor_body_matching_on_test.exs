@@ -4,10 +4,7 @@ defmodule AlterneraWeb.TestsEditorBodyMatchingOnTest do
   note with the tenant's own cap.
   """
 
-  # async: false — the editor reads the setting from the application-wide
-  # settings cache. An async test gets a cache instance of its own, which the
-  # LiveView process does not see.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 

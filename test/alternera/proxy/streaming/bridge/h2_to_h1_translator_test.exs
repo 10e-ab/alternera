@@ -565,16 +565,16 @@ defmodule Alternera.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
           {"127.0.0.1", port, :http},
           tenant_id: Ecto.UUID.generate(),
           request_end_stream?: false,
-          # 4× the 250ms drip interval, so a sleep overrunning on a loaded
-          # machine does not trip the idle bound (it did at 400ms), while the
-          # 8-byte, 2s drip still outlasts one window: it completes only if
+          # 5× the 100ms drip interval, so a sleep overrunning on a loaded
+          # machine does not trip the idle bound (it did at 1.6×), while the
+          # 8-byte, 800ms drip still outlasts one window: it completes only if
           # each byte moves the deadline on.
-          recv_timeout_ms: 1_000,
+          recv_timeout_ms: 500,
           min_body_rate_bytes_per_sec: 0
         )
 
       ref = handle.ref
-      _drip = drip_bytes(handle, 250, 8)
+      _drip = drip_bytes(handle, 100, 8)
 
       events = wait_for_done(ref, 4_000)
       assert {:exchange_done, 200, _} = List.last(events)
@@ -584,8 +584,8 @@ defmodule Alternera.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
     test "a slow upload ABOVE the floor is untouched" do
       {_bandit, port} = start_bandit()
 
-      # 1 byte / 250ms = 4 B/s against a 2 B/s floor: each byte is worth 500ms
-      # of deadline, more than the 250ms it took to arrive.
+      # 1 byte / 100ms = 10 B/s against a 5 B/s floor: each byte is worth
+      # 200ms of deadline, more than the 100ms it took to arrive.
       {:ok, handle} =
         H2ToH1Translator.start(
           self(),
@@ -593,16 +593,16 @@ defmodule Alternera.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
           {"127.0.0.1", port, :http},
           tenant_id: Ecto.UUID.generate(),
           request_end_stream?: false,
-          # 4× the 250ms drip interval, so a sleep overrunning on a loaded
-          # machine does not trip the idle bound (it did at 400ms), while the
-          # 8-byte, 2s drip still outlasts one window: it completes only if
+          # 5× the 100ms drip interval, so a sleep overrunning on a loaded
+          # machine does not trip the idle bound (it did at 1.6×), while the
+          # 8-byte, 800ms drip still outlasts one window: it completes only if
           # each byte moves the deadline on.
-          recv_timeout_ms: 1_000,
-          min_body_rate_bytes_per_sec: 2
+          recv_timeout_ms: 500,
+          min_body_rate_bytes_per_sec: 5
         )
 
       ref = handle.ref
-      _drip = drip_bytes(handle, 250, 8)
+      _drip = drip_bytes(handle, 100, 8)
 
       events = wait_for_done(ref, 4_000)
       assert {:exchange_done, 200, _} = List.last(events)

@@ -7,9 +7,10 @@ defmodule AlterneraWeb.PipelinesLive.EditorSessionTest do
   unsaved edits.
   """
 
-  # async: false — editing sessions run under the application's supervisor
-  # and registry, and hear pipeline writes on the tenant's PubSub topic.
-  use AlterneraWeb.ConnCase, async: false
+  # Each test's editing sessions are keyed by its own tenant and stopped
+  # when it exits, so the application's registry and supervisor are
+  # shared without one test seeing another's.
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -82,10 +83,10 @@ defmodule AlterneraWeb.PipelinesLive.EditorSessionTest do
 
   # Waits until the session has handled what it was sent, so a message it
   # sent the page is ahead of the next render.
-  # Renders until `selector` shows (up to two seconds): a session's message
+  # Renders until `selector` shows (up to ten seconds): a session's message
   # reaches the view, and through `send_update` its component, after the
   # call that caused it returns.
-  defp await_element(view, selector, text \\ nil, tries \\ 100) do
+  defp await_element(view, selector, text \\ nil, tries \\ 500) do
     _ = render(view)
 
     cond do
@@ -250,6 +251,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorSessionTest do
     refute has_element?(view, "#editing-discard")
     type_name(view, "Mine")
     settle(ctx.tenant, ctx.pipeline)
+    await_element(view, "#editing-discard")
     refute has_element?(view, "#editing-discard[data-confirm]")
 
     view |> element("#editing-discard") |> render_click()
@@ -301,6 +303,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorSessionTest do
        %{conn: conn} = ctx do
     {:ok, view, _html} = live(conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
     add_step(view)
+    assert has_element?(view, "#pipeline-step-before-1-id")
 
     {:ok, table, _html} = live(conn, "/pipelines?pipelines_view=table")
     assert has_element?(table, "#pipeline-draft-#{ctx.pipeline.id}")
@@ -313,9 +316,14 @@ defmodule AlterneraWeb.PipelinesLive.EditorSessionTest do
     refute has_element?(list, "#pipeline-tree-draft-#{ctx.pipeline.id}")
     refute draft(ctx.tenant, ctx.pipeline).dirty
 
-    # The open editor follows: the step it added is gone.
+    # The open editor follows: the step it added is gone. The session's
+    # word reaches the editor after `settle/2` on a loaded machine.
     settle(ctx.tenant, ctx.pipeline)
-    refute has_element?(view, "#pipeline-step-before-1-id")
+
+    assert_eventually(
+      fn -> refute has_element?(view, "#pipeline-step-before-1-id") end,
+      timeout: 10_000
+    )
   end
 
   test "deleting the pipeline deletes its draft", %{conn: conn} = ctx do

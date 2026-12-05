@@ -45,7 +45,6 @@
        test/alternera_web/features/search_sort_restricted_test.exs:AlterneraWeb.Features.SearchSortRestrictedTest
        test/alternera_web/live_user_auth_unknown_tenant_test.exs:AlterneraWeb.LiveUserAuthUnknownTenantTest
        test/alternera_web/live/search_advanced_chunked_test.exs:AlterneraWeb.SearchAdvancedChunkedTest
-       test/alternera_web/live/search_chunk_boundary_test.exs:AlterneraWeb.SearchChunkBoundaryTest
        test/alternera/accounts/api_key_cache_invalidation_test.exs:Alternera.Accounts.ApiKeyCacheInvalidationTest
        test/alternera/accounts/proxy_user_destroy_guard_test.exs:Alternera.Accounts.ProxyUserDestroyGuardTest
        test/alternera/accounts/tenant_deletion_test.exs:Alternera.Accounts.TenantDeletionTest
@@ -57,7 +56,6 @@
        test/alternera/licensing_test.exs:Alternera.LicensingTest
        test/alternera/mcp/proxy_tools_body_masking_test.exs:Alternera.Mcp.ProxyToolsBodyMaskingTest
        test/alternera/policies/super_admin_check_test.exs:Alternera.Policies.SuperAdminCheckTest
-       test/alternera/proxy/connection_admission_monitor_test.exs:Alternera.Proxy.ConnectionAdmissionMonitorTest
        test/alternera/proxy/connection_reaper_test.exs:Alternera.Proxy.ConnectionReaperTest
        test/alternera/proxy/direct_writer_never_drop_test.exs:Alternera.Proxy.DirectWriterNeverDropTest
        test/alternera/proxy/http_exchange_recorder_failed_insert_test.exs:Alternera.Proxy.HttpExchangeRecorderFailedInsertTest
@@ -67,19 +65,13 @@
        test/alternera/proxy/recording_buffer_shutdown_flush_test.exs:Alternera.Proxy.RecordingBufferShutdownFlushTest
        test/alternera/proxy/recording_retry_test.exs:Alternera.Proxy.RecordingRetryTest
        test/alternera/proxy/require_time_range_test.exs:Alternera.Proxy.RequireTimeRangeTest
-       test/alternera/proxy/streaming/bridge/bridging_h1_to_h2_e2e_test.exs:Alternera.Proxy.Streaming.Bridge.BridgingH1ToH2E2ETest
-       test/alternera/proxy/streaming/bridge/bridging_h2_to_h1_e2e_test.exs:Alternera.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest
        test/alternera/proxy/streaming/bridge/h1_to_h2_bridge_termination_test.exs:Alternera.Proxy.Streaming.Bridge.H1ToH2BridgeTerminationTest
        test/alternera/proxy/streaming/h1_connection_gate_test.exs:Alternera.Proxy.Streaming.H1ConnectionGateTest
-       test/alternera/proxy/streaming/h1_connection_pool_test.exs:Alternera.Proxy.Streaming.H1ConnectionPoolTest
        test/alternera/proxy/streaming/h1_nimble_worker_async_init_test.exs:Alternera.Proxy.Streaming.H1NimbleWorkerAsyncInitTest
        test/alternera/proxy/streaming/h1_pool_sweeper_test.exs:Alternera.Proxy.Streaming.H1PoolSweeperTest
-       test/alternera/proxy/streaming/h1_request_body_assertion_test.exs:Alternera.Proxy.Streaming.H1RequestBodyAssertionTest
        test/alternera/proxy/streaming/h2_acquire_test.exs:Alternera.Proxy.Streaming.H2AcquireTest
        test/alternera/proxy/streaming/h2_holder_codec_protocol_error_test.exs:Alternera.Proxy.Streaming.H2HolderCodecProtocolErrorTest
        test/alternera/proxy/streaming/h2_holder_codec_pipeline_rewrite_mock_test.exs:Alternera.Proxy.Streaming.H2HolderCodecPipelineRewriteMockTest
-       test/alternera/proxy/streaming/h2_holder_codec_termination_test.exs:Alternera.Proxy.Streaming.H2HolderCodecTerminationTest
-       test/alternera/proxy/streaming/h2_holder_codec_test.exs:Alternera.Proxy.Streaming.H2HolderCodecTest
        test/alternera/proxy/streaming/h2_request_body_assertion_test.exs:Alternera.Proxy.Streaming.H2RequestBodyAssertionTest
        test/alternera/proxy/streaming/recorder_integration_test.exs:Alternera.Proxy.Streaming.RecorderIntegrationTest
        test/alternera/proxy/streaming/recording_response_decompression_test.exs:Alternera.Proxy.Streaming.RecordingResponseDecompressionTest
@@ -87,7 +79,6 @@
        test/alternera/proxy/websocket_recorder_untracked_session_test.exs:Alternera.Proxy.WebSocketRecorderUntrackedSessionTest
        test/alternera/reverse_proxy/reverse_proxy_telemetry_test.exs:Alternera.ReverseProxy.ReverseProxyTelemetryTest
        test/alternera/pipelines/engine_skips_pipeline_fetch_test.exs:Alternera.Pipelines.EngineSkipsPipelineFetchTest
-       test/alternera/seeds_test.exs:Alternera.SeedsTest
        test/alternera/ssl/tenant_ca_key_migration_test.exs:Alternera.SSL.TenantCaKeyMigrationTest
        test/alternera/stream_buffer_freshness_test.exs:Alternera.StreamBufferFreshnessTest
        test/alternera/telemetry/performance_metrics_termination_test.exs:Alternera.Telemetry.PerformanceMetricsTerminationTest

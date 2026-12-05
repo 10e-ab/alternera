@@ -10,6 +10,8 @@ defmodule Mix.Tasks.Test.Changed do
       mix test.changed                    # uncommitted changes (against HEAD)
       mix test.changed --base origin/main # everything on the branch
       mix test.changed --list             # print the selection, run nothing
+      mix test.changed --parallel 1       # never split the run over partitions
+      mix test.changed --all              # the whole suite, split by recorded time
       mix test.changed --trace --seed 0   # anything else goes to mix test
 
   ## How the selection works
@@ -41,7 +43,24 @@ defmodule Mix.Tasks.Test.Changed do
   file this store has never seen falls back to Mix's own `--stale`
   manifest while it is no newer than that manifest, and runs regardless
   otherwise; on a fresh clone with neither, the first run is the whole
-  suite and the store is complete afterwards.
+  suite and the store is complete afterwards. The store sits in the git
+  common directory (`.git/alternera/test_changed_refs`), so every worktree
+  of a clone shares it and a new worktree's first run is not the suite.
+
+  ## How the selection runs
+
+  The files run through the `test` alias (`Mix.Task.run/2` resolves
+  aliases), which creates and migrates the database and runs `ash.setup`
+  first. A selection with 20 or more
+  `async: false` files runs as `--parallel` partitions (default 4), each a
+  BEAM with a database of its own, because the serial modules run one at
+  a time and dominate a large selection's wall time (see
+  `Mix.Tasks.Test.Changed.Partitions`); a smaller one runs in this BEAM.
+
+  `--all` runs every test file instead of a selection, always as
+  `--parallel` partitions, dealt by recorded time as above. It is what
+  `mix test.parallel` runs, and keeps every file's references and time
+  current for the next selection.
 
   ## What it cannot see
 
@@ -58,19 +77,27 @@ defmodule Mix.Tasks.Test.Changed do
   use Mix.Task
 
   alias Mix.Tasks.Test.Changed.Graph
+  alias Mix.Tasks.Test.Changed.Partitions
   alias Mix.Tasks.Test.Changed.Refs
   alias Mix.Tasks.Test.Changed.Routes
+  alias Mix.Tasks.Test.Changed.Timings
 
   @router AlterneraWeb.Router
 
   @default_hops 1
   @default_hub 30
+  @default_parallel 4
   @mix_test_manifest "compile.test_stale"
   @mix_test_manifest_vsn 2
 
   @impl Mix.Task
   def run(args) do
-    {opts, passthrough} = parse(args, %{base: "HEAD", hops: @default_hops, hub: @default_hub}, [])
+    {opts, passthrough} =
+      parse(
+        args,
+        %{base: "HEAD", hops: @default_hops, hub: @default_hub, parallel: @default_parallel},
+        []
+      )
 
     cond do
       opts[:help] ->
@@ -82,17 +109,25 @@ defmodule Mix.Tasks.Test.Changed do
       true ->
         reject_manifest_pruning!(passthrough)
         Mix.Task.run("compile", [])
-        select_and_run(opts, passthrough)
+
+        if opts[:all],
+          do: run_all(opts, passthrough),
+          else: select_and_run(opts, passthrough)
     end
   end
 
   defp parse([], opts, passthrough), do: {opts, Enum.reverse(passthrough)}
   defp parse(["--help" | rest], opts, pt), do: parse(rest, Map.put(opts, :help, true), pt)
   defp parse(["--list" | rest], opts, pt), do: parse(rest, Map.put(opts, :list, true), pt)
+  defp parse(["--all" | rest], opts, pt), do: parse(rest, Map.put(opts, :all, true), pt)
   defp parse(["--base", ref | rest], opts, pt), do: parse(rest, Map.put(opts, :base, ref), pt)
   defp parse(["--base=" <> ref | rest], opts, pt), do: parse(rest, Map.put(opts, :base, ref), pt)
   defp parse(["--hops", n | rest], opts, pt), do: parse(["--hops=" <> n | rest], opts, pt)
   defp parse(["--hub", n | rest], opts, pt), do: parse(["--hub=" <> n | rest], opts, pt)
+  defp parse(["--parallel", n | rest], opts, pt), do: parse(["--parallel=" <> n | rest], opts, pt)
+
+  defp parse(["--parallel=" <> n | rest], opts, pt),
+    do: parse(rest, Map.put(opts, :parallel, max(int!(n, "--parallel"), 1)), pt)
 
   defp parse(["--hops=" <> n | rest], opts, pt),
     do: parse(rest, Map.put(opts, :hops, int!(n, "--hops")), pt)
@@ -143,34 +178,78 @@ defmodule Mix.Tasks.Test.Changed do
     cond do
       opts[:list] -> :ok
       selected == [] -> Mix.shell().info("No test file references the change; nothing to run.")
-      true -> run_and_record(selected, passthrough, digests)
+      true -> run(selected, passthrough, digests, opts.parallel)
     end
   end
 
-  # Runs the selection under the tracer and records what each file
-  # referenced, so the next run knows it. A run that raises (a test file
-  # that does not compile) records nothing: its references are partial.
-  defp run_and_record(selected, passthrough, digests) do
+  defp run_all(opts, passthrough) do
+    tests = Enum.sort(test_files())
+
+    if opts[:list] do
+      Enum.each(tests, &Mix.shell().info(&1))
+    else
+      digests = Map.new(tests, &{&1, Refs.digest(read!(&1))})
+      n = min(opts.parallel, length(tests))
+      run(tests, passthrough, digests, opts.parallel, n)
+    end
+  end
+
+  defp run(selected, passthrough, digests, parallel, n \\ nil) do
+    {{recorded, times}, failed} =
+      case n || Partitions.count(selected, parallel) do
+        1 ->
+          {record_run(selected, passthrough), []}
+
+        n ->
+          {recorded, failed, dir} = Partitions.run(selected, n, passthrough, Timings.read())
+          {recorded, Enum.map(failed, &{&1, dir})}
+      end
+
+    Timings.merge(times)
+
+    # A failing partition's references are as complete as a passing one's.
+    Refs.merge(
+      for {path, refs} <- recorded, digest = digests[path], into: %{}, do: {path, {digest, refs}}
+    )
+
+    case failed do
+      [] ->
+        :ok
+
+      [{_, dir} | _] ->
+        Mix.raise(
+          "test partition(s) #{Enum.map_join(failed, ", ", &elem(&1, 0))} failed; output in #{dir}"
+        )
+    end
+  end
+
+  @doc """
+  Runs `files` through the `test` alias (database setup, then `mix test`)
+  under the tracer and returns what each file referenced, so the next run
+  knows it, and how long each took (`Mix.Tasks.Test.Changed.Timings`;
+  none when `passthrough` filters the run). A run that raises (a test
+  file that does not compile) records nothing: its references are
+  partial.
+  """
+  @spec record_run([Path.t()], [String.t()]) :: {%{Path.t() => [module()]}, Timings.t()}
+  def record_run(files, passthrough) do
+    timed? = passthrough == []
+    if timed?, do: Timings.install()
     session = Refs.start_tracing()
 
-    recorded =
-      try do
-        Mix.Task.run("test", selected ++ passthrough)
+    try do
+      Mix.Task.run("test", files ++ passthrough)
+      recorded = Refs.stop_tracing(session)
+      times = Timings.take()
+      {recorded, if(timed?, do: times, else: %{})}
+    catch
+      kind, reason ->
         Refs.stop_tracing(session)
-      catch
-        kind, reason ->
-          Refs.stop_tracing(session)
-          :erlang.raise(kind, reason, __STACKTRACE__)
-      end
-
-    store = Refs.read()
-
-    updated =
-      for {path, refs} <- recorded, digest = digests[path], into: store do
-        {path, {digest, refs}}
-      end
-
-    Refs.write(updated)
+        Timings.take()
+        :erlang.raise(kind, reason, __STACKTRACE__)
+    after
+      if timed?, do: Timings.uninstall()
+    end
   end
 
   defp report(changed, seeds, modules, selected, unmapped, unknown, opts) do
@@ -201,7 +280,13 @@ defmodule Mix.Tasks.Test.Changed do
 
   ## Changed files
 
-  defp changed_paths(base) do
+  @doc """
+  The files changed between the merge base of `base` and the working
+  tree, plus untracked ones; deleted files are left out. `mix credo.changed`
+  checks the same list.
+  """
+  @spec changed_paths(String.t()) :: [Path.t()]
+  def changed_paths(base) do
     from = if base == "HEAD", do: "HEAD", else: hd(git!(["merge-base", base, "HEAD"]))
     diff = git!(["diff", "--name-only", "--relative", "--diff-filter=ACMR", from])
     untracked = git!(["ls-files", "--others", "--exclude-standard"])
@@ -255,11 +340,11 @@ defmodule Mix.Tasks.Test.Changed do
   end
 
   defp recorded_refs(path, digest, store, mix_manifest, mix_written) do
-    case store do
-      %{^path => {^digest, refs}} ->
+    case Refs.lookup(store, path, digest) do
+      {:ok, refs} ->
         {:ok, refs}
 
-      _ ->
+      :error ->
         case mix_manifest do
           %{^path => refs} when mix_written > 0 ->
             if Mix.Utils.last_modified(path) <= mix_written, do: {:ok, refs}, else: :unknown

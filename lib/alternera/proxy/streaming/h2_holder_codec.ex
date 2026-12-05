@@ -2413,7 +2413,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   defp mock_waits?(:no_match), do: false
 
   defp mock_execution_bound_ms(test) do
-    Application.get_env(:alternera, :mock_execution_bound_ms, @mock_execution_bound_ms) +
+    Alternera.ScopedEnv.get(:mock_execution_bound_ms, @mock_execution_bound_ms) +
       (Map.get(test, :response_delay_ms) || 0)
   end
 

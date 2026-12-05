@@ -2289,21 +2289,20 @@ defmodule Alternera.Accounts.Tenant do
     end
   end
 
+  # One query for the whole list (`MaskedSearch.pattern_problems/1`); only a
+  # list Postgres rejects is asked about pattern by pattern.
   defp validate_postgres_pattern_list(patterns, field) when is_list(patterns) do
-    Enum.reduce_while(patterns, :ok, fn pattern, :ok ->
-      case Hooks.check_mask_pattern(pattern) do
-        :ok ->
-          {:cont, :ok}
+    case Hooks.mask_pattern_problems(patterns) do
+      [] ->
+        :ok
 
-        {:error, reason} ->
-          {:halt,
-           {:error,
-            field: field,
-            message:
-              "pattern #{inspect(pattern)} cannot be used to keep masked values " <>
-                "out of search: #{reason}"}}
-      end
-    end)
+      [{pattern, reason} | _rest] ->
+        {:error,
+         field: field,
+         message:
+           "pattern #{inspect(pattern)} cannot be used to keep masked values " <>
+             "out of search: #{reason}"}
+    end
   end
 
   defp validate_postgres_pattern_list(_patterns, _field), do: :ok

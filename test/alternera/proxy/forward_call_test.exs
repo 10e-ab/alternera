@@ -27,6 +27,7 @@ defmodule Alternera.Proxy.ForwardCallTest do
   alias Alternera.Proxy.HeldBytesBudget
   alias Alternera.Proxy.InternalHttpClient
   alias Alternera.Proxy.ReplayExecutor
+  alias Alternera.Settings.Defaults
   alias Alternera.TrafficRepo
 
   @moduletag timeout: 60_000
@@ -92,6 +93,18 @@ defmodule Alternera.Proxy.ForwardCallTest do
     {ForwardCall.request(call), call}
   end
 
+  # A call that ends at its deadline. The forward side's own deadline is a
+  # fixed `@handler_reserve_ms` before the call's (a tenth of it otherwise,
+  # `ForwardCall.handler_deadline/2`), so its answer has more room to arrive
+  # than the forward side had to get there (200 ms), under load too.
+  @deadline_call_ms 500
+  @handler_reserve_ms 300
+
+  defp deadline_call(ctx, path, overrides \\ %{}) do
+    Alternera.ScopedEnv.put_test_override(:forward_call_handler_reserve_ms, @handler_reserve_ms)
+    via_call(ctx, path, Map.put(overrides, :timeout_ms, @deadline_call_ms))
+  end
+
   defp recv_until_closed(sock, acc) do
     case :gen_tcp.recv(sock, 0, 5_000) do
       {:ok, bytes} -> recv_until_closed(sock, acc <> bytes)
@@ -102,7 +115,8 @@ defmodule Alternera.Proxy.ForwardCallTest do
   ## ── fixtures ──────────────────────────────────────────────────────────
 
   # An upstream that answers every request 200 and reports the request it
-  # got. `/slow` never answers; `/status/<n>` answers n.
+  # got, and each connection it accepts (`:upstream_accept`, sent before the
+  # connection is served). `/slow` never answers; `/status/<n>` answers n.
   defp start_upstream do
     {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
     {:ok, port} = :inet.port(listener)
@@ -115,6 +129,7 @@ defmodule Alternera.Proxy.ForwardCallTest do
   defp accept_loop(listener, parent) do
     case :gen_tcp.accept(listener, 30_000) do
       {:ok, sock} ->
+        send(parent, :upstream_accept)
         spawn(fn -> serve_upstream(sock, parent) end)
         accept_loop(listener, parent)
 
@@ -228,6 +243,23 @@ defmodule Alternera.Proxy.ForwardCallTest do
         _ -> request
       end
     end
+  end
+
+  # The upstream accepted exactly `count` connections so far. One process
+  # accepts them in turn and reports each before serving it, so once a call
+  # it answered has returned, every earlier accept is in the mailbox too:
+  # no wait is needed to know that a call before it never connected.
+  defp assert_upstream_connections(count) do
+    for _ <- 1..count//1, do: assert_received(:upstream_accept)
+    refute_received :upstream_accept
+  end
+
+  # A call the upstream answers, after a call that must not have reached
+  # it: the upstream then holds this connection alone.
+  defp assert_upstream_untouched(ctx) do
+    assert {{:ok, %{status: 200}}, _} = via_call(ctx, "/after")
+    assert next_upstream_request() =~ "get /after http/1.1"
+    assert_upstream_connections(1)
   end
 
   defp next_upstream_request do
@@ -864,10 +896,10 @@ defmodule Alternera.Proxy.ForwardCallTest do
     started = System.monotonic_time(:millisecond)
 
     assert {{:error, "forward_pipeline_failed", _message, %{exchange_id: exchange_id}}, _} =
-             via_call(ctx, "/call-spin", %{timeout_ms: 2_000})
+             deadline_call(ctx, "/call-spin")
 
     # The forward side's step stopped at its deadline, before the call's own.
-    assert System.monotonic_time(:millisecond) - started < 2_000
+    assert System.monotonic_time(:millisecond) - started < @deadline_call_ms
     refute_received {:upstream_request, _}
 
     [call_row] = row(ctx.tenant.id, "/call-spin")
@@ -1091,7 +1123,8 @@ defmodule Alternera.Proxy.ForwardCallTest do
                  secrets: [:request_body]
                })
 
-      refute_receive {:upstream_request, _}, 500
+      refute_received {:upstream_request, _}
+      assert_upstream_untouched(ctx)
     end
 
     # The parts a Request step names for a call that sends its caller's
@@ -1138,7 +1171,8 @@ defmodule Alternera.Proxy.ForwardCallTest do
                  secrets: body_call_secrets([:request_headers, :request_body])
                })
 
-      refute_receive {:upstream_request, _}, 500
+      refute_received {:upstream_request, _}
+      assert_upstream_untouched(ctx)
     end
 
     # Over the tenant's cap the forward door does not read the call's body
@@ -1195,7 +1229,8 @@ defmodule Alternera.Proxy.ForwardCallTest do
                  secrets: body_call_secrets([:request_body])
                })
 
-      refute_receive {:upstream_request, _}, 500
+      refute_received {:upstream_request, _}
+      assert_upstream_untouched(ctx)
     end
 
     # A forward-side body step that holds the body and changes nothing
@@ -1285,10 +1320,12 @@ defmodule Alternera.Proxy.ForwardCallTest do
       bytes = String.duplicate("o", cap + 1 - byte_size(ctx.ref)) <> ctx.ref
 
       assert {{:ok, %{status: 502}}, _} = via_call(ctx, "/over", marked(bytes, ctx.token))
-      refute_receive {:upstream_request, _}, 500
+      refute_received {:upstream_request, _}
 
       assert {{:ok, %{status: 200}}, _} = via_call(ctx, "/over", unmarked(bytes, ctx.token))
       assert upstream_body() == bytes
+      # The marked call never connected: this one's is the only connection.
+      assert_upstream_connections(1)
     end
 
     test "with the held-bytes budget spent: a marked one is resolved, " <>
@@ -1342,12 +1379,14 @@ defmodule Alternera.Proxy.ForwardCallTest do
       assert {{:ok, %{status: 502}}, _} =
                via_call(ctx, "/coded", Map.merge(marked("x=#{ctx.ref}", ctx.token), coded))
 
-      refute_receive {:upstream_request, _}, 500
+      refute_received {:upstream_request, _}
 
       assert {{:ok, %{status: 200}}, _} =
                via_call(ctx, "/coded", Map.merge(unmarked("x=#{ctx.ref}", ctx.token), coded))
 
       assert upstream_body() == "x=#{ctx.ref}"
+      # The marked call never connected: this one's is the only connection.
+      assert_upstream_connections(1)
     end
 
     # Resolved, the body is over the cap: a bypassing pipeline's steps are
@@ -1449,7 +1488,7 @@ defmodule Alternera.Proxy.ForwardCallTest do
     started = System.monotonic_time(:millisecond)
 
     assert {{:error, "timeout", _, %{exchange_id: _}}, _} =
-             via_call(ctx, "/slow", %{timeout_ms: 300})
+             via_call(ctx, "/slow", %{timeout_ms: 150})
 
     assert System.monotonic_time(:millisecond) - started < 2_000
   end
@@ -1462,28 +1501,29 @@ defmodule Alternera.Proxy.ForwardCallTest do
     started = System.monotonic_time(:millisecond)
 
     assert {{:error, _type, message, %{exchange_id: exchange_id}}, _} =
-             via_call(ctx, "/slow", %{timeout_ms: 1_500})
+             deadline_call(ctx, "/slow")
 
     assert message =~ "before the deadline of the step that made this call"
 
-    assert System.monotonic_time(:millisecond) - started < 1_500
+    assert System.monotonic_time(:millisecond) - started < @deadline_call_ms
     assert_received {:upstream_request, _}
 
     assert [%{id: ^exchange_id, status: 504}] = row(ctx.tenant.id, "/slow")
   end
 
   test "a read timeout shorter than the call is named as the read timeout", ctx do
-    # 0.8 s of the call are left when the 1 s read timeout ends the wait:
-    # less than a read timeout, but the deadline did not end it.
-    tenant =
-      ctx.tenant
-      |> Ash.Changeset.for_update(:update, %{read_timeout_ms: 1_000}, authorize?: false)
-      |> Ash.update!(authorize?: false)
+    # About 0.26 s of the call are left when the 0.3 s read timeout ends the wait:
+    # less than a read timeout, but the deadline did not end it. The
+    # tenant sets none, so the installation's applies, set here for this
+    # test's process tree (the tenant's own may not go under 1 s).
+    assert Alternera.Settings.get_pool_setting(ctx.tenant.id, :read_timeout_ms) ==
+             Defaults.pool_defaults().read_timeout_ms
 
-    Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+    outbound = Alternera.ScopedEnv.get(:outbound, [])
+    Alternera.ScopedEnv.put_test_override(:outbound, Keyword.put(outbound, :read_timeout_ms, 300))
 
     assert {{:error, _type, message, %{exchange_id: _}}, _} =
-             via_call(ctx, "/slow", %{timeout_ms: 1_800})
+             via_call(ctx, "/slow", %{timeout_ms: 560})
 
     assert message =~ "within the read timeout"
     refute message =~ "deadline"
@@ -1511,12 +1551,11 @@ defmodule Alternera.Proxy.ForwardCallTest do
     started = System.monotonic_time(:millisecond)
 
     assert {{:error, "timeout", message, %{exchange_id: exchange_id}}, _} =
-             via_call(ctx, "/stalled-dial", %{
-               url: "https://127.0.0.1:#{port}/stalled-dial",
-               timeout_ms: 1_500
+             deadline_call(ctx, "/stalled-dial", %{
+               url: "https://127.0.0.1:#{port}/stalled-dial"
              })
 
-    assert System.monotonic_time(:millisecond) - started < 2_000
+    assert System.monotonic_time(:millisecond) - started < @deadline_call_ms + 500
     assert_received :accepted
     assert message =~ "could not be reached before the deadline of the step that made this call"
     assert [%{id: ^exchange_id, status: 504}] = row(ctx.tenant.id, "/stalled-dial")
@@ -1556,9 +1595,9 @@ defmodule Alternera.Proxy.ForwardCallTest do
     started = System.monotonic_time(:millisecond)
 
     assert {{:error, "timeout", message, %{exchange_id: exchange_id}}, _} =
-             via_call(ctx, "/queued", %{timeout_ms: 1_000})
+             deadline_call(ctx, "/queued")
 
-    assert System.monotonic_time(:millisecond) - started < 1_500
+    assert System.monotonic_time(:millisecond) - started < @deadline_call_ms + 500
     assert message =~ "had no free connection before the deadline of the step that made this call"
     assert [%{id: ^exchange_id, status: 504}] = row(ctx.tenant.id, "/queued")
     # The call's deadline ended the wait, not a full pool.
@@ -1601,12 +1640,11 @@ defmodule Alternera.Proxy.ForwardCallTest do
       started = System.monotonic_time(:millisecond)
 
       assert {{:error, "timeout", message, %{exchange_id: exchange_id}}, _} =
-               via_call(ctx, "/h2-slow", %{
-                 url: "http://127.0.0.1:#{port}/h2-slow",
-                 timeout_ms: 1_500
+               deadline_call(ctx, "/h2-slow", %{
+                 url: "http://127.0.0.1:#{port}/h2-slow"
                })
 
-      assert System.monotonic_time(:millisecond) - started < 2_000
+      assert System.monotonic_time(:millisecond) - started < @deadline_call_ms + 500
       assert_received {:h2_upstream_request, :"HTTP/2"}
       assert message =~ "before the deadline of the step that made this call"
       assert [%{id: ^exchange_id, status: 504}] = row(ctx.tenant.id, "/h2-slow")
@@ -1632,12 +1670,11 @@ defmodule Alternera.Proxy.ForwardCallTest do
       started = System.monotonic_time(:millisecond)
 
       result =
-        via_call(ctx, "/h2-slow-body", %{
-          url: "http://127.0.0.1:#{port}/h2-slow-body",
-          timeout_ms: 1_500
+        deadline_call(ctx, "/h2-slow-body", %{
+          url: "http://127.0.0.1:#{port}/h2-slow-body"
         })
 
-      assert System.monotonic_time(:millisecond) - started < 2_000
+      assert System.monotonic_time(:millisecond) - started < @deadline_call_ms + 500
 
       assert {{:error, "timeout", message, %{exchange_id: exchange_id}}, _} = result
       assert message =~ "did not finish its response before the deadline"
@@ -1665,14 +1702,13 @@ defmodule Alternera.Proxy.ForwardCallTest do
       started = System.monotonic_time(:millisecond)
 
       assert {{:error, "timeout", message, %{exchange_id: exchange_id}}, _} =
-               via_call(ctx, "/h2-stalled-upload", %{
+               deadline_call(ctx, "/h2-stalled-upload", %{
                  method: "POST",
                  url: "http://127.0.0.1:#{port}/h2-stalled-upload",
-                 body: String.duplicate("u", 4_000_000),
-                 timeout_ms: 1_500
+                 body: String.duplicate("u", 4_000_000)
                })
 
-      assert System.monotonic_time(:millisecond) - started < 2_000
+      assert System.monotonic_time(:millisecond) - started < @deadline_call_ms + 500
       assert_received :h2_upstream_request
       assert message =~ "before the deadline of the step that made this call"
       assert [%{id: ^exchange_id, status: 504}] = row(ctx.tenant.id, "/h2-stalled-upload")
@@ -1709,9 +1745,8 @@ defmodule Alternera.Proxy.ForwardCallTest do
         )
 
       assert {{:error, "timeout", message, %{exchange_id: exchange_id}}, _} =
-               via_call(ctx, "/h2-on-error", %{
-                 url: "http://127.0.0.1:#{port}/h2-on-error",
-                 timeout_ms: 1_500
+               deadline_call(ctx, "/h2-on-error", %{
+                 url: "http://127.0.0.1:#{port}/h2-on-error"
                })
 
       assert message =~ "before the deadline of the step that made this call"
@@ -1738,12 +1773,11 @@ defmodule Alternera.Proxy.ForwardCallTest do
       started = System.monotonic_time(:millisecond)
 
       assert {{:error, "timeout", message, %{exchange_id: exchange_id}}, _} =
-               via_call(ctx, "/h2-stalled-dial", %{
-                 url: "http://127.0.0.1:#{port}/h2-stalled-dial",
-                 timeout_ms: 1_500
+               deadline_call(ctx, "/h2-stalled-dial", %{
+                 url: "http://127.0.0.1:#{port}/h2-stalled-dial"
                })
 
-      assert System.monotonic_time(:millisecond) - started < 2_000
+      assert System.monotonic_time(:millisecond) - started < @deadline_call_ms + 500
       assert_received :accepted
       assert message =~ "could not be reached before the deadline of the step that made this call"
       assert [%{id: ^exchange_id, status: 504}] = row(ctx.tenant.id, "/h2-stalled-dial")

@@ -159,6 +159,16 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
     {client_sock, task}
   end
 
+  # The client hangs up once it has its response, as a real one does.
+  # The forwarder lingers after a closing response (`LingeringClose`) until
+  # the client closes its side, or for a 500 ms quiet gap if it never does:
+  # a test that kept its socket open waited out that gap in every
+  # `Task.await/2`.
+  defp close_and_await(client_sock, task, timeout \\ 3_000) do
+    :ok = :gen_tcp.close(client_sock)
+    Task.await(task, timeout)
+  end
+
   # `recv_response/2` stops at the first complete message, which is the WRONG
   # boundary when an interim `100 Continue` precedes the real response — it
   # would return the interim alone and hide whatever followed. These tests
@@ -324,7 +334,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       assert String.starts_with?(response, "HTTP/1.1 200 OK\r\n")
       assert String.ends_with?(response, "hello world")
 
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
     end
   end
 
@@ -355,7 +365,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       assert String.starts_with?(response, "HTTP/1.1 200 OK\r\n")
       assert String.ends_with?(response, "OK")
 
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
     end
   end
 
@@ -376,7 +386,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       {:ok, response} = recv_response(client_sock)
       assert String.starts_with?(response, "HTTP/1.1 400")
 
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
     end
 
     test "signed Content-Length → 400 (RFC 9112 §6.2 is 1*DIGIT)" do
@@ -400,7 +410,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
                "expected Content-Length #{inspect(value)} to be refused, got: " <>
                  inspect(binary_part(response, 0, min(40, byte_size(response))))
 
-        Task.await(task, 3_000)
+        close_and_await(client_sock, task)
       end
     end
 
@@ -441,7 +451,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       refute response =~ "#{upstream_port}"
       refute response =~ "upstream"
 
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
     end
 
     test "duplicate Content-Length headers → 400" do
@@ -458,7 +468,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       {:ok, response} = recv_response(client_sock)
       assert String.starts_with?(response, "HTTP/1.1 400")
 
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
     end
 
     test "NUL in the request target → 400 (would poison H1->H2 pseudo-headers)" do
@@ -474,7 +484,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       {:ok, response} = recv_response(client_sock)
       assert String.starts_with?(response, "HTTP/1.1 400")
 
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
     end
 
     test "Transfer-Encoding + Content-Length together → 400 (TE/CL desync guard)" do
@@ -494,7 +504,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       {:ok, response} = recv_response(client_sock)
       assert String.starts_with?(response, "HTTP/1.1 400")
 
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
     end
 
     test "non-chunked Transfer-Encoding → 400 (undeterminable body length)" do
@@ -514,7 +524,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       {:ok, response} = recv_response(client_sock)
       assert String.starts_with?(response, "HTTP/1.1 400")
 
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
     end
 
     test "malformed Transfer-Encoding coding list -> 400 (F2)" do
@@ -558,7 +568,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
                "expected Transfer-Encoding #{inspect(value)} to be refused, got: " <>
                  inspect(binary_part(response, 0, min(40, byte_size(response))))
 
-        Task.await(task, 3_000)
+        close_and_await(client_sock, task)
       end
     end
 
@@ -581,7 +591,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       {:ok, response} = recv_response(client_sock)
       assert String.starts_with?(response, "HTTP/1.1 400")
 
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
     end
 
     test "a legal coding list ending in chunked is still forwarded (F2 guard rail)" do
@@ -607,7 +617,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       {:ok, response} = recv_response(client_sock)
       assert String.starts_with?(response, "HTTP/1.1 200 OK\r\n")
 
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
     end
   end
 
@@ -648,7 +658,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
                "#{label}: expected 431, got: " <>
                  inspect(binary_part(response, 0, min(40, byte_size(response))))
 
-        Task.await(task, 3_000)
+        close_and_await(client_sock, task)
       end
     end
 
@@ -666,7 +676,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       {:ok, response} = recv_response(client_sock)
       assert String.starts_with?(response, "HTTP/1.1 431")
 
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
     end
 
     test "an oversized request LINE is 400, not 431" do
@@ -693,7 +703,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       {:ok, response} = recv_response(client_sock)
       assert String.starts_with?(response, "HTTP/1.1 400")
 
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
     end
 
     # Guard rail, expected to pass either way — the limits must not fire on
@@ -721,7 +731,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       {:ok, response} = recv_response(client_sock)
       assert String.starts_with?(response, "HTTP/1.1 200 OK\r\n")
 
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
     end
   end
 
@@ -753,7 +763,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
                "#{label}: expected #{status}, got: " <>
                  inspect(binary_part(response, 0, min(40, byte_size(response))))
 
-        Task.await(task, 3_000)
+        close_and_await(client_sock, task)
       end
     end
 
@@ -778,7 +788,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
                "#{label}: expected 400, got: " <>
                  inspect(binary_part(response, 0, min(40, byte_size(response))))
 
-        Task.await(task, 3_000)
+        close_and_await(client_sock, task)
       end
     end
 
@@ -806,7 +816,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
                "#{label}: expected 400, got: " <>
                  inspect(binary_part(response, 0, min(40, byte_size(response))))
 
-        Task.await(task, 3_000)
+        close_and_await(client_sock, task)
       end
     end
 
@@ -845,7 +855,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
                "#{line}: expected 200, got: " <>
                  inspect(binary_part(response, 0, min(40, byte_size(response))))
 
-        Task.await(task, 3_000)
+        close_and_await(client_sock, task)
       end
     end
   end
@@ -878,7 +888,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
                "#{label}: expected 400, got: " <>
                  inspect(binary_part(response, 0, min(40, byte_size(response))))
 
-        Task.await(task, 3_000)
+        close_and_await(client_sock, task)
       end
     end
   end
@@ -913,7 +923,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
                "#{label}: expected 400, got: " <>
                  inspect(binary_part(response, 0, min(40, byte_size(response))))
 
-        Task.await(task, 3_000)
+        close_and_await(client_sock, task)
       end
     end
 
@@ -935,7 +945,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       {:ok, response} = recv_response(client_sock)
       assert String.starts_with?(response, "HTTP/1.1 200 OK\r\n")
 
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
 
       # The bracket form carries none of the refused bytes — pinned at the
       # grammar so a future tightening cannot quietly break IPv6.
@@ -984,7 +994,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
                "#{label}: expected 400, got: " <>
                  inspect(binary_part(response, 0, min(40, byte_size(response))))
 
-        Task.await(task, 3_000)
+        close_and_await(client_sock, task)
       end
     end
 
@@ -1021,7 +1031,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
                "#{label}: expected 200, got: " <>
                  inspect(binary_part(response, 0, min(40, byte_size(response))))
 
-        Task.await(task, 3_000)
+        close_and_await(client_sock, task)
       end
     end
   end
@@ -1054,7 +1064,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
 
       assert String.starts_with?(response, "HTTP/1.1 200 OK\r\n")
 
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
     end
 
     test "an HTTP/1.1 client still gets the interim response" do
@@ -1078,7 +1088,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       assert String.starts_with?(response, "HTTP/1.1 100 Continue\r\n\r\n")
       assert String.contains?(response, "HTTP/1.1 200 OK\r\n")
 
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
     end
   end
 
@@ -1121,8 +1131,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       assert response =~ "HTTP/1.1 200"
       assert response =~ "ok"
 
-      _ = Task.await(task, 5_000)
-      _ = :gen_tcp.close(client_sock)
+      _ = close_and_await(client_sock, task, 5_000)
     end
   end
 
@@ -1171,8 +1180,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       {:ok, resp} = recv_response(client_sock)
       assert String.starts_with?(resp, "HTTP/1.1 200 OK")
 
-      _ = Task.await(task, 5_000)
-      _ = :gen_tcp.close(client_sock)
+      _ = close_and_await(client_sock, task, 5_000)
     end
 
     test "origin-form requests keep their Host verbatim" do
@@ -1211,8 +1219,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       {:ok, resp} = recv_response(client_sock)
       assert String.starts_with?(resp, "HTTP/1.1 200 OK")
 
-      _ = Task.await(task, 5_000)
-      _ = :gen_tcp.close(client_sock)
+      _ = close_and_await(client_sock, task, 5_000)
     end
   end
 
@@ -1249,7 +1256,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       assert String.starts_with?(resp2, "HTTP/1.1 200 OK")
       assert String.ends_with?(resp2, "OK")
 
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
     end
   end
 
@@ -1357,7 +1364,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       {:ok, resp} = recv_response(client_sock)
       assert String.starts_with?(resp, "HTTP/1.1 200 OK")
 
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
     end
   end
 
@@ -1424,7 +1431,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       assert String.starts_with?(head2, "POST /two HTTP/1.1\r\n"),
              "stray bytes before second request head: #{inspect(head2)}"
 
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
     end
   end
 
@@ -1570,7 +1577,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
         )
 
       {:ok, _} = recv_response(client_sock)
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
 
       assert_received {:tlm, [:alternera, :streaming, :h1_pool, :request, :start], start_meas,
                        %{tenant_id: ^tenant} = start_meta}
@@ -1613,7 +1620,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       {:ok, response} = recv_response(client_sock, 3_000)
       assert String.starts_with?(response, "HTTP/1.1 502 ")
 
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
     end
 
     defp pick_unused_port do
@@ -1656,7 +1663,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
 
       {:ok, response} = recv_response(client_sock, 3_000)
       assert String.starts_with?(response, "HTTP/1.1 502 ")
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
 
       assert_receive {:worker_terminate, %{tenant_id: ^tenant} = meta}, 1_000
       assert meta.reason == :caller_closed_conn
@@ -1710,7 +1717,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       # before pool acquire, the H1 analog of H2's RST_STREAM(REFUSED_STREAM).
       refute_received :upstream_accepted
 
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
     end
 
     test "releases the claimed slot after a successful request (next request succeeds)" do
@@ -1745,7 +1752,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       {:ok, resp2} = recv_response(client_sock)
       assert String.starts_with?(resp2, "HTTP/1.1 200 OK")
 
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
 
       {active, _budget} = StreamBudget.get_budget(tenant_id)
       assert active == 0, "expected all H1 budget slots released, got #{active} still active"
@@ -1774,7 +1781,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       {:ok, response} = recv_response(client_sock, 3_000)
       assert String.starts_with?(response, "HTTP/1.1 502 ")
 
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
 
       {active, _budget} = StreamBudget.get_budget(tenant_id)
       assert active == 0, "budget slot leaked on upstream failure: #{active} still active"
@@ -1839,7 +1846,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       assert String.contains?(request, "X-Keep: yes")
       assert String.contains?(downcased, "host:")
 
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
     end
 
     # F6, RFC 9110 §7.6.1.
@@ -1878,7 +1885,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       assert downcased =~ "host: 127.0.0.1"
 
       :gen_tcp.close(client_sock)
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
     end
 
     test "a field Connection names that frames or routes the request is still sent" do
@@ -1911,7 +1918,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       assert downcased =~ "content-length: 5"
       assert String.ends_with?(request, "\r\n\r\nhello")
 
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
     end
   end
 
@@ -1959,7 +1966,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       refute resp2 =~ "103"
       assert String.ends_with?(resp2, "OK")
 
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
     end
   end
 
@@ -2001,7 +2008,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       assert String.starts_with?(head2, "HTTP/1.1 200 OK")
       refute head2 =~ "502"
 
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
     end
 
     test "204: no stray 502 after the response; keep-alive serves a second request" do
@@ -2034,7 +2041,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       assert String.starts_with?(head2, "HTTP/1.1 204")
       refute head2 =~ "502"
 
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
     end
   end
 
@@ -2058,7 +2065,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
         )
 
       response = recv_all(client_sock)
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
       :binary.split(response, "\r\n\r\n")
     end
 
@@ -2097,7 +2104,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
         :gen_tcp.send(client_sock, "HEAD /x HTTP/1.0\r\nHost: 127.0.0.1:#{upstream_port}\r\n\r\n")
 
       response = recv_all(client_sock)
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
 
       assert response == "HTTP/1.1 200 OK\r\nETag: \"a\"\r\n\r\n"
     end
@@ -2140,7 +2147,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       assert String.starts_with?(response, "HTTP/1.1 200 OK"),
              "plain H1→H1 must not be bridge-refused, got: #{inspect(response)}"
 
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
     end
   end
 
@@ -2408,7 +2415,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       # byte-identical — the recording tee must not perturb the wire.
       assert resp_body == wire
 
-      Task.await(task, 10_000)
+      close_and_await(client_sock, task, 10_000)
     end
   end
 
@@ -2513,7 +2520,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       {:ok, response} = recv_response(client_sock, 3_000)
       assert String.starts_with?(response, "HTTP/1.1 502 ")
 
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
     end
   end
 
@@ -2545,7 +2552,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       assert String.starts_with?(response, "HTTP/1.1 408 ")
 
       Process.exit(trickler, :kill)
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
     end
 
     test "a connection that sends nothing is not on the head's deadline" do
@@ -2560,7 +2567,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       assert {:error, :timeout} = :gen_tcp.recv(client_sock, 0, 400)
 
       :gen_tcp.close(client_sock)
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
     end
   end
 
@@ -2687,7 +2694,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
         )
 
       {:ok, response} = recv_response(client_sock)
-      Task.await(task, 3_000)
+      close_and_await(client_sock, task)
       response
     end
 

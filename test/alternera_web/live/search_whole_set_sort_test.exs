@@ -12,9 +12,7 @@ defmodule AlterneraWeb.SearchWholeSetSortTest do
   10 and then 20 (bounds inclusive, so the second chunk holds 21) pauses at
   31 of 32 rows with that one still unscanned.
   """
-  # async: false — overrides the global :search_initial_chunk_size app env
-  # so the scan spans chunks; a concurrent search test would see it.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
@@ -23,14 +21,9 @@ defmodule AlterneraWeb.SearchWholeSetSortTest do
   @marker "whole-set-sort.example.test"
 
   setup do
-    previous = Application.get_env(:alternera, :search_initial_chunk_size)
-    Application.put_env(:alternera, :search_initial_chunk_size, 10)
-
-    on_exit(fn ->
-      if previous,
-        do: Application.put_env(:alternera, :search_initial_chunk_size, previous),
-        else: Application.delete_env(:alternera, :search_initial_chunk_size)
-    end)
+    # Small opening chunks so the scan spans chunks; read through
+    # `ScopedEnv`, so the override is this test's own.
+    Alternera.ScopedEnv.put_test_override(:search_initial_chunk_size, 10)
 
     tenant = create_tenant()
 

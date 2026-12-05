@@ -47,6 +47,9 @@ defmodule Alternera.Accounts.HooksTest do
     implementation = Application.fetch_env!(:alternera, :accounts_hooks)
     assert implementation == AccountsHooks
 
+    # `function_exported?/3` is false for a module not loaded yet.
+    Code.ensure_loaded!(implementation)
+
     for {name, arity} <- Hooks.behaviour_info(:callbacks) do
       assert function_exported?(implementation, name, arity), "#{name}/#{arity}"
     end

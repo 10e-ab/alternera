@@ -11,8 +11,7 @@ defmodule AlterneraWeb.WorkbenchExampleItemTest do
   `render_hook/3`.
   """
 
-  # async: false — the Replay tab reads the application-wide settings cache.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers

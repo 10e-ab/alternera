@@ -7,10 +7,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorBodyConditionsTest do
   refused without being saved. The pipeline detail panel names them too.
   """
 
-  # async: false — the editor reads the body matching setting from the
-  # application-wide settings cache. An async test gets a cache instance of
-  # its own, which the LiveView process does not see.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
   import ExUnit.CaptureLog

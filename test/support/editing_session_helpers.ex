@@ -99,10 +99,40 @@ defmodule Alternera.EditingSessionHelpers do
     end
   end
 
-  @doc "Runs `fun` with the session's warnings let through and captured."
+  @doc """
+  Drops from the test's mailbox everything `session` has sent so far to the
+  client forwarding as `tag` (`join_as/4`'s `forwarder`), and anything else
+  waiting there. The session is synced first, so whatever its calls and
+  messages up to now sent is in the forwarder's mailbox; a marker sent
+  through the forwarder after it then arrives behind all of it.
+  """
+  def flush_client(session, forwarder, tag) do
+    _ = :sys.get_state(session)
+    ref = make_ref()
+    send(forwarder, {:flushed, ref})
+
+    receive do
+      {^tag, {:flushed, ^ref}} -> drain()
+    after
+      5_000 -> flunk("the client forwarding as #{inspect(tag)} did not pass the marker on")
+    end
+  end
+
+  defp drain do
+    receive do
+      _message -> drain()
+    after
+      0 -> :ok
+    end
+  end
+
+  @doc """
+  Runs `fun` with the session's warnings let through and captured. The
+  level is held with `Alternera.LogLevelHelpers` because async files raise
+  it side by side.
+  """
   def warnings(fun) do
-    Logger.put_module_level(Session, :warning)
-    on_exit(fn -> Logger.delete_module_level(Session) end)
+    Alternera.LogLevelHelpers.raise_module_level(Session, :warning)
     ExUnit.CaptureLog.capture_log([level: :warning], fun)
   end
 

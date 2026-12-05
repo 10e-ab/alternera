@@ -58,8 +58,8 @@ defmodule Alternera.Accounts.Hooks do
   @doc "Drops what is cached about a user whose membership changed."
   @callback membership_changed(user_id :: String.t()) :: term()
 
-  @doc "`MaskedSearch.check_mask_pattern/1`."
-  @callback check_mask_pattern(pattern :: String.t()) :: :ok | {:error, String.t()}
+  @doc "`MaskedSearch.pattern_problems/1`: the mask patterns that cannot be saved, with why."
+  @callback mask_pattern_problems(patterns :: [String.t()]) :: [{String.t(), String.t()}]
 
   @doc "`MaskedSearch.pattern_notification_reference/1`."
   @callback mask_pattern_notification_reference(tenant_id :: String.t()) :: String.t()
@@ -91,8 +91,8 @@ defmodule Alternera.Accounts.Hooks do
   @doc "See `c:membership_changed/1`."
   def membership_changed(user_id), do: impl().membership_changed(user_id)
 
-  @doc "See `c:check_mask_pattern/1`."
-  def check_mask_pattern(pattern), do: impl().check_mask_pattern(pattern)
+  @doc "See `c:mask_pattern_problems/1`."
+  def mask_pattern_problems(patterns), do: impl().mask_pattern_problems(patterns)
 
   @doc "See `c:mask_pattern_notification_reference/1`."
   def mask_pattern_notification_reference(tenant_id),

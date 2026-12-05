@@ -6,8 +6,7 @@ defmodule AlterneraWeb.ExportMaskingTest do
   sees the same export as before.
   """
 
-  # async: false — writes the tenant's settings into SettingsCache, which is global state.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Alternera.TestHelpers
 

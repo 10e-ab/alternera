@@ -13,8 +13,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabDirectionFilterTest do
   gating test at the bottom which asserts the hidden case.
   """
 
-  # async: false — the installation flag is global application config.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -147,17 +146,11 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabDirectionFilterTest do
     end
   end
 
-  # Flips the installation flag for one test, restoring the prior value.
+  # Flips the installation flag for this test's processes:
+  # `SiteCache.installation_enabled?/0` reads it through `ScopedEnv`.
   defp put_reverse_proxy_enabled(enabled?) do
-    previous = Application.get_env(:alternera, :reverse_proxy, [])
-
-    Application.put_env(
-      :alternera,
-      :reverse_proxy,
-      Keyword.put(previous, :enabled, enabled?)
-    )
-
-    on_exit(fn -> Application.put_env(:alternera, :reverse_proxy, previous) end)
+    config = Alternera.ScopedEnv.get(:reverse_proxy, [])
+    Alternera.ScopedEnv.put_test_override(:reverse_proxy, Keyword.put(config, :enabled, enabled?))
   end
 
   # One forward + one reverse exchange row for the same tenant, distinct URLs.

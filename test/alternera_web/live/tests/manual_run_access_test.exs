@@ -14,10 +14,11 @@ defmodule AlterneraWeb.Tests.ManualRunAccessTest do
   that as its execution; the scenario has no steps.
   """
 
-  # async: false — the module-level Logger override below is process-global.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import ExUnit.CaptureLog
+  import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
+  import Alternera.RefusalLogHelpers
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -37,8 +38,7 @@ defmodule AlterneraWeb.Tests.ManualRunAccessTest do
   setup do
     # The test env runs at `level: :none`. A module-scoped level lets the
     # refusals through without unmuting anything else.
-    Logger.put_module_level(AlterneraWeb.TestWriteAccess, :warning)
-    on_exit(fn -> Logger.delete_module_level(AlterneraWeb.TestWriteAccess) end)
+    raise_module_level(AlterneraWeb.TestWriteAccess, :warning)
 
     # Both features are off by default.
     set_feature_flag(:probes_enabled, true)
@@ -163,7 +163,7 @@ defmodule AlterneraWeb.Tests.ManualRunAccessTest do
           assert_refused(view, @probes_denied)
         end)
 
-      assert log =~ "TestsListTab run_probe refused"
+      assert_refusal_logged(log, "TestsListTab run_probe", probe.tenant_id)
       refute_started(view, "Running probe...")
       assert probe_executions(probe) == []
     end
@@ -177,7 +177,7 @@ defmodule AlterneraWeb.Tests.ManualRunAccessTest do
           assert_refused(view, @probes_denied)
         end)
 
-      assert log =~ "TestsLive run_probe refused"
+      assert_refusal_logged(log, "TestsLive run_probe", probe.tenant_id)
       refute_started(view, "Running probe...")
       assert probe_executions(probe) == []
     end
@@ -204,7 +204,7 @@ defmodule AlterneraWeb.Tests.ManualRunAccessTest do
           assert_refused(view, @scenarios_denied)
         end)
 
-      assert log =~ "ScenariosTab run_scenario refused"
+      assert_refusal_logged(log, "ScenariosTab run_scenario", scenario.tenant_id)
       refute_started(view, "Running scenario...")
       assert scenario_executions(scenario) == []
     end
@@ -272,7 +272,7 @@ defmodule AlterneraWeb.Tests.ManualRunAccessTest do
           assert_refused(view, @probes_denied)
         end)
 
-      assert log =~ "TestsListTab run_probe refused"
+      assert_refusal_logged(log, "TestsListTab run_probe", probe.tenant_id)
       refute_started(view, "Running probe...")
       assert probe_executions(probe) == []
     end
@@ -294,7 +294,7 @@ defmodule AlterneraWeb.Tests.ManualRunAccessTest do
           assert_refused(view, @scenarios_denied)
         end)
 
-      assert log =~ "ScenariosTab run_scenario refused"
+      assert_refusal_logged(log, "ScenariosTab run_scenario", scenario.tenant_id)
       refute_started(view, "Running scenario...")
       assert scenario_executions(scenario) == []
     end

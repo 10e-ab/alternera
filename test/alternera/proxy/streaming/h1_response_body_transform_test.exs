@@ -4,11 +4,13 @@ defmodule Alternera.Proxy.Streaming.H1ResponseBodyTransformTest do
   # with a response `body` transformation fired for is held, rewritten
   # (`BodyRewrite`) and sent with a Content-Length.
   #
-  # async: false — the forwarder runs in a process of its own and reads the
-  # tenant's settings from the global cache.
-  use Alternera.DataCase, async: false
+  # The forwarder runs in a `Task.async` of the test, so it reads the test's
+  # own settings cache and reaches its sandbox. The tests that spool to the
+  # body storage directory or set the instance's held-bytes budget are in
+  # `H1ResponseBodyHeldTest`, which runs serial.
+  use Alternera.DataCase, async: true
 
-  import Alternera.BodySpoolHelpers
+  import Alternera.H1ResponseBodyTransformHelpers
 
   import Alternera.PipelineExecutionHelpers,
     only: [await_body_outcome: 2, await_termination: 1]
@@ -18,162 +20,13 @@ defmodule Alternera.Proxy.Streaming.H1ResponseBodyTransformTest do
   import Alternera.PipelineFactory, only: [insert_pipeline: 1]
   import Alternera.TestHelpers
 
-  alias Alternera.BodyStorage
   alias Alternera.Pipelines
-  alias Alternera.Proxy.HeldBytesBudget
   alias Alternera.Proxy.Streaming.H1PoolForwarder
-  alias Alternera.SettingsCache
-  alias Alternera.Testing.Test
-  alias Alternera.Testing.TestMatcher
-
-  @buffered_event [:alternera, :streaming, :body_inspection, :buffered]
-  @skipped_event [:alternera, :streaming, :body_inspection, :skipped]
 
   setup do
-    test_pid = self()
-    handler_id = {:h1_response_body_transform, System.unique_integer()}
-
-    :telemetry.attach_many(
-      handler_id,
-      [@buffered_event, @skipped_event],
-      fn [_, _, _, kind], _measurements, metadata, _config ->
-        send(test_pid, {kind, metadata})
-      end,
-      nil
-    )
-
-    on_exit(fn -> :telemetry.detach(handler_id) end)
-    {:ok, tenant: create_tenant(%{body_transformations_enabled: false})}
-  end
-
-  # A step that changes nothing and cannot stream (`Runner.plan_body/4`):
-  # added to an append-only pipeline whose test is about the held path.
-  @holds %{
-    "type" => "body",
-    "action" => "regex_replace",
-    "pattern" => "(?!)",
-    "replacement" => ""
-  }
-
-  defp update_settings(tenant, attrs) do
-    tenant =
-      tenant
-      |> Ash.Changeset.for_update(:update, attrs, authorize?: false)
-      |> Ash.update!(authorize?: false)
-
-    SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
-    tenant
-  end
-
-  defp path_condition(path),
-    do: %{"type" => "path", "pattern" => path, "operator" => "equals"}
-
-  defp create_pipeline(tenant, conditions, transformations, extra \\ %{}) do
-    %{
-      tenant_id: tenant.id,
-      name: "rewrite #{System.unique_integer([:positive])}",
-      host_pattern: "127.0.0.1",
-      enabled: true,
-      priority: 10,
-      continue: true,
-      conditions: conditions,
-      response_transformations: transformations
-    }
-    |> Map.merge(extra)
-    |> insert_pipeline()
-
-    Pipelines.Engine.clear_cache(tenant.id)
-    Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant.id)
-    Pipelines.Evaluator.invalidate_eval_mode_cache(tenant.id)
-  end
-
-  defp start_upstream(response) do
-    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
-    {:ok, port} = :inet.port(listener)
-
-    spawn_link(fn ->
-      case :gen_tcp.accept(listener, 5_000) do
-        {:ok, sock} ->
-          _ = :gen_tcp.recv(sock, 0, 2_000)
-          :gen_tcp.send(sock, response)
-          :gen_tcp.close(sock)
-
-        {:error, _} ->
-          :ok
-      end
-    end)
-
-    port
-  end
-
-  defp exchange(tenant, response) do
-    upstream_port = start_upstream(response)
-
-    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
-    {:ok, port} = :inet.port(listener)
-    parent = self()
-    ref = make_ref()
-
-    spawn_link(fn ->
-      {:ok, sock} = :gen_tcp.accept(listener, 5_000)
-      :gen_tcp.close(listener)
-      :ok = :gen_tcp.controlling_process(sock, parent)
-      send(parent, {ref, sock})
-    end)
-
-    {:ok, client} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false])
-
-    inbound =
-      receive do
-        {^ref, sock} -> sock
-      after
-        2_000 -> raise "inbound accept timeout"
-      end
-
-    task =
-      Task.async(fn ->
-        H1PoolForwarder.handle_connection(inbound, tenant_id: tenant.id, upstream_scheme: :http)
-      end)
-
-    :ok =
-      :gen_tcp.send(
-        client,
-        "GET /orders HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\nConnection: close\r\n\r\n"
-      )
-
-    response = recv_all(client)
-    assert Task.await(task, 3_000) == :ok
-    [head, body] = :binary.split(response, "\r\n\r\n")
-    {head, body}
-  end
-
-  defp recv_all(sock, acc \\ <<>>) do
-    case :gen_tcp.recv(sock, 0, 2_000) do
-      {:ok, bytes} -> recv_all(sock, acc <> bytes)
-      {:error, _} -> acc
-    end
-  end
-
-  defp allow_transformations(tenant, attrs \\ %{}),
-    do: update_settings(tenant, Map.merge(%{body_transformations_enabled: true}, attrs))
-
-  defp body_op(action, attrs), do: Map.merge(%{"type" => "body", "action" => action}, attrs)
-
-  # The instance's held-bytes budget set to `bytes` for this test. The
-  # module is async: false, so no other test holds a body meanwhile.
-  defp with_held_bytes_limit(bytes) do
-    before = HeldBytesBudget.set_limit(bytes)
-    on_exit(fn -> HeldBytesBudget.set_limit(before) end)
-  end
-
-  defp upstream_response(body, extra \\ "") do
-    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n" <>
-      extra <> "Content-Length: #{byte_size(body)}\r\nConnection: close\r\n\r\n" <> body
-  end
-
-  defp declared_length(head) do
-    [_, n] = Regex.run(~r/\r\ncontent-length:\s*(\d+)/i, head)
-    String.to_integer(n)
+    tenant = create_tenant(%{body_transformations_enabled: false})
+    watch_body_inspection(tenant.id)
+    {:ok, tenant: tenant}
   end
 
   defp await_recorded_exchange(tenant_id, attempts \\ 150) do
@@ -480,7 +333,7 @@ defmodule Alternera.Proxy.Streaming.H1ResponseBodyTransformTest do
     create_pipeline(
       tenant,
       [path_condition("/orders")],
-      [body_op("append", %{"value" => "!"}), @holds],
+      [body_op("append", %{"value" => "!"}), holds()],
       %{over_limit: "bypass"}
     )
 
@@ -496,7 +349,7 @@ defmodule Alternera.Proxy.Streaming.H1ResponseBodyTransformTest do
   test "with Refuse, a body over the tenant's cap fails body_too_large, 502", %{tenant: tenant} do
     create_pipeline(tenant, [path_condition("/orders")], [
       body_op("append", %{"value" => "!"}),
-      @holds
+      holds()
     ])
 
     tenant = allow_transformations(tenant, %{body_inspect_max_bytes: 8})
@@ -515,7 +368,7 @@ defmodule Alternera.Proxy.Streaming.H1ResponseBodyTransformTest do
     create_pipeline(
       tenant,
       [path_condition("/orders")],
-      [body_op("append", %{"value" => "!"}), @holds],
+      [body_op("append", %{"value" => "!"}), holds()],
       %{
         body_max_bytes: 128,
         over_limit: "bypass"
@@ -534,7 +387,7 @@ defmodule Alternera.Proxy.Streaming.H1ResponseBodyTransformTest do
     create_pipeline(
       tenant,
       [path_condition("/orders")],
-      [body_op("append", %{"value" => "!"}), @holds],
+      [body_op("append", %{"value" => "!"}), holds()],
       %{
         body_max_bytes: 16,
         over_limit: "bypass"
@@ -629,81 +482,6 @@ defmodule Alternera.Proxy.Streaming.H1ResponseBodyTransformTest do
     assert body == "too big: body_too_large 502"
   end
 
-  test "with Bypass, a body the held-bytes budget cannot take goes through, recorded as such", %{
-    tenant: tenant
-  } do
-    create_pipeline(
-      tenant,
-      [path_condition("/orders")],
-      [body_op("append", %{"value" => "!"}), @holds],
-      %{over_limit: "bypass"}
-    )
-
-    tenant = allow_transformations(tenant)
-    with_held_bytes_limit(4)
-
-    {_head, body} = exchange(tenant, upstream_response("hello world"))
-    assert body =~ "hello world"
-    refute body =~ "!"
-
-    assert {%{"status" => "skipped", "reason" => "held-bytes budget"}, _summary, _} =
-             await_body_outcome(tenant.id, :response)
-  end
-
-  # The response waits in the held-bytes budget's line (the test holds the
-  # whole budget); the client hangs up meanwhile and the wait ends at its
-  # next check, well before the 10 s it would otherwise last.
-  @tag skip:
-         if(match?({:unix, os} when os in [:linux, :darwin], :os.type()),
-           do: false,
-           else: "no TCP state on this system (Streaming.PeerClosed)"
-         )
-  test "a response waiting for memory leaves the line when the client hangs up", %{
-    tenant: tenant
-  } do
-    create_pipeline(tenant, [path_condition("/orders")], [
-      body_op("append", %{"value" => "!"}),
-      @holds
-    ])
-
-    tenant = allow_transformations(tenant)
-    with_held_bytes_limit(1_000)
-    {:ok, whole} = HeldBytesBudget.claim(1_000)
-    on_exit(fn -> HeldBytesBudget.release(whole) end)
-
-    upstream_port = start_upstream(upstream_response("hello world"))
-    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
-    {:ok, port} = :inet.port(listener)
-    {:ok, client} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false])
-    {:ok, inbound} = :gen_tcp.accept(listener, 2_000)
-    :gen_tcp.close(listener)
-
-    task =
-      Task.async(fn ->
-        H1PoolForwarder.handle_connection(inbound, tenant_id: tenant.id, upstream_scheme: :http)
-      end)
-
-    :ok =
-      :gen_tcp.send(
-        client,
-        "GET /orders HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\nConnection: close\r\n\r\n"
-      )
-
-    assert Enum.any?(1..200, fn _ ->
-             HeldBytesBudget.stats().waiting == 1 or (Process.sleep(10) && false)
-           end)
-
-    started = System.monotonic_time(:millisecond)
-    :ok = :gen_tcp.close(client)
-
-    assert Enum.any?(1..200, fn _ ->
-             HeldBytesBudget.stats().waiting == 0 or (Process.sleep(10) && false)
-           end)
-
-    assert System.monotonic_time(:millisecond) - started < 2_000
-    Task.await(task, 5_000)
-  end
-
   test "with Bypass, an event stream is not held", %{tenant: tenant} do
     create_pipeline(
       tenant,
@@ -740,55 +518,6 @@ defmodule Alternera.Proxy.Streaming.H1ResponseBodyTransformTest do
       )
 
     assert head =~ ~r/^HTTP\/1.1 502/
-  end
-
-  # A spy on GET /orders with these response assertions.
-  defp create_spy(tenant, assertions) do
-    {:ok, spy} =
-      Test
-      |> Ash.Changeset.for_create(:create, %{
-        tenant_id: tenant.id,
-        name: "spy #{System.unique_integer([:positive])}",
-        type: :spy,
-        enabled: true,
-        priority: 100,
-        status_code: 200,
-        conditions: %{
-          "1" => %{"type" => "method", "value" => "GET", "enabled" => true},
-          "2" => Map.put(path_condition("/orders"), "enabled", true)
-        },
-        assertions: %{"combinator" => "and", "groups" => [], "assertions" => assertions}
-      })
-      |> Ash.create(authorize?: false, tenant: tenant.id)
-
-    :ok = TestMatcher.invalidate_test_list_cache(tenant.id)
-    spy
-  end
-
-  defp body_contains(value),
-    do: %{
-      "id" => "body-#{System.unique_integer([:positive])}",
-      "type" => "response_body",
-      "operator" => "contains",
-      "value" => value,
-      "enabled" => true
-    }
-
-  defp header_equals(name, value),
-    do: %{
-      "id" => "header-#{System.unique_integer([:positive])}",
-      "type" => "response_header",
-      "header_name" => name,
-      "operator" => "equals",
-      "value" => value,
-      "enabled" => true
-    }
-
-  defp spy_result(head) do
-    case Regex.run(~r/\r\nalternera-test-result:\s*(\S+)/i, head) do
-      [_, result] -> result
-      nil -> flunk("no spy result header in #{inspect(head)}")
-    end
   end
 
   describe "a spy behind a pipeline's response steps" do
@@ -916,130 +645,6 @@ defmodule Alternera.Proxy.Streaming.H1ResponseBodyTransformTest do
   # Over the exchange's spool threshold a response body held for the steps
   # is written to the body storage directory while they run
   # (`Proxy.BodySpool`); the file is gone once the response is sent.
-  describe "a response body over the spool threshold" do
-    setup do
-      spool_storage()
-    end
-
-    defp spooling_pipeline(tenant, transformations, over_limit \\ "refuse") do
-      create_pipeline(tenant, [path_condition("/orders")], transformations ++ [@holds], %{
-        body_max_bytes: 1_048_576,
-        over_limit: over_limit
-      })
-
-      allow_transformations(tenant, %{spool_threshold_bytes: 65_536})
-    end
-
-    test "is spooled, rewritten, and the file is gone after", %{
-      tenant: tenant,
-      scratch: scratch
-    } do
-      tenant = spooling_pipeline(tenant, [body_op("append", %{"value" => "!"})])
-      big = :binary.copy("x", 200_000)
-
-      {head, body} = exchange(tenant, upstream_response(big))
-      assert body == big <> "!"
-      assert declared_length(head) == 200_001
-
-      assert_received {:spilled, %{path: path, record_id: record_id}}
-      assert record_id =~ "-held-response"
-      assert BodyStorage.held_file?(path), path
-      # The steps' body went on from the file the runner wrote it out to
-      # (`Runner`'s `settle_body/3`), gone after as well.
-      assert_received {:spilled, %{record_id: edited_id}}
-      assert edited_id =~ "-held-response-edited-"
-      refute File.exists?(path)
-      assert_no_held_files(scratch)
-    end
-
-    test "a body the steps leave as it was goes out from the file byte for byte", %{
-      tenant: tenant,
-      scratch: scratch
-    } do
-      tenant = spooling_pipeline(tenant, [body_op("json_remove", %{"field" => "missing"})])
-      big = ~s({"data":") <> :binary.copy("y", 200_000) <> ~s("})
-
-      {head, body} = exchange(tenant, upstream_response(big))
-      # Sent as it came, re-framed as chunked like any buffered body.
-      assert head =~ ~r/transfer-encoding: chunked/i
-      assert dechunk(body) == big
-      assert_received {:spilled, _}
-      assert_no_held_files(scratch)
-    end
-
-    test "a chunked, gzip response is decoded into a spool and compressed again", %{
-      tenant: tenant,
-      scratch: scratch
-    } do
-      tenant = spooling_pipeline(tenant, [body_op("append", %{"value" => "!"})])
-      plain = :binary.copy("abcdefgh", 25_000)
-      gzipped = :zlib.gzip(plain)
-      size = Integer.to_string(byte_size(gzipped), 16)
-
-      {head, body} =
-        exchange(
-          tenant,
-          "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nTransfer-Encoding: chunked\r\n" <>
-            "Connection: close\r\n\r\n#{size}\r\n" <> gzipped <> "\r\n0\r\n\r\n"
-        )
-
-      assert declared_length(head) == byte_size(body)
-      assert :zlib.gunzip(body) == plain <> "!"
-      assert_received {:spilled, %{path: spool_path, record_id: record_id}}
-      assert record_id =~ "-held-response-decoded"
-      assert BodyStorage.held_file?(spool_path), spool_path
-      assert_no_held_files(scratch)
-    end
-
-    # A body that does not shrink much compresses into a spool of its own
-    # (`BodySpool.open_encoded/1`), sent from its file and gone after.
-    test "a gzip response compressed again past the threshold goes out from a file", %{
-      tenant: tenant,
-      scratch: scratch
-    } do
-      tenant = spooling_pipeline(tenant, [body_op("append", %{"value" => "!"})])
-      plain = Base.encode16(:crypto.strong_rand_bytes(150_000))
-      gzipped = :zlib.gzip(plain)
-
-      {head, body} =
-        exchange(
-          tenant,
-          "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: " <>
-            "#{byte_size(gzipped)}\r\nConnection: close\r\n\r\n" <> gzipped
-        )
-
-      body = if head =~ ~r/transfer-encoding: chunked/i, do: dechunk(body), else: body
-      assert :zlib.gunzip(body) == plain <> "!"
-
-      assert_encoded_spill(:response)
-      assert_no_held_files(scratch)
-    end
-
-    test "with Bypass, a spool that cannot write bypasses the steps and sends the bytes untouched",
-         %{tenant: tenant, scratch: scratch} do
-      tenant = spooling_pipeline(tenant, [body_op("append", %{"value" => "!"})], "bypass")
-      break_storage(scratch)
-      big = :binary.copy("x", 200_000)
-
-      {_head, body} = exchange(tenant, upstream_response(big))
-      assert dechunk(body) == big
-
-      assert {%{"status" => "skipped", "reason" => "spool failed"}, _summary, _} =
-               await_body_outcome(tenant.id, :response)
-    end
-
-    test "a spy evaluates the start of a spooled body", %{tenant: tenant, scratch: scratch} do
-      tenant = spooling_pipeline(tenant, [body_op("append", %{"value" => "!"})])
-      create_spy(tenant, [body_contains("START")])
-      big = "START" <> :binary.copy("x", 200_000)
-
-      {head, body} = exchange(tenant, upstream_response(big))
-      assert body == big <> "!"
-      assert spy_result(head) == "success"
-      assert_no_held_files(scratch)
-    end
-  end
-
   # A response whose body steps all stream (append, prepend and replace on
   # the whole body, `Runner.plan_body/4`) is not held: its head goes out at
   # once, chunked, and the body passes through the steps as it arrives.
@@ -1329,21 +934,6 @@ defmodule Alternera.Proxy.Streaming.H1ResponseBodyTransformTest do
       assert spy_result(head) == "success"
     end
 
-    # The spool keeps the body as sent for the recording only: when it
-    # cannot write, the client still gets every byte.
-    test "a spool that cannot write loses only the recording's copy", %{tenant: tenant} do
-      %{scratch: scratch} = spool_storage()
-      create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
-      tenant = allow_transformations(tenant, %{spool_threshold_bytes: 65_536})
-      break_storage(scratch)
-      big = :binary.copy("s", 200_000)
-
-      {head, body} = exchange(tenant, upstream_response(big))
-      assert head =~ ~r/transfer-encoding: chunked/i
-      assert dechunk(body) == big <> "!"
-      assert_no_held_files(scratch)
-    end
-
     # A Map step over the root array streams too, an element at a time.
     defp map_pipeline(tenant) do
       create_pipeline(tenant, [path_condition("/orders")], [], %{
@@ -1549,21 +1139,6 @@ defmodule Alternera.Proxy.Streaming.H1ResponseBodyTransformTest do
       {head, body} = exchange(tenant, upstream_response("abc"))
       assert head =~ ~r/content-type: text\/csv/i
       assert dechunk(body) == "abc!"
-    end
-  end
-
-  defp dechunk(body), do: dechunk(body, [])
-
-  defp dechunk(body, acc) do
-    [size_line, rest] = :binary.split(body, "\r\n")
-
-    case String.to_integer(size_line, 16) do
-      0 ->
-        IO.iodata_to_binary(Enum.reverse(acc))
-
-      size ->
-        <<chunk::binary-size(^size), "\r\n", rest::binary>> = rest
-        dechunk(rest, [chunk | acc])
     end
   end
 end

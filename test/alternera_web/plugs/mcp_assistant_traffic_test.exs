@@ -7,8 +7,7 @@ defmodule AlterneraWeb.Plugs.McpAssistantTrafficTest do
   person's key still reads them.
   """
 
-  # async: false — writes tenant settings into the global SettingsCache.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Alternera.TestHelpers
 

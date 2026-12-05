@@ -20,9 +20,11 @@ defmodule AlterneraWeb.WorkbenchSameKindTest do
   `render_hook/3`.
   """
 
-  # async: false — editing sessions run under the application's supervisor
-  # and registry.
-  use AlterneraWeb.ConnCase, async: false
+  # Each test's sessions are keyed by its own tenant, and they carry their
+  # opener's `$callers` (sandbox connection, gate override, settings-cache
+  # instance), so the application's supervisor and registry are shared
+  # without one test seeing another's.
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
   import Alternera.ListFixtures, only: [create_http_exchange: 2]
@@ -475,11 +477,15 @@ defmodule AlterneraWeb.WorkbenchSameKindTest do
       view |> form("#p1-pipeline-editor-form") |> render_submit()
       settle(view, ctx.tenant, [ctx.one, ctx.two])
 
-      assert has_element?(
-               view,
-               "#workbench-tabs-1 [data-workbench-tab='#{ctx.two}']",
-               "Two renamed"
-             )
+      # The retitle reaches the page as a message after the save; under a
+      # loaded async phase it can land after `settle/3`, so wait for it.
+      assert_eventually(fn ->
+        assert has_element?(
+                 view,
+                 "#workbench-tabs-1 [data-workbench-tab='#{ctx.two}']",
+                 "Two renamed"
+               )
+      end)
 
       refute has_element?(
                view,

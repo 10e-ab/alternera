@@ -7,11 +7,12 @@ defmodule AlterneraWeb.ImportTestsNeedTestAdminTest do
   unaffected.
   """
 
-  # async: false — the module-level Logger override below is process-global.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
   import ExUnit.CaptureLog
+  import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
+  import Alternera.RefusalLogHelpers
 
   alias Alternera.ExportImport.Exporter
   alias Alternera.MaskingFixtures
@@ -19,8 +20,7 @@ defmodule AlterneraWeb.ImportTestsNeedTestAdminTest do
 
   setup do
     # The test env runs at `level: :none`.
-    Logger.put_module_level(AlterneraWeb.TestWriteAccess, :warning)
-    on_exit(fn -> Logger.delete_module_level(AlterneraWeb.TestWriteAccess) end)
+    raise_module_level(AlterneraWeb.TestWriteAccess, :warning)
 
     {:ok, tenant: create_tenant()}
   end
@@ -70,7 +70,7 @@ defmodule AlterneraWeb.ImportTestsNeedTestAdminTest do
       assert has_element?(view, "#import-tests-read-only-note", "(needs the test admin role)")
     end
 
-    test "is refused when ticking Tests by hand", %{conn: conn, user: user} do
+    test "is refused when ticking Tests by hand", %{conn: conn, user: user, tenant: tenant} do
       view = preview(conn, user)
 
       log =
@@ -79,7 +79,7 @@ defmodule AlterneraWeb.ImportTestsNeedTestAdminTest do
           assert html =~ "You don&#39;t have permission to import tests"
         end)
 
-      assert log =~ "ImportLive toggle_include refused"
+      assert_refusal_logged(log, "ImportLive toggle_include", tenant.id)
       refute has_element?(view, "#import-include-tests[checked]")
     end
 
@@ -130,7 +130,7 @@ defmodule AlterneraWeb.ImportTestsNeedTestAdminTest do
             refute html =~ "Import Complete"
           end)
 
-        assert log =~ "ImportLive apply_import refused"
+        assert_refusal_logged(log, "ImportLive apply_import", tenant.id)
         assert has_element?(view, "#import-include-tests[disabled]")
         assert test_names(tenant) == []
       end

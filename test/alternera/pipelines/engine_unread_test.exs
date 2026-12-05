@@ -23,7 +23,14 @@ defmodule Alternera.Pipelines.EngineUnreadTest do
   alias Alternera.Pipelines.Cache
   alias Alternera.Pipelines.Engine
 
+  # The time box is the wait for another's build, 2 000 ms: shorter here,
+  # still long enough for a read that is not held to finish on a loaded
+  # machine, so a test that is held waits out half a second, not two.
+  @fill_wait_ms 500
+
   setup do
+    Alternera.ScopedEnv.put_test_override(:pipelines_fill_wait_ms, @fill_wait_ms)
+
     tenant_id = create_tenant().id
 
     insert_pipeline(%{
@@ -65,7 +72,10 @@ defmodule Alternera.Pipelines.EngineUnreadTest do
   end
 
   test "a save's clear drops the mark: the next miss reads", ctx do
-    slow_reads(fn -> names(ctx.tenant_id) end)
+    # The mark a failed read leaves (the first test proves a slow read sets
+    # it), set directly: the clear is what this test is about.
+    retry_at = System.monotonic_time(:millisecond) + 60_000
+    :ets.insert(:pipelines_cache, {unread_key(ctx), retry_at})
 
     Cache.clear(ctx.tenant_id)
     assert :ets.lookup(:pipelines_cache, unread_key(ctx)) == []
@@ -76,7 +86,7 @@ defmodule Alternera.Pipelines.EngineUnreadTest do
   defp unread_key(ctx), do: {ctx.tenant_id, :pipelines_unread}
 
   # Runs `fun` with every query made by this test's processes held for
-  # three seconds, past the two-second time box.
+  # three seconds, past the time box.
   defp slow_reads(fun) do
     test_pid = self()
 

@@ -99,7 +99,16 @@ defmodule Alternera.Pipelines.ExchangeExecutions do
   """
   @spec from_copy(map() | nil, term(), String.t()) :: [struct()]
   def from_copy(copy, actor, tenant_id) do
-    executions = copy |> ExchangeSnapshot.as_executions() |> PipelineExecution.matched()
+    copy
+    |> ExchangeSnapshot.as_executions()
+    |> PipelineExecution.matched()
+    |> with_stored(actor, tenant_id)
+  end
+
+  # No executions (no copy, or one with none): no pipeline to read.
+  defp with_stored([], _actor, _tenant_id), do: []
+
+  defp with_stored(executions, actor, tenant_id) do
     ids = executions |> Enum.map(& &1.pipeline_id) |> Enum.uniq()
 
     stored =

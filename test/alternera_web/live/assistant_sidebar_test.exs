@@ -11,9 +11,14 @@ defmodule AlterneraWeb.AssistantSidebarTest do
   so the sidebar gets that server.
   """
 
-  # async: false — spawns the fake agent's OS processes, and sets the argv
-  # sink and the assistant storage folder in the application env.
-  use AlterneraWeb.ConnCase, async: false
+  # Async: the argv sink, the MCP url and the assistant folder are the
+  # test's own (`Alternera.ScopedEnv`), which the conversation's server and
+  # its turn see through `$callers`; the endpoint the fake agent calls is
+  # served on a port of the test's own (`Alternera.SandboxedEndpoint`); and
+  # a test stops only its own servers.
+  use AlterneraWeb.ConnCase, async: true
+
+  import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
@@ -44,9 +49,11 @@ defmodule AlterneraWeb.AssistantSidebarTest do
     )
 
     # The servers' turns go first: one still starting would `cd` into the
-    # removed folder (`FakeAgent.stop_conversations/0`).
+    # removed folder (`FakeAgent.stop_conversations/1`).
+    test = self()
+
     on_exit(fn ->
-      FakeAgent.stop_conversations()
+      FakeAgent.stop_conversations(test)
       File.rm_rf(dir)
     end)
 
@@ -56,17 +63,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
     {:ok, conn: log_in_user(conn, admin), admin: admin, tenant: tenant}
   end
 
-  defp put_env(key, value) do
-    previous = Application.fetch_env(:alternera, key)
-    Application.put_env(:alternera, key, value)
-
-    on_exit(fn ->
-      case previous do
-        {:ok, value} -> Application.put_env(:alternera, key, value)
-        :error -> Application.delete_env(:alternera, key)
-      end
-    end)
-  end
+  defp put_env(key, value), do: Alternera.ScopedEnv.put_test_override(key, value)
 
   defp open_sidebar!(user) do
     user
@@ -85,7 +82,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
         extra_env: FakeAgent.fixture_env(fixture, Keyword.put(fake_opts, :delay_ms, 0))
       )
 
-    on_exit(fn -> stop_servers() end)
+    stop_servers_on_exit()
     Phoenix.PubSub.subscribe(Alternera.PubSub, ConversationServer.topic(conversation.id))
     {conversation, server}
   end
@@ -111,7 +108,12 @@ defmodule AlterneraWeb.AssistantSidebarTest do
   end
 
   # The servers and their turns, which they do not stop for us.
-  defp stop_servers, do: FakeAgent.stop_conversations()
+  # The test's own servers, once it has exited (`on_exit` runs in another
+  # process, so the test's pid is taken here).
+  defp stop_servers_on_exit do
+    test = self()
+    on_exit(fn -> FakeAgent.stop_conversations(test) end)
+  end
 
   defp send_message(view, text) do
     view |> form("#assistant-form", %{"assistant" => %{"text" => text}}) |> render_submit()
@@ -143,34 +145,38 @@ defmodule AlterneraWeb.AssistantSidebarTest do
   end
 
   # The view handles the same broadcast the test just received; give it a
-  # moment rather than racing it.
+  # moment rather than racing it. A `render/1` first: it is served after
+  # every message already in the view's mailbox, which is most often all it
+  # takes. Then short waits, growing to 50 ms, for work the view does
+  # asynchronously.
   defp eventually(view, selector, text \\ nil, tries \\ 100) do
-    found? = if text, do: has_element?(view, selector, text), else: has_element?(view, selector)
-
-    cond do
-      found? ->
-        true
-
-      tries == 0 ->
-        flunk("#{selector} did not appear")
-
-      true ->
-        Process.sleep(50)
-        eventually(view, selector, text, tries - 1)
+    present? = fn ->
+      if text, do: has_element?(view, selector, text), else: has_element?(view, selector)
     end
+
+    poll(view, present?, tries, "#{selector} did not appear")
   end
 
   defp refute_eventually(view, selector, tries \\ 100) do
+    gone? = fn -> not has_element?(view, selector) end
+    poll(view, gone?, tries, "#{selector} did not go away")
+  end
+
+  defp poll(view, done?, tries, message, wait_ms \\ 0) do
     cond do
-      not has_element?(view, selector) ->
+      done?.() ->
         true
 
       tries == 0 ->
-        flunk("#{selector} did not go away")
+        flunk(message)
+
+      wait_ms == 0 ->
+        _ = render(view)
+        poll(view, done?, tries, message, 5)
 
       true ->
-        Process.sleep(50)
-        refute_eventually(view, selector, tries - 1)
+        Process.sleep(wait_ms)
+        poll(view, done?, tries - 1, message, min(wait_ms * 2, 50))
     end
   end
 
@@ -387,12 +393,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
 
     test "a tool result that is JSON shows in the body viewer, marked as JSON", ctx do
       # The fake agent calls the proxy's real MCP endpoint for the tool.
-      {:ok, listener} =
-        start_supervised(
-          {Bandit, plug: AlterneraWeb.Endpoint, port: 0, ip: :loopback, startup_log: false}
-        )
-
-      {:ok, {_ip, port}} = ThousandIsland.listener_info(listener)
+      port = Alternera.SandboxedEndpoint.start()
       put_env(:assistant_mcp_url, "http://127.0.0.1:#{port}/mcp")
 
       conversation_with_server(ctx, "tool_call")
@@ -406,12 +407,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
     end
 
     test "Show tool calls hides the tool cards, keeps the choice, and shows them again", ctx do
-      {:ok, listener} =
-        start_supervised(
-          {Bandit, plug: AlterneraWeb.Endpoint, port: 0, ip: :loopback, startup_log: false}
-        )
-
-      {:ok, {_ip, port}} = ThousandIsland.listener_info(listener)
+      port = Alternera.SandboxedEndpoint.start()
       put_env(:assistant_mcp_url, "http://127.0.0.1:#{port}/mcp")
 
       conversation_with_server(ctx, "tool_call")
@@ -433,12 +429,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
     for {fixture, wrote?} <- [{"tool_call", false}, {"write_call", true}] do
       test "a turn that ran #{fixture} #{if wrote?, do: "refreshes", else: "leaves"} the page at its end",
            ctx do
-        {:ok, listener} =
-          start_supervised(
-            {Bandit, plug: AlterneraWeb.Endpoint, port: 0, ip: :loopback, startup_log: false}
-          )
-
-        {:ok, {_ip, port}} = ThousandIsland.listener_info(listener)
+        port = Alternera.SandboxedEndpoint.start()
         put_env(:assistant_mcp_url, "http://127.0.0.1:#{port}/mcp")
 
         Phoenix.PubSub.subscribe(
@@ -447,12 +438,11 @@ defmodule AlterneraWeb.AssistantSidebarTest do
         )
 
         # `PipelinesLive` has no `assistant_refresh/1`: the browser mounts it again.
-        conversation_with_server(ctx, unquote(fixture))
+        {_conversation, server} = conversation_with_server(ctx, unquote(fixture))
         {:ok, view, _html} = live(ctx.conn, ~p"/pipelines")
         render_async(view, 5_000)
         send_message(view, "go")
         assert %{kind: :result} = await_turn()
-        _ = render(view)
 
         if unquote(wrote?) do
           # The write really ran (the fake agent calls the proxy's MCP).
@@ -466,8 +456,14 @@ defmodule AlterneraWeb.AssistantSidebarTest do
                      tenant: ctx.tenant.id
                    )
         else
-          refute_receive {:assistant_wrote, _}, 300
-          refute_push_event(view, "assistant:refresh", %{})
+          # The server announces a write in the callback that broadcast the
+          # turn's end; this call is served after it, so the announcement
+          # would be in the mailbox already. The render is served after the
+          # view handled it, and a push it made is forwarded before.
+          _ = :sys.get_state(server)
+          refute_received {:assistant_wrote, _}
+          _ = render(view)
+          refute_push_event(view, "assistant:refresh", %{}, 0)
         end
       end
     end
@@ -482,8 +478,10 @@ defmodule AlterneraWeb.AssistantSidebarTest do
         {:assistant_wrote, Ecto.UUID.generate()}
       )
 
+      # Served after the view handled the broadcast; a push it made then is
+      # forwarded before the render's answer.
       _ = render(view)
-      refute_push_event(view, "assistant:refresh", %{})
+      refute_push_event(view, "assistant:refresh", %{}, 0)
     end
 
     test "a page with assistant_refresh/1 refreshes itself: Search loads the search written",
@@ -518,7 +516,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
       end
 
       assigns = wrote.()
-      refute_push_event(view, "assistant:refresh", %{})
+      refute_push_event(view, "assistant:refresh", %{}, 0)
       assert saved.id in Enum.map(assigns.saved_searches, & &1.id)
       assert assigns.current_saved_search.id == saved.id
 
@@ -542,12 +540,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
     end
 
     test "a tool call card shows the input the agent sent, folded", ctx do
-      {:ok, listener} =
-        start_supervised(
-          {Bandit, plug: AlterneraWeb.Endpoint, port: 0, ip: :loopback, startup_log: false}
-        )
-
-      {:ok, {_ip, port}} = ThousandIsland.listener_info(listener)
+      port = Alternera.SandboxedEndpoint.start()
       put_env(:assistant_mcp_url, "http://127.0.0.1:#{port}/mcp")
 
       conversation_with_server(ctx, "propose_form")
@@ -589,7 +582,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
         Conversation.start(%{tenant_id: ctx.tenant.id, backend: "openai_api"}, actor: ctx.admin)
 
       {:ok, _server} = Conversations.open(conversation.id, turn_opts: [batch_ms: 20])
-      on_exit(fn -> stop_servers() end)
+      stop_servers_on_exit()
       Phoenix.PubSub.subscribe(Alternera.PubSub, ConversationServer.topic(conversation.id))
 
       {:ok, view, _html} = live(ctx.conn, ~p"/search")
@@ -625,7 +618,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
       view |> form("#assistant-effort-form", %{"effort" => "low"}) |> render_change()
       send_message(view, "hi")
 
-      on_exit(fn -> stop_servers() end)
+      stop_servers_on_exit()
       eventually(view, "#assistant-conversation-heading")
       assert [%{backend: "openai_api", effort: "low"}] = Conversations.list_mine(ctx.admin)
     end
@@ -669,7 +662,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
         Conversation.start(%{tenant_id: ctx.tenant.id, backend: "openai_api"}, actor: ctx.admin)
 
       {:ok, _server} = Conversations.open(conversation.id, turn_opts: [batch_ms: 20])
-      on_exit(fn -> stop_servers() end)
+      stop_servers_on_exit()
 
       {:ok, view, _html} = live(ctx.conn, ~p"/search")
       render_async(view, 5_000)
@@ -692,7 +685,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
 
       send_message(view, "hi")
 
-      on_exit(fn -> stop_servers() end)
+      stop_servers_on_exit()
       eventually(view, "#assistant-conversation-heading")
       assert [%{permission_mode: "acceptEdits"}] = Conversations.list_mine(ctx.admin)
     end
@@ -707,11 +700,10 @@ defmodule AlterneraWeb.AssistantSidebarTest do
       |> render_change()
 
       put_openai_backend()
-      on_exit(fn -> stop_servers() end)
+      stop_servers_on_exit()
 
       # The sent message clears the notice, so the warning is what shows it.
-      Logger.put_module_level(AlterneraWeb.Components.AssistantSidebar, :warning)
-      on_exit(fn -> Logger.delete_module_level(AlterneraWeb.Components.AssistantSidebar) end)
+      raise_module_level(AlterneraWeb.Components.AssistantSidebar, :warning)
 
       log =
         ExUnit.CaptureLog.capture_log(fn ->
@@ -748,8 +740,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
 
       eventually(view, "#assistant-queue [id^='assistant-queued-remove-']")
       view |> element("#assistant-queue [id^='assistant-queued-remove-']") |> render_click()
-      Process.sleep(100)
-      refute has_element?(view, "#assistant-queue")
+      refute_eventually(view, "#assistant-queue")
     end
 
     test "Up's history: what the user sent, newest first, across conversations, once", ctx do
@@ -811,14 +802,14 @@ defmodule AlterneraWeb.AssistantSidebarTest do
 
       view |> element("#assistant-queue [id^='assistant-queued-edit-']") |> render_click()
       assert_push_event(view, "assistant:edit", %{text: "second\n\nthird"})
-      Process.sleep(100)
-      refute has_element?(view, "#assistant-queue")
+      refute_eventually(view, "#assistant-queue")
     end
 
     test "Edit keeps a queued message's attachments here, beside the box", ctx do
       log = Path.join(System.tmp_dir!(), "sidebar_argv_#{System.unique_integer([:positive])}")
       on_exit(fn -> File.rm(log) end)
-      conversation_with_server(ctx, "simple_text", sleep_before_result: 2, argv_log: log)
+      hold = FakeAgent.hold()
+      conversation_with_server(ctx, "simple_text", hold: hold, argv_log: log)
       {:ok, view, _html} = live(ctx.conn, ~p"/search")
       render_async(view, 5_000)
 
@@ -840,6 +831,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
       assert has_element?(view, "#assistant-held-attachment-0", "notes.txt")
 
       # Sent again once the turn is over: the held file goes with it.
+      FakeAgent.release(hold)
       assert %{kind: :result} = await_turn(15_000)
       send_message(view, "now")
       assert %{kind: :result} = await_turn()
@@ -1137,7 +1129,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
       # conversation is what this checks.
       send_message(view, "hi")
 
-      on_exit(fn -> stop_servers() end)
+      stop_servers_on_exit()
       eventually(view, "#assistant-conversation-heading")
       assert [%{title: "hi"}] = Conversations.list_mine(ctx.admin)
     end
@@ -1151,7 +1143,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
       {:ok, view, _html} = live(ctx.conn, ~p"/tenants/#{other.id}")
       render_async(view, 5_000)
       send_message(view, "hi")
-      on_exit(fn -> stop_servers() end)
+      stop_servers_on_exit()
 
       # It starts in the tab's tenant, which the heading named, and stays
       # there: the page's tenant refuses it.
@@ -1174,14 +1166,14 @@ defmodule AlterneraWeb.AssistantSidebarTest do
       view |> form("#assistant-model-form", %{"model" => "sonnet"}) |> render_change()
       send_message(view, "hi")
 
-      on_exit(fn -> stop_servers() end)
+      stop_servers_on_exit()
       eventually(view, "#assistant-conversation-heading")
       assert [%{model: "sonnet"}] = Conversations.list_mine(ctx.admin)
     end
 
     test "a navigation mid-turn keeps the turn on the new page", ctx do
-      {conversation, _server} =
-        conversation_with_server(ctx, "simple_text", sleep_before_result: 2)
+      hold = FakeAgent.hold()
+      {conversation, _server} = conversation_with_server(ctx, "simple_text", hold: hold)
 
       {:ok, view, _html} = live(ctx.conn, ~p"/search")
       render_async(view, 5_000)
@@ -1195,6 +1187,7 @@ defmodule AlterneraWeb.AssistantSidebarTest do
       assert has_element?(next, "#assistant-working")
       assert has_element?(next, "#assistant-transcript [data-kind='assistant']", "Hello")
 
+      FakeAgent.release(hold)
       assert %{kind: :result} = await_turn()
       eventually(next, "#assistant-transcript [data-kind='result']")
     end

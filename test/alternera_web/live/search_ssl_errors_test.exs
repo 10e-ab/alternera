@@ -13,6 +13,10 @@ defmodule AlterneraWeb.SearchSslErrorsTest do
   alias Alternera.Search.QueryEncoder
 
   @type_path "/search?search_type=ssl_errors&time_range=60"
+  # A page opened with no filter waits for Search; `run=true` runs it on
+  # arrival, so a test that needs the unfiltered rows on screen gets them
+  # at once instead of waiting `await/2` out.
+  @run_path @type_path <> "&run=true"
 
   setup do
     tenant = create_tenant()
@@ -170,7 +174,7 @@ defmodule AlterneraWeb.SearchSslErrorsTest do
   end
 
   test "the table sorts by port and the URL records it", ctx do
-    {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.user), @type_path)
+    {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.user), @run_path)
 
     await(view, &(&1 =~ "api-beta.example.test"))
 
@@ -189,7 +193,7 @@ defmodule AlterneraWeb.SearchSslErrorsTest do
     {:ok, view, _html} =
       live(
         log_in_user(ctx.conn, ctx.user),
-        @type_path <> "&search_view=tree&search_group_by=host,error_type"
+        @run_path <> "&search_view=tree&search_group_by=host,error_type"
       )
 
     await(view, &(&1 =~ "api-beta.example.test"))
@@ -202,7 +206,7 @@ defmodule AlterneraWeb.SearchSslErrorsTest do
   end
 
   test "the timeline switches to the By Direction graph and refuses HTTP's", ctx do
-    {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.user), @type_path)
+    {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.user), @run_path)
 
     await(view, &(&1 =~ "api-beta.example.test"))
 
@@ -275,14 +279,15 @@ defmodule AlterneraWeb.SearchSslErrorsTest do
       URI.encode_www_form(QueryEncoder.encode(query))
   end
 
-  # Results and the scan status land asynchronously.
-  defp await(view, pred, tries \\ 150) do
+  # Results and the scan status land asynchronously. Up to 5 s, then it
+  # fails: a wait that runs out silently hid a search that never ran.
+  defp await(view, pred, tries \\ 250) do
     cond do
       pred.(render(view)) ->
         :ok
 
       tries == 0 ->
-        :ok
+        flunk("the page never rendered what the test waits for")
 
       true ->
         Process.sleep(20)

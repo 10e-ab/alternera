@@ -6,10 +6,10 @@ defmodule Alternera.Editing.SessionTest do
   pipeline's own action, and outside writes.
   """
 
-  # async: false — sessions are registered in the application-wide
-  # registry and started under its supervisor, and a session hears
-  # pipeline writes on the tenant's PubSub topic.
-  use Alternera.DataCase, async: false
+  # Each test's editing sessions are keyed by its own tenant and stopped
+  # when it exits, so the application's registry and supervisor are
+  # shared without one test seeing another's.
+  use Alternera.DataCase, async: true
 
   import ExUnit.CaptureLog
   import Alternera.TestHelpers
@@ -69,8 +69,7 @@ defmodule Alternera.Editing.SessionTest do
   # The test environment logs nothing; the session's warnings are let
   # through for the refusal tests.
   defp warnings(fun) do
-    Logger.put_module_level(Session, :warning)
-    on_exit(fn -> Logger.delete_module_level(Session) end)
+    Alternera.LogLevelHelpers.raise_module_level(Session, :warning)
     capture_log([level: :warning], fun)
   end
 

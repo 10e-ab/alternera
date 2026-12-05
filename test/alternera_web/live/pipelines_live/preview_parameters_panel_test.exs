@@ -11,9 +11,10 @@ defmodule AlterneraWeb.PipelinesLive.PreviewParametersPanelTest do
   (no declaration, no input read) has no such group.
   """
 
-  # async: false — the editor reads the body transformations setting from
-  # the application-wide settings cache.
-  use AlterneraWeb.ConnCase, async: false
+  # The editor reads the body transformations setting from the
+  # application-wide settings cache, which holds no entry for this test's
+  # tenant: it reads the default, off, as the tenant is created.
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers

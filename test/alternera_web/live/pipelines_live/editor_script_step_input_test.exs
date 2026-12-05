@@ -7,11 +7,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorScriptStepInputTest do
   other side do not count.
   """
 
-  # async: false — the step input runs the body phase only with body
-  # transformations on, read from the application-wide settings cache. An
-  # async test gets a cache instance of its own, which the LiveView process
-  # does not see.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 

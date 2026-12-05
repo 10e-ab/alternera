@@ -66,6 +66,10 @@ defmodule Alternera.MaskedSearch do
   alias Alternera.Repo
   alias Alternera.Settings
 
+  # Patterns `pattern_problems/1` found usable, and how many it keeps.
+  @usable_table Module.concat(__MODULE__, UsablePatterns)
+  @usable_limit 1_024
+
   @type kind :: :headers | :query_params
   @type config :: %{
           header_keys: [String.t()],
@@ -466,40 +470,53 @@ defmodule Alternera.MaskedSearch do
   end
 
   @doc """
-  `:ok` or `{:error, reason}` for a mask body pattern about to be saved:
-  inside the supported syntax (`check_pattern_syntax/1`) and accepted by
-  Postgres.
-  """
-  @spec check_mask_pattern(String.t()) :: :ok | {:error, String.t()}
-  def check_mask_pattern(pattern) do
-    with :ok <- check_pattern_syntax(pattern), do: check_postgres_regex(pattern)
-  end
-
-  @doc """
   The saved body patterns that cannot be kept out of search, as
   `{pattern, reason}` — outside the syntax `check_pattern_syntax/1` admits,
-  or rejected by Postgres. Authoritative (never cached): the Data Masking
-  settings card shows it. Empty for a list the validation would accept.
+  or rejected by Postgres. The Data Masking settings card shows it. Empty for
+  a list the validation would accept.
+
+  A problem is never cached: every list with one is checked afresh. A list
+  whose every pattern this node has already found usable (passes the syntax
+  check and Postgres accepted it) is answered without a round trip.
   """
   #
   # Postgres is asked about the whole list in one query first. A list it
   # accepts — the usual case, and the defaults' fourteen patterns — costs that
   # one round trip instead of one per pattern; only when it rejects the batch
   # is each pattern asked alone, to find which and say why.
+  #
+  # A pattern found usable is remembered in `@usable_table`, and only then:
+  # whether Postgres accepts a fixed string does not change while the node
+  # runs. So the defaults every new tenant is created with, and every render
+  # of the settings card of a tenant that kept them, are checked against
+  # Postgres once per node rather than once per call. This runs on patterns
+  # nobody has saved yet (every validation of the Privacy form), so the table
+  # holds at most `@usable_limit` of them and, once full, remembers no more:
+  # a pattern it does not hold is checked against Postgres, as before. The
+  # gated search's own `:persistent_term` entry (`pattern_status/1`), written
+  # only for saved patterns, counts as known too.
   @spec pattern_problems([String.t()]) :: [{String.t(), String.t()}]
   def pattern_problems(patterns) when is_list(patterns) do
     patterns = Enum.filter(patterns, &is_binary/1)
 
-    check_postgres =
-      if postgres_accepts_all?(patterns),
-        do: fn _pattern -> :ok end,
-        else: &check_postgres_regex/1
+    if Enum.all?(patterns, &known_usable?/1) do
+      []
+    else
+      check_postgres =
+        if postgres_accepts_all?(patterns),
+          do: fn _pattern -> :ok end,
+          else: &check_postgres_regex/1
 
-    for pattern <- patterns,
-        {:error, reason} <- [
-          with(:ok <- check_pattern_syntax(pattern), do: check_postgres.(pattern))
-        ],
-        do: {pattern, reason}
+      problems =
+        for pattern <- patterns,
+            {:error, reason} <- [
+              with(:ok <- check_pattern_syntax(pattern), do: check_postgres.(pattern))
+            ],
+            do: {pattern, reason}
+
+      if problems == [], do: Enum.each(patterns, &remember_usable/1)
+      problems
+    end
   end
 
   def pattern_problems(_patterns), do: []
@@ -537,6 +554,39 @@ defmodule Alternera.MaskedSearch do
 
   defp classify_patterns(_patterns), do: {[], []}
 
+  @doc """
+  Creates the table of patterns `pattern_problems/1` found usable; the
+  application calls it once at start. Without it nothing is remembered.
+  """
+  @spec init_cache() :: :ok
+  def init_cache do
+    if :ets.whereis(@usable_table) == :undefined do
+      :ets.new(@usable_table, [:set, :public, :named_table, read_concurrency: true])
+    end
+
+    :ok
+  rescue
+    # Two callers racing to create the table: the loser finds it made.
+    ArgumentError -> :ok
+  end
+
+  defp known_usable?(pattern) do
+    :persistent_term.get({__MODULE__, :usable, pattern}, :unknown) == :ok or
+      (:ets.whereis(@usable_table) != :undefined and :ets.member(@usable_table, pattern))
+  end
+
+  # Stops at `@usable_limit`: past it a pattern is simply checked again next
+  # time. Two writers racing at the limit can pass it by one each, which
+  # keeps it bounded all the same.
+  defp remember_usable(pattern) do
+    if :ets.whereis(@usable_table) != :undefined and
+         :ets.info(@usable_table, :size) < @usable_limit do
+      :ets.insert(@usable_table, {pattern})
+    end
+
+    :ok
+  end
+
   defp pattern_status(pattern) when is_binary(pattern) do
     key = {__MODULE__, :usable, pattern}
 
@@ -571,7 +621,7 @@ defmodule Alternera.MaskedSearch do
             )
 
             # The reason the notification carries is the one the settings
-            # card shows (`check_mask_pattern/1`): the syntax check's when
+            # card shows (`pattern_problems/1`): the syntax check's when
             # it fails, Postgres's own otherwise.
             reason =
               case syntax do

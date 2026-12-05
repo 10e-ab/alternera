@@ -7,12 +7,15 @@ defmodule AlterneraWeb.PipelinesLive.FlowNewTest do
   draft (`FlowParallel`), and Create from the editor's footer lands the same
   way, in the same layout. `?from_exchange=` (the page) and
   `pipeline-flow:new?from_exchange=` (the tab) seed it from a recorded
-  exchange.
+  exchange. Create under release control says the pipeline is not live yet.
 
-  async: false — an editing session runs, registered by its draft's key.
+  Each test's draft session is keyed by its own tenant, and it carries its
+  opener's `$callers` (sandbox connection, gate override, settings-cache
+  instance), so the application's supervisor and registry are shared
+  without one test seeing another's.
   """
 
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
   import ExUnit.CaptureLog
   import Phoenix.LiveViewTest
   import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
@@ -129,6 +132,37 @@ defmodule AlterneraWeb.PipelinesLive.FlowNewTest do
     assert [%{"type" => "upstream", "id" => "upstream"}] = created.implementation
   end
 
+  test "Create says a pipeline under release control is not live yet",
+       %{conn: conn, tenant: tenant, admin: admin} do
+    {:ok, _tenant} = Releases.turn_on(tenant, admin)
+
+    {:ok, view, _html} = live(conn, ~p"/pipelines/new/flow")
+    render_hook(view, "select_node", %{"path" => "pipeline"})
+
+    view
+    |> element("#pipeline-flow-pipeline-form")
+    |> render_change(%{
+      "_target" => ["pipeline", "name"],
+      "pipeline" => %{"name" => "Not live yet"}
+    })
+
+    render_hook(view, "select_node", %{"path" => "match"})
+
+    view
+    |> element("#pipeline-flow-match-host")
+    |> render_change(%{"host_pattern" => "not-live.example.com"})
+
+    view
+    |> element("#pipeline-flow")
+    |> render_hook("flow_add_at", %{"list" => "implementation", "index" => "0"})
+
+    view |> element("#pipeline-flow-add-upstream") |> render_click()
+    view |> element("#pipeline-flow-edit-save") |> render_click()
+
+    assert {_path, %{"info" => "Pipeline created. It is not live until it is released."}} =
+             assert_redirect(view)
+  end
+
   test "Create waits for a response source, or for the pipeline to be disabled",
        %{conn: conn, tenant: tenant} do
     {:ok, view, _html} = live(conn, ~p"/pipelines/new/flow")
@@ -157,26 +191,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowNewTest do
     [id, "flow"] = String.split(rest, "/")
     created = Ash.get!(Pipeline, id, tenant: tenant.id, authorize?: false)
     assert {created.enabled, created.implementation} == {false, []}
-  end
-
-  test "Create says a pipeline under release control is not live yet",
-       %{conn: conn, tenant: tenant, admin: admin} do
-    {:ok, _tenant} = Releases.turn_on(tenant, admin)
-
-    {:ok, view, _html} = live(conn, ~p"/pipelines/new/flow")
-    render_hook(view, "select_node", %{"path" => "pipeline"})
-    set_meta(view, "name", "Not live yet")
-    render_hook(view, "select_node", %{"path" => "match"})
-
-    view
-    |> element("#pipeline-flow-match-host")
-    |> render_change(%{"host_pattern" => "not-live.example.com"})
-
-    add_upstream(view)
-    view |> element("#pipeline-flow-edit-save") |> render_click()
-
-    assert {_path, %{"info" => "Pipeline created. It is not live until it is released."}} =
-             assert_redirect(view)
   end
 
   test "a path condition offers its path as the path label, as in the editor",
@@ -525,6 +539,24 @@ defmodule AlterneraWeb.PipelinesLive.FlowNewTest do
              live(log_in_user(conn, viewer), ~p"/pipelines/new/flow")
 
     assert flash["error"] =~ "may not create pipelines"
+
+    # Refused by the render before the socket connects too, which builds
+    # no flow and opens no draft.
+    refused = get(log_in_user(conn, viewer), ~p"/pipelines/new/flow")
+
+    assert redirected_to(refused) == "/pipelines"
+
+    assert Phoenix.Flash.get(refused.assigns.flash, :error) ==
+             "You may not create pipelines in this tenant."
+  end
+
+  test "before the socket connects: the heading and a loading line", %{conn: conn} do
+    document =
+      conn |> get(~p"/pipelines/new/flow") |> html_response(200) |> LazyHTML.from_document()
+
+    assert document |> LazyHTML.query("title") |> LazyHTML.text() =~ "Flow: New pipeline"
+    assert document |> LazyHTML.query("h1") |> LazyHTML.text() =~ "New pipeline"
+    assert document |> LazyHTML.query("#pipeline-flow-loading") |> Enum.count() == 1
   end
 
   describe "as a Workbench tab" do
@@ -772,6 +804,32 @@ defmodule AlterneraWeb.PipelinesLive.FlowNewTest do
       assert has_element?(blank, "#pipeline-flow-edit-save[disabled]", "Create")
     end
 
+    # The page opens the draft's session and joins it a moment later. A
+    # session no client is in stops after `:editing_idle_ms` and drops a new
+    # document's draft, and the join opens it again with
+    # `FlowState.draft_open_opts/1`: as the page first opened it, seed and
+    # blank base, or the seeded fields would stop being unsaved. Opened here
+    # on a key of its own, so no timing decides whether the reopen happens
+    # (a 1 ms idle stop let a loaded runner's session stop before each of
+    # the join's five tries).
+    test "a seeded draft opened again after an idle stop is still unsaved",
+         %{conn: conn, tenant: tenant} do
+      exchange = seed_exchange(tenant)
+      path = FlowComponents.new_flow_path(%{"from_exchange" => exchange.id})
+
+      {:ok, view, _html} = live(conn, path)
+      flow = :sys.get_state(view.pid).socket.assigns.flow
+
+      key = Alternera.Editing.Sessions.new_key(tenant.id, :pipeline)
+      {:ok, pid} = Alternera.Editing.Sessions.open(key, FlowState.draft_open_opts(flow))
+      assert :sys.get_state(pid).dirty
+
+      # What the reopen used to be given: nothing to measure against.
+      blank_key = Alternera.Editing.Sessions.new_key(tenant.id, :pipeline)
+      {:ok, blank} = Alternera.Editing.Sessions.open(blank_key, seed: %{})
+      refute :sys.get_state(blank).dirty
+    end
+
     # The seed connects the exchange, so the draft previews on it before
     # Create, as a saved pipeline previews on its connected exchange.
     test "the seeded draft previews on its exchange before Create",
@@ -786,7 +844,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowNewTest do
           {:ok, view, _html} =
             live(conn, FlowComponents.new_flow_path(%{"from_exchange" => exchange.id}))
 
-          render(view)
+          # The preview runs in the background: its reads are logged, if at
+          # all, by the time it ends (on a loaded machine, a while later).
+          render_async(view, 10_000)
           view
         end)
 

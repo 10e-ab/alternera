@@ -4,10 +4,7 @@ defmodule Alternera.Proxy.Streaming.H1TransformSourceTargetTest do
   # travels from the request phase to the response phases, a body step's
   # header writes reach the head that is forwarded, and a variable set on
   # the request is read on the response.
-  #
-  # async: false — the forwarder runs in a process of its own and reads the
-  # tenant's settings from the global cache.
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
 
   @moduletag :use_traffic_repo
 

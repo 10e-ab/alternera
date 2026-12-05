@@ -49,7 +49,7 @@ defmodule Alternera.Proxy.Streaming.PhaseTask do
   """
   @spec bound_ms() :: pos_integer()
   def bound_ms do
-    Application.get_env(:alternera, :pipeline_decision_timeout_ms) ||
+    Alternera.ScopedEnv.get(:pipeline_decision_timeout_ms) ||
       PipelineHook.max_step_timeout_ms() + 1_000
   end
 

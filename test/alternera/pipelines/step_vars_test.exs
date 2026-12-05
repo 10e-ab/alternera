@@ -5,8 +5,7 @@ defmodule Alternera.Pipelines.StepVarsTest do
   header masking when they are shown, and `step_outcomes/1` lists them
   after the step's last phase that wrote them.
   """
-  # async: false — the settings are read from the application-wide cache.
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers

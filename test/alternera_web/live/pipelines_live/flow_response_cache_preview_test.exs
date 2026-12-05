@@ -7,11 +7,12 @@ defmodule AlterneraWeb.PipelinesLive.FlowResponseCachePreviewTest do
   miss; Clear cached responses empties the saved pipeline's store on this
   instance, says how many entries went and runs it again. A pipeline
   without a response cache shows neither.
-
-  async: false — an editing session and the cache stores are shared.
   """
 
-  use AlterneraWeb.ConnCase, async: false
+  # Each test's editing session and response cache stores are keyed by its
+  # own tenant and pipeline, and its sessions are stopped when it exits, so
+  # nothing it clears or reads is another test's.
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
   import Alternera.ListFixtures, only: [create_http_exchange: 2]

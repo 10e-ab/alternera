@@ -7,8 +7,10 @@ defmodule AlterneraWeb.PipelinesLive.StoredTestRunsTest do
   tests count as neither a pass nor a failure (P5).
   """
 
-  # async: false — the runs go through the application's task supervisor.
-  use AlterneraWeb.ConnCase, async: false
+  # The runs go through the application's task supervisor as tasks started
+  # from the test's LiveView, which carry its `$callers` to the sandbox, and
+  # each test's runs are its own tenant's.
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers

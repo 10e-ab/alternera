@@ -4,11 +4,12 @@ defmodule AlterneraWeb.TestsNodeBulkActionsTest do
   enable/disable/delete all tests under a group node, including the
   already-in-state guard branches and the partial-failure error reporting.
 
-  async: false — the bulk actions run in an unsupervised Task, which only
-  reaches the DB when the sandbox is in shared mode.
+  The bulk actions run in a `Task.start/1` of the LiveView; the Task lists
+  the LiveView, and through it this test, in `$callers`, so it reaches the
+  test's sandbox connection without shared mode.
   """
 
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 

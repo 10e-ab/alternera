@@ -20,11 +20,13 @@ defmodule AlterneraWeb.PageMountQueryCountTest do
   * **Saved searches** are only shown in the Load dialog, so the search
     page's dead render does not read them.
 
-  Not async: the counter listens to the global Ecto query telemetry event.
+  The counter listens to the global Ecto query telemetry event and counts
+  only the queries of this test's own processes: the test process (the
+  dead render runs in it) and those that name it in `$callers` (the
+  LiveView and what it starts), so it runs async.
   """
 
-  # async: false — attaches a global :telemetry handler for Ecto queries.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
@@ -103,13 +105,19 @@ defmodule AlterneraWeb.PageMountQueryCountTest do
       handler_id,
       @repo_query,
       fn _event, _measurements, metadata, _config ->
-        if metadata[:source] in @counted, do: send(test_pid, {:mount_query, metadata.source})
+        if metadata[:source] in @counted and own_process?(test_pid),
+          do: send(test_pid, {:mount_query, metadata.source})
       end,
       nil
     )
 
     handler_id
   end
+
+  # The handler runs in the process that made the query: this test's own,
+  # or one started on its behalf, which names it in `$callers`.
+  defp own_process?(test_pid),
+    do: self() == test_pid or test_pid in Process.get(:"$callers", [])
 
   defp drain(counts \\ Map.new(@counted, &{&1, 0})) do
     receive do

@@ -4,11 +4,12 @@ defmodule Alternera.Editing.SessionRejoinTest do
   (`Editing.Rejoin`): the join is tried again on a session opened again,
   for editing sessions (`Editing.Sessions`) and the review session
   (`Review.Sessions`).
-
-  async: false — a session runs under the application's supervisor.
   """
 
-  use Alternera.DataCase, async: false
+  # Each test's editing sessions are keyed by its own tenant and stopped
+  # when it exits, so the application's registry and supervisor are
+  # shared without one test seeing another's.
+  use Alternera.DataCase, async: true
 
   import Alternera.TestHelpers
 

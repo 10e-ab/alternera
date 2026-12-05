@@ -35,6 +35,7 @@ defmodule AlterneraWeb.PipelinesLive.PreviewSetup do
   alias Alternera.Pipelines.ExchangeSnapshot
   alias Alternera.Pipelines.Flow
   alias Alternera.Pipelines.Pipeline
+  alias Alternera.Pipelines.Preview
   alias Alternera.Pipelines.PreviewInputs
   alias Alternera.Pipelines.Private
   alias AlterneraWeb.Components.MaskedValue
@@ -59,11 +60,15 @@ defmodule AlterneraWeb.PipelinesLive.PreviewSetup do
   longer stored comes from the pipeline's copy: the exchange, and, when
   `executions: []` says none is stored, the executions it recorded
   (`copied_executions`) with the inputs and call outputs they give.
+  `exchange:` is the exchange as a read with the same actor already
+  returned it (`Pipelines.ExchangeExecutions.load/3`'s `exchange`), which
+  is then not read again; `recorded_steps:` likewise the step entries
+  `ApiActions.recorded_steps/4` read for the pipeline on the exchange.
   """
   @spec load(String.t(), map(), term(), String.t()) :: t()
   def load(exchange_id, pipeline, user, tenant_id, opts \\ []) do
     {exchange, copy_at} =
-      case PreviewPanel.load_exchange(exchange_id, user, tenant_id) do
+      case loaded_exchange(exchange_id, user, tenant_id, opts) do
         :gone ->
           if Keyword.get(opts, :copy?, false),
             do: linked_copy(Map.get(pipeline, :id), exchange_id, user, tenant_id),
@@ -79,14 +84,31 @@ defmodule AlterneraWeb.PipelinesLive.PreviewSetup do
 
     case ExchangeExecutions.from_copy(copy, user, tenant_id) do
       [] ->
+        # The inputs and the parameters off one read of the executions.
+        {inputs, parameters} =
+          PreviewInputs.load_with_parameters(
+            exchange_id,
+            pipeline.id,
+            pipeline.priority,
+            call_pipeline(pipeline),
+            user,
+            tenant_id
+          )
+
         %{
           exchange_id: exchange_id,
           exchange: exchange,
           copy_at: copy_at,
-          inputs: load_inputs(exchange_id, pipeline.id, pipeline.priority, user, tenant_id),
-          recorded_outputs: load_recorded_outputs(pipeline, exchange_id, user, tenant_id),
-          parameters:
-            PreviewInputs.load_parameters(exchange_id, call_pipeline(pipeline), user, tenant_id),
+          inputs: inputs,
+          recorded_outputs:
+            ApiActions.recorded_outputs(
+              pipeline,
+              exchange_id,
+              user,
+              tenant_id,
+              Keyword.get(opts, :recorded_steps)
+            ),
+          parameters: parameters,
           copied_executions: []
         }
 
@@ -107,6 +129,15 @@ defmodule AlterneraWeb.PipelinesLive.PreviewSetup do
             |> PreviewInputs.with_parameter_states(tenant_id),
           copied_executions: executions
         }
+    end
+  end
+
+  # The exchange as `opts`' `exchange:` holds it already read (the flow
+  # reads it with its executions), else read here.
+  defp loaded_exchange(exchange_id, user, tenant_id, opts) do
+    case Keyword.fetch(opts, :exchange) do
+      {:ok, read} -> Preview.exchange_state(read, tenant_id)
+      :error -> PreviewPanel.load_exchange(exchange_id, user, tenant_id)
     end
   end
 

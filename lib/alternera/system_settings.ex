@@ -291,7 +291,7 @@ defmodule Alternera.SystemSettings do
   end
 
   defp env_api_key(name) do
-    case Keyword.get(Application.get_env(:alternera, :assistant_api_keys, []), name) do
+    case Keyword.get(Alternera.ScopedEnv.get(:assistant_api_keys, []), name) do
       key when is_binary(key) and key != "" -> key
       _ -> nil
     end
@@ -847,10 +847,9 @@ defmodule Alternera.SystemSettings do
     defp caller_override(_key, []), do: nil
 
     defp caller_override(key, [pid | rest]) do
-      with {:dictionary, dict} <- Process.info(pid, :dictionary),
-           {^key, value} <- List.keyfind(dict, key, 0) do
-        {:ok, value}
-      else
+      # The one key, not the whole dictionary (`ScopedEnv.caller_override/2`).
+      case Process.info(pid, {:dictionary, key}) do
+        {_, value} when value != :undefined -> {:ok, value}
         _ -> caller_override(key, rest)
       end
     end

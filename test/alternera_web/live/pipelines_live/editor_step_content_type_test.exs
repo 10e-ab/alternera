@@ -8,9 +8,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorStepContentTypeTest do
   stores `content_type`, trimmed, and clearing it drops the setting.
   """
 
-  # async: false — the step input runs the body phase only with body
-  # transformations on, read from the application-wide settings cache.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 

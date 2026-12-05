@@ -1351,7 +1351,7 @@ defmodule Alternera.Assistant.ConversationServer do
   # Tests read the argv a turn was started with (folders, the system
   # prompt) and the message it was sent (the page context).
   defp sink_argv(input) do
-    case Application.get_env(:alternera, :assistant_argv_sink) do
+    case Alternera.ScopedEnv.get(:assistant_argv_sink) do
       pid when is_pid(pid) ->
         send(pid, {:assistant_argv, Claude.argv(input)})
         send(pid, {:assistant_message, input.message})

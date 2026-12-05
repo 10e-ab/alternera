@@ -25,6 +25,10 @@ defmodule Alternera.Proxy.ExchangeBufferOutagePolicyTest do
       Keyword.merge(previous, high_water_rows: 3, low_water_rows: 1)
     )
 
+    # No other buffer's flush may set or clear the flag under these tests;
+    # the test starts its own ExchangeBuffer below.
+    Alternera.RecordingBuffers.suspend([ExchangeBuffer])
+
     :ets.delete_all_objects(@table)
     :ets.delete_all_objects(:recording_outage_shed)
     RecordingOutage.database_up()

@@ -4,11 +4,12 @@ defmodule AlterneraWeb.PipelinesLive.FlowOuterHintsTest do
   parameter target the inner parameters the wrappers around the pipeline
   declare (`FlowStepEditor`, from `flow.wrappers`: the drawn draft is not
   what `Nesting` matches).
-
-  async: false — an editing session runs, registered by its pipeline's key.
   """
 
-  use AlterneraWeb.ConnCase, async: false
+  # Each test's editing sessions are keyed by its own tenant and stopped
+  # when it exits, so the application's registry and supervisor are
+  # shared without one test seeing another's.
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
   import Alternera.PipelineFactory, only: [insert_pipeline: 1]

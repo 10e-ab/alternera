@@ -25,16 +25,19 @@ defmodule AlterneraWeb.SearchSortUnlockTest do
   with that one unscanned, so a sort over what the scan holds and a sort over
   the whole set put different rows first.
   """
-  # async: false — overrides global app env (:search_initial_chunk_size,
-  # :search_chunk_result_limit, :proxy_defaults); a concurrent search test
-  # would see it.
-  use AlterneraWeb.ConnCase, async: false
+  # The app env it overrides (:search_initial_chunk_size,
+  # :search_chunk_result_limit, :proxy_defaults' sort_row_threshold) is read
+  # through `ScopedEnv`, so each override reaches only the test's own
+  # LiveView and its tasks (`$callers`).
+  use AlterneraWeb.ConnCase, async: true
 
   import ExUnit.CaptureLog
   import Phoenix.LiveViewTest
+  import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
   import Alternera.TestHelpers
 
   alias Alternera.Repo
+  alias Alternera.ScopedEnv
   alias Alternera.UUIDv7TestHelper
 
   @rows 32
@@ -215,8 +218,7 @@ defmodule AlterneraWeb.SearchSortUnlockTest do
 
       # The suite runs with logging off; this module's is turned on for the
       # two messages below.
-      Logger.put_module_level(AlterneraWeb.SearchLive, :warning)
-      on_exit(fn -> Logger.delete_module_level(AlterneraWeb.SearchLive) end)
+      raise_module_level(AlterneraWeb.SearchLive, :warning)
 
       # A :DOWN that is not the recorded lookup's changes nothing; it goes to
       # the catch-all like any other message the page does not expect.
@@ -235,7 +237,6 @@ defmodule AlterneraWeb.SearchSortUnlockTest do
           _ = render(view)
         end)
 
-      Logger.delete_module_level(AlterneraWeb.SearchLive)
       assert log =~ "Range lookup exited without answering"
       assigns = assigns(view)
       assert assigns.range_lookup == nil
@@ -622,27 +623,15 @@ defmodule AlterneraWeb.SearchSortUnlockTest do
     assert url_order(view) == before
   end
 
-  defp put_search_env(key, value) do
-    previous = Application.get_env(:alternera, key)
-    Application.put_env(:alternera, key, value)
-
-    on_exit(fn ->
-      if previous,
-        do: Application.put_env(:alternera, key, previous),
-        else: Application.delete_env(:alternera, key)
-    end)
-  end
+  defp put_search_env(key, value), do: ScopedEnv.put_test_override(key, value)
 
   defp put_sort_row_threshold(threshold) do
     defaults = Application.get_env(:alternera, :proxy_defaults, [])
 
-    Application.put_env(
-      :alternera,
+    ScopedEnv.put_test_override(
       :proxy_defaults,
       Keyword.put(defaults, :sort_row_threshold, threshold)
     )
-
-    on_exit(fn -> Application.put_env(:alternera, :proxy_defaults, defaults) end)
   end
 
   defp put_assigns(view, new_assigns) do

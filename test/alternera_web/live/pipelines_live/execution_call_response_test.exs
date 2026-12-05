@@ -7,13 +7,14 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionCallResponseTest do
   the Executions tab and the Pipeline Executions modal; a host that does not
   say who is viewing lists the calls without it.
 
-  async: false — asserts on the error log the component writes, and
-  `capture_log/1` takes the whole node's log.
+  `capture_log/1` takes the whole node's log, other async tests' lines
+  included, so a log assertion names the exchange id this test made up.
   """
 
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import ExUnit.CaptureLog
+  import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
   import Phoenix.LiveViewTest
 
   import Alternera.TestHelpers
@@ -150,10 +151,11 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionCallResponseTest do
   end
 
   # The test config mutes logging; unmute this module's, not every test's.
-  defp unmute_log do
-    Logger.put_module_level(CallResponse, :warning)
-    on_exit(fn -> Logger.delete_module_level(CallResponse) end)
-  end
+  defp unmute_log, do: raise_module_level(CallResponse, :warning)
+
+  defp gone_logged?(log, exchange_id),
+    do:
+      log =~ "[CallResponse] The exchange #{exchange_id} of a pipeline step's call is not stored"
 
   # The Executions tab's expanded row: `steps_section/1`'s list, step 1, its
   # only summary entry, call 0.
@@ -190,7 +192,8 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionCallResponseTest do
     end
 
     test "opening the call of an exchange that is gone reads it and logs that it is gone", ctx do
-      {_front, execution} = record(ctx, Uniq.UUID.uuid7())
+      gone = Uniq.UUID.uuid7()
+      {_front, execution} = record(ctx, gone)
       panel = tab_call(execution)
 
       view = open_tab_row(ctx.conn, execution)
@@ -198,7 +201,7 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionCallResponseTest do
       unmute_log()
       log = capture_log(fn -> view |> element("#{panel}-toggle") |> render_click() end)
 
-      assert log =~ "not stored"
+      assert gone_logged?(log, gone)
     end
   end
 
@@ -234,7 +237,8 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionCallResponseTest do
     end
 
     test "a call whose exchange is gone says so", ctx do
-      {front, execution} = record(ctx, Uniq.UUID.uuid7())
+      gone = Uniq.UUID.uuid7()
+      {front, execution} = record(ctx, gone)
 
       {:ok, view, _html} = live(ctx.conn, "/pipelines?pipeline_executions=#{front.id}")
       panel = modal_call(view, execution)
@@ -245,7 +249,7 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionCallResponseTest do
       assert has_element?(view, "#{panel}[data-state='gone']")
       assert has_element?(view, "#{panel}-gone")
       refute has_element?(view, "#{panel}-body")
-      assert log =~ "not stored"
+      assert gone_logged?(log, gone)
     end
   end
 

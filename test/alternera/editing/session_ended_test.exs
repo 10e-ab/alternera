@@ -3,11 +3,12 @@ defmodule Alternera.Editing.SessionEndedTest do
   How a new pipeline's draft ends (`Editing.EndedDrafts`): observers hear the
   outcome, and the key stays closed after a Create or a Discard, while a
   draft that merely idled out starts again.
-
-  async: false — a session runs under the application's supervisor.
   """
 
-  use Alternera.DataCase, async: false
+  # Each test's editing sessions are keyed by its own tenant and stopped
+  # when it exits, so the application's registry and supervisor are
+  # shared without one test seeing another's.
+  use Alternera.DataCase, async: true
 
   import Alternera.TestHelpers
 

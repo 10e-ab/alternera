@@ -17,9 +17,7 @@ defmodule AlterneraWeb.SearchChunkResultLimitTest do
   Every row matches (the filter is the marker host all of them carry), so a
   chunk's window and its matches are the same rows.
   """
-  # async: false — overrides the global :search_chunk_result_limit and
-  # :search_initial_chunk_size app env; a concurrent search test would see it.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
@@ -175,16 +173,8 @@ defmodule AlterneraWeb.SearchChunkResultLimitTest do
 
   # -- Helpers --
 
-  defp put_search_env(key, value) do
-    previous = Application.get_env(:alternera, key)
-    Application.put_env(:alternera, key, value)
-
-    on_exit(fn ->
-      if previous,
-        do: Application.put_env(:alternera, key, previous),
-        else: Application.delete_env(:alternera, key)
-    end)
-  end
+  # Read through `ScopedEnv`, so the override is this test's own.
+  defp put_search_env(key, value), do: Alternera.ScopedEnv.put_test_override(key, value)
 
   # `count` rows a millisecond apart, r-1 the oldest. The ids carry the
   # timestamps the scan orders and bounds by, so they are placed explicitly.

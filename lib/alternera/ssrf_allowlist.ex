@@ -20,7 +20,8 @@ defmodule Alternera.SsrfAllowlist do
   periodically, and re-reads it when another node announces a save on
   `pubsub_topic/0`; the node that saved updates its own snapshot before
   announcing. The configured part is read from the application environment
-  on every call, so a test's `put_env` takes effect at once.
+  on every call (through `Alternera.ScopedEnv`, so a test can also set it for
+  its own process tree alone), so a test's `put_env` takes effect at once.
 
   ## Entries
 
@@ -60,7 +61,7 @@ defmodule Alternera.SsrfAllowlist do
 
   @doc "The configured list: application env, read on every call."
   @spec configured() :: [String.t()]
-  def configured, do: Application.get_env(:alternera, :ssrf_connect_allowlist, [])
+  def configured, do: Alternera.ScopedEnv.get(:ssrf_connect_allowlist, [])
 
   @doc """
   Where the configured list came from: `:env` when `SSRF_CONNECT_ALLOWLIST`

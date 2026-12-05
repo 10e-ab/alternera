@@ -43,10 +43,12 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestActions do
   @doc """
   The extras the panel needs, read with the tests (`FlowTests.reload/2`):
   the schedule, the pending updates of `tests` (per test id) and whether
-  `user` may write tests.
+  `user` may write tests. `memberships`: the mount's, as in
+  `FlowTests.reload/3`.
   """
-  @spec extras(String.t(), [PipelineTest.t()], map(), term(), String.t()) :: map()
-  def extras(pipeline_id, tests, before, user, tenant_id) do
+  @spec extras(String.t(), [PipelineTest.t()], map(), term(), String.t(), [struct()] | nil) ::
+          map()
+  def extras(pipeline_id, tests, before, user, tenant_id, memberships \\ nil) do
     Map.merge(
       %{
         notice: nil,
@@ -59,7 +61,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestActions do
       Map.take(before, [:history, :saving?, :checking, :jobs, :notice])
     )
     |> Map.merge(%{
-      can_write?: TestWriteAccess.check(user, tenant_id) == :granted,
+      can_write?: TestWriteAccess.check(user, tenant_id, memberships) == :granted,
       schedule: TestSchedule.for_pipeline(pipeline_id, tenant_id, user),
       updates: PipelineTests.update_counts(Enum.map(tests, &to_string(&1.id)), tenant_id),
       # Licensed, and the tenant's pipeline test checks are on.

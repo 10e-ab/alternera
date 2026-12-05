@@ -69,7 +69,12 @@ registered by the conversation id and started by
 retrying a few times when the registry still names a server that just
 stopped. The opener's `$callers` and settings-cache entries go with it, so
 under the test sandbox the server reaches the opener's database
-connection and its licensing and availability overrides.
+connection and its licensing and availability overrides; a turn
+(`Assistant.Turn`, `Assistant.Turn.Api`) takes the server's `$callers` in
+turn (`ScopedEnv.adopt_callers/1`, a no-op outside the test build), and
+so do the API turn's worker and the settings it reads through
+`ScopedEnv.get/2` (the MCP url, the assistant folder, the API keys from
+the environment, the size limits).
 
 A server is `:temporary`. Nothing it holds outlives it but what is in the
 database: the current turn dies with it, and the key's plaintext, which
@@ -814,13 +819,22 @@ kind ran. A worker process runs the loop:
   (`AshAi.exposed_tools/1` over the application's domains, then
   `AshAi.Tools.description/1` and `parameter_schema/2` with `strict:
   false`), for the viewing user with a stand-in for the conversation key
-  they would get (its role from `ConversationKey.role/2`, which the
-  policies' `Checks.ApiKeyRole` reads), narrowed by `ToolScope.narrow/3`
+  they would get (its role from `ConversationKey.role_and_memberships/2`,
+  which the policies' `Checks.ApiKeyRole` reads), carrying the user's
+  enabled memberships from that one read as its `:memberships` metadata so
+  that every tool's policies answer from them
+  (`Checks.ActorRoles.memberships/1`) instead of reading the membership row
+  twice per tool, narrowed by `ToolScope.narrow/3`
   and the endpoint's feature gates (the caller passes
   `McpNormalizeInput.available_tools/1`, a web module), flattened by
   `Turn.Api.flatten_tools/1` and offered by `ToolProfile.offer/3`. It
   lives in `Mcp` because it reads the guide there and `Mcp` depends on
-  `Assistant`, not the other way. `ContextBudgetTest` asserts that its
+  `Assistant`, not the other way. The guide's topics are cut from one
+  `PipelineGuide.format/0` (`PipelineGuide.shipped_topics/1`) rather than
+  one per `get_pipeline_guide` answer, and a topic's text in the tenant is
+  its part's text (`ContextOverrides.text/3`) followed by its note block,
+  the answer `PipelineGuide.guide/3` gives; the core and the recipes topic
+  are asked of `guide/3` itself. `ContextBudgetTest` asserts that its
   sizes equal those of the first request a conversation sends. Every
   part is measured as the tenant reads it, and a part the tenant may edit
   carries its key, the shipped text and its status; the tools are listed

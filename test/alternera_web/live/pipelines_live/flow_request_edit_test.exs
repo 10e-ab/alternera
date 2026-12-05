@@ -4,12 +4,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowRequestEditTest do
   (`FlowRequestForm`), on the page and in the Workbench tab: the dry run
   takes it, the Inputs button and the Request end say so, Back to recorded
   undoes it, and a masked value's raw form never reaches the viewer.
-
-  async: false — the LiveView process reads the application-wide settings
-  cache, which holds the tenant's masking.
   """
 
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
   import Alternera.ListFixtures, only: [create_http_exchange: 2]

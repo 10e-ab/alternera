@@ -1,5 +1,11 @@
 defmodule Alternera.Proxy.Streaming.H1ConnectionPoolTest do
+  # async: false — the pools live in the node-wide `H1PoolRegistry`, and
+  # async tests retire every pool on the node (`PoolManager.retire_all_pools/1`,
+  # on an upstream CA change), which would swap a pool under a test that
+  # holds it or asks for it twice.
   use ExUnit.Case, async: false
+
+  import Alternera.TestHelpers, only: [assert_eventually: 1]
 
   alias Alternera.Proxy.PoolManager
   alias Alternera.Proxy.Streaming.{H1Connection, H1ConnectionPool, H1PoolRegistry}
@@ -127,8 +133,9 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPoolTest do
 
       assert_receive {:DOWN, ^ref, :process, ^pid1, _}, 1_000
 
-      # Give the registry a moment to flush the entry.
-      :timer.sleep(50)
+      # The registry drops the entry when it takes in the pool's exit.
+      key = {nil, "127.0.0.1", port, :http, false, nil, PoolManager.generation(nil)}
+      assert_eventually(fn -> assert [] = Registry.lookup(H1PoolRegistry, key) end)
 
       {:ok, pid2} =
         H1ConnectionPool.acquire(nil, "127.0.0.1", port, :http, size: 1, max_overflow: 0)
@@ -216,7 +223,7 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPoolTest do
       holders = for _ <- 1..2, do: hold_worker(pool)
 
       assert {:error, :pool_full} =
-               H1ConnectionPool.transaction(pool, fn conn -> {:ok, :ok, conn} end, 100)
+               H1ConnectionPool.transaction(pool, fn conn -> {:ok, :ok, conn} end, 20)
 
       Enum.each(holders, &release_worker/1)
     end
@@ -261,12 +268,14 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPoolTest do
           )
         end)
 
-      Process.sleep(200)
+      # In the pool's queue from here on, so it waits at least the sleep.
+      await_queued(pool, 1)
+      Process.sleep(50)
       release_worker(holder)
 
       assert {:ok, :ran} = Task.await(waiter, 5_000)
       assert_receive {:checkout, %{duration: waited}, ^meta}
-      assert waited >= 200_000
+      assert waited >= 50_000
     end
 
     test "a checkout that times out counts as checkout_full, not as a wait" do
@@ -277,12 +286,14 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPoolTest do
       holder = hold_worker(pool)
 
       assert {:error, :pool_full} =
-               H1ConnectionPool.transaction(pool, fn conn -> {:ok, :ok, conn} end, 100,
+               H1ConnectionPool.transaction(pool, fn conn -> {:ok, :ok, conn} end, 20,
                  checkout_meta: meta
                )
 
-      assert_receive {:checkout_full, ^meta}
-      refute_receive {:checkout, _, _}, 50
+      # Both events are emitted in the calling process, before
+      # `transaction/4` returns: one that came would be here already.
+      assert_received {:checkout_full, ^meta}
+      refute_received {:checkout, _, _}
       release_worker(holder)
     end
 
@@ -306,8 +317,9 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPoolTest do
                  checkout_meta: meta
                )
 
-      assert_receive {:checkout, _, ^meta}
-      refute_receive {:checkout, _, _}, 50
+      # Emitted in this process, before `transaction/4` returns.
+      assert_received {:checkout, _, ^meta}
+      refute_received {:checkout, _, _}
     end
 
     test "a checkout a deadline shortened ends there and is no checkout_full" do
@@ -321,11 +333,12 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPoolTest do
       assert {:error, :pool_full} =
                H1ConnectionPool.transaction(pool, fn conn -> {:ok, :ok, conn} end, 5_000,
                  checkout_meta: meta,
-                 deadline: started + 100
+                 deadline: started + 20
                )
 
       assert System.monotonic_time(:millisecond) - started < 1_000
-      refute_receive {:checkout_full, _}, 50
+      # Emitted in this process, before `transaction/4` returns.
+      refute_received {:checkout_full, _}
       release_worker(holder)
     end
 
@@ -360,16 +373,19 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPoolTest do
                      end)
 
                    send(parent, {:queued, queued})
-                   Process.sleep(800)
+                   # The queued holder is in the pool's queue before this
+                   # run gives its worker back.
+                   await_queued(pool, 1)
+                   Process.sleep(max(started + 400 - System.monotonic_time(:millisecond), 0))
                    {:retry, :stale}
                  end,
                  5_000,
-                 deadline: started + 1_000
+                 deadline: started + 500
                )
 
-      # A retry that waited the first checkout's 1 s again would end after
-      # 1.8 s; what is left of the deadline is ~200 ms.
-      assert System.monotonic_time(:millisecond) - started < 1_500
+      # A retry that waited the first checkout's 0.5 s again would end after
+      # 0.9 s; what is left of the deadline is ~100 ms.
+      assert System.monotonic_time(:millisecond) - started < 800
       assert_received :queued_holds
       assert_received {:queued, queued}
       send(queued, :release)
@@ -381,14 +397,15 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPoolTest do
       {:ok, pool} = H1ConnectionPool.acquire(nil, "127.0.0.1", port, :http, size: 1)
 
       assert {:ok, :ran} = H1ConnectionPool.transaction(pool, fn conn -> {:ok, :ran, conn} end)
-      refute_receive {:checkout, _, _}, 50
+      # Emitted in this process, before `transaction/4` returns.
+      refute_received {:checkout, _, _}
 
       holder = hold_worker(pool)
 
       assert {:error, :pool_full} =
-               H1ConnectionPool.transaction(pool, fn conn -> {:ok, :ok, conn} end, 100)
+               H1ConnectionPool.transaction(pool, fn conn -> {:ok, :ok, conn} end, 20)
 
-      refute_receive {:checkout_full, _}, 50
+      refute_received {:checkout_full, _}
       release_worker(holder)
     end
   end
@@ -419,6 +436,11 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPoolTest do
 
     assert_receive {:held, _}, 1_000
     task
+  end
+
+  # Waits until `n` checkouts wait in `pool`'s (NimblePool's) queue.
+  defp await_queued(pool, n) do
+    assert_eventually(fn -> assert :queue.len(:sys.get_state(pool).queue) == n end)
   end
 
   defp release_worker(task) do
@@ -462,7 +484,7 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPoolTest do
       assert_receive :held, 1_000
 
       assert {:error, :pool_full} =
-               H1ConnectionPool.transaction(pool, fn conn -> {:ok, :ok, conn} end, 100)
+               H1ConnectionPool.transaction(pool, fn conn -> {:ok, :ok, conn} end, 20)
 
       send(holder.pid, :release)
       Task.await(holder, 5_000)
@@ -540,8 +562,8 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPoolTest do
           H1ConnectionPool.transaction(pool, fn conn -> {:ok, :queued_ran, conn} end, 5_000)
         end)
 
-      # Let the waiter reach the pool's queue, then tear the pool down under it.
-      Process.sleep(50)
+      # Once the waiter is in the pool's queue, tear the pool down under it.
+      await_queued(pool, 1)
       Process.exit(pool, :kill)
 
       assert {:error, :noproc} = Task.await(waiter, 5_000)
@@ -814,8 +836,8 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPoolTest do
       Process.exit(pid, :kill)
       assert_receive {:DOWN, ^ref, :process, ^pid, _}, 1_000
 
-      :timer.sleep(50)
-      assert [] = Registry.lookup(H1PoolRegistry, key)
+      # The registry drops the entry when it takes in the pool's exit.
+      assert_eventually(fn -> assert [] = Registry.lookup(H1PoolRegistry, key) end)
     end
   end
 end

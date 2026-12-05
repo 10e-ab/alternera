@@ -12,12 +12,12 @@ defmodule AlterneraWeb.PipelinesLive.NewFromExchangeTest do
   this pins that the editor shows it and saves it.
   """
 
-  # async: false — the module-level Logger overrides below are process-global.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
   import ExUnit.CaptureLog
+  import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
 
   alias Alternera.ListFixtures
   alias Alternera.MaskingFixtures
@@ -30,8 +30,7 @@ defmodule AlterneraWeb.PipelinesLive.NewFromExchangeTest do
           AlterneraWeb.PipelinesLive.Flow,
           AlterneraWeb.Live.Shared.PipelineEditorHost
         ] do
-      Logger.put_module_level(module, :warning)
-      on_exit(fn -> Logger.delete_module_level(module) end)
+      raise_module_level(module, :warning)
     end
 
     tenant = create_tenant(%{name: "T#{System.unique_integer([:positive])}"})
@@ -72,7 +71,7 @@ defmodule AlterneraWeb.PipelinesLive.NewFromExchangeTest do
         })
 
       {:ok, view, _html} = live(ctx.conn, new_path(rewritten.id))
-      render_async(view, 5_000)
+      render_async(view, 10_000)
 
       assert has_element?(view, "#pipeline_name[value='POST seed.example.test/orders/7']")
       assert has_element?(view, "#pipeline_host_pattern[value='seed.example.test']")
@@ -81,7 +80,7 @@ defmodule AlterneraWeb.PipelinesLive.NewFromExchangeTest do
 
     test "gets the editor seeded from the exchange", ctx do
       {:ok, view, _html} = live(ctx.conn, new_path(ctx.exchange.id))
-      render_async(view, 5_000)
+      render_async(view, 10_000)
 
       assert has_element?(view, "#pipeline-editor-form")
       assert has_element?(view, "#pipeline_name[value='POST seed.example.test/orders/7']")
@@ -115,7 +114,7 @@ defmodule AlterneraWeb.PipelinesLive.NewFromExchangeTest do
 
     test "creates the seeded pipeline on save and moves to its flow", ctx do
       {:ok, view, _html} = live(ctx.conn, new_path(ctx.exchange.id))
-      render_async(view, 5_000)
+      render_async(view, 10_000)
 
       view |> form("#pipeline-editor-form") |> render_submit()
 
@@ -139,10 +138,12 @@ defmodule AlterneraWeb.PipelinesLive.NewFromExchangeTest do
     end
 
     test "gets a notice and a blank form for an exchange that does not exist", ctx do
+      missing = Ecto.UUID.generate()
+
       log =
         capture_log(fn ->
-          {:ok, view, _html} = live(ctx.conn, new_path(Ecto.UUID.generate()))
-          render_async(view, 5_000)
+          {:ok, view, _html} = live(ctx.conn, new_path(missing))
+          render_async(view, 10_000)
 
           assert has_element?(view, "#pipeline-flow-seed-notice", "Request not found.")
           assert has_element?(view, "#pipeline-editor-form")
@@ -152,7 +153,7 @@ defmodule AlterneraWeb.PipelinesLive.NewFromExchangeTest do
           refute has_element?(view, "#pipeline-step-implementation-0")
         end)
 
-      assert log =~ "[PipelineEditorHost] Failed to load exchange"
+      assert log =~ "[PipelineEditorHost] Failed to load exchange #{missing}"
       assert pipelines(ctx.tenant) == []
     end
   end
@@ -168,7 +169,7 @@ defmodule AlterneraWeb.PipelinesLive.NewFromExchangeTest do
 
         assert {:error, {:live_redirect, %{to: "/pipelines", flash: flash}}} = result
         assert flash["error"] == "You may not create pipelines in this tenant."
-        assert log =~ "may not create pipelines"
+        assert log =~ "may not create pipelines in #{ctx.tenant.id}"
         assert pipelines(ctx.tenant) == []
       end
     end

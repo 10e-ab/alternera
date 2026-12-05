@@ -5,11 +5,13 @@ defmodule Alternera.Editing.SessionInstancesTest do
   of the draft row while they are there.
   """
 
-  # async: false — sessions are registered in the application-wide
-  # registry and started under its supervisor.
-  use Alternera.DataCase, async: false
+  # Each test's editing sessions are keyed by its own tenant and stopped
+  # when it exits, so the application's registry and supervisor are
+  # shared without one test seeing another's.
+  use Alternera.DataCase, async: true
 
   import Alternera.EditingSessionHelpers
+  import Alternera.TestHelpers
 
   require Ash.Query
 
@@ -63,8 +65,7 @@ defmodule Alternera.Editing.SessionInstancesTest do
     assert row.instance_id == InstanceIdentity.id()
 
     Session.focus(ctx.session, a, "tag")
-    Process.sleep(150)
-    assert [%Client{focus: "tag"}] = rows(ctx)
+    assert_eventually(fn -> assert [%Client{focus: "tag"}] = rows(ctx) end)
 
     :ok = Session.leave(ctx.session, a)
     assert rows(ctx) == []
@@ -73,8 +74,7 @@ defmodule Alternera.Editing.SessionInstancesTest do
   test "a beat deletes the tenant's rows not seen for 90 seconds", ctx do
     {_pid, _a, _snap} = join_as(ctx.session, ctx.ada, :a)
     remote_row(ctx, %{client_id: "lv:gone", last_seen: DateTime.add(DateTime.utc_now(), -91)})
-    Process.sleep(150)
-    refute Enum.any?(rows(ctx), &(&1.client_id == "lv:gone"))
+    assert_eventually(fn -> refute Enum.any?(rows(ctx), &(&1.client_id == "lv:gone")) end)
   end
 
   test "a client of another instance shows as remote, until its row ages out", ctx do

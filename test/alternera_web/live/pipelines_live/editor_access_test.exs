@@ -6,11 +6,12 @@ defmodule AlterneraWeb.PipelinesLive.EditorAccessTest do
   release control on, a block saved but not live says what callers meet. A
   save that does not touch the block keeps it, and the pipelines list marks a
   pipeline that has one.
-
-  async: false — an editing session runs, registered by its pipeline's key.
   """
 
-  use AlterneraWeb.ConnCase, async: false
+  # Each test's editing sessions are keyed by its own tenant and stopped
+  # when it exits, so the application's registry and supervisor are
+  # shared without one test seeing another's.
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 

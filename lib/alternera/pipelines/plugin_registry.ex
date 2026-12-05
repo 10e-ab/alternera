@@ -20,7 +20,8 @@ defmodule Alternera.Pipelines.PluginRegistry do
   `config/dev.exs` sets it for every dev server; no other config file
   does, so in prod the plugin is not installed. `all/0`
   and `fetch/1` read the key on every call (one
-  `Application.get_env/3`, an ETS lookup), so flipping it needs no
+  `Application.get_env/3`, an ETS lookup, through `Alternera.ScopedEnv` so
+  a test can flip it for its own processes), so flipping it needs no
   recompile.
 
   With the key off, an experimental plugin is exactly an unknown plugin: it
@@ -158,9 +159,19 @@ defmodule Alternera.Pipelines.PluginRegistry do
   @doc "The plugin with this id, or `:error` when none is installed."
   @spec fetch(String.t()) :: {:ok, module()} | :error
   def fetch(id) when is_binary(id) do
-    case Enum.find(all(), &(&1.__plugin__().id == id)) do
-      nil -> :error
-      plugin -> {:ok, plugin}
+    # By an index of the shipped and experimental ids rather than a walk of
+    # `all/0`: a pipeline's preparation, the editor and the step analyses
+    # fetch a plugin per step, and the walk read `:experimental_plugins`
+    # (a test override walk) and every plugin's `__plugin__/0` each time.
+    case Map.fetch(built_in_ids(), id) do
+      {:ok, {plugin, :shipped}} ->
+        {:ok, plugin}
+
+      {:ok, {plugin, :experimental}} ->
+        if experimental_enabled?(), do: {:ok, plugin}, else: fetch_configured(id)
+
+      :error ->
+        fetch_configured(id)
     end
   end
 
@@ -336,6 +347,36 @@ defmodule Alternera.Pipelines.PluginRegistry do
 
   defp configured, do: Application.get_env(:alternera, :plugins, [])
 
+  defp fetch_configured(id) do
+    case Enum.find(configured(), &(&1.__plugin__().id == id)) do
+      nil -> :error
+      plugin -> {:ok, plugin}
+    end
+  end
+
+  # Keyed by this module's checksum, so a recompile in a running dev server
+  # builds a new index (hashing the module lists at compile time would make
+  # every plugin a compile dependency); a shipped id wins over an
+  # experimental one, as in `all/0`'s order.
+  defp built_in_ids do
+    key = {__MODULE__, :built_in_ids, __MODULE__.module_info(:md5)}
+
+    case :persistent_term.get(key, nil) do
+      nil ->
+        ids =
+          Map.merge(
+            Map.new(@experimental, &{&1.__plugin__().id, {&1, :experimental}}),
+            Map.new(@shipped, &{&1.__plugin__().id, {&1, :shipped}})
+          )
+
+        :persistent_term.put(key, ids)
+        ids
+
+      ids ->
+        ids
+    end
+  end
+
   defp experimental_enabled?,
-    do: Application.get_env(:alternera, :experimental_plugins, false) == true
+    do: Alternera.ScopedEnv.get(:experimental_plugins, false) == true
 end

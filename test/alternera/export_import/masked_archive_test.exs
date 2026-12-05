@@ -7,8 +7,7 @@ defmodule Alternera.ExportImport.MaskedArchiveTest do
   (`scope: :unmasked`, the default) is unaffected.
   """
 
-  # async: false — writes the tenant's settings into SettingsCache, which is global state.
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
 
   import Alternera.TestHelpers
 

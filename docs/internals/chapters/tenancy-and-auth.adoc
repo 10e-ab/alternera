@@ -860,7 +860,7 @@ memberships, which cannot filter the row. A create policy cannot match
 through the record, which does not exist yet, so `Pipeline`, `Test`
 and `UserTenantMembership` read the membership with
 `Checks.ActorTenantMembership`, and that check tests `disabled` too (the
-read is `EffectiveRole.membership?/3`, asked through `Checks.ActorRoles`).
+read is `EffectiveRole.membership?/4`, asked through `Checks.ActorRoles`).
 Creating a membership needs an enabled `tenant_admin` membership in that
 tenant.
 
@@ -987,7 +987,9 @@ as an optional last argument and answer from it instead of reading the
 membership row; the list carries `user_id` and `view_unmasked` for them, and
 a row of another user or a disabled one answers "no membership". The
 search, monitor, tests, pipelines and tenant pages pass it from
-`mount/3` (the import page from its first `handle_params/3`, which asks
+`mount/3`, the pipeline flow page through `FlowState.build/3`'s
+`memberships:` to its write checks, `FlowTests.reload/3` and the
+Preview's `FlowRequest.base/4` (the import page from its first `handle_params/3`, which asks
 about the tenant the mount has just resolved), and pass the
 answers on to `ReplayModal` (`tenant_admin`, their `:can_create_pipeline`)
 and `TestsListTab` (`tenant_admin` and `masking_permitted`) rather than
@@ -998,6 +1000,15 @@ admitted come from the same row. The rule for the snapshot is the one
 above: event handlers and `handle_params` tenant switches pass nothing
 and read again, and between mounts `:access_changed` reloads the page
 whenever a membership changes.
+
+An actor can carry such a list as well, as its `:memberships` metadata
+(`Checks.ActorRoles.memberships/1`): `EffectiveRole.fetch/3` and
+`fetch_standing/3` given no list of their own, and `membership?/4` asked by
+`Checks.ActorTenantMembership`, answer from it. Only a caller that asks
+many policies about one actor at once puts it there:
+`Mcp.ContextReport` asks every MCP tool's policies for the stand-in key of
+the Context page, whose policies would otherwise read the membership row
+twice per tool. The signed-in user and an API key's actor never carry it.
 
 The footer submits a form: `POST /switch-tenant/:tenant_id` is the only
 route to that controller, because promoting a tenant writes

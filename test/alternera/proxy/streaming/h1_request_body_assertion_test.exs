@@ -6,7 +6,10 @@ defmodule Alternera.Proxy.Streaming.H1RequestBodyAssertionTest do
   # `body_matching_enabled` defaults to `false` and nothing here turns it on,
   # so the test fails if the assertion is silently relying on tenant-wide
   # body matching.
-  use Alternera.DataCase, async: false
+  #
+  # The forwarder runs in a `Task.async` of the test, so it reads the test's
+  # own settings cache and reaches its sandbox.
+  use Alternera.DataCase, async: true
 
   @moduletag :use_traffic_repo
 
@@ -184,6 +187,8 @@ defmodule Alternera.Proxy.Streaming.H1RequestBodyAssertionTest do
         tenant
         |> Ash.Changeset.for_update(:update_pool_settings, %{read_timeout_ms: 1000})
         |> Ash.update(authorize?: false)
+
+      Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
       _mock = create_mock_with_request_assertion(tenant, "not_empty")
 

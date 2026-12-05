@@ -5,10 +5,10 @@ defmodule Alternera.Review.SessionTest do
   instances' rows and the `:collaborative_editing` gate.
   """
 
-  # async: false — review sessions are registered in the application-wide
-  # registry and started under its supervisor, hear the tenant's tests
-  # topic, and the licence override is global.
-  use Alternera.DataCase, async: false
+  # Each test's review and editing sessions are keyed by its own tenant and
+  # stopped when it exits, and the licence override follows `$callers`, so
+  # the application's registry and supervisor are shared safely.
+  use Alternera.DataCase, async: true
 
   import ExUnit.CaptureLog
   import Alternera.TestHelpers
@@ -87,8 +87,7 @@ defmodule Alternera.Review.SessionTest do
   end
 
   defp warnings(fun) do
-    Logger.put_module_level(Session, :warning)
-    on_exit(fn -> Logger.delete_module_level(Session) end)
+    Alternera.LogLevelHelpers.raise_module_level(Session, :warning)
     capture_log([level: :warning], fun)
   end
 

@@ -10,7 +10,8 @@ defmodule Alternera.Pipelines.OutboundCall do
   running exchange are `context_fields/1`.
 
   The forward call module is `config :alternera, :forward_call`, which
-  tests point at a stub.
+  tests point at a stub, for their own process tree only through
+  `Alternera.ScopedEnv.put_test_override/2`.
   """
 
   require Logger
@@ -232,7 +233,7 @@ defmodule Alternera.Pipelines.OutboundCall do
 
   @doc "The forward call module: `ForwardCall`, or the stub a test configured."
   @spec forward_call() :: module()
-  def forward_call, do: Application.get_env(:alternera, :forward_call, ForwardCall)
+  def forward_call, do: Alternera.ScopedEnv.get(:forward_call, ForwardCall)
 
   defp as(call, opts, context) do
     case {Keyword.get(opts, :as), Keyword.get(opts, :upstream)} do

@@ -39,7 +39,17 @@ defmodule AlterneraWeb.TenantShow.ContextMigrationGuidesSectionTest do
     {:ok, conn: log_in_user(conn, owner), owner: owner, tenant: tenant}
   end
 
+  # The page on its default tab, then patched to Context: the section is
+  # built (`ContextReport.build/3`, about 15 ms) and drawn once, in the
+  # connected view, where a mount at the Context URL builds it for the
+  # disconnected render too. `open_by_url/2` is that mount, kept for one test.
   defp open(conn, tenant) do
+    {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}")
+    render_patch(view, "/tenants/#{tenant.id}?tenants_tab=assistant_context")
+    view
+  end
+
+  defp open_by_url(conn, tenant) do
     {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=assistant_context")
     view
   end
@@ -57,7 +67,7 @@ defmodule AlterneraWeb.TenantShow.ContextMigrationGuidesSectionTest do
   end
 
   test "lists the shipped guides with their source and a help link", %{conn: conn, tenant: tenant} do
-    view = open(conn, tenant)
+    view = open_by_url(conn, tenant)
 
     assert has_element?(view, "#context-migration-guides a[href*='migration-guides']")
     assert has_element?(view, "#context-guide-source-migrate-from_another_api_gateway", "Shipped")

@@ -19,6 +19,8 @@ defmodule Alternera.FakeAgent do
   and so do the fixtures.
   """
 
+  alias Alternera.FakeAgent.Server
+
   @dir Path.expand("fake_agent", __DIR__)
 
   @doc "Absolute path of the fake agent script."
@@ -41,7 +43,11 @@ defmodule Alternera.FakeAgent do
   `:delay_ms` (pause between stream events), `:sleep_before_result`
   (seconds), `:argv_log` (file the script appends its argv and stdin to),
   `:document_id` (what `${DOCUMENT_ID}` in a fixture becomes),
-  `:int_no_result` (true: SIGINT exits 130 with no result line).
+  `:int_no_result` (true: SIGINT exits 130 with no result line),
+  `:hold` (a path from `hold/0`: every result line waits until
+  `release/1` writes it), `:replay` (`:server`, the default: the replay
+  runs in this VM, `Alternera.FakeAgent.Server`; `:escript`: in a BEAM of
+  its own, as outside the tests).
   """
   @spec fixture_env(String.t(), keyword()) :: [{charlist(), charlist()}]
   def fixture_env(name, opts \\ []) do
@@ -53,24 +59,52 @@ defmodule Alternera.FakeAgent do
       {"FAKE_AGENT_SLEEP_AT_END", opts[:sleep_at_end] && to_string(opts[:sleep_at_end])},
       {"FAKE_AGENT_ARGV_LOG", opts[:argv_log]},
       {"FAKE_AGENT_DOCUMENT_ID", opts[:document_id]},
-      {"FAKE_AGENT_INT_NO_RESULT", opts[:int_no_result] && "1"}
+      {"FAKE_AGENT_INT_NO_RESULT", opts[:int_no_result] && "1"},
+      {"FAKE_AGENT_HOLD_FILE", opts[:hold]},
+      {"FAKE_AGENT_REPLAY_PORT",
+       Keyword.get(opts, :replay, :server) == :server &&
+         to_string(Server.port())}
     ]
-    |> Enum.reject(fn {_key, value} -> is_nil(value) end)
+    |> Enum.reject(fn {_key, value} -> value in [nil, false] end)
     |> Enum.map(fn {key, value} -> {String.to_charlist(key), String.to_charlist(value)} end)
   end
 
   @doc """
-  Stops every conversation server and waits for the turn each was running
-  to exit. Call it before removing the assistant folder a test set: a turn
-  is not linked to its server and may open its agent's port after the
-  server is gone, and a `cd` into a removed folder takes the VM down.
+  A fresh path for `fixture_env/2`'s `:hold`, removed when the test ends.
+  A turn holds before its result line until `release/1`: the test waits
+  on what it needs to see mid-turn, not on a fixed sleep. Call it from the
+  test process.
   """
-  @spec stop_conversations() :: :ok
-  def stop_conversations do
+  @spec hold() :: String.t()
+  def hold do
+    path =
+      Path.join(System.tmp_dir!(), "fake_agent_hold_#{System.unique_integer([:positive])}")
+
+    ExUnit.Callbacks.on_exit(fn -> File.rm(path) end)
+    path
+  end
+
+  @doc "Lets every turn held on `path` (and every later one) write its result."
+  @spec release(String.t()) :: :ok
+  def release(path), do: File.write!(path, "")
+
+  @doc """
+  Stops the conversation servers `owner` started, directly or through a
+  process that lists it in `$callers` (a LiveView, a task), and waits for
+  the turn each was running to exit. Call it
+  before removing the assistant folder a test set: a turn is not linked to
+  its server and may open its agent's port after the server is gone, and a
+  `cd` into a removed folder takes the VM down. An async test passes its
+  own pid (captured in the test: `on_exit` runs in another process), so it
+  leaves the servers of the tests beside it alone.
+  """
+  @spec stop_conversations(pid()) :: :ok
+  def stop_conversations(owner) when is_pid(owner) do
     supervisor = Alternera.Assistant.ConversationSupervisor
 
     for {_id, server, _type, _modules} <- DynamicSupervisor.which_children(supervisor),
-        is_pid(server) do
+        is_pid(server),
+        owner in Alternera.ScopedEnv.callers_of(server) do
       turn =
         try do
           case :sys.get_state(server) do

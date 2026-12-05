@@ -19,11 +19,16 @@ defmodule Alternera.Pipelines.Preparations.MaskExecutionUrls do
   def prepare(query, _opts, %{actor: %User{} = actor} = context) do
     tenant_id = context.tenant || query.tenant
 
-    Ash.Query.after_action(query, fn _query, records ->
-      case MaskingAccess.scope(actor, tenant_id) do
-        :unmasked -> {:ok, records}
-        scope -> {:ok, Enum.map(records, &mask(&1, scope))}
-      end
+    Ash.Query.after_action(query, fn
+      # Nothing to mask: the reader's standing is not read for it.
+      _query, [] ->
+        {:ok, []}
+
+      _query, records ->
+        case MaskingAccess.scope(actor, tenant_id) do
+          :unmasked -> {:ok, records}
+          scope -> {:ok, Enum.map(records, &mask(&1, scope))}
+        end
     end)
   end
 

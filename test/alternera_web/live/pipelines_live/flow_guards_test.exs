@@ -5,11 +5,12 @@ defmodule AlterneraWeb.PipelinesLive.FlowGuardsTest do
   beside Cache; their settings edited in the details
   (`FlowContainerPanel`, each a `set_guard` on the draft); and kept
   through the Text layout's YAML.
-
-  async: false — an editing session runs, registered by its pipeline's key.
   """
 
-  use AlterneraWeb.ConnCase, async: false
+  # Each test's editing sessions are keyed by its own tenant and stopped
+  # when it exits, so the application's registry and supervisor are
+  # shared without one test seeing another's.
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 

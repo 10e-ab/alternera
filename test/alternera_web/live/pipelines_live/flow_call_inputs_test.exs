@@ -4,12 +4,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowCallInputsTest do
   (`FlowCallInputs`): selected or not, whatever Inline diff says, masked for
   the viewer, a called pipeline's under the paths its frame is drawn at, and
   only in Configuration and Executions.
-
-  async: false — the LiveView process reads the application-wide settings
-  cache, which holds the tenant's masking.
   """
 
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
   import Alternera.ListFixtures, only: [create_http_exchange: 2]

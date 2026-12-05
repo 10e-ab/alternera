@@ -3,18 +3,23 @@ defmodule AlterneraWeb.TestsLive.EditorTextTest do
   The test editor's layouts (`TestsLive.Editor.TextMode`): Parallel, the
   form's columns, and Text, the test as YAML. A text that reads goes into
   the draft as a field's change does; one that does not changes nothing and
-  says where; a change from elsewhere replaces the text.
+  says where; a change from elsewhere replaces the text. History: the
+  versions, compared and restored, and a masked value that stays masked in
+  an old version.
   """
 
-  # async: false — editing sessions run under the application's supervisor
-  # and registry, and hear test writes on the tenant's PubSub topic.
-  use AlterneraWeb.ConnCase, async: false
+  # Each test's session is keyed by its own tenant and test, and the
+  # PubSub topic it hears test writes on is the tenant's, so the
+  # application's supervisor and registry are shared without one test
+  # seeing another's.
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
   alias Alternera.Editing.Draft
   alias Alternera.Editing.Sessions
   alias Alternera.MaskingFixtures
+  alias Alternera.SettingsCache
   alias Alternera.SystemActor
   alias Alternera.Testing.Test
   alias Alternera.Testing.TestExecution
@@ -457,19 +462,21 @@ defmodule AlterneraWeb.TestsLive.EditorTextTest do
 
       assert stored(ctx).status_code == 202
     end
+  end
 
-    test "a masked value stays masked in an old version", %{view: _view} = ctx do
-      ctx.mock
-      |> Ash.Changeset.for_update(:update, %{
-        request_headers: %{"authorization" => "Bearer secret"}
-      })
-      |> Ash.update!(actor: ctx.ada, tenant: ctx.tenant.id)
+  test "History: a masked value stays masked in an old version", ctx do
+    # The tenant's mask lists, in this test's own settings cache instance,
+    # which the page reads through `$callers`.
+    :ok = SettingsCache.update_tenant_settings_sync(ctx.tenant.id, ctx.tenant)
 
-      viewer = MaskingFixtures.member(ctx.tenant, "log_viewer", %{name: "Lee"})
-      {:ok, view, _html} = live(log_in_user(build_conn(), viewer), "/tests/#{ctx.mock.id}/edit")
+    ctx.mock
+    |> Ash.Changeset.for_update(:update, %{request_headers: %{"authorization" => "Bearer secret"}})
+    |> Ash.update!(actor: ctx.ada, tenant: ctx.tenant.id)
 
-      view |> element("#test-tab-history") |> render_click()
-      refute render(view) =~ "Bearer secret"
-    end
+    viewer = MaskingFixtures.member(ctx.tenant, "log_viewer", %{name: "Lee"})
+    {:ok, view, _html} = live(log_in_user(build_conn(), viewer), "/tests/#{ctx.mock.id}/edit")
+
+    view |> element("#test-tab-history") |> render_click()
+    refute render(view) =~ "Bearer secret"
   end
 end

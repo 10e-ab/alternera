@@ -9,11 +9,14 @@ defmodule Alternera.Pipelines.RunnerFailureTest do
   other steps still run. A step may answer the exchange with
   `{:respond, answer, extras}`, which ends the walk.
   """
-  # async: false — the log lines are part of the contract, and the Runner's
-  # module log level is global: an async test resetting it on exit would
-  # race these captures.
-  use ExUnit.Case, async: false
+  # Async: the log lines are part of the contract, and the Runner's module
+  # level is raised through `LogLevelHelpers`, which keeps it raised until
+  # the last async test holding it exits. The tests that set the level to
+  # debug and assert on what it lets through are serial, in
+  # `runner_failure_log_level_test.exs`.
+  use ExUnit.Case, async: true
 
+  import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
   import ExUnit.CaptureLog
 
   alias Alternera.Pipelines.Runner
@@ -219,7 +222,12 @@ defmodule Alternera.Pipelines.RunnerFailureTest do
     :telemetry.attach(
       handler,
       [:alternera, :pipelines, :step, :error],
-      fn _event, _measurements, metadata, _ -> send(test_pid, {:step_error, metadata}) end,
+      fn _event, _measurements, metadata, _ ->
+        # The handler is global and the tests async: keep only the events of
+        # this test's own exchange (its process, or a step process it spawned).
+        if self() == test_pid or test_pid in Process.get(:"$callers", []),
+          do: send(test_pid, {:step_error, metadata})
+      end,
       nil
     )
 
@@ -229,8 +237,8 @@ defmodule Alternera.Pipelines.RunnerFailureTest do
   setup do
     # config/test.exs silences the logger; the failure logs are part of the contract
     # (preparing logs from `Runner.Prepare`, the walk from `Runner`).
-    Logger.put_module_level([Runner, Runner.Prepare], :warning)
-    on_exit(fn -> Logger.delete_module_level([Runner, Runner.Prepare]) end)
+    raise_module_level(Runner, :warning)
+    raise_module_level(Runner.Prepare, :warning)
     attach_step_errors()
     :ok
   end
@@ -345,39 +353,8 @@ defmodule Alternera.Pipelines.RunnerFailureTest do
     end
   end
 
-  # A failure is the pipeline's outcome: its `failure_log_level` says how
-  # loud the log is about it (default debug, off for none). A crash is the
-  # proxy's fault and an error whatever the pipeline says.
-  describe "the level a failure is logged at" do
-    defp failure_log(level, steps, module_level) do
-      Logger.put_module_level([Runner, Runner.Prepare], module_level)
-
-      capture_log([level: :debug], fn ->
-        extra = if level, do: %{failure_log_level: level}, else: %{}
-        Runner.run_request(pipeline(%{on_receive: steps}, extra), @request)
-      end)
-    end
-
-    test "debug by default: out of a log at warning, in one at debug" do
-      refute failure_log(nil, [raw(Failer)], :warning) =~ "failed in request"
-      assert failure_log(nil, [raw(Failer)], :debug) =~ "[debug] Pipeline"
-    end
-
-    test "the pipeline's level" do
-      for level <- ~w(info warning error) do
-        assert failure_log(level, [raw(Failer)], :debug) =~ "[#{level}] Pipeline"
-      end
-    end
-
-    test "off logs nothing, but the failure is still emitted" do
-      refute failure_log("off", [raw(Failer)], :debug) =~ "failed in request"
-      assert_received {:step_error, %{error_type: "quota"}}
-    end
-
-    test "a crash is an error whatever the pipeline says" do
-      assert failure_log("off", [raw(Thrower)], :debug) =~ "[error] Pipeline"
-    end
-  end
+  # The level a failure is logged at (`failure_log_level`) is tested in
+  # `runner_failure_log_level_test.exs`: it sets the Runner's level to debug.
 
   # Spec 054 FR-017: the failure line carries the exchange and its trace as
   # Logger metadata, so it can be matched to a trace (`Proxy.TraceContext`).
@@ -743,9 +720,9 @@ defmodule Alternera.Pipelines.RunnerFailureTest do
     body
   end
 
-  # Here rather than in `step_ids_test.exs`, whose tests are async: the
-  # Runner's module log level is global, and an async sibling deleting it on
-  # exit dropped the lines this test asserts.
+  # Here rather than in `step_ids_test.exs`: this module raises the
+  # Runner's level through `LogLevelHelpers`, which an async sibling's exit
+  # cannot drop.
   describe "failure logs name the step" do
     defmodule IdsRaiser do
       use Alternera.Plugin,

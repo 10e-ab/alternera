@@ -486,17 +486,19 @@ defmodule Alternera.Testing.TestsRuntime do
   end
 
   @impl GenServer
-  def handle_call({:load_module, tenant_id, test_type, version, opts}, _from, state) do
+  def handle_call({:load_module, tenant_id, test_type, version, opts}, {caller, _tag}, state) do
     force = Keyword.get(opts, :force, false)
     module_name = TestsCompiler.module_name_for_tenant(tenant_id, version, test_type)
 
-    case do_load_module(tenant_id, test_type, version, module_name, force, state) do
-      {:ok, new_state} ->
-        {:reply, :ok, new_state}
+    on_behalf_of(caller, fn ->
+      case do_load_module(tenant_id, test_type, version, module_name, force, state) do
+        {:ok, new_state} ->
+          {:reply, :ok, new_state}
 
-      {:error, _reason} = error ->
-        {:reply, error, state}
-    end
+        {:error, _reason} = error ->
+          {:reply, error, state}
+      end
+    end)
   end
 
   @impl GenServer
@@ -560,38 +562,8 @@ defmodule Alternera.Testing.TestsRuntime do
   end
 
   @impl GenServer
-  def handle_call({:ensure_active_module, tenant_id, test_type, version}, _from, state) do
-    tenant_active = Map.get(state.active_modules, tenant_id, %{})
-    expected = TestsCompiler.module_name_for_tenant(tenant_id, version, test_type)
-
-    # Match on the module for THIS version: after switching versions the map
-    # still holds the previous one, which would otherwise keep serving.
-    case Map.get(tenant_active, test_type) do
-      ^expected ->
-        {:reply, expected, state}
-
-      _ ->
-        load_key = {tenant_id, test_type, version}
-
-        if MapSet.member?(state.failed_loads, load_key) do
-          # Already tried and failed for this exact version — don't retry on
-          # every request. Cleared by a successful load or an activation.
-          {:reply, nil, state}
-        else
-          case do_load_module(tenant_id, test_type, version, expected, false, state) do
-            {:ok, new_state} ->
-              {:reply, expected, forget_failed_load(new_state, load_key)}
-
-            {:error, reason} ->
-              Logger.warning(
-                "[TestsRuntime] Could not load active #{test_type} module for tenant " <>
-                  "#{tenant_id} version #{version}: #{inspect(reason)} — using interpreted"
-              )
-
-              {:reply, nil, remember_failed_load(state, load_key)}
-          end
-        end
-    end
+  def handle_call({:ensure_active_module, tenant_id, test_type, version}, {caller, _tag}, state) do
+    on_behalf_of(caller, fn -> ensure_active(tenant_id, test_type, version, state) end)
   end
 
   @impl GenServer
@@ -996,5 +968,55 @@ defmodule Alternera.Testing.TestsRuntime do
     Logger.error(
       "Unexpected error (#{kind}) during compiled #{test_type} test execution for tenant #{tenant_id}: #{inspect(reason)}"
     )
+  end
+
+  defp ensure_active(tenant_id, test_type, version, state) do
+    tenant_active = Map.get(state.active_modules, tenant_id, %{})
+    expected = TestsCompiler.module_name_for_tenant(tenant_id, version, test_type)
+
+    # Match on the module for THIS version: after switching versions the map
+    # still holds the previous one, which would otherwise keep serving.
+    case Map.get(tenant_active, test_type) do
+      ^expected ->
+        {:reply, expected, state}
+
+      _ ->
+        load_key = {tenant_id, test_type, version}
+
+        if MapSet.member?(state.failed_loads, load_key) do
+          # Already tried and failed for this exact version — don't retry on
+          # every request. Cleared by a successful load or an activation.
+          {:reply, nil, state}
+        else
+          case do_load_module(tenant_id, test_type, version, expected, false, state) do
+            {:ok, new_state} ->
+              {:reply, expected, forget_failed_load(new_state, load_key)}
+
+            {:error, reason} ->
+              Logger.warning(
+                "[TestsRuntime] Could not load active #{test_type} module for tenant " <>
+                  "#{tenant_id} version #{version}: #{inspect(reason)} — using interpreted"
+              )
+
+              {:reply, nil, remember_failed_load(state, load_key)}
+          end
+        end
+    end
+  end
+
+  # A load reads the stored bytecode from the database on the caller's
+  # behalf: in the test build this process takes the caller's `$callers`
+  # chain for the length of the call, so the caller's SQL sandbox reaches it,
+  # and puts its own back after. A no-op outside the test build (see
+  # `Alternera.ScopedEnv`).
+  defp on_behalf_of(caller, fun) do
+    own = Process.get(:"$callers")
+    Alternera.ScopedEnv.adopt_callers(Alternera.ScopedEnv.callers_of(caller))
+
+    try do
+      fun.()
+    after
+      if own, do: Process.put(:"$callers", own), else: Process.delete(:"$callers")
+    end
   end
 end

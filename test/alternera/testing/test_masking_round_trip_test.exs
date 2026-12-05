@@ -13,8 +13,7 @@ defmodule Alternera.Testing.TestMaskingRoundTripTest do
   exactly the web test editor's situation for that role.
   """
 
-  # async: false — writes the tenant's settings into SettingsCache, which is global state.
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
 
   import Alternera.TestHelpers
 

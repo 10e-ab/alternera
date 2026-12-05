@@ -37,10 +37,18 @@ defmodule AlterneraWeb.TenantShow.ContextSectionTest do
     {:ok, conn: log_in_user(conn, owner), owner: owner, tenant: tenant}
   end
 
+  # The page on its default tab, then patched to Context: the section is
+  # built (`ContextReport.build/3`, about 15 ms) and drawn once, in the
+  # connected view, where a mount at the Context URL builds it for the
+  # disconnected render too. `open_by_url/2` is that mount, kept for one test.
   defp open(conn, tenant) do
-    {:ok, view, _html} =
-      live(conn, "/tenants/#{tenant.id}?tenants_tab=assistant_context")
+    {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}")
+    render_patch(view, "/tenants/#{tenant.id}?tenants_tab=assistant_context")
+    view
+  end
 
+  defp open_by_url(conn, tenant) do
+    {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=assistant_context")
     view
   end
 
@@ -60,7 +68,7 @@ defmodule AlterneraWeb.TenantShow.ContextSectionTest do
     owner: owner,
     tenant: tenant
   } do
-    view = open(conn, tenant)
+    view = open_by_url(conn, tenant)
 
     assert has_element?(view, "#tenant-nav-assistant_context[aria-current='page']")
     assert has_element?(view, "#tenant-context-section")
@@ -104,6 +112,34 @@ defmodule AlterneraWeb.TenantShow.ContextSectionTest do
 
     assert has_element?(view, "#context-recipes-link[href*='tenants_tab=assistant_recipes']")
     refute has_element?(view, "#context-recipes-table")
+  end
+
+  # The report asks every tool's policies about one stand-in key, which
+  # carries the user's memberships from one read
+  # (`Checks.ActorRoles.memberships/1`); asked one by one, they read the
+  # membership row twice per tool.
+  test "the report reads the membership once", %{owner: owner, tenant: tenant} do
+    me = self()
+    id = "context-report-reads-#{System.unique_integer([:positive])}"
+
+    :telemetry.attach(
+      id,
+      [:alternera, :repo, :query],
+      fn _event, _measurements, %{source: source}, _ ->
+        if self() == me and source == "user_tenant_memberships", do: send(me, {id, :read})
+      end,
+      nil
+    )
+
+    try do
+      report = report(tenant, owner)
+      assert length(report.tools) > 20
+    after
+      :telemetry.detach(id)
+    end
+
+    assert_received {^id, :read}
+    refute_received {^id, :read}
   end
 
   test "Show opens a part's text and Hide closes it", %{conn: conn, tenant: tenant} do

@@ -13,10 +13,12 @@
 # pressure, and a patch that simply arrived late reads as one that never came.
 # The timeout is an upper bound rather than a delay — the assertion still
 # returns the moment the message lands — so a longer one costs nothing on a
-# healthy run.
+# healthy run. `render_async/1` reads it too, and raises when the view's
+# async work outlasts it: 500 ms was missed by a preview call's database
+# writes with four partitions running at a load average of 22.
 ExUnit.configure(
   exclude: [:integration, :network, :assistant_eval, :elasticmq, :rabbitmq, :bench],
-  assert_receive_timeout: 500
+  assert_receive_timeout: 2_000
 )
 
 # Install the experimental plugins (Alternera.Plugins, @experimental: the
@@ -272,4 +274,15 @@ end
 # `@moduletag :use_search_repo`.
 if Process.whereis(Alternera.SearchRepo) do
   Ecto.Adapters.SQL.Sandbox.mode(Alternera.SearchRepo, :manual)
+end
+
+Alternera.Test.MemoHashProvider.start()
+
+# Start from an empty body store (config/test.exs gives each test BEAM its
+# own). Only a folder named as the test config names it is emptied, never one
+# BODY_STORAGE_DIR points somewhere else.
+body_root = Alternera.BodyStorage.storage_root()
+
+if String.starts_with?(Path.basename(body_root), "test_body_storage") do
+  File.rm_rf!(body_root)
 end

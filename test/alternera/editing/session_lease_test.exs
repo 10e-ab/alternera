@@ -5,9 +5,10 @@ defmodule Alternera.Editing.SessionLeaseTest do
   cap, which leaves agents out.
   """
 
-  # async: false — sessions are registered in the application-wide
-  # registry and started under its supervisor.
-  use Alternera.DataCase, async: false
+  # Each test's session is keyed by its own tenant and pipeline, so the
+  # application's registry and supervisor are shared without one test
+  # seeing another's.
+  use Alternera.DataCase, async: true
 
   import Alternera.EditingSessionHelpers
 
@@ -56,20 +57,18 @@ defmodule Alternera.Editing.SessionLeaseTest do
     end
   end
 
-  defp flush do
-    receive do
-      _message -> flush()
-    after
-      50 -> :ok
-    end
-  end
+  defp flush(ctx), do: flush_client(ctx.session, ctx.a_pid, :a)
+
+  # The lease the session holds for `id` runs until (monotonic ms).
+  defp lease_until(ctx, id), do: :sys.get_state(ctx.session).clients[id].lease_until
 
   describe "lease clients" do
     setup do
       ctx = setup_session()
-      {_pid, a, _snap} = join_as(ctx.session, ctx.ada, :a)
-      flush()
-      Map.put(ctx, :a, a)
+      {a_pid, a, _snap} = join_as(ctx.session, ctx.ada, :a)
+      ctx = Map.merge(ctx, %{a: a, a_pid: a_pid})
+      flush(ctx)
+      ctx
     end
 
     test "a client is held by the user and key that joined, never by an actor without an id",
@@ -117,7 +116,7 @@ defmodule Alternera.Editing.SessionLeaseTest do
     test "an agent says what it is working on; its change moves it there and ends the note",
          ctx do
       {id, snap} = join_agent(ctx)
-      flush()
+      flush(ctx)
 
       :ok = Session.working_on(ctx.session, id, "tag", "settings", "  translating the output  ")
       assert_receive {:a, {:editing, _, {:presence, clients}}}
@@ -144,7 +143,7 @@ defmodule Alternera.Editing.SessionLeaseTest do
 
     test "process clients receive the agent's operations; the agent is sent nothing", ctx do
       {id, _snap} = join_agent(ctx)
-      flush()
+      flush(ctx)
 
       {:ok, 1} = Session.apply(ctx.session, id, set_tag("description", "from the agent"))
       assert_receive {:a, {:editing, _, {:ops, 1, [%{by: "dev-agent"}]}}}
@@ -167,14 +166,24 @@ defmodule Alternera.Editing.SessionLeaseTest do
              end)
     end
 
+    # Each call moves the lease to a full `lease_ms` from the call; that a
+    # lease nobody renews runs out is the test above.
     test "each call renews the lease" do
-      ctx = setup_session(lease_ms: 200, heartbeat_ms: 20)
+      lease_ms = 60_000
+      ctx = setup_session(lease_ms: lease_ms)
       {id, _snap} = join_agent(ctx)
 
-      for _ <- 1..4 do
-        Process.sleep(80)
+      Enum.reduce(1..3, lease_until(ctx, id), fn _, held ->
+        # The clock moves past the lease held so far.
+        Process.sleep(2)
+        called_at = System.monotonic_time(:millisecond)
         assert {:ok, _} = Session.changes_since(ctx.session, id, 0)
-      end
+
+        renewed = lease_until(ctx, id)
+        assert renewed >= called_at + lease_ms
+        assert renewed > held
+        renewed
+      end)
 
       assert Enum.any?(Session.snapshot(ctx.session).clients, &(&1.id == id))
     end

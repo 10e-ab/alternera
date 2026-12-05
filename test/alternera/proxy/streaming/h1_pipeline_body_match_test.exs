@@ -5,11 +5,7 @@ defmodule Alternera.Proxy.Streaming.H1PipelineBodyMatchTest do
   # request whose head already satisfies a pipeline that has a body condition
   # (`Alternera.Pipelines.BodyMatch`). The body read for the pipelines is
   # the one the test match uses too: it is never read twice.
-  #
-  # async: false — the forwarder runs in a process of its own and reads the
-  # tenant's settings from the global cache; it also attaches a global
-  # :telemetry handler.
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
 
   @moduletag :use_traffic_repo
 
@@ -26,19 +22,27 @@ defmodule Alternera.Proxy.Streaming.H1PipelineBodyMatchTest do
 
   setup do
     test_pid = self()
+    tenant = create_tenant()
+    tenant_id = tenant.id
     handler_id = {:h1_pipeline_body_match, System.unique_integer()}
 
+    # The handler is global: it passes on only this test's tenant's events,
+    # so the async tests running beside it do not reach this one.
     :telemetry.attach_many(
       handler_id,
       [@buffered_event, @skipped_event],
-      fn [_, _, _, kind], _measurements, metadata, _config ->
-        send(test_pid, {kind, metadata})
+      fn
+        [_, _, _, kind], _measurements, %{tenant_id: ^tenant_id} = metadata, _config ->
+          send(test_pid, {kind, metadata})
+
+        _event, _measurements, _metadata, _config ->
+          :ok
       end,
       nil
     )
 
     on_exit(fn -> :telemetry.detach(handler_id) end)
-    {:ok, tenant: create_tenant()}
+    {:ok, tenant: tenant}
   end
 
   defp allow_body_matching(tenant, cap_bytes \\ 1_024) do

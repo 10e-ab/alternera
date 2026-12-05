@@ -165,6 +165,38 @@ defmodule Alternera.Assistant.ConversationKey do
     end
   end
 
+  @doc """
+  `role/2`, with the user's enabled memberships it was answered from (one
+  read of all of them): `{:ok, role, memberships}`. For a caller that asks
+  many policies about the key at once and hands the list to them
+  (`Checks.ActorRoles.memberships/1`), as `Mcp.ContextReport` does. The
+  same answers as `role/2`: a membership is unique per user and tenant.
+  """
+  @spec role_and_memberships(struct(), String.t()) ::
+          {:ok, atom(), [struct()]} | {:error, term()}
+  def role_and_memberships(user, tenant_id) do
+    query =
+      UserTenantMembership
+      |> Ash.Query.for_read(:enabled_for_user, %{user_id: user.id})
+      |> Ash.Query.select([:id, :user_id, :tenant_id, :role, :view_unmasked, :disabled])
+
+    case Ash.read(query, authorize?: false) do
+      {:ok, memberships} ->
+        case Enum.find(memberships, &(to_string(&1.tenant_id) == to_string(tenant_id))) do
+          %{role: role} -> {:ok, role, memberships}
+          nil when user.is_super_admin == true -> {:ok, :tenant_admin, memberships}
+          nil -> {:error, :not_member}
+        end
+
+      {:error, error} = result ->
+        Logger.error(
+          "[Assistant] failed to read the memberships of user #{user.id}: #{inspect(error)}"
+        )
+
+        result
+    end
+  end
+
   defp keys_of(conversation_id) do
     ApiKey
     |> Ash.Query.filter(conversation_id == ^conversation_id)

@@ -12,9 +12,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecOnErrorTest do
   waits, a frame-scripted h2c upstream that resets, and a raw HTTP/1.1
   upstream for the bridge.
   """
-  # async: false — stops every live H2 holder in the global registry and
-  # registers a process name; the recorder needs the shared sandbox.
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   import Alternera.H2TestClient
 
@@ -24,41 +22,51 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecOnErrorTest do
   alias Alternera.Proxy.Streaming.H2HpackCodecPair
   alias Alternera.TrafficRepo
 
-  @gate :h2_on_error_gate
-
   # RFC 9113 §7
   @internal_error 0x2
 
+  # The read timeout the D5 and bridge timeout tests wait out (see
+  # `tenant_with_read_timeout/2`).
+  @short_read_timeout_ms 250
+
   setup do
-    Alternera.TestHelpers.checkout_proxy_repos!()
+    # Private ownership: the module is async. The codec runs in the test's
+    # tree (`H2TestClient.connect/2`), and the holder, the bridge translator
+    # and the recording take on its `$callers`, so the connections and the
+    # `ScopedEnv` overrides below reach them.
+    Alternera.TestHelpers.checkout_proxy_repos!(shared: false)
 
-    H2HolderRegistry
-    |> Registry.select([{{:_, :"$1", :_}, [], [:"$1"]}])
-    |> Enum.each(fn pid ->
-      if Process.alive?(pid) do
-        try do
-          GenServer.stop(pid, :normal, 1_000)
-        catch
-          :exit, _ -> :ok
-        end
-      end
-    end)
-
-    Alternera.TestHelpers.register_gate!(@gate)
+    # Each test has a tenant of its own, so no holder is shared with another
+    # test; stop the ones this test's streams opened.
+    test_pid = self()
+    on_exit(fn -> stop_own_holders(test_pid) end)
     :ok
   end
 
+  defp stop_own_holders(test_pid) do
+    H2HolderRegistry
+    |> Registry.select([{{:_, :"$1", :_}, [], [:"$1"]}])
+    |> Enum.filter(&(test_pid in Alternera.ScopedEnv.callers_of(&1)))
+    |> Enum.each(fn pid ->
+      try do
+        GenServer.stop(pid, :normal, 1_000)
+      catch
+        :exit, _ -> :ok
+      end
+    end)
+  end
+
   # Holds the request until released (or the test ends), then answers 200.
+  # Reports to the test process given as the plug's options.
   defmodule HeldPlug do
     @behaviour Plug
-    @gate :h2_on_error_gate
 
     @impl Plug
-    def init(opts), do: opts
+    def init(test_pid), do: test_pid
 
     @impl Plug
-    def call(conn, _opts) do
-      send(@gate, {:upstream_has_request, self()})
+    def call(conn, test_pid) do
+      send(test_pid, {:upstream_has_request, self()})
 
       receive do
         :respond -> :ok
@@ -70,19 +78,19 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecOnErrorTest do
     end
   end
 
-  # Sends the head and a first chunk, then holds the rest.
+  # Sends the head and a first chunk, then holds the rest. Reports to the
+  # test process given as the plug's options.
   defmodule StreamingPlug do
     @behaviour Plug
-    @gate :h2_on_error_gate
 
     @impl Plug
-    def init(opts), do: opts
+    def init(test_pid), do: test_pid
 
     @impl Plug
-    def call(conn, _opts) do
+    def call(conn, test_pid) do
       conn = Plug.Conn.send_chunked(conn, 200)
       {:ok, conn} = Plug.Conn.chunk(conn, "first")
-      send(@gate, {:upstream_sent_head, self()})
+      send(test_pid, {:upstream_sent_head, self()})
 
       receive do
         :respond -> :ok
@@ -95,6 +103,21 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecOnErrorTest do
   end
 
   defp tenant(attrs \\ %{}), do: Alternera.TestHelpers.create_tenant(attrs)
+
+  # A tenant that leaves `read_timeout_ms` to the installation default, with
+  # that default cut to `ms` for this test's process tree (`ScopedEnv`, which
+  # `Defaults.pool_defaults/0` reads `:outbound` through). A tenant's own
+  # value cannot go below 1 s (the attribute's constraint), and each test
+  # that waited one out cost a second; the timer and its outcome are the same
+  # at any length.
+  defp tenant_with_read_timeout(ms, attrs \\ %{}) do
+    outbound = Alternera.ScopedEnv.get(:outbound, [])
+    Alternera.ScopedEnv.put_test_override(:outbound, Keyword.put(outbound, :read_timeout_ms, ms))
+
+    tenant = tenant(attrs)
+    nil = tenant.read_timeout_ms
+    tenant
+  end
 
   # A pipeline matching the loopback upstream whose On error answers with
   # the error's status and type.
@@ -230,7 +253,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecOnErrorTest do
 
   describe "an HTTP/2 upstream that sends no head within the read timeout (D5)" do
     test "On error answers 504 timeout; the row keeps the timeout" do
-      tenant = tenant(%{read_timeout_ms: 1_000})
+      tenant = tenant_with_read_timeout(@short_read_timeout_ms)
       on_error_pipeline!(tenant)
       {_sup, port} = start_owned_bandit(HeldPlug)
       conn = connect_recording(tenant)
@@ -250,7 +273,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecOnErrorTest do
     end
 
     test "a Respond with a literal status still reads the error's status" do
-      tenant = tenant(%{read_timeout_ms: 1_000})
+      tenant = tenant_with_read_timeout(@short_read_timeout_ms)
 
       Pipeline
       |> Ash.Changeset.for_create(:create, %{
@@ -279,7 +302,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecOnErrorTest do
     end
 
     test "with no On error the proxy answers 504" do
-      tenant = tenant(%{read_timeout_ms: 1_000})
+      tenant = tenant_with_read_timeout(@short_read_timeout_ms)
       {_sup, port} = start_owned_bandit(HeldPlug)
       conn = connect_recording(tenant)
       _conn = send_request(conn, 1, get_headers("127.0.0.1:#{port}", "/silent"))
@@ -298,7 +321,8 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecOnErrorTest do
     end
 
     test "a head within the timeout stops the timer" do
-      tenant = tenant(%{read_timeout_ms: 1_000})
+      # Longer than the others: the head has to beat it to the client.
+      tenant = tenant_with_read_timeout(500)
       {_sup, port} = start_owned_bandit(StreamingPlug)
       conn = connect_recording(tenant)
       conn = send_request(conn, 1, get_headers("127.0.0.1:#{port}", "/stream"))
@@ -306,8 +330,9 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecOnErrorTest do
       assert_receive {:upstream_sent_head, plug}, 5_000
       {{:headers, 1, false, true, _block}, conn} = recv_content_frame(conn)
 
-      # Past the timeout: the stream is still open, no 504 and no reset.
-      Process.sleep(1_500)
+      # Past the timeout (twice over): the stream is still open, no 504 and
+      # no reset.
+      Process.sleep(1_000)
       send(plug, :respond)
       assert {_conn, _body} = drain_body(conn, 1, "")
     end
@@ -342,12 +367,13 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecOnErrorTest do
       tenant = tenant()
       on_error_pipeline!(tenant)
 
-      Alternera.SecureIngressTestHelpers.without_ssrf_allowlist(fn ->
-        conn = connect_recording(tenant)
-        _conn = send_request(conn, 1, get_headers("127.0.0.1:9", "/refused"))
+      # No allowlist for this test's tree (`SsrfAllowlist.configured/0`
+      # reads it through `ScopedEnv`), so the guard refuses the loopback.
+      Alternera.ScopedEnv.put_test_override(:ssrf_connect_allowlist, [])
+      conn = connect_recording(tenant)
+      _conn = send_request(conn, 1, get_headers("127.0.0.1:9", "/refused"))
 
-        assert {:answer, "502", "blocked"} = await_outcome(conn, 1)
-      end)
+      assert {:answer, "502", "blocked"} = await_outcome(conn, 1)
 
       row = fetch_row(tenant.id)
       assert row.termination == "proxy_refused"
@@ -383,7 +409,11 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecOnErrorTest do
 
   describe "through the H1 bridge" do
     test "no response head within the read timeout: On error answers 504 timeout" do
-      tenant = tenant(%{allowed_outbound_protocols: [:http1, :https1], read_timeout_ms: 1_000})
+      tenant =
+        tenant_with_read_timeout(@short_read_timeout_ms, %{
+          allowed_outbound_protocols: [:http1, :https1]
+        })
+
       on_error_pipeline!(tenant)
       port = h1_upstream(:hold)
       conn = connect_recording(tenant)
@@ -565,7 +595,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecOnErrorTest do
   defp start_owned_bandit(plug) do
     {:ok, sup} =
       Bandit.start_link(
-        plug: plug,
+        plug: {plug, self()},
         scheme: :http,
         port: 0,
         ip: {127, 0, 0, 1},

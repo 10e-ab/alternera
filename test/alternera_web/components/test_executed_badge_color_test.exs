@@ -136,4 +136,34 @@ defmodule AlterneraWeb.Components.TestExecutedBadgeColorTest do
     assert html =~ "alternera-pill-orange"
     assert html =~ "hero-beaker"
   end
+
+  # The badge is drawn for every row of the monitor's table: a row that ran
+  # no test draws nothing and must read nothing (it read its execution once).
+  test "a row that ran no test reads no test or execution", %{tenant: tenant} do
+    me = self()
+    id = "badge-reads-#{System.unique_integer([:positive])}"
+
+    :telemetry.attach(
+      id,
+      [:alternera, :repo, :query],
+      fn _event, _measurements, %{source: source}, _ ->
+        if self() == me, do: send(me, {id, source})
+      end,
+      nil
+    )
+
+    html =
+      try do
+        render_component(&HttpExchangeComponents.test_executed_badge/1,
+          test_executed: false,
+          exchange_id: Ecto.UUID.generate(),
+          tenant_id: tenant.id
+        )
+      after
+        :telemetry.detach(id)
+      end
+
+    refute html =~ "test-badge"
+    refute_received {^id, _source}
+  end
 end

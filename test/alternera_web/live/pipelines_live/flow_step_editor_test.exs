@@ -7,11 +7,15 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
   open in the user's editor, puts the change in that draft; the flow then
   draws the draft.
 
-  async: false — the draft cases run an editing session, registered by its
-  pipeline's key, and some set the application-wide `flow_follow_draft_ms`.
+  Each test's editing session is keyed by its own tenant and pipeline, and
+  it carries its opener's `$callers`, so the application's supervisor and
+  registry are shared without one test seeing another's. The waits the
+  flow reads (`flow_follow_draft_ms`, `flow_draft_read_ms`,
+  `flow_draft_call_ms`) are read through `ScopedEnv`, so a test holds or
+  shortens them for its own LiveView only.
   """
 
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -21,6 +25,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Plugin.Provisional.Files
   alias Alternera.PluginWasmFramework.Modules
+  alias Alternera.ScopedEnv
 
   @deny %{"id" => "deny", "plugin" => "fail", "settings" => %{"type" => "failed"}}
 
@@ -216,9 +221,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
     view = conn |> open_deny(pipeline) |> edit_deny()
 
     # Removed by someone else before the flow draws the change.
-    wait = Application.get_env(:alternera, :flow_follow_draft_ms)
-    Application.put_env(:alternera, :flow_follow_draft_ms, 60_000)
-    on_exit(fn -> Application.put_env(:alternera, :flow_follow_draft_ms, wait) end)
+    ScopedEnv.put_test_override(:flow_follow_draft_ms, 60_000)
 
     session = Sessions.lookup(key)
     holder = spawn_link(fn -> Process.sleep(:infinity) end)
@@ -255,8 +258,15 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
 
     settle(view.pid)
 
-    assert has_element?(view, "#pipeline-flow-details", "other")
-    refute has_element?(view, "#{@editor} [id$='-type'][value='denied']")
+    # Drawn after the follow timer: a loaded machine can take longer than
+    # `settle/1`'s fixed wait.
+    assert_eventually(
+      fn ->
+        assert has_element?(view, "#pipeline-flow-details", "other")
+        refute has_element?(view, "#{@editor} [id$='-type'][value='denied']")
+      end,
+      timeout: 10_000
+    )
   end
 
   test "a step's From offers the steps before it, as the pipeline editor does", %{
@@ -373,9 +383,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
     # The flow's draw of the last change is held back, as it is for the
     # moment after a change that the dry run's result can land in.
     defp hold_follow do
-      wait = Application.get_env(:alternera, :flow_follow_draft_ms)
-      Application.put_env(:alternera, :flow_follow_draft_ms, 60_000)
-      on_exit(fn -> Application.put_env(:alternera, :flow_follow_draft_ms, wait) end)
+      ScopedEnv.put_test_override(:flow_follow_draft_ms, 60_000)
     end
 
     test "the flow's older copy of the step does not undo what was typed since", %{
@@ -436,7 +444,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
 
       settle(view.pid)
 
-      assert has_element?(view, "#{@editor} [id$='-type'][value='theirs']")
+      assert_eventually(
+        fn -> assert has_element?(view, "#{@editor} [id$='-type'][value='theirs']") end,
+        timeout: 10_000
+      )
     end
   end
 
@@ -446,6 +457,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
     pipeline: pipeline,
     key: key
   } do
+    # The page's reads of the draft (1 s each, twice before the first
+    # render) and its edit mode's join (5 s, after it) give up sooner: the
+    # session never answers here. The overrides reach only this test's
+    # LiveView (`ScopedEnv`, through `$callers`).
+    ScopedEnv.put_test_override(:flow_draft_read_ms, 200)
+    ScopedEnv.put_test_override(:flow_draft_call_ms, 500)
+
     {:ok, session} = Sessions.open(key, idle_ms: 60_000)
     {:ok, _client_id, _snapshot} = Session.join(session, user)
     :ok = :sys.suspend(session)
@@ -485,10 +503,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
       refute has_element?(view, "[id='pipeline-flow-node-after/0']")
 
       insert_step(session, client_id, "added")
-      # The session told the page; let it take the message.
+      # The session told the page; let it take the message. Under a loaded
+      # async phase the redraw can land after `settle/1`'s fixed wait.
       settle(view.pid)
 
-      assert has_element?(view, "[id='pipeline-flow-node-after/0']", "added")
+      assert_eventually(
+        fn -> assert has_element?(view, "[id='pipeline-flow-node-after/0']", "added") end,
+        timeout: 10_000
+      )
     end
 
     test "the Preview dry-runs the draft as it changes", %{
@@ -518,10 +540,23 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
         })
 
       settle(view.pid)
-      # The dry run runs again off the page's process (`FlowState.take_dry_run/2`).
-      render_async(view)
 
-      assert has_element?(view, "[id='pipeline-flow-node-before/0'] .alternera-pill", "disabled")
+      # The dry run runs again off the page's process (`FlowState.take_dry_run/2`),
+      # after the follow timer: under a loaded async phase that can land after
+      # `settle/1`'s fixed wait, so wait for the result itself.
+      assert_eventually(
+        fn ->
+          render_async(view, 10_000)
+
+          assert has_element?(
+                   view,
+                   "[id='pipeline-flow-node-before/0'] .alternera-pill",
+                   "disabled"
+                 )
+        end,
+        timeout: 10_000
+      )
+
       render_hook(view, "select_node", %{"path" => "before/0"})
       assert has_element?(view, "#pipeline-flow-preview-kind", "A dry run of your draft")
     end
@@ -536,9 +571,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
       {:ok, client_id, _snapshot} = Session.join(session, user)
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
 
-      wait = Application.get_env(:alternera, :flow_follow_draft_ms)
-      Application.put_env(:alternera, :flow_follow_draft_ms, 60_000)
-      on_exit(fn -> Application.put_env(:alternera, :flow_follow_draft_ms, wait) end)
+      ScopedEnv.put_test_override(:flow_follow_draft_ms, 60_000)
 
       for id <- ~w(a b c), do: insert_step(session, client_id, id)
       _ = :sys.get_state(view.pid)
@@ -612,8 +645,20 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
 
       settle(view.pid)
 
-      refute has_element?(view, "[id='pipeline-flow-node-implementation/0'].alternera-flow-call")
-      assert has_element?(view, "[id='pipeline-flow-node-implementation/1'].alternera-flow-call")
+      assert_eventually(
+        fn ->
+          refute has_element?(
+                   view,
+                   "[id='pipeline-flow-node-implementation/0'].alternera-flow-call"
+                 )
+
+          assert has_element?(
+                   view,
+                   "[id='pipeline-flow-node-implementation/1'].alternera-flow-call"
+                 )
+        end,
+        timeout: 10_000
+      )
     end
 
     test "a Workbench flow tab redraws as the user's draft changes while it is shown", %{
@@ -637,7 +682,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
       insert_step(session, client_id, "added")
       settle(view.pid)
 
-      assert has_element?(view, "[id='#{canvas}-node-after/0']", "added")
+      assert_eventually(
+        fn -> assert has_element?(view, "[id='#{canvas}-node-after/0']", "added") end,
+        timeout: 10_000
+      )
     end
   end
 

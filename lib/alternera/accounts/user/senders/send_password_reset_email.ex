@@ -23,8 +23,12 @@ defmodule Alternera.Accounts.User.Senders.SendPasswordResetEmail do
 
   @impl true
   def send(user, token, _) do
-    if Alternera.SystemSettings.email_enabled?() do
-      deliver(user, token)
+    # One settings read for the whole send (`SystemSettings.email/0` reads
+    # the row and decrypts its secrets on every call).
+    settings = Alternera.SystemSettings.email()
+
+    if Alternera.SystemSettings.email_enabled?(settings) do
+      deliver(user, token, settings)
     else
       Logger.debug(
         "Password reset email skipped for #{user.id}: email is disabled for this installation"
@@ -37,8 +41,8 @@ defmodule Alternera.Accounts.User.Senders.SendPasswordResetEmail do
   # A disabled installation may have no sender address configured at all —
   # `Swoosh.Email.from/2` rejects a nil address outright, so the email is
   # only built once we know we are actually going to try to send it.
-  defp deliver(user, token) do
-    {sender_name, sender_address} = Email.sender()
+  defp deliver(user, token, settings) do
+    {sender_name, sender_address} = Email.sender(settings)
     is_invite = is_nil(user.last_signed_in_at) && is_nil(user.confirmed_at)
 
     email =
@@ -50,7 +54,7 @@ defmodule Alternera.Accounts.User.Senders.SendPasswordResetEmail do
       )
       |> html_body(body(token: token, is_invite: is_invite))
 
-    Email.deliver!(email, "the password reset email for #{user.id}")
+    Email.deliver!(email, "the password reset email for #{user.id}", settings)
   end
 
   defp body(params) do

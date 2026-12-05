@@ -4,10 +4,7 @@ defmodule Alternera.Proxy.Streaming.H2MockScriptRequestBodyTest do
   # `body_match_max_bytes`, so the script sees the DATA frames, though no
   # condition needs the body and body matching is off. A body that cannot be
   # held (over the cap) is not read, and the script gets nil.
-  #
-  # async: false — the codec runs in a process of its own and reads the
-  # tenant's settings from the global SettingsCache, which a test rewrites.
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
 
   @moduletag :use_traffic_repo
 
@@ -83,6 +80,11 @@ defmodule Alternera.Proxy.Streaming.H2MockScriptRequestBodyTest do
 
     codec_pid =
       spawn_link(fn ->
+        # The test's caller chain (`spawn_link/1` sets none), so the codec
+        # reaches the test's sandbox connection and its own settings cache
+        # and pipeline engine instances.
+        Process.put(:"$callers", [parent])
+
         receive do
           :start ->
             result =

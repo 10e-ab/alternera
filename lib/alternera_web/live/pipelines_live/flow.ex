@@ -79,6 +79,7 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
 
   require Logger
 
+  alias Alternera.Editing.Sessions
   alias Alternera.Pipelines.ApiDefinitions
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Triggers
@@ -100,6 +101,7 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
   alias AlterneraWeb.PipelinesLive.FlowTriggers
   alias AlterneraWeb.PipelinesLive.OtherPipelines
   alias AlterneraWeb.PipelinesLive.ReplayHost
+  alias AlterneraWeb.PipelineWriteAccess
 
   @replay_dialog "pipeline-flow-replay-modal"
 
@@ -116,11 +118,58 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
 
   def assistant_page_context(_assigns), do: []
 
+  # The render before the socket connects builds no flow (`flow: nil`): it
+  # only finds whether the page may be shown and what it is called
+  # (`check/3`), so a missing or forbidden pipeline is refused from it as
+  # from the connected mount, and draws the heading and a loading line.
+  # The flow is built once, by the connected mount.
   @impl true
   def mount(%{"id" => id} = params, _session, socket) do
+    if connected?(socket),
+      do: mount_flow(id, params, socket),
+      else: mount_static(id, params, socket)
+  end
+
+  defp mount_static(id, params, socket) do
     user = socket.assigns.current_user
 
-    opts = [exchange: exchange_param(params), seed: FlowState.seed_params(params)]
+    case check(id, revision_param(params), socket) do
+      {:ok, name} ->
+        {:ok,
+         socket
+         |> assign(:current_scope, user)
+         |> assign(:replay, nil)
+         |> assign(
+           :current_uri,
+           if(new_id?(id), do: "/pipelines/new/flow", else: "/pipelines/#{id}/flow")
+         )
+         |> assign(:page_title, "Flow: #{name || "New pipeline"}")
+         |> assign(:loading_name, name || "New pipeline")
+         |> assign(:url_orientation, url_orientation(params, user))
+         |> assign(:flow, nil)}
+
+      {:error, message} ->
+        {:ok,
+         socket
+         |> put_flash(:error, message)
+         |> push_navigate(to: ~p"/pipelines")}
+    end
+  end
+
+  defp new_id?("new"), do: true
+  defp new_id?("new:" <> _uuid), do: true
+  defp new_id?(_id), do: false
+
+  defp mount_flow(id, params, socket) do
+    user = socket.assigns.current_user
+
+    # The role checks of the flow's build answer from the memberships the
+    # mount read (`:mount_memberships`), not a read each.
+    opts = [
+      exchange: exchange_param(params),
+      seed: FlowState.seed_params(params),
+      memberships: socket.assigns[:mount_memberships]
+    ]
 
     case load(id, revision_param(params), opts, socket) do
       {:ok, flow} ->
@@ -130,26 +179,17 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
         # editing session, which this page observes while it runs: before
         # the draft is read, so no change falls between the two. A flow at
         # an earlier revision observes none (`FlowState.observe_draft/2`).
-        if connected?(socket) do
-          Phoenix.PubSub.subscribe(Alternera.PubSub, "pipelines:#{pipeline.tenant_id}")
+        Phoenix.PubSub.subscribe(Alternera.PubSub, "pipelines:#{pipeline.tenant_id}")
+        Phoenix.PubSub.subscribe(Alternera.PubSub, Triggers.tenant_topic(pipeline.tenant_id))
 
-          Phoenix.PubSub.subscribe(
-            Alternera.PubSub,
-            Triggers.tenant_topic(pipeline.tenant_id)
-          )
+        # Its tests' updates settled, checked or run anywhere: the Tests
+        # tab's counts (`FlowTests.refresh_counts/1`).
+        Phoenix.PubSub.subscribe(Alternera.PubSub, "pipeline_tests:#{pipeline.tenant_id}")
 
-          # Its tests' updates settled, checked or run anywhere: the Tests
-          # tab's counts (`FlowTests.refresh_counts/1`).
-          Phoenix.PubSub.subscribe(Alternera.PubSub, "pipeline_tests:#{pipeline.tenant_id}")
+        # The API section's drift and examples (`ApiSection.refresh/1`).
+        Phoenix.PubSub.subscribe(Alternera.PubSub, ApiDefinitions.topic(pipeline.tenant_id))
 
-          # The API section's drift and examples (`ApiSection.refresh/1`).
-          Phoenix.PubSub.subscribe(
-            Alternera.PubSub,
-            ApiDefinitions.topic(pipeline.tenant_id)
-          )
-
-          FlowState.observe_draft(flow)
-        end
+        FlowState.observe_draft(flow)
 
         {:ok,
          socket
@@ -205,16 +245,13 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
   end
 
   # Configuration opens in edit mode, `?edit=true` (the pipelines list's pen)
-  # on any tab. Edit mode joins the draft's session, so not on the render
-  # before the socket connects, and without an `edit=true` it follows the
-  # first render: a busy session does not hold the flow up.
+  # on any tab. Edit mode joins the draft's session, which only the
+  # connected mount builds a flow for, and without an `edit=true` it
+  # follows the first render: a busy session does not hold the flow up.
   defp url_edit(flow, params, socket) do
     user = socket.assigns.current_user
 
     cond do
-      not connected?(socket) ->
-        flow
-
       params["edit"] == "true" ->
         FlowEditing.open_to_edit(flow, user)
 
@@ -443,7 +480,7 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
   defp load(id, nil, opts, socket) do
     user = socket.assigns.current_user
 
-    with {:ok, pipeline} <- load_pipeline(id, user) do
+    with {:ok, pipeline} <- load_pipeline(id, user, [:step_outputs]) do
       {:ok, FlowState.build(pipeline, user, opts)}
     end
   end
@@ -455,11 +492,19 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
     user = socket.assigns.current_user
     tenant_id = socket.assigns[:current_tenant_id]
 
+    with_revision(id, revision, user, fn uuid ->
+      FlowState.read_revision(uuid, revision, user, tenant_id, opts)
+    end)
+  end
+
+  # `read` on pipeline `id` as a UUID, its errors told as the page tells
+  # them.
+  defp with_revision(id, revision, user, read) do
     case Ecto.UUID.cast(id) do
       {:ok, uuid} ->
-        case FlowState.read_revision(uuid, revision, user, tenant_id, opts) do
-          {:ok, flow} ->
-            {:ok, flow}
+        case read.(uuid) do
+          {:ok, result} ->
+            {:ok, result}
 
           {:error, :not_found} ->
             Logger.warning(
@@ -484,8 +529,69 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
     end
   end
 
-  defp load_pipeline(id, user) do
-    case Pipeline.get_pipeline(id, actor: user) do
+  # What the render before the socket connects needs (`mount_static/3`):
+  # `{:ok, name}` (nil for a new pipeline) when the connected mount's
+  # `load/4` would draw the flow, else the `{:error, message}` it would
+  # give, logged as it logs it, from the reads that decide it and no more.
+  defp check("new" <> rest = id, _revision, socket)
+       when rest == "" or binary_part(rest, 0, 1) == ":" do
+    user = socket.assigns.current_user
+
+    case socket.assigns[:current_tenant_id] do
+      nil ->
+        Logger.warning(
+          "Pipeline flow: a new pipeline with no current tenant for #{user && user.id}"
+        )
+
+        {:error, "Pick a tenant to create a pipeline in."}
+
+      tenant_id ->
+        check_new(id, tenant_id, user, socket.assigns[:mount_memberships])
+    end
+  end
+
+  defp check(id, nil, socket) do
+    with {:ok, pipeline} <- load_pipeline(id, socket.assigns.current_user, []),
+         do: {:ok, pipeline.name}
+  end
+
+  defp check(id, revision, socket) do
+    user = socket.assigns.current_user
+    tenant_id = socket.assigns[:current_tenant_id]
+    with_revision(id, revision, user, &FlowState.revision_name(&1, revision, user, tenant_id))
+  end
+
+  # A new pipeline's draft that ended (`FlowState.new_pipeline/4`'s
+  # `:draft_ended`), then whether `user` may create one in `tenant_id`.
+  defp check_new(id, tenant_id, user, memberships) do
+    ended =
+      if id == "new",
+        do: :error,
+        else: Sessions.ended(Sessions.key(tenant_id, :pipeline, id))
+
+    case ended do
+      {:ok, info} ->
+        Logger.warning("Pipeline flow: the draft #{id} ended: #{inspect(info)}")
+        {:error, FlowParallel.ended_message(info.by, info.outcome)}
+
+      :error ->
+        if PipelineWriteAccess.granted?(PipelineWriteAccess.check(user, tenant_id, memberships)) do
+          {:ok, nil}
+        else
+          Logger.warning(
+            "Pipeline flow: #{user && user.id} may not create pipelines in #{tenant_id}"
+          )
+
+          {:error, "You may not create pipelines in this tenant."}
+        end
+    end
+  end
+
+  # The flow's read loads the saved step outputs, which a read does not
+  # select: the flow's Preview takes them (`FlowState.build/3`), in this one
+  # read. `check/3`'s loads nothing.
+  defp load_pipeline(id, user, load) do
+    case Pipeline.get_pipeline(id, actor: user, load: load) do
       {:ok, pipeline} ->
         {:ok, pipeline}
 
@@ -925,63 +1031,81 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
       active_section={:pipelines}
       persistent_notifications={@persistent_notifications}
     >
-      <div class="mb-4 flex flex-wrap items-center gap-3">
-        <div class="min-w-0 flex-1">
-          <nav class="mb-1 text-sm" aria-label="Breadcrumb" data-palette-section="Navigation">
-            <.link
-              navigate={~p"/pipelines"}
-              class="text-blue-600 hover:underline dark:text-blue-400"
-            >
-              Pipelines
-            </.link>
-            <span class="mx-1 text-gray-400">/</span>
-            <span class="text-gray-600 dark:text-gray-300">Flow</span>
-          </nav>
-          <h1 class="truncate text-xl font-bold text-gray-900 dark:text-white">
-            {@flow.pipeline.name || "New pipeline"} <.help_link topic={:pipeline_flow} />
-          </h1>
+      <%= if @flow do %>
+        <.page_heading name={@flow.pipeline.name || "New pipeline"} enabled={@flow.pipeline.enabled} />
+
+        <.callout :if={@flow.deleted?} kind={:warning} class="mb-4">
+          This pipeline was deleted. The flow shows it as it was.
+        </.callout>
+
+        <.callout :if={@flow.seed_notice} id="pipeline-flow-seed-notice" kind={:warning} size={:sm}>
+          {@flow.seed_notice}
+        </.callout>
+
+        <.revision_callout
+          id="pipeline-flow-revision"
+          revision={FlowExecutionMode.callout_revision(@flow)}
+          pipeline_id={@flow.pipeline.id}
+          current_user={@current_user}
+        />
+
+        <.flow_view
+          id="pipeline-flow"
+          state={@flow}
+          current_user={@current_user}
+          sync_url="page"
+          url_orientation={@url_orientation}
+        />
+        <%!-- The page's bottom bar, as the Workbench's footer and the
+             editor's: Save and Discard; the first rightmost. --%>
+        <div
+          :if={FlowComponents.edit_actions?(@flow)}
+          id="pipeline-flow-actions"
+          class="alternera-card sticky bottom-0 z-10 mt-2 flex flex-row-reverse flex-wrap items-center gap-2 px-3 py-2"
+        >
+          <.edit_actions id="pipeline-flow" state={@flow} />
         </div>
-        <span :if={not @flow.pipeline.enabled} class="alternera-pill alternera-pill-gray">Disabled</span>
-      </div>
-
-      <.callout :if={@flow.deleted?} kind={:warning} class="mb-4">
-        This pipeline was deleted. The flow shows it as it was.
-      </.callout>
-
-      <.callout :if={@flow.seed_notice} id="pipeline-flow-seed-notice" kind={:warning} size={:sm}>
-        {@flow.seed_notice}
-      </.callout>
-
-      <.revision_callout
-        id="pipeline-flow-revision"
-        revision={FlowExecutionMode.callout_revision(@flow)}
-        pipeline_id={@flow.pipeline.id}
-        current_user={@current_user}
-      />
-
-      <.flow_view
-        id="pipeline-flow"
-        state={@flow}
-        current_user={@current_user}
-        sync_url="page"
-        url_orientation={@url_orientation}
-      />
-      <%!-- The page's bottom bar, as the Workbench's footer and the
-           editor's: Save and Discard; the first rightmost. --%>
-      <div
-        :if={FlowComponents.edit_actions?(@flow)}
-        id="pipeline-flow-actions"
-        class="alternera-card sticky bottom-0 z-10 mt-2 flex flex-row-reverse flex-wrap items-center gap-2 px-3 py-2"
-      >
-        <.edit_actions id="pipeline-flow" state={@flow} />
-      </div>
-      <ReplayHost.dialog
-        :if={@replay}
-        id={replay_dialog()}
-        replay={@replay}
-        current_user={@current_user}
-      />
+        <ReplayHost.dialog
+          :if={@replay}
+          id={replay_dialog()}
+          replay={@replay}
+          current_user={@current_user}
+        />
+      <% else %>
+        <%!-- Before the socket connects there is no flow yet (`mount/3`):
+             the heading and a loading line. --%>
+        <.page_heading name={@loading_name} />
+        <div id="pipeline-flow-loading" class="alternera-card">
+          <p class="px-4 py-3 text-sm text-gray-500 dark:text-gray-300">Loading…</p>
+        </div>
+      <% end %>
     </Layouts.app>
+    """
+  end
+
+  attr :name, :string, required: true
+  attr :enabled, :boolean, default: true
+
+  defp page_heading(assigns) do
+    ~H"""
+    <div class="mb-4 flex flex-wrap items-center gap-3">
+      <div class="min-w-0 flex-1">
+        <nav class="mb-1 text-sm" aria-label="Breadcrumb" data-palette-section="Navigation">
+          <.link
+            navigate={~p"/pipelines"}
+            class="text-blue-600 hover:underline dark:text-blue-400"
+          >
+            Pipelines
+          </.link>
+          <span class="mx-1 text-gray-400">/</span>
+          <span class="text-gray-600 dark:text-gray-300">Flow</span>
+        </nav>
+        <h1 class="truncate text-xl font-bold text-gray-900 dark:text-white">
+          {@name} <.help_link topic={:pipeline_flow} />
+        </h1>
+      </div>
+      <span :if={not @enabled} class="alternera-pill alternera-pill-gray">Disabled</span>
+    </div>
     """
   end
 

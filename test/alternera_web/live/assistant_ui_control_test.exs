@@ -11,9 +11,10 @@ defmodule AlterneraWeb.AssistantUiControlTest do
   `ConversationServerTest` with the `propose_form` fixture.
   """
 
-  # async: false — the conversation's server runs under the application's
-  # supervisor, and the assistant storage folder is set in the application env.
-  use AlterneraWeb.ConnCase, async: false
+  # Async: the assistant folder is the test's own (`Alternera.ScopedEnv`),
+  # which the conversation's server sees through `$callers`, and a test
+  # stops only its own server.
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
@@ -31,18 +32,13 @@ defmodule AlterneraWeb.AssistantUiControlTest do
 
   setup %{conn: conn} do
     dir = Path.join(System.tmp_dir!(), "assistant_ui_#{System.unique_integer([:positive])}")
-    previous = Application.get_env(:alternera, :storage_paths)
 
-    Application.put_env(
-      :alternera,
+    Alternera.ScopedEnv.put_test_override(
       :storage_paths,
-      Keyword.put(previous, :assistant_dir, dir)
+      Keyword.put(Application.get_env(:alternera, :storage_paths), :assistant_dir, dir)
     )
 
-    on_exit(fn ->
-      Application.put_env(:alternera, :storage_paths, previous)
-      File.rm_rf(dir)
-    end)
+    on_exit(fn -> File.rm_rf(dir) end)
 
     tenant = create_tenant()
     admin = create_user(%{is_super_admin: true, name: "Ada", current_tenant_id: tenant.id})

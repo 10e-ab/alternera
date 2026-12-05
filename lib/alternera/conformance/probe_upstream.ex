@@ -84,7 +84,8 @@ defmodule Alternera.Conformance.ProbeUpstream do
   # How long to wait for body bytes that were promised but have not
   # arrived. Comfortably under the probe's own 5 s per-test timeout, so a
   # stalled body still produces a response the probe can score rather
-  # than a `TimedOut` this fixture caused.
+  # than a `TimedOut` this fixture caused. `start/1` takes
+  # `:body_read_timeout_ms` so the fixture's own tests need not wait it out.
   @body_read_timeout_ms 2_000
 
   # An idle pooled connection is normal between tests; the whole run is
@@ -95,7 +96,8 @@ defmodule Alternera.Conformance.ProbeUpstream do
   @type opts :: [
           ip: :inet.ip_address(),
           port: :inet.port_number(),
-          name: GenServer.name()
+          name: GenServer.name(),
+          body_read_timeout_ms: pos_integer()
         ]
 
   @doc "The `Server` header every response carries, and the runner's proof of authorship."
@@ -113,6 +115,9 @@ defmodule Alternera.Conformance.ProbeUpstream do
   @doc """
   Starts the origin linked to the caller. `:ip` defaults to `127.0.0.1`
   and `:port` to `0` (an ephemeral port, see `port/1`).
+  `:body_read_timeout_ms` (default #{@body_read_timeout_ms}) is how long a
+  started head or a promised body may stall before the origin answers
+  anyway and closes.
   """
   @spec start_link(opts()) :: GenServer.on_start()
   def start_link(opts \\ []) do
@@ -173,6 +178,7 @@ defmodule Alternera.Conformance.ProbeUpstream do
 
     ip = Keyword.get(opts, :ip, {127, 0, 0, 1})
     listen_port = Keyword.get(opts, :port, 0)
+    read_timeout = Keyword.get(opts, :body_read_timeout_ms, @body_read_timeout_ms)
 
     listen_opts = [
       :binary,
@@ -187,7 +193,7 @@ defmodule Alternera.Conformance.ProbeUpstream do
       {:ok, listen_socket} ->
         {:ok, port} = :inet.port(listen_socket)
         server = self()
-        acceptor = spawn_link(fn -> accept_loop(listen_socket, server) end)
+        acceptor = spawn_link(fn -> accept_loop(listen_socket, server, read_timeout) end)
 
         {:ok, %{listen: listen_socket, port: port, acceptor: acceptor, requests: 0}}
 
@@ -223,13 +229,13 @@ defmodule Alternera.Conformance.ProbeUpstream do
 
   # ── acceptor ──────────────────────────────────────────────────────────
 
-  defp accept_loop(listen_socket, server) do
+  defp accept_loop(listen_socket, server, read_timeout) do
     case :gen_tcp.accept(listen_socket) do
       {:ok, socket} ->
-        pid = spawn(fn -> serve(socket, server) end)
+        pid = spawn(fn -> serve(socket, server, read_timeout) end)
         :ok = :gen_tcp.controlling_process(socket, pid)
         send(pid, :go)
-        accept_loop(listen_socket, server)
+        accept_loop(listen_socket, server, read_timeout)
 
       {:error, :closed} ->
         :ok
@@ -243,7 +249,7 @@ defmodule Alternera.Conformance.ProbeUpstream do
         # Only a closed listen socket ends this loop.
         Logger.debug("[ProbeUpstream] accept: #{inspect(reason)}")
         if reason in [:emfile, :enfile], do: Process.sleep(10)
-        accept_loop(listen_socket, server)
+        accept_loop(listen_socket, server, read_timeout)
     end
   end
 
@@ -252,19 +258,19 @@ defmodule Alternera.Conformance.ProbeUpstream do
   # Deliberately NOT linked to the server: a connection that dies must
   # never take the origin down mid-run, and the listen socket closing is
   # what ends the run.
-  defp serve(socket, server) do
+  defp serve(socket, server, read_timeout) do
     receive do
       :go -> :ok
     end
 
-    loop(socket, "", server)
+    loop(socket, "", server, read_timeout)
   end
 
-  defp loop(socket, buffer, server) do
-    case read_head(socket, buffer) do
+  defp loop(socket, buffer, server, read_timeout) do
+    case read_head(socket, buffer, read_timeout) do
       {:ok, head, rest} ->
         request = parse_head(head)
-        {body, body_framing, rest} = read_body(socket, rest, request)
+        {body, body_framing, rest} = read_body(socket, rest, request, read_timeout)
 
         response = respond(request, body)
         send(server, :answered)
@@ -273,7 +279,7 @@ defmodule Alternera.Conformance.ProbeUpstream do
         :gen_tcp.send(socket, render(response, keep_alive?, body_framing))
 
         if keep_alive? do
-          loop(socket, rest, server)
+          loop(socket, rest, server, read_timeout)
         else
           close(socket)
         end
@@ -299,7 +305,7 @@ defmodule Alternera.Conformance.ProbeUpstream do
 
   # ── head ──────────────────────────────────────────────────────────────
 
-  defp read_head(socket, buffer) do
+  defp read_head(socket, buffer, read_timeout) do
     case head_terminator(buffer) do
       {index, length} ->
         {:ok, binary_part(buffer, 0, index), binary_slice(buffer, (index + length)..-1//1)}
@@ -308,10 +314,10 @@ defmodule Alternera.Conformance.ProbeUpstream do
         {:incomplete, buffer}
 
       nil ->
-        timeout = if buffer == "", do: @idle_timeout_ms, else: @body_read_timeout_ms
+        timeout = if buffer == "", do: @idle_timeout_ms, else: read_timeout
 
         case :gen_tcp.recv(socket, 0, timeout) do
-          {:ok, data} -> read_head(socket, buffer <> data)
+          {:ok, data} -> read_head(socket, buffer <> data, read_timeout)
           {:error, _closed_or_timeout} when buffer == "" -> :closed
           {:error, _closed_or_timeout} -> {:incomplete, buffer}
         end
@@ -381,11 +387,11 @@ defmodule Alternera.Conformance.ProbeUpstream do
 
   # `{body, :certain | :uncertain, leftover}`. `:uncertain` means the
   # connection must not be reused (see the moduledoc).
-  defp read_body(socket, buffer, request) do
+  defp read_body(socket, buffer, request, read_timeout) do
     case body_framing(request) do
-      {:length, n} when n <= @max_body_bytes -> read_exactly(socket, buffer, n)
+      {:length, n} when n <= @max_body_bytes -> read_exactly(socket, buffer, n, read_timeout)
       {:length, _too_big} -> {buffer, :uncertain, ""}
-      :chunked -> read_chunked(socket, buffer, [])
+      :chunked -> read_chunked(socket, buffer, [], read_timeout)
       :none -> {"", :certain, buffer}
       :unknown -> {buffer, :uncertain, ""}
     end
@@ -432,34 +438,34 @@ defmodule Alternera.Conformance.ProbeUpstream do
     for {name, value} <- headers, String.downcase(name) == lowercase_name, do: value
   end
 
-  defp read_exactly(_socket, buffer, n) when byte_size(buffer) >= n do
+  defp read_exactly(_socket, buffer, n, _read_timeout) when byte_size(buffer) >= n do
     {binary_part(buffer, 0, n), :certain, binary_slice(buffer, n..-1//1)}
   end
 
-  defp read_exactly(socket, buffer, n) do
-    case :gen_tcp.recv(socket, 0, @body_read_timeout_ms) do
-      {:ok, data} -> read_exactly(socket, buffer <> data, n)
+  defp read_exactly(socket, buffer, n, read_timeout) do
+    case :gen_tcp.recv(socket, 0, read_timeout) do
+      {:ok, data} -> read_exactly(socket, buffer <> data, n, read_timeout)
       {:error, _closed_or_timeout} -> {buffer, :uncertain, ""}
     end
   end
 
-  defp read_chunked(socket, buffer, acc) do
-    case read_line(socket, buffer) do
+  defp read_chunked(socket, buffer, acc, read_timeout) do
+    case read_line(socket, buffer, read_timeout) do
       {:ok, line, rest} ->
         case chunk_size(line) do
           {:ok, 0} ->
             # Trailers, then the terminating blank line. Anything less
             # tidy than that ends the connection rather than being
             # guessed at.
-            case skip_trailers(socket, rest) do
+            case skip_trailers(socket, rest, read_timeout) do
               {:ok, rest} -> {IO.iodata_to_binary(acc), :certain, rest}
               :uncertain -> {IO.iodata_to_binary(acc), :uncertain, ""}
             end
 
           {:ok, size} when size <= @max_body_bytes ->
-            case read_exactly(socket, rest, size + 2) do
+            case read_exactly(socket, rest, size + 2, read_timeout) do
               {chunk, :certain, rest} ->
-                read_chunked(socket, rest, [acc, binary_part(chunk, 0, size)])
+                read_chunked(socket, rest, [acc, binary_part(chunk, 0, size)], read_timeout)
 
               {partial, :uncertain, _} ->
                 {IO.iodata_to_binary([acc, partial]), :uncertain, ""}
@@ -486,15 +492,15 @@ defmodule Alternera.Conformance.ProbeUpstream do
     end
   end
 
-  defp skip_trailers(socket, buffer) do
-    case read_line(socket, buffer) do
+  defp skip_trailers(socket, buffer, read_timeout) do
+    case read_line(socket, buffer, read_timeout) do
       {:ok, "", rest} -> {:ok, rest}
-      {:ok, _trailer, rest} -> skip_trailers(socket, rest)
+      {:ok, _trailer, rest} -> skip_trailers(socket, rest, read_timeout)
       _incomplete_or_closed -> :uncertain
     end
   end
 
-  defp read_line(socket, buffer) do
+  defp read_line(socket, buffer, read_timeout) do
     case :binary.match(buffer, "\n") do
       {index, 1} ->
         line = buffer |> binary_part(0, index) |> String.trim_trailing("\r")
@@ -504,8 +510,8 @@ defmodule Alternera.Conformance.ProbeUpstream do
         :incomplete
 
       :nomatch ->
-        case :gen_tcp.recv(socket, 0, @body_read_timeout_ms) do
-          {:ok, data} -> read_line(socket, buffer <> data)
+        case :gen_tcp.recv(socket, 0, read_timeout) do
+          {:ok, data} -> read_line(socket, buffer <> data, read_timeout)
           {:error, _closed_or_timeout} -> :incomplete
         end
     end

@@ -116,4 +116,78 @@ defmodule Alternera.Accounts.EffectiveRoleTest do
       refute EffectiveRole.one_of?(user, "not-a-uuid", [:log_viewer])
     end
   end
+
+  describe "an actor carrying its memberships" do
+    # `Mcp.ContextReport` reads them once and puts them on its stand-in key
+    # (`Checks.ActorRoles.memberships/1`), so every check answers from them.
+    defp carrying(user, memberships),
+      do: Ash.Resource.put_metadata(user, :memberships, memberships)
+
+    test "answers from the list and reads no row", %{tenant: tenant, user: user} do
+      membership = create_membership(user, tenant, "test_admin")
+      other = create_tenant(%{})
+      actor = carrying(with_key(user, :tenant_admin), [membership])
+
+      reads =
+        count_membership_reads(fn ->
+          assert {:ok, :test_admin} = EffectiveRole.fetch(actor, tenant.id)
+          assert {:ok, %{role: :test_admin}} = EffectiveRole.fetch_standing(actor, tenant.id)
+          assert {:ok, nil} = EffectiveRole.fetch(actor, other.id)
+          assert EffectiveRole.membership?(user.id, tenant.id, nil, [membership])
+          assert EffectiveRole.membership?(user.id, tenant.id, [:test_admin], [membership])
+          refute EffectiveRole.membership?(user.id, tenant.id, [:tenant_admin], [membership])
+          refute EffectiveRole.membership?(user.id, other.id, nil, [membership])
+        end)
+
+      assert reads == 0
+    end
+
+    test "a disabled row or another user's in the list is no membership", ctx do
+      disabled = ctx.user |> create_membership(ctx.tenant, "tenant_admin") |> disable()
+      stranger = create_user(%{})
+      foreign = create_membership(stranger, ctx.tenant, "tenant_admin")
+
+      assert {:ok, nil} =
+               EffectiveRole.fetch(carrying(ctx.user, [disabled, foreign]), ctx.tenant.id)
+
+      refute EffectiveRole.membership?(ctx.user.id, ctx.tenant.id, nil, [disabled, foreign])
+    end
+
+    test "an actor without the list reads the row as before", %{tenant: tenant, user: user} do
+      create_membership(user, tenant, "log_viewer")
+      assert EffectiveRole.membership?(user.id, tenant.id, nil)
+      assert {:ok, :log_viewer} = EffectiveRole.fetch(user, tenant.id)
+    end
+  end
+
+  # Membership reads this process makes while `fun` runs.
+  defp count_membership_reads(fun) do
+    me = self()
+    id = "effective-role-reads-#{System.unique_integer([:positive])}"
+
+    :telemetry.attach(
+      id,
+      [:alternera, :repo, :query],
+      fn _event, _measurements, %{source: source}, _ ->
+        if self() == me and source == "user_tenant_memberships", do: send(me, {id, :read})
+      end,
+      nil
+    )
+
+    try do
+      fun.()
+    after
+      :telemetry.detach(id)
+    end
+
+    count_messages(id, 0)
+  end
+
+  defp count_messages(id, n) do
+    receive do
+      {^id, :read} -> count_messages(id, n + 1)
+    after
+      0 -> n
+    end
+  end
 end

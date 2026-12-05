@@ -10,12 +10,13 @@ defmodule AlterneraWeb.TestsCreateNeedsTestAdminTest do
   resource policy refuses the create as well.
   """
 
-  # async: false — the module-level Logger override below is process-global.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
   import ExUnit.CaptureLog
+  import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
+  import Alternera.RefusalLogHelpers
 
   alias Alternera.MaskingFixtures
   alias Alternera.Testing.Test
@@ -35,8 +36,7 @@ defmodule AlterneraWeb.TestsCreateNeedsTestAdminTest do
   setup do
     # The test env runs at `level: :none`. A module-scoped level lets the
     # refusals through without unmuting anything else.
-    Logger.put_module_level(AlterneraWeb.TestWriteAccess, :warning)
-    on_exit(fn -> Logger.delete_module_level(AlterneraWeb.TestWriteAccess) end)
+    raise_module_level(AlterneraWeb.TestWriteAccess, :warning)
 
     {:ok, tenant: create_tenant(%{name: "T#{System.unique_integer([:positive])}"})}
   end
@@ -95,7 +95,7 @@ defmodule AlterneraWeb.TestsCreateNeedsTestAdminTest do
           end
         end)
 
-      assert log =~ "TestsLive /tests/new refused"
+      assert_refusal_logged(log, "TestsLive /tests/new", tenant.id)
       assert tests(tenant) == []
     end
 
@@ -108,7 +108,7 @@ defmodule AlterneraWeb.TestsCreateNeedsTestAdminTest do
                    live(conn, "/tests/new?type=mock&from_exchange=#{exchange.id}")
         end)
 
-      assert log =~ "TestsLive /tests/new refused"
+      assert_refusal_logged(log, "TestsLive /tests/new", tenant.id)
       assert tests(tenant) == []
     end
 
@@ -124,7 +124,7 @@ defmodule AlterneraWeb.TestsCreateNeedsTestAdminTest do
           assert_refused(view, @denied)
         end)
 
-      assert log =~ "TestsLive new_test refused"
+      assert_refusal_logged(log, "TestsLive new_test", tenant.id)
       assert_patch_or_stay(view)
       assert tests(tenant) == []
     end
@@ -138,7 +138,7 @@ defmodule AlterneraWeb.TestsCreateNeedsTestAdminTest do
           assert_refused(view, @denied)
         end)
 
-      assert log =~ "TestsLive save_test refused"
+      assert_refusal_logged(log, "TestsLive save_test", tenant.id)
       assert tests(tenant) == []
     end
   end
@@ -220,7 +220,7 @@ defmodule AlterneraWeb.TestsCreateNeedsTestAdminTest do
           end)
 
         assert has_element?(editor, "#test-editor-form-error", @denied)
-        assert log =~ "TestsLive.Editor save refused"
+        assert_refusal_logged(log, "TestsLive.Editor save", tenant.id)
         assert tests(tenant) == []
       end
     end
@@ -246,7 +246,7 @@ defmodule AlterneraWeb.TestsCreateNeedsTestAdminTest do
                    live(conn, "/tests/new?type=mock")
         end)
 
-      assert log =~ "TestsLive /tests/new refused"
+      assert_refusal_logged(log, "TestsLive /tests/new", tenant.id)
       assert tests(tenant) == []
     end
   end

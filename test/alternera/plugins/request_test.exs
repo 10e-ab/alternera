@@ -6,18 +6,19 @@ defmodule Alternera.Plugins.RequestTest do
   retries and redirects, the provisional pass, the preview's dry run, and
   the task the runner stops at the step's time.
 
-  async: false — the stub is installed through the application env.
+  The stub is installed for this test's process tree only
+  (`Alternera.ScopedEnv`). What lowers a process-wide memory limit is in
+  `Alternera.Plugins.RequestMemoryLimitsTest`.
   """
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias Alternera.Pipelines.BodyMatch
   alias Alternera.Pipelines.Runner
   alias Alternera.Pipelines.Runner.Error
   alias Alternera.Pipelines.Runner.Result
   alias Alternera.Plugin.CallAdapter
-  alias Alternera.Plugin.Location
   alias Alternera.Plugins.Request
-  alias Alternera.Proxy.HeldBytesBudget
+  alias Alternera.ScopedEnv
 
   defmodule StubCall do
     @moduledoc false
@@ -74,19 +75,12 @@ defmodule Alternera.Plugins.RequestTest do
   @user "0192f0c4-0000-7000-8000-000000000001"
 
   setup do
-    previous = Application.get_env(:alternera, :forward_call)
-    Application.put_env(:alternera, :forward_call, StubCall)
+    ScopedEnv.put_test_override(:forward_call, StubCall)
     # Supervised, so the next test's start finds the name free.
     start_supervised!(%{
       id: StubCall,
       start: {Agent, :start_link, [fn -> [] end, [name: StubCall]]}
     })
-
-    on_exit(fn ->
-      if previous,
-        do: Application.put_env(:alternera, :forward_call, previous),
-        else: Application.delete_env(:alternera, :forward_call)
-    end)
 
     :ok
   end
@@ -646,117 +640,6 @@ defmodule Alternera.Plugins.RequestTest do
                run_held(settings(by_path), huge, Runner.exchange(@request), cap: 1_048_576)
 
       assert message =~ "over the exchange's body limit of 1048576 bytes"
-    end
-
-    # The read runs in processes of its own under the step heap limit
-    # (`StepHeap.max_words/1`): the scan for the body's size, the decode
-    # for the value's. One that passes it is killed and the step fails, the
-    # proxy's own process untouched. The limit is lowered here, as no body
-    # within the exchange's limit reaches the production floor.
-    test "a JSON path read that passes its memory limit fails the step", %{dir: dir} do
-      before = Application.get_env(:alternera_plugin_sdk, :step_heap)
-
-      Application.put_env(:alternera_plugin_sdk, :step_heap,
-        floor_words: 200_000,
-        words_per_byte: 0
-      )
-
-      on_exit(fn ->
-        if before,
-          do: Application.put_env(:alternera_plugin_sdk, :step_heap, before),
-          else: Application.delete_env(:alternera_plugin_sdk, :step_heap)
-      end)
-
-      Alternera.LogLevelHelpers.raise_module_level(Location, :warning)
-      # 1.6 MB: room for the scan, whose 64 KiB file blocks count against
-      # it, not for the array's 300,000 decoded elements.
-      # An array of small numbers, so the decode builds a heap of terms; a
-      # long string would be a sub-binary of the body and never trip it.
-      pad = Enum.map_join(1..300_000, ",", fn _ -> "1" end)
-      body = held(dir, ~s({"id":"o-1","pad":[) <> pad <> "]}")
-      {:ok, location} = Location.parse(%{"in" => "request_body", "path" => "$.pad"})
-
-      view =
-        Location.empty_view()
-        |> Map.put(:request_body, body)
-        |> Map.put(:limits, %{body_bytes: %{request_body: 1_048_576}})
-
-      # Read outside the runner: the runner limits the step's own process
-      # with the same StepHeap and would stop the step first.
-      log =
-        ExUnit.CaptureLog.capture_log(fn ->
-          assert {:error, message} = Location.read(location, view)
-          assert message =~ "stopped at its memory limit"
-        end)
-
-      assert log =~ "passed its memory limit"
-
-      # The id beside it is read through the index, the array never decoded.
-      {:ok, by_id} = Location.parse(%{"in" => "request_body", "path" => "$.id"})
-      assert Location.read(by_id, view) == {:ok, "o-1"}
-    end
-
-    # No 16 MiB cap of its own: the limit, the claim and the reader's heap
-    # limit bound it.
-    test "a JSON path reads a body past 16 MiB when no limit stands in its way", %{dir: dir} do
-      script([{:ok, 200, "{}"}])
-      by_path = %{"source" => %{"in" => "request_body", "path" => "$.id"}}
-      pad = :binary.copy("p", 17 * 1024 * 1024)
-
-      run_held(settings(by_path), held(dir, ~s({"id":"o-2","pad":"#{pad}"})))
-      assert_received {:called, %{body: "o-2"}}
-    end
-
-    # The claim is for the value the path picks, not for the body: 14 times
-    # the 500 KB string here, past the whole 5 MiB, not its 5-byte neighbour.
-    test "a JSON path read the proxy has no memory for fails the step", %{dir: dir} do
-      before = HeldBytesBudget.set_limit(5 * 1_048_576)
-      on_exit(fn -> HeldBytesBudget.set_limit(before) end)
-      by_path = %{"source" => %{"in" => "request_body", "path" => "$.pad"}}
-      body = held(dir, ~s({"id":"o-3","pad":"#{:binary.copy("p", 500_000)}"}))
-
-      assert %Result{
-               status: :error,
-               error: %Error{type: "body_too_large", status: 413, message: message}
-             } = run_held(settings(by_path), body)
-
-      assert message =~ "the step would hold about 6.7 MiB"
-      refute_received {:called, _}
-    end
-
-    test "a JSON path read the proxy has no room for now fails as its load, 503", %{dir: dir} do
-      before = HeldBytesBudget.set_limit(20 * 1_048_576)
-      on_exit(fn -> HeldBytesBudget.set_limit(before) end)
-      by_path = %{"source" => %{"in" => "request_body", "path" => "$.pad"}}
-      body = held(dir, ~s({"id":"o-4","pad":"#{:binary.copy("p", 500_000)}"}))
-
-      # Another exchange holds most of the budget for longer than the read waits.
-      holder =
-        Task.async(fn ->
-          {:ok, claim} = HeldBytesBudget.claim(15 * 1_048_576)
-          receive do: (:release -> HeldBytesBudget.release(claim))
-        end)
-
-      Process.sleep(50)
-
-      try do
-        assert %Result{
-                 status: :error,
-                 error: %Error{
-                   type: "memory_limit",
-                   status: 503,
-                   retry_after_ms: retry,
-                   message: message
-                 }
-               } = run_held(settings(by_path), body)
-
-        assert is_integer(retry) and retry > 0
-        assert message =~ "budget could not take"
-        refute_received {:called, _}
-      after
-        send(holder.pid, :release)
-        Task.await(holder)
-      end
     end
 
     test "each retry sends the same file again", %{dir: dir} do

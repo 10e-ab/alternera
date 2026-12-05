@@ -5,9 +5,7 @@ defmodule AlterneraWeb.ImportVariablesTest do
   what is still missing.
   """
 
-  # async: false — release control is read from SettingsCache by the LiveView
-  # process, which only the shared cache reaches.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Alternera.TenantVarFixtures
   import Alternera.TestHelpers

@@ -93,8 +93,16 @@ defmodule Alternera.Pipelines.TriggersAnypointConsumeTest do
 
     previous = Application.get_env(:alternera, :forward_call)
     Application.put_env(:alternera, :forward_call, Broker)
+    # A runner writes its counts every 2 000 ms: more often here, so a test
+    # waits on the settles it needs, not on a write.
+    previous_flush = Application.get_env(:alternera, :trigger_state_flush_every_ms)
+    Application.put_env(:alternera, :trigger_state_flush_every_ms, 100)
 
     on_exit(fn ->
+      if previous_flush,
+        do: Application.put_env(:alternera, :trigger_state_flush_every_ms, previous_flush),
+        else: Application.delete_env(:alternera, :trigger_state_flush_every_ms)
+
       if previous,
         do: Application.put_env(:alternera, :forward_call, previous),
         else: Application.delete_env(:alternera, :forward_call)

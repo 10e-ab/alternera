@@ -5,11 +5,9 @@ defmodule AlterneraWeb.PipelinesLive.RenameWizardTest do
   and Save asks about the pipelines that use the old name (callers whose
   Call steps pass it, pipelines inside that read it), one at a time, saving
   the Yes ones with it in one transaction.
-
-  async: false — an editing session runs, registered by its pipeline's key.
   """
 
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers

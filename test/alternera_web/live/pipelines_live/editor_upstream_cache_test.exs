@@ -7,9 +7,10 @@ defmodule AlterneraWeb.PipelinesLive.EditorUpstreamCacheTest do
   the bare Upstream back. Both are ordinary draft changes.
   """
 
-  # async: false — editing sessions run under the application's supervisor
-  # and registry.
-  use AlterneraWeb.ConnCase, async: false
+  # Each test's editing sessions are keyed by its own tenant and stopped
+  # when it exits, so the application's registry and supervisor are
+  # shared without one test seeing another's.
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -25,8 +26,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorUpstreamCacheTest do
     tenant = create_tenant(%{name: "Upstream Cache #{System.unique_integer([:positive])}"})
     user = create_user(%{current_tenant_id: tenant.id})
 
-    Logger.put_module_level(Editor, :error)
-    on_exit(fn -> Logger.delete_module_level(Editor) end)
+    Alternera.LogLevelHelpers.raise_module_level(Editor, :error)
 
     {:ok, conn: log_in_user(conn, user), tenant: tenant, user: user}
   end

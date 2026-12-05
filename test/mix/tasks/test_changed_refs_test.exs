@@ -70,4 +70,44 @@ defmodule Mix.Tasks.Test.Changed.RefsTest do
     refute Map.has_key?(outer_refs, "test/inner_fixture.exs")
     assert Code.get_compiler_option(:tracers) == tracers_before
   end
+
+  describe "the store" do
+    @describetag :tmp_dir
+
+    test "keeps an entry per version of a file, so two checkouts do not evict each other",
+         %{tmp_dir: dir} do
+      path = Path.join(dir, "refs")
+      Refs.merge(%{"test/a_test.exs" => {"one", [Enum]}}, path)
+      Refs.merge(%{"test/a_test.exs" => {"two", [Map]}}, path)
+
+      store = Refs.read(path)
+      assert Refs.lookup(store, "test/a_test.exs", "one") == {:ok, [Enum]}
+      assert Refs.lookup(store, "test/a_test.exs", "two") == {:ok, [Map]}
+      assert Refs.lookup(store, "test/a_test.exs", "three") == :error
+    end
+
+    test "keeps the newest four versions of a path", %{tmp_dir: dir} do
+      path = Path.join(dir, "refs")
+
+      # Written a second apart, so their ages differ.
+      File.write!(
+        path,
+        :erlang.term_to_binary({2, Map.new(1..5, &{{"test/a_test.exs", "v#{&1}"}, {[Enum], &1}})})
+      )
+
+      Refs.merge(%{"test/b_test.exs" => {"b", [Map]}}, path)
+
+      store = Refs.read(path)
+      assert Refs.lookup(store, "test/a_test.exs", "v1") == :error
+      for v <- 2..5, do: assert({:ok, _} = Refs.lookup(store, "test/a_test.exs", "v#{v}"))
+      assert Refs.lookup(store, "test/b_test.exs", "b") == {:ok, [Map]}
+    end
+
+    test "reads a store from before entries were keyed by digest", %{tmp_dir: dir} do
+      path = Path.join(dir, "refs")
+      File.write!(path, :erlang.term_to_binary({1, %{"test/a_test.exs" => {"d", [Enum]}}}))
+
+      assert Refs.lookup(Refs.read(path), "test/a_test.exs", "d") == {:ok, [Enum]}
+    end
+  end
 end

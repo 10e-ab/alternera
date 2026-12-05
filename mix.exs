@@ -114,7 +114,8 @@ defmodule Alternera.MixProject do
       {:x509, "~> 0.9"},
       {:bcrypt_elixir, "~> 3.0"},
       {:picosat_elixir, "~> 0.2"},
-      # `.formatter.exs` loads Spark.Formatter, and `mix precommit` runs `format`
+      # `.formatter.exs` loads Spark.Formatter (through Alternera.SparkFormatter,
+      # below), and `mix precommit` runs `format`
       # under MIX_ENV=test — so sourceror has to be present in :test, not only
       # :dev. It used to arrive transitively through igniter, which made this
       # declaration look redundant; 17f460c9 dropped it and scoped igniter to
@@ -126,6 +127,10 @@ defmodule Alternera.MixProject do
       # build (CI, a fresh clone, a new worktree, `mix clean`) compiles the
       # raising stub instead and fails `mix precommit` on its first step.
       {:sourceror, "~> 1.8", only: [:dev, :test]},
+      # The `.formatter.exs` plugin that runs Spark.Formatter only on the
+      # files that use a Spark DSL (its moduledoc says why).
+      {:alternera_spark_formatter,
+       path: "packages/alternera_spark_formatter", only: [:dev, :test], runtime: false},
       {:open_api_spex, "~> 3.0"},
       {:cloak, "~> 1.0"},
       {:ash_ai, "~> 1.0"},
@@ -320,7 +325,9 @@ defmodule Alternera.MixProject do
       ],
       # `credo --strict` runs BEFORE the tests: CI runs it only in the
       # nightly lint job (`.github/workflows/elixir.yml`), not on a PR, so a
-      # finding missed here shows the morning after it merged. The tests are
+      # finding missed here shows the morning after it merged. It checks the
+      # uncommitted Elixir files only (`credo.changed`, 0.1 s against 20 s
+      # for the tree); the nightly job checks the tree. The tests are
       # `test.changed`, the files that reference the uncommitted changes; CI
       # runs the whole suite.
       precommit: [
@@ -330,7 +337,7 @@ defmodule Alternera.MixProject do
         "xref graph --format cycles --label compile-connected --fail-above 0",
         "deps.unlock --unused",
         "format",
-        "credo --strict",
+        "credo.changed --strict",
         "test.changed"
       ],
       # The system suite runs end-to-end against a live proxy, so start the

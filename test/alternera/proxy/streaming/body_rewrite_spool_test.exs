@@ -7,7 +7,9 @@ defmodule Alternera.Proxy.Streaming.BodyRewriteSpoolTest do
   when the result does not carry it, and is compressed again as it is
   read, into a file of its own when the output is over 64 KiB.
   """
-  # async: false: the storage directory is the global :storage_paths config.
+  # async: false: the storage directory is the global :storage_paths config,
+  # `read_calls/1` traces every process, and the claim_hold tests set the
+  # node's `HeldBytesBudget` limit.
   use ExUnit.Case, async: false
 
   alias Alternera.BodyStorage
@@ -379,8 +381,16 @@ defmodule Alternera.Proxy.Streaming.BodyRewriteSpoolTest do
       # Without wait it is refused at once; with it, it gets the room the
       # holder gives back.
       assert {:error, :budget_exhausted} = BodyRewrite.claim_hold(in_memory, 50_000)
-      Process.send_after(holder, :release, 100)
-      assert {:ok, claim, _hold} = BodyRewrite.claim_hold(in_memory, 50_000, wait: true)
+      waiter = Task.async(fn -> BodyRewrite.claim_hold(in_memory, 50_000, wait: true) end)
+
+      # In the line (the module is serial: the only claim waiting) before
+      # the holder gives its room back.
+      Alternera.TestHelpers.assert_eventually(fn ->
+        assert HeldBytesBudget.stats().waiting == 1
+      end)
+
+      send(holder, :release)
+      assert {:ok, claim, _hold} = Task.await(waiter, 5_000)
       HeldBytesBudget.release(claim)
     end
   end
@@ -437,18 +447,19 @@ defmodule Alternera.Proxy.Streaming.BodyRewriteSpoolTest do
     try do
       result = fun.()
       :erlang.trace(:all, false, [:call])
-      {result, count_reads(0)}
+      # Every trace message made so far is in the mailbox before this one.
+      ref = :erlang.trace_delivered(:all)
+      {result, count_reads(ref, 0)}
     after
       :erlang.trace(:all, false, [:call])
       :erlang.trace_pattern(mfa, false, [:local])
     end
   end
 
-  defp count_reads(n) do
+  defp count_reads(ref, n) do
     receive do
-      {:trace, _pid, :call, {Alternera.Plugin.Body, :read, _}} -> count_reads(n + 1)
-    after
-      200 -> n
+      {:trace, _pid, :call, {Alternera.Plugin.Body, :read, _}} -> count_reads(ref, n + 1)
+      {:trace_delivered, :all, ^ref} -> n
     end
   end
 end
