@@ -96,10 +96,30 @@ defmodule AlterneraWeb.TestsEditorCollabHelpers do
     view
   end
 
-  @doc "Waits for the session to handle what it was sent."
+  @doc """
+  Waits for the session to handle what it was sent, and for every client's
+  page to show what the session sent it.
+
+  A page hands a session message to its editor with `send_update/2`, a
+  second message to itself: waiting for the session alone let a test's
+  `render/1` reach a page between the two, and read the value from before
+  (seen under load, 2026-12-05). Once a page has answered here it has
+  handled the session's message, so its `send_update` is ahead of any
+  render that follows, as in `AlterneraWeb.EditorCollabHelpers.settle/1`.
+  """
   def settle(ctx) do
-    _ = :sys.get_state(Sessions.lookup(ctx.key))
+    %{clients: clients} = :sys.get_state(Sessions.lookup(ctx.key))
+
+    for %{pid: pid} <- Map.values(clients), is_pid(pid), do: sync_page(pid)
+
     :ok
+  end
+
+  # A page closed since has nothing to deliver.
+  defp sync_page(pid) do
+    :sys.get_state(pid)
+  catch
+    :exit, _reason -> :ok
   end
 
   @doc "The draft row."

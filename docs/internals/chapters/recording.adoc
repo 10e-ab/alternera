@@ -1303,10 +1303,13 @@ per node) that links to the Data Masking card, which lists the same
 patterns from `MaskedSearch.pattern_problems/1`. That function asks
 Postgres about the whole list in one query and asks per pattern only when
 the batch is rejected, so a clean list costs one round trip, not one per
-pattern. A pattern it finds usable is remembered for the node in the
-`:persistent_term` entry the gated search keeps per pattern, so a list
-made only of remembered patterns (the defaults a new tenant is created
-with, say) costs none; a problem is never remembered. A Tenant `after_action`
+pattern. A pattern it finds usable is remembered for the node in an ETS
+table (`Alternera.MaskedSearch.UsablePatterns`, created at application
+start) that keeps at most 1,024 patterns and remembers no more once full,
+since the validation also sees patterns nobody saved; the gated search's
+own `:persistent_term` entry for a saved pattern counts as remembered too.
+A list made only of remembered patterns (the defaults a new tenant is
+created with, say) costs no round trip; a problem is never remembered. A Tenant `after_action`
 resolves the notification when `mask_body_patterns` is saved, which the
 validation only allows once every pattern passes.
 `MaskedSearchSyntaxTest` is a property test that

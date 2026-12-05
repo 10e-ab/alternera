@@ -834,18 +834,18 @@ defmodule Alternera.Assistant.Turn.Api do
   # `context_window` tokens (nil when none is set).
   @spec max_result_bytes(pos_integer() | nil) :: pos_integer()
   def max_result_bytes(context_window) do
-    case Alternera.ScopedEnv.get(:assistant_max_result_bytes, :error) do
-      :error when is_integer(context_window) ->
+    case Alternera.ScopedEnv.get(:assistant_max_result_bytes) do
+      nil when is_integer(context_window) ->
         context_window
         |> Kernel.*(4)
         |> div(16)
         |> max(@min_result_bytes)
         |> min(@max_result_bytes)
 
-      :error ->
+      nil ->
         @max_result_bytes
 
-      bytes ->
+      bytes when is_integer(bytes) and bytes > 0 ->
         bytes
     end
   end

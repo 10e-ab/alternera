@@ -29,14 +29,7 @@ defmodule Alternera.Pipelines.EngineUnreadTest do
   @fill_wait_ms 500
 
   setup do
-    previous = Application.get_env(:alternera, :pipelines_fill_wait_ms)
-    Application.put_env(:alternera, :pipelines_fill_wait_ms, @fill_wait_ms)
-
-    on_exit(fn ->
-      if previous,
-        do: Application.put_env(:alternera, :pipelines_fill_wait_ms, previous),
-        else: Application.delete_env(:alternera, :pipelines_fill_wait_ms)
-    end)
+    Alternera.ScopedEnv.put_test_override(:pipelines_fill_wait_ms, @fill_wait_ms)
 
     tenant_id = create_tenant().id
 

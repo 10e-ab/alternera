@@ -66,6 +66,10 @@ defmodule Alternera.MaskedSearch do
   alias Alternera.Repo
   alias Alternera.Settings
 
+  # Patterns `pattern_problems/1` found usable, and how many it keeps.
+  @usable_table Module.concat(__MODULE__, UsablePatterns)
+  @usable_limit 1_024
+
   @type kind :: :headers | :query_params
   @type config :: %{
           header_keys: [String.t()],
@@ -481,13 +485,16 @@ defmodule Alternera.MaskedSearch do
   # one round trip instead of one per pattern; only when it rejects the batch
   # is each pattern asked alone, to find which and say why.
   #
-  # A pattern found usable is remembered in the same `:persistent_term` entry
-  # the gated search uses (`pattern_status/1`), and only then: whether Postgres
-  # accepts a fixed string does not change while the node runs, and a new key
-  # is added without the global GC a replaced one costs. So the defaults every
-  # new tenant is created with, and every render of the settings card of a
-  # tenant that kept them, are checked against Postgres once per node rather
-  # than once per call.
+  # A pattern found usable is remembered in `@usable_table`, and only then:
+  # whether Postgres accepts a fixed string does not change while the node
+  # runs. So the defaults every new tenant is created with, and every render
+  # of the settings card of a tenant that kept them, are checked against
+  # Postgres once per node rather than once per call. This runs on patterns
+  # nobody has saved yet (every validation of the Privacy form), so the table
+  # holds at most `@usable_limit` of them and, once full, remembers no more:
+  # a pattern it does not hold is checked against Postgres, as before. The
+  # gated search's own `:persistent_term` entry (`pattern_status/1`), written
+  # only for saved patterns, counts as known too.
   @spec pattern_problems([String.t()]) :: [{String.t(), String.t()}]
   def pattern_problems(patterns) when is_list(patterns) do
     patterns = Enum.filter(patterns, &is_binary/1)
@@ -547,16 +554,36 @@ defmodule Alternera.MaskedSearch do
 
   defp classify_patterns(_patterns), do: {[], []}
 
-  defp known_usable?(pattern),
-    do: :persistent_term.get({__MODULE__, :usable, pattern}, :unknown) == :ok
+  @doc """
+  Creates the table of patterns `pattern_problems/1` found usable; the
+  application calls it once at start. Without it nothing is remembered.
+  """
+  @spec init_cache() :: :ok
+  def init_cache do
+    if :ets.whereis(@usable_table) == :undefined do
+      :ets.new(@usable_table, [:set, :public, :named_table, read_concurrency: true])
+    end
 
-  # Only an unknown key is written: one already there is `:ok` (the syntax
-  # check does not change while the node runs, so it cannot be `{:applied,
-  # _}` for a pattern that passed it), and rewriting it would cost a global
-  # GC for nothing.
+    :ok
+  rescue
+    # Two callers racing to create the table: the loser finds it made.
+    ArgumentError -> :ok
+  end
+
+  defp known_usable?(pattern) do
+    :persistent_term.get({__MODULE__, :usable, pattern}, :unknown) == :ok or
+      (:ets.whereis(@usable_table) != :undefined and :ets.member(@usable_table, pattern))
+  end
+
+  # Stops at `@usable_limit`: past it a pattern is simply checked again next
+  # time. Two writers racing at the limit can pass it by one each, which
+  # keeps it bounded all the same.
   defp remember_usable(pattern) do
-    key = {__MODULE__, :usable, pattern}
-    if :persistent_term.get(key, :unknown) == :unknown, do: :persistent_term.put(key, :ok)
+    if :ets.whereis(@usable_table) != :undefined and
+         :ets.info(@usable_table, :size) < @usable_limit do
+      :ets.insert(@usable_table, {pattern})
+    end
+
     :ok
   end
 

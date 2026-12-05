@@ -130,7 +130,10 @@ defmodule Alternera.Proxy.ConnectionAdmission do
     # monitor does not free the token either. The margin keeps a token the
     # server does grant arriving while the caller still waits.
     timeout_ms = Alternera.ScopedEnv.get(:connection_admission_timeout_ms, @admission_timeout_ms)
-    deadline = System.monotonic_time(:millisecond) + timeout_ms - @admission_margin_ms
+    # A tenth of a wait shorter than ten margins, so a short override still
+    # leaves the server time to admit.
+    margin_ms = min(@admission_margin_ms, div(timeout_ms, 10))
+    deadline = System.monotonic_time(:millisecond) + timeout_ms - margin_ms
 
     GenServer.call(
       __MODULE__,

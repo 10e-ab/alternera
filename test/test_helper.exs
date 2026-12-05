@@ -13,10 +13,12 @@
 # pressure, and a patch that simply arrived late reads as one that never came.
 # The timeout is an upper bound rather than a delay — the assertion still
 # returns the moment the message lands — so a longer one costs nothing on a
-# healthy run.
+# healthy run. `render_async/1` reads it too, and raises when the view's
+# async work outlasts it: 500 ms was missed by a preview call's database
+# writes with four partitions running at a load average of 22.
 ExUnit.configure(
   exclude: [:integration, :network, :assistant_eval, :elasticmq, :rabbitmq, :bench],
-  assert_receive_timeout: 500
+  assert_receive_timeout: 2_000
 )
 
 # Install the experimental plugins (Alternera.Plugins, @experimental: the

@@ -71,7 +71,8 @@ An accepted socket then goes through the first admission gate.
 socket, grants a *handshake token* if the number of connections still
 holding one is below `max_pending_handshakes`. On this door a token is held
 until classification, below. The call waits a second; the request carries
-a deadline 100 ms before that, and the admission process refuses a request
+a deadline 100 ms before that (a tenth of the wait when a test shortens it
+below a second), and the admission process refuses a request
 it reaches after the deadline. Without it a request still queued when its
 caller gave up was admitted anyway, for an accept worker that never hands
 the token on and never dies, so the token stayed taken until a restart. The point of this gate is to refuse work *before* any TLS computation happens,

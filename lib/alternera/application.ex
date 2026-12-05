@@ -160,6 +160,9 @@ defmodule Alternera.Application do
     TestMatcher.init_no_match_cache()
     Alternera.HostPattern.init_report_counter()
 
+    # Mask patterns the settings validation found usable (bounded)
+    Alternera.MaskedSearch.init_cache()
+
     # Initialize pipelines cache (ETS table)
     Alternera.Pipelines.start_cache()
 

@@ -6455,7 +6455,8 @@ list last served. Two bounds keep that to milliseconds (`Engine.read_pipelines/1
 A read with something to answer with besides, a list last served or a
 `{tenant_id, :pipelines_unread}` row from a read that failed, runs in a
 task given the wait for another's build (2,000 ms, `@fill_wait_ms`; a
-test shortens both with the app env `:pipelines_fill_wait_ms`) and is
+test shortens both for its own calls with the `ScopedEnv` key
+`:pipelines_fill_wait_ms`) and is
 then killed and taken for failed, logged; with neither, the
 request has nothing else to run on and waits for the read. A failed read
 writes that row with a retry time `@unread_retry_ms` (5,000 ms) ahead,

@@ -31,7 +31,8 @@ defmodule Mix.Tasks.Test.Changed.Partitions do
   than files: `mix test` given no file runs the whole suite. Every BEAM
   gets `+S 4` (`+S 3` on a machine with fewer than 16 cores; `SCHEDULERS`
   sets it) and the scheduler busy-wait flags, added to any
-  `ELIXIR_ERL_OPTIONS` already set, and reverse-proxy ports of its own.
+  `ELIXIR_ERL_OPTIONS` already set, and reverse-proxy ports of its own (a slot per
+  `MIX_TEST_PARTITION` base, so two runs on different bases do not clash).
   Four BEAMs of four schedulers kept the 18-core development machine
   about 13 cores busy where three kept it 12, and ran the suite in 114 s
   where three took 129 s; five BEAMs of three took 145 s. Each BEAM's
@@ -52,8 +53,16 @@ defmodule Mix.Tasks.Test.Changed.Partitions do
   # Per BEAM: four where four partitions of four fit the cores, else three.
   @schedulers 4
   @schedulers_small 3
-  @http_port_base 18_080
-  @tls_port_base 18_443
+  # Reverse-proxy ports: a slot per `MIX_TEST_PARTITION` base, so runs on
+  # different bases (two worktrees) do not bind the same ports, and one port
+  # per partition inside it.
+  @http_port_base 20_000
+  @tls_port_base 24_000
+  @port_slots 300
+  # `use SomeCase, async: true`, the options on one line or continued on
+  # the indented lines that follow.
+  @async_use ~r/^[ \t]*use[ \t]+[\w.]+,(?:[^\n]*\n[ \t]+)*?[^\n]*?\basync:\s*true/m
+  @ports_per_slot 10
 
   @doc """
   How many partitions to run `selected` as: 1, or `parallel` (at most one
@@ -144,14 +153,23 @@ defmodule Mix.Tasks.Test.Changed.Partitions do
 
   defp env(i) do
     base = System.get_env("MIX_TEST_PARTITION", "")
+    {http_port, tls_port} = ports(base, i)
 
     [
       {"MIX_ENV", "test"},
       {"MIX_TEST_PARTITION", "#{base}#{i}"},
       {"ELIXIR_ERL_OPTIONS", erl_options()},
-      {"ALTERNERA_REVERSE_PROXY_HTTP_PORT", to_string(@http_port_base + i * 10)},
-      {"ALTERNERA_REVERSE_PROXY_TLS_PORT", to_string(@tls_port_base + i * 10)}
+      {"ALTERNERA_REVERSE_PROXY_HTTP_PORT", to_string(http_port)},
+      {"ALTERNERA_REVERSE_PROXY_TLS_PORT", to_string(tls_port)}
     ]
+  end
+
+  @doc false
+  # Partition `i`'s reverse-proxy ports for a run on database base `base`.
+  # Two bases share a slot one time in `@port_slots`.
+  def ports(base, i) when i >= 1 and i < @ports_per_slot do
+    offset = :erlang.phash2(base, @port_slots) * @ports_per_slot + i
+    {@http_port_base + offset, @tls_port_base + offset}
   end
 
   # The caller's flags, then this module's, which win where they overlap
@@ -200,8 +218,11 @@ defmodule Mix.Tasks.Test.Changed.Partitions do
   end
 
   @doc false
-  # Serial unless the file says `async: true`, as ExUnit's default is.
-  def serial?(path), do: not String.match?(File.read!(path), ~r/async:\s*true/)
+  # Serial unless its `use …Case` options say `async: true`, as ExUnit's
+  # default is. Only the options count (on the `use` line or the indented
+  # lines after it): a doc or comment that mentions `async: true` does not
+  # make a serial file async.
+  def serial?(path), do: not String.match?(File.read!(path), @async_use)
 
   @doc false
   # The files in at most `n` non-empty groups of about equal time.

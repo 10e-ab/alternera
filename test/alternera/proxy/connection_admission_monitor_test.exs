@@ -173,6 +173,18 @@ defmodule Alternera.Proxy.ConnectionAdmissionMonitorTest do
     refute self() in monitored_pids()
   end
 
+  # The margin is a tenth of a wait shorter than a second: a fixed 100 ms
+  # put a 50 ms wait's deadline in the past, and every request was refused.
+  test "a wait shorter than the margin still admits a request the server reaches" do
+    Alternera.ScopedEnv.put_test_override(:connection_admission_timeout_ms, 50)
+    before = sync().pending_handshakes
+
+    assert {:ok, token} = ConnectionAdmission.request_admission("10.9.8.6")
+    ConnectionAdmission.release_handshake(token)
+
+    assert sync().pending_handshakes == before
+  end
+
   # The per-IP count was incremented first and the pid recorded afterwards by
   # a call to this server; when that call timed out the record was skipped,
   # and with no record neither release path could give the count back.

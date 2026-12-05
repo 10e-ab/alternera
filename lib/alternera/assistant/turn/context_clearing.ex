@@ -44,10 +44,10 @@ defmodule Alternera.Assistant.Turn.ContextClearing do
   """
   @spec at_bytes(pos_integer() | nil) :: pos_integer()
   def at_bytes(context_window \\ nil) do
-    case Alternera.ScopedEnv.get(:assistant_clear_at_bytes, :error) do
-      :error when is_integer(context_window) -> div(context_window * 4 * 6, 10)
-      :error -> @default_at_bytes
-      bytes -> bytes
+    case Alternera.ScopedEnv.get(:assistant_clear_at_bytes) do
+      nil when is_integer(context_window) -> div(context_window * 4 * 6, 10)
+      nil -> @default_at_bytes
+      bytes when is_integer(bytes) and bytes > 0 -> bytes
     end
   end
 

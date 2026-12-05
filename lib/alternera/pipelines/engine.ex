@@ -726,9 +726,9 @@ defmodule Alternera.Pipelines.Engine do
   # How long a request that missed waits for another's build before it
   # builds a list of its own, and how often it looks. The wait is also how
   # long a read may take while there is something to answer with
-  # (`read_pipelines/1`): `fill_wait_ms/0`, or the app env
-  # `:pipelines_fill_wait_ms`, which only a test sets so that it need not
-  # wait out the two seconds.
+  # (`read_pipelines/1`): `fill_wait_ms/0`, read through `ScopedEnv`
+  # (`:pipelines_fill_wait_ms`, unset in every config), so a test can
+  # shorten it for its own calls rather than wait out the two seconds.
   @fill_wait_ms 2_000
   @fill_poll_ms 2
   # After a read of the tenant's pipelines failed, how long a request that
@@ -736,7 +736,7 @@ defmodule Alternera.Pipelines.Engine do
   # :pipelines_unread}`).
   @unread_retry_ms 5_000
 
-  defp fill_wait_ms, do: Application.get_env(:alternera, :pipelines_fill_wait_ms, @fill_wait_ms)
+  defp fill_wait_ms, do: Alternera.ScopedEnv.get(:pipelines_fill_wait_ms, @fill_wait_ms)
 
   # Get pipelines directly from ETS cache without GenServer
   # Returns {pipelines, cache_hit?}

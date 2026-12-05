@@ -25,6 +25,46 @@ defmodule Mix.Tasks.Test.Changed.PartitionsTest do
     refute Partitions.serial?(async)
   end
 
+  test "only the use line's options count, on one line or continued", %{tmp_dir: dir} do
+    mentioned = Path.join(dir, "mentioned_test.exs")
+
+    File.write!(mentioned, """
+    defmodule M do
+      @moduledoc "Split out of a module that is `async: true`."
+      # async: true would race the global guard here.
+      use ExUnit.Case, async: false
+    end
+    """)
+
+    continued = Path.join(dir, "continued_test.exs")
+
+    File.write!(continued, """
+    defmodule C do
+      use Alternera.DataCase,
+        parameterize: [%{a: 1}],
+        async: true
+    end
+    """)
+
+    assert Partitions.serial?(mentioned)
+    refute Partitions.serial?(continued)
+  end
+
+  test "partitions get ports of their own, in a slot per database base" do
+    {http_1, tls_1} = Partitions.ports("", 1)
+    {http_2, tls_2} = Partitions.ports("", 2)
+    assert http_2 == http_1 + 1 and tls_2 == tls_1 + 1
+    assert http_1 != tls_1
+
+    # Two bases that hash to different slots never share a port.
+    ports = fn base -> for i <- 1..4, {http, tls} = Partitions.ports(base, i), do: [http, tls] end
+
+    assert MapSet.disjoint?(
+             MapSet.new(List.flatten(ports.("_a"))),
+             MapSet.new(List.flatten(ports.("_b")))
+           )
+  end
+
   test "each partition gets an even share of the serial files and of all files",
        %{tmp_dir: dir} do
     serial = write_tests(dir, :serial, 23)

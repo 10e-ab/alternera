@@ -41,9 +41,11 @@ The sandbox is manual, and `test/test_helper.exs` pre-creates the shared
 fixtures that need DDL, then drops tenant partitions orphaned by earlier
 runs, because thousands of stale partitions inflate the planner's work on
 every partitioned-table query until the shared sandbox connection starves.
-`assert_receive_timeout` is raised to 500 ms because LiveViewTest's
-`assert_patch` and `assert_redirect` read it, and a suite that went
-broadly async regularly missed the stock 100 ms under scheduling pressure.
+`assert_receive_timeout` is raised to 2,000 ms because LiveViewTest's
+`assert_patch`, `assert_redirect` and `render_async` read it, and a suite
+that went broadly async regularly missed the stock 100 ms under scheduling
+pressure, and later 500 ms with four partitions on a loaded machine. It is
+an upper bound: an assertion returns as soon as its message arrives.
 
 ExUnit runs the `async: false` modules one at a time, after every async
 module has finished, so they set the suite's wall time more than its
