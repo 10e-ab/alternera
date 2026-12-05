@@ -566,6 +566,24 @@ defmodule Alternera.PluginWasmFramework.Runtime.Port.Pool do
   """
   @spec probe() :: :ok | {:error, String.t()}
   def probe do
+    # The host runs under a process of its own. A host that exits before
+    # it reads its hello closes the port with `:epipe`, an exit signal to
+    # the port's owner that would otherwise take the caller (the node's
+    # boot, through `Runtime.resolve/0`) down with it.
+    {pid, ref} = spawn_monitor(fn -> exit({:probed, probe_here()}) end)
+
+    receive do
+      {:DOWN, ^ref, :process, ^pid, {:probed, result}} ->
+        result
+
+      {:DOWN, ^ref, :process, ^pid, reason} ->
+        {:error,
+         "the WebAssembly host program #{Binary.path()} cannot serve: " <>
+           "the host exited before its hello (#{inspect(reason)})"}
+    end
+  end
+
+  defp probe_here do
     case open([]) do
       {:ok, port, os_pid} ->
         catch_close(port)
