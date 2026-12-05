@@ -37,7 +37,7 @@ permissions:
 # 1.5 minutes of setup (containers, cache restore, migrations) on top of its
 # slice of the suite.
 env:
-  # Hosted runners have the box to themselves, but `scripts/run_parallel_tests.sh`
+  # Hosted runners have the box to themselves, but `mix test.parallel`
   # and the dev box use these flags too and they stay in step (CLAUDE.md).
   ELIXIR_ERL_OPTIONS: "+sbwt none +sbwtdcpu none +sbwtdio none"
 

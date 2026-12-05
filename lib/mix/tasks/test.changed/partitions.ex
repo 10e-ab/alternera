@@ -1,7 +1,8 @@
 defmodule Mix.Tasks.Test.Changed.Partitions do
   @moduledoc """
   Runs a large `mix test.changed` selection as parallel BEAMs, one
-  database each, the way `mix test.parallel` runs the suite.
+  database each; `mix test.changed --all` (`mix test.parallel`) runs the
+  whole suite this way.
 
   ExUnit runs the `async: false` modules one at a time after the async
   ones, and they dominate a large selection's wall time: a one-line
@@ -27,8 +28,8 @@ defmodule Mix.Tasks.Test.Changed.Partitions do
   `test` alias (so the database is created and migrated, as for any
   `mix test`), records the references as an in-BEAM run does and writes
   them to a file this module reads back. There are never more partitions
-  than files: `mix test` given no file runs the whole suite. As in
-  `scripts/run_parallel_tests.sh`, every BEAM gets `+S 3` and the
+  than files: `mix test` given no file runs the whole suite. Every BEAM
+  gets `+S 3` and the
   scheduler busy-wait flags, added to any `ELIXIR_ERL_OPTIONS` already
   set (four BEAMs of three schedulers stay inside Postgres'
   `max_connections` beside a dev server), and reverse-proxy ports of its

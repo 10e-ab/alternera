@@ -11,6 +11,7 @@ defmodule Mix.Tasks.Test.Changed do
       mix test.changed --base origin/main # everything on the branch
       mix test.changed --list             # print the selection, run nothing
       mix test.changed --parallel 1       # never split the run over partitions
+      mix test.changed --all              # the whole suite, split by recorded time
       mix test.changed --trace --seed 0   # anything else goes to mix test
 
   ## How the selection works
@@ -55,6 +56,11 @@ defmodule Mix.Tasks.Test.Changed do
   BEAM with a database of its own, because the serial modules run one at
   a time and dominate a large selection's wall time (see
   `Mix.Tasks.Test.Changed.Partitions`); a smaller one runs in this BEAM.
+
+  `--all` runs every test file instead of a selection, always as
+  `--parallel` partitions, dealt by recorded time as above. It is what
+  `mix test.parallel` runs, and keeps every file's references and time
+  current for the next selection.
 
   ## What it cannot see
 
@@ -103,13 +109,17 @@ defmodule Mix.Tasks.Test.Changed do
       true ->
         reject_manifest_pruning!(passthrough)
         Mix.Task.run("compile", [])
-        select_and_run(opts, passthrough)
+
+        if opts[:all],
+          do: run_all(opts, passthrough),
+          else: select_and_run(opts, passthrough)
     end
   end
 
   defp parse([], opts, passthrough), do: {opts, Enum.reverse(passthrough)}
   defp parse(["--help" | rest], opts, pt), do: parse(rest, Map.put(opts, :help, true), pt)
   defp parse(["--list" | rest], opts, pt), do: parse(rest, Map.put(opts, :list, true), pt)
+  defp parse(["--all" | rest], opts, pt), do: parse(rest, Map.put(opts, :all, true), pt)
   defp parse(["--base", ref | rest], opts, pt), do: parse(rest, Map.put(opts, :base, ref), pt)
   defp parse(["--base=" <> ref | rest], opts, pt), do: parse(rest, Map.put(opts, :base, ref), pt)
   defp parse(["--hops", n | rest], opts, pt), do: parse(["--hops=" <> n | rest], opts, pt)
@@ -172,9 +182,21 @@ defmodule Mix.Tasks.Test.Changed do
     end
   end
 
-  defp run(selected, passthrough, digests, parallel) do
+  defp run_all(opts, passthrough) do
+    tests = Enum.sort(test_files())
+
+    if opts[:list] do
+      Enum.each(tests, &Mix.shell().info(&1))
+    else
+      digests = Map.new(tests, &{&1, Refs.digest(read!(&1))})
+      n = min(opts.parallel, length(tests))
+      run(tests, passthrough, digests, opts.parallel, n)
+    end
+  end
+
+  defp run(selected, passthrough, digests, parallel, n \\ nil) do
     {{recorded, times}, failed} =
-      case Partitions.count(selected, parallel) do
+      case n || Partitions.count(selected, parallel) do
         1 ->
           {record_run(selected, passthrough), []}
 

@@ -112,12 +112,16 @@ again until `Editing.SessionSupervisor` reached its restart limit and took
 every other test's sessions down with it.
 
 What is left of the serial phase is split by `mix test.parallel`
-(`scripts/run_parallel_tests.sh`), which runs the suite as four BEAMs with
-a database each — `config/runtime.exs` appends `MIX_TEST_PARTITION` to every
-repo's name — and one line of output per partition. About 60s against 95s
-for a single run. Each BEAM sizes its pools from its own scheduler count,
-so the script holds the schedulers down to keep all four inside the
-server's `max_connections`, which a dev server shares.
+(`scripts/run_parallel_tests.sh`, which runs `mix test.changed --all`):
+the suite as four BEAMs with a database each — `config/runtime.exs`
+appends `MIX_TEST_PARTITION` to every repo's name — and one line of
+output per partition. The files are dealt by recorded time, as for a
+`mix test.changed` selection below, and the run records every file's
+time and references again; `mix test --partitions`, which deals by a
+hash of the file name, left one partition 25 s behind the fastest. Each
+BEAM sizes its pools from its own scheduler count, so the partitions run
+with `+S 3` to keep all four inside the server's `max_connections`, which
+a dev server shares.
 
 For one change, `mix test.changed` runs the test files that reference
 what changed instead of the suite: a Monitor tab edit runs the files
