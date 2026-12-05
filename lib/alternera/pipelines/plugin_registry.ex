@@ -73,25 +73,21 @@ defmodule Alternera.Pipelines.PluginRegistry do
     Alternera.Plugins.Request,
     Alternera.Plugins.AnypointMq,
     Alternera.Plugins.Sqs,
-    Alternera.Plugins.Camel
-  ]
-
-  # Map (declarative JSON-to-JSON mapping) and Command (operations of any
-  # plugin host other than a Camel one) need more work before they ship;
-  # JavaScript and Lua 5.4 (language steps on the WebAssembly framework) and
-  # the WebAssembly module step wait for the choice of its runtime binding.
-  # They live in `packages/alternera_plugin_map`,
-  # `alternera_plugin_command` (the alternera-camel repository), and
-  # `alternera_plugin_javascript`, `alternera_plugin_lua54` and
-  # `alternera_plugin_wasm_module` (the alternera-wasm repository), and are
-  # installed only with `:experimental_plugins` set (the test suite
-  # and `config/dev.exs` set it).
-  @experimental [
-    Alternera.Plugins.Map,
-    Alternera.Plugins.Command,
+    Alternera.Plugins.Camel,
     Alternera.Plugins.Javascript,
     Alternera.Plugins.Lua54,
     Alternera.Plugins.WasmModule
+  ]
+
+  # Map (declarative JSON-to-JSON mapping) and Command (operations of any
+  # plugin host other than a Camel one) need more work before they ship.
+  # They live in `packages/alternera_plugin_map` and
+  # `alternera_plugin_command` (the alternera-camel repository), and are
+  # installed only with `:experimental_plugins` set (the test suite and
+  # `config/dev.exs` set it).
+  @experimental [
+    Alternera.Plugins.Map,
+    Alternera.Plugins.Command
   ]
 
   @configured Application.compile_env(:alternera, :plugins, [])

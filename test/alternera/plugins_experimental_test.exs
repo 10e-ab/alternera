@@ -1,6 +1,6 @@
 defmodule Alternera.PluginsExperimentalTest do
   @moduledoc """
-  An experimental plugin (Map, Command, JavaScript, Lua 5.4 and WebAssembly module today) is installed only while
+  An experimental plugin (Map and Command today) is installed only while
   `:alternera, :experimental_plugins` is `true`. The test suite sets it
   in `test_helper.exs`; dev and prod do not, and there the plugin is a
   plugin that is not installed: absent from the registry and the picker, a
@@ -45,18 +45,21 @@ defmodule Alternera.PluginsExperimentalTest do
     assert :error = PluginRegistry.fetch("command")
   end
 
-  test "with the flag on Map, Command, JavaScript, Lua 5.4 and WebAssembly module are installed after the shipped plugins" do
+  test "with the flag off the WebAssembly language steps are installed: they are shipped" do
+    for {id, plugin} <- [
+          {"javascript", Plugins.Javascript},
+          {"lua54", Plugins.Lua54},
+          {"wasm_module", Plugins.WasmModule}
+        ] do
+      assert plugin in PluginRegistry.shipped()
+      assert {:ok, ^plugin} = PluginRegistry.fetch(id)
+    end
+  end
+
+  test "with the flag on Map and Command are installed after the shipped plugins" do
     Application.put_env(:alternera, :experimental_plugins, true)
 
-    assert PluginRegistry.all() ==
-             PluginRegistry.shipped() ++
-               [
-                 Plugins.Map,
-                 Plugins.Command,
-                 Plugins.Javascript,
-                 Plugins.Lua54,
-                 Plugins.WasmModule
-               ]
+    assert PluginRegistry.all() == PluginRegistry.shipped() ++ [Plugins.Map, Plugins.Command]
 
     assert {:ok, Plugins.Map} = PluginRegistry.fetch("map")
   end
