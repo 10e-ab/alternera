@@ -562,13 +562,66 @@ defmodule Alternera.Pipelines.FlowCheck do
     sections = Map.take(lists, ~w(before implementation after))
 
     stranded_errors(prepared) ++
-      early_read_errors(sections, prepared) ++ cache_close_body_errors(sections, prepared)
+      early_read_errors(sections, prepared) ++
+      call_phase_errors(prepared) ++ cache_close_body_errors(sections, prepared)
   end
+
+  # A Call resolves its inputs where it is entered (`Runner`'s
+  # preparation): on the head, unless it reads what only the body phase
+  # gives, the output of a step there or a variable such a step writes;
+  # then it follows that step into the body phase. Two Calls cannot be
+  # placed so: one that reads such a value but whose result a step held on
+  # the head or the pivot reads (it stays there, and would read the value
+  # missing), and
+  # one that follows but whose callee (as found now), or a pipeline that one
+  # calls, has steps that work on the head (the call, entered in the body
+  # phase, would skip them, or a head check's head run).
+  defp call_phase_errors(prepared) do
+    for {steps, body} <- [
+          {prepared.flow.request, :request_body},
+          {prepared.flow.response, :response_body}
+        ],
+        step <- Node.steps_in(steps),
+        Map.get(step, :construct) == :call,
+        message <- call_phase_error(step, body) do
+      section = step.path |> String.split("/") |> hd()
+
+      {String.to_existing_atom(section),
+       "#{section} step #{Map.get(step, :id) || step.path}: #{message}"}
+    end
+  end
+
+  defp call_phase_error(%{early_call_reads: true}, _body) do
+    [
+      "it reads what a step above it gives only in the body phase, but a step below it " <>
+        "that runs on the head, or the Upstream, reads its result, so the call is made on " <>
+        "the head, before that value exists, and would read it missing: move the step that " <>
+        "reads its result after a step of the body phase, or have it write only variables"
+    ]
+  end
+
+  defp call_phase_error(%{needs: [body]} = step, body) do
+    case Runner.unreached_on_body_entry(step, body) do
+      [] ->
+        []
+
+      ids ->
+        [
+          "it reads what a step above it gives only in the body phase, so the call is made " <>
+            "there, but the pipeline it calls has steps that work on the head " <>
+            "(#{Enum.join(ids, ", ")}), which would not do so: pass the value from the head, " <>
+            "or change those steps to write only variables"
+        ]
+    end
+  end
+
+  defp call_phase_error(_step, _body), do: []
 
   # A step that runs only on the head (a Rewrite, a header write) listed
   # after a step of its side's body phase runs before it (`Runner`'s
   # preparation marks it `runs_before`): it sees nothing that step did. A
-  # Call counts only when its callee runs in the body phase, as found now.
+  # Call counts only when its callee runs in the body phase, as found now,
+  # and a Call on the head is not named.
   # Steps that write only variables run after it instead, unless such a
   # head step reads what they write: then they stay on the head too, and
   # are named as well. The warning names the first body step above it,
@@ -580,6 +633,9 @@ defmodule Alternera.Pipelines.FlowCheck do
         ],
         by_ref = step_refs_index(steps),
         step <- Node.steps_in(steps),
+        # A Call on the head reads nothing a body step gives: it would
+        # follow it, or the save refuses it (`call_phase_errors/1`).
+        Map.get(step, :construct) != :call,
         before = Map.get(step, :runs_before, []),
         earlier = Enum.filter(before, &body_step?(Map.get(by_ref, &1), body)),
         earlier != [] do
