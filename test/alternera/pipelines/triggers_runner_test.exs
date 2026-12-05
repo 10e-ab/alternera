@@ -379,6 +379,7 @@ defmodule Alternera.Pipelines.TriggersRunnerTest do
       # The second run started a second after the first did, at the
       # earliest; back to back, both would have ended within milliseconds.
       assert elapsed >= 990
+
       state =
         Ash.get!(
           TriggerState,
