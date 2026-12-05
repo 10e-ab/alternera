@@ -7,8 +7,10 @@ defmodule Alternera.Mcp.EditingToolsApiDefinitionTest do
   someone has unsaved changes in it.
   """
 
-  # async: false — sessions are registered in the application-wide registry.
-  use Alternera.DataCase, async: false
+  # Each test's editing sessions are keyed by its own tenant and stopped
+  # when it exits, so the application's registry and supervisor are
+  # shared without one test seeing another's.
+  use Alternera.DataCase, async: true
 
   import Alternera.TestHelpers
 

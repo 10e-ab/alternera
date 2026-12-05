@@ -9,7 +9,8 @@ defmodule AlterneraWeb.Plugs.ClientIpTest do
   pinned below, including the forged-prefix case that makes the difference
   between a rate limiter and an ornament.
   """
-  # async: false — :web_trusted_proxies is application env, which is global.
+  # async: false — `TrustedProxies.configure!/1` writes a VM-global persistent
+  # term, which `ClientIp` reads for every other test's requests too.
   use ExUnit.Case, async: false
 
   import Plug.Test, only: [conn: 3]

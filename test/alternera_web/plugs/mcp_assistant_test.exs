@@ -7,9 +7,7 @@ defmodule AlterneraWeb.Plugs.McpAssistantTest do
   `assistant_permission`, which blocks until the sidebar answers.
   """
 
-  # async: false — sets the permission timeout in the application env and
-  # writes tenant settings into the global SettingsCache.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Alternera.TestHelpers
 
@@ -228,14 +226,8 @@ defmodule AlterneraWeb.Plugs.McpAssistantTest do
     end
 
     test "an unanswered card is denied when it times out", ctx do
-      previous = Application.get_env(:alternera, :assistant_permission_timeout_ms)
-      Application.put_env(:alternera, :assistant_permission_timeout_ms, 100)
-
-      on_exit(fn ->
-        if previous,
-          do: Application.put_env(:alternera, :assistant_permission_timeout_ms, previous),
-          else: Application.delete_env(:alternera, :assistant_permission_timeout_ms)
-      end)
+      # The conversation's server reads it, through the test's `$callers`.
+      Alternera.ScopedEnv.put_test_override(:assistant_permission_timeout_ms, 100)
 
       call = ask(ctx.actor, ctx.tenant)
       assert {:ok, %{"behavior" => "deny", "message" => message}} = Task.await(call, 5_000)

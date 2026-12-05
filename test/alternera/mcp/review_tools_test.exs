@@ -6,9 +6,10 @@ defmodule Alternera.Mcp.ReviewToolsTest do
   caller who may not read the tenant's recorded values.
   """
 
-  # async: false — review sessions are registered in the application-wide
-  # registry and started under its supervisor; settings are cached globally.
-  use Alternera.DataCase, async: false
+  # Each test's review and editing sessions are keyed by its own tenant and
+  # stopped when it exits, and the licence override follows `$callers`, so
+  # the application's registry and supervisor are shared safely.
+  use Alternera.DataCase, async: true
 
   import ExUnit.CaptureLog
   import Alternera.TestHelpers

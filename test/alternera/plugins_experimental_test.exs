@@ -6,10 +6,10 @@ defmodule Alternera.PluginsExperimentalTest do
   plugin that is not installed: absent from the registry and the picker, a
   write with one of its steps refused, a stored one unavailable.
 
-  async: false — it switches the global `:experimental_plugins` app-env key
-  off, which every other test reading the registry depends on.
+  The key is switched for this test's processes only: `PluginRegistry`
+  reads it through `Alternera.ScopedEnv`.
   """
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
 
   import ExUnit.CaptureLog
 
@@ -24,10 +24,7 @@ defmodule Alternera.PluginsExperimentalTest do
   }
 
   setup do
-    previous = Application.get_env(:alternera, :experimental_plugins)
-    Application.put_env(:alternera, :experimental_plugins, false)
-
-    on_exit(fn -> Application.put_env(:alternera, :experimental_plugins, previous) end)
+    Alternera.ScopedEnv.put_test_override(:experimental_plugins, false)
 
     {:ok, tenant_id: Alternera.TestHelpers.create_tenant().id}
   end
@@ -57,7 +54,7 @@ defmodule Alternera.PluginsExperimentalTest do
   end
 
   test "with the flag on Map and Command are installed after the shipped plugins" do
-    Application.put_env(:alternera, :experimental_plugins, true)
+    Alternera.ScopedEnv.put_test_override(:experimental_plugins, true)
 
     assert PluginRegistry.all() == PluginRegistry.shipped() ++ [Plugins.Map, Plugins.Command]
 

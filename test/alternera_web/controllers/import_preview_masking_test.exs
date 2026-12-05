@@ -4,8 +4,7 @@ defmodule AlterneraWeb.ImportPreviewMaskingTest do
   data unmasked gets the existing values of a test masked in the diff.
   """
 
-  # async: false — the tenant's mask lists have to be in the global SettingsCache.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Alternera.TestHelpers
 

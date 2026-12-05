@@ -7,10 +7,9 @@ defmodule AlterneraWeb.PipelinesLive.EditorBodyTransformationsTest do
   detail panel names them.
   """
 
-  # The editor reads the body transformations setting from the
-  # application-wide settings cache, which holds no entry for this test's
-  # tenant: it reads the default, off, as the tenant is created. The one
-  # test with the setting on is `EditorBodyTransformationsOnTest`.
+  # The editor reads the body transformations setting from this test's
+  # settings cache instance, which the tenant reaches as it is created
+  # (off); the test with it on turns it on with `update_tenant_and_sync/2`.
   use AlterneraWeb.ConnCase, async: true
   alias Alternera.PipelineFactory
   import Phoenix.LiveViewTest
@@ -316,6 +315,19 @@ defmodule AlterneraWeb.PipelinesLive.EditorBodyTransformationsTest do
   end
 
   describe "the note under the step" do
+    test "with body transformations on, shows no note", %{conn: conn, tenant: tenant} do
+      pipeline = create_pipeline(tenant, %{"request" => [@append]})
+
+      # The cache entry is what the editor reads; write it last, after every
+      # other write of the setup.
+      update_tenant_and_sync(tenant, %{body_transformations_enabled: true})
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
+
+      refute has_element?(view, "#pipeline-step-before-0-body-transformation-off-note")
+      refute render(view) =~ "holds it in memory"
+    end
+
     test "renders nothing without a body transformation", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant, %{})
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")

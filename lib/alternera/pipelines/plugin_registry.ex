@@ -20,7 +20,8 @@ defmodule Alternera.Pipelines.PluginRegistry do
   `config/dev.exs` sets it for every dev server; no other config file
   does, so in prod the plugin is not installed. `all/0`
   and `fetch/1` read the key on every call (one
-  `Application.get_env/3`, an ETS lookup), so flipping it needs no
+  `Application.get_env/3`, an ETS lookup, through `Alternera.ScopedEnv` so
+  a test can flip it for its own processes), so flipping it needs no
   recompile.
 
   With the key off, an experimental plugin is exactly an unknown plugin: it
@@ -337,5 +338,5 @@ defmodule Alternera.Pipelines.PluginRegistry do
   defp configured, do: Application.get_env(:alternera, :plugins, [])
 
   defp experimental_enabled?,
-    do: Application.get_env(:alternera, :experimental_plugins, false) == true
+    do: Alternera.ScopedEnv.get(:experimental_plugins, false) == true
 end

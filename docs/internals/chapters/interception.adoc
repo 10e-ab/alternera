@@ -1067,7 +1067,9 @@ in that order. The experimental ones, `Plugins.Map` and `Plugins.Command`,
 are in the code base with their tests but not shipped: they are installed only while the application env key
 `:alternera, :experimental_plugins` is `true`, which
 `test/test_helper.exs` sets with `Application.put_env/3` and `config/dev.exs`
-sets for every dev server; no other config sets it.
+sets for every dev server; no other config sets it. The registry reads it
+through `Alternera.ScopedEnv`, so a test can switch it for its own
+processes.
 `all/0` returns
 the shipped list, followed by the experimental one when the key is set,
 in display order, and is what the Add Step picker offers; `fetch/1`
@@ -11451,7 +11453,10 @@ The pipeline around both compilers is the same shape:
   read and calls the process only to load one: on the first request after a
   boot or a restart (the table dies with the process), after a version
   switch, or for a version it has not loaded. A hit is also checked with
-  `:erlang.module_loaded/1`, so a purged module is never handed out.
+  `:erlang.module_loaded/1`, so a purged module is never handed out. In
+  the test build the process takes the calling process's `$callers` for
+  the length of a load (`ScopedEnv.adopt_callers/1`), so the bytecode is
+  read through the caller's SQL sandbox.
 . `CompiledVersionPruner`, run by the data cleanup worker, keeps
   `compiled_versions_to_keep` versions per tenant *per kind*; `0`
   disables pruning. The pipeline versions environments' compiles built

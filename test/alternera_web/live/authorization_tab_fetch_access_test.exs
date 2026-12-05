@@ -17,10 +17,11 @@ defmodule AlterneraWeb.AuthorizationTabFetchAccessTest do
   fetch serves from the profile itself.
   """
 
-  # async: false — the module-level Logger override below is process-global.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import ExUnit.CaptureLog
+  import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
+  import Alternera.RefusalLogHelpers
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -65,8 +66,7 @@ defmodule AlterneraWeb.AuthorizationTabFetchAccessTest do
   setup do
     # The test env runs at `level: :none`. A module-scoped level lets the
     # refusals through without unmuting anything else.
-    Logger.put_module_level(AlterneraWeb.TestWriteAccess, :warning)
-    on_exit(fn -> Logger.delete_module_level(AlterneraWeb.TestWriteAccess) end)
+    raise_module_level(AlterneraWeb.TestWriteAccess, :warning)
 
     tenant = create_tenant()
 
@@ -137,7 +137,7 @@ defmodule AlterneraWeb.AuthorizationTabFetchAccessTest do
         end)
 
       assert has_element?(view, "#tab-notice[data-level='error']", @denied)
-      assert log =~ "AuthorizationTab fetch_token_now refused"
+      assert_refusal_logged(log, "AuthorizationTab fetch_token_now", tenant.id)
       refute_fetched(view, tenant, profile)
     end
   end
@@ -186,7 +186,7 @@ defmodule AlterneraWeb.AuthorizationTabFetchAccessTest do
         end)
 
       assert has_element?(view, "#tab-notice[data-level='error']", @denied)
-      assert log =~ "AuthorizationTab fetch_token_now refused"
+      assert_refusal_logged(log, "AuthorizationTab fetch_token_now", tenant.id)
       refute has_element?(view, fetch_button(profile))
       refute_fetched(view, tenant, profile)
     end

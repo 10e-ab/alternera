@@ -61,6 +61,9 @@ the table, indistinguishable from one that never existed:
   boot (the same names without the `ALTERNERA_` prefix are read when the
   prefixed one is unset). With
   it off no reverse process starts and no port is opened.
+  `SiteCache.installation_enabled?/0` reads it for the loader and for the
+  monitor's direction filter and column, through `Alternera.ScopedEnv`, so
+  a test can switch it for its own processes.
 . The tenant: `reverse_proxy_enabled` true *and* the tenant not globally
   disabled. Either one false makes every site of that tenant absent, and
   the two are indistinguishable on the wire. `max_reverse_sites` is not

@@ -3,11 +3,12 @@ defmodule AlterneraWeb.PipelinesLive.AsyncInlineFlowTest do
   An Async that holds its own steps on the canvas: its lane (`<path>/async`)
   takes a step, moves one and removes one, in the draft, and a save keeps
   them; a step inside opens in the step details.
-
-  async: false — an editing session runs, registered by its pipeline's key.
   """
 
-  use AlterneraWeb.ConnCase, async: false
+  # Each test's editing sessions are keyed by its own tenant and stopped
+  # when it exits, so the application's registry and supervisor are
+  # shared without one test seeing another's.
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 

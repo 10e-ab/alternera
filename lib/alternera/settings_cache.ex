@@ -113,9 +113,7 @@ defmodule Alternera.SettingsCache do
   `start_test_instance/2` — the pid of that test's own instance. Either is a
   valid `GenServer` destination.
   """
-  def server_name do
-    Process.get(@pdict_server_key, @default_server)
-  end
+  def server_name, do: instance(@pdict_server_key, @default_server)
 
   @doc """
   The ETS table this process reads: the named application-wide table, or — in a
@@ -123,8 +121,34 @@ defmodule Alternera.SettingsCache do
   first argument to the `:ets` functions; only `:ets.whereis/1` insists on a
   name, so guard any such call with `is_atom/1`.
   """
-  def table_name do
-    Process.get(@pdict_table_key, @default_table)
+  def table_name, do: instance(@pdict_table_key, @default_table)
+
+  if Application.compile_env(:alternera, :scoped_env_test_overrides, false) do
+    # A process a test started (a LiveView, a Task, an editing session) has
+    # the test in `$callers` but not its dictionary, so it would read the
+    # application-wide cache, which an async test never writes. It takes the
+    # instance of the nearest caller that has one, as `Alternera.ScopedEnv`
+    # does for overrides. Not remembered: a pool or holder adopts the chain of
+    # whichever test it is working for (`ScopedEnv.adopt_callers/1`), so the
+    # answer can change. Only in the test build: elsewhere this is
+    # `Process.get/2`.
+    defp instance(key, default) do
+      case Process.get(key) do
+        nil -> Enum.find_value(Process.get(:"$callers", []), default, &caller_entry(&1, key))
+        value -> value
+      end
+    end
+
+    defp caller_entry(pid, key) do
+      with {:dictionary, dict} <- Process.info(pid, :dictionary),
+           {^key, value} <- List.keyfind(dict, key, 0) do
+        value
+      else
+        _ -> nil
+      end
+    end
+  else
+    defp instance(key, default), do: Process.get(key, default)
   end
 
   @doc """
@@ -142,7 +166,7 @@ defmodule Alternera.SettingsCache do
   """
   def instance_pdict_entries do
     for key <- [@pdict_server_key, @pdict_table_key],
-        value = Process.get(key),
+        value = instance(key, nil),
         do: {key, value}
   end
 

@@ -7,8 +7,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowNewTest do
   draft (`FlowParallel`), and Create from the editor's footer lands the same
   way, in the same layout. `?from_exchange=` (the page) and
   `pipeline-flow:new?from_exchange=` (the tab) seed it from a recorded
-  exchange. Create under release control is in `FlowNewReleaseControlTest`
-  (serial: the LiveView reads release control from the shared cache).
+  exchange. Create under release control says the pipeline is not live yet.
 
   Each test's draft session is keyed by its own tenant, and it carries its
   opener's `$callers` (sandbox connection, gate override, settings-cache
@@ -25,6 +24,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowNewTest do
 
   alias Alternera.MaskingFixtures
   alias Alternera.Pipelines.Pipeline
+  alias Alternera.Pipelines.Releases
   alias AlterneraWeb.PipelinesLive.FlowComponents
   alias AlterneraWeb.PipelinesLive.FlowEditing
   alias AlterneraWeb.PipelinesLive.FlowState
@@ -130,6 +130,37 @@ defmodule AlterneraWeb.PipelinesLive.FlowNewTest do
     assert created.host_pattern == "made.example.com"
     assert [%{"plugin" => "rewrite"}] = created.before
     assert [%{"type" => "upstream", "id" => "upstream"}] = created.implementation
+  end
+
+  test "Create says a pipeline under release control is not live yet",
+       %{conn: conn, tenant: tenant, admin: admin} do
+    {:ok, _tenant} = Releases.turn_on(tenant, admin)
+
+    {:ok, view, _html} = live(conn, ~p"/pipelines/new/flow")
+    render_hook(view, "select_node", %{"path" => "pipeline"})
+
+    view
+    |> element("#pipeline-flow-pipeline-form")
+    |> render_change(%{
+      "_target" => ["pipeline", "name"],
+      "pipeline" => %{"name" => "Not live yet"}
+    })
+
+    render_hook(view, "select_node", %{"path" => "match"})
+
+    view
+    |> element("#pipeline-flow-match-host")
+    |> render_change(%{"host_pattern" => "not-live.example.com"})
+
+    view
+    |> element("#pipeline-flow")
+    |> render_hook("flow_add_at", %{"list" => "implementation", "index" => "0"})
+
+    view |> element("#pipeline-flow-add-upstream") |> render_click()
+    view |> element("#pipeline-flow-edit-save") |> render_click()
+
+    assert {_path, %{"info" => "Pipeline created. It is not live until it is released."}} =
+             assert_redirect(view)
   end
 
   test "Create waits for a response source, or for the pipeline to be disabled",

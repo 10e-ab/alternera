@@ -7,10 +7,16 @@ defmodule AlterneraWeb.PipelinesLive.EditorUpstreamTest do
   a reverse-door exchange that cannot be called, a failed call, and a
   read-only viewer.
 
+  Where it follows the tenant's body-transformation gate (a Script step's
+  starter from a called response, the sampling of a large JSON response)
+  or holds a called response in a file (a large called response, a
+  background preview in flight).
+
   The sender is stubbed for this test's process tree only
-  (`Alternera.ScopedEnv`). What needs the tenant's body-transformation gate
-  or a spool directory is in
-  `AlterneraWeb.PipelinesLive.EditorUpstreamSettingsTest`.
+  (`Alternera.ScopedEnv`); the LiveView reads the gate from this test's own
+  settings cache instance. A called response over 64 KB is kept under the
+  configured body storage directory in a directory named for this test's
+  tenant, which the test removes (`keep_files_in_scratch/1`).
   """
   use AlterneraWeb.ConnCase, async: true
 
@@ -120,6 +126,18 @@ defmodule AlterneraWeb.PipelinesLive.EditorUpstreamTest do
   defp call(view) do
     view |> element("#pipeline-upstream-call") |> render_click()
     render_async(view)
+  end
+
+  # A called response over 64 KB goes to `PreviewUpstream.body_file/2`,
+  # under `{root}/{tenant_id}`; a spilled body under `{root}/tenants/{tenant_id}`.
+  # Both are this test's tenant's alone, so the test removes them.
+  defp keep_files_in_scratch(tenant) do
+    root = Alternera.BodyStorage.storage_root()
+
+    on_exit(fn ->
+      File.rm_rf(Path.join(root, tenant.id))
+      File.rm_rf(Path.join([root, "tenants", tenant.id]))
+    end)
   end
 
   test "the node sits in the Upstream card, between Before and After, on the recorded response",
@@ -621,5 +639,252 @@ defmodule AlterneraWeb.PipelinesLive.EditorUpstreamTest do
     assert has_element?(view, "#pipeline-upstream-call-error", "connection refused")
     assert has_element?(view, "#pipeline-upstream-summary[data-state='recorded']")
     assert stored_outputs(pipeline) == %{}
+  end
+
+  test "a Script step's starter builds from the called response when the recording is cut", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    update_tenant_and_sync(tenant, %{body_transformations_enabled: true})
+
+    exchange =
+      exchange(tenant, %{response_text_body: ~s({"ok":tr), response_is_truncated: true})
+
+    ScopedEnv.put_test_override(
+      :editor_upstream_test_answer,
+      {:ok,
+       %{
+         status: 200,
+         headers: [{"content-type", "application/json"}],
+         body: ~s({"customers":[{"id":1}],"total":1})
+       }}
+    )
+
+    conn = log_in_user(conn, MaskingFixtures.member(tenant, "tenant_admin"))
+
+    {:ok, view, _html} =
+      live(
+        conn,
+        "/pipelines/new/flow?pipeline_layout=parallel&" <>
+          URI.encode_query(from_exchange: exchange.id)
+      )
+
+    call(view)
+    assert_received {:sent, _attrs}
+
+    view
+    |> element("#pipeline-add-step-after")
+    |> render_change(%{
+      "_target" => ["add_step", "after"],
+      "add_step" => %{"after" => "script"}
+    })
+
+    source =
+      view
+      |> element("#pipeline-step-after-0-source")
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.text()
+
+    assert source =~ "json.decode(res.body)"
+    assert source =~ ~s("total", input.total)
+  end
+
+  describe "a large called response" do
+    @large ~s({"items":") <> String.duplicate("x", 300_000) <> ~s("})
+
+    setup %{tenant: tenant} do
+      keep_files_in_scratch(tenant)
+
+      ScopedEnv.put_test_override(
+        :editor_upstream_test_answer,
+        {:ok, %{status: 200, headers: [{"content-type", "application/json"}], body: @large}}
+      )
+
+      :ok
+    end
+
+    defp copy_bytes(view) do
+      view
+      |> element("#pipeline-preview-upstream-copy")
+      |> render()
+      |> byte_size()
+    end
+
+    test "shows only its first 64 KB in the call as saved, before the pipeline is saved", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      exchange = exchange(tenant)
+      conn = log_in_user(conn, MaskingFixtures.member(tenant, "tenant_admin"))
+
+      {:ok, view, _html} =
+        live(
+          conn,
+          "/pipelines/new/flow?pipeline_layout=parallel&" <>
+            URI.encode_query(from_exchange: exchange.id)
+        )
+
+      call(view)
+      assert_received {:sent, _attrs}
+      # Over 256 KB the preview runs in the background after the call.
+      render_async(view)
+
+      assert copy_bytes(view) < 100_000
+      assert has_element?(view, "#pipeline-preview-upstream-copy", "The first 64 KB of")
+    end
+
+    test "names the file it is kept in once saved", %{conn: conn, tenant: tenant} do
+      exchange = exchange(tenant)
+      pipeline = create_pipeline(tenant, exchange)
+      view = edit(conn, tenant, "tenant_admin", pipeline)
+
+      call(view)
+      assert_received {:sent, _attrs}
+      render_async(view)
+
+      assert has_element?(
+               view,
+               "#pipeline-preview-upstream-copy",
+               "Kept in a file, #{byte_size(@large)} bytes"
+             )
+
+      assert copy_bytes(view) < 100_000
+    end
+  end
+
+  describe "sampling a large JSON response" do
+    setup %{conn: conn, tenant: tenant} do
+      update_tenant_and_sync(tenant, %{body_transformations_enabled: true})
+      items = for i <- 1..4000, do: %{"id" => i, "notes" => String.duplicate("n", 150)}
+      body = Jason.encode!(%{"items" => items})
+
+      exchange = exchange(tenant, %{response_text_body: body})
+      conn = log_in_user(conn, MaskingFixtures.member(tenant, "tenant_admin"))
+
+      {:ok, view, _html} =
+        live(
+          conn,
+          "/pipelines/new/flow?pipeline_layout=parallel&" <>
+            URI.encode_query(from_exchange: exchange.id)
+        )
+
+      render_async(view)
+      {:ok, view: view}
+    end
+
+    @sampled "#pipeline-preview-body-response-sampled"
+
+    defp add_script(view) do
+      view
+      |> element("#pipeline-add-step-after")
+      |> render_change(%{
+        "_target" => ["add_step", "after"],
+        "add_step" => %{"after" => "script"}
+      })
+
+      render_async(view)
+      view
+    end
+
+    test "a body no step runs on is shown as its sample, said so", %{view: view} do
+      assert has_element?(view, "#pipeline-preview-sampling", "over 64 KB")
+      assert has_element?(view, @sampled, "first 10 items of each array")
+
+      assert has_element?(
+               view,
+               "#pipeline-preview-body-response-passed-body-container",
+               "Body (sample)"
+             )
+
+      assert has_element?(
+               view,
+               "#pipeline-preview-body-response-section-status",
+               "no body step · on a sample"
+             )
+    end
+
+    test "the step editors' field suggestions come from the sample", %{view: view} do
+      add_script(view)
+
+      [fields] =
+        view
+        |> element("[data-step-editor='script'] [data-fields]")
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.attribute("data-fields")
+
+      paths = Jason.decode!(fields)
+      assert "$.items.9.notes" in paths
+      refute "$.items.10" in paths
+    end
+
+    test "says so, and runs once on the full body on request", %{view: view} do
+      add_script(view)
+      assert has_element?(view, @sampled, "first 10 items of each array")
+      assert has_element?(view, "#pipeline-preview-body-response-section-status", "on a sample")
+
+      view |> element("#{@sampled}-full") |> render_click()
+      render_async(view)
+
+      refute has_element?(view, @sampled)
+      assert has_element?(view, "#pipeline-preview-full-body")
+    end
+
+    test "the controls turn it off and change what is kept", %{view: view} do
+      add_script(view)
+
+      view
+      |> form("#pipeline-preview-sampling", %{
+        "sampling" => %{"enabled" => "true", "max_items" => "3"}
+      })
+      |> render_change()
+
+      render_async(view)
+      assert has_element?(view, @sampled, "first 3 items of each array")
+
+      view
+      |> form("#pipeline-preview-sampling", %{"sampling" => %{"enabled" => "false"}})
+      |> render_change()
+
+      render_async(view)
+      refute has_element?(view, @sampled)
+      refute has_element?(view, "#pipeline-preview-full-body")
+    end
+  end
+
+  test "a background preview in flight never overwrites a later one", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    keep_files_in_scratch(tenant)
+    big = ~s({"items":") <> String.duplicate("x", 300_000) <> ~s("})
+
+    ScopedEnv.put_test_override(
+      :editor_upstream_test_answer,
+      {:ok, %{status: 201, headers: [{"content-type", "application/json"}], body: big}}
+    )
+
+    exchange = exchange(tenant)
+    pipeline = create_pipeline(tenant, exchange)
+    view = edit(conn, tenant, "tenant_admin", pipeline)
+
+    # The call's 300 KB answer makes the preview run in the background...
+    # Waited for up to 5 s, not the default 100 ms: on a loaded runner the
+    # background run of a 300 KB body takes longer, and the assertion then
+    # read the page before the result landed.
+    view |> element("#pipeline-upstream-call") |> render_click()
+    render_async(view, 5_000)
+    assert has_element?(view, "#pipeline-preview-response-status", "201")
+
+    # ...and forgetting it, while a run may be in flight, previews the
+    # small recorded response synchronously: that result must stand.
+    view |> element("#pipeline-upstream-forget") |> render_click()
+    render_async(view, 5_000)
+    render_async(view, 5_000)
+
+    assert has_element?(view, "#pipeline-preview-upstream-summary[data-state='recorded']")
+    assert has_element?(view, "#pipeline-preview-response-status", "200")
+    refute has_element?(view, "#pipeline-preview-updating")
   end
 end

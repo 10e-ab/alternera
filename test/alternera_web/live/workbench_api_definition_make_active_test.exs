@@ -7,9 +7,7 @@ defmodule AlterneraWeb.WorkbenchApiDefinitionMakeActiveTest do
   APIs tab says so on the definition's line.
   """
 
-  # async: false — release control is read from SettingsCache by the LiveView
-  # process, which only the shared cache reaches.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers

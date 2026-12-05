@@ -5,9 +5,7 @@ defmodule Alternera.Testing.TestDisplayMaskingTest do
   renders of the execution behind an exchange.
   """
 
-  # async: false — the tenant's mask lists are read from the
-  # application-wide settings cache.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers

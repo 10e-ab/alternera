@@ -1,10 +1,7 @@
 defmodule AlterneraWeb.TestsEditorCollabHelpers do
   @moduledoc """
   The setup and helpers of the collaborative test editor tests
-  (`AlterneraWeb.TestsLive.EditorCollabTest`, async, and
-  `AlterneraWeb.TestsLive.EditorCollabMaskingTest`, serial because its
-  LiveViews read the tenant's mask lists from the application-wide
-  settings cache).
+  (`AlterneraWeb.TestsLive.EditorCollabTest`).
 
   Ada and Bob are tenant admins, Tess a test admin (shown the tenant's
   masked values masked), Vic a log viewer. The mock carries the masked

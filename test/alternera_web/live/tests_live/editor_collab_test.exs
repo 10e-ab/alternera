@@ -5,9 +5,9 @@ defmodule AlterneraWeb.TestsLive.EditorCollabTest do
   and who is typing in it (nothing is held: the last change wins), a
   response header added above a row the other edits, a condition, the
   Activity and Changes panels, Discard draft, and watching: a log viewer
-  always, a second editor without the `:collaborative_editing` gate.
-  Masking is in `AlterneraWeb.TestsLive.EditorCollabMaskingTest`; the
-  setup is `AlterneraWeb.TestsEditorCollabHelpers`.
+  always, a second editor without the `:collaborative_editing` gate; and
+  masked values for Tess, a test admin shown them masked. The setup is
+  `AlterneraWeb.TestsEditorCollabHelpers`.
 
   Ada and Bob are tenant admins, Vic a log viewer. Focus is what the
   `EditingFocus` hook pushes (`render_hook` on the form that carries it).
@@ -16,9 +16,7 @@ defmodule AlterneraWeb.TestsLive.EditorCollabTest do
   # Each test's session is keyed by its own mock, and it carries its
   # opener's `$callers` (sandbox connection, gate override), so the
   # application's supervisor and registry are shared without one test
-  # seeing another's. The masking tests read the tenant's mask lists from
-  # the application-wide settings cache and are in the serial
-  # `AlterneraWeb.TestsLive.EditorCollabMaskingTest`.
+  # seeing another's.
   use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import ExUnit.CaptureLog
@@ -27,6 +25,7 @@ defmodule AlterneraWeb.TestsLive.EditorCollabTest do
   alias Alternera.Editing.Session
   alias Alternera.Editing.Sessions
   alias Alternera.Licensing
+  alias Alternera.SettingsCache
 
   setup :setup_tests_editor_collab
 
@@ -484,6 +483,67 @@ defmodule AlterneraWeb.TestsLive.EditorCollabTest do
   # Renders until `selector` shows (up to two seconds): a session's message
   # reaches the view, and through `send_update` its component, after the
   # call that caused it returns.
+  # Tess is a test admin, shown the tenant's masked values masked: a masked
+  # value she does not touch stays real in the draft and the save, and a
+  # masked header she renames does not take its hidden value along.
+  describe "masking" do
+    # The tenant's mask lists, in this test's own settings cache instance,
+    # which the pages and the session it starts read through `$callers`.
+    setup ctx do
+      :ok = SettingsCache.update_tenant_settings_sync(ctx.tenant.id, ctx.tenant)
+      :ok
+    end
+
+    test "a masked value the viewer does not touch stays real in the draft and the save", ctx do
+      a = open(ctx.ada, ctx)
+      t = open(ctx.tess, ctx)
+      refute render(t) =~ secret()
+
+      {t_key, id} = header_row(t, "X-Customer-Ref")
+      assert has_element?(t, "#response-header-value-#{t_key}-masked")
+
+      # Tess edits another field and the row's enabled switch, never the value.
+      type_name(t, "Renamed by Tess")
+
+      t
+      |> element("#response-header-#{t_key} input[phx-click='toggle_response_header']")
+      |> render_click()
+
+      t
+      |> element("#response-header-#{t_key} input[phx-click='toggle_response_header']")
+      |> render_click()
+
+      settle(ctx)
+      assert row(ctx, id)["value"] == secret()
+
+      # What Ada changes reaches Tess masked.
+      {a_key, ^id} = header_row(a, "X-Customer-Ref")
+      a |> element("#response-header-value-#{a_key}-reveal") |> render_click()
+      set_header(a, a_key, "value", "cust-NEW-secret")
+      settle(ctx)
+      refute render(t) =~ "cust-NEW-secret"
+
+      # The changes panel is masked for her too.
+      refute t |> element("#test-editing-draft-changes") |> render() =~ "cust-NEW-secret"
+
+      t |> form("#test-editor-form") |> render_submit()
+      saved = stored(ctx)
+      assert saved.name == "Renamed by Tess"
+      assert saved.response_headers["X-Customer-Ref"] == "cust-NEW-secret"
+    end
+
+    test "a masked header the viewer renames does not take its hidden value along", ctx do
+      t = open(ctx.tess, ctx)
+      {key, id} = header_row(t, "X-Customer-Ref")
+
+      set_header(t, key, "name", "X-Visible")
+      settle(ctx)
+
+      refute row(ctx, id)["value"] == secret()
+      assert row(ctx, id)["name"] == "X-Visible"
+    end
+  end
+
   defp await_element(view, selector, text \\ nil, tries \\ 100) do
     _ = render(view)
 

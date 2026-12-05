@@ -562,6 +562,16 @@ defmodule AlterneraWeb.PipelinesLive.EditorScriptStepTest do
     end
 
     test "an earlier body step with body transformations off gives no starter", ctx do
+      # The editor reads the setting from this test's settings cache.
+      tenant =
+        ctx.tenant
+        |> Ash.Changeset.for_update(:update, %{body_transformations_enabled: false},
+          authorize?: false
+        )
+        |> Ash.update!(authorize?: false)
+
+      Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+
       pipeline = with_steps(ctx.pipeline, ctx.tenant, ctx.exchange, [rename_step("request")])
 
       view = open(ctx.conn, pipeline)

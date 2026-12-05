@@ -45,7 +45,6 @@
        test/alternera_web/features/search_sort_restricted_test.exs:AlterneraWeb.Features.SearchSortRestrictedTest
        test/alternera_web/live_user_auth_unknown_tenant_test.exs:AlterneraWeb.LiveUserAuthUnknownTenantTest
        test/alternera_web/live/search_advanced_chunked_test.exs:AlterneraWeb.SearchAdvancedChunkedTest
-       test/alternera_web/live/search_chunk_boundary_test.exs:AlterneraWeb.SearchChunkBoundaryTest
        test/alternera/accounts/api_key_cache_invalidation_test.exs:Alternera.Accounts.ApiKeyCacheInvalidationTest
        test/alternera/accounts/proxy_user_destroy_guard_test.exs:Alternera.Accounts.ProxyUserDestroyGuardTest
        test/alternera/accounts/tenant_deletion_test.exs:Alternera.Accounts.TenantDeletionTest

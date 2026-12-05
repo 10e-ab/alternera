@@ -11,9 +11,10 @@ defmodule AlterneraWeb.WorkbenchTestEditorTest do
   `render_hook/3`.
   """
 
-  # async: false — editing sessions run under the application's supervisor
-  # and registry.
-  use AlterneraWeb.ConnCase, async: false
+  # Each test's editing sessions are keyed by its own tenant and stopped
+  # when it exits, so the application's registry and supervisor are
+  # shared without one test seeing another's.
+  use AlterneraWeb.ConnCase, async: true
   import ExUnit.CaptureLog
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers

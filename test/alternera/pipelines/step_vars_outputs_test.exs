@@ -6,8 +6,7 @@ defmodule Alternera.Pipelines.StepVarsOutputsTest do
   (`StepVars.cut/1`), and the recording redacts them: a `headers` output
   under the tenant's header rules, by each header's name.
   """
-  # async: false — the settings are read from the application-wide cache.
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
 
   import Alternera.TestHelpers
 

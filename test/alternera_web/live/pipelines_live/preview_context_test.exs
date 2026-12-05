@@ -7,9 +7,7 @@ defmodule AlterneraWeb.PipelinesLive.PreviewContextTest do
   pipeline nothing gives context to has no group.
   """
 
-  # async: false — the editor reads the body transformations setting from
-  # the application-wide settings cache.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers

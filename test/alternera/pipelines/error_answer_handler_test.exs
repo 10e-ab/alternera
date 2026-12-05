@@ -5,8 +5,7 @@ defmodule Alternera.Pipelines.ErrorAnswerHandlerTest do
   the tenant's `pipeline_error_detail`, so it can send it as it is or
   change it. nil for an upstream failure, and never recorded.
   """
-  # async: false — the level is a tenant setting in the global cache.
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
 
   import Alternera.TestHelpers
 

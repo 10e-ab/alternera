@@ -9,9 +9,7 @@ defmodule AlterneraWeb.WorkbenchReplayItemTest do
   `render_hook/3`.
   """
 
-  # async: false — the Workbench's process reads the application-wide
-  # settings cache (the tenant's mask lists must be in the global one).
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import ExUnit.CaptureLog
   import Phoenix.LiveViewTest

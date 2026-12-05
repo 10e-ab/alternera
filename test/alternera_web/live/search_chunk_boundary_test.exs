@@ -25,7 +25,7 @@ defmodule AlterneraWeb.SearchChunkBoundaryTest do
   code: without the decode fix the scan stops after one chunk and reads exactly
   25,000 rows; without the dedup it reports 10 results instead of 5.
   """
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers

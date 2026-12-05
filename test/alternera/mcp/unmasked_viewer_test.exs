@@ -6,8 +6,7 @@ defmodule Alternera.Mcp.UnmaskedViewerTest do
   they are stored, and a search of theirs matches the stored values.
   """
 
-  # async: false — writes the tenant's settings into SettingsCache, which is global state.
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
 
   import Alternera.TestHelpers
 

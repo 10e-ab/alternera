@@ -6,11 +6,12 @@ defmodule AlterneraWeb.PipelinesLive.FlowPairedStepsTest do
   into the draft at its mirror place, a pair is removed as one, a Close
   does not move past another, and both halves carry the opener's id as a
   badge (`FlowGraph`'s `pair`, `ExchangePairs`).
-
-  async: false — an editing session runs, registered by its pipeline's key.
   """
 
-  use AlterneraWeb.ConnCase, async: false
+  # Each test's editing sessions are keyed by its own tenant and stopped
+  # when it exits, so the application's registry and supervisor are
+  # shared without one test seeing another's.
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -102,11 +103,12 @@ defmodule AlterneraWeb.PipelinesLive.FlowPairedStepsTest do
       |> Map.fetch!(section)
 
   # The flow draws a draft's changes a moment after they stop coming
-  # (`FlowState.schedule_follow/1`): wait that moment out.
-  defp settle(view) do
-    _ = :sys.get_state(view.pid)
-    Process.sleep(Application.get_env(:alternera, :flow_follow_draft_ms) + 30)
-    _ = :sys.get_state(view.pid)
+  # (`FlowState.schedule_follow/1`): select `path` until `check` holds.
+  defp after_follow(view, path, check) do
+    assert_eventually(fn ->
+      render_hook(view, "select_node", %{"path" => path})
+      check.()
+    end)
   end
 
   defp ids(key, section), do: key |> draft(section) |> Enum.map(& &1["id"])
@@ -298,14 +300,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowPairedStepsTest do
     view |> element(skip) |> render_click()
     assert %{"settings" => %{"on_refusal" => "skip_to_after"}} = turn.()
 
-    settle(view)
-    render_hook(view, "select_node", %{"path" => "after/0"})
-
-    assert has_element?(
-             view,
-             "#pipeline-flow-details-pair",
-             "Refused exchanges skip to here: the steps below it run on the 429."
-           )
+    after_follow(view, "after/0", fn ->
+      assert has_element?(
+               view,
+               "#pipeline-flow-details-pair",
+               "Refused exchanges skip to here: the steps below it run on the 429."
+             )
+    end)
 
     assert has_element?(view, "#pipeline-flow-step-editor [id$='-close-lands']", "run on the 429")
 
@@ -320,9 +321,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowPairedStepsTest do
     view |> element(fail) |> render_click()
     assert turn.()["settings"] == %{"calls" => 10, "per_ms" => 5000}
 
-    settle(view)
-    render_hook(view, "select_node", %{"path" => "after/0"})
-    assert has_element?(view, "#pipeline-flow-details-pair", "gives the turn back")
+    after_follow(view, "after/0", fn ->
+      assert has_element?(view, "#pipeline-flow-details-pair", "gives the turn back")
+    end)
+
     refute has_element?(view, "#pipeline-flow-details-pair", "Refused exchanges")
     assert has_element?(view, "#pipeline-flow-on_error-raises-type-throttled-from-before-2")
   end

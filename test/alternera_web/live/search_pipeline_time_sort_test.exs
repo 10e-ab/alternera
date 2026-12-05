@@ -7,9 +7,7 @@ defmodule AlterneraWeb.SearchPipelineTimeSortTest do
   be small enough. The fixture makes the oldest row the slowest, so a scan
   paused before it and the whole set put different rows first.
   """
-  # async: false — overrides the global :search_initial_chunk_size app env
-  # so the scan spans chunks; a concurrent search test would see it.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
@@ -59,14 +57,9 @@ defmodule AlterneraWeb.SearchPipelineTimeSortTest do
     conn: conn,
     user: user
   } do
-    previous = Application.get_env(:alternera, :search_initial_chunk_size)
-    Application.put_env(:alternera, :search_initial_chunk_size, 10)
-
-    on_exit(fn ->
-      if previous,
-        do: Application.put_env(:alternera, :search_initial_chunk_size, previous),
-        else: Application.delete_env(:alternera, :search_initial_chunk_size)
-    end)
+    # Small opening chunks so the scan spans chunks; read through
+    # `ScopedEnv`, so the override is this test's own.
+    Alternera.ScopedEnv.put_test_override(:search_initial_chunk_size, 10)
 
     {:ok, view, _html} =
       live(

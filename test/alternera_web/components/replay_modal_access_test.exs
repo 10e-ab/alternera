@@ -14,10 +14,10 @@ defmodule AlterneraWeb.Components.ReplayModalAccessTest do
   before it dials anything.
   """
 
-  # async: false — the module-level Logger override below is process-global.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import ExUnit.CaptureLog
+  import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -60,8 +60,7 @@ defmodule AlterneraWeb.Components.ReplayModalAccessTest do
 
   setup do
     # The test env runs at `level: :none`.
-    Logger.put_module_level(AlterneraWeb.TestWriteAccess, :warning)
-    on_exit(fn -> Logger.delete_module_level(AlterneraWeb.TestWriteAccess) end)
+    raise_module_level(AlterneraWeb.TestWriteAccess, :warning)
 
     tenant = create_tenant()
 

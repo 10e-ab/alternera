@@ -4,11 +4,12 @@ defmodule AlterneraWeb.PipelinesLive.EditorAccessScopesTest do
   `Editor.AccessFields`): typed space- or comma-separated in the Details
   column and in the flow's pipeline settings, kept by an unrelated save, and
   named in the pipelines list's access pill.
-
-  async: false — an editing session runs, registered by its pipeline's key.
   """
 
-  use AlterneraWeb.ConnCase, async: false
+  # Each test's editing sessions are keyed by its own tenant and stopped
+  # when it exits, so the application's registry and supervisor are
+  # shared without one test seeing another's.
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 

@@ -11,12 +11,14 @@ defmodule AlterneraWeb.CreatePipelineFromExchangeTest do
   `pipelines_live/new_from_exchange_test.exs`.
   """
 
-  # async: false — the module-level Logger override below is process-global.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
   import ExUnit.CaptureLog
+  import Alternera.SearchLiveSettle
+  import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
+  import Alternera.RefusalLogHelpers
 
   alias Alternera.CreateFromExchangeDriver
   alias Alternera.ListFixtures
@@ -30,8 +32,7 @@ defmodule AlterneraWeb.CreatePipelineFromExchangeTest do
 
   setup do
     # The test env runs at `level: :none`.
-    Logger.put_module_level(AlterneraWeb.PipelineWriteAccess, :warning)
-    on_exit(fn -> Logger.delete_module_level(AlterneraWeb.PipelineWriteAccess) end)
+    raise_module_level(AlterneraWeb.PipelineWriteAccess, :warning)
 
     tenant = create_tenant(%{name: "T#{System.unique_integer([:positive])}"})
 
@@ -74,6 +75,8 @@ defmodule AlterneraWeb.CreatePipelineFromExchangeTest do
     assert_row_rendered(view, exchange.id)
     render_click(view, "toggle_expand", %{"id" => exchange.id})
     assert_menu_rendered(view, exchange.id)
+    # A click on the menu may leave the page, which kills a query in flight.
+    await_search_settled(view)
     view
   end
 
@@ -144,7 +147,7 @@ defmodule AlterneraWeb.CreatePipelineFromExchangeTest do
             assert_refused(view)
           end)
 
-        assert log =~ "ProxyMonitor.HttpTab create_pipeline refused"
+        assert_refusal_logged(log, "ProxyMonitor.HttpTab create_pipeline", ctx.tenant.id)
         assert pipelines(ctx.tenant) == []
       end
 
@@ -165,7 +168,7 @@ defmodule AlterneraWeb.CreatePipelineFromExchangeTest do
             assert_refused(view)
           end)
 
-        assert log =~ "SearchLive create_pipeline refused"
+        assert_refusal_logged(log, "SearchLive create_pipeline", ctx.tenant.id)
         assert pipelines(ctx.tenant) == []
       end
     end
@@ -238,7 +241,7 @@ defmodule AlterneraWeb.CreatePipelineFromExchangeTest do
           assert_refused(view)
         end)
 
-      assert log =~ "ProxyMonitor.HttpTab create_pipeline refused"
+      assert_refusal_logged(log, "ProxyMonitor.HttpTab create_pipeline", ctx.tenant.id)
       assert pipelines(ctx.tenant) == []
     end
   end

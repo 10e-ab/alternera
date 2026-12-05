@@ -3,15 +3,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepChangesTest do
   What each step changed in the flow's Preview (`FlowStepChanges`,
   `Pipelines.Preview`'s `:trace_steps`, `Runner`'s `trace_steps?`), and
   the whole pipeline's change list on the Response end (`PreviewPanel`),
-  masked as the preview is.
+  masked as the preview is: a value a step set on a masked header stays
+  masked for a viewer, and body steps (body transformations on, a fresh
+  tenant's default) give their bodies, JSON paths and Script starters.
 
-  The LiveView process reads the tenant's masking and body transformations
-  setting from the application-wide settings cache, which an async test
-  does not reach (it reads the defaults: no masking, body transformations
-  off); what a viewer sees masked on the page, and what the body steps
-  give, are in `FlowStepChangesSettingsTest`.
-  `Preview.mask/2`, called here in the test process, reads this test's own
-  cache instance.
+  The LiveView process, like `Preview.mask/2` called here in the test
+  process, reads the tenant's masking and body transformations setting
+  from this test's own settings cache instance.
   """
 
   use AlterneraWeb.ConnCase, async: true
@@ -274,6 +272,121 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepChangesTest do
     assert has_element?(view, "#pipeline-flow-response-status", "201")
   end
 
+  test "a masked value a step set stays masked for a viewer",
+       %{conn: conn, tenant: tenant} = ctx do
+    {:ok, view, _html} =
+      live(
+        log_in_user(conn, MaskingFixtures.member(tenant, "log_viewer")),
+        ~p"/pipelines/#{ctx.pipeline}/flow?exchange=#{ctx.exchange.id}"
+      )
+
+    render_async(view)
+    render_hook(view, "select_node", %{"path" => "before/1"})
+
+    assert_eventually(fn ->
+      render_async(view)
+      assert has_element?(view, "#pipeline-flow-preview-changes", "X-Secret")
+    end)
+
+    # What it set on the exchange, in its details and on the canvas. (The
+    # step's own settings, which Configuration shows as the editor does,
+    # are the pipeline's, not recorded traffic.)
+    refute has_element?(view, "#pipeline-flow-preview-changes", @secret)
+    refute has_element?(view, "[data-flow-result]", @secret)
+    refute has_element?(view, "#pipeline-flow-canvas", @secret)
+  end
+
+  test "a body step's details show its body before and after",
+       %{conn: conn, tenant: tenant} = ctx do
+    script = %{
+      "id" => "rename",
+      "plugin" => "script",
+      "settings" => %{
+        "language" => "lua",
+        "mode" => "full_body",
+        "source" =>
+          ~s|local input = json.decode(res.body)\nreturn json.encode(obj("renamed", input.part))|
+      }
+    }
+
+    ctx.pipeline
+    |> Ash.Changeset.for_update(:update, %{after: [script]}, authorize?: false, tenant: tenant.id)
+    |> Ash.update!()
+
+    exchange =
+      create_http_exchange(tenant, %{
+        url: "https://changes-#{tenant.id}.example.com/b",
+        status_code: 200,
+        response_headers: %{"content-type" => "application/json"},
+        response_storage_type: :inline_text,
+        response_text_body: ~s({"part":"P-1"}),
+        response_body_size: 12
+      })
+
+    view =
+      open_preview(conn, MaskingFixtures.member(tenant, "tenant_admin"), ctx.pipeline, exchange)
+
+    render_async(view)
+    render_hook(view, "select_node", %{"path" => "after/0"})
+
+    # The preview is filled by tasks that can still be running.
+    assert_eventually(fn ->
+      render_async(view)
+      assert has_element?(view, "#pipeline-flow-preview-changes", "Response body")
+      assert has_element?(view, "#pipeline-flow-preview-changes", "renamed")
+    end)
+  end
+
+  test "a step's JSON fields offer the exchange body's paths as completions",
+       %{conn: conn, tenant: tenant} do
+    pipeline =
+      Pipeline
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: tenant.id,
+          name: "Paths #{System.unique_integer([:positive])}",
+          host_pattern: "paths-#{tenant.id}.example.com",
+          priority: 100,
+          implementation: [%{"id" => "upstream", "type" => "upstream"}],
+          after: [
+            %{
+              "id" => "strip",
+              "plugin" => "transform",
+              "settings" => %{"actions" => [%{"action" => "json_remove", "field" => "items"}]}
+            }
+          ]
+        },
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.create!(tenant: tenant.id)
+
+    exchange =
+      create_http_exchange(tenant, %{
+        url: "https://paths-#{tenant.id}.example.com/a",
+        status_code: 200,
+        response_headers: %{"content-type" => "application/json"},
+        response_text_body: ~s({"items":[{"id":1}],"total":1}),
+        response_content_type: "application/json"
+      })
+
+    {:ok, view, _html} =
+      live(
+        log_in_user(conn, MaskingFixtures.member(tenant, "tenant_admin")),
+        ~p"/pipelines/#{pipeline}/flow?exchange=#{exchange.id}"
+      )
+
+    render_async(view)
+    render_hook(view, "select_node", %{"path" => "after/0"})
+
+    assert_eventually(fn ->
+      render_async(view)
+      assert has_element?(view, ~s|input[aria-label="JSON field"][data-suggestions*="$.items"]|)
+      assert has_element?(view, ~s|input[aria-label="JSON field"][data-suggestions*="$.total"]|)
+    end)
+  end
+
   describe "a Script step's starter" do
     setup %{tenant: tenant} = ctx do
       ctx.pipeline
@@ -298,6 +411,70 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepChangesTest do
       end)
 
       {:ok, script_exchange: exchange, key: key}
+    end
+
+    defp script_source(key) do
+      key
+      |> Sessions.lookup()
+      |> Session.snapshot()
+      |> Map.fetch!(:document)
+      |> Map.fetch!("after")
+      |> Enum.find(&(&1["plugin"] == "script"))
+      |> get_in(["settings", "source"])
+    end
+
+    test "one added is given the starter of the body it gets, once the dry run reaches it",
+         %{conn: conn, tenant: tenant, key: key} = ctx do
+      {:ok, view, _html} =
+        live(
+          log_in_user(conn, MaskingFixtures.member(tenant, "tenant_admin")),
+          ~p"/pipelines/#{ctx.pipeline}/flow?exchange=#{ctx.script_exchange.id}"
+        )
+
+      render_hook(view, "flow_add_at", %{"list" => "after", "index" => "0"})
+      view |> element("#pipeline-flow-add-script") |> render_click()
+
+      # A dry run's result starts the work that follows from it, and
+      # `render_async/2` waits only for the tasks running when it is called.
+      assert_eventually(fn ->
+        render_async(view)
+        source = script_source(key)
+        assert source =~ "json.decode"
+        assert source =~ "part"
+      end)
+    end
+
+    test "Generate from step input builds it again from the dry run's body",
+         %{conn: conn, tenant: tenant, key: key} = ctx do
+      script = %{
+        "id" => "mine",
+        "plugin" => "script",
+        "settings" => %{"language" => "lua", "mode" => "full_body", "source" => "return res.body"}
+      }
+
+      ctx.pipeline
+      |> Ash.Changeset.for_update(:update, %{after: [script]},
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.update!()
+
+      {:ok, view, _html} =
+        live(
+          log_in_user(conn, MaskingFixtures.member(tenant, "tenant_admin")),
+          ~p"/pipelines/#{ctx.pipeline}/flow?exchange=#{ctx.script_exchange.id}"
+        )
+
+      render_async(view)
+      render_hook(view, "select_node", %{"path" => "after/0"})
+
+      # Generate reads the dry run's step input, which a preview task may
+      # still be filling; generating again is harmless.
+      assert_eventually(fn ->
+        render_async(view)
+        view |> element("[id$='-generate']") |> render_click()
+        assert script_source(key) =~ "count"
+      end)
     end
 
     test "Generate from a recorded body: its shape, read on the step's own side",
@@ -439,8 +616,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepChangesTest do
       render_async(view)
 
       render_hook(view, "select_node", %{"path" => "before/1"})
-      assert has_element?(view, "#pipeline-flow-live #pipeline-flow-preview-changes", "X-Flow")
-      refute has_element?(view, "#pipeline-flow-live-updating")
+
+      # Under load the follow-on work can still be running after the two
+      # waits above: wait for it to settle rather than count the steps.
+      assert_eventually(fn ->
+        render_async(view)
+        assert has_element?(view, "#pipeline-flow-live #pipeline-flow-preview-changes", "X-Flow")
+        refute has_element?(view, "#pipeline-flow-live-updating")
+      end)
     end
   end
 

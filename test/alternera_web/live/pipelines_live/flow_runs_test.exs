@@ -6,10 +6,11 @@ defmodule AlterneraWeb.PipelinesLive.FlowRunsTest do
   the canvas; a read-only member gets no buttons; a linked exchange's copy
   runs nothing.
 
-  async: false: the forward side's stub is installed through the
-  application env, as `EditorRunTest` does.
+  The forward side's stub is this test's own, as in `EditorRunTest`:
+  `Alternera.Pipelines.OutboundCall` reads `:forward_call` through
+  `Alternera.ScopedEnv`.
   """
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
@@ -24,7 +25,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowRunsTest do
     @moduledoc false
 
     def request(call, _opts) do
-      send(Application.fetch_env!(:alternera, :flow_runs_test_pid), {:called, call})
+      send(Alternera.ScopedEnv.get(:flow_runs_test_pid), {:called, call})
 
       {:ok,
        %{
@@ -37,17 +38,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowRunsTest do
   end
 
   setup %{conn: conn} do
-    previous = Application.get_env(:alternera, :forward_call)
-    Application.put_env(:alternera, :forward_call, StubCall)
-    Application.put_env(:alternera, :flow_runs_test_pid, self())
-
-    on_exit(fn ->
-      Application.delete_env(:alternera, :flow_runs_test_pid)
-
-      if previous,
-        do: Application.put_env(:alternera, :forward_call, previous),
-        else: Application.delete_env(:alternera, :forward_call)
-    end)
+    Alternera.ScopedEnv.put_test_override(:forward_call, StubCall)
+    Alternera.ScopedEnv.put_test_override(:flow_runs_test_pid, self())
 
     tenant = create_tenant(%{name: "Flow runs #{System.unique_integer([:positive])}"})
 

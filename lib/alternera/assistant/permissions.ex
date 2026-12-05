@@ -40,7 +40,7 @@ defmodule Alternera.Assistant.Permissions do
   @doc "How long a card waits for an answer, in milliseconds."
   @spec timeout_ms() :: pos_integer()
   def timeout_ms,
-    do: Application.get_env(:alternera, :assistant_permission_timeout_ms, @default_timeout_ms)
+    do: Alternera.ScopedEnv.get(:assistant_permission_timeout_ms, @default_timeout_ms)
 
   @doc "The card's waiting time in whole minutes, for messages."
   @spec timeout_minutes() :: pos_integer()

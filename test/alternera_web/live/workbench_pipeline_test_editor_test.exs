@@ -11,8 +11,7 @@ defmodule AlterneraWeb.WorkbenchPipelineTestEditorTest do
   `render_hook/3`.
   """
 
-  # async: false — feature flags and module log levels are process-global.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
@@ -31,8 +30,7 @@ defmodule AlterneraWeb.WorkbenchPipelineTestEditorTest do
     raise_module_level(WorkbenchLive, :info)
 
     for module <- [PipelineTestEditorItem, AlterneraWeb.PipelinesLive.TestsPanel] do
-      Logger.put_module_level(module, :error)
-      on_exit(fn -> Logger.delete_module_level(module) end)
+      raise_module_level(module, :error)
     end
 
     tenant = create_tenant(%{name: "WB ptest #{System.unique_integer([:positive])}"})

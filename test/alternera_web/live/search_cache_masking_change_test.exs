@@ -7,9 +7,7 @@ defmodule AlterneraWeb.SearchCacheMaskingChangeTest do
   afresh, so a newly masked value is not shown from before the change.
   """
 
-  # async: false — the LiveView process reads the application-wide settings
-  # cache, so the masking change has to land in the global one.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers

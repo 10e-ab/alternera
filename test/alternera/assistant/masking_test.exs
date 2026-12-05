@@ -6,8 +6,7 @@ defmodule Alternera.Assistant.MaskingTest do
   only when the user may see them.
   """
 
-  # async: false — writes the tenant's settings into SettingsCache, which is global state.
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
 
   import Alternera.TestHelpers
 

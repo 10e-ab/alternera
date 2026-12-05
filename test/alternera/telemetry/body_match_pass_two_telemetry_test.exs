@@ -8,9 +8,7 @@ defmodule Alternera.Telemetry.BodyMatchPassTwoTelemetryTest do
   request is visible. Both lookups add up in the returned `lookup_us`,
   which the codecs record as `test_matching_time_us`.
   """
-  # async: false — attaches a global :telemetry handler and reads the
-  # tenant's settings from the global cache.
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
 
   import Alternera.TestHelpers
 
@@ -23,11 +21,14 @@ defmodule Alternera.Telemetry.BodyMatchPassTwoTelemetryTest do
     test_pid = self()
     handler_id = {:body_match_pass_two, System.unique_integer()}
 
+    # The handler is global: it passes on only the events this test's own
+    # processes emit, so the async tests running beside it do not reach it.
     :telemetry.attach(
       handler_id,
       @event,
       fn _event, measurements, metadata, _config ->
-        send(test_pid, {:test_matching, measurements, metadata})
+        if test_pid in Alternera.ScopedEnv.caller_chain(),
+          do: send(test_pid, {:test_matching, measurements, metadata})
       end,
       nil
     )

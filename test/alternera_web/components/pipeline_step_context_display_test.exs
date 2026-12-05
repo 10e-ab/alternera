@@ -4,8 +4,7 @@ defmodule AlterneraWeb.Components.PipelineStepContextDisplayTest do
   under the step, each as `context.<name>`, folded and masked as its
   variables are.
   """
-  # async: false — the masking settings are read from the application-wide cache.
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers

@@ -94,6 +94,23 @@ allowlist (`SsrfAllowlist.configured/0`) are read through `ScopedEnv`, so
 such a test can shorten a read timeout or empty the allowlist for its own
 tree.
 
+An async test also gets a settings cache of its own
+(`SettingsCache.start_test_instance/2`), recorded in the test process's
+dictionary. In the test build `SettingsCache.server_name/0` and
+`table_name/0` look along `$callers` when the calling process has no
+instance of its own, so a LiveView, Task or editing session the test
+started reads the test's instance rather than the application-wide cache,
+which an async test never writes; the answer is not remembered, because a
+pool or holder takes on a different test's chain at each checkout. A test
+that needs the LiveView to see a tenant's settings pushes them with
+`SettingsCache.update_tenant_settings_sync/2` from its own process. A
+serial test has no instance, so its processes read the application-wide
+cache as before. When a test stops, `DataCase.setup_sandbox/1` also stops
+the editing sessions its processes opened, before its sandbox owner goes:
+a session left running would fail its next write and, restarted, fail
+again until `Editing.SessionSupervisor` reached its restart limit and took
+every other test's sessions down with it.
+
 What is left of the serial phase is split by `mix test.parallel`
 (`scripts/run_parallel_tests.sh`), which runs the suite as four BEAMs with
 a database each — `config/runtime.exs` appends `MIX_TEST_PARTITION` to every

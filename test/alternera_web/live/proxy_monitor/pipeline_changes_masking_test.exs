@@ -10,10 +10,7 @@ defmodule AlterneraWeb.ProxyMonitor.PipelineChangesMaskingTest do
   page's Executions tab.
   """
 
-  # async: false — the LiveView processes read the application-wide settings
-  # cache, not the per-test instance an async test gets, so the tenant's
-  # mask lists have to be in the global one.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers

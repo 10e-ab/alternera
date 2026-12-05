@@ -7,9 +7,7 @@ defmodule Alternera.ExportImport.ExporterMaskingTest do
   never touches disk.
   """
 
-  # async: false — DataMasker reads the tenant's mask lists through the
-  # application-wide SettingsCache, not a per-test instance.
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
 
   import Alternera.TestHelpers
 

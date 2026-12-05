@@ -15,10 +15,7 @@ defmodule AlterneraWeb.TestsEditorMaskedValuesTest do
   browser as one in the text.
   """
 
-  # async: false — the LiveView process reads the application-wide settings
-  # cache, not the per-test instance an async test gets, so the tenant's
-  # mask lists have to be in the global one.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import ExUnit.CaptureLog
   import Phoenix.LiveViewTest

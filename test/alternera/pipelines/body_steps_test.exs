@@ -5,9 +5,7 @@ defmodule Alternera.Pipelines.BodyStepsTest do
   skipped (Bypass).
   """
 
-  # async: false — `affected/2` reads the body transformations setting
-  # from the application-wide settings cache.
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
   import Alternera.TestHelpers
   import ExUnit.CaptureLog
 

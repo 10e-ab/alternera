@@ -6,8 +6,7 @@ defmodule Alternera.Mcp.SavedSearchToolsMaskingTest do
   tenant admin, `Alternera.MaskingAccess`).
   """
 
-  # async: false — writes the tenant's settings into SettingsCache, which is global state.
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
 
   import Alternera.TestHelpers
 

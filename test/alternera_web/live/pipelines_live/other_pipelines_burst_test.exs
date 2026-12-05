@@ -4,12 +4,13 @@ defmodule AlterneraWeb.PipelinesLive.OtherPipelinesBurstTest do
   burst of saves elsewhere, not once per save (`PipelinesLive.OtherPipelines`).
   The rest of the editor's reads are in `OtherPipelinesTest`.
 
-  async: false — the bound counts reads against the editor's `refresh_ms`
-  window, so the burst of saves must land within about one window, which
-  the loaded async phase does not promise.
+  The editor's process is suspended while the saves are made, so their
+  notices are all in its mailbox before it notes the first and asks for a
+  read `refresh_ms` later: the burst lands within one window however long
+  the saves take under a loaded async phase.
   """
 
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -79,23 +80,30 @@ defmodule AlterneraWeb.PipelinesLive.OtherPipelinesBurstTest do
     )
 
     try do
-      for n <- 1..20, do: create_pipeline(tenant, "Burst #{n}", [])
-      Process.sleep(OtherPipelines.refresh_ms() * 2)
+      :sys.suspend(pid)
+
+      try do
+        for n <- 1..20, do: create_pipeline(tenant, "Burst #{n}", [])
+      after
+        :sys.resume(pid)
+      end
+
+      # The read the burst asked for, then any other within two windows.
+      assert_receive {:read, ^handler}, 5_000
       _ = render(view)
 
-      reads = count(handler, 0)
-      assert reads >= 1
+      reads = count(handler, 1, OtherPipelines.refresh_ms() * 2)
       assert reads <= 3, "the step editor read the pipelines #{reads} times for 20 saves"
     after
       :telemetry.detach(handler)
     end
   end
 
-  defp count(handler, n) do
+  defp count(handler, n, quiet_ms) do
     receive do
-      {:read, ^handler} -> count(handler, n + 1)
+      {:read, ^handler} -> count(handler, n + 1, quiet_ms)
     after
-      50 -> n
+      quiet_ms -> n
     end
   end
 end

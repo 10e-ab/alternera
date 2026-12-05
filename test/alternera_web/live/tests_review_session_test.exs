@@ -9,10 +9,10 @@ defmodule AlterneraWeb.TestsReviewSessionTest do
   Ada and Bob are tenant admins; the agent is Ada's API key.
   """
 
-  # async: false — review sessions are registered in the application-wide
-  # registry and started under its supervisor, and the licence override
-  # reaches them and the LiveViews through `$callers`.
-  use AlterneraWeb.ConnCase, async: false
+  # Each test's review and editing sessions are keyed by its own tenant and
+  # stopped when it exits, and the licence override follows `$callers`, so
+  # the application's registry and supervisor are shared safely.
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 

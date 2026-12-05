@@ -12,9 +12,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorScriptTargetTest do
   of the exchange.
   """
 
-  # async: false — the editor reads the body transformations setting from
-  # the application-wide settings cache.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
   alias Alternera.PipelineFactory
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers

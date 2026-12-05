@@ -4,9 +4,10 @@ defmodule Alternera.Editing.SessionCapTest do
   editing user and any number of watchers.
   """
 
-  # async: false — sessions are registered in the application-wide
-  # registry and started under its supervisor.
-  use Alternera.DataCase, async: false
+  # Each test's editing sessions are keyed by its own tenant and stopped
+  # when it exits, so the application's registry and supervisor are
+  # shared without one test seeing another's.
+  use Alternera.DataCase, async: true
 
   import Alternera.EditingSessionHelpers
 

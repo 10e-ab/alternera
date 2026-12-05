@@ -10,11 +10,11 @@ defmodule AlterneraWeb.SavePipelineTestFromExchangeTest do
   applied to gets none either.
   """
 
-  # async: false — the module-level Logger override below is process-global.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
+  import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
 
   alias Alternera.ListFixtures
   alias Alternera.MaskingFixtures
@@ -26,8 +26,7 @@ defmodule AlterneraWeb.SavePipelineTestFromExchangeTest do
 
   setup do
     for module <- [AlterneraWeb.Components.SavePipelineTest] do
-      Logger.put_module_level(module, :warning)
-      on_exit(fn -> Logger.delete_module_level(module) end)
+      raise_module_level(module, :warning)
     end
 
     tenant = create_tenant(%{name: "T#{System.unique_integer([:positive])}"})

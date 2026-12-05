@@ -5,11 +5,12 @@ defmodule AlterneraWeb.PipelinesLive.FlowContainerSuggestionsTest do
   cache's Key the `${…}` references and its Store the tenant's store names,
   a response cache's Statuses the common statuses, and a Throttle's Name
   the names the other pipelines share.
-
-  async: false — an editing session runs, registered by its pipeline's key.
   """
 
-  use AlterneraWeb.ConnCase, async: false
+  # Each test's editing sessions are keyed by its own tenant and stopped
+  # when it exits, so the application's registry and supervisor are
+  # shared without one test seeing another's.
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 

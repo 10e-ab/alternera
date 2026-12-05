@@ -15,9 +15,10 @@ defmodule AlterneraWeb.WorkbenchTestEditorOpenersTest do
   Workbench.
   """
 
-  # async: false — editing sessions run under the application's supervisor
-  # and registry, and the Tests list hears test writes on the tenant's topic.
-  use AlterneraWeb.ConnCase, async: false
+  # Each test's editing sessions are keyed by its own tenant and stopped
+  # when it exits, so the application's registry and supervisor are
+  # shared without one test seeing another's.
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
   import Alternera.ListFixtures, only: [create_http_exchange: 2]

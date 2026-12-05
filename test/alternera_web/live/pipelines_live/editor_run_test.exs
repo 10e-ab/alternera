@@ -8,12 +8,16 @@ defmodule AlterneraWeb.PipelinesLive.EditorRunTest do
   recorded call when the pipeline's execution for the exchange recorded a
   call.
 
-  async: false: the forward side's stub is installed through the
-  application env.
+  The forward side's stub, and what it reports to, are this test's own:
+  `Alternera.Pipelines.OutboundCall` reads `:forward_call` through
+  `Alternera.ScopedEnv`, and the step runs in a process that lists the test
+  in its `$callers`.
   """
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import ExUnit.CaptureLog
+  import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
+  import Alternera.RefusalLogHelpers
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -28,16 +32,17 @@ defmodule AlterneraWeb.PipelinesLive.EditorRunTest do
   defmodule StubCall do
     @moduledoc false
 
-    # Tells the test, whose pid the env holds, that a call went out.
+    # Tells the test, whose pid its `ScopedEnv` override holds, that a call
+    # went out.
     def request(call, _opts) do
-      send(Application.fetch_env!(:alternera, :editor_run_test_pid), {:called, call})
+      send(Alternera.ScopedEnv.get(:editor_run_test_pid), {:called, call})
 
       {:ok,
        %{
          status: 201,
          headers: [{"content-type", "application/json"}],
          body: ~s({"ok":true}),
-         exchange_id: Application.fetch_env!(:alternera, :editor_run_test_call_id)
+         exchange_id: Alternera.ScopedEnv.get(:editor_run_test_call_id)
        }}
     end
   end
@@ -45,19 +50,9 @@ defmodule AlterneraWeb.PipelinesLive.EditorRunTest do
   @card "pipeline-step-before-0"
 
   setup %{conn: conn} do
-    previous = Application.get_env(:alternera, :forward_call)
-    Application.put_env(:alternera, :forward_call, StubCall)
-    Application.put_env(:alternera, :editor_run_test_pid, self())
-    Application.put_env(:alternera, :editor_run_test_call_id, Ecto.UUID.generate())
-
-    on_exit(fn ->
-      Application.delete_env(:alternera, :editor_run_test_pid)
-      Application.delete_env(:alternera, :editor_run_test_call_id)
-
-      if previous,
-        do: Application.put_env(:alternera, :forward_call, previous),
-        else: Application.delete_env(:alternera, :forward_call)
-    end)
+    Alternera.ScopedEnv.put_test_override(:forward_call, StubCall)
+    Alternera.ScopedEnv.put_test_override(:editor_run_test_pid, self())
+    Alternera.ScopedEnv.put_test_override(:editor_run_test_call_id, Ecto.UUID.generate())
 
     tenant = create_tenant(%{name: "Run Tenant #{System.unique_integer([:positive])}"})
 
@@ -376,8 +371,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorRunTest do
     editor = with_target(view, "[id^='pipeline-editor-component-']")
 
     # The test env runs at `level: :none`; the refusal's module is let through.
-    Logger.put_module_level(AlterneraWeb.PipelineWriteAccess, :warning)
-    on_exit(fn -> Logger.delete_module_level(AlterneraWeb.PipelineWriteAccess) end)
+    raise_module_level(AlterneraWeb.PipelineWriteAccess, :warning)
 
     log =
       capture_log(fn ->
@@ -388,9 +382,9 @@ defmodule AlterneraWeb.PipelinesLive.EditorRunTest do
         render_async(view)
       end)
 
-    assert log =~ "PipelinesLive.Editor run_step refused"
-    assert log =~ "PipelinesLive.Editor forget_step_output refused"
-    assert log =~ "PipelinesLive.Editor use_recorded_call refused"
+    assert_refusal_logged(log, "PipelinesLive.Editor run_step", tenant.id)
+    assert_refusal_logged(log, "PipelinesLive.Editor forget_step_output", tenant.id)
+    assert_refusal_logged(log, "PipelinesLive.Editor use_recorded_call", tenant.id)
     refute_received {:called, _call}
     assert %{"lookup" => _entry} = stored_outputs(pipeline)
   end

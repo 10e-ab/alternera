@@ -550,11 +550,14 @@ defmodule Alternera.Proxy.SiteCache do
   read it from one place: a listener that never starts can never produce
   inbound traffic, so those controls would otherwise be permanent dead
   weight on every forward-only installation.
+
+  Read through `Alternera.ScopedEnv`, so a test can switch the flag for its
+  own processes; everywhere else it is `Application.get_env/3`.
   """
   @spec installation_enabled?() :: boolean()
   def installation_enabled? do
-    :alternera
-    |> Application.get_env(:reverse_proxy, [])
+    :reverse_proxy
+    |> Alternera.ScopedEnv.get([])
     |> Keyword.get(:enabled, false) == true
   end
 

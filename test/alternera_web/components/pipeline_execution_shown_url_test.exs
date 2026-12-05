@@ -4,11 +4,9 @@ defmodule AlterneraWeb.Components.PipelineExecutionShownUrlTest do
   (`PipelineExecutionComponents.shown_url/2`): masked by the tenant's
   query-parameter list for every viewer, one who may see unmasked values
   too, since the stored URL reaches an admin unmasked.
-
-  async: false — the masking reads the application-wide settings cache.
   """
 
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
 
   import Alternera.TestHelpers
 

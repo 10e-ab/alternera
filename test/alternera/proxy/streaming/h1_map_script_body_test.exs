@@ -4,10 +4,7 @@ defmodule Alternera.Proxy.Streaming.H1MapScriptBodyTest do
   # before it is forwarded and a response body before it is returned, framed
   # with a new Content-Length (`BodyRewrite`), and the step's summary and
   # skip reasons are recorded on the pipeline execution.
-  #
-  # async: false — the forwarder runs in a process of its own and reads the
-  # tenant's settings from the global cache.
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
 
   @moduletag :use_traffic_repo
 

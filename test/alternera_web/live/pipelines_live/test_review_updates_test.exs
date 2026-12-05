@@ -10,9 +10,10 @@ defmodule AlterneraWeb.PipelinesLive.TestReviewUpdatesTest do
   Check staleness.
   """
 
-  # async: false — review sessions live in the application-wide registry,
-  # and the licence override reaches the LiveView through `$callers`.
-  use AlterneraWeb.ConnCase, async: false
+  # Each test's review and editing sessions are keyed by its own tenant and
+  # stopped when it exits, and the licence override follows `$callers`, so
+  # the application's registry and supervisor are shared safely.
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers

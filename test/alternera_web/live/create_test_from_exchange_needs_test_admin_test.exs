@@ -8,12 +8,14 @@ defmodule AlterneraWeb.CreateTestFromExchangeNeedsTestAdminTest do
   saving creates the test.
   """
 
-  # async: false — the module-level Logger override below is process-global.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
   import ExUnit.CaptureLog
+  import Alternera.SearchLiveSettle
+  import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
+  import Alternera.RefusalLogHelpers
 
   alias Alternera.CreateFromExchangeDriver
   alias Alternera.ListFixtures
@@ -29,8 +31,7 @@ defmodule AlterneraWeb.CreateTestFromExchangeNeedsTestAdminTest do
   setup do
     # The test env runs at `level: :none`.
     for module <- [AlterneraWeb.TestWriteAccess, AlterneraWeb.ProxyMonitorLive] do
-      Logger.put_module_level(module, :warning)
-      on_exit(fn -> Logger.delete_module_level(module) end)
+      raise_module_level(module, :warning)
     end
 
     tenant = create_tenant(%{name: "T#{System.unique_integer([:positive])}"})
@@ -84,6 +85,8 @@ defmodule AlterneraWeb.CreateTestFromExchangeNeedsTestAdminTest do
     assert_row_rendered(view, exchange.id)
     render_click(view, "toggle_expand", %{"id" => exchange.id})
     assert_menu_rendered(view, exchange.id)
+    # A click on the menu may leave the page, which kills a query in flight.
+    await_search_settled(view)
     view
   end
 
@@ -154,7 +157,7 @@ defmodule AlterneraWeb.CreateTestFromExchangeNeedsTestAdminTest do
             assert_refused(view, @denied)
           end)
 
-        assert log =~ "ProxyMonitor.HttpTab #{event} refused"
+        assert_refusal_logged(log, "ProxyMonitor.HttpTab #{event}", ctx.tenant.id)
       end
 
       assert tests(ctx.tenant) == []
@@ -172,7 +175,9 @@ defmodule AlterneraWeb.CreateTestFromExchangeNeedsTestAdminTest do
           })
         end)
 
-      assert log =~ "palette_action: rejected unknown or malformed event"
+      assert log =~
+               ~s(palette_action: rejected unknown or malformed event="create_test_from_exchange")
+
       assert Process.alive?(view.pid)
       assert tests(ctx.tenant) == []
     end
@@ -197,7 +202,7 @@ defmodule AlterneraWeb.CreateTestFromExchangeNeedsTestAdminTest do
             assert_refused(view, @denied)
           end)
 
-        assert log =~ "SearchLive #{event} refused"
+        assert_refusal_logged(log, "SearchLive #{event}", ctx.tenant.id)
       end
 
       assert tests(ctx.tenant) == []
@@ -272,7 +277,7 @@ defmodule AlterneraWeb.CreateTestFromExchangeNeedsTestAdminTest do
           assert_refused(view, @denied)
         end)
 
-      assert log =~ "ProxyMonitor.HttpTab create_mock refused"
+      assert_refusal_logged(log, "ProxyMonitor.HttpTab create_mock", ctx.tenant.id)
       assert tests(ctx.tenant) == []
     end
   end

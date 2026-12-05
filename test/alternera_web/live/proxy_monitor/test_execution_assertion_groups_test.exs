@@ -11,9 +11,7 @@ defmodule AlterneraWeb.ProxyMonitor.TestExecutionAssertionGroupsTest do
   text in light mode, the dark one under `dark:`.
   """
 
-  # async: false — the LiveView process reads the application-wide settings
-  # cache, not the per-test instance an async test gets.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers

@@ -7,8 +7,7 @@ defmodule Alternera.Pipelines.ErrorDetailOverrideTest do
   called pipeline, and in the `error.answer` a handler reads. Unset, the
   tenant's level applies as before.
   """
-  # async: false — the level is a tenant setting in the global cache.
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
 
   import Alternera.TestHelpers
 

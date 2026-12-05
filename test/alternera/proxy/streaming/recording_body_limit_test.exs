@@ -7,10 +7,7 @@ defmodule Alternera.Proxy.Streaming.RecordingBodyLimitTest do
   A request feeding auto-mock is exempt: the mock gets the whole body.
   """
 
-  # async: false — the recorder redacts a spilled body in its commit task,
-  # which reads the global settings cache, not an async test's own instance.
-
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
   import Alternera.TestHelpers
 
   alias Alternera.Accounts.Tenant

@@ -6,9 +6,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowTextSuggestTest do
   a sentence.
   """
 
-  # async: false — overrides the installation's assistant settings and sets
-  # the API keys in the application env.
-  use AlterneraWeb.ConnCase, async: false
+  # The installation's assistant settings and the API keys are this test's
+  # own: `SystemSettings.put_test_override/2` and `ScopedEnv` both reach the
+  # processes that list the test in `$callers`.
+  use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -17,17 +18,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowTextSuggestTest do
   alias Alternera.SystemSettings
 
   setup %{conn: conn} do
-    previous = Application.fetch_env(:alternera, :assistant_api_keys)
-    Application.put_env(:alternera, :assistant_api_keys, openai: "test-openai-key")
-
-    on_exit(fn ->
-      SystemSettings.delete_test_override(:assistant)
-
-      case previous do
-        {:ok, value} -> Application.put_env(:alternera, :assistant_api_keys, value)
-        :error -> Application.delete_env(:alternera, :assistant_api_keys)
-      end
-    end)
+    Alternera.ScopedEnv.put_test_override(:assistant_api_keys, openai: "test-openai-key")
+    on_exit(fn -> SystemSettings.delete_test_override(:assistant) end)
 
     tenant = create_tenant()
 

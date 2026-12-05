@@ -7,9 +7,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabRewrittenBodyTest do
   the original, and one that cannot be read says so.
   """
 
-  # async: false — the LiveView process reads the application-wide settings
-  # cache, so the tenant's mask patterns have to be in the global one.
-  use AlterneraWeb.ConnCase, async: false
+  use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers

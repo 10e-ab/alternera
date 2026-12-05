@@ -5,8 +5,7 @@ defmodule AlterneraWeb.Components.PipelineStepOutputsDisplayTest do
   the `headers` output's entries masked each as its header; and the
   preview's saved-output line saying when a replayed call left no body.
   """
-  # async: false — the masking settings are read from the application-wide cache.
-  use Alternera.DataCase, async: false
+  use Alternera.DataCase, async: true
 
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
