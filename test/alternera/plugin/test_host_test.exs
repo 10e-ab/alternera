@@ -112,6 +112,10 @@ defmodule Alternera.Plugin.TestHostTest do
   end
 
   test "it answers every host call the proxy's host does" do
+    # function_exported?/3 does not load a module: when this test runs
+    # before any other in the file has called Host, it would see none.
+    Code.ensure_loaded!(Host)
+
     for {name, arity} <- Plugin.Host.behaviour_info(:callbacks) do
       assert function_exported?(Host, name, arity), "#{name}/#{arity}"
     end

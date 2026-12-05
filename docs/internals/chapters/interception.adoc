@@ -1551,8 +1551,14 @@ top of `Application.start/2`, after the plugin checks,
 whose `sdk:` is not `Alternera.Resource.sdk_version/0`, and a package id
 or resource name taken twice, and `Registry.check_build!/0` refuses a runtime
 list that differs from the build's. The first-party
-`alternera_resources_finance` package is a dependency of every build and is
-hosted only where the key lists it; `config/test.exs` does.
+`alternera_resources_finance` package, which lives in a repository of its
+own (`10e-ab/alternera-finance`) and comes from Hex, is a dependency of every
+build and is hosted only where the key lists it; `config/test.exs` does.
+`ALTERNERA_FINANCE_PATH`, an absolute path to a checkout of that repository,
+builds it from there instead. Its migrations run from the
+`priv/resource_repo/migrations` beside its compiled modules
+(`Resources.Migrator.migrations_path/1`), the same for a Hex copy and a
+checkout.
 
 `Alternera.Resource.Repo` has a configuration of its own
 (`config :alternera_resource_sdk, Alternera.Resource.Repo`): the main

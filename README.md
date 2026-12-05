@@ -293,8 +293,11 @@ Each carries its own `LICENSE` and `NOTICE`:
   (with the Rust host program `alternera_wasm_host`),
   `alternera_plugin_javascript`, `alternera_plugin_lua54`,
   `alternera_plugin_wasm_module`;
+- the finance resource package, in
+  [alternera-finance](https://github.com/10e-ab/alternera-finance):
+  `alternera_resources_finance`;
 - and the integrations: `alternera_plugin_sqs`,
-  `alternera_plugin_anypoint_mq`, `alternera_resources_finance`.
+  `alternera_plugin_anypoint_mq`.
 
 Everything else under `packages/`, the core plugins included, is part of
 Alternera and under the Elastic License 2.0. The third-party software the

@@ -200,12 +200,12 @@ defmodule Alternera.MixProject do
       sdk(:alternera_ui_kit),
       {:alternera_plugin_map, path: "packages/alternera_plugin_map"},
       # Resource packages (spec 069): the contract, and the first-party
-      # reference package, which a build hosts only when `:resource_domains`
-      # in config/plugins.exs lists it.
+      # reference package (github.com/10e-ab/alternera-finance), which a build
+      # hosts only when `:resource_domains` in config/plugins.exs lists it.
       sdk(:alternera_resource_sdk),
       # The contract of a resource package's own UI.
       sdk(:alternera_resource_ui),
-      {:alternera_resources_finance, path: "packages/alternera_resources_finance"},
+      split_dep(:alternera_resources_finance, "~> 0.9.0", "ALTERNERA_FINANCE_PATH"),
       {:alternera_plugin_throttle, path: "packages/alternera_plugin_throttle"},
       {:alternera_plugin_circuit_breaker, path: "packages/alternera_plugin_circuit_breaker"},
       {:alternera_plugin_response_cache, path: "packages/alternera_plugin_response_cache"},
@@ -373,6 +373,22 @@ defmodule Alternera.MixProject do
           do: Mix.raise("ALTERNERA_SDK_PATH must be an absolute path, got: #{checkout}")
 
         {app, path: Path.join(checkout, Atom.to_string(app)), override: true}
+    end
+  end
+
+  # A package that left this repository for one of its own, from Hex, or from
+  # a checkout of that repository when `env` names one (an absolute path),
+  # while the package and the proxy change together.
+  defp split_dep(app, requirement, env) do
+    case System.get_env(env) do
+      unset when unset in [nil, ""] ->
+        {app, requirement}
+
+      checkout ->
+        if Path.type(checkout) != :absolute,
+          do: Mix.raise("#{env} must be an absolute path, got: #{checkout}")
+
+        {app, path: checkout}
     end
   end
 end

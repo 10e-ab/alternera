@@ -371,6 +371,21 @@ other content. A package that
 ships a hook needs `compilers: [:phoenix_live_view] ++ Mix.compilers()` in
 its `mix.exs`.
 
+## Finance resource package (`10e-ab/alternera-finance`)
+
+`alternera_resources_finance` (currencies, exchange rates, units of measure,
+VAT codes) lives in its own repository,
+[10e-ab/alternera-finance](https://github.com/10e-ab/alternera-finance)
+(Apache 2.0), with its own CI. The proxy takes it from Hex (`split_dep/3` in
+`mix.exs`), or from a checkout when `ALTERNERA_FINANCE_PATH` names one (an
+absolute path). It stays opt-in: a build hosts it only when
+`:resource_domains` in `config/plugins.exs` lists
+`Alternera.Resources.Finance`, and `config/test.exs` does, because the
+proxy's resource tests use it as their fixture. To change it and the proxy
+together, point `ALTERNERA_FINANCE_PATH` at a checkout, run this suite, and
+publish the package to Hex before the proxy change that needs the new
+version.
+
 ## Internals guide (`docs/internals/`)
 
 `docs/internals/` is the AsciiDoc developer guide (one chapter per subsystem
