@@ -78,7 +78,10 @@ defmodule Alternera.Editing.Session do
 
   Every applied operation is written to the document's
   `Editing.Draft` before it is broadcast, with a compare-and-set on the
-  row's `rev`. The row is what survives a restart, and the compare-and-set
+  row's `rev`. The row is what outlives the process: a session is never
+  restarted (`:temporary`, `Editing.SessionSupervisor`), and the next one
+  opened under the key resumes from it, while a crashed session's clients
+  are told (`Editing.SessionWatch`) and join that one. The compare-and-set
   is what keeps two instances apart without a cluster: a session whose
   write finds the row moved (`Ash.Error.Changes.StaleRecord`) reloads it,
   applies the operation again on the fresh copy, and resyncs its clients.
@@ -109,7 +112,7 @@ defmodule Alternera.Editing.Session do
   opened again as a blank draft (`Editing.Sessions.open/2`).
   """
 
-  use GenServer, restart: :transient
+  use GenServer, restart: :temporary
 
   require Logger
   require Ash.Query

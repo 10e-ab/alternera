@@ -251,11 +251,71 @@ finds the session in `Editing.SessionRegistry` or starts it under
 `Editing.SessionSupervisor` (at most 200 children per instance); both are
 children of the application supervisor next to `LiveViewRegistry`, outside
 the proxy and recording supervisors, and so is `Editing.EndedDrafts`, which
-keeps how a new pipeline's draft ended. A session is `:transient` and stops
+keeps how a new pipeline's draft ended. A session stops
 `:editing_idle_ms` after its last client left (ten minutes; 100 ms in the
 test environment, where every editor test starts one). A stopped session
 loses nothing: the working copy is in its draft row, except on a `new:` key,
 whose row goes with it.
+
+Sessions, editing and review alike, are `:temporary`: one that crashed is
+not restarted. A restart would recover nothing, since every applied
+operation is in the draft row before it is broadcast and a restarted
+session starts with no clients, and it put every session on the instance
+at risk. The supervisor has the default restart intensity, three restarts
+in five seconds, and a `DynamicSupervisor` retries a restart whose `init`
+fails at once, counting each try: a session whose load failed again (the
+database down, its document deleted, a draft row it cannot load) used up
+the intensity in milliseconds, and `Editing.SessionSupervisor` then shut
+down, taking every user's session with it. A temporary child's exit never
+counts, so a crash ends only its own session. A first start whose `init`
+fails is not a restart either: the error goes back to `Sessions.open/2`,
+which logs it.
+
+A session's clients hold its pid and are told when it goes down by
+`Editing.SessionWatch`: when a client joins (or the flow view observes),
+it starts a watcher under `Alternera.TaskSupervisor`, one per client
+process, session and tag (`Editing.SessionWatchRegistry`), that monitors
+both and, when the session exits with any reason but `:normal`, sends the
+client `{tag, id, {:session_down, pid, reason}}`. It monitors before it
+registers; a session already gone by then exits `:noproc`, whose real
+reason is unknown (it may have stopped `:normal`), and is not told: the
+client finds out on its next call. The envelope is the one
+the client already routes the session's messages by, so the hosts pass it
+on unchanged: `{:editing, key, _}` reaches the pipeline editor
+(`SessionBridge`), the tests editor and the Workbench's API definition tab
+(`ApiDefinitionDraft.rejoin/3`, which also sends the new session the
+changes the tab had not sent yet, such as text held back by its
+one-second throttle), which join the same key again;
+`{:editing_observed_down, key, _}` reaches the flow view
+(`FlowEditing.session_down/4`), which joins again when it had its own
+client in edit mode and otherwise reads the draft again once a client has
+(`FlowState.follow_draft/2` observes the new session); and
+`{:review, tenant_id, _}` reaches the review pages, which join again and
+claim their item. A message about a pid the client no longer holds is
+ignored. A `:normal` exit is an idle stop or the end of a new document's
+draft, which the session announced itself (`{:committed, _}`,
+`:discarded`). An MCP agent, a lease client without a process, learns of
+it on its next call (`editing_session_gone`) and joins again. What a crash
+loses is what only the process held: who is in the draft, the agents'
+leases, the operations history behind `changes_since/3`, and the call in
+flight when it died.
+
+Rejoining at once would turn a session that crashes on a timer (a draft
+that loads but breaks the heartbeat or a poll) into an endless cycle of
+crash, open and crash. `Editing.SessionCrashes` monitors every session
+`Sessions.open/2` and `Review.Sessions.open/2` start (a call, so the
+monitor is set before the opener goes on) and records each exit other
+than `:normal`, `:noproc` or a shutdown against its key in an ETS table;
+both opens refuse a key that crashed three times within a minute
+(`:editing_session_crash_limit`, `{limit, window_ms}`, default
+`{3, 60_000}`; a review session's key is `{:review, tenant_id}`) with
+`{:error, :crash_loop}`, logged as an error. The clients already handle a
+session they cannot open: the editors edit without one, a review page
+reviews alone, the flow says it could not open the draft, and the MCP
+tools answer `crash_loop`. Once the window has passed, the next open
+starts a session again. The server sweeps the crashes older than the
+window from the table once every window, so it holds only recent ones; a
+session whose `init` fails never had a pid to monitor and is not counted.
 
 A caller opens a session and then joins it, two calls with a gap between
 them, and the idle timer can fire in that gap: the join's `GenServer.call`
@@ -2111,7 +2171,8 @@ tell two tabs apart.
 
 *The session.* One `Review.Session` per tenant and instance, registered by
 tenant id in `Review.SessionRegistry` and started under
-`Editing.SessionSupervisor` (sharing its 200 children) by
+`Editing.SessionSupervisor` (sharing its 200 children, and `:temporary`
+like the editing sessions, <<web-editing-sessions>>) by
 `Review.Sessions.open/2`; it stops `:review_idle_ms` (ten minutes) after
 its last client left. `Review.Sessions.open_and_join/4` opens and joins it
 through `Editing.Rejoin`, as the editing sessions above do, for the MCP

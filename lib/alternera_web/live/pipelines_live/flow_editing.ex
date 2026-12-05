@@ -199,6 +199,38 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
   def stand_down(state), do: %{state | editing?: false, edit_notice: nil}
 
   @doc """
+  The pipeline's editing session went down (`Editing.SessionWatch`: an
+  `{:editing_observed_down, key, {:session_down, pid, reason}}`). When it
+  was the one the flow draws and the flow had its own client in it, in
+  edit mode, the flow joins the draft again (a fresh session from the
+  draft row); otherwise it reads the draft again once a client (the
+  user's editor) has joined it again (`FlowState.schedule_follow/1`),
+  observing the new session (`FlowState.follow_draft/2`).
+  """
+  @spec session_down(FlowState.t(), pid(), term(), term()) :: FlowState.t()
+  def session_down(state, pid, reason, user) do
+    if match?(%{session: ^pid}, state.draft) do
+      Logger.warning(
+        "Pipeline flow: the editing session of #{state.pipeline.id} went down " <>
+          "(#{inspect(reason)})"
+      )
+
+      rejoin_after_down(%{state | own_client: nil}, state.own_client, user)
+    else
+      state
+    end
+  end
+
+  defp rejoin_after_down(%{editing?: true} = state, own, user) when is_binary(own) do
+    case ensure_client(state, user) do
+      {:ok, state} -> state
+      {:error, message} -> FlowState.schedule_follow(%{state | edit_notice: {:error, message}})
+    end
+  end
+
+  defp rejoin_after_down(state, _own, _user), do: FlowState.schedule_follow(state)
+
+  @doc """
   Lets go of the client the flow joined (not the editor's), keeping edit
   mode: the next change joins again. A Workbench tab no longer drawn.
   """
@@ -1953,7 +1985,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
                 do: {:ok, pid, client_id, own}
          end) do
       {:ok, pid, client_id, own} ->
-        Session.observe(pid)
+        FlowState.observe(state, pid)
 
         state = %{state | own_client: own}
 

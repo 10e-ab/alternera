@@ -16,6 +16,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorSessionTest do
   require Ash.Query
 
   alias Alternera.Editing.Draft
+  alias Alternera.Editing.Session
   alias Alternera.Editing.Sessions
   alias Alternera.Pipelines.Pipeline
   alias Alternera.SystemActor
@@ -323,6 +324,32 @@ defmodule AlterneraWeb.PipelinesLive.EditorSessionTest do
 
     Ash.destroy!(ctx.pipeline, actor: ctx.user)
     assert draft(ctx.tenant, ctx.pipeline) == nil
+  end
+
+  # Sessions are `:temporary` (`Editing.SessionSupervisor`): the editor and
+  # the flow beside it hear of the crash (`Editing.SessionWatch`) and join
+  # the draft again, a fresh session, without the user doing anything.
+  test "a session that crashes is joined again at once, and editing goes on",
+       %{conn: conn} = ctx do
+    {:ok, view, _html} = live(conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
+    key = Sessions.key(ctx.tenant.id, :pipeline, ctx.pipeline.id)
+    old = Sessions.lookup(key)
+    assert [_editor | _] = Session.snapshot(old).clients
+
+    ref = Process.monitor(old)
+    Process.exit(old, :kill)
+    assert_receive {:DOWN, ^ref, :process, ^old, :killed}
+
+    assert_eventually(fn ->
+      _ = render(view)
+      fresh = Sessions.lookup(key)
+      assert is_pid(fresh) and fresh != old
+      assert [_editor | _] = Session.snapshot(fresh).clients
+    end)
+
+    type_name(view, "Renamed after the crash")
+    settle(ctx.tenant, ctx.pipeline)
+    assert draft(ctx.tenant, ctx.pipeline).document["name"] == "Renamed after the crash"
   end
 
   test "the editing registry and supervisor run in the application" do

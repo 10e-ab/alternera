@@ -71,6 +71,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
   alias Alternera.DataMasker
   alias Alternera.Editing.Session
   alias Alternera.Editing.Sessions
+  alias Alternera.Editing.SessionWatch
   alias Alternera.Editing.TestDiff
   alias Alternera.ErrorMessage
   alias Alternera.MaskingAccess
@@ -1827,7 +1828,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
   end
 
   defp do_join_session(socket, given) do
-    %{tenant_id: tenant_id, current_user: user} = socket.assigns
+    %{tenant_id: tenant_id} = socket.assigns
     id = Map.get(given, :id)
 
     # A new test's draft is a session of its own under a random id; a host
@@ -1840,12 +1841,21 @@ defmodule AlterneraWeb.TestsLive.Editor do
         true -> Sessions.new_key(tenant_id, :test)
       end
 
+    join_key(socket, given, key)
+  end
+
+  # Joins the session of `key`: the first join, or again under the same
+  # key once the session went down (a new test's draft keeps its key).
+  defp join_key(socket, given, key) do
+    user = socket.assigns.current_user
+
     mode = if socket.assigns.read_only_access, do: :watch, else: :edit
 
     # A session that idles out as it is joined is opened again
     # (`Sessions.with_session/3`).
     case Sessions.with_session(key, [seed: seed(given)], &join_as(&1, user, mode)) do
       {:ok, pid, client_id, snapshot, watching} ->
+        SessionWatch.watch(pid, {:editing, key})
         shown = shown_of(snapshot.document, socket.assigns.masking)
 
         socket
@@ -2213,10 +2223,21 @@ defmodule AlterneraWeb.TestsLive.Editor do
         "TestsLive.Editor: the editing session is gone (#{inspect(reason)}), joining again"
       )
 
-      socket |> assign(:editing, nil) |> join_session(socket.assigns.test)
+      rejoin(socket, editing.key)
   end
 
   defp resync(socket), do: socket
+
+  # The session went down (`SessionWatch`) or stopped answering: joined
+  # again under the same key, which starts a fresh session from the draft
+  # row. Not connected or without a tenant, it is left to `join_session/2`.
+  defp rejoin(socket, key) do
+    socket = assign(socket, :editing, nil)
+
+    if connected?(socket) and socket.assigns[:tenant_id],
+      do: join_key(socket, socket.assigns.test, key),
+      else: socket
+  end
 
   defp take_snapshot(socket, snapshot) do
     editing = socket.assigns.editing
@@ -2324,6 +2345,21 @@ defmodule AlterneraWeb.TestsLive.Editor do
     socket
     |> assign(:editing, nil)
     |> assign(:form_error, "This test was deleted, or its draft discarded, elsewhere.")
+  end
+
+  # The session this editor is in went down (`Editing.SessionWatch`): it
+  # joins the same draft again. One about a session it already left, or
+  # rejoined since, is old news.
+  defp on_session_message(
+         %{assigns: %{editing: %{pid: pid, key: key}}} = socket,
+         {:session_down, pid, reason}
+       ) do
+    Logger.warning(
+      "TestsLive.Editor: the editing session of #{inspect(key)} went down " <>
+        "(#{inspect(reason)}), joining again"
+    )
+
+    rejoin(socket, key)
   end
 
   defp on_session_message(socket, _message), do: socket

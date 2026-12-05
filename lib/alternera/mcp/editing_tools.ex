@@ -624,6 +624,13 @@ defmodule Alternera.Mcp.EditingTools do
          "denied: this API key may not edit #{Kind.module(kind).noun()}s (#{editor_roles(kind)}); " <>
            "join with watch: true to read"}
 
+      {:error, :crash_loop} ->
+        ErrorLog.log("join editing session", :crash_loop)
+
+        {:error,
+         "crash_loop: this editing session crashed several times in the last minute and is not " <>
+           "started again for now. Try again in a minute"}
+
       {:error, reason} ->
         ErrorLog.log("open and join editing session", reason)
         {:error, "Could not open or join the editing session: #{inspect(reason)}"}

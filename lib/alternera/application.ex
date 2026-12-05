@@ -269,6 +269,12 @@ defmodule Alternera.Application do
       # Review sessions (spec 060): one per tenant reviewing its failing
       # and stale tests, started under the editing sessions' supervisor.
       {Registry, keys: :unique, name: Alternera.Review.SessionRegistry},
+      # One `Editing.SessionWatch` per client process, session and tag:
+      # what tells a client its (temporary) session went down.
+      {Registry, keys: :unique, name: Alternera.Editing.SessionWatchRegistry},
+      # Counts each session key's crashes, so a key that keeps crashing
+      # is not started again for a while (`Editing.SessionCrashes`).
+      Alternera.Editing.SessionCrashes,
       Alternera.Editing.SessionSupervisor,
       Alternera.Editing.EndedDrafts,
       # Assistant conversations (spec 057): one process per active

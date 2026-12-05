@@ -485,6 +485,46 @@ defmodule AlterneraWeb.WorkbenchApiDefinitionItemTest do
 
       send(task.pid, :stop)
     end
+
+    # The session crashes while the tab holds text the throttle has not sent
+    # (`ApiDefinitionDraft`'s `@text_every_ms`): the tab joins a fresh
+    # session (`Editing.SessionWatch`) and sends that text to it, rather
+    # than taking the draft row's older copy.
+    test "a session that crashes keeps the text the tab had not sent yet", ctx do
+      view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+      _ = render(view)
+      old = Sessions.lookup(ctx.key)
+      select_view(view, "document")
+
+      # Unsaved edits of someone else's: the rejoin finds a dirty draft,
+      # whose copy the tab takes.
+      {:ok, bob, _snap} = Session.join(old, ctx.bob)
+
+      {:ok, _rev} =
+        Session.apply(old, bob, %{"type" => "set_field", "field" => "description", "value" => "B"})
+
+      held = "openapi: 3.1.0\ninfo: {title: Held, version: '1'}\npaths: {}\n"
+
+      view
+      |> form("#p0-api-definition-document-form", %{"document" => held})
+      |> render_change()
+
+      # Typed within a second of the join's send, it waits for the throttle.
+      refute Session.snapshot(old).document["source"] == held
+
+      ref = Process.monitor(old)
+      Process.exit(old, :kill)
+      assert_receive {:DOWN, ^ref, :process, ^old, :killed}
+
+      assert_eventually(fn ->
+        _ = render(view)
+        fresh = Sessions.lookup(ctx.key)
+        assert is_pid(fresh) and fresh != old
+        assert Session.snapshot(fresh).document["source"] == held
+      end)
+
+      assert has_element?(view, "#p0-api-definition-document-text", "Held")
+    end
   end
 
   test "pasted JSON comes back as YAML, keys in the JSON's order", ctx do

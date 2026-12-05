@@ -173,6 +173,34 @@ defmodule AlterneraWeb.TestsReviewSessionTest do
     refute has_element?(bob, "#diff-review-presence-clients", "Bob")
   end
 
+  # Review sessions are `:temporary` (`Editing.SessionSupervisor`): the
+  # pages hear of the crash (`Editing.SessionWatch`), join a fresh session
+  # and claim their items again, so they still see each other.
+  test "a review session that crashes is joined again by both pages", ctx do
+    candidates(ctx.tenant, ["AAA one", "BBB two"])
+
+    ada = open_review(ctx.ada)
+    bob = open_review(ctx.bob)
+    settle(ada)
+    old = Sessions.lookup(ctx.tenant.id)
+
+    ref = Process.monitor(old)
+    Process.exit(old, :kill)
+    assert_receive {:DOWN, ^ref, :process, ^old, :killed}
+
+    assert_eventually(fn ->
+      settle(ada)
+      settle(bob)
+      fresh = Sessions.lookup(ctx.tenant.id)
+      assert is_pid(fresh) and fresh != old
+      assert fresh |> people_foci() |> Enum.reject(&is_nil/1) |> length() == 2
+    end)
+
+    settle(ada)
+    assert has_element?(ada, "#diff-review-presence-clients", "Bob")
+    assert has_element?(bob, "#diff-review-presence-clients", "Ada")
+  end
+
   test "each chip says where that person is, and a click opens their item", ctx do
     candidates(ctx.tenant, ["AAA one", "BBB two"])
 

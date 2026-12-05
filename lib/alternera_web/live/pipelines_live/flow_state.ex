@@ -23,6 +23,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   alias Alternera.Editing.Document
   alias Alternera.Editing.Session
   alias Alternera.Editing.Sessions
+  alias Alternera.Editing.SessionWatch
   alias Alternera.Editing.StepRename
   alias Alternera.Partition.UUIDv7
   alias Alternera.Pipelines.AsyncRunSteps
@@ -2908,8 +2909,20 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   defp observe_session(state, pid) do
     case Sessions.lookup(draft_key(state)) do
       nil -> :none
-      session -> Session.observe(session, pid)
+      session -> observe(state, session, pid)
     end
+  end
+
+  @doc """
+  Has `pid` (default the caller) told when `session`, the pipeline's
+  editing session, changes the draft (`Editing.Session.observe/2`), and
+  when it goes down (`Editing.SessionWatch`, as
+  `{:editing_observed_down, key, {:session_down, session, reason}}`).
+  """
+  @spec observe(t() | map(), pid(), pid()) :: :ok
+  def observe(state, session, pid \\ self()) do
+    Session.observe(session, pid)
+    SessionWatch.watch(session, {:editing_observed_down, draft_key(state)}, pid)
   end
 
   @doc "Stops `observe_draft/2`."
@@ -2932,8 +2945,22 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   def follow_draft(state, user) do
     if historical?(state) or view_only?(state),
       do: state,
-      else: state |> draw_draft(user) |> FlowExecutionMode.draft_followed(user)
+      else:
+        state
+        |> draw_draft(user)
+        |> observe_new_session(state.draft)
+        |> FlowExecutionMode.draft_followed(user)
   end
+
+  # The draft drawn now is in another session than before (the one before
+  # went down and a client joined again, `Editing.SessionWatch`): the flow
+  # observes the new one, or it would stop following the draft.
+  defp observe_new_session(%{draft: %{session: session}} = state, before)
+       when is_pid(session) do
+    if match?(%{session: ^session}, before), do: state, else: tap(state, &observe(&1, session))
+  end
+
+  defp observe_new_session(state, _before), do: state
 
   @doc """
   Whether the flow draws the saved pipeline read only though it is the

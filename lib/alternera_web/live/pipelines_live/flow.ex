@@ -711,6 +711,21 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
     end
   end
 
+  # The draft's editing session went down (`Editing.SessionWatch`): the
+  # flow joins it again or reads it again (`FlowEditing.session_down/4`).
+  def handle_info({:editing_observed_down, key, {:session_down, pid, reason}}, socket) do
+    if key == FlowState.draft_key(socket.assigns.flow) do
+      user = socket.assigns.current_user
+
+      {:noreply,
+       socket
+       |> update(:flow, &FlowEditing.session_down(&1, pid, reason, user))
+       |> run_background()}
+    else
+      {:noreply, socket}
+    end
+  end
+
   # Who is in the draft, or what it changed: the canvas's chips and marks.
   def handle_info({:editing_observed_presence, key}, socket) do
     if key == FlowState.draft_key(socket.assigns.flow) do

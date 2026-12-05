@@ -70,6 +70,7 @@ defmodule AlterneraWeb.PipelinesLive.TestReview do
 
   require Logger
 
+  alias Alternera.Editing.SessionWatch
   alias Alternera.MaskingAccess
   alias Alternera.MaskToken
   alias Alternera.Pipelines.Pipeline
@@ -1011,6 +1012,8 @@ defmodule AlterneraWeb.PipelinesLive.TestReview do
     # (`Review.Sessions.open_and_join/4`).
     case ReviewSessions.open_and_join(tenant_id, socket.assigns.current_user, pid: self()) do
       {:ok, pid, client_id, snapshot} ->
+        SessionWatch.watch(pid, {:review, tenant_id})
+
         assign(socket,
           review_session: pid,
           review_client_id: client_id,
@@ -1136,6 +1139,25 @@ defmodule AlterneraWeb.PipelinesLive.TestReview do
   end
 
   defp handle_review_message(%{assigns: %{review_client_id: nil}} = socket, _message), do: socket
+
+  # The session went down (`Editing.SessionWatch`): joined again, and the
+  # item shown claimed again. One about a session already left is old news.
+  defp handle_review_message(
+         %{assigns: %{review_session: pid}} = socket,
+         {:session_down, pid, reason}
+       ) do
+    Logger.warning(
+      "[PipelinesLive.TestReview] Review session of tenant #{socket.assigns.tenant_id} " <>
+        "went down (#{inspect(reason)}), joining again"
+    )
+
+    socket
+    |> assign(review_session: nil, review_client_id: nil, review_clients: [], review_focus: nil)
+    |> attempt_review_join()
+    |> sync_review_focus()
+  end
+
+  defp handle_review_message(socket, {:session_down, _pid, _reason}), do: socket
 
   defp handle_review_message(socket, {:presence, clients}),
     do: assign(socket, :review_clients, clients)

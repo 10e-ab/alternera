@@ -909,6 +909,13 @@ defmodule Alternera.Mcp.ReviewTools do
          "denied: this API key may not review tests (it needs the tenant_admin, test_admin or " <>
            "log_viewer role)"}
 
+      {:error, :crash_loop} ->
+        ErrorLog.log("join review session", :crash_loop)
+
+        {:error,
+         "crash_loop: this review session crashed several times in the last minute and is not " <>
+           "started again for now. Try again in a minute"}
+
       {:error, reason} ->
         ErrorLog.log("open and join review session", reason)
         {:error, "Could not open or join the review session: #{inspect(reason)}"}
