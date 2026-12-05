@@ -184,6 +184,14 @@ Each environment's dialog has three **Git** fields:
 - **Make a release live as soon as it arrives on the branch**, which
   needs a branch.
 
+An environment on another installation runs no requests here: a
+proxy user's or reverse site's **Environment**, a trigger's **Runs in**
+and a replay's **Environment** do not offer it, and an environment
+cannot be moved there while a proxy user, reverse site or trigger still
+names it.
+Making a release live in it does not check its variables here; its own
+installation checks them when it makes the release live.
+
 The list's **Git** column shows the branch, with **remote** and **live
 on arrival** where they apply. A [tenant export](import-export.md)
 carries an environment's branch, but not where it runs or the arrival
@@ -295,8 +303,11 @@ and the confirmation says so.
 
 ### Compiled environments
 
-Where licensing covers compiled pipelines, every release made live in an
-environment that takes releases, or rolled back to there, is
+Where licensing covers compiled pipelines, an environment that takes
+releases on this installation can compile them: tick **Compile a release
+when it is made live** in its dialog (off by default; the list shows
+**compiled** beside **Releases**). Every release then made live in it,
+or rolled back to there, is
 [compiled](pipelines.md#compiling-a-version) in the background: its
 pipelines at the revisions the environment runs, with the API
 definitions, schemas and examples the release pinned. Until the compile
@@ -316,7 +327,11 @@ upgrade made unusable, which runs interpreted until then. These versions
 are not offered as Live's versions, and old ones are cleaned up with the
 others, never one an environment still runs; they count apart from
 Live's, so promotions do not push Live's own versions out. A trigger's run in an environment runs interpreted, as it does in
-Live. An environment that follows saves always runs interpreted.
+Live. An environment that follows saves always runs interpreted, and so
+does one without the box ticked. Ticking it compiles the release the
+environment runs now; unticking it makes its requests run interpreted at
+once. An environment on another installation does not offer it: its
+requests run there, and that installation compiles for itself.
 
 An environment's **Settings** are the fields of a pipeline's
 [Configuration step](pipelines.md#proxy-settings): retry policy,

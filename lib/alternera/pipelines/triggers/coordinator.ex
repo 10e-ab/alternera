@@ -220,18 +220,22 @@ defmodule Alternera.Pipelines.Triggers.Coordinator do
     end
   end
 
-  # The ids of the environments named by `triggers` that still exist: a
-  # deleted one's id may be left in a trigger until its destroy's cleanup
-  # ran. Read only when a trigger names one.
+  # The ids of the environments named by `triggers` that still exist and
+  # run here: a deleted one's id may be left in a trigger until its
+  # destroy's cleanup ran, and a remote one (`location` `remote`) runs its
+  # triggers on its own installation. Read only when a trigger names one.
   defp environment_ids(triggers) do
     case Enum.flat_map(triggers, &(&1.environment_ids || [])) do
       [] ->
         {:ok, MapSet.new()}
 
       ids ->
-        case Repo.query("SELECT id::text FROM environments WHERE id = ANY($1)", [
-               ids |> Enum.uniq() |> Enum.map(&Ecto.UUID.dump!/1)
-             ]) do
+        case Repo.query(
+               "SELECT id::text FROM environments WHERE id = ANY($1) AND location = 'local'",
+               [
+                 ids |> Enum.uniq() |> Enum.map(&Ecto.UUID.dump!/1)
+               ]
+             ) do
           {:ok, %{rows: rows}} -> {:ok, MapSet.new(rows, fn [id] -> id end)}
           {:error, error} -> {:error, error}
         end

@@ -24,8 +24,9 @@ defmodule Alternera.Pipelines.Triggers.Validate do
   - a required call input of the pipeline that `inputs` leaves out, and a
     constant input that does not convert to its parameter's type or that
     its schema refuses;
-  - `environment_ids` that are not the tenant's environments, and any
-    without the `environments` licence;
+  - `environment_ids` that are not the tenant's environments, one that
+    runs on another installation (`location` `remote`: its triggers run
+    there), and any without the `environments` licence;
   - for an enabled trigger, a sum of `max_parallel` over the tenant's
     enabled triggers, each counted once per environment it runs in
     (`Triggers.Unit`), past the tenant's `max_trigger_runs`.
@@ -473,15 +474,24 @@ defmodule Alternera.Pipelines.Triggers.Validate do
 
     Environment
     |> Ash.Query.filter(id in ^wanted)
-    |> Ash.Query.select([:id])
+    |> Ash.Query.select([:id, :name, :location])
     |> Ash.read(tenant: tenant_id, authorize?: false)
     |> case do
       {:ok, found} ->
-        case Enum.uniq(wanted) -- Enum.map(found, &to_string(&1.id)) do
-          [] ->
+        remote = for environment <- found, environment.location == :remote, do: environment.name
+
+        case {Enum.uniq(wanted) -- Enum.map(found, &to_string(&1.id)), remote} do
+          {[], []} ->
             :ok
 
-          missing ->
+          {[], remote} ->
+            {:error,
+             field: :environment_ids,
+             message:
+               "#{Enum.join(remote, ", ")} runs on another installation: " <>
+                 "its triggers run there, not here"}
+
+          {missing, _remote} ->
             {:error,
              field: :environment_ids,
              message: "not an environment of the tenant: #{Enum.join(missing, ", ")}"}

@@ -844,14 +844,16 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   selection over what the environment serves now. Refused with `{:error,
   :not_releases}` for an environment that follows saves, and with
   `{:error, {:missing_variables, items}}` while a variable its pipelines
-  reference is missing (`Releases.variable_check/1`). `{:ok, activation}`.
+  reference is missing (`Releases.variable_check/1`), unless the
+  environment is remote: its variables are on its own installation, which
+  checks them when it makes the release live. `{:ok, activation}`.
   """
   @spec activate(String.t(), String.t(), String.t(), term()) ::
           {:ok, PipelineReleaseActivation.t()} | {:error, term()}
   def activate(tenant_id, release_id, environment_id, actor) do
-    with :ok <- takes_releases(tenant_id, environment_id),
+    with {:ok, location} <- takes_releases(tenant_id, environment_id),
          {:ok, release} <- Releases.get(tenant_id, release_id, actor),
-         :ok <- variables_ready(release) do
+         :ok <- variables_ready(release, location) do
       record(tenant_id, environment_id, actor, release, fn base ->
         with {:ok, items} <- over(base, release.selection || %{}, tenant_id),
              {:ok, versions} <- recorded_versions(release),
@@ -873,7 +875,7 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   @spec roll_back(String.t(), String.t(), String.t(), term()) ::
           {:ok, PipelineReleaseActivation.t()} | {:error, term()}
   def roll_back(tenant_id, release_id, environment_id, actor) do
-    with :ok <- takes_releases(tenant_id, environment_id),
+    with {:ok, _location} <- takes_releases(tenant_id, environment_id),
          {:ok, release} <- Releases.get(tenant_id, release_id, actor) do
       record(tenant_id, environment_id, actor, release, fn _base ->
         case earlier(tenant_id, release_id, environment_id) do
@@ -917,14 +919,18 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   end
 
   defp takes_releases(tenant_id, environment_id) do
-    case SQL.query(Repo, "SELECT source FROM environments WHERE id = $1 AND tenant_id = $2", [
-           Ecto.UUID.dump!(environment_id),
-           Ecto.UUID.dump!(tenant_id)
-         ]) do
-      {:ok, %{rows: [["releases"]]}} ->
-        :ok
+    case SQL.query(
+           Repo,
+           "SELECT source, location FROM environments WHERE id = $1 AND tenant_id = $2",
+           [Ecto.UUID.dump!(environment_id), Ecto.UUID.dump!(tenant_id)]
+         ) do
+      {:ok, %{rows: [["releases", "remote"]]}} ->
+        {:ok, :remote}
 
-      {:ok, %{rows: [[_saves]]}} ->
+      {:ok, %{rows: [["releases", _local]]}} ->
+        {:ok, :local}
+
+      {:ok, %{rows: [[_saves, _location]]}} ->
         {:error, :not_releases}
 
       {:ok, %{rows: []}} ->
@@ -936,7 +942,9 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
     end
   end
 
-  defp variables_ready(release) do
+  defp variables_ready(_release, :remote), do: :ok
+
+  defp variables_ready(release, :local) do
     with {:ok, items, _unseen} <- Releases.variable_check(release) do
       case VariableManifest.missing(items) do
         [] ->

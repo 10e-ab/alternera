@@ -1915,7 +1915,10 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
         >
           <option value="" selected={@state.form["environment_id"] in [nil, ""]}>None</option>
           <option
-            :for={{id, name} <- EnvironmentTag.select_options(@state.environments)}
+            :for={
+              {id, name} <-
+                EnvironmentTag.select_options(@state.environments, @state.form["environment_id"])
+            }
             value={id}
             selected={@state.form["environment_id"] == id}
           >

@@ -405,6 +405,57 @@ defmodule AlterneraWeb.TenantShowLiveEnvironmentsTest do
   defp environments(tenant),
     do: Environment.by_tenant!(tenant.id, tenant: tenant.id, authorize?: false)
 
+  describe "compile" do
+    test "an environment that runs releases here can compile them", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      {:ok, env} = create_environment(tenant, %{name: "QA"})
+      {:ok, view, _html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}#{@page}")
+      refute has_element?(view, "#environment-source-#{env.id}", "compiled")
+
+      view |> element("#edit-environment-#{env.id}") |> render_click()
+      assert has_element?(view, "#environment_form_compile_releases")
+
+      view
+      |> form("#environment-form", %{"environment_form" => %{"compile_releases" => "true"}})
+      |> render_submit()
+
+      assert has_element?(view, "#environment-source-#{env.id}", "compiled")
+
+      assert {:ok, %{compile_releases: true}} =
+               Ash.get(Environment, env.id, authorize?: false, tenant: tenant.id)
+    end
+
+    test "the box is not offered where it does not apply, and is off there", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      {:ok, env} = create_environment(tenant, %{name: "Prod", compile_releases: true})
+      {:ok, view, _html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}#{@page}")
+      view |> element("#edit-environment-#{env.id}") |> render_click()
+
+      view
+      |> form("#environment-form", %{
+        "environment_form" => %{"location" => "remote", "git_branch" => "release/prod"}
+      })
+      |> render_change()
+
+      refute has_element?(view, "#environment_form_compile_releases")
+
+      view
+      |> form("#environment-form", %{
+        "environment_form" => %{"location" => "remote", "git_branch" => "release/prod"}
+      })
+      |> render_submit()
+
+      assert {:ok, %{location: :remote, compile_releases: false}} =
+               Ash.get(Environment, env.id, authorize?: false, tenant: tenant.id)
+    end
+  end
+
   describe "git" do
     test "an environment's branch, place and arrival are saved and shown", %{
       conn: conn,

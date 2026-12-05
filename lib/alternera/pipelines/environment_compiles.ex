@@ -6,7 +6,13 @@ defmodule Alternera.Pipelines.EnvironmentCompiles do
 
   Every activation (`EnvironmentReleases.activate/4`, `roll_back/4`)
   starts one in the background (`after_activation/2`) while the tenant
-  holds both the `environments` and `compiled_pipelines` licences. The
+  holds both the `environments` and `compiled_pipelines` licences, for an
+  environment that runs here and has `compile_releases` on (off by
+  default: it runs interpreted). Turning the setting on compiles what the
+  environment runs now; turning it off (`setting_changed/3`) clears the
+  compile from its activations and the tenant's lists, so its traffic runs
+  interpreted at once, and a compile that finishes after that records
+  nothing. The
   compile reads the environment's newest activation, marks it
   `:compiling`, and builds its set the way its interpreted set is read
   (`Engine`): each pipeline at the revision the activation names, the
@@ -99,11 +105,13 @@ defmodule Alternera.Pipelines.EnvironmentCompiles do
   @doc """
   Compiles what environment `environment_id` serves now and records it on
   its newest activation (see the moduledoc). `{:ok, version}`, `:none`
-  before any activation, `:superseded` when a newer activation came while
-  it ran, or `{:error, reason}` (logged, recorded, noticed).
+  before any activation, `:off` when the environment does not compile its
+  releases, `:superseded` when a newer activation came while it ran (or
+  the setting was turned off), or `{:error, reason}` (logged, recorded,
+  noticed).
   """
   @spec compile(String.t(), String.t()) ::
-          {:ok, pos_integer()} | :none | :superseded | {:error, term()}
+          {:ok, pos_integer()} | :none | :off | :superseded | {:error, term()}
   def compile(tenant_id, environment_id) do
     :global.trans(lock(tenant_id, environment_id), fn ->
       compile_newest(tenant_id, environment_id)
@@ -114,10 +122,81 @@ defmodule Alternera.Pipelines.EnvironmentCompiles do
     do: {{__MODULE__, tenant_id, environment_id}, self()}
 
   defp compile_newest(tenant_id, environment_id) do
+    case compiles?(environment_id) do
+      {:ok, true} -> compile_active(tenant_id, environment_id)
+      {:ok, false} -> :off
+      {:error, _logged} -> failed(tenant_id, environment_id, nil, :unread)
+    end
+  end
+
+  defp compile_active(tenant_id, environment_id) do
     case EnvironmentReleases.active(tenant_id, environment_id) do
       {:ok, nil} -> :none
       {:ok, active} -> compile_active(tenant_id, environment_id, active)
       :error -> failed(tenant_id, environment_id, nil, :unread)
+    end
+  end
+
+  # The environment runs here and compiles its releases.
+  defp compiles?(environment_id) do
+    case SQL.query(
+           Repo,
+           "SELECT compile_releases AND location = 'local' FROM environments WHERE id = $1",
+           [Ecto.UUID.dump!(environment_id)]
+         ) do
+      {:ok, %{rows: [[compiles?]]}} ->
+        {:ok, compiles?}
+
+      {:ok, %{rows: []}} ->
+        {:ok, false}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read whether environment #{environment_id} compiles: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
+  @doc """
+  Follows a change of environment `environment_id`'s `compile_releases`:
+  turned on, what it runs now is compiled in the background
+  (`after_activation/2`); turned off, the compile is cleared from its
+  activations and the tenant's lists, so it runs interpreted at once.
+  Always `:ok`.
+  """
+  @spec setting_changed(String.t(), String.t(), boolean()) :: :ok
+  def setting_changed(tenant_id, environment_id, true),
+    do: after_activation(tenant_id, environment_id)
+
+  def setting_changed(tenant_id, environment_id, false) do
+    case SQL.query(
+           Repo,
+           "UPDATE pipeline_release_activations SET compile_state = NULL, " <>
+             "compiled_version = NULL, compile_error = NULL " <>
+             "WHERE environment_id = $1 AND compile_state IS NOT NULL",
+           [Ecto.UUID.dump!(environment_id)]
+         ) do
+      {:ok, %{num_rows: 0}} ->
+        :ok
+
+      {:ok, _cleared} ->
+        Logger.info(
+          "Environment #{environment_id} of tenant #{tenant_id} runs interpreted: it no " <>
+            "longer compiles its releases"
+        )
+
+        SystemNotifications.resolve(notice_reference(environment_id), tenant_id: tenant_id)
+        ClearCacheAfterChange.announce(tenant_id)
+        :ok
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to clear the compile of environment #{environment_id}: #{inspect(error)}"
+        )
+
+        :ok
     end
   end
 
@@ -200,6 +279,8 @@ defmodule Alternera.Pipelines.EnvironmentCompiles do
              WHERE ($1::uuid IS NULL OR tenant_id = $1)
                AND ($2::uuid IS NULL OR environment_id = $2)
              ORDER BY environment_id, activated_at DESC) a
+           JOIN environments e ON e.id = a.environment_id
+             AND e.compile_releases AND e.location = 'local'
            LEFT JOIN compiled_pipeline_modules m
              ON m.tenant_id = a.tenant_id AND m.version = a.compiled_version
            WHERE a.compile_state IS DISTINCT FROM 'compiled' OR m.id IS NULL
@@ -376,6 +457,8 @@ defmodule Alternera.Pipelines.EnvironmentCompiles do
            WHERE id = $1 AND id = (
              SELECT id FROM pipeline_release_activations WHERE environment_id = $5
              ORDER BY activated_at DESC LIMIT 1)
+             AND EXISTS (SELECT 1 FROM environments WHERE id = $5
+               AND compile_releases AND location = 'local')
            """,
            [
              Ecto.UUID.dump!(activation_id),

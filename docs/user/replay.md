@@ -64,7 +64,8 @@ saved revision, so save an open draft first or use Preview.
 Where licensing covers
 [environments](variables-and-auth-profiles.md#environments),
 **Environment** beside **Record this replay** picks the environment the
-request runs in through the proxy: **None**, or one of the tenant's. It
+request runs in through the proxy: **None**, or one of the tenant's
+that runs on this installation. It
 starts on the one the exchange ran in, and the pipeline warning says
 what that environment runs (the saved revision for one that follows
 saves). A token the request fetches for an auth profile is that

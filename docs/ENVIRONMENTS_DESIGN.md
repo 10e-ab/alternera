@@ -8,7 +8,7 @@ Design note, 2026-11-29. Status: agreed in discussion; steps 1 and 2 built
 built (41d950704, d1fe42729), 4d (stores, caches and gates per
 environment) built (24dafff03, 87a22ea5c), 4e (triggers per environment)
 built (4fc872e30), 4f (compiled sets per environment)
-built (7f3496060), 5a (the release directory) built (e3e42f906), 5b (the git settings and connection) built (81b9549d1), 5c (writing on promote) built (ad82702c2), 5d (reading and import as ready) built (0109d8442), 5e A+B (drift and writing back) built (fd612e53b), 5e C (the remote column from its branch, sending to it, importing a hotfix from it) built. Read against `main` at 481577e2b.
+built (7f3496060), 5a (the release directory) built (e3e42f906), 5b (the git settings and connection) built (81b9549d1), 5c (writing on promote) built (ad82702c2), 5d (reading and import as ready) built (0109d8442), 5e A+B (drift and writing back) built (fd612e53b), 5e C (the remote column from its branch, sending to it, importing a hotfix from it) built (f33ad2784), 6 (compiling chosen per environment; remote environments run nothing here) built. Read against `main` at 481577e2b.
 
 ## The problem
 
@@ -372,17 +372,27 @@ Each step is usable on its own.
      A+B: a pipeline saved past what the environment's branch last held
      shows "edited here"; an import that saves over such edits names
      them; a release made live in Prod that did not come from its branch
-     is written back to it, never over a commit Prod has not read. C,
-     not started: the test machine reads remote environments' branches
-     without importing, their column shows what is on the branch,
-     Promote and Make live in… into a remote environment write to its
-     branch instead of activating here, and an Import action takes a
-     hotfix from the branch in as ready.
+     is written back to it, never over a commit Prod has not read. C:
+     the test machine reads remote environments' branches without
+     importing, their column shows what is on the branch, Promote and
+     Make live in… into a remote environment write to its branch (the
+     activation stays as the record), and an Import action takes a
+     hotfix from the branch in as ready; no write lands over a hotfix
+     not taken in, and taking it in sends the refused writes again.
    Decided: shell out to `git`; one connection per tenant; push to the
    branch, the gate being Prod's activation by hand; recorded values
    masked by default, frozen tests optionally left out; `promoted_by`
    a display name, never an email address; an import over Prod's edits
    lands as ready and names them.
+
+6. **Remote environments run nothing here; compiling is chosen.** An
+   environment's `compile_releases` (off by default, not for a remote
+   one) decides whether a release made live in it is compiled; turning
+   it off runs it interpreted at once. A remote environment cannot be a
+   proxy user's or reverse site's, a place a trigger runs in or a
+   replay's environment; an environment cannot turn remote while one of
+   them names it, and the migration cleared the references there were.
+   A remote environment is made live in without a variable check here.
 
 The internals guide and the user guide (`variables-and-auth-profiles.md`,
 `pipelines.md`, `reverse-proxy.md`) change with each step.

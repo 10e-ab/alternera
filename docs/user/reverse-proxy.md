@@ -107,7 +107,7 @@ with the same fields, under the labels the table uses.
 | **Upstream HTTP/2 connections** | HTTP/2 connections the proxy opens to an upstream that speaks HTTP/2, 1 to 50; empty (the default) means the tenant's **Connections per host**; see [connections to the upstream](#connections-to-the-upstream) |
 | **Client Certificate**  | **Off** (the default), **Optional** or **Required**: whether the TLS listener asks the site's clients for a certificate; see [client certificates](#client-certificates) |
 | **Client CA bundle (PEM)** | The CA certificates a client certificate must chain to; needed unless **Client Certificate** is **Off** |
-| **Environment**         | The [environment](variables-and-auth-profiles.md#environments) the site's requests run in, or **None** (the default); a signed-in proxy user's own environment wins over it. Shown only where licensing covers environments, as is the Sites list's **Environment** column |
+| **Environment**         | The [environment](variables-and-auth-profiles.md#environments) the site's requests run in, or **None** (the default); a signed-in proxy user's own environment wins over it. Environments on another installation are not offered. Shown only where licensing covers environments, as is the Sites list's **Environment** column |
 | **Enabled**             | The site's own switch, on by default                                 |
 
 Rewriting sets the `Host` sent upstream to the upstream host, with the

@@ -141,7 +141,9 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
 
       qa =
         Alternera.Testing.Environment
-        |> Ash.Changeset.for_create(:create, %{name: "QA", source: :releases},
+        |> Ash.Changeset.for_create(
+          :create,
+          %{name: "QA", source: :releases, compile_releases: true},
           tenant: ctx.tenant.id
         )
         |> Ash.create!(authorize?: false)
@@ -203,7 +205,9 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
 
       prod =
         Alternera.Testing.Environment
-        |> Ash.Changeset.for_create(:create, %{name: "Prod", source: :releases},
+        |> Ash.Changeset.for_create(
+          :create,
+          %{name: "Prod", source: :releases, compile_releases: true},
           tenant: ctx.tenant.id
         )
         |> Ash.create!(authorize?: false)

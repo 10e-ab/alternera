@@ -1375,7 +1375,9 @@ its Environment select chose (`ReplayModal`, `ReplayExecutor`): the
 single-use `InternalAuth` token carries `environment: %{id: id}`, the
 authenticator puts it on `auth_info` as `chosen_environment`, and
 `put/2` takes its id over the sign-in's, nil for None, and nil without
-the `environments` licence. The reverse door takes no internal token,
+the `environments` licence. The select offers only the environments that
+run here: a remote one is left out, and the modal ignores one posted
+past the select, as it does an id that is not the tenant's. The reverse door takes no internal token,
 so a replay there runs in the site's environment.
 
 The pipeline reads it from the request's `auth_info`
@@ -1404,7 +1406,14 @@ is logged, gives nil for that request and is not cached.
 a `belongs_to`: `Testing` sits in a boundary above `Accounts` and `Proxy`.
 The migration adds the foreign keys by hand (`ON DELETE SET NULL`), and
 `Accounts.Validations.EnvironmentInTenant` refuses another tenant's
-environment with a SQL lookup. The traffic columns are soft references
+environment with a SQL lookup, and a remote one (`location` `remote`,
+which runs its requests on another installation); the Environment selects
+leave remote environments out (`EnvironmentTag.select_options/2`), unless
+the record names one already, marked "(on another installation)".
+`Testing.Environment` refuses turning an environment remote while a
+reverse site, proxy user or trigger names it, and the migration that
+added `compile_releases` cleared every such reference to an environment
+that was remote already. The traffic columns are soft references
 with no index, like `reverse_site_id`: a deleted environment's id stays on
 the rows. The environment decides the request's variables and nothing
 else yet: every environment runs one revision.

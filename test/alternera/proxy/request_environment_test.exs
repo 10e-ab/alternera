@@ -192,6 +192,50 @@ defmodule Alternera.Proxy.RequestEnvironmentTest do
       assert {:error, %Ash.Error.Invalid{}} =
                update_as(site(ctx.tenant), ctx.admin, ctx.tenant, %{environment_id: theirs.id})
     end
+
+    test "a remote environment is refused: its requests are served elsewhere", ctx do
+      remote =
+        update!(ctx.prod, ctx.tenant, %{location: :remote, git_branch: "release/prod"})
+
+      user = TestHelpers.create_proxy_user(ctx.tenant)
+
+      assert {:error, %Ash.Error.Invalid{} = error} =
+               update_as(user, ctx.admin, ctx.tenant, %{environment_id: remote.id})
+
+      assert Exception.message(error) =~ "runs on another installation"
+
+      assert {:error, %Ash.Error.Invalid{}} =
+               update_as(site(ctx.tenant), ctx.admin, ctx.tenant, %{environment_id: remote.id})
+    end
+
+    test "an environment that sites or proxy users run in cannot turn remote", ctx do
+      site(ctx.tenant, %{environment_id: ctx.qa.id})
+      TestHelpers.create_proxy_user(ctx.tenant, %{environment_id: ctx.qa.id})
+      TestHelpers.create_proxy_user(ctx.tenant, %{environment_id: ctx.qa.id})
+
+      assert {:error, %Ash.Error.Invalid{} = error} =
+               ctx.qa
+               |> Ash.Changeset.for_update(
+                 :update,
+                 %{location: :remote, git_branch: "release/qa"},
+                 tenant: ctx.tenant.id
+               )
+               |> Ash.update(authorize?: false)
+
+      assert Exception.message(error) =~
+               "it is the environment of 1 reverse site and 2 proxy users here"
+    end
+
+    test "compiling is for an environment that runs releases", ctx do
+      assert {:error, %Ash.Error.Invalid{} = error} =
+               ctx.qa
+               |> Ash.Changeset.for_update(:update, %{source: :saves, compile_releases: true},
+                 tenant: ctx.tenant.id
+               )
+               |> Ash.update(authorize?: false)
+
+      assert Exception.message(error) =~ "runs what is saved"
+    end
   end
 
   test "the exchange's execution rows carry its environment" do

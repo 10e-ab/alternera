@@ -69,6 +69,10 @@ defmodule AlterneraWeb.TenantShow.EnvironmentsTab do
       |> assign(:tenant_id, tenant.id)
       |> assign(:current_user, current_user)
       |> assign(:licensed, Alternera.Licensing.feature_enabled?(:environments))
+      |> assign(
+        :compile_licensed,
+        Alternera.Licensing.feature_enabled?(:compiled_pipelines)
+      )
 
     socket = if tenant_changed?, do: load_environments(socket), else: socket
 
@@ -105,7 +109,8 @@ defmodule AlterneraWeb.TenantShow.EnvironmentsTab do
               "source" => to_string(env.source || :releases),
               "git_branch" => env.git_branch || "",
               "location" => to_string(env.location || :local),
-              "activate_on_arrival" => to_string(env.activate_on_arrival == true)
+              "activate_on_arrival" => to_string(env.activate_on_arrival == true),
+              "compile_releases" => to_string(env.compile_releases == true)
             })
             |> assign(:environment_settings, env.settings || %{})
             |> assign(:environment_form_error, nil)
@@ -328,7 +333,11 @@ defmodule AlterneraWeb.TenantShow.EnvironmentsTab do
       settings: socket.assigns.environment_settings,
       git_branch: params["git_branch"],
       location: params["location"] || "local",
-      activate_on_arrival: params["activate_on_arrival"] == "true"
+      activate_on_arrival: params["activate_on_arrival"] == "true",
+      # The box is shown only where it applies; hidden, it is off.
+      compile_releases:
+        params["compile_releases"] == "true" and params["location"] != "remote" and
+          params["source"] != "saves"
     }
   end
 
@@ -340,7 +349,8 @@ defmodule AlterneraWeb.TenantShow.EnvironmentsTab do
       "source" => "releases",
       "git_branch" => "",
       "location" => "local",
-      "activate_on_arrival" => "false"
+      "activate_on_arrival" => "false",
+      "compile_releases" => "false"
     }
 
   defp source_label(:saves), do: "What is saved"

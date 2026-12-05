@@ -201,22 +201,28 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
       # A host key the first read took is checked by the next ones.
       Enum.reduce(environments, connection, fn environment, connection ->
         :global.trans({{__MODULE__, tenant_id, environment.id}, self()}, fn ->
-          case current_read(environment.id) do
-            {:ok, read} ->
-              environment = Map.merge(environment, %{read: read, retry?: environment.id == retry})
-
-              if environment.remote?,
-                do: observe(tenant_id, environment, connection),
-                else: read_environment(tenant_id, environment, connection)
-
-            {:error, _logged} ->
-              connection
-          end
+          read_one(tenant_id, environment, connection, retry)
         end)
       end)
     end
 
     :ok
+  end
+
+  # Inside the environment's lock: its row read there, so a read that
+  # waited on another sees what that one did.
+  defp read_one(tenant_id, environment, connection, retry) do
+    case current_read(environment.id) do
+      {:ok, read} ->
+        environment = Map.merge(environment, %{read: read, retry?: environment.id == retry})
+
+        if environment.remote?,
+          do: observe(tenant_id, environment, connection),
+          else: read_environment(tenant_id, environment, connection)
+
+      {:error, _logged} ->
+        connection
+    end
   end
 
   defp environments(tenant_id, only \\ nil) do

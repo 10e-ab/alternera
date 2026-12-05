@@ -89,7 +89,15 @@
               id={"environment-source-#{env.id}"}
               class="whitespace-nowrap text-gray-500 dark:text-gray-300"
             >
-              {source_label(env.source)}
+              <span class="inline-flex items-center gap-2">
+                {source_label(env.source)}
+                <.alternera_badge
+                  :if={@compile_licensed and env.compile_releases and env.source == :releases}
+                  color="green"
+                >
+                  compiled
+                </.alternera_badge>
+              </span>
             </td>
             <td
               id={"environment-settings-summary-#{env.id}"}
@@ -212,6 +220,30 @@
           />
           <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
             Which pipelines its requests run. Until a release is made live in it, an environment that takes releases runs what requests in no environment run.
+          </p>
+        </div>
+
+        <%!-- Only for releases that run here: a remote environment's
+              traffic runs on its own installation. --%>
+        <div
+          :if={
+            @environment_form["source"] == "releases" and
+              @environment_form["location"] != "remote"
+          }
+          id="environment-compile"
+        >
+          <.input
+            id="environment_form_compile_releases"
+            type="checkbox"
+            name="environment_form[compile_releases]"
+            value={@environment_form["compile_releases"] == "true"}
+            label="Compile a release when it is made live"
+          />
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+            Its requests then run a compiled module, which is faster; without it they run interpreted, with the same results.
+            <span :if={!@compile_licensed}>
+              Licensing does not cover compiled pipelines here, so it runs interpreted either way.
+            </span>
           </p>
         </div>
 

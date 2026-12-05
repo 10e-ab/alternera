@@ -1745,7 +1745,7 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
         label="Environment"
         name={"#{@name}[environment_id]"}
         value={@form["environment_id"]}
-        options={EnvironmentTag.select_options(@environments)}
+        options={EnvironmentTag.select_options(@environments, @form["environment_id"])}
         prompt="None"
         help="The environment this user's requests run in, at the forward door and at every reverse site. It wins over a reverse site's environment. None: the site's, or no environment. Environments are made on the Environments page."
       />

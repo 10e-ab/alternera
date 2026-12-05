@@ -260,7 +260,7 @@ listed on the left for jumping to one:
 - **Environment**, where licensing covers environments: the
   [environment](variables-and-auth-profiles.md#environments) the user's
   requests run in, on both doors, or **None**. It wins over a reverse
-  site's.
+  site's. Environments on another installation are not offered.
 - **Overrides**, where there are compiled versions to pin or a pin to
   clear: the [version pins](#pinning-a-version-to-one-proxy-user).
 - **Usage**: requests in the last 24 hours, the last request (in UTC),

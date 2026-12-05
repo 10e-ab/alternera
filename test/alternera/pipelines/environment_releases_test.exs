@@ -181,6 +181,38 @@ defmodule Alternera.Pipelines.EnvironmentReleasesTest do
     assert back.api_versions == earlier.api_versions
   end
 
+  test "a remote environment takes a release whose variables are not set here", ctx do
+    create!(ctx.tenant, ctx.user, "Calls out", %{
+      before: [
+        %{
+          "id" => "set-header",
+          "plugin" => "rewrite",
+          "settings" => %{
+            "rewrites" => [%{"type" => "headers", "set" => %{"X-Region" => "{{REGION}}"}}]
+          }
+        }
+      ]
+    })
+
+    release = ready!(ctx)
+
+    assert {:error, {:missing_variables, [%{name: "REGION"}]}} =
+             EnvironmentReleases.activate(ctx.tenant.id, release.id, ctx.qa.id, ctx.user)
+
+    # Its variables are on its own installation, which checks them.
+    prod =
+      Environment
+      |> Ash.Changeset.for_create(
+        :create,
+        %{name: "Prod", source: :releases, location: :remote, git_branch: "release/prod"},
+        tenant: ctx.tenant.id
+      )
+      |> Ash.create!(authorize?: false)
+
+    assert {:ok, _activation} =
+             EnvironmentReleases.activate(ctx.tenant.id, release.id, prod.id, ctx.user)
+  end
+
   test "a release made live in an environment cannot be deleted", ctx do
     live = ready!(ctx)
     other = ready!(ctx)

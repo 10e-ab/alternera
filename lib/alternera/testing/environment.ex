@@ -16,6 +16,13 @@ defmodule Alternera.Testing.Environment do
   releases travel on, whether it runs here or on another installation, and
   whether a release arriving on the branch is made live at once.
 
+  `compile_releases` says whether a release made live in it is compiled
+  (`Pipelines.EnvironmentCompiles`, with the `compiled_pipelines`
+  licence); off, the default, it runs interpreted. Turning it on compiles
+  the release it runs now, turning it off goes back to interpreted at
+  once. A remote environment never has it: this installation runs none of
+  its traffic.
+
   `settings` replaces or adds to tenant settings for the requests that run
   in the environment: the Configuration step's keys, read by
   `Pipelines.SettingOverrides` on write
@@ -36,11 +43,13 @@ defmodule Alternera.Testing.Environment do
 
   require Logger
 
+  alias Alternera.Pipelines.EnvironmentCompiles
   alias Alternera.Pipelines.EnvironmentSettings
   alias Alternera.Pipelines.Git
   alias Alternera.Pipelines.Store
   alias Alternera.Pipelines.Triggers
   alias Alternera.Proxy.RequestEnvironment
+  alias Alternera.Repo
 
   postgres do
     table "environments"
@@ -71,6 +80,7 @@ defmodule Alternera.Testing.Environment do
       :git_branch,
       :location,
       :activate_on_arrival,
+      :compile_releases,
       :tenant_id,
       :inserted_at,
       :updated_at
@@ -126,11 +136,13 @@ defmodule Alternera.Testing.Environment do
         :settings,
         :git_branch,
         :location,
-        :activate_on_arrival
+        :activate_on_arrival,
+        :compile_releases
       ]
 
       change Alternera.Testing.Changes.NormalizeEnvironmentSettings
       validate &__MODULE__.validate_git/2
+      validate &__MODULE__.validate_place/2
 
       # Extract tenant_id from route params for API requests
       change Alternera.Pipelines.Changes.SetTenantFromRoute
@@ -167,11 +179,35 @@ defmodule Alternera.Testing.Environment do
         :settings,
         :git_branch,
         :location,
-        :activate_on_arrival
+        :activate_on_arrival,
+        :compile_releases
       ]
 
       change Alternera.Testing.Changes.NormalizeEnvironmentSettings
       validate &__MODULE__.validate_git/2
+      validate &__MODULE__.validate_place/2
+
+      # Turned on, the release it runs now is compiled; turned off, it goes
+      # back to interpreted at once.
+      change fn changeset, _context ->
+        if Ash.Changeset.changing_attribute?(changeset, :compile_releases) do
+          Ash.Changeset.after_transaction(changeset, fn
+            _changeset, {:ok, environment} = result ->
+              EnvironmentCompiles.setting_changed(
+                environment.tenant_id,
+                environment.id,
+                environment.compile_releases
+              )
+
+              result
+
+            _changeset, result ->
+              result
+          end)
+        else
+          changeset
+        end
+      end
 
       # This node's cached copy would otherwise keep applying the old
       # settings until its TTL ran out.
@@ -379,6 +415,19 @@ defmodule Alternera.Testing.Environment do
       """
     end
 
+    attribute :compile_releases, :boolean do
+      allow_nil? false
+      default false
+      public? true
+
+      description """
+      Whether a release made live in the environment is compiled (with the
+      compiled pipelines licence), so its traffic runs the compiled module;
+      otherwise it runs interpreted. Not for a remote environment, whose
+      traffic runs elsewhere.
+      """
+    end
+
     create_timestamp :inserted_at, public?: true
     update_timestamp :updated_at, public?: true
   end
@@ -435,6 +484,70 @@ defmodule Alternera.Testing.Environment do
         :ok
     end
   end
+
+  @doc false
+  # A remote environment runs no requests here: none may still name it
+  # when it turns remote, and it compiles nothing here.
+  def validate_place(changeset, _context) do
+    remote? = Ash.Changeset.get_attribute(changeset, :location) == :remote
+
+    users =
+      if remote? and Ash.Changeset.changing_attribute?(changeset, :location),
+        do: request_users(changeset),
+        else: []
+
+    cond do
+      users != [] ->
+        {:error,
+         field: :location,
+         message:
+           "must stay this installation: it is the environment of " <>
+             "#{listing(users)} here. Point them elsewhere first"}
+
+      remote? and Ash.Changeset.get_attribute(changeset, :compile_releases) == true ->
+        {:error,
+         field: :compile_releases,
+         message: "is for an environment that runs here: a remote one's traffic runs elsewhere"}
+
+      Ash.Changeset.get_attribute(changeset, :source) == :saves and
+          Ash.Changeset.get_attribute(changeset, :compile_releases) == true ->
+        {:error,
+         field: :compile_releases,
+         message: "is for an environment that runs releases: this one runs what is saved"}
+
+      true ->
+        :ok
+    end
+  end
+
+  # What runs requests in the environment here, for a refusal to name:
+  # "2 reverse sites", "1 proxy user", "1 trigger". A new environment has
+  # none.
+  defp request_users(%{data: %{id: id}}) when is_binary(id) do
+    case Repo.query(
+           "SELECT (SELECT count(*) FROM reverse_sites WHERE environment_id = $1), " <>
+             "(SELECT count(*) FROM proxy_users WHERE environment_id = $1), " <>
+             "(SELECT count(*) FROM pipeline_triggers WHERE $1 = ANY(environment_ids))",
+           [Ecto.UUID.dump!(id)]
+         ) do
+      {:ok, %{rows: [[sites, users, triggers]]}} ->
+        [count(sites, "reverse site"), count(users, "proxy user"), count(triggers, "trigger")]
+        |> Enum.reject(&is_nil/1)
+
+      {:error, error} ->
+        Logger.error("Failed to read what runs in environment #{id}: #{inspect(error)}")
+        ["requests (they could not be read)"]
+    end
+  end
+
+  defp request_users(_new), do: []
+
+  defp listing([one]), do: one
+  defp listing(items), do: Enum.join(Enum.drop(items, -1), ", ") <> " and " <> List.last(items)
+
+  defp count(0, _noun), do: nil
+  defp count(1, noun), do: "1 #{noun}"
+  defp count(n, noun), do: "#{n} #{noun}s"
 
   @doc false
   # A failure leaves entries no request can reach any more; it is logged.

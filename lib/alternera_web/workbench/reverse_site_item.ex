@@ -895,7 +895,7 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
         label="Environment"
         name="site_form[environment_id]"
         value={@state.form["environment_id"]}
-        options={EnvironmentTag.select_options(@state.environments)}
+        options={EnvironmentTag.select_options(@state.environments, @state.form["environment_id"])}
         prompt="None"
       />
     </.section>

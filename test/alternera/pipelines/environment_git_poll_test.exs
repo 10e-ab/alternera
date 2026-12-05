@@ -186,13 +186,18 @@ defmodule Alternera.Pipelines.EnvironmentGitPollTest do
 
   # Saves the reader's Orders: an edit made on the installation that runs
   # Prod.
+  # A priority other than its own, so the save always changes it and
+  # takes a new revision.
   defp edit!(ctx) do
-    Pipeline
-    |> Ash.read!(tenant: ctx.tenant.id, authorize?: false)
-    |> Enum.find(&(&1.name == "Orders"))
+    orders =
+      Pipeline
+      |> Ash.read!(tenant: ctx.tenant.id, authorize?: false)
+      |> Enum.find(&(&1.name == "Orders"))
+
+    orders
     |> Ash.Changeset.for_update(
       :update,
-      %{priority: rem(System.unique_integer([:positive]), 999) + 1},
+      %{priority: rem(orders.priority, 999) + 1},
       tenant: ctx.tenant.id,
       actor: ctx.user
     )

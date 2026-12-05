@@ -270,15 +270,17 @@ runners it has.
 A trigger runs in Live when `runs_in_live` is true (the default) and in
 each environment of `environment_ids` (`Testing.Environment` ids of its
 tenant, checked by `Triggers.Validate`, which refuses them without the
-`environments` licence). Each place is a unit, `{trigger_id,
+`environments` licence and refuses a remote one, whose triggers run on
+its own installation; the editor's Runs in leaves remote environments
+out, unless the trigger names one already). Each place is a unit, `{trigger_id,
 environment_id}` with nil for Live (`Triggers.Unit`), and each unit runs on
 its own: a runner, a lease and a `pipeline_trigger_states` row of its own,
 so a trigger listed in two places runs twice and fails, backs off and
 notifies apart in each. `Unit.environments/1` lists a trigger's places;
 without the licence that is Live alone, so a lapsed licence stops the
 named environments' runners at the next reconcile. The coordinator reads
-which of the listed environments still exist in the same pass and leaves
-out a deleted one. A runner's trigger carries its environment as Ash
+which of the listed environments still exist and run here (`location`
+`local`) in the same pass and leaves out a deleted or remote one. A runner's trigger carries its environment as Ash
 metadata (`Unit.put/2`, read back with `Unit.environment/1`), so the
 runner, `Triggers.Run` and `Triggers.Source` take the environment from
 the trigger they hold. `max_trigger_runs` counts each enabled trigger's

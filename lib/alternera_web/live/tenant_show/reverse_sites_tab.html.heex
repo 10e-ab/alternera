@@ -477,7 +477,7 @@
           label="Environment"
           name="site_form[environment_id]"
           value={@site_form["environment_id"]}
-          options={EnvironmentTag.select_options(@environments)}
+          options={EnvironmentTag.select_options(@environments, @site_form["environment_id"])}
           prompt="None"
           help="The environment this site's requests run in. A signed-in proxy user's own environment wins over it. Environments are made on the Environments page."
         />

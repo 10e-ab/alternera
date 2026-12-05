@@ -114,7 +114,8 @@ shown for every saved pipeline.
 A trigger runs in **Live**, the environment of requests that name none,
 and with the `environments` licence also in the
 [environments](variables-and-auth-profiles.md#environments) its editor's
-**Runs in** ticks. Each place runs it on its own: a trigger ticked for
+**Runs in** ticks; an environment on another installation is not
+offered, since its triggers run there. Each place runs it on its own: a trigger ticked for
 Live and QA runs twice as often as one ticked for Live alone, and each
 place has its own counts, last runs, failures in a row, notification and
 instance. A run in an environment calls the pipeline that environment

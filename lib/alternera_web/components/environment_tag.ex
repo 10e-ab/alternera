@@ -56,10 +56,37 @@ defmodule AlterneraWeb.Components.EnvironmentTag do
   end
 
   @doc """
-  An `alternera_select`'s options, `{id, name}`, in the tenant's order.
+  An `alternera_select`'s options, `{id, name}`, in the tenant's order:
+  the environments that run here. A remote one runs its requests on its
+  own installation, so it is left out, unless `current` (the record's
+  environment now) names it, which shows marked so the form's refusal
+  (`Accounts.Validations.EnvironmentInTenant`) makes sense.
   """
-  @spec select_options([map()]) :: [{String.t(), String.t()}]
-  def select_options(environments), do: Enum.map(environments, &{&1.id, &1.name})
+  @spec select_options([map()], String.t() | nil) :: [{String.t(), String.t()}]
+  def select_options(environments, current \\ nil) do
+    for environment <- environments,
+        environment.location != :remote or environment.id == current do
+      if environment.location == :remote,
+        do: {environment.id, "#{environment.name} (on another installation)"},
+        else: {environment.id, environment.name}
+    end
+  end
+
+  @doc """
+  The environments a record that picks several (a trigger's places) may
+  offer, in the tenant's order: those that run here, and a remote one
+  only while `current` (the ids the record names now) holds it, so it
+  can be unticked.
+  """
+  @spec placeable([map()], [String.t()]) :: [map()]
+  def placeable(environments, current) do
+    current = MapSet.new(current, &to_string/1)
+
+    Enum.filter(
+      environments,
+      &(&1.location != :remote or MapSet.member?(current, to_string(&1.id)))
+    )
+  end
 
   @doc """
   An `alternera_filter_select`'s options, `{label, value}`: Any, None, then

@@ -10,8 +10,9 @@ defmodule Alternera.ExportImport.TenantResources do
 
     * an **environment** is `name`, `description`, `color`, `settings`
       (its setting overrides, `{}` for none), `git_branch` when it has one
-      (not `location` or `activate_on_arrival`, which describe one
-      machine: Prod is local on its own and remote on Dev's) and
+      (not `location`, `activate_on_arrival` or `compile_releases`, which
+      describe one machine: Prod is local on its own and remote on Dev's)
+      and
       `position`, its place in
       the exporting tenant's order. The import creates new
       environments in that order, after the ones the target has; an

@@ -7446,7 +7446,10 @@ through `identity.schemas`, which read `pinned_definitions` and
 
 `EnvironmentReleases.activate/4` refuses an environment that follows
 saves (`:not_releases`) and a release whose variables are missing
-(`Releases.variable_check/1`). Under the tenant's release lock
+(`Releases.variable_check/1`), the latter only for an environment whose
+`location` is `local`: a remote one's variables are on its own
+installation, which checks them when it activates the imported
+release. Under the tenant's release lock
 (`ApplyRelease.lock/1`) it reads what the environment serves (its
 newest activation's `items`, or the default environment's set:
 `released_revision` under release control, `revision` without), puts
@@ -7490,15 +7493,19 @@ with an activation carries `compile`, the activation's `compile_state`,
 ==== Compiled sets per environment
 
 `Pipelines.EnvironmentCompiles` compiles the set a named environment
-that takes releases serves. After the commit, `activate/4` and
-`roll_back/4` call `after_activation/2`, which starts `compile/2` under
-`Alternera.TaskSupervisor` while both the `environments` and the
-`compiled_pipelines` licences are on and the `:environment_compiles`
-application setting is not false (the test suite sets it false, so a
-compile never outlives its test). `compile/2` runs inside
-`:global.trans/2` on `{EnvironmentCompiles, tenant_id, environment_id}`,
-so one environment compiles one set at a time on every node. It reads the
-newest activation (`:none` without one), marks it `compiling`, reads its
+that takes releases serves, when the environment's `compile_releases`
+is on (off by default; `Testing.Environment` refuses it on a `remote`
+environment, whose traffic runs elsewhere). After the commit,
+`activate/4` and `roll_back/4` call `after_activation/2`, which starts
+`compile/2` under `Alternera.TaskSupervisor` while both the
+`environments` and the `compiled_pipelines` licences are on and the
+`:environment_compiles` application setting is not false (the test suite
+sets it false, so a compile never outlives its test). `compile/2` runs
+inside `:global.trans/2` on `{EnvironmentCompiles, tenant_id,
+environment_id}`, so one environment compiles one set at a time on every
+node. It answers `:off` when the environment's row does not have
+`compile_releases` and `location` `local`, reads the newest activation
+(`:none` without one), marks it `compiling`, reads its
 pipelines at their revisions (`EnvironmentReleases.pipelines/2`), and
 computes the share key (`key/2`): a SHA-256 of the activation's `items`,
 the release's `pinned_schemas`, `pinned_definitions` and
@@ -7523,8 +7530,9 @@ and the status's `status` describe the tenant's own compiles.
 
 The result is written with one `UPDATE` whose `WHERE` matches the
 activation only while it is the environment's newest (`activated_at`
-order), so a compile overtaken by a newer activation writes nothing and
-answers `:superseded`. `compiled` with the version resolves the notice
+order) and the environment still has `compile_releases` on and runs
+here, so a compile overtaken by a newer activation, or by the setting
+turned off, writes nothing and answers `:superseded`. `compiled` with the version resolves the notice
 `environment_compile_failed:<environment_id>` and calls
 `ClearCacheAfterChange.announce/1`, which clears every node's lists so
 the next request reads the version. A failure (an unread set, a compile
@@ -7535,8 +7543,22 @@ shows "Compiling…", "Compiled vN" (", shared with …" when another
 column's version is the same) or "Not compiled: runs interpreted" with
 the error as its title.
 
-`recover/1` compiles again, for one tenant, every environment whose
-newest activation is not `compiled` (never compiled, `compiling`, or
+`Testing.Environment`'s update calls `setting_changed/3` after its
+transaction when `compile_releases` changed. Turned on, it calls
+`after_activation/2`, compiling what the environment runs now. Turned
+off, it clears `compile_state`, `compiled_version` and `compile_error` on
+every activation of the environment, resolves the failure notice and
+announces the cache clear, so the next request runs interpreted; the
+version is left to the pruner. It takes no lock: a compile running then
+finds the setting off when it writes. The migration that added the
+column turned it on for every local environment with a compile recorded,
+and cleared the compiles of remote environments. It also took remote
+environments off reverse sites, proxy users and triggers, which may no
+longer name one (<<reverse-ingress>>).
+
+`recover/1` compiles again, for one tenant, every environment that has
+`compile_releases` on and runs here whose newest activation is not
+`compiled` (never compiled, `compiling`, or
 `failed`) or names a version whose `compiled_pipeline_modules` row is
 gone or whose metadata's `semantics_version` or `plugin_sdk_version`
 differs from the running code's (a module the engine would refuse, so

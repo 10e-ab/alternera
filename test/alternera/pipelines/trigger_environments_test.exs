@@ -63,6 +63,16 @@ defmodule Alternera.Pipelines.TriggerEnvironmentsTest do
     |> Ash.create!(authorize?: false)
   end
 
+  defp remote!(ctx, name) do
+    Environment
+    |> Ash.Changeset.for_create(
+      :create,
+      %{name: name, source: :releases, location: :remote, git_branch: "release/#{name}"},
+      tenant: ctx.tenant.id
+    )
+    |> Ash.create!(authorize?: false)
+  end
+
   defp callee(ctx) do
     insert_pipeline(%{
       tenant_id: ctx.tenant.id,
@@ -199,6 +209,32 @@ defmodule Alternera.Pipelines.TriggerEnvironmentsTest do
         ExUnit.CaptureLog.with_log(fn -> trigger(ctx, %{environment_ids: [theirs.id]}) end)
 
       assert error_text(result) =~ "not an environment of the tenant"
+    end
+
+    test "refuses an environment on another installation: its triggers run there", ctx do
+      prod = remote!(ctx, "Prod")
+
+      {result, _log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          trigger(ctx, %{environment_ids: [ctx.dev.id, prod.id]})
+        end)
+
+      assert error_text(result) =~ "Prod runs on another installation"
+    end
+
+    test "keeps an environment it runs in from turning remote", ctx do
+      trigger!(ctx, %{environment_ids: [ctx.qa.id]})
+
+      assert {:error, error} =
+               ctx.qa
+               |> Ash.Changeset.for_update(
+                 :update,
+                 %{location: :remote, git_branch: "release/qa"},
+                 tenant: ctx.tenant.id
+               )
+               |> Ash.update(authorize?: false)
+
+      assert Exception.message(error) =~ "it is the environment of 1 trigger here"
     end
 
     test "counts a trigger's runs at once in every place it runs", ctx do

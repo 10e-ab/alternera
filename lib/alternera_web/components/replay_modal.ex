@@ -1418,8 +1418,11 @@ defmodule AlterneraWeb.Components.ReplayModal do
   defp replay_refusal_message(:unknown),
     do: TestWriteAccess.refusal_message(:unknown, "replay a request")
 
-  # The tenant's environments, for the Environment select; none without
-  # the licence, and then the select is not drawn.
+  # The tenant's environments that run here, for the Environment select;
+  # none without the licence, and then the select is not drawn. A remote
+  # one serves its requests on its own installation, so a send here
+  # cannot run in it: it is not offered, and `assign_environment/3`
+  # refuses it.
   defp load_environments(socket) do
     tenant_id = socket.assigns[:tenant_id]
 
@@ -1430,7 +1433,9 @@ defmodule AlterneraWeb.Components.ReplayModal do
                tenant: tenant_id
              ) do
           {:ok, environments} ->
-            Enum.map(environments, &Map.take(&1, [:id, :name, :source]))
+            for environment <- environments,
+                environment.location != :remote,
+                do: Map.take(environment, [:id, :name, :source])
 
           {:error, error} ->
             Logger.error(

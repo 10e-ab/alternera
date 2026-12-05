@@ -62,10 +62,20 @@ defmodule Alternera.Pipelines.EnvironmentCompilesTest do
     )
   end
 
-  defp environment!(ctx, name) do
+  defp environment!(ctx, name, compile? \\ true) do
     Environment
-    |> Ash.Changeset.for_create(:create, %{name: name, source: :releases}, tenant: ctx.tenant.id)
+    |> Ash.Changeset.for_create(
+      :create,
+      %{name: name, source: :releases, compile_releases: compile?},
+      tenant: ctx.tenant.id
+    )
     |> Ash.create!(authorize?: false)
+  end
+
+  defp setting!(ctx, environment, compile?) do
+    environment
+    |> Ash.Changeset.for_update(:update, %{compile_releases: compile?}, tenant: ctx.tenant.id)
+    |> Ash.update!(authorize?: false)
   end
 
   defp create!(ctx, name) do
@@ -342,6 +352,75 @@ defmodule Alternera.Pipelines.EnvironmentCompilesTest do
 
       {tracked, _applied} = run(ctx, ctx.qa)
       assert tracked.pipeline_evaluation_mode == :compiled
+    end
+
+    test "turning compile on compiles what the environment runs now", ctx do
+      stage = environment!(ctx, "Stage", false)
+      activate!(ctx, ready!(ctx), stage)
+      assert %{compile_state: nil} = newest(ctx, stage)
+
+      setting!(ctx, stage, true)
+
+      assert Enum.any?(1..100, fn _ ->
+               newest(ctx, stage).compile_state == :compiled or
+                 (Process.sleep(100) && false)
+             end)
+
+      :global.trans({{EnvironmentCompiles, ctx.tenant.id, stage.id}, self()}, fn -> :ok end)
+    end
+  end
+
+  describe "the environment's compile setting" do
+    test "off, the default, a release made live runs interpreted", ctx do
+      stage = environment!(ctx, "Stage", false)
+      refute stage.compile_releases
+      activate!(ctx, ready!(ctx), stage)
+
+      assert :off = EnvironmentCompiles.compile(ctx.tenant.id, stage.id)
+      assert {:ok, 0} = EnvironmentCompiles.recover(ctx.tenant.id)
+      assert %{compile_state: nil} = newest(ctx, stage)
+
+      {tracked, [_applied]} = run(ctx, stage)
+      assert tracked.pipeline_evaluation_mode != :compiled
+    end
+
+    test "turned off, the environment runs interpreted at once", ctx do
+      activate!(ctx, ready!(ctx), ctx.qa)
+      assert {:ok, _version} = EnvironmentCompiles.compile(ctx.tenant.id, ctx.qa.id)
+      {tracked, _applied} = run(ctx, ctx.qa)
+      assert tracked.pipeline_evaluation_mode == :compiled
+
+      qa = setting!(ctx, ctx.qa, false)
+      assert %{compile_state: nil, compiled_version: nil} = newest(ctx, qa)
+      {tracked, _applied} = run(ctx, qa)
+      assert tracked.pipeline_evaluation_mode != :compiled
+
+      # Nothing compiles it again, on its own or by hand.
+      assert {:ok, 0} = EnvironmentCompiles.recover(ctx.tenant.id)
+      assert :off = EnvironmentCompiles.compile(ctx.tenant.id, qa.id)
+
+      # Turned on again: compiled (in the background, by hand here).
+      setting!(ctx, qa, true)
+      assert {:ok, _version} = EnvironmentCompiles.compile(ctx.tenant.id, qa.id)
+    end
+
+    test "a remote environment cannot compile: its traffic runs elsewhere", ctx do
+      assert {:error, error} =
+               Environment
+               |> Ash.Changeset.for_create(
+                 :create,
+                 %{
+                   name: "Remote",
+                   source: :releases,
+                   location: :remote,
+                   git_branch: "release/remote",
+                   compile_releases: true
+                 },
+                 tenant: ctx.tenant.id
+               )
+               |> Ash.create(authorize?: false)
+
+      assert Exception.message(error) =~ "a remote one's traffic runs elsewhere"
     end
   end
 

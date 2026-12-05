@@ -173,6 +173,34 @@ defmodule AlterneraWeb.Components.ReplayModalEnvironmentTest do
     end
   end
 
+  test "an environment on another installation is not offered or taken", ctx do
+    licence(true)
+    qa = environment!(ctx, "QA", :releases)
+
+    prod =
+      Environment
+      |> Ash.Changeset.for_create(
+        :create,
+        %{name: "Prod", source: :releases, location: :remote, git_branch: "release/prod"},
+        tenant: ctx.tenant.id
+      )
+      |> Ash.create!(authorize?: false)
+
+    # Recorded there, the replay does not start in it.
+    view = open(ctx, @pipeline, prod.id)
+
+    assert has_element?(view, ~s|#replay-environment option[value="#{qa.id}"]|)
+    refute has_element?(view, ~s|#replay-environment option[value="#{prod.id}"]|)
+    assert has_element?(view, ~s|#replay-environment option[value=""][selected]|)
+
+    # Past the select's options, as a forged event would be.
+    view
+    |> element("#replay-modal-form")
+    |> render_change(%{"_target" => ["environment"], "environment" => prod.id})
+
+    assert has_element?(view, ~s|#replay-environment option[value=""][selected]|)
+  end
+
   test "through the reverse door the callout names the site's environment", ctx do
     licence(true)
     {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)

@@ -407,7 +407,11 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
       errors: %{},
       error: nil,
       close_warning: false,
-      environments: EnvironmentTag.load_if_licensed(tenant_id, current_user),
+      # A remote environment runs its triggers on its own installation.
+      environments:
+        tenant_id
+        |> EnvironmentTag.load_if_licensed(current_user)
+        |> EnvironmentTag.placeable(List.wrap(trigger && trigger.environment_ids)),
       sources: Source.available(),
       source_view: nil,
       for_pipeline: for_pipeline,
@@ -1454,6 +1458,12 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
                     class="alternera-check"
                   />
                   <span class="font-medium">{environment.name}</span>
+                  <span
+                    :if={environment.location == :remote}
+                    class="text-xs text-gray-500 dark:text-gray-300"
+                  >
+                    (on another installation)
+                  </span>
                 </label>
               </div>
               <p class="text-xs text-gray-500 dark:text-gray-300">
