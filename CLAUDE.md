@@ -365,6 +365,13 @@ together, point `ALTERNERA_SQS_PATH` at a checkout, run those tests, and
 publish the package to Hex before the proxy change that needs the new
 version.
 
+The Anypoint MQ plugin, `alternera_plugin_anypoint_mq`, left the same way
+for [10e-ab/alternera-anypoint-mq](https://github.com/10e-ab/alternera-anypoint-mq)
+(Apache 2.0) with its own tests, user guide page and internals chapter; the
+proxy takes it from Hex through `split_dep/3` in `mix.exs`, or from a
+checkout when `ALTERNERA_ANYPOINT_MQ_PATH` names one (absolute). Its
+behavioural tests with the proxy around stay in `test/` here.
+
 `packages/alternera_plugin_map` is built the same way, on the SDK and the
 editor alone. The contract's behavioural tests stay in `test/`, and `mix
 test.changed` does not map a change there to tests, so run them by hand; a
