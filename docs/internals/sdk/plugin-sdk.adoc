@@ -1349,7 +1349,11 @@ callback `Plugin.Host` declares.
 * `Provisional.Store` reads and writes a named store of the tenant
   (`get/3` with the entry's age, `put/5`, `update/5` with whether it
   created the key, `delete/4`, `entries/3`; `:dry_run?` answers what a
-  write would have done). `valid_name?/1` and `plain?/1` check a name and
+  write would have done). The store's tenant is the context's
+  `:store_tenant` (a pipeline test run's private store, or the stores of
+  the environment the request runs in), else its `:tenant_id`; a dry run
+  writes nothing unless `:store_private?` marks the test run's own store.
+  `valid_name?/1` and `plain?/1` check a name and
   a value as the host will. A secret store (`secret?/2`) is one whose
   values the recording never shows: a step that hands one on sets
   `secret_outputs: true` in its summary and marks each variable it wrote
