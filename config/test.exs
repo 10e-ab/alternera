@@ -207,13 +207,24 @@ config :ex_unit, max_cases: max_cases
 # `Holder.checkout` rather than anything that names the real cause.
 db_pool_size = max_cases + 4
 
+# A test shares its one sandbox connection with every process it starts, so a
+# checkout waits while another of them holds it. DBConnection's queue drops a
+# wait past `queue_target` (50 ms) once its interval (1 s) has seen one: on a
+# loaded machine a LiveView query held the connection 121 ms and the test's
+# own read was dropped ("connection not available and request was dropped
+# from queue"). Waiting is what a test wants; a stuck holder still fails at
+# the sandbox's ownership timeout.
+db_queue = [queue_target: 1_000, queue_interval: 10_000]
+
 config :alternera, Alternera.Repo,
   username: "postgres",
   password: "postgres",
   hostname: System.get_env("DATABASE_HOST") || System.get_env("DB_HOST") || "localhost",
   database: "alternera_test",
   pool: Ecto.Adapters.SQL.Sandbox,
-  pool_size: db_pool_size
+  pool_size: db_pool_size,
+  queue_target: db_queue[:queue_target],
+  queue_interval: db_queue[:queue_interval]
 
 # TrafficRepo for high-throughput traffic inserts (synchronous_commit=off).
 # Opt-in via `@moduletag :use_traffic_repo` (about 120 files, over 40 of them
@@ -226,7 +237,9 @@ config :alternera, Alternera.TrafficRepo,
   hostname: System.get_env("DATABASE_HOST") || System.get_env("DB_HOST") || "localhost",
   database: "alternera_test",
   pool: Ecto.Adapters.SQL.Sandbox,
-  pool_size: db_pool_size
+  pool_size: db_pool_size,
+  queue_target: db_queue[:queue_target],
+  queue_interval: db_queue[:queue_interval]
 
 # SearchRepo for search queries (separate pool, higher statement_timeout).
 # Opt-in via `@moduletag :use_search_repo`, and application code should never

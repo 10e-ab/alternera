@@ -119,9 +119,11 @@ output per partition. The files are dealt by recorded time, as for a
 `mix test.changed` selection below, and the run records every file's
 time and references again; `mix test --partitions`, which deals by a
 hash of the file name, left one partition 25 s behind the fastest. Each
-BEAM sizes its pools from its own scheduler count, so the partitions run
-with `+S 3` to keep all four inside the server's `max_connections`, which
-a dev server shares.
+BEAM sizes its pools from its own scheduler count; the partitions run with
+`+S 4` (`+S 3` on a machine with fewer than 16 cores, `SCHEDULERS` to set
+it), whose four pools of 30 stay inside the server's `max_connections`,
+which a dev server shares. On the 18-core development machine four BEAMs
+of four schedulers ran the suite in 114 s against 129 s with three.
 
 For one change, `mix test.changed` runs the test files that reference
 what changed instead of the suite: a Monitor tab edit runs the files
@@ -159,7 +161,7 @@ anything else is passed to `mix test`, which the task runs through the
 selection with 20 or more `async: false` files runs as `--parallel`
 partitions (default 4; `Mix.Tasks.Test.Changed.Partitions`), each a
 `mix` process with a database and reverse-proxy ports of its own and
-`+S 3` with the busy-wait flags added to any `ELIXIR_ERL_OPTIONS`, as
+`+S 4` (or 3) with the busy-wait flags added to any `ELIXIR_ERL_OPTIONS`, as
 `mix test.parallel` runs them, which records its files' references
 through `mix test.changed.worker` for the parent to merge. Files are dealt
 longest first to the partition with the least time so far, by how long

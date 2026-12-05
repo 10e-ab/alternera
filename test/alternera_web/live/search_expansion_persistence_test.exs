@@ -459,16 +459,32 @@ defmodule AlterneraWeb.SearchExpansionPersistenceTest do
   # count unlocks the sort headers — is not on screen when the event returns.
   # Polls the LiveView's own in-flight markers rather than sleeping a fixed
   # amount; `:sys.get_state` is ordered behind the messages already queued, so
-  # a false here means the results really have been applied.
+  # a false here means the results really have been applied. Settled is
+  # "not loading and no search task alive": under the load of a full run the
+  # page was seen settled with a `search_ref` left set and no task behind it,
+  # which a wait on the ref alone sat out to its ceiling.
   defp await_search_settled(view, tries \\ div(@settle_timeout_ms, @poll_ms)) do
     assigns = :sys.get_state(view.pid).socket.assigns
+    task = assigns[:search_task_pid]
 
     cond do
-      not assigns.search_loading and is_nil(assigns.search_ref) ->
+      not assigns.search_loading and
+          (is_nil(assigns.search_ref) or not (is_pid(task) and Process.alive?(task))) ->
         :ok
 
       tries == 0 ->
-        flunk("the search was still running after #{@settle_timeout_ms} ms")
+        task = assigns[:search_task_pid]
+
+        flunk(
+          "the search was still running after #{@settle_timeout_ms} ms: " <>
+            inspect(
+              search_loading: assigns.search_loading,
+              search_ref: assigns.search_ref,
+              search_task_alive: is_pid(task) and Process.alive?(task),
+              chunked_search_active: assigns[:chunked_search_active],
+              task_stack: is_pid(task) and Process.info(task, :current_stacktrace)
+            )
+        )
 
       true ->
         Process.sleep(@poll_ms)

@@ -433,6 +433,10 @@ defmodule AlterneraWeb.WorkbenchTestEditorTest do
     end
 
     test "a new test's draft stays across a switch", %{conn: conn} = ctx do
+      # A session stops `:editing_idle_ms` (100 ms in tests) after its last
+      # client leaves, and a new test's draft goes with it: on a busy machine
+      # the switch back came later than that.
+      Alternera.ScopedEnv.put_test_override(:editing_idle_ms, 60_000)
       view = mount_workbench(conn)
       open(view, "test:new?type=mock")
       [key] = tab_keys(view)

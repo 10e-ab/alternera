@@ -258,6 +258,9 @@ defmodule Alternera.Plugins.TransformTest do
     end
 
     test "Rewrite has no body phase; Transform runs on a head only when it names no body" do
+      # Loaded first: `function_exported?/3` is false for a module not loaded
+      # yet, which would pass these refutes whatever Rewrite defines.
+      Code.ensure_loaded!(Rewrite)
       refute function_exported?(Rewrite, :request_body, 3)
       refute function_exported?(Rewrite, :response_body, 3)
 

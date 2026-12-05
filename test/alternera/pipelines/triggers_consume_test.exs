@@ -1364,9 +1364,17 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
   # The polls written and those the runner holds for its next write. The
   # written ones are read first: a write between the two reads then
   # undercounts, never counts a poll twice.
+  # The polls written and the ones the runner still holds, read while it is
+  # suspended: its flush moves the held count into the row in between two
+  # plain reads, and the sum then jumped with no new poll.
   defp all_polls(trigger, pid) do
-    written = stored_polls(trigger.id)
-    written + :sys.get_state(pid).pending.polls
+    :ok = :sys.suspend(pid)
+
+    try do
+      stored_polls(trigger.id) + :sys.get_state(pid).pending.polls
+    after
+      :sys.resume(pid)
+    end
   end
 
   defp reference(trigger), do: "pipeline_trigger_failing:" <> trigger.id

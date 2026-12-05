@@ -13,14 +13,13 @@
 #
 # Each partition gets its own database (`config/runtime.exs` appends
 # MIX_TEST_PARTITION to every repo's name), its own reverse-proxy ports,
-# and `+S 3` with the scheduler busy-wait flags. Three schedulers keep the
-# four BEAMs' database pools inside Postgres' `max_connections` (200),
-# which a running dev server shares:
+# and `+S 4` (`+S 3` below 16 cores; SCHEDULERS sets it) with the scheduler
+# busy-wait flags. The database pools follow the schedulers and stay inside
+# Postgres' `max_connections`, which a running dev server shares:
 #
-#   4 partitions x (Repo max_cases+4 = 10, Traffic 10, Search 2, Oban 4) = 104
+#   4 partitions x (Repo max_cases+4 = 12, Traffic 12, Search 2, Oban 4) = 120
 #
-# Oversubscribing the schedulers costs nothing in wall time and makes tests
-# that wait on a timeout miss it.
+# Oversubscribing the cores makes tests that wait on a timeout miss it.
 set -euo pipefail
 
 PARTITIONS="${PARTITIONS:-4}"
@@ -35,6 +34,7 @@ Exits non-zero if any partition failed.
 
 Environment:
   PARTITIONS      number of partitions (default 4)
+  SCHEDULERS      BEAM schedulers per partition (default 4, 3 below 16 cores)
 
 Any further arguments are passed to each \`mix test\`, so a filter applies
 to every partition: $0 --only integration (a filtered run records no times).

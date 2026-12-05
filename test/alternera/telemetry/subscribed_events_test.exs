@@ -122,6 +122,9 @@ defmodule Alternera.Telemetry.SubscribedEventsTest do
   ]
 
   test "subscribed_events/0 is exported" do
+    # `function_exported?/3` is false for a module not loaded yet.
+    Code.ensure_loaded!(PerformanceMetrics)
+
     assert function_exported?(PerformanceMetrics, :subscribed_events, 0),
            "the contract guard needs a public subscribed_events/0 on PerformanceMetrics"
   end

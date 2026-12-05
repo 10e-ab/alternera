@@ -29,11 +29,15 @@ defmodule Mix.Tasks.Test.Changed.Partitions do
   `mix test`), records the references as an in-BEAM run does and writes
   them to a file this module reads back. There are never more partitions
   than files: `mix test` given no file runs the whole suite. Every BEAM
-  gets `+S 3` and the
-  scheduler busy-wait flags, added to any `ELIXIR_ERL_OPTIONS` already
-  set (four BEAMs of three schedulers stay inside Postgres'
-  `max_connections` beside a dev server), and reverse-proxy ports of its
-  own. Output goes to a file per partition;
+  gets `+S 4` (`+S 3` on a machine with fewer than 16 cores; `SCHEDULERS`
+  sets it) and the scheduler busy-wait flags, added to any
+  `ELIXIR_ERL_OPTIONS` already set, and reverse-proxy ports of its own.
+  Four BEAMs of four schedulers kept the 18-core development machine
+  about 13 cores busy where three kept it 12, and ran the suite in 114 s
+  where three took 129 s; five BEAMs of three took 145 s. Each BEAM's
+  database pools follow its schedulers (`config/test.exs`), so four of
+  four hold 4 x (Repo 12, Traffic 12, Search 2, Oban 4) = 120 connections,
+  well inside Postgres' `max_connections` beside a dev server. Output goes to a file per partition;
   a partition that passes prints its summary, one that fails prints all
   of its output.
   """
@@ -45,7 +49,9 @@ defmodule Mix.Tasks.Test.Changed.Partitions do
   @serial_threshold 20
   # An async file shares its partition's BEAM with up to five others.
   @async_share 6
-  @schedulers 3
+  # Per BEAM: four where four partitions of four fit the cores, else three.
+  @schedulers 4
+  @schedulers_small 3
   @http_port_base 18_080
   @tls_port_base 18_443
 
@@ -151,11 +157,23 @@ defmodule Mix.Tasks.Test.Changed.Partitions do
   # The caller's flags, then this module's, which win where they overlap
   # (the emulator takes the last of a repeated flag).
   defp erl_options do
-    own = "+S #{@schedulers} +sbwt none +sbwtdcpu none +sbwtdio none"
+    own = "+S #{schedulers()} +sbwt none +sbwtdcpu none +sbwtdio none"
 
     case System.get_env("ELIXIR_ERL_OPTIONS", "") |> String.trim() do
       "" -> own
       inherited -> inherited <> " " <> own
+    end
+  end
+
+  defp schedulers do
+    case Integer.parse(System.get_env("SCHEDULERS", "")) do
+      {n, ""} when n > 0 ->
+        n
+
+      _ ->
+        if 4 * @schedulers <= :erlang.system_info(:logical_processors_available),
+          do: @schedulers,
+          else: @schedulers_small
     end
   end
 
