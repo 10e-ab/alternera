@@ -10,6 +10,10 @@ on:
   pull_request_review:
     types: [submitted]
 
+# Read-only by default; each job widens only what it needs.
+permissions:
+  contents: read
+
 jobs:
   claude:
     # Only a Credo or Sobelow failure fails a run, and so mails: this job's

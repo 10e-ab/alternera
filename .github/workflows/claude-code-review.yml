@@ -12,6 +12,10 @@ concurrency:
   group: claude-review-pr-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
+# Read-only by default; each job widens only what it needs.
+permissions:
+  contents: read
+
 jobs:
   claude-review:
     # Only a Credo or Sobelow failure fails a run, and so mails: this job's
