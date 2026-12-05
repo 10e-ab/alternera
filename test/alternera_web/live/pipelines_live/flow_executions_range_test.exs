@@ -332,7 +332,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionsRangeTest do
   end
 
   describe "?pipeline_tab=" do
-    test "a load opens each tab, the first render included",
+    # The render before the socket connects builds no flow, only its
+    # loading line; the connected mount's first render has the tab.
+    test "a load opens each tab, the first connected render included",
          %{conn: conn, pipeline: pipeline} do
       for tab <- ~w(tests executions history) do
         path = ~p"/pipelines/#{pipeline}/flow?pipeline_tab=#{tab}"
@@ -342,10 +344,16 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionsRangeTest do
                |> get(path)
                |> html_response(200)
                |> LazyHTML.from_document()
+               |> LazyHTML.query("#pipeline-flow-loading")
+               |> Enum.count() == 1
+
+        {:ok, view, html} = live(conn, path)
+
+        assert html
+               |> LazyHTML.from_fragment()
                |> LazyHTML.query(selector)
                |> Enum.count() == 1
 
-        {:ok, view, _html} = live(conn, path)
         assert has_element?(view, selector)
         assert flow(view).details_tab == String.to_existing_atom(tab)
         refute_patched(view)

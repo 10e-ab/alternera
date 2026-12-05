@@ -399,6 +399,49 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
     end
   end
 
+  @doc """
+  The name `read_revision/5` would draw pipeline `id` at `revision` under,
+  without building its state: what the page's render before its socket
+  connects needs (`PipelinesLive.Flow`). The same reads decide it, without
+  the step outputs: `{:ok, name}`, `{:error, :not_found}` when
+  `read_revision/5` finds neither the pipeline nor its version, or the
+  read's error.
+  """
+  @spec revision_name(String.t(), pos_integer(), term(), String.t() | nil) ::
+          {:ok, String.t() | nil} | {:error, term()}
+  def revision_name(id, revision, user, tenant_id) do
+    case Ash.get(Pipeline, id, actor: user, tenant: tenant_id) do
+      {:ok, %{revision: ^revision} = pipeline} ->
+        {:ok, pipeline.name}
+
+      {:ok, pipeline} ->
+        name_at_revision(pipeline.tenant_id, id, revision, pipeline)
+
+      {:error, error} ->
+        cond do
+          not not_found?(error) ->
+            Logger.error("Pipeline flow: failed to read pipeline #{id}: #{inspect(error)}")
+            {:error, error}
+
+          is_binary(tenant_id) and EffectiveRole.at_least?(user, tenant_id, :log_viewer) ->
+            name_at_revision(tenant_id, id, revision, nil)
+
+          true ->
+            {:error, :not_found}
+        end
+    end
+  end
+
+  # As `at_revision/6` names it: the version's name, else the live
+  # pipeline's (nil when it was deleted: not found).
+  defp name_at_revision(tenant_id, id, revision, live) do
+    case Revisions.fetch(tenant_id, id, revision) do
+      {:ok, at_revision, _saved_at} -> {:ok, at_revision.name}
+      {:error, :not_found} when not is_nil(live) -> {:ok, live.name}
+      {:error, error} -> {:error, error}
+    end
+  end
+
   # The pipeline at `revision` drawn from its version; `live` is the
   # pipeline as it is now, nil when it was deleted.
   defp at_revision(id, revision, live, user, tenant_id, opts) do

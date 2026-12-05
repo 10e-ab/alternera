@@ -539,6 +539,24 @@ defmodule AlterneraWeb.PipelinesLive.FlowNewTest do
              live(log_in_user(conn, viewer), ~p"/pipelines/new/flow")
 
     assert flash["error"] =~ "may not create pipelines"
+
+    # Refused by the render before the socket connects too, which builds
+    # no flow and opens no draft.
+    refused = get(log_in_user(conn, viewer), ~p"/pipelines/new/flow")
+
+    assert redirected_to(refused) == "/pipelines"
+
+    assert Phoenix.Flash.get(refused.assigns.flash, :error) ==
+             "You may not create pipelines in this tenant."
+  end
+
+  test "before the socket connects: the heading and a loading line", %{conn: conn} do
+    document =
+      conn |> get(~p"/pipelines/new/flow") |> html_response(200) |> LazyHTML.from_document()
+
+    assert document |> LazyHTML.query("title") |> LazyHTML.text() =~ "Flow: New pipeline"
+    assert document |> LazyHTML.query("h1") |> LazyHTML.text() =~ "New pipeline"
+    assert document |> LazyHTML.query("#pipeline-flow-loading") |> Enum.count() == 1
   end
 
   describe "as a Workbench tab" do

@@ -841,6 +841,28 @@ defmodule AlterneraWeb.PipelinesLive.FlowTest do
       assert {:error, {:live_redirect, %{to: "/pipelines"}}} =
                live(conn, ~p"/pipelines/#{Ash.UUID.generate()}/flow")
     end
+
+    # The render before the socket connects builds no flow: it reads only
+    # whether the page may be shown and what it is called.
+    test "before the socket connects: the heading and a loading line", %{
+      conn: conn,
+      pipeline: pipeline
+    } do
+      html = conn |> get(~p"/pipelines/#{pipeline}/flow") |> html_response(200)
+      document = LazyHTML.from_document(html)
+
+      assert document |> LazyHTML.query("title") |> LazyHTML.text() =~ "Flow: #{pipeline.name}"
+      assert document |> LazyHTML.query("h1") |> LazyHTML.text() =~ pipeline.name
+      assert document |> LazyHTML.query("#pipeline-flow-loading") |> Enum.count() == 1
+      assert document |> LazyHTML.query("[id='pipeline-flow-node-before/0']") |> Enum.empty?()
+    end
+
+    test "an unknown pipeline is refused before the socket connects", %{conn: conn} do
+      conn = get(conn, ~p"/pipelines/#{Ash.UUID.generate()}/flow")
+
+      assert redirected_to(conn) == "/pipelines"
+      assert Phoenix.Flash.get(conn.assigns.flash, :error) == "Pipeline not found"
+    end
   end
 
   describe "at a revision" do
@@ -909,6 +931,23 @@ defmodule AlterneraWeb.PipelinesLive.FlowTest do
       assert has_element?(view, "#pipeline-flow-revision", "revision 1")
       refute has_element?(view, "#pipeline-flow-revision-current")
       refute has_element?(view, "#pipeline-flow-open-editor")
+    end
+
+    test "a deleted pipeline's revision no version holds is refused before the socket connects",
+         %{conn: conn, pipeline: pipeline, tenant: tenant} do
+      pipeline
+      |> Ash.Changeset.for_destroy(:destroy, %{}, authorize?: false, tenant: tenant.id)
+      |> Ash.destroy!(tenant: tenant.id)
+
+      path = "/pipelines/#{pipeline.id}/flow?tenant_id=#{tenant.id}&revision="
+      kept = conn |> get(path <> "1") |> html_response(200) |> LazyHTML.from_document()
+
+      assert kept |> LazyHTML.query("h1") |> LazyHTML.text() =~ pipeline.name
+
+      conn = get(conn, path <> "9")
+
+      assert redirected_to(conn) == "/pipelines"
+      assert Phoenix.Flash.get(conn.assigns.flash, :error) == "Pipeline not found"
     end
 
     test "a revision no version holds draws the pipeline as it is, and says so", %{
