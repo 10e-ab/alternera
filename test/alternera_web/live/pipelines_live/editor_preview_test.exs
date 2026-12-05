@@ -24,6 +24,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorPreviewTest do
   import Phoenix.LiveViewTest
   import ExUnit.CaptureLog
   import AlterneraWeb.EditorPreviewHelpers
+  import Alternera.TestHelpers, only: [assert_eventually: 2]
 
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Proxy.HttpExchange
@@ -129,19 +130,34 @@ defmodule AlterneraWeb.PipelinesLive.EditorPreviewTest do
       add_transformation(view, 0, "request", "path")
       type_into(view, "pipeline-step-before-0-request-0-new_path", "/orders/8")
 
-      assert has_element?(
-               view,
-               "#pipeline-preview-request-url[data-changed='true']",
-               "https://preview.example.test/orders/8"
-             )
+      # The preview runs in the background (`start_async`): wait for it.
+      assert_eventually(
+        fn ->
+          render_async(view, 10_000)
+
+          assert has_element?(
+                   view,
+                   "#pipeline-preview-request-url[data-changed='true']",
+                   "https://preview.example.test/orders/8"
+                 )
+        end,
+        timeout: 10_000
+      )
 
       type_into(view, "pipeline-step-before-0-request-0-new_path", "/orders/9")
 
-      assert has_element?(
-               view,
-               "#pipeline-preview-request-url[data-changed='true']",
-               "https://preview.example.test/orders/9"
-             )
+      assert_eventually(
+        fn ->
+          render_async(view, 10_000)
+
+          assert has_element?(
+                   view,
+                   "#pipeline-preview-request-url[data-changed='true']",
+                   "https://preview.example.test/orders/9"
+                 )
+        end,
+        timeout: 10_000
+      )
     end
 
     test "a URL Rewrite sends the preview to the target URL; Path Rewrite explains itself",

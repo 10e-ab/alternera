@@ -120,7 +120,13 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
   def mount(%{"id" => id} = params, _session, socket) do
     user = socket.assigns.current_user
 
-    opts = [exchange: exchange_param(params), seed: FlowState.seed_params(params)]
+    # The role checks of the flow's build answer from the memberships the
+    # mount read (`:mount_memberships`), not a read each.
+    opts = [
+      exchange: exchange_param(params),
+      seed: FlowState.seed_params(params),
+      memberships: socket.assigns[:mount_memberships]
+    ]
 
     case load(id, revision_param(params), opts, socket) do
       {:ok, flow} ->
@@ -484,8 +490,10 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
     end
   end
 
+  # With its saved step outputs, which a read does not select: the flow's
+  # Preview takes them (`FlowState.build/3`), in this one read.
   defp load_pipeline(id, user) do
-    case Pipeline.get_pipeline(id, actor: user) do
+    case Pipeline.get_pipeline(id, actor: user, load: [:step_outputs]) do
       {:ok, pipeline} ->
         {:ok, pipeline}
 

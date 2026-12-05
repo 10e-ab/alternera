@@ -531,7 +531,15 @@ defmodule Alternera.Pipelines.ApiActions do
   def recorded_calls(pipeline_id, exchange_id, actor, tenant_id) do
     pipeline_id
     |> recorded_entries(exchange_id, actor, tenant_id)
-    |> Enum.reduce(%{}, fn step, acc ->
+    |> recorded_calls_of()
+  end
+
+  @doc """
+  `recorded_calls/4` of the step entries `recorded_steps/4` already read.
+  """
+  @spec recorded_calls_of([map()]) :: map()
+  def recorded_calls_of(steps) do
+    Enum.reduce(steps, %{}, fn step, acc ->
       case {detail(step, :id), last_call_id(step)} do
         {id, call} when is_binary(id) and is_binary(call) -> Map.put(acc, id, call)
         _other -> acc
@@ -556,15 +564,36 @@ defmodule Alternera.Pipelines.ApiActions do
   @spec recorded_outputs(map(), String.t() | nil, term(), String.t()) :: map()
   def recorded_outputs(%{id: id} = pipeline, exchange_id, actor, tenant_id)
       when is_binary(id) and is_binary(exchange_id) do
+    recorded_outputs(pipeline, exchange_id, actor, tenant_id, nil)
+  end
+
+  def recorded_outputs(_pipeline, _exchange_id, _actor, _tenant_id), do: %{}
+
+  @doc """
+  `recorded_outputs/4` from the step entries `recorded_steps/4` already
+  read for `pipeline` on `exchange_id` (nil: read them here).
+  """
+  @spec recorded_outputs(map(), String.t() | nil, term(), String.t(), [map()] | nil) :: map()
+  def recorded_outputs(%{id: id} = pipeline, exchange_id, actor, tenant_id, steps)
+      when is_binary(id) and is_binary(exchange_id) do
     {outputs, _callees} =
-      id
-      |> recorded_entries(exchange_id, actor, tenant_id)
+      (steps || recorded_entries(id, exchange_id, actor, tenant_id))
       |> collect_recorded(pipeline, {%{}, %{}}, {exchange_id, actor, tenant_id}, 0)
 
     outputs
   end
 
-  def recorded_outputs(_pipeline, _exchange_id, _actor, _tenant_id), do: %{}
+  def recorded_outputs(_pipeline, _exchange_id, _actor, _tenant_id, _steps), do: %{}
+
+  @doc """
+  The step entries recorded for `pipeline_id` on `exchange_id` that
+  `recorded_outputs/4` and `recorded_calls/4` both start from (see
+  `recorded_entries/4`), read once for a caller that needs both
+  (`recorded_outputs/5`, `recorded_calls_of/1`).
+  """
+  @spec recorded_steps(String.t(), String.t(), term(), String.t()) :: [map()]
+  def recorded_steps(pipeline_id, exchange_id, actor, tenant_id),
+    do: recorded_entries(pipeline_id, exchange_id, actor, tenant_id)
 
   @doc """
   `recorded_outputs/4` of a stored pipeline, its saved outputs ignored, for

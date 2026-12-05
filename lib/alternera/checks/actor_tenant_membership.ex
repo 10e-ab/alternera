@@ -52,22 +52,27 @@ defmodule Alternera.Checks.ActorTenantMembership do
   # refused.
   def match?(actor, context, opts) do
     case ActorRoles.user_id(actor) do
-      {:ok, user_id} -> user_match?(user_id, context, opts)
+      {:ok, user_id} -> user_match?(user_id, ActorRoles.memberships(actor), context, opts)
       :error -> false
     end
   end
 
   # A generic action (`action :x, :map`) has no record and no changeset:
   # its tenant is the action input's.
-  defp user_match?(user_id, %{action_input: %Ash.ActionInput{tenant: tenant_id}}, opts) do
+  defp user_match?(
+         user_id,
+         memberships,
+         %{action_input: %Ash.ActionInput{tenant: tenant_id}},
+         opts
+       ) do
     roles = validate_roles(Keyword.get(opts, :roles))
 
     if is_nil(tenant_id) or is_nil(user_id),
       do: false,
-      else: ActorRoles.membership?(user_id, to_string(tenant_id), roles)
+      else: ActorRoles.membership?(user_id, to_string(tenant_id), roles, memberships)
   end
 
-  defp user_match?(user_id, context, opts) do
+  defp user_match?(user_id, memberships, context, opts) do
     case Map.get(context, :changeset) do
       nil ->
         # Surface misuse loudly: this check requires a changeset
@@ -85,7 +90,7 @@ defmodule Alternera.Checks.ActorTenantMembership do
         if is_nil(tenant_id) or is_nil(user_id) do
           false
         else
-          ActorRoles.membership?(user_id, tenant_id, roles)
+          ActorRoles.membership?(user_id, tenant_id, roles, memberships)
         end
     end
   end

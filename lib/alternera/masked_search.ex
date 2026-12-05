@@ -468,28 +468,48 @@ defmodule Alternera.MaskedSearch do
   @doc """
   The saved body patterns that cannot be kept out of search, as
   `{pattern, reason}` — outside the syntax `check_pattern_syntax/1` admits,
-  or rejected by Postgres. Authoritative (never cached): the Data Masking
-  settings card shows it. Empty for a list the validation would accept.
+  or rejected by Postgres. The Data Masking settings card shows it. Empty for
+  a list the validation would accept.
+
+  A problem is never cached: every list with one is checked afresh. A list
+  whose every pattern this node has already found usable (passes the syntax
+  check and Postgres accepted it) is answered without a round trip.
   """
   #
   # Postgres is asked about the whole list in one query first. A list it
   # accepts — the usual case, and the defaults' fourteen patterns — costs that
   # one round trip instead of one per pattern; only when it rejects the batch
   # is each pattern asked alone, to find which and say why.
+  #
+  # A pattern found usable is remembered in the same `:persistent_term` entry
+  # the gated search uses (`pattern_status/1`), and only then: whether Postgres
+  # accepts a fixed string does not change while the node runs, and a new key
+  # is added without the global GC a replaced one costs. So the defaults every
+  # new tenant is created with, and every render of the settings card of a
+  # tenant that kept them, are checked against Postgres once per node rather
+  # than once per call.
   @spec pattern_problems([String.t()]) :: [{String.t(), String.t()}]
   def pattern_problems(patterns) when is_list(patterns) do
     patterns = Enum.filter(patterns, &is_binary/1)
 
-    check_postgres =
-      if postgres_accepts_all?(patterns),
-        do: fn _pattern -> :ok end,
-        else: &check_postgres_regex/1
+    if Enum.all?(patterns, &known_usable?/1) do
+      []
+    else
+      check_postgres =
+        if postgres_accepts_all?(patterns),
+          do: fn _pattern -> :ok end,
+          else: &check_postgres_regex/1
 
-    for pattern <- patterns,
-        {:error, reason} <- [
-          with(:ok <- check_pattern_syntax(pattern), do: check_postgres.(pattern))
-        ],
-        do: {pattern, reason}
+      problems =
+        for pattern <- patterns,
+            {:error, reason} <- [
+              with(:ok <- check_pattern_syntax(pattern), do: check_postgres.(pattern))
+            ],
+            do: {pattern, reason}
+
+      if problems == [], do: Enum.each(patterns, &remember_usable/1)
+      problems
+    end
   end
 
   def pattern_problems(_patterns), do: []
@@ -526,6 +546,19 @@ defmodule Alternera.MaskedSearch do
   end
 
   defp classify_patterns(_patterns), do: {[], []}
+
+  defp known_usable?(pattern),
+    do: :persistent_term.get({__MODULE__, :usable, pattern}, :unknown) == :ok
+
+  # Only an unknown key is written: one already there is `:ok` (the syntax
+  # check does not change while the node runs, so it cannot be `{:applied,
+  # _}` for a pattern that passed it), and rewriting it would cost a global
+  # GC for nothing.
+  defp remember_usable(pattern) do
+    key = {__MODULE__, :usable, pattern}
+    if :persistent_term.get(key, :unknown) == :unknown, do: :persistent_term.put(key, :ok)
+    :ok
+  end
 
   defp pattern_status(pattern) when is_binary(pattern) do
     key = {__MODULE__, :usable, pattern}

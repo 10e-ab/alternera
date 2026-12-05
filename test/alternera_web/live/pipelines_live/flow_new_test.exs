@@ -800,7 +800,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowNewTest do
           {:ok, view, _html} =
             live(conn, FlowComponents.new_flow_path(%{"from_exchange" => exchange.id}))
 
-          render(view)
+          # The preview runs in the background: its reads are logged, if at
+          # all, by the time it ends (on a loaded machine, a while later).
+          render_async(view, 10_000)
           view
         end)
 

@@ -1300,7 +1300,10 @@ per node) that links to the Data Masking card, which lists the same
 patterns from `MaskedSearch.pattern_problems/1`. That function asks
 Postgres about the whole list in one query and asks per pattern only when
 the batch is rejected, so a clean list costs one round trip, not one per
-pattern. A Tenant `after_action`
+pattern. A pattern it finds usable is remembered for the node in the
+`:persistent_term` entry the gated search keeps per pattern, so a list
+made only of remembered patterns (the defaults a new tenant is created
+with, say) costs none; a problem is never remembered. A Tenant `after_action`
 resolves the notification when `mask_body_patterns` is saved, which the
 validation only allows once every pattern passes.
 `MaskedSearchSyntaxTest` is a property test that

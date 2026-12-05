@@ -860,23 +860,11 @@ defmodule Alternera.Mcp.PipelineGuide do
   def guide(topic) when is_binary(topic) do
     slug = topic |> String.trim() |> String.downcase()
 
-    cond do
-      slug == "plugins" ->
-        {:ok, plugin_index()}
+    case shipped_answer(slug, &topics/0) do
+      text when is_binary(text) ->
+        {:ok, text}
 
-      slug == "recipes" ->
-        {:ok, recipes()}
-
-      slug in ["large-bodies", "large_bodies"] ->
-        {:ok, large_bodies()}
-
-      found = Enum.find(topics(), &(elem(&1, 0) == slug)) ->
-        {:ok, elem(found, 2)}
-
-      plugin = shipped_plugin(slug) ->
-        {:ok, plugin_topic(plugin, slug)}
-
-      true ->
+      nil ->
         {:error,
          "There is no topic #{inspect(topic)}. Topics: " <>
            Enum.map_join(topics(), ", ", &elem(&1, 0)) <>
@@ -885,6 +873,44 @@ defmodule Alternera.Mcp.PipelineGuide do
            ", or migrate:<slug> for a migration guide (topic migrate lists them)" <>
            ". An installed plugin outside these has no notes here: call " <>
            "describe_pipelines with plugin set to its id."}
+    end
+  end
+
+  @doc """
+  `guide/1`'s text for each of `slugs` (lower case: a topic's slug,
+  `"plugins"`, `"large-bodies"`, a plugin's id), by slug, nil for a slug
+  that is none of them. The topics are cut from one `format/0`: a caller
+  that reads many (`Mcp.ContextReport` measures every one) asks this once
+  instead of `guide/1` per topic, which builds the whole format each time
+  to find the one.
+  """
+  @spec shipped_topics([String.t()]) :: %{String.t() => String.t() | nil}
+  def shipped_topics(slugs) do
+    topics = topics()
+    Map.new(slugs, &{&1, shipped_answer(&1, fn -> topics end)})
+  end
+
+  # `guide/1`'s answer for a slug, nil for none; `topics` gives `topics/0`,
+  # asked only when the slug is none of the fixed ones.
+  defp shipped_answer(slug, topics) do
+    cond do
+      slug == "plugins" ->
+        plugin_index()
+
+      slug == "recipes" ->
+        recipes()
+
+      slug in ["large-bodies", "large_bodies"] ->
+        large_bodies()
+
+      found = Enum.find(topics.(), &(elem(&1, 0) == slug)) ->
+        elem(found, 2)
+
+      plugin = shipped_plugin(slug) ->
+        plugin_topic(plugin, slug)
+
+      true ->
+        nil
     end
   end
 

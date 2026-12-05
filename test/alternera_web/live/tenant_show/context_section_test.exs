@@ -38,7 +38,7 @@ defmodule AlterneraWeb.TenantShow.ContextSectionTest do
   end
 
   # The page on its default tab, then patched to Context: the section is
-  # built (`ContextReport.build/3`, about 100 ms) and drawn once, in the
+  # built (`ContextReport.build/3`, about 15 ms) and drawn once, in the
   # connected view, where a mount at the Context URL builds it for the
   # disconnected render too. `open_by_url/2` is that mount, kept for one test.
   defp open(conn, tenant) do
@@ -112,6 +112,34 @@ defmodule AlterneraWeb.TenantShow.ContextSectionTest do
 
     assert has_element?(view, "#context-recipes-link[href*='tenants_tab=assistant_recipes']")
     refute has_element?(view, "#context-recipes-table")
+  end
+
+  # The report asks every tool's policies about one stand-in key, which
+  # carries the user's memberships from one read
+  # (`Checks.ActorRoles.memberships/1`); asked one by one, they read the
+  # membership row twice per tool.
+  test "the report reads the membership once", %{owner: owner, tenant: tenant} do
+    me = self()
+    id = "context-report-reads-#{System.unique_integer([:positive])}"
+
+    :telemetry.attach(
+      id,
+      [:alternera, :repo, :query],
+      fn _event, _measurements, %{source: source}, _ ->
+        if self() == me and source == "user_tenant_memberships", do: send(me, {id, :read})
+      end,
+      nil
+    )
+
+    try do
+      report = report(tenant, owner)
+      assert length(report.tools) > 20
+    after
+      :telemetry.detach(id)
+    end
+
+    assert_received {^id, :read}
+    refute_received {^id, :read}
   end
 
   test "Show opens a part's text and Hide closes it", %{conn: conn, tenant: tenant} do

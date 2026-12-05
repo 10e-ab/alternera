@@ -26,6 +26,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   alias Alternera.Editing.SessionWatch
   alias Alternera.Editing.StepRename
   alias Alternera.Partition.UUIDv7
+  alias Alternera.Pipelines.ApiActions
   alias Alternera.Pipelines.AsyncRunSteps
   alias Alternera.Pipelines.Callers
   alias Alternera.Pipelines.ExchangeExecutions
@@ -341,7 +342,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   """
   @spec read(String.t(), term(), String.t() | nil, keyword()) :: {:ok, t()} | {:error, term()}
   def read(id, user, tenant_id, opts \\ []) do
-    case Ash.get(Pipeline, id, actor: user, tenant: tenant_id) do
+    # With its saved step outputs, which `build/3` takes, in the same read.
+    case Ash.get(Pipeline, id, actor: user, tenant: tenant_id, load: [:step_outputs]) do
       {:ok, pipeline} ->
         {:ok, build(pipeline, user, opts)}
 
@@ -373,7 +375,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   @spec read_revision(String.t(), pos_integer(), term(), String.t() | nil, keyword()) ::
           {:ok, t()} | {:error, term()}
   def read_revision(id, revision, user, tenant_id, opts \\ []) do
-    case Ash.get(Pipeline, id, actor: user, tenant: tenant_id) do
+    case Ash.get(Pipeline, id, actor: user, tenant: tenant_id, load: [:step_outputs]) do
       {:ok, %{revision: ^revision} = pipeline} ->
         marker = %{number: revision, current: revision, saved_at: nil, missing?: false}
         revisions = exchange_revisions(Keyword.get(opts, :exchange), user, pipeline.tenant_id)
@@ -552,6 +554,11 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
 
     {calls, called} = calls_and_called(pipeline, flow, wrappers, others, user)
 
+    # The mount's memberships (`:mount_memberships`), when the page passes
+    # them: the role checks below answer from them instead of reading the
+    # membership row each. Only a mount passes them.
+    memberships = Keyword.get(opts, :memberships)
+
     state = %{
       pipeline: pipeline,
       tenant_id: tenant_id,
@@ -567,10 +574,11 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
       script_called: script_called(flow, wrappers, calls, pipeline.tenant_id, user),
       can_write?:
         not historical? and
-          PipelineWriteAccess.granted?(PipelineWriteAccess.check(user, tenant_id)),
+          PipelineWriteAccess.granted?(PipelineWriteAccess.check(user, tenant_id, memberships)),
       # The offers of a replay (`FlowExecutions.replay/3`, which reads it again).
       can_replay?:
-        not historical? and TestWriteAccess.granted?(TestWriteAccess.check(user, tenant_id)),
+        not historical? and
+          TestWriteAccess.granted?(TestWriteAccess.check(user, tenant_id, memberships)),
       show_wrappers?: false,
       hidden_wrappers: MapSet.new(),
       # The Preview's "Ignore cached entries" (`toggle_ignore_cache/1`).
@@ -642,7 +650,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
 
     state
     |> put_preview(new?, user, opts)
-    |> read_tests(user, new_or_historical?)
+    |> read_tests(user, new_or_historical?, memberships)
   end
 
   defp saved_of(_pipeline, true), do: nil
@@ -721,8 +729,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
 
   # The tests are read on opening, for **Tests** to say what fails; the
   # host then runs them on what is drawn, on any tab (`take_run/1`).
-  defp read_tests(state, _user, true), do: state
-  defp read_tests(state, user, false), do: FlowTests.ensure(state, user)
+  defp read_tests(state, _user, true, _memberships), do: state
+
+  defp read_tests(state, user, false, memberships),
+    do: FlowTests.ensure(state, user, memberships)
 
   # The preview's exchange, read now: Configuration previews the pipeline
   # on it live. A refresh hands over the one it has. A new pipeline has no
@@ -739,7 +749,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   defp put_preview(state, false = _new?, user, opts) do
     case Keyword.fetch(opts, :preview) do
       {:ok, preview} -> %{state | preview: preview}
-      :error -> load_preview(state, user)
+      :error -> load_preview(state, user, Keyword.get(opts, :memberships))
     end
   end
 
@@ -1687,7 +1697,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   # (`preview_choice`) while it is offered, else the first offered by
   # `@default_choice`; and
   # every execution recorded for it. The last match is read the first time.
-  defp load_preview(state, user) do
+  # `memberships`: the mount's (`build/3`), for the request's masking.
+  defp load_preview(state, user, memberships \\ nil) do
     state =
       if state.last_match == nil,
         do: %{
@@ -1702,7 +1713,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
       Enum.find(offered, &(&1.kind == state.preview_choice)) ||
         Enum.find_value(@default_choice, fn kind -> Enum.find(offered, &(&1.kind == kind)) end)
 
-    preview = if(chosen, do: read_exchange(chosen, state, user), else: :none)
+    preview = if(chosen, do: read_exchange(chosen, state, user, memberships), else: :none)
     %{state | preview: preview, preview_choice: chosen && chosen.kind}
   end
 
@@ -1723,31 +1734,48 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
 
   defp with_proxy_user(exchange, _user, _tenant_id), do: exchange
 
-  defp read_exchange(%{kind: kind, exchange_id: id, at: at}, state, user) do
+  defp read_exchange(%{kind: kind, exchange_id: id, at: at}, state, user, memberships) do
     tenant_id = state.tenant_id
 
-    read =
+    {read, read?} =
       case ExchangeExecutions.load(id, user, tenant_id) do
         {:ok, read} ->
-          read
+          {read, true}
 
         {:error, error} ->
           Logger.error(
             "Pipeline flow: the executions of exchange #{id} not read: #{inspect(error)}"
           )
 
-          %{exchange: :error, executions: []}
+          {%{exchange: :error, executions: []}, false}
       end
+
+    # The exchange as read, for the preview (`PreviewSetup.load/5`), which
+    # then does not read it again; it reads it when this read failed.
+    as_read = if read?, do: [exchange: read.exchange], else: []
 
     # Who made it, for the Request end (`FlowTimings`).
     read = %{read | exchange: with_proxy_user(read.exchange, user, tenant_id)}
 
+    # The step entries the exchange recorded for the pipeline, read once
+    # for the preview's recorded outputs and its runs' recorded calls,
+    # which both start from them. The linked exchange (`:source`) may be
+    # previewed on its copy, where neither reads them: it is left to them.
+    recorded_steps = recorded_steps(kind, state, id, user)
+
     # The linked exchange, once no longer stored, is previewed on the
     # pipeline's copy of it, as the editor previews it.
     setup =
-      PreviewSetup.load(id, preview_pipeline(state), user, tenant_id,
-        copy?: kind == :source and not new?(state),
-        executions: read.executions
+      PreviewSetup.load(
+        id,
+        preview_pipeline(state),
+        user,
+        tenant_id,
+        [
+          copy?: kind == :source and not new?(state),
+          executions: read.executions,
+          recorded_steps: recorded_steps
+        ] ++ as_read
       )
 
     # Executions no longer stored are the copy's, as the exchange is. An
@@ -1770,7 +1798,15 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
         setup: setup,
         # The preview's calls (`FlowRuns`): what runs, the outputs kept on
         # the pipeline and the calls the exchange recorded.
-        runs: FlowRuns.load(state.pipeline, id, not is_nil(setup.copy_at), user, tenant_id),
+        runs:
+          FlowRuns.load(
+            state.pipeline,
+            id,
+            not is_nil(setup.copy_at),
+            user,
+            tenant_id,
+            recorded_steps
+          ),
         dry: nil,
         # As recorded: the dry run of the recorded request made for the
         # step editors' template values alone, and whether one is running
@@ -1779,7 +1815,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
         hover_running?: false,
         # The recorded request and what the viewer may see of it, for the
         # Request end's form (`FlowRequest`).
-        request_base: FlowRequest.base(setup.exchange, tenant_id, user),
+        request_base: FlowRequest.base(setup.exchange, tenant_id, user, memberships),
         # What the Inputs and the sampling changed (`FlowInputs`), kept
         # while the exchange stays, the sampling kept from the one before,
         # and whether the result shown ran on the whole body.
@@ -1794,6 +1830,16 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
       state,
       user
     )
+  end
+
+  defp recorded_steps(:source, _state, _exchange_id, _user), do: nil
+
+  defp recorded_steps(_kind, state, exchange_id, user) do
+    if new?(state) do
+      nil
+    else
+      ApiActions.recorded_steps(to_string(state.pipeline.id), exchange_id, user, state.tenant_id)
+    end
   end
 
   # Executions' As recorded draws nothing of a dry run: the preview holds

@@ -74,13 +74,19 @@ defmodule AlterneraWeb.PipelinesLive.FlowTextSuggestTest do
       "request" => 3
     })
 
-    render_async(view)
+    # The model is called in the background: a loaded machine takes its time.
+    render_async(view, 10_000)
 
-    assert_push_event(view, "pipeline_text:suggestion", %{
-      id: "pipeline-text",
-      request: 3,
-      text: "  - id: tag\n    plugin: rewrite"
-    })
+    assert_push_event(
+      view,
+      "pipeline_text:suggestion",
+      %{
+        id: "pipeline-text",
+        request: 3,
+        text: "  - id: tag\n    plugin: rewrite"
+      },
+      10_000
+    )
   end
 
   test "one suggestion at a time: a request while one is on its way calls nothing", %{
@@ -100,14 +106,15 @@ defmodule AlterneraWeb.PipelinesLive.FlowTextSuggestTest do
       error: "A suggestion is still" <> _
     })
 
-    render_async(view)
-    assert_push_event(view, "pipeline_text:suggestion", %{request: 1, text: "first"})
+    # The first answer takes 300 ms, and longer on a loaded machine.
+    render_async(view, 10_000)
+    assert_push_event(view, "pipeline_text:suggestion", %{request: 1, text: "first"}, 10_000)
     assert length(FakeModelApi.requests(fake)) == 1
 
     # Once it is answered, the next one goes.
     render_hook(hook, "pipeline_text_suggest", %{"before" => "c", "after" => "", "request" => 3})
-    render_async(view)
-    assert_push_event(view, "pipeline_text:suggestion", %{request: 3, text: "second"})
+    render_async(view, 10_000)
+    assert_push_event(view, "pipeline_text:suggestion", %{request: 3, text: "second"}, 10_000)
   end
 
   test "a member who may only read the pipeline gets no Suggest, and a request by hand calls nothing",
@@ -137,7 +144,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowTextSuggestTest do
     |> element("#pipeline-text")
     |> render_hook("pipeline_text_suggest", %{"before" => "a", "after" => "", "request" => 1})
 
-    render_async(view)
+    render_async(view, 10_000)
     refute_push_event(view, "pipeline_text:suggestion", %{}, 200)
     assert FakeModelApi.requests(fake) == []
   end
@@ -181,7 +188,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowTextSuggestTest do
     |> element("#pipeline-text")
     |> render_hook("pipeline_text_suggest", %{"before" => "a", "after" => "", "request" => 1})
 
-    render_async(view)
+    render_async(view, 10_000)
 
     assert_push_event(view, "pipeline_text:suggestion", %{
       request: 1,

@@ -86,11 +86,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowRequest do
   @doc """
   What the form works from for the preview's exchange (`PreviewSetup`'s
   `exchange`, an `exchange_state`), as `user` sees it in `tenant_id`; nil
-  without a readable exchange.
+  without a readable exchange. `memberships`: the mount's
+  (`:mount_memberships`) while the flow mounts, none after.
   """
-  @spec base(term(), String.t() | nil, term()) :: base() | nil
-  def base({:ok, exchange}, tenant_id, user) do
-    scope = MaskingAccess.scope(user, tenant_id)
+  @spec base(term(), String.t() | nil, term(), [struct()] | nil) :: base() | nil
+  def base(exchange_state, tenant_id, user, memberships \\ nil)
+
+  def base({:ok, exchange}, tenant_id, user, memberships) do
+    scope = MaskingAccess.scope(user, tenant_id, memberships)
     head = OriginalRequest.head_of_exchange(exchange)
     headers = if is_map(head.headers), do: head.headers, else: %{}
     # The URL and the body are masked for every viewer: one field each, with
@@ -110,7 +113,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowRequest do
     }
   end
 
-  def base(_gone_or_error, _tenant_id, _user), do: nil
+  def base(_gone_or_error, _tenant_id, _user, _memberships), do: nil
 
   @doc "The method select's options: the usual ones and the recorded one."
   @spec methods(base()) :: [String.t()]

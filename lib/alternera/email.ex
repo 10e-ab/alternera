@@ -125,8 +125,17 @@ defmodule Alternera.Email do
     # One settings read for the whole send: `SystemSettings.email/0` does not
     # cache and decrypts both secrets on every call, so the gate is asked of
     # settings already in hand rather than read again.
-    settings = SystemSettings.email()
+    deliver(email, SystemSettings.email())
+  end
 
+  @doc """
+  `deliver/1` with the settings the caller already read
+  (`SystemSettings.email/0`), so a sender that asked `email_enabled?/1` and
+  `sender/1` of them sends on that same read instead of reading again.
+  """
+  @spec deliver(Swoosh.Email.t(), SystemSettings.email_settings()) ::
+          {:ok, term()} | {:error, term()}
+  def deliver(%Swoosh.Email{} = email, settings) when is_map(settings) do
     if SystemSettings.email_enabled?(settings) do
       {result, extra_secrets} = attempt_deliver(email, settings)
 
@@ -161,12 +170,18 @@ defmodule Alternera.Email do
 
   Returns whatever `deliver/1` returned on success. A best-effort send (one
   that must not take its caller down — see
-  `Alternera.Accounts.User.Senders.SendEmailChangeConfirmationEmail.warn_previous_address/2`)
+  `Alternera.Accounts.User.Senders.SendEmailChangeConfirmationEmail.warn_previous_address/3`)
   calls `deliver/1` and handles the error itself instead.
   """
   @spec deliver!(Swoosh.Email.t(), String.t()) :: term()
-  def deliver!(%Swoosh.Email{} = email, description) when is_binary(description) do
-    case deliver(email) do
+  def deliver!(%Swoosh.Email{} = email, description) when is_binary(description),
+    do: deliver!(email, description, SystemSettings.email())
+
+  @doc "`deliver!/2` on settings already in hand — see `deliver/2`."
+  @spec deliver!(Swoosh.Email.t(), String.t(), SystemSettings.email_settings()) :: term()
+  def deliver!(%Swoosh.Email{} = email, description, settings)
+      when is_binary(description) and is_map(settings) do
+    case deliver(email, settings) do
       {:ok, result} ->
         result
 

@@ -17,8 +17,11 @@ defmodule AlterneraWeb.AccessCertificatesTabTest do
 
   Certificate material comes from `Alternera.Test.MtlsFixtures`
   (`stranger_client/0` has explicit 90-day validity — safely outside the
-  30-day warning window) plus a locally generated ~10-day RSA cert for the
-  expiry-warning case (`pkix_test_data` MUST use RSA keys).
+  30-day warning window) plus a locally generated ~10-day cert for the
+  expiry-warning case. The locally generated certificates are only
+  registered and listed, never presented in a handshake, so they use P-256
+  keys: `pkix_test_data` makes an RSA-2048 pair in about 50 ms of CPU, a
+  P-256 pair in well under 1 ms, and pagination registers eleven.
 
   Written TDD-first (RED): fails until the 029 implementation adds
   `SSL.ProxyClientCertificate` and the `access_certificates` tab component.
@@ -65,18 +68,20 @@ defmodule AlterneraWeb.AccessCertificatesTabTest do
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
-  # A cert expiring within the 30-day warning window (~10 days). RSA keys are
-  # mandatory for pkix_test_data on this OTP (EC defaults can't handshake, and
-  # the shared fixtures are RSA for the same reason).
-  defp short_lived_cert_pem do
-    today = Date.utc_today()
-    validity = {Date.to_erl(today), Date.to_erl(Date.add(today, 10))}
+  # A cert expiring within the 30-day warning window (~10 days). It is only
+  # registered and listed, never used in a handshake, so P-256 keys do
+  # (the shared fixtures are RSA because they handshake).
+  defp short_lived_cert_pem, do: generated_cert_pem(10)
 
-    suite =
-      :public_key.pkix_test_data(%{
-        root: [{:key, {:rsa, 2048, 65_537}}],
-        peer: [{:key, {:rsa, 2048, 65_537}}, {:validity, validity}]
-      })
+  # A leaf valid from today for `days`, under a root of its own: P-256 keys,
+  # which `pkix_test_data` makes in well under 1 ms against about 50 ms for
+  # an RSA-2048 pair.
+  defp generated_cert_pem(days) do
+    today = Date.utc_today()
+    validity = {Date.to_erl(today), Date.to_erl(Date.add(today, days))}
+    key = {:key, {:namedCurve, :secp256r1}}
+
+    suite = :public_key.pkix_test_data(%{root: [key], peer: [key, {:validity, validity}]})
 
     :public_key.pem_encode([{:Certificate, suite[:cert], :not_encrypted}])
   end
@@ -654,18 +659,7 @@ defmodule AlterneraWeb.AccessCertificatesTabTest do
   # Fingerprint uniqueness on ProxyClientCertificate is global, so a list of
   # eleven rows means eleven distinct leaves — the shared fixture cert can
   # only ever be registered once.
-  defp distinct_cert_pem do
-    today = Date.utc_today()
-    validity = {Date.to_erl(today), Date.to_erl(Date.add(today, 90))}
-
-    suite =
-      :public_key.pkix_test_data(%{
-        root: [{:key, {:rsa, 2048, 65_537}}],
-        peer: [{:key, {:rsa, 2048, 65_537}}, {:validity, validity}]
-      })
-
-    :public_key.pem_encode([{:Certificate, suite[:cert], :not_encrypted}])
-  end
+  defp distinct_cert_pem, do: generated_cert_pem(90)
 
   # Row elements of an `alternera_simple_table` body, which carry
   # `data-palette-row` and hang directly off the table's id.

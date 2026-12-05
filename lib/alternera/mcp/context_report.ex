@@ -270,13 +270,20 @@ defmodule Alternera.Mcp.ContextReport do
   # The policies judge an MCP call by the key it came with
   # (`Checks.ApiKeyRole`): a stand-in for the conversation key the user
   # would get here, with its role. A user who could not get one is offered
-  # nothing.
+  # nothing. The stand-in carries the user's enabled memberships, read once
+  # here, so that every tool's policies answer from them
+  # (`Checks.ActorRoles.memberships/1`) instead of reading the membership
+  # row twice per tool.
   defp as_key(user, tenant_id) do
-    case ConversationKey.role(user, tenant_id) do
-      {:ok, role} ->
+    case ConversationKey.role_and_memberships(user, tenant_id) do
+      {:ok, role, memberships} ->
         key = %{role: role, tenant_id: tenant_id, user_id: user.id, conversation_id: "report"}
-        Ash.Resource.put_metadata(user, :api_key, key)
 
+        user
+        |> Ash.Resource.put_metadata(:api_key, key)
+        |> Ash.Resource.put_metadata(:memberships, memberships)
+
+      # Logged by `ConversationKey.role_and_memberships/2` when the read failed.
       {:error, _reason} ->
         nil
     end
@@ -372,12 +379,13 @@ defmodule Alternera.Mcp.ContextReport do
       end
 
     plugin_ids = MapSet.new(StepKinds.shipped(), &StepKinds.meta(&1).id)
+    shipped = PipelineGuide.shipped_topics(topics)
 
     [
       core
       | Enum.map(topics, fn topic ->
           topic
-          |> guide_part("Topic #{topic}", :guide_topic, tenant_id)
+          |> topic_part("Topic #{topic}", Map.fetch!(shipped, topic), tenant_id)
           |> noted(tenant_id, topic, MapSet.member?(plugin_ids, topic))
         end)
     ] ++
@@ -423,6 +431,24 @@ defmodule Alternera.Mcp.ContextReport do
     |> part(label, byte_size(Jason.encode!(text)), budget, text)
     |> editable(tenant_id, key, shipped)
     |> switchable(tenant_id, if(topic, do: key))
+  end
+
+  # A topic of the guide but the core and the recipes, from its shipped
+  # text (`PipelineGuide.shipped_topics/1`, one format for every topic):
+  # `get_pipeline_guide` answers it in the tenant as the tenant's text for
+  # its part (its edit, or the shipped text) followed by the tenant's note
+  # on a plugin (`PipelineGuide.guide/3`), and a topic turned off is
+  # measured as it would read when on, which is the same text.
+  defp topic_part(topic, label, shipped, tenant_id) when is_binary(shipped) do
+    key = PipelineGuide.part(topic, nil)
+
+    text =
+      ContextOverrides.text(tenant_id, key, shipped) <> PipelineGuide.note_block(tenant_id, key)
+
+    "guide:#{topic}"
+    |> part(label, byte_size(Jason.encode!(text)), :guide_topic, text)
+    |> editable(tenant_id, key, shipped)
+    |> switchable(tenant_id, key)
   end
 
   # A plugin's topic carries the tenant's note on it and the room the

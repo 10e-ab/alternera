@@ -15,7 +15,7 @@ defmodule Alternera.Accounts.User.Senders.SendEmailChangeConfirmationEmail do
   The address being REPLACED is also told, in a separate best-effort message,
   so that someone who has the account's password cannot move the login to an
   address they control without the real owner hearing about it. See
-  `warn_previous_address/2` for why that send must never fail the
+  `warn_previous_address/3` for why that send must never fail the
   confirmation.
 
   ## Email disabled
@@ -62,18 +62,23 @@ defmodule Alternera.Accounts.User.Senders.SendEmailChangeConfirmationEmail do
 
   @impl true
   def send(user, token, opts) do
-    if Alternera.SystemSettings.email_enabled?() do
-      mail_confirmation(user, token, opts)
+    # One settings read for the whole send, both mails included
+    # (`SystemSettings.email/0` reads the row and decrypts its secrets on
+    # every call).
+    settings = Alternera.SystemSettings.email()
+
+    if Alternera.SystemSettings.email_enabled?(settings) do
+      mail_confirmation(user, token, opts, settings)
     else
       auto_confirm(user, token, opts)
     end
   end
 
-  defp mail_confirmation(user, token, opts) do
+  defp mail_confirmation(user, token, opts, settings) do
     case Keyword.fetch(opts, :changeset) do
       {:ok, changeset} ->
         new_email = changeset |> Ash.Changeset.get_attribute(:email) |> to_string()
-        {sender_name, sender_address} = Email.sender()
+        {sender_name, sender_address} = Email.sender(settings)
 
         email =
           new()
@@ -82,9 +87,10 @@ defmodule Alternera.Accounts.User.Senders.SendEmailChangeConfirmationEmail do
           |> subject("Confirm your new email address")
           |> html_body(body(token: token))
 
-        result = Email.deliver!(email, "the email-change confirmation for user #{user.id}")
+        result =
+          Email.deliver!(email, "the email-change confirmation for user #{user.id}", settings)
 
-        warn_previous_address(user, new_email)
+        warn_previous_address(user, new_email, settings)
 
         result
 
@@ -151,11 +157,11 @@ defmodule Alternera.Accounts.User.Senders.SendEmailChangeConfirmationEmail do
   # expected to fail on exactly the installations that need the feature most.
   # It must never take the confirmation to the new address down with it — that
   # one is the critical path and has already been sent by the time we get here.
-  defp warn_previous_address(user, new_email) do
+  defp warn_previous_address(user, new_email, settings) do
     previous_email = to_string(user.email)
 
     if previous_email != "" and String.downcase(previous_email) != String.downcase(new_email) do
-      {sender_name, sender_address} = Email.sender()
+      {sender_name, sender_address} = Email.sender(settings)
 
       email =
         new()
@@ -164,7 +170,7 @@ defmodule Alternera.Accounts.User.Senders.SendEmailChangeConfirmationEmail do
         |> subject("Your email address is being changed")
         |> html_body(previous_address_body(new_email))
 
-      case Email.deliver(email) do
+      case Email.deliver(email, settings) do
         {:ok, _} ->
           :ok
 

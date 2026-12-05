@@ -31,6 +31,15 @@ defmodule Alternera.Accounts.EffectiveRole do
   tenant access agree and cost no further reads. Pass it only to checks made
   while mounting: an event handler or a tenant switch passes nothing and reads
   the row again, so a change made since the mount is what it acts on.
+
+  An actor can carry such a list itself, as its `:memberships` metadata
+  (`Checks.ActorRoles.memberships/1`): a caller that asks many policies
+  about one actor at once puts it there, and every check of the batch
+  (`fetch/3` with no list of its own, `membership?/4`) answers from it.
+  `Mcp.ContextReport` does, for the stand-in key it asks every tool's
+  policies with: one read instead of two per tool. Only an actor built for
+  one batch carries it; the signed-in user and an API key's actor do not,
+  and their checks read the row.
   """
 
   @behaviour Alternera.Checks.ActorRoles
@@ -41,6 +50,7 @@ defmodule Alternera.Accounts.EffectiveRole do
   alias Alternera.Accounts.ApiKey
   alias Alternera.Accounts.User
   alias Alternera.Accounts.UserTenantMembership
+  alias Alternera.Checks.ActorRoles
   alias Alternera.Policies.SuperAdminCheck
 
   @type role :: :log_viewer | :test_admin | :tenant_admin | :super_admin
@@ -57,6 +67,8 @@ defmodule Alternera.Accounts.EffectiveRole do
   def fetch(actor, tenant_id, memberships \\ nil)
 
   def fetch(%{id: _} = actor, tenant_id, memberships) do
+    memberships = memberships || ActorRoles.memberships(actor)
+
     with {:ok, %{role: user_role}} <- user_standing(actor, tenant_id, memberships) do
       {:ok, bound_by_key(user_role, ApiKey.from_actor(actor))}
     end
@@ -82,7 +94,7 @@ defmodule Alternera.Accounts.EffectiveRole do
   def fetch_standing(actor, tenant_id, memberships \\ nil)
 
   def fetch_standing(%{id: _} = actor, tenant_id, memberships),
-    do: user_standing(actor, tenant_id, memberships)
+    do: user_standing(actor, tenant_id, memberships || ActorRoles.memberships(actor))
 
   def fetch_standing(_actor, _tenant_id, _memberships),
     do: {:ok, %{role: nil, view_unmasked: false}}
@@ -128,11 +140,23 @@ defmodule Alternera.Accounts.EffectiveRole do
   @doc """
   Whether the user has an enabled membership in the tenant, with one of
   `roles` unless `nil` (any role). For `Checks.ActorTenantMembership`. A
-  membership that could not be read answers `false` (logged here).
+  membership that could not be read answers `false` (logged here). With
+  `memberships` (a list a read already returned) it reads nothing.
   """
   @impl Alternera.Checks.ActorRoles
-  @spec membership?(String.t(), String.t(), [role()] | nil) :: boolean()
-  def membership?(user_id, tenant_id, roles) do
+  @spec membership?(String.t(), String.t(), [role()] | nil, [struct()] | nil) :: boolean()
+  def membership?(user_id, tenant_id, roles, memberships \\ nil)
+
+  # The same question, of a list a read already answered (see "Answering
+  # from memberships already read").
+  def membership?(user_id, tenant_id, roles, memberships) when is_list(memberships) do
+    Enum.any?(
+      memberships,
+      &(enabled_membership?(&1, user_id, tenant_id) and (is_nil(roles) or &1.role in roles))
+    )
+  end
+
+  def membership?(user_id, tenant_id, roles, nil) do
     query =
       UserTenantMembership
       |> Ash.Query.filter(user_id == ^user_id and tenant_id == ^tenant_id and not disabled)

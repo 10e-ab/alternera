@@ -4030,7 +4030,10 @@ pipeline with no execution of its own for the exchange (a callee previewed
 on its own, opened from its caller's editor) reads, in `recorded_entries/4`,
 the `calls` of the first call entry that ran it in the newest of up
 to ten other executions of the exchange; `recorded_calls/4`, behind **Use
-the recorded call**, reads the same entries.
+the recorded call**, reads the same entries. The flow's Preview reads
+them once (`recorded_steps/4`) and hands them to both
+(`recorded_outputs/5`, `recorded_calls_of/1`), except on the linked
+exchange, which may be previewed on its copy.
 
 `outside/3` wraps the plugin's result in `call_head/3` and
 `call_held_body/3`. For the played step it pops `record` from the extras
@@ -10773,8 +10776,9 @@ SQL and the Elixir builder on one exchange; the backfill holds no recording.
 
 The two retentions are independent, so the copy's recording is used when
 no execution of the exchange is stored, whether or not the exchange is:
-`PreviewSetup.load/5`, given the executions read and `copy?`, takes the
-inputs, the parameters and the call outputs from
+`PreviewSetup.load/5`, given the executions read and `copy?` (and the
+exchange as `ExchangeExecutions.load/3` read it, which it then does not
+read again), takes the inputs, the parameters and the call outputs from
 `ExchangeExecutions.from_copy/3` (each with its pipeline as stored now, so an outer pipeline's steps run) and `ExchangeSnapshot.recorded_outputs/2` (a saved step
 output goes first), and `FlowState` shows those executions on the diagram.
 `ApiActions`' preview does the same for the copy of a deleted exchange.
@@ -10957,7 +10961,8 @@ spec 059 Q10) are left out of `start` and listed in `inner` one per name
 as `outer.<name>` (an entry with `:outer` set); `values/2` puts them
 and their edits back under `vars["@outer"][name]`. For a pipeline
 another calls, `PreviewInputs.parameters/2` (`load_parameters/4` on the
-same executions) gives one field per declared input parameter, or per input the
+same executions; the flow's `PreviewSetup.load/5` takes both off one read,
+`load_with_parameters/6`) gives one field per declared input parameter, or per input the
 steps read when nothing is declared, started from the `inputs` of the
 last Call step entry naming the pipeline, at any depth of the summaries
 (a Call outcome records the inputs after binding, `with_calls/2`, cut and

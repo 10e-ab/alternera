@@ -125,7 +125,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorUpstreamTest do
 
   defp call(view) do
     view |> element("#pipeline-upstream-call") |> render_click()
-    render_async(view)
+    render_async(view, 10_000)
   end
 
   # A called response over 64 KB goes to `PreviewUpstream.body_file/2`,
@@ -446,11 +446,14 @@ defmodule AlterneraWeb.PipelinesLive.EditorUpstreamTest do
             URI.encode_query(from_exchange: exchange.id)
         )
 
-      assert_eventually(fn ->
-        render_async(view)
-        refute has_element?(view, "#pipeline-preview-updating")
-        assert has_element?(view, "#pipeline-preview-response-status", "200")
-      end)
+      assert_eventually(
+        fn ->
+          render_async(view, 10_000)
+          refute has_element?(view, "#pipeline-preview-updating")
+          assert has_element?(view, "#pipeline-preview-response-status", "200")
+        end,
+        timeout: 10_000
+      )
 
       # Two changes in a row: the second comes while the first preview runs
       # (or right after); either way the preview ends on the second.
@@ -462,11 +465,14 @@ defmodule AlterneraWeb.PipelinesLive.EditorUpstreamTest do
       |> form("form[phx-submit='save']", %{"pipeline" => %{"host_pattern" => "shop.example.test"}})
       |> render_change()
 
-      assert_eventually(fn ->
-        render_async(view)
-        refute has_element?(view, "#pipeline-preview-updating")
-        assert has_element?(view, "#pipeline-preview-match[data-matched='true']")
-      end)
+      assert_eventually(
+        fn ->
+          render_async(view, 10_000)
+          refute has_element?(view, "#pipeline-preview-updating")
+          assert has_element?(view, "#pipeline-preview-match[data-matched='true']")
+        end,
+        timeout: 10_000
+      )
     end
   end
 
@@ -730,7 +736,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorUpstreamTest do
       call(view)
       assert_received {:sent, _attrs}
       # Over 256 KB the preview runs in the background after the call.
-      render_async(view)
+      render_async(view, 10_000)
 
       assert copy_bytes(view) < 100_000
       assert has_element?(view, "#pipeline-preview-upstream-copy", "The first 64 KB of")
@@ -743,7 +749,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorUpstreamTest do
 
       call(view)
       assert_received {:sent, _attrs}
-      render_async(view)
+      render_async(view, 10_000)
 
       assert has_element?(
                view,
@@ -773,10 +779,13 @@ defmodule AlterneraWeb.PipelinesLive.EditorUpstreamTest do
 
       # The large body's preview runs in the background and, under load, can
       # land after one `render_async`: wait until its sample shows.
-      assert_eventually(fn ->
-        render_async(view)
-        assert has_element?(view, "#pipeline-preview-body-response-sampled")
-      end)
+      assert_eventually(
+        fn ->
+          render_async(view, 10_000)
+          assert has_element?(view, "#pipeline-preview-body-response-sampled")
+        end,
+        timeout: 10_000
+      )
 
       {:ok, view: view}
     end
@@ -791,7 +800,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorUpstreamTest do
         "add_step" => %{"after" => "script"}
       })
 
-      render_async(view)
+      render_async(view, 10_000)
       view
     end
 
@@ -833,10 +842,15 @@ defmodule AlterneraWeb.PipelinesLive.EditorUpstreamTest do
       assert has_element?(view, "#pipeline-preview-body-response-section-status", "on a sample")
 
       view |> element("#{@sampled}-full") |> render_click()
-      render_async(view)
 
-      refute has_element?(view, @sampled)
-      assert has_element?(view, "#pipeline-preview-full-body")
+      assert_eventually(
+        fn ->
+          render_async(view, 10_000)
+          refute has_element?(view, @sampled)
+          assert has_element?(view, "#pipeline-preview-full-body")
+        end,
+        timeout: 10_000
+      )
     end
 
     test "the controls turn it off and change what is kept", %{view: view} do
@@ -848,18 +862,26 @@ defmodule AlterneraWeb.PipelinesLive.EditorUpstreamTest do
       })
       |> render_change()
 
-      assert_eventually(fn ->
-        render_async(view)
-        assert has_element?(view, @sampled, "first 3 items of each array")
-      end)
+      assert_eventually(
+        fn ->
+          render_async(view, 10_000)
+          assert has_element?(view, @sampled, "first 3 items of each array")
+        end,
+        timeout: 10_000
+      )
 
       view
       |> form("#pipeline-preview-sampling", %{"sampling" => %{"enabled" => "false"}})
       |> render_change()
 
-      render_async(view)
-      refute has_element?(view, @sampled)
-      refute has_element?(view, "#pipeline-preview-full-body")
+      assert_eventually(
+        fn ->
+          render_async(view, 10_000)
+          refute has_element?(view, @sampled)
+          refute has_element?(view, "#pipeline-preview-full-body")
+        end,
+        timeout: 10_000
+      )
     end
   end
 
@@ -884,16 +906,19 @@ defmodule AlterneraWeb.PipelinesLive.EditorUpstreamTest do
     # the background run it starts can each land after one `render_async`.
     view |> element("#pipeline-upstream-call") |> render_click()
 
-    assert_eventually(fn ->
-      render_async(view, 5_000)
-      assert has_element?(view, "#pipeline-preview-response-status", "201")
-    end)
+    assert_eventually(
+      fn ->
+        render_async(view, 10_000)
+        assert has_element?(view, "#pipeline-preview-response-status", "201")
+      end,
+      timeout: 10_000
+    )
 
     # ...and forgetting it, while a run may be in flight, previews the
     # small recorded response synchronously: that result must stand.
     view |> element("#pipeline-upstream-forget") |> render_click()
-    render_async(view, 5_000)
-    render_async(view, 5_000)
+    render_async(view, 10_000)
+    render_async(view, 10_000)
 
     assert has_element?(view, "#pipeline-preview-upstream-summary[data-state='recorded']")
     assert has_element?(view, "#pipeline-preview-response-status", "200")

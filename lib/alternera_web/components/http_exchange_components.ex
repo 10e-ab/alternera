@@ -3533,8 +3533,17 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
       if assigns.show_details && assigns.tenant_id do
         test = load_test(assigns.test_executed, assigns.test_id, assigns.tenant_id)
 
+        # The execution is drawn only beside its test (`if @test` below), so
+        # a row that ran no test reads none: this used to cost every row of
+        # the table a `test_executions` read per render.
         test_execution =
-          load_test_execution(assigns.test_execution_id, assigns[:exchange_id], assigns.tenant_id)
+          if test,
+            do:
+              load_test_execution(
+                assigns.test_execution_id,
+                assigns[:exchange_id],
+                assigns.tenant_id
+              )
 
         {test, test_execution}
       else

@@ -48,10 +48,12 @@ defmodule AlterneraWeb.PipelinesLive.FlowRuns do
   The runs of a preview of `pipeline` against `exchange_id`: the outputs
   kept on the pipeline and the calls the exchange recorded. On a linked
   exchange's copy (`copy?`) nothing can be run: there is no stored
-  exchange to run against.
+  exchange to run against. `recorded_steps`: the step entries
+  `ApiActions.recorded_steps/4` already read for the pipeline on the
+  exchange, or nil to read them here.
   """
-  @spec load(map(), String.t(), boolean(), term(), String.t()) :: t()
-  def load(pipeline, exchange_id, copy?, user, tenant_id) do
+  @spec load(map(), String.t(), boolean(), term(), String.t(), [map()] | nil) :: t()
+  def load(pipeline, exchange_id, copy?, user, tenant_id, recorded_steps \\ nil) do
     saved? = saved?(pipeline)
     exchange_id = if copy?, do: nil, else: exchange_id
 
@@ -61,10 +63,16 @@ defmodule AlterneraWeb.PipelinesLive.FlowRuns do
       error: nil,
       outputs: if(saved?, do: outputs(pipeline.id, user, tenant_id), else: %{}),
       recorded:
-        if(saved? and exchange_id,
-          do: ApiActions.recorded_calls(to_string(pipeline.id), exchange_id, user, tenant_id),
-          else: %{}
-        ),
+        cond do
+          not saved? or is_nil(exchange_id) ->
+            %{}
+
+          is_list(recorded_steps) ->
+            ApiActions.recorded_calls_of(recorded_steps)
+
+          true ->
+            ApiActions.recorded_calls(to_string(pipeline.id), exchange_id, user, tenant_id)
+        end,
       exchange_id: exchange_id
     }
   end

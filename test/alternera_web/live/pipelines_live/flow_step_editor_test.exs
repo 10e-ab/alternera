@@ -258,8 +258,15 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
 
     settle(view.pid)
 
-    assert has_element?(view, "#pipeline-flow-details", "other")
-    refute has_element?(view, "#{@editor} [id$='-type'][value='denied']")
+    # Drawn after the follow timer: a loaded machine can take longer than
+    # `settle/1`'s fixed wait.
+    assert_eventually(
+      fn ->
+        assert has_element?(view, "#pipeline-flow-details", "other")
+        refute has_element?(view, "#{@editor} [id$='-type'][value='denied']")
+      end,
+      timeout: 10_000
+    )
   end
 
   test "a step's From offers the steps before it, as the pipeline editor does", %{
@@ -437,7 +444,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
 
       settle(view.pid)
 
-      assert has_element?(view, "#{@editor} [id$='-type'][value='theirs']")
+      assert_eventually(
+        fn -> assert has_element?(view, "#{@editor} [id$='-type'][value='theirs']") end,
+        timeout: 10_000
+      )
     end
   end
 
@@ -493,10 +503,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
       refute has_element?(view, "[id='pipeline-flow-node-after/0']")
 
       insert_step(session, client_id, "added")
-      # The session told the page; let it take the message.
+      # The session told the page; let it take the message. Under a loaded
+      # async phase the redraw can land after `settle/1`'s fixed wait.
       settle(view.pid)
 
-      assert has_element?(view, "[id='pipeline-flow-node-after/0']", "added")
+      assert_eventually(
+        fn -> assert has_element?(view, "[id='pipeline-flow-node-after/0']", "added") end,
+        timeout: 10_000
+      )
     end
 
     test "the Preview dry-runs the draft as it changes", %{
@@ -530,15 +544,18 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
       # The dry run runs again off the page's process (`FlowState.take_dry_run/2`),
       # after the follow timer: under a loaded async phase that can land after
       # `settle/1`'s fixed wait, so wait for the result itself.
-      assert_eventually(fn ->
-        render_async(view)
+      assert_eventually(
+        fn ->
+          render_async(view, 10_000)
 
-        assert has_element?(
-                 view,
-                 "[id='pipeline-flow-node-before/0'] .alternera-pill",
-                 "disabled"
-               )
-      end)
+          assert has_element?(
+                   view,
+                   "[id='pipeline-flow-node-before/0'] .alternera-pill",
+                   "disabled"
+                 )
+        end,
+        timeout: 10_000
+      )
 
       render_hook(view, "select_node", %{"path" => "before/0"})
       assert has_element?(view, "#pipeline-flow-preview-kind", "A dry run of your draft")
@@ -628,8 +645,20 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
 
       settle(view.pid)
 
-      refute has_element?(view, "[id='pipeline-flow-node-implementation/0'].alternera-flow-call")
-      assert has_element?(view, "[id='pipeline-flow-node-implementation/1'].alternera-flow-call")
+      assert_eventually(
+        fn ->
+          refute has_element?(
+                   view,
+                   "[id='pipeline-flow-node-implementation/0'].alternera-flow-call"
+                 )
+
+          assert has_element?(
+                   view,
+                   "[id='pipeline-flow-node-implementation/1'].alternera-flow-call"
+                 )
+        end,
+        timeout: 10_000
+      )
     end
 
     test "a Workbench flow tab redraws as the user's draft changes while it is shown", %{
@@ -653,7 +682,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
       insert_step(session, client_id, "added")
       settle(view.pid)
 
-      assert has_element?(view, "[id='#{canvas}-node-after/0']", "added")
+      assert_eventually(
+        fn -> assert has_element?(view, "[id='#{canvas}-node-after/0']", "added") end,
+        timeout: 10_000
+      )
     end
   end
 

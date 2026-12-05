@@ -119,10 +119,12 @@ defmodule AlterneraWeb.PipelinesLive.FlowTests do
   @doc """
   The tests read for the flow's pipeline, with their latest stored
   results, when Tests is first shown; read once until `reload/2`.
+  `memberships` as in `reload/3`.
   """
-  @spec ensure(FlowState.t(), term()) :: FlowState.t()
-  def ensure(%{tests: %{}} = state, _user), do: state
-  def ensure(state, user), do: reload(state, user)
+  @spec ensure(FlowState.t(), term(), [struct()] | nil) :: FlowState.t()
+  def ensure(state, user, memberships \\ nil)
+  def ensure(%{tests: %{}} = state, _user, _memberships), do: state
+  def ensure(state, user, memberships), do: reload(state, user, memberships)
 
   @doc """
   The Tests tab's counts read again: each test's pending updates and the
@@ -160,9 +162,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowTests do
   def concerns?(_state, {:pipeline_test_staleness_complete, _test_id, _result}), do: false
   def concerns?(_state, _event), do: true
 
-  @doc "The tests read again (a test saved or removed meanwhile), keeping what was picked."
-  @spec reload(FlowState.t(), term()) :: FlowState.t()
-  def reload(state, user) do
+  @doc """
+  The tests read again (a test saved or removed meanwhile), keeping what was
+  picked. `memberships` is the mount's (`:mount_memberships`), for the
+  masking scope and the write check while the page mounts; anything later
+  passes none and reads the membership again.
+  """
+  @spec reload(FlowState.t(), term(), [struct()] | nil) :: FlowState.t()
+  def reload(state, user, memberships \\ nil) do
     %{pipeline: pipeline, tenant_id: tenant_id} = state
     before = Map.get(state, :tests) || %{}
 
@@ -180,7 +187,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowTests do
       end
 
     selected = kept_pick(before, list, Map.get(state, :tests_page, 1))
-    scope = MaskingAccess.scope(user, tenant_id)
+    scope = MaskingAccess.scope(user, tenant_id, memberships)
 
     %{
       state
@@ -203,7 +210,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowTests do
           }
           # Accept, delete, history, the stored run, the schedule, staleness.
           |> Map.merge(
-            FlowTestActions.extras(to_string(pipeline.id), list, before, user, tenant_id)
+            FlowTestActions.extras(
+              to_string(pipeline.id),
+              list,
+              before,
+              user,
+              tenant_id,
+              memberships
+            )
           )
     }
     |> clamp_page()

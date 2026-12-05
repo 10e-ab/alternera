@@ -37,7 +37,7 @@ defmodule AlterneraWeb.TenantShow.ContextPluginNotesSectionTest do
   end
 
   # The page on its default tab, then patched to Context: the section is
-  # built (`ContextReport.build/3`, about 100 ms) and drawn once, in the
+  # built (`ContextReport.build/3`, about 15 ms) and drawn once, in the
   # connected view, where a mount at the Context URL builds it for the
   # disconnected render too. `open_by_url/2` is that mount, kept for one test.
   defp open(conn, tenant) do

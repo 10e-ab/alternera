@@ -71,7 +71,7 @@ defmodule AlterneraWeb.PipelinesLive.NewFromExchangeTest do
         })
 
       {:ok, view, _html} = live(ctx.conn, new_path(rewritten.id))
-      render_async(view, 5_000)
+      render_async(view, 10_000)
 
       assert has_element?(view, "#pipeline_name[value='POST seed.example.test/orders/7']")
       assert has_element?(view, "#pipeline_host_pattern[value='seed.example.test']")
@@ -80,7 +80,7 @@ defmodule AlterneraWeb.PipelinesLive.NewFromExchangeTest do
 
     test "gets the editor seeded from the exchange", ctx do
       {:ok, view, _html} = live(ctx.conn, new_path(ctx.exchange.id))
-      render_async(view, 5_000)
+      render_async(view, 10_000)
 
       assert has_element?(view, "#pipeline-editor-form")
       assert has_element?(view, "#pipeline_name[value='POST seed.example.test/orders/7']")
@@ -114,7 +114,7 @@ defmodule AlterneraWeb.PipelinesLive.NewFromExchangeTest do
 
     test "creates the seeded pipeline on save and moves to its flow", ctx do
       {:ok, view, _html} = live(ctx.conn, new_path(ctx.exchange.id))
-      render_async(view, 5_000)
+      render_async(view, 10_000)
 
       view |> form("#pipeline-editor-form") |> render_submit()
 
@@ -143,7 +143,7 @@ defmodule AlterneraWeb.PipelinesLive.NewFromExchangeTest do
       log =
         capture_log(fn ->
           {:ok, view, _html} = live(ctx.conn, new_path(missing))
-          render_async(view, 5_000)
+          render_async(view, 10_000)
 
           assert has_element?(view, "#pipeline-flow-seed-notice", "Request not found.")
           assert has_element?(view, "#pipeline-editor-form")

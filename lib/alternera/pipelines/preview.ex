@@ -1290,6 +1290,18 @@ defmodule Alternera.Pipelines.Preview do
     end
   end
 
+  @doc """
+  `load_exchange/3`'s answer for an exchange already read (as
+  `Pipelines.ExchangeExecutions.load/3` reads it, with the same actor): the
+  exchange, `:gone` or `:error` (logged by that read), so the caller does
+  not read it twice.
+  """
+  @spec exchange_state(struct() | :gone | :error, String.t()) :: {:ok, struct()} | :gone | :error
+  def exchange_state(state, _tenant_id) when state in [:gone, :error], do: state
+
+  def exchange_state(%Alternera.Proxy.HttpExchange{} = exchange, tenant_id),
+    do: {:ok, put_answer_only(exchange, tenant_id)}
+
   # An exchange of a reverse site whose site has no upstream (an answer-only
   # site) carries `answer_only: true` in its metadata, which `run/3` reads
   # for its `:answer_only` option. The site as it is now: the preview shows
