@@ -313,7 +313,9 @@ both opens refuse a key that crashed three times within a minute
 session they cannot open: the editors edit without one, a review page
 reviews alone, the flow says it could not open the draft, and the MCP
 tools answer `crash_loop`. Once the window has passed, the next open
-starts a session again.
+starts a session again. The server sweeps the crashes older than the
+window from the table once every window, so it holds only recent ones; a
+session whose `init` fails never had a pid to monitor and is not counted.
 
 A caller opens a session and then joins it, two calls with a gap between
 them, and the idle timer can fire in that gap: the join's `GenServer.call`

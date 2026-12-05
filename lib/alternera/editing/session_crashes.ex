@@ -19,7 +19,8 @@ defmodule Alternera.Editing.SessionCrashes do
   open starts a session again.
 
   A shutdown (the supervisor or the node stopping) is not a crash of the
-  session's own making and is not counted.
+  session's own making and is not counted. Crashes older than the window
+  are swept every window, so the table holds only recent ones.
 
   Only a session that started is counted. One whose `init` fails (the
   database down, its document deleted) never gets a pid to track: the open
@@ -72,6 +73,7 @@ defmodule Alternera.Editing.SessionCrashes do
     # A duplicate bag: two crashes of a key in the same millisecond, with
     # the same reason, are two rows (a bag would keep one).
     :ets.new(@table, [:named_table, :duplicate_bag, :protected, read_concurrency: true])
+    schedule_sweep()
     {:ok, %{}}
   end
 
@@ -94,6 +96,21 @@ defmodule Alternera.Editing.SessionCrashes do
     end
 
     {:noreply, monitors}
+  end
+
+  # Every window, the crashes older than it go, of every key: a key that
+  # crashed once and never again would otherwise keep its row until the
+  # node stops.
+  def handle_info(:sweep, monitors) do
+    {_limit, window_ms} = limit()
+    :ets.select_delete(@table, [{{:_, :"$1", :_}, [{:<, :"$1", now_ms() - window_ms}], [true]}])
+    schedule_sweep()
+    {:noreply, monitors}
+  end
+
+  defp schedule_sweep do
+    {_limit, window_ms} = limit()
+    Process.send_after(self(), :sweep, window_ms)
   end
 
   # `:noproc`: the session was gone before it was monitored, for a reason
