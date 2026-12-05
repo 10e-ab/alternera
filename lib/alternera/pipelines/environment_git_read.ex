@@ -26,6 +26,13 @@ defmodule Alternera.Pipelines.EnvironmentGitRead do
       branch that could not be read leaves the row as it was and raises
       the notice alone.
 
+  A remote environment's branch (one that runs on another installation)
+  is read too, never imported on its own, so its column can show what is
+  on it: its row is `:seen`, with `release_id` when this installation
+  knows the release (wrote it, or took it in), else the `release_info`
+  of `release.yaml`, a release made elsewhere (a hotfix made live on
+  Prod and written back).
+
   The environment is a plain column (Pipelines does not depend on
   Testing): the database deletes the row with it.
   """
@@ -92,8 +99,10 @@ defmodule Alternera.Pipelines.EnvironmentGitRead do
     attribute :state, :atom do
       allow_nil? false
       public? true
-      constraints one_of: [:imported, :skipped, :held, :failed]
-      description "What came of the commit: imported, skipped, held or failed."
+      constraints one_of: [:imported, :skipped, :held, :failed, :seen]
+
+      description "What came of the commit: imported, skipped, held or failed; seen for a " <>
+                    "remote environment's branch, which is read and never imported on its own."
     end
 
     attribute :digest, :string do
@@ -113,6 +122,13 @@ defmodule Alternera.Pipelines.EnvironmentGitRead do
 
       description "The pipelines, by name, whose edits made here since the last import " <>
                     "the import saved over (kept in each pipeline's history)."
+    end
+
+    attribute :release_info, :map do
+      public? true
+
+      description "The release.yaml header of a release on a remote environment's branch " <>
+                    "that this installation did not make: version, name, number and source."
     end
 
     attribute :read_at, :utc_datetime_usec do

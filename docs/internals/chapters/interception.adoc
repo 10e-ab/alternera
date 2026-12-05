@@ -7771,8 +7771,9 @@ take.
 
 An activation can carry a second write: back to the environment's own
 branch, the hotfix path. `after_activation/3` starts it when
-`back_branch/3` finds one: the environment is `local`, takes releases
-and has a `git_branch`, and the release neither came from that branch
+`back_branch/3` finds one: the environment takes releases and has a
+`git_branch` (for a `remote` one this is the release sent to it, below),
+and the release neither came from that branch
 (`imported_from->'git'->>'branch'`, which the poll sets) nor was written
 to it by an activation here (`git_state` `written` with that
 `git_branch`), so a release that arrived by the branch does not go back
@@ -7794,14 +7795,13 @@ and Oban's next attempts find the branch read. The strip shows it as a
 second line, "Writing back to …", "Written back to … at …" or "Not
 written back to …".
 
-`Pipelines.EnvironmentGitPoll` reads the branches the other way: those
-of the environments that run here. The Oban cron runs it each minute
+`Pipelines.EnvironmentGitPoll` reads the branches the other way. The Oban cron runs it each minute
 without arguments, and `schedule/0` enqueues a read (args `tenant_id`
 and `slot`, unique on both for 50 s, shorter than the cron's minute so
 its own argument-less job does not swallow the next tick; queue `git`,
 one attempt) for each
-tenant with a git connection and an environment whose `location` is
-`local`, `source` `releases` and `git_branch` set, at each multiple of
+tenant with a git connection and an environment whose `source` is
+`releases` and `git_branch` set, local or remote, at each multiple of
 the connection's `poll_interval_seconds` that falls in the coming
 minute (`slots/2`: 15 s reads four times a minute, 300 s once in five).
 None is enqueued without the `environments` licence. The read takes
@@ -7871,6 +7871,62 @@ import's `replaced` on the row and the notice up, until the next import. The ove
 column's `baseline`, and the pipelines list marks a pipeline whose
 `revision` is past it with a purple "edited here" pill in that
 environment's column, in place of "behind".
+
+A `remote` environment's branch is read in the same pass and under the
+same lock by `observe/3`, and never imported on its own: its row is
+`seen`. A commit `Git.head/2` reports that the row already saw for the
+same branch ends it. A commit this tenant knows, an activation's
+`git_commit` or `write_back_commit` on that branch or a release's
+`imported_from` git commit, is recorded with that release and resolves
+the read notice. Any other commit is a release made on the other
+installation: `Git.read_branch/2` fetches it, `Hooks.release_header/1`
+(`ReleaseDirectory.read/1` without the files) gives the row's
+`release_info` (`name`, `number`, `version`, `source`, `exported_at`),
+and the notice `environment_git_read:<environment>` says "Release on git
+made elsewhere". `take_in/4`, the Releases tab's **Import** on that
+column, refuses while release control is off (the import would make the
+pipelines live at once, as the poll's hold says), fetches the branch
+again under the lock, refuses a commit other than the one the page
+showed ("has moved since it was read"), imports it through
+`Hooks.import_release_files/4` as the user (the pipelines saved as they
+stand on the branch, a ready release with `imported_from` git), records
+the row `seen` with the new release and calls
+`EnvironmentGit.resend_failed/2`, which starts again the write of each
+environment whose newest activation failed to write to that branch.
+
+`EnvironmentGit` sends a release to a remote environment through the
+second write: making it live there (the Releases tab's **Make live in…**)
+records an activation as the log, and `back_branch/3` names the
+environment's branch. `remote?/1` leaves `environment` out of
+`release.yaml`'s `source` and makes the commit "Release … for
+<environment>" with "Sent to <environment> by <name>." below. Its
+`only_on:` adds the row's `seen` commit and the tenant's newest
+`git_commit` written to that branch (a next write from the environment
+before). Both writes pass `never_on:` the commits of `seen` rows with no
+release of the remote environments whose branch it is (a row left from
+before an environment turned local or changed branch is ignored): a
+release made elsewhere not taken in. `Git.write_branch/5` answers
+`{:refused, message}` for a base among them, so the job is cancelled and
+the activation shows "Not written to …" until the take-in resends it. A
+write that changed the branch of a remote environment upserts that
+environment's row as `seen` at the new commit with the activation's
+release (`seen_written/4`), so the row always names the newest release
+known on the branch and the poll finds the commit seen.
+
+`overview/1` gives such a column, through `on_branch/4`, what is on the
+branch rather than what it runs: `named_written/2` takes per branch the
+newest activation that wrote there (either column) and every commit
+written there. A row at one of those commits stands for the newest
+write; a row at any other commit came after every write (a write would
+have replaced it) and stands for itself. The column's `release` is that
+release, `items` its `selection` (the branch's baselines when the release
+is not known here), and `elsewhere` the row's `release_info` for a
+release made elsewhere. `baseline` stays nil for a remote column, so its pipelines
+show "behind" and never "edited here". The Releases tab's box says
+"Release … on <branch>", "On <branch>: not made here" or "Nothing
+written to <branch> yet", the second with a line naming the release and
+an **Import** button whose confirmation names the environments that
+follow saves (the import saves over them at once).
 
 [[schema-registry]]
 ==== The schema registry

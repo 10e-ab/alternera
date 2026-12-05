@@ -261,6 +261,38 @@ installation has not read yet: it shows **Not written back** with a
 notice at once, and is tried again a few times, so it usually goes
 through after the next read and the notice clears.
 
+#### An environment on another installation
+
+An environment that runs on another installation and has a branch (Prod,
+seen from the test machine) has its branch read too, on the same poll
+interval, but nothing on it is imported on its own. Its column shows
+what is on the branch, not what runs there: its box on the
+[**Releases**](app:/pipelines?pipelines_tab=releases) tab says
+**Release … on** the branch, or **Nothing written to** it yet, and its
+column in the [**Pipelines**](app:/pipelines) list holds the revisions
+the branch last carried.
+
+Promoting a release into it, or **Make live in…** it, writes the release
+to its branch for that installation to take in; the box then says
+**Writing to**, **Written to** or **Not written to** the branch.
+
+A release on the branch that this installation did not make (a hotfix
+made live there and written back) shows as **On release/prod: not made
+here** (with its own branch), with a line naming the release and who made it live, and a
+notice. **Import** takes it in as a ready release: like a release that
+arrives on the branch of an environment that runs here, it saves its
+pipelines over the ones here, so an environment that follows saves runs
+them at once, and the confirmation names such environments. It is
+refused while release control is off, and when the branch has moved
+since the page read it (import what the next read shows). Until it is
+taken in, no release is written over it, to that branch or as a promotion
+into that environment: the write shows **Not written to** with the
+reason, and is written once the hotfix is imported.
+
+Without a git connection, **Make live in…** an environment on another
+installation writes nothing: it only records the release as sent there,
+and the confirmation says so.
+
 ### Compiled environments
 
 Where licensing covers compiled pipelines, every release made live in an

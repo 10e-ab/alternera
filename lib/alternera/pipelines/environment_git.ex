@@ -60,6 +60,26 @@ defmodule Alternera.Pipelines.EnvironmentGit do
   skipped or failed) or its own newest write back. A branch at any other
   commit holds a release not read here yet, which the write would lose,
   so the write fails and Oban tries it again once the poll has read it.
+
+  ## Sending to a remote environment (step 5e C)
+
+  A remote environment with a branch (Prod, seen from the test machine)
+  runs on another installation; making a release live in it here records
+  the activation and writes the release to its branch through the same
+  second write, for Prod's installation to take in. Its `source` leaves
+  out the environment, which it has not gone live in, and the commit
+  reads "Release … for Prod" / "Sent to Prod by …". It writes over the
+  commits the poll saw on that branch (`EnvironmentGitRead` `seen`) and
+  the newest written there from here, to it or as the next write.
+
+  Neither write lands over a release on the branch made on another
+  installation that the poll saw and nobody took in (a `seen` row with no
+  release, of a remote environment whose branch it is):
+  `Git.write_branch/5`'s `never_on:` refuses it, as it would be lost to
+  this installation. Taking it in (`EnvironmentGitPoll.take_in/4`) lifts
+  the refusal and starts the refused writes again (`resend_failed/2`). A
+  write that changes a remote environment's branch records its commit as
+  that environment's `seen` row, so its column shows the write at once.
   """
 
   # One waiting job per activation and write: `recover/1` re-enqueues a
@@ -151,10 +171,11 @@ defmodule Alternera.Pipelines.EnvironmentGit do
 
   @doc """
   The environment's own branch, when activation `activation_id` of
-  environment `environment_id` is to be written back to it: the
-  environment runs here and has a branch, and the release came neither
-  from it (`imported_from["git"]`) nor went to it from here (an
-  activation's written `git_branch`). `{:ok, branch}`, `{:ok, nil}`, or
+  environment `environment_id` is to be written to it: the environment
+  has a branch, and the release came neither from it
+  (`imported_from["git"]`) nor went to it from here (an activation's
+  written `git_branch`). For an environment that runs here that is a
+  hotfix going back; for a remote one, a release sent to it. `{:ok, branch}`, `{:ok, nil}`, or
   `{:error, reason}` (logged).
   """
   @spec back_branch(String.t(), String.t(), String.t()) ::
@@ -166,7 +187,7 @@ defmodule Alternera.Pipelines.EnvironmentGit do
            SELECT e.git_branch FROM environments e
            JOIN pipeline_release_activations a ON a.environment_id = e.id AND a.id = $3
            JOIN pipeline_releases r ON r.id = a.release_id
-           WHERE e.tenant_id = $1 AND e.id = $2 AND e.location = 'local'
+           WHERE e.tenant_id = $1 AND e.id = $2
              AND e.source = 'releases' AND e.git_branch IS NOT NULL
              AND (r.imported_from->'git'->>'branch') IS DISTINCT FROM e.git_branch
              AND NOT EXISTS (SELECT 1 FROM pipeline_release_activations w
@@ -240,6 +261,53 @@ defmodule Alternera.Pipelines.EnvironmentGit do
     |> Oban.insert()
   end
 
+  @doc """
+  Writes again what was refused because `branch` held a release made on
+  another installation, once it has been taken in
+  (`EnvironmentGitPoll.take_in/4`): of each environment of tenant
+  `tenant_id` whose newest activation failed to write to `branch`, to the
+  next environment's or its own, that write. Always `:ok`; each start is
+  logged as `after_activation/3`'s.
+  """
+  @spec resend_failed(String.t(), String.t()) :: :ok
+  def resend_failed(tenant_id, branch) do
+    case SQL.query(
+           Repo,
+           """
+           SELECT a.environment_id::text, a.id::text,
+             a.git_state = 'failed' AND a.git_branch = $2,
+             a.write_back_state = 'failed' AND a.write_back_branch = $2 FROM (
+             SELECT DISTINCT ON (environment_id) id, environment_id, git_state, git_branch,
+               write_back_state, write_back_branch
+             FROM pipeline_release_activations WHERE tenant_id = $1
+             ORDER BY environment_id, activated_at DESC) a
+           WHERE (a.git_state = 'failed' AND a.git_branch = $2)
+              OR (a.write_back_state = 'failed' AND a.write_back_branch = $2)
+           """,
+           [Ecto.UUID.dump!(tenant_id), branch]
+         ) do
+      {:ok, %{rows: rows}} ->
+        for [environment_id, activation_id, next?, back?] <- rows,
+            {which, true} <- [next: next?, back: back?] do
+          Logger.info(
+            "Writing activation #{activation_id} of tenant #{tenant_id} to #{branch} again, " <>
+              "now that the release it was refused over is taken in"
+          )
+
+          start(which, tenant_id, environment_id, activation_id)
+        end
+
+        :ok
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read tenant #{tenant_id}'s refused writes to #{branch}: #{inspect(error)}"
+        )
+
+        :ok
+    end
+  end
+
   # A write still marked `:writing` this long after its activation lost its
   # job: five attempts with Oban's backoff end within minutes.
   @lost_after_minutes 30
@@ -307,6 +375,16 @@ defmodule Alternera.Pipelines.EnvironmentGit do
 
         false
     end
+  end
+
+  @doc """
+  Whether tenant `tenant_id`'s activations are written to git at all: the
+  `environments` licence and a git connection. A failed read (logged)
+  answers false.
+  """
+  @spec writes?(String.t()) :: boolean()
+  def writes?(tenant_id) do
+    Licensing.feature_enabled?(:environments) and connected?(tenant_id) == {:ok, true}
   end
 
   defp connected?(tenant_id) do
@@ -429,9 +507,16 @@ defmodule Alternera.Pipelines.EnvironmentGit do
     with {:ok, connection} <- connection(tenant_id),
          {:ok, activation} <- activation(tenant_id, activation_id),
          {:ok, opts} <- write_opts(which, tenant_id, environment_id, branch),
-         {:ok, files} <- files(tenant_id, environment_id, activation, connection),
+         sent? = which == :back and remote?(environment_id),
+         {:ok, files} <- files(tenant_id, environment_id, activation, connection, sent?),
          {:ok, written} <-
-           Git.write_branch(connection, branch, files, commit(environment_id, activation), opts),
+           Git.write_branch(
+             connection,
+             branch,
+             files,
+             commit(environment_id, activation, sent?),
+             opts
+           ),
          :ok <- GitConnections.record_known_hosts(connection, written.known_hosts) do
       Logger.info(
         "Release #{activation.release.version} of tenant #{tenant_id} written " <>
@@ -440,6 +525,7 @@ defmodule Alternera.Pipelines.EnvironmentGit do
       )
 
       record(which, activation_id, :written, branch, written.commit, nil)
+      if written.changed, do: seen_written(tenant_id, branch, written.commit, activation)
       tell_pages(tenant_id)
       resolve_notice(which, tenant_id, environment_id)
     else
@@ -453,31 +539,73 @@ defmodule Alternera.Pipelines.EnvironmentGit do
     end
   end
 
-  # A write back goes only over a commit dealt with here: the one the
-  # environment's poll settled, or its own newest write back (see the
-  # moduledoc); nil, an empty row, lets it start the branch.
-  defp write_opts(:next, _tenant_id, _environment_id, _branch), do: {:ok, []}
+  # No write lands over a release on the branch made on another
+  # installation that was seen and not taken in (`EnvironmentGitPoll`): it
+  # would be lost to this one. A write to the environment's own branch goes
+  # only over a commit dealt with here: the one its poll settled or saw,
+  # its own newest write there, or the newest write to it from here (see
+  # the moduledoc); nil, an empty row, lets it start the branch.
+  defp write_opts(which, tenant_id, environment_id, branch) do
+    with {:ok, never_on} <- elsewhere_commits(tenant_id, branch) do
+      case which do
+        :next ->
+          {:ok, never_on: never_on}
 
-  defp write_opts(:back, tenant_id, environment_id, branch) do
+        :back ->
+          with {:ok, only_on} <- known_commits(tenant_id, environment_id, branch),
+               do: {:ok, never_on: never_on, only_on: only_on}
+      end
+    end
+  end
+
+  defp elsewhere_commits(tenant_id, branch) do
+    case SQL.query(
+           Repo,
+           # A row of an environment that is no longer remote, or has
+           # another branch now, is left from before: the poll rewrites it.
+           "SELECT r.commit FROM environment_git_reads r " <>
+             "JOIN environments e ON e.id = r.environment_id AND e.location = 'remote' " <>
+             "AND e.git_branch = r.branch " <>
+             "WHERE r.tenant_id = $1 AND r.branch = $2 AND r.state = 'seen' " <>
+             "AND r.release_id IS NULL",
+           [Ecto.UUID.dump!(tenant_id), branch]
+         ) do
+      {:ok, %{rows: rows}} ->
+        {:ok, List.flatten(rows)}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read what tenant #{tenant_id}'s branch #{branch} holds: #{inspect(error)}"
+        )
+
+        {:error, "The branch's last known commit could not be read."}
+    end
+  end
+
+  defp known_commits(tenant_id, environment_id, branch) do
     case SQL.query(
            Repo,
            """
            SELECT r.commit FROM environment_git_reads r
            WHERE r.environment_id = $1 AND r.branch = $2
-             AND r.state IN ('imported', 'skipped', 'failed')
+             AND r.state IN ('imported', 'skipped', 'failed', 'seen')
            UNION ALL
            (SELECT a.write_back_commit FROM pipeline_release_activations a
             WHERE a.environment_id = $1 AND a.write_back_branch = $2
               AND a.write_back_state = 'written'
             ORDER BY a.activated_at DESC LIMIT 1)
+           UNION ALL
+           (SELECT a.git_commit FROM pipeline_release_activations a
+            WHERE a.tenant_id = $3 AND a.git_branch = $2 AND a.git_state = 'written'
+            ORDER BY a.activated_at DESC LIMIT 1)
            """,
-           [Ecto.UUID.dump!(environment_id), branch]
+           [Ecto.UUID.dump!(environment_id), branch, Ecto.UUID.dump!(tenant_id)]
          ) do
       {:ok, %{rows: []}} ->
-        {:ok, only_on: [nil]}
+        {:ok, [nil]}
 
       {:ok, %{rows: rows}} ->
-        {:ok, only_on: List.flatten(rows)}
+        {:ok, List.flatten(rows)}
 
       {:error, error} ->
         Logger.error(
@@ -538,10 +666,12 @@ defmodule Alternera.Pipelines.EnvironmentGit do
     end
   end
 
-  defp files(tenant_id, environment_id, activation, connection) do
+  # A release sent to a remote environment went live in none here: its
+  # `source` names who sent it alone.
+  defp files(tenant_id, environment_id, activation, connection, sent?) do
     source =
       %{
-        "environment" => environment_name(environment_id),
+        "environment" => if(not sent?, do: environment_name(environment_id)),
         "promoted_by" => promoted_by(activation)
       }
       |> Map.reject(fn {_key, value} -> is_nil(value) end)
@@ -559,6 +689,59 @@ defmodule Alternera.Pipelines.EnvironmentGit do
         )
 
         {:error, "The release could not be exported."}
+    end
+  end
+
+  # A remote environment's branch now holds the release this write put
+  # there: its read row (`EnvironmentGitPoll`, `seen`) says so at once, so
+  # the column shows the write as the newest thing on the branch, whatever
+  # the poll saw before it, and the poll finds the commit seen already.
+  defp seen_written(tenant_id, branch, commit, activation) do
+    case SQL.query(
+           Repo,
+           """
+           INSERT INTO environment_git_reads
+             (environment_id, tenant_id, branch, commit, state, release_id, replaced, read_at)
+           SELECT e.id, e.tenant_id, e.git_branch, $3, 'seen', $4, '{}', $5 FROM environments e
+           WHERE e.tenant_id = $1 AND e.git_branch = $2 AND e.location = 'remote'
+           ON CONFLICT (environment_id) DO UPDATE SET branch = EXCLUDED.branch,
+             commit = EXCLUDED.commit, state = 'seen', release_id = EXCLUDED.release_id,
+             release_info = NULL, digest = NULL, error = NULL, replaced = '{}',
+             read_at = EXCLUDED.read_at
+           """,
+           [
+             Ecto.UUID.dump!(tenant_id),
+             branch,
+             commit,
+             Ecto.UUID.dump!(activation.release_id),
+             DateTime.utc_now()
+           ]
+         ) do
+      {:ok, _result} ->
+        :ok
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to record tenant #{tenant_id}'s write to #{branch} as seen: #{inspect(error)}"
+        )
+
+        :ok
+    end
+  end
+
+  defp remote?(environment_id) do
+    case SQL.query(Repo, "SELECT location FROM environments WHERE id = $1", [
+           Ecto.UUID.dump!(environment_id)
+         ]) do
+      {:ok, %{rows: [["remote"]]}} ->
+        true
+
+      {:ok, _local_or_gone} ->
+        false
+
+      {:error, error} ->
+        Logger.error("Failed to read environment #{environment_id}'s location: #{inspect(error)}")
+        false
     end
   end
 
@@ -585,10 +768,12 @@ defmodule Alternera.Pipelines.EnvironmentGit do
 
   defp promoted_by(_activation), do: nil
 
-  defp commit(environment_id, activation) do
+  defp commit(environment_id, activation, sent?) do
     release = activation.release
     from = environment_name(environment_id)
     by = promoted_by(activation)
+    lead = if sent?, do: ["for", from], else: ["from", from]
+    made = if sent?, do: "Sent to", else: "Made live in"
 
     # The version and the name, as each is given; a release with neither is
     # named by its number, which this installation alone counts.
@@ -596,10 +781,10 @@ defmodule Alternera.Pipelines.EnvironmentGit do
     named = if named == [], do: ["##{release.number}"], else: named
 
     title =
-      Enum.join(["Release" | named] ++ if(from, do: ["from", from], else: []), " ")
+      Enum.join(["Release" | named] ++ if(from, do: lead, else: []), " ")
 
     # `release.yaml`'s `source` names the installation.
-    body = "Made live in #{from || "an environment"}" <> if(by, do: " by #{by}.", else: ".")
+    body = "#{made} #{from || "an environment"}" <> if(by, do: " by #{by}.", else: ".")
 
     %{message: title <> "\n\n" <> body, author: by || "Alternera"}
   end

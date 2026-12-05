@@ -368,6 +368,175 @@ defmodule Alternera.Pipelines.EnvironmentGitPollTest do
     refute SystemNotifications.fetch_active(reference, tenant_id: ctx.reader.tenant.id)
   end
 
+  defp column(ctx, environment) do
+    {:ok, columns} = EnvironmentReleases.overview(ctx.tenant.id)
+    Enum.find(columns, &(&1.key == environment.id))
+  end
+
+  defp remote_row(ctx) do
+    %{rows: rows} =
+      Alternera.Repo.query!(
+        "SELECT commit, state, release_id::text, release_info FROM environment_git_reads " <>
+          "WHERE environment_id = $1",
+        [Ecto.UUID.dump!(ctx.remote.id)]
+      )
+
+    case rows do
+      [[commit, state, release_id, info]] ->
+        %{commit: commit, state: state, release_id: release_id, release_info: info}
+
+      [] ->
+        nil
+    end
+  end
+
+  test "a remote environment's column shows what was written to its branch", ctx do
+    {:ok, release} = Releases.create(ctx.writer.tenant.id, ctx.writer.user, version: "1.0.0")
+
+    {:ok, _} =
+      EnvironmentReleases.activate(
+        ctx.writer.tenant.id,
+        release.id,
+        ctx.writer.qa.id,
+        ctx.writer.user
+      )
+
+    prod = column(ctx.writer, ctx.writer.remote)
+    assert prod.release.id == release.id
+    assert prod.elsewhere == nil
+    assert prod.baseline == nil
+    assert prod.items == release.selection
+
+    commit = head(ctx, "release/prod")
+    EnvironmentGitPoll.read(ctx.writer.tenant.id)
+
+    assert %{commit: ^commit, state: "seen", release_id: release_id, release_info: nil} =
+             remote_row(ctx.writer)
+
+    assert release_id == release.id
+    assert column(ctx.writer, ctx.writer.remote).release.id == release.id
+  end
+
+  test "a hotfix on a remote branch is made elsewhere until it is taken in", ctx do
+    write!(ctx)
+    EnvironmentGitPoll.read(ctx.reader.tenant.id)
+
+    edit!(ctx.reader)
+    {:ok, hotfix} = Releases.create(ctx.reader.tenant.id, ctx.reader.user, version: "1.0.1")
+
+    {:ok, _} =
+      EnvironmentReleases.activate(
+        ctx.reader.tenant.id,
+        hotfix.id,
+        ctx.reader.prod.id,
+        ctx.reader.user
+      )
+
+    commit = head(ctx, "release/prod")
+    EnvironmentGitPoll.read(ctx.writer.tenant.id)
+
+    assert %{state: "seen", release_id: nil, release_info: info} = remote_row(ctx.writer)
+    assert info["version"] == "1.0.1"
+    assert EnvironmentGitPoll.release_origin(info) == "made live in Prod by Rita Reader"
+
+    prod = column(ctx.writer, ctx.writer.remote)
+    assert prod.release == nil
+    assert prod.elsewhere["version"] == "1.0.1"
+
+    reference = EnvironmentGitPoll.notice_reference(ctx.writer.remote.id)
+    assert SystemNotifications.fetch_active(reference, tenant_id: ctx.writer.tenant.id)
+
+    # QA's next release would write over it: refused, the hotfix stays.
+    {:ok, next} = Releases.create(ctx.writer.tenant.id, ctx.writer.user, version: "1.1.0")
+
+    {:ok, activation} =
+      EnvironmentReleases.activate(
+        ctx.writer.tenant.id,
+        next.id,
+        ctx.writer.qa.id,
+        ctx.writer.user
+      )
+
+    assert %{git_state: :failed, git_error: error} = stored(ctx.writer, activation)
+    assert error =~ "made on another installation"
+    assert head(ctx, "release/prod") == commit
+
+    # Not taken in over a commit other than the one shown, nor while
+    # release control is off (it would make the pipelines live at once).
+    assert {:error, moved} =
+             EnvironmentGitPoll.take_in(
+               ctx.writer.tenant.id,
+               ctx.writer.remote.id,
+               ctx.writer.user,
+               "0000000"
+             )
+
+    assert moved =~ "release/prod has moved since it was read"
+
+    {:ok, tenant} = Releases.turn_off(ctx.writer.tenant, ctx.writer.user)
+
+    assert {:error, "Release control is off" <> _} =
+             EnvironmentGitPoll.take_in(tenant.id, ctx.writer.remote.id, ctx.writer.user, commit)
+
+    {:ok, _tenant} = Releases.turn_on(tenant, ctx.writer.user)
+
+    # Taken in: a ready release of the writer's, known on the branch.
+    assert {:ok, number} =
+             EnvironmentGitPoll.take_in(
+               ctx.writer.tenant.id,
+               ctx.writer.remote.id,
+               ctx.writer.user,
+               commit
+             )
+
+    taken = Enum.find(releases(ctx.writer), &(&1.number == number))
+    assert taken.imported_from["git"] == %{"branch" => "release/prod", "commit" => commit}
+    assert taken.activated_at == nil
+    refute SystemNotifications.fetch_active(reference, tenant_id: ctx.writer.tenant.id)
+
+    # The refused write starts again on its own (Oban runs inline here) and
+    # lands over the hotfix: the row and the column say so at once.
+    assert %{git_state: :written, git_commit: written} = stored(ctx.writer, activation)
+    assert head(ctx, "release/prod") == written
+
+    assert %{state: "seen", commit: ^written, release_id: release_id} = remote_row(ctx.writer)
+    assert release_id == next.id
+    assert column(ctx.writer, ctx.writer.remote).release.id == next.id
+
+    # The poll finds the commit seen already, and the hotfix is known.
+    EnvironmentGitPoll.read(ctx.writer.tenant.id)
+    assert %{commit: ^written, release_id: ^release_id} = remote_row(ctx.writer)
+  end
+
+  test "making a release live in a remote environment writes it to that branch", ctx do
+    {:ok, release} = Releases.create(ctx.writer.tenant.id, ctx.writer.user, version: "2.0.0")
+
+    {:ok, activation} =
+      EnvironmentReleases.activate(
+        ctx.writer.tenant.id,
+        release.id,
+        ctx.writer.remote.id,
+        ctx.writer.user
+      )
+
+    assert %{
+             write_back_state: :written,
+             write_back_branch: "release/prod",
+             write_back_commit: commit
+           } =
+             stored(ctx.writer, activation)
+
+    assert head(ctx, "release/prod") == commit
+    header = git!(ctx.dir, ["--git-dir", ctx.bare, "show", "#{commit}:release.yaml"])
+    assert header =~ "promoted_by: Wanda Writer"
+    refute header =~ "environment:"
+
+    log = git!(ctx.dir, ["--git-dir", ctx.bare, "log", "-1", "--format=%B", commit])
+    assert log =~ "Release 2.0.0 for Prod"
+    assert log =~ "Sent to Prod by Wanda Writer."
+    assert column(ctx.writer, ctx.writer.remote).release.id == release.id
+  end
+
   defp stored(ctx, activation) do
     PipelineReleaseActivation
     |> Ash.get!(activation.id, tenant: ctx.tenant.id, authorize?: false)

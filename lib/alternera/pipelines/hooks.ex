@@ -100,6 +100,17 @@ defmodule Alternera.Pipelines.Hooks do
               git :: %{branch: String.t(), commit: String.t()}
             ) :: {:ok, pos_integer()} | {:error, String.t()}
 
+  @doc """
+  The `release.yaml` header of a release directory read from git
+  (`ExportImport.ReleaseDirectory.read/1`): `{:ok, map}`, or `{:error,
+  messages}` (logged) when it is not a release directory.
+  """
+  @callback release_header(files :: [{String.t(), binary()}]) ::
+              {:ok, map()} | {:error, [String.t()]}
+
+  @doc "See `c:release_header/1`."
+  def release_header(files), do: impl().release_header(files)
+
   @doc "See `c:import_release_files/4`."
   def import_release_files(files, tenant_id, actor, git),
     do: impl().import_release_files(files, tenant_id, actor, git)

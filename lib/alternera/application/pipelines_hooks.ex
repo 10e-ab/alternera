@@ -70,6 +70,14 @@ defmodule Alternera.Application.PipelinesHooks do
   end
 
   @impl true
+  def release_header(files) do
+    case ReleaseDirectory.read(files) do
+      {:ok, read} -> {:ok, Map.drop(read, ["pipelines", "schemas", "api_definitions", "files"])}
+      {:error, messages} -> {:error, messages}
+    end
+  end
+
+  @impl true
   def import_release_files(files, tenant_id, actor, git) do
     with {:ok, zip} <- ReleaseDirectory.zip(files, "release"),
          {:ok, results} <-

@@ -82,13 +82,24 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   which serves the default environment's set. `items` is what it runs,
   pipeline id => revision.
 
-  `git` is how its newest release was written to the next environment's
-  branch, `write_back` how it was written back to its own (a hotfix), and
-  `git_read` what was last read from its own branch. `baseline`, for an
-  environment that runs here and has a branch, is what that branch last
+  `location` is `:local` (runs here) or `:remote`, and `branch` its git
+  branch. `git` is how its newest release was written to the next
+  environment's branch, `write_back` how it was written to its own (a
+  hotfix going back, or for a remote environment the release sent to it),
+  and `git_read` what was last read from its own branch. `baseline`, for
+  an environment that runs here and has a branch, is what that branch last
   held of each pipeline (`branch_baselines/2`): a pipeline saved past it
   was edited here. Nil for the others, and before anything came from or
   went to the branch.
+
+  A remote environment with a branch shows what is on that branch, not
+  what it runs: `release` is the newer of the last release written to it
+  from here and the one the poll last saw on it when known here,
+  `activated_at` when that happened, and `items` that release's
+  selection, or, for a release made elsewhere, what earlier releases on
+  the branch carried of each pipeline. `elsewhere` is the `release.yaml` header
+  (`version`, `name`, `number`, `source`, `exported_at`) of a release on
+  it made on another installation and not taken in, nil otherwise.
   """
   @type column :: %{
           key: String.t() | :default,
@@ -103,6 +114,9 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
           git: git() | nil,
           write_back: git() | nil,
           git_read: git_read() | nil,
+          location: :local | :remote,
+          branch: String.t() | nil,
+          elsewhere: map() | nil,
           baseline: %{String.t() => pos_integer()} | nil
         }
 
@@ -132,19 +146,22 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
 
   @typedoc """
   What this installation last read from the branch of a named environment
-  that runs here (`EnvironmentGitPoll`, `EnvironmentGitRead`): the commit
-  and what came of it, `:imported` (with the release's id, and `error`
-  when it was not made live on arrival), `:skipped`, `:held` with the
-  reason as `error` (release control off, an environment that follows
-  saves), or `:failed` with why. Nil before any read of its branch now.
+  (`EnvironmentGitPoll`, `EnvironmentGitRead`): the commit and what came
+  of it. For one that runs here `:imported` (with the release's id, and
+  `error` when it was not made live on arrival), `:skipped`, `:held` with
+  the reason as `error` (release control off, an environment that follows
+  saves), or `:failed` with why; for a remote one `:seen`, with the
+  release's id when it is known here, else its `release_info`. Nil before
+  any read of its branch now.
   """
   @type git_read :: %{
-          state: :imported | :skipped | :held | :failed,
+          state: :imported | :skipped | :held | :failed | :seen,
           branch: String.t(),
           commit: String.t(),
           release_id: String.t() | nil,
           error: String.t() | nil,
           replaced: [String.t()],
+          release_info: map() | nil,
           read_at: DateTime.t()
         }
 
@@ -158,17 +175,20 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   @spec overview(String.t()) :: {:ok, [column()]} | :error
   def overview(tenant_id) do
     with {:ok, environments} <- named_environments(tenant_id),
-         {:ok, baselines} <- named_baselines(tenant_id, environments),
+         {:ok, carried} <- named_baselines(tenant_id, environments),
+         {:ok, written} <- named_written(tenant_id, environments),
          {:ok, newest} <- newest_activations(tenant_id),
          {:ok, default} <- default_column(tenant_id),
          {:ok, saved} <- saved_set(tenant_id),
-         {:ok, releases} <- releases_by_id(tenant_id, Enum.map(newest, & &1.release_id)) do
+         {:ok, releases} <-
+           releases_by_id(tenant_id, release_ids(newest, written, environments)) do
       by_environment = Map.new(newest, &{&1.environment_id, &1})
 
       named =
         Enum.map(environments, fn environment ->
           environment
-          |> Map.put(:baseline, Map.get(baselines, environment.id))
+          |> Map.put(:carried, Map.get(carried, environment.id))
+          |> Map.put(:written, Map.get(written, environment.branch))
           |> named_column(Map.get(by_environment, environment.id), releases, %{
             saved: saved,
             default: default
@@ -377,21 +397,27 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
              Repo,
              # A read row of another branch, or of an environment that no
              # longer runs here, is not the environment's now.
-             "SELECT e.id::text, e.name, e.color, e.source, e.git_branch, r.state, r.commit, " <>
-               "r.release_id::text, r.error, r.replaced, r.read_at FROM environments e " <>
+             # A local environment's row is an import's, a remote one's a
+             # sighting (`seen`): a row of the other kind is not shown.
+             "SELECT e.id::text, e.name, e.color, e.source, e.git_branch, e.location, " <>
+               "r.state, r.commit, r.release_id::text, r.error, r.replaced, r.release_info, " <>
+               "r.read_at FROM environments e " <>
                "LEFT JOIN environment_git_reads r ON r.environment_id = e.id " <>
-               "AND r.branch = e.git_branch AND e.location = 'local' " <>
+               "AND r.branch = e.git_branch " <>
+               "AND (r.state = 'seen') = (e.location = 'remote') " <>
                "WHERE e.tenant_id = $1 ORDER BY e.position, e.name",
              [Ecto.UUID.dump!(tenant_id)]
            ) do
         {:ok, %{rows: rows}} ->
           {:ok,
-           for [id, name, color, source, branch | read] <- rows do
+           for [id, name, color, source, branch, location | read] <- rows do
              %{
                id: id,
                name: name,
                color: color,
                source: source_atom(source),
+               location: if(location == "remote", do: :remote, else: :local),
+               branch: branch,
                git_read: git_read(branch, read)
              }
            end}
@@ -408,7 +434,7 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   defp git_read(_branch, [nil | _rest]), do: nil
   defp git_read(nil, _read), do: nil
 
-  defp git_read(branch, [state, commit, release_id, error, replaced, read_at]) do
+  defp git_read(branch, [state, commit, release_id, error, replaced, info, read_at]) do
     %{
       state: git_read_state(state),
       branch: branch,
@@ -416,6 +442,7 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
       release_id: release_id,
       error: error,
       replaced: replaced,
+      release_info: info,
       read_at: read_at
     }
   end
@@ -423,12 +450,53 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   defp named_baselines(_tenant_id, []), do: {:ok, %{}}
   defp named_baselines(tenant_id, _environments), do: branch_baselines(tenant_id)
 
+  defp named_written(_tenant_id, []), do: {:ok, %{}}
+
+  defp named_written(tenant_id, _environments) do
+    case SQL.query(
+           Repo,
+           """
+           SELECT DISTINCT ON (branch) branch, release_id::text, commit, activated_at,
+             array_agg(commit) OVER (PARTITION BY branch) FROM (
+             SELECT git_branch AS branch, release_id, git_commit AS commit, activated_at
+             FROM pipeline_release_activations
+             WHERE tenant_id = $1 AND git_state = 'written'
+             UNION ALL
+             SELECT write_back_branch, release_id, write_back_commit, activated_at
+             FROM pipeline_release_activations
+             WHERE tenant_id = $1 AND write_back_state = 'written') w
+           ORDER BY branch, activated_at DESC
+           """,
+           [Ecto.UUID.dump!(tenant_id)]
+         ) do
+      {:ok, %{rows: rows}} ->
+        {:ok,
+         Map.new(rows, fn [branch, release_id, commit, at, commits] ->
+           {branch, %{release_id: release_id, commit: commit, at: at, commits: commits}}
+         end)}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read what tenant #{tenant_id} last wrote to its branches: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
+  defp release_ids(newest, written, environments) do
+    Enum.map(newest, & &1.release_id) ++
+      Enum.map(Map.values(written), & &1.release_id) ++
+      for(%{git_read: %{release_id: id}} when is_binary(id) <- environments, do: id)
+  end
+
   @doc """
-  What the git branch of each environment of tenant `tenant_id` that runs
-  here and has one last held, pipeline id => revision: per pipeline the
-  highest revision of any release imported from the branch
-  (`imported_from["git"]`, `EnvironmentGitPoll`) or written back to it
-  (`write_back_state` written, `EnvironmentGit`). A release holds only
+  What the git branch of each environment of tenant `tenant_id` that has
+  one last held, pipeline id => revision: per pipeline the highest
+  revision of any release imported from the branch
+  (`imported_from["git"]`, `EnvironmentGitPoll`) or written to it from
+  here, back or as the next environment's (`write_back_state` or
+  `git_state` written, `EnvironmentGit`). A release holds only
   its own selection, so a pipeline keeps the revision of the last release
   on the branch that held it. A pipeline
   saved past its revision here was edited on this installation since.
@@ -446,14 +514,15 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
              SELECT e.id AS environment_id, r.selection FROM environments e
              JOIN pipeline_releases r ON r.tenant_id = e.tenant_id
                AND r.imported_from->'git'->>'branch' = e.git_branch
-             WHERE e.tenant_id = $1 AND e.location = 'local' AND e.git_branch IS NOT NULL
+             WHERE e.tenant_id = $1 AND e.git_branch IS NOT NULL
                AND ($2::uuid IS NULL OR e.id = $2::uuid)
              UNION ALL
              SELECT e.id, r.selection FROM environments e
-             JOIN pipeline_release_activations a ON a.environment_id = e.id
-               AND a.write_back_state = 'written' AND a.write_back_branch = e.git_branch
+             JOIN pipeline_release_activations a ON a.tenant_id = e.tenant_id
+               AND ((a.write_back_state = 'written' AND a.write_back_branch = e.git_branch)
+                 OR (a.git_state = 'written' AND a.git_branch = e.git_branch))
              JOIN pipeline_releases r ON r.id = a.release_id
-             WHERE e.tenant_id = $1 AND e.location = 'local' AND e.git_branch IS NOT NULL
+             WHERE e.tenant_id = $1 AND e.git_branch IS NOT NULL
                AND ($2::uuid IS NULL OR e.id = $2::uuid))
            SELECT h.environment_id::text, s.key, max(s.value::integer)
            FROM held h, jsonb_each_text(h.selection) s
@@ -482,6 +551,7 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   defp git_read_state("skipped"), do: :skipped
   defp git_read_state("held"), do: :held
   defp git_read_state("failed"), do: :failed
+  defp git_read_state("seen"), do: :seen
 
   defp source_atom("saves"), do: :saves
   defp source_atom(_releases), do: :releases
@@ -605,10 +675,19 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
       git: nil,
       write_back: nil,
       git_read: environment.git_read,
-      baseline: environment.baseline
+      location: environment.location,
+      branch: environment.branch,
+      elsewhere: nil,
+      # What a local environment's branch last held: a pipeline saved past
+      # it was edited here.
+      baseline: if(environment.location == :local, do: environment.carried)
     }
 
     case {environment.source, newest} do
+      {:releases, newest}
+      when environment.location == :remote and is_binary(environment.branch) ->
+        on_branch(base, environment, newest, releases)
+
       {:saves, _newest} ->
         %{base | items: saved}
 
@@ -627,6 +706,47 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
         }
     end
   end
+
+  # A remote environment with a branch shows what was last written to it,
+  # not what it runs: the release on it when this installation knows it
+  # (wrote it, or took it in) and that release's pipelines, and
+  # `elsewhere`, the header of a release made on another installation (a
+  # hotfix), until it is taken in; the branch's pipelines are then known
+  # only as far as earlier releases on it carried them.
+  defp on_branch(base, environment, newest, releases) do
+    {release_id, at, elsewhere} = branch_release(environment.written, environment.git_read)
+    release = release_id && Map.get(releases, release_id)
+
+    %{
+      base
+      | release: release,
+        activated_at: at,
+        items: if(release, do: release.selection, else: environment.carried || %{}),
+        elsewhere: elsewhere,
+        git: newest && newest.git,
+        write_back: newest && newest.write_back
+    }
+  end
+
+  # The newer of what this installation last wrote to the branch and what
+  # the poll last saw on it. A write to a remote environment's branch
+  # updates the read row as it lands (`EnvironmentGit`), so a row at any
+  # commit this installation wrote stands for its newest write (the newest
+  # write's own commit, or an older one the row has not caught up from),
+  # and a row at any other commit (taken in, or made elsewhere) came after
+  # every write, which would have replaced it.
+  defp branch_release(nil, nil), do: {nil, nil, nil}
+  defp branch_release(written, nil), do: {written.release_id, written.at, nil}
+  defp branch_release(nil, seen), do: seen_release(seen)
+
+  defp branch_release(written, seen) do
+    if seen.commit in written.commits,
+      do: {written.release_id, written.at, nil},
+      else: seen_release(seen)
+  end
+
+  defp seen_release(%{release_id: id} = seen) when is_binary(id), do: {id, seen.read_at, nil}
+  defp seen_release(seen), do: {nil, seen.read_at, seen.release_info || %{}}
 
   @doc "What the environment `request` runs in serves (see the moduledoc)."
   @spec served(map() | nil) :: served()

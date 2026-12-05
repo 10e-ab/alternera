@@ -387,7 +387,8 @@ defmodule Alternera.Pipelines.Git do
   new commit, #{@write_attempts} times in all. `only_on:` (a list of
   commits, nil for a branch that does not exist) writes only over one of
   them: a branch found at another commit, fetched or after a refused push,
-  is `{:error, message}`, and nothing is written. Answers `{:ok, %{commit: sha,
+  is `{:error, message}`, and nothing is written. `never_on:` (a list of
+  commits) refuses to write over one of them (`{:refused, message}`). Answers `{:ok, %{commit: sha,
   changed: boolean, known_hosts: …}}`, `{:refused, message}` when the same
   write would fail the same way again (a branch name or path git cannot
   take, a push refused while the branch stood still: no right to push, a
@@ -413,7 +414,13 @@ defmodule Alternera.Pipelines.Git do
         {:refused, "The release holds a path outside the release directory."}
 
       true ->
-        write = %{branch: branch, files: files, commit: commit, only_on: opts[:only_on]}
+        write = %{
+          branch: branch,
+          files: files,
+          commit: commit,
+          only_on: opts[:only_on],
+          never_on: opts[:never_on] || []
+        }
 
         case session(connection, &write_attempt(&1, connection, write, 1)) do
           {:ok, written, known_hosts} -> {:ok, Map.put(written, :known_hosts, known_hosts)}
@@ -602,9 +609,21 @@ defmodule Alternera.Pipelines.Git do
     end
   end
 
-  defp expected_base(%{only_on: nil}, _base), do: :ok
+  defp expected_base(%{never_on: never_on, branch: branch} = write, base) do
+    if base != nil and base in never_on do
+      Logger.info("Branch #{branch} is at #{base}, a release made elsewhere; not written")
 
-  defp expected_base(%{only_on: commits, branch: branch}, base) do
+      {:refused,
+       "#{branch} holds a release made on another installation (#{String.slice(base, 0, 7)}) " <>
+         "that was not taken in here: import it first, or it would be lost to this one."}
+    else
+      only_on(write, base)
+    end
+  end
+
+  defp only_on(%{only_on: nil}, _base), do: :ok
+
+  defp only_on(%{only_on: commits, branch: branch}, base) do
     cond do
       base in commits ->
         :ok

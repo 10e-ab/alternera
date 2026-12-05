@@ -50,6 +50,24 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
   (`{:pipelines_released, tenant_id}` on `pipelines:<tenant>`). A host key
   the run took, when the connection stored none, is stored as `Test
   connection` stores it.
+
+  ## Remote environments (step 5e C)
+
+  A remote environment with a branch (Prod, seen from the test machine)
+  has its branch read in the same pass, under the same lock, and never
+  imported on its own: its row is `:seen`. A commit this installation
+  knows (an activation wrote it, to the next branch or to the
+  environment's own, or a release was taken in from it) carries that
+  release's id. Any other commit is a release made on the other
+  installation (a hotfix made live on Prod and written back): the branch is
+  fetched, the row keeps its `release.yaml` header as `release_info`, and
+  the notice ("Release on git made elsewhere") asks for it to be taken in.
+  `take_in/4`, the Releases tab's **Import**, imports it as a ready release
+  as the poll would (the pipelines saved as they stand on the branch),
+  unless release control is off or the branch moved since the page showed
+  it, marks the row known and starts again the writes refused over it.
+  Until then `EnvironmentGit` writes no release over that commit; a write
+  that lands on the branch marks its commit seen itself.
   """
 
   # Unique inside a window shorter than the cron's minute: the cron's own
@@ -64,6 +82,7 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
 
   alias Alternera.Licensing
   alias Alternera.Monitoring.SystemNotifications
+  alias Alternera.Pipelines.EnvironmentGit
   alias Alternera.Pipelines.EnvironmentReleases
   alias Alternera.Pipelines.Git
   alias Alternera.Pipelines.GitConnection
@@ -129,7 +148,7 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
            """
            SELECT c.tenant_id::text, c.poll_interval_seconds FROM git_connections c
            WHERE EXISTS (SELECT 1 FROM environments e WHERE e.tenant_id = c.tenant_id
-             AND e.location = 'local' AND e.source = 'releases' AND e.git_branch IS NOT NULL)
+             AND e.source = 'releases' AND e.git_branch IS NOT NULL)
            """,
            []
          ) do
@@ -185,7 +204,10 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
           case current_read(environment.id) do
             {:ok, read} ->
               environment = Map.merge(environment, %{read: read, retry?: environment.id == retry})
-              read_environment(tenant_id, environment, connection)
+
+              if environment.remote?,
+                do: observe(tenant_id, environment, connection),
+                else: read_environment(tenant_id, environment, connection)
 
             {:error, _logged} ->
               connection
@@ -197,22 +219,28 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
     :ok
   end
 
-  defp environments(tenant_id) do
+  defp environments(tenant_id, only \\ nil) do
     case SQL.query(
            Repo,
            """
-           SELECT e.id::text, e.name, e.git_branch, e.activate_on_arrival
+           SELECT e.id::text, e.name, e.git_branch, e.activate_on_arrival, e.location
            FROM environments e
-           WHERE e.tenant_id = $1 AND e.location = 'local' AND e.source = 'releases'
-             AND e.git_branch IS NOT NULL
+           WHERE e.tenant_id = $1 AND e.source = 'releases' AND e.git_branch IS NOT NULL
+             AND ($2::uuid IS NULL OR e.id = $2::uuid)
            ORDER BY e.position, e.name
            """,
-           [Ecto.UUID.dump!(tenant_id)]
+           [Ecto.UUID.dump!(tenant_id), only && Ecto.UUID.dump!(only)]
          ) do
       {:ok, %{rows: rows}} ->
         {:ok,
-         for [id, name, branch, on_arrival] <- rows do
-           %{id: id, name: name, branch: branch, activate_on_arrival: on_arrival}
+         for [id, name, branch, on_arrival, location] <- rows do
+           %{
+             id: id,
+             name: name,
+             branch: branch,
+             activate_on_arrival: on_arrival,
+             remote?: location == "remote"
+           }
          end}
 
       {:error, error} ->
@@ -228,11 +256,11 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
   defp current_read(environment_id) do
     case SQL.query(
            Repo,
-           "SELECT commit, state, digest, branch, error, replaced FROM environment_git_reads " <>
-             "WHERE environment_id = $1",
+           "SELECT commit, state, digest, branch, error, replaced, release_info " <>
+             "FROM environment_git_reads WHERE environment_id = $1",
            [Ecto.UUID.dump!(environment_id)]
          ) do
-      {:ok, %{rows: [[commit, state, digest, branch, error, replaced]]}} ->
+      {:ok, %{rows: [[commit, state, digest, branch, error, replaced, info]]}} ->
         {:ok,
          %{
            commit: commit,
@@ -240,7 +268,8 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
            digest: digest,
            branch: branch,
            error: error,
-           replaced: replaced
+           replaced: replaced,
+           release_info: info
          }}
 
       {:ok, %{rows: []}} ->
@@ -285,7 +314,7 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
   defp settled?(%{retry?: true}, _commit), do: false
 
   defp settled?(%{branch: branch, read: %{commit: commit, branch: branch, state: state}}, commit),
-    do: state != "held"
+    do: state in ["imported", "skipped", "failed"]
 
   defp settled?(_environment, _commit), do: false
 
@@ -504,6 +533,240 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
     )
   end
 
+  # A remote environment's branch: read, never imported on its own. The
+  # row says which release is on it, this installation's (written here or
+  # taken in) by id, another's by its header, with a notice.
+  defp observe(tenant_id, environment, connection) do
+    case Git.head(connection, environment.branch) do
+      {:ok, nil, known_hosts} ->
+        took(connection, known_hosts)
+
+      {:ok, commit, known_hosts} ->
+        connection = took(connection, known_hosts)
+
+        if seen?(environment, commit),
+          do: connection,
+          else: see(tenant_id, environment, connection, commit)
+
+      {:error, message} ->
+        unread(tenant_id, environment, message)
+        connection
+    end
+  end
+
+  defp seen?(%{retry?: true}, _commit), do: false
+
+  defp seen?(%{branch: branch, read: %{commit: commit, branch: branch, state: "seen"}}, commit),
+    do: true
+
+  defp seen?(_environment, _commit), do: false
+
+  defp see(tenant_id, environment, connection, commit) do
+    case known_release(tenant_id, environment.branch, commit) do
+      {:ok, release_id} when is_binary(release_id) ->
+        record(tenant_id, environment, commit, :seen, nil, release_id, nil)
+        resolve_notice(tenant_id, environment)
+        connection
+
+      {:ok, nil} ->
+        case Git.read_branch(connection, environment.branch) do
+          {:ok, %{commit: nil, known_hosts: known_hosts}} ->
+            took(connection, known_hosts)
+
+          {:ok, %{commit: commit, files: files, known_hosts: known_hosts}} ->
+            info = release_info(files)
+            record(tenant_id, environment, commit, :seen, nil, nil, nil, [], info)
+            elsewhere_notice(tenant_id, environment, info)
+            took(connection, known_hosts)
+
+          {:error, message} ->
+            unread(tenant_id, environment, message)
+            connection
+        end
+
+      {:error, _logged} ->
+        connection
+    end
+  end
+
+  # The release this installation knows a commit of `branch` by: one it
+  # wrote there (to the next environment's branch or back to its own), or
+  # one it took in from that commit.
+  defp known_release(tenant_id, branch, commit) do
+    case SQL.query(
+           Repo,
+           """
+           (SELECT release_id::text FROM pipeline_release_activations
+            WHERE tenant_id = $1 AND ((git_commit = $2 AND git_branch = $3)
+              OR (write_back_commit = $2 AND write_back_branch = $3))
+            ORDER BY activated_at DESC LIMIT 1)
+           UNION ALL
+           (SELECT id::text FROM pipeline_releases
+            WHERE tenant_id = $1 AND imported_from->'git'->>'commit' = $2
+              AND imported_from->'git'->>'branch' = $3
+            ORDER BY number DESC LIMIT 1)
+           """,
+           [Ecto.UUID.dump!(tenant_id), commit, branch]
+         ) do
+      {:ok, %{rows: [[release_id] | _rest]}} ->
+        {:ok, release_id}
+
+      {:ok, %{rows: []}} ->
+        {:ok, nil}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read which release of tenant #{tenant_id} is at #{commit}: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
+  # What `release.yaml` says of the release: the fields a column shows.
+  defp release_info(files) do
+    case Hooks.release_header(files) do
+      {:ok, header} -> Map.take(header, ["name", "number", "version", "source", "exported_at"])
+      {:error, _logged} -> %{}
+    end
+  end
+
+  @doc "How a release on a branch names itself, from its `release.yaml` header."
+  @spec release_label(map()) :: String.t()
+  def release_label(info) do
+    case Enum.reject([info["version"], info["name"]], &(&1 in [nil, ""])) do
+      [] -> "a release"
+      named -> Enum.join(["release" | named], " ")
+    end
+  end
+
+  @doc "Where and by whom a release on a branch was made live, from its header."
+  @spec release_origin(map()) :: String.t() | nil
+  def release_origin(info) do
+    source = info["source"] || %{}
+
+    case {source["environment"], source["promoted_by"]} do
+      {nil, nil} -> nil
+      {environment, nil} -> "made live in #{environment}"
+      {nil, by} -> "made live by #{by}"
+      {environment, by} -> "made live in #{environment} by #{by}"
+    end
+  end
+
+  defp elsewhere_notice(tenant_id, environment, info) do
+    origin = release_origin(info)
+
+    Logger.info(
+      "Git branch #{environment.branch} of tenant #{tenant_id} holds #{release_label(info)} " <>
+        "this installation did not make"
+    )
+
+    notice(
+      tenant_id,
+      environment,
+      "Release on git made elsewhere",
+      "#{environment.branch} of #{environment.name} holds #{release_label(info)}" <>
+        if(origin, do: ", #{origin},", else: "") <>
+        " which this installation did not make. Import it from the Releases tab to take " <>
+        "it in."
+    )
+  end
+
+  @doc """
+  Takes in, as `actor`, the release on the branch of remote environment
+  `environment_id` (a hotfix made live there): imported as a ready release
+  as the poll imports one (`Hooks.import_release_files/4`), its branch and
+  commit kept, and the environment's row says it is known here. `commit`
+  is the commit the user was shown: a branch that moved since is not
+  imported. Refused while release control is off, which would make the
+  pipelines live at once, as the poll holds an import then. Writes
+  refused over the release are started again
+  (`EnvironmentGit.resend_failed/2`). `{:ok, release_number}`, or
+  `{:error, message}` (logged).
+  """
+  @spec take_in(String.t(), String.t(), term(), String.t()) ::
+          {:ok, pos_integer()} | {:error, String.t()}
+  def take_in(tenant_id, environment_id, actor, commit) do
+    with true <- Licensing.feature_enabled?(:environments) || {:error, "Not licensed."},
+         true <- release_control?(tenant_id),
+         {:ok, %GitConnection{} = connection} <-
+           GitConnections.get(tenant_id, actor: SystemActor.new()),
+         {:ok, [%{remote?: true} = environment]} <- environments(tenant_id, environment_id) do
+      :global.trans({{__MODULE__, tenant_id, environment.id}, self()}, fn ->
+        take_in_locked(tenant_id, environment, connection, actor, commit)
+      end)
+    else
+      {:ok, nil} ->
+        {:error, "No git connection is set up."}
+
+      {:ok, _not_remote} ->
+        Logger.warning(
+          "Environment #{environment_id} of tenant #{tenant_id} has no remote branch to take in"
+        )
+
+        {:error, "The environment has no branch of another installation."}
+
+      {:error, message} when is_binary(message) ->
+        {:error, message}
+
+      {:error, _logged} ->
+        {:error, "The git connection could not be read."}
+    end
+  end
+
+  defp release_control?(tenant_id) do
+    if SettingsCache.get_setting(tenant_id, :release_control, false) == true do
+      true
+    else
+      Logger.warning(
+        "Release on a git branch of tenant #{tenant_id} not taken in: release control is off"
+      )
+
+      {:error,
+       "Release control is off, so importing it would make its pipelines live at once. " <>
+         "Turn release control on first."}
+    end
+  end
+
+  defp take_in_locked(tenant_id, environment, connection, actor, shown) do
+    with {:ok, %{commit: commit, files: files} = read} when is_binary(commit) <-
+           Git.read_branch(connection, environment.branch),
+         _connection = took(connection, read.known_hosts),
+         :ok <- same_commit(environment, shown, commit),
+         git = %{branch: environment.branch, commit: commit},
+         {:ok, number} <- Hooks.import_release_files(files, tenant_id, actor, git),
+         {:ok, release_id} <- release_id(tenant_id, number) do
+      Logger.info(
+        "Release ##{number} of tenant #{tenant_id} taken in from git branch " <>
+          "#{environment.branch} at #{commit}"
+      )
+
+      record(tenant_id, environment, commit, :seen, nil, release_id, nil, [], release_info(files))
+      resolve_notice(tenant_id, environment)
+      EnvironmentGit.resend_failed(tenant_id, environment.branch)
+      {:ok, number}
+    else
+      {:ok, %{commit: nil}} ->
+        {:error, "#{environment.branch} does not exist."}
+
+      {:error, message} ->
+        Logger.warning(
+          "Release on git branch #{environment.branch} of tenant #{tenant_id} not taken in: " <>
+            message
+        )
+
+        {:error, message}
+    end
+  end
+
+  defp same_commit(_environment, commit, commit), do: :ok
+
+  defp same_commit(environment, _shown, _commit) do
+    {:error,
+     "#{environment.branch} has moved since it was read: wait for the next read and import " <>
+       "the release it shows."}
+  end
+
   defp import_failed(tenant_id, environment, commit, message) do
     Logger.error(
       "Release on git branch #{environment.branch} of tenant #{tenant_id} not imported " <>
@@ -590,18 +853,29 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
     |> Base.encode16(case: :lower)
   end
 
-  defp record(tenant_id, environment, commit, state, digest, release_id, error, replaced \\ []) do
+  defp record(
+         tenant_id,
+         environment,
+         commit,
+         state,
+         digest,
+         release_id,
+         error,
+         replaced \\ [],
+         release_info \\ nil
+       ) do
     case SQL.query(
            Repo,
            """
            INSERT INTO environment_git_reads
              (environment_id, tenant_id, branch, commit, state, digest, release_id, error,
-              replaced, read_at)
-           VALUES ($1, $2, $8, $3, $4, $5, $6, $7, $9, now())
+              replaced, release_info, read_at)
+           VALUES ($1, $2, $8, $3, $4, $5, $6, $7, $9, $10, $11)
            ON CONFLICT (environment_id) DO UPDATE SET branch = EXCLUDED.branch,
              commit = EXCLUDED.commit, state = EXCLUDED.state, digest = EXCLUDED.digest,
              release_id = EXCLUDED.release_id, error = EXCLUDED.error,
-             replaced = EXCLUDED.replaced, read_at = now()
+             replaced = EXCLUDED.replaced, release_info = EXCLUDED.release_info,
+             read_at = EXCLUDED.read_at
            """,
            [
              Ecto.UUID.dump!(environment.id),
@@ -612,7 +886,11 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
              release_id && Ecto.UUID.dump!(release_id),
              error,
              environment.branch,
-             replaced
+             replaced,
+             release_info,
+             # The application's clock, as activations' `activated_at`: the
+             # column compares the two (`EnvironmentReleases.overview/1`).
+             DateTime.utc_now()
            ]
          ) do
       {:ok, _result} ->

@@ -374,6 +374,60 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
                "Replaced edits made here to #{ctx.pipeline.name}"
     end
 
+    test "a remote environment's box shows its branch, and a release made elsewhere can be " <>
+           "imported",
+         ctx do
+      licence(true)
+      {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+
+      prod =
+        Alternera.Testing.Environment
+        |> Ash.Changeset.for_create(
+          :create,
+          %{name: "Prod", source: :releases, location: :remote, git_branch: "release/prod"},
+          tenant: ctx.tenant.id
+        )
+        |> Ash.create!(authorize?: false)
+
+      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, version: "3.0.0")
+      view = open(ctx.conn)
+
+      assert view |> element("#release-environment-#{prod.id}") |> render() =~
+               "Nothing written to release/prod yet"
+
+      # No git connection here: nothing would be written, and it says so.
+      assert view |> element("#release-make-live-#{ready.id}-#{prod.id}") |> render() =~
+               "No git connection is set up, so release 3.0.0 is not written to release/prod"
+
+      Repo.query!(
+        "INSERT INTO environment_git_reads (environment_id, tenant_id, branch, commit, state, " <>
+          "release_info, read_at) VALUES ($1, $2, 'release/prod', 'abcdef0123456789', 'seen', " <>
+          "$3, now())",
+        [
+          Ecto.UUID.dump!(prod.id),
+          Ecto.UUID.dump!(ctx.tenant.id),
+          %{"version" => "2.0.1", "source" => %{"environment" => "Prod", "promoted_by" => "Rita"}}
+        ]
+      )
+
+      view = open(ctx.conn)
+      box = view |> element("#release-environment-#{prod.id}") |> render()
+      assert box =~ "On release/prod: not made here"
+
+      assert view |> element("#release-environment-elsewhere-#{prod.id}") |> render() =~
+               "Release 2.0.1 on release/prod, made live in Prod by Rita, was not made here"
+
+      refute has_element?(view, "#release-environment-git-read-#{prod.id}")
+
+      # No git connection here: the import says why it did not happen.
+      view |> element("#release-environment-take-in-#{prod.id}") |> render_click()
+
+      assert_push_event(view, "notification", %{
+        type: "error",
+        message: "The release was not imported: No git connection is set up."
+      })
+    end
+
     test "the list has a column per environment and promotes a pipeline", ctx do
       licence(true)
       {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)

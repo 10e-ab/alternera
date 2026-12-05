@@ -40,6 +40,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
   alias Alternera.MaskingAccess
   alias Alternera.Pipelines.ApiDefinitions.ApiVersions
   alias Alternera.Pipelines.ApiDefinitions.DraftLinks
+  alias Alternera.Pipelines.EnvironmentGit
   alias Alternera.Pipelines.EnvironmentGitPoll
   alias Alternera.Pipelines.EnvironmentReleases
   alias Alternera.Pipelines.Releases
@@ -488,12 +489,12 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
                 name="hero-exclamation-triangle"
                 class="w-3.5 h-3.5 align-text-bottom"
               />
-              {git_text(kind, write)}
+              {git_text(kind, write, column)}
             </div>
             <%!-- What this installation last read from the environment's own
                   branch (`EnvironmentGitPoll`). --%>
             <div
-              :if={column[:git_read]}
+              :if={column[:git_read] && column.git_read.state != :seen}
               id={"release-environment-git-read-#{column_id(column)}"}
               class={[
                 "text-xs break-words",
@@ -533,6 +534,30 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
             >
               <.icon name="hero-exclamation-triangle" class="w-3.5 h-3.5 align-text-bottom" />
               Replaced edits made here to {Enum.join(column.git_read.replaced, ", ")}
+            </div>
+            <%!-- A remote environment's branch holds a release made on
+                  another installation (a hotfix): Import takes it in as a
+                  ready release (`EnvironmentGitPoll.take_in/4`). --%>
+            <div
+              :if={column[:elsewhere]}
+              id={"release-environment-elsewhere-#{column_id(column)}"}
+              class="text-xs break-words text-amber-700 dark:text-amber-300"
+            >
+              <.icon name="hero-exclamation-triangle" class="w-3.5 h-3.5 align-text-bottom" />
+              {elsewhere_text(column)}
+              <button
+                :if={@can_write}
+                id={"release-environment-take-in-#{column_id(column)}"}
+                type="button"
+                class="ml-1 underline hover:no-underline"
+                phx-click="take_in"
+                phx-value-environment={column.key}
+                phx-value-commit={column.git_read.commit}
+                phx-target={@myself}
+                data-confirm={take_in_confirm(column, @overview)}
+              >
+                Import
+              </button>
             </div>
           </li>
         </ol>
@@ -719,7 +744,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
                           phx-value-id={release.id}
                           phx-value-environment={environment.id}
                           phx-target={@myself}
-                          data-confirm={"#{environment.name} gets #{ref(release)}'s pipelines. Make it live there?"}
+                          data-confirm={make_live_confirm(environment, release, @git_writes?)}
                           class="alternera-menu-item"
                         >
                           {environment.name}
@@ -1096,6 +1121,29 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
     end)
   end
 
+  def handle_event("take_in", %{"environment" => environment_id, "commit" => commit}, socket) do
+    with_write(socket, "import a release from an environment's git branch", fn socket ->
+      %{tenant_id: tenant_id, overview: overview, current_user: user} = socket.assigns
+
+      if Enum.any?(overview, &(&1.key == environment_id and &1[:elsewhere] != nil)) do
+        case EnvironmentGitPoll.take_in(tenant_id, environment_id, user, commit) do
+          {:ok, number} ->
+            socket |> notify_success("Imported as ready release #{number}") |> load()
+
+          {:error, message} ->
+            notify_error(socket, "The release was not imported: " <> message)
+        end
+      else
+        Logger.warning(
+          "Refused to import from environment #{inspect(environment_id)}'s branch for tenant " <>
+            "#{tenant_id}: it holds no release made elsewhere"
+        )
+
+        notify_error(socket, "That environment's branch holds no release to import")
+      end
+    end)
+  end
+
   def handle_event("read_again", %{"environment" => environment_id}, socket) do
     with_write(socket, "read an environment's git branch again", fn socket ->
       %{tenant_id: tenant_id, overview: overview} = socket.assigns
@@ -1220,6 +1268,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
     |> assign_releases(list_or_empty(Releases.list(tenant_id, user)))
     |> assign_version_suggestion()
     |> assign(:environments, release_environments(tenant_id, user))
+    |> assign(:git_writes?, EnvironmentGit.writes?(tenant_id))
     |> assign_overview(tenant_id)
     |> assign(:workbench?, Workbench.enabled?())
     |> assign_api_overview(tenant_id)
@@ -1361,7 +1410,9 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
 
     case EnvironmentReleases.activate(tenant_id, id, environment_id, user) do
       {:ok, _activation} ->
-        socket |> notify_success("The release is live in #{name}") |> load()
+        socket
+        |> notify_success(made_live_text(socket.assigns, environment_id, name))
+        |> load()
 
       {:error, {:missing_variables, missing}} ->
         socket
@@ -1407,10 +1458,20 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
   defp column_id(%{key: id}), do: id
 
   defp column_runs(%{source: :saves}), do: "Follows saves"
+
+  defp column_runs(%{location: :remote, branch: branch, release: release, elsewhere: elsewhere})
+       when is_binary(branch) do
+    cond do
+      release -> "#{upcase_first(ref(release))} on #{branch}"
+      elsewhere -> "On #{branch}: not made here"
+      true -> "Nothing written to #{branch} yet"
+    end
+  end
+
   defp column_runs(%{follows_default: true}), do: "Follows Live"
   defp column_runs(%{source: :default, release: nil}), do: "Saved pipelines"
   defp column_runs(%{release: nil}), do: "—"
-  defp column_runs(%{release: release}), do: String.capitalize(ref(release))
+  defp column_runs(%{release: release}), do: upcase_first(ref(release))
 
   # How a named environment runs its own release (`EnvironmentCompiles`);
   # nil while it runs interpreted with no compile to speak of.
@@ -1431,8 +1492,8 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
   # How the release was written to the next environment's git branch, or
   # back to the environment's own (`EnvironmentGit`); the column shows
   # nothing when there was none.
-  defp git_text(kind, write) do
-    to = if kind == :write_back, do: "back to", else: "to"
+  defp git_text(kind, write, column) do
+    to = if kind == :write_back and column[:location] != :remote, do: "back to", else: "to"
 
     case write do
       %{state: :writing, branch: branch} ->
@@ -1562,6 +1623,13 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
   # live at once, or before releases had versions, has none).
   defp ref(%{version: version}) when is_binary(version), do: "release #{version}"
   defp ref(%{number: number}), do: "release #{number}"
+
+  # The first letter up, the rest as given: a version or a name keeps its
+  # capitals (`String.capitalize/1` lowercases them).
+  defp upcase_first(text) do
+    {first, rest} = String.split_at(text, 1)
+    String.upcase(first) <> rest
+  end
 
   defp assign_call_graph(socket, tenant_id, user) do
     case Releases.call_graph(tenant_id, user) do
@@ -1703,6 +1771,69 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
         Logger.error("Failed to read tenant #{tenant_id} for releases: #{inspect(error)}")
         nil
     end
+  end
+
+  # A remote environment with a branch is not made live from here: the
+  # release is written to its branch, for its own installation to take.
+  defp sent?(%{location: :remote, git_branch: branch}) when is_binary(branch), do: true
+  defp sent?(_environment), do: false
+
+  # Without a git connection (or the licence) nothing is written: the
+  # activation is the only record that the release went there.
+  defp make_live_confirm(environment, release, writes?) do
+    cond do
+      sent?(environment) and writes? ->
+        "#{upcase_first(ref(release))} is written to #{environment.git_branch} for " <>
+          "#{environment.name}'s installation to take in. Send it?"
+
+      sent?(environment) ->
+        "No git connection is set up, so #{ref(release)} is not written to " <>
+          "#{environment.git_branch}: it is only recorded as sent to #{environment.name}. " <>
+          "Record it?"
+
+      true ->
+        "#{environment.name} gets #{ref(release)}'s pipelines. Make it live there?"
+    end
+  end
+
+  defp made_live_text(%{environments: environments, git_writes?: writes?}, id, name) do
+    case Enum.find(environments, &(&1.id == id)) do
+      %{git_branch: branch} = environment when is_binary(branch) ->
+        cond do
+          sent?(environment) and writes? ->
+            "The release is being written to #{branch} for #{name}"
+
+          sent?(environment) ->
+            "The release is recorded as sent to #{name}; nothing was written"
+
+          true ->
+            "The release is live in #{name}"
+        end
+
+      _other ->
+        "The release is live in #{name}"
+    end
+  end
+
+  defp elsewhere_text(%{elsewhere: info, branch: branch}) do
+    origin = EnvironmentGitPoll.release_origin(info)
+
+    "#{upcase_first(EnvironmentGitPoll.release_label(info))} on #{branch}" <>
+      if(origin, do: ", #{origin},", else: "") <> " was not made here"
+  end
+
+  # Importing saves its pipelines over this tenant's: an environment here
+  # that follows saves runs them at once.
+  defp take_in_confirm(column, overview) do
+    saves = for %{source: :saves, name: name} <- overview, do: name
+
+    "Imports #{EnvironmentGitPoll.release_label(column.elsewhere)} from #{column.branch} as a " <>
+      "ready release, saving its pipelines over the ones here." <>
+      case saves do
+        [] -> ""
+        [one] -> " #{one} follows saves and runs them at once."
+        many -> " #{Enum.join(many, ", ")} follow saves and run them at once."
+      end <> " Import it?"
   end
 
   defp environment_name(environments, id) do
