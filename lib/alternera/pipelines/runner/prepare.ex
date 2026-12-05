@@ -1393,8 +1393,8 @@ defmodule Alternera.Pipelines.Runner.Prepare do
   # way, and a Call entered on the head, which resolves its inputs there
   # (`call_follows?/2`); one that reads what only the body phase gives,
   # kept on the head because a step held there or the pivot reads its
-  # result, is marked `early_call_reads`, which a save refuses. In a choice that waits it is
-  # `stranded` instead.
+  # result, is marked `early_call_reads`, which a save refuses. In a
+  # choice that waits it is `stranded` instead.
   defp runs_before(step, node, ctx, passed) do
     if passed.body_steps != [] and not one_phase?(ctx) and Map.get(ctx, :waiting) != true do
       held? = held?(step, node, ctx.direction, passed)
