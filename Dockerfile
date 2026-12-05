@@ -34,8 +34,9 @@ ARG OBSERVATORY_RUNNER=1
 # (alternera_plugin_wasm_framework, from alternera-wasm: Runtime.Port). Built
 # from the framework's crate under its own toolchain pin (rust-toolchain.toml)
 # and lock file. Only the crate is copied, so the stage stays cached until the
-# framework's version changes and builds alongside the builder. The binary is staged under its
-# Rust target triple, the directory Runtime.Port.Binary.target/0 names, and
+# framework's version changes and builds alongside the builder. The binary is
+# staged under its Rust target triple, the directory
+# Runtime.Port.Binary.target/0 names, and
 # the builder puts it in the package's priv/ before `mix release`.
 # RUST_VERSION must equal rust-toolchain.toml's channel (the build fails
 # otherwise, rather than downloading a second toolchain) and the image's
