@@ -53,6 +53,7 @@ defmodule Alternera.Application.AccountsHooks do
   alias Alternera.SSL.ProxyClientCertStore
   alias Alternera.SSL.TenantCaProvisioner
   alias Alternera.Testing.AuthProfile
+  alias Alternera.Testing.Environment
   alias Alternera.Testing.TestsRuntime
   alias Alternera.Testing.TestsStorage
 
@@ -144,11 +145,15 @@ defmodule Alternera.Application.AccountsHooks do
   @impl true
   def membership_changed(user_id), do: Access.forget(user_id)
 
-  # Off in the test environment (`:seed_default_conventions`), where a
-  # fixture tenant would otherwise refuse every pipeline a test saves over
-  # MCP without tests; the tests that are about the default turn it on.
+  # Saved always (a failure is logged there, and the tenant stands without
+  # it). The conventions are off in the test environment
+  # (`:seed_default_conventions`), where a fixture tenant would otherwise
+  # refuse every pipeline a test saves over MCP without tests; the tests
+  # that are about the default turn it on.
   @impl true
   def tenant_created(tenant_id) do
+    _ = Environment.ensure_saved(tenant_id)
+
     if Application.get_env(:alternera, :seed_default_conventions, true),
       do: Conventions.seed_defaults(tenant_id),
       else: :ok

@@ -15,6 +15,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
   alias Alternera.Pipelines.Releases
   alias Alternera.Repo
   alias Alternera.SystemActor
+  alias Alternera.Testing.Environment
 
   setup %{conn: conn} do
     tenant = create_tenant()
@@ -191,7 +192,8 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
       assert view |> element("#release-environment-#{ctx.qa.id}") |> render() =~ "Follows Live"
       assert view |> element("#release-environment-default") |> render() =~ "Live"
 
-      assert [_qa, _live] =
+      # The built-in Saved environment first, as every tenant has it.
+      assert [_saved, _qa, _live] =
                view
                |> render()
                |> LazyHTML.from_fragment()
@@ -436,19 +438,8 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
       licence(true)
       {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
 
-      dev =
-        Alternera.Testing.Environment
-        |> Ash.Changeset.for_create(:create, %{name: "Dev", source: :saves},
-          tenant: ctx.tenant.id
-        )
-        |> Ash.create!(authorize?: false)
-
-      {:ok, _ids} =
-        Alternera.Testing.Environment
-        |> Ash.ActionInput.for_action(:reorder, %{ids: [dev.id, ctx.qa.id]},
-          tenant: ctx.tenant.id
-        )
-        |> Ash.run_action(authorize?: false)
+      # The built-in Saved environment, first, follows saves.
+      {:ok, dev} = Environment.saved(ctx.tenant.id)
 
       saved = save_again(ctx, 7)
       id = saved.id

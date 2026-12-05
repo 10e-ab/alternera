@@ -66,9 +66,10 @@ the header's environment picker names, and the MCP store tools take an
 run uses the stores of the environment it runs in (the tenant's own in
 Live), and a pipeline test its private one. Deleting an
 environment deletes its entries, persistent ones included. Without the
-environments licence every request runs in no environment, and the
-environments' entries stay where they are until the environment is
-deleted.
+environments licence a request runs in Live or in the built-in
+[Saved](variables-and-auth-profiles.md#saved-and-live) environment, which
+keeps its stores; the other environments' entries stay where they are
+until the environment is deleted.
 
 ## Lua store functions
 
@@ -158,9 +159,12 @@ and so does a pipeline the script passed the value to as an input.
 The [**Stores**](app:/pipelines?pipelines_tab=stores) tab of the
 Pipelines page lists the tenant's stores on the instance that serves the
 page: entries, memory, evictions, hits and misses per store, and the
-tenant's totals. With [environments](#stores-in-environments), it shows
-the entries of the environment the header's picker names, and says
-which; the settings are the same in every environment.
+tenant's totals. It shows the entries of the environment the header's
+picker names, and says which: the built-in
+[Saved](variables-and-auth-profiles.md#saved-and-live) environment keeps
+entries apart from Live's, as every
+[environment](#stores-in-environments) does where licensing covers
+them. The settings are the same in every environment.
 
 Opening a named store lists its keys and looks a key up (a secret
 store's value is never shown); **Find in value** marks every match in

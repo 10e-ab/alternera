@@ -93,7 +93,8 @@ defmodule AlterneraWeb.TenantShow.LicensedTabsTest do
       refute has_element?(view, "#tenant-nav-environments")
       refute has_element?(view, "#tenant-nav-select option[value=environments]")
       assert has_element?(view, "#settings-tab")
-      assert count(Environment, tenant) == 1
+      # The created one, beside the built-in Saved.
+      assert count(Environment, tenant) == 2
     end
   end
 

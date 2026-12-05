@@ -1,7 +1,8 @@
 defmodule Alternera.Contract.EnvironmentsApi.ReorderTest do
   @moduledoc """
   Contract tests for POST /api/tenants/:tenant_id/environments/reorder: the
-  tenant's environments in a new order, every id once.
+  tenant's environments in a new order, every id once, the built-in Saved
+  environment first.
   """
   use AlterneraWeb.ConnCase, async: true
 
@@ -34,8 +35,9 @@ defmodule Alternera.Contract.EnvironmentsApi.ReorderTest do
       put_req_header(conn, "authorization", "Bearer #{api_key.__metadata__[:plaintext_api_key]}")
 
     envs = for name <- ~w(Dev QA Prod), do: create_env(tenant.id, name)
+    {:ok, saved} = Environment.saved(tenant.id)
 
-    {:ok, tenant_id: tenant.id, conn: conn, envs: envs}
+    {:ok, tenant_id: tenant.id, conn: conn, envs: envs, saved: saved}
   end
 
   defp create_env(tenant_id, name) do
@@ -60,15 +62,34 @@ defmodule Alternera.Contract.EnvironmentsApi.ReorderTest do
   end
 
   test "a new environment goes last", %{conn: conn, tenant_id: tenant_id} do
-    assert listed(conn, tenant_id) == [{"Dev", 1}, {"QA", 2}, {"Prod", 3}]
+    assert listed(conn, tenant_id) == [{"Saved", 1}, {"Dev", 2}, {"QA", 3}, {"Prod", 4}]
   end
 
-  test "sets the order and the list follows it", %{conn: conn, tenant_id: tenant_id, envs: envs} do
+  test "sets the order and the list follows it", %{
+    conn: conn,
+    tenant_id: tenant_id,
+    envs: envs,
+    saved: saved
+  } do
     [dev, qa, prod] = envs
-    ids = [prod.id, dev.id, qa.id]
+    ids = [saved.id, prod.id, dev.id, qa.id]
 
     assert json_response(reorder(conn, tenant_id, ids), 201) == ids
-    assert listed(conn, tenant_id) == [{"Prod", 1}, {"Dev", 2}, {"QA", 3}]
+    assert listed(conn, tenant_id) == [{"Saved", 1}, {"Prod", 2}, {"Dev", 3}, {"QA", 4}]
+  end
+
+  test "puts Saved first wherever the order lists it", %{
+    conn: conn,
+    tenant_id: tenant_id,
+    envs: [dev, qa, prod],
+    saved: saved
+  } do
+    conn = reorder(conn, tenant_id, [prod.id, dev.id, saved.id, qa.id])
+
+    assert json_response(conn, 201) == [saved.id, prod.id, dev.id, qa.id]
+
+    assert listed(build_conn_like(conn), tenant_id) ==
+             [{"Saved", 1}, {"Prod", 2}, {"Dev", 3}, {"QA", 4}]
   end
 
   test "refuses an order that leaves an environment out", %{
@@ -79,7 +100,9 @@ defmodule Alternera.Contract.EnvironmentsApi.ReorderTest do
     conn = reorder(conn, tenant_id, [qa.id, dev.id])
 
     assert conn.status in [400, 422]
-    assert listed(build_conn_like(conn), tenant_id) == [{"Dev", 1}, {"QA", 2}, {"Prod", 3}]
+
+    assert listed(build_conn_like(conn), tenant_id) ==
+             [{"Saved", 1}, {"Dev", 2}, {"QA", 3}, {"Prod", 4}]
   end
 
   test "refuses an order that names one twice", %{

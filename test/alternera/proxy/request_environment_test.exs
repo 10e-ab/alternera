@@ -2,7 +2,8 @@ defmodule Alternera.Proxy.RequestEnvironmentTest do
   @moduledoc """
   The environment a request runs in (`Proxy.RequestEnvironment`): a proxy
   user's `environment_id` over a reverse site's, the `environments` licence
-  over both, the cache and what drops it, and the writes that set it.
+  over both (the built-in Saved environment aside, which every tenant runs
+  requests in), the cache and what drops it, and the writes that set it.
   """
   use Alternera.DataCase, async: true
 
@@ -19,9 +20,12 @@ defmodule Alternera.Proxy.RequestEnvironmentTest do
     TestHelpers.create_membership(admin, tenant, "tenant_admin")
     set_licence(true)
 
+    {:ok, saved} = Environment.saved(tenant.id)
+
     {:ok,
      tenant: tenant,
      admin: admin,
+     saved: saved,
      qa: environment(tenant, "QA"),
      prod: environment(tenant, "Prod")}
   end
@@ -80,10 +84,15 @@ defmodule Alternera.Proxy.RequestEnvironmentTest do
       assert RequestEnvironment.forget(none) == none
     end
 
-    test "without the licence the choice gives none", ctx do
+    test "without the licence the choice gives none, but for Saved", ctx do
       set_licence(false)
       auth_info = RequestEnvironment.put(%{chosen_environment: %{id: ctx.qa.id}}, nil)
       refute Map.has_key?(auth_info, :environment_id)
+
+      assert %{environment_id: id} =
+               RequestEnvironment.put(%{chosen_environment: %{id: ctx.saved.id}}, nil)
+
+      assert id == ctx.saved.id
     end
   end
 
@@ -109,11 +118,18 @@ defmodule Alternera.Proxy.RequestEnvironmentTest do
       assert RequestEnvironment.resolve(nil, site(ctx.tenant).id) == nil
     end
 
-    test "without the licence every request runs in none", ctx do
+    test "without the licence a request runs in Saved alone", ctx do
       user = TestHelpers.create_proxy_user(ctx.tenant, %{environment_id: ctx.qa.id})
+      saved_user = TestHelpers.create_proxy_user(ctx.tenant, %{environment_id: ctx.saved.id})
+      site = site(ctx.tenant, %{environment_id: ctx.saved.id})
       set_licence(false)
 
       assert RequestEnvironment.resolve(user.id, nil) == nil
+      assert RequestEnvironment.resolve(saved_user.id, nil) == ctx.saved.id
+      # A user's choice the licence no longer covers gives way to the site's.
+      assert RequestEnvironment.resolve(user.id, site.id) == ctx.saved.id
+      assert RequestEnvironment.builtin?(ctx.saved.id)
+      refute RequestEnvironment.builtin?(ctx.qa.id)
     end
 
     test "changing a proxy user's environment applies on the next request", ctx do
@@ -177,6 +193,19 @@ defmodule Alternera.Proxy.RequestEnvironmentTest do
 
       assert {:ok, %{environment_id: nil}} =
                update_as(site, ctx.admin, ctx.tenant, %{environment_id: nil})
+    end
+
+    test "without the licence Saved can be set", ctx do
+      set_licence(false)
+      saved_id = ctx.saved.id
+
+      assert {:ok, %{environment_id: ^saved_id}} =
+               update_as(TestHelpers.create_proxy_user(ctx.tenant), ctx.admin, ctx.tenant, %{
+                 environment_id: saved_id
+               })
+
+      assert {:ok, %{environment_id: ^saved_id}} =
+               update_as(site(ctx.tenant), ctx.admin, ctx.tenant, %{environment_id: saved_id})
     end
 
     test "another tenant's environment is refused", ctx do

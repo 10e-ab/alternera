@@ -21,8 +21,9 @@ defmodule Alternera.Proxy.RequestEnvironment do
   them all (the foreign keys set the ids to null). Other nodes keep their
   entries until the TTL runs out.
 
-  Without the `environments` licence every request runs in none, whatever is
-  stored. A failed read is logged and gives none for that request; nothing
+  Without the `environments` licence a request runs only in the tenant's
+  built-in Saved environment (`Testing.Environment`'s `builtin`), the one
+  that follows saves: any other stored choice counts as none. A failed read is logged and gives none for that request; nothing
   is cached, so the next request reads again.
   """
 
@@ -44,10 +45,19 @@ defmodule Alternera.Proxy.RequestEnvironment do
   """
   @spec resolve(String.t() | nil, String.t() | nil) :: String.t() | nil
   def resolve(proxy_user_id, reverse_site_id) do
-    if (proxy_user_id || reverse_site_id) && Licensing.feature_enabled?(:environments) do
-      cached(:proxy_users, proxy_user_id) || cached(:reverse_sites, reverse_site_id)
+    if proxy_user_id || reverse_site_id do
+      licensed? = Licensing.feature_enabled?(:environments)
+
+      usable(cached(:proxy_users, proxy_user_id), licensed?) ||
+        usable(cached(:reverse_sites, reverse_site_id), licensed?)
     end
   end
+
+  # Any environment with the licence; without it, Saved alone.
+  defp usable({environment_id, builtin?}, licensed?) when licensed? or builtin?,
+    do: environment_id
+
+  defp usable(_stored, _licensed?), do: nil
 
   @doc """
   `auth_info` with the request's environment as `environment_id`, set on
@@ -58,8 +68,8 @@ defmodule Alternera.Proxy.RequestEnvironment do
   the request that made it; an auth profile's token fetch
   (`auth_info.token_fetch`, `Proxy.InternalAuth`) runs in the environment
   whose token it fetches, and a replay in the one its sender chose
-  (`auth_info.chosen_environment`, none for nil; only with the
-  `environments` licence). A nil `auth_info` with none stays nil.
+  (`auth_info.chosen_environment`, none for nil; without the
+  `environments` licence only Saved). A nil `auth_info` with none stays nil.
 
   The pipeline reads it from there (`Pipelines.TenantVars.environment/1`),
   and the recording from the codecs' recording context.
@@ -71,9 +81,10 @@ defmodule Alternera.Proxy.RequestEnvironment do
     do: Map.put(auth_info, :environment_id, environment_id)
 
   def put(%{chosen_environment: %{id: environment_id}} = auth_info, _site_id) do
-    if environment_id && Licensing.feature_enabled?(:environments),
-      do: Map.put(auth_info, :environment_id, environment_id),
-      else: Map.delete(auth_info, :environment_id)
+    if environment_id &&
+         (Licensing.feature_enabled?(:environments) or builtin?(environment_id)),
+       do: Map.put(auth_info, :environment_id, environment_id),
+       else: Map.delete(auth_info, :environment_id)
   end
 
   def put(auth_info, site_id) do
@@ -133,28 +144,36 @@ defmodule Alternera.Proxy.RequestEnvironment do
   @spec clear() :: :ok
   def clear, do: TtlCache.clear(@table)
 
+  @doc """
+  Whether environment `environment_id` is its tenant's built-in Saved
+  environment, read once and cached like the rest. False for one that is
+  gone or could not be read (logged).
+  """
+  @spec builtin?(String.t()) :: boolean()
+  def builtin?(environment_id) when is_binary(environment_id),
+    do: match?({_id, true}, cached(:environments, environment_id))
+
   defp cached(_table, nil), do: nil
 
   defp cached(table, id) do
     case TtlCache.fetch(@table, {table, id}, Defaults.auth_cache_ttl_ms(), fn ->
            load(table, id)
          end) do
-      {:ok, environment_id} -> environment_id
+      {:ok, stored} -> stored
       :unread -> nil
     end
   end
 
-  # Plain SQL: one column, read on the request path, and `ProxyUser` and
-  # `ReverseSite` both carry it as a plain id.
-  defp load(table, id) when table in [:proxy_users, :reverse_sites] do
+  # Plain SQL, read on the request path: the environment id
+  # `ProxyUser` and `ReverseSite` both carry as a plain id, with whether it
+  # is Saved; for an environment, whether it is Saved. `{id, builtin?}`,
+  # nil for none.
+  defp load(table, id) when table in [:proxy_users, :reverse_sites, :environments] do
     case Ecto.UUID.dump(id) do
       {:ok, raw} ->
-        case Alternera.Repo.query(
-               "SELECT environment_id FROM #{table} WHERE id = $1",
-               [raw]
-             ) do
-          {:ok, %{rows: [[nil]]}} -> {:ok, nil}
-          {:ok, %{rows: [[env]]}} -> {:ok, Ecto.UUID.load!(env)}
+        case Alternera.Repo.query(query(table), [raw]) do
+          {:ok, %{rows: [[nil, _builtin]]}} -> {:ok, nil}
+          {:ok, %{rows: [[env, builtin]]}} -> {:ok, {Ecto.UUID.load!(env), builtin == true}}
           {:ok, %{rows: []}} -> {:ok, nil}
           {:error, error} -> unread(table, id, error)
         end
@@ -164,6 +183,13 @@ defmodule Alternera.Proxy.RequestEnvironment do
     end
   rescue
     error -> unread(table, id, Exception.message(error))
+  end
+
+  defp query(:environments), do: "SELECT id, builtin FROM environments WHERE id = $1"
+
+  defp query(table) do
+    "SELECT r.environment_id, e.builtin FROM #{table} r " <>
+      "LEFT JOIN environments e ON e.id = r.environment_id WHERE r.id = $1"
   end
 
   defp unread(table, id, error) do

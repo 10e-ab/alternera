@@ -1281,13 +1281,18 @@ checks.
 
 | `environments`
 | `Environment` create, update and `reorder` (never destroy), a
-  non-global `Variable`'s create and update, the Environments page and the
-  environment selects. Without it `Testing.VariableSubstitutor` drops the
-  environment a load names before its cache key, so every caller resolves
-  the global variables only. Setting a `ProxyUser`'s or `ReverseSite`'s
-  `environment_id` (clearing it stays free), and without it
-  `Proxy.RequestEnvironment.resolve/2` answers none, so traffic is
-  recorded under no environment.
+  non-global `Variable`'s create and update, the Environments page and
+  every environment but the tenant's built-in Saved one
+  (<<saved-environment>>) in the environment selects
+  (`EnvironmentTag.stages/2`). Without it `Testing.VariableSubstitutor`
+  drops the environment a load names before its cache key, so every
+  caller resolves the global variables only, and
+  `Pipelines.EnvironmentSettings` reads Saved as following saves with no
+  directives. Setting a `ProxyUser`'s or `ReverseSite`'s `environment_id`
+  to any environment but Saved (`Policies.EnvironmentAllowed`; clearing
+  it stays free), and without it `Proxy.RequestEnvironment.resolve/2`
+  answers Saved or none, so traffic is recorded under Saved or no
+  environment.
 
 | `secure_ingress`
 | Free by default: TLS to the forward port with client-certificate
@@ -1456,9 +1461,11 @@ the `version_history` feature is on.
 Deleting a tenant is hard but possible, by design. `Accounts.TenantDeletion`
 refuses unless the tenant is disabled, has no other members, and holds
 none of the user-authored content or credentials it lists (tests, pipelines,
-variables, API keys, every certificate kind, reverse sites and more), and
-the error names each blocker with a count. What goes with the tenant is
-its proxy users, memberships, all recorded traffic (partitions dropped
+variables, environments but the built-in Saved one, API keys, every
+certificate kind, reverse sites and more), and the error names each
+blocker with a count. What goes with the tenant is its Saved environment
+(the `environments` foreign key to `tenants` cascades, and by then the
+table holds Saved alone), its proxy users, memberships, all recorded traffic (partitions dropped
 after the transaction commits, never inside it, because a `DROP` there
 would hold `ACCESS EXCLUSIVE` on all twelve global traffic parents until
 commit and could exhaust `max_locks_per_transaction` — every other tenant's

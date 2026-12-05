@@ -59,7 +59,8 @@ defmodule Alternera.Contract.EnvironmentsApi.GetTest do
       assert json["data"]["attributes"]["name"] == "Development"
       assert json["data"]["attributes"]["description"] == "Dev env"
       assert json["data"]["attributes"]["color"] == "#22C55E"
-      assert json["data"]["attributes"]["position"] == 1
+      # After the tenant's built-in Saved environment
+      assert json["data"]["attributes"]["position"] == 2
     end
 
     test "returns 404 for non-existent environment", %{conn: conn, tenant_id: tenant_id} do

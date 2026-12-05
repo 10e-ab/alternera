@@ -385,9 +385,9 @@
         />
         <%!-- Environment Filter: the environment the request ran in
               (`http_exchanges.environment_id`: the proxy user's, else the
-              reverse site's). Licensed, so hidden without the licence. --%>
+              reverse site's): Saved, and with the licence every one. --%>
         <.alternera_filter_select
-          :if={@environments_licensed}
+          :if={@environments != []}
           label="Environment"
           name="filters[environment]"
           value={@filters["environment"] || ""}

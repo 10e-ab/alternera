@@ -171,7 +171,12 @@ defmodule AlterneraWeb.JsonApi.PipelineReleasesApiTest do
                |> post("#{base(ctx)}/#{made["id"]}/promote", body(%{}))
                |> json_response(201)
 
-      assert %{"environments" => [%{"id" => nil, "name" => "Live", "release" => release}]} =
+      assert %{
+               "environments" => [
+                 %{"name" => "Saved", "source" => "saves"},
+                 %{"id" => nil, "name" => "Live", "release" => release}
+               ]
+             } =
                admin.() |> get("#{base(ctx)}/environments") |> json_response(200)
 
       assert release["id"] == made["id"]
@@ -342,7 +347,7 @@ defmodule AlterneraWeb.JsonApi.PipelineReleasesApiTest do
       assert {:ok, %{release_control: true}} =
                run(:set_pipeline_release_control, %{release_control: true}, ctx)
 
-      assert {:ok, %{environments: [%{name: "Live", release: %{id: active}}]}} =
+      assert {:ok, %{environments: [%{name: "Saved"}, %{name: "Live", release: %{id: active}}]}} =
                run(:list_environments, %{}, ctx, :log_viewer)
 
       assert active == ready.id

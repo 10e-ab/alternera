@@ -366,13 +366,14 @@ defmodule Alternera.Accounts.ProxyUser do
       authorize_if always()
     end
 
-    # Running a proxy user's requests in an environment is licensed;
-    # clearing it back to none stays free.
+    # Running a proxy user's requests in an environment is licensed, but
+    # for the tenant's built-in Saved one; clearing it back to none stays
+    # free.
     policy [
       action_type([:create, :update]),
       {Alternera.Policies.ChangingAnyAttribute, attributes: [:environment_id]}
     ] do
-      forbid_unless {Alternera.Policies.FeatureEnabled, feature: :environments}
+      forbid_unless Alternera.Policies.EnvironmentAllowed
       authorize_if always()
     end
 

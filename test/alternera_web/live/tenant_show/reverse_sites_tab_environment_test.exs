@@ -2,9 +2,10 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabEnvironmentTest do
   @moduledoc """
   The Environment of a reverse site (`ReverseSite.environment_id`): the
   select of the site modal, the Environment section of the Workbench's site
-  tab, and the Environment column of the Sites list. All need the
-  `:environments` licence: without it none of them is shown, and a save
-  leaves the stored environment alone.
+  tab, and the Environment column of the Sites list. Every environment
+  needs the `:environments` licence but the tenant's built-in Saved one:
+  without it they offer Saved alone, and a save leaves a stored environment
+  the licence no longer covers alone.
   """
 
   use AlterneraWeb.ConnCase, async: true
@@ -130,23 +131,48 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabEnvironmentTest do
       :ok
     end
 
-    test "no select, no column, and a save keeps the stored environment", %{
+    test "the select offers Saved alone, and a save keeps the stored environment", %{
       conn: conn,
       tenant: tenant,
       staging: staging
     } do
+      {:ok, saved} = Environment.saved(tenant.id)
       site = create_site(tenant, %{name: "Kept", environment_id: staging.id})
       view = open_tab(conn, tenant)
 
-      refute has_element?(view, "#site-environment-#{site.id}")
+      # The list names it, marked, as the select does.
+      assert has_element?(
+               view,
+               "#site-environment-#{site.id}",
+               "needs the environments licence"
+             )
 
       view |> element("#edit-site-#{site.id}") |> render_click()
-      refute has_element?(view, "#reverse-site-environment")
+      assert has_element?(view, "#reverse-site-environment option[value='#{saved.id}']", "Saved")
+
+      assert has_element?(
+               view,
+               "#reverse-site-environment option[value='#{staging.id}']",
+               "needs the environments licence"
+             )
 
       submit(view, %{"name" => "Renamed"})
 
       assert %{name: "Renamed", environment_id: environment_id} = stored(tenant, site)
       assert environment_id == staging.id
+    end
+
+    test "a site can run in Saved", %{conn: conn, tenant: tenant} do
+      {:ok, saved} = Environment.saved(tenant.id)
+      site = create_site(tenant, %{name: "Preview"})
+      view = open_tab(conn, tenant)
+
+      view |> element("#edit-site-#{site.id}") |> render_click()
+      submit(view, %{"environment_id" => saved.id})
+
+      assert %{environment_id: environment_id} = stored(tenant, site)
+      assert environment_id == saved.id
+      assert has_element?(view, "#site-environment-#{site.id}", "Saved")
     end
   end
 
@@ -182,17 +208,24 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabEnvironmentTest do
       assert stored(tenant, site).environment_id == production.id
     end
 
-    test "has no Environment section without the licence", %{
+    test "offers Saved alone without the licence", %{
       conn: conn,
       tenant: tenant,
       site: site
     } do
       put_features(false)
+      {:ok, saved} = Environment.saved(tenant.id)
       view = mount_workbench(conn, ReverseSiteItem.key(tenant.id, site.id))
 
       assert has_element?(view, "#p0-reverse-site-form")
-      refute has_element?(view, "#p0-reverse-site-environment-select")
-      refute has_element?(view, "#p0-reverse-site-nav-environment")
+
+      assert has_element?(
+               view,
+               "#p0-reverse-site-environment-select option[value='#{saved.id}']",
+               "Saved"
+             )
+
+      assert has_element?(view, "#p0-reverse-site-nav-environment")
     end
   end
 end

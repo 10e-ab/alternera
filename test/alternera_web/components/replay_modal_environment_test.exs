@@ -112,11 +112,14 @@ defmodule AlterneraWeb.Components.ReplayModalEnvironmentTest do
     |> render_change(%{"_target" => ["environment"], "environment" => environment_id})
   end
 
-  test "is not offered without the licence", ctx do
+  test "offers Saved alone without the licence", ctx do
     licence(false)
-    environment!(ctx, "Dev", :saves)
+    dev = environment!(ctx, "Dev", :saves)
+    {:ok, saved} = Environment.saved(ctx.tenant.id)
+    view = open(ctx, @pipeline)
 
-    refute has_element?(open(ctx, @pipeline), "#replay-environment")
+    assert has_element?(view, "#replay-environment option[value='#{saved.id}']", "Saved")
+    refute has_element?(view, "#replay-environment option[value='#{dev.id}']")
   end
 
   test "starts on the exchange's environment, and the callout follows the choice", ctx do

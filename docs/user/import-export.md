@@ -392,7 +392,12 @@ its [settings](variables-and-auth-profiles.md#environments) and what it
 [**Git branch**](variables-and-auth-profiles.md#git-repository), and an
 update replaces the target environment's with them. Which release is
 live in it, where it runs and whether a release arriving on its branch
-goes live stay the target's.
+goes live stay the target's. The built-in
+[Saved](variables-and-auth-profiles.md#saved-and-live) environment
+travels marked as built-in and meets the target's own Saved whatever
+either is called: an update gives the target's the name it has in the
+file, and it keeps its first place. Another environment that would take
+the name of the target's Saved is refused; rename one of them first.
 
 It also carries the records of every [resource](resources.md) the
 build hosts, one JSON file per resource, `resources/finance.currency.json`

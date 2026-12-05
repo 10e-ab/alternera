@@ -4776,8 +4776,10 @@ compiled without **Record pipeline executions**.
 Filters: **Pipeline Name** (a substring of the current name), **Host**
 and **Path** (substrings of the full original URL), **Exchange ID**
 (exact), **Status** (All, Success, Error), **Environment** (the
-[environment](variables-and-auth-profiles.md#environments) the exchange
-ran in, **None** or **Any**, where licensing covers environments) and
+environment the exchange ran in:
+[**Saved**](variables-and-auth-profiles.md#saved-and-live) and, where
+licensing covers [environments](variables-and-auth-profiles.md#environments),
+each of the tenant's; **None** for Live, or **Any**) and
 the time range, from
 **Last 5 minutes** to **Last 7 days** or **Custom Range**, by default
 **Last 1 hour**. In the text filters `|` separates alternatives. Rows
@@ -4803,7 +4805,7 @@ remembered per browser: **Summary** (any **Execution Error**, the match
 method), **Pipeline** (its name, description, revision, priority and
 **Evaluation Mode** badge), **Caller** (the exchange's **Caller**,
 **Caller Key** and **Usage Plan**, only when it had one, and the
-**Environment** it ran in, where licensing covers environments), **Timing**
+**Environment** it ran in), **Timing**
 (**Total Pipeline Engine Time** against **Pipeline Evaluation Time**,
 **Step Reductions**) and **Identifiers** (the execution, exchange and
 request ids with copy buttons). On the right (below on narrow screens), **Changes
@@ -5025,7 +5027,10 @@ release lists the environments that take releases, where licensing
 covers environments; picking one serves that release's pipelines over
 what the environment ran, to its requests alone, and the release stays
 **Ready** here. An environment that follows saves runs every pipeline as
-saved, released or not. Which environment a request runs in comes from
+saved, released or not. Every tenant has one,
+[Saved](variables-and-auth-profiles.md#saved-and-live), built in and
+free of licensing, so a saved change is tried on real traffic by sending
+it there before a release makes it live. Which environment a request runs in comes from
 its proxy user, else its reverse site, so a tester's proxy user or a
 second hostname for the site reaches it.
 [Replay](replay.md#replaying-from-a-pipeline) picks the environment for
@@ -5042,9 +5047,10 @@ an environment that takes releases, each release made live there is
 compiled in the background where licensing covers compiled pipelines;
 its requests run interpreted until the compile is done, then compiled
 ([Compiled environments](variables-and-auth-profiles.md#compiled-environments)).
-A request in a named environment shares the tenant's
-[stores](caching-and-store.md#the-stores-tab) and upstreams with every
-other request: one that writes to a store writes to the real one.
+A request in a named environment shares the tenant's upstreams with
+every other request, so a call it makes reaches the real one. Its
+[stores](caching-and-store.md#the-stores-tab) have the tenant's names and
+settings, but entries of the environment's own.
 
 On a tenant with an active compiled version, turning release control on
 releases the revisions that version was built from, which is what the

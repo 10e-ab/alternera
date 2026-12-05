@@ -1369,9 +1369,14 @@ raised. An error stop that no step stamped, a failed decision's, is
 answered at the environment's `error_detail` before the tenant's
 (`Runner.fail_closed_answer/3`). A run with no request
 (a trigger) has no environment and gets none. They need the
-`environments` feature. Each environment's
-parsed settings are read with one SQL query and cached in a `TtlCache`
-(`:pipelines_environment_settings_cache`) for `auth_cache_ttl_ms`;
+`environments` feature: without it the built-in Saved environment
+(<<saved-environment>>) reads as following saves with no directives,
+and any other as nothing. Each environment's
+parsed settings, `source` and `builtin` are read with one SQL query and
+cached in a `TtlCache`
+(`:pipelines_environment_settings_cache`) for `auth_cache_ttl_ms`, and
+the licence is checked on the cached row;
+`EnvironmentSettings.builtin?/1` reads the flag from the same entry;
 writing or deleting the environment drops its entry on that node
 (`EnvironmentSettings.forget/1`), and other nodes keep theirs until the
 TTL runs out. A failed read is logged and applies nothing for that
@@ -7395,6 +7400,58 @@ unstated and filling a default. What is kept stays in the file's order. A picked
 there is nothing to put back. A release with every pipeline left out is
 refused; a plain file may import none of its pipelines.
 
+[[saved-environment]]
+==== The built-in Saved environment
+
+Every tenant has one `Testing.Environment` with `builtin` true, named
+Saved: colour `#0EA5E9`, `source` `:saves`, `location` `:local`,
+`position` 1. `Environment.ensure_saved/1` makes it with the
+`create_saved` action unless the tenant has one;
+`Application.AccountsHooks.tenant_created/1` calls it after the tenant's
+create commits (a failure is logged and the tenant stands without it,
+until `EnvironmentTag.stages/2`, the list the screens offer, finds no
+built-in row and calls `ensure_saved/1` again; one made late moves the
+tenant's other environments down one so it comes first).
+The migration `SavedEnvironment` added the column, a partial unique
+index (`environments_one_builtin_per_tenant_index`, `WHERE builtin`, the
+`one_builtin_per_tenant` identity), moved every environment down one and
+inserted a Saved for every tenant, named "Saved (built-in)" where the
+tenant had an environment named Saved already.
+
+Saved cannot be destroyed (`validate_not_builtin/2`, with or without the
+licence); an update keeps its `source` `:saves` and `location` `:local`
+(`validate_builtin/2`), and with the licence may change the rest. The
+`reorder` action's `Testing.Actions.ReorderEnvironments` puts it first
+wherever `ids` lists it, so a client that sends the environments it names
+first (the CLI's `envs reorder`) needs no knowledge of it. `Accounts.TenantDeletion` does not count it as a blocker,
+and it goes with the tenant row: the `environments` foreign key to
+`tenants` cascades (migration `SavedEnvironmentCascade`). The Environments page marks it with a
+"built-in" badge, draws no Delete button for it, disables its move
+buttons and every move above it (`TenantShow.EnvironmentsTab`'s
+`move_buttons/3`), and its dialog posts `source` and `location` as
+hidden fields with a note in place of the Runs and Where it runs
+selects. The Variables tab's hint to make environments shows while the
+tenant has only built-in ones. `ExportImport.TenantResources` exports
+Saved with `builtin: true`, and an import matches that document to the
+target's own Saved whatever either is named, writing it first so that a
+rename frees the old name; no other document matches the target's Saved,
+and one that would take its name is refused unless the file renames it.
+
+Without the `environments` licence Saved is the one environment requests
+run in: `Proxy.RequestEnvironment.resolve/2` and `put/2` keep it and no
+other (<<request-environment>>), `Pipelines.EnvironmentSettings` answers
+it as `:saves` with no directives (<<environment-settings>>), and
+`Testing.VariableSubstitutor` still resolves the global variables only.
+The screens offer `AlterneraWeb.Components.EnvironmentTag.stages/2`,
+every environment with the licence and Saved alone without it: the
+proxy user and reverse site selects and list columns (the tenant page and
+the Workbench), the monitor's and the Executions tab's Environment
+filters, the Replay modal's Environment, the API docs' Run in
+(`ApiDocsTry.environments/2`) and the header picker. A recorded row's
+label names whichever environment it ran in
+(`EnvironmentTag.put_environment/2`, `put_environments/2`), with or
+without the licence.
+
 [[environment-releases]]
 ==== Releases per environment
 
@@ -7404,7 +7461,8 @@ request whose caller did not name the pipelines: `served/1` reads the environmen
 (`TenantVars.environment/1`) and its `source` from the cached row
 `Pipelines.EnvironmentSettings` already keeps for its settings
 (`EnvironmentSettings.source/1`, nil without the `environments`
-licence). `:default` (no environment, no licence) takes `apply_live/3`,
+licence, but `:saves` for the built-in Saved environment,
+<<saved-environment>>). `:default` (no environment, no licence) takes `apply_live/3`,
 the tenant's live list. `:saves` takes `apply_saved/3`: the enabled
 rows, prepared on the `:newest` registry source with no release's API
 versions, and kept under `{tenant_id, :saved_pipelines}`
@@ -7600,8 +7658,10 @@ now. `ReleaseApi` answers these as `POST …/:id/promote`,
 `list_environments` call them.
 
 `AlterneraWeb.EnvironmentPicker` is the header's picker: `LiveUserAuth`
-mounts it on every signed-in page, and with the licence and a tenant that
-has environments it assigns `:current_environment_id` from the
+mounts it on every signed-in page, with or without the licence. It offers
+`EnvironmentTag.stages/2` (every environment with the licence, the
+built-in Saved one alone without it), and for a tenant with any it
+assigns `:current_environment_id` from the
 `environment` URL parameter, an environment id of the tenant or `none` for
 the default environment, and follows it on every `handle_params` through
 an `attach_hook`. Nothing is stored: the parameter travels with the
@@ -7845,7 +7905,9 @@ this tenant recorded as its `git_commit` or `write_back_commit` is
 `skipped`. The import saves
 the pipelines over the tenant's, so the commit is `held`, the reason
 as the row's `error`, while release control is off (the default
-environment runs saves) or an environment here follows saves, and read
+environment runs saves) or an environment here other than the built-in
+Saved one follows saves (`saves_environments/1` reads them with `NOT
+builtin`: Saved shows what is saved, and an import is a save), and read
 again on each poll until neither holds. Otherwise `Git.read_branch/2` fetches it
 (`--depth 1`, checked out detached) and reads the files `git ls-tree -r
 -z` lists under the five release paths: a mode other than `100644` or

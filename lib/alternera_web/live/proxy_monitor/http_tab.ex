@@ -499,23 +499,17 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     |> sync_parent_masking_assigns(assigns)
   end
 
-  # The tenant's environments, for the Environment filter, read once per
-  # tenant: the parent updates this component on every render. Nothing while
-  # licensing does not cover environments, which hides the filter.
+  # The environments for the Environment filter (`EnvironmentTag.stages/2`:
+  # Saved, and with the licence every one), read once per tenant: the parent
+  # updates this component on every render.
   defp assign_environments(socket, tenant_id, current_user) do
     if socket.assigns[:environments_tenant_id] == tenant_id and
          Map.has_key?(socket.assigns, :environments) do
       socket
     else
-      licensed? = EnvironmentTag.licensed?()
-
       socket
       |> assign(:environments_tenant_id, tenant_id)
-      |> assign(:environments_licensed, licensed?)
-      |> assign(
-        :environments,
-        if(licensed?, do: EnvironmentTag.load(tenant_id, current_user), else: [])
-      )
+      |> assign(:environments, EnvironmentTag.stages(tenant_id, current_user))
     end
   end
 

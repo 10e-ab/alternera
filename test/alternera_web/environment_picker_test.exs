@@ -84,10 +84,15 @@ defmodule AlterneraWeb.EnvironmentPickerTest do
            )
   end
 
-  test "no picker without the licence", ctx do
+  test "without the licence it offers Saved alone", ctx do
     licence(false)
+    {:ok, saved} = Environment.saved(ctx.tenant.id)
+
     {:ok, view, _html} = live(ctx.conn, "/pipelines?environment=#{ctx.qa.id}")
-    refute has_element?(view, "#environment-picker")
+    assert view |> element("#environment-picker-current") |> render() =~ "Any environment"
+
+    {:ok, view, _html} = live(ctx.conn, "/pipelines?environment=#{saved.id}")
+    assert view |> element("#environment-picker-current") |> render() =~ "Saved"
   end
 
   test "the Stores tab shows the picked environment's entries", ctx do

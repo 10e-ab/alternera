@@ -84,16 +84,27 @@ defmodule Alternera.ExportImport.TenantResourcesImportTest do
     zip
   end
 
+  # An environment list leaves out the tenant's built-in Saved one, which
+  # every tenant has.
   defp read_all(resource, tenant, opts \\ []) do
     resource
     |> Ash.Query.filter(tenant_id == ^tenant.id)
     |> Ash.read!(Keyword.merge([tenant: tenant.id, authorize?: false], opts))
+    |> Enum.reject(&Map.get(&1, :builtin, false))
   end
+
+  # The exported environments but the built-in Saved one.
+  defp named(docs), do: Enum.reject(docs, &(&1["name"] == "Saved"))
 
   test "the export names references and carries no secret value", %{source: source} do
     {:ok, docs} = TenantResources.export(source.id)
 
-    assert [%{"name" => "staging", "color" => "#22C55E"}] = docs.environments
+    assert [
+             %{"name" => "Saved", "position" => 1, "builtin" => true},
+             %{"name" => "staging", "color" => "#22C55E"} = staging
+           ] = docs.environments
+
+    refute Map.has_key?(staging, "builtin")
     token = Enum.find(docs.tenant_variables, &(&1["key"] == "TOKEN"))
     assert token["secret"] == true
     refute Map.has_key?(token, "value")
@@ -148,8 +159,10 @@ defmodule Alternera.ExportImport.TenantResourcesImportTest do
     zeta = env!.(ctx.source, "zeta")
     staging = Enum.find(read_all(Environment, ctx.source), &(&1.name == "staging"))
 
+    {:ok, saved} = Environment.saved(ctx.source.id)
+
     {:ok, _} =
-      Environment.reorder([zeta.id, staging.id, alpha.id],
+      Environment.reorder([saved.id, zeta.id, staging.id, alpha.id],
         tenant: ctx.source.id,
         authorize?: false
       )
@@ -159,7 +172,7 @@ defmodule Alternera.ExportImport.TenantResourcesImportTest do
     {:ok, docs} = TenantResources.export(ctx.source.id)
 
     assert docs.environments |> Enum.map(&{&1["name"], &1["position"]}) |> Enum.sort() ==
-             [{"alpha", 3}, {"staging", 2}, {"zeta", 1}]
+             [{"Saved", 1}, {"alpha", 4}, {"staging", 3}, {"zeta", 2}]
 
     {:ok, results} =
       Importer.apply_import(export!(ctx.source), ctx.target.id, :create_only,
@@ -170,11 +183,12 @@ defmodule Alternera.ExportImport.TenantResourcesImportTest do
 
     assert Environment.by_tenant!(ctx.target.id, tenant: ctx.target.id, authorize?: false)
            |> Enum.map(&{&1.name, &1.position}) ==
-             [{"local", 1}, {"zeta", 2}, {"staging", 3}, {"alpha", 4}]
+             [{"Saved", 1}, {"local", 2}, {"zeta", 3}, {"staging", 4}, {"alpha", 5}]
 
-    # A second import finds them Unchanged: a position is never compared.
+    # A second import finds them Unchanged, Saved too: a position is never
+    # compared.
     {:ok, again} = Importer.apply_import(export!(ctx.source), ctx.target.id, :update_existing)
-    assert again.environments.unchanged == 3
+    assert again.environments.unchanged == 4
   end
 
   test "a second import is Unchanged, and Create only skips", ctx do
@@ -184,7 +198,8 @@ defmodule Alternera.ExportImport.TenantResourcesImportTest do
       Importer.apply_import(zip, ctx.target.id, :create_only, secrets: %{"TOKEN" => "x"})
 
     {:ok, again} = Importer.apply_import(zip, ctx.target.id, :update_existing)
-    assert again.environments.unchanged == 1
+    # Saved and staging.
+    assert again.environments.unchanged == 2
     assert again.tenant_variables.unchanged == 3, inspect(again.tenant_variables)
     assert again.reverse_sites.unchanged == 1, inspect(again.reverse_sites)
     assert again.proxy_users.unchanged == 1, inspect(again.proxy_users)
@@ -239,7 +254,7 @@ defmodule Alternera.ExportImport.TenantResourcesImportTest do
     {:ok, docs} = TenantResources.export(ctx.source.id)
 
     assert [%{"settings" => %{"error_detail" => "full"}, "source" => "saves"}] =
-             docs.environments
+             named(docs.environments)
 
     {:ok, _} =
       Importer.apply_import(export!(ctx.source), ctx.target.id, :create_only,
@@ -272,7 +287,7 @@ defmodule Alternera.ExportImport.TenantResourcesImportTest do
     |> Ash.update!(authorize?: false)
 
     {:ok, docs} = TenantResources.export(ctx.source.id)
-    assert [%{"git_branch" => "release/staging"} = doc] = docs.environments
+    assert [%{"git_branch" => "release/staging"} = doc] = named(docs.environments)
     refute Map.has_key?(doc, "location")
     refute Map.has_key?(doc, "activate_on_arrival")
 
@@ -285,12 +300,58 @@ defmodule Alternera.ExportImport.TenantResourcesImportTest do
              read_all(Environment, ctx.target)
   end
 
+  test "the built-in Saved matches the target's whatever its name", ctx do
+    {:ok, saved} = Environment.saved(ctx.source.id)
+
+    saved
+    |> Ash.Changeset.for_update(:update, %{name: "Saved (built-in)"}, tenant: ctx.source.id)
+    |> Ash.update!(authorize?: false)
+
+    # An ordinary environment that took the name the built-in one had.
+    other =
+      Environment
+      |> Ash.Changeset.for_create(:create, %{name: "Saved", source: :releases},
+        tenant: ctx.source.id
+      )
+      |> Ash.create!(authorize?: false)
+
+    variable!(ctx.source, %{key: "REGION", value: "eu", environment_id: other.id})
+
+    {:ok, results} =
+      Importer.apply_import(export!(ctx.source), ctx.target.id, :update_existing,
+        secrets: %{"TOKEN" => "x"}
+      )
+
+    assert results.environments.failed == 0, inspect(results.environments)
+    {:ok, target_saved} = Environment.saved(ctx.target.id)
+    assert target_saved.name == "Saved (built-in)"
+
+    assert %{source: :releases, builtin: false} =
+             ordinary = Enum.find(read_all(Environment, ctx.target), &(&1.name == "Saved"))
+
+    assert [%{key: "REGION"}] =
+             read_all(Variable, ctx.target) |> Enum.filter(&(&1.environment_id == ordinary.id))
+  end
+
+  test "an environment that would take the built-in one's name is refused", ctx do
+    docs = %{environments: [%{"name" => "Saved", "source" => "releases"}]}
+
+    {_summary, _changes, errors, _warnings, _secrets} =
+      TenantResources.preview(docs, ctx.target.id, :update_existing)
+
+    assert Enum.any?(errors, &(&1 =~ "the built-in Saved environment here has that name")),
+           inspect(errors)
+  end
+
   test "settings written another way import Unchanged the second time", ctx do
     {:ok, resources} = TenantResources.export(ctx.source.id)
 
     resources =
-      Map.update!(resources, :environments, fn [doc] ->
-        [Map.put(doc, "settings", %{"timeout_ms" => "60000", "retry_policy" => "safe_methods"})]
+      Map.update!(resources, :environments, fn [saved, doc] ->
+        [
+          saved,
+          Map.put(doc, "settings", %{"timeout_ms" => "60000", "retry_policy" => "safe_methods"})
+        ]
       end)
 
     {:ok, zip} = Archive.create_archive([], [], ctx.source, tenant_resources: resources)
@@ -302,7 +363,8 @@ defmodule Alternera.ExportImport.TenantResourcesImportTest do
              read_all(Environment, ctx.target)
 
     {:ok, again} = Importer.apply_import(zip, ctx.target.id, :update_existing)
-    assert again.environments.unchanged == 1, inspect(again.environments)
+    # Saved and staging.
+    assert again.environments.unchanged == 2, inspect(again.environments)
   end
 
   test "an include toggle leaves a group out", ctx do

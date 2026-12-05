@@ -179,8 +179,9 @@ without `--env`, `rollback` goes back in the default one.
 the release as a [directory](import-export.md#a-release-as-a-directory),
 the form to keep in git; `import DIR` (or an `import` entry of `apply`
 naming a folder) brings that folder in as a ready release.
-`envs reorder qa staging` puts those first, in that order, and keeps the
-rest after them: the order is the one promotion follows. A
+`envs reorder qa staging` puts those first, in that order, after the
+built-in Saved environment, which always stays first, and keeps the rest
+after them: the order is the one promotion follows. A
 tenant is deleted only once it is disabled and empty; the answer names
 what is left.
 

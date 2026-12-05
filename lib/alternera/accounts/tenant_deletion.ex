@@ -11,13 +11,14 @@ defmodule Alternera.Accounts.TenantDeletion do
 
     * `blockers/2` — the tenant must be disabled, have no other members, and
       hold none of the user-authored content or credentials listed in
-      `@blockers` (environments, variables, tests, rules, scenarios, saved
-      searches, auth profiles, API keys, every certificate kind, reverse
-      sites). The operator removes those by hand first; the error names each
-      kind with a count.
-    * What goes WITH the tenant: proxy users (+ IP addresses), memberships,
-      all recorded traffic (the tenant's partitions are dropped and its rows
-      in the global default partitions deleted), paper-trail version rows,
+      `@blockers` (environments but the built-in Saved one, variables,
+      tests, rules, scenarios, saved searches, auth profiles, API keys,
+      every certificate kind, reverse sites). The operator removes those by
+      hand first; the error names each kind with a count.
+    * What goes WITH the tenant: its Saved environment, proxy users (+ IP
+      addresses), memberships, all recorded traffic (the tenant's partitions
+      are dropped and its rows in the global default partitions deleted),
+      paper-trail version rows,
       notifications, rate-limit state, compiled modules, scenario executions,
       cleanup stats, body files and leftover SSL material on disk, pending
       Oban jobs. The per-proxy-user "preserve audit trail" rule is a
@@ -64,7 +65,6 @@ defmodule Alternera.Accounts.TenantDeletion do
   ]
 
   @simple_blocker_tables %{
-    environments: "environments",
     variables: "variables",
     tests: "tests",
     # Backed by an FK since 20260822112354 (ON DELETE RESTRICT), so Postgres
@@ -84,6 +84,8 @@ defmodule Alternera.Accounts.TenantDeletion do
 
   # Tables with tenant_id but no cascading FK that are NOT blockers: purged
   # inside the destroy transaction before the tenant row goes.
+  # (`environments` is not here: its FK cascades, and by now it holds only
+  # the built-in Saved one, the one environment that is not a blocker.)
   @purge_tables ~w(reverse_site_hostnames scenario_executions cleanup_stats pipelines_versions tests_versions pipeline_conventions_versions pipeline_recipes_versions assistant_tenant_settings_versions pipeline_metric_snapshots)
 
   @recording_buffers [
@@ -350,6 +352,15 @@ defmodule Alternera.Accounts.TenantDeletion do
       where:
         k.tenant_id == type(^tenant_id, Ecto.UUID) or
           k.default_tenant_id == type(^tenant_id, Ecto.UUID)
+    )
+    |> Repo.aggregate(:count)
+  end
+
+  # The built-in Saved environment goes with the tenant row (its FK
+  # cascades).
+  defp count_blocker(:environments, tenant_id, _exclude) do
+    from(e in "environments",
+      where: e.tenant_id == type(^tenant_id, Ecto.UUID) and not e.builtin
     )
     |> Repo.aggregate(:count)
   end

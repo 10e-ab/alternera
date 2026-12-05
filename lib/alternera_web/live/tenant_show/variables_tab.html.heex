@@ -115,12 +115,13 @@
         target={@myself}
       />
 
+      <%!-- Saved, built in, is every tenant's: the hint is for the others. --%>
       <p
-        :if={@environments_licensed and @environments_list == []}
+        :if={@environments_licensed and Enum.all?(@environments_list, & &1.builtin)}
         id="no-environments"
         class="mt-4 text-sm text-gray-500 dark:text-gray-300"
       >
-        No environments yet.
+        No environments of your own yet.
         <.link
           id="environments-page-link"
           patch={~p"/tenants/#{@tenant.id}?tenants_tab=environments"}

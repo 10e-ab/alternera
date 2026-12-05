@@ -91,8 +91,9 @@ defmodule Alternera.Pipelines.EnvironmentPromotionTest do
   test "lists the environments in order, the default one last as Live", ctx do
     {:ok, columns} = EnvironmentReleases.overview(ctx.tenant.id)
 
-    assert Enum.map(columns, & &1.name) == ["Dev", "QA", "Staging", "Live"]
-    assert Enum.map(columns, & &1.source) == [:saves, :releases, :releases, :default]
+    # The built-in Saved environment first, as every tenant has it.
+    assert Enum.map(columns, & &1.name) == ["Saved", "Dev", "QA", "Staging", "Live"]
+    assert Enum.map(columns, & &1.source) == [:saves, :saves, :releases, :releases, :default]
 
     # Release control took what was served: the default one runs revision 1,
     # QA follows it until a release is made live there.
@@ -186,7 +187,7 @@ defmodule Alternera.Pipelines.EnvironmentPromotionTest do
       assert id == release.id
 
       assert {:ok, %{environments: environments}} = ReleaseApi.environments(%{}, context)
-      assert Enum.map(environments, & &1.name) == ["Dev", "QA", "Staging", "Live"]
+      assert Enum.map(environments, & &1.name) == ["Saved", "Dev", "QA", "Staging", "Live"]
       qa = Enum.find(environments, &(&1.id == qa_id))
       assert %{source: :releases, follows_default: false, release: %{id: ^id}} = qa
       assert qa.pipelines == %{ctx.pipeline.id => 2}

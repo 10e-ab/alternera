@@ -58,7 +58,8 @@ and proxy users keep their own enabled state, so Enable restores their
 access as it was. Delete asks for confirmation and refuses while the
 tenant is still enabled or still holds members, environments, variables,
 tests, pipelines, saved searches, auth profiles, API keys, certificates
-or reverse sites; proxy users and all recorded traffic go with it. With
+or reverse sites; proxy users, the built-in Saved environment and all
+recorded traffic go with it. With
 the `multi_tenant` feature **← Back to Tenants** returns to the admin
 page's [Tenants](app:/admin?admin_tab=tenants) tab, and while you are
 here the navbar's **Admin** link comes back to this tenant.

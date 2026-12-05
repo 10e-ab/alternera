@@ -23,6 +23,11 @@ defmodule Alternera.Pipelines.EnvironmentSettings do
   licence nothing applies, whatever is stored; unlike the Configuration
   step's keys, these do not need `configuration_plugin`.
 
+  The tenant's built-in Saved environment (`Testing.Environment`'s
+  `builtin`) runs without the licence: it follows saves, with no settings
+  of its own then. `builtin?/1` says whether an environment is it, for the
+  doors (`Proxy.RequestEnvironment`).
+
   `source/1` reads the environment's `source` with them, from the same
   cached row, for `Pipelines.EnvironmentReleases`.
 
@@ -86,8 +91,9 @@ defmodule Alternera.Pipelines.EnvironmentSettings do
   @doc """
   Which pipelines the requests of environment `environment_id` run
   (`Testing.Environment`'s `source`, `Pipelines.EnvironmentReleases`):
-  `:releases` or `:saves`; nil without the licence, for an environment
-  that is gone, or when it could not be read (logged).
+  `:releases` or `:saves`; nil without the licence (Saved aside, which
+  follows saves), for an environment that is gone, or when it could not be
+  read (logged).
   """
   @spec source(String.t()) :: :releases | :saves | nil
   def source(environment_id) when is_binary(environment_id) do
@@ -97,15 +103,33 @@ defmodule Alternera.Pipelines.EnvironmentSettings do
     end
   end
 
-  # The environment's cached row, read through the cache, under the licence.
+  @doc """
+  Whether environment `environment_id` is its tenant's built-in Saved
+  environment, the one requests run in without the licence. False for one
+  that is gone or could not be read (logged).
+  """
+  @spec builtin?(String.t()) :: boolean()
+  def builtin?(environment_id) when is_binary(environment_id) do
+    match?({:ok, %{builtin: true}}, cached(environment_id))
+  end
+
+  # The environment's cached row under the licence: without it, Saved
+  # follows saves with no settings, and any other gives nothing.
   defp read(environment_id) do
-    if Licensing.feature_enabled?(:environments) do
-      TtlCache.fetch(@table, environment_id, Defaults.auth_cache_ttl_ms(), fn ->
-        load(environment_id)
-      end)
-    else
-      :unlicensed
+    licensed? = Licensing.feature_enabled?(:environments)
+
+    case cached(environment_id) do
+      {:ok, _row} = read when licensed? -> read
+      {:ok, %{builtin: true}} -> {:ok, %{directives: %{}, source: :saves, builtin: true}}
+      {:ok, _row} -> :unlicensed
+      other -> other
     end
+  end
+
+  defp cached(environment_id) do
+    TtlCache.fetch(@table, environment_id, Defaults.auth_cache_ttl_ms(), fn ->
+      load(environment_id)
+    end)
   end
 
   @doc "Drops the cached settings of one environment."
@@ -122,21 +146,26 @@ defmodule Alternera.Pipelines.EnvironmentSettings do
     case Ecto.UUID.dump(environment_id) do
       {:ok, raw} ->
         case Alternera.Repo.query(
-               "SELECT settings, source FROM environments WHERE id = $1",
+               "SELECT settings, source, builtin FROM environments WHERE id = $1",
                [raw]
              ) do
-          {:ok, %{rows: [[settings, source]]}} ->
-            {:ok, %{directives: parse(environment_id, settings), source: source_of(source)}}
+          {:ok, %{rows: [[settings, source, builtin]]}} ->
+            {:ok,
+             %{
+               directives: parse(environment_id, settings),
+               source: source_of(source),
+               builtin: builtin
+             }}
 
           {:ok, %{rows: []}} ->
-            {:ok, %{directives: %{}, source: nil}}
+            {:ok, %{directives: %{}, source: nil, builtin: false}}
 
           {:error, error} ->
             unread(environment_id, error)
         end
 
       :error ->
-        {:ok, %{directives: %{}, source: nil}}
+        {:ok, %{directives: %{}, source: nil, builtin: false}}
     end
   rescue
     error -> unread(environment_id, Exception.message(error))

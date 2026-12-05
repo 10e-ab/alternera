@@ -333,8 +333,9 @@ defmodule AlterneraWeb.TenantShow.EnvironmentsTab do
       settings: socket.assigns.environment_settings,
       git_branch: params["git_branch"],
       location: params["location"] || "local",
-      activate_on_arrival: params["activate_on_arrival"] == "true",
-      # The box is shown only where it applies; hidden, it is off.
+      # The boxes are shown only where they apply; hidden, they are off.
+      activate_on_arrival:
+        params["activate_on_arrival"] == "true" and params["source"] != "saves",
       compile_releases:
         params["compile_releases"] == "true" and params["location"] != "remote" and
           params["source"] != "saves"
@@ -352,6 +353,20 @@ defmodule AlterneraWeb.TenantShow.EnvironmentsTab do
       "activate_on_arrival" => "false",
       "compile_releases" => "false"
     }
+
+  # The order buttons of row `index`: the built-in Saved environment stays
+  # first, so it has none and nothing moves above it.
+  defp move_buttons(environments, env, index) do
+    floor = if match?([%{builtin: true} | _], environments), do: 1, else: 0
+
+    [
+      {"up", "hero-chevron-up", not env.builtin and index > floor},
+      {"down", "hero-chevron-down", not env.builtin and index < length(environments) - 1}
+    ]
+  end
+
+  defp builtin?(%{builtin: true}), do: true
+  defp builtin?(_environment), do: false
 
   defp source_label(:saves), do: "What is saved"
   defp source_label(_releases), do: "Releases"

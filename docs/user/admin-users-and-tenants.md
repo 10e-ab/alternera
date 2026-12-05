@@ -254,7 +254,8 @@ with a count, as in "Tenant cannot be deleted: it is still enabled
 (disable it first); 3 environments, 1 pipeline remain — remove them
 first":
 
-- environments, variables, tests, pipelines, saved searches,
+- environments (the built-in Saved one aside, which goes with the
+  tenant), variables, tests, pipelines, saved searches,
   auth profiles, API keys (including keys whose default tenant is this
   one)
 - every certificate kind: tenant CA, server, upstream CA, upstream client,

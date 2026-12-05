@@ -74,8 +74,8 @@ need the `tenant_admin` role on the tenant you are switched to.
 is open there. The top line holds the name and, for a saved site, a
 **Served** switch that takes it on or off the air at once. Below it the
 sections, listed on the left for jumping to one: **Hostnames**,
-**Upstream**, **TLS**, **Headers**, **Environment** (where licensing
-covers environments), **Sign-in** and **Delete**. The fields are the ones in the table below, under shorter
+**Upstream**, **TLS**, **Headers**, **Environment**, **Sign-in** and
+**Delete**. The fields are the ones in the table below, under shorter
 labels (**Scheme**, **Host**, **Port**, **Host header**); a new site's
 **Serve it once created** is the table's **Enabled**. **Save** in the
 footer writes them together and **Discard** puts them back; **Close**
@@ -107,7 +107,7 @@ with the same fields, under the labels the table uses.
 | **Upstream HTTP/2 connections** | HTTP/2 connections the proxy opens to an upstream that speaks HTTP/2, 1 to 50; empty (the default) means the tenant's **Connections per host**; see [connections to the upstream](#connections-to-the-upstream) |
 | **Client Certificate**  | **Off** (the default), **Optional** or **Required**: whether the TLS listener asks the site's clients for a certificate; see [client certificates](#client-certificates) |
 | **Client CA bundle (PEM)** | The CA certificates a client certificate must chain to; needed unless **Client Certificate** is **Off** |
-| **Environment**         | The [environment](variables-and-auth-profiles.md#environments) the site's requests run in, or **None** (the default); a signed-in proxy user's own environment wins over it. Environments on another installation are not offered. Shown only where licensing covers environments, as is the Sites list's **Environment** column |
+| **Environment**         | The environment the site's requests run in: [**Saved**](variables-and-auth-profiles.md#saved-and-live), which runs the pipelines as saved, before a release makes them live, or **None** (the default), what is live; where licensing covers [environments](variables-and-auth-profiles.md#environments), any of the tenant's but those on another installation. A signed-in proxy user's own environment wins over it. The Sites list's **Environment** column shows it |
 | **Enabled**             | The site's own switch, on by default                                 |
 
 Rewriting sets the `Host` sent upstream to the upstream host, with the

@@ -103,23 +103,47 @@ defmodule AlterneraWeb.Components.ApiDocsTryReleaseTest do
     assert ApiDocsTry.default_environment([Enum.at(environments, 1)]) == nil
   end
 
-  test "the panel offers the environments, starts on one that follows saves", ctx do
-    {:ok, view, _html} = live(ctx.conn, ApiDocsLive.path(ctx.definition.id))
-    refute has_element?(view, "#api-docs-page-environment")
-    assert has_element?(view, "#api-docs-page-try-note", "runs the saved pipelines")
-
+  test "the panel offers the environments, starts on Saved", ctx do
+    {:ok, saved} = Environment.saved(ctx.tenant.id)
     {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
-    dev = environment!(ctx, %{name: "Dev", source: :saves})
+    qa = environment!(ctx, %{name: "QA", source: :releases})
 
     {:ok, view, _html} = live(ctx.conn, ApiDocsLive.path(ctx.definition.id))
 
-    assert has_element?(view, ~s(#api-docs-page-environment option[value="#{dev.id}"][selected]))
-    assert has_element?(view, "#api-docs-page-try-note", "as Dev follows saves")
+    assert has_element?(
+             view,
+             ~s(#api-docs-page-environment option[value="#{saved.id}"][selected])
+           )
+
+    assert has_element?(view, ~s(#api-docs-page-environment option[value="#{qa.id}"]))
+    assert has_element?(view, "#api-docs-page-try-note", "as Saved follows saves")
 
     view
     |> form("#api-docs-page-environment-form")
     |> render_change(%{"environment" => ""})
 
     assert has_element?(view, "#api-docs-page-try-note", "runs what is live")
+  end
+
+  test "without the licence the panel offers Saved alone", ctx do
+    Licensing.put_test_override(
+      :features,
+      Map.put(Map.new(Licensing.configured_features()), :environments, false)
+    )
+
+    {:ok, saved} = Environment.saved(ctx.tenant.id)
+    qa = environment!(ctx, %{name: "QA", source: :releases})
+
+    assert [%{id: id}] = ApiDocsTry.environments(ctx.tenant.id, ctx.user)
+    assert id == saved.id
+
+    {:ok, view, _html} = live(ctx.conn, ApiDocsLive.path(ctx.definition.id))
+
+    assert has_element?(
+             view,
+             ~s(#api-docs-page-environment option[value="#{saved.id}"][selected])
+           )
+
+    refute has_element?(view, ~s(#api-docs-page-environment option[value="#{qa.id}"]))
   end
 end

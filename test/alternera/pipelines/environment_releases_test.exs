@@ -5,7 +5,8 @@ defmodule Alternera.Pipelines.EnvironmentReleasesTest do
   releases serves the default environment's until a release is made live
   in it, then that release's set; one that follows saves serves what is
   saved; a request in no environment, or without the licence, gets the
-  tenant's live list. A Call step finds its callee in the same set.
+  tenant's live list, but for one in the built-in Saved environment, which
+  follows saves either way. A Call step finds its callee in the same set.
 
   async: false — the licence is overridden for the whole node.
   """
@@ -248,6 +249,18 @@ defmodule Alternera.Pipelines.EnvironmentReleasesTest do
 
     licence(false)
     assert served(ctx, ctx.qa) == %{ctx.pipeline.id => updated.revision}
+  end
+
+  test "without the licence a request in Saved still gets what is saved", ctx do
+    {:ok, tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+    SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+    {:ok, saved} = Environment.saved(ctx.tenant.id)
+    updated = update!(ctx.pipeline, %{priority: 70}, ctx)
+
+    licence(false)
+    assert served(ctx, saved) == %{ctx.pipeline.id => updated.revision}
+    # Live keeps the release turning control on made, of revision 1.
+    assert served(ctx, nil) == %{ctx.pipeline.id => 1}
   end
 
   test "a Call step finds its callee in the environment's set", ctx do

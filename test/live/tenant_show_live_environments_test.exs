@@ -49,17 +49,43 @@ defmodule AlterneraWeb.TenantShowLiveEnvironmentsTest do
       assert var_at < env_at and env_at < git_at
     end
 
-    test "shows the empty state when there are no environments", %{
+    test "a new tenant lists its built-in Saved environment, which stays put", %{
       conn: conn,
       user: user,
       tenant: tenant
     } do
+      {:ok, saved} = Environment.saved(tenant.id)
       {:ok, view, html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}#{@page}")
 
       assert has_element?(view, "#environments-tab")
       assert has_element?(view, "#new-environment")
-      refute has_element?(view, "#environments-list")
-      assert html =~ "No environments"
+      assert all_rows(html) == ["environment-#{saved.id}"]
+      assert has_element?(view, "#environment-builtin-#{saved.id}", "built-in")
+      assert has_element?(view, "#edit-environment-#{saved.id}")
+      refute has_element?(view, "#delete-environment-#{saved.id}")
+      assert has_element?(view, "#move-environment-up-#{saved.id}[disabled]")
+      assert has_element?(view, "#move-environment-down-#{saved.id}[disabled]")
+    end
+
+    test "editing Saved keeps its source and place, and saves a new name", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      {:ok, saved} = Environment.saved(tenant.id)
+      {:ok, view, _html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}#{@page}")
+
+      view |> element("#edit-environment-#{saved.id}") |> render_click()
+      assert has_element?(view, "#environment-builtin-note")
+      refute has_element?(view, "#environment_form_source")
+      refute has_element?(view, "#environment_form_location")
+
+      view
+      |> form("#environment-form", %{"environment_form" => %{"name" => "Dev"}})
+      |> render_submit()
+
+      assert {:ok, %{name: "Dev", builtin: true, source: :saves, location: :local}} =
+               Environment.saved(tenant.id)
     end
 
     test "lists the environments in their order, with colour and description", %{
@@ -78,8 +104,15 @@ defmodule AlterneraWeb.TenantShowLiveEnvironmentsTest do
 
       {:ok, view, html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}#{@page}")
 
-      # Production was created first, so it is first although D sorts first.
-      assert rows_shown(html) == ["environment-#{prod.id}", "environment-#{dev.id}"]
+      # Saved first, then Production, created first, although D sorts first.
+      {:ok, saved} = Environment.saved(tenant.id)
+
+      assert all_rows(html) == [
+               "environment-#{saved.id}",
+               "environment-#{prod.id}",
+               "environment-#{dev.id}"
+             ]
+
       assert has_element?(view, "#environment-#{prod.id}", "Prod env")
       assert html =~ "#EF4444"
     end
@@ -122,7 +155,7 @@ defmodule AlterneraWeb.TenantShowLiveEnvironmentsTest do
         |> render_submit()
 
       assert html =~ "Staging environment"
-      assert [%Environment{name: "Staging", position: 1}] = environments(tenant)
+      assert [%Environment{name: "Staging", position: 2}] = environments(tenant)
     end
 
     test "a new environment goes last", %{conn: conn, user: user, tenant: tenant} do
@@ -402,8 +435,13 @@ defmodule AlterneraWeb.TenantShowLiveEnvironmentsTest do
     end
   end
 
-  defp environments(tenant),
-    do: Environment.by_tenant!(tenant.id, tenant: tenant.id, authorize?: false)
+  # The tenant's environments but its built-in Saved one, which every
+  # tenant has first.
+  defp environments(tenant) do
+    tenant.id
+    |> Environment.by_tenant!(tenant: tenant.id, authorize?: false)
+    |> Enum.reject(& &1.builtin)
+  end
 
   describe "compile" do
     test "an environment that runs releases here can compile them", %{
@@ -457,6 +495,29 @@ defmodule AlterneraWeb.TenantShowLiveEnvironmentsTest do
   end
 
   describe "git" do
+    test "live on arrival is offered only where releases go live", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      {:ok, saved} = Environment.saved(tenant.id)
+      {:ok, env} = create_environment(tenant, %{name: "QA"})
+      {:ok, view, _html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}#{@page}")
+
+      view |> element("#edit-environment-#{saved.id}") |> render_click()
+      refute has_element?(view, "#environment_form_activate_on_arrival")
+
+      {:ok, view, _html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}#{@page}")
+      view |> element("#edit-environment-#{env.id}") |> render_click()
+      assert has_element?(view, "#environment_form_activate_on_arrival")
+
+      view
+      |> form("#environment-form", %{"environment_form" => %{"source" => "saves"}})
+      |> render_change()
+
+      refute has_element?(view, "#environment_form_activate_on_arrival")
+    end
+
     test "an environment's branch, place and arrival are saved and shown", %{
       conn: conn,
       user: user,
@@ -633,7 +694,13 @@ defmodule AlterneraWeb.TenantShowLiveEnvironmentsTest do
     end
   end
 
+  # The rows after the built-in Saved one, which is always first.
   defp rows_shown(html) do
+    ["environment-" <> _saved | rows] = all_rows(html)
+    rows
+  end
+
+  defp all_rows(html) do
     html
     |> LazyHTML.from_fragment()
     |> LazyHTML.query("#environments-list tbody tr")

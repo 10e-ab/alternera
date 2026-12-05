@@ -27,7 +27,9 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
        would change at once what runs where saves run: with release
        control off (the default environment), or while an environment here
        follows saves, the commit is `:held` with the reason as its
-       `error`, and read again on each poll until neither holds.
+       `error`, and read again on each poll until neither holds. The
+       built-in Saved environment does not hold it: it shows what is saved,
+       and an import is a save.
     4. `Git.read_branch/2` fetches it; a release whose files hash as the
        one imported last (`digest`) is `:skipped`, the release of a commit
        that changed only files beside it.
@@ -354,11 +356,12 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
     end
   end
 
+  # Saved, built in, is left out: what is saved is all it ever shows.
   defp saves_environments(tenant_id) do
     case SQL.query(
            Repo,
            "SELECT name FROM environments WHERE tenant_id = $1 AND location = 'local' AND " <>
-             "source = 'saves' ORDER BY position, name",
+             "source = 'saves' AND NOT builtin ORDER BY position, name",
            [Ecto.UUID.dump!(tenant_id)]
          ) do
       {:ok, %{rows: rows}} ->

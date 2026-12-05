@@ -92,7 +92,16 @@ Environments are a licensed feature.
 | `location` | `:local` (runs on this machine) or `:remote` (another machine, reached through git) |
 
 Every tenant always has one environment, the default. It holds the global
-variables and is all the free tier gets, which is today's behaviour.
+variables; its requests are the ones in no environment, Live.
+
+Every tenant also has one built-in environment, **Saved** (`builtin`): made
+with the tenant, first in the order, following saves, on this installation,
+never deleted. With the licence it is an ordinary first environment that can
+be renamed and given variables and settings of its own. Without it, Saved
+and the default are all the free tier gets: a proxy user, a reverse site, a
+replay or Try it out can run requests on the saved pipelines before a
+release makes them live, which is what the release preview gave before
+environments replaced it.
 
 `is_active` and the `set_active` route are removed.
 
@@ -211,7 +220,8 @@ to Prod's branch, not what Prod runs live.
 ## Licensing
 
 A new feature, `environments`: named environments, the order, promotion and
-git transport. Without it a tenant has the default environment only.
+git transport. Without it a tenant has the default environment and Saved,
+with the global variables and the tenant's settings.
 Deleting an environment stays ungated, as today. `variables` keeps
 environment-free variables.
 

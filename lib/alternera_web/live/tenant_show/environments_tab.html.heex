@@ -46,10 +46,8 @@
               <span class="inline-flex items-center">
                 <button
                   :for={
-                    {direction, icon, enabled?} <- [
-                      {"up", "hero-chevron-up", index > 0},
-                      {"down", "hero-chevron-down", index < length(@environments) - 1}
-                    ]
+                    {direction, icon, enabled?} <-
+                      move_buttons(@environments, env, index)
                   }
                   type="button"
                   id={"move-environment-#{direction}-#{env.id}"}
@@ -74,6 +72,14 @@
                   aria-hidden="true"
                 ></span>
                 <span class="font-medium text-gray-900 dark:text-white">{env.name}</span>
+                <.alternera_badge
+                  :if={env.builtin}
+                  id={"environment-builtin-#{env.id}"}
+                  color="gray"
+                  title="Every tenant has it, first in the order: it follows saves and cannot be deleted"
+                >
+                  built-in
+                </.alternera_badge>
               </span>
               <p
                 :if={env.description}
@@ -132,6 +138,7 @@
                   <.icon name="hero-pencil-square" class="w-4 h-4" />
                 </button>
                 <button
+                  :if={!env.builtin}
                   id={"delete-environment-#{env.id}"}
                   type="button"
                   phx-click="delete_environment"
@@ -209,7 +216,18 @@
           </div>
         </div>
 
-        <div>
+        <%!-- The built-in Saved environment follows saves here, always
+              (`Testing.Environment.validate_builtin/2`): its source and
+              place go back as they are. --%>
+        <div :if={builtin?(@editing_environment)} id="environment-builtin-note">
+          <input type="hidden" name="environment_form[source]" value="saves" />
+          <input type="hidden" name="environment_form[location]" value="local" />
+          <p class="text-sm text-gray-500 dark:text-gray-300">
+            The built-in Saved environment runs what is saved, on this installation. Every tenant has it, first in the order, and it cannot be deleted.
+          </p>
+        </div>
+
+        <div :if={!builtin?(@editing_environment)}>
           <.input
             id="environment_form_source"
             type="select"
@@ -262,7 +280,7 @@
               The branch of the tenant's git repository that this environment's releases travel on. Leave it empty to keep the environment off git.
             </p>
           </div>
-          <div>
+          <div :if={!builtin?(@editing_environment)}>
             <.input
               id="environment_form_location"
               type="select"
@@ -275,7 +293,10 @@
               An environment on another installation, such as Prod on its own machine, is reached through its branch alone; it needs a branch and takes releases.
             </p>
           </div>
+          <%!-- Only where releases go live: one that follows saves
+                (Saved among them) takes none. --%>
           <.input
+            :if={@environment_form["source"] != "saves"}
             id="environment_form_activate_on_arrival"
             type="checkbox"
             name="environment_form[activate_on_arrival]"

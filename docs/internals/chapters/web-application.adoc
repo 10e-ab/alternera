@@ -3773,9 +3773,10 @@ the door `ReplayRequest.direction/2` names for the host. It runs, as a
 Replay sent from a pipeline does, in the environment of the panel's
 **Run in** select (`docs_environment`), passed as the replay's
 `environment: {:chosen, id}`: Live or one of the tenant's environments
-that run here (`ApiDocsTry.environments/2`, none without the
-`environments` licence, and then no select). The panel starts on the
-first that follows saves (`ApiDocsTry.default_environment/1`), else
+that run here (`ApiDocsTry.environments/2`, the built-in Saved one
+alone without the `environments` licence). The panel starts on the
+first that follows saves (`ApiDocsTry.default_environment/1`), which is
+Saved for every tenant since it always comes first, else
 Live, and `ApiDocsTry.runs_what/3` words what runs on the line above the
 docs. The answer is
 an `api_docs_try_result` push event, matched by `ref`, with the status,

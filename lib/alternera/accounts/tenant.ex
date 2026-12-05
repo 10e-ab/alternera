@@ -415,8 +415,9 @@ defmodule Alternera.Accounts.Tenant do
       # its own CA (async; no-op under the SQL sandbox in tests)
       change Alternera.Accounts.Changes.GenerateTenantCa
 
-      # What a new tenant starts with above the Kernel: its default
-      # conventions (`Accounts.Hooks.tenant_created/1`).
+      # What a new tenant starts with above the Kernel: its built-in Saved
+      # environment and its default conventions
+      # (`Accounts.Hooks.tenant_created/1`).
       change after_transaction(fn
                _changeset, {:ok, tenant} = result, _context ->
                  Hooks.tenant_created(tenant.id)

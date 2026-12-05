@@ -238,8 +238,7 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
     licences = %{
       secure_relay: Alternera.Licensing.feature_enabled?(:secure_relay),
       secure_ingress: Alternera.Licensing.feature_enabled?(:secure_ingress),
-      compiled_versions: Alternera.Licensing.feature_enabled?(:compiled_proxy_users),
-      environments: EnvironmentTag.licensed?()
+      compiled_versions: Alternera.Licensing.feature_enabled?(:compiled_proxy_users)
     }
 
     certificates =
@@ -266,11 +265,7 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
       certificates: certificates,
       reverse_sites: ProxyUserForm.load_reverse_sites(tenant_id, current_user),
       usage_plans: ProxyUserForm.load_usage_plans(tenant_id, current_user),
-      environments:
-        if(licences.environments,
-          do: EnvironmentTag.load(tenant_id, current_user),
-          else: []
-        ),
+      environments: EnvironmentTag.stages(tenant_id, current_user),
       versions: ProxyUserForm.version_data(tenant_id),
       new_api_key: nil,
       api_key_form: %{"name" => "", "expires_on" => ""},
@@ -986,7 +981,7 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
           <.access_section state={@state} prefix={@dom_prefix} myself={@myself} />
           <.permissions_section state={@state} prefix={@dom_prefix} myself={@myself} />
           <.environment_section
-            :if={@state.licences.environments}
+            :if={@state.environments != []}
             state={@state}
             prefix={@dom_prefix}
             myself={@myself}
@@ -1030,7 +1025,7 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
   # The sections the editor shows, for the list beside them.
   defp sections(state) do
     Enum.filter(@sections, fn
-      {"environment", _label} -> state.licences.environments
+      {"environment", _label} -> state.environments != []
       {"overrides", _label} -> overrides?(state)
       {id, _label} when id in ["usage", "delete"] -> state.user != nil
       _section -> true
@@ -1885,15 +1880,16 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
   attr :prefix, :string, required: true
   attr :myself, :any, required: true
 
-  # Shown only while licensing covers environments; `EnvironmentTag.change/1`
-  # reads the select at the save.
+  # Saved, and with the licence every environment (`EnvironmentTag.stages/2`);
+  # `EnvironmentTag.change/1` reads the select at the save.
   defp environment_section(assigns) do
     ~H"""
     <section id={@prefix <> "environment"} class="py-5">
       <h3 class="text-sm font-medium text-gray-900 dark:text-white">Environment</h3>
       <p class="text-xs text-gray-500 dark:text-gray-300 mb-3">
         The environment this user's requests run in, at the forward door and at every reverse
-        site. It wins over a reverse site's. None: the site's, or no environment.
+        site. It wins over a reverse site's. Saved runs the pipelines as saved, before a
+        release makes them live. None: the site's, or what is live.
       </p>
       <form
         id={@prefix <> "environment-form"}

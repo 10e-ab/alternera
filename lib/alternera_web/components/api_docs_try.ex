@@ -66,28 +66,27 @@ defmodule AlterneraWeb.Components.ApiDocsTry do
   @doc """
   The environments of `tenant_id` a Try can run in, read as `actor`: the
   ones that run here (a remote one serves its requests on its own
-  installation), `%{id, name, source}`. None without the environments
-  licence, and then the panel draws no choice.
+  installation), `%{id, name, source}`. Without the environments licence
+  the built-in Saved one alone.
   """
   @spec environments(String.t(), term()) :: [map()]
   def environments(tenant_id, actor) do
-    if Licensing.feature_enabled?(:environments) do
-      case Environment.by_tenant(tenant_id, actor: actor, tenant: tenant_id) do
-        {:ok, environments} ->
-          for environment <- environments,
-              environment.location != :remote,
-              do: Map.take(environment, [:id, :name, :source])
+    licensed? = Licensing.feature_enabled?(:environments)
 
-        {:error, error} ->
-          Logger.error(
-            "[ApiDocsTry] Could not read the environments of tenant #{tenant_id}: " <>
-              inspect(error)
-          )
+    case Environment.by_tenant(tenant_id, actor: actor, tenant: tenant_id) do
+      {:ok, environments} ->
+        for environment <- environments,
+            environment.location != :remote,
+            licensed? or environment.builtin,
+            do: Map.take(environment, [:id, :name, :source])
 
-          []
-      end
-    else
-      []
+      {:error, error} ->
+        Logger.error(
+          "[ApiDocsTry] Could not read the environments of tenant #{tenant_id}: " <>
+            inspect(error)
+        )
+
+        []
     end
   end
 

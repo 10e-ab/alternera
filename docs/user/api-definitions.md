@@ -651,14 +651,15 @@ list names the definition's hosts with its base path, as
 
 **Try it out** sends an operation's request as
 [Replay](replay.md) does: through the proxy, so the tenant's pipelines
-answer it, and recorded in the monitor. With
-[environments](variables-and-auth-profiles.md#environments), **Run in**
-above the docs picks where it runs, as a Replay's **Environment** does:
-Live, or one of the tenant's environments that runs on this
-installation. It starts on the first environment that follows saves, so
-under [release control](pipelines.md#releases) a Try runs the saved
-pipelines rather than what is live; pick **Live** to try what callers
-get. The line above the docs says what runs. It goes only to the
+answer it, and recorded in the monitor. **Run in** above the docs picks
+where it runs, as a Replay's **Environment** does: Live,
+[Saved](variables-and-auth-profiles.md#saved-and-live), or, where
+licensing covers [environments](variables-and-auth-profiles.md#environments),
+another of the tenant's environments that runs on this installation. It
+starts on the first environment that follows saves, which is Saved, the
+first in every tenant's order, so under
+[release control](pipelines.md#releases) a Try runs the saved pipelines
+rather than what is live; pick **Live** to try what callers get. The line above the docs says what runs. It goes only to the
 definition's hosts, takes a text body (no file uploads), and is there for
 the roles that may replay requests. The docs follow
 the app's light or dark theme. To publish the

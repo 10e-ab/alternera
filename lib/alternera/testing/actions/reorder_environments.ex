@@ -3,8 +3,10 @@ defmodule Alternera.Testing.Actions.ReorderEnvironments do
   `Alternera.Testing.Environment`'s `reorder`: numbers the tenant's
   environments 1, 2, … in the order `ids` gives. `ids` must name every
   environment of the tenant exactly once, so an order is never half
-  applied; only the positions that change are written, in one transaction
-  (the action's).
+  applied. The built-in Saved environment is always first: wherever `ids`
+  lists it, it is put at the front (a client that puts the environments it
+  names first, as the CLI's `envs reorder` does, need not know of it). Only
+  the positions that change are written, in one transaction (the action's).
   """
 
   use Ash.Resource.Actions.Implementation
@@ -23,6 +25,7 @@ defmodule Alternera.Testing.Actions.ReorderEnvironments do
 
     with {:ok, environments} <- read_all(input.resource, tenant_id),
          :ok <- same_set(ids, environments) do
+      ids = saved_first(ids, environments)
       by_id = Map.new(environments, &{&1.id, &1})
 
       ids
@@ -60,6 +63,13 @@ defmodule Alternera.Testing.Actions.ReorderEnvironments do
          field: :ids,
          message: "must list every environment of the tenant exactly once"
        )}
+    end
+  end
+
+  defp saved_first(ids, environments) do
+    case Enum.find(environments, & &1.builtin) do
+      nil -> ids
+      %{id: id} -> [id | List.delete(ids, id)]
     end
   end
 

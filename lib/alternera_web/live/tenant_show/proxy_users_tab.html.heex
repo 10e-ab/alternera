@@ -419,7 +419,7 @@
         </div>
       </:col>
 
-      <:col :let={user} :if={@environments_licensed?} label="Environment" class="w-40">
+      <:col :let={user} label="Environment" class="w-40">
         <.environment_tag
           id={"proxy-user-environment-#{user.id}"}
           environment={user.environment_label}
@@ -640,7 +640,7 @@
           />
 
           <.environment_field
-            :if={@environments_licensed?}
+            :if={@environments != []}
             form={@create_proxy_user_form}
             name="create_proxy_user_form"
             id_prefix="create_proxy_user"
@@ -777,7 +777,7 @@
             />
 
             <.environment_field
-              :if={@environments_licensed?}
+              :if={@environments != []}
               form={@edit_proxy_user_form}
               name="edit_proxy_user_form"
               id_prefix="edit_proxy_user"

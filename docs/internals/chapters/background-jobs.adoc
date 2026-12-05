@@ -270,8 +270,8 @@ runners it has.
 A trigger runs in Live when `runs_in_live` is true (the default) and in
 each environment of `environment_ids` (`Testing.Environment` ids of its
 tenant, checked by `Triggers.Validate`, which refuses them without the
-`environments` licence and refuses a remote one, whose triggers run on
-its own installation; the editor's Runs in leaves remote environments
+`environments` licence, the built-in Saved one included, and refuses a
+remote one, whose triggers run on its own installation; the editor's Runs in leaves remote environments
 out, unless the trigger names one already). Each place is a unit, `{trigger_id,
 environment_id}` with nil for Live (`Triggers.Unit`), and each unit runs on
 its own: a runner, a lease and a `pipeline_trigger_states` row of its own,

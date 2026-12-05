@@ -61,12 +61,11 @@ warning says what the send does: a method other than GET, HEAD or
 OPTIONS **reaches the real upstream**, and the send runs the pipeline's
 saved revision, so save an open draft first or use Preview.
 
-Where licensing covers
-[environments](variables-and-auth-profiles.md#environments),
 **Environment** beside **Record this replay** picks the environment the
-request runs in through the proxy: **None**, or one of the tenant's
-that runs on this installation. It
-starts on the one the exchange ran in, and the pipeline warning says
+request runs in through the proxy: **None** (Live),
+[**Saved**](variables-and-auth-profiles.md#saved-and-live), or, where
+licensing covers [environments](variables-and-auth-profiles.md#environments),
+any other of the tenant's that runs on this installation. It starts on the one the exchange ran in, and the pipeline warning says
 what that environment runs (the saved revision for one that follows
 saves). A token the request fetches for an auth profile is that
 environment's. A direct send runs no pipeline, and a reverse site's

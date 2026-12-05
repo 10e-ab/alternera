@@ -99,6 +99,11 @@ defmodule Alternera.Resources.SeparateDatabaseTest do
   test "the sweeper removes the records of a tenant the main database no longer has" do
     tenant = create_tenant()
     create_currency!(tenant)
+    # The tenant row goes without its destroy; its Saved environment first.
+    Alternera.Repo.query!("DELETE FROM environments WHERE tenant_id = $1", [
+      Ecto.UUID.dump!(tenant.id)
+    ])
+
     Alternera.Repo.query!("DELETE FROM tenants WHERE id = $1", [Ecto.UUID.dump!(tenant.id)])
 
     raise_module_level(TenantSweeper, :warning)

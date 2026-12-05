@@ -7,8 +7,9 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabEnvironmentTest do
   (`Proxy.RequestEnvironment`). The filter offers Any, None and each of the
   tenant's environments; it narrows loaded rows and live rows and survives
   in the URL, like `upstream`. Running requests in an environment is
-  licensed: without the licence the filter is not shown, a URL value is
-  ignored, and the expanded row names no environment.
+  licensed, but for the tenant's built-in Saved one: without the licence
+  the filter offers Saved alone, and a row still names the environment it
+  ran in.
   """
 
   use AlterneraWeb.ConnCase, async: true
@@ -235,21 +236,24 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabEnvironmentTest do
       :ok
     end
 
-    test "no filter, a URL value is ignored, and no Environment line", %{
+    test "the filter offers Saved alone, and a row names where it ran", %{
       conn: conn,
+      tenant: tenant,
       rows: rows,
       staging: staging
     } do
-      view = mount(conn, "/monitor?environment=#{staging.id}")
+      {:ok, saved} = Environment.saved(tenant.id)
+      view = mount(conn, "/monitor")
 
-      refute has_element?(view, "#environment-filter")
+      assert has_element?(view, "#environment-filter option[value='#{saved.id}']", "Saved")
+      refute has_element?(view, "#environment-filter option[value='#{staging.id}']")
       assert shown(view, rows) == names(rows)
 
       view
       |> element("#http-tab [data-row-id='#{rows.staging.id}'] .main-row-content")
       |> render_click()
 
-      refute has_element?(view, "[id$='req-environment-#{rows.staging.id}']")
+      assert has_element?(view, "[id$='req-environment-#{rows.staging.id}']", "Staging")
     end
   end
 end

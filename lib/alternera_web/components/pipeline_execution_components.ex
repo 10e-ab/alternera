@@ -104,7 +104,7 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
   attr :environments, :list,
     default: nil,
     doc:
-      "The tenant's environments for the Environment filter; nil hides the filter (licensing does not cover environments)"
+      "The environments for the Environment filter (`EnvironmentTag.stages/2`); nil hides the filter"
 
   attr :changes, :map,
     default: %{},

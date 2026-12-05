@@ -29,9 +29,18 @@ defmodule Alternera.Testing.Environment do
   (`Changes.NormalizeEnvironmentSettings`) and applied beneath the
   pipelines' own Configuration steps (`Pipelines.EnvironmentSettings`).
 
+  Every tenant has one built-in environment, `builtin`, named Saved: it
+  follows saves, runs here and comes first, and it cannot be deleted
+  (`ensure_saved/1` makes it with the tenant). It is the one environment a
+  tenant without the `environments` licence runs requests in, so proxy
+  users, reverse sites, replays and Try it out can send traffic to what is
+  saved before a release makes it live; without the licence it holds no
+  variables or settings of its own (`Pipelines.EnvironmentSettings`).
+
   Creating, changing and reordering need the `environments` licence;
   deleting does not, so a tenant whose licence lapsed can always remove
-  one (`Alternera.Accounts.TenantDeletion` counts them as a blocker).
+  one (`Alternera.Accounts.TenantDeletion` counts them as a blocker, the
+  built-in one aside, which goes with the tenant).
   """
 
   use Ash.Resource,
@@ -41,6 +50,7 @@ defmodule Alternera.Testing.Environment do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshJsonApi.Resource]
 
+  require Ash.Query
   require Logger
 
   alias Alternera.Pipelines.EnvironmentCompiles
@@ -51,9 +61,19 @@ defmodule Alternera.Testing.Environment do
   alias Alternera.Proxy.RequestEnvironment
   alias Alternera.Repo
 
+  @saved_name "Saved"
+
   postgres do
     table "environments"
     repo Alternera.Repo
+
+    identity_wheres_to_sql one_builtin_per_tenant: "builtin"
+
+    # A tenant's environments go with it; `Accounts.TenantDeletion` refuses
+    # while any but the built-in Saved one is left.
+    references do
+      reference :tenant, on_delete: :delete
+    end
   end
 
   json_api do
@@ -81,6 +101,7 @@ defmodule Alternera.Testing.Environment do
       :location,
       :activate_on_arrival,
       :compile_releases,
+      :builtin,
       :tenant_id,
       :inserted_at,
       :updated_at
@@ -99,6 +120,9 @@ defmodule Alternera.Testing.Environment do
     destroy :destroy do
       primary? true
       require_atomic? false
+
+      # Saved goes only with its tenant (`Accounts.TenantDeletion`).
+      validate &__MODULE__.validate_not_builtin/2
 
       # The database cascades the environment's variables away; the cached
       # copies in the substitutor would otherwise keep resolving.
@@ -143,6 +167,7 @@ defmodule Alternera.Testing.Environment do
       change Alternera.Testing.Changes.NormalizeEnvironmentSettings
       validate &__MODULE__.validate_git/2
       validate &__MODULE__.validate_place/2
+      validate &__MODULE__.validate_arrival/2
 
       # Extract tenant_id from route params for API requests
       change Alternera.Pipelines.Changes.SetTenantFromRoute
@@ -167,6 +192,27 @@ defmodule Alternera.Testing.Environment do
       change Alternera.Testing.Changes.AppendEnvironmentPosition
     end
 
+    create :create_saved do
+      description """
+      The tenant's built-in Saved environment (`ensure_saved/1`): first,
+      following saves, on this installation.
+      """
+
+      accept [:tenant_id]
+
+      change set_attribute(:builtin, true)
+      change set_attribute(:name, @saved_name)
+      change set_attribute(:source, :saves)
+      change set_attribute(:location, :local)
+      change set_attribute(:position, 1)
+      change set_attribute(:color, "#0EA5E9")
+
+      change set_attribute(
+               :description,
+               "Runs the pipelines as saved, before a release makes them live."
+             )
+    end
+
     update :update do
       primary? true
       require_atomic? false
@@ -184,8 +230,10 @@ defmodule Alternera.Testing.Environment do
       ]
 
       change Alternera.Testing.Changes.NormalizeEnvironmentSettings
+      validate &__MODULE__.validate_builtin/2
       validate &__MODULE__.validate_git/2
       validate &__MODULE__.validate_place/2
+      validate &__MODULE__.validate_arrival/2
 
       # Turned on, the release it runs now is compiled; turned off, it goes
       # back to interpreted at once.
@@ -226,7 +274,8 @@ defmodule Alternera.Testing.Environment do
     action :reorder, {:array, :uuid} do
       description """
       Sets the order of the tenant's environments: `ids` lists every one of
-      them, first first. Answers the ids in their new order.
+      them, first first, the built-in Saved environment first of all.
+      Answers the ids in their new order.
       """
 
       argument :ids, {:array, :uuid}, allow_nil?: false
@@ -428,6 +477,20 @@ defmodule Alternera.Testing.Environment do
       """
     end
 
+    attribute :builtin, :boolean do
+      allow_nil? false
+      default false
+      public? true
+      writable? false
+
+      description """
+      Whether this is the tenant's built-in Saved environment: every tenant
+      has one, first in the order, following saves and running here. It
+      cannot be deleted, and it is the one environment requests run in
+      without the environments licence.
+      """
+    end
+
     create_timestamp :inserted_at, public?: true
     update_timestamp :updated_at, public?: true
   end
@@ -448,10 +511,115 @@ defmodule Alternera.Testing.Environment do
   identities do
     identity :unique_name_per_tenant, [:tenant_id, :name]
 
+    identity :one_builtin_per_tenant, [:tenant_id], where: expr(builtin == true)
+
     identity :unique_git_branch_per_tenant, [:tenant_id, :git_branch],
       field_names: [:git_branch],
       message: "is the branch of another environment"
   end
+
+  @doc """
+  Makes tenant `tenant_id`'s built-in Saved environment unless it has one:
+  `{:ok, environment}`, or `{:error, error}` (logged). Called when a tenant
+  is created (`Accounts.Hooks.tenant_created/1`), and again by the screens
+  that offer environments (`EnvironmentTag.stages/2`) for a tenant whose
+  making failed; the migration that added `builtin` made one for every
+  tenant there was. Saved comes first: one made late moves the others
+  down.
+  """
+  @spec ensure_saved(String.t()) :: {:ok, struct()} | {:error, term()}
+  def ensure_saved(tenant_id) do
+    with {:ok, nil} <- saved(tenant_id),
+         :ok <- make_room(tenant_id) do
+      create_saved(tenant_id)
+    end
+  end
+
+  # Saved comes first: a tenant that has environments already (its Saved
+  # could not be made with it) moves them down one.
+  defp make_room(tenant_id) do
+    case Repo.query("UPDATE environments SET position = position + 1 WHERE tenant_id = $1", [
+           Ecto.UUID.dump!(tenant_id)
+         ]) do
+      {:ok, _result} ->
+        :ok
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to move the environments of tenant #{tenant_id} down for Saved: " <>
+            inspect(error)
+        )
+
+        {:error, error}
+    end
+  end
+
+  defp create_saved(tenant_id) do
+    __MODULE__
+    |> Ash.Changeset.for_create(:create_saved, %{tenant_id: tenant_id},
+      tenant: tenant_id,
+      authorize?: false
+    )
+    |> Ash.create(tenant: tenant_id, authorize?: false)
+    |> case do
+      {:ok, environment} ->
+        {:ok, environment}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to create the Saved environment of tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
+  @doc """
+  Tenant `tenant_id`'s built-in Saved environment: `{:ok, environment}`,
+  `{:ok, nil}` when it has none, or `{:error, error}` (logged).
+  """
+  @spec saved(String.t()) :: {:ok, struct() | nil} | {:error, term()}
+  def saved(tenant_id) do
+    __MODULE__
+    |> Ash.Query.filter(builtin == true)
+    |> Ash.read_one(tenant: tenant_id, authorize?: false)
+    |> case do
+      {:ok, environment} ->
+        {:ok, environment}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read the Saved environment of tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
+  @doc false
+  # Saved keeps following saves on this installation: that is what it is.
+  def validate_builtin(%{data: %{builtin: true}} = changeset, _context) do
+    cond do
+      Ash.Changeset.get_attribute(changeset, :source) != :saves ->
+        {:error, field: :source, message: "of the built-in Saved environment is saves"}
+
+      Ash.Changeset.get_attribute(changeset, :location) != :local ->
+        {:error,
+         field: :location, message: "of the built-in Saved environment is this installation"}
+
+      true ->
+        :ok
+    end
+  end
+
+  def validate_builtin(_changeset, _context), do: :ok
+
+  @doc false
+  def validate_not_builtin(%{data: %{builtin: true}}, _context),
+    do:
+      {:error, field: :id, message: "is the built-in Saved environment, which cannot be deleted"}
+
+  def validate_not_builtin(_changeset, _context), do: :ok
 
   @doc false
   # A branch git accepts, and the combinations only a branch makes sense
@@ -477,8 +645,27 @@ defmodule Alternera.Testing.Environment do
          field: :source,
          message: "of a remote environment is releases: saves stay on this installation"}
 
-      Ash.Changeset.get_attribute(changeset, :activate_on_arrival) == true and is_nil(branch) ->
+      true ->
+        :ok
+    end
+  end
+
+  @doc false
+  # A release made live as it arrives needs a branch to arrive on, and an
+  # environment that takes releases: one that follows saves cannot make one
+  # live (`EnvironmentReleases.activate/4` answers `:not_releases`).
+  def validate_arrival(changeset, _context) do
+    cond do
+      Ash.Changeset.get_attribute(changeset, :activate_on_arrival) != true ->
+        :ok
+
+      is_nil(Ash.Changeset.get_attribute(changeset, :git_branch)) ->
         {:error, field: :activate_on_arrival, message: "needs a git branch"}
+
+      Ash.Changeset.get_attribute(changeset, :source) == :saves ->
+        {:error,
+         field: :activate_on_arrival,
+         message: "is for an environment that takes releases: this one runs what is saved"}
 
       true ->
         :ok

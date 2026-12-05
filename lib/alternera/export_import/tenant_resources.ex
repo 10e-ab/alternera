@@ -17,7 +17,11 @@ defmodule Alternera.ExportImport.TenantResources do
       the exporting tenant's order. The import creates new
       environments in that order, after the ones the target has; an
       environment the target already holds keeps its place there, so
-      `position` is never compared nor written.
+      `position` is never compared nor written. The tenant's built-in
+      Saved environment carries `builtin: true` and matches the target's
+      built-in one whatever either is named (an update renames it); no
+      other environment of the file matches the target's built-in one, and
+      one that would take its name is refused unless the file renames it.
     * a **variable** is its `key`, `environment` (a name, absent for a
       global one), `global`, `description` and `secret`. A plain one
       carries its `value`; a **secret carries no value**: the import takes
@@ -36,10 +40,10 @@ defmodule Alternera.ExportImport.TenantResources do
       and reserved addresses are made here.
 
   An import with an actor runs the resources' policies, so setting a site's
-  or proxy user's environment needs the `environments` licence; one without
-  (`write_opts/2`) writes it regardless. That is harmless: without the
-  licence `Proxy.RequestEnvironment` runs every request in none, whatever
-  is stored.
+  or proxy user's environment needs the `environments` licence (but for the
+  built-in Saved one); one without (`write_opts/2`) writes it regardless.
+  That is harmless: without the licence `Proxy.RequestEnvironment` runs a
+  request only in Saved, whatever else is stored.
 
   The variables' group is `:tenant_variables` (its archive directory is
   `variables/`): the importer's results and preview already have a
@@ -174,7 +178,8 @@ defmodule Alternera.ExportImport.TenantResources do
       "position" => env.position,
       "source" => to_string(env.source || :releases),
       "settings" => env.settings || %{},
-      "git_branch" => env.git_branch
+      "git_branch" => env.git_branch,
+      "builtin" => if(env.builtin, do: true)
     }
     |> compact()
   end
@@ -502,7 +507,10 @@ defmodule Alternera.ExportImport.TenantResources do
     |> Enum.reduce(%{write: [], unchanged: [], skipped: [], refused: []}, fn doc, acc ->
       name = label(group, key(group, doc))
 
-      case Map.get(stored, key(group, doc)) do
+      case stored_for(group, doc, stored, entries) do
+        {:refuse, reason} ->
+          refuse(acc, name, reason)
+
         :ambiguous ->
           refuse(acc, name, "two records here have that name; rename one first")
 
@@ -520,10 +528,12 @@ defmodule Alternera.ExportImport.TenantResources do
   # sort is stable, so a file without positions keeps its listed order.
   defp in_file_order(entries, :environments) do
     entries
+    # The built-in one first: a rename of it frees its name for another.
     |> Enum.sort_by(fn doc ->
-      case doc["position"] do
-        position when is_integer(position) -> {0, position}
-        _ -> {1, 0}
+      case doc do
+        %{"builtin" => true} -> {0, 0}
+        %{"position" => position} when is_integer(position) -> {1, position}
+        _ -> {2, 0}
       end
     end)
     |> Enum.map(&(&1 |> Map.delete("position") |> canonical_settings()))
@@ -577,6 +587,27 @@ defmodule Alternera.ExportImport.TenantResources do
   end
 
   defp refuse(acc, name, reason), do: %{acc | refused: [{name, reason} | acc.refused]}
+
+  # The stored record `doc` updates, nil for none. The file's built-in
+  # environment is the target's built-in one, whatever their names; any
+  # other environment never is, and takes the built-in one's name only
+  # when the file renames that.
+  defp stored_for(:environments, %{"builtin" => true}, stored, _entries),
+    do: Map.get(stored, :builtin)
+
+  defp stored_for(:environments, doc, stored, entries) do
+    case Map.get(stored, key(:environments, doc)) do
+      %{record: %{builtin: true}} ->
+        if Enum.any?(entries, &(&1["builtin"] == true and &1["name"] != doc["name"])),
+          do: nil,
+          else: {:refuse, "the built-in Saved environment here has that name; rename one first"}
+
+      other ->
+        other
+    end
+  end
+
+  defp stored_for(group, doc, stored, _entries), do: Map.get(stored, key(group, doc))
 
   # Hostnames are claimed across the installation, so a site moved from
   # another tenant of the same one finds its names taken; said in the
@@ -945,11 +976,20 @@ defmodule Alternera.ExportImport.TenantResources do
 
       {:ok,
        %{
-         environments: by_key(:environments, envs, &environment_doc/1),
+         environments: :environments |> by_key(envs, &environment_doc/1) |> put_builtin(envs),
          tenant_variables: by_key(:tenant_variables, vars, &variable_doc(&1, env_names)),
          reverse_sites: by_key(:reverse_sites, sites, &site_doc(&1, refs)),
          proxy_users: by_key(:proxy_users, users, &user_doc(&1, site_names, refs))
        }}
+    end
+  end
+
+  # The built-in Saved environment under `:builtin` too, which the file's
+  # built-in one matches (`stored_for/4`).
+  defp put_builtin(by_key, envs) do
+    case Enum.find(envs, & &1.builtin) do
+      nil -> by_key
+      env -> Map.put(by_key, :builtin, %{record: env, doc: environment_doc(env)})
     end
   end
 

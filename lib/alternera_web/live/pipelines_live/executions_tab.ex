@@ -80,7 +80,7 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
      # The tenant's environments, for the Environment filter and the rows'
      # Environment line, read once per tenant (`assign_environments/1`).
      |> assign(:environments, [])
-     |> assign(:environments_licensed, false)
+     |> assign(:environment_names, [])
      |> stream(:pipeline_executions, [])}
   end
 
@@ -1196,16 +1196,18 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
     if socket.assigns[:environments_tenant_id] == tenant_id do
       socket
     else
-      licensed? = EnvironmentTag.licensed?()
+      environments = EnvironmentTag.load(tenant_id, socket.assigns.current_user)
 
+      # The filter offers what requests may run in (`EnvironmentTag.stages/2`);
+      # a row names whichever it ran in.
       socket
       |> assign(:environments_tenant_id, tenant_id)
-      |> assign(:environments_licensed, licensed?)
+      |> assign(:environment_names, environments)
       |> assign(
         :environments,
-        if(licensed?,
-          do: EnvironmentTag.load(tenant_id, socket.assigns.current_user),
-          else: []
+        if(EnvironmentTag.licensed?(),
+          do: environments,
+          else: Enum.filter(environments, & &1.builtin)
         )
       )
     end
@@ -1213,11 +1215,7 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
 
   # The Environment line of an expanded row, from the list read above.
   defp put_environments(executions, socket) do
-    EnvironmentTag.put_environments(
-      executions,
-      socket.assigns.environments,
-      socket.assigns.environments_licensed
-    )
+    EnvironmentTag.put_environments(executions, socket.assigns.environment_names)
   end
 
   defp pipeline_display_fields do

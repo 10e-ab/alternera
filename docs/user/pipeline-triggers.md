@@ -75,9 +75,8 @@ in a trigger's expanded row.
 A trigger starts switched off. Switching it on starts it on one of the
 proxy's instances within a few seconds.
 
-Where environments are licensed, the counts, last runs and instance
-shown are those of the environment the header's environment picker
-names (**Live** when it names none), and **Run now** runs the trigger
+The counts, last runs and instance shown are those of the environment
+the header's environment picker names (**Live** when it names none), and **Run now** runs the trigger
 there. Under a trigger's name the tab says where it runs when that is
 more than one place ("Runs in Live, QA; shown: QA"), or that it does not
 run in the picked one.
@@ -126,8 +125,8 @@ variables, so a QA consumer can read a QA queue. The tenant's **Trigger runs in
 flight** counts a trigger's **Parallel runs** once for each place.
 
 Deleting an environment takes it off the triggers that ran in it. Without
-the licence triggers run in Live alone, and those ticked only for
-environments do not run; the environments they list are kept and come
+the licence triggers run in Live alone, not in Saved either, and those
+ticked only for environments do not run; the environments they list are kept and come
 back with it.
 
 ## Editing a trigger

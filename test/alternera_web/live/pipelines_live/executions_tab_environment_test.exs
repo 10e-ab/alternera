@@ -3,9 +3,9 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTabEnvironmentTest do
   The Executions tab's Environment filter (`pipeline_executions.environment_id`,
   copied from the exchange) and the Environment line of an expanded
   execution. The filter narrows loaded and live executions and survives in
-  the URL as `pipelines_environment`. Licensed: without the licence the
-  filter is not shown, a URL value is ignored and no line names an
-  environment.
+  the URL as `pipelines_environment`. Licensed, but for the tenant's
+  built-in Saved environment: without the licence the filter offers Saved
+  alone, and a line still names the environment an execution ran in.
   """
 
   use AlterneraWeb.ConnCase, async: true
@@ -162,21 +162,29 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTabEnvironmentTest do
       :ok
     end
 
-    test "no filter, a URL value is ignored, and no Environment line", %{
+    test "the filter offers Saved alone, and a line names where it ran", %{
       conn: conn,
+      tenant: tenant,
       staging: staging,
       executions: executions
     } do
-      {:ok, view, _html} = live(conn, @page <> "&pipelines_environment=#{staging.id}")
+      {:ok, saved} = Environment.saved(tenant.id)
+      {:ok, view, _html} = live(conn, @page)
 
-      refute has_element?(view, "#pipeline-executions-environment")
+      assert has_element?(
+               view,
+               "#pipeline-executions-environment option[value='#{saved.id}']",
+               "Saved"
+             )
+
+      refute has_element?(view, "#pipeline-executions-environment option[value='#{staging.id}']")
       assert shown(view, executions) == names(executions)
 
       view
       |> element("#{row(executions.staging.id)} [phx-value-id]")
       |> render_click()
 
-      refute has_element?(view, "#execution-environment-#{executions.staging.id}")
+      assert has_element?(view, "#execution-environment-#{executions.staging.id}", "Staging")
     end
   end
 end

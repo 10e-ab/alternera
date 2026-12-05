@@ -2,9 +2,10 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTabEnvironmentTest do
   @moduledoc """
   The Environment of a proxy user (`ProxyUser.environment_id`): the select
   of the create and edit modals, the Environment section of the Workbench's
-  proxy user tab, and the Environment column of the list. All need the
-  `:environments` licence: without it none of them is shown, and a save
-  leaves the stored environment alone.
+  proxy user tab, and the Environment column of the list. Every
+  environment needs the `:environments` licence but the tenant's built-in
+  Saved one: without it they offer Saved alone, and a save leaves a stored
+  environment the licence no longer covers alone.
 
   The tab loads its rows via Task + send_update, so row assertions poll with
   `assert_eventually/1`.
@@ -165,17 +166,37 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTabEnvironmentTest do
       :ok
     end
 
-    test "no select, no column, and an edit keeps the stored environment", %{
+    test "the select offers Saved alone, and an edit keeps the stored environment", %{
       conn: conn,
       tenant: tenant,
       staging: staging
     } do
+      {:ok, saved} = Environment.saved(tenant.id)
       user = create_proxy_user(tenant, %{environment_id: staging.id})
       view = open_tab(conn, tenant)
+
+      # The list names it, marked, as the select does.
+      assert_eventually(fn ->
+        assert has_element?(
+                 view,
+                 "#proxy-user-environment-#{user.id}",
+                 "needs the environments licence"
+               )
+      end)
+
       open_edit_modal(view, user)
 
-      refute has_element?(view, "#edit_proxy_user_environment")
-      refute has_element?(view, "#proxy-user-environment-#{user.id}")
+      assert has_element?(
+               view,
+               "#edit_proxy_user_environment option[value='#{saved.id}']",
+               "Saved"
+             )
+
+      assert has_element?(
+               view,
+               "#edit_proxy_user_environment option[value='#{staging.id}']",
+               "needs the environments licence"
+             )
 
       submit_edit(view, %{"display_name" => "Renamed"})
 
@@ -183,6 +204,22 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTabEnvironmentTest do
                reload_user(user, tenant)
 
       assert environment_id == staging.id
+    end
+
+    test "a user can be sent to Saved", %{conn: conn, tenant: tenant} do
+      {:ok, saved} = Environment.saved(tenant.id)
+      user = create_proxy_user(tenant, %{})
+      view = open_tab(conn, tenant)
+      open_edit_modal(view, user)
+
+      submit_edit(view, %{"environment_id" => saved.id})
+
+      assert %{environment_id: environment_id} = reload_user(user, tenant)
+      assert environment_id == saved.id
+
+      assert_eventually(fn ->
+        assert has_element?(view, "#proxy-user-environment-#{user.id}", "Saved")
+      end)
     end
   end
 
@@ -227,17 +264,26 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTabEnvironmentTest do
       assert reload_user(proxy_user, tenant).environment_id == nil
     end
 
-    test "has no Environment section without the licence", %{
+    test "offers Saved alone without the licence", %{
       conn: conn,
       tenant: tenant,
       proxy_user: proxy_user
     } do
       license_environments(false)
+      {:ok, saved} = Environment.saved(tenant.id)
       view = mount_workbench(conn, ProxyUserItem.key(tenant.id, proxy_user.id))
 
       assert has_element?(view, "#p0-proxy-user-permissions-form")
-      refute has_element?(view, "#p0-proxy-user-environment")
-      refute has_element?(view, "#p0-proxy-user-nav-environment")
+      assert has_element?(view, "#p0-proxy-user-environment")
+
+      assert [{"", "None"}, {saved.id, "Saved"}] ==
+               view
+               |> render()
+               |> LazyHTML.from_fragment()
+               |> LazyHTML.query("#p0-proxy-user-environment-select option")
+               |> Enum.map(
+                 &{LazyHTML.attribute(&1, "value") |> hd(), String.trim(LazyHTML.text(&1))}
+               )
     end
   end
 end

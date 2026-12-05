@@ -48,6 +48,52 @@ Pipelines name a secret by its kind, `{{secret.NAME}}`, and refuse a
 plain `{{NAME}}` that names a secret; mocks, spies and auth profiles
 resolve a secret through `{{NAME}}`.
 
+### Saved and Live
+
+Every tenant can send a request to one of two places without setting
+anything up. **Live** is where a request that names no environment runs:
+the active [release](pipelines.md#releases) while release control is on,
+otherwise every pipeline as saved. **Saved** is the tenant's built-in
+environment: it runs every pipeline as last saved, released or not, with
+the draft of each API definition, so a change can be tried on real
+traffic before a release makes it live. Saved is made with the tenant,
+comes first in the order of the environments, runs on this installation
+and cannot be deleted. A tenant that already had an environment named
+Saved when the built-in one arrived has it as **Saved (built-in)**.
+
+A proxy user's **Environment** set to **Saved** sends its requests there
+on either door; a reverse site's sends the requests of a proxy user that
+names none, and of a caller that does not sign in. A
+[replay's](replay.md#replaying-from-a-pipeline) **Environment** and the
+**Run in** of [Try it out](api-definitions.md#docs) pick it for one
+request. Each exchange and pipeline execution records the environment it
+ran in, the expanded row names it, and the **Environment** filter in
+[**HTTP**](app:/monitor?monitor_tab=http) and in a pipeline's executions
+narrows to **Saved**, **None** (Live) or **Any**. Saved keeps store
+entries of its own, apart from Live's.
+
+The header's environment picker chooses the environment a browser tab
+looks at, beside the tenant switcher: **Saved** (or, with the licence,
+any of the tenant's environments), **Live** for the default one, or
+**Any environment**. It is the `environment` parameter of the page's
+address, so each tab keeps its own and a link carries it, and it is the
+[**HTTP**](app:/monitor?monitor_tab=http) tab's **Environment** filter.
+The Executions tab's **Environment** filter starts from it, and the
+[**Stores**](app:/pipelines?pipelines_tab=stores) tab shows the entries
+of the environment it names. With the licence, the Pipelines list also
+shades its column, the Releases tab marks it **Picked**, and the
+[**Triggers**](app:/pipelines?pipelines_tab=triggers) tab shows each
+trigger's runs and counts there. An environment that follows saves,
+Saved among them, is marked **saves** in the picker.
+
+Without licensing for environments, Saved is the only environment a
+request runs in: a proxy user, reverse site, replay or Try it out offers
+it and **None**, and nothing else. It then has no variables or settings
+of its own, so its requests read the global variables and the tenant's
+settings, and no trigger runs in it. With the licence, Saved is listed
+on the Environments page below and takes variables, settings and a
+trigger's **Runs in** like any other environment.
+
 ### Environments [pro]
 
 An environment is a named set of variables, such as Development or
@@ -67,6 +113,15 @@ environments follows. **Delete** warns "All variables and stores of
 this environment will be deleted." and means it; the triggers that ran
 in it stop running there. Tenant admins and test
 admins create, edit, reorder and delete environments.
+
+[Saved](#saved-and-live) heads the list with a **built-in** badge. It
+has no **Delete**, its move buttons are disabled, and nothing moves
+above it: an
+order through the API or the CLI keeps it first wherever the order lists
+it. Its dialog takes a new **Name**, **Description**,
+**Color**, **Git** branch and **Settings**, and shows a note in place of
+**Runs** and **Where it runs**: Saved always runs what is saved, on this
+installation.
 
 A request can run in an environment. A proxy user's **Environment**
 applies to every request it signs in for, on either door; a reverse
@@ -239,8 +294,9 @@ one that changes only files beside the release (a README), are skipped.
 An import saves the release's pipelines over this tenant's, so it would
 change at once what runs wherever saves run. The release therefore
 waits on the branch while release control is off, or while an
-environment on this installation follows saves, and is imported on the
-next read after that no longer holds.
+environment on this installation other than Saved follows saves, and is
+imported on the next read after that no longer holds. Saved does not
+hold it: Saved shows what is saved, and an import is a save.
 
 The environment's box on the [**Releases**](app:/pipelines?pipelines_tab=releases)
 tab says what was last read: **Imported from** the branch at a commit,
@@ -356,11 +412,17 @@ every environment.
 Environments are gated by the `environments` feature; variables are
 not. Without it the page is gone,
 environment variables are not substituted anywhere (a test that names
-an environment gets the global variables only), requests run in none,
-so no environment's settings apply, and none is created, changed or
+an environment gets the global variables only), no environment's
+settings apply, Saved's included, and requests run only in
+[Saved](#saved-and-live) or in Live: a proxy user's choice of another
+environment counts as none, so its requests run in the site's, and a
+site's in Live. No environment is created or changed, none but Saved is
 set on a proxy user or site, and triggers run in Live alone; deleting
-one, or clearing a proxy user's or site's, still works. The environments and their variables are kept and come back with
-the licence.
+one, or clearing a proxy user's or site's, still works. A proxy user's
+or site's dialog shows a stored choice it no longer offers as "Another
+environment (needs the environments licence)", so a save that leaves
+the field alone keeps it. The environments and their variables are kept
+and come back with the licence.
 
 ### Promoting through the environments [pro]
 
@@ -387,18 +449,6 @@ Dev reaches QA without releasing the rest. Through the
 [API](api.md#pipelines), `POST …/pipeline-releases/:id/promote`
 does the same as the release's button, and `GET
 …/pipeline-releases/environments` lists what each environment runs.
-
-The header's environment picker chooses the environment a browser tab
-looks at, beside the tenant switcher: an environment, **Live** for the
-default one, or **Any environment**. It is the `environment` parameter
-of the page's address, so each tab keeps its own and a link carries it,
-and it is the [**HTTP**](app:/monitor?monitor_tab=http) tab's
-**Environment** filter. The Executions tab's **Environment** filter
-starts from it, the Pipelines list shades its column and the Releases
-tab marks it **Picked**. The
-[**Triggers**](app:/pipelines?pipelines_tab=triggers) tab shows each
-trigger's runs and counts there. An environment that follows saves is marked
-**saves** in the picker.
 
 ### Global and environment variables
 

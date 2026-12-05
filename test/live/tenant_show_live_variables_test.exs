@@ -593,9 +593,12 @@ defmodule AlterneraWeb.TenantShowLiveVariablesTest do
       ids =
         Enum.map(Environment.by_tenant!(tenant.id, authorize?: false, tenant: tenant.id), & &1.id)
 
-      # Put the last one first: the columns must follow position, not name.
+      # Put the last one right after Saved, which stays first: the columns
+      # must follow position, not name.
+      [saved | rest] = ids
+
       {:ok, _} =
-        Environment.reorder([List.last(ids) | Enum.drop(ids, -1)],
+        Environment.reorder([saved, List.last(rest) | Enum.drop(rest, -1)],
           tenant: tenant.id,
           authorize?: false
         )
@@ -610,10 +613,11 @@ defmodule AlterneraWeb.TenantShowLiveVariablesTest do
         |> LazyHTML.query("#variables-table thead th")
         |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
 
-      assert columns == ["Key", "Global", List.last(names), default.name | Enum.drop(names, -1)]
+      assert columns ==
+               ["Key", "Global", "Saved", List.last(names), default.name | Enum.drop(names, -1)]
     end
 
-    test "with no environments it links to the Environments page", %{
+    test "with only Saved it links to the Environments page", %{
       conn: conn,
       user: user,
       tenant: tenant,

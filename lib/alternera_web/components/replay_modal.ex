@@ -1419,7 +1419,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
     do: TestWriteAccess.refusal_message(:unknown, "replay a request")
 
   # The tenant's environments that run here, for the Environment select;
-  # none without the licence, and then the select is not drawn. A remote
+  # without the licence the built-in Saved one alone. A remote
   # one serves its requests on its own installation, so a send here
   # cannot run in it: it is not offered, and `assign_environment/3`
   # refuses it.
@@ -1427,7 +1427,9 @@ defmodule AlterneraWeb.Components.ReplayModal do
     tenant_id = socket.assigns[:tenant_id]
 
     environments =
-      if is_binary(tenant_id) and Licensing.feature_enabled?(:environments) do
+      if is_binary(tenant_id) do
+        licensed? = Licensing.feature_enabled?(:environments)
+
         case Environment.by_tenant(tenant_id,
                actor: socket.assigns[:current_user],
                tenant: tenant_id
@@ -1435,6 +1437,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
           {:ok, environments} ->
             for environment <- environments,
                 environment.location != :remote,
+                licensed? or environment.builtin,
                 do: Map.take(environment, [:id, :name, :source])
 
           {:error, error} ->

@@ -92,7 +92,6 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
       |> assign(:reverse_sites, [])
       |> assign(:usage_plans, [])
       |> assign(:environments, [])
-      |> assign(:environments_licensed?, EnvironmentTag.licensed?())
       |> assign(:usage_user, nil)
       |> assign(:usage_plan, nil)
       |> assign(:usage, nil)
@@ -127,7 +126,6 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
     socket =
       socket
       |> assign(:all_proxy_users, proxy_users)
-      |> assign(:environments_licensed?, EnvironmentTag.licensed?())
       |> Pagination.assign_page(:proxy_users, proxy_users, socket.assigns.proxy_users_page)
       |> assign(:loading, false)
       |> assign_compiled_versions_licensed()
@@ -995,21 +993,15 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
     )
   end
 
-  # The tenant's environments, offered by the Environment field. Read when a
-  # modal opens, and only while licensing covers environments (the field is
-  # hidden otherwise), so one made on the Environments page shows at the
-  # next open.
+  # The environments the Environment field offers (`EnvironmentTag.stages/2`:
+  # every one with the licence, else the built-in Saved one). Read when a
+  # modal opens, so one made on the Environments page shows at the next
+  # open.
   defp assign_environments(socket) do
-    licensed? = EnvironmentTag.licensed?()
-
-    socket
-    |> assign(:environments_licensed?, licensed?)
-    |> assign(
+    assign(
+      socket,
       :environments,
-      if(licensed?,
-        do: EnvironmentTag.load(socket.assigns.tenant.id, socket.assigns.current_user),
-        else: []
-      )
+      EnvironmentTag.stages(socket.assigns.tenant.id, socket.assigns.current_user)
     )
   end
 
@@ -1249,7 +1241,9 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
         # Fetch stats for all proxy users in a single efficient query
         stats = fetch_proxy_user_stats(tenant.id)
         subject_counts = jwt_subject_counts(tenant.id, current_user)
-        environments = EnvironmentTag.load_if_licensed(tenant.id, current_user)
+        # Every environment, so a stored one the licence no longer covers
+        # is named, marked (`EnvironmentTag.stored_label/2`).
+        environments = EnvironmentTag.load(tenant.id, current_user)
 
         # Merge stats into proxy users
         Enum.map(results, fn user ->
@@ -1261,7 +1255,10 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
           |> Map.put(:client_certificate_count, length(user.client_certificates || []))
           |> Map.put(:api_key_count, length(user.api_keys || []))
           |> Map.put(:jwt_subject_count, Map.get(subject_counts, user.id, 0))
-          |> Map.put(:environment_label, EnvironmentTag.find(environments, user.environment_id))
+          |> Map.put(
+            :environment_label,
+            EnvironmentTag.stored_label(environments, user.environment_id)
+          )
         end)
 
       {:error, error} ->
@@ -1734,9 +1731,8 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
   attr :id_prefix, :string, required: true
   attr :environments, :list, required: true
 
-  # The environment of the create and edit modals. The call sites render it
-  # only while `@environments_licensed?` holds; `EnvironmentTag.change/1`
-  # reads it.
+  # The environment of the create and edit modals: Saved, and with the
+  # licence every environment. `EnvironmentTag.change/1` reads it.
   defp environment_field(assigns) do
     ~H"""
     <div id={"#{@id_prefix}_environment_field"}>
@@ -1747,7 +1743,7 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
         value={@form["environment_id"]}
         options={EnvironmentTag.select_options(@environments, @form["environment_id"])}
         prompt="None"
-        help="The environment this user's requests run in, at the forward door and at every reverse site. It wins over a reverse site's environment. None: the site's, or no environment. Environments are made on the Environments page."
+        help="The environment this user's requests run in, at the forward door and at every reverse site. It wins over a reverse site's environment. Saved runs the pipelines as saved, before a release makes them live. None: the site's, or what is live."
       />
     </div>
     """

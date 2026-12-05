@@ -11,8 +11,11 @@ defmodule AlterneraWeb.EnvironmentPicker do
   choice; the Executions tab's filter starts from it, the pipelines list
   highlights its column and the Releases tab marks it.
 
-  `mount/2` runs from `LiveUserAuth` for every signed-in page. With the
-  `environments` licence and a tenant that has environments it assigns
+  `mount/2` runs from `LiveUserAuth` for every signed-in page. It offers
+  the environments requests may run in (`EnvironmentTag.stages/2`): every
+  one with the `environments` licence, else the built-in Saved one, so a
+  tenant without it can look at Saved's traffic and stores beside Live's.
+  For a tenant with any it assigns
   `:environment_picker` (`%{environments, current}`) and
   `:current_environment_id`, and follows the parameter on every
   `handle_params`; otherwise both are nil and the header shows no picker.
@@ -39,7 +42,7 @@ defmodule AlterneraWeb.EnvironmentPicker do
   """
   @spec mount(Phoenix.LiveView.Socket.t(), map()) :: Phoenix.LiveView.Socket.t()
   def mount(socket, params) do
-    if socket.assigns[:current_tenant_id] && EnvironmentTag.licensed?() do
+    if socket.assigns[:current_tenant_id] do
       socket
       |> assign(:environment_param, param(params))
       |> load()
@@ -117,7 +120,7 @@ defmodule AlterneraWeb.EnvironmentPicker do
 
     if user && tenant_id do
       tenant_id
-      |> EnvironmentTag.load_if_licensed(user)
+      |> EnvironmentTag.stages(user)
       |> Enum.map(&Map.take(&1, [:id, :name, :color, :source]))
     else
       []

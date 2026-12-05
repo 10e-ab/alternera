@@ -252,10 +252,14 @@ whichever way it points.
 
 Resources of a gated feature answer `403` without it: writes to
 environments (`environments`; a variable of an environment is refused as
-invalid instead), setting a proxy user's pinned mock or spy
-version (`compiled_proxy_users`; clearing one is always allowed) and version
-reads (`version_history`). A `DELETE` of an environment is never gated,
-only held to its usual role, because the rows block deleting the tenant.
+invalid instead), setting a proxy user's or reverse site's
+`environment_id` to any environment but the built-in Saved one
+(`environments`; clearing it is always allowed), setting a proxy user's
+pinned mock or spy version (`compiled_proxy_users`; clearing one is
+always allowed) and version reads (`version_history`). A `DELETE` of an
+environment is never gated, only held to its usual role, because the
+rows block deleting the tenant. The built-in Saved environment
+(`builtin: true`) cannot be deleted at all, and goes with its tenant.
 Gated tenant settings follow the rule under
 [gated groups](tenant-settings.md#gated-groups-and-a-licence-lapse).
 

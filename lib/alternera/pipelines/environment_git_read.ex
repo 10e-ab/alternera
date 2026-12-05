@@ -19,7 +19,7 @@ defmodule Alternera.Pipelines.EnvironmentGitRead do
       itself, or its release is the one imported last (`digest`, of the
       release's files). The last import's `replaced` stays on the row.
     * `:held` — an import would change at once what runs here (release
-      control is off, or an environment here follows saves), the reason
+      control is off, or an environment here but Saved follows saves), the reason
       in `error`: nothing lands until neither holds.
     * `:failed` — the import was refused, with `error`; the same commit is
       tried again only when asked (`EnvironmentGitPoll.read_again/2`). A
