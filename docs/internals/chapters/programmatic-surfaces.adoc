@@ -250,7 +250,7 @@ declares a tool of each. The router's allowlist does not list them:
 request. Access `:config` and `:data` take any role, `:editing` and
 `:card` a tenant admin. The Camel plugin's two,
 `camel_check_route` and `camel_describe_host`, are its step's
-(xref:plugins.adoc#camel-written-tools[the Camel plugin's tools]).
+(https://github.com/10e-ab/alternera-camel/blob/main/docs/internals.adoc[the Camel plugin's tools, in alternera-camel]).
 
 Declaring a tool in the domain is not enough to expose it. The router
 passes an explicit `tools:` allowlist to the MCP server, and `ash_ai`

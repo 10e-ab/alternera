@@ -20,7 +20,7 @@ defmodule Alternera.Plugins.CamelWrittenPickedBeansTest do
   alias Alternera.Plugins.Camel
   alias Alternera.Plugins.Camel.HostSpec
 
-  @root Path.expand("../../../packages/alternera_plugin_camel/plugin_host", __DIR__)
+  @root Alternera.Plugins.Camel.HostSpec.default_root()
 
   cond do
     not HostSpec.built?(@root) ->

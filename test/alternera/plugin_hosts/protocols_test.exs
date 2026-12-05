@@ -20,7 +20,7 @@ defmodule Alternera.PluginHosts.ProtocolsTest do
   alias Alternera.Plugins.Camel.HostSpec
   alias Alternera.TrafficRepo
 
-  @root Path.expand("../../../packages/alternera_plugin_camel/plugin_host", __DIR__)
+  @root Alternera.Plugins.Camel.HostSpec.default_root()
   @routes "file:" <> Path.join(@root, "examples/routes") <> "/*.yaml"
 
   describe "without a host" do

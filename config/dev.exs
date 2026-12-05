@@ -271,62 +271,48 @@ config :swoosh, :api_client, false
 config :alternera, :experimental_plugins, true
 
 # The plugin host examples, for the Camel step and the experimental Command
-# step: EXTERNAL_PLUGINS_EXAMPLE=1 starts,
-# for the tenant whose slug EXTERNAL_PLUGINS_TENANT names (default `acme`:
-# every host belongs to one tenant), a pool of Camel hosts serving the
-# example routes
-# (packages/alternera_plugin_camel/plugin_host): one runs always, a second
-# starts while the first has 8 calls in flight (`grow_at`) and stops after
-# ten idle minutes. And a command host that runs the same program as a
-# plain command over MessagePack frames, in a pool of the same size and
-# rules. Build the
-# host first (`mvn package` in that directory); the SQL Server routes need
-# examples/sqlserver/run_local.sh.
-camel = Path.expand("../packages/alternera_plugin_camel/plugin_host", __DIR__)
+# step: EXTERNAL_PLUGINS_EXAMPLE=1 starts, for the tenant whose slug
+# EXTERNAL_PLUGINS_TENANT names (every host belongs to one tenant), a pool
+# of Camel hosts serving the example routes of the Camel package's
+# plugin_host: one runs always, a second starts while the first has 8
+# calls in flight (`grow_at`) and stops after ten idle minutes. And a
+# command host that runs the same program as a plain command over
+# MessagePack frames, in a pool of the same size and rules. Build the host
+# first (`alternera_plugin_camel/build_hosts.sh` in a checkout of
+# alternera-camel named by ALTERNERA_CAMEL_PATH); the SQL Server routes
+# need examples/sqlserver/run_local.sh.
+camel =
+  case System.get_env("ALTERNERA_CAMEL_PATH") do
+    unset when unset in [nil, ""] ->
+      Path.expand("../deps/alternera_plugin_camel/plugin_host", __DIR__)
 
-# The orders-sapi host: its routes, SQL and properties live in the
-# orders-sapi checkout's camel/ directory (ORDERS_SAPI_DIR, default
-# ~/projects/acme/orders-sapi), and its data sources reach the
-# acme-test-sql-server container on localhost:1433 with the tenant secret
-# ORDERS_DB_PASSWORD. Without that checkout there is no such host.
-orders_camel =
-  Path.join(
-    System.get_env("ORDERS_SAPI_DIR", Path.expand("~/projects/acme/orders-sapi")),
-    "camel"
-  )
-
-orders_hosts =
-  if File.exists?(Path.join(orders_camel, "orders.yaml")) do
-    [
-      %{
-        name: "orders",
-        pool: %{min: 1, max: 2},
-        root: camel,
-        routes: ["file:#{orders_camel}/orders.yaml"],
-        properties: "file:#{orders_camel}/orders.properties",
-        variables: ["secret.ORDERS_DB_PASSWORD"],
-        protocol: :http2,
-        reload: :watch,
-        # Steps hold the SQL in routes of their own, on the two company
-        # databases: #orders_254, #orders_223, or #orders_${header.company}
-        # in a toD, checked as the call runs.
-        written_routes: %{components: ["sql", "sql-stored"], beans: ["orders_*"]},
-        tenant: System.get_env("ORDERS_TENANT", "acme")
-      }
-    ]
-  else
-    []
+    checkout ->
+      Path.join(checkout, "alternera_plugin_camel/plugin_host")
   end
 
-config :alternera_plugin_camel, hosts: orders_hosts
+# Camel hosts of your own, kept outside this repository:
+# ALTERNERA_DEV_CAMEL_HOSTS names an .exs file whose value is a list of host
+# entries, as `config :alternera_plugin_camel, hosts:` takes them (an entry
+# without `root` runs the Camel package's plugin_host).
+local_camel_hosts =
+  case System.get_env("ALTERNERA_DEV_CAMEL_HOSTS") do
+    unset when unset in [nil, ""] ->
+      []
+
+    file ->
+      {hosts, _binding} = Code.eval_file(file)
+      hosts
+  end
+
+config :alternera_plugin_camel, hosts: local_camel_hosts
 
 if System.get_env("EXTERNAL_PLUGINS_EXAMPLE") == "1" do
   examples = Path.join(camel, "examples")
-  tenant = System.get_env("EXTERNAL_PLUGINS_TENANT", "acme")
+  tenant = System.get_env("EXTERNAL_PLUGINS_TENANT", "demo")
 
   config :alternera_plugin_camel,
     hosts:
-      orders_hosts ++
+      local_camel_hosts ++
         [
           %{
             name: "camel-example",

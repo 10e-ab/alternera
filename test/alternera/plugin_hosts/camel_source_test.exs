@@ -35,7 +35,7 @@ defmodule Alternera.PluginHosts.CamelSourceTest do
   alias Alternera.Plugins.Camel.Source
   alias Alternera.TrafficRepo
 
-  @root Path.expand("../../../packages/alternera_plugin_camel/plugin_host", __DIR__)
+  @root Alternera.Plugins.Camel.HostSpec.default_root()
 
   if not HostSpec.built?(@root) do
     @moduletag skip: "the Camel package's plugin_host is not built (mvn package)"

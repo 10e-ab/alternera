@@ -22,7 +22,7 @@ defmodule Alternera.Plugins.Command.EditorTest do
   alias Alternera.Plugins.Command
 
   @card "pipeline-step-before-0"
-  @root Path.expand("../../../../packages/alternera_plugin_camel/plugin_host", __DIR__)
+  @root Alternera.Plugins.Camel.HostSpec.default_root()
 
   if not HostSpec.built?(@root) do
     @moduletag skip: "the Camel package's plugin_host is not built (mvn package)"

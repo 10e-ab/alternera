@@ -16,7 +16,11 @@ project of its own takes its chapter with it. The SDK's chapters (the plugin
 SDK, the resource SDK and the contract of a resource package's own UI) are
 the exception: the SDK left for the alternera-sdk repository, but they stay
 here, under `docs/internals/sdk/`, because they describe the contract as the
-proxy keeps it and link into both books throughout.
+proxy keeps it and link into both books throughout. The plugin hosts'
+runtime and the Camel and Command plugins left for the alternera-camel
+repository with their chapters, gathered there in `docs/internals.adoc`
+(https://github.com/10e-ab/alternera-camel/blob/main/docs/internals.adoc[Alternera
+Camel and Command Internals]).
 
 include::sdk/plugin-sdk.adoc[]
 
@@ -33,12 +37,6 @@ include::../../lib/alternera/plugins/rate_limit/docs/internals.adoc[]
 include::../../lib/alternera/plugins/store/docs/internals.adoc[]
 
 include::../../lib/alternera/plugins/resource_lookup/docs/internals.adoc[]
-
-include::../../packages/alternera_plugin_hosts/docs/internals.adoc[]
-
-include::../../packages/alternera_plugin_camel/docs/internals.adoc[]
-
-include::../../packages/alternera_plugin_command/docs/internals.adoc[]
 
 include::../../packages/alternera_plugin_map/docs/internals.adoc[]
 

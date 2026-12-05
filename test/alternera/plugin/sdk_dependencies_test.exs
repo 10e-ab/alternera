@@ -9,8 +9,9 @@ defmodule Alternera.Plugin.SdkDependenciesTest do
   Response cache, Validate JSON, Validate API definition, Set, Transform,
   Script) or on the SDK alone (Rewrite, Request); none of them depends on
   another. The one shared package besides the SDK and the editor is the
-  plugin hosts' runtime, `packages/alternera_plugin_hosts`, which holds no
-  plugin: Camel and Command are built on it, and it holds the same rule.
+  plugin hosts' runtime, `alternera_plugin_hosts` (from the alternera-camel
+  repository), which holds no plugin: Camel and Command are built on it,
+  and it holds the same rule.
   """
   use ExUnit.Case, async: true
 

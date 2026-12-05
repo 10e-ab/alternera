@@ -8,7 +8,7 @@ language's module, the step's settings, host calls and results, the
 memory limit, and a test kit. It holds no plugin. A language plugin is a
 package of its own that ships its interpreter built as one `.wasm` file
 and delegates its callbacks to `PluginWasmFramework.Language`, as Camel and
-Command delegate theirs to `PluginHosts.Step` (<<plugin-hosts>>). The
+Command delegate theirs to `PluginHosts.Step` (https://github.com/10e-ab/alternera-camel/blob/main/docs/internals.adoc[Plugin hosts], in the alternera-camel repository). The
 package depends on the SDK and the editor package alone, and calls the
 proxy only through them.
 
@@ -551,7 +551,7 @@ component itself: a language plugin's `editor/0` names a LiveComponent
 of its own whose `update/2`, `handle_event/3`, `handle_async/3` and
 `render/1` each call the function of the same name with the plugin's
 `%Language{}` first, as Camel's editor calls `PluginHosts.StepEditor`
-(<<plugin-hosts>>). The package's test plugin has one,
+(https://github.com/10e-ab/alternera-camel/blob/main/docs/internals.adoc[Plugin hosts], in the alternera-camel repository). The package's test plugin has one,
 `TestLanguage.Editor` under `test/support/`.
 
 Three fields of `%Language{}` are the editor's. `editor_mode` is the

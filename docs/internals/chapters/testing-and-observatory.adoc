@@ -170,10 +170,10 @@ same cycle check and `mix ash.codegen --check`, then the whole suite with
 two, and the JavaScript unit tests. The plugin packages' own tests run only
 for the packages the pull request changed (all of them when it changes the
 SDK, the editor package, the UI kit or the workflow file; a package built
-on `alternera_plugin_hosts` or `alternera_plugin_wasm_framework` also when
-that one changes), the resource packages' tests by the same rule against a
-Postgres of their own, and the build with a plugins file only when the
-pull request changes what that build reads. Credo and Sobelow run only in
+on `alternera_plugin_wasm_framework` also when that one changes), the
+resource packages' tests by the same rule against a Postgres of their own,
+and the build with a plugins file only when the pull request changes what
+that build reads. Credo and Sobelow run only in
 the nightly run, which does all of the above and is skipped when `main` has
 no commit from the last 25 hours; `mix precommit` already runs
 `credo --strict` before each commit.

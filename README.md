@@ -285,12 +285,15 @@ Each carries its own `LICENSE` and `NOTICE`:
   [alternera-sdk](https://github.com/10e-ab/alternera-sdk), which Alternera
   depends on: `alternera_plugin_sdk`, `alternera_plugin_editor`,
   `alternera_ui_kit`, `alternera_resource_sdk`, `alternera_resource_ui`;
+- the Camel and Command steps and the plugin hosts' runtime they share, in
+  [alternera-camel](https://github.com/10e-ab/alternera-camel):
+  `alternera_plugin_hosts`, `alternera_plugin_camel` (with its Java host),
+  `alternera_plugin_command`;
 - under `packages/` here, WebAssembly: `alternera_plugin_wasm_framework`
   (with the Rust host program `alternera_wasm_host`),
   `alternera_plugin_javascript`, `alternera_plugin_lua54`,
   `alternera_plugin_wasm_module`;
-- and the integrations: `alternera_plugin_camel`, `alternera_plugin_hosts`,
-  `alternera_plugin_command`, `alternera_plugin_sqs`,
+- and the integrations: `alternera_plugin_sqs`,
   `alternera_plugin_anypoint_mq`, `alternera_resources_finance`.
 
 Everything else under `packages/`, the core plugins included, is part of

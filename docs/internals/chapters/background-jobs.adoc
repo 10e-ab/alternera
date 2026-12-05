@@ -519,7 +519,7 @@ that names none takes, so a long poll's call outlasts its wait, and
 `max_messages`, the most messages the runner holds at once:
 `max_parallel` plus `batch_size`, or `max_parallel` twice when
 `batch_size` is unset, for a source whose broker takes a prefetch (the
-Camel source, xref:plugins.adoc#camel-sources[Camel as a message source]),
+Camel source, https://github.com/10e-ab/alternera-camel/blob/main/docs/internals.adoc[Camel as a message source, in alternera-camel]),
 and `trigger_id`, the trigger's id, for a source that is one
 trigger's at a time (the Camel source again). A source
 runs outside any exchange: its calls have no parent, and a
@@ -554,7 +554,7 @@ link filters the Monitor on that trace. An idle consumer long-polls every
 MQ and Camel) when that is unset, so at the longest wait `:all` writes
 about 4 320 rows a day per trigger and `:messages` writes none while the queue
 is empty. A pushed Camel source's receive waits on the proxy's own inbox
-and makes no call (xref:plugins.adoc#camel-push[Pushed deliveries]), so
+and makes no call (https://github.com/10e-ab/alternera-camel/blob/main/docs/internals.adoc[Pushed deliveries, in alternera-camel]), so
 there is nothing to record. The runner opens the source anew when `record_source_calls`
 changes (`opened_with/1`). A variable changed later reaches the source when it is opened
 again. `receive/4` takes a positive `max` and hold and the trigger's
