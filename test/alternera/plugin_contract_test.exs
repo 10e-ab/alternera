@@ -144,7 +144,8 @@ defmodule Alternera.PluginContractTest do
 
   # A WebAssembly module step pins a file its tenant stored, which only a
   # host with files can answer: its package runs the same contract over its
-  # example and test modules (`packages/alternera_plugin_wasm_module/test`).
+  # example and test modules (`alternera_plugin_wasm_module/test` in
+  # github.com/10e-ab/alternera-wasm).
   @own_contract ["wasm_module"]
 
   for plugin <- PluginRegistry.all(), plugin.__plugin__().id not in @own_contract do

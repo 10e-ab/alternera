@@ -15,7 +15,8 @@ and Transform on the first only) and on no other plugin's package; the
 plugin-host plugins (`alternera_plugin_camel`, `alternera_plugin_command`)
 share the runtime in `alternera_plugin_hosts` besides, and the WebAssembly
 ones (`alternera_plugin_javascript`, `alternera_plugin_lua54`,
-`alternera_plugin_wasm_module`) `alternera_plugin_wasm_framework`. Among
+`alternera_plugin_wasm_module`, from https://github.com/10e-ab/alternera-wasm[alternera-wasm])
+`alternera_plugin_wasm_framework`. Among
 them: `alternera_plugin_map`, the Map plugin
 (xref:plugins.adoc#map-plugin[Map]), `alternera_plugin_throttle` and
 `alternera_plugin_circuit_breaker`, each a step and the gate the proxy's

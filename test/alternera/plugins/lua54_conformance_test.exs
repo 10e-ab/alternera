@@ -2,7 +2,7 @@ defmodule Alternera.Plugins.Lua54ConformanceTest do
   @moduledoc """
   How close the Lua 5.4 step is to Script: every case of
   `Alternera.ScriptConformance` run through the Lua 5.4 plugin
-  (`packages/alternera_plugin_lua54`), held to what Script's native Lua 5.4
+  (`alternera_plugin_lua54`, from alternera-wasm), held to what Script's native Lua 5.4
   engine is held to (`ScriptConformance.expect(c, :native)`): real Lua
   5.4's answer where the case records one, but Script's `pairs` order and
   error positions. Where that target copies Luerl's refusals at save (the

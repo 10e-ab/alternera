@@ -224,10 +224,11 @@ defmodule Alternera.MixProject do
       camel(:alternera_plugin_hosts),
       camel(:alternera_plugin_camel),
       camel(:alternera_plugin_command),
-      {:alternera_plugin_wasm_framework, path: "packages/alternera_plugin_wasm_framework"},
-      {:alternera_plugin_javascript, path: "packages/alternera_plugin_javascript"},
-      {:alternera_plugin_lua54, path: "packages/alternera_plugin_lua54"},
-      {:alternera_plugin_wasm_module, path: "packages/alternera_plugin_wasm_module"},
+      # The WebAssembly framework and the language steps on it.
+      wasm(:alternera_plugin_wasm_framework),
+      wasm(:alternera_plugin_javascript),
+      wasm(:alternera_plugin_lua54),
+      wasm(:alternera_plugin_wasm_module),
       # CSV import and export of resource records (spec 069, FR-014).
       {:nimble_csv, "~> 1.2"},
       {:yaml_elixir, "~> 2.9"},
@@ -389,6 +390,23 @@ defmodule Alternera.MixProject do
           do: Mix.raise("#{env} must be an absolute path, got: #{checkout}")
 
         {app, path: checkout}
+    end
+  end
+
+  # The WebAssembly packages from Hex (their source is
+  # github.com/10e-ab/alternera-wasm), or from a checkout of that repository
+  # when ALTERNERA_WASM_PATH names one, while they and the proxy change
+  # together. Overridden: in a checkout they name each other by path.
+  defp wasm(app) do
+    case System.get_env("ALTERNERA_WASM_PATH") do
+      unset when unset in [nil, ""] ->
+        {app, "~> 0.9.0", override: true}
+
+      checkout ->
+        if Path.type(checkout) != :absolute,
+          do: Mix.raise("ALTERNERA_WASM_PATH must be an absolute path, got: #{checkout}")
+
+        {app, path: Path.join(checkout, Atom.to_string(app)), override: true}
     end
   end
 end

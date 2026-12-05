@@ -69,12 +69,12 @@ defmodule Alternera.Testing.PipelineProfiles do
       Body × memory limit.
     * `wasm:full`: the same in a WebAssembly module step running the
       Rust example module `json_transform.wasm`
-      (`packages/alternera_plugin_wasm_module/guest/json-transform`),
+      (`alternera_plugin_wasm_module/guest/json-transform` in alternera-wasm),
       configured `{"set": {"lt": "req"}}`; it holds the body and writes
       each record as it reads it, with a Body × memory limit. The install stores the module for the
       tenant first, as an upload into the step would (its checks and
-      compile), and is refused while the WebAssembly module plugin is not
-      installed (`:experimental_plugins` off).
+      compile), and is refused if the WebAssembly module plugin is not
+      installed.
 
     * `lua54:full`: the same in a Lua 5.4 step, by `json.decode`, a loop
       and `json.encode`; it holds, with no body limit and a Body × memory
@@ -1499,7 +1499,7 @@ defmodule Alternera.Testing.PipelineProfiles do
 
       :error ->
         Logger.error(
-          "PipelineProfiles: wasm:full needs the WebAssembly module plugin, which is not installed (:experimental_plugins is off)"
+          "PipelineProfiles: wasm:full needs the WebAssembly module plugin, which is not installed"
         )
 
         {:error, :wasm_module_not_installed}

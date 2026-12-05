@@ -169,11 +169,10 @@ same cycle check and `mix ash.codegen --check`, then the whole suite with
 `--warnings-as-errors` in eight partitions and the `:integration` files in
 two, and the JavaScript unit tests. The plugin packages' own tests run only
 for the packages the pull request changed (all of them when it changes the
-SDK, the editor package, the UI kit or the workflow file; a package built
-on `alternera_plugin_wasm_framework` also when that one changes), the
-resource packages' tests by the same rule against a Postgres of their own,
-and the build with a plugins file only when the pull request changes what
-that build reads. Credo and Sobelow run only in
+SDK, the editor package, the UI kit or the workflow file), the resource
+packages' tests by the same rule against a Postgres of their own, and the
+build with a plugins file only when the pull request changes what that
+build reads. Credo and Sobelow run only in
 the nightly run, which does all of the above and is skipped when `main` has
 no commit from the last 25 hours; `mix precommit` already runs
 `credo --strict` before each commit.
@@ -447,7 +446,7 @@ write the same body as `script:full` with the other steps that run code,
 memory limit Body × 12), `lua54:full` (a Lua 5.4 step, `json.decode` and
 `json.encode`, Body × 12) and `wasm:full` (a WebAssembly module step running
 the Rust module `json_transform.wasm` from
-`packages/alternera_plugin_wasm_module/guest/json-transform` with
+`alternera_plugin_wasm_module/guest/json-transform` in alternera-wasm with
 `{"set": {"lt": "req"}}`, `"res"` on the response, memory limit Body × 8),
 whose install first
 stores the module for the tenant as one of its enabled tenant admins,
@@ -458,7 +457,7 @@ with no body. Each guest profile (the JavaScript, Lua 5.4 and
 WebAssembly module ones) also comes with `@wasmex`: the install sets the
 framework's `:runtime` env to `:wasmex` for it and to `:port`, the
 default, for the plain name, so a pair of runs compares the two runtimes
-(xref:plugins.adoc#wasm-framework-port[the port runtime]) on the same
+(the port runtime, described in alternera-wasm's internals) on the same
 steps; a profile without guest steps and `remove_all/1` put back the
 value the first guest install found. A `@wasmex` profile's pipelines are
 named with ` wasmex` after the step kind, and its report label writes the

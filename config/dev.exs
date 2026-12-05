@@ -265,9 +265,8 @@ config :phoenix_live_view,
 # Disable swoosh api client as it is only required for production adapters.
 config :swoosh, :api_client, false
 
-# The experimental plugins (Map, Command, JavaScript, Lua 5.4, WebAssembly
-# module: `Pipelines.PluginRegistry`) are installed in dev; prod and the
-# release config leave them out.
+# The experimental plugins (Map and Command: `Pipelines.PluginRegistry`)
+# are installed in dev; prod and the release config leave them out.
 config :alternera, :experimental_plugins, true
 
 # The plugin host examples, for the Camel step and the experimental Command

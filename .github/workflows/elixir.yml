@@ -44,8 +44,7 @@ env:
 jobs:
   # Decides what this run has to do, from the API rather than a checkout.
   # A PR runs the build, and of the plugin packages only those it changed:
-  # all of them when it changes this file, and the three that build on
-  # alternera_plugin_wasm_framework when it changes that. A new SDK release
+  # all of them when it changes this file. A new SDK release
   # changes every package's mix.exs, so it runs them all.
   # The plugins-file job runs when the PR changes what that build reads.
   # The nightly run does everything when main has a commit from the last 25
@@ -72,7 +71,6 @@ jobs:
         PACKAGES: >-
           map throttle circuit_breaker response_cache validate validate_api
           serve_api set rewrite transform script request
-          wasm_framework javascript lua54 wasm_module
       run: |
         build=true packages="$PACKAGES" plugins_file=true
         case "$EVENT" in
@@ -82,11 +80,7 @@ jobs:
             if ! changed '^\.github/workflows/elixir\.yml$'; then
               selected=""
               for name in $PACKAGES; do
-                case "$name" in
-                  javascript | lua54 | wasm_module) own="$name|wasm_framework" ;;
-                  *) own="$name" ;;
-                esac
-                if changed "^packages/alternera_plugin_($own)/"; then
+                if changed "^packages/alternera_plugin_$name/"; then
                   selected="$selected $name"
                 fi
               done
@@ -242,16 +236,21 @@ jobs:
     # The language steps' default runtime needs it (`Runtime.Port.Binary`).
     # A build that failed under its job's continue-on-error uploaded
     # nothing: the shard then runs the language steps on wasmex.
+    # Kept outside deps/, which the cache restores, and named by
+    # ALTERNERA_WASM_HOST_PATH, which `Runtime.Port.Binary` reads first.
     - uses: actions/download-artifact@v8
       if: needs.wasm-host.result == 'success'
       continue-on-error: true
       with:
         name: alternera-wasm-host
-        path: packages/alternera_plugin_wasm_framework/priv/native/x86_64-unknown-linux-gnu
+        path: .wasm-host
     - name: Fix workspace ownership
       run: |
-        host=packages/alternera_plugin_wasm_framework/priv/native/x86_64-unknown-linux-gnu/alternera_wasm_host
-        if [ -f "$host" ]; then chmod 0755 "$host"; fi
+        host="$GITHUB_WORKSPACE/.wasm-host/alternera_wasm_host"
+        if [ -f "$host" ]; then
+          chmod 0755 "$host"
+          echo "ALTERNERA_WASM_HOST_PATH=$host" >> "$GITHUB_ENV"
+        fi
         chown -R ci:ci "$GITHUB_WORKSPACE"
     # Restore only: `compile` saved this commit's _build.
     - name: Restore dependencies cache
@@ -308,27 +307,41 @@ jobs:
   # The WebAssembly framework's host program (`Runtime.Port`, the default
   # runtime of the language steps), built on the runner, which has cargo
   # (the CI image has no Rust), for the test shards to run the proxy's
-  # language steps on it and the packages job to test the language
-  # packages on both runtimes. Built
-  # with glibc older than the image's, so it runs there. The target
-  # directory is cached by the lock file: a wasmtime build from nothing
-  # takes minutes, an unchanged one seconds.
+  # language steps on it. The crate comes from the framework's Hex package
+  # at the version mix.lock pins (alternera-wasm), until that repository's
+  # releases carry the binary and `mix alternera.wasm_host --fetch` takes
+  # over. Built with glibc older than the image's, so it runs there. The
+  # target directory is cached by that version: a wasmtime build from
+  # nothing takes minutes, an unchanged one seconds.
   wasm-host:
     name: WebAssembly host program
     # Only a Credo or Sobelow failure fails a run, and so mails: this job's
     # failure keeps its red check on the PR but leaves the run green.
     continue-on-error: true
     needs: changes
-    if: >-
-      needs.changes.outputs.build == 'true' ||
-      contains(needs.changes.outputs.packages, 'wasm') ||
-      contains(needs.changes.outputs.packages, 'javascript') ||
-      contains(needs.changes.outputs.packages, 'lua54')
+    if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-latest
     env:
-      HOST_DIR: packages/alternera_plugin_wasm_framework/native/alternera_wasm_host
+      HOST_DIR: framework/native/alternera_wasm_host
     steps:
     - uses: actions/checkout@v7
+    - name: Framework version
+      id: version
+      run: |
+        version=$(sed -n 's/.*"alternera_plugin_wasm_framework": {:hex, :alternera_plugin_wasm_framework, "\([^"]*\)".*/\1/p' mix.lock)
+        if [ -z "$version" ]; then
+          echo "mix.lock names no alternera_plugin_wasm_framework from Hex" >&2
+          exit 1
+        fi
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+    - uses: erlef/setup-beam@v1
+      with:
+        otp-version: "29.1.2"
+        elixir-version: "1.20.4-otp-29"
+    - name: Fetch the crate
+      run: |
+        mix local.hex --force
+        mix hex.package fetch alternera_plugin_wasm_framework ${{ steps.version.outputs.version }} --unpack --output framework
     - uses: actions/cache@v6
       with:
         path: |
@@ -336,10 +349,10 @@ jobs:
           ~/.cargo/git
           ~/.rustup/toolchains
           ${{ env.HOST_DIR }}/target
-        key: wasm-host-${{ runner.os }}-${{ hashFiles('packages/alternera_plugin_wasm_framework/native/alternera_wasm_host/Cargo.lock', 'packages/alternera_plugin_wasm_framework/native/alternera_wasm_host/rust-toolchain.toml') }}
-        # A lock or toolchain change starts from the last build's target
-        # directory, so cargo recompiles only what changed rather than all
-        # of Wasmtime: every test shard waits for this job.
+        key: wasm-host-${{ runner.os }}-${{ steps.version.outputs.version }}
+        # A new version starts from the last build's target directory, so
+        # cargo recompiles only what changed rather than all of Wasmtime:
+        # every test shard waits for this job.
         restore-keys: |
           wasm-host-${{ runner.os }}-
     # The crate's toolchain pin (rust-toolchain.toml), installed by name
@@ -354,11 +367,6 @@ jobs:
     - name: Build
       working-directory: ${{ env.HOST_DIR }}
       run: cargo build --release --locked
-    # The crates compiled into the host and the example modules are listed,
-    # with their licence texts, in the THIRD_PARTY_NOTICES.txt the packages
-    # ship; a lock change that leaves them stale fails here.
-    - name: Third-party notices
-      run: scripts/rust_third_party_notices.py --check
     - uses: actions/upload-artifact@v7
       with:
         name: alternera-wasm-host
@@ -368,16 +376,13 @@ jobs:
   # The plugin packages test themselves with the SDK's kit and no proxy
   # around; `mix test.changed` does not map a package change to them. Each
   # package has its own deps and _build, so nothing here waits for `compile`.
-  # The WebAssembly packages run twice, on the port runtime with the host
-  # program the wasm-host job built and on wasmex, each named
-  # explicitly, so neither run depends on whether the program came.
   packages:
     name: Plugin packages
     # Only a Credo or Sobelow failure fails a run, and so mails: this job's
     # failure keeps its red check on the PR but leaves the run green.
     continue-on-error: true
-    needs: [changes, wasm-host]
-    if: ${{ !cancelled() && needs.changes.outputs.packages != '' }}
+    needs: changes
+    if: needs.changes.outputs.packages != ''
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/${{ github.repository }}/ci:latest
@@ -390,44 +395,17 @@ jobs:
 
     steps:
     - uses: actions/checkout@v7
-    - uses: actions/download-artifact@v8
-      id: wasm_host
-      if: needs.wasm-host.result == 'success'
-      continue-on-error: true
-      with:
-        name: alternera-wasm-host
-        path: packages/alternera_plugin_wasm_framework/priv/native/x86_64-unknown-linux-gnu
     - name: Fix workspace ownership
-      run: |
-        host=packages/alternera_plugin_wasm_framework/priv/native/x86_64-unknown-linux-gnu/alternera_wasm_host
-        if [ -f "$host" ]; then chmod 0755 "$host"; fi
-        chown -R ci:ci "$GITHUB_WORKSPACE"
+      run: chown -R ci:ci "$GITHUB_WORKSPACE"
     - name: Run the plugin packages' own tests
       env:
         PACKAGES: ${{ needs.changes.outputs.packages }}
-        PORT_HOST: ${{ steps.wasm_host.outcome == 'success' }}
       run: |
         status=0
         for name in $PACKAGES; do
-          case "$name" in
-            wasm_framework | javascript | lua54 | wasm_module)
-              runtimes=wasmex
-              if [ "$PORT_HOST" = true ]; then runtimes="port wasmex"; fi
-              ;;
-            *) runtimes="" ;;
-          esac
-          runuser -u ci -- sh -c "cd packages/alternera_plugin_$name && mix deps.get" || { status=1; continue; }
-          for runtime in ${runtimes:-none}; do
-            if [ "$runtime" = none ]; then
-              echo "::group::alternera_plugin_$name"
-              set --
-            else
-              echo "::group::alternera_plugin_$name on $runtime"
-              set -- "ALTERNERA_WASM_RUNTIME=$runtime"
-            fi
-            runuser -u ci -- env "$@" sh -c "cd packages/alternera_plugin_$name && mix test --warnings-as-errors" || status=1
-            echo "::endgroup::"
-          done
+          echo "::group::alternera_plugin_$name"
+          runuser -u ci -- sh -c "cd packages/alternera_plugin_$name && mix deps.get && mix test --warnings-as-errors" || status=1
+          echo "::endgroup::"
         done
         exit $status
 

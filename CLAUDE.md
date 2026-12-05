@@ -372,6 +372,17 @@ proxy takes it from Hex through `split_dep/3` in `mix.exs`, or from a
 checkout when `ALTERNERA_ANYPOINT_MQ_PATH` names one (absolute). Its
 behavioural tests with the proxy around stay in `test/` here.
 
+The WebAssembly framework and the plugins on it
+(`alternera_plugin_wasm_framework` with its Rust host program
+`alternera_wasm_host`, `alternera_plugin_javascript`, `alternera_plugin_lua54`,
+`alternera_plugin_wasm_module`) live the same way in
+[10e-ab/alternera-wasm](https://github.com/10e-ab/alternera-wasm) (Apache
+2.0, with their internals chapters), taken through `wasm/1` in `mix.exs`:
+from Hex (`~> 0.9.0`), or from a checkout when `ALTERNERA_WASM_PATH` names
+one. Their tests that need the proxy stay here (Lua 5.4 against Script,
+uploads, export and import, the load profiles): run them against a change
+there before it is released.
+
 `packages/alternera_plugin_map` is built the same way, on the SDK and the
 editor alone. The contract's behavioural tests stay in `test/`, and `mix
 test.changed` does not map a change there to tests, so run them by hand; a

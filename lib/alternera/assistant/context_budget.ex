@@ -138,8 +138,10 @@ defmodule Alternera.Assistant.ContextBudget do
     largest_tool: 8_800,
     # get_pipeline_guide without a topic: the core, which step for which
     # change, and an index. Raised from 14,800 on 2026-11-14 for the
-    # anypoint_mq plugin's id in its plugin list (14,808 bytes measured).
-    guide_core: 14_900,
+    # anypoint_mq plugin's id in its plugin list (14,808 bytes measured),
+    # and from 14,900 on 2026-12-05 when JavaScript, Lua 5.4 and WebAssembly
+    # module shipped, three more ids in that list (14,910 bytes measured).
+    guide_core: 15_000,
     # Any one topic of it: a section, or a plugin's notes (script's
     # carries the Lua brief).
     guide_topic: 12_500,

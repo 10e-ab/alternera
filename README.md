@@ -289,10 +289,11 @@ Each carries its own `LICENSE` and `NOTICE`:
   [alternera-camel](https://github.com/10e-ab/alternera-camel):
   `alternera_plugin_hosts`, `alternera_plugin_camel` (with its Java host),
   `alternera_plugin_command`;
-- under `packages/` here, WebAssembly: `alternera_plugin_wasm_framework`
-  (with the Rust host program `alternera_wasm_host`),
-  `alternera_plugin_javascript`, `alternera_plugin_lua54`,
-  `alternera_plugin_wasm_module`;
+- the WebAssembly packages, in
+  [alternera-wasm](https://github.com/10e-ab/alternera-wasm):
+  `alternera_plugin_wasm_framework` (with the Rust host program
+  `alternera_wasm_host`), `alternera_plugin_javascript`,
+  `alternera_plugin_lua54`, `alternera_plugin_wasm_module`;
 - the finance resource package, in
   [alternera-finance](https://github.com/10e-ab/alternera-finance):
   `alternera_resources_finance`;
@@ -307,8 +308,7 @@ Everything else under `packages/`, the core plugins included, is part of
 Alternera and under the Elastic License 2.0. The third-party software the
 WebAssembly packages bundle (QuickJS, Lua, wasi-libc, the Rust crates of the
 host program) is listed with its licences in their
-`priv/THIRD_PARTY_NOTICES.txt`; `scripts/rust_third_party_notices.py`
-regenerates the Rust lists.
+`priv/THIRD_PARTY_NOTICES.txt`.
 
 ## About
 

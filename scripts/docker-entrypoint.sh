@@ -21,12 +21,18 @@ if [ ! -f assets/node_modules/.package-lock.json ] ||
 fi
 
 # The WebAssembly host program in the image (ALTERNERA_WASM_HOST_PATH, set by
-# Dockerfile.dev) was built from the crate as it was at image build time, but
-# the checkout is mounted: once its crate differs, the image's binary may speak
-# an older protocol or miss a fix. Drop the image's binary then, so the port
-# runtime takes the checkout's own build (`mix alternera.wasm_host`) or says
-# none is there, never silently runs the stale one.
-wasm_host_crate=packages/alternera_plugin_wasm_framework/native/alternera_wasm_host
+# Dockerfile.dev) was built from the framework's crate at the version mix.lock
+# pinned at image build time; the framework the container runs is in deps/
+# (or in the alternera-wasm checkout ALTERNERA_WASM_PATH names). Once that
+# crate differs, the image's binary may speak an older protocol or miss a fix.
+# Drop the image's binary then, so the port runtime takes the framework's own
+# build (`mix alternera.wasm_host`) or says none is there, never silently runs
+# the stale one.
+if [ -n "${ALTERNERA_WASM_PATH:-}" ]; then
+  wasm_host_crate="$ALTERNERA_WASM_PATH/alternera_plugin_wasm_framework/native/alternera_wasm_host"
+else
+  wasm_host_crate=deps/alternera_plugin_wasm_framework/native/alternera_wasm_host
+fi
 if [ -n "${ALTERNERA_WASM_HOST_PATH:-}" ] && [ -f "$ALTERNERA_WASM_HOST_PATH.crate.sha256" ]; then
   built=$(cat "$ALTERNERA_WASM_HOST_PATH.crate.sha256")
   mounted=$(scripts/wasm_host_crate_digest.sh "$wasm_host_crate" 2>/dev/null || echo none)

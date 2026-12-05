@@ -31,11 +31,12 @@ ARG RUNNER_IMAGE="docker.io/debian:${DEBIAN_VERSION}"
 ARG OBSERVATORY_RUNNER=1
 
 # The WebAssembly port runtime's host program, alternera_wasm_host
-# (packages/alternera_plugin_wasm_framework: Runtime.Port). Built from the
-# package's crate under its own toolchain pin (rust-toolchain.toml) and lock
-# file. Only the crate is copied, so the stage stays cached until the crate
-# changes and builds alongside the builder. The binary is staged under its
-# Rust target triple, the directory Runtime.Port.Binary.target/0 names, and
+# (alternera_plugin_wasm_framework, from alternera-wasm: Runtime.Port). Built
+# from the framework's crate under its own toolchain pin (rust-toolchain.toml)
+# and lock file. Only the crate is copied, so the stage stays cached until the
+# framework's version changes and builds alongside the builder. The binary is
+# staged under its Rust target triple, the directory
+# Runtime.Port.Binary.target/0 names, and
 # the builder puts it in the package's priv/ before `mix release`.
 # RUST_VERSION must equal rust-toolchain.toml's channel (the build fails
 # otherwise, rather than downloading a second toolchain) and the image's
@@ -43,11 +44,26 @@ ARG OBSERVATORY_RUNNER=1
 # CARGO_BUILD_JOBS bounds the compile's CPU use.
 ARG RUST_VERSION=1.100.0
 ARG CARGO_BUILD_JOBS=4
+# The crate's sources come from the framework's Hex package, at the version
+# mix.lock pins (the package ships native/alternera_wasm_host), so the stage
+# below builds the binary the release's framework expects. Until
+# alternera-wasm's releases carry prebuilt binaries this image builds its own;
+# then `mix alternera.wasm_host --fetch` replaces both stages.
+FROM ${BUILDER_IMAGE} AS wasm-host-source
+WORKDIR /src
+COPY mix.lock ./
+RUN mix local.hex --force \
+  && version=$(sed -n 's/.*"alternera_plugin_wasm_framework": {:hex, :alternera_plugin_wasm_framework, "\([^"]*\)".*/\1/p' mix.lock) \
+  && if [ -z "$version" ]; then \
+       echo "mix.lock names no alternera_plugin_wasm_framework from Hex" >&2; exit 1; \
+     fi \
+  && mix hex.package fetch alternera_plugin_wasm_framework "$version" --unpack --output framework
+
 FROM docker.io/rust:${RUST_VERSION}-slim-trixie AS wasm-host
 ARG RUST_VERSION
 ARG CARGO_BUILD_JOBS
 WORKDIR /src
-COPY packages/alternera_plugin_wasm_framework/native/alternera_wasm_host ./
+COPY --from=wasm-host-source /src/framework/native/alternera_wasm_host ./
 RUN pin=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml) \
   && if [ "$pin" != "$RUST_VERSION" ]; then \
        echo "RUST_VERSION $RUST_VERSION differs from rust-toolchain.toml's $pin" >&2; exit 1; \
@@ -123,14 +139,15 @@ COPY config/runtime.exs config/
 COPY rel rel
 # The port runtime's host program, into the framework's priv/native/<target>/
 # where Runtime.Port.Binary looks for it; the release copies it with priv/.
-COPY --from=wasm-host /out packages/alternera_plugin_wasm_framework/priv/native/
+COPY --from=wasm-host /out deps/alternera_plugin_wasm_framework/priv/native/
 RUN mix release
 # A package with a LICENSE of its own (Apache 2.0) ships it, with its
 # NOTICE, at licenses/<package>/ in the release: the release itself carries
 # only each package's priv/. They are the packages under packages/ and the
 # ones Alternera takes from Hex under deps/ (the SDK's, the plugin hosts'
-# runtime, Camel, Command, finance and SQS), where a git checkout holds the
-# package in a subdirectory of its own name and a Hex one at its root.
+# runtime, Camel, Command, finance, SQS and the WebAssembly packages), where
+# a git checkout holds the package in a subdirectory of its own name and a
+# Hex one at its root.
 RUN for dir in packages/*/ deps/alternera_*/; do \
       name="$(basename "$dir")"; \
       if [ -f "$dir/$name/LICENSE" ]; then dir="$dir/$name"; fi; \

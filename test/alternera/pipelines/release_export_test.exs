@@ -468,9 +468,9 @@ defmodule Alternera.Pipelines.ReleaseExportTest do
   end
 
   describe "an uploaded module a step pins" do
-    @wasm Path.expand(
-            "../../../packages/alternera_plugin_wasm_module/priv/examples/json_fields.wasm",
-            __DIR__
+    @wasm Path.join(
+            Mix.Project.deps_paths()[:alternera_plugin_wasm_module],
+            "priv/examples/json_fields.wasm"
           )
 
     test "travels with the release and is stored by its import", ctx do

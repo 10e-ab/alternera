@@ -116,7 +116,13 @@ defmodule Alternera.Mcp.PipelineGuideTest do
   end
 
   test "every shipped plugin has notes of its own" do
-    assert Enum.sort(PipelineGuide.noted_plugins()) ==
+    # Notes written here, or a package's own (its guide/0, served in its topic).
+    with_guide =
+      for plugin <- StepKinds.shipped(),
+          Code.ensure_loaded?(plugin) and function_exported?(plugin, :guide, 0),
+          do: StepKinds.meta(plugin).id
+
+    assert Enum.sort(Enum.uniq(PipelineGuide.noted_plugins() ++ with_guide)) ==
              Enum.sort(Enum.map(StepKinds.shipped(), &StepKinds.meta(&1).id))
   end
 

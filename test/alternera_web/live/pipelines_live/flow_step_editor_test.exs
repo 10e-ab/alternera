@@ -649,7 +649,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
     tenant: tenant,
     user: user
   } do
-    module = File.read!("packages/alternera_plugin_wasm_module/test/fixtures/params.wasm")
+    module = File.read!("test/fixtures/wasm_module/params.wasm")
     digest = Modules.digest(module)
 
     {:ok, _stored} =
