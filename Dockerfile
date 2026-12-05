@@ -129,8 +129,8 @@ RUN mix release
 # NOTICE, at licenses/<package>/ in the release: the release itself carries
 # only each package's priv/. They are the packages under packages/ and the
 # ones Alternera takes from Hex under deps/ (the SDK's, the plugin hosts'
-# runtime, Camel and Command), where a git checkout holds the package in a
-# subdirectory of its own name and a Hex one at its root.
+# runtime, Camel, Command and finance), where a git checkout holds the
+# package in a subdirectory of its own name and a Hex one at its root.
 RUN for dir in packages/*/ deps/alternera_*/; do \
       name="$(basename "$dir")"; \
       if [ -f "$dir/$name/LICENSE" ]; then dir="$dir/$name"; fi; \

@@ -6,10 +6,11 @@ measure, VAT codes) as Ash resources in a Mix project of its own, built on
 repository:
 [Writing a resource package](https://github.com/10e-ab/alternera-sdk/blob/main/docs/writing-resource-packages.md).
 
-This page keeps what is about this repository. The worked example is
-`packages/alternera_resources_finance` (Currency, Unit of measure, VAT
-code), and its user guide page is
-`packages/alternera_resources_finance/docs/user.md`.
+This page keeps what is about this repository. The worked example is the
+finance package, `alternera_resources_finance` (Currency, Exchange rate,
+Unit of measure, VAT code), in a repository of its own,
+[alternera-finance](https://github.com/10e-ab/alternera-finance); its user
+guide page is that repository's `docs/user.md`.
 
 ## Building it into the proxy
 
@@ -27,8 +28,9 @@ config :alternera, :plugin_deps, [
 ]
 ```
 
-The finance package is a dependency of every proxy build already, so it needs
-only the `:resource_domains` line.
+The finance package is a dependency of every proxy build already (from Hex,
+or from a checkout of alternera-finance when `ALTERNERA_FINANCE_PATH` names
+one, an absolute path), so it needs only the `:resource_domains` line.
 
 ```bash
 mix deps.get
