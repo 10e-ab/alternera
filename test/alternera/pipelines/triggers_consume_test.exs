@@ -256,16 +256,16 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
   end
 
   describe "a consumer" do
-    # A runner writes its counts every 2 000 ms and an empty poll of the
-    # in-memory queue waits a second: both shorter here, so a test waits on
-    # the write or the poll it needs, not on the production pace (a stop
-    # also waits out the poll in flight). A test that needs a poll to stay
-    # in flight asks for `@long_poll`. The settler gathers a settle with
+    # A runner writes its counts every 2 000 ms: shorter here, so a test
+    # waits on the write it needs, not on the production pace. An empty poll
+    # of the in-memory queue waits a second; the SDK's `MemorySource` has no
+    # setting to shorten it, so `@short_poll` and `@long_poll` are both its
+    # default and stay as names for what a test needs. The settler gathers a settle with
     # others for 50 ms: not here, so a run that settles does not wait for
     # it (`settles the messages whose runs end together` gathers again).
     @flush_every_ms 25
-    @short_poll %{"max_wait_ms" => 20}
-    @long_poll %{"max_wait_ms" => 500}
+    @short_poll %{}
+    @long_poll %{}
 
     setup ctx do
       previous = Application.get_env(:alternera, :forward_call)

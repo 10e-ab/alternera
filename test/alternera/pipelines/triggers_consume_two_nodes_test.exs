@@ -147,9 +147,7 @@ defmodule Alternera.Pipelines.TriggersConsumeTwoNodesTest do
         proxy_user_id: user.id,
         mode: :source,
         source: "memory_queue",
-        # An empty poll of the in-memory queue waits a second, and a
-        # runner's stop waits for the poll in flight: a tenth of that here.
-        source_settings: %{"queue" => queue, "max_wait_ms" => 100},
+        source_settings: %{"queue" => queue},
         placement: :spread,
         max_parallel: 4,
         record_runs: false

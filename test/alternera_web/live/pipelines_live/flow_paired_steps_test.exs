@@ -107,7 +107,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowPairedStepsTest do
   defp after_follow(view, path, check) do
     assert_eventually(fn ->
       render_hook(view, "select_node", %{"path" => path})
-      check.()
+      assert check.()
     end)
   end
 

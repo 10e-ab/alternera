@@ -870,12 +870,14 @@ defmodule AlterneraWeb.PipelinesLive.EditorUpstreamTest do
     view = edit(conn, tenant, "tenant_admin", pipeline)
 
     # The call's 300 KB answer makes the preview run in the background...
-    # Waited for up to 5 s, not the default 100 ms: on a loaded runner the
-    # background run of a 300 KB body takes longer, and the assertion then
-    # read the page before the result landed.
+    # Waited for until it shows: on a loaded runner the call's answer and
+    # the background run it starts can each land after one `render_async`.
     view |> element("#pipeline-upstream-call") |> render_click()
-    render_async(view, 5_000)
-    assert has_element?(view, "#pipeline-preview-response-status", "201")
+
+    assert_eventually(fn ->
+      render_async(view, 5_000)
+      assert has_element?(view, "#pipeline-preview-response-status", "201")
+    end)
 
     # ...and forgetting it, while a run may be in flight, previews the
     # small recorded response synchronously: that result must stand.

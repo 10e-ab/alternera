@@ -140,7 +140,7 @@ defmodule Alternera.Assistant.ConversationServerTest do
       # The suggestion task still runs and answers nothing: once the server
       # has taken its answer (`suggest_for` cleared), any suggestion would
       # already have been broadcast, so no wait is needed to rule one out.
-      assert_eventually(fn -> :sys.get_state(server).suggest_for == nil end)
+      assert_eventually(fn -> assert :sys.get_state(server).suggest_for == nil end)
       refute_received {:assistant, _, {:suggestion, _}}
       assert {:ok, %{suggestion: nil}} = ConversationServer.attach(server, self())
     end
