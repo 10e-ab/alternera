@@ -2372,13 +2372,24 @@ defmodule Alternera.Observatory.TestWorker do
   `pipeline_profiles` and `modes` (today's run). Profile `none` gets one
   mode, interpreted, since mode changes nothing without pipelines; unknown
   names (a typo, or a profile a later release renamed, in a saved schedule)
-  are dropped with a warning. Each entry carries the report label
-  `pl-<profile>-<door>-<mode>-<protocol>` (`run_label/2`). Public for tests.
+  are dropped with a warning. A guest profile named with `@port`, from
+  before the port runtime became the default, is its plain name now
+  (`Observatory.current_profile/1`), so it runs on the same runtime. Each
+  entry carries the report label `pl-<profile>-<door>-<mode>-<protocol>`
+  (`run_label/2`). Public for tests.
   """
   def pipeline_axes(args) do
     if Enum.any?(~w(doors pipeline_profiles modes), &Map.has_key?(args, &1)) do
       doors = names(args, "doors", Observatory.load_doors(), ["forward"])
-      profiles = names(args, "pipeline_profiles", Observatory.pipeline_profiles(), ["none"])
+
+      profiles =
+        args
+        |> Map.update("pipeline_profiles", nil, fn
+          list when is_list(list) -> Enum.map(list, &Observatory.current_profile/1)
+          other -> other
+        end)
+        |> names("pipeline_profiles", Observatory.pipeline_profiles(), ["none"])
+
       modes = names(args, "modes", Observatory.pipeline_modes(), ["interpreted"])
 
       for door <- doors,

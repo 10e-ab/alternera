@@ -6,9 +6,12 @@ defmodule Alternera.PluginWasmFramework.Application do
   dependency of every language plugin, so all three are up before a
   language step runs.
 
-  The pool starts no process until it is used, unless `Runtime.Port` is the
-  configured runtime: then it is warmed at once (`Pool.warm/0`), so the
-  first requests find processes ready.
+  The runtime is settled first (`Runtime.resolve/0`: the port runtime
+  unless the configuration or `ALTERNERA_WASM_RUNTIME` says wasmex, or
+  its host program is missing), since `Slots` sizes itself by it. The
+  pool starts no process until it is used, unless `Runtime.Port` is the
+  runtime: then it is warmed at once (`Pool.warm/0`), so the first
+  requests find processes ready.
   """
 
   use Application
@@ -18,6 +21,8 @@ defmodule Alternera.PluginWasmFramework.Application do
 
   @impl true
   def start(_type, _args) do
+    runtime = Runtime.resolve()
+
     children = [
       Alternera.PluginWasmFramework.Slots,
       Alternera.PluginWasmFramework.UploadedModules,
@@ -26,7 +31,7 @@ defmodule Alternera.PluginWasmFramework.Application do
 
     with {:ok, pid} <-
            Supervisor.start_link(children, strategy: :one_for_one, name: __MODULE__) do
-      if Runtime.impl() == Runtime.Port, do: Pool.warm()
+      if runtime == Runtime.Port, do: Pool.warm()
       {:ok, pid}
     end
   end

@@ -455,14 +455,20 @@ since a stored file is an uploading user's. `script:trivial`,
 `javascript:trivial` and `lua54:trivial` run one step per side that
 returns `1` into a variable on the head, so a run measures a step's call
 with no body. Each guest profile (the JavaScript, Lua 5.4 and
-WebAssembly module ones) also comes with `@port`: the install sets the
-framework's `:runtime` env to `:port` for it and to `:wasmex` for the
-plain name, so a pair of runs compares the two runtimes
+WebAssembly module ones) also comes with `@wasmex`: the install sets the
+framework's `:runtime` env to `:wasmex` for it and to `:port`, the
+default, for the plain name, so a pair of runs compares the two runtimes
 (xref:plugins.adoc#wasm-framework-port[the port runtime]) on the same
 steps; a profile without guest steps and `remove_all/1` put back the
-value the first guest install found. A `@port` profile's pipelines are
-named with ` port` after the step kind, and its report label writes the
-`@` as `_`. Every profile pipeline has a
+value the first guest install found. A `@wasmex` profile's pipelines are
+named with ` wasmex` after the step kind, and its report label writes the
+`@` as `_`. Until the port runtime became the default the plain names ran
+on wasmex and `@port` named the port runtime: the
+`wasm_port_default_profiles` migration renamed the run history and saved
+schedules to match (plain to `@wasmex`, `@port` to plain), so each row
+still names the runtime it measured, and a `<profile>@port` that reaches
+a load run later (a queued job) runs as the plain name
+(`Observatory.current_profile/1`). Every profile pipeline has a
 120 s budget and gives each step that names no timeout 60 s, room for both
 sides, since 32 concurrent 50-100 MB payloads mapped whole take more than
 20 s each under load (one alone takes 1-3 s); the same for every profile,
@@ -561,7 +567,7 @@ names (Light load to Overload) so scenario numbers stay stable, and adds
 table. Those rows compare only within a profile. They cover the audit's L
 cases: L-1 (`transform:full` and `script:full`, 2, 10 and 50 MiB at 16 and
 64 concurrent; `javascript:full`, `lua54:full`, `wasm:full` and their
-`@port` variants keep the shared table), L-2
+`@wasmex` variants keep the shared table), L-2
 (`transform:stream` and `script:stream`, up to 100 MiB), L-3 (a full
 table's Peak row with `--held-budget-mb 32`, which cuts the budget for
 the run), L-4 (POST uploads with `--abort-ratio 0.5`), L-5 (a full
@@ -628,7 +634,7 @@ audit's L cases), `pipeline-engines` (`none`,
 `script:full`, `javascript:full` and `wasm:full` at the forward door over
 `http` and `http2` at `small` and `large`), `wasm-runtimes` (`none`,
 `script:trivial` and each trivial and full guest profile with and
-without `@port` at the forward door over `http` at `small` and `large`),
+without `@wasmex` at the forward door over `http` at `small` and `large`),
 `json-index`, the three
 JSON index profiles and `none` over `http` and `http2` at `medium` and
 `large` payloads, and `json-write`, `json-validate` and `json-script`,

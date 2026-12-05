@@ -68,6 +68,17 @@ defmodule Alternera.Observatory.TestWorkerPipelineAxesTest do
 
       assert log =~ ~s(unknown pipeline_profiles ["json_transform"])
     end
+
+    # Before the port runtime became the default, `@port` named it; the
+    # plain name does now, so a job from then runs the same runtime.
+    test "a guest profile named with @port runs as its plain name" do
+      assert TestWorker.pipeline_axes(%{
+               "pipeline_profiles" => ["javascript:full@port", "lua54:trivial@wasmex"]
+             }) == [
+               %{door: "forward", profile: "javascript:full", mode: "interpreted"},
+               %{door: "forward", profile: "lua54:trivial@wasmex", mode: "interpreted"}
+             ]
+    end
   end
 
   describe "run_label/2" do

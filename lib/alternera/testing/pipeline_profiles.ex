@@ -99,16 +99,17 @@ defmodule Alternera.Testing.PipelineProfiles do
 
   The guest steps (`javascript:*`, `lua54:*`, `wasm:full`) run on the
   framework's WebAssembly runtime, which the install chooses: the profile
-  as named runs on wasmex, inside the node, and the same name with `@port`
-  (`javascript:full@port`, `lua54:trivial@port`, `wasm:full@port`, ...)
-  runs on the port runtime, in pooled OS processes of the framework's host
-  program, so a pair of runs compares the two on the same steps. The
-  install sets the framework's `:runtime` application env, and
-  `remove_all/1` (or a profile without guest steps) puts back the value it
-  found. A `@port` profile's pipelines are named with ` port` after the
-  step kind, so the two runs' executions keep apart. The host program must
-  be built on the node (`mix alternera.wasm_host`); without it every step
-  of a `@port` run fails, as its log says.
+  as named runs on the port runtime, the default, in pooled OS processes
+  of the framework's host program, and the same name with `@wasmex`
+  (`javascript:full@wasmex`, `lua54:trivial@wasmex`, `wasm:full@wasmex`,
+  ...) runs on wasmex, inside the node, so a pair of runs compares the two
+  on the same steps. The install sets the framework's `:runtime`
+  application env, and `remove_all/1` (or a profile without guest steps)
+  puts back the value it found. A `@wasmex` profile's pipelines are named
+  with ` wasmex` after the step kind, so the two runs' executions keep
+  apart. The host program must be on the node (the images carry it, `mix
+  alternera.wasm_host` builds it); without it every step of a plain guest
+  run fails, as its log says.
 
   ## The JSON index profiles
 
@@ -248,7 +249,7 @@ defmodule Alternera.Testing.PipelineProfiles do
   # fails `body_unavailable`, "body transformations are off for this
   # tenant").
   @body_profiles ~w(transform:stream transform:full script:stream script:full javascript:full
-                   lua54:full wasm:full javascript:full@port lua54:full@port wasm:full@port
+                   lua54:full wasm:full javascript:full@wasmex lua54:full@wasmex wasm:full@wasmex
                    large_body:request
                    secrets:body json_index:auto json_index:off json_index:always
                    json_write:auto json_write:off validate:split validate:whole
@@ -301,9 +302,9 @@ defmodule Alternera.Testing.PipelineProfiles do
   """
 
   # The profiles whose steps run in a WebAssembly guest, on the runtime
-  # the install picks: wasmex as named, the port runtime with `@port`.
+  # the install picks: the port runtime as named, wasmex with `@wasmex`.
   @guest_profiles ~w(javascript:trivial javascript:full lua54:trivial lua54:full wasm:full)
-  @port_suffix "@port"
+  @wasmex_suffix "@wasmex"
   @wasm_app :alternera_plugin_wasm_framework
   # The `:runtime` the first guest-profile install found, put back by
   # `remove_all/1` and by a profile without guest steps.
@@ -329,7 +330,7 @@ defmodule Alternera.Testing.PipelineProfiles do
                response_cache json_index:auto json_index:off json_index:always json_write:auto
                json_write:off validate:split validate:whole script_json:decode
                script_json:json) ++
-              Enum.map(@guest_profiles, &(&1 <> @port_suffix))
+              Enum.map(@guest_profiles, &(&1 <> @wasmex_suffix))
 
   # The records the JSON index profiles read, one per Set step: the first,
   # two inside a 100-record body (`/medium`) and one inside a 1 MiB payload
@@ -427,15 +428,15 @@ defmodule Alternera.Testing.PipelineProfiles do
   # A guest profile picks the framework's runtime (the moduledoc's
   # "language-step profiles"); any other puts back what the first guest
   # profile found. Answers the profile without its runtime suffix, and
-  # the options with the pipeline-name suffix of a `@port` run.
+  # the options with the pipeline-name suffix of a `@wasmex` run.
   defp put_wasm_runtime(profile, opts) do
-    case String.split(profile, @port_suffix) do
+    case String.split(profile, @wasmex_suffix) do
       [base, ""] ->
-        set_wasm_runtime(:port)
-        {base, Keyword.put(opts, :name_suffix, " port")}
+        set_wasm_runtime(:wasmex)
+        {base, Keyword.put(opts, :name_suffix, " wasmex")}
 
       [base] when base in @guest_profiles ->
-        set_wasm_runtime(:wasmex)
+        set_wasm_runtime(:port)
         {base, opts}
 
       [base] ->
@@ -817,7 +818,7 @@ defmodule Alternera.Testing.PipelineProfiles do
     do: create_all(tenant_id, definitions(profile, nil, opts), opts)
 
   # Each definition becomes one pipeline per route, on the run's host; a
-  # `@port` run's names carry ` port` after the definition's.
+  # `@wasmex` run's names carry ` wasmex` after the definition's.
   defp create_all(tenant_id, definitions, opts) do
     host = Keyword.get(opts, :host, @default_host)
     suffix = Keyword.get(opts, :name_suffix, "")

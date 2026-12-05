@@ -195,8 +195,10 @@ jobs:
     # Only a Credo or Sobelow failure fails a run, and so mails: this job's
     # failure keeps its red check on the PR but leaves the run green.
     continue-on-error: true
-    needs: compile
-    if: needs.compile.outputs.ok == 'true'
+    needs: [compile, wasm-host]
+    # wasm-host may fail or be skipped: the shards run all the same, the
+    # language steps then on wasmex (`Runtime.resolve/0` logs the fallback).
+    if: ${{ !cancelled() && needs.compile.outputs.ok == 'true' }}
     runs-on: ubuntu-latest
     strategy:
       # One failing shard should not cancel the others: the whole list of
@@ -246,8 +248,20 @@ jobs:
 
     steps:
     - uses: actions/checkout@v7
+    # The language steps' default runtime needs it (`Runtime.Port.Binary`).
+    # A build that failed under its job's continue-on-error uploaded
+    # nothing: the shard then runs the language steps on wasmex.
+    - uses: actions/download-artifact@v8
+      if: needs.wasm-host.result == 'success'
+      continue-on-error: true
+      with:
+        name: alternera-wasm-host
+        path: packages/alternera_plugin_wasm_framework/priv/native/x86_64-unknown-linux-gnu
     - name: Fix workspace ownership
-      run: chown -R ci:ci "$GITHUB_WORKSPACE"
+      run: |
+        host=packages/alternera_plugin_wasm_framework/priv/native/x86_64-unknown-linux-gnu/alternera_wasm_host
+        if [ -f "$host" ]; then chmod 0755 "$host"; fi
+        chown -R ci:ci "$GITHUB_WORKSPACE"
     # Restore only: `compile` saved this commit's _build.
     - name: Restore dependencies cache
       uses: actions/cache/restore@v6
@@ -300,9 +314,11 @@ jobs:
         if-no-files-found: ignore
         retention-days: 7
 
-  # The WebAssembly framework's host program (`Runtime.Port`), built on
-  # the runner, which has cargo (the CI image has no Rust), for the
-  # packages job to test the language packages on both runtimes. Built
+  # The WebAssembly framework's host program (`Runtime.Port`, the default
+  # runtime of the language steps), built on the runner, which has cargo
+  # (the CI image has no Rust), for the test shards to run the proxy's
+  # language steps on it and the packages job to test the language
+  # packages on both runtimes. Built
   # with glibc older than the image's, so it runs there. The target
   # directory is cached by the lock file: a wasmtime build from nothing
   # takes minutes, an unchanged one seconds.
@@ -313,6 +329,7 @@ jobs:
     continue-on-error: true
     needs: changes
     if: >-
+      needs.changes.outputs.build == 'true' ||
       contains(needs.changes.outputs.packages, 'wasm') ||
       contains(needs.changes.outputs.packages, 'javascript') ||
       contains(needs.changes.outputs.packages, 'lua54')
@@ -329,6 +346,11 @@ jobs:
           ~/.rustup/toolchains
           ${{ env.HOST_DIR }}/target
         key: wasm-host-${{ runner.os }}-${{ hashFiles('packages/alternera_plugin_wasm_framework/native/alternera_wasm_host/Cargo.lock', 'packages/alternera_plugin_wasm_framework/native/alternera_wasm_host/rust-toolchain.toml') }}
+        # A lock or toolchain change starts from the last build's target
+        # directory, so cargo recompiles only what changed rather than all
+        # of Wasmtime: every test shard waits for this job.
+        restore-keys: |
+          wasm-host-${{ runner.os }}-
     # The crate's toolchain pin (rust-toolchain.toml), installed by name
     # rather than left to rustup's auto-install, which some rustup versions
     # turn off. The build runs from the crate's directory, where rustup reads
@@ -355,8 +377,9 @@ jobs:
   # The plugin packages test themselves with the SDK's kit and no proxy
   # around; `mix test.changed` does not map a package change to them. Each
   # package has its own deps and _build, so nothing here waits for `compile`.
-  # The WebAssembly packages run twice, the second time on the port
-  # runtime with the host program the wasm-host job built.
+  # The WebAssembly packages run twice, on the port runtime with the host
+  # program the wasm-host job built and on wasmex, each named
+  # explicitly, so neither run depends on whether the program came.
   packages:
     name: Plugin packages
     # Only a Credo or Sobelow failure fails a run, and so mails: this job's
@@ -377,7 +400,9 @@ jobs:
     steps:
     - uses: actions/checkout@v7
     - uses: actions/download-artifact@v8
+      id: wasm_host
       if: needs.wasm-host.result == 'success'
+      continue-on-error: true
       with:
         name: alternera-wasm-host
         path: packages/alternera_plugin_wasm_framework/priv/native/x86_64-unknown-linux-gnu
@@ -389,22 +414,29 @@ jobs:
     - name: Run the plugin packages' own tests
       env:
         PACKAGES: ${{ needs.changes.outputs.packages }}
-        PORT_HOST: ${{ needs.wasm-host.result == 'success' }}
+        PORT_HOST: ${{ steps.wasm_host.outcome == 'success' }}
       run: |
         status=0
         for name in $PACKAGES; do
-          echo "::group::alternera_plugin_$name"
-          runuser -u ci -- sh -c "cd packages/alternera_plugin_$name && mix deps.get && mix test --warnings-as-errors" || status=1
-          echo "::endgroup::"
           case "$name" in
             wasm_framework | javascript | lua54 | wasm_module)
-              if [ "$PORT_HOST" = true ]; then
-                echo "::group::alternera_plugin_$name on the port runtime"
-                runuser -u ci -- sh -c "cd packages/alternera_plugin_$name && ALTERNERA_WASM_RUNTIME=port mix test --warnings-as-errors" || status=1
-                echo "::endgroup::"
-              fi
+              runtimes=wasmex
+              if [ "$PORT_HOST" = true ]; then runtimes="port wasmex"; fi
               ;;
+            *) runtimes="" ;;
           esac
+          runuser -u ci -- sh -c "cd packages/alternera_plugin_$name && mix deps.get" || { status=1; continue; }
+          for runtime in ${runtimes:-none}; do
+            if [ "$runtime" = none ]; then
+              echo "::group::alternera_plugin_$name"
+              set --
+            else
+              echo "::group::alternera_plugin_$name on $runtime"
+              set -- "ALTERNERA_WASM_RUNTIME=$runtime"
+            fi
+            runuser -u ci -- env "$@" sh -c "cd packages/alternera_plugin_$name && mix test --warnings-as-errors" || status=1
+            echo "::endgroup::"
+          done
         done
         exit $status
 

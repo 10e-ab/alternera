@@ -39,11 +39,31 @@ reductions already; the wait for a slot is in neither.
 `max_running/0` says how many guests may run at once, and an
 implementation may also `preload/1` a module it should keep ready and
 `discard/1` one the node no longer keeps. The implementation is the
-application env's `:runtime`, read on every call: `:wasmex` (the
-default) for `Runtime.Wasmex` on wasmex 0.18.1, inside the node; `:port`
+application env's `:runtime`, read on every call: `:port` (the default)
 for `Runtime.Port`, in OS processes of the package's own host program
-(<<wasm-framework-port>>); or a module. The proxy's `config/runtime.exs`
-sets it from `ALTERNERA_WASM_RUNTIME` (`port` or `wasmex`).
+(<<wasm-framework-port>>); `:wasmex` for `Runtime.Wasmex` on wasmex
+0.18.1, inside the node; or a module.
+
+The package's application settles it once as it starts, before `Slots`
+and the port pool, which size themselves by it (`Runtime.resolve/0`):
+the `:runtime` the configuration names, else the `ALTERNERA_WASM_RUNTIME`
+environment variable (`port` or `wasmex`; another value raises), else
+the port runtime when its host program serves and wasmex when it does
+not. A program serves when `Runtime.Port.Binary.available/0` finds it
+executable and `Runtime.Port.Pool.probe/0` starts one process of it in
+the starting application's process, which answers hello in this node's
+protocol and is closed: a binary built from an older crate is found out
+at boot, not by every step failing once the pool gives up. The fallback
+logs a warning with the reason, which names the path; a runtime that was
+asked for is never swapped, so the port runtime asked for without a
+program that serves raises and the node does not start, and so does a
+`:runtime` that is neither short name nor a loaded module exporting
+`prepare/1`, `call/5` and `max_running/0`. The choice is logged once at
+info (with the program's path for the port runtime) and put in the env,
+where the load harness's profiles may switch it on a running node.
+Beside it goes `:resolved_runtime`, the choice and whether it was asked
+for or the default: an application started again in the same VM settles
+a default choice afresh rather than taking it for the configuration's.
 
 `PluginWasmFramework.Modules` compiles a module once per node and keeps
 it in `:persistent_term` under its SHA-256 digest. A language plugin
@@ -244,8 +264,9 @@ loads it and calls once more.
 the port's owner (`Port.connect/2`), so a call reads and writes the pipe
 itself, with no relay; the port is linked to its owner, so an owner
 killed in mid-call closes the port and the process reads end of file and
-exits. The pool starts `port_min` processes (default the slot limit)
-when warmed (the application warms it when the runtime is `Runtime.Port`
+exits. The pool starts `port_min` processes (default the slot limit;
+the proxy's `config/test.exs` sets 1, and `port_max` to four times the
+schedulers, since its suite runs in several VMs at once) when warmed (the application warms it when the runtime is `Runtime.Port`
 at boot), grows on demand to `port_max` (four times `port_min`), closes
 idle ones past `port_min` (every idle one in a pool that was not
 warmed) after `port_idle_ms` (60,000), and replaces a
@@ -334,7 +355,8 @@ free floor (`:guest_free_mib`, 8 MiB, the Body × floor) is claimed in
 given back when the call ends; a refused claim ends the call as
 `{:error, {:claim_refused, kind, message}}`, which the step fails as the
 application's own refusals. wasmex claims nothing, since its growth is
-not seen until the call ends.
+not seen until the call ends: a node that fell back to wasmex, or was
+told to use it, leaves guest memory out of the held-bytes budget.
 
 [[wasm-framework-interface]]
 === The guest interface
@@ -516,8 +538,8 @@ it back after; a refused claim fails the step as the application's own
 refusals do (`Plugin.Host.claim_refusal/2`). On wasmex the guest's own
 memory is not claimed: the limit and the ceiling bound it per call, and
 claiming the whole limit for every call would refuse steps under load
-that use a fraction of it. The port runtime claims the guest's growth
-past 8 MiB as it happens (<<wasm-framework-port>>).
+that use a fraction of it. The port runtime, the default, claims the
+guest's growth past 8 MiB as it happens (<<wasm-framework-port>>).
 
 [[wasm-framework-editor]]
 === The step editor

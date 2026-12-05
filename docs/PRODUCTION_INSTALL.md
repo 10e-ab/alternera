@@ -96,8 +96,13 @@ docker compose -f docker-compose.prod.yml up -d
 ## The WebAssembly host program
 
 The image carries `alternera_wasm_host`, the program the JavaScript, Lua 5.4
-and WebAssembly module steps run in when `.env.prod` sets
-`ALTERNERA_WASM_RUNTIME=port`; without it they run inside the node (wasmex).
+and WebAssembly module steps run in by default, each guest in a pooled OS
+process of its own. The node logs at start which runtime its steps use. To
+run them inside the node instead (wasmex), set
+`ALTERNERA_WASM_RUNTIME=wasmex` in `.env.prod`. With
+`ALTERNERA_WASM_RUNTIME=port` a node whose program is missing or does not
+start refuses to start; with the variable unset it falls back to wasmex and
+logs a warning.
 The `Dockerfile` builds it from source in a stage of its own, which stays
 cached until its code changes. A cold build compiles Wasmtime, bounded to 4
 parallel jobs. To change that, pass the build argument:

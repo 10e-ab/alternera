@@ -557,6 +557,26 @@ defmodule Alternera.PluginWasmFramework.Runtime.Port.Pool do
     %{state | starting: state.starting + 1, starters: MapSet.put(state.starters, starter)}
   end
 
+  @doc """
+  Starts one host process in the calling process, checks its hello (the
+  binary is there, runs, and speaks this node's protocol) and closes it:
+  `:ok`, or why not, in words that name the path. `Runtime.resolve/0`
+  asks before it chooses the port runtime, so a binary of an older
+  protocol is not found out only by every step failing.
+  """
+  @spec probe() :: :ok | {:error, String.t()}
+  def probe do
+    case open([]) do
+      {:ok, port, os_pid} ->
+        catch_close(port)
+        Compiler.kill(os_pid)
+        :ok
+
+      {:error, reason} ->
+        {:error, "the WebAssembly host program #{Binary.path()} cannot serve: #{reason}"}
+    end
+  end
+
   defp starter(pool, preloads) do
     started = now()
 
