@@ -272,7 +272,7 @@ defmodule Alternera.Settings do
   `Defaults.body_inspect_max_bytes_ceiling/0` (2 MiB; set before the
   maximum existed) is clamped to it.
 
-  See `docs/STREAMING_TENANT_SETTINGS.md` for tuning guidance.
+  See `docs/design/STREAMING_TENANT_SETTINGS.md` for tuning guidance.
   """
   def get_body_inspect_max_bytes(tenant_id) do
     case SettingsCache.get_setting(tenant_id, :body_inspect_max_bytes, 1_048_576) do

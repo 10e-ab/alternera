@@ -1,6 +1,6 @@
 defmodule AlterneraWeb.WorkbenchLiveTest do
   @moduledoc """
-  The Workbench (a spike, `docs/WORKBENCH_DESIGN.md`) in isolation: its
+  The Workbench (a spike, `docs/design/WORKBENCH_DESIGN.md`) in isolation: its
   tabs (open, select, close, Close all, minimise), the tenant it follows,
   the tabs a reload hands back, the trace as its item, and
   `AlterneraWeb.Workbench.open/2` through the registry.

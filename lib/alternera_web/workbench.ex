@@ -1,6 +1,6 @@
 defmodule AlterneraWeb.Workbench do
   @moduledoc """
-  The Workbench (`docs/WORKBENCH_DESIGN.md`): one place above
+  The Workbench (`docs/design/WORKBENCH_DESIGN.md`): one place above
   whatever page is showing where the user keeps what they are working on,
   as tabs. `AlterneraWeb.WorkbenchLive` holds and draws them; this
   module is how the rest of the web layer reaches it.

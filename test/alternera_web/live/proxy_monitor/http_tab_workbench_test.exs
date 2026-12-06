@@ -1,6 +1,6 @@
 defmodule AlterneraWeb.ProxyMonitor.HttpTabWorkbenchTest do
   @moduledoc """
-  The monitor with the Workbench on (a spike, `docs/WORKBENCH_DESIGN.md`):
+  The monitor with the Workbench on (a spike, `docs/design/WORKBENCH_DESIGN.md`):
   the root layout renders the Workbench beside the page, the trace panel's
   "Show trace" is marked for it, and the `?trace=` deep link opens the
   trace there instead of in the page's own modal. With the feature off the

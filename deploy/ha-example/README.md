@@ -1,7 +1,8 @@
 # HA Example — HAProxy + two proxy instances
 
 A runnable, single-machine demonstration of the round-one production topology
-from `docs/MULTI_INSTANCE_DEPLOYMENT_PLAN.md` ("Production LB rollout"):
+(the decisions behind it are in the design record
+`docs/design/MULTI_INSTANCE_DEPLOYMENT_PLAN.md`, "Production LB rollout"):
 HAProxy load-balancing **two** alternera instances, with PROXY protocol
 v1 on the proxy port and cookie-sticky HTTP (WebSocket-ready) for the web UI.
 

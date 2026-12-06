@@ -3,7 +3,7 @@ defmodule Alternera.Proxy.WebSocketFrameRecorder do
   Per-direction passive WebSocket frame parser used by the WebSocket relay
   (`Streaming.WebSocketUpgrade` / `Streaming.WebSocketRelay`).
 
-  STREAMING capture (docs/WS_RECORDER_DROP_RETHINK.md — "behave like the
+  STREAMING capture (docs/design/WS_RECORDER_DROP_RETHINK.md — "behave like the
   other recorders"): the relay copies bytes between sockets untouched; this
   side-observer consumes each DATA frame's payload INCREMENTALLY as chunks
   arrive — never a whole frame, never a whole message in memory — and feeds

@@ -601,7 +601,7 @@ runs per chunk inside the codec's send path.
    a Set or Validate step that regularly takes longer than its timeout
    has been failing silently all along (recorded `timeout`, result
    discarded) and will now stop the request. The repository has no
-   changelog file; `docs/USER_PLUGINS_DESIGN.md` asks for "a changelog
+   changelog file; `docs/design/USER_PLUGINS_DESIGN.md` asks for "a changelog
    line" for provisional SDK changes, so where that line lives is the
    user's to say. The user guide page gets the new text and a bumped
    `verified:` marker.

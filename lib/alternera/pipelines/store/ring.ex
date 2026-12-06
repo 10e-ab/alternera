@@ -1,7 +1,7 @@
 defmodule Alternera.Pipelines.Store.Ring do
   @moduledoc """
   Which node owns a key of a synchronized pipeline store
-  (`docs/SYNCHRONIZED_STORE_DESIGN.md`).
+  (`docs/design/SYNCHRONIZED_STORE_DESIGN.md`).
 
   Every node that runs the store joins the `:pg` group `:members` of the
   scope `#{inspect(:alternera_store_ring)}` once its writers are up: this

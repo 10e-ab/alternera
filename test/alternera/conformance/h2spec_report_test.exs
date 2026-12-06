@@ -145,7 +145,7 @@ defmodule Alternera.Conformance.H2specReportTest do
 
     test "the F13 shape — nearly every case a timeout — is refused" do
       # 43 of 44, measured 2026-08-23 before the fix
-      # (docs/H2SPEC_FORWARD_PLAN.md §2.2).
+      # (docs/design/H2SPEC_FORWARD_PLAN.md §2.2).
       cases =
         [kase("generic/1/1")] ++ Enum.map(2..44, &timeout_case("generic/#{&1}/1"))
 

@@ -332,7 +332,7 @@ defmodule Alternera.Proxy.WebSocketSession do
       default 0
       allow_nil? false
 
-      description "Number of oversized messages skipped by the frame recorder, marking a recording gap for this session (see docs/WS_RECORDER_DROP_RETHINK.md L1.2)"
+      description "Number of oversized messages skipped by the frame recorder, marking a recording gap for this session (see docs/design/WS_RECORDER_DROP_RETHINK.md L1.2)"
 
       public? true
       constraints min: 0
@@ -352,7 +352,7 @@ defmodule Alternera.Proxy.WebSocketSession do
     attribute :recording_stopped_reason, :string do
       allow_nil? true
 
-      description "Reason the frame recorder stopped for this session, marking a recording gap so it is never invisible (see docs/WS_RECORDER_DROP_RETHINK.md L1.2)"
+      description "Reason the frame recorder stopped for this session, marking a recording gap so it is never invisible (see docs/design/WS_RECORDER_DROP_RETHINK.md L1.2)"
 
       public? true
     end

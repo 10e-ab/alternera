@@ -567,7 +567,7 @@ defmodule Alternera.Proxy.BodyTee do
       {:capture_failed, size} ->
         # A mid-stream file write failure lost the captured bytes. Pre-bake
         # a `:capture_failed` storage map (L1.5,
-        # docs/WS_RECORDER_DROP_RETHINK.md): empty stored content with the
+        # docs/design/WS_RECORDER_DROP_RETHINK.md): empty stored content with the
         # honest size AND an explicit marker, so the lost body is
         # distinguishable in the DB from a genuinely empty one — NOT a
         # truncated-inline map that claims an empty prefix was captured.

@@ -6,7 +6,7 @@ carries, what to configure, and what a remote target needs.
 
 How runs are queued, serialized, pinned to an instance and aborted is
 described in the internals guide,
-[Testing and the Observatory](internals/chapters/testing-and-observatory.adoc).
+[Testing and the Observatory](../internals/chapters/testing-and-observatory.adoc).
 This document covers only what an operator sets up.
 
 The Observatory is off by default; `OBSERVATORY_ENABLED=true` turns it on.
@@ -24,7 +24,7 @@ A release image built normally (`docker build .`) includes a pre-built
 - the Elixir/OTP toolchain;
 - the conformance binaries `h2spec` (built from source in the `h2spec-build`
   stage, so arm64 images work) and `testssl.sh` — see
-  [CONFORMANCE_TESTING.md](CONFORMANCE_TESTING.md).
+  [CONFORMANCE_TESTING.md](../CONFORMANCE_TESTING.md).
 
 Nothing compiles or fetches at run time. The bundle is marked usable by
 `/app/runner/RUNNER_MANIFEST`, which also carries the git SHA and branch
@@ -63,7 +63,7 @@ in a container and talks to the host's docker daemon, set `HOST_PROJECT_DIR`
 so bind-mount sources resolve on the host, as the docker-based conformance
 suites require. A download run is refused while a load run is active, since
 it rotates the load tenant's minted credentials. Operator guide:
-[../download_test/DOWNLOAD_TEST.md](../download_test/DOWNLOAD_TEST.md).
+[../download_test/DOWNLOAD_TEST.md](../../download_test/DOWNLOAD_TEST.md).
 
 ## Targets
 

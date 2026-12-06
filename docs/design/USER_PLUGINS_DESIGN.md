@@ -1,7 +1,7 @@
 # Plugins developers can write
 
 Design note, 2026-11-01. Status: built, apart from step 6 where this note says so;
-reviewed against the code at 626d2d5b4. It follows `docs/PLUGIN_SDK_DESIGN.md`.
+reviewed against the code at 626d2d5b4. It follows `docs/design/PLUGIN_SDK_DESIGN.md`.
 
 ## The goal
 

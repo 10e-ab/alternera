@@ -1,7 +1,7 @@
 defmodule Alternera.Pipelines.Store.Persistent do
   @moduledoc """
   The persistent kind of a named pipeline store
-  (`docs/PERSISTENT_STORE_DESIGN.md`): its entries are rows of
+  (`docs/design/PERSISTENT_STORE_DESIGN.md`): its entries are rows of
   `pipeline_store_entries` (`Pipelines.StoreEntry`), shared by every proxy
   instance and kept through restarts. `Pipelines.Store` routes here every
   operation on a store whose mode is `{:persistent, settings}`

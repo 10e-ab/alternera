@@ -581,7 +581,7 @@ more than its one administrator.
 
 ### `synchronized_store` — Config surface + runtime
 
-A synchronized pipeline store (`docs/SYNCHRONIZED_STORE_DESIGN.md`): one
+A synchronized pipeline store (`docs/design/SYNCHRONIZED_STORE_DESIGN.md`): one
 owner node per key across the cluster, so a counter or a seen-list holds for
 every node.
 
@@ -603,7 +603,7 @@ feature), and can be set back to local; its `on_unavailable` is ignored.
 
 ### `persistent_store` — Config surface + runtime
 
-A persistent pipeline store (`docs/PERSISTENT_STORE_DESIGN.md`): its entries
+A persistent pipeline store (`docs/design/PERSISTENT_STORE_DESIGN.md`): its entries
 are rows of `pipeline_store_entries`, shared by every node and kept through
 restarts.
 

@@ -318,7 +318,7 @@ defmodule Alternera.Conformance.H2specRunnerTest do
       message = hint({:error, :no_settings_ack})
       assert message =~ "never ACKed our SETTINGS"
       assert message =~ "F13"
-      assert message =~ "H2SPEC_FORWARD_PLAN.md"
+      assert message =~ "CONFORMANCE_FINDINGS.md"
     end
 
     test "nothing listening blames the relay this run just started" do

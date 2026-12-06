@@ -9,7 +9,7 @@
 #      (see `Http11ProbeRunner`'s moduledoc). A container gets its own
 #      resolver via `--add-host`; a host process would need /etc/hosts to
 #      say two things at once.
-#   2. The runner bundle (`docs/OBSERVATORY_COMPILED_MODE.md`) carries no
+#   2. The runner bundle (`docs/design/OBSERVATORY_COMPILED_MODE.md`) carries no
 #      .NET toolchain, and baking one in for one suite is worse than
 #      pulling an image.
 #

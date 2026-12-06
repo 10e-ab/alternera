@@ -1528,7 +1528,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
 
         # Carried on every record_message cast so messages record even when
         # the session is untracked in the recorder's in-memory map (L1.1,
-        # docs/WS_RECORDER_DROP_RETHINK.md).
+        # docs/design/WS_RECORDER_DROP_RETHINK.md).
         session_ctx = %{
           session_id: session_id,
           db_id: db_id,

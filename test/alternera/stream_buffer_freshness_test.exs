@@ -1,6 +1,6 @@
 defmodule Alternera.StreamBufferFreshnessTest do
   @moduledoc """
-  Live-tail freshness gate (docs/WS_RECORDER_DROP_RETHINK.md): rows that
+  Live-tail freshness gate (docs/design/WS_RECORDER_DROP_RETHINK.md): rows that
   land in the DB long after capture (a recording-buffer backlog draining
   after a burst) must be recorded but NOT broadcast to the monitor's live
   stream — the UI was streaming 8-minute-old messages as "new" after load

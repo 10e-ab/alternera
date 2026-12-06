@@ -1,7 +1,7 @@
 # A persistent pipeline store
 
 Design note, 2026-11-04. Status: built on `claude/persistent-store`, stacked on #595. It builds on the synchronized
-kind (#595, `docs/SYNCHRONIZED_STORE_DESIGN.md`) and was read against the code on that
+kind (#595, `docs/design/SYNCHRONIZED_STORE_DESIGN.md`) and was read against the code on that
 branch.
 
 ## The problem

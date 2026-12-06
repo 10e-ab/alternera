@@ -1,7 +1,7 @@
 defmodule Alternera.Telemetry.RecordingBufferDepth do
   @moduledoc """
   Measure-first step for the recording-backpressure decision
-  (docs/WS_RECORDER_DROP_RETHINK.md, L4): before building any watermark
+  (docs/design/WS_RECORDER_DROP_RETHINK.md, L4): before building any watermark
   machinery, make the recording queues OBSERVABLE so load tests tell us
   whether unbounded growth is even reachable after L1 (retry, crash-safe
   tables) and L3 (de-singletoned WS pipeline).
@@ -158,7 +158,7 @@ defmodule Alternera.Telemetry.RecordingBufferDepth do
           "[RecordingBufferDepth] #{label} depth #{depth} " <>
             "(queued=#{queued} mailbox=#{mailbox}) crossed #{@alert_depth} — " <>
             "recording is falling behind the DB drain (nothing is dropped; " <>
-            "see docs/WS_RECORDER_DROP_RETHINK.md measure-first)"
+            "see docs/design/WS_RECORDER_DROP_RETHINK.md measure-first)"
         )
 
         %{state | alerted: MapSet.put(state.alerted, label)}

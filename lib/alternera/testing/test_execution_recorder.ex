@@ -37,7 +37,7 @@ defmodule Alternera.Testing.TestExecutionRecorder do
 
   Returns `{:ok, execution_id}` on success, `{:error, reason}` on failure — and
   a failure here means the execution will never be recorded, so it is always
-  logged (docs/WS_RECORDER_DROP_RETHINK.md).
+  logged (docs/design/WS_RECORDER_DROP_RETHINK.md).
   """
   def create(attrs, opts \\ []) when is_map(attrs) do
     record_id = Uniq.UUID.uuid7()

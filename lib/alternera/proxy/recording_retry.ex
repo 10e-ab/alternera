@@ -5,7 +5,7 @@ defmodule Alternera.Proxy.RecordingRetry do
   `WebSocketSessionBuffer`, `TestExecutionBuffer`) and for the direct writers
   that run when a buffer is not in the path (`insert_with_retry/3`).
 
-  Recording rows are never silently deleted (docs/WS_RECORDER_DROP_RETHINK.md):
+  Recording rows are never silently deleted (docs/design/WS_RECORDER_DROP_RETHINK.md):
 
     * `:retriable` — transient failures (connection loss, deadlock, resource
       exhaustion): rows stay in the buffer table and are retried on the next
@@ -244,7 +244,7 @@ defmodule Alternera.Proxy.RecordingRetry do
   exception}` when the ladder is spent (`:retriable`) or the bytes were
   rejected (`:poison`). BOTH error returns mean the rows will never be
   recorded, so every caller must log them — a lost recording row is never
-  silent (docs/WS_RECORDER_DROP_RETHINK.md).
+  silent (docs/design/WS_RECORDER_DROP_RETHINK.md).
 
   `count` is "rows now durable", not "rows this statement wrote": under
   `on_conflict: :nothing` a skipped row is one whose id is ALREADY in the
@@ -389,7 +389,7 @@ defmodule Alternera.Proxy.RecordingRetry do
   ("test execution insert", "insert of 3 pipeline executions for exchange …").
 
   Never silent: a lost recording row is always error level
-  (docs/WS_RECORDER_DROP_RETHINK.md).
+  (docs/design/WS_RECORDER_DROP_RETHINK.md).
   """
   @spec log_lost_row(String.t(), String.t(), classification(), Exception.t()) :: :ok
   def log_lost_row(log_prefix, what, :retriable, error) do

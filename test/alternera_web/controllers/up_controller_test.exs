@@ -1,7 +1,7 @@
 defmodule AlterneraWeb.UpControllerTest do
   @moduledoc """
   Readiness probe (`GET /up`) — round-one item 1 of the LB rollout in
-  `docs/MULTI_INSTANCE_DEPLOYMENT_PLAN.md`.
+  `docs/design/MULTI_INSTANCE_DEPLOYMENT_PLAN.md`.
 
   `async: false`: the drain assertions flip the process-wide `:shutting_down`
   and `:draining` persistent_terms that the real listener reads.

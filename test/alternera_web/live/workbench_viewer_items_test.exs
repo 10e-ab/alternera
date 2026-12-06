@@ -1,6 +1,6 @@
 defmodule AlterneraWeb.WorkbenchViewerItemsTest do
   @moduledoc """
-  The Workbench's read-only viewers (step 2 of `docs/WORKBENCH_DESIGN.md`)
+  The Workbench's read-only viewers (step 2 of `docs/design/WORKBENCH_DESIGN.md`)
   in isolation: a test execution (`Workbench.TestExecutionItem`) and an
   exchange's pipeline executions (`Workbench.PipelineExecutionsItem`) as
   tabs, and the trace's member putting its Pipeline Executions Show back.

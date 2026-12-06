@@ -1,7 +1,7 @@
 defmodule Alternera.Pipelines.StepWatchdog do
   @moduledoc """
   Stops a pipeline step that runs past its time left by killing the
-  process that runs it (`docs/STEP_TIMEOUT_ENFORCEMENT.md`).
+  process that runs it (`docs/design/STEP_TIMEOUT_ENFORCEMENT.md`).
 
   Most plugins run their phase inline in the process that runs the
   decision (`Pipelines.Runner.invoke/4`), and a function call cannot be

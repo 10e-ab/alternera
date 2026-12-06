@@ -28,9 +28,9 @@ defmodule AlterneraWeb.PipelinesLive.StoredTestRunsTest do
     tenant = create_tenant(%{name: "T#{System.unique_integer([:positive])}"})
     admin = MaskingFixtures.member(tenant, "tenant_admin")
 
-    # Grouped by team: "google" is node 0, "erp" node 1.
-    a = add_pipeline(tenant, "a.example", %{"team" => "erp"})
-    b = add_pipeline(tenant, "b.example", %{"team" => "erp"})
+    # Grouped by team: "google" is node 0, "parts" node 1.
+    a = add_pipeline(tenant, "a.example", %{"team" => "parts"})
+    b = add_pipeline(tenant, "b.example", %{"team" => "parts"})
     c = add_pipeline(tenant, "c.example", %{"team" => "google"})
     tests = Map.new([a, b, c], &{&1.id, saved_test(tenant, &1, admin)})
 
@@ -136,7 +136,7 @@ defmodule AlterneraWeb.PipelinesLive.StoredTestRunsTest do
     view |> element("#pipelines-tree-node-run-tests-1") |> render_click()
     finished(view)
 
-    assert [%{scope: %{"kind" => "label_group", "labels" => [["team", "erp"]]}}] =
+    assert [%{scope: %{"kind" => "label_group", "labels" => [["team", "parts"]]}}] =
              Ash.read!(PipelineTestRun, tenant: ctx.tenant.id, authorize?: false)
 
     assert stored_pipeline_ids(ctx.tenant) == Enum.sort([ctx.a.id, ctx.b.id])

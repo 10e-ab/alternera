@@ -1,6 +1,6 @@
 defmodule AlterneraWeb.WorkbenchTestEditorTest do
   @moduledoc """
-  The test editor as a Workbench item (step 3 of `docs/WORKBENCH_DESIGN.md`,
+  The test editor as a Workbench item (step 3 of `docs/design/WORKBENCH_DESIGN.md`,
   `Workbench.TestEditorItem`) in isolation: saved and new tests as tabs,
   the close question on a draft with unsaved changes and each of its
   answers, Close all stopping at the first such tab, saving (kept open,

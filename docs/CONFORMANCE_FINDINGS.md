@@ -23,7 +23,7 @@ server's expectations to a proxy port, waived on the forward suite since
 
 F12 and N4 were measured on 2026-08-23 by `http11probe-forward`. F13
 was measured on 2026-08-23 by the `h2spec-forward` spike
-([H2SPEC_FORWARD_PLAN.md](H2SPEC_FORWARD_PLAN.md) §2) and fixed the same
+([H2SPEC_FORWARD_PLAN.md](design/H2SPEC_FORWARD_PLAN.md) §2) and fixed the same
 day; F14 and F15 are what the finished `h2spec-forward` suite measured
 once it could run — the three HTTP/2 findings here, all on the forward
 door. F16–F23 and N5 are the triage of the `h2spec-reverse` baseline's
@@ -1299,7 +1299,7 @@ endpoints on our side of one connection do not agree about what was
 negotiated, and the client was told the first one's answer.
 
 Two fixes are on the table, and this measurement is what sizes them
-([H2SPEC_FORWARD_PLAN.md](H2SPEC_FORWARD_PLAN.md) §3.2-B): teach the peek
+([H2SPEC_FORWARD_PLAN.md](design/H2SPEC_FORWARD_PLAN.md) §3.2-B): teach the peek
 to validate before ACKing and to answer the handful of connection-level
 errors it currently ignores, or delete the second endpoint — start the
 codec at byte 0 with a "deferred upstream" state that resolves at the
@@ -3294,7 +3294,7 @@ So the absence of findings below is not evidence of their absence:
   `http-garden-forward` measures the plain forward port only; the secure
   ingress reaches the same forwarder but the identity there is a
   certificate, not an IP, so the relay would have to carry TLS
-  ([HTTP_GARDEN_FORWARD_PLAN.md](HTTP_GARDEN_FORWARD_PLAN.md) §11).
+  ([HTTP_GARDEN_FORWARD_PLAN.md](design/HTTP_GARDEN_FORWARD_PLAN.md) §11).
 * **Tab-prefixed first header lines** on the forward door. Measured by hand
   (`\tHost: a` is accepted as a header and the request is forwarded
   verbatim) but the corpus case `ours/tab-first-header` has no `Host` and

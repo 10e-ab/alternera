@@ -248,7 +248,7 @@ defmodule Alternera.Proxy.BodyTeeTest do
       # Empty body + a pre-baked :capture_failed storage map: no content,
       # honest size, and an explicit marker so the lost body is
       # distinguishable in the DB from a genuinely empty one
-      # (docs/WS_RECORDER_DROP_RETHINK.md L1.5). Crucially NOT
+      # (docs/design/WS_RECORDER_DROP_RETHINK.md L1.5). Crucially NOT
       # {:ok, %{content: <<>>, storage_type: :inline_text, ...}} which would
       # claim an empty prefix was captured.
       assert {<<>>, 12, {:ok, storage}, "text/plain"} = result

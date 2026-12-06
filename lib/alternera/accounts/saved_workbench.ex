@@ -3,7 +3,7 @@ defmodule Alternera.Accounts.SavedWorkbench do
   A named Workbench a user keeps in a tenant ("erp", "google"): what the
   Workbench's tabs were when last changed, so the user can switch to it
   again, in this browser tab or another, later or after signing in again
-  (`AlterneraWeb.Workbench.Saved`, `docs/WORKBENCH_SESSIONS_DESIGN.md`).
+  (`AlterneraWeb.Workbench.Saved`, `docs/design/WORKBENCH_SESSIONS_DESIGN.md`).
 
   `snapshot` is what the browser keeps across a reload
   (`AlterneraWeb.Workbench.Tabs.to_storage/1`): each tab's key, tenant

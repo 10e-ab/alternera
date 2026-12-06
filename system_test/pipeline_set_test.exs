@@ -7,7 +7,7 @@ ExUnit.start(autorun: false)
 
 defmodule Alternera.SystemTest.PipelineSetTest do
   @moduledoc """
-  The Set plugin through the live proxy (`docs/SET_PLUGIN_DESIGN.md`), in
+  The Set plugin through the live proxy (`docs/design/SET_PLUGIN_DESIGN.md`), in
   every door × evaluation mode × HTTP/1.1, h2c and HTTP/2, with the
   tenant's body transformations on:
 

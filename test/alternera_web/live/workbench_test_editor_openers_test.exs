@@ -1,7 +1,7 @@
 defmodule AlterneraWeb.WorkbenchTestEditorOpenersTest do
   @moduledoc """
   Where the test editor opens from with the Workbench on (step 3 of
-  `docs/WORKBENCH_DESIGN.md`): the Tests page's Edit and New, the
+  `docs/design/WORKBENCH_DESIGN.md`): the Tests page's Edit and New, the
   `/tests/:id/edit` and `/tests/new` routes (which then show the list), the
   test execution item's Edit Test, an exchange's Edit test links, Create
   test from an exchange (the monitor, Search, the trace item) and the

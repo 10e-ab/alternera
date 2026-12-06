@@ -1,7 +1,7 @@
 defmodule AlterneraWeb.WorkbenchSavedTest do
   @moduledoc """
   Named Workbenches (`AlterneraWeb.Workbench.Saved`,
-  `docs/WORKBENCH_SESSIONS_DESIGN.md`): naming Scratch's tabs, the save
+  `docs/design/WORKBENCH_SESSIONS_DESIGN.md`): naming Scratch's tabs, the save
   after each change, switching between Workbenches and back to Scratch,
   rename and delete, one browser tab at a time, what a reload and a new
   browser tab show, and a tenant switch.

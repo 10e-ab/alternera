@@ -952,7 +952,7 @@ defmodule Alternera.BodyStorage do
       encoding when encoding in ["gzip", "x-gzip", "deflate", "br", "zstd"] ->
         # Capped: a compressed body under the inline threshold can be a
         # decompression bomb inflating to gigabytes — the storage path must
-        # never materialize unbounded output (docs/WS_RECORDER_DROP_RETHINK.md
+        # never materialize unbounded output (docs/design/WS_RECORDER_DROP_RETHINK.md
         # audit). Over the ceiling we store the compressed bytes as-is, same
         # as any other decompression failure.
         cap = Defaults.max_decompressed_body_bytes()

@@ -16,7 +16,7 @@ defmodule Alternera.Proxy.RecordingOutage do
   While the flag is set, a producer that `Proxy.RecordingWatermark` would
   hold is treated by its tenant's `database_outage_policy`:
 
-    * `:hold` — held, as under any other load (`docs/WS_RECORDER_DROP_RETHINK.md`:
+    * `:hold` — held, as under any other load (`docs/design/WS_RECORDER_DROP_RETHINK.md`:
       a dead database is handled as a slow one, nothing is dropped);
     * `:pass` — not held: the row is shed, counted here per tenant, and the
       traffic goes on unrecorded;

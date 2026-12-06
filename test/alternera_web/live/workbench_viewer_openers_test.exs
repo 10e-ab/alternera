@@ -1,7 +1,7 @@
 defmodule AlterneraWeb.WorkbenchViewerOpenersTest do
   @moduledoc """
   Where the Workbench's read-only viewers open from (step 2 of
-  `docs/WORKBENCH_DESIGN.md`), with the feature on: an exchange's details
+  `docs/design/WORKBENCH_DESIGN.md`), with the feature on: an exchange's details
   name the item on their links (`data-workbench-open`, which the hook
   catches), the Tests page's clicks and the `?execution_id=` and
   `?pipeline_executions=` deep links open the item there instead of the

@@ -1,6 +1,6 @@
 defmodule Alternera.Proxy.HttpExchangeRecorderFailedInsertTest do
   @moduledoc """
-  Never-drop (docs/WS_RECORDER_DROP_RETHINK.md) for the FAILURE recording path.
+  Never-drop (docs/design/WS_RECORDER_DROP_RETHINK.md) for the FAILURE recording path.
 
   `record_failed_exchange_async/6` used to end in a bare `insert_all` with only
   a `{1, _}` clause: a pool `queue_timeout` raised, a `{0, _}` was a

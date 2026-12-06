@@ -11,7 +11,7 @@ defmodule Alternera.Proxy.ExchangeBuffer do
   and idles at `flush_interval` once caught up. It never copies the whole table
   and never blocks ingest. (Same design as `WebSocketMessageBuffer`.)
 
-  Never-drop (`docs/WS_RECORDER_DROP_RETHINK.md`): a row leaves the buffer table
+  Never-drop (`docs/design/WS_RECORDER_DROP_RETHINK.md`): a row leaves the buffer table
   only when it is durably inserted or individually quarantined as poison. A
   transient DB error keeps the rows for the next pass. The buffer table is owned
   by `RecordingBufferTables`, so parked rows survive a crash of this process.
@@ -369,7 +369,7 @@ defmodule Alternera.Proxy.ExchangeBuffer do
     # The table can vanish between `available?/0` and this insert (its owner,
     # RecordingBufferTables, sits outside this process's supervision island).
     # Report the failure instead of swallowing it: the producer's fallback is
-    # what keeps the row (docs/WS_RECORDER_DROP_RETHINK.md).
+    # what keeps the row (docs/design/WS_RECORDER_DROP_RETHINK.md).
     ArgumentError ->
       Logger.error("[ExchangeBuffer] buffer table missing on insert — exchange not buffered")
       :error

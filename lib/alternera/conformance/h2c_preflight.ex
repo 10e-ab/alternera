@@ -14,7 +14,7 @@ defmodule Alternera.Conformance.H2cPreflight do
   caller can name the prerequisite instead of reporting "it did not work".
 
   The SETTINGS ACK half is finding **F13**'s reproduction kept as a test
-  (`docs/CONFORMANCE_FINDINGS.md`, `docs/H2SPEC_FORWARD_PLAN.md` §3): h2spec
+  (`docs/CONFORMANCE_FINDINGS.md`, `docs/design/H2SPEC_FORWARD_PLAN.md` §3): h2spec
   will not send a single HEADERS frame until the server ACKs its SETTINGS,
   so a door that never does turns every case into a timeout. That regressing
   is exactly what `:no_settings_ack` catches, before 147 cases pay 3 seconds

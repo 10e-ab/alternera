@@ -4,7 +4,7 @@ defmodule Alternera.Proxy.RecordingWatermark do
   `WebSocketMessageBuffer`, `ExchangeBuffer` and `Pipelines.ExecutionBuffer`.
 
   A buffer's table is bounded by holding its producers, not by shedding
-  rows (`docs/WS_RECORDER_DROP_RETHINK.md` §L4): a producer that finds the
+  rows (`docs/design/WS_RECORDER_DROP_RETHINK.md` §L4): a producer that finds the
   table above `high_water` calls the buffer's flusher and waits until a
   drain pass has brought the table down to `low_water`. Nothing is shed; a
   row already in the table stays there, and the wait only keeps the

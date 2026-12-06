@@ -49,7 +49,7 @@ defmodule Alternera.Proxy.WebSocketRecorder do
         Defaults.websocket_max_in_memory_sessions()
       )
 
-  # L3 (docs/WS_RECORDER_DROP_RETHINK.md): per-session recording counters
+  # L3 (docs/design/WS_RECORDER_DROP_RETHINK.md): per-session recording counters
   # (sequence number, byte/message tallies) live in a public ETS table so
   # `record_message/4` runs ENTIRELY in the caller — the relay process — and
   # this singleton is off the per-message hot path. That deletes the W5.2
@@ -215,7 +215,7 @@ defmodule Alternera.Proxy.WebSocketRecorder do
   session creation). A bare `session_id` binary cannot be attributed and is
   counted as an unattributable loss (loudly — warning + telemetry).
 
-  L3 (docs/WS_RECORDER_DROP_RETHINK.md): runs ENTIRELY in the caller's
+  L3 (docs/design/WS_RECORDER_DROP_RETHINK.md): runs ENTIRELY in the caller's
   process — rate-limit check, per-session counters (ETS), masking, preview,
   storage-tier decision — then hands the size-bounded db_record to
   `WebSocketMessageBuffer`. There is no recorder-GenServer hop and NO drop
@@ -433,7 +433,7 @@ defmodule Alternera.Proxy.WebSocketRecorder do
   @doc """
   Stamp `recording_stopped_reason` on the session row when the frame
   recorder stops for the rest of the session (malformed stream, PMD inflate
-  failure/bomb). Gap visibility — L1.2, docs/WS_RECORDER_DROP_RETHINK.md.
+  failure/bomb). Gap visibility — L1.2, docs/design/WS_RECORDER_DROP_RETHINK.md.
   """
   def record_recording_stopped(session_ref, reason) when is_binary(reason) do
     GenServer.cast(__MODULE__, {:recording_gap, session_ref, :stopped, reason})

@@ -209,7 +209,7 @@ router names `LiveUserAuth` in `sign_in_route`'s `on_mount` through
 as it is in Phoenix's own `live_session`. The Pipelines domain's code
 interfaces are on its resources, since code the resources reach calls
 them. No dependency cycle has a compile-time edge in it; CI and
-`mix precommit` refuse one (`docs/COMPILE_DECOUPLING_INVENTORY.md`).
+`mix precommit` refuse one.
 
 [[appendix-boundaries]]
 ==== Boundaries

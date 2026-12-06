@@ -161,7 +161,7 @@ defmodule Alternera.Conformance.HttpGardenCorpus do
      ]}
   ]
 
-  # Seams specific to this proxy, from HTTP_GARDEN_PLAN.md §8. Each exists
+  # Seams specific to this proxy, from docs/design/HTTP_GARDEN_PLAN.md §8. Each exists
   # because reading the code predicted a difference; the case is what makes
   # the prediction falsifiable.
   @ours [
@@ -241,7 +241,7 @@ defmodule Alternera.Conformance.HttpGardenCorpus do
           group: "ours",
           title: title,
           risk: nil,
-          source: "HTTP_GARDEN_PLAN.md §8",
+          source: "docs/design/HTTP_GARDEN_PLAN.md §8",
           host_normalized: false,
           payload: payload
         }

@@ -25,7 +25,7 @@ defmodule Alternera.Proxy.WebSocketSessionStatsSweeper do
 
     * A failed or skipped sweep loses nothing — the next sweep writes newer
       absolute values. There is no retry, no buffer, no parked rows. This is
-      deliberately NOT the never-drop path (`docs/WS_RECORDER_DROP_RETHINK.md`):
+      deliberately NOT the never-drop path (`docs/design/WS_RECORDER_DROP_RETHINK.md`):
       message and session ROWS must never be dropped, but a mid-session refresh
       of a counter column is pure display freshness.
     * `GREATEST` makes ordering irrelevant: a sweep that read before a close and

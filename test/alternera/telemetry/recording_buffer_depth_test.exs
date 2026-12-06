@@ -1,7 +1,7 @@
 defmodule Alternera.Telemetry.RecordingBufferDepthTest do
   @moduledoc """
   Measure-first observability for the recording queues
-  (docs/WS_RECORDER_DROP_RETHINK.md, L4) — the sampler must see queued
+  (docs/design/WS_RECORDER_DROP_RETHINK.md, L4) — the sampler must see queued
   rows and report high-water maxima, because these numbers decide whether
   watermark backpressure gets built at all.
   """

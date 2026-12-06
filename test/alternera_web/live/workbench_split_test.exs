@@ -1,6 +1,6 @@
 defmodule AlterneraWeb.WorkbenchSplitTest do
   @moduledoc """
-  The Workbench split in panes (`docs/WORKBENCH_DESIGN.md`,
+  The Workbench split in panes (`docs/design/WORKBENCH_DESIGN.md`,
   `Workbench.Tabs`): the split buttons, every pane drawing its selected
   tab, splits nested up to four panes with a divider each, moving a tab
   within and between panes (the hook's `move_tab`), a pane's split

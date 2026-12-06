@@ -1,7 +1,6 @@
 # Breaking the Location cycle
 
-Design note, 2026-10-31, follows `docs/MODULARIZATION_RESEARCH.md`
-("Extracting pipeline plugins", step 1). The goal is an SDK under
+Design note, 2026-10-31, the first step of extracting the pipeline plugins. The goal is an SDK under
 `Alternera.Plugin.*` that depends on no `Pipelines` module.
 
 ## The cycle

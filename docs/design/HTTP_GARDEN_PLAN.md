@@ -1,14 +1,14 @@
 # Plan — HTTP Garden as an Observatory conformance suite
 
 > **Status of this document:** a dated decision record (2026-08-22). The
-> operator documentation is [CONFORMANCE_TESTING.md](CONFORMANCE_TESTING.md);
+> operator documentation is [CONFORMANCE_TESTING.md](../CONFORMANCE_TESTING.md);
 > code cites this file by section number for the reasoning behind specific
 > choices.
 
 Date: 2026-08-22. Answers the planning brief (since deleted).
 **BUILT the same day — the suite is implemented, tested and has a live
 baseline; see §12 for where the build differed from this plan, and
-[CONFORMANCE_TESTING.md](CONFORMANCE_TESTING.md) for the operator doc and
+[CONFORMANCE_TESTING.md](../CONFORMANCE_TESTING.md) for the operator doc and
 the baseline.** **The §9 step-1 spike was run first — see §11 for what it
 confirmed, what it changed, and the three findings it produced.** §0–§10 are
 the plan as written before the spike, kept because the reasoning is still the
@@ -17,7 +17,7 @@ pointer. Facts marked **(verified)** were checked against this tree,
 the garden source at `b417e806` (cloned 2026-08-22), or by running our
 parsers on the garden's own payloads (`§8`); **(predicted)** means "replace
 with the first baseline". The testssl plan (since folded into
-[CONFORMANCE_TESTING.md](CONFORMANCE_TESTING.md)) was the model.
+[CONFORMANCE_TESTING.md](../CONFORMANCE_TESTING.md)) was the model.
 
 ## 0. Decisions in one screen
 
@@ -689,7 +689,7 @@ steps 3–4.
 ## 12. As built, 2026-08-22
 
 The suite is implemented and has a live baseline. Read
-[CONFORMANCE_TESTING.md](CONFORMANCE_TESTING.md) for how to run and read it;
+[CONFORMANCE_TESTING.md](../CONFORMANCE_TESTING.md) for how to run and read it;
 this section is only where the build differed from the plan.
 
 ### What shipped
@@ -798,7 +798,7 @@ first header) is green. The misses are worth recording:
 ### Open, and deliberately not fixed here
 
 The findings the baseline produced are written up in
-**[CONFORMANCE_FINDINGS.md](CONFORMANCE_FINDINGS.md)** — code locations,
+**[CONFORMANCE_FINDINGS.md](../CONFORMANCE_FINDINGS.md)** — code locations,
 suggested fixes, and the cases that verify each. They are NOT part of this
 build: fixing them before the suite could see them would have hidden
 whether the suite works.

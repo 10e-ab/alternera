@@ -76,7 +76,7 @@ defmodule Alternera.Proxy.RecordingAndCleanupSupervisor do
         performance_metrics_child() ++
         [
           # Observability for the recording queues (measure-first step of the
-          # backpressure decision — docs/WS_RECORDER_DROP_RETHINK.md). Samples
+          # backpressure decision — docs/design/WS_RECORDER_DROP_RETHINK.md). Samples
           # buffer ETS + mailbox depths every second; observes only.
           Alternera.Telemetry.RecordingBufferDepth,
           # Socket monitor to detect leaks

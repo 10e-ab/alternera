@@ -1,7 +1,7 @@
 defmodule AlterneraWeb.WorkbenchPipelineEditorOpenersTest do
   @moduledoc """
   Where a pipeline's flow opens from with the Workbench on (step 4 of
-  `docs/WORKBENCH_DESIGN.md`): the Pipelines page's New, and Create
+  `docs/design/WORKBENCH_DESIGN.md`): the Pipelines page's New, and Create
   pipeline from an exchange (the monitor, Search, the trace item), as a new
   pipeline's flow seeded from it (`pipeline-flow:new?from_exchange=`). The
   list's and an execution's Pipeline links, an exchange's pipeline Show,

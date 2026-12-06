@@ -6,7 +6,7 @@ defmodule Alternera.Conformance.H2cPreflightTest do
   that names it.
 
   The `:no_settings_ack` case is finding F13's reproduction
-  (`docs/H2SPEC_FORWARD_PLAN.md` §2.3) kept as a test: h2spec sends no
+  (`docs/design/H2SPEC_FORWARD_PLAN.md` §2.3) kept as a test: h2spec sends no
   HEADERS until the ACK arrives, so a door that never ACKs turns all 147
   cases into timeouts.
   """

@@ -24,8 +24,8 @@ defmodule AlterneraWeb.PipelinesLive.NodeTestScheduleTest do
 
     tenant = create_tenant(%{name: "T#{System.unique_integer([:positive])}"})
 
-    # Grouped by team: "google" is node 0, "erp" node 1.
-    for {host, team} <- [{"a.example", "erp"}, {"c.example", "google"}] do
+    # Grouped by team: "google" is node 0, "parts" node 1.
+    for {host, team} <- [{"a.example", "parts"}, {"c.example", "google"}] do
       Pipeline
       |> Ash.Changeset.for_create(:create, %{
         tenant_id: tenant.id,
@@ -53,13 +53,13 @@ defmodule AlterneraWeb.PipelinesLive.NodeTestScheduleTest do
     refute has_element?(view, "#pipelines-tree-node-scheduled-1")
 
     view |> element("#pipelines-tree-node-schedule-1") |> render_click()
-    assert has_element?(view, "#node-schedule-label", "team: erp")
+    assert has_element?(view, "#node-schedule-label", "team: parts")
 
     view
     |> form("#node-schedule-form", %{"schedule" => %{"cron_schedule" => "*/30 * * * *"}})
     |> render_submit()
 
-    assert [%{labels: [["team", "erp"]], pipeline_id: nil, cron_schedule: "*/30 * * * *"}] =
+    assert [%{labels: [["team", "parts"]], pipeline_id: nil, cron_schedule: "*/30 * * * *"}] =
              schedules(ctx.tenant)
 
     refute has_element?(view, "#node-schedule-modal")
@@ -102,7 +102,10 @@ defmodule AlterneraWeb.PipelinesLive.NodeTestScheduleTest do
 
   test "a member who may not write tests sees the clock, not the action", ctx do
     PipelineTestSchedule
-    |> Ash.Changeset.for_create(:create, %{labels: [["team", "erp"]], cron_schedule: "0 * * * *"})
+    |> Ash.Changeset.for_create(:create, %{
+      labels: [["team", "parts"]],
+      cron_schedule: "0 * * * *"
+    })
     |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
 
     view = open_tree(log_in_user(ctx.conn, MaskingFixtures.member(ctx.tenant, "log_viewer")))
