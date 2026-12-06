@@ -3,7 +3,7 @@ title: Import and export
 section: Programmatic access
 order: 60
 summary: Move tests, pipelines, recipes, schemas, API definitions and tenant settings between tenants and installations as YAML.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 Tests, pipelines, [recipes](assistant.md#recipes), schemas, API
@@ -20,17 +20,19 @@ What travels:
 |------------------|-------------------------------------------------------------------------------------------------------|-----------------------------------------------|
 | Tests            | Id, name, type, description, priority, host pattern, enabled, labels, conditions, assertions, ignored diff patterns, similarity and URL-pattern configuration, request and response with bodies | Executions, staleness candidates, version history |
 | Pipelines        | Id, name, description, host pattern, priority, enabled, labels, conditions, deadline, body limit and over-limit action, failure log level, parameters and context, the steps of `before`, `implementation`, `after` and `on_error` (each step's plugin and `configuration`), [pipeline tests](pipeline-tests.md) | Compiled versions, executions                 |
-| Recipes          | Title, slug, description, category, labels, pipeline text, tests text, and whether it was stale with the reason; **Export all** only | Id, the pipeline it was saved from, version history |
+| Recipes          | Title, slug, description, category, labels, pipeline text, tests text, and whether it was stale with the reason; **Export all**, or the recipes ticked on the Export page | Id, the pipeline it was saved from, version history |
 | Schemas          | Name, description, labels, format and text (YAML, as written) of each stored JSON Schema a Validate JSON step, a pipeline parameter, a test's `json_schema` assertion or another schema refers to as `registry:<name>` | Id, revision, version history |
 | API definitions  | Name, description, labels, namespace, base path and OpenAPI document (its YAML text, as written) of each [API definition](api-definitions.md), and its hosts or its reverse site by name; its [releases](api-definitions.md#releases), each with its document, schemas and the library versions it took | Id, revision, the schema revisions it recorded, version history |
+| Environments, variables, reverse sites, proxy users | Each by name, naming what it refers to by name (see [What the files hold](#what-the-files-hold)); **Export all** only | Ids, a secret variable's value, a proxy user's credentials |
 | [Resource](resources.md) records | Every record of each resource the build hosts, by its id: its fields as the records show them; **Export all** only, and only with the resources licence | The records' history |
-| Tenant settings  | The groups recording, protocol, ssl, rate limits, pool, masking, redaction, retention, storage, monitor, store, connection quota, testing, tree views and reverse proxy, plus the assistant's [context](assistant.md#context-and-notes): your own texts (`assistant`), the parts turned off (`assistant_switches`), your migration guides (`assistant_guides`) and your notes per plugin (`assistant_plugin_notes`) | The tenant's name and disabled flag           |
+| Tenant settings  | The groups recording, protocol, ssl, rate limits, pool, masking, redaction, retention, storage, monitor, store, triggers, async, connection quota, testing, tree views and reverse proxy, plus the assistant's [context](assistant.md#context-and-notes): your own texts (`assistant`), the parts turned off (`assistant_switches`), your migration guides (`assistant_guides`) and your notes per plugin (`assistant_plugin_notes`) | The tenant's name and disabled flag           |
 
-Nothing else is exported: no certificates or keys, no variables or auth
-profiles, no proxy users or members, and no recorded traffic. Ids
-survive the trip, so a later import updates the same tests and
-pipelines instead of creating twins. A recipe travels without its id:
-it is matched by its slug, and a schema or an API definition by its
+Nothing else is exported: no certificates or keys, no auth profiles,
+no members, no secret variable's value or proxy user's credentials, and
+no recorded traffic. Ids survive the trip, so a later import updates
+the same tests and pipelines instead of creating twins. A recipe
+travels without its id: it is matched by its slug, and a schema, an API
+definition, an environment, a reverse site or a proxy user by its
 name.
 
 ## Walkthrough: copy tests and pipelines to another tenant
@@ -38,7 +40,9 @@ name.
 1. In the source tenant pick **Export all** in the **Actions** menu of
    the [tenant page](app:/tenants/{tenant}), or
    **Export** on the [Tests](app:/tests) or
-   [Pipelines](app:/pipelines) page for one kind only. You get a ZIP.
+   [Pipelines](app:/pipelines) page for one kind only, which opens the
+   [Export page](#choosing-what-to-export) with every test or pipeline
+   ticked: press **Download ZIP**. You get a ZIP.
 2. Switch to the target tenant — on another installation, sign in there
    — and open [**Import**](app:/import).
 3. Drop the ZIP and validate it. For an **Export all** ZIP, untick
@@ -51,12 +55,13 @@ name.
    settings group is listed there by name with its reason.
 7. On a target with [release control](pipelines.md#releases) on, the
    imported pipelines are not live yet: put them in a release, try it
-   by [making it live in an environment](pipelines.md#releases) first,
-   then activate it. To carry a tested set rather
+   by [making it live in an environment](pipelines.md#releases) first
+   (with the environments licence), then activate it. To carry a tested set rather
    than what happens to be saved,
    [move a release](#moving-a-release-to-another-environment) instead.
-8. Recreate what does not travel: variables, auth profiles,
-   certificates, proxy users and members. On a target that uses
+8. Recreate what does not travel: auth profiles, certificates and
+   members, and the secret variables' values and proxy users'
+   credentials, which an **Export all** ZIP leaves out. On a target that uses
    compiled matching, compile and activate a new version, since an
    imported pipeline or mock is not in the active one.
 
@@ -189,7 +194,8 @@ in one environment is what goes live in the next.
    If a variable it needs is still missing, the results say it is **not
    ready to activate** and name what is missing. To try it on real
    traffic first, make it live in an environment with **Make live in…**
-   (see [Releases](pipelines.md#releases)).
+   (with the environments licence; see
+   [Releases](pipelines.md#releases)).
 7. Press **Activate** when you are ready. It is refused while a variable
    the release needs is missing or of the other kind, and offers the
    same forms (see [Releases](pipelines.md#releases)). A pipeline of the
@@ -257,8 +263,8 @@ it with every pipeline or every test ticked; the tenant page's
   create what the target lacks; a plain variable's value comes along as
   a suggestion unless you untick **Include the values of plain
   variables**. A secret's value never leaves.
-- **Recipes**, **Schemas** and **Tenant settings** are ticked one by one, the
-  settings by section. A section left out is one the import leaves as
+- **Recipes**, **Schemas**, **API definitions** and **Tenant settings**
+  are ticked one by one, the settings by section. A section left out is one the import leaves as
   it is on the target; with none ticked the ZIP holds no
   `settings.yaml`.
 
@@ -273,7 +279,7 @@ profiles are not exported.
 | [Export page](app:/export)              | **Download ZIP** (a form post to `/export/selection`) | `export-<tenant>.zip`: what you ticked |
 | `/export/tests`                         | no button                       | `tests-export.zip`: every test, no settings  |
 | `/export/pipelines`                     | no button                       | `pipelines-export.zip`: every pipeline, no settings |
-| [Tenant page](app:/tenants/{tenant}), **Actions** menu | **Export all** (`/export/all?tenant_id=<id>`) | `export-<tenant>.zip`: tests, pipelines, recipes and settings |
+| [Tenant page](app:/tenants/{tenant}), **Actions** menu | **Export all** (`/export/all?tenant_id=<id>`) | `export-<tenant>.zip`: everything the table at the top of this page lists |
 | Tenant page, **Actions** menu           | **Export settings** (`/export/settings?tenant_id=<id>`) | `settings.yaml`                    |
 | `/export/tests/<id>`, `/export/pipelines/<id>` | no button                | One resource as `test-<name>.yaml` or `pipeline-<name>.yaml` |
 
@@ -297,7 +303,7 @@ The ZIP is laid out for reading and for version control:
 meta.yaml              format version, export time, source tenant, counts, requires
 settings.yaml          Export all, or the settings sections you ticked
 pipelines/<name>.yaml
-recipes/<slug>.yaml    Export all only
+recipes/<slug>.yaml    Export all, or the recipes you ticked
 schemas/<name>.yaml    Export all, or the schemas you ticked
 api_definitions/<name>.yaml  Export all, or the API definitions you ticked
 tests/<type>s/<name>.yaml
@@ -312,8 +318,9 @@ files/<plugin>/<sha256>.<ext>   modules uploaded into the pipelines' steps
 
 File names are lower-cased with punctuation replaced; when two
 resources land on the same name the second gets a numbered suffix
-(`foo_bar-2.yaml`). Only the **Export all** ZIP has `settings.yaml` and
-`recipes/`, so importing a tests-only or pipelines-only ZIP cannot touch
+(`foo_bar-2.yaml`). Only the **Export all** ZIP, or an Export page ZIP
+with settings sections or recipes ticked, has `settings.yaml` and
+`recipes/`, so importing a ZIP of tests or pipelines alone cannot touch
 the target's settings or recipes. Every recipe goes, stale ones too. A
 recipe holds no recorded value (one whose test holds a masked value is
 refused when it is saved), so a masked export carries the same recipes.
@@ -325,10 +332,11 @@ Bodies keep their bytes. A text body up to 64 KiB is inlined in the
 test's YAML; a larger text body, and every binary body, is written to
 `bodies/<sha256>.bin` and referenced as `body_ref: sha256:<hash>`.
 File-backed bodies are read from disk, and file content that is not
-valid UTF-8 is treated as binary. A single-file YAML export carries only
-inline bodies: a test with a larger or binary body exports with the
-reference and imports without that body, so use the ZIP when those
-bodies matter.
+valid UTF-8 is treated as binary. A single-file YAML export is
+self-contained: a text body is inlined whatever its size, and a binary
+body is inlined in base64, marked `body_encoding: base64`. Only a body
+a [masked export](#a-masked-export) cannot mask travels as a
+reference there, and imports without that body.
 
 A module uploaded into a WebAssembly module step travels with the
 pipeline, named by its digest: as `files/wasm_module/<sha256>.wasm` in
@@ -494,8 +502,9 @@ single-file export past 10 MB has to travel in a ZIP.
 
 **Validate & Preview** parses the file and shows four tiles: **New**,
 **Changed** and **Unchanged** (**Skipped** under Create only) for tests,
-pipelines and recipes together, and **Settings**, the number of settings whose
-value the import changes. Under them the pipelines are compared with what is
+pipelines, recipes, schemas, API definitions and resource records
+together, and **Settings**, the number of settings whose value the
+import changes. Under them the pipelines are compared with what is
 saved, the **Tests** list shows the field-level diff of every test
 update, the current value beside the one it would get, and **Settings**
 shows each setting whose value differs from the tenant's; an update
@@ -517,8 +526,8 @@ without a `name`, a mock whose status is not a final one (200 to 599)
 where the import would write it, a pipeline whose save would be refused
 (a step that reads a variable no step of that pipeline writes, say), a
 single-file export whose `resource_type` is not `test`, `pipeline`,
-`pipeline_release` or `tenant_settings`, or a document that is not a
-mapping. The **Include:** checkboxes for **Tests**, **Pipelines**,
+`pipeline_release`, `resource_records` or `tenant_settings`, or a
+document that is not a mapping. The **Include:** checkboxes for **Tests**, **Pipelines**,
 **Settings**, **Recipes**, **Schemas**, **API definitions** and
 **Resources** leave a group out. Nothing is written until you apply.
 

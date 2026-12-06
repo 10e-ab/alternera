@@ -3,7 +3,7 @@ title: Replaying an exchange
 section: Traffic control
 order: 14
 summary: Send a recorded request again, edited or as it was, through the proxy or straight to the upstream.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 Replay sends a recorded request again, as it was or edited, through the
@@ -273,8 +273,8 @@ response **Headers** and body, masked and pretty-printed as in an
 exchange view. A recorded replay appears in the
 [monitor](app:/monitor?monitor_tab=http) as a new exchange. A response
 body over 32 MiB is not read to its end: the replay stops with an error
-that says so. The same limit applies to a probe's response and an auth
-profile's token response.
+that says so. The same limit applies to an auth profile's token
+response.
 
 **Save as example** beside the response opens a new
 [API example](api-definitions.md#save-as-example) of the operation the

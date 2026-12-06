@@ -36,7 +36,11 @@ defmodule AlterneraWeb.UserDocs.PluginPages do
   @spec page(module()) :: Page.t()
   def page(plugin) do
     markdown = String.replace(plugin.user_doc(), "\r\n", "\n")
-    page = Builder.build_plugin_page(slug(plugin), markdown)
+
+    page = %{
+      Builder.build_plugin_page(slug(plugin), markdown)
+      | external: Page.external_module?(plugin)
+    }
 
     if page.section != @section do
       raise ArgumentError, "plugin page #{page.slug}: section must be #{inspect(@section)}"

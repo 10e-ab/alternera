@@ -3,7 +3,7 @@ title: Users and tenants
 section: Installation administration
 order: 40
 summary: Create and disable user accounts and tenants on the Admin page, and what a super admin can do.
-verified: "0.1.0"
+verified: "0.9.0"
 licensed: multi_user
 ---
 
@@ -25,8 +25,10 @@ page on a phone, groups its pages:
   [**Assistant**](app:/admin?admin_tab=assistant).
 - **Installation:**
   [**Notifications**](app:/admin?admin_tab=notifications), with the
-  number of pending ones beside it, and
-  [**License**](app:/admin?admin_tab=license).
+  number of pending ones beside it,
+  [**Resource packages**](app:/admin?admin_tab=resource_packages)
+  ([packages that left the build](resources.md#packages-that-left-the-build))
+  and [**License**](app:/admin?admin_tab=license).
 
 Allowed addresses and Email need the `multi_user` feature, Assistant the
 assistant's, and License exists only in an installation that can hold a
@@ -426,8 +428,8 @@ turns on.
 3. Features switch on at once on this instance and within a minute on
    the others. Reload the page: the navbar gains **Admin** and the
    tenant switcher, and the tenant page gains its gated entries.
-4. Restart once if the key is to turn on the reverse proxy or metrics
-   collection, which start at boot.
+4. Restart once if the key is to turn on metrics collection, resources
+   or the companion relay (`secure_relay`), which start at boot.
 5. With `multi_user` now on, sign-in is by email. An installation set up
    without a key still has the seeded address `admin@example.com` on its
    admin account; until that address changes, the username `admin`
@@ -773,8 +775,8 @@ With email off the application stops promising mail it cannot send:
   confirmation status disappears: the **Email Confirmed** column of the
   [**Users**](app:/admin?admin_tab=users) page, the **Email Confirmed**
   item and **Resend Confirmation Email** on a user's page, and the
-  **Unverified** marker and resend button on a tenant's **Tenant
-  Members** tab.
+  **Unverified** marker and resend button on a tenant's **Members**
+  page.
 - No emailed password reset. **Forgot your password?** is absent from
   the sign-in page, `/reset` returns to it, a reset request that arrives
   anyway is ignored, and **Send Password Reset** is absent from a user's

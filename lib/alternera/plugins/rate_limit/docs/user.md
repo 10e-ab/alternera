@@ -3,7 +3,7 @@ title: Rate limit
 section: Pipeline plugins
 order: 22
 summary: Refuse a request at once when its caller, or another key, is over a rate.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 A **Rate limit** step in a pipeline on the [**Pipelines**](app:/pipelines) page refuses a request at once when its key has sent more
@@ -24,7 +24,9 @@ share. The field suggests the references a key can read
 Over the rate, the step fails with the error type `rate_limited` and the
 status `429`, and the answer the client gets carries `Retry-After` with the
 seconds until the key may pass again. A try's catch or On error can answer
-otherwise. A request the step refuses is never sent upstream.
+otherwise. With `on_refusal: skip_to_after`, set in YAML (the editor has
+no field for it), the step answers that 429 itself, at once, as a Respond
+step in Before does. A request the step refuses is never sent upstream.
 
 Each step counts on its own, apart from every other step and from the
 caller's [usage plan](usage-plans.md), whose rate is counted at the site

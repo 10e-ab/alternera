@@ -3,7 +3,7 @@ title: The API
 section: Programmatic access
 order: 62
 summary: API keys and the JSON:API surface every resource is exposed on.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 Everything the tenant pages manage is also reachable as a JSON:API
@@ -63,7 +63,10 @@ A missing, unknown, expired or revoked key gets `401`
 key's owner still has to replace a temporary password (one set at setup,
 by an administrator or from the console), `/api`, `/mcp` and the export
 and import routes answer `403` `{"error":"Password change required"}`.
-Session cookies do not work on `/api`. An authenticated key is cached
+Session cookies do not work on `/api`; on `/api/json` the signed-in
+browser session works only with its CSRF token, which is how the
+interactive browser under [JSON:API](#jsonapi) calls it. An
+authenticated key is cached
 for a minute (`ALTERNERA_API_KEY_CACHE_TTL_MS`), but revoking,
 re-roling or deleting it takes effect at once.
 
@@ -157,8 +160,8 @@ from a script:
   their secrets.
 - A tenant's slug changes with a `PATCH` of `/api/json/tenants/:id/basic`,
   a **Super Admin** key's alone.
-- `GET /api/tenants/:tenant_id/members` lists the members by email and
-  role, `PUT /api/tenants/:tenant_id/members/:email` with `role`
+- `GET /api/tenants/:tenant_id/members` lists the members by email,
+  role and whether the membership is `disabled`, `PUT /api/tenants/:tenant_id/members/:email` with `role`
   (`tenant_admin`, `test_admin` or `log_viewer`) adds one (`201`) or
   changes their role (`200`), and `DELETE` removes one (`204`), as
   **Members** does for a tenant **Administrator**. The email matches in
@@ -309,8 +312,9 @@ edit the pipeline.
 
 `/tenants/:tenant_id/pipeline-releases` is the
 [Releases tab](pipelines.md#releases) for a program, in the same plain
-JSON: `GET` the list, `POST` a ready release (`pipeline_ids`, `name`,
-`note`; every pipeline without `pipeline_ids`), `GET …/:id`,
+JSON: `GET` the list, `POST` a ready release (`pipeline_ids`,
+`version`, `name`, `note`; every pipeline without `pipeline_ids`, the
+next minor version without `version`), `GET …/:id`,
 `POST …/:id/activate`, `GET …/:id/export` (the file as YAML, masked for
 the caller) and `DELETE …/:id` for a ready release. `POST …/:id/activate`
 with an `environment_id` makes any release live in that
@@ -338,8 +342,8 @@ null for the others.
 `release_control` and switches it as the tab's switch does; it answers
 it and the active release. Each release answers `api_versions`, the
 version of each API definition it recorded (`api_definition`, `version`). Members read and tenant admins
-write. Activating and a new token answer an error while the tenant's
-release control is off. `GET …/:id` also answers `variables`, each tenant
+write. Activating or rolling back in the default environment answers an
+error while the tenant's release control is off. `GET …/:id` also answers `variables`, each tenant
 variable the release's pipelines reference with its `status` (`present`,
 `differs`, `missing` or `wrong_kind`), and `may_read_other_variables`;
 activating answers an error naming the variables that are missing or of
@@ -378,9 +382,7 @@ read and tenant admins write, as on the
 ### Pagination and filters
 
 Index routes that paginate take `page[limit]` and `page[offset]`
-(default 100, at most 1000 per page; the traffic resources — exchanges,
-connections, WebSocket messages, passthrough statistics, certificate
-errors — cap at 250). The tests index and the traffic indexes take no
+(default 100, at most 1000 per page). The tests index and the traffic indexes take no
 `filter` or `sort` on their attributes: both would run on the stored
 values, and a reader who sees them masked could learn from the order or
 the match. A `sort` is ignored there; the exchange index has its own

@@ -3,7 +3,7 @@ title: Store
 section: Pipeline plugins
 order: 15
 summary: Pipeline plugin that does one operation on one key of a named store.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 A **Store** step does one operation on one key of one of the tenant's
@@ -30,8 +30,8 @@ lock. Add one to a pipeline from [**Pipelines**](app:/pipelines).
 
 Pick the **Operation** (`operation`) and the **Store** (`store`) first
 (the field suggests the tenant's stores);
-the fields below follow the operation. **Key** (`key`), and a **Value**
-or **Default** whose **Value is** **Text (a template)**, are templates:
+the fields below follow the operation. **Key** (`key`), **Default**, and a **Value** whose
+**Value is** **Text (a template)** are templates:
 `${path}`, `${var.customer_id}`, `${steps.lookup.value}`. A **JSON**
 value (an object, a list, a number) is written as it is, and **From**
 writes what a place of the exchange holds, a variable or a step's

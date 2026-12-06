@@ -3,7 +3,7 @@ title: Getting started
 section: Basics
 order: 1
 summary: Sign in, point a client at the proxy, watch the first exchange arrive, and find your way around the application.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 Alternera is an API and integration platform built around a proxy that sits
@@ -129,9 +129,11 @@ command palette button, the **Assistant** button for a super admin while
 the assistant is available ([who sees it](assistant.md#who-sees-it)),
 and the links [**Live**](app:/monitor) (the monitor),
 [**Search**](app:/search), [**Tests**](app:/tests),
-[**Pipelines**](app:/pipelines), [**Settings**](app:/settings),
-**Admin**, **Docs** (this guide) and **Sign Out**. Below a wide window
-(1536 pixels) **Settings**, **Docs** and **Sign Out** show as icons, and
+[**Pipelines**](app:/pipelines), **Resources** (with the `resources`
+gate and a resource package in the build),
+[**Settings**](app:/settings), **Admin**, **Docs** (this guide) and
+**Sign Out**. Below a wide window (1536 pixels) **Resources**,
+**Settings**, **Docs** and **Sign Out** show as icons, and
 on a narrower window the other labels collapse to icons too; hover for
 the name. Below 1024 pixels, on a tablet or a phone, the links fold into
 a menu button (three lines) at the right end of the bar, which lists

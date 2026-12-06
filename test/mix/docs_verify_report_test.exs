@@ -22,9 +22,14 @@ defmodule Mix.Tasks.Docs.VerifyReportTest do
         assert_raise Mix.Error, ~r/stale/, fn -> VerifyReport.run(["--against", "999.0.0"]) end
       end)
 
-    for page <- UserDocs.all(), not page.generated do
+    for page <- UserDocs.all(), not page.generated, not page.external do
+      assert output =~ ~r/^  #{page.slug}\s+verified #{Regex.escape(page.verified)}$/m
+    end
+
+    # A package page from outside this project is named, not listed as stale.
+    for page <- UserDocs.all(), page.external do
       assert output =~ page.slug
-      assert output =~ page.verified
+      refute output =~ ~r/^  #{page.slug}\s+verified/m
     end
 
     for page <- UserDocs.all(), page.generated, do: refute(output =~ page.slug)

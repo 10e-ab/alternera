@@ -3,7 +3,7 @@ title: Tenant settings
 section: Tenant administration
 order: 30
 summary: The tenant page, what each group of tenant settings controls, where it is edited, and how settings history works.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 A tenant's settings decide what the proxy records, which protocols it
@@ -95,10 +95,10 @@ phone they are a drop-down above the content. Each has a
 | Operations | [Performance](app:/tenants/{tenant}?tenants_tab=performance) | `performance` | always |
 | Operations | [Notifications](app:/tenants/{tenant}?tenants_tab=notifications) | `notifications` | always |
 | Operations | [Display](app:/tenants/{tenant}?tenants_tab=display) | `display` | always |
-| Assistant | [Settings](app:/tenants/{tenant}?tenants_tab=assistant) | `assistant` | the assistant is licensed |
-| Assistant | [Conventions](app:/tenants/{tenant}?tenants_tab=assistant_conventions) | `assistant_conventions` | the assistant is licensed |
-| Assistant | [Context](app:/tenants/{tenant}?tenants_tab=assistant_context) | `assistant_context` | the assistant is licensed |
-| Assistant | [Recipes](app:/tenants/{tenant}?tenants_tab=assistant_recipes) | `assistant_recipes` | the assistant is licensed |
+| Assistant | [Settings](app:/tenants/{tenant}?tenants_tab=assistant) | `assistant` | `assistant` (free, on in every edition) |
+| Assistant | [Conventions](app:/tenants/{tenant}?tenants_tab=assistant_conventions) | `assistant_conventions` | `assistant` |
+| Assistant | [Context](app:/tenants/{tenant}?tenants_tab=assistant_context) | `assistant_context` | `assistant` |
+| Assistant | [Recipes](app:/tenants/{tenant}?tenants_tab=assistant_recipes) | `assistant_recipes` | `assistant` |
 
 No entry is hidden by role; what a page lets you change is. The ids of
 the earlier tab bar still work and open the page that holds what the
@@ -106,10 +106,10 @@ tab held: `settings` (once **Configuration**) opens **Settings**, and
 `reverse_sites` opens **Sites**. A link to the Assistant page's former
 sub-tabs (`tenants_tab=assistant&assistant_tab=conventions`) opens the
 Assistant group's page of that name. Without its gate, the id of an entry
-shown only with `rate_limiting` or the assistant leads to **Overview**, whatever rows
-the tenant still holds; the rows are kept. The id of another gated
-entry without its gate shows an empty page, and an unknown id shows
-"Unknown tab".
+shown only with `rate_limiting`, `environments` or `assistant` leads to
+**Overview**, whatever rows the tenant still holds; the rows are kept.
+The id of another gated entry (Members, API keys, History) without its
+gate shows an empty page, and an unknown id shows "Unknown tab".
 
 ### Overview
 
@@ -156,7 +156,7 @@ elsewhere:
 | Connection quota | No card; the `update_tenant_connection_quota` MCP tool or the API |
 | Testing          | [**Auto-mock and staleness**](app:/tenants/{tenant}?tenants_tab=automock); the tests default on the **Tree views** card |
 | Tree views       | **Tree views** card on **Display**              |
-| Reverse proxy    | [**Sites**](app:/tenants/{tenant}?tenants_tab=reverse_sites) (gated) |
+| Reverse proxy    | [**Sites**](app:/tenants/{tenant}?tenants_tab=reverse_sites) |
 
 Every write from the page authorises the `tenant_admin` role and goes
 through the tenant's general update action, except the **Sites**
@@ -212,7 +212,7 @@ covers fails as a whole.
 ### Renaming a tenant
 
 The [**Basic information**](app:/tenants/{tenant}?tenants_tab=overview)
-card on **Overview** holds the tenant's **Name** — required, at most 255
+card on **Overview** holds the **Tenant name** — required, at most 255
 characters and unique across the installation — its **Slug** (below),
 and shows the **Tenant ID** with a copy button. The `disabled` flag
 belongs to the same group but is flipped by **Disable tenant** /
@@ -227,8 +227,8 @@ for the tenant: lower-case letters, digits and dashes, starting with a
 letter or digit, at most 63 characters, unique across the installation.
 The tenant's id differs from one installation to the next and its name
 is free text, so a config that names the slug means the same tenant
-everywhere. A new tenant's slug comes from its name (`Göteborg Energi
-AB` becomes `goteborg-energi-ab`, with `-2` added when that is taken).
+everywhere. A new tenant's slug comes from its name (`Acme Café Ltd`
+becomes `acme-cafe-ltd`, with `-2` added when that is taken).
 Only a super admin changes it, on **Overview** (for anyone else the
 field is read-only), and not through the MCP settings tools or a
 settings import. A change breaks every config that names the old slug
@@ -420,7 +420,7 @@ as an unreachable upstream. An HTTP/2 request for an `http://` address
 first tries HTTP/2 cleartext (h2c) upstream, since a cleartext connection
 cannot agree on a version in advance. A server that answers it with
 HTTP/1.1 is served over HTTP/1.1 instead, as long as HTTP/1.1 is on and
-the **H2 → H1 Streaming Bridge** is not Disabled, and the proxy remembers
+the **H2 → H1 streaming bridge** is not Disabled, and the proxy remembers
 that server for a minute so the next requests go straight to HTTP/1.1. Saving a change to either list, or to the
 bridging policy, clears the tenant's upstream connection pools at once.
 
@@ -572,9 +572,9 @@ own message. No level shows the upstream's body or any header. The
 execution record holds the whole error whatever the level, and the
 change is kept in the settings history like any other.
 
-The **HTTP Retry Policy** select offers **Disabled**, **Safe - GET/HEAD
-only** (the default), **Idempotent - Standard methods** and **All
-Methods**. It decides which requests the HTTP/1.1 forward path re-sends
+The **HTTP retry policy** select offers **Disabled**, **Safe** (GET and
+HEAD only, the default), **Idempotent** (the standard idempotent
+methods) and **All methods**. It decides which requests the HTTP/1.1 forward path re-sends
 once, on a fresh connection, when the upstream drops the connection before
 answering or a reused connection times out: none, GET, HEAD, OPTIONS and
 TRACE, those plus PUT and DELETE, or every method. Only a request without
@@ -582,13 +582,13 @@ a body is re-sent. A pipeline's [Configuration
 step](pipelines.md#the-configuration-plugin) replaces the policy for the
 requests it matches.
 
-**Enable Response Decompression** (on by default) decompresses gzip,
+**Decompress responses** (on by default) decompresses gzip,
 deflate and brotli responses so bodies are readable in the monitor and by
 pipelines; decompression stops at the installation's 32 MiB ceiling.
 
-Three bridge selects are always shown: **H2 → H1 Streaming Bridge** and
-**H1 → H2 Streaming Bridge** (Auto, Force On or Disabled) and **Bridge
-Refusal Action** (an error, a 502 whether the bridging policy refuses or
+Three bridge selects are always shown: **H2 → H1 streaming bridge** and
+**H1 → H2 streaming bridge** (Auto, Force on or Disabled) and **Bridge
+refusal action** (an error, a 502 whether the bridging policy refuses or
 a bridge is Disabled, or, for HTTP/2 clients, an `RST_STREAM` asking
 them to retry over HTTP/1.1; HTTP/1.1 clients always get the 502). The
 **Protocol bridging** policy — allow all, same version only, upgrades

@@ -3,7 +3,7 @@ title: Your account
 section: Basics
 order: 8
 summary: Your preferences, your sign-in and API keys, and the certificates to install, all on the Settings page.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 The [**Settings**](app:/settings) page holds what belongs to you rather
@@ -66,9 +66,13 @@ the [backend](assistant.md#backends) your new conversations run on, among those 
 conversation keeps the backend it started on. **Suggest in the Text
 layouts of pipelines and tests** lets you turn off, for yourself, the
 suggestions at the cursor that send the text around it to your API
-backend; the tenant can turn them off for everyone. Like the
-preferences, each change is saved at once and **Saved** shows in the
-card's header. The folders the assistant's coding agent may work in are the
+backend; the tenant can turn them off for everyone. **Run without
+asking** picks kinds of the assistant's actions that run without a
+permission card in the sidebar, among those the tenant lets members
+skip; where it lets them skip none, the page says so instead (see
+[running them without asking](assistant.md#running-them-without-asking)).
+Like the preferences, each change is saved at once and **Saved** shows
+in the card's header. The folders the assistant's coding agent may work in are the
 installation's, set on the Admin page's
 [Assistant](admin-users-and-tenants.md#assistant) page; see
 [files and commands](assistant.md#files-and-commands).

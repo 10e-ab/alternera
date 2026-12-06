@@ -3,7 +3,7 @@ title: Script
 section: Pipeline plugins
 order: 20
 summary: Run a Lua script on the request or response body.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 A **Script** step runs a Lua script that reads the exchange and writes

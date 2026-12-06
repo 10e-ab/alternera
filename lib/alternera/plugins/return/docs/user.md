@@ -3,7 +3,7 @@ title: Return
 section: Pipeline plugins
 order: 18
 summary: Pipeline plugin that ends a called pipeline's steps with a result.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 A **Return** step ends a called pipeline's steps with a result: the

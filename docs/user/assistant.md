@@ -3,7 +3,7 @@ title: The assistant
 section: Installation administration
 order: 42
 summary: Chat with an AI agent that works through the proxy's tools, from a sidebar on every page; which backends it runs on, and what it may read and change.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 The assistant is a sidebar on every page where you chat with an AI agent.
@@ -74,9 +74,9 @@ the image and give it a login through the container's environment.
 
 A model server on your own machine needs a context window large enough
 for what the assistant sends with every message: its instructions and the
-descriptions of the tools it may use, some 35,000 tokens at the
-**Configuration only** data access level and 45,000 at the traffic
-levels, or about 6,000 with **Tools** set to **Compact**. The proxy does
+descriptions of the tools it may use, some 43,000 tokens at the
+**Configuration only** data access level and 52,000 at the traffic
+levels, or about 7,000 with **Tools** set to **Compact**. The proxy does
 not set the window; the model server does, and
 some start with a small one and silently drop what does not fit, so the
 model never sees most of its tools. Give it at least 65,536 tokens, with
@@ -134,8 +134,7 @@ switch off on the Admin Assistant page to keep the assistant away everywhere.
 ## Tenant settings
 
 A tenant administrator sets up the assistant for the tenant in the
-**Assistant** group of the tenant page's side navigation, which shows
-while the assistant is part of the installation's licence. Its
+**Assistant** group of the tenant page's side navigation. Its
 [**Settings**](app:/tenants/{tenant}?tenants_tab=assistant) page holds
 the assistant's card. It edits in place, like the tenant's other settings
 pages: a changed field is marked, and the bar at the foot of the card
@@ -157,10 +156,11 @@ counts the changes, with **Save** and **Discard**.
   column of the
   [**Members**](app:/tenants/{tenant}?tenants_tab=members) page. A
   super admin may always use it.
-- **Shared by the installation** lists the installation's backends that
-  every member who may use the assistant can run on.
+- **Backends shared by the installation** lists the installation's
+  backends that every member who may use the assistant can run on.
 - **This tenant's own API backends**: the **Anthropic API** and the
-  **OpenAI-compatible API**, each with its own switch, API key, model,
+  **OpenAI-compatible API**, each in a section of its own with its
+  **Use this backend** switch, API key, model,
   **Models members may pick**, **Models that read images** and **PDFs**,
   default reasoning level and **Tools** list, as on the Admin Assistant
   page. A tenant's own backend is used instead of the
@@ -388,7 +388,7 @@ proxy is built, and cannot be edited; **Edit a copy** opens the editor
 filled in from one, to adapt it, and leaves the shipped one as it is.
 Each row's switch in the **On** column turns a recipe off for this
 tenant, whatever its source: a model no longer finds, is suggested or
-reads it (see [Turning a part off](#context-and-notes)). A tenant adds its own with **New**, or
+reads it (see [Turning a part off](#context-and-notes)). A tenant adds its own with **New recipe**, or
 from a pipeline with tests with **Save as recipe** in its row's
 **Actions** menu on the [**Pipelines**](app:/pipelines) page, which opens
 the editor filled in from it. A tenant recipe saved under a shipped
@@ -554,8 +554,8 @@ The conversation's heading names its backend and carries these controls:
   change applies from your next message, and the agent keeps the
   conversation so far.
 - **Reasoning**, on an API backend, picks how much the model thinks
-  before it answers in this conversation: **Default** follows the System
-  tab, **Off** (OpenAI-compatible) makes a thinking model answer at
+  before it answers in this conversation: **Default** follows the
+  backend's own setting, which it names in brackets, **Off** (OpenAI-compatible) makes a thinking model answer at
   once, and higher levels think longer and answer slower. It applies
   from your next message.
 - **Permission mode**, on the coding agent; see
@@ -660,8 +660,8 @@ tenants still call their model directly, so no tenant's conversations
 end up in another tenant's traffic. The **Coding agent (local CLI)**
 makes its own calls and is not recorded.
 
-- **The keys are always masked.** The `Authorization`, `x-api-key` and
-  `api-key` headers of these exchanges are stored masked, whatever the
+- **The keys are always masked.** The `Authorization`, `x-api-key`,
+  `api-key` and `Proxy-Authorization` headers of these exchanges are stored masked, whatever the
   tenant's masking and redaction settings say.
 - **The assistant does not read them.** Its searches and counts leave
   these exchanges out, it refuses to open one by id and says why, and
@@ -679,7 +679,7 @@ makes its own calls and is not recorded.
   [SSL verification](certificates.md#ssl-verification) settings), those calls are not recorded: they go to the model directly,
   as with the setting off, so the key is never sent to a server the
   proxy has not verified.
-- **It adds traffic.** Each call carries 20 to 180 KB of tool
+- **It adds traffic.** Each call carries 20 to 210 KB of tool
   definitions plus the conversation so far. The tenant's limits on
   recorded body size and its retention apply to these exchanges as to
   any other.
@@ -702,9 +702,7 @@ Admin [**Assistant**](app:/admin?admin_tab=assistant) page (on
 an installation with a single user, the same card on the tenant's
 Assistant page). They are the installation's, not a user's, and are
 used in super admins' conversations only. The folder must exist and be
-readable by the proxy's operating-system user. (They used to be each
-super admin's own setting; the upgrade keeps the folders of the oldest
-super admin who had set any.) The folder's own project files, such as
+readable by the proxy's operating-system user. The folder's own project files, such as
 its agent instructions, apply as when you run the agent there yourself.
 
 With a folder set, the agent reads inside it without asking, and every
@@ -767,18 +765,21 @@ These tools wait for your answer on a card first, like a file write,
 because recorded traffic the agent reads is written by others and could
 try to talk it into any of them:
 
-- saving a pipeline;
-- creating or changing a test (mock or spy) or a variable, or carrying
-  out a review verdict on one (each takes effect on live traffic at
-  once);
+- saving a pipeline, or creating or activating one of its releases;
+- creating or changing a test (mock or spy), a variable, a resource
+  record, a schema, an API definition or example, or a pipeline test and
+  its schedules, or carrying out a review verdict on one (each takes
+  effect on live traffic at once);
+- saving a recipe, which later conversations in the tenant copy;
 - running a pipeline step (a real request from the proxy, whose answer
   the agent reads);
 - every delete, and every change to the tenant's settings;
 - every change to what the tenant trusts or how its traffic is routed:
   certificates and CAs (adding, uploading, generating, activating,
   deactivating, and registering a client certificate that may sign in to
-  the proxy), reverse sites, the active compiled pipelines, and auth
-  profiles (creating or changing one, or its token).
+  the proxy), reverse sites, the active compiled pipelines and the
+  release control, auth profiles (creating or changing one, or its
+  token), proxy users' API keys, trusted issuers and usage plans.
 
 ### Running them without asking
 
@@ -788,14 +789,15 @@ On your own
 agent may take without a card, on every backend:
 
 - **Saves that go live**: pipeline saves and releases, tests, variables,
-  review verdicts, pipeline tests and their schedules, and recipes;
+  resource records, schemas, API definitions and examples, review
+  verdicts, pipeline tests and their schedules, and recipes;
 - **Deletes**;
 - **Tenant settings**;
 - **Trust, access and routing**: certificates and CAs, reverse sites,
-  the active compiled pipelines, auth profiles and their tokens, proxy
-  users' API keys, trusted issuers and usage plans;
-- **Requests sent from the proxy**: running a pipeline step or a
-  scenario.
+  the active compiled pipelines and the release control, auth profiles
+  and their tokens, proxy users' API keys, trusted issuers and usage
+  plans;
+- **Requests sent from the proxy**: running a pipeline step.
 
 None is picked until you pick it, and only the kinds the current
 tenant's administrators allow are offered (see

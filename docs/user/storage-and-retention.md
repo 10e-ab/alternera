@@ -3,7 +3,7 @@ title: Storage and retention
 section: Tenant administration
 order: 33
 summary: How much a tenant stores, how long it is kept, and how partitioned tables make expiry cheap.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 This page shows how to read what a tenant stores, set how long it is

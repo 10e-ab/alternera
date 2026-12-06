@@ -3,7 +3,7 @@ title: Pipeline tests
 section: Testing
 order: 21
 summary: Keep a recorded request with what the pipelines did to it, replay it through the pipelines without reaching the upstream, and review what changed.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 A **pipeline test** keeps one recorded request with everything the

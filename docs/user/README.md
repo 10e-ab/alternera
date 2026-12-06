@@ -51,7 +51,10 @@ mechanism and reasons, no marketing.
   Reference. Pages sort by `order` inside a section.
 - `verified` is the release (`version:` in `mix.exs`) the page was last
   read against. `mix docs.verify_report` lists pages that fall behind; run
-  it before tagging a release and re-read what it names.
+  it before tagging a release and re-read what it names. A page a package
+  outside this repository brings (a plugin or resource package from Hex)
+  follows that package's releases instead: it is re-read in the package's
+  own repository, and the report only names it.
 - `licensed` names a `Alternera.Licensing` feature and renders the
   badge in the page header. For a gated *section*, end its heading with
   ` [pro]` — the badge renders, the marker is dropped from the id, and an

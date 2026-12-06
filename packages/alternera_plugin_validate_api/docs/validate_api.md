@@ -3,7 +3,7 @@ title: Validate API definition
 section: Pipeline plugins
 order: 15
 summary: Pipeline plugin that checks a request or a response against an API definition.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 A **Validate API definition** step checks its side's message against one
@@ -52,8 +52,9 @@ so a pipeline does not repeat what the definition already says.
 
 **API definition** (`api_definition`) names a definition on the
 [**APIs**](app:/pipelines?pipelines_tab=apis) tab. A save refuses a name
-the tenant has no definition of; a definition renamed or deleted later
-makes the step fail when its pipeline is next prepared. The step reads
+the tenant has no definition of, and a definition a stored step names
+cannot be renamed or deleted; a name that is gone all the same when the
+pipeline is prepared fails the step. The step reads
 the definition when its pipeline is prepared, not on every request.
 
 The step names the definition and, as a rule, no version: the version

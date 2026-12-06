@@ -3,7 +3,7 @@ title: The other monitor tabs
 section: Basics
 order: 4
 summary: WebSocket sessions and messages, connections, passthrough hosts, SSL errors and the metrics graphs.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 The [**HTTP**](app:/monitor?monitor_tab=http) tab is covered in
@@ -238,7 +238,7 @@ still open during the window.
 The [**Passthrough**](app:/monitor?monitor_tab=passthrough) tab lists
 the hosts the proxy tunnels without interception, so that no exchange is
 recorded for them: the tenant's passthrough hosts, every host not on
-the recorded list in **Record Selected** mode, plain-HTTP hosts that are
+the recorded list in **Record selected** mode, plain-HTTP hosts that are
 proxied but not recorded, HTTPS connections that fell back to a tunnel
 because interception failed, and HTTP requests served while the tenant's
 recording rate limit was at its ceiling (forwarded in full, only the
@@ -282,9 +282,10 @@ Limited**, **Normal**); **Clear** is enabled by any of them.
 ### Recording a passthrough host again
 
 Each row's **Actions** menu starts recording the host again. In
-**Record Selected** mode it offers **Record Host** and **Record Domain**,
-which add the exact host or its registrable domain to the recorded list.
-In **Record All** mode it offers **Record Host** alone, which removes
+**Record selected** mode it offers **Record Host** and **Record Domain**:
+the first adds the exact host to the recorded hosts, the second the
+host's domain and every host below it (`example.com` and
+`*.example.com`). In **Record all** mode it offers **Record Host** alone, which removes
 from the passthrough hosts every entry the host falls under: the exact
 host and a `*.domain` entry above it. Removing only the exact host
 records that host and nothing else. A `*.domain` entry also covers the

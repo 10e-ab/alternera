@@ -3,7 +3,7 @@ title: System notifications
 section: Installation administration
 order: 41
 summary: How the proxy reports problems with itself, and how the health check behind them works.
-verified: "0.1.0"
+verified: "0.9.0"
 licensed: super_admin_bypass
 ---
 
@@ -12,8 +12,9 @@ with a tenant's traffic, but with the process, the host or a dependency
 it needs — it records a persistent **system notification** that an
 operator sees in the UI, instead of only writing a line to
 `logs/error.log` that nobody is tailing. Tenant-level notifications
-(certificate expiry, staleness findings and so on) are a separate thing;
-see [Notifications](notifications.md#tenant-notifications).
+(certificate expiry, API keys, failing triggers and so on) are a
+separate thing; see
+[Notifications](notifications.md#tenant-notifications).
 
 ## Installation notifications [pro]
 
@@ -71,6 +72,9 @@ is never deleted, however old.
 | `cert_expiry:endpoint_cert:<id>` | warning / error | The certificate the secure forward-proxy port serves is within 30 days of expiry (error at 7), checked about once a day. With `SECURE_INGRESS_CERTFILE` set that is the operator's file: the reference ends in `operator_supplied`, the message names the file, and the notification stands until the file is replaced. Otherwise it is the certificate the proxy provisioned itself, which it renews in the same run | The next check finds the served certificate more than 30 days from expiry: the file was replaced, or the proxy's own certificate was renewed |
 | `license_expiry` | warning / error | The licence key is within 30 days of expiry (error at 7), in its grace period, expired, or rejected; checked every four hours | The key is renewed or removed |
 | `api_key_expiry:<id>` | warning / error | An installation-wide (tenant-less) API key is within 30 days of expiry (error at 7) | The key is revoked, deleted or regenerated |
+| `recording_outage` | warning | The recording database came back after an outage during which tenants whose database outage policy passes or refuses traffic shed recordings; the message counts them per tenant, and each such tenant gets a row of its own | Never by itself: it reports what already happened, so acknowledge it |
+| `trusted_roots_dropped` | error | Mozilla's list of removed roots names a root the installation still trusts, under the default policy that flags rather than turns off such roots | The root is turned off or blocked |
+| `trusted_roots_auto_disabled` | warning | Under the policy that turns removed roots off, the list newly named roots and they were turned off; the message names them | Never by itself; a later run that turns more roots off raises it again, unacknowledged |
 
 Each condition owns its reference, so they raise and clear
 independently: a recovered database does not silence a still-dead

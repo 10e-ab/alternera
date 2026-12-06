@@ -3,7 +3,7 @@ title: Assert caller
 section: Pipeline plugins
 order: 21
 summary: Pipeline plugin that tells the upstream who the signed-in caller is, in a short token the tenant signs.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 An **Assert caller** step tells the upstream who the caller is without
@@ -91,7 +91,7 @@ The tenant's signing key is made the first time a step signs, and
 on this node and within 30 seconds on the others, and stays in the key
 set for a day, so an upstream that keeps the set for a while, or holds a
 token signed just before, still accepts it. Rotate when you fear the key
-is known to someone else; a lapsed licence does not stop you.
+is known to someone else.
 
 A header of the same name the client sent is removed, whether or not the
 step adds its own, so a client cannot speak for someone else through

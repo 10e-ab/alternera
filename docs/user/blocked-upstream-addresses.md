@@ -3,7 +3,7 @@ title: Blocked upstream addresses
 section: Basics
 order: 7
 summary: Why the proxy refuses to connect to loopback, private and metadata addresses, what a refusal looks like, and how the operator allows a host.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 The proxy refuses to connect to an address on its own host or on a

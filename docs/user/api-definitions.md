@@ -3,7 +3,7 @@ title: API definitions
 section: Traffic control
 order: 13
 summary: Keep an OpenAPI definition of each API the proxy serves, and see where it and the pipelines disagree.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 An API definition is an OpenAPI 3.1 document for an API the tenant runs
@@ -62,8 +62,9 @@ holds: each stored schema opens in the Workbench, and a schema written
 in the document's `components.schemas` is listed by name.
 
 To change a definition, use **Edit** in the opened row or the pencil at
-the row's end: both open it in the Workbench. **History** and **Delete**
-are in the opened row too. Below the list, **Schemas not in a
+the row's end: both open it in the Workbench. **Delete** is in the
+opened row too, and so is **History** where licensing covers version
+history. Below the list, **Schemas not in a
 definition** lists any schema saved without a namespace before every
 schema needed one. Tenant admins add a definition in one of four ways:
 
@@ -145,7 +146,8 @@ not), and so does a re-import into a definition that has none; **Generate** keep
 templates or exact paths are under it, and writes their paths without it.
 
 With the Workbench on, a new definition opens in a Workbench tab of its
-own, and every row has **Edit**, which opens it there, and **History**.
+own, and every row has **Edit**, which opens it there, and, where
+licensing covers version history, **History**.
 **Delete** asks first and deletes the definition's schemas with it,
 unless something outside the definition uses one (see
 [Schemas](#schemas)); a revision that a release pinned stays readable for
@@ -393,8 +395,8 @@ the name against the `operationId`, the summary against the pipeline's
 description, and the scopes. Each is **Same**, **Differs**, **Only in the
 definition** or **Only in the pipeline**, and an operation where any
 differs, or that nothing implements, is marked **Drift**; otherwise **In
-step**. An open operation shows the facts that differ; **Show the facts
-that agree** adds the rest, each with its value once. A long value is cut
+step**. An open operation shows the facts that differ; **Show the N
+facts that agree** adds the rest, each with its value once. A long value is cut
 to one line: press it to see it whole. A body counts on the pipeline's side only when a **Validate JSON**
 step checks it and fails on a mismatch, before any step that changes the
 body; the note beside it says when one is there but does not count, and
@@ -628,7 +630,7 @@ change it before generating if the API starts elsewhere. The section reads the p
 draft's unsaved changes, when the pipeline opens and after each save; its
 refresh button reads it again after a definition changes.
 
-The report is read when the tab opens, after a save, when the definition
+The Drift tab's report is read when the tab opens, after a save, when the definition
 is saved elsewhere, and shortly after any pipeline in the tenant is saved
 or deleted, by you, someone else or the assistant; **Refresh** reads it
 again at any time. While **Fix drifts** is open the report stays as it
@@ -772,7 +774,8 @@ definition's again, as a save of its own; the name, settings and hosts
 stay. Above the button, an opened save lists the schemas whose body
 differs today from the one it referred to, or that were deleted since,
 each with a **Restore** of its own that saves that schema's text again as
-a new revision of the schema. History needs the Workbench and version history.
+a new revision of the schema. History needs the Workbench, and licensing
+that covers version history.
 
 ## Releases
 

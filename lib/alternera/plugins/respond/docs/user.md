@@ -3,7 +3,7 @@ title: Respond
 section: Pipeline plugins
 order: 12
 summary: Pipeline plugin that answers the exchange itself, without an upstream.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 A **Respond** step answers the exchange itself: a fixed answer for an

@@ -3,7 +3,7 @@ title: Validate JSON
 section: Pipeline plugins
 order: 14
 summary: Pipeline plugin that checks a JSON body against a JSON Schema.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 A **Validate JSON** step checks the body of its side's message, the request

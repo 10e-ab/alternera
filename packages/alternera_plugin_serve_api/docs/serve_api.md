@@ -3,7 +3,7 @@ title: Serve API definition
 section: Pipeline plugins
 order: 16
 summary: Pipeline plugin that answers a request with an API definition's OpenAPI document.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 A **Serve API definition** step answers the request with one of the
@@ -26,8 +26,9 @@ each request is recorded and counted like any other.
 
 **API definition** (`api_definition`) names a definition on the
 [**APIs**](app:/pipelines?pipelines_tab=apis) tab. A save refuses a name
-the tenant has no definition of; a definition renamed or deleted later
-makes the step fail when its pipeline is next prepared. The step reads
+the tenant has no definition of, and a definition a stored step names
+cannot be renamed or deleted; a name that is gone all the same when the
+pipeline is prepared fails the step. The step reads
 the definition when its pipeline is prepared, not on every request.
 
 The step names the definition and, as a rule, no version: the version

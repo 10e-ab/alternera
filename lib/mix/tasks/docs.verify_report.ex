@@ -11,7 +11,10 @@ defmodule Mix.Tasks.Docs.VerifyReport do
 
   Compares every written page's `verified` marker with the application
   version (`version:` in `mix.exs`), or with `--against VERSION`. Generated
-  pages are always current and are not listed. Exits 1 when any page is
+  pages are always current and are not listed. Nor are the pages of
+  packages outside this project (plugins and resource packages from Hex or
+  another checkout): each is re-read in its own repository, with its
+  package's release; the report names them. Exits 1 when any page is
   stale. Deliberately not part of `mix precommit` or CI: bumping the
   version would fail every build until each page has been re-read.
   """
@@ -41,13 +44,21 @@ defmodule Mix.Tasks.Docs.VerifyReport do
       :error -> Mix.raise("#{inspect(version)} is not a version (expected e.g. 0.1.0)")
     end
 
-    written = Enum.reject(UserDocs.all(), & &1.generated)
+    written = Enum.reject(UserDocs.all(), &(&1.generated or &1.external))
+    external = Enum.filter(UserDocs.all(), & &1.external)
     stale = UserDocs.stale_pages(version)
 
     Mix.shell().info(
       "#{length(written)} written pages, checked against release #{version} " <>
-        "(#{length(UserDocs.all()) - length(written)} generated pages are always current)"
+        "(#{length(UserDocs.all()) - length(written) - length(external)} generated pages are always current)"
     )
+
+    if external != [] do
+      Mix.shell().info(
+        "#{length(external)} pages from packages outside this project, " <>
+          "re-read with their own releases: " <> Enum.map_join(external, ", ", & &1.slug)
+      )
+    end
 
     case stale do
       [] ->

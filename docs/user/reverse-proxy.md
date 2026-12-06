@@ -3,7 +3,7 @@ title: Reverse proxy
 section: Tenant administration
 order: 35
 summary: Record inbound traffic by publishing a hostname that the proxy serves in front of an upstream, or answers itself with pipelines.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 The forward proxy records what your clients send out. The reverse
@@ -64,7 +64,9 @@ a reload. Below it, **Reverse Sites** lists the sites with **Name**,
 (pipelines answer)**), **Certificate**
 (**None**, the certificate's name, or **Unknown certificate**) and
 **Enabled**, oldest first, ten per page, with actions to **Disable** or
-**Enable**, **Edit** and **Delete**, which asks for confirmation. Writes
+**Enable**, **Edit**, **Refused callers** (the callers a
+[usage plan](usage-plans.md) refused most there in the last hour) and
+**Delete**, which asks for confirmation. Writes
 need the `tenant_admin` role on the tenant you are switched to.
 
 ### The site editor
@@ -707,9 +709,10 @@ a wildcard that would cover another site's literal, is refused with
 holds it. Editing a site replaces its whole hostname set.
 
 Matching prefers an exact hostname over a wildcard, and among wildcards
-the longest suffix. A wildcard covers exactly one label and never the
-apex, so `*.acme.example.com` catches `api.acme.example.com` but
-neither `acme.example.com` nor `a.b.acme.example.com`. On the TLS
+the longest suffix. A wildcard covers every host below it, at any depth,
+and never the apex, so `*.acme.example.com` catches
+`api.acme.example.com` and `a.b.acme.example.com` but not
+`acme.example.com`. On the TLS
 listener the name comes from the SNI and the `Host` header must agree
 with it; on the plain listener only the `Host` header routes.
 

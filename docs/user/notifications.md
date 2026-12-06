@@ -3,7 +3,7 @@ title: Notifications
 section: Tenant administration
 order: 34
 summary: What raises a tenant notification, where it shows, and what acknowledging one does.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 A notification is the proxy telling the people who use the tenant that
@@ -22,8 +22,8 @@ Every notification carries a **severity** — `info`, `warning` or
 | Category             | Raised by                                                    |
 |----------------------|--------------------------------------------------------------|
 | `certificate_expiry` | The certificate expiry check: **Certificate Expiring** at 30 days (warning), 7 days (error), **Certificate Expired** afterwards |
-| `security`           | The **No active CA — HTTPS is 100% passthrough** warning, **API key expiring** / **API key expired** for a key of this tenant, on the same 30 and 7 day thresholds (not for the assistant's own short-lived conversation keys, which renew themselves), and **A masked body pattern cannot be kept out of search**, raised by the first search after a masked body pattern is found that search cannot apply the way the screen does (see [Masking](tenant-settings.md#masking)) and resolved when the list is saved |
-| `system`             | Installation-level findings from the health check and the port monitor; they have no tenant and are visible to super admins only |
+| `security`           | The **No active CA — HTTPS is 100% passthrough** warning, **API key expiring** / **API key expired** for a key of this tenant, on the same 30 and 7 day thresholds (not for the assistant's own short-lived conversation keys, which renew themselves), **A masked body pattern cannot be kept out of search**, raised by the first search after a masked body pattern is found that search cannot apply the way the screen does (see [Masking](tenant-settings.md#masking)) and resolved when the list is saved, and, for a tenant that turns off roots Mozilla removed for itself, **A root Mozilla removed is still trusted** (error) or **A root Mozilla removed was turned off** (warning) |
+| `system`             | For the tenant: **Trigger failing** after a trigger's runs fail several times in a row, **Pipeline body over its limit** for a pipeline whose **Over the limit** is Warn, **Environment not compiled**, the git notices of an environment's releases (**Release not written to git**, **Release not written back to git**, **Release on git held**, **Release on git replaced edits**, **Release on git made elsewhere**), and **Traffic went unrecorded while the database was away** when the tenant's database outage policy shed recordings. Installation-level findings from the health check and the port monitor share the category; those have no tenant and are visible to super admins only |
 | `license`            | The installation's licence key expiring, expired or rejected; it has no tenant either, but every super admin sees it, since the licence card is theirs to fix |
 
 The certificate check covers the active tenant CA, every upstream CA,
@@ -57,8 +57,8 @@ unacknowledged row is never swept.
 The **banner** sits under the header on every page. It shows the
 tenant's *pending* notifications — unacknowledged and not recovered —
 worst first, three at a time with a line counting the rest, each with
-its title, message and link, and an **Acknowledge** button, which
-acknowledges the row for everyone. Everyone who uses the tenant sees
+its title, message and link, and an × (**Acknowledge notification**),
+which acknowledges the row for everyone. Everyone who uses the tenant sees
 its banner. With the `super_admin_bypass` gate a super admin also sees
 the [installation-level rows](app:/admin?admin_tab=notifications);
 without it only the `license` ones. It updates live: an acknowledgement in

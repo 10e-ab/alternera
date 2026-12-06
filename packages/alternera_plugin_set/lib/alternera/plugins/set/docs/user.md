@@ -3,7 +3,7 @@ title: Set
 section: Pipeline plugins
 order: 10
 summary: Pipeline plugin that sets headers, query parameters, a body, variables or the response status.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 A **Set** step sets values. Each row writes one place: a header, a query

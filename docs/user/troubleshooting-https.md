@@ -3,7 +3,7 @@ title: Troubleshooting HTTPS
 section: Basics
 order: 6
 summary: Why an HTTPS host is not recorded, or fails, and where to fix each cause.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 An `https://` request through the proxy can go wrong in three ways: it
@@ -21,12 +21,12 @@ filter and the **HTTPS Fallback** card above the list say why:
 
 | What the tab shows | Cause | Fix |
 |--------------------|-------|-----|
-| Type **HTTPS**, listed with the Reason filter on **Normal**, tenant in **Record All** mode | The host or its domain is in the passthrough hosts | **Record Host** in the row's **Actions** menu; when the host is passed through by a `*.domain` entry it asks first, since removing that entry records the domain's other hosts too ([recording a passthrough host again](monitor-tabs.md#recording-a-passthrough-host-again)) |
-| Type **HTTPS**, Reason filter **Normal**, tenant in **Record Selected** mode | The host is not on the recorded list | **Record Host** / **Record Domain** in the same menu |
+| Type **HTTPS**, listed with the Reason filter on **Normal**, tenant in **Record all** mode | The host or its domain is in the passthrough hosts | **Record Host** in the row's **Actions** menu; when the host is passed through by a `*.domain` entry it asks first, since removing that entry records the domain's other hosts too ([recording a passthrough host again](monitor-tabs.md#recording-a-passthrough-host-again)) |
+| Type **HTTPS**, Reason filter **Normal**, tenant in **Record selected** mode | The host is not on the recorded list | **Record Host** / **Record Domain** in the same menu |
 | Type **Fallback**; the HTTPS Fallback card's **Failure Reasons** lists **No active ca** | The tenant has no active CA, so nothing can be intercepted; the tenant page shows "No active CA — HTTPS is 100% passthrough" | Activate a CA on the tenant's [**Domain**](app:/tenants/{tenant}?tenants_tab=certificates) certificates page ([tenant CA](certificates.md#tenant-ca)) |
 | Type **Fallback**; **Failure Reasons** lists **Certificate generation failed** | The proxy could not mint a leaf certificate for the host | Look in the server log for the host; pre-generate it under [domain certificates](certificates.md#pre-generating-domain-certificates) to see the error |
 | A probe, a token fetch for an auth profile or a replay through the proxy fails with `502` and "the tunnel to host:port cannot be intercepted" | The proxy's own requests are never tunnelled unread: with no active CA, or when the leaf cannot be minted, they are refused instead of falling back | Activate a CA as above; for a minting failure, look in the server log for the host |
-| Listed with the Reason filter on **Rate Limited** | A recording rate limit was at its ceiling; traffic was forwarded but not recorded | Raise the limit on the gated [Rate Limiting](tenant-settings.md#rate-limits) card, or wait for the window to reset |
+| Listed with the Reason filter on **Rate Limited** | A recording rate limit was at its ceiling; traffic was forwarded but not recorded | Raise the limit on the gated [**Rate limits**](tenant-settings.md#rate-limits) tab, or wait for the window to reset |
 
 The menu entries change tenant settings and need the tenant admin role.
 A host missing from the Passthrough tab too never reached this tenant:

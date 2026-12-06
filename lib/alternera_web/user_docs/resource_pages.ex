@@ -61,7 +61,11 @@ defmodule AlterneraWeb.UserDocs.ResourcePages do
 
         written ->
           written = String.replace(written, "\r\n", "\n")
-          Builder.build_plugin_page(slug, gated(written, slug) <> "\n" <> reference)
+
+          %{
+            Builder.build_plugin_page(slug, gated(written, slug) <> "\n" <> reference)
+            | external: Page.external_module?(domain)
+          }
       end
 
     if page.section != @section do

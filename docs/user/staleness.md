@@ -3,7 +3,7 @@ title: Test staleness
 section: Testing
 order: 22
 summary: How the proxy notices that a mock no longer matches what the upstream returns, and what to do about it.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 A mock freezes an upstream response. The upstream moves on. Staleness
@@ -24,7 +24,7 @@ be set to compare in full, as a mock is; see
 ## In practice
 
 1. On the [**Mocks & Spies**](app:/tests?tests_tab=mocks_spies) tab
-   press **Check Staleness** on a mock, or on a group to check every
+   press **Check staleness** on a mock, or on a group to check every
    mock under it. With the gated [automatic scan](#automatic-scanning)
    this happens on its own, every four hours per mock by default.
 2. A mock whose recorded response no longer matches live traffic gets an
@@ -44,7 +44,7 @@ The **Staleness checks** card on the tenant's
 [**Auto-mock and staleness**](app:/tenants/{tenant}?tenants_tab=automock)
 page has two checkboxes, both on by default: **Check mocks** and **Check
 pipeline tests**. With one off, that kind of test is not checked at all:
-the scheduled scan passes it over, its **Check Staleness** buttons are
+the scheduled scan passes it over, its **Check staleness** buttons are
 hidden, and asking anyway (an open page, the API or an assistant tool)
 is refused with a note that the checks are off. Updates already found
 stay in the list to review, apply or dismiss. Switching a kind off needs
@@ -52,7 +52,7 @@ no licence.
 
 ### Checking a mock now
 
-**Check Staleness** on a mock's row (the **Actions** menu, or a hover
+**Check staleness** on a mock's row (the **Actions** menu, or a hover
 icon in the tree) runs the check at once in the page's own process —
 nothing is queued. The toast says **Checking for updates...**, then
 **Found N update(s) for this test** or **No updates found**; when
@@ -73,7 +73,7 @@ finds nothing.
 The scan and the tuning of the five `staleness_*` settings are both
 gated by `advanced_staleness`. Without it the tick logs that scanning is
 not licensed and does nothing; checks still run whenever you press
-**Check Staleness**, with the default tuning — values stored while the
+**Check staleness**, with the default tuning — values stored while the
 tenant was licensed are not read.
 
 The five settings are on the **Staleness detection** card of the

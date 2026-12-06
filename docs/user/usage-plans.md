@@ -3,7 +3,7 @@ title: Usage plans
 section: Tenant administration
 order: 36
 summary: Give each caller a rate and a daily or monthly quota, and answer 429 to one over it.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 A **usage plan** says how often one caller may call a site: a **rate**, a

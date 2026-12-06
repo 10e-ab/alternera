@@ -3,7 +3,7 @@ title: Members and proxy users
 section: Tenant administration
 order: 31
 summary: Who may use the web application for a tenant, and how clients on the proxy port prove which proxy user they are.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 A tenant has two kinds of identity. **Members** are user accounts that
