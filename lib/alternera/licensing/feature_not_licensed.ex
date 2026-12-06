@@ -1,11 +1,11 @@
-defmodule Alternera.SSL.Errors.FeatureNotLicensed do
+defmodule Alternera.Licensing.FeatureNotLicensed do
   @moduledoc """
-  Returned via a policy `error_message` override (see the licensing-gate
-  `policy` block on `Alternera.SSL.ServerCertificate`) when a mutating
-  action is denied because a licensing feature is not enabled for this
-  installation. Replaces the generic `Ash.Error.Forbidden.Policy` so the
-  JSON:API layer renders 403 `feature_not_licensed` instead of the generic
-  `forbidden` code.
+  The refusal of an action a licensing feature gates, when the feature is
+  not enabled for this installation: the JSON:API layer renders it as 403
+  `feature_not_licensed` instead of the generic `forbidden` code. Returned
+  by a policy `error_message` override (the licensing-gate `policy` block
+  on `Alternera.SSL.ProxyClientCertificate`) and by an action that checks
+  the licence itself (`Pipelines.ReleaseApi` for a named environment).
   """
   use Splode.Error,
     fields: [:feature],

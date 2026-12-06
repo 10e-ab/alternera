@@ -2398,10 +2398,14 @@ defmodule Alternera.ExportImport.Importer do
     do: parsed |> Map.put(:carried_files, carried) |> Map.update!(:errors, &(&1 ++ errors))
 
   defp unrecognised_error(nil),
-    do: "Unrecognised file: expected a test, pipeline or tenant_settings export"
+    do:
+      "Unrecognised file: expected a test, pipeline, pipeline_release, resource_records " <>
+        "or tenant_settings export"
 
   defp unrecognised_error(type),
-    do: "Unknown resource_type #{inspect(type)}: expected test, pipeline or tenant_settings"
+    do:
+      "Unknown resource_type #{inspect(type)}: expected test, pipeline, pipeline_release, " <>
+        "resource_records or tenant_settings"
 
   defp refuse_unrecognised(%{errors: []}), do: :ok
   defp refuse_unrecognised(%{errors: errors}), do: {:error, errors}

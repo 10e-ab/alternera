@@ -23,7 +23,7 @@ What travels:
 | Recipes          | Title, slug, description, category, labels, pipeline text, tests text, and whether it was stale with the reason; **Export all**, or the recipes ticked on the Export page | Id, the pipeline it was saved from, version history |
 | Schemas          | Name, description, labels, format and text (YAML, as written) of each stored JSON Schema a Validate JSON step, a pipeline parameter, a test's `json_schema` assertion or another schema refers to as `registry:<name>` | Id, revision, version history |
 | API definitions  | Name, description, labels, namespace, base path and OpenAPI document (its YAML text, as written) of each [API definition](api-definitions.md), and its hosts or its reverse site by name; its [releases](api-definitions.md#releases), each with its document, schemas and the library versions it took | Id, revision, the schema revisions it recorded, version history |
-| Environments, variables, reverse sites, proxy users | Each by name, naming what it refers to by name (see [What the files hold](#what-the-files-hold)); **Export all** only | Ids, a secret variable's value, a proxy user's credentials |
+| Environments, variables, reverse sites, proxy users | Each by name, naming what it refers to by name (see [What the files hold](#what-the-files-hold)); **Export all** only, and the proxy users only for a tenant admin or test admin, the roles that may read them | Ids, a secret variable's value, a proxy user's credentials |
 | [Resource](resources.md) records | Every record of each resource the build hosts, by its id: its fields as the records show them; **Export all** only, and only with the resources licence | The records' history |
 | Tenant settings  | The groups recording, protocol, ssl, rate limits, pool, masking, redaction, retention, storage, monitor, store, triggers, async, connection quota, testing, tree views and reverse proxy, plus the assistant's [context](assistant.md#context-and-notes): your own texts (`assistant`), the parts turned off (`assistant_switches`), your migration guides (`assistant_guides`) and your notes per plugin (`assistant_plugin_notes`) | The tenant's name and disabled flag           |
 
@@ -798,7 +798,8 @@ not licensed. Cached lookups of each imported resource are dropped, so
 pipelines read the new values at once. `include_resources`, `true` or
 `false` and `true` when omitted, leaves them all out, as unticking
 **Resources** on the import page does; MCP's `import_apply` takes it
-too, and MCP's `export_all` writes the records as **Export all** does.
+too, and MCP's `export_all` writes everything **Export all** does, the
+records and the environments, variables, sites and proxy users included.
 A resource file that is not valid JSON is an error in the preview naming
 the file, and nothing is imported until it is fixed or removed.
 

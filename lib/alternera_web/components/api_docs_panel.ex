@@ -21,9 +21,9 @@ defmodule AlterneraWeb.Components.ApiDocsPanel do
     * **Try it out**, for the roles that may replay (`TestWriteAccess`):
       the hook pushes `api_docs_try` and the request is sent here
       (`Components.ApiDocsTry`, `Proxy.ReplayExecutor`), answered with an
-      `api_docs_try_result` event. Under release control it goes as a
-      release preview unless **Send as release preview** is turned off,
-      and the line above the docs says what it runs.
+      `api_docs_try_result` event. It runs in the environment picked
+      above the docs (`ApiDocsTry.environments/2`, Live for none), which
+      starts on the first that follows saves.
     * **operation**: `"METHOD /path"`, the operation the docs open at and
       scroll to; a change of it moves there without drawing the docs again.
 

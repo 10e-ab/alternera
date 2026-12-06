@@ -25,12 +25,12 @@ defmodule Alternera.SSL.ProxyClientCertificate do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshJsonApi.Resource]
 
+  alias Alternera.Licensing.FeatureNotLicensed
   alias Alternera.SSL.Changes.GenerateProxyClientCertificate
   alias Alternera.SSL.Changes.RefreshProxyClientCertStore
   alias Alternera.SSL.Changes.TombstoneProxyClientCertificate
   alias Alternera.SSL.Changes.ValidateProxyClientCertificate
   alias Alternera.SSL.Changes.ValidateProxyClientCertificateBinding
-  alias Alternera.SSL.Errors.FeatureNotLicensed
 
   postgres do
     table "proxy_client_certificates"

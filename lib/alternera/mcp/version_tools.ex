@@ -13,6 +13,7 @@ defmodule Alternera.Mcp.VersionTools do
     Importer,
     ResourceRecords,
     StepFiles,
+    TenantResources,
     VersionCompare
   }
 
@@ -296,7 +297,7 @@ defmodule Alternera.Mcp.VersionTools do
     end
 
     action :export_all, :map do
-      description "Export all tests, pipelines, recipes, registry schemas, API definitions, settings and resource records as a base64-encoded ZIP archive."
+      description "Export all tests, pipelines, recipes, registry schemas, API definitions, settings, environments, variables (secrets without their values), reverse sites, proxy users (without their credentials; only for a tenant_admin or test_admin key) and resource records as a base64-encoded ZIP archive, as the HTTP API's export does."
 
       run fn _input, context ->
         tenant_id = context.tenant
@@ -313,6 +314,10 @@ defmodule Alternera.Mcp.VersionTools do
                  authorize?: false,
                  tenant: tenant_id
                ),
+             {:ok, resources} <-
+               TenantResources.export(tenant_id,
+                 proxy_users: reads_proxy_users?(Map.get(context, :actor), tenant_id)
+               ),
              {:ok, records} <- ResourceRecords.export(tenant_id) do
           scope = MaskingAccess.scope(Map.get(context, :actor), tenant_id)
 
@@ -321,6 +326,7 @@ defmodule Alternera.Mcp.VersionTools do
                  recipes: recipes,
                  schemas: schemas,
                  api_definitions: definitions,
+                 tenant_resources: resources,
                  resource_records: records
                ) do
             {:ok, zip_binary} ->
@@ -332,6 +338,8 @@ defmodule Alternera.Mcp.VersionTools do
                  recipes: length(recipes),
                  schemas: length(schemas),
                  api_definitions: length(definitions),
+                 tenant_resources:
+                   Map.new(resources, fn {group, docs} -> {group, length(docs)} end),
                  resource_records: records |> Enum.map(&length(&1["records"])) |> Enum.sum()
                }}
 
@@ -522,6 +530,15 @@ defmodule Alternera.Mcp.VersionTools do
   end
 
   # Helpers
+
+  # Proxy users go into an export only for an actor their own read policy
+  # admits (`Accounts.ProxyUser`: tenant_admin or test_admin), since
+  # `TenantResources.export/2` reads without policies. The system actor
+  # passes as it does every policy here.
+  defp reads_proxy_users?(%{system: true}, _tenant_id), do: true
+
+  defp reads_proxy_users?(actor, tenant_id),
+    do: EffectiveRole.one_of?(actor, tenant_id, [:tenant_admin, :test_admin])
 
   defp mask_test(test, :unmasked), do: test
   defp mask_test(test, scope), do: TestMasking.mask(test, scope)

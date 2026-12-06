@@ -15,6 +15,7 @@ defmodule Alternera.Pipelines.EnvironmentReleasesTest do
   import Alternera.TestHelpers
 
   alias Alternera.Licensing
+  alias Alternera.Licensing.FeatureNotLicensed
   alias Alternera.Pipelines.Engine
   alias Alternera.Pipelines.EnvironmentReleases
   alias Alternera.Pipelines.EnvironmentSettings
@@ -249,6 +250,29 @@ defmodule Alternera.Pipelines.EnvironmentReleasesTest do
 
     licence(false)
     assert served(ctx, ctx.qa) == %{ctx.pipeline.id => updated.revision}
+  end
+
+  test "without the licence no release is made live in or rolled back in an environment",
+       ctx do
+    release = ready!(ctx)
+    {:ok, _} = EnvironmentReleases.activate(ctx.tenant.id, release.id, ctx.qa.id, ctx.user)
+
+    licence(false)
+
+    assert {:error, :not_licensed} =
+             EnvironmentReleases.activate(ctx.tenant.id, release.id, ctx.qa.id, ctx.user)
+
+    assert {:error, :not_licensed} =
+             EnvironmentReleases.roll_back(ctx.tenant.id, release.id, ctx.qa.id, ctx.user)
+
+    context = %{tenant: ctx.tenant.id, actor: ctx.user}
+
+    # The API answers as every licence gate does: 403 `feature_not_licensed`.
+    assert {:error, %FeatureNotLicensed{feature: :environments}} =
+             ReleaseApi.activate(%{id: release.id, environment_id: ctx.qa.id}, context)
+
+    assert {:error, %FeatureNotLicensed{feature: :environments}} =
+             ReleaseApi.roll_back(%{id: release.id, environment_id: ctx.qa.id}, context)
   end
 
   test "without the licence a request in Saved still gets what is saved", ctx do
