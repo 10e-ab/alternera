@@ -257,7 +257,9 @@ Resources of a gated feature answer `403` without it: writes to
 environments (`environments`; a variable of an environment is refused as
 invalid instead), setting a proxy user's or reverse site's
 `environment_id` to any environment but the built-in Saved one
-(`environments`; clearing it is always allowed), setting a proxy user's
+(`environments`; clearing it is always allowed), making a release live
+in, or rolling it back in, a named environment (`environments`, as
+`feature_not_licensed`), setting a proxy user's
 pinned mock or spy version (`compiled_proxy_users`; clearing one is
 always allowed) and version reads (`version_history`). A `DELETE` of an
 environment is never gated, only held to its usual role, because the

@@ -2,12 +2,15 @@ defmodule AlterneraWeb.ImportResourcesApiTest do
   @moduledoc """
   Resource-package records (spec 069, format 18) through the import API and
   MCP: `include_resources` leaves them out of an apply, and MCP's
-  `export_all` writes them as the Export All download does.
+  `export_all` writes them as the Export All download does, with the
+  tenant's variables and other tenant resources; neither export gives a
+  member below test admin the proxy users.
   """
   # async: false — the lookup cache an import clears is the node's.
   use AlterneraWeb.ConnCase, async: false
 
   import Alternera.TestHelpers
+  import Alternera.TenantVarFixtures, only: [create_variable: 3]
 
   alias Alternera.ExportImport.{Archive, ResourceRecords}
   alias Alternera.Mcp.VersionTools
@@ -99,5 +102,49 @@ defmodule AlterneraWeb.ImportResourcesApiTest do
     {:ok, files} = :zip.unzip(Base.decode64!(data), [:memory])
     names = Enum.map(files, fn {name, _} -> to_string(name) end)
     assert "resources/finance.currency.json" in names
+  end
+
+  test "MCP export_all writes the tenant's variables, as the API export does", ctx do
+    create_variable(ctx.source.id, "REGION", "north")
+    actor = member_with_key(ctx.source, :tenant_admin)
+
+    assert {:ok, %{data: data, tenant_resources: %{tenant_variables: 1}}} =
+             mcp(:export_all, %{}, ctx.source, actor)
+
+    {:ok, files} = :zip.unzip(Base.decode64!(data), [:memory])
+    names = Enum.map(files, fn {name, _} -> to_string(name) end)
+    assert Enum.any?(names, &String.starts_with?(&1, "variables/"))
+  end
+
+  # Proxy users are readable by a tenant or test admin only
+  # (`Accounts.ProxyUser`), so neither export hands them to a log viewer.
+  test "both exports leave the proxy users out for a log viewer", ctx do
+    create_proxy_user(ctx.source, %{display_name: "billing"})
+
+    for {role, expected} <- [tenant_admin: 1, test_admin: 1, log_viewer: 0] do
+      actor = member_with_key(ctx.source, role)
+
+      assert {:ok, %{data: data, tenant_resources: %{proxy_users: ^expected}}} =
+               mcp(:export_all, %{}, ctx.source, actor),
+             "MCP export_all as #{role}"
+
+      assert proxy_user_entries(Base.decode64!(data)) == expected
+
+      user = create_user(%{})
+      create_membership(user, ctx.source, to_string(role))
+      key = create_api_key(user, ctx.source, %{role: role})
+
+      conn =
+        build_conn()
+        |> put_req_header("authorization", "Bearer #{key.__metadata__[:plaintext_api_key]}")
+        |> get("/api/tenants/#{ctx.source.id}/export")
+
+      assert proxy_user_entries(response(conn, 200)) == expected, "HTTP export as #{role}"
+    end
+  end
+
+  defp proxy_user_entries(zip) do
+    {:ok, files} = :zip.unzip(zip, [:memory])
+    Enum.count(files, fn {name, _} -> String.starts_with?(to_string(name), "proxy_users/") end)
   end
 end

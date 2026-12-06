@@ -1419,6 +1419,14 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
         |> refresh_check(id)
         |> notify_error("The release #{VariableManifest.missing_text(missing)}")
 
+      # The licence lapsed since the tab drew the button (logged by
+      # `EnvironmentReleases`).
+      {:error, :not_licensed} ->
+        notify_error(
+          socket,
+          "The release could not be made live in #{name}: #{reason_text(:not_licensed)}"
+        )
+
       {:error, %Ash.Error.Invalid{} = error} ->
         Logger.warning(
           "Release #{id} not made live in environment #{environment_id}: #{inspect(error)}"
@@ -1584,6 +1592,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
   defp reason_text(:release_control_off), do: "Live needs release control on"
   defp reason_text(:never_active_here), do: "it was never live there"
   defp reason_text(:not_releases), do: "the environment follows saves"
+  defp reason_text(:not_licensed), do: "named environments need the environments licence"
   defp reason_text({:missing_variables, missing}), do: VariableManifest.missing_text(missing)
   defp reason_text({:trigger_kinds, clashes}), do: Transfer.clash_text(clashes)
 

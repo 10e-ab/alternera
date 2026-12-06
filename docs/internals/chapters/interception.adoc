@@ -7517,7 +7517,10 @@ through `identity.schemas`, which read `pinned_definitions` and
 `pinned_examples` and the activation's `api_versions`;
 `Versions.cutoff/2` answers its `api_releases_as_of`.
 
-`EnvironmentReleases.activate/4` refuses an environment that follows
+`EnvironmentReleases.activate/4` and `roll_back/4` refuse every
+environment without the `environments` licence (`:not_licensed`; the
+rows are written with SQL, so `PipelineReleaseActivation`'s policy does
+not see them). `activate/4` refuses an environment that follows
 saves (`:not_releases`) and a release whose variables are missing
 (`Releases.variable_check/1`), the latter only for an environment whose
 `location` is `local`: a remote one's variables are on its own

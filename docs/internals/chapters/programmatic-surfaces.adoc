@@ -818,9 +818,10 @@ descriptive string errors verbatim, since `ash_ai` would otherwise mask
 every one of them behind a generic message.
 
 MCP arguments and results are JSON, so the `VersionTools` archive tools
-carry binary as base64: `export_all` returns the ZIP of the tenant's
-tests, pipelines and settings as a base64 string beside the test and
-pipeline counts, and `import_validate` and `import_apply` take their `data`
+carry binary as base64: `export_all` returns the ZIP Export All writes
+(tests, pipelines, recipes, schemas, API definitions, settings, tenant
+resources and resource records) as a base64 string beside a count of
+each, and `import_validate` and `import_apply` take their `data`
 argument, YAML or ZIP, as base64 and answer a tool error when it does not
 decode. `export_test`, `export_pipeline` and `export_settings` return YAML as
 text.
@@ -1155,11 +1156,16 @@ session must stick to one node.
   and a refused file leaves the pipeline that pins it refused by its
   save. It reports `files` (stored, unchanged, failed). Format version 17
   adds the tenant's environments, variables, reverse sites and proxy
-  users (`ExportImport.TenantResources`), which Export All passes to
+  users (`ExportImport.TenantResources`), which Export All (the
+  `ExportController` route and the MCP `export_all`) passes to
   `Archive.create_archive/4` as `tenant_resources:` (a map of group to
-  documents), one `environments/`, `variables/`, `reverse_sites/` or
-  `proxy_users/` entry each, counted in `resource_counts` only when there
-  are any. Every reference is by name: a variable's environment, a
+  documents). `TenantResources.export/2` reads without policies, so each
+  caller passes `proxy_users: false` unless its actor is a tenant admin
+  or test admin (`EffectiveRole.one_of?/3`), the roles `ProxyUser`'s
+  read policy admits; the group is then empty. The archive writes one
+  `environments/`, `variables/`, `reverse_sites/` or `proxy_users/`
+  entry per document, counted in `resource_counts` only when there are
+  any. Every reference is by name: a variable's environment, a
   site's server certificate, usage plans and trusted issuers, a proxy
   user's usage plan and reverse sites. A secret variable's value is never
   written and a proxy user's credentials are never carried. The group of

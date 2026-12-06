@@ -172,6 +172,34 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
       assert {:ok, %{activated_at: nil}} = Releases.get(ctx.tenant.id, ready.id, ctx.user)
     end
 
+    test "says so when the licence lapsed since the tab drew the buttons", ctx do
+      licence(true)
+      {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+      first = newest(ctx)
+      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, name: "Later")
+      {:ok, _} = EnvironmentReleases.activate(ctx.tenant.id, first.id, ctx.qa.id, ctx.user)
+      {:ok, _} = EnvironmentReleases.activate(ctx.tenant.id, ready.id, ctx.qa.id, ctx.user)
+      {:ok, later} = Releases.create(ctx.tenant.id, ctx.user, name: "Latest")
+      view = open(ctx.conn)
+
+      licence(false)
+
+      # The component's own flash never reaches the page; the toast does.
+      view |> element("#release-make-live-#{later.id}-#{ctx.qa.id}") |> render_click()
+      assert_push_event(view, "notification", %{type: "error", message: made_live})
+
+      assert made_live ==
+               "The release could not be made live in QA: named environments need the " <>
+                 "environments licence"
+
+      view |> element("#release-roll-back-#{first.id}-#{ctx.qa.id}") |> render_click()
+      assert_push_event(view, "notification", %{type: "error", message: rolled_back})
+      assert rolled_back =~ "QA could not go back to the release: named environments need"
+
+      assert {:ok, active} = EnvironmentReleases.active(ctx.tenant.id, ctx.qa.id)
+      assert active.activation.release_id == ready.id
+    end
+
     test "is not offered without the licence", ctx do
       licence(false)
       {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, name: "Later")

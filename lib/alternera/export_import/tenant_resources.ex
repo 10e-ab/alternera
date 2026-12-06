@@ -143,15 +143,19 @@ defmodule Alternera.ExportImport.TenantResources do
 
   @doc """
   `{:ok, %{group => [document]}}` of `tenant_id`'s records, each group
-  sorted by key, or `{:error, message}` (logged).
+  sorted by key, or `{:error, message}` (logged). The records are read
+  without policies, so the caller says what its actor may have:
+  `proxy_users: false` leaves the proxy users out (an empty group), as
+  their own read policy does for a member below test admin; every member
+  may read the rest.
   """
-  @spec export(String.t()) :: {:ok, %{atom() => [map()]}} | {:error, String.t()}
-  def export(tenant_id) do
+  @spec export(String.t(), keyword()) :: {:ok, %{atom() => [map()]}} | {:error, String.t()}
+  def export(tenant_id, opts \\ []) do
     with {:ok, refs} <- references(tenant_id),
          {:ok, envs} <- read(Environment, tenant_id),
          {:ok, vars} <- read(Variable, tenant_id),
          {:ok, sites} <- read(ReverseSite, tenant_id, load: [:hostnames]),
-         {:ok, users} <- read(ProxyUser, tenant_id) do
+         {:ok, users} <- read_proxy_users(tenant_id, Keyword.get(opts, :proxy_users, true)) do
       env_names = Map.new(envs, &{&1.id, &1.name})
 
       {:ok,
@@ -167,6 +171,9 @@ defmodule Alternera.ExportImport.TenantResources do
        }}
     end
   end
+
+  defp read_proxy_users(tenant_id, true), do: read(ProxyUser, tenant_id)
+  defp read_proxy_users(_tenant_id, false), do: {:ok, []}
 
   defp sort(docs, group), do: Enum.sort_by(docs, &key(group, &1))
 

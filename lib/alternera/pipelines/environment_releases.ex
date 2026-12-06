@@ -842,7 +842,8 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   @doc """
   Makes release `release_id` live in environment `environment_id`: its
   selection over what the environment serves now. Refused with `{:error,
-  :not_releases}` for an environment that follows saves, and with
+  :not_releases}` for an environment that follows saves, with
+  `{:error, :not_licensed}` without the `environments` licence, and with
   `{:error, {:missing_variables, items}}` while a variable its pipelines
   reference is missing (`Releases.variable_check/1`), unless the
   environment is remote: its variables are on its own installation, which
@@ -870,7 +871,7 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   activation of it, with that activation's API versions and cutoff, so
   API definition releases made since do not count. A pipeline deleted
   since is left out. `{:error, :never_active_here}` for a release that
-  never was.
+  never was, `{:error, :not_licensed}` without the `environments` licence.
   """
   @spec roll_back(String.t(), String.t(), String.t(), term()) ::
           {:ok, PipelineReleaseActivation.t()} | {:error, term()}
@@ -918,7 +919,23 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
     end
   end
 
+  # Named environments are licensed: without the licence no release is
+  # made live in one (a request would not be served from it either,
+  # `Proxy.RequestEnvironment`).
   defp takes_releases(tenant_id, environment_id) do
+    if Licensing.feature_enabled?(:environments) do
+      environment_source(tenant_id, environment_id)
+    else
+      Logger.warning(
+        "No release made live in environment #{environment_id} of tenant #{tenant_id}: " <>
+          "the environments licence is off"
+      )
+
+      {:error, :not_licensed}
+    end
+  end
+
+  defp environment_source(tenant_id, environment_id) do
     case SQL.query(
            Repo,
            "SELECT source, location FROM environments WHERE id = $1 AND tenant_id = $2",

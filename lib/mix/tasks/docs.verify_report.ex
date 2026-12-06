@@ -15,8 +15,10 @@ defmodule Mix.Tasks.Docs.VerifyReport do
   packages outside this project (plugins and resource packages from Hex or
   another checkout): each is re-read in its own repository, with its
   package's release; the report names them. Exits 1 when any page is
-  stale. Deliberately not part of `mix precommit` or CI: bumping the
-  version would fail every build until each page has been re-read.
+  stale. The task itself is not part of `mix precommit` or CI, but the
+  user guide's tests are (`UserDocsTest` asserts no page is stale for
+  this build), so bumping the version fails the build until every page
+  has been re-read.
   """
 
   use Boundary, classify_to: AlterneraWeb

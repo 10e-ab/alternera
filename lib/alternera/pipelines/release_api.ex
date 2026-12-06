@@ -26,6 +26,7 @@ defmodule Alternera.Pipelines.ReleaseApi do
   require Logger
 
   alias Alternera.Accounts.Tenant
+  alias Alternera.Licensing.FeatureNotLicensed
   alias Alternera.MaskingAccess
   alias Alternera.Pipelines.ApiDefinitions.ApiVersions
   alias Alternera.Pipelines.EnvironmentReleases
@@ -259,6 +260,9 @@ defmodule Alternera.Pipelines.ReleaseApi do
         field: :environment_id,
         message: "the environment follows saves; it takes no release"
       )
+
+  # As every licence gate answers: 403 `feature_not_licensed`.
+  defp refusal(:not_licensed), do: FeatureNotLicensed.exception(feature: :environments)
 
   defp refusal(:environment_not_found),
     do:
