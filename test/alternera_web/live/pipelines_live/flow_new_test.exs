@@ -22,6 +22,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowNewTest do
   import Alternera.TestHelpers
   import Alternera.ListFixtures, only: [create_http_exchange: 2]
 
+  alias Alternera.Editing.Sessions
   alias Alternera.MaskingFixtures
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Releases
@@ -820,13 +821,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowNewTest do
       {:ok, view, _html} = live(conn, path)
       flow = :sys.get_state(view.pid).socket.assigns.flow
 
-      key = Alternera.Editing.Sessions.new_key(tenant.id, :pipeline)
-      {:ok, pid} = Alternera.Editing.Sessions.open(key, FlowState.draft_open_opts(flow))
+      key = Sessions.new_key(tenant.id, :pipeline)
+      {:ok, pid} = Sessions.open(key, FlowState.draft_open_opts(flow))
       assert :sys.get_state(pid).dirty
 
       # What the reopen used to be given: nothing to measure against.
-      blank_key = Alternera.Editing.Sessions.new_key(tenant.id, :pipeline)
-      {:ok, blank} = Alternera.Editing.Sessions.open(blank_key, seed: %{})
+      blank_key = Sessions.new_key(tenant.id, :pipeline)
+      {:ok, blank} = Sessions.open(blank_key, seed: %{})
       refute :sys.get_state(blank).dirty
     end
 
