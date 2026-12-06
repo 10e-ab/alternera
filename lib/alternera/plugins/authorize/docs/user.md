@@ -3,7 +3,7 @@ title: Authorize
 section: Pipeline plugins
 order: 13
 summary: Pipeline plugin that sends the request with the token of an auth profile.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 An **Authorize** step sends the request with the token of the tenant's

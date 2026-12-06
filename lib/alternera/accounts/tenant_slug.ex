@@ -33,8 +33,8 @@ defmodule Alternera.Accounts.TenantSlug do
 
       iex> Alternera.Accounts.TenantSlug.derive("ACME")
       "acme"
-      iex> Alternera.Accounts.TenantSlug.derive("Göteborg Energi AB")
-      "goteborg-energi-ab"
+      iex> Alternera.Accounts.TenantSlug.derive("Acme Café Ltd")
+      "acme-cafe-ltd"
       iex> Alternera.Accounts.TenantSlug.derive("***")
       "tenant"
   """

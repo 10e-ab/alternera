@@ -3,7 +3,7 @@ title: Serve API docs
 section: Pipeline plugins
 order: 17
 summary: Pipeline plugin that answers with a browsable docs page of the tenant's API definitions, examples included.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 A **Serve API docs** step answers the request with a web page that shows
@@ -19,8 +19,8 @@ else: its sign-in decides who may read the docs, release control decides
 which releases live traffic shows, and each request is recorded like any
 other. The page loads its script and style sheet from its own path, with
 `?alternera-api-docs=<file>` in the query, so match the path with
-**starts with** or **equals without query**, not **equals**. The page
-asks nothing of any other site.
+**Equals without query params** or **Starts with**, not **Equals with
+query params**. The page asks nothing of any other site.
 
 ```yaml
 - plugin: api_docs
@@ -89,9 +89,8 @@ request read them again.
 ## Recording
 
 The page and its files are recorded like any other answer. The script
-the page loads is about 1.7 MB, asked for once per browser: each file's
+the page loads is about 1.8 MB, asked for once per browser: each file's
 link carries a hash of its content, so a browser keeps it for a year and
-asks again only when the file changes. To
-record only the start of such large answers, set **Large bodies** (under licensing) to
-`truncate` in a [Configuration](pipelines.md#the-configuration-plugin)
-step before it.
+asks again only when the file changes. To record only the start of such
+large answers, set **Large bodies** to `truncate` in a
+[Configuration](pipelines.md#the-configuration-plugin) step before it.

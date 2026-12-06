@@ -3,7 +3,7 @@ title: The pipeline store and cache
 section: Traffic control
 order: 11
 summary: Named key-value stores a tenant's pipelines and scripts share, kept in memory on each proxy instance or in the database, for counters, flags, lookups and values one request leaves for the next; and the cache container, which runs its steps once and replays what they did.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 A pipeline step sees one exchange. The store is where a pipeline keeps a

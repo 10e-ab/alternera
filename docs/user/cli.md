@@ -3,7 +3,7 @@ title: The command-line client
 section: Programmatic access
 order: 63
 summary: Move configuration between installations and script a setup with the alternera command.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 `alternera` is a command-line client for an installation's
@@ -104,11 +104,11 @@ new username and password there.
 | `server-certs` | server certificates the reverse door presents |
 | `client-certs` | upstream client certificates; activate, deactivate |
 | `ca-certs` | upstream CA certificates the proxy trusts |
-| `proxy-client-certs` | the certificates clients present to the proxy |
+| `proxy-client-certs` | the certificates clients present to the proxy; activate, deactivate |
 | `auth-profiles` | outbound sign-in profiles |
 | `issuers` | trusted token issuers |
-| `stores` | stores: list, get, save, update, and keys, entry, clear |
-| `triggers` | pipeline schedules; run starts one now |
+| `stores` | stores: list, get, create, save, update, and keys, entry, clear |
+| `triggers` | pipeline triggers (schedules, continuous runs, queue consumers); run starts one now |
 | `settings` | the tenant's settings by group: list, get, set |
 
 Every kind has `list` and `get`. Records are named by their name (a proxy user by its display name) or

@@ -3,7 +3,7 @@ title: Resources
 section: Tenant administration
 order: 40
 summary: Reference data, such as currencies, units of measure and VAT codes, that resource packages built into the proxy define and that each tenant keeps its own records of, with history, CSV import and export.
-verified: "0.1.0"
+verified: "0.9.0"
 licensed: resources
 ---
 
@@ -166,9 +166,10 @@ its history, and restoring its last version brings it back.
 **Export CSV** downloads the tenant's records of the resource: a header row
 with the attribute names, then a row per record. A field that refers to
 another resource's record holds that record's key, not its internal id.
-A text that starts with `=`, `+`, `-` or `@` is written with a leading `'`
-so a spreadsheet shows it as text rather than running it as a formula;
-importing the file takes the `'` off again.
+A text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return
+is written with a leading `'` so a spreadsheet shows it as text rather
+than running it as a formula; importing the file takes the `'` off
+again.
 
 **Import CSV** reads a file with the same header (the `id` column is
 ignored, and a column may be left out). Before anything is saved, a preview

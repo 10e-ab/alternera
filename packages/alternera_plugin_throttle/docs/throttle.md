@@ -3,7 +3,7 @@ title: Throttle
 section: Pipeline plugins
 order: 23
 summary: Make whole exchanges take turns, from a step in Before until its Close in After.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 A **Throttle** step in Before on the [**Pipelines**](app:/pipelines) page
@@ -18,10 +18,10 @@ some steps instead, put them in a
 
 It takes the container's settings:
 
-- **Calls** per **Period** (`calls` and `per_ms`): no window of that length
+- **Calls** per **Period (ms)** (`calls` and `per_ms`): no window of that length
   sees more exchanges start, whatever window the partner counts in.
 - **Max at a time** (`max_concurrent`): exchanges inside at the same time.
-- **Max wait** (`max_wait_ms`, 10 s by default): how long a request waits
+- **Max wait (ms)** (`max_wait_ms`, 10 s by default): how long a request waits
   for its turn. One that gets none in time, or before the pipeline's own
   time runs out, is refused `throttled`.
 - **Name** (`name`): steps and containers with the same name share their

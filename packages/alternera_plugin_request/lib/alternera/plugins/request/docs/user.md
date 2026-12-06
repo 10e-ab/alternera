@@ -3,7 +3,7 @@ title: Request
 section: Pipeline plugins
 order: 11
 summary: Pipeline plugin that calls an HTTP or HTTPS service and writes its response into the exchange.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 A **Request** step calls an HTTP or HTTPS service and writes its

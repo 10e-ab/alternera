@@ -3,7 +3,7 @@ title: Pipeline triggers
 section: Traffic control
 order: 12
 summary: Run a pipeline on its own, on a schedule (a cron expression, an interval, or continuously) or once for each message a source delivers, with each run recorded as an exchange.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 A pipeline normally runs when a request reaches it, or when another
@@ -168,11 +168,11 @@ back with it.
 - **Parallel runs**: how many runs may be in flight at once. In
   continuous mode, the number of consumer loops; in source mode,
   **Messages at once**.
-- **When a run is due while one is running** (cron and interval): skip it,
-  run it once the current run ends, or start it anyway while fewer than
-  the parallel runs are in flight.
-- **Placement** (continuous and source): keep every loop on one
-  instance, or spread the loops over the instances.
+- **When a run falls due while one is in flight** (cron and interval):
+  **Skip** it, **Run after** the current run ends, or **Allow** it to
+  start anyway while fewer than the parallel runs are in flight.
+- **Placement** (continuous and source): **One instance** keeps every
+  loop on one instance, **Spread** spreads the loops over the instances.
 - **Timeout**: how long a run may take. A consumer's timeout must cover
   its long poll and the work on what it brought. A trigger run is held
   to this timeout, not to the pipeline's own deadline. In source mode a
@@ -377,7 +377,7 @@ how the consumer is doing, worst first:
 |---|---|
 | **Off** | the trigger is switched off |
 | **Source failing** | the queue cannot be read: opens or receives failed in a row (hover for the last error) |
-| **Paused** | as many messages came back in a row as **Notify after failures**: the polls are paused |
+| **Paused** | as many messages came back in a row as **Notify after**: the polls are paused |
 | **Retrying** | fewer messages than that came back in a row |
 | **Waiting** | nothing was received yet |
 | **Acking** | messages are being handled, with when the last one was received |

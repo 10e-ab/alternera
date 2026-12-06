@@ -3,7 +3,7 @@ title: Searching recorded traffic
 section: Basics
 order: 5
 summary: Find exchanges across the whole history with filters or a condition tree, group them, and share the search as a link.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 The monitor shows what is arriving now.
@@ -15,7 +15,7 @@ pool with a longer statement timeout, so a long search cannot starve the
 proxy. Result rows are the monitor's: click one to expand it
 ([exchange detail](recording.md#exchange-detail)). The
 [**Actions** menu](recording.md#the-actions-menu) is the monitor's with
-two differences: the **Passthrough** items appear in **Record All** mode
+two differences: the **Passthrough** items appear in **Record all** mode
 only, and there is no **Extract cert from host**. The **Show →** links
 on a connection leave for the monitor's
 [Connections](app:/monitor?monitor_tab=connections) tab.
@@ -623,7 +623,7 @@ is ignored.
 | **Secret Written To**                   | equals, not equals — a part of the exchange a pipeline step wrote a secret into (URL, Request headers, Request body, Response headers, Response body, Variables), or Any part. An exchange no step wrote a secret into, and one recorded before the proxy noted it, has none, so not equals keeps it |
 | **Called By (Exchange ID)**             | equals, not equals — one full exchange id: the calls that exchange's pipeline made ([calls a pipeline made](recording.md#calls-a-pipeline-made)). A value that is not a full id matches nothing; not equals keeps the exchanges no pipeline made |
 | **Trace ID**                            | equals, not equals — one trace: 32 hexadecimal digits, the id with dashes, or a whole `traceparent` value. Equals finds every exchange of the trace, the one that started it included ([traces](recording.md#traces)); a value that is none of the three matches nothing |
-| **ALPN Protocol**, **Auth Method**, **Auth IP** | contains, does not contain, equals, not equals — the negotiated ALPN token (`h2`, `http/1.1`), how the client authenticated (`ip`, `basic`, `client_cert`, `reverse_site`) and the address that IP authentication matched. The negative operators keep exchanges that have no value |
+| **ALPN Protocol**, **Auth Method**, **Auth IP** | contains, does not contain, equals, not equals — the negotiated ALPN token (`h2`, `http/1.1`), how the client authenticated (on the forward port `basic`, `ip`, `both`, `cert` and its combinations such as `cert+basic`; at a reverse site the sign-in method, such as `api_key` or `jwt`, or `reverse_site` for a caller that did not sign in) and the address that IP authentication matched. The negative operators keep exchanges that have no value |
 | **Load Test Run ID**, **Load Test Scenario** | contains, does not contain, equals, not equals  |
 | **Load Test Protocol**, **Load Test Size** | equals, not equals, in, not in — the protocols and sizes the load-test runner uses |
 | **Load Test Door**, **Load Test Pipeline**, **Load Test Pipeline Mode** | equals, not equals, in, not in — the door (forward or reverse), pipeline profile and evaluation mode (interpreted or compiled) of a load run that went through pipelines. Not equals and not in keep traffic that carries no such tag |

@@ -18,11 +18,24 @@ defmodule AlterneraWeb.UserDocs.Page do
   by anchor, with links to what that edition hides unlinked, or `nil` when
   there are none. `chunks/2` is the accessor, and
   it also drops the gated chunks for the Free edition.
+
+  `external` is true for a page a package outside this project brings: a
+  plugin or resource package taken from Hex or from a checkout elsewhere
+  (`external_module?/1`). That page is re-read and its `verified` marker
+  raised in the package's own repository, with the package's releases, so
+  `UserDocs.stale_pages/1` leaves it out.
   """
 
   @enforce_keys [:slug, :title, :section, :order, :summary, :html, :toc, :sections, :chunks]
   defstruct @enforce_keys ++
-              [verified: nil, licensed: nil, generated: false, free_html: nil, free_chunks: nil]
+              [
+                verified: nil,
+                licensed: nil,
+                generated: false,
+                external: false,
+                free_html: nil,
+                free_chunks: nil
+              ]
 
   @typedoc "Which rendering of the guide a reader gets; see `AlterneraWeb.UserDocs.edition/0`."
   @type edition :: :pro | :free
@@ -73,6 +86,7 @@ defmodule AlterneraWeb.UserDocs.Page do
           verified: String.t() | nil,
           licensed: atom() | nil,
           generated: boolean(),
+          external: boolean(),
           html: String.t(),
           free_html: String.t() | nil,
           toc: [toc_entry()],
@@ -80,6 +94,21 @@ defmodule AlterneraWeb.UserDocs.Page do
           chunks: [chunk()],
           free_chunks: %{(String.t() | nil) => String.t()} | nil
         }
+
+  @doc """
+  Whether `module` was compiled from outside this project: its source is
+  under `deps/` or not under the project at all (a checkout a
+  `ALTERNERA_*_PATH` names). Pages are built at compile time, so the
+  project is the directory `mix compile` runs in.
+  """
+  @spec external_module?(module()) :: boolean()
+  def external_module?(module) do
+    source = module.module_info(:compile) |> Keyword.fetch!(:source) |> to_string()
+    root = File.cwd!()
+
+    not String.starts_with?(source, root <> "/") or
+      String.starts_with?(source, Path.join(root, "deps") <> "/")
+  end
 
   @doc "The page's HTML for `edition`."
   @spec html(t(), edition()) :: String.t()

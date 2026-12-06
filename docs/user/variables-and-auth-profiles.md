@@ -3,7 +3,7 @@ title: Variables and auth profiles
 section: Traffic control
 order: 13
 summary: Named values substituted into tests at run time, and stored credentials attached by host to replayed requests and to pipeline calls and traffic.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 Variables are named values that tests and pipelines read at run time;
@@ -530,10 +530,10 @@ delete and on any environment delete, so a change applies to the next
 request.
 
 The MCP tools are `list_variables`, `get_variable`, `create_variable`,
-`update_variable` and `delete_variable`. There are none for
-environments, so an environment id comes from the page's URL or the
-JSON:API, whose `POST /tenants/{tenant}/environments/reorder` takes every
-environment id in the new order. A field left out of `update_variable` is unchanged;
+`update_variable` and `delete_variable`. None creates or changes an
+environment: `list_environments` lists them in order with their ids, as
+does the JSON:API, whose `POST /tenants/{tenant}/environments/reorder`
+takes every environment id in the new order. A field left out of `update_variable` is unchanged;
 `create_variable` makes a global variable unless an `environment_id` is
 given.
 
@@ -565,7 +565,7 @@ the same cached tokens:
   step sends every call to its broker with the token of the profile for
   the broker's host, and calls once more with a new token on a `401`.
 
-Both fail the step with `auth_failed` when no profile applies or no
+Each fails the step with `auth_failed` when no profile applies or no
 token can be had. Other proxied traffic is not touched, and neither are
 staleness checks, which send nothing.
 

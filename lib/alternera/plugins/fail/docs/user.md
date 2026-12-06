@@ -3,7 +3,7 @@ title: Fail
 section: Pipeline plugins
 order: 19
 summary: Pipeline plugin that fails on purpose, for a try or On error to handle.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 A **Fail** step fails on purpose, for a [try](pipelines.md#choice-and-try)

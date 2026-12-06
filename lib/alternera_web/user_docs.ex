@@ -240,13 +240,16 @@ defmodule AlterneraWeb.UserDocs do
 
   @doc """
   Written pages whose `verified` marker is older than `version` (default:
-  `app_version/0`). Generated pages are never stale. `mix docs.verify_report`
-  prints them before a release is tagged.
+  `app_version/0`). Generated pages are never stale, and neither is a page
+  a package outside this project brings (`Page` `external`): that one
+  follows its own package's releases. `mix docs.verify_report` prints them
+  before a release is tagged.
   """
   @spec stale_pages(String.t()) :: [Page.t()]
   def stale_pages(version \\ app_version()) do
     Enum.filter(@pages, fn page ->
-      not page.generated and Version.compare(page.verified, version) == :lt
+      not page.generated and not page.external and
+        Version.compare(page.verified, version) == :lt
     end)
   end
 

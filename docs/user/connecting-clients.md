@@ -3,7 +3,7 @@ title: Connecting clients
 section: Basics
 order: 2
 summary: Point a tool at the proxy, trust the tenant CA, and choose how the connection is authenticated.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 A client needs three things: the proxy address, trust in the tenant's CA
@@ -143,15 +143,16 @@ In brief, per platform:
 The CA is one per tenant: switching tenants means trusting another CA.
 The tenant's passthrough hosts are tunnelled without interception and
 never see the CA, which is the way to handle a client that pins its
-certificates; in **Record Selected** mode the rule inverts and only the
+certificates; in **Record selected** mode the rule inverts and only the
 recorded hosts are intercepted. A tenant with no active CA intercepts
 nothing; see [tenant CA](certificates.md#tenant-ca).
 
 ## Authentication methods
 
 A **proxy user** is what a connection authenticates as. It belongs to
-one tenant, which is how the proxy attributes traffic. Each proxy user
-has one or more of three methods:
+one tenant, which is how the proxy attributes traffic. The forward proxy
+port checks three of a proxy user's methods (API keys and tokens from a
+trusted issuer sign in at [reverse sites](reverse-proxy.md) only):
 
 | Method          | What the proxy checks                                                       |
 |-----------------|-----------------------------------------------------------------------------|
@@ -159,13 +160,13 @@ has one or more of three methods:
 | `ip`            | The connection's source address against the addresses listed for the user  |
 | `client_cert`   | A registered certificate presented on the [TLS leg](#tls-to-the-proxy)      |
 
-With **Any selected method (OR)**, one matching method authenticates the
+With **Any method**, one matching method authenticates the
 connection: a listed address needs no header, and a matched certificate
 needs neither header nor address. A header that is sent is always
 checked and decides which proxy user the request belongs to: a password
 for one user sent from an address listed for another is the first user,
 and a password that does not verify gets a 407 even from a listed
-address. With **All selected methods (AND)**, every selected method must
+address. With **All methods**, every selected method must
 pass and resolve to the same proxy user: the address is checked when the
 connection opens, the certificate at the handshake, and the password on
 the connection's first request. Selecting the certificate method under
@@ -289,8 +290,8 @@ See [access certificates](members-and-proxy-users.md#access-certificates).
    ([registering or generating a certificate](members-and-proxy-users.md#registering-or-generating-a-certificate)).
    A client that made its own key pair uses **Register Certificate**
    instead.
-2. Create the proxy user, or edit it: tick **Client certificate** and
-   pick the certificate. Choose **All selected methods (AND)** to require
+2. Create the proxy user, or edit it: switch on **Client certificate**
+   and pick the certificate. Choose **All methods** to require
    the certificate, in which case the user can only connect over TLS.
 3. Download the endpoint certificate from
    `/api/certificates/endpoint/download` for `--proxy-cacert`.
@@ -322,7 +323,8 @@ read at the door and never reaches the upstream.
 
 Limits on what a client may send:
 
-- A request head of more than 100 headers or 8 KiB is refused with
+- A request head of more than 100 header lines, with a header field
+  over 8 KiB, or with header fields over 64 KiB in all is refused with
   `431 Request Header Fields Too Large`, a malformed head with
   `400 Bad Request`.
 - A request body that trickles in below 500 bytes per second is cut off.
@@ -335,8 +337,8 @@ Limits on what a client may send:
   its flow-control window is cancelled with `RST_STREAM`; the connection
   stays open.
 - Each client address may hold up to 1,000 connections and the node
-  5,000, with at most 1,000 TLS handshakes in flight; a burst beyond
-  that is refused at accept time.
+  5,000, with at most 1,000 new connections not yet classified as TLS or
+  plain; a burst beyond that is refused at accept time.
 
 While the node drains for a restart, a kept-alive connection is closed
 after its current request instead of taking the next one.

@@ -3,7 +3,7 @@ title: Mocks and spies
 section: Traffic control
 order: 12
 summary: Answer matching requests from a stored response, or let them through and check what was sent and answered.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 A **mock** answers a matching request from a stored response without
@@ -355,7 +355,7 @@ two nodes, a limit of 10 is 10 on each. Over HTTP/1.1 each connection
 takes one place at a time. Over HTTP/2 each stream takes its own, so the
 requests multiplexed on one connection overlap and can fill a limit, and
 the connection's other traffic goes on while a mock waits. Fields apply to
-mocks only; a spy or a probe ignores them.
+mocks only; a spy ignores them.
 
 ### Checking that a mock answered
 

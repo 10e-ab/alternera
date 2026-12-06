@@ -3,7 +3,7 @@ title: Using MCP
 section: Programmatic access
 order: 61
 summary: Let an AI assistant search traffic and manage tests, pipelines and settings through the Model Context Protocol server.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 The web application serves an MCP (Model Context Protocol) server at
@@ -146,10 +146,13 @@ masked unless the key may see them
 A tool that belongs to a gated feature is refused without it, whatever
 the role: `compile_pipelines` and `activate_compiled_pipelines` with a
 version (`compiled_pipelines`), `add_tenant_member` and
-`update_member_role` (`multi_tenant`), the version tools
-(`version_history`), `create_user` (`multi_user`), and
-`update_proxy_user` with a
-`mock_version` or `spy_version` (`compiled_proxy_users`). What undoes a gated feature stays open:
+`update_member_role` (`multi_tenant`, and `masking_access` as well when
+they set `view_unmasked`), the `list_*_versions` tools and
+`compare_versions` (`version_history`), `create_user` (`multi_user`),
+`update_store_config` making a store synchronized or persistent
+(`synchronized_store`, `persistent_store`), and `update_proxy_user` with
+a `mock_version` or `spy_version` (`compiled_proxy_users`). What undoes
+a gated feature stays open:
 `deactivate_compiled_pipelines` and `activate_compiled_pipelines` with a
 null version, so a tenant can always return to interpreted matching;
 `update_proxy_user` with `clear_version_pins`, which unpins the named
@@ -166,11 +169,12 @@ apply the rest, as described under
 
 ### Reading and editing resources [pro]
 
-Seven tools work with the records of [resources](resources.md), each
+Eight tools work with the records of [resources](resources.md), each
 resource named `<package>.<resource>` (`finance.currency`):
 
 - `list_resources` lists the resources this installation has, with their
-  fields and the actions their definition opens to MCP.
+  fields, their calculations and the actions their definition opens to
+  MCP.
 - `query_resource_records` lists records: `filter` maps a field to a value,
   or to `{"op": …, "value": …}` with `eq`, `not_eq`, `contains` (text,
   ignoring case), `gt`, `gte`, `lt` or `lte`; `sort` is a list such as
@@ -184,6 +188,9 @@ resource named `<package>.<resource>` (`finance.currency`):
   field's old and new value, as **History** shows them. Give `id` or `key`
   for one record (a deleted record by its `id`), `since` (a date or date
   and time) for recent changes only, and `limit` (at most 200).
+- `run_resource_calculation` runs one of a resource's calculations (a
+  currency conversion, say) with `input`, argument name to value, and
+  answers its `result`. It reads records and changes none.
 
 A resource's definition says which of these actions MCP may run; any other
 is refused with `not_exposed`, which names what the resource does allow.
@@ -191,7 +198,8 @@ A refused write names each field and its error, and a delete while other
 records refer to the record is refused with `restricted`, naming them. The
 tools work in the session's tenant: any role reads, writing needs
 `tenant_admin`. Without the `resources` gate, or with no resource package
-in the build, the seven tools are not listed.
+in the build, the eight tools are not listed; nor are they on an
+instance that gained the gate after it started, until it restarts.
 
 ### Changing tenant settings
 

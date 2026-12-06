@@ -51,6 +51,23 @@ blank value stops the boot.
 docker compose -f docker-compose.prod.yml build
 ```
 
+The build makes the image from this checkout. Each release also publishes
+it, for `linux/amd64` and `linux/arm64`, as
+`ghcr.io/10e-ab/alternera:<version>` (and `latest`). To use that instead of
+building, pull it and give it the name the compose file runs, then go on
+with the next step:
+
+```bash
+docker pull ghcr.io/10e-ab/alternera:0.9.0
+```
+
+```bash
+docker tag ghcr.io/10e-ab/alternera:0.9.0 alternera:prod
+```
+
+Check out the same release tag (`git checkout v0.9.0`), so that the compose
+file and `deploy/` match the image.
+
 ```bash
 docker compose -f docker-compose.prod.yml up -d postgres
 ```
@@ -82,6 +99,8 @@ new image starts:
 ```bash
 docker compose -f docker-compose.prod.yml build
 ```
+
+(or pull the new release's image and tag it `alternera:prod`, as above)
 
 ```bash
 docker compose -f docker-compose.prod.yml run --rm app /app/bin/migrate

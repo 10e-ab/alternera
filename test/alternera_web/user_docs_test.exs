@@ -725,7 +725,24 @@ defmodule AlterneraWeb.UserDocsTest do
       stale = UserDocs.stale_pages("999.0.0")
 
       assert Enum.map(stale, & &1.slug) ==
-               UserDocs.all() |> Enum.reject(& &1.generated) |> Enum.map(& &1.slug)
+               UserDocs.all()
+               |> Enum.reject(&(&1.generated or &1.external))
+               |> Enum.map(& &1.slug)
+    end
+
+    test "a page from a package outside this project is external, never stale" do
+      by_slug = Map.new(UserDocs.all(), &{&1.slug, &1})
+
+      # Built in this project: docs/user, lib/ and packages/.
+      refute by_slug["getting-started"].external
+      refute by_slug["plugin-store"].external
+      refute by_slug["plugin-throttle"].external
+
+      # Taken from Hex (or a checkout an ALTERNERA_*_PATH names).
+      assert by_slug["plugin-javascript"].external
+      assert by_slug["resource-finance"].external
+
+      refute Enum.any?(UserDocs.stale_pages("999.0.0"), & &1.external)
     end
 
     test "search_index/0 has one entry per page plus one per heading" do

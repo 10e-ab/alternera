@@ -3,7 +3,7 @@ title: Response cache
 section: Pipeline plugins
 order: 25
 summary: Cache the response of the rest of the exchange, whatever makes it, from a step in Before until its Close in After.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 A **Response cache** step in Before on the [**Pipelines**](app:/pipelines)

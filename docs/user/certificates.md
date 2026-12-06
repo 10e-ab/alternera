@@ -3,7 +3,7 @@ title: Certificates
 section: Tenant administration
 order: 32
 summary: The tenant CA that lets the proxy read HTTPS, the certificates it trusts and presents upstream, and how it verifies servers.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 This page covers the certificates that let the proxy read HTTPS and talk
@@ -79,8 +79,9 @@ keeps it open and **Back** closes it.
   when the clients trust it.
 - **Upload Existing** takes a **Name**, the CA certificate, optionally
   its private key, both PEM, and a description. Input that is not a
-  certificate is refused as "Invalid certificate format", and so is a
-  certificate that is not a CA (no `CA:TRUE` basic constraint). Without
+  certificate is refused as "Invalid certificate format", and a
+  certificate that is not a CA (no `CA:TRUE` basic constraint) as not a
+  CA certificate. Without
   the key the proxy cannot sign leaf certificates with it, so such a CA
   can be listed and downloaded but not activated: **Activate** answers
   "this CA was uploaded without its private key and cannot sign". A key

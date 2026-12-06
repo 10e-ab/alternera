@@ -3,7 +3,7 @@ title: Async
 section: Pipeline plugins
 order: 17
 summary: Pipeline plugin that starts another pipeline, or steps of its own, without waiting for it.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 An **Async** step starts another pipeline, or steps of its own, and goes

@@ -3,7 +3,7 @@ title: Pipelines
 section: Traffic control
 order: 10
 summary: Match requests by host and conditions, then run plugin steps before and after the response is made, nest pipelines around each other, answer locally, catch failures or call another pipeline.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 A **pipeline** pairs a host and conditions with **steps** in three
@@ -115,17 +115,26 @@ group's [Recipes](assistant.md#recipes) page lists with the plugin's id.
 | Respond       | `respond`       | [Answers](plugin-respond.md) the request with a status, headers and body of its own |
 | Fail          | `fail`          | [Stops](plugin-fail.md) its side with an error of the type and message you give |
 | Validate JSON | `validate`      | [Checks](plugin-validate.md) a JSON body against a JSON Schema |
+| Validate API definition | `validate_api` | [Checks](plugin-validate_api.md) the request or the response against an API definition from the APIs tab |
+| Serve API definition | `serve_api` | [Answers](plugin-serve_api.md) with an API definition's OpenAPI document |
+| Serve API docs | `api_docs` | [Answers](plugin-api_docs.md) with a page that shows API definitions as browsable docs |
 | Authorize     | `authorize`     | Sends the request with an [auth profile's](plugin-authorize.md) token |
 | Assert caller | `assert_caller` | [Tells the upstream](plugin-assert_caller.md) who the signed-in caller is, in a token the tenant signs |
 | Call pipeline | `call`          | [Runs another pipeline](plugin-call.md) on the exchange, with inputs, and gives its result |
 | For each      | `for_each`      | [Runs a pipeline](plugin-for_each.md) once for every element of a JSON array |
 | Async         | `async`         | [Starts another pipeline or steps of its own](plugin-async.md) in a request of its own and goes on without waiting for it |
 | Return        | `return`        | [Ends](plugin-return.md) a called pipeline with the result its Call step gets |
+| Rate limit    | `rate_limit`    | [Refuses](plugin-rate_limit.md) a request with `429` when its key is over a rate of requests per period |
 | Throttle      | `throttle`      | Throttles the rest of the exchange from its place in Before, until its Close in After ([Throttle](plugin-throttle.md)) |
 | Circuit breaker | `circuit_breaker` | Guards the rest of the exchange with a circuit breaker, from its place in Before until its Close in After ([Circuit breaker](plugin-circuit_breaker.md)) |
 | Response cache | `response_cache` | [Caches](plugin-response_cache.md) the response of the rest of the exchange from its place in Before; its Close in After keeps it |
 | Close         | `close`         | Ends what a Throttle, Circuit breaker or Response cache step opened; added and removed with it ([the step and its Close](plugin-throttle.md#the-step-and-its-close)) |
 | Store         | `store`         | Does one [operation](plugin-store.md) on a key of a store |
+| Resource lookup | `resource_lookup` | [Reads](plugin-resource_lookup.md) one record of a resource by its lookup key |
+| JavaScript    | `javascript`    | Runs a [JavaScript script](plugin-javascript.md) on the body |
+| Lua 5.4       | `lua54`         | Runs a [Lua 5.4 script](plugin-lua54.md) on the body |
+| WebAssembly module | `wasm_module` | Runs an uploaded [WebAssembly module](plugin-wasm_module.md) on the body |
+| Camel         | `camel`         | [Calls](plugin-camel.md) an Apache Camel route on a Camel plugin host |
 | Anypoint MQ   | `anypoint_mq`   | [Publishes](plugin-anypoint_mq.md) a message to an Anypoint MQ queue or exchange, or consumes, acknowledges or releases messages |
 | Amazon SQS    | `sqs`           | [Sends](plugin-sqs.md) a message to an Amazon SQS queue, or receives, deletes or releases messages |
 | Continue      | `continue`      | An Implementation: the next matched pipeline runs, then the upstream; After runs on what comes back |
@@ -513,11 +522,12 @@ nothing runs as it would anywhere else. Neither holds the Upstream step.
 
 A **throttle** makes those calls take turns:
 
-- **Calls** per **window** (`calls` and `per_ms`): no window of that
-  length sees more calls start, whatever window the partner counts in.
-- **At once** (`max_concurrent`): calls out at the same time.
-- **Wait** (`max_wait_ms`, 10 s by default): how long a call waits for
-  its turn. One that gets none in time, or before the step's own time
+- **Calls** per **Period (ms)** (`calls` and `per_ms`): no window of
+  that length sees more calls start, whatever window the partner counts
+  in.
+- **Max at a time** (`max_concurrent`): calls out at the same time.
+- **Max wait (ms)** (`max_wait_ms`, 10 s by default): how long a call
+  waits for its turn. One that gets none in time, or before the step's own time
   runs out, fails `throttled` and is never sent.
 
 A throttle needs calls per window, a cap at once, or both. Calls wait in
@@ -530,12 +540,12 @@ out before its own next attempt.
 A **circuit breaker** stops calling a system that keeps failing:
 
 - **Failures** (`failures`, 5 by default): failed calls in a row that open
-  the circuit. **Counts as failure** (`on`) lists what fails a call:
+  the circuit. **Counts as a failure** (`on`) lists what fails a call:
   `5xx`, `4xx`, `connection`, `timeout`, `unavailable` and `tls`;
   `5xx`, `connection` and `timeout` by default. Any other answer is a
   success and starts the count again.
-- **Open for** (`open_ms`, 30 s by default): while it is open, every call
-  fails `circuit_open` at once and nothing is sent.
+- **Open for (ms)** (`open_ms`, 30 s by default): while it is open,
+  every call fails `circuit_open` at once and nothing is sent.
 - **Trial calls** (`trial_calls`, 1 by default): when the time is up, that
   many calls go through. A trial that succeeds closes the circuit; one
   that fails opens it again.
@@ -737,7 +747,7 @@ by who failed:
 
 | Status | When | Types |
 |---|---|---|
-| 500 | the pipeline failed itself | `script_error`, `crashed`, `invalid_result`, `write_refused`, `memory_limit` when a step passed its own memory limit, `not_configured`, `invalid_config`, `unresolved_variable`, `input_error`, `missing_value`, `unreadable_value`, `depth_exceeded`, `not_found`, `invalid_request`, `blocked`, `failed`, `no_response`, `invalid_items`, `no_items`, `too_many_items`, `no_proxy_user` and the store errors |
+| 500 | the pipeline failed itself | `script_error`, `crashed`, `invalid_result`, `write_refused`, `memory_limit` when a step passed its own memory limit, `not_configured`, `invalid_config`, `unresolved_variable`, `input_error`, `missing_value`, `unreadable_value`, `depth_exceeded`, `not_found`, `invalid_request`, `blocked`, `failed`, `no_response`, `invalid_items`, `no_items`, `too_many_items`, `no_proxy_user`, `resource_not_found`, `resource_error` and the store errors |
 | 503 | nothing was available to serve it | `unavailable`, `store_unavailable`, `async_full`, and `memory_limit` when the proxy had no memory to spare for a request's step (with a `Retry-After`) |
 | 504 | the upstream or the pipeline ran out of time | `timeout`, `deadline` |
 | 502 | the upstream failed or answered badly | `connection`, `tls`, `response_too_large`, `auth_failed`, `no_upstream`, a response body the proxy could not read, `memory_limit` when the proxy had no memory to spare for a response's step, and a type a plugin raises of its own (a Camel step's `operation_failed`) |
@@ -1027,10 +1037,7 @@ is stopped decides what happens next:
   but not the outcomes of the steps before it. Give such a step a
   timeout that its work can keep.
 
-Until 2026-11-02 a step of the second kind ran to its end and only then
-failed, its result discarded; a pipeline that tolerated a slow step
-under **on failure: go on** now fails the request at the step's timeout
-instead. Streaming body filters have no timeout.
+Streaming body filters have no timeout.
 
 The [**Metrics**](app:/monitor?monitor_tab=metrics) tab counts both
 kinds per pipeline: the **Timeouts** column of its **Per pipeline**
@@ -1350,10 +1357,12 @@ sends; a step that writes the reference into the response, or copies
 text holding it toward the client, sends the reference text, which is
 all it ever had.
 
-One step reads a secret's value: an
+Two steps read a secret's value. An
 [Amazon SQS](plugin-sqs.md#the-queue-and-its-credentials) step's secret
-access key, exactly one `{{secret.NAME}}`, which it uses to sign its
-calls and never sends, records or outputs.
+access key, exactly one `{{secret.NAME}}`, signs its calls and is never
+sent, recorded or output. A [Camel](plugin-camel.md#variables-and-secrets)
+step's written routes go to the Camel host with the values of the
+variables and secrets they name, and the host resolves them there.
 
 **Where the value goes in.** Only the bytes the proxy writes to the
 upstream carry the value: the request head and body it forwards for the
@@ -1755,8 +1764,8 @@ The last-resort pipeline matches every request, so a Continue in front
 of it always reaches it, never the upstream. Each endpoint pipeline
 therefore needs an **Upstream** Implementation or its own steps; with a
 Continue, the last-resort pipeline answers its requests too, and its
-methods are not listed. A new pipeline on a reverse site with an
-upstream starts with a Continue, so change it there. The
+methods are not listed. A pipeline made from an exchange of a reverse
+site with an upstream starts with a Continue, so change it there. The
 [match tester](#the-match-tester) shows the list under **Allowed
 Methods**.
 
@@ -2597,7 +2606,7 @@ pipelines run around it depends on the request.
 When you change a default and steps of that plugin in the pipeline
 still hold the old value, the plugin's group says how many (**2 Request
 steps in this pipeline hold the old timeout**) and offers **Apply to
-steps...**. It lists those steps with their value now and after, and
+steps…**. It lists those steps with their value now and after, and
 the pipeline's tests. A step on the old default or on none is ticked;
 a step whose value was chosen for it is listed unticked, and its value
 **stays** unless you tick it. **Apply**
@@ -2968,10 +2977,9 @@ pipeline then shows how its tests fared. See
 synthetic keys `host` (a `host` label when the pipeline has one, else the
 host pattern; the default) and `name`, plus every label key your pipelines
 carry. A private pipeline's pattern is `*`, so a `host` label is how it
-sorts under the host it serves. The pipelines **Default Organize
-By** on the tenant's [**Tree views**](tenant-settings.md#tree-views)
-card replaces the `host` default, keeping only keys your pipelines
-carry. **+ Add level** nests another key
+sorts under the host it serves. The **Pipelines** field of the
+tenant's [**Tree views**](tenant-settings.md#tree-views) card replaces
+the `host` default, keeping only keys your pipelines carry. **+ Add level** nests another key
 below; pipelines without the key gather under **(no key)**. Opening a
 group whose only child is such a **(no key)** level opens that level
 too, on down to the first level with a choice in it, and opens the
@@ -3314,7 +3322,7 @@ The editor has three columns:
   [timeouts and the deadline](#timeouts-and-the-deadline)) and **Body
   limit (bytes)** (empty for the tenant's cap, 0 for the proxy's ceiling), each
   with its help behind the ⓘ; **Over the limit** ([body
-  size](#body-size); **Bypass** only from 1 to 16,777,216); **Labels**;
+  size](#body-size)); **Labels**;
   **Parameters** and **Context** ([how pipelines nest](#how-pipelines-nest));
   and **Match Conditions**: the **Host** (**Any host**, or **Specific
   hosts** with a pattern of up to 255 characters;
@@ -3382,16 +3390,15 @@ list. An empty list says "No steps." and starts folded; the chevron in a
 list's header, or a click on its title, folds or opens it, and a folded
 list shows how many steps it holds.
 
-A new pipeline's Implementation starts with the default for where its
+A blank new pipeline's Implementation starts empty, and typing the
+**Host** does not fill it: pick **Continue**, **Upstream** or own steps
+there. A pipeline made from an exchange, or created through the API or
+MCP without an `implementation`, starts with the default for where its
 requests come in: a single **Upstream** for a host the forward proxy
 serves, so the first matching pipeline answers and a broader one does
 not join it; a single **Continue** for a host of a reverse site with an
 upstream, so it takes its place among the site's layered pipelines; and
-empty own steps for a host of a site with no upstream. While the
-Implementation is still that default and the other sections are empty,
-it follows the **Host** you type; once you edit them, it stays. One
-created through the API or MCP without an `implementation` gets the
-default for its host.
+empty own steps for a host of a site with no upstream.
 
 New steps start filled in: a Script with a script that returns the body
 as it is ([generated from its input](plugin-script.md) when it has
@@ -4601,8 +4608,8 @@ The tab also does what the editor's **Tests** panel does: **Run and
 save** (runs on the saved pipeline and stores the results), **Save as
 test** (from the previewed exchange, not a copy) and **New test** (by
 hand, edited on the flow), **Accept new result** under a failed test,
-**Delete** in the picked test's details, **Schedule**, and **Check staleness** (where licensing
-includes it), whose **Review updates**, like **Review failures**, opens
+**Delete** in the picked test's details, **Schedule**, and **Check
+staleness**, whose **Review updates**, like **Review failures**, opens
 the review on the Pipelines page, or, with the flow in the Workbench,
 over the Workbench, closing back to the flow's tab. Everything but the
 runs and History needs a member who may write tests.
@@ -4705,7 +4712,7 @@ step too, and on a For each step the inputs its iterations share.
   and under a Workbench tab; both go along to a reload, a shared link and
   the next pipeline you open. Without a layout the flow opens in your
   **Default editor layout**
-  ([your account](your-account.md#display-and-live-updates)). A tab
+  ([your account](your-account.md#preferences)). A tab
   the pipeline does not offer opens Configuration, as does a flow opened
   on an exchange or an earlier revision.
 - Drag a side panel's inner edge to resize it (or focus it and use the
@@ -4781,8 +4788,8 @@ environment the exchange ran in:
 licensing covers [environments](variables-and-auth-profiles.md#environments),
 each of the tenant's; **None** for Live, or **Any**) and
 the time range, from
-**Last 5 minutes** to **Last 7 days** or **Custom Range**, by default
-**Last 1 hour**. In the text filters `|` separates alternatives. Rows
+**Last 1 minute** to **Last 30 days** or **Custom**, with **‹ ›** to
+step to the window before or after, by default **Last 1 hour**. In the text filters `|` separates alternatives. Rows
 arrive live, twenty per page; **Pause** freezes the window and counts
 **N pending**, **Resume** reloads, and a banner offers **Go to Page 1**
 when rows land while you are on a later page. Filters, range, expanded

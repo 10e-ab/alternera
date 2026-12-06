@@ -3,7 +3,7 @@ title: For each
 section: Pipeline plugins
 order: 17
 summary: Pipeline plugin that runs a pipeline once for every element of a JSON array.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 A **For each** step runs a pipeline once for every element of a JSON

@@ -8,7 +8,7 @@ defmodule AlterneraSparkFormatter.MixProject do
   def project do
     [
       app: :alternera_spark_formatter,
-      version: "0.1.0",
+      version: "0.9.0",
       elixir: "~> 1.19",
       deps: []
     ]

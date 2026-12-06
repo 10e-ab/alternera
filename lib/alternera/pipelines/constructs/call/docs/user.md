@@ -3,7 +3,7 @@ title: Call pipeline
 section: Pipeline plugins
 order: 16
 summary: Pipeline plugin that runs another pipeline of the tenant on the current exchange.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 A **Call pipeline** step runs another pipeline of the tenant on the
@@ -245,8 +245,8 @@ hidden while a row is required). **Declare from the steps** adds every
 input the steps read as an optional text parameter (of kind **From the
 inner pipelines** on a wrapper when only After, On error or a catch
 around the Continue reads it), and a line names the inputs the steps
-read that are not declared yet. A Call step's input gets its **Leave
-out when empty** box once it has a value. The MCP tools take and return
+read that are not declared yet. A Call step's input gets its **Don't
+pass when empty** box once it has a value. The MCP tools take and return
 `parameters` as well, and `get_pipeline` lists each caller's Call steps
 and what they pass.
 

@@ -3,7 +3,7 @@ title: Pipeline schemas
 section: Traffic control
 order: 12
 summary: Store a JSON Schema once under a name and refer to it from every Validate JSON step that checks that shape, with revisions that releases pin.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 A **Validate JSON** step checks a body against a JSON Schema. When several
@@ -262,8 +262,8 @@ Which revision an assertion checks against depends on what runs it:
 
 - A pipeline test, the test editor's live preview and the re-check of a
   failed run read the newest revision, as the pipeline editor does.
-- A mock's request assertions, a spy and a probe check live traffic, and
-  read what live traffic reads: under release control, the revision the
+- A mock's request assertions and a spy check live traffic, and read
+  what live traffic reads: under release control, the revision the
   active release pinned.
 
 An assertion whose schema cannot be read when it runs fails, and its

@@ -3,7 +3,7 @@ title: Recording and the monitor
 section: Basics
 order: 3
 summary: What an exchange contains, how to read the HTTP tab, and how long recorded data is kept.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 Every request that passes through the proxy is recorded as an
@@ -474,7 +474,10 @@ row has to be expanded to reach it. For a Test Admin or an Administrator
 
 For an Administrator it adds **Create Pipeline**, which opens a
 new pipeline's flow on a pipeline that matches requests like this one
-([starting from a recorded exchange](pipelines.md#starting-from-a-recorded-exchange)).
+([starting from a recorded exchange](pipelines.md#starting-from-a-recorded-exchange)),
+and, with the Workbench on, **Save as example**, which takes the request
+as an example of an API definition's operation
+([save as example](api-definitions.md#save-as-example)).
 
 The menu then names the host it acts on, with **Passthrough** items
 (see below) and **Store large payloads `api.example.com`** and **Store
@@ -490,13 +493,13 @@ For an exchange to `api.example.com` the **Actions** menu offers
 **Passthrough `api.example.com`** and **Passthrough `*.example.com`**
 ("and example.com itself" under it), each after a confirmation:
 
-- In **Record All** mode the first adds the exact host to the tenant's
+- In **Record all** mode the first adds the exact host to the tenant's
   **Passthrough hosts**, which matches that host only. The second takes
   the registrable domain (`example.com` for `api.example.com`) and adds
   two entries, `example.com` and `*.example.com`: the domain and every
   host below it. An IP address has no domain, so only the first is
   shown.
-- In **Record Selected** mode the same items remove entries from the
+- In **Record selected** mode the same items remove entries from the
   **Recorded hosts** instead: the first every entry that matches the host
   (a `*.` entry above it included), the second the domain, its `*.` entry
   and every entry for a host below it.
@@ -579,7 +582,7 @@ it is their net effect.
   order, spacing and escapes included). When the body before the rewrite
   was stored only in part, the reason is shown instead of a diff. When
   the body after it was kept only in part (its host is not under **Large
-  Payload File Storage**, or it is over one of the limits above), the
+  payload file storage**, or it is over one of the limits above), the
   panel diffs the kept starts, at most the first 64 KB of each, and says
   so: a rewrite that changed the length moves where the cut falls, so the
   end of that diff marks the cuts, not a change. When the body after it
@@ -820,7 +823,7 @@ consequences:
 - A body after the pipelines that large is not kept at all.
 
 A secret that must never reach disk is best kept out of recording by
-scope: ignore the host, or switch the tenant to **Record Selected**.
+scope: ignore the host, or switch the tenant to **Record selected**.
 
 Continue with [the other monitor tabs](monitor-tabs.md) or
 [pipelines](pipelines.md).

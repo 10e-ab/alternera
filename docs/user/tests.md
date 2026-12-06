@@ -3,7 +3,7 @@ title: Tests
 section: Testing
 order: 20
 summary: Mocks and spies — the tests list, the editor, executions and version history.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 A **test** is a stored request/response pair with matching conditions and
@@ -98,10 +98,9 @@ opens and kept current while it stays open:
 - **Matches** — what the test matches, in one line: method and path
   first, then the other conditions, masked as the editor masks them
   ("any request" with none).
-- The actions, in this order: **Edit**, **History** (gated by `version_history`), **Run Probe** (on a probe,
-  for the [roles that create tests](#who-may-create-a-test)), **Check
-  staleness** (on a mock), **Add to scenario** (with scenarios on) and
-  **Delete**. Where the panel is narrow, an open side pane included,
+- The actions, in this order: **Edit**, **History** (gated by
+  `version_history`), **Check staleness** (on a mock) and **Delete**.
+  Where the panel is narrow, an open side pane included,
   they fold into an **Actions** menu.
 - **Needs attention**, only when something does: the latest run failed
   or ended in an error (**Open** shows it), or an update is pending
@@ -119,8 +118,8 @@ opens and kept current while it stays open:
   request, **Passed**, **Failed**, **Error** or **Timed out** in words
   with the failure reason, the time matching and answering took, and
   **Open** for the execution's details. **All executions** opens the
-  [Executions](#executions) tab filtered to the test's name over the
-  last week.
+  [Executions](#executions) tab filtered to the test's name over
+  **This week**.
 - The test's **ID** with a copy button, and when it was created and
   last updated.
 
@@ -581,14 +580,14 @@ draw a mock or spy on a canvas ([The canvas](#the-canvas)). The layout
 is part of the address (`?test_layout=horizontal`, `vertical`,
 `parallel` or `text`) and goes along as you move around the app; with
 none in the address, the test opens in your **Default editor layout**
-([Your account](your-account.md#display-and-live-updates)), or
+([Your account](your-account.md#preferences)), or
 Parallel when you have not set one.
 
 On **Executions** the editor lists the test's runs in a time range,
 newest first and 20 a page: the result in words, when it ran, what
 triggered it (**Traffic** for a mock or spy) and how long it took. The
 range is **Today** by default, ‹ › step to the window before or after,
-and **Custom Range** takes two dates; the range is part of the address,
+and **Custom** takes two dates; the range is part of the address,
 shared with the rest of the app. The list is read as the tab opens and
 again on **Refresh**; a read that takes too long asks for a shorter
 range. Beside the list the mock or spy is drawn in the layout picked
@@ -795,8 +794,8 @@ editor does not warn about this.
 
 ### Masked values in a test
 
-A test stores what was recorded: a mock has to serve the real response
-and a probe has to send the real credentials. What the tenant
+A test stores what was recorded: a mock has to serve the real
+response. What the tenant
 [masks](recording.md#masking) is hidden when the test is shown — in the
 editor, the tests list, execution details, the update review and the
 version history — and the stored value is not sent to the browser.
@@ -951,9 +950,10 @@ exchange, which is marked failed when either failed. The
 [**Executions**](app:/tests?tests_tab=executions) tab lists them, fifty
 per page, with filters **Test Name** (any part of the name, ignoring
 case), **Result** (All Results, Success, Failure, Error, Timeout),
-**Type** (All Types, Mock, Spy) and **Time Range** from **Last 5
-minutes** to **Last 7 days** plus **Custom Range** with **From Date** /
-**To Date**; the default is **Last 1 hour**, and **Clear** resets the
+**Type** (All Types, Mock, Spy) and **Time Range** from **Last 1
+minute** to **Last 30 days**, with **Today**, **This week** and **This
+month** among them, plus **Custom** with **From Date** / **To Date**;
+‹ › step to the window before or after. The default is **Last 1 hour**, and **Clear** resets the
 other three but not the range. **Refresh** is disabled while the custom
 dates are invalid. New rows arrive live on page 1 when they pass the
 filters; on a later page a banner counts them and offers **Go to Page

@@ -4,7 +4,7 @@ defmodule AlterneraPluginValidate.MixProject do
   def project do
     [
       app: :alternera_plugin_validate,
-      version: "0.1.0",
+      version: "0.9.0",
       elixir: "~> 1.19",
       # The LiveView compiler writes the editor's colocated hooks, if it ever
       # has any (`_build/<env>/phoenix-colocated/alternera_plugin_validate/`),

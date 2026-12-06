@@ -3,7 +3,7 @@ title: Circuit breaker
 section: Pipeline plugins
 order: 24
 summary: Stop sending whole exchanges to a partner that keeps failing, from a step in Before until its Close in After.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 A **Circuit breaker** step in Before on the [**Pipelines**](app:/pipelines)
@@ -24,7 +24,7 @@ It takes the container's settings:
   `5xx`, `4xx`, `connection`, `timeout`, `unavailable` and `tls`; `5xx`,
   `connection` and `timeout` by default. Any other answer is a success and
   starts the count again.
-- **Open for** (`open_ms`, 30 s by default): while it is open, every request
+- **Open for (ms)** (`open_ms`, 30 s by default): while it is open, every request
   is refused `circuit_open` at the step.
 - **Trial calls** (`trial_calls`, 1 by default): when the time is up, that
   many exchanges go through. A trial that succeeds closes the circuit; one

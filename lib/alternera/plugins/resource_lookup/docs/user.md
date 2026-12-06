@@ -3,7 +3,7 @@ title: Resource lookup
 section: Pipeline plugins
 order: 15
 summary: Pipeline plugin that reads one resource record, such as a VAT code, by its key.
-verified: "0.1.0"
+verified: "0.9.0"
 ---
 
 A **Resource lookup** step reads one record of a
