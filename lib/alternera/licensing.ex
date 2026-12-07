@@ -97,8 +97,10 @@ defmodule Alternera.Licensing do
   # the fleet-scale capability, and it is gated where the relay is named (the
   # `rpsr/1` ALPN token, `Proxy.SecureIngress`), not on the transport.
   #
-  # `assistant` is free so every installation can try the sidebar; it is still
-  # super-admin only and needs a backend the operator sets up.
+  # `assistant` is free so every installation can try the sidebar; it still
+  # needs a backend the operator sets up, and who may use it is
+  # `Alternera.Assistant.Access`'s to decide (a super admin always, a
+  # tenant's members by the tenant's rule on a backend open to them).
   @free_features ~w(
     test_staleness
     secure_ingress
@@ -186,7 +188,7 @@ defmodule Alternera.Licensing do
     resources:
       "Reference data that resource packages built into the proxy define, such as currencies, units of measure and VAT codes, with its records kept per tenant and read in the UI, over the API and MCP, and from pipelines.",
     assistant:
-      "The assistant sidebar: a super admin chats with an AI agent, on the coding agent installed on the proxy's machine or on a model API, which works through the proxy's own tools."
+      "The assistant sidebar: a super admin, and the members a tenant allows on a backend the tenant set up or the installation shares, chat with an AI agent, on the coding agent installed on the proxy's machine or on a model API, which works through the proxy's own tools."
   }
 
   @doc "Every licensable feature, in declaration order."
