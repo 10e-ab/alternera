@@ -131,6 +131,8 @@ back with it.
 
 ## Editing a trigger
 
+- **Name**: the trigger's name, unique in the tenant: letters, digits,
+  underscore, dot and hyphen (`_ . -`), at most 64 characters.
 - **Pipeline**: the pipeline each run calls.
 - **Run as**: the proxy user the run's exchange is made as. It must be
   active and allowed to be acted as by pipelines. It decides whose
@@ -154,8 +156,8 @@ back with it.
     or one that is not valid, says so there. A time that does not exist on the day the
     clocks go forward is skipped; one that occurs twice when they go back
     runs once.
-  - **Interval**: every so many seconds, counted from one run's start to
-    the next.
+  - **Interval**: every so many seconds (1 second to a day), counted
+    from one run's start to the next.
   - **Continuous**: the next run starts as soon as the last one ends,
     and after an empty run no sooner than a second after that run
     started, so a poll that comes back at once does not spin.
@@ -165,7 +167,8 @@ back with it.
   A source trigger has no mode to pick: it runs once for each message
   ([Source triggers](#source-triggers)), and its editor calls this
   section **Polling**.
-- **Parallel runs**: how many runs may be in flight at once. In
+- **Parallel runs**: how many runs may be in flight at once, 1 to 100
+  (1 by default). In
   continuous mode, the number of consumer loops; in source mode,
   **Messages at once**.
 - **When a run falls due while one is in flight** (cron and interval):
@@ -173,7 +176,8 @@ back with it.
   start anyway while fewer than the parallel runs are in flight.
 - **Placement** (continuous and source): **One instance** keeps every
   loop on one instance, **Spread** spreads the loops over the instances.
-- **Timeout**: how long a run may take. A consumer's timeout must cover
+- **Timeout**: how long a run may take, 1 second to 15 minutes (a
+  minute by default). A consumer's timeout must cover
   its long poll and the work on what it brought. A trigger run is held
   to this timeout, not to the pipeline's own deadline. In source mode a
   message stays hidden from other consumers for the timeout and 30
@@ -190,8 +194,9 @@ back with it.
   Live alone.
 - **Wait after an empty run** (continuous), **backoff** and **notify
   after**: after a failed run the next waits longer each time, up to the
-  backoff's cap, and after the set number of failures in a row the
-  tenant gets a notification, cleared by the next run that is done or
+  backoff's cap (from 1 second up to 5 minutes by default), and after the
+  set number of failures in a row (5 by default) the tenant gets a
+  notification, cleared by the next run that is done or
   empty. In source mode they are **Wait after an empty poll**, **Poll
   pause** and **Notify after this many failed polls or retried messages
   in a row** ([Source triggers](#source-triggers)).
@@ -274,14 +279,23 @@ parameter checks the rest (`id`, `attributes` and the others): a message
 that does not match it is rejected without a run, and the trigger's last
 runs say why.
 
-A message run never skips a step for its body. **Over the limit** set
-to Bypass acts as Refuse here, in the pipeline and in the pipelines it
-calls. Set to Warn, the steps still run on a body over the limit, but a
-body a step leaves past the limit fails that step as under Refuse. A step set to continue on error does not carry the run past a
-body it could not take, and neither does a try whose catch goes on,
-returns or answers with a success, nor an **On error** that answers
-with a success: their steps run, then the run fails. A skipped step could otherwise end the run with a 2xx, and the
-message would be deleted without being processed.
+A message run never skips a step for its body. A skipped step could
+otherwise end the run with a 2xx, and the message would be deleted
+without being processed. So, in the pipeline and in the pipelines it
+calls:
+
+- **Over the limit** set to Bypass acts as Refuse.
+- Set to Warn, the steps still run on a body over the limit, but a body
+  a step leaves past the limit fails that step as under Refuse.
+
+Nothing carries the run past a body a step could not take either. None
+of these does:
+
+- a step set to continue on error;
+- a try whose catch goes on, returns or answers with a success;
+- an **On error** that answers with a success.
+
+Their steps run, then the run fails.
 
 How the run ends decides what becomes of the message:
 
@@ -295,18 +309,24 @@ How the run ends decides what becomes of the message:
 | no run: the input `message` does not match the schema its parameter declares | is rejected |
 
 A message that comes back waits the run's `Retry-After` when it gave one,
-else the trigger's retry time, doubled on each delivery up to its cap. A
-rejected message comes back too, after the retry time alone and never
-sooner than a second, and the queue's own dead-letter settings move it
-once it has come back often enough. A Camel source is the exception: it
-settles a reject itself, as the Camel plugin's page says (RabbitMQ at
-once; a consumer that would read the message again, such as a file
-consumer, after the same retry time). A 401 or 403 retries: fix the
-credential, and the messages are still there. A Fail step's status is the
-answer, so a pipeline decides with a Fail step: 422 to reject a message,
-503 to try it again. A failed step's own status is the answer too: a
-Validate step that refuses a body fails with status 400, so the message
-is rejected. An On error answers in its place when the pipeline has one.
+else the trigger's retry time, doubled on each delivery up to its cap.
+
+A rejected message comes back too. It waits the trigger's retry time,
+doubled and capped the same way, and a `Retry-After` in the run's answer
+is not used for it. It never comes back sooner than a second. The queue's
+own dead-letter settings move it once it has come back often enough. A
+Camel source is the exception: it settles a reject itself, as the Camel
+plugin's page says (RabbitMQ at once; a consumer that would read the
+message again, such as a file consumer, after the same retry time).
+
+A 401 or 403 retries: fix the credential, and the messages are still
+there.
+
+A Fail step's status is the answer, so a pipeline decides with a Fail
+step: 422 to reject a message, 503 to try it again. A failed step's own
+status is the answer too: a Validate step that refuses a body fails with
+status 400, so the message is rejected. An On error answers in its place
+when the pipeline has one.
 
 A message can be delivered more than once (a run whose answer was lost,
 an instance that stopped mid-run, a delete the queue refused), so make the
@@ -339,7 +359,8 @@ section:
   read again each time the source is opened; Save checks the settings
   and shows what the source refuses under them.
 - **Retry base** and **Retry cap**: how long a message that comes back
-  waits, as the table above says.
+  waits, as the table above says. They are in milliseconds: 5000
+  (5 seconds) and 900000 (15 minutes) by default.
 - **Record the source's calls**: **Off**, **Polls with messages** or
   **Every call** ([Seeing the source's calls](#seeing-the-sources-calls)).
 
@@ -350,8 +371,8 @@ the queue and how long a message stays hidden.
 [Polls, holds and pauses](#polls-holds-and-pauses) says what each does
 and how they combine.
 
-Switching a source trigger to another mode drops its source and its
-settings on Save. Source triggers can also be set up through the
+A source trigger has no other mode to switch to: a save that would make
+it a schedule is refused. Source triggers can also be set up through the
 [API](api.md) and the [MCP tools](mcp.md).
 
 The Triggers tab lists a source trigger with its source, **Messages per
@@ -474,8 +495,10 @@ queue keeps them hidden for their hold. From then on the trigger asks
 for half as many messages a poll, down to one, so those messages come
 back after their hold in polls small enough to read; every ten polls
 that bring messages raise it by one again, back to **Messages per
-poll**. The
-trigger's row shows the failed poll as its last error.
+poll**. With that field blank, it rises until it reaches what the source
+brings in one go (10 for Amazon SQS), and from then on a poll asks for
+the free places again. The trigger's row shows the failed poll as its
+last error.
 
 Four settings wait, and each waits for something else:
 

@@ -230,6 +230,14 @@ with its colour, or "—" for none. The page
 itself needs no licence. A row's actions are **Edit**,
 **Deactivate** or **Activate** (pause and play icons) and **Delete**.
 
+An installation whose first-install seed was run (`bin/seed` on a
+release, also part of the development setup) starts with one proxy user
+in its default tenant, **Localhost Proxy User**. Its only method is
+**IP address**, with `127.0.0.1` and `172.18.0.1` (a container bridge's
+host address) reserved, so a client on the proxy's own machine is served
+without a credential. Delete the addresses, or deactivate the user,
+where that is not wanted.
+
 The **Authentication** column shows one badge per method (**Password**,
 **API key**, **Issuer token**, **IP**, **Cert**), an **any of** / **all of** badge when there is more
 than one, the IP list or "None configured - proxy access disabled" for
@@ -243,7 +251,7 @@ certificates, which the proxy refuses all the same.
 ### The proxy user editor
 
 **Edit** and **New Proxy User** open the user in a
-[Workbench](getting-started.md#the-workbench) tab, beside whatever else is open there.
+[Workbench](workbench.md) tab, beside whatever else is open there.
 The top line holds the display name, the username with a copy button,
 and an **Active** switch that applies at once. Below it the sections,
 listed on the left for jumping to one:
@@ -375,10 +383,10 @@ certificate of a user without that method is refused like a revoked
 one. A user meant only for reverse sites ticks only those methods.
 
 **Reverse sites**, in the same form, says where the user signs in this
-way: **All reverse sites**, or the sites ticked in the list under it.
-None ticked means nowhere. A site still decides for itself whether it
-asks callers to sign in, and how. The list row shows "API keys: 2 ·
-Sites: all" (or `none`, or the number of sites).
+way: **All reverse sites**, or the sites ticked in the list under it, at
+most 100. None ticked means nowhere. A site still decides for itself
+whether it asks callers to sign in, and how. The list row shows "API
+keys: 2 · Sites: all" (or `none`, or the number of sites).
 
 #### API keys
 
@@ -408,7 +416,8 @@ A key is also the user's client secret at the tenant's
 [token endpoint](reverse-proxy.md#tokens-from-the-tenant), which trades
 it for a short-lived access token. **Token scopes**, in the user's form,
 lists the scopes such a token may carry, separated by spaces or commas:
-at most 32, each without spaces, quotes or backslashes. A token request
+at most 32, each at most 128 characters, without spaces, quotes or
+backslashes. A token request
 that names none gets them all, and one that names a scope not listed is
 refused. A pipeline's
 [access settings](pipelines.md#who-may-run-a-pipeline) read them as they
@@ -487,38 +496,54 @@ is never listed.
 
 ### Limiting where a user may call from
 
-**Only from**, right under the methods in the user's form, lists the networks the user may
-call from: IP addresses
-or CIDR blocks such as `203.0.113.0/24` or `2001:db8::/32`, separated by
-commas or spaces, at most 32. Empty, the default, means anywhere. Set,
-the list is a second check after the user signed in, whatever the
+**Only from**, first in the **Access** section of
+[the proxy user editor](#the-proxy-user-editor), lists the networks the
+user may call from: IP addresses or CIDR blocks such as `203.0.113.0/24`
+or `2001:db8::/32`, separated by commas or spaces, at most 32. Empty,
+the default, means anywhere.
+
+Set, the list is a second check after the user signed in, whatever the
 method: a password or a reserved address on the forward proxy port, an
 API key, a token or an access certificate at a reverse site, and an API
 key at the tenant's token endpoint. A request from any other address is
-refused: `403 Forbidden` at a reverse site, `403` with `access_denied`
-at the token endpoint, and on the forward proxy port the same `407` or
-refused handshake as any failed sign-in there. The list shows such a
-user with an **Only from: 2** badge; hovering it names the networks.
+refused:
+
+| Where | The refusal |
+|-------|-------------|
+| A reverse site | `403 Forbidden` |
+| The token endpoint | `403` with `access_denied` |
+| The forward proxy port | The same `407` or refused handshake as any failed sign-in there |
+
+The list shows such a user with an **Only from: 2** badge; hovering it
+names the networks.
 
 It is not a method: a method proves who the caller is, **Only from**
 restricts where a caller that proved it may come from. Unlike a reserved
-IP address, a network listed here never signs anyone in
-and claims nothing, so any number of users may name the same network
-and a tenant's own admins set it. Each entry is stored in its canonical
-form (`203.0.113.7/24` becomes `203.0.113.0/24`), and one that is not an
-address or a block refuses the save. At a reverse site the address
-checked is the one the connection comes from, so behind a load balancer
-it is the balancer's. The forward proxy port reads the client's address
-from a PROXY protocol header when the installation turns that on, and
-the token endpoint from `X-Forwarded-For` sent by the proxies the
-installation trusts. Over the
-MCP tools the field is `allowed_networks` on `create_proxy_user` and
-`update_proxy_user`.
+IP address, a network listed here never signs anyone in and claims
+nothing, so any number of users may name the same network and a tenant's
+own admins set it. Each entry is stored in its canonical form
+(`203.0.113.7/24` becomes `203.0.113.0/24`), and one that is not an
+address or a block refuses the save.
+
+Which address is checked depends on the door:
+
+- At a reverse site it is the one the connection comes from, so behind a
+  load balancer it is the balancer's.
+- The forward proxy port reads the client's address from a PROXY
+  protocol header when the installation turns that on.
+- The token endpoint reads it from `X-Forwarded-For` sent by the proxies
+  the installation trusts.
+
+Over the MCP tools the field is `allowed_networks` on
+`create_proxy_user` and `update_proxy_user`.
 
 ## Authentication methods
 
-A proxy user has one or more methods, ticked under **How this user signs
-in**, and a **Method Matching** rule. The methods cover both doors: the
+A proxy user has one or more methods and a rule for how they combine.
+The editor's **Sign-in** section has a switch per method and **Any
+method** / **All methods**; the dialog (Workbench off) ticks them under
+**How this user signs in** and calls the rule **Method Matching**, with
+**Any ticked method (OR)** and **All ticked methods (AND)**. The methods cover both doors: the
 forward proxy port and [reverse sites](#signing-in-at-reverse-sites).
 Each door checks the methods it can and passes over the others:
 
@@ -530,39 +555,69 @@ Each door checks the methods it can and passes over the others:
 | **Client certificate**          | The TLS connection presents a registered access certificate                                | Forward proxy port, reverse sites |
 | **IP address**                  | The connection's source address is one of the user's reserved addresses                    | Forward proxy port, reverse sites that accept **Client address** |
 
-**Any ticked method (OR)**, the default, signs the user in as soon as
-one method the door checks matches. **All ticked methods (AND)** asks
-for every ticked method that door checks, all naming the same proxy
-user. A user with **Password**, **API key** and **IP address** under
-**All** therefore needs its password and address at the forward proxy
-port, and a key and its address at a reverse site. An API key and an
-issuer's token travel in the same header, so under **All** either one
-counts. With a certificate in the set, such a user can only connect over
-TLS, because a plain connection cannot present one. At a reverse site a
-method the site does not accept cannot be proved, so a user that needs
-it is refused there with `401`, not counted against the address.
+The rule decides how many of them a door asks for:
 
-On a plain connection a request that carries a `Proxy-Authorization`
-header is identified by it: the credential names the proxy user, and
-the source address only counts when it is in that user's own list. A
-credential from an address in the user's list authenticates as `ip`
-under **Any** and as `both` under **All**; from any other address it
-authenticates as `basic` under **Any** and is refused under **All** over
-password and IP. A header that does not verify is refused, even from an
-address in some user's list. A request with no header is identified by
-its source address: only active users with the IP method are looked up,
-and a match under **Any** authenticates as `ip`. The exception is HTTP/2
-with prior knowledge, where a listed address authenticates the
-connection before any request is read. On a TLS connection the
-certificate is matched at the handshake and recorded as `cert`, or
+- **Any ticked method (OR)**, the default, signs the user in as soon as
+  one method the door checks matches.
+- **All ticked methods (AND)** asks for every ticked method that door
+  checks, all naming the same proxy user.
+
+A user with **Password**, **API key** and **IP address** under **All**
+therefore needs its password and address at the forward proxy port, and
+a key and its address at a reverse site. Three things follow from
+**All**:
+
+- An API key and an issuer's token travel in the same header, so either
+  one counts.
+- With a certificate in the set, such a user can only connect over TLS,
+  because a plain connection cannot present one.
+- At a reverse site a method the site does not accept cannot be proved,
+  so a user that needs it is refused there with `401`, not counted
+  against the address.
+
+### What the forward proxy port records
+
+Each connection on the forward proxy port ends up with one value, the
+**Auth Method** shown on the connection and on every exchange, or is
+refused.
+
+#### On a plain connection
+
+A request that carries a `Proxy-Authorization` header is identified by
+it: the credential names the proxy user, and the source address only
+counts when it is in that user's own list. A request with no header is
+identified by its source address: only active users with the IP method
+are looked up.
+
+| The request carries | Source address | Under **Any** | Under **All** |
+|---------------------|----------------|---------------|---------------|
+| A header that verifies | In that user's list | `ip` | `both` |
+| A header that verifies | Any other address | `basic` | Refused, over password and IP |
+| A header that does not verify | Any, even one in some user's list | Refused | Refused |
+| No header | In a user's list | `ip` | Refused |
+| No header | Any other address | Refused | Refused |
+
+A user whose only method is **Password** or **IP address** has nothing
+to combine, so it reads as under **Any**. A user that needs a
+certificate under **All** is refused on every row: a plain connection
+cannot present one.
+
+The exception is HTTP/2 with prior knowledge, where a listed address
+authenticates the connection before any request is read.
+
+#### On a TLS connection
+
+The certificate is matched at the handshake and recorded as `cert`, or
 `cert+basic`, `cert+ip` and `cert+basic+ip` when **All** also demands
 the other methods — the address is checked at the handshake, the
-password on the first request. That value is the **Auth Method** shown
-on the connection and on every exchange. A connection that proves
-nothing gets `407 Proxy Authentication Required` and is closed. After
-10 failed attempts from one address, a refused certificate included, the
-proxy answers `429 Too Many Requests` for a minute before looking at
-credentials at all.
+password on the first request.
+
+#### When nothing is proved
+
+A connection that proves nothing gets `407 Proxy Authentication
+Required` and is closed. After 10 failed attempts from one address, a
+refused certificate included, the proxy answers `429 Too Many Requests`
+for a minute before looking at credentials at all.
 
 ```mermaid
 flowchart TD

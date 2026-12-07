@@ -57,7 +57,8 @@ page's own host: on `http://api.example.com/docs`, a base path of `/v1`
 reads `http://api.example.com/v1`. Turn it off for docs that should only
 be read.
 
-**Title** (`title`) is the page's title, **API docs** when empty.
+**Title** (`title`) is the page's title, at most 200 bytes, **API docs**
+when empty.
 
 ## Which definitions a page shows
 

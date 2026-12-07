@@ -104,8 +104,32 @@ since the link was made) shows the last page instead.
 | **Protocol**  | Client protocol → upstream protocol, e.g. HTTP/2 → HTTP/1.1           |
 | **Time**      | Response time; a live counter while pending; muted on a terminated exchange, where it measures the tear-down rather than the upstream |
 | **Size**      | Request and response body sizes; ✂️ when a body was truncated, 🗜️ when it was stored decompressed; on a terminated exchange "↓ delivered / advertised" |
-| **Pipelines** | Whether pipelines acted on the exchange, the evaluation mode and the pipelines' time: matching plus the request and response phases (a held body's decoding and encoding included), without the outbound part, the time Request steps waited on calls outside the proxy. The tooltip names the outbound part and splits the rest into match, request and response; each step's own time is in the executions. The badge opens the [flow](pipelines.md#executions-in-the-flow) of the innermost pipeline that still exists, on **Executions** with this exchange's execution selected, or, when none exists any more, the [pipeline executions](#the-pipeline-executions). Below the badge: [what happened to the upstream](#what-happened-to-the-upstream) when it was not simply called, and **On error** when a pipeline's On error ran |
+| **Pipelines** | Whether [pipelines](pipelines.md) acted on the exchange, the evaluation mode and the pipelines' time; the list under the table says what the time holds and where the badge leads |
 | **Test**      | Whether a test matched and whether its assertions passed; links to the execution |
+
+A [pipeline](pipelines.md) is a set of steps the proxy runs on the
+exchanges it matches: on the request, on the response, and in its **On
+error** when a step fails. The **Pipelines** column says this about
+them:
+
+- The time is the pipelines' own: matching them to the exchange, plus
+  their request and response phases (a held body's decoding and encoding
+  included).
+- The outbound part is left out of it: the time
+  [Request](plugin-request.md) steps, the steps that call another
+  service, waited on calls outside the proxy.
+- The tooltip names the outbound part and splits the rest into match,
+  request and response. Each step's own time is in the executions, the
+  record of each run of a pipeline.
+- The badge opens the [flow](pipelines.md#executions-in-the-flow), the
+  pipeline's page, of the innermost pipeline that still exists, on
+  **Executions** with this exchange's execution selected. When none
+  exists any more, it opens the
+  [pipeline executions](#the-pipeline-executions).
+- Below the badge is
+  [what happened to the upstream](#what-happened-to-the-upstream) when
+  it was not simply called, and **On error** when a pipeline's On error
+  ran.
 
 Columns drop out as the window narrows: **Dir** and **Protocol** first,
 then **Size**, **Pipelines** and **Test**, then **Method**. Drag a column
@@ -144,9 +168,9 @@ pause; **Refresh** re-runs the current query and returns to page 1.
 A hidden browser tab always pauses, silently, and refreshes page 1 when
 it comes back. Two personal preferences on
 [your account page](your-account.md#preferences) add to this:
-**Auto-pause live updates when expanding rows** pauses when you expand a
+**Pause live updates when expanding rows** pauses when you expand a
 row on the HTTP or WebSocket Messages tab and resumes once the last
-expanded row is collapsed; **Pause live updates when window loses
+expanded row is collapsed; **Pause live updates when the window loses
 focus** (on by default) also pauses when the window loses focus while
 still visible, as on a second monitor.
 
@@ -366,26 +390,38 @@ spins until the response arrives.
 
 ### The Pipelines group
 
-**Applied Pipelines** lists the pipelines that matched, with the
-evaluation mode (**COMPILED** or **INTERPRETED**), the pipelines' time
-and the compiled pipelines version. The time has three parts:
-**matching** (finding the tenant's pipelines and matching them),
-**request** (the steps on the request head and body) and **response**
-(the steps on the response head and body, After and On error included).
-Waiting for a held body is in none of them. When steps waited on calls
-outside the proxy, **of which outbound** follows: the part of request and
-response spent on a Request step's calls (every attempt and redirect,
-failed calls too) and on fetching an auth profile's token. A Call step
-to another pipeline is not outbound in itself; the Request steps of the
-pipeline it calls are. Last come the steps' **reductions**, the work
-every pipeline's steps did as the Erlang VM counts it, which does not
-change with the machine's load (matching is not in it). A **!** after
-the reductions means some steps ran work outside the VM (a WebAssembly,
-Camel or Command step), which the count leaves out; the tooltip says how
-long it took. Each step's own
-time and reductions are in the execution. Exchanges recorded before the
-split show the request-head time alone: matching and the request-head
-steps.
+**Applied Pipelines** lists the [pipelines](pipelines.md) that matched,
+with the evaluation mode (**COMPILED** or **INTERPRETED**), the
+pipelines' time and the compiled pipelines version.
+
+The time has three parts. Waiting for a held body is in none of them.
+
+- **matching**: finding the tenant's pipelines and matching them.
+- **request**: the steps on the request head and body.
+- **response**: the steps on the response head and body. That includes
+  **After**, the section of a pipeline that runs on the response, and
+  [**On error**](pipelines.md#on-error), the one that runs when a step
+  fails ([the sections](pipelines.md#the-sections)).
+
+When steps waited on calls outside the proxy, **of which outbound**
+follows. It is the part of request and response spent on:
+
+- the calls of a [Request](plugin-request.md) step, a step that calls
+  another service: every attempt and redirect, failed calls too;
+- fetching an [auth profile's](variables-and-auth-profiles.md) token.
+
+A [Call](plugin-call.md) step, which runs another pipeline, is not
+outbound in itself; the Request steps of the pipeline it calls are.
+
+Last come the steps' **reductions**, the work every pipeline's steps did
+as the Erlang VM counts it, which does not change with the machine's
+load (matching is not in it). A **!** after the reductions means some
+steps ran work outside the VM (a WebAssembly, Camel or Command step),
+which the count leaves out; the tooltip says how long it took.
+
+Each step's own time and reductions are in the execution. Exchanges
+recorded before the split show the request-head time alone: matching
+and the request-head steps.
 
 **Show** beside the time opens the flow of the innermost pipeline that
 ran and still exists, on its **Executions** tab with this exchange's

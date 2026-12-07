@@ -40,7 +40,9 @@ response. Add one to a pipeline from [**Pipelines**](app:/pipelines).
 
 ## What the step sends
 
-- **Method** (`method`) and **URL** (`url`): its path and query may hold
+- **Method** (`method`: `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD` or
+  `OPTIONS`; `GET` when left out) and **URL** (`url`, required): the URL's
+  path and query may hold
   templates (`${var.lang}`, `${path}`, `${path.id}`) and
   [tenant variables](pipelines.md#tenant-variables-and-secrets)
   (`{{VERSION}}`, `{{secret.API_KEY}}`). The scheme, host and port take
@@ -197,7 +199,8 @@ call's URL, in its `Authorization` header: the profile a
 says (`https`, or `http` when the profile allows it, on the profile's
 port; the exact host before the longest `*.suffix`). The token is fetched
 once and reused until it is about to expire; a profile's `{{VARS}}`
-resolve from global variables. A header the step names `Authorization`
+take the values of the environment the exchange runs in, and resolve
+from global variables alone for an exchange in none. A header the step names `Authorization`
 keeps its case and only its value is replaced.
 
 The service may revoke a token before it expires, so a `401` gets one
@@ -240,32 +243,39 @@ step does not renew a second time.
 
 A status in **Success statuses** (`success_statuses`, default `2xx`;
 entries are `2xx`, `201` or `200-204`) writes To. Any other status fails
-the step with `http_status`, the status in `${error.status}`. The step
-then writes none of its To rows, but what its Status and Headers rows
-selected from that response goes with the error, under the variable the
-row would have written: `${error.outputs.order_etag}` in a template, an
-**Error** condition on **outputs** with that name in a branch or catch.
-A row that writes no variable is named after its output (`status`,
-`headers.etag`). The call and the response, its headers and body
-included, go with the error as `${error.request.…}` and
+the step with `http_status`, the status in `${error.status}`.
+
+The step then writes none of its To rows, but what its Status and
+Headers rows selected from that response goes with the error, under the
+variable the row would have written: `${error.outputs.order_etag}` in a
+template, an **Error** condition on **outputs** with that name in a
+branch or catch. A row that writes no variable is named after its output
+(`status`, `headers.etag`). The call and the response, its headers and
+body included, go with the error as `${error.request.…}` and
 `${error.response.…}`
 ([the error's details](pipelines.md#the-errors-details)), so an On error
-elsewhere can answer with what the service said. A failed
-call keeps its type: `blocked` (an address or protocol the tenant does
-not allow), `connection`, `response_too_large` (the response was larger
-than the step reads), `tls`, `timeout`, `unavailable`,
-`forward_pipeline_failed` (a forward-side pipeline failed the call),
-`not_found` (the grant is gone), `depth_exceeded`, `invalid_request`
-(a header value resolved to text with a line break, or a URL value with a
-`.` or `..` segment, so a value read from the exchange can neither add
-header lines to the call nor move it to another path) and `auth_failed`
-(with **Authorize**, no profile or no token). Each reaches the
-step's On failure, a catch and On error like any step's error, with
-`${error.status}` the status the proxy would have answered (`403` for
-`blocked`, `504` for `timeout`, `503` for `unavailable`, `502` for
-`connection`, `response_too_large`, `tls` and `forward_pipeline_failed`). `not_found`,
-`depth_exceeded`, `invalid_request` and `auth_failed` have no status:
-`${error.status}` is empty for them, so an On error that answers them names its own.
+elsewhere can answer with what the service said.
+
+A failed call keeps its type. Each reaches the step's On failure, a
+catch and On error like any step's error, with `${error.status}` the
+status the proxy would have answered:
+
+| Type | When | `${error.status}` |
+|---|---|---|
+| `blocked` | an address or protocol the tenant does not allow | `403` |
+| `connection` | | `502` |
+| `response_too_large` | the response was larger than the step reads | `502` |
+| `tls` | | `502` |
+| `timeout` | | `504` |
+| `unavailable` | | `503` |
+| `forward_pipeline_failed` | a forward-side pipeline failed the call | `502` |
+| `not_found` | the grant is gone | none |
+| `depth_exceeded` | | none |
+| `invalid_request` | a header value resolved to text with a line break, or a URL value with a `.` or `..` segment, so a value read from the exchange can neither add header lines to the call nor move it to another path | none |
+| `auth_failed` | with **Authorize**, no profile or no token | none |
+
+For a type with no status `${error.status}` is empty, so an On error
+that answers it names its own.
 
 A redirect is a status like any other, unless **Follow redirects**
 (`follow_redirects`) is on:
@@ -273,13 +283,16 @@ then at most five redirects to the same scheme, host and port are
 followed, each a call of its own. A `303`, and a `301` or `302` after a
 `POST`, is followed with a `GET` without a body.
 
-**Retry** (`retry`) re-sends the call: at most **Max attempts** (1 to 5), with
-**Delay (ms)** (0 to 10,000) between attempts, growing by **Backoff**
-(`none`, `linear`, `exponential`), on the outcomes **Retry on** lists
-(`5xx`, `4xx`, `connection`, `timeout`, `unavailable`, `tls`). Every
+**Retry** (`retry`, an object) re-sends the call: at most **Max attempts**
+(`max_attempts`, 1 to 5; 1 when left out, so nothing is retried), with
+**Delay (ms)** (`delay_ms`, 0 to 10,000, default 0) between attempts,
+growing by **Backoff** (`backoff`: `none`, the default, `linear` or
+`exponential`), on the outcomes **Retry on** lists (`on`: `5xx`, `4xx`,
+`connection`, `timeout`, `unavailable`, `tls`; in YAML `5xx`,
+`connection` and `timeout` when left out). Every
 attempt and every delay counts against the step's **Timeout**; the
 forward side does not retry the call again. Without an **Attempt timeout
-(ms)** (`attempt_timeout_ms`, 1 to 600,000) an attempt may take all of the
+(ms)** (`attempt_timeout_ms` inside `retry`, 1 to 600,000) an attempt may take all of the
 step's time that is left, so a service that holds the first call leaves
 none for a retry. With one, an attempt (its redirects included) that has
 no complete response after that long fails as `timeout` ("no complete

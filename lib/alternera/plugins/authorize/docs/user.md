@@ -37,8 +37,10 @@ On a reverse site it is the site's upstream, not the public hostname the
 client called, unless an earlier step sent the request to another host or
 port: then it is that host. A step that changes only the scheme keeps the
 site's upstream, with the new scheme. The token is fetched once and
-reused until it is about to expire, and a profile's `{{VARS}}` resolve
-from global variables. An
+reused until it is about to expire. A profile's `{{VARS}}` take the
+values of the environment the request runs in, with a token kept per
+environment, and resolve from global variables alone for a request in
+none. An
 `Authorization` header the client sent keeps its case and only its
 value is replaced.
 

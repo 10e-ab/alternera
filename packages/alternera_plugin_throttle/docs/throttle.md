@@ -18,13 +18,16 @@ some steps instead, put them in a
 
 It takes the container's settings:
 
-- **Calls** per **Period (ms)** (`calls` and `per_ms`): no window of that length
+- **Calls** per **Period (ms)** (`calls`, 1 to 10,000, and `per_ms`, 1 to
+  3,600,000, set together): no window of that length
   sees more exchanges start, whatever window the partner counts in.
-- **Max at a time** (`max_concurrent`): exchanges inside at the same time.
-- **Max wait (ms)** (`max_wait_ms`, 10 s by default): how long a request waits
+- **Max at a time** (`max_concurrent`, 1 to 10,000): exchanges inside at
+  the same time.
+- **Max wait (ms)** (`max_wait_ms`, 0 to 300,000; 10 s by default, 0
+  refuses at once): how long a request waits
   for its turn. One that gets none in time, or before the pipeline's own
   time runs out, is refused `throttled`.
-- **Name** (`name`): steps and containers with the same name share their
+- **Name** (`name`, at most 100 characters): steps and containers with the same name share their
   turns across the tenant's pipelines, so a partner reached through a whole
   exchange and through a Request step elsewhere sees one limit. A step
   without a name counts its own exchanges. Each
@@ -38,10 +41,10 @@ in the order they came. The count is kept in memory on each proxy instance:
 with two instances, each allows the full limit, and a restart starts it
 again.
 
-**On refusal** says what a refused request does. **Fail**, the default,
-fails `throttled`: a try around the step or On error can answer, and with
+**On refusal** (`on_refusal`) says what a refused request does. **Fail**
+(`fail`), the default, fails `throttled`: a try around the step or On error can answer, and with
 nothing catching it the client gets 429 with a `Retry-After` header saying
-when to try again. **Skip to After** answers that 429 itself and skips to
+when to try again. **Skip to After** (`skip_to_after`) answers that 429 itself and skips to
 After: the Implementation and the After steps above the Close are skipped,
 and the steps below the Close run on the answer, as they run on any other.
 Use it when those steps shape every answer the pipeline gives (headers, a

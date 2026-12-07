@@ -72,13 +72,14 @@ need the `tenant_admin` role on the tenant you are switched to.
 ### The site editor
 
 **New Site** and **Edit** open the site in a
-[Workbench](getting-started.md#the-workbench) tab, beside whatever else
+[Workbench](workbench.md) tab, beside whatever else
 is open there. The top line holds the name and, for a saved site, a
 **Served** switch that takes it on or off the air at once. Below it the
 sections, listed on the left for jumping to one: **Hostnames**,
 **Upstream**, **TLS**, **Headers**, **Environment**, **Sign-in** and
 **Delete**. The fields are the ones in the table below, under shorter
-labels (**Scheme**, **Host**, **Port**, **Host header**); a new site's
+labels (**Scheme**, **Host**, **Port**, **Host header**, **No upstream:
+pipelines answer every request**); a new site's
 **Serve it once created** is the table's **Enabled**. **Save** in the
 footer writes them together and **Discard** puts them back; **Close**
 with unsaved changes asks "Discard your unsaved changes?" first. The
@@ -224,7 +225,7 @@ that answers it.
 A pipeline that rewrites the host or URL to another host or port still
 sends its request there, under the same rule as on any site
 ([which upstreams a site may front](#which-upstreams-a-site-may-front)).
-Name the scheme in that rewrite (a **Rewrite URL** with the full URL);
+Name the scheme in that rewrite (a **URL Rewrite** with the full URL);
 a rewrite of the host alone is sent with the scheme of the listener the
 request came in on. A rewrite that changes only the path is not a move,
 and the request gets the `404`. A WebSocket handshake no pipeline
@@ -286,17 +287,24 @@ site checks.
 - **Client address**: the address the connection comes from, when it is
   one of a proxy user's [reserved IP addresses](members-and-proxy-users.md#allowing-a-client-by-ip-address)
   and that user signs in by address alone here (**IP address** ticked,
-  under **Any**, or the only method a reverse site checks). It counts
-  only for a request that carries no `Authorization` header and no key
-  header: a key or token names its caller, one that fails is refused
-  rather than handed to whoever reserved the address, and a header this
-  site cannot read (`Bearer wrong`) gets `401` like any request without
-  a credential. Under **All** the address is also how a user that needs
-  **IP address** proves it next to a key. The site sees the address of the connection itself, never an
+  under **Any**, or the only method a reverse site checks). Its rules
+  are listed below.
+
+**Client address** differs from the other methods in what it reads:
+
+- It counts only for a request that carries no `Authorization` header
+  and no key header: a key or token names its caller.
+- A key or token that fails is refused rather than handed to whoever
+  reserved the address.
+- A header this site cannot read (`Bearer wrong`) gets `401` like any
+  request without a credential.
+- Under **All** the address is also how a user that needs **IP
+  address** proves it next to a key.
+- The site sees the address of the connection itself, never an
   `X-Forwarded-For` header, so behind a load balancer every caller has
-  the balancer's. Tick it only for callers that reach the proxy
-  directly, such as services on a private network; the form warns when it
-  is ticked.
+  the balancer's.
+- Tick it only for callers that reach the proxy directly, such as
+  services on a private network; the form warns when it is ticked.
 
 Under Optional, a bearer token that is neither a key nor a token of a
 trusted issuer or of the tenant is meant for the upstream and goes there as it came. A
@@ -398,7 +406,7 @@ nodes within 30 seconds.
 [**Caller sign-in**](app:/tenants/{tenant}?tenants_tab=caller_sign_in)
 page, are the identity providers
 whose tokens your sites may accept. A site accepts the tokens of the
-issuers its form ticks. **How tokens are checked** picks one of two
+issuers its form ticks, at most 20 per site. **How tokens are checked** picks one of two
 ways:
 
 - **Key set (JWT)**: the token is a JWT the proxy checks on its own,
@@ -412,6 +420,8 @@ ways:
 
 An issuer has:
 
+- **Name**: what the provider is, shown in lists and logs; required, at
+  most 100 characters.
 - **Issuer**: the token's `iss`, exactly as the provider writes it,
   often its URL with or without a trailing slash.
 - **Key set URL (JWKS)**, for a key set issuer: where the provider publishes the public keys its
@@ -435,7 +445,7 @@ An issuer has:
   not active is kept for 5 seconds, so a client repeating a bad token does
   not reach the provider with every request.
 - **Audiences**: the `aud` values a token must name one of: what the
-  provider calls your API. Never put an application's client id here: a
+  provider calls your API; at least one and at most 20. Never put an application's client id here: a
   provider gives the sign-in token it hands that application (its ID
   token) the client id as its audience, so that token would sign in too.
 - **Subject claim**: the claim that names the caller, `sub` by default.
@@ -443,6 +453,9 @@ An issuer has:
   in `client_id` or `azp` instead.
 - **Scope claim**: the claim the token's scopes are in, `scope` by
   default (a space-separated list); some providers use `scp`.
+- **Groups claim**: the claim the groups of a caller mapped to no proxy
+  user are read from, a list of names. Empty, the default, gives such a
+  caller no groups; a mapped caller has its proxy user's groups.
 - **Sign in subjects mapped to no proxy user**: off by default. A token signs in as
   the proxy user its subject is [mapped to](members-and-proxy-users.md#token-subjects),
   and a token mapped to no one is refused. Turned on, such a token signs
@@ -529,7 +542,10 @@ network signs in nowhere.
 The token is a JWT signed with the tenant's
 [caller assertion key](plugin-assert_caller.md), so an upstream can
 verify it from the same key set, and names its type as an access token:
-an `Alternera-Caller` assertion is never taken for one. It lives
+an `Alternera-Caller` assertion is never taken for one. The keys are
+kept under **Caller assertion keys**, the third and last section of the
+[**Caller sign-in**](app:/tenants/{tenant}?tenants_tab=caller_sign_in)
+page, below **Token endpoint**. It lives
 **Token lifetime** seconds, 600 by default and between 60 and 3600, set
 in the same section; a client asks again when it runs out. It signs in
 only at the site it was minted for, and only while the API key it was

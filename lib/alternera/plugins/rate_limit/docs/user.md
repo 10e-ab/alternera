@@ -7,11 +7,11 @@ verified: "0.9.0"
 ---
 
 A **Rate limit** step in a pipeline on the [**Pipelines**](app:/pipelines) page refuses a request at once when its key has sent more
-than a rate allows: **Requests** per **Per seconds** (up to an hour), with
-a **Burst** that may pass at once after a quiet spell (the requests' number
+than a rate allows: **Requests** (`requests`, 1 to 1,000,000) per **Per
+seconds** (`per_seconds`, 1 to 3,600), with a **Burst** (`burst`) that may pass at once after a quiet spell (the requests' number
 when left empty). It stands on the request side.
 
-The **Key** says what is counted apart. It is `${caller.key}` by default,
+The **Key** (`key`, at most 256 bytes) says what is counted apart. It is `${caller.key}` by default,
 one count per caller that signed in: a proxy user or a token subject. A
 caller that did not sign in has no caller key, and all of them share one
 count; `${client_ip}` counts them by address instead. The key can be any

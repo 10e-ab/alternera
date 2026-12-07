@@ -25,21 +25,21 @@ implementation:
 
 The settings:
 
-- **Audience** (required): what the upstream calls itself. It becomes the
+- **Audience** (`audience`, required, at most 500 bytes): what the upstream calls itself. It becomes the
   token's `aud`, which the upstream checks, so a token meant for one
   service is refused by another.
-- **Lifetime (seconds)**: how many seconds the token is valid, 5 to 3600; 60 when
+- **Lifetime (seconds)** (`lifetime_seconds`): how many seconds the token is valid, 5 to 3600; 60 when
   left empty. Keep it short: the upstream reads the token once, as the
   request arrives.
-- **Header**: the header the token goes in, `Alternera-Caller` when left
+- **Header** (`header`): the header the token goes in, `Alternera-Caller` when left
   empty. A header the request needs as it is cannot be picked: its
   credentials and framing (`Authorization`, `Host`, `Content-Length`,
   `Cookie`, …), the hop-by-hop ones (`Connection`, `Upgrade`, …) and those
   the proxy writes itself (`Forwarded`, `X-Forwarded-*`). The field
   suggests the common request headers, less those.
-- **Anonymous caller**: what a request with no signed-in caller gets.
-  **Fail** (the default) fails the step with `unauthenticated` and
-  `${error.status}` 401; **Skip** sends the request on without the
+- **Anonymous caller** (`anonymous`): what a request with no signed-in
+  caller gets. **Fail** (`fail`, the default) fails the step with `unauthenticated` and
+  `${error.status}` 401; **Skip** (`skip`) sends the request on without the
   header.
 
 The token carries:

@@ -47,8 +47,8 @@ list.
 ### Grouping and filtering the list
 
 **Tree** is the default view; **View:** switches to **Table**. The tree
-groups tests by label keys. The starting keys are the tests' **Default
-Organize By** on the tenant's
+groups tests by label keys. The starting keys are the **Tests** field
+of the tenant's
 [**Tree views**](tenant-settings.md#tree-views) card, keeping only keys
 your tests carry; without a usable key the tree groups by `host`, or by
 the first key alphabetically. **Organize by:** shows one pill per key,
@@ -486,18 +486,27 @@ records only requests with no seq at all. The limit applies to CREATE
 only: UPDATE and DELETE find their tests by id at any depth.
 
 The generated request-body assertion follows the request that was seen.
-In `auto` mode a request without a body yields an `is_empty` check, one
-with a body an `equals` check against that body, and a body that was not
-recorded as text — binary, or stored as a file — a `not_empty` check,
-since there is no value to pin; `presence` only ever yields `is_empty`
-or `not_empty`. Use it for endpoints whose payload differs from call to
-call. An UPDATE rebuilds the generated assertion in the mode the UPDATE
-carries, and no header means `auto`: send `presence` again on every
-UPDATE of a test that should stay loose. Request-body assertions you
-wrote yourself keep their shape: an `is_empty` or `not_empty` check
-flips with the traffic, an `equals` check takes the new payload, and any
-other operator is left alone. A test that has no request-body assertion
-gains the generated one on the next UPDATE that does not say `off`.
+In `auto` mode:
+
+| The request | The check |
+|---|---|
+| has no body | `is_empty` |
+| has a body recorded as text | `equals` against that body |
+| has a body that was not recorded as text (binary, or stored as a file) | `not_empty`, since there is no value to pin |
+
+`presence` only ever yields `is_empty` or `not_empty`. Use it for
+endpoints whose payload differs from call to call.
+
+On an UPDATE:
+
+- The generated assertion is rebuilt in the mode the UPDATE carries, and
+  no header means `auto`: send `presence` again on every UPDATE of a
+  test that should stay loose.
+- Request-body assertions you wrote yourself keep their shape: an
+  `is_empty` or `not_empty` check flips with the traffic, an `equals`
+  check takes the new payload, and any other operator is left alone.
+- A test that has no request-body assertion gains the generated one on
+  the next UPDATE that does not say `off`.
 
 When a spy runs, the proxy adds its verdict to the response, so a suite
 can assert without reading the dashboard:
@@ -547,7 +556,7 @@ response without the header is left alone.
 ## The test editor
 
 The [editor](app:/tests/new) opens as a tab in the
-[Workbench](getting-started.md#the-workbench), headed **Create New
+[Workbench](workbench.md), headed **Create New
 Mock**, **Edit Spy**, and so on, with **Save** and **Close** at the
 bottom. **Save** keeps the editor open: a new test is created and the
 editor stays on it, with a toast whose **Edit mock** / **Edit spy** link
@@ -604,7 +613,7 @@ The left column of **Parallel** holds the identity and matching fields:
 | Field                  | Notes                                                                                   |
 |------------------------|-----------------------------------------------------------------------------------------|
 | **Test ID**            | The saved test's own id, read-only with a copy button. The value clients send in `ALTERNERA-TEST-ID` is a header condition, not this field |
-| **Connected Exchange**    | Paste an exchange id and **Update** to relink; **Clear** (with a confirmation) detaches. An id that is not an exchange id, or not recorded for the tenant, is refused with a message. **Show** opens the linked exchange as a [Workbench](getting-started.md#the-workbench) tab |
+| **Connected Exchange**    | Paste an exchange id and **Update** to relink; **Clear** (with a confirmation) detaches. An id that is not an exchange id, or not recorded for the tenant, is refused with a message. **Show** opens the linked exchange as a [Workbench](workbench.md) tab |
 | **Environment**        | Which environment's variables substitute `{{NAME}}` placeholders; **(Global variables only)** uses none. An environment variable wins over a global one of the same key |
 | **Name**, **Description** | Free text; the name is what executions and exports show                              |
 | **Priority**           | 1 to 1000 in the form, default 100; lower wins                                          |
@@ -985,7 +994,7 @@ actual**. **View Exchange** opens the exchange in [Search](app:/search)
 and **Show in Test** opens that run in the editor; closing it comes back
 to this tab with its filters and expanded rows.
 
-In the [Workbench](getting-started.md#the-workbench) an execution opens
+In the [Workbench](workbench.md) an execution opens
 as an **Execution · <test>** tab instead — from the list, this tab, an
 exchange's details on the [monitor](app:/monitor?monitor_tab=http) or in
 [Search](app:/search), or the link `/tests?execution_id=<id>` — with the

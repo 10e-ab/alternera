@@ -171,8 +171,8 @@ is written with a leading `'` so a spreadsheet shows it as text rather
 than running it as a formula; importing the file takes the `'` off
 again.
 
-**Import CSV** reads a file with the same header (the `id` column is
-ignored, and a column may be left out). Before anything is saved, a preview
+**Import CSV** reads a `.csv` file of at most 5 MB with the same header
+(the `id` column is ignored, and a column may be left out). Before anything is saved, a preview
 shows each row with what it will do: create a record, or update the record
 that already has the row's key. Rows with errors are marked with their line
 number and the errors.

@@ -160,28 +160,37 @@ direction only. Sending one the wrong way is not a mismatch.
 
 A body is checked when its media type is JSON (`application/json` or a
 `+json` type) and the definition gives it a schema; a body of another type
-the definition lists is accepted as it is. A request body the operation
-does not take, a required one that is empty, a body without a
-`Content-Type` and a type the definition does not list are mismatches. A
-request sent without a body (a plain `GET`) counts as an empty one, so it
-passes an operation that takes no body. The `Content-Type` is the head's
-part of the body check: a type the definition does not list for the
-operation (or for the response's status) fails as soon as the head
-arrives, before the head steps after the step run, even when the body
-itself is not checked. Such an error, and a body without a
-`Content-Type`, names `header content-type` as its `path`. A type is listed when the definition gives it
-exactly, its `type/*` or `*/*`, without parameters and in any case. An
-empty body (`Content-Length: 0`) and the answer to a `HEAD` keep their
-type unchecked, and so do a request sent without a body and a 1xx, 204
-or 304 response. A body the proxy did not hold to
-check (over the body inspection cap, body transformations off) is a
-mismatch, named with the other parts that failed. An empty response body
-is not checked, and neither is the body of a response to `HEAD`; a
-response with no body at all (a `204`, a `304`, the answer to a `HEAD`)
-still has its status and headers checked. A response the definition gives
-no `content` for is not checked either, whatever its body: definitions
-often leave it out of responses that have one. The execution says the body
-was not described.
+the definition lists is accepted as it is. These are mismatches:
+
+- a request body the operation does not take;
+- a required request body that is empty;
+- a body without a `Content-Type`;
+- a type the definition does not list;
+- a body the proxy did not hold to check (over the body inspection cap,
+  body transformations off), named with the other parts that failed.
+
+A request sent without a body (a plain `GET`) counts as an empty one, so
+it passes an operation that takes no body.
+
+The `Content-Type` is the head's part of the body check: a type the
+definition does not list for the operation (or for the response's
+status) fails as soon as the head arrives, before the head steps after
+the step run, even when the body itself is not checked. Such an error,
+and a body without a `Content-Type`, names `header content-type` as its
+`path`. A type is listed when the definition gives it exactly, its
+`type/*` or `*/*`, without parameters and in any case. An empty body
+(`Content-Length: 0`) and the answer to a `HEAD` keep their type
+unchecked, and so do a request sent without a body and a 1xx, 204 or 304
+response.
+
+Some response bodies are not checked:
+
+- An empty response body, and the body of a response to `HEAD`. A
+  response with no body at all (a `204`, a `304`, the answer to a
+  `HEAD`) still has its status and headers checked.
+- A response the definition gives no `content` for, whatever its body:
+  definitions often leave it out of responses that have one. The
+  execution says the body was not described.
 
 The schemas are the definition's own: a `$ref` to
 `#/components/schemas/…` and a `registry:` reference to a
@@ -210,7 +219,7 @@ Validate JSON's:
 | Output | What it is |
 |--------|------------|
 | Valid  | `true` when the message matched, else `false`; under `skip_head` or `skip_body`, the part that was checked |
-| Errors | a list of `{"path": "query page", "message": "type must be integer"}`, empty when valid; `path` is `path <name>`, `query <name>`, `header <name>` (`header content-type` for a media type the definition does not list), `status`, `operation` or `body` followed by where in the body; at most 50, and one last entry `… and N more` when there were more |
+| Errors | a list of `{"path": "query page", "message": "type must be integer"}`, empty when valid; `path` is `path <name>`, `query <name>`, `cookie <name>`, `header <name>` in lower case (`header content-type` for a media type the definition does not list), `status`, `operation` or `body` followed by where in the body; at most 50, and one last entry `… and N more` when there were more |
 
 ```yaml
 - plugin: validate_api
@@ -226,7 +235,12 @@ Validate JSON's:
 
 A body the proxy does not hold is a mismatch with one error saying why,
 as for Validate JSON ([When the body is not
-held](plugin-validate.md#when-the-body-is-not-held)).
+held](plugin-validate.md#when-the-body-is-not-held)). A body the proxy
+holds on disk and has no memory to read for the check is not a mismatch:
+the step fails with `memory_limit` (503 with a `Retry-After` for a
+request, 502 for a response), or with `body_too_large` (413 for a
+request, 502 for a response) when the read could never fit, whatever
+**On mismatch** says.
 
 ## Turning checks off by environment
 

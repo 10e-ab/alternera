@@ -8,8 +8,9 @@ verified: "0.9.0"
 
 A **Fail** step fails on purpose, for a [try](pipelines.md#choice-and-try)
 or [On error](pipelines.md#on-error) to handle, or to refuse a request
-with an error answer of your own. Add one to a pipeline from
-[**Pipelines**](app:/pipelines).
+with an error answer of your own. It fails wherever the run reaches it,
+in either [phase](pipelines.md#head-phase-and-body-phase) of its
+section. Add one to a pipeline from [**Pipelines**](app:/pipelines).
 
 ```yaml
 - plugin: fail
@@ -21,8 +22,10 @@ with an error answer of your own. Add one to a pipeline from
 ```
 
 - **Error type** (`type`): a slug of lowercase letters, digits, `-` and
-  `_`; `failed` when left out. A catch matches it in its error types.
-- **Message** (`message`): a template of at most 2,000 bytes.
+  `_`, starting with a letter or digit, at most 64 characters; `failed`
+  when left out. A catch matches it in its error types.
+- **Message** (`message`): a template of at most 2,000 bytes; `failed on
+  purpose` when left out.
 - **Status** (`status`), optional: 100 to 599. On error can answer with
   it (`status: ${error.status}` in a Respond).
 - **Error target** (`error_target`), optional: a template of at most 256

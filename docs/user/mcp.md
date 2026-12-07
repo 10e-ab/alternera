@@ -99,10 +99,17 @@ The full list, with every argument, is generated from the code on
 | Tests                     | `list_tests`, `get_test_guide`, `create_test`, `create_test_from_exchange`, `grep_tests`, `lint_tests`, `save_test_changes` | Writes need `test_admin` or above            |
 | Pipeline tests            | `list_pipeline_tests`, `create_pipeline_test`, `run_pipeline_tests`, `set_pipeline_test_schedule` | Reads any role; writes and runs `test_admin` or above |
 | Pipeline releases         | `list_pipeline_releases`, `create_pipeline_release`, `activate_pipeline_release` (`environment_id` for one environment), `promote_pipeline_release`, `roll_back_pipeline_release`, `list_environments`, `export_pipeline_release`, `discard_pipeline_release`, `set_pipeline_release_control` | Reads any role; writes `tenant_admin`   |
-| Pipelines                 | `list_pipelines`, `grep_pipelines`, `find_pipeline_references`, `lint_pipelines`, `check_pipeline_changes`, `rename_in_pipelines`, `replace_in_pipelines`, `extract_pipeline`, `inline_pipeline`, `save_pipeline_changes`, `create_pipeline_tests_from_traffic`, `explain_exchange_performance`, `get_pipeline_performance`, `find_costly_exchanges`, `get_pipeline_guide`, `describe_pipelines`, `list_pipeline_plugins`, `get_pipeline_text`, `check_pipeline_text`, `validate_pipeline`, `preview_pipeline`, `match_test_pipelines`, `create_pipeline`, `save_pipeline_text`, `run_pipeline_step`, `compile_pipelines`, `list_recipes`, `save_recipe`, `delete_recipe` | Reads any role; writes and `run_pipeline_step` `tenant_admin` |
+| Pipelines                 | `list_pipelines`, `grep_pipelines`, `find_pipeline_references`, `lint_pipelines`, `check_pipeline_changes`, `rename_in_pipelines`, `replace_in_pipelines`, `extract_pipeline`, `inline_pipeline`, `save_pipeline_changes`, `create_pipeline_tests_from_traffic`, `explain_exchange_performance`, `get_pipeline_performance`, `find_costly_exchanges`, `get_pipeline_guide`, `describe_pipelines`, `list_pipeline_plugins`, `get_pipeline_text`, `check_pipeline_text`, `validate_pipeline`, `preview_pipeline`, `match_test_pipelines`, `create_pipeline`, `save_pipeline_text`, `run_pipeline_step`, `compile_pipelines`, `list_recipes`, `save_recipe`, `delete_recipe` | Reads any role; writes and `run_pipeline_step` `tenant_admin`; `create_pipeline_tests_from_traffic` `test_admin` or above |
 | Stores                    | `list_stores`, `list_store_keys`, `get_store_entry`, `clear_store`, `update_store_config` | Reads any role; writes `tenant_admin`        |
 | Tenant settings           | `get_tenant_settings`, one `update_tenant_<group>` tool per settings group       | Reads any role; writes `tenant_admin`        |
 | Certificates              | `list_tenant_certificates`, `create_upstream_client_cert`, `generate_proxy_client_cert` | Reads any role; writes `tenant_admin`   |
+| API definitions and drift fixes | `list_api_definitions`, `get_api_definition`, `generate_api_definition`, `infer_api_definition`, `get_api_definition_drift`, `check_api_definition_traffic`, `get_api_definition_drift_fixes`, `check_api_definition_drift_fixes`, `list_api_definition_releases`, `save_api_definition`, `import_api_definition`, `add_pipeline_to_api_definition`, `apply_api_definition_drift_fixes`, `release_api_definition`, `make_api_definition_version_active`, `delete_api_definition` | Reads, generating, inferring and checking any role; from `save_api_definition` on `tenant_admin` |
+| API examples              | `list_api_examples`, `get_api_example`, `generate_api_example`, `save_api_example`, `delete_api_example` | Reads and `generate_api_example` any role; `save_api_example` and `delete_api_example` `tenant_admin` |
+| Schemas                   | `list_schemas`, `get_schema`, `format_yaml`, `save_schema`, `delete_schema`      | Reads and `format_yaml` any role; writes `tenant_admin` |
+| Pipeline triggers         | `list_pipeline_triggers`, `get_pipeline_trigger`, `save_pipeline_trigger`, `delete_pipeline_trigger`, `run_pipeline_trigger_now` | Reads any role; writes and `run_pipeline_trigger_now` `tenant_admin` |
+| Usage plans and caller usage | `list_usage_plans`, `get_caller_usage`, `create_usage_plan`, `update_usage_plan`, `delete_usage_plan`, `reset_caller_usage` | Reads any role; writes and `reset_caller_usage` `tenant_admin` |
+| Trusted issuers and caller sign-in | `list_trusted_issuers`, `create_trusted_issuer`, `update_trusted_issuer`, `delete_trusted_issuer`, `list_proxy_user_jwt_subjects`, `create_proxy_user_jwt_subject`, `delete_proxy_user_jwt_subject`, `get_caller_assertion_keys`, `rotate_caller_signing_key` | `tenant_admin`, the reads too |
+| Proxy users' API keys     | `list_proxy_user_api_keys`, `create_proxy_user_api_key`, `update_proxy_user_api_key`, `delete_proxy_user_api_key` | `test_admin` or above, the list too |
 | Members, proxy users, auth profiles | `add_tenant_member`, `create_proxy_user`, `create_auth_profile`                   | Reads any role; writes `tenant_admin`        |
 | Variables                 | `list_variables`, `create_variable`, `update_variable`, `delete_variable`        | Reads any role; writes `test_admin` or above |
 | Reverse proxy             | `list_reverse_sites`, `create_reverse_site`, `upload_server_certificate`         | Reads any role; writes `tenant_admin`        |
@@ -150,8 +157,12 @@ version (`compiled_pipelines`), `add_tenant_member` and
 they set `view_unmasked`), the `list_*_versions` tools and
 `compare_versions` (`version_history`), `create_user` (`multi_user`),
 `update_store_config` making a store synchronized or persistent
-(`synchronized_store`, `persistent_store`), and `update_proxy_user` with
-a `mock_version` or `spy_version` (`compiled_proxy_users`). What undoes
+(`synchronized_store`, `persistent_store`), `update_proxy_user` with
+a `mock_version` or `spy_version` (`compiled_proxy_users`), and
+`activate_pipeline_release` and `roll_back_pipeline_release` with an
+`environment_id` (`environments`). `promote_pipeline_release` is not
+refused: without `environments` the order holds no named environment,
+so it goes to the default one, which needs release control. What undoes
 a gated feature stays open:
 `deactivate_compiled_pipelines` and `activate_compiled_pipelines` with a
 null version, so a tenant can always return to interpreted matching;
@@ -334,34 +345,47 @@ gives a person, from the same code, so a pipeline that passes them
 passes a save:
 
 1. `get_pipeline_guide` returns the pipeline format as text, built from
-   the code a save runs. Without a `topic` it returns the core (what a
-   pipeline is and its sections) and an index of the other topics:
-   conditions, the places a step reads and writes, step outputs, errors,
-   limits and the rest. Ask for one with `topic`, for a plugin's settings
-   with its id (`script` adds a short guide to writing Lua for a Script
-   step), or for the whole text with `all`. Recipes are whole pipelines
-   for common changes, each with a test that passes: give `query` a few
-   words of the change ("remove the Server header") and no topic, and the
-   result names the three that fit best; `topic` `recipe:<slug>` returns
-   one to copy, and topic `recipes` the first few in full with an index
-   of the rest. A pipeline plugin's own recipes are found the same way,
-   named `<plugin id>/<slug>`, and so are a tenant's own
-   [recipes](assistant.md#recipes), named `tenant/<slug>`, which come
-   first where one fits as well as a shipped one; a tenant recipe saved
-   under a shipped recipe's slug is the one `recipe:<slug>` and a query
-   answer with. A query that names the platform a user migrates from
-   ("migrate our gateway config") also names the
-   [migration guide](assistant.md#migration-guides) for it, read with
-   `topic` `migrate:<slug>`; topic `migrate` lists them. `list_recipes`
-   lists the tenant's recipes with the shipped ones; `save_recipe` saves
-   one from `pipeline_text` and `tests_text`, or with `pipeline_id` from a
-   stored pipeline and its tests, and keeps it only when every test
-   passes; `delete_recipe` deletes one. `describe_pipelines` returns
-   the same facts as data: with `plugin` one plugin's entry (its settings,
-   the sections it may sit in, whether a timeout stops it), with
-   `vocabulary` the places a step may read and write in each section, the
-   condition types and operators, the error types and the limits, and
-   with neither the whole catalogue.
+   the code a save runs. What it returns depends on its arguments:
+
+   | Arguments | Returns |
+   |---|---|
+   | no `topic` | The core (what a pipeline is and its sections) and an index of the other topics: conditions, the places a step reads and writes, step outputs, errors, limits and the rest |
+   | `topic` | That topic |
+   | `topic` a plugin's id | That plugin's settings; `script` adds a short guide to writing Lua for a Script step |
+   | `all` | The whole text |
+   | `query`, a few words of the change ("remove the Server header"), and no topic | The three recipes that fit best |
+   | `topic` `recipe:<slug>` | One recipe to copy |
+   | `topic` `recipes` | The first few recipes in full, with an index of the rest |
+   | `topic` `migrate:<slug>` | One [migration guide](assistant.md#migration-guides) |
+   | `topic` `migrate` | The list of migration guides |
+
+   Recipes are whole pipelines for common changes, each with a test
+   that passes. Three kinds are found the same way:
+
+   - the shipped ones;
+   - a pipeline plugin's own, named `<plugin id>/<slug>`;
+   - a tenant's own [recipes](assistant.md#recipes), named
+     `tenant/<slug>`, which come first where one fits as well as a
+     shipped one. A tenant recipe saved under a shipped recipe's slug is
+     the one `recipe:<slug>` and a query answer with.
+
+   A query that names the platform a user migrates from ("migrate our
+   gateway config") also names the migration guide for it.
+
+   Three tools manage the tenant's recipes: `list_recipes` lists them
+   with the shipped ones; `save_recipe` saves one from `pipeline_text`
+   and `tests_text`, or with `pipeline_id` from a stored pipeline and
+   its tests, and keeps it only when every test passes; `delete_recipe`
+   deletes one.
+
+   `describe_pipelines` returns the same facts as data:
+
+   - with `plugin`, one plugin's entry: its settings, the sections it
+     may sit in, whether a timeout stops it;
+   - with `vocabulary`, the places a step may read and write in each
+     section, the condition types and operators, the error types and
+     the limits;
+   - with neither, the whole catalogue.
 2. `validate_pipeline` checks a pipeline as `create_pipeline` would save
    it, or with `pipeline_id` as `update_pipeline` would change that one,
    and saves nothing. Each error names its field, its section

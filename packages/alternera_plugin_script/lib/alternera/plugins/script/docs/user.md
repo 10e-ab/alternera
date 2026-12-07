@@ -47,7 +47,8 @@ the head**. A Stream script never has its whole body and writes only
 the body it streams: one that reads `res.body` (`req.body` on the
 request), uses `res` in a way the proxy cannot follow, or writes
 anywhere but its body is refused with a message saying so, and its
-**To** list is grayed out on the step's own body. A Stream step still
+**Returned value** and **Named values** are grayed out, the returned
+value on the step's own body. A Stream step still
 holds the body when another step on the same side needs it whole; the
 header then says so, with the reason. The source must fit the mode: a
 Stream script without `each`, or a Full body one with it, is refused.
@@ -63,8 +64,8 @@ remembers), summarises what a script reads and returns. The source is
 edited in a code editor with line numbers and Lua colouring; the line a
 syntax error names is marked. **Ctrl-Space** lists completions: `req`,
 `res`, `vars` and the helpers below; the members of `req`, `res`,
-`json`, `xml`, `time`, `random`, `string`, `table`, `math` and `utf8`
-after their dot; a few snippets (`pairs` and `ipairs` loops, `if`,
+`json`, `xml`, `time`, `os`, `random`, `string`, `table`, `math` and
+`utf8` after their dot; a few snippets (`pairs` and `ipairs` loops, `if`,
 `function`); and, when the pipeline has an exchange to
 [preview](pipelines.md#previewing-against-the-recorded-exchange)
 against, the field names of that exchange's JSON body on the step's
@@ -149,9 +150,10 @@ is `nil` when the body is not held.
 
 ## What a script writes
 
-**To** is where the result goes: the side's whole body unless you pick
-another [location](pipelines.md#sources-targets-and-variables), stored
-as `target`; among the Implementation's
+**Returned value** is where the result goes, picked in its **Goes to**:
+the side's whole body unless you pick another
+[location](pipelines.md#sources-targets-and-variables), stored as
+`target`; among the Implementation's
 [own steps](pipelines.md#an-implementation-of-its-own) the response
 body, so what the script returns is the response, with its second value
 (or the type `json.encode` gives) as its `Content-Type`. A step with no
@@ -311,8 +313,8 @@ shows it as a changed header; as with a
 [Rewrite](pipelines.md#the-rewrite-and-transform-plugins) step that sets
 the header, the recorded body is still the one that came in.
 
-A request header built from two others, with **To** set to a request
-header (the step holds no body):
+A request header built from two others, with **Returned value**'s
+**Goes to** set to a request header (the step holds no body):
 
 ```
 return req.headers["x-tenant"] .. "/" .. req.headers["x-user-id"]
@@ -815,7 +817,9 @@ script as written on the body read whole. The step's line in the
 the largest record the run met.
 
 It only happens when nothing can differ: the step writes its own body
-and has no **To** rows, the script does nothing else at its top level
+and has no `targets` rows (in the editor, **Returned value** at its
+default and no named value copied), the script does nothing else at its
+top level
 and calls no pipeline, and the function takes one parameter (no index)
 and uses only its own locals, the helpers and the standard libraries.
 A function that reads `input`, `res`, `vars` or a variable of the
@@ -834,8 +838,9 @@ A script runs without `io`, `file`, `package`, `require`, `load`,
 `time`, `difftime` and `clock`. It sees the globals of
 [What a script reads](#what-a-script-reads), `outputs`, `err` in a catch
 or On error, the helpers, `json`, `xml`, `pipeline` and Lua's own
-`string`, `table`, `math` and `utf8`, and nothing else; it writes its
-**To** rows and, for a body, the content type, and may
+`string`, `table`, `math` and `utf8`, and nothing else; it writes where
+its **Returned value** and the **Named values** it copies go and, for a
+body, the content type, and may
 [call another pipeline](#calling-another-pipeline-from-a-script). Each
 call starts from the prepared script, so a global one request sets is
 gone in the next. A call has limits:
@@ -885,10 +890,14 @@ pipelines it called too.
 
 In a catch or On error a script reads the error it handles as `err`:
 `err.type`, `err.message`, `err.status`, `err.step_id`, `err.attempt`,
-`err.target`, `err.outputs` and
+`err.target`, `err.outputs`, `err.retry_after_ms` (the error answer's
+`Retry-After` in milliseconds, for an error that has one, such as a call
+a throttle or circuit breaker refused; nil otherwise) and
 [its details](pipelines.md#the-errors-details), `err.step`,
 `err.request`, `err.response` and `err.answer` (nil when the error has
-none). `error` stays Lua's own function. Elsewhere `err` is `nil`.
+none). `err.cause` is the error an On error was handling when it failed
+itself, with the same fields, and `nil` otherwise. `error` stays Lua's
+own function. Elsewhere `err` is `nil`.
 
 ## Failing on purpose
 

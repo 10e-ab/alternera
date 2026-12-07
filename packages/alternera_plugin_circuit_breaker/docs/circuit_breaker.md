@@ -19,17 +19,17 @@ them in a
 
 It takes the container's settings:
 
-- **Failures** (`failures`, 5 by default): failed exchanges in a row that
+- **Failures** (`failures`, 1 to 1,000; 5 by default): failed exchanges in a row that
   open the circuit. **Counts as a failure** (`on`) lists what fails one:
   `5xx`, `4xx`, `connection`, `timeout`, `unavailable` and `tls`; `5xx`,
   `connection` and `timeout` by default. Any other answer is a success and
   starts the count again.
-- **Open for (ms)** (`open_ms`, 30 s by default): while it is open, every request
+- **Open for (ms)** (`open_ms`, 100 to 3,600,000; 30 s by default): while it is open, every request
   is refused `circuit_open` at the step.
-- **Trial calls** (`trial_calls`, 1 by default): when the time is up, that
+- **Trial calls** (`trial_calls`, 1 to 100; 1 by default): when the time is up, that
   many exchanges go through. A trial that succeeds closes the circuit; one
   that fails opens it again.
-- **Name** (`name`): steps and containers with the same name share one
+- **Name** (`name`, at most 100 characters): steps and containers with the same name share one
   circuit across the tenant's pipelines. A step without a name has its own.
   Each [environment](variables-and-auth-profiles.md#environments) has its own circuit under
   a name: failures in QA never open Prod's.
@@ -40,10 +40,10 @@ The state is kept in memory on each proxy instance, and a restart closes the
 circuit. When a circuit opens, half-opens or closes, the proxy logs it, a
 warning when it opens.
 
-**On refusal** says what a refused request does. **Fail**, the default,
-fails `circuit_open`: a try around the step or On error can answer, and with
+**On refusal** (`on_refusal`) says what a refused request does. **Fail**
+(`fail`), the default, fails `circuit_open`: a try around the step or On error can answer, and with
 nothing catching it the client gets 503 with a `Retry-After` header saying
-when the circuit's open time ends. **Skip to After** answers that 503 itself
+when the circuit's open time ends. **Skip to After** (`skip_to_after`) answers that 503 itself
 and skips to After: the Implementation and the After steps above the Close
 are skipped, and the steps below the Close run on the answer, as they run on
 any other.

@@ -23,7 +23,7 @@ its labels, its revision and what uses it: the steps of stored pipelines
 that refer to it, each linked to its pipeline's flow, and the other
 schemas that refer to it. A definition that only holds schemas opens on
 this tab. Press a name to open the schema in a
-[Workbench](getting-started.md#the-workbench) tab; the schema's tab says
+[Workbench](workbench.md) tab; the schema's tab says
 which definition holds it, and links back to it. The
 [**APIs**](app:/pipelines?pipelines_tab=apis) tab counts each
 definition's schemas, and lists apart, under **Schemas not in a
@@ -45,7 +45,8 @@ closes the tab. Schemas are edited in the Workbench only. The form takes:
 - **Name**, set when the schema is made, after its definition's
   namespace. A name cannot change later, since steps and other schemas
   refer to it by name.
-- **Description**, a line saying what the schema describes.
+- **Description**, a line saying what the schema describes, at most
+  1000 characters.
 - **Labels**, key/value pairs to organize schemas by, such as
   `team: orders`. Type a key and a value and press **Add**; change a
   value in its row, or remove a label with its trash icon. A pair still in
@@ -94,10 +95,11 @@ says why under the field.
 ## Names and namespaces
 
 A name is one or more segments of letters, digits, `_`, `.` and `-`,
-joined by `/`: `orders/Order`, `orders/v2/LineItem`. The part before the
-last `/` is the namespace, so two APIs that both have an `Error` keep
-them apart as `orders/Error` and `billing/Error`. A name is unique in its
-tenant.
+joined by `/`: `orders/Order`, `orders/v2/LineItem`. A segment has at
+most 100 characters, a name at most 8 segments and 200 characters in
+all. The part before the last `/` is the namespace, so two APIs that
+both have an `Error` keep them apart as `orders/Error` and
+`billing/Error`. A name is unique in its tenant.
 
 A new schema needs a namespace: `Order` alone is refused. The
 [API definition](api-definitions.md#schemas) with that namespace holds
@@ -134,7 +136,7 @@ array:
         items:
           $ref: "registry:orders/Order"
       4XX:
-        $ref: "registry:Problem"
+        $ref: "registry:orders/Problem"
 ```
 
 The step's own schema decides the JSON Schema version. A schema in draft
@@ -220,8 +222,8 @@ released with it (see [API definitions](api-definitions.md#releases)). A
 reference can name a release instead of the stored schema: put a version
 range after the name.
 
-```json
-{"$ref": "registry:shop/Order@^1.4"}
+```yaml
+$ref: "registry:shop/Order@^1.4"
 ```
 
 This reads `shop/Order` from the highest release of `shop` that `^1.4`

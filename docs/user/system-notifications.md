@@ -4,14 +4,15 @@ section: Installation administration
 order: 41
 summary: How the proxy reports problems with itself, and how the health check behind them works.
 verified: "0.9.0"
-licensed: super_admin_bypass
 ---
 
 The proxy watches itself. When something is wrong with the node — not
 with a tenant's traffic, but with the process, the host or a dependency
 it needs — it records a persistent **system notification** that an
 operator sees in the UI, instead of only writing a line to
-`logs/error.log` that nobody is tailing. Tenant-level notifications
+`logs/error.log` that nobody is tailing. Seeing them in the UI is
+gated; the [health check](#health-checks) that finds most of them
+answers an external monitor on every installation. Tenant-level notifications
 (certificate expiry, API keys, failing triggers and so on) are a
 separate thing; see
 [Notifications](notifications.md#tenant-notifications).
@@ -69,6 +70,7 @@ is never deleted, however old.
 | `system:health:oban` | error / warning | A failed job-stats query is DOWN; a queue backlog older than the threshold on two consecutive checks is DEGRADED | The check reports UP |
 | `system:health:proxy_listener` | error | The proxy listener process is missing, shutting down or has no accept workers | The check reports UP |
 | `system:health:recording_buffers` | error / warning | A missing recording-buffer table is DOWN; a deep queue on two consecutive checks is DEGRADED | The check reports UP |
+| `system:token_signing_secret:short` | warning | `TOKEN_SIGNING_SECRET`, which signs every sign-in, password-reset and confirmation token, is shorter than 32 bytes; checked once when the server starts | The server starts with a secret of at least 32 bytes (every user signs in again after the change) |
 | `cert_expiry:endpoint_cert:<id>` | warning / error | The certificate the secure forward-proxy port serves is within 30 days of expiry (error at 7), checked about once a day. With `SECURE_INGRESS_CERTFILE` set that is the operator's file: the reference ends in `operator_supplied`, the message names the file, and the notification stands until the file is replaced. Otherwise it is the certificate the proxy provisioned itself, which it renews in the same run | The next check finds the served certificate more than 30 days from expiry: the file was replaced, or the proxy's own certificate was renewed |
 | `license_expiry` | warning / error | The licence key is within 30 days of expiry (error at 7), in its grace period, expired, or rejected; checked every four hours | The key is renewed or removed |
 | `api_key_expiry:<id>` | warning / error | An installation-wide (tenant-less) API key is within 30 days of expiry (error at 7) | The key is revoked, deleted or regenerated |
@@ -119,7 +121,7 @@ notifications can never disagree:
   probe — that is `GET /up`, unauthenticated and cheap, and the only path
   a production release serves over plain HTTP.
 - A background job runs the same check every 5 minutes and turns what it
-  finds into the notifications above.
+  finds into [installation notifications](#installation-notifications).
 
 Every dependency, and the overall verdict, is one of three states:
 
@@ -181,7 +183,7 @@ the usual `/health` shape, with a microsecond timestamp:
 }
 ```
 
-### Why DOWN is immediate and DEGRADED waits
+### Why DOWN is immediate and DEGRADED waits [pro]
 
 A DOWN dependency notifies on the first observation: a database that
 stopped answering is not something to sit on. A DEGRADED one notifies
@@ -199,7 +201,7 @@ lost on restart, deliberately: a genuinely degraded dependency
 re-qualifies within two checks, while a durable count would carry a
 stale streak across a deploy that fixed the problem.
 
-### Several instances
+### Several instances [pro]
 
 The 5-minute job runs on whichever instance picks it up, so in a
 multi-instance deployment the DEGRADED streak may take more than two

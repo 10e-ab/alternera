@@ -19,7 +19,7 @@ What travels:
 | Resource         | Included                                                                                              | Not included                                  |
 |------------------|-------------------------------------------------------------------------------------------------------|-----------------------------------------------|
 | Tests            | Id, name, type, description, priority, host pattern, enabled, labels, conditions, assertions, ignored diff patterns, similarity and URL-pattern configuration, request and response with bodies | Executions, staleness candidates, version history |
-| Pipelines        | Id, name, description, host pattern, priority, enabled, labels, conditions, deadline, body limit and over-limit action, failure log level, parameters and context, the steps of `before`, `implementation`, `after` and `on_error` (each step's plugin and `configuration`), [pipeline tests](pipeline-tests.md) | Compiled versions, executions                 |
+| Pipelines        | Id, name, description, host pattern, priority, enabled, labels, conditions, deadline, body limit and over-limit action, failure log level, parameters and context, the steps of `before`, `implementation`, `after` and `on_error` (each step's plugin and `configuration`), [pipeline tests](pipeline-tests.md), its [triggers](pipeline-triggers.md#import-export-and-releases) | Compiled versions, executions                 |
 | Recipes          | Title, slug, description, category, labels, pipeline text, tests text, and whether it was stale with the reason; **Export all**, or the recipes ticked on the Export page | Id, the pipeline it was saved from, version history |
 | Schemas          | Name, description, labels, format and text (YAML, as written) of each stored JSON Schema a Validate JSON step, a pipeline parameter, a test's `json_schema` assertion or another schema refers to as `registry:<name>` | Id, revision, version history |
 | API definitions  | Name, description, labels, namespace, base path and OpenAPI document (its YAML text, as written) of each [API definition](api-definitions.md), and its hosts or its reverse site by name; its [releases](api-definitions.md#releases), each with its document, schemas and the library versions it took | Id, revision, the schema revisions it recorded, version history |
@@ -126,6 +126,15 @@ this": untick what you want to leave out or keep as it is.
   differs from the target's, old and new. Untick a group to leave it out
   whole, or one setting to keep the target's value. A group that would
   change nothing is not written: **Results** count it as **Unchanged**.
+- **Environments, variables, reverse sites and proxy users**, which only
+  an **Export all** ZIP carries, have no checkbox under **Include:** and
+  no tick each: the page imports them all, under the mode you picked.
+  Each one the import creates or updates is listed under **Changes**,
+  marked `create` or `update`, an updated one with what it changes; the
+  four tiles do not count them. To leave one of these groups out,
+  import [over the API](#importing-over-the-api) with its `include_*`
+  option, or with the [command-line client](cli.md#moving-configuration)'s
+  `--skip`.
 
 The preview checks what is left: if a pipeline would be refused on save
 after your ticks, the page says why. An import over the API takes the
@@ -684,7 +693,10 @@ schemas, for API definitions and for each resource whose records the
 file carries (each shown when the file carries any; a resource this
 build does not host with its records skipped and the reason), and
 **Updated**,
-**Unchanged** and **Failed** settings groups. Below them, the variables
+**Unchanged** and **Failed** settings groups. When the file's pipelines
+carry [triggers](pipeline-triggers.md#import-export-and-releases), a
+**Triggers** card counts them: **Created (switched off)**, **Updated**,
+**Unchanged** and **Failed**. Below them, the variables
 the [Variables step](#the-variables-step) created or updated, any it
 could not write, and the ones still missing. A recipe that landed stale
 is listed under **Recipes** with the reason; one past the tenant's 200 is
@@ -698,6 +710,13 @@ Tests** and **Go to Pipelines** appear for whichever kind the import
 created or updated. Imported tests and pipelines are ordinary ones
 afterwards; a pipeline still has to be compiled where compiled matching
 is in use.
+
+The environments, variables, reverse sites and proxy users of an
+**Export all** ZIP have no card on **Results**. What the import created,
+updated, left unchanged or failed to write among them is in the answer
+of an [import over the API](#importing-over-the-api); the page shows the
+ones it is about to write in the preview's **Changes** list, and a write
+that fails is recorded in the server log.
 
 ### Importing over the API
 
@@ -715,30 +734,35 @@ Validate answers the preview's summary and changes plus `valid`, `mode`
 and `errors`: `200` when the file is valid, `422` with the preview when
 it is not. An unparseable file or an unsupported version answers `422`
 with `errors` alone, and so does apply for a file the preview would
-refuse. Apply answers the counts of **Results**: `tests`, `pipelines`,
+refuse.
+
+Apply answers the counts of **Results**: `tests`, `pipelines`,
 `settings`, `recipes`, `schemas` and `api_definitions`, each with its
-`errors` list; `recipes` also
-has `landed_stale`, one `<title>: <reason>` line per recipe that landed
-stale, and counts a replace as `updated`. The preview's summary counts
-recipes as `create`, `replace` and `skip`, and schemas and API
-definitions as `create`, `update` and `skip`. The **Include:**
-checkboxes are `include_tests`, `include_pipelines`,
-`include_settings`, `include_recipes`, `include_schemas` and
-`include_api_definitions`, `true` or `false` and `true` when omitted;
-any other value answers `400`. Validate takes them too, as do the
-`include_environments`, `include_variables`, `include_reverse_sites`,
-`include_proxy_users` and `include_resources` of the other groups: a
-group left out is not checked or counted (the pipelines are still
-listed), so one the target would refuse does not make the rest invalid. MCP's `import_apply` takes the
-same six.
-The pick lists' unticked schemas and API definitions are
-`leave_out_schemas` and `leave_out_api_definitions`, each a list of the
-file's names. A multipart upload repeats the field
-(`leave_out_schemas[]=shop/Order`), sends the list as JSON text
-(`["shop/Order"]`) or sends one name as it is; left out, or `null`,
-leaves nothing out, and anything else answers `400`. Both validate and apply
-take them, and so do MCP's `import_validate` and `import_apply`: the
-preview still lists an entry left out, marked `left_out`.
+`errors` list. `recipes` also has `landed_stale`, one
+`<title>: <reason>` line per recipe that landed stale, and counts a
+replace as `updated`. The preview's summary counts recipes as `create`,
+`replace` and `skip`, and schemas and API definitions as `create`,
+`update` and `skip`.
+
+Both routes take the options that leave parts of the file out:
+
+| Option | What it leaves out | Also taken by MCP's |
+|--------|--------------------|---------------------|
+| `include_tests`, `include_pipelines`, `include_settings`, `include_recipes`, `include_schemas`, `include_api_definitions` | A group, as the **Include:** checkboxes do | `import_apply` (the same six) |
+| `include_environments`, `include_variables`, `include_reverse_sites`, `include_proxy_users` | One of the other groups of an **Export all** ZIP | |
+| `include_resources` | Every resource record, as unticking **Resources** does | `import_apply` |
+| `leave_out_schemas`, `leave_out_api_definitions` | Single schemas and API definitions, as the pick lists' unticked ones: each a list of the file's names | `import_validate` and `import_apply` |
+
+- An `include_*` option is `true` or `false`, and `true` when omitted;
+  any other value answers `400`.
+- A group left out is not checked or counted on validate (the pipelines
+  are still listed), so one the target would refuse does not make the
+  rest invalid.
+- A multipart upload repeats a `leave_out_*` field
+  (`leave_out_schemas[]=shop/Order`), sends the list as JSON text
+  (`["shop/Order"]`) or sends one name as it is. Left out, or `null`,
+  it leaves nothing out, and anything else answers `400`.
+- The preview still lists an entry left out, marked `left_out`.
 
 The preview's `variables` lists each tenant variable the pipelines
 reference with its `status` (`present`, `differs`, `missing` or
@@ -773,6 +797,11 @@ counts them as `environments`, `tenant_variables`, `reverse_sites` and
 same, with `created`, `updated`, `unchanged`, `skipped`, `failed` and
 `errors`. `include_environments`, `include_variables`,
 `include_reverse_sites` and `include_proxy_users` leave a group out.
+
+Writing an environment needs the `environments` licence. On a target
+without it, each environment the import would create or update counts
+as `failed` under `environments`, with the reason in `errors`, and the
+rest of the file still lands.
 
 The [resource](resources.md) records of an **Export all** ZIP are
 written after those, a resource that others refer to before the ones

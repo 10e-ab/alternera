@@ -15,7 +15,7 @@ page explains when a check runs, what it reports, and how to take a
 change into the mock or silence it for good.
 
 Pipeline tests' recorded answers are checked the same way, from the
-pipeline editor's **Tests** panel, but on their structure by default:
+flow's **Tests** tab, but on their structure by default:
 a status class, a content type family, the JSON key paths and the
 presence of the headers the pipelines read, not the values. A test can
 be set to compare in full, as a mock is; see
@@ -149,20 +149,24 @@ own class can ever become sources. Until the finding is answered,
 traffic with the other status contributes no body or header candidates.
 
 A dismissal also covers later exchanges, for as long as the mock's
-response stays as it was. A change is not offered again when every field
-and header it touches was part of a change you dismissed and arrives at
-the same value; a volatile field only has to match by name. So a
-dismissed `version: 2` stays dismissed, `version: 3` comes back, and a
-timestamp that differs every time does not. A status or drift finding
-stays dismissed until a new status or path shows up, or until its share
-of the traffic grows by 25 percentage points or becomes the majority:
-"201 seen 1 of 60" and "201 seen 55 of 60" are different questions.
-Editing the mock's status, headers or body ends every dismissal. A check
-consults the 200 newest dismissals of the mock as it is now, so a very
-old one can come back once more than 200 newer ones exist. A check that
-hid something says so: **No updates found (2 already dismissed, not
-shown again)**. Candidates the sweeper dismissed because ignore rules
-cover them do not count; remove the rule and the change comes back.
+response stays as it was:
+
+- A change is not offered again when every field and header it touches
+  was part of a change you dismissed and arrives at the same value; a
+  volatile field only has to match by name. So a dismissed `version: 2`
+  stays dismissed, `version: 3` comes back, and a timestamp that differs
+  every time does not.
+- A status or drift finding stays dismissed until a new status or path
+  shows up, or until its share of the traffic grows by 25 percentage
+  points or becomes the majority: "201 seen 1 of 60" and "201 seen 55 of
+  60" are different questions.
+- Editing the mock's status, headers or body ends every dismissal.
+- A check consults the 200 newest dismissals of the mock as it is now,
+  so a very old one can come back once more than 200 newer ones exist.
+- A check that hid something says so: **No updates found (2 already
+  dismissed, not shown again)**.
+- Candidates the sweeper dismissed because ignore rules cover them do
+  not count; remove the rule and the change comes back.
 
 To see what a mock's dismissals are hiding, expand its row on the
 [tests list](tests.md#the-tests-list) and open **Dismissed changes**. It
