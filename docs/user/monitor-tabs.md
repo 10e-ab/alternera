@@ -430,85 +430,108 @@ The cards, top to bottom:
   Requests/sec** and the **HTTP/1.1 / HTTP/2** split, plus response
   outcomes by class; a 1xx tile (**WebSocket upgrades (101)**) appears
   only when there were any.
-- **Hosts** — one row per upstream host: **Connections** alive in the
-  range, bytes **Sent** to the host, **Received** from it and their
-  **Total**, and the **Protocols** that carried them (HTTP/1.1, HTTP/2,
-  WebSocket, Passthrough, plus TLS when any of them was encrypted).
+- **Hosts** — one row per upstream host:
+  - **Connections** alive in the range;
+  - bytes **Sent** to the host, **Received** from it and their
+    **Total**;
+  - the **Protocols** that carried them (HTTP/1.1, HTTP/2, WebSocket,
+    Passthrough, plus TLS when any of them was encrypted).
+
   The rows are the recorded connections: intercepted upstream
   connections, passthrough tunnels and WebSocket sessions, so a host
   that is both an API and a socket endpoint is one row with both
-  protocols. A connection counts when it was open at any point in the
-  range, and its bytes are its lifetime total. An HTTP connection or a
-  passthrough tunnel writes them when it closes, so an open one is
-  counted with no bytes yet; a WebSocket session's bytes are refreshed
-  every second while it is open. Bytes are the connection's bytes on the
-  wire, not request bodies. If the table could not be read it says so
-  instead of showing an empty table. The table sorts by
-  total bytes, searches by host, pages 10 hosts at a time and keeps the
-  search, the sort and the page in the URL.
-- **Speed** — **Total Request Time** with avg, p50, p95, p99 and max;
-  **HTTP/1.1 Pool Checkout** with p50 and p95 (how long a request waited
-  for a free upstream connection; it climbs when a pool is too small for
-  its load); **HTTP/2 Connection
-  Acquire**, **Client TLS Handshake**, **Upstream TLS Handshake** and
-  **Reverse Proxy Handshake** with p95 (the last two only when they had
-  samples); a **Samples** row, the **Worst minute P95**, and the
-  **Authentication**, **Pipelines** and **Test Matching** stages under
-  **Stage overhead** (the **Proxy Overhead** graph on
-  [the timeline](#the-timeline) plots them per minute). Request counts,
-  **Samples** and each average are exact. Each percentile and maximum is
-  counted in steps of about 19% (four to a doubling of the time), so it
-  is accurate to within that step; the TLS and reverse proxy handshake
-  figures are computed from every handshake and are exact. The
-  **Pipelines** stage is only the time before the upstream call; the
-  **Pipelines** card below has the rest.
+  protocols. How they are counted:
+  - A connection counts when it was open at any point in the range, and
+    its bytes are its lifetime total.
+  - An HTTP connection or a passthrough tunnel writes them when it
+    closes, so an open one is counted with no bytes yet; a WebSocket
+    session's bytes are refreshed every second while it is open.
+  - Bytes are the connection's bytes on the wire, not request bodies.
+
+  If the table could not be read it says so instead of showing an empty
+  table. The table sorts by total bytes, searches by host, pages 10
+  hosts at a time and keeps the search, the sort and the page in the
+  URL.
+- **Speed** — these rows:
+  - **Total Request Time** with avg, p50, p95, p99 and max;
+  - **HTTP/1.1 Pool Checkout** with p50 and p95 (how long a request
+    waited for a free upstream connection; it climbs when a pool is too
+    small for its load);
+  - **HTTP/2 Connection Acquire**, **Client TLS Handshake**, **Upstream
+    TLS Handshake** and **Reverse Proxy Handshake** with p95 (the last
+    two only when they had samples);
+  - a **Samples** row and the **Worst minute P95**;
+  - the **Authentication**, **Pipelines** and **Test Matching** stages
+    under **Stage overhead** (the **Proxy Overhead** graph on
+    [the timeline](#the-timeline) plots them per minute). The
+    **Pipelines** stage is only the time before the upstream call; the
+    **Pipelines** card below has the rest.
+
+  Request counts, **Samples** and each average are exact. Each
+  percentile and maximum is counted in steps of about 19% (four to a
+  doubling of the time), so it is accurate to within that step; the TLS
+  and reverse proxy handshake figures are computed from every handshake
+  and are exact.
 - **Pipelines** — what the pipelines cost the exchanges they applied
-  to. **Exchanges with pipelines** counts them, with their share of all
-  requests; **Executions written** counts the execution records saved
-  for them. **Match**, **Request** and **Response** give the average, P95
-  and worst minute's P95 of the three parts of an exchange's
-  [pipeline time](recording.md#the-pipelines-group), a held body's
-  decoding and encoding included. **Outbound** is the part of request and
-  response the steps spent waiting on calls outside the proxy (Request
-  steps and token fetches), averaged over the same exchanges, those
-  without a call counting 0. **Reductions** is not a time: the work the
-  steps did per exchange, every phase's (a Script's own process
-  included), as the Erlang VM counts it. It does not change with the
-  machine's load, so it is the figure to compare across builds or after
-  changing a pipeline; **Instance Health**'s reductions per request is
-  the whole node's work, pipelines and all.
-  **Per pipeline** lists each pipeline that applied in the range: how
-  many exchanges it **Matched**, how many of its executions **Failed**,
-  how many times its steps ran past their timeout as **Timeouts** (its
-  tooltip splits them as below), the runs its Async steps started as
-  **Async runs** and the Async steps that found no free slot as
-  **Async full** (its tooltip splits them into failed and skipped; see
-  [Async runs](tenant-settings.md#async-runs)), the runs of its Async
-  steps' own steps that failed as **Async failed** (such a run is counted
-  apart: in neither **Matched** nor **Failed**, nor in the times below),
-  its own steps' time as **Request avg**,
-  **Request p95**, **Response avg** and **Response p95**, its steps'
-  **Reductions avg** and **Reductions p95** per exchange, and the
-  **Executions** written for it.
+  to:
+  - **Exchanges with pipelines** counts them, with their share of all
+    requests.
+  - **Executions written** counts the execution records saved for them.
+  - **Match**, **Request** and **Response** give the average, P95 and
+    worst minute's P95 of the three parts of an exchange's
+    [pipeline time](recording.md#the-pipelines-group), a held body's
+    decoding and encoding included.
+  - **Outbound** is the part of request and response the steps spent
+    waiting on calls outside the proxy (Request steps and token
+    fetches), averaged over the same exchanges, those without a call
+    counting 0.
+  - **Reductions** is not a time: the work the steps did per exchange,
+    every phase's (a Script's own process included), as the Erlang VM
+    counts it. It does not change with the machine's load, so it is the
+    figure to compare across builds or after changing a pipeline;
+    **Instance Health**'s reductions per request is the whole node's
+    work, pipelines and all.
+
+  **Per pipeline** lists each pipeline that applied in the range, with
+  these columns:
+  - **Matched**: how many exchanges it matched.
+  - **Failed**: how many of its executions failed.
+  - **Timeouts**: how many times its steps ran past their timeout (its
+    tooltip splits them as below).
+  - **Async runs**: the runs its Async steps started.
+  - **Async full**: the Async steps that found no free slot (its tooltip
+    splits them into failed and skipped; see
+    [Async runs](tenant-settings.md#async-runs)).
+  - **Async failed**: the runs of its Async steps' own steps that
+    failed. Such a run is counted apart: in neither **Matched** nor
+    **Failed**, nor in the times below.
+  - **Request avg**, **Request p95**, **Response avg** and **Response
+    p95**: its own steps' time. These four times leave out the work
+    around the steps, which the exchange shares between its pipelines
+    and which is in the figures above.
+  - **Reductions avg** and **Reductions p95**: its steps' reductions per
+    exchange.
+  - **Executions**: the executions written for it.
+
   Each p95 there is the worst minute's in the range, since a percentile
-  cannot be rebuilt across minutes. These four times leave out the work
-  around the steps, which the exchange shares between its pipelines and
-  which is in the figures above. A pipeline deleted since keeps the name
-  it had, marked **(deleted)**; one deleted before its name was recorded
-  shows as **Deleted pipeline** and the start of its id. The table
-  searches by name, sorts by any column (most matched first by default),
-  pages 10 pipelines at a time, and keeps the search, the sort and the
-  page in the URL.
+  cannot be rebuilt across minutes. A pipeline deleted since keeps the
+  name it had, marked **(deleted)**; one deleted before its name was
+  recorded shows as **Deleted pipeline** and the start of its id. The
+  table searches by name, sorts by any column (most matched first by
+  default), pages 10 pipelines at a time, and keeps the search, the sort
+  and the page in the URL.
+
   **Step timeouts**, under it, appears when a step ran past its timeout
   in the range: one row per pipeline, step, plugin and phase, with how it
   was **Stopped** and how many times, most first, at most 50 rows.
-  **Killed by the watchdog** is a step that could not stop itself: the
-  proxy ended it and the request failed with `timeout`, whatever the
-  step's error policy. **Stopped at its timeout** is a step that ended
-  itself at its time (Script, Request, Call, For each), after which its
-  error policy decided. A killed step's exchange is not in **Matched**,
-  since what its pipeline did before the kill is lost with it
-  ([timeouts](pipelines.md#timeouts-and-the-deadline)).
+  - **Killed by the watchdog** is a step that could not stop itself: the
+    proxy ended it and the request failed with `timeout`, whatever the
+    step's error policy. A killed step's exchange is not in **Matched**,
+    since what its pipeline did before the kill is lost with it
+    ([timeouts](pipelines.md#timeouts-and-the-deadline)).
+  - **Stopped at its timeout** is a step that ended itself at its time
+    (Script, Request, Call, For each), after which its error policy
+    decided.
 - **Front Doors** — handshakes and refusals at the secure ingress
   (including client-certificate and plaintext refusals and the relay
   preamble), the reverse-proxy listener (accepts, completed handshakes,
@@ -521,21 +544,27 @@ The cards, top to bottom:
   failed, streams opened and refused, bridge decisions (allowed and
   refused), send queue overflows and drain failures, and **HTTP/1.1 Pool
   Pressure** with checkouts on a full pool and checkout samples.
-- **Adaptive Systems** — the **H2 Inbound Window** against available and
-  total RAM, the **Stream Budget** (active, budget, initial and
-  reclaimed; red when the budget is below its initial value or anything
-  was reclaimed), and **Held for pipeline bodies**: the bytes of request
-  and response bodies held in memory for pipelines' body steps across the
-  instance against its limit (**off** when there is none), and the open
-  holds; a body that would pass the limit is not held, which fails the
-  body steps of a pipeline set to Refuse and lets the body through
-  untouched for one set to Bypass ([body size](pipelines.md#body-size)).
+- **Adaptive Systems** — live, three readings:
+  - the **H2 Inbound Window** against available and total RAM;
+  - the **Stream Budget** (active, budget, initial and reclaimed; red
+    when the budget is below its initial value or anything was
+    reclaimed);
+  - **Held for pipeline bodies**: the bytes of request and response
+    bodies held in memory for pipelines' body steps across the instance
+    against its limit (**off** when there is none), and the open holds.
+    A body that would pass the limit is not held, which fails the body
+    steps of a pipeline set to Refuse and lets the body through
+    untouched for one set to Bypass
+    ([body size](pipelines.md#body-size)).
+
   Steps, and bodies on HTTP/1.1 connections, wait in line for memory
-  first: **Waiting** is the line now, **Waited** how many got their
-  memory after a wait since the proxy started (with the average and the
-  longest wait), and **Refused** how many were turned away, by reason:
-  the wait ran out, the line was full, or they could not wait (a body on
-  an HTTP/2 connection). Live.
+  first:
+  - **Waiting** is the line now;
+  - **Waited** is how many got their memory after a wait since the proxy
+    started (with the average and the longest wait);
+  - **Refused** is how many were turned away, by reason: the wait ran
+    out, the line was full, or they could not wait (a body on an HTTP/2
+    connection).
 - **Instance Health** — CPU (normal, dirty CPU and dirty IO
   schedulers), host load per core, **Reductions** (the rate so far this
   minute and the cost per request, which waits for 100 requests in the

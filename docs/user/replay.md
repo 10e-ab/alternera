@@ -25,7 +25,7 @@ pipelines, mocks and spies, and can create or delete tests, so a
 `log_viewer` gets no **Replay** item. The role is checked again on every
 **Send**; someone who has lost it is refused and nothing is sent.
 
-Replay opens as a [Workbench](getting-started.md#the-workbench) tab
+Replay opens as a [Workbench](workbench.md) tab
 named after the method and path, with the recorded request on the left
 and an empty response panel on the right. Switching tabs or minimising
 the Workbench keeps your edits and the response, and a send still
@@ -271,7 +271,9 @@ note (*recorded as a new exchange*, *replayed through the proxy — not
 recorded* or *sent directly to upstream — not recorded*) and the
 response **Headers** and body, masked and pretty-printed as in an
 exchange view. A recorded replay appears in the
-[monitor](app:/monitor?monitor_tab=http) as a new exchange. A response
+[monitor](app:/monitor?monitor_tab=http) as a new exchange. The panel
+shows the first 100 KB of a text body and says "Preview truncated" under
+it; a recorded replay's exchange holds the rest. A response
 body over 32 MiB is not read to its end: the replay stops with an error
 that says so. The same limit applies to an auth profile's token
 response.

@@ -15,8 +15,8 @@ out, and ends with the pages to read next.
 
 ## What you need
 
-- A running proxy. The forward proxy listens on port `8888`, the web
-  application on port `4000`.
+- A running proxy ([Installing and starting](installing.md)). The forward
+  proxy listens on port `8888`, the web application on port `4000`.
 - A user account that is a member of at least one tenant. The tenant is
   the unit everything is recorded under; an installation without the
   `multi_tenant` gate has exactly one, which the admin account belongs
@@ -26,7 +26,8 @@ out, and ends with the pages to read next.
 ## Sign in
 
 A fresh installation opens on **First-run setup** at `/setup` until
-someone claims it: an optional **License key**, the login (the fixed
+someone claims it: an optional **License key** (in an edition that
+takes a licence), the login (the fixed
 **Username** `admin`, or with the `multi_user` gate **Email (your
 login)**), and an **Administrator password** of at least 8 characters.
 **Set password and finish setup** claims the installation. Do this before
@@ -76,9 +77,19 @@ Point the client at the proxy and make a plain HTTP request:
 curl -x http://localhost:8888 http://www.example.com/
 ```
 
-The proxy forwards the request upstream, returns the response to `curl`,
-and records both as one **exchange**. Open the monitor with the
+The proxy forwards the request upstream (the server the request is
+for), returns the response to `curl`, and records both as one
+**exchange**. Open the monitor with the
 [**Live**](app:/monitor) link: the exchange is the top row.
+
+Run it on the proxy's own machine the first time. An installation
+whose first-install seed was run
+([the first start](installing.md#the-first-start)) has one proxy user,
+**Localhost Proxy User**, which admits connections from `127.0.0.1`
+without credentials; from any other address the proxy
+answers `407 Proxy Authentication Required` until a proxy user admits
+the client (see
+[how the proxy knows the tenant](#how-the-proxy-knows-the-tenant)).
 
 ```mermaid
 sequenceDiagram
@@ -125,8 +136,11 @@ explains how to set one up.
 ### The navigation bar
 
 The bar at the top of every page carries, from left to right, the
-command palette button, the **Assistant** button for a super admin while
-the assistant is available ([who sees it](assistant.md#who-sees-it)),
+command palette button, the **Workbench** button
+([the Workbench](#the-workbench)), the **Assistant** button for a super
+admin while the assistant is available
+([who sees it](assistant.md#who-sees-it)), the environment picker on the
+pages that have one ([Saved and Live](variables-and-auth-profiles.md#saved-and-live)),
 and the links [**Live**](app:/monitor) (the monitor),
 [**Search**](app:/search), [**Tests**](app:/tests),
 [**Pipelines**](app:/pipelines), **Resources** (with the `resources`
@@ -196,8 +210,9 @@ While a dialog is open, such as the Workbench or a page's own dialog,
 the palette lists what that dialog holds first, under its own sections
 (a Workbench tab's heading, a split pane's heading before its sections),
 and leaves out the page underneath it, apart from the navigation bar.
-**Switch Workbench: <name>** opens another of your named Workbenches, or
-**Scratch**, from anywhere.
+**Switch Workbench: <name>** opens another of your
+[named Workbenches](workbench.md#named-workbenches), or **Scratch**, from
+anywhere.
 
 Entries with the same label that act on different things carry the name
 of what they act on, such as **Remove header — Accept** in a test's
@@ -221,127 +236,15 @@ contents under **Guide: <section>**.
 
 What you work on across pages opens in the **Workbench**, a set of tabs
 above the page you are on: a trace, an exchange, a test execution, a
-pipeline's executions, flow or version history, and the test editor.
-Opening one from the monitor, Search, Tests, Pipelines
-or another tab adds a tab after the current one (or selects it, when it
-is open already); the page behind stays as it was.
-
-- Click a tab's title to switch to it, × to close it. **Close** closes
-  the tab on screen and selects its neighbour. An editor
-  with unsaved changes asks first (**Keep editing**, **Discard and
-  close**, **Close and keep the draft**, **Save and close**); switching
-  tabs never asks, and the draft stays. A tab you come back to opens
-  where you left it, scrolled as it was.
-- An editor's **Save** and **Discard** stay in place, greyed out while
-  there is nothing to save; **Discard** asks first. While a tab has unsaved
-  changes, reloading or closing the browser tab asks first; moving to
-  another page does not, since the Workbench and its tabs stay open.
-- **Minimise**, **Escape** or the × at the frame's top right hides the
-  Workbench and keeps every tab; a click beside the frame does nothing.
-  The **Workbench** button in the header shows the Workbench's name and
-  how many tabs it has, and its list brings them back (below). **Close
-  all** closes the tabs, stopping to ask at the first editor with unsaved
-  changes.
-- An exchange tab is titled with its method and path (hover for the
-  whole URL) and shows the exchange as an expanded monitor row does,
-  masked values masked. It opens from a test execution's **View
-  Exchange**, a trace member's **Open**, the **Show** beside an editor's
-  **Connected Exchange**, a pipeline execution's **Exchange ID** and the
-  pipeline preview's **View Exchange**. At its foot, **Show trace** (when
-  the exchange belongs to a trace) opens the trace as a tab, **Show in
-  Search** moves the page behind to [Search](app:/search) on the exchange
-  and minimises the Workbench, and **Replay** opens the
-  [Replay](replay.md) tab.
-- A trace, exchange, execution, executions list or flow on its own sits
-  in the middle of the page. An editor, and anything opened beside
-  another tab, keeps the frame's top-left corner, so switching tabs of
-  different sizes never moves it; a tall tab grows down to the bottom of
-  the window.
-- **Split right** and **Split down** (beside **Minimise**, when the pane
-  has two tabs or more) move the tab on screen into a new pane beside or
-  below, up to four panes, for example two by two: a test editor next to
-  the pipeline it answers over, or two pipeline editors (a pipeline and
-  the one it calls), each with its own draft, preview and **Save**. Each
-  pane has its own tabs, **Close** and **Save**. Drag a title along its
-  row to reorder it or onto another pane to move it; drag the line
-  between panes to share the room, and double-click it for half and
-  half. A new tab opens in the pane you last worked in, and **Close** and
-  × act there. A tab lives in one pane: opening it again
-  selects it where it is. A pane whose last tab goes is removed and its
-  neighbour takes the room; **Merge panes** puts every tab back in one. A
-  pipeline's preview runs the unsaved draft of a pipeline it calls, or
-  of one around it, that is open beside it
-  ([previewing against the recorded exchange](pipelines.md#previewing-against-the-recorded-exchange)).
-- A link inside a tab to another page (a test's **Edit** link when the
-  test belongs to another page's dialog) moves the page behind and
-  minimises the Workbench.
-- The tabs belong to the browser tab. A reload brings them back in their
-  panes; following a link or typing an address shows that page with the
-  tabs minimised; signing out closes them, and so does switching tenant,
-  unless the Workbench has a name (below). **Back**
-  goes to what you were looking at before you switched or opened a tab:
-  the previous tab, or the page with the Workbench minimised. Back to a
-  page shows it as you left it: minimised there, the Workbench stays
-  minimised. **Forward** returns. Neither opens or closes a tab, and a tab closed since is
-  skipped. A link such as `/monitor?trace=<id>` or `/tests/<id>/edit`
-  opens its tab and leaves the page at its list.
-
-### Named Workbenches
-
-Give the Workbench a name, such as `erp` or `google`, to keep its tabs
-and come back to them later, much as you keep a terminal session for each
-thing you work on. The **Workbench** button in the header, and the name
-button at the left of the Workbench's own tab row, open the list of your
-Workbenches in the tenant you are in.
-
-- Unnamed, the Workbench is **Scratch**: as described above, its tabs
-  last as long as the browser tab. **Save these tabs as…** names it (or
-  **New Workbench…**, with no tab open), and from then on every change
-  is kept: the tabs, the panes and how they are split. Nothing in a tab
-  is kept with it but what it shows: a tab opens again from the
-  pipeline, test or exchange it shows, and an editor's unsaved changes
-  stay its draft.
-- Click a Workbench in the list to open it, the one you are on too when
-  it is minimised. Its tabs replace the ones on screen, without asking:
-  an editor with unsaved changes keeps them as its draft. One with no
-  tab opens empty, ready for the next thing you open.
-- The ring at the left of a row makes that Workbench the active one
-  without opening it: minimised, it stays minimised, and the next
-  pipeline, test or exchange you open goes into it. The active one has a
-  check. Scratch's tabs are kept aside while a named
-  Workbench shows, so switching back to **Scratch** brings them back.
-  A tab that no longer opens (its pipeline deleted, its exchange past
-  the retention) is left out, and you are told how many were.
-- With a named Workbench on screen, the list also offers **Rename**,
-  **New Workbench…**, which starts another with no tab, and **Delete**,
-  which deletes the name but leaves its tabs open, in Scratch.
-- A named Workbench is on screen in one browser tab at a time. Choosing
-  in a second browser tab one that the list marks **other tab** moves it
-  there, with every change made in the first: the first keeps its tabs,
-  in Scratch, and says so. Reloading a browser tab, or duplicating one,
-  never takes a Workbench from another tab; the copy keeps its tabs in
-  Scratch.
-- A new browser tab, or a new sign-in, shows your latest named Workbench
-  that no other browser tab shows, minimised. Switching tenant keeps the
-  named Workbench on screen and does the same in the other tenant;
-  switching back brings the first one back.
-- Your named Workbenches are your own: no other member sees them.
-
-### Dialogs opened from dialogs
-
-A dialog that opens another outside the Workbench, such as the
-certificate dialogs, stacks the new one on the first. A strip of titles
-above the dialog lists the stack with the open one highlighted: click a
-title to switch to it, × to drop it, **Close all** to go back to the page.
-**Close** and **Escape** close the top dialog and show the one beneath. A
-second dialog keeps the top-left corner of the first; on a phone a dialog
-stays at the bottom of the screen. Where an operator has switched the
-Workbench off (`WORKBENCH_ENABLED=false`), traces, executions and editors
-stack this way too.
-
-A test execution's **Show in Test** opens that run in the test editor's
-**Executions** tab on the same [**Tests**](app:/tests) page, stacked on
-the execution: closing the editor shows the execution again.
+pipeline, a test. There is nothing to switch on: opening one of these
+from [**Live**](app:/monitor), [**Search**](app:/search),
+[**Tests**](app:/tests) or [**Pipelines**](app:/pipelines) adds a tab,
+and the page behind stays as it was. **Minimise** or **Escape** hides
+the tabs without closing them, and the **Workbench** button in the
+navigation bar brings them back. The tabs can be split into panes and
+kept under a name to come back to later;
+[The Workbench](workbench.md) describes all of it, with
+[dialogs opened from dialogs](workbench.md#dialogs-opened-from-dialogs).
 
 ### Keyboard shortcuts
 

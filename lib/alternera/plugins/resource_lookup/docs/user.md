@@ -35,7 +35,8 @@ pipeline from [**Pipelines**](app:/pipelines).
 The record is the step's `value` output: a map of its attributes, with
 decimals and dates as text, so `${var.vat.rate}` reads a VAT code's rate.
 `found` says whether there was a record. The outputs go where the To list
-(`targets`) says; a single `target` writes `value`.
+(`targets`) says; a single `target` writes `value`. The step needs one
+or the other: saving refuses a step that writes nowhere.
 
 A key with no record, or one that resolves to nothing, is a miss. Without
 a default the step fails with `resource_not_found`, which a

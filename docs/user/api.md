@@ -115,10 +115,16 @@ more than one, and the number of days (up to 365) after it.
 
 `POST /api/auth/api-keys` trades an email and password for a new key,
 with no browser: what the [command-line client](cli.md)'s `login` does.
-It takes `email`, `password`, `tenant` (the key's tenant, by id, slug or
-name, among the tenants you are in; a value shaped like an id is read as
-an id), `name` (default *alternera cli*) and `expires_in_days` (default
-90, at most 365), and answers the key once:
+It takes:
+
+- `email` and `password`;
+- `tenant`: the key's tenant, by id, slug or name, among the tenants you
+  are in; a value shaped like an id is read as an id. `tenant_id` is
+  read the same way when `tenant` is not sent;
+- `name` (default *alternera cli*);
+- `expires_in_days` (default 90, at most 365).
+
+It answers the key once:
 
 ```json
 {"data": {"api_key": "apikey_…", "expires_at": "…", "role": "tenant_admin",
@@ -150,7 +156,8 @@ from a script:
 - `POST /api/admin/api-keys` with `tenant` (id, slug or name) and
   optionally `name` and `expires_in_days` makes a key of your own for a
   tenant you are a member of, with your role there, and answers it once
-  as [a key from a password](#a-key-from-a-password) does (`201`). It
+  with `201`, in the body [a key from a password](#a-key-from-a-password)
+  answers (that route answers `200`). It
   takes a key with no tenant, the one the
   [server's console](#creating-an-api-key) prints, say, so a setup script
   needs no password. The new key lives as long as `expires_in_days` says,
@@ -167,7 +174,11 @@ from a script:
   **Members** does for a tenant **Administrator**. The email matches in
   any case, with surrounding spaces ignored; removing yourself is
   refused (`403`). A key below **Administrator** in the tenant is refused
-  (`403`) before the email is looked up.
+  (`403`) before the email is looked up. For an **Administrator**, `PUT`
+  and `DELETE` answer `404` "no user with that email" when no account
+  has the email (a member is never created with its account), and
+  `DELETE` answers `404` when the account is not a member of the tenant.
+  A `role` outside the three answers `400`.
 
 ### A key for automation
 
@@ -314,42 +325,49 @@ edit the pipeline.
 
 `/tenants/:tenant_id/pipeline-releases` is the
 [Releases tab](pipelines.md#releases) for a program, in the same plain
-JSON: `GET` the list, `POST` a ready release (`pipeline_ids`,
-`version`, `name`, `note`; every pipeline without `pipeline_ids`, the
-next minor version without `version`), `GET …/:id`,
-`POST …/:id/activate`, `GET …/:id/export` (the file as YAML, masked for
-the caller) and `DELETE …/:id` for a ready release. `POST …/:id/activate`
-with an `environment_id` makes any release live in that
-[environment](variables-and-auth-profiles.md#environments) alone,
-with no release control needed, and answers the release with
-`environment_id`, `environment_items` (what the environment now runs)
-and `environment_activated_at`. `POST …/:id/promote` makes a release
-live in the next environment after the furthest one it is live in,
-skipping those that follow saves, the default one last (which needs
-release control), and answers the release with `environment` (`id`,
-`name`; `id` null for the default one). `POST …/:id/rollback` goes back
-to a release: with an `environment_id`, in that environment, to the set
-it served there when it was last made live in it; without one, in the
-default environment, as a new release with its set, which needs release
-control. `GET …/environments` lists the environments in that order,
-each with `id`, `name`, `color`, `source` (`saves`, `releases` or
-`default`), `release` (`id`, `number`, `version`, `name`),
-`follows_default`, `activated_at`, `pipelines`, pipeline id =>
-revision it runs, and `compile`: for an environment that runs a release
-of its own, `state` (null before any compile, `compiling`, `compiled` or
-`failed`), `version` and `error`
-([compiled environments](variables-and-auth-profiles.md#compiled-environments));
-null for the others.
-`POST …/control` takes
-`release_control` and switches it as the tab's switch does; it answers
-it and the active release. Each release answers `api_versions`, the
-version of each API definition it recorded (`api_definition`, `version`). Members read and tenant admins
-write. Activating or rolling back in the default environment answers an
-error while the tenant's release control is off. `GET …/:id` also answers `variables`, each tenant
-variable the release's pipelines reference with its `status` (`present`,
-`differs`, `missing` or `wrong_kind`), and `may_read_other_variables`;
-activating answers an error naming the variables that are missing or of
+JSON. Members read and tenant admins write:
+
+| Route | What it does | Who, and what it needs |
+|-------|--------------|------------------------|
+| `GET …/pipeline-releases` | The list | A member |
+| `POST …/pipeline-releases` | Creates a ready release from `pipeline_ids`, `version`, `name` and `note`: every pipeline without `pipeline_ids`, the next minor version without `version` | A tenant admin |
+| `GET …/:id` | One release, with its `variables` and `may_read_other_variables` (below) | A member |
+| `POST …/:id/activate` | Makes the release live in the default environment | A tenant admin; release control on; no variable missing or of the other kind |
+| `POST …/:id/activate` with an `environment_id` | Makes any release live in that [environment](variables-and-auth-profiles.md#environments) alone, and answers the release with `environment_id`, `environment_items` (what the environment now runs) and `environment_activated_at` | A tenant admin; no release control needed; the `environments` gate |
+| `POST …/:id/promote` | Makes a release live in the next environment after the furthest one it is live in, skipping those that follow saves, the default one last; answers the release with `environment` (`id`, `name`; `id` null for the default one) | A tenant admin; release control for the default environment |
+| `POST …/:id/rollback` with an `environment_id` | Goes back to a release in that environment, to the set it served there when it was last made live in it | A tenant admin; the `environments` gate |
+| `POST …/:id/rollback` without one | Goes back to a release in the default environment, as a new release with its set | A tenant admin; release control on |
+| `GET …/:id/export` | The file as YAML, masked for the caller | A member |
+| `DELETE …/:id` | Deletes a ready release | A tenant admin |
+| `GET …/environments` | The environments in the order promotion follows, with what each runs (below) | A member |
+| `POST …/control` | Takes `release_control` and switches it as the tab's switch does; answers it and the active release | A tenant admin |
+
+Activating or rolling back in the default environment answers an error
+while the tenant's release control is off. The two `environments` gates
+answer as [gated resources](#gated-resources) says.
+
+Each release answers `api_versions`, the version of each API definition
+it recorded (`api_definition`, `version`). `GET …/:id` also answers:
+
+- `variables`: each tenant variable the release's pipelines reference,
+  with its `status` (`present`, `differs`, `missing` or `wrong_kind`);
+- `may_read_other_variables`.
+
+Activating answers an error naming the variables that are missing or of
 the other kind until they are created through the variables API.
+
+`GET …/environments` answers each environment with:
+
+- `id`, `name` and `color`;
+- `source`: `saves`, `releases` or `default`;
+- `release`: `id`, `number`, `version` and `name`;
+- `follows_default` and `activated_at`;
+- `pipelines`: pipeline id => revision it runs;
+- `compile`: for an environment that runs a release of its own, `state`
+  (null before any compile, `compiling`, `compiled` or `failed`),
+  `version` and `error`
+  ([compiled environments](variables-and-auth-profiles.md#compiled-environments));
+  null for the others.
 
 ### Trusted roots
 

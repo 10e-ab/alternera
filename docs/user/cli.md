@@ -48,6 +48,13 @@ A key made on [**Your API keys**](app:/settings?settings_tab=api)
 works as well: pass it with `alternera context add … --token`.
 `alternera context list`, `use`, `show` and `delete` manage them.
 
+| Flag | On | What it sets |
+|---|---|---|
+| `--default-tenant` | `context add` | The tenant commands act in by default |
+| `--for-tenant` | `login`, `api-keys create` | The tenant the key is for, by name, slug or id; without it `--tenant`, else the context's |
+| `--expires-in-days` | `login`, `api-keys create` | How long the key lives, 1 to 365 days (default 90) |
+| `--name` | `api-keys create` | The key's name; without it *alternera cli* and this machine's host name |
+
 For a CI job, skip the file: `ALTERNERA_URL`, `ALTERNERA_TOKEN` and
 `ALTERNERA_TENANT` override the context, and `ALTERNERA_URL` alone is
 enough to start. A first installation has no key and no user to sign in
@@ -75,9 +82,12 @@ alternera --context prod import acme.zip --mode update_existing --secrets prod.s
 recipes, schemas, API definitions, settings, environments, variables,
 reverse sites and proxy users ([what the files hold](import-export.md#what-the-files-hold)).
 `import` shows the installation's own preview, asks, and applies:
-`--mode` is the [import mode](import-export.md#choosing-an-import-mode),
-`--only` and `--skip` pick groups (`pipelines`, `variables`,
-`reverse_sites` …) and `--dry-run` stops after the preview.
+
+- `--mode` is the [import mode](import-export.md#choosing-an-import-mode):
+  `create_only` (the default), `update_existing` or `overwrite_all`;
+- `--only` and `--skip` pick groups (`pipelines`, `variables`,
+  `reverse_sites` …);
+- `--dry-run` stops after the preview.
 
 Secret variables travel without their values. `--secrets` names a file
 of `KEY=value` lines, a variable of an environment as
@@ -92,7 +102,7 @@ new username and password there.
 |---|---|
 | `tenants` | list, get, create, update (`--name`, `--slug`), disable, enable, delete (a super admin key) |
 | `api-keys` | your own keys: list, get, create (a key with no tenant) |
-| `users` | accounts: list, get, create (a super admin key with no tenant) |
+| `users` | accounts: list, get, create, with `--name` for the display name (a super admin key with no tenant) |
 | `members` | list, get, add, set-role, remove, by email |
 | `sites` | reverse sites: list, get, create, update, save, enable, disable, delete |
 | `envs` | environments: list, get, create, update, save, delete, and `reorder NAME...` |
@@ -107,18 +117,23 @@ new username and password there.
 | `proxy-client-certs` | the certificates clients present to the proxy; activate, deactivate |
 | `auth-profiles` | outbound sign-in profiles |
 | `issuers` | trusted token issuers |
-| `stores` | stores: list, get, create, save, update, and keys, entry, clear |
+| `stores` | stores: list, get, create, save, update, and keys (`--limit`, 100 by default), entry, clear |
 | `triggers` | pipeline triggers (schedules, continuous runs, queue consumers); run starts one now |
 | `settings` | the tenant's settings by group: list, get, set |
 
-Every kind has `list` and `get`. Records are named by their name (a proxy user by its display name) or
-id. `create -f FILE` and `update NAME -f FILE` take a YAML or JSON file
-of attributes, as the [JSON:API](reference-json-api.md) names them.
-`save -f FILE` creates the record the file names or, when one of that
-name exists, updates it, so a setup script can run it again.
-`--file-value KEY=PATH` (repeatable) reads one attribute from a file,
-a certificate's PEM, say, and `--env-value KEY=VAR` from an environment
-variable, which keeps a secret out of the file and the command line:
+Every kind has `list` and `get`. Records are named by their name (a
+proxy user by its display name) or id.
+
+- `create -f FILE` and `update NAME -f FILE` take a YAML or JSON file of
+  attributes, as the [JSON:API](reference-json-api.md) names them.
+- `save -f FILE` creates the record the file names or, when one of that
+  name exists, updates it, so a setup script can run it again.
+- `--file-value KEY=PATH` (repeatable) reads one attribute from a file,
+  a certificate's PEM, say.
+- `--env-value KEY=VAR` reads one from an environment variable, which
+  keeps a secret out of the file and the command line.
+
+For example:
 
 ```bash
 alternera ca-certs save -f partner-ca.yaml --file-value cert_pem=partner-ca.crt
@@ -137,9 +152,13 @@ come from its PEM unless the file states them. A certificate is fixed
 once made: `save` on one that exists changes its name and description
 and leaves the PEM alone, and warns when the file holds another
 certificate. Delete it and save again to replace it.
+
 `vars set KEY VALUE --secret` stores a secret; without a value it asks
 for one without echoing it. A variable stored as a secret stays one
 when `--secret` is left out; `--secret=false` makes it plain.
+`--from-file PATH` reads the value from a file (`-` for standard input)
+when the command line gives none, and `--description` says what the
+variable is for; left out, the variable keeps the description it has.
 
 `auth-profiles`, `issuers`, `stores`, `triggers`, `settings` and the
 `apis` commands beyond list, get and delete use the installation's
@@ -154,7 +173,9 @@ keeps its value.
 `apis import NAME -f openapi.yaml --namespace orders --host api.example.com`
 stores an OpenAPI file as the definition NAME, or over the one of that
 name; a new definition needs `--namespace`, the registry namespace its
-schemas go under. `apis release NAME --version 1.2.0` releases it as
+schemas go under. `--base-path` is the path it is served under, and
+`--site`, a reverse site's id, makes it follow that site instead of
+naming hosts. `apis release NAME --version 1.2.0` releases it as
 stored (a version released already is refused, exit 1) and
 `apis activate NAME 1.2.0` makes a release its Active version.
 `stores save -f FILE` sets a store's settings before any step has
@@ -166,24 +187,34 @@ refused rather than guessed.
 
 Releases are read and made by a member of the tenant: a super admin's
 key works on them only where its user is a member (`members add`).
-Activating one needs release control on (`releases control on`);
-`releases create --activate` makes the new release the active one.
-With [environments](variables-and-auth-profiles.md#environments),
-`releases activate VERSION --env NAME` makes it live in one environment
-instead, `releases promote VERSION` in the next one after the furthest it
-is live in (skipping environments that follow saves, the default one
-last), and `releases rollback VERSION --env NAME` goes back to it there;
-without `--env`, `rollback` goes back in the default one.
-`releases environments` shows what each environment runs, in order.
-`releases export VERSION` writes the release's YAML, and with `--dir DIR`
-the release as a [directory](import-export.md#a-release-as-a-directory),
-the form to keep in git; `import DIR` (or an `import` entry of `apply`
-naming a folder) brings that folder in as a ready release.
-`envs reorder qa staging` puts those first, in that order, after the
-built-in Saved environment, which always stays first, and keeps the rest
-after them: the order is the one promotion follows. A
-tenant is deleted only once it is disabled and empty; the answer names
-what is left.
+
+- `releases create` releases the tenant's pipelines as they are now.
+  `--pipeline NAME` (repeatable) releases only those pipelines,
+  `--version`, `--name` and `--note` set the release's version, name and
+  note, and `--activate` makes the new release the active one.
+- Activating one needs release control on (`releases control on`).
+- `releases export VERSION` writes the release's YAML, and with
+  `--dir DIR` the release as a
+  [directory](import-export.md#a-release-as-a-directory), the form to
+  keep in git; `import DIR` (or an `import` entry of `apply` naming a
+  folder) brings that folder in as a ready release.
+
+With [environments](variables-and-auth-profiles.md#environments):
+
+- `releases activate VERSION --env NAME` makes it live in one
+  environment instead;
+- `releases promote VERSION` makes it live in the next one after the
+  furthest it is live in (skipping environments that follow saves, the
+  default one last);
+- `releases rollback VERSION --env NAME` goes back to it there; without
+  `--env`, `rollback` goes back in the default one;
+- `releases environments` shows what each environment runs, in order;
+- `envs reorder qa staging` puts those first, in that order, after the
+  built-in Saved environment, which always stays first, and keeps the
+  rest after them: the order is the one promotion follows.
+
+`tenants delete` deletes a tenant only once it is disabled and empty;
+the answer names what is left.
 
 ## Scripting a setup with apply
 
@@ -226,8 +257,22 @@ environment's `source` is what it
 `saves`, and its `settings` are its
 [setting overrides](variables-and-auth-profiles.md#environments), keyed
 as on a Configuration step; stated, they replace the environment's
-whole set. Sites and
-proxy users are written in the fields an export writes them in.
+whole set. Sites and proxy users are written in the fields an export
+writes them in.
+
+The example leaves these keys out:
+
+| Key | On | What it sets |
+|---|---|---|
+| `slug` | a tenant | The slug of a tenant `apply` creates; left out, the installation makes it from the name |
+| `description`, `color` | an environment | The environment's description and colour |
+| `description` | a variable | What the variable is for |
+| `mode` | an `import` entry | The import mode; `update_existing` when left out |
+| `secrets` | an `import` entry | A file of `KEY=value` lines for that archive's secret variables, as `import --secrets` takes |
+
+A key the file format does not have is refused, and relative paths
+(`from_file`, an `import` entry's `file` and `secrets`) are read from
+the apply file's directory.
 
 A record is written in the fields the file states; a field it leaves
 out keeps its value, so applying the same file twice changes nothing
@@ -235,8 +280,8 @@ the second time (a secret given the value it already has included). A
 record it does not name is left alone, and a member is never removed.
 A site whose hostname another site holds is refused in the plan, before
 anything is written, unless that site is in the same file and gives the
-hostname up; two sites swapping hostnames take two runs. A file with no `tenants` describes the `--tenant` one at its
-top level.
+hostname up; two sites swapping hostnames take two runs. A file with no
+`tenants` describes the `--tenant` one at its top level.
 
 ## Exit codes
 

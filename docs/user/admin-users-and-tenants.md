@@ -2,15 +2,26 @@
 title: Users and tenants
 section: Installation administration
 order: 40
-summary: Create and disable user accounts and tenants on the Admin page, and what a super admin can do.
+summary: Sign-in and passwords, the licence key, trusted roots and the assistant's settings, and the users and tenants of the Admin page.
 verified: "0.9.0"
-licensed: multi_user
 ---
 
-This page covers what a super admin does for the whole installation:
-creating and disabling user accounts and tenants, passwords and sign-in,
-the licence key, and the installation's email, upstream-address and
-assistant settings.
+This page covers what belongs to the whole installation rather than to
+one tenant. Every installation has
+[sign-in and passwords](#signing-in-and-passwords),
+[trusted roots](#trusted-roots) and the
+[assistant's settings](#assistant). User accounts, tenants, super
+admins, the Admin page that holds them, and the installation's email
+and upstream-address settings are gated; [the licence key](#the-licence-key)
+says how an installation comes to have them.
+
+What a tenant admin manages inside one tenant (members, proxy users,
+settings) is on [the tenant's own page](app:/tenants/{tenant}); see
+[Members and proxy users](members-and-proxy-users.md#members-and-roles).
+Without the `super_admin_bypass` feature that page is also where the
+navigation bar's **Admin** link leads.
+
+## The Admin page [pro]
 
 The [**Admin**](app:/admin) page (the **Admin** link in the navigation
 bar, shortcut `G A`) holds the settings of the whole installation; each
@@ -42,10 +53,7 @@ The page opens only for a super admin on an installation with the
 "You must be a super admin to access this page" (see
 [Super admins](#super-admins), and
 [installation services](#email-allowed-addresses-and-the-assistant) for
-the one exception). What a tenant admin manages inside one tenant
-(members, proxy users, settings) is on
-[the tenant's own page](app:/tenants/{tenant}); see
-[Members and proxy users](members-and-proxy-users.md#members-and-roles).
+the one exception).
 
 ## Users [pro]
 
@@ -102,15 +110,16 @@ This section applies to every installation; only emailed resets need the
 Users change their own password under
 [**Settings → Password**](app:/settings?settings_tab=password) (see
 [Your account](your-account.md#password)); the change signs them out of
-every session, the current one included. For someone else's password a
-super admin has two buttons on [the user's page](#a-users-page):
-**Send Password Reset** emails the reset link described below, and
-**Set Password** types a new password with no email at all (see
-[setting a user's password](#setting-a-users-password)).
+every session, the current one included. On an installation with more
+than one account, a super admin has two buttons for someone else's
+password on [the user's page](#a-users-page): **Send Password Reset**
+emails the reset link described below, and **Set Password** types a new
+password with no email at all, as
+[setting a user's password](#setting-a-users-password) describes.
 
 ### Resetting a forgotten password
 
-With the `multi_user` feature and [email enabled](#email): on the
+With the `multi_user` feature and [email](#email) enabled: on the
 sign-in page click **Forgot your password?**, enter the account's email
 and press **Request reset link**. The **Reset your password** email
 links to a page where you type the new password and press **Change
@@ -135,14 +144,16 @@ A fresh installation has one account, a super admin, with no usable
 password. Until someone sets one, the sign-in page redirects to
 `/setup`, where the first visitor claims the installation:
 
-- an optional **License key**, verified as you paste it;
+- in an installation that can hold a licence key, an optional
+  **License key**, verified as you paste it;
 - with the `multi_user` feature, **Email (your login)**, prefilled with
   the seeded `admin@example.com` for you to replace; without it, a
   read-only **Username** of `admin`;
 - **Administrator password** and **Confirm password**, at least 8
   characters.
 
-**Set password and finish setup** stores the key, sets the password and
+**Set password and finish setup** stores the key, if one was entered,
+sets the password and
 returns to the sign-in page. Do this before exposing the instance to a
 network: the claim is one-shot and logged with the client's IP, but
 whoever gets there first owns the installation.
@@ -150,8 +161,8 @@ whoever gets there first owns the installation.
 Without `multi_user` the login is the username `admin`, whatever the
 account's email says. With it the login is the email, but `admin` keeps
 working until the email is changed away from the seeded one, so
-licensing an installation later does not lock you out (see
-[licensing an installation](#licensing-an-installation)).
+[licensing an installation](#licensing-an-installation) later does not
+lock you out.
 
 A super admin's password can always be reset from the server console,
 whether or not the web reset works:
@@ -275,7 +286,7 @@ jobs. User accounts are never touched.
 
 The **Super Admin** flag on an account is installation-wide: a super admin
 reaches every tenant without holding a membership there, opens the
-[Admin page](app:/admin), creates and deletes tenants and users, sees
+[Admin page](app:/admin), creates and deletes tenants and users, and sees
 the installation's own notifications as a banner on every page (see
 [System notifications](system-notifications.md#installation-notifications)).
 
@@ -598,7 +609,7 @@ turned off as set above without anyone pressing **Check for update**. **Last che
 shows the time and the outcome of the last check, a failed download
 included.
 
-### From a program
+### From a program [pro]
 
 The same roots are on the [JSON:API](api.md#trusted-roots) under
 `/trusted-roots` and on [MCP](mcp.md#tools): `list_trusted_roots`,
@@ -613,11 +624,12 @@ one published in between.
 
 ## Email, allowed addresses and the assistant
 
-[**Email**](app:/admin?admin_tab=email),
+These settings belong to the installation rather than to a tenant. The
+[assistant](assistant.md)'s exist on every installation; outbound email
+and the allowed upstream addresses need the `multi_user` feature. On the
+Admin page they are [**Email**](app:/admin?admin_tab=email),
 [**Allowed addresses**](app:/admin?admin_tab=allowed_addresses) and
-[**Assistant**](app:/admin?admin_tab=assistant) hold settings that
-belong to the installation rather than to a tenant: the first two with
-the `multi_user` feature, the third for the [assistant](assistant.md).
+[**Assistant**](app:/admin?admin_tab=assistant).
 
 Each edits in place, as a tenant's settings pages do. A field you change
 is marked with a blue edge until it is saved, and the bar at the foot of
@@ -851,7 +863,10 @@ a refused exchange links here for a super admin.
 
 ### Assistant
 
-The [**Assistant**](app:/admin?admin_tab=assistant) page's switch, **Allow the assistant on this
+The [**Assistant**](app:/admin?admin_tab=assistant) page, or without
+`multi_user` the Assistant card on the tenant's
+[**Assistant**](app:/tenants/{tenant}?tenants_tab=assistant) page, holds
+the installation's assistant settings. Its switch, **Allow the assistant on this
 installation** (**Turn on the assistant** without `multi_user`), turns
 the [assistant](assistant.md) sidebar off for the whole installation; it
 is on by default, and the sidebar shows only while at least one backend

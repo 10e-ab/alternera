@@ -148,8 +148,11 @@ counts the changes, with **Save** and **Discard**.
 - **Members may let these run without asking** lists the kinds of
   action members may let the agent take
   [without a card](#running-them-without-asking). Every kind is allowed
-  by default, and none runs without a card until a member picks it for
-  themselves; untick a kind to keep its card for everyone.
+  in a tenant whose assistant settings have never been saved, and none
+  runs without a card until a member picks it for themselves; untick a
+  kind to keep its card for everyone. Once the settings are saved, the
+  tenant keeps the kinds ticked at that save, so a kind a later version
+  adds starts unticked there.
 - **Who may use it** (on an installation with more than one user):
   **Every member** (the default), **Tenant admins only**, or **Tenant
   admins and chosen members**, who are ticked in the **Assistant**
@@ -528,20 +531,24 @@ error it got.
   means the one you are looking at even when several editors are open.
   It reads the thing itself through a tool, under the rules below.
 - The agent also knows where on the page you last were, on every page:
-  the headings, tabs and panels around what you clicked, the label of
-  the field you were in (never what you typed in it), the step, test or
-  exchange shown there, and the lines you selected in a script or in a
-  Text layout. A chip above the message box shows what it will be told,
-  such as `Email address › New Email Address` or `Script › Source ·
-  lines 3–6`, with the whole path in its tooltip. It follows you as you
-  move, and clicking into the message box does not change it; on
-  another page it is gone until you come back. While you
-  are in the assistant, or point at the chip, a thin outline marks that
-  place on the page. Its **×** leaves it out until you go somewhere else. The sent message keeps the
-  chip, so you can see later what each question was about. "This" or
-  "here" in a message means that place. What it reads in a view of
-  recorded traffic is left out where the tenant does not let the agent
-  read traffic.
+  - the headings, tabs and panels around what you clicked;
+  - the label of the field you were in (never what you typed in it);
+  - the step, test or exchange shown there;
+  - the lines you selected in a script or in a Text layout.
+
+  "This" or "here" in a message means that place. What it reads in a
+  view of recorded traffic is left out where the tenant does not let the
+  agent read traffic.
+- A chip above the message box shows what the agent will be told of
+  that place, such as `Email address › New Email Address` or `Script ›
+  Source · lines 3–6`, with the whole path in its tooltip:
+  - it follows you as you move, and clicking into the message box does
+    not change it; on another page it is gone until you come back;
+  - while you are in the assistant, or point at the chip, a thin outline
+    marks that place on the page;
+  - its **×** leaves it out until you go somewhere else;
+  - the sent message keeps the chip, so you can see later what each
+    question was about.
 
 The conversation's heading names its backend and carries these controls:
 
@@ -770,16 +777,26 @@ try to talk it into any of them:
   record, a schema, an API definition or example, or a pipeline test and
   its schedules, or carrying out a review verdict on one (each takes
   effect on live traffic at once);
+- releasing an API definition, or making one of its versions the Active
+  version;
 - saving a recipe, which later conversations in the tenant copy;
 - running a pipeline step (a real request from the proxy, whose answer
   the agent reads);
-- every delete, and every change to the tenant's settings;
-- every change to what the tenant trusts or how its traffic is routed:
-  certificates and CAs (adding, uploading, generating, activating,
-  deactivating, and registering a client certificate that may sign in to
-  the proxy), reverse sites, the active compiled pipelines and the
-  release control, auth profiles (creating or changing one, or its
-  token), proxy users' API keys, trusted issuers and usage plans.
+- every delete, clearing a store and deleting one of its entries among
+  them;
+- every change to the tenant's settings, a store's settings among them;
+- these changes to what the tenant trusts or how its traffic is routed:
+  - certificates and CAs: adding, uploading, generating, activating,
+    deactivating, and registering a client certificate that may sign in
+    to the proxy;
+  - reverse sites, the active compiled pipelines and the release
+    control;
+  - auth profiles: creating or changing one, or its token;
+  - changing a proxy user's API key, a trusted issuer or a usage plan,
+    resetting a caller's usage, and rotating the caller signing key.
+
+Creating a trusted issuer or a usage plan, and registering a token
+subject for a proxy user, ask nothing first.
 
 ### Running them without asking
 
@@ -789,14 +806,15 @@ On your own
 agent may take without a card, on every backend:
 
 - **Saves that go live**: pipeline saves and releases, tests, variables,
-  resource records, schemas, API definitions and examples, review
-  verdicts, pipeline tests and their schedules, and recipes;
-- **Deletes**;
-- **Tenant settings**;
+  resource records, schemas, API definitions (their releases and Active
+  version too) and examples, review verdicts, pipeline tests and their
+  schedules, and recipes;
+- **Deletes**, clearing a store among them;
+- **Tenant settings**, a store's settings among them;
 - **Trust, access and routing**: certificates and CAs, reverse sites,
   the active compiled pipelines and the release control, auth profiles
   and their tokens, proxy users' API keys, trusted issuers and usage
-  plans;
+  plans, resetting a caller's usage and rotating the caller signing key;
 - **Requests sent from the proxy**: running a pipeline step.
 
 None is picked until you pick it, and only the kinds the current
@@ -815,9 +833,23 @@ settings (the data-access level among them), import settings, change
 members, roles, user accounts or tenants, run the installation's own
 test suites, or delete recorded data ahead of the retention schedule,
 and it is never given the tools listed under
-[What the agent may read](#what-the-agent-may-read). A tool added to the
-proxy later is not given to the assistant until it has been reviewed for
-this list.
+[What the agent may read](#what-the-agent-may-read). It is not given
+these either, which stay with people and with
+[MCP clients](mcp.md#tools) that use a key of their own:
+
+- [pipeline triggers](pipeline-triggers.md): listing, saving, deleting
+  or running one now, and the tenant's caps on trigger and async runs;
+- releases per environment: listing the environments, promoting a
+  release and rolling one back. It creates and activates releases, and
+  switches release control, on a card;
+- creating or changing a proxy user, regenerating its credentials and
+  creating an API key for it, since each can answer a credential. It
+  lists proxy users and deletes one on a card;
+- switching tenants: a conversation's tenant changes only when you
+  switch in the application.
+
+A tool added to the proxy later is not given to the assistant until it
+has been reviewed for this list.
 
 ## Links and prepared settings
 
@@ -874,23 +906,28 @@ fit are named to the agent beside it, so asking to "remove the Server
 header" points it at that recipe before it writes anything. The same
 recipes are open to any [MCP client](mcp.md#building-a-pipeline-from-a-program).
 
-This holds for the pipeline you have open too. When the editor you have
-open on it has no unsaved changes and nobody else is in it, the save
-goes through and the editor moves on to the saved pipeline. When the
-draft has unsaved changes, or other people are in it, the agent does
-not save over it: it says who has it open and asks whether to join the
-draft, keeping those changes, or to save over it.
+This holds for the pipeline you have open too:
 
-The agent works in the shared draft of the pipeline, test or API
-definition you have in front of you when that draft has unsaved changes
-(yours, or someone else's): it joins it, so it reads what you see and
-not the saved version. Otherwise it works in a shared draft only when
-you ask for it in a message ("in my draft", "edit it together", "let me
-look before it is saved"), or after you agreed to join when it asked. It then joins the
-draft the way a second editor does and makes the whole change in one
-step, from the pipeline's text. A new pipeline you have open in the
-editor and have not saved yet exists only as a draft, so the agent
-works there.
+- When the editor you have open on it has no unsaved changes and nobody
+  else is in it, the save goes through and the editor moves on to the
+  saved pipeline.
+- When the draft has unsaved changes, or other people are in it, the
+  agent does not save over it: it says who has it open and asks whether
+  to join the draft, keeping those changes, or to save over it.
+
+The agent works in a shared draft in these cases:
+
+- The pipeline, test or API definition you have in front of you has a
+  draft with unsaved changes (yours, or someone else's): the agent joins
+  it, so it reads what you see and not the saved version.
+- You ask for it in a message ("in my draft", "edit it together", "let
+  me look before it is saved"), or you agreed to join when it asked.
+- A new pipeline you have open in the editor and have not saved yet
+  exists only as a draft, so the agent works there.
+
+Otherwise it does not work in a draft. In one, it joins the way a
+second editor does and makes the whole change in one step, from the
+pipeline's text.
 
 In a draft, it checks the change with one preview of the draft, and
 fixes and previews again only when a step it changed did not apply or

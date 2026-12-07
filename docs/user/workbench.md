@@ -1,0 +1,255 @@
+---
+title: The Workbench
+section: Basics
+order: 9
+summary: Keep traces, exchanges, executions and editors open as tabs above any page, split them into panes, and save a set of tabs under a name.
+verified: "0.9.0"
+---
+
+The **Workbench** is a set of tabs above the page you are on. What you
+work on across pages opens there: a trace, an exchange, a test
+execution, a pipeline, a test. The page behind stays as it was, so you
+can look something up on [**Live**](app:/monitor) or
+[**Search**](app:/search) and return to a half-written test without
+losing either. This page covers opening and closing tabs, splitting them
+into panes, what a reload or **Back** does, and keeping a set of tabs
+under a name.
+
+## Opening something in the Workbench
+
+There is no separate step: opening a thing the Workbench shows, from the
+monitor, [**Search**](app:/search), [**Tests**](app:/tests),
+[**Pipelines**](app:/pipelines) or from another Workbench tab, opens it
+as a tab.
+
+- A new tab goes in after the current one and is selected.
+- A thing that is open already is not opened twice: its tab is selected
+  where it is.
+- Either way a minimised Workbench comes back on screen.
+- A link such as `/monitor?trace=<id>` or `/tests/<id>/edit` opens its
+  tab and leaves the page at its list.
+
+The **Workbench** button in the navigation bar shows how many tabs there
+are, with the Workbench's name on a wide window. It opens the list of
+your Workbenches ([named Workbenches](#named-workbenches)); click the
+one you are on to bring its tabs back on screen.
+
+## What opens as a tab
+
+- A trace.
+- An exchange ([exchange tabs](#exchange-tabs)).
+- A test execution, and the test editor ([tests](tests.md)).
+- A pipeline's flow, where the pipeline is edited, its executions and
+  its version history, and a pipeline test ([pipelines](pipelines.md)).
+- [Replay](replay.md).
+- The editors a tenant's other pages open: a schema
+  ([pipeline schemas](pipeline-schemas.md)), a reverse site
+  ([reverse proxy](reverse-proxy.md)), a proxy user
+  ([members and proxy users](members-and-proxy-users.md)), and an API
+  definition, a trigger or a release comparison where the installation
+  has them.
+
+A tab that shows something and a tab that edits something behave the
+same way, apart from [unsaved changes](#unsaved-changes) and
+[where the frame sits](#where-the-frame-sits).
+
+### Exchange tabs
+
+An exchange tab is titled with its method and path (hover for the whole
+URL) and shows the exchange as an expanded monitor row does, masked
+values masked. It opens from:
+
+- a test execution's **View Exchange**;
+- a trace member's **Open**;
+- the **Show** beside an editor's **Connected Exchange**;
+- a pipeline execution's **Exchange ID**;
+- the pipeline preview's **View Exchange**.
+
+At its foot:
+
+- **Show trace**, with the number of members, when the exchange belongs
+  to a trace of two exchanges or more, opens the trace as a tab.
+- **Show in Search** moves the page behind to [Search](app:/search) on
+  the exchange and minimises the Workbench.
+- **Replay** opens the [Replay](replay.md) tab.
+
+## Working with tabs
+
+- Click a tab's title to switch to it. A tab you come back to opens
+  where you left it, scrolled as it was.
+- × on a tab closes it. **Close** closes the tab on screen. Either
+  selects the neighbour: the tab to the right, or else the one to the
+  left.
+- Drag a title along its row to reorder the tabs.
+- **Close all** closes every tab, stopping to ask at the first editor
+  with unsaved changes; the tabs after that one stay open.
+- A link inside a tab to another page (a test's **Edit** link when the
+  test belongs to another page's dialog) moves the page behind and
+  minimises the Workbench.
+
+`G 1`–`G 9` switch the tabs inside a Workbench tab while the Workbench
+is open ([keyboard shortcuts](getting-started.md#keyboard-shortcuts)),
+and the command palette lists what the Workbench holds before the page
+([the command palette](getting-started.md#the-command-palette)).
+
+## Unsaved changes
+
+An editor's **Save** and **Discard** stay in place, greyed out while
+there is nothing to save; **Discard** asks first.
+
+- Switching tabs never asks, and the draft stays.
+- Closing an editor's tab with unsaved changes asks first: **Keep
+  editing** or **Discard and close**. The test editor and the pipeline
+  editor also offer **Close and keep the draft** and **Save and close**.
+- Reloading or closing the browser tab asks first while a tab has
+  unsaved changes.
+- Moving to another page does not ask, since the Workbench and its tabs
+  stay open.
+
+## Minimising and bringing it back
+
+**Minimise** or **Escape** hides the Workbench and keeps every tab. So
+does the × at the frame's top right, which a Workbench split into panes
+does not have. A click beside the frame does nothing.
+
+Minimised, the Workbench is one click away: the **Workbench** button in
+the navigation bar opens the list, and a click on the Workbench you are
+on shows its tabs again. Opening a tab from a page brings it back too.
+
+## Splitting into panes
+
+**Split right** and **Split down** sit beside **Minimise** when the pane
+has two tabs or more. They move the tab on screen into a new pane beside
+or below, up to four panes, for example two by two. This puts a test
+editor next to the pipeline it answers over, or two pipeline editors (a
+pipeline and the one it calls) side by side, each with its own draft,
+preview and **Save**.
+
+- Each pane has its own tabs, **Close** and **Save**.
+- A tab lives in one pane: opening it again selects it where it is.
+- A new tab opens in the pane you last worked in, and **Close** and ×
+  act there.
+- Drag a title onto another pane to move the tab there.
+- Drag the line between two panes to share the room; double-click it for
+  half and half.
+- A pane whose last tab goes is removed, and its neighbour takes the
+  room.
+- **Merge panes** puts every tab back in one pane.
+
+A pipeline's preview runs the unsaved draft of a pipeline it calls, or
+of one around it, that is open beside it
+([previewing against the recorded exchange](pipelines.md#previewing-against-the-recorded-exchange)).
+
+## Where the frame sits
+
+- A lone tab that only shows something (a trace, an exchange, an
+  execution, an executions list) sits in the middle of the page, as any
+  dialog does.
+- An editor, the pipeline flow included, and anything opened beside
+  another tab, keeps the frame's top-left corner, so switching between
+  tabs of different sizes never moves it. A tall tab grows down to the
+  bottom of the window.
+
+## Reloads, links, Back and Forward
+
+The tabs belong to the browser tab.
+
+- A reload brings them back in their panes.
+- Following a link or typing an address shows that page with the tabs
+  minimised.
+- Signing out closes them. So does switching tenant, unless the
+  Workbench has a name ([named Workbenches](#named-workbenches)).
+
+**Back** goes to what you were looking at before you switched or opened
+a tab: the previous tab, or the page with the Workbench minimised. Back
+to a page shows it as you left it: minimised there, the Workbench stays
+minimised. **Forward** returns. Neither opens or closes a tab, and a tab
+closed since is skipped.
+
+## Named Workbenches
+
+Give the Workbench a name, such as `erp` or `google`, to keep its tabs
+and come back to them later, much as you keep a terminal session for
+each thing you work on. Your named Workbenches are your own: no other
+member sees them.
+
+The list of your Workbenches in the tenant you are in opens from the
+**Workbench** button in the navigation bar, and from the name button at
+the left of the Workbench's own tab row. The command palette's **Switch
+Workbench: <name>** opens another of them, or **Scratch**, from
+anywhere.
+
+### Scratch and naming it
+
+Unnamed, the Workbench is **Scratch**: everything above applies, and its
+tabs last as long as the browser tab.
+
+- **Save these tabs as…** gives Scratch a name, with the tabs it has.
+  The list offers it while those tabs are on screen.
+- **New Workbench…** with no tab open does the same. With tabs open it
+  starts another Workbench with no tab and keeps Scratch's tabs aside.
+
+From then on every change is kept: the tabs, the panes and how they are
+split. Nothing in a tab is kept with it but what it shows: a tab opens
+again from the pipeline, test or exchange it shows, and an editor's
+unsaved changes stay its draft. A tab that no longer opens (its pipeline
+deleted, its exchange past the retention) is left out, and you are told
+how many were.
+
+### Opening and switching
+
+- Click a Workbench in the list to open it, the one you are on too when
+  it is minimised. Its tabs replace the ones on screen, without asking:
+  an editor with unsaved changes keeps them as its draft. A Workbench
+  with no tab opens empty, ready for the next thing you open.
+- The ring at the left of a row makes that Workbench the active one
+  without opening it: minimised, it stays minimised, and the next
+  pipeline, test or exchange you open goes into it. The active one has a
+  check.
+- Scratch's tabs are kept aside while a named Workbench shows, so
+  switching back to **Scratch** brings them back.
+
+### Renaming, adding and deleting
+
+With a named Workbench on screen, the list also offers:
+
+- **Rename <name>…**;
+- **New Workbench…**, which starts another with no tab;
+- **Delete <name>**, which asks first and deletes the name but leaves
+  its tabs open, in Scratch.
+
+### Several browser tabs, sign-ins and tenants
+
+- A named Workbench is on screen in one browser tab at a time. Choosing
+  in a second browser tab one that the list marks **other tab** moves it
+  there, with every change made in the first: the first keeps its tabs,
+  in Scratch, and says so.
+- Reloading a browser tab, or duplicating one, never takes a Workbench
+  from another tab; the copy keeps its tabs in Scratch.
+- A new browser tab, or a new sign-in, shows your latest named Workbench
+  that no other browser tab shows, minimised.
+- Switching tenant keeps the named Workbench on screen and does the same
+  in the other tenant; switching back brings the first one back.
+
+## Dialogs opened from dialogs
+
+A dialog that opens another outside the Workbench, such as the
+certificate dialogs, stacks the new one on the first. A strip of titles
+above the dialog lists the stack with the open one highlighted:
+
+- click a title to switch to it;
+- × drops it;
+- **Close all** goes back to the page;
+- **Close** and **Escape** close the top dialog and show the one
+  beneath.
+
+A second dialog keeps the top-left corner of the first; on a phone a
+dialog stays at the bottom of the screen.
+
+A test execution's **Show in Test** opens that run in the test editor's
+**Executions** tab on the same [**Tests**](app:/tests) page, stacked on
+the execution: closing the editor shows the execution again.
+
+Where an operator has switched the Workbench off
+(`WORKBENCH_ENABLED=false`), traces, executions and editors stack this
+way too, and the navigation bar has no **Workbench** button.

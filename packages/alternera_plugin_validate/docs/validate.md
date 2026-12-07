@@ -125,6 +125,12 @@ request. A request without a body keeps 400.
 **Allow body transformations** is on for a new tenant; keep it on for a
 tenant whose pipelines validate bodies.
 
+A body the proxy holds on disk and has no memory to read for the check
+is not a mismatch: the step fails with `memory_limit` (503 with a
+`Retry-After` for a request, 502 for a response), or with
+`body_too_large` (413 for a request, 502 for a response) when the read
+could never fit, whatever **On mismatch** says.
+
 A schema's `pattern` and `patternProperties` are regular expressions run
 on the body for every request the step sees. Keep them simple: a pattern
 that backtracks heavily on some input costs time on every such request.

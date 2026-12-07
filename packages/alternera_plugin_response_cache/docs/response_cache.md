@@ -32,25 +32,27 @@ and keeps the two together the same way.
   save says so; put body steps below the Close.
 * Its settings are the
   [response cache](caching-and-store.md#the-response-cache) container's:
-  **Key** (left empty, the method and full URL; it may read the request,
-  variables and the outputs of the steps before it, not the body),
-  **TTL**, **Store**, **Wait**,
-  **Skip the lookup when**, **Keep only when** (which reads the response
-  as it reaches the Close), the **Response rules** and the limits. The
+  **Key** (`key`; left empty, the method and full URL; it may read the
+  request, variables and the outputs of the steps before it, not the
+  body), **TTL (seconds)** (`ttl`), **Store** (`store`), **Wait (ms)**
+  (`wait_ms`), **Skip the lookup when** (`skip_lookup_when`), **Keep only
+  when** (`store_when`, which reads the response as it reaches the
+  Close), the **Response rules** (`response`) and the limits (`limits`). The
   Close has no settings of its own. The Key suggests the references it
   can read and the Store the tenant's stores
   ([What a field suggests](pipelines.md#what-a-field-suggests)).
-* **On miss** says what a miss does. **Run on**, the default, goes to
-  the Implementation. **Fail** fails `cache_miss` at once, without
+* **On miss** (`on_miss`) says what a miss does. **Run on** (`run`), the
+  default, goes to the Implementation. **Fail (cache_miss, 504)** (`fail`)
+  fails `cache_miss` at once, without
   waiting for a request that is filling the entry: a try around the step
   or On error can answer, and with nothing catching it the client gets
   504, as a cache answers a request for `only-if-cached` it cannot serve.
   Use it for a pipeline that may only answer from what another fills, or
   to keep a fragile partner out of reach.
 * Requests that miss while another is fetching wait at the step for its
-  entry, up to **Wait**, and on its arrival skip to After as a hit does;
+  entry, up to **Wait (ms)**, and on its arrival skip to After as a hit does;
   a wait that runs out runs on uncached.
-* With **Add X-Cache-Status**, the Close writes `miss` or `bypass` on
+* With **Add X-Cache-Status** (`status_header` under `response`), the Close writes `miss` or `bypass` on
   the response as it reaches it, so the steps below the Close see it, and
   a hit carries `hit`.
 

@@ -129,30 +129,41 @@ whatever the tenant's redaction rules. The Stores tab and the MCP tools
 show only that a key exists and its size.
 
 The same goes for a Store step's update, and for a To row to a context
-name or an Outer pipeline parameter. A Script step that reads from a
-secret store (`store.get`, `store.list` or `store.update`) is recorded
-the same way: since the script may have put the value anywhere, every
-variable, context name and Outer pipeline parameter it wrote, and its
-returned value and named `outputs`, are recorded as
-`[secret store value]`. So is a record script's returned body. If the
-script then fails, its error keeps its type, status and line number,
-but a Lua error's text is withheld, and the message of `fail()` has
-every text it read from a secret store replaced by
-`[secret store value]`. The replacement finds a value only as it was
-read: a number, a text under 4 characters or one the script changed
-first (cut, encoded) stays in the message, so a `fail()` message should
-not quote what it read. A `fail()` error type that holds a text it read
-becomes `failed`. A script that read more than 1,000 texts from secret
-stores has the whole message withheld, and its `fail()` type becomes
-`failed`. When a record script's `each`, `head` or `tail` returns
-something JSON cannot hold, such as text that is not UTF-8, after such a
-read, the error names the byte but quotes none of the text. When the
-script calls a pipeline with `pipeline.call` and that pipeline fails,
-the failure, which becomes the step's, is replaced the same way as a
-`fail()` message. A header or body either step writes is part of
-the exchange and follows the tenant's redaction rules for it. A later
-step that copies the value somewhere else records the copy as it is,
-and so does a pipeline the script passed the value to as an input.
+name or an Outer pipeline parameter.
+
+A Script step that reads from a secret store (`store.get`, `store.list`
+or `store.update`) is recorded the same way. Since the script may have
+put the value anywhere, every variable, context name and Outer pipeline
+parameter it wrote, and its returned value and named `outputs`, are
+recorded as `[secret store value]`. So is a record script's returned
+body.
+
+If the script then fails, its error keeps its type, status and line
+number, and the rest is held back:
+
+- A Lua error's text is withheld.
+- The message of `fail()` has every text it read from a secret store
+  replaced by `[secret store value]`. The replacement finds a value only
+  as it was read: a number, a text under 4 characters or one the script
+  changed first (cut, encoded) stays in the message, so a `fail()`
+  message should not quote what it read.
+- A `fail()` error type that holds a text it read becomes `failed`.
+- A script that read more than 1,000 texts from secret stores has the
+  whole message withheld, and its `fail()` type becomes `failed`.
+- When a record script's `each`, `head` or `tail` returns something JSON
+  cannot hold, such as text that is not UTF-8, after such a read, the
+  error names the byte but quotes none of the text.
+- When the script calls a pipeline with `pipeline.call` and that
+  pipeline fails, the failure, which becomes the step's, is replaced the
+  same way as a `fail()` message.
+
+What is not withheld:
+
+- A header or body either step writes is part of the exchange and
+  follows the tenant's redaction rules for it.
+- A later step that copies the value somewhere else records the copy as
+  it is, and so does a pipeline the script passed the value to as an
+  input.
 
 ## The Stores tab
 
@@ -378,8 +389,11 @@ A step after the container reads `${steps.<cache id>.status}`: `hit`,
 `miss` or `bypass`. `key` is the key it used, `age` the entry's age in
 seconds on a hit, and `reason` why it was bypassed: `key_unresolved`,
 `skip_lookup`, `store_when_false`, `error`, `body_unheld` (its steps
-read a body the proxy could not hold), `too_large`, `wait_timeout`,
-`aborted` (the request it waited for gave up) or `dry_run`.
+read a body the proxy could not hold), `secret` (a step inside wrote a
+`{{secret.NAME}}` reference, which is never kept), `too_large`,
+`wait_timeout`, `aborted` (the request it waited for gave up), `dry_run`
+or `unavailable` (the container names no store and the run has no tenant
+or pipeline to keep its entries under).
 
 ### Many requests at once
 

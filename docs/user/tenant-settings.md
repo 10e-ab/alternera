@@ -34,7 +34,8 @@ moves when the tables are analysed rather than on every request.
 
 The **Actions** menu beside the name holds **System settings** (for a
 super admin who may open only the Admin page's Email, Allowed addresses
-and Assistant pages), **Export
+and Assistant pages), **Choose what to export** (the export page, to
+tick what goes into the file), **Export
 all** (tests, pipelines and settings as a ZIP), **Export settings** and
 **Import** ([export and import](import-export.md#exporting)).
 
@@ -55,7 +56,10 @@ tenant** and **Delete tenant** in the **Actions** menu. Disable asks
 first, then refuses the tenant's traffic and the API requests for it
 from the next request and closes its open proxy connections; API keys
 and proxy users keep their own enabled state, so Enable restores their
-access as it was. Delete asks for confirmation and refuses while the
+access as it was. A member whose current tenant it is is moved, the next
+time they open the application, to another enabled tenant they belong
+to, and that one stays their current tenant: Enable does not move them
+back. Delete asks for confirmation and refuses while the
 tenant is still enabled or still holds members, environments, variables,
 tests, pipelines, saved searches, auth profiles, API keys, certificates
 or reverse sites; proxy users, the built-in Saved environment and all
@@ -153,6 +157,7 @@ elsewhere:
 | Monitor          | **Monitor and search** card on [**Display**](app:/tenants/{tenant}?tenants_tab=display) |
 | Pipeline store   | **Store and cache** card on **Performance**; a store's own settings on the [**Stores**](app:/pipelines?pipelines_tab=stores) tab of Pipelines |
 | Pipeline triggers | **Pipeline triggers** card on **Performance**; the triggers themselves on the [**Triggers**](app:/pipelines?pipelines_tab=triggers) tab of Pipelines |
+| Async runs       | **Async runs** card on **Performance**; see [Async runs](#async-runs) |
 | Connection quota | No card; the `update_tenant_connection_quota` MCP tool or the API |
 | Testing          | [**Auto-mock and staleness**](app:/tenants/{tenant}?tenants_tab=automock); the tests default on the **Tree views** card |
 | Tree views       | **Tree views** card on **Display**              |
@@ -160,7 +165,8 @@ elsewhere:
 
 Every write from the page authorises the `tenant_admin` role and goes
 through the tenant's general update action, except the **Sites**
-switch, which uses the reverse-proxy group's own.
+switch and the token lifetime on **Caller sign-in**, which use the
+reverse-proxy group's own.
 The MCP settings tools write one group each — `update_tenant_basic`,
 `update_tenant_masking` and so on through `update_tenant_reverse_proxy`
 — through the group's own action, which is what the
@@ -407,22 +413,28 @@ inbound protocols are a row of chips, each on (filled, with a check
 mark) or off: **HTTP/1.1**, **HTTPS/1.1**, **HTTP/2 cleartext (h2c)**,
 **HTTP/2 (h2)**, **WebSocket (ws)** and **WebSocket Secure (wss)**; the
 outbound row has the first four. Neither list may be empty, ws needs
-HTTP/1.1 and wss needs HTTPS/1.1. A request on an inbound protocol
-that is off is refused with a 403 whose body reads "Inbound protocol
-not allowed for this tenant (inbound_protocol_not_allowed)", since the
-client can connect another way. A request that would
-need an outbound protocol that is off gets a 502, since the client does
-not choose that protocol, with the body "Outbound protocol not allowed
-for this tenant (protocol_not_allowed)"; one the bridging policy refuses
-gets a 502 with "Protocol bridge not allowed for this tenant
-(bridge_not_allowed)". The monitor records both as policy refusals, not
-as an unreachable upstream. An HTTP/2 request for an `http://` address
-first tries HTTP/2 cleartext (h2c) upstream, since a cleartext connection
-cannot agree on a version in advance. A server that answers it with
-HTTP/1.1 is served over HTTP/1.1 instead, as long as HTTP/1.1 is on and
-the **H2 → H1 streaming bridge** is not Disabled, and the proxy remembers
-that server for a minute so the next requests go straight to HTTP/1.1. Saving a change to either list, or to the
-bridging policy, clears the tenant's upstream connection pools at once.
+HTTP/1.1 and wss needs HTTPS/1.1.
+
+A request the protocol settings do not allow is refused:
+
+| The request | Status | Body |
+|-------------|--------|------|
+| Arrives on an inbound protocol that is off | 403, since the client can connect another way | "Inbound protocol not allowed for this tenant (inbound_protocol_not_allowed)" |
+| Would need an outbound protocol that is off | 502, since the client does not choose that protocol | "Outbound protocol not allowed for this tenant (protocol_not_allowed)" |
+| Is refused by the bridging policy | 502 | "Protocol bridge not allowed for this tenant (bridge_not_allowed)" |
+
+The monitor records both 502s as policy refusals, not as an unreachable
+upstream.
+
+An HTTP/2 request for an `http://` address first tries HTTP/2 cleartext
+(h2c) upstream, since a cleartext connection cannot agree on a version
+in advance. A server that answers it with HTTP/1.1 is served over
+HTTP/1.1 instead, as long as HTTP/1.1 is on and the **H2 → H1 streaming
+bridge** is not Disabled, and the proxy remembers that server for a
+minute so the next requests go straight to HTTP/1.1.
+
+Saving a change to either list, or to the bridging policy, clears the
+tenant's upstream connection pools at once.
 
 ### Request body matching and inspection
 
@@ -440,15 +452,19 @@ they limit different things at different moments.
 | **Script cache (scripts)** | 256, 1 to 2,048 | How many [Script](plugin-script.md) steps stay compiled between runs |
 | **Pipeline error detail** | None | What the [error answer](pipelines.md#the-error-answer) to a pipeline failure nothing answered names: None, Pipeline or Full |
 
+#### Allow body matching
+
 While **Allow body matching** is off no request body is held back for
 matching: a body condition never holds, so a pipeline or test that has
-one never matches. While it is on, the proxy first
-matches a request on method, host, path, headers and query, and only when
-that shows the body decides which pipelines apply or which test matches does
-it read the whole request body into memory before applying the pipelines. The
-tests are then matched on the same body; it is never read twice. Every
-other request streams to the upstream as before. A request with no body
-is matched against the empty body.
+one never matches.
+
+While it is on, the proxy first matches a request on method, host, path,
+headers and query, and only when that shows the body decides which
+pipelines apply or which test matches does it read the whole request
+body into memory before applying the pipelines. The tests are then
+matched on the same body; it is never read twice. Every other request
+streams to the upstream as before. A request with no body is matched
+against the empty body.
 
 Reading a body for matching holds it in memory, up to the cap, and the
 upstream sees nothing until the client has sent the whole body. It
@@ -456,38 +472,52 @@ happens for every request that meets the other conditions of a pipeline
 or test with a body condition, so give such a pipeline or test as narrow
 a method, host and path as possible.
 
-**Allow body transformations** is on for a new tenant (an older tenant
-keeps the value it had) and is the more expensive switch. While it is
-off, no pipeline body step runs: a
-pipeline whose [Over the limit](pipelines.md#body-size) is Refuse (the
-default) fails its first body step with `body_unavailable`, so its On
-error answers or the exchange fails closed, and one set to Bypass skips
-its body steps and lets every body stream as it arrives
-([When the body cannot be held](pipelines.md#when-the-body-cannot-be-held)).
-The pipelines' other transformations still apply. Saving the page with
-the box unticked while it was ticked asks first when an enabled pipeline
-has a body step: the dialog lists the pipelines whose body steps will
-fail (Over the limit: Refuse) and those that will skip them (Bypass),
-each linking to its editor. **Turn off** saves the page, **Cancel**
-saves nothing and leaves the form as you edited it. Disabled pipelines
-do not run and are not listed; with no pipeline to list, the page saves
-at once.
+#### Allow body transformations
 
-While it is on, a side whose body steps all stream (a Transform with
-only Replace, Append and Prepend, a Script with `each`, a Map over the
-root array) is changed as it passes and sent with its length left open.
-Any other body step holds the body, up to the body inspection cap or
-the pipeline's own body limit, in memory up to the spool threshold and
-on disk past it: it is decoded (gzip, deflate, br, zstd), rewritten,
-compressed again with its original coding, and only then sent on with a
-new `Content-Length`. The upstream, for a request, or the client, for a
-response, gets nothing until the whole body has arrived, so such an
-exchange loses streaming and gains latency and memory. A body over the
-cap, in a coding the proxy cannot decode, a 206 partial response or a
-`text/event-stream` response is not held: the pipeline's **Over the
-limit** decides, Refuse failing its first body step and Bypass
-forwarding the body untouched, and the execution says why. A request
-without a body and a HEAD, 204 or 304 response go through as they are.
+**Allow body transformations** is on for a new tenant (an older tenant
+keeps the value it had) and is the more expensive switch.
+
+While it is off, no pipeline body step runs, and the pipeline's
+[Over the limit](pipelines.md#body-size) decides what happens instead:
+
+- **Refuse** (the default): the pipeline fails its first body step with
+  `body_unavailable`, so its On error answers or the exchange fails
+  closed.
+- **Bypass**: the pipeline skips its body steps and lets every body
+  stream as it arrives
+  ([When the body cannot be held](pipelines.md#when-the-body-cannot-be-held)).
+
+The pipelines' other transformations still apply.
+
+Saving the page with the box unticked while it was ticked asks first
+when an enabled pipeline has a body step: the dialog lists the pipelines
+whose body steps will fail (Over the limit: Refuse) and those that will
+skip them (Bypass), each linking to its editor. **Turn off** saves the
+page, **Cancel** saves nothing and leaves the form as you edited it.
+Disabled pipelines do not run and are not listed; with no pipeline to
+list, the page saves at once.
+
+While it is on, what a body step costs depends on whether it streams:
+
+- A side whose body steps all stream (a Transform with only Replace,
+  Append and Prepend, a Script with `each`, a Map over the root array)
+  is changed as it passes and sent with its length left open.
+- Any other body step holds the body, up to the body inspection cap or
+  the pipeline's own body limit, in memory up to the spool threshold and
+  on disk past it: it is decoded (gzip, deflate, br, zstd), rewritten,
+  compressed again with its original coding, and only then sent on with
+  a new `Content-Length`. The upstream, for a request, or the client,
+  for a response, gets nothing until the whole body has arrived, so such
+  an exchange loses streaming and gains latency and memory.
+
+A body over the cap, in a coding the proxy cannot decode, a 206 partial
+response or a `text/event-stream` response is not held: the pipeline's
+**Over the limit** decides, Refuse failing its first body step and
+Bypass forwarding the body untouched, and the execution says why. A
+request without a body and a HEAD, 204 or 304 response go through as
+they are.
+
+#### Body matching cap
 
 **Body matching cap (bytes)** is the largest request body read before
 matching. A larger body — a `Content-Length` over the cap, or a chunked
@@ -497,12 +527,15 @@ rest of its head and forwarded. Nothing is truncated or refused, and
 recording is not affected. Over HTTP/2 a body without a `Content-Length`
 header is not read for matching either. The same cap bounds the body
 read for a mock whose response script reads `req.body`; over it the
-script gets `nil`. Emptying the box writes the
-default back. The cap cannot exceed 1,048,576 bytes (1 MiB), because
-the body is held in memory before the request is forwarded; a larger
-value is refused when you save. A value stored before this maximum
-existed is treated as 1 MiB: the box shows 1 MiB, and the next save
-of a change on that card stores it.
+script gets `nil`.
+
+Emptying the box writes the default back. The cap cannot exceed
+1,048,576 bytes (1 MiB), because the body is held in memory before the
+request is forwarded; a larger value is refused when you save. A value
+stored before this maximum existed is treated as 1 MiB: the box shows
+1 MiB, and the next save of a change on that card stores it.
+
+#### Body inspection cap
 
 **Body inspection cap (bytes)** has nothing to do with body conditions.
 It limits four things:
@@ -525,28 +558,38 @@ turn the cap off: the inline storage threshold is used in its place.
 The cap cannot exceed 2,097,152 bytes (2 MiB), which bounds what one
 exchange makes the proxy hold in memory. A pipeline that needs a larger
 body sets its own [body limit](pipelines.md#body-size). A larger value
-is refused when you save. A value stored before this maximum existed is treated as 2 MiB:
-the box shows 2 MiB, and the next save of a change on that card stores
-it.
+is refused when you save. A value stored before this maximum existed is
+treated as 2 MiB: the box shows 2 MiB, and the next save of a change on
+that card stores it.
+
+#### Spool threshold
 
 **Spool threshold (bytes)** decides where a body a pipeline holds for
 its body steps waits while they run: in memory up to the threshold, and
 past it in a file in the body storage directory, in the tenant's folder
-for the day. The file is not encrypted; once anything is written to it,
-only the operating system user the proxy runs as can read it, so keep
-the body storage directory itself closed to other users. The file is
-removed when the exchange is done; one left by a proxy process that
-stopped mid-exchange is removed by an hourly sweep once nothing has read
-it for an hour. A lower threshold keeps less in memory per exchange and
+for the day. A lower threshold keeps less in memory per exchange and
 writes more to disk. The proxy's limit on the bodies held for pipelines
 across all tenants counts a body written to disk only up to the
-threshold. Emptying the box writes the default back; a value under
-65,536 or over 1,073,741,824 (1 GiB) is refused when you save. A
-pipeline's Configuration step can set another threshold for the requests
-it matches. If the body cannot be written (a full disk, a folder the
-proxy may not write), or the proxy's bound on held bodies on disk is
-reached, the body is not held: `spool failed` or `held-disk budget` in
-the pipeline's execution; see [body size](pipelines.md#body-size).
+threshold.
+
+The file is not encrypted; once anything is written to it, only the
+operating system user the proxy runs as can read it, so keep the body
+storage directory itself closed to other users. The file is removed when
+the exchange is done; one left by a proxy process that stopped
+mid-exchange is removed by an hourly sweep once nothing has read it for
+an hour.
+
+Emptying the box writes the default back; a value under 65,536 or over
+1,073,741,824 (1 GiB) is refused when you save. A pipeline's
+Configuration step can set another threshold for the requests it
+matches.
+
+If the body cannot be written (a full disk, a folder the proxy may not
+write), or the proxy's bound on held bodies on disk is reached, the body
+is not held: `spool failed` or `held-disk budget` in the pipeline's
+execution; see [body size](pipelines.md#body-size).
+
+#### Script cache and pipeline error detail
 
 **Script cache (scripts)** is how many Script steps the tenant keeps
 compiled. A script is compiled the first time it runs and kept, so later
@@ -561,45 +604,62 @@ save.
 
 **Pipeline error detail** decides what the
 [error answer](pipelines.md#the-error-answer) tells a client when a
-pipeline fails and no try or On error answers. **None** (the default)
-gives the error's code, a fixed message (a Fail step's or a script's
-`fail(...)`'s own message always), the request id and an upstream's own error code and status.
-**Pipeline** adds the pipeline and the step that failed and the error's
-own message, for a test tenant whose pipeline authors want to go
-straight to the step. **Full** also adds the call a Request step made,
-its method and URL with a secret as its reference, and the upstream's
-own message. No level shows the upstream's body or any header. The
-execution record holds the whole error whatever the level, and the
-change is kept in the settings history like any other.
+pipeline fails and no try or On error answers:
 
-The **HTTP retry policy** select offers **Disabled**, **Safe** (GET and
-HEAD only, the default), **Idempotent** (the standard idempotent
-methods) and **All methods**. It decides which requests the HTTP/1.1 forward path re-sends
-once, on a fresh connection, when the upstream drops the connection before
-answering or a reused connection times out: none, GET, HEAD, OPTIONS and
-TRACE, those plus PUT and DELETE, or every method. Only a request without
-a body is re-sent. A pipeline's [Configuration
+- **None** (the default) gives the error's code, a fixed message (a Fail
+  step's or a script's `fail(...)`'s own message always), the request id
+  and an upstream's own error code and status.
+- **Pipeline** adds the pipeline and the step that failed and the
+  error's own message, for a test tenant whose pipeline authors want to
+  go straight to the step.
+- **Full** also adds the call a Request step made, its method and URL
+  with a secret as its reference, and the upstream's own message.
+
+No level shows the upstream's body or any header. The execution record
+holds the whole error whatever the level, and the change is kept in the
+settings history like any other.
+
+#### Retries, decompression and bridges
+
+The **HTTP retry policy** select decides which requests the HTTP/1.1
+forward path re-sends once, on a fresh connection, when the upstream
+drops the connection before answering or a reused connection times out:
+
+| Choice | Methods re-sent |
+|--------|-----------------|
+| **Disabled** | None |
+| **Safe** (GET and HEAD only, the default) | GET, HEAD, OPTIONS and TRACE |
+| **Idempotent** (the standard idempotent methods) | Those plus PUT and DELETE |
+| **All methods** | Every method |
+
+Only a request without a body is re-sent. A pipeline's [Configuration
 step](pipelines.md#the-configuration-plugin) replaces the policy for the
 requests it matches.
 
-**Decompress responses** (on by default) decompresses gzip,
-deflate and brotli responses so bodies are readable in the monitor and by
-pipelines; decompression stops at the installation's 32 MiB ceiling.
+**Decompress responses** (on by default) decompresses gzip, deflate and
+brotli responses so bodies are readable in the monitor and by pipelines;
+decompression stops at the installation's 32 MiB ceiling.
 
-Three bridge selects are always shown: **H2 → H1 streaming bridge** and
-**H1 → H2 streaming bridge** (Auto, Force on or Disabled) and **Bridge
-refusal action** (an error, a 502 whether the bridging policy refuses or
-a bridge is Disabled, or, for HTTP/2 clients, an `RST_STREAM` asking
-them to retry over HTTP/1.1; HTTP/1.1 clients always get the 502). The
-**Protocol bridging** policy — allow all, same version only, upgrades
-only, or an explicit list of eight inbound → outbound pairs — sits
-beside them. Three protocol fields
-are not on the page:
+Three bridge selects are always shown:
+
+- **H2 → H1 streaming bridge** and **H1 → H2 streaming bridge**: Auto,
+  Force on or Disabled.
+- **Bridge refusal action**: an error, a 502 whether the bridging policy
+  refuses or a bridge is Disabled, or, for HTTP/2 clients, an
+  `RST_STREAM` asking them to retry over HTTP/1.1; HTTP/1.1 clients
+  always get the 502.
+
+The **Protocol bridging** policy — allow all, same version only,
+upgrades only, or an explicit list of eight inbound → outbound pairs —
+sits beside them.
+
+Three protocol fields are not on the page:
 `outbound_protocol_preference` (one of the triggers that engages the
 H1 → H2 bridge automatically), `inbound_protocol_preference` and
 `websocket_enabled`, the last two read by nothing on the request path —
-WebSockets are gated by ws and wss in the inbound list. The
-verification mode and the skip-verification hostnames belong to this
+WebSockets are gated by ws and wss in the inbound list.
+
+The verification mode and the skip-verification hostnames belong to this
 group but are edited on the
 [**Verification**](app:/tenants/{tenant}?tenants_tab=ssl_verification)
 page; see [SSL verification](certificates.md#ssl-verification). Fields:
@@ -884,7 +944,10 @@ page, which shows "Using n of N sites".
 time — the API answers 422 "reverse site limit reached" — and has no
 field on the page: set it with `update_tenant_reverse_proxy` or the
 API. Lowering it below the current count keeps the existing sites;
-`0` allows none. Fields: [Reverse proxy](reference-settings.md#reverse-proxy).
+`0` allows none. The group's third field, `access_token_lifetime_s`
+(60 to 3600 seconds, default 600), is **Token lifetime (seconds)** on the
+[**Caller sign-in**](app:/tenants/{tenant}?tenants_tab=caller_sign_in)
+page; see [tokens from the tenant](reverse-proxy.md#tokens-from-the-tenant). Fields: [Reverse proxy](reference-settings.md#reverse-proxy).
 
 ## History [pro]
 
@@ -893,7 +956,7 @@ With `version_history` licensed the tenant page has a
 update of the tenant writes a version recording the fields that changed
 and the action that changed them — `update` for each card a **Save** on
 the settings pages writes (one version per changed card),
-`update_reverse_proxy` for the **Sites** switch, `update_masking`, `update_retention` and so on
+`update_reverse_proxy` for the **Sites** switch and the token lifetime, `update_masking`, `update_retention` and so on
 for the MCP tools and the API. The user who
 made the change is recorded but not shown. Each row shows the action,
 how many fields changed and when, as a UTC timestamp; expanding it lists

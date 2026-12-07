@@ -94,6 +94,25 @@ settings, and no trigger runs in it. With the licence, Saved is listed
 on the Environments page below and takes variables, settings and a
 trigger's **Runs in** like any other environment.
 
+Environments are gated by the `environments` feature; variables are
+not. Without it:
+
+- The **Environments** page is gone.
+- Environment variables are not substituted anywhere (a test that names
+  an environment gets the global variables only), and no environment's
+  settings apply, Saved's included.
+- Requests run only in Saved or in Live: a proxy user's choice of
+  another environment counts as none, so its requests run in the site's,
+  and a site's in Live.
+- No environment is created or changed, none but Saved is set on a proxy
+  user or site, and triggers run in Live alone; deleting one, or
+  clearing a proxy user's or site's, still works.
+- A proxy user's or site's dialog shows a stored choice it no longer
+  offers as "Another environment (needs the environments licence)", so a
+  save that leaves the field alone keeps it.
+- The environments and their variables are kept and come back with the
+  licence.
+
 ### Environments [pro]
 
 An environment is a named set of variables, such as Development or
@@ -122,6 +141,30 @@ it. Its dialog takes a new **Name**, **Description**,
 **Color**, **Git** branch and **Settings**, and shows a note in place of
 **Runs** and **Where it runs**: Saved always runs what is saved, on this
 installation.
+
+An environment's **Settings** are the fields of a pipeline's
+[Configuration step](pipelines.md#proxy-settings): retry policy,
+timeout, protocol preference, spool threshold, large bodies, whether the
+exchange and its executions are recorded, response decompression,
+Server-Timing, pipeline call traceparent, the four redaction lists and
+the error answer detail. How they apply:
+
+- They apply to every request that runs in the environment, whether a
+  pipeline matches it or not, and to a trigger's run in the environment
+  as well; a run in Live uses the tenant's.
+- Each field left at **Use Tenant Default**, or empty, keeps the
+  tenant's setting (the site's, for Server-Timing).
+- A Configuration step that sets the same field wins for the requests
+  its pipeline matches; the redaction lists add to the tenant's, to the
+  environment's and to each other, so a pipeline can add a redaction but
+  not drop one.
+- A value that cannot be read is refused on save and named in the
+  dialog.
+- A change applies at once on the node it was saved on and within five
+  minutes on the others.
+- Retention is not among them: what is kept, and for how long, is the
+  tenant's [**Storage**](app:/tenants/{tenant}?tenants_tab=storage)
+  setting for every environment.
 
 A request can run in an environment. A proxy user's **Environment**
 applies to every request it signs in for, on either door; a reverse
@@ -389,41 +432,6 @@ environment runs now; unticking it makes its requests run interpreted at
 once. An environment on another installation does not offer it: its
 requests run there, and that installation compiles for itself.
 
-An environment's **Settings** are the fields of a pipeline's
-[Configuration step](pipelines.md#proxy-settings): retry policy,
-timeout, protocol preference, spool threshold, large bodies, whether the
-exchange and its executions are recorded, response decompression,
-Server-Timing, pipeline call traceparent, the four redaction lists and
-the error answer detail. They apply to every request that runs in the
-environment, whether a pipeline matches it or not. Each field left at
-**Use Tenant Default**, or empty, keeps the tenant's setting (the
-site's, for Server-Timing). A Configuration step that sets the same
-field wins for the requests its pipeline matches; the redaction lists
-add to the tenant's, to the environment's and to each other, so a
-pipeline can add a redaction but not drop one. A value that cannot be
-read is refused on save and named in the dialog. A change applies at
-once on the node it was saved on and within five minutes on the others.
-They apply to a trigger's run in the environment as well; a run in Live
-uses the tenant's. Retention is not among
-them: what is kept, and for how long, is the tenant's
-[**Storage**](app:/tenants/{tenant}?tenants_tab=storage) setting for
-every environment.
-
-Environments are gated by the `environments` feature; variables are
-not. Without it the page is gone,
-environment variables are not substituted anywhere (a test that names
-an environment gets the global variables only), no environment's
-settings apply, Saved's included, and requests run only in
-[Saved](#saved-and-live) or in Live: a proxy user's choice of another
-environment counts as none, so its requests run in the site's, and a
-site's in Live. No environment is created or changed, none but Saved is
-set on a proxy user or site, and triggers run in Live alone; deleting
-one, or clearing a proxy user's or site's, still works. A proxy user's
-or site's dialog shows a stored choice it no longer offers as "Another
-environment (needs the environments licence)", so a save that leaves
-the field alone keeps it. The environments and their variables are kept
-and come back with the licence.
-
 ### Promoting through the environments [pro]
 
 The order of the environments is the order a release moves through
@@ -674,11 +682,14 @@ Tokens are kept in memory per profile and environment:
   instance, and a restart clears them all. An instance that missed the
   change, cut off from the others, catches up within five minutes.
 
-The page's status column, **Fetch token now** and a replay have no
-environment: `{{VARS}}` in a profile resolve from global variables only.
-A pipeline's Request or Authorize step asks for the token of the
-environment its request runs in, so the profile's `{{VARS}}` take that
-environment's values, and each environment keeps a token of its own.
+The page's status column and **Fetch token now** have no environment:
+`{{VARS}}` in a profile resolve from global variables only, and so they
+do for a replay sent direct to the upstream. A pipeline's Request or
+Authorize step asks for the token of the environment its request runs
+in, and a [replay](replay.md#what-you-can-edit) through the proxy for
+that of the environment it runs in, so the profile's `{{VARS}}` take
+that environment's values, and each environment keeps a token of its
+own.
 
 Failures read "token endpoint returned HTTP <status>" with the server's
 `error` and `error_description` when it sent them, "token response

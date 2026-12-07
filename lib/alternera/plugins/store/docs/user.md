@@ -30,23 +30,23 @@ lock. Add one to a pipeline from [**Pipelines**](app:/pipelines).
 
 Pick the **Operation** (`operation`) and the **Store** (`store`) first
 (the field suggests the tenant's stores);
-the fields below follow the operation. **Key** (`key`), **Default**, and a **Value** whose
+the fields below follow the operation. **Key** (`key`), **Default** (`default`), and a **Value** (`value`) whose
 **Value is** **Text (a template)** are templates:
 `${path}`, `${var.customer_id}`, `${steps.lookup.value}`. A **JSON**
 value (an object, a list, a number) is written as it is, and **From**
-writes what a place of the exchange holds, a variable or a step's
+(`from`, instead of `value`) writes what a place of the exchange holds, a variable or a step's
 output, keeping its shape. **TTL (seconds)** (`ttl`) runs from 0, never
 expires, to 31,536,000 (a year); left blank, the store's default
 lifetime applies.
 
 | Operation | What it does | Outputs | Fails with |
 |---|---|---|---|
-| get | Reads the key. A missing key gives **Default** when there is one; the default is not written back. | `value`, `found`, `age` | `store_key_not_found` (missing, no default) |
-| put | Writes the key, with an optional **TTL**. With **Only if absent** an existing key is left alone. | `written` | `store_key_exists` (only if absent), `store_full` (a new key in a full [persistent store](caching-and-store.md#persistent-stores) that refuses them) |
-| update | Changes the key atomically: **replace** (an existing key only), **increment** (add **By** to a number) or **merge** (an object's fields into a stored object). Increment and merge can **Create if missing** from an **Initial** value. Without a TTL the key keeps its expiry. | `value`, `created` | `store_key_not_found`, `store_type_mismatch`, `store_full` |
+| get | Reads the key. A missing key gives **Default** when there is one (at most 8,000 bytes as text); the default is not written back. | `value`, `found`, `age` | `store_key_not_found` (missing, no default) |
+| put | Writes the key, with an optional **TTL**. With **Only if absent** (`if_absent`) an existing key is left alone. | `written` | `store_key_exists` (only if absent), `store_full` (a new key in a full [persistent store](caching-and-store.md#persistent-stores) that refuses them) |
+| update | Changes the key atomically, by its **Mode** (`mode`): **replace** (an existing key only), **increment** (add **By**, `by`, to a number; 1 when left out) or **merge** (an object's fields into a stored object). Increment and merge can **Create if missing** (`create_if_missing`) from an **Initial** value (`initial`; 0 or an empty object when left out). Without a TTL the key keeps its expiry. | `value`, `created` | `store_key_not_found`, `store_type_mismatch`, `store_full` |
 | delete | Removes the key. A missing key is not an error. | `deleted` | — |
-| list | Returns the store's entries, roughly oldest written first (an entry read while its store was full can have moved to the end), as a list of `key`, `value` and `age`: those whose key starts with **Key prefix** (a template) when one is given, at most **Limit** (default 100, up to 1000). It takes no key. | `value`, `count`, `truncated` | — |
-| invalidate | Removes the entry a [cache container](caching-and-store.md#cache-containers) of the same pipeline would use. It takes no store or key: it names the **Cache** and gives **Inputs**, see [Invalidating an entry](caching-and-store.md#invalidating-an-entry). | `deleted`, `key` | — |
+| list | Returns the store's entries, roughly oldest written first (an entry read while its store was full can have moved to the end), as a list of `key`, `value` and `age`: those whose key starts with **Key prefix** (`prefix`, a template) when one is given, at most **Limit** (`limit`, default 100, up to 1000). It takes no key. | `value`, `count`, `truncated` | — |
+| invalidate | Removes the entry a [cache container](caching-and-store.md#cache-containers) of the same pipeline would use. It takes no store or key: it names the **Cache** (`cache`) and gives **Inputs** (`inputs`), see [Invalidating an entry](caching-and-store.md#invalidating-an-entry). | `deleted`, `key` | — |
 
 The outputs go where the step's To list (`targets`) says; `value` is the
 default output, so a single target row writes it. Any operation can fail

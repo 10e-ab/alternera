@@ -29,7 +29,8 @@ and no hosts. **Drift** says whether the definition and the pipelines
 under its hosts agree: **In step**, or **Drift in 2 of 4** when two of
 its four operations differ (see [Drift](#drift)); a library has none.
 **Version** is the newest [release](#releases) and the revision, or the
-revision alone before a release. Drift and Version are filled in a
+revision alone before a release, with the definition's
+[Draft, Active and Live](#draft-active-and-live) versions under it. Drift and Version are filled in a
 moment after the list shows, and Drift follows a pipeline or a schema
 saved while the tab is open. On a narrow window the hosts move under the
 name and Version is left out; **Updated**, when the definition was last
@@ -38,35 +39,42 @@ it.
 
 A click on a row opens the definition to read, in place, without opening
 its editor. The opened row is the same for everyone who may see the
-definition. It shows the namespace, the libraries the document depends
-on and who made the newest release and when, then one line for each
-operation: its method, path and summary, and whether it is **In step**,
-drifts (with how many facts differ) or is **Not implemented** by any
-pipeline. **Docs** beside them opens the definition's
-[docs](#the-docs-page). A click on an operation's line opens it: its
-summary and description, **Open in the docs** at that operation, the
-pipelines its request goes through (the last one answers it), each a
-link to its flow, its examples, and the facts that
-differ between the
-definition and the pipelines. An example shows the request it makes
-beside the responses it expects, and whether it is still valid against
-the document;
-an operation with several examples names them in a row of buttons, or
-in a list to pick from when there are more than four, in the order set
-on the definition's [Examples](#examples) tab, and shows the first until
-you pick another. With the Workbench on, **Open** opens the example
-to edit it and **Try** sends it, as in the editor's
-[Examples](#examples) tab. Under the operations are any examples of
-operations the document no longer has, and the schemas the definition
-holds: each stored schema opens in the Workbench, and a schema written
-in the document's `components.schemas` is listed by name.
+definition. From the top it shows:
+
+- the namespace, the libraries the document depends on and who made the
+  newest release and when;
+- one line for each operation: its method, path and summary, and whether
+  it is **In step**, drifts (with how many facts differ) or is **Not
+  implemented** by any pipeline. **Docs** beside them opens the
+  definition's [docs](#the-docs-page);
+- any examples of operations the document no longer has;
+- the schemas the definition holds: each stored schema opens in the
+  Workbench, and a schema written in the document's `components.schemas`
+  is listed by name.
+
+A click on an operation's line opens it:
+
+- its summary and description;
+- **Open in the docs** at that operation;
+- the pipelines its request goes through (the last one answers it), each
+  a link to its flow;
+- its examples;
+- the facts that differ between the definition and the pipelines.
+
+An example shows the request it makes beside the responses it expects,
+and whether it is still valid against the document. An operation with
+several examples names them in a row of buttons, or in a list to pick
+from when there are more than four, in the order set on the definition's
+[Examples](#examples) tab, and shows the first until you pick another.
+With the Workbench on, **Open** opens the example to edit it and **Try**
+sends it, as in the editor's [Examples](#examples) tab.
 
 To change a definition, use **Edit** in the opened row or the pencil at
 the row's end: both open it in the Workbench. **Delete** is in the
 opened row too, and so is **History** where licensing covers version
 history. Below the list, **Schemas not in a
 definition** lists any schema saved without a namespace before every
-schema needed one. Tenant admins add a definition in one of four ways:
+schema needed one. Tenant admins add a definition in one of five ways:
 
 - **New** → **API** makes a definition with an empty document, titled
   with its name, for you to write in.
@@ -75,7 +83,8 @@ schema needed one. Tenant admins add a definition in one of four ways:
   description, has no hosts, and opens on its **Schemas** tab, where
   **New schema** adds the first one. The dialog's **API** / **Schema
   library** switch changes between the two.
-- **Import** reads an OpenAPI file, 3.0 or 3.1, JSON or YAML. A 3.0 file
+- **Import** reads an OpenAPI file, 3.0 or 3.1, JSON or YAML, of at
+  most 4 MiB. A 3.0 file
   is converted to 3.1. The schemas under `components.schemas` become
   [stored schemas](pipeline-schemas.md) under the definition's namespace,
   and the document refers to them by name. The file is kept as you wrote
@@ -101,28 +110,38 @@ schema needed one. Tenant admins add a definition in one of four ways:
   left out are listed above the table, each with the reason.
 - **From traffic** writes a document from the requests the proxy
   recorded to the hosts you pick in the last 7 days (the newest 2,000),
-  read within what you may see unmasked. A request a
-  [Serve API definition](plugin-serve_api.md) step answered is a
-  document, not a call to the API, and is left out, here and in
-  **Check traffic**; what another step of the same pipeline answered is
-  read. It takes an operation for each
-  method and path, turning what looks like an id (a number, a UUID, a long
-  hex or token string) or a place with ten or more different values
-  under one collection (`/users/alice`, `/users/bob`, ...) into
-  a parameter named after the segment before it (`/orders/123` becomes
-  `/orders/{orderId}`). Each operation gets the query names seen, a
-  response per status seen and, for JSON bodies, a schema of their types
-  and members, merged over every request, with a member every body had
-  marked required. A schema never holds a value: no `enum`, `const`,
-  example, default, `pattern` or `format`. A body the proxy recorded only
-  in part, or one larger than the tenant's body inspection limit, is left
-  out (as are the older bodies once 64 MiB of them have been read), and the schema it belonged to says how many were.
+  read within what you may see unmasked. It needs the Workbench, and
+  says so when nothing was recorded.
+
+  What it reads:
+
+  - A request a [Serve API definition](plugin-serve_api.md) step
+    answered is a document, not a call to the API, and is left out, here
+    and in **Check traffic**; what another step of the same pipeline
+    answered is read.
+  - A body the proxy recorded only in part, or one larger than the
+    tenant's body inspection limit, is left out (as are the older bodies
+    once 64 MiB of them have been read), and the schema it belonged to
+    says how many were.
+
+  What it writes:
+
+  - An operation for each method and path. What looks like an id (a
+    number, a UUID, a long hex or token string), or a place with ten or
+    more different values under one collection (`/users/alice`,
+    `/users/bob`, ...), becomes a parameter named after the segment
+    before it (`/orders/123` becomes `/orders/{orderId}`).
+  - For each operation, the query names seen, a response per status seen
+    and, for JSON bodies, a schema of their types and members, merged
+    over every request, with a member every body had marked required.
+  - A schema never holds a value: no `enum`, `const`, example, default,
+    `pattern` or `format`.
+
   The definition is created empty and its Workbench tab opens with the
   inferred document as an unsaved change, on the **Document** tab with a
   note of what was inferred: read it and correct it, then **Save** writes
   it as a re-import does, its schemas into the namespace; **Discard**
-  leaves the definition empty. It needs the Workbench, and says so when
-  nothing was recorded.
+  leaves the definition empty.
 
 Each asks for the same settings: a **Name**, a **Namespace** (where the
 definition's schemas live: `Order` under `orders` is the schema
@@ -281,6 +300,10 @@ it fits again.
 Drift tab, opens a [Send request](replay.md#trying-an-example) tab with
 the example's request filled in.
 
+The [assistant](assistant.md) can list, read, write and delete examples
+too, make an example's text from the schemas as a new example starts,
+and reads an operation's example names with its definition.
+
 ### Save as example
 
 **Save as example** turns a real request into an example. It is in the
@@ -323,6 +346,10 @@ masking covers headers, the query and bodies, not the URL path, so check
 a path that carries a token or an id you would not publish before you
 save.
 
+A body the recording cut short is not taken. The summary names the
+request it came from; rewrite it and pick a name before **Save**. An open
+tab with unsaved text is not overwritten.
+
 ### From traffic
 
 **From traffic**, on the **Examples** tab for tenant admins, makes
@@ -351,14 +378,6 @@ a next run.
 **Make** saves them, each through the same checks as any example; one
 refused is named above the list and the rest are still made. Rename or
 rewrite them as you would any other example.
-
-A body the recording cut short is not taken. The summary names the
-request it came from; rewrite it and pick a name before **Save**. An open
-tab with unsaved text is not overwritten.
-
-The [assistant](assistant.md) can list, read, write and delete examples
-too, make an example's text from the schemas as a new example starts,
-and reads an operation's example names with its definition.
 
 ## Drift
 
@@ -454,33 +473,51 @@ wider than the API (a health check, a catch-all "not found"). Press a
 name to open it.
 
 Tenant admins get **Add to the definition** beside a pipeline whose
-operations the document can take: an operation for each method of its
-method condition that the document lacks, at its path template (after the
-base path; a path the document already writes with other parameter
-names, `/orders/{orderId}` for `/orders/{id}`, is the same path, and the
-operation goes under it with the document's names), written as
-**Generate** writes one, from that pipeline's name,
-description, path parameters and **Validate JSON** steps. It also reads
-the requests recorded to the hosts in the last 7 days (within what you
-may see unmasked) and fills, from the ones that pipeline's methods and
-path match, what the pipeline does not state: the statuses answered
-(in place of the bare default response a pipeline without a response
-check gives, or beside the ones it lists), the content types of their
-bodies and of the request body, and the query names seen. What the
-pipeline states always wins. It writes no body schema from the traffic:
-a schema the pipeline's **Validate JSON** does not check would show as
-drift as soon as you save. The operations
-go into the document, which opens with a note of what was added; nothing
-is saved until you press **Save**, and the rest of the document stays as
-you wrote it. The report reads the saved definition, so until you save, a
-pipeline or traffic group you added stays in its list marked **Added, not
-saved** instead of offering **Add** again; **Discard** offers it again. A pipeline that cannot be added says why instead: it has no
-path template, exact path or method condition, or the document already has all its
-operations.
+operations the document can take. A pipeline that cannot be added says
+why instead: it has no path template, exact path or method condition, or
+the document already has all its operations.
+
+What it writes: an operation for each method of the pipeline's method
+condition that the document lacks, at its path template after the base
+path. A path the document already writes with other parameter names,
+`/orders/{orderId}` for `/orders/{id}`, is the same path, and the
+operation goes under it with the document's names. Each operation is
+written as **Generate** writes one, from that pipeline's name,
+description, path parameters and **Validate JSON** steps.
+
+What traffic fills in: it also reads the requests recorded to the hosts
+in the last 7 days (within what you may see unmasked) and fills, from
+the ones that pipeline's methods and path match, what the pipeline does
+not state:
+
+- the statuses answered (in place of the bare default response a
+  pipeline without a response check gives, or beside the ones it lists);
+- the content types of their bodies and of the request body;
+- the query names seen.
+
+What the pipeline states always wins. It writes no body schema from the
+traffic: a schema the pipeline's **Validate JSON** does not check would
+show as drift as soon as you save.
+
+Until you save: the operations go into the document, which opens with a
+note of what was added; nothing is saved until you press **Save**, and
+the rest of the document stays as you wrote it. The report reads the
+saved definition, so until you save, a pipeline or traffic group you
+added stays in its list marked **Added, not saved** instead of offering
+**Add** again; **Discard** offers it again.
 
 An operation with examples carries an **N examples** pill on its line,
 and its details list them, each with **Try** (see
 [Examples](#examples)).
+
+The Drift tab's report is read when the tab opens, after a save, when the definition
+is saved elsewhere, and shortly after any pipeline in the tenant is saved
+or deleted, by you, someone else or the assistant; **Refresh** reads it
+again at any time. While **Fix drifts** is open the report stays as it
+was when you opened it. With
+[release control](pipelines.md#releases) on, **Candidates** compares the
+saved definition with the saved pipelines, and **Live** the definition and
+the pipelines of the active release.
 
 ### Recorded traffic
 
@@ -629,15 +666,6 @@ or version segment (`/shop/api/v1/orders` gives `/shop/api/v1`), or none;
 change it before generating if the API starts elsewhere. The section reads the pipeline as saved, not a
 draft's unsaved changes, when the pipeline opens and after each save; its
 refresh button reads it again after a definition changes.
-
-The Drift tab's report is read when the tab opens, after a save, when the definition
-is saved elsewhere, and shortly after any pipeline in the tenant is saved
-or deleted, by you, someone else or the assistant; **Refresh** reads it
-again at any time. While **Fix drifts** is open the report stays as it
-was when you opened it. With
-[release control](pipelines.md#releases) on, **Candidates** compares the
-saved definition with the saved pipelines, and **Live** the definition and
-the pipelines of the active release.
 
 ## Docs
 
@@ -801,8 +829,8 @@ version is suggested; **Patch**, **Minor** and **Major** fill in the
 others), add notes, and press **Release**. A version is released once:
 releasing `1.4.0` again is refused.
 
-A release keeps the document and every schema it reaches, with its body,
-and the definition's examples; an example changed since counts as a
+A release keeps the document and every schema it reaches (at most 2,000),
+with its body, and the definition's examples; an example changed since counts as a
 difference too.
 Later edits of the definition or of its schemas do not change it.
 
@@ -870,7 +898,7 @@ version, so both can be live side by side.
 
 ### Version ranges
 
-A step can name a version of its own, in **Own version**. That is rarely
+A step can name a version of its own, in **Own version (rare)**. That is rarely
 needed: it pins the step to a release whatever the Active version is. A
 range picks the highest release it matches:
 

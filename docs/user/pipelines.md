@@ -277,68 +277,103 @@ After"). A try around the pivot catches what fails behind it: in an
 inner pipeline, at the upstream, or in their After steps
 ([On error](#on-error)).
 
+### Head phase and body phase
+
 Within a section a step runs in the head phase, before any body is read,
-unless it needs the body: a body step (a Transform body action, a Script
+unless it needs the body. A body step (a Transform body action, a Script
 that reads the body) runs once the body is in, after every head step of
-the section, the Implementation's included. A step that reads no body
-and writes only variables (a Set, a Script whose To rows all write
-variables or that has an empty To list) placed after a body step runs
-after it, in the body phase, as the list says: a Set that marks a file
-`done` after a Call whose callee posts the file's entries runs once the
-call is done. A variable the Upstream step reads is an exception: the
-step that writes it stays on the head, where the upstream is dialed.
-Any other head step (a Rewrite, a step that writes a header) placed
-after a body step runs before it, and saving the pipeline warns: "before
-step mark: it runs on the head, before step read listed above it, which
-runs in the body phase, so it sees nothing that step does". A step
-that writes a variable such a head step reads stays on the head with
-it, so the head step still gets the value, and the save warns about
-that step too ("it stays on the head, before step read listed above
-it"). A Call step counts as a body step there when the pipeline it
-calls works on the body. A Call step resolves its inputs when it starts,
-on the head: a step above it that writes only variables and writes one
-of its inputs stays on the head with it, so the call gets the value (a
-Script that works out `company` between two Call steps, sent by the
-second as `${var.company}`). A Call whose input reads a body step's
-output, or a variable a body step writes, waits for that step and runs
-in the body phase, and so does the pipeline it calls, its Return
-included. Saving is refused where that cannot work: when the called
-pipeline, or one it calls, has steps that work on the head (a header
-write, a Rewrite, the head check of a Validate API definition step),
-which a call made in the body phase would skip, or when a head step
-below the Call or the Upstream step reads its result, which keeps the
-call on the head before its input exists. Three cases work less well, because a Call
-step is placed without looking at the pipeline it calls. A Call whose
-input reads another Call's result (`${steps.verify.body}`) always waits
-for the body, even when that other pipeline works only on the head, so
-saving can be refused although the call would have worked; have the
-first Call write the value to a variable with a To row and read that
-variable instead (a step that copies the result into a variable does not
-help: it waits for the body too). A variable a Call writes counts as
-written on the head: when the pipeline it calls returns in the body
-phase, a step that reads that variable and stays on the head for a later
-Call reads it unset (saving warns that the step stays on the head); read
-the result as the Call's output (`${steps.take.body}`) instead, which
-waits for it. And the check on head-only steps runs when the calling
-pipeline is saved: a step that only the head runs added later to the
-called pipeline is skipped by a Call that waits for the body, until the
-calling pipeline is saved again; a called pipeline imported together
-with its caller is not checked on that import. A [Validate API
+the section, the Implementation's included.
+
+So a step listed after a body step does not always run after it. Where
+it runs depends on what it reads and writes:
+
+| A step placed after a body step | Runs |
+|---------------------------------|------|
+| Reads no body and writes only variables (a Set, a Script whose To rows all write variables or that has an empty To list) | After it, in the body phase, as the list says |
+| Writes a variable the Upstream step reads | On the head, where the upstream is dialed |
+| Any other head step (a Rewrite, a step that writes a header) | Before it, on the head; saving the pipeline warns |
+| Writes a variable such a head step reads | On the head with that head step, so the head step still gets the value; the save warns about this step too |
+
+A Call step counts as a body step there when the pipeline it calls works
+on the body.
+
+- **Variables only, in the body phase.** A Set that marks a file `done`
+  after a Call whose callee posts the file's entries runs once the call
+  is done.
+- **A variable the Upstream step reads** is the exception to that: the
+  step that writes it stays on the head.
+- **A head step after a body step.** The warning reads "before step
+  mark: it runs on the head, before step read listed above it, which
+  runs in the body phase, so it sees nothing that step does".
+- **A step that feeds such a head step.** Its warning reads "it stays on
+  the head, before step read listed above it".
+
+#### Where a Call step runs
+
+A Call step resolves its inputs when it starts, on the head:
+
+- A step above it that writes only variables and writes one of its
+  inputs stays on the head with it, so the call gets the value (a Script
+  that works out `company` between two Call steps, sent by the second as
+  `${var.company}`).
+- A Call whose input reads a body step's output, or a variable a body
+  step writes, waits for that step and runs in the body phase, and so
+  does the pipeline it calls, its Return included.
+
+Saving is refused where that cannot work:
+
+- when the called pipeline, or one it calls, has steps that work on the
+  head (a header write, a Rewrite, the head check of a Validate API
+  definition step), which a call made in the body phase would skip;
+- when a head step below the Call or the Upstream step reads its result,
+  which keeps the call on the head before its input exists.
+
+#### Where a Call's placement works less well
+
+Three cases work less well, because a Call step is placed without
+looking at the pipeline it calls:
+
+- **An input that reads another Call's result**
+  (`${steps.verify.body}`). Such a Call always waits for the body, even
+  when that other pipeline works only on the head, so saving can be
+  refused although the call would have worked. Have the first Call write
+  the value to a variable with a To row and read that variable instead.
+  A step that copies the result into a variable does not help: it waits
+  for the body too.
+- **A variable a Call writes** counts as written on the head. When the
+  pipeline it calls returns in the body phase, a step that reads that
+  variable and stays on the head for a later Call reads it unset (saving
+  warns that the step stays on the head). Read the result as the Call's
+  output (`${steps.take.body}`) instead, which waits for it.
+- **The check on head-only steps** runs when the calling pipeline is
+  saved. A step that only the head runs added later to the called
+  pipeline is skipped by a Call that waits for the body, until the
+  calling pipeline is saved again; a called pipeline imported together
+  with its caller is not checked on that import.
+
+#### Validate API definition, Respond and Fail in the phases
+
+A [Validate API
 definition](plugin-validate_api.md#the-head-first-then-the-body) step is
-the exception: it checks the request's or response's head where it
-stands, before the head steps after it, and its body once the body is
-in. A Respond or Fail step runs where the steps before it are,
-the Before steps counting as before the Implementation's: after a body
-step (or a Call step, which counts as one) it waits for the body too. With no body to wait for (a request without one, a `204`) it
-still answers or fails; only the body steps before it are skipped. A
-request that declares `Content-Length: 0` has a body, an empty one: its
-body steps run on it, and a Script reads `""`. When
-the proxy cannot hold the body, the body step before it fails first,
-unless the pipeline's **Over the limit** is **Bypass**
-([When the body cannot be held](#when-the-body-cannot-be-held)). A
-Respond or Fail in Before answers at once: this pipeline's
-Implementation and After do not run, and the After steps of the outer
-pipelines do.
+the exception to the head-first order: it checks the request's or
+response's head where it stands, before the head steps after it, and its
+body once the body is in.
+
+A Respond or Fail step runs where the steps before it are, the Before
+steps counting as before the Implementation's:
+
+- After a body step (or a Call step, which counts as one) it waits for
+  the body too.
+- With no body to wait for (a request without one, a `204`) it still
+  answers or fails; only the body steps before it are skipped.
+- A request that declares `Content-Length: 0` has a body, an empty one:
+  its body steps run on it, and a Script reads `""`.
+- When the proxy cannot hold the body, the body step before it fails
+  first, unless the pipeline's **Over the limit** is **Bypass**
+  ([When the body cannot be held](#when-the-body-cannot-be-held)).
+- A Respond or Fail in Before answers at once: this pipeline's
+  Implementation and After do not run, and the After steps of the outer
+  pipelines do.
 
 ### An implementation of its own
 
@@ -1025,7 +1060,9 @@ A step has a **Timeout** (`timeout_ms`, 1 to 600000 ms, 10000 when
 left out), and every step is stopped when it runs out of time. How it
 is stopped decides what happens next:
 
-- A **Script**, **Call**, **For each** or **Request** step stops itself
+- A **Script**, **Call**, **For each** or **Request** step, and a
+  JavaScript, Lua 5.4, WebAssembly module, Camel, Anypoint MQ or Amazon
+  SQS step, stops itself
   and fails with `timeout` like any other failure: its **On failure**
   policy applies, a Try's catch can take it and On error can answer it.
   A step that works on a body larger than 64 KiB is stopped the same way.
@@ -1079,7 +1116,7 @@ name or a JSON path:
 | Input | in a called pipeline, an [input](plugin-call.md#inputs-and-the-result) its Call step passed, or in a wrapper after its Continue, an [inner parameter](#inner-parameters); with an optional `path`; read only, missing when not passed | `{in: input, name: item_number}` |
 | Outer pipeline parameter | an [inner parameter](#inner-parameters) of the wrappers around this pipeline, by name; write only, a target | `{in: outer, name: health}` |
 | Context | a [context](#context) value, by name, with an optional `path` when read; read where a pipeline around this one (or this one) wrote it, written once by the pipeline that declares it, from Before | `{in: context, name: request_id}` |
-| URL | the request's URL as it stands at the step, an earlier rewrite included, or one part of it by name: `scheme`, `host`, `port`, `path` or `query` (the query string); read only, named through the API, an import or the assistant | `{in: url, name: host}` |
+| URL | the request's URL as it stands at the step, an earlier rewrite included, or one part of it by name: `scheme`, `host`, `port`, `path` or `query` (the query string); read by any step, written only by a Transform or Request step on the request ([From and To](#from-and-to)); named through the API, an import or the assistant | `{in: url, name: host}` |
 | Method | the request's method; read only, named the same way | `{in: method}` |
 | Upstream URL | where the request is sent: a reverse site's upstream, the URL itself through the forward proxy; read only, named the same way | `{in: upstream, name: url}` |
 
@@ -1457,10 +1494,10 @@ The [editor](app:/pipelines/new/flow) offers fourteen condition types under
 | Path Pattern     | The path, with **Equals without query params**, **Equals with query params**, **Starts with**, **Contains**, **Wildcard (use \*)**, **Regex** or **Template (use {name})**. Equals without query params ignores a `?query` on the pattern; Equals with query params also asks that the request's query string is exactly the one after the pattern's `?`, parameters in the same order. Both equals and Starts with ignore leading slashes; Contains is a substring test; Regex matches anywhere in the path unless you anchor it. A [template](#path-templates) names parts of the path for the steps to read |
 | Method           | One HTTP method (GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS)       |
 | Protocol         | HTTP or HTTPS                                                        |
-| Request Headers  | A request header by name, compared case-insensitively (a trailing `*` matches a name prefix), with **Equals**, **Exists**, **Contains**, **Starts with**, **Matches regex** or **Wildcard** on its value |
-| Query Parameters | A query parameter name, exactly                                      |
+| Request Headers  | A request header by name, compared case-insensitively (a trailing `*` matches a name prefix), with **Equals**, **Exists**, **Contains**, **Starts with**, **Matches regex** or **Wildcard (use \*)** on its value |
+| Query Parameters | A query parameter by name, compared exactly, with the same operators as Request Headers on its value |
 | Port             | The request port                                                     |
-| Client IP        | The client address with **Equals**, **Starts with**, **Contains**, **Regex**, **Wildcard** (`10.0.*`) or **In List** (comma-separated, each entry an exact address) |
+| Client IP        | The client address with **Equals**, **Starts with**, **Contains**, **Regex**, **Wildcard (use \*)** (`10.0.*`) or **In List** (comma-separated, each entry an exact address) |
 | Proxy User       | The [proxy user](members-and-proxy-users.md#proxy-users) the request authenticated as, picked from a list. A request that authenticated as none (reverse proxy traffic, a replay) never matches. The pipelines list names the user by id |
 | Caller Group     | A [group](members-and-proxy-users.md#groups) of the proxy user the request authenticated as, typed in the form groups take (`partners`). A request that authenticated as none never matches; negated, such a request always matches. A group taken from a user applies to its next request |
 | Caller Scope     | A scope of the token the request [signed in with](reverse-proxy.md#asking-callers-to-sign-in) at a reverse site, exactly, case included (`orders:write`). A request that signed in with an API key or a client certificate carries no scopes and never matches, nor does an anonymous one; negated, such a request always matches |
@@ -1974,12 +2011,18 @@ On the request the To may also be a part of the URL (`in: url`, with
 `name` `path`, `query`, `host`, `port` or `scheme`, or none for the
 whole URL), unless the From is the request body: the request line is
 set before the body is read. The `Host` header follows a new host or
-port. A header written to a variable, a context name or an outer pipeline
-parameter is treated as that header wherever it is recorded or shown, and
-so is the step's **Result** output. When the To is a path inside a
-variable the whole variable is treated as that header, and all the
-headers are treated each as its own header, at any depth. A response step whose source is the request body has the
-request body kept until the response.
+port. A response step whose source is the request body has the request
+body kept until the response.
+
+A value read from a header is still treated as that header where the
+step puts it:
+
+- A header written to a variable, a context name or an outer pipeline
+  parameter is treated as that header wherever it is recorded or shown,
+  and so is the step's **Result** output.
+- When the To is a path inside a variable, the whole variable is treated
+  as that header.
+- All the headers are treated each as its own header, at any depth.
 
 ### Content type
 
@@ -2253,54 +2296,92 @@ status, since what was read of the body is gone.
 The editor shows **Over the limit** whether or not the pipeline sets a
 limit, since it also decides the other cases; the ⓘ beside it says so.
 
-Two limits keep large bodies from taking the proxy's memory. A step that
-works on a body larger than 64 KiB, or on one written to disk, runs in a
-process of its own, which reads the body there, with sixteen machine
-words per byte of the body (for a response step that reads the request
-body too, of both bodies), at least 128 MiB; past that it is stopped and
-fails with `memory_limit`. Such a step first reserves what it is
-expected to take against the bound on memory below: a multiple of the
-size of the bodies it reads, by plugin and by what the step does with
-them: 6 times for a **Script** that keeps the body text, 8 for a
-**Transform** that edits the text, 22 for a **Script** that decodes the
-body as JSON or XML, 52 for one that runs it through `upper`, `lower`,
-`reverse` or a `gsub` with a function, and 10 for a plugin that names
-none (a **Script** that runs per record reserves 6, see the Script page). The step's line in an
-execution shows the most memory it reached and its limit, `peak 41 MB
-(limit 128 MB)`, so you can see how close a step runs to being stopped, and what
-the proxy reserved for it, `reserved 6× 60 MB`, with `waited 1.2 s` when
-it had to wait for that memory. When the proxy has no room for it, the step waits its turn, up to 10 seconds and at most half the step's own
-time (the operator can change the 10 seconds; a light step that runs on
-the connection itself, rather than on its own, waits a second at most,
-so it does not hold up the connection's other requests), and then fails with
-`memory_limit`: 503 with a `Retry-After` as long as that wait (10 seconds
-unless the operator changed it) for a request, 502 for a response. A step that finds 100 others waiting already fails
-the same way at once. A body on an HTTP/1.1 connection waits in the same
-line before it is held, and leaves it when the client hangs up meanwhile;
-one on HTTP/2 is not held when there is no room.
-Steps get their memory in the order they asked, except that a small one
-may go ahead of a large one during that one's first second of waiting,
-so one large body does not hold up all the small ones behind it.
-A step that could never fit, its
-reservation larger than the whole bound, fails at once with
-`body_too_large`. And the proxy bounds the bodies it holds in
-memory for body steps across all tenants (a quarter of the machine's
-memory unless the operator sets another limit, and less while the proxy
-runs short of memory); a body written to disk
-counts only up to the spool threshold. A body that would pass it is not
-held: a pipeline set to Refuse fails its body step with
-`body_unavailable`, one set to Bypass lets the body through untouched,
-and the execution records `held-bytes budget`. The proxy is busy rather
-than the request wrong, so a request refused this way gets 503 with a
-`Retry-After` as long as the wait for memory, 10 seconds unless the
-operator changed it (a response, 502). A body that would pass the
-bound on disk is not held the same way, recorded as `held-disk budget`.
-If the body cannot be written to disk (a full disk, a folder the proxy
-may not write), it is not held either, recorded as `spool failed`. When
-the disk fails after part of the body was already written, the exchange
-fails instead (the client gets 503 for a request body, with a
+Two limits keep large bodies from taking the proxy's memory: one on each
+step that works on a large body, and one on the bodies the proxy holds
+across all tenants.
+
+#### A step's own memory
+
+A step that works on a body larger than 64 KiB, or on one written to
+disk, runs in a process of its own, which reads the body there, with
+sixteen machine words per byte of the body (for a response step that
+reads the request body too, of both bodies), at least 128 MiB; past that
+it is stopped and fails with `memory_limit`.
+
+Such a step first reserves what it is expected to take against the bound
+on memory below: a multiple of the size of the bodies it reads, by
+plugin and by what the step does with them:
+
+| The step | Times the size of the bodies it reads |
+|----------|---------------------------------------|
+| A **Script** that keeps the body text | 6 |
+| A **Script** that runs per record (see the Script page) | 6 |
+| A **Transform** that edits the text | 8 |
+| A **Transform** with a JSON action among its actions | 16 |
+| A **Script** that decodes the body as JSON or XML | 22 |
+| A **Script** that runs the body through `upper`, `lower`, `reverse` or a `gsub` with a function | 52 |
+| A plugin that names none | 10 |
+
+The step's line in an execution shows:
+
+- the most memory it reached and its limit, `peak 41 MB (limit 128 MB)`,
+  so you can see how close a step runs to being stopped;
+- what the proxy reserved for it, `reserved 6× 60 MB`;
+- `waited 1.2 s` when it had to wait for that memory.
+
+#### Waiting for memory
+
+When the proxy has no room for a step's reservation, the step waits its
+turn:
+
+- It waits up to 10 seconds and at most half the step's own time. The
+  operator can change the 10 seconds. A light step that runs on the
+  connection itself, rather than on its own, waits a second at most, so
+  it does not hold up the connection's other requests.
+- Then it fails with `memory_limit`: 503 with a `Retry-After` as long as
+  that wait (10 seconds unless the operator changed it) for a request,
+  502 for a response.
+- A step that finds 100 others waiting already fails the same way at
+  once.
+- A step that could never fit, its reservation larger than the whole
+  bound, fails at once with `body_too_large`.
+- Steps get their memory in the order they asked, except that a small
+  one may go ahead of a large one during that one's first second of
+  waiting, so one large body does not hold up all the small ones behind
+  it.
+
+A body on an HTTP/1.1 connection waits in the same line before it is
+held, and leaves it when the client hangs up meanwhile; one on HTTP/2 is
+not held when there is no room.
+
+#### The bounds across all tenants
+
+The proxy bounds the bodies it holds in memory for body steps across all
+tenants (a quarter of the machine's memory unless the operator sets
+another limit, and less while the proxy runs short of memory); a body
+written to disk counts only up to the spool threshold. A body that would
+pass the bound is not held:
+
+- a pipeline set to Refuse fails its body step with `body_unavailable`;
+- one set to Bypass lets the body through untouched;
+- the execution records `held-bytes budget`.
+
+The proxy is busy rather than the request wrong, so a request refused
+this way gets 503 with a `Retry-After` as long as the wait for memory,
+10 seconds unless the operator changed it (a response, 502).
+
+The disk has the same kind of bound, and can fail:
+
+| What happens | The body | The execution records |
+|--------------|----------|-----------------------|
+| The body would pass the bound on disk | Not held, the same way | `held-disk budget` |
+| The body cannot be written to disk (a full disk, a folder the proxy may not write) | Not held either | `spool failed` |
+| The disk fails after part of the body was already written | The exchange fails instead | |
+
+In the last case the client gets 503 for a request body, with a
 `Retry-After` when the bound on disk was reached, 502 for a response
-body, or its HTTP/2 stream is reset).
+body, or its HTTP/2 stream is reset.
+
 A spy on an exchange whose pipeline raised the limit sees the whole
 body the pipeline held, or its first spool-threshold bytes when the
 body was written to disk.
@@ -2503,31 +2584,69 @@ setting added and left empty sets nothing.
 A plugin step that leaves such a setting empty runs with the value of
 the last Configuration step that ran before it in the exchange: the
 later step in a pipeline, and an inner pipeline's over an outer one's.
-A step's own value always wins. In a step's own editor such a setting
-says so when empty, with the value the step runs with in brackets: a
-field reads **From Configuration (60)**, and a choice starts at **From
-Configuration (GET)**, which leaves the setting to the Configuration
-step; picking the default itself (**GET**, **Off**) stores it, so the
-step keeps it whatever a Configuration step sets. When Configuration
-steps set the setting, the brackets name their values, then the
-plugin's default unless one of them always runs before the step (**From
-Configuration (5000 or 30000, else 60000)**): one of this pipeline's at
-the top of a section, outside any container, for a step that is not in
-**On error**. Such a step overrides what ran before it, so the brackets
-then leave out the values of this pipeline's earlier Configuration steps
-and of the pipelines around this one. Which applies depends on the
-request, so hovering an empty field lists each value with the pipeline,
-host, conditions and step it comes from. A
-required setting left empty, such as a Request's URL, says that a
+A step's own value always wins.
+
+In a step's own editor such a setting says so when empty, with the value
+the step runs with in brackets:
+
+- A field reads **From Configuration (60)**.
+- A choice starts at **From Configuration (GET)**, which leaves the
+  setting to the Configuration step. Picking the default itself
+  (**GET**, **Off**) stores it, so the step keeps it whatever a
+  Configuration step sets.
+- When Configuration steps set the setting, the brackets name their
+  values, then the plugin's default (**From Configuration (5000 or
+  30000, else 60000)**).
+- The default is left out when one of those Configuration steps always
+  runs before the step: one of this pipeline's at the top of a section,
+  outside any container, for a step that is not in **On error**. Such a
+  step overrides what ran before it, so the brackets then also leave out
+  the values of this pipeline's earlier Configuration steps and of the
+  pipelines around this one.
+
+Which value applies depends on the request, so hovering an empty field
+lists each value with the pipeline, host, conditions and step it comes
+from.
+
+In this pipeline the Configuration step `defaults` stands at the top of
+Before, so it always runs before `notify`, whose method is left empty:
+
+```yaml
+before:
+  - id: defaults
+    plugin: configuration
+    configuration:
+      plugins:
+        request:
+          method: POST
+  - id: notify
+    plugin: request
+    configuration:
+      url: https://audit.example.com/events
+```
+
+The method of `notify` reads **From Configuration (POST)**. With
+`defaults` inside a Choice branch instead, it may not run, and the
+method reads **From Configuration (POST, else GET)**, GET being the
+Request plugin's default.
+
+A required setting left empty, such as a Request's URL, says that a
 Configuration step must set it: without one the step fails with
 `not_configured`. Saving the pipeline warns about such a step when no
-Configuration step before it in the pipeline, in a pipeline around it, or
-in a pipeline that calls it before the Call or For each step that calls
-it, sets that setting. A Configuration step in one branch of a Choice
-does not count for a step in another branch, which never runs after it.
-An Async step's run passes no settings on: a Configuration step outside
-an Async step does not count for its inline steps, and a pipeline that
-only starts this one from an Async step does not count.
+Configuration step sets that setting in any of these places:
+
+- before it in the pipeline;
+- in a pipeline around it;
+- in a pipeline that calls it, before the Call or For each step that
+  calls it.
+
+Two cases do not count:
+
+- A Configuration step in one branch of a Choice does not count for a
+  step in another branch, which never runs after it.
+- An Async step's run passes no settings on: a Configuration step
+  outside an Async step does not count for its inline steps, and a
+  pipeline that only starts this one from an Async step does not count.
 
 Under its own editor a step lists, under **Set by Configuration steps**,
 every Configuration step of the tenant that sets one of its plugin's
@@ -2956,8 +3075,9 @@ The [**Pipelines**](app:/pipelines?pipelines_tab=pipelines) tab of the
 [Pipelines page](app:/pipelines) lists the tenant's pipelines.
 [**New Pipeline**](app:/pipelines/new/flow) opens a new pipeline in
 [the flow view](#the-flow-view) as a
-[Workbench](getting-started.md#the-workbench) tab, **Export** downloads
-`pipelines-export.zip` with one YAML file per pipeline and **Import**
+[Workbench](workbench.md) tab, **Export** opens the
+[export page](import-export.md#choosing-what-to-export) with every
+pipeline ticked and **Import**
 leads to the [import page](import-export.md#importing). The filter
 panel, which collapses to a bar showing how many filters are active,
 narrows the list by **Name/Description** (a substring of either),
@@ -2979,25 +3099,36 @@ host pattern; the default) and `name`, plus every label key your pipelines
 carry. A private pipeline's pattern is `*`, so a `host` label is how it
 sorts under the host it serves. The **Pipelines** field of the
 tenant's [**Tree views**](tenant-settings.md#tree-views) card replaces
-the `host` default, keeping only keys your pipelines carry. **+ Add level** nests another key
-below; pipelines without the key gather under **(no key)**. Opening a
-group whose only child is such a **(no key)** level opens that level
-too, on down to the first level with a choice in it, and opens the
-pipeline at the bottom when it is the only one. With more
-than one key, drag a pill to change the nesting order. **Collapse
-all** folds the tree, and Alt-clicking a chevron folds or opens a whole
-branch. Pointing at a group shows its buttons on the right: its test
-buttons, an on/off switch and **Delete all**. The switch is on when
-every pipeline under the group is enabled, and its knob sits halfway
-along the off track when only some are (pointing at it says how many,
-"2 of 3 on"); a click enables them all, or disables them all when they
-already are. **Delete all** asks for confirmation, and a toast reports
-the outcome of both. A leaf shows the priority as `P100`, the name, the host pattern, a **private** or
-**Continue** badge when it applies, and inline buttons in the order of
-the table's expanded row: a pencil to edit, a paper plane to [send a
-request](replay.md#replaying-from-a-pipeline) (not on a private
-pipeline), a beaker to open the [match tester](#the-match-tester), the
-pipeline's on/off switch and a bin to delete. The tree always shows every matching pipeline.
+the `host` default, keeping only keys your pipelines carry. The tree
+always shows every matching pipeline.
+
+The levels:
+
+- **+ Add level** nests another key below; pipelines without the key
+  gather under **(no key)**.
+- Opening a group whose only child is such a **(no key)** level opens
+  that level too, on down to the first level with a choice in it, and
+  opens the pipeline at the bottom when it is the only one.
+- With more than one key, drag a pill to change the nesting order.
+- **Collapse all** folds the tree, and Alt-clicking a chevron folds or
+  opens a whole branch.
+
+Pointing at a group shows its buttons on the right: its test buttons, an
+on/off switch and **Delete all**.
+
+- The switch is on when every pipeline under the group is enabled, and
+  its knob sits halfway along the off track when only some are (pointing
+  at it says how many, "2 of 3 on"). A click enables them all, or
+  disables them all when they already are.
+- **Delete all** asks for confirmation.
+- A toast reports the outcome of both.
+
+A leaf shows the priority as `P100`, the name, the host pattern, a
+**private** or **Continue** badge when it applies, and inline buttons in
+the order of the table's expanded row: a pencil to edit, a paper plane
+to [send a request](replay.md#replaying-from-a-pipeline) (not on a
+private pipeline), a beaker to open the [match tester](#the-match-tester),
+the pipeline's on/off switch and a bin to delete.
 
 Clicking a label in a pipeline's expanded details, in either view, adds a
 `key: value` chip under **Labels:** that narrows the list to pipelines
@@ -3005,8 +3136,11 @@ carrying it; each further label narrows it more. × on a chip removes that
 one and **Clear all** removes them all.
 
 **Table** shows twenty pipelines per page with **Name / Description**,
-**Pattern**, **Priority**, **On** (the pipeline's on/off switch) and
-**Pivot**. Under the name, one badge per step names
+**Pattern**, **Priority**, **On** (the pipeline's on/off switch),
+**Pivot** and **Tests** (the latest [stored
+run](pipeline-tests.md#stored-runs) of its tests); narrow windows drop
+columns. The pencil at a row's right end opens the pipeline's flow
+without expanding the row. Under the name, one badge per step names
 the step id and the plugin in step order, such as **rewrite-1 ·
 Rewrite**; hovering it shows the plugin's one-line summary of the
 step's settings ("1 request transformation", "retry_policy safe,
@@ -3221,16 +3355,13 @@ Every save records a version of the pipeline, and so does the
 on/off switch in the [list](app:/pipelines?pipelines_tab=pipelines).
 Every version holds the whole pipeline as that save left it, with its
 revision ([a pipeline as it ran](#a-pipeline-as-it-ran)). With the
-`version_history` feature licensed, the standalone editor shows a
-**History** button for an existing pipeline, which opens a **History**
-tab named after the pipeline in the Workbench (with the Workbench off, a panel below the
-editor); the tab's **Edit** goes back to the editor. It lists one row
-per version with its action, how many fields it changed (each section
-counts as one) and its time; expanding a row shows those fields with
-their new values. **Restore this version** puts the pipeline back as it
+`version_history` feature licensed, the flow's
+[**History**](#history-in-the-flow) tab lists an existing pipeline's
+versions, one row per version with its revision, how many fields it
+changed and its time. Click a row to draw the pipeline at that revision;
+**Restore revision** puts the pipeline back as it
 was and records the restore as a new version. Tick two rows to
-**Compare Selected**; **Load more...** fetches twenty more. The flow
-view has the same as its [History](#history-in-the-flow). Compiled
+compare them. Compiled
 versions are versioned separately ([compilation status](#compilation-status)).
 
 ## Editing together
@@ -3322,7 +3453,10 @@ The editor has three columns:
   [timeouts and the deadline](#timeouts-and-the-deadline)) and **Body
   limit (bytes)** (empty for the tenant's cap, 0 for the proxy's ceiling), each
   with its help behind the ⓘ; **Over the limit** ([body
-  size](#body-size)); **Labels**;
+  size](#body-size)); **Log failures** ([when a step
+  fails](#when-a-step-fails)); the [body index](#body-index);
+  **Access** ([who may run a pipeline](#who-may-run-a-pipeline));
+  **Labels**;
   **Parameters** and **Context** ([how pipelines nest](#how-pipelines-nest));
   and **Match Conditions**: the **Host** (**Any host**, or **Specific
   hosts** with a pattern of up to 255 characters;
@@ -3458,9 +3592,10 @@ A card's parts:
   manipulations are rows of a name and a value, a name only for
   **Remove**), the [Script](plugin-script.md) source, the
   [Configuration](#the-configuration-plugin) fields, or the fields of
-  [Respond](plugin-respond.md) (**Status**, **Headers**, **Body**,
-  **Body from**, **Content type**), [Fail](plugin-fail.md) (**Error
-  type**, **Message**, **Status**), [Validate JSON](plugin-validate.md)
+  [Respond](plugin-respond.md) (**Status**, **Content type**,
+  **Headers**, **Body source** with the **Body** text or a **From**
+  place), [Fail](plugin-fail.md) (**Error
+  type**, **Status**, **Message**, **Error target**), [Validate JSON](plugin-validate.md)
   (**JSON Schema**, a parse problem shown under it),
   [Request](plugin-request.md) (**Method**, **URL**, **Headers**,
   **Send a body** with **From**, **To**, **Proxy user**, **Success
@@ -3540,9 +3675,12 @@ saving](#drafts-and-saving).
 
 The **Connected Exchange** box at the top of **Details** shows the
 exchange the pipeline is connected to, with a copy button and, with the
-[Workbench](getting-started.md#the-workbench) on, **Show**, which opens
-it as a Workbench tab; or **No exchange connected**. It works as the box
-in the [test editor](tests.md#the-test-editor) does:
+[Workbench](workbench.md) on, **Show**, which opens
+it as a Workbench tab; or **No exchange connected**. A **connected
+exchange** is stored with the pipeline; a **linked exchange** is only
+the one you opened the pipeline from, kept in the address while it is
+open. The box works as the box in the
+[test editor](tests.md#the-test-editor) does:
 
 - Paste an id into **Paste Exchange ID** and press **Update** or Enter
   (Enter there does not save the pipeline). The id must name an exchange
@@ -3611,18 +3749,22 @@ new pipeline has no such button.
 
 A pipeline with a connected exchange or a match in the last day shows
 **Preview against the recorded exchange** in the **Preview** column,
-with **View Exchange** (as a [Workbench](getting-started.md#the-workbench)
-tab), **Save as pipeline test** ([saving a test](pipeline-tests.md#saving-a-test)) and
-**Refresh**. The preview runs the pipeline as it stands in the editor,
-saved or not, when the editor opens and after every change. It uses the
-code live traffic uses and sends, records and saves nothing, unless you
-[run a step](#running-a-step-that-reaches-outside). It runs the phases
-in traffic's order (request head, request body, response head, response
-body) and carries the exchange's [variables](#sources-targets-and-variables)
-from one to the next. The exchange is read once; **Refresh** reads it
-again. It also gives the step editors their suggestions (JSON paths,
-header and query names) and a new Rewrite or Transform step its starting
-side.
+with **View Exchange** (as a [Workbench](workbench.md#exchange-tabs)
+tab), **Save as pipeline test**
+([saving a test](pipeline-tests.md#saving-a-test)) and **Refresh**.
+
+- **When it runs.** The preview runs the pipeline as it stands in the
+  editor, saved or not, when the editor opens and after every change.
+- **What it does.** It uses the code live traffic uses and sends,
+  records and saves nothing, unless you
+  [run a step](#running-a-step-that-reaches-outside). It runs the phases
+  in traffic's order (request head, request body, response head,
+  response body) and carries the exchange's
+  [variables](#sources-targets-and-variables) from one to the next.
+- **The exchange** is read once; **Refresh** reads it again.
+- **What else uses it.** It also gives the step editors their
+  suggestions (JSON paths, header and query names) and a new Rewrite or
+  Transform step its starting side.
 
 **Preview against:** names the exchange and offers the others; only the
 active one shows its time, the rest have it as a tooltip:
@@ -3643,15 +3785,18 @@ active one shows its time, the rest have it as a tooltip:
   pipeline](#private-pipelines)). The refresh button after it looks
   again.
 
-It starts on the linked exchange, else the connected one, else the last
-match; with none of them the column says how to get one (a new pipeline
-asks you to link an exchange, and previews against the exchange it was
-made from, if any). The choice is kept in the address (`preview=opened`,
-`preview=source` or `preview=last`, the linked exchange as
-`exchange=<id>`), so a reload keeps it; closing the editor drops it. The
-last match is looked up once and kept while you edit; **Refresh** with
-**Last match** selected, or the refresh button after **Last match** or
-in the heading, looks it up again.
+Which of them the preview runs against:
+
+- **Where it starts.** On the linked exchange, else the connected one,
+  else the last match. With none of them the column says how to get one
+  (a new pipeline asks you to link an exchange, and previews against the
+  exchange it was made from, if any).
+- **The choice is kept in the address** (`preview=opened`,
+  `preview=source` or `preview=last`, the linked exchange as
+  `exchange=<id>`), so a reload keeps it; closing the editor drops it.
+- **The last match** is looked up once and kept while you edit;
+  **Refresh** with **Last match** selected, or the refresh button after
+  **Last match** or in the heading, looks it up again.
 
 The preview starts from the request as the client sent it. The monitor
 records a request's method and headers as forwarded, and its URL and
@@ -3663,23 +3808,27 @@ applied to the exchange, such as on its last match, shows its effect
 once, not twice. An exchange recorded before this was kept starts from
 the request as forwarded.
 
-**Drafts of other pipelines.** A [Call](plugin-call.md) runs the called
-pipeline as saved, except while that pipeline is open with unsaved
-changes in the same browser tab's
-[Workbench](getting-started.md#the-workbench): the preview then runs its
-draft and says **Calls the unsaved draft of «tax»**, and a change there
-reruns this preview about a second after you stop typing. Calls nest:
-when checkout calls cart and cart calls tax, with both open, checkout's
-preview runs both drafts; with only tax open, the saved cart calls tax's
-draft. Once the called pipeline's tab closes or is replaced in its pane,
-the saved version runs again. A wrapper open with unsaved changes runs
-as its draft [on the way out](#on-the-way-out) and in its On error
-(**Runs the unsaved draft of «request context» around this one**); which
-pipelines wrap this one still follows the recorded exchange, so a
-draft's host or conditions do not add or remove it. A wrapper's own
-preview does not run the pipelines inside it, so their drafts do not
-change it. Drafts are used for the preview only; traffic, the Pipelines
-page and other browsers run what is saved.
+**Drafts of other pipelines.** Drafts are used for the preview only;
+traffic, the Pipelines page and other browsers run what is saved.
+
+- **A called pipeline.** A [Call](plugin-call.md) runs the called
+  pipeline as saved, except while that pipeline is open with unsaved
+  changes in the same browser tab's
+  [Workbench](workbench.md): the preview then runs
+  its draft and says **Calls the unsaved draft of «tax»**, and a change
+  there reruns this preview about a second after you stop typing. Once
+  the called pipeline's tab closes or is replaced in its pane, the saved
+  version runs again.
+- **Calls nest.** When checkout calls cart and cart calls tax, with both
+  open, checkout's preview runs both drafts; with only tax open, the
+  saved cart calls tax's draft.
+- **A wrapper** open with unsaved changes runs as its draft
+  [on the way out](#on-the-way-out) and in its On error (**Runs the
+  unsaved draft of «request context» around this one**). Which pipelines
+  wrap this one still follows the recorded exchange, so a draft's host
+  or conditions do not add or remove it.
+- **A wrapper's own preview** does not run the pipelines inside it, so
+  their drafts do not change it.
 
 **Large bodies.** Against a body over 256 KB the preview runs in the
 background: **Updating…** shows beside **Refresh**, the last result is
@@ -3687,22 +3836,28 @@ dimmed, and only your latest change is previewed; **Add step…** shows
 **Adding step…**. For a JSON body that large, **Response body**'s diff
 compares the first 4999 pretty-printed lines and says so.
 
-When the response is over 64 KB, a checkbox at the top of **Response
-body**, **The response is over 64 KB: preview it on a sample**, on
-until you turn it off, previews a JSON response with every array cut to
-its first 10 items at every depth, then, if still over 512 KB, cut to
-its first 512 KB as valid JSON. **Items kept of each array** and **then
-cut to at most (KB)** can be changed for the editor session. A response
-that is not JSON is never sampled, nor is a recording that kept only
-part of the body (no body step runs on that until **Call upstream now**
-gets it whole). A sampled body says so in an amber box with what was
-kept, its section's summary reads **on a sample**, and the bodies shown
-are marked **(sample)**: counts, totals and anything past the cut differ
-from live traffic, which always runs on the whole body. **Run on the
-full body** previews once on all of it; your next change samples again.
-**Generate from step input** and the JSON field suggestions use the
-sample. Only the response is sampled, and a body over the tenant's cap
-or the **Body limit** is judged on its whole size, as on traffic.
+**Sampling a large response.** When the response is over 64 KB, a
+checkbox at the top of **Response body**, **The response is over 64 KB:
+preview it on a sample**, is on until you turn it off:
+
+- **What a sample is.** A JSON response with every array cut to its
+  first 10 items at every depth, then, if still over 512 KB, cut to its
+  first 512 KB as valid JSON. **Items kept of each array** and **then
+  cut to at most (KB)** can be changed for the editor session.
+- **What is never sampled.** A response that is not JSON, and a
+  recording that kept only part of the body (no body step runs on that
+  until **Call upstream now** gets it whole). Only the response is
+  sampled.
+- **How it shows.** A sampled body says so in an amber box with what was
+  kept, its section's summary reads **on a sample**, and the bodies
+  shown are marked **(sample)**: counts, totals and anything past the
+  cut differ from live traffic, which always runs on the whole body.
+- **Run on the full body** previews once on all of it; your next change
+  samples again.
+- **Generate from step input** and the JSON field suggestions use the
+  sample.
+- A body over the tenant's cap or the **Body limit** is judged on its
+  whole size, as on traffic.
 
 **What it shows.** **Match**, **Request**, **Directives**, **Request
 steps**, **Response** and each body open and close from their title,
@@ -3734,22 +3889,25 @@ the steps left them.
   review](staleness.md#body-drift) shows it (JSON pretty-printed,
   removed lines red, added blue, three lines of context; a size and hash
   for a binary body), or **Unchanged**. **Show full bodies** opens both,
-  and **Show raw diff** compares JSON or XML as sent. These follow the
-  tenant's [**Allow body transformations**](#body-transformations), its
-  cap and the editor's **Body limit**, as traffic does: a body traffic
-  would not hold ([when the body cannot be
-  held](#when-the-body-cannot-be-held)) reads **Not held** with the
-  reason, and with **Refuse** the body step fails with `body_too_large`
-  or `body_unavailable` and the preview shows the 413 or 502 the client
-  would get (or the On error answer that catches it); with **Bypass** the
-  body steps are skipped. A body the recording does not have whole
-  (compressed, not stored, cut) says so and fails nothing. With a limit
-  of 0 the preview runs body steps on bodies up to 16 MiB and shows a
-  larger one as not previewed, never as refused. An answer's body shows
-  in **Response body**, marked **answer**, whole and open, with the
-  outcomes of the body steps that ran before a response-side answer
-  under it. A body no step works on is marked **no body step**, and
-  **Show body** opens it.
+  and **Show raw diff** compares JSON or XML as sent.
+  - **Limits.** These follow the tenant's
+    [**Allow body transformations**](#body-transformations), its cap and
+    the editor's **Body limit**, as traffic does: a body traffic would
+    not hold
+    ([when the body cannot be held](#when-the-body-cannot-be-held))
+    reads **Not held** with the reason. With **Refuse** the body step
+    fails with `body_too_large` or `body_unavailable` and the preview
+    shows the 413 or 502 the client would get (or the On error answer
+    that catches it); with **Bypass** the body steps are skipped.
+  - **A body the recording does not have whole** (compressed, not
+    stored, cut) says so and fails nothing.
+  - **With a limit of 0** the preview runs body steps on bodies up to
+    16 MiB and shows a larger one as not previewed, never as refused.
+  - **An answer's body** shows in **Response body**, marked **answer**,
+    whole and open, with the outcomes of the body steps that ran before
+    a response-side answer under it.
+  - **A body no step works on** is marked **no body step**, and **Show
+    body** opens it.
 
 Under a body the recording kept only in part, a note says how to get
 all of it: **Call upstream now** for the preview at once; for the next
@@ -3759,19 +3917,22 @@ domains or, where [the Configuration plugin](#the-configuration-plugin)
 is available, a Configuration step in Before with **Large bodies** set to
 **Record in full to a file**, then send the request again.
 
-Values are redacted and masked by the tenant's settings in the query,
-headers, bodies and step summaries; a header or query parameter a step
-writes under a masked name is masked too, and a masked value a step
-replaced still shows as changed. The preview is masked for everyone,
-members who may see unmasked values (tenant admins and members granted
-it) included, and so are the Inputs, the hints in the step fields, the
-URLs of the executions and a test as the flow shows it: such a member
-reveals a value with the eye where the exchange is shown (**View
-Exchange**). Redacted values stay redacted for everyone. Members who may only read a pipeline
-can preview it and switch exchanges. When retention removed the
-exchange and the pipeline has no copy of it (the last match, or a
-connection changed and not yet saved), the panel says it is no longer
-stored.
+**Masking.** Values are redacted and masked by the tenant's settings in
+the query, headers, bodies and step summaries:
+
+- A header or query parameter a step writes under a masked name is
+  masked too, and a masked value a step replaced still shows as changed.
+- The preview is masked for everyone, members who may see unmasked
+  values (tenant admins and members granted it) included, and so are the
+  Inputs, the hints in the step fields, the URLs of the executions and a
+  test as the flow shows it. Such a member reveals a value with the eye
+  where the exchange is shown (**View Exchange**).
+- Redacted values stay redacted for everyone.
+
+Members who may only read a pipeline can preview it and switch
+exchanges. When retention removed the exchange and the pipeline has no
+copy of it (the last match, or a connection changed and not yet saved),
+the panel says it is no longer stored.
 
 The MCP tool `preview_pipeline` and `POST
 /tenants/:tenant_id/pipelines/preview` run the same preview against any
@@ -3863,13 +4024,16 @@ empty its picker offers, under **Where the response comes from**:
 
 then the other plugins and containers, for a pipeline that makes the
 response itself ([an implementation of its
-own](#an-implementation-of-its-own)). Once the section holds own steps
-it no longer offers Continue or Upstream; once it holds one of those, it
-has no picker. To swap, delete the card and add again. An empty
-Implementation warns that nothing makes the response yet, and so do own
-steps of which none can make one, since the proxy then fails the request
-with `no_response`. To catch the failures of Continue or Upstream, add a
-**Try** to the empty Implementation first: its empty steps offer them.
+own](#an-implementation-of-its-own)).
+
+- Once the section holds own steps it no longer offers Continue or
+  Upstream; once it holds one of those, it has no picker. To swap,
+  delete the card and add again.
+- An empty Implementation warns that nothing makes the response yet, and
+  so do own steps of which none can make one, since the proxy then fails
+  the request with `no_response`.
+- To catch the failures of Continue or Upstream, add a **Try** to the
+  empty Implementation first: its empty steps offer them.
 
 A **Continue** card shows **Inner pipelines, then the upstream** with
 "After runs on what comes back". The editor cannot run that chain: the
@@ -3912,25 +4076,33 @@ request and response. One sentence says what the response side runs on:
 
 **Call upstream now** sends the request as the request side leaves it
 to the upstream once; every later preview's response side runs on that
-answer. The body is kept whole up to 16 MiB; over 64 KB it lives in a
-file in the body storage directory (beside the tenant's mock bodies),
-removed when you call again with a smaller answer, use the recording
-again or delete the pipeline. A larger body is kept cut at 64 KB and
-reported as not previewed. A `gzip`, `deflate` (zlib-wrapped or raw),
-`br` or `zstd` answer is decoded for the steps and **Show body**, as
-traffic decodes it, with the upstream's `Content-Encoding` still shown;
-another coding, several, or one that does not decode is reported as not
-previewed. It works on an unsaved pipeline too (one you are creating from
-an exchange): **Save** keeps the answer, closing without creating it
-drops it. The call goes straight to the upstream, as **Direct to
-upstream** in [Replay](replay.md) does: the internal-address checks and
-the tenant's TLS verification apply, but no pipeline runs on it and it
-is not recorded, so **The call as saved** is its only copy (the first
-64 KB, or just the size for a body kept in a file). It waits as long as
-a [Configuration](#the-configuration-plugin) step's timeout allows, else
-10 seconds. A `POST`, `PUT`, `PATCH` or `DELETE` asks first, since it
-repeats a write. **Call again** sends it anew; **Use the recording
-again** goes back to the recording.
+answer. **Call again** sends it anew; **Use the recording again** goes
+back to the recording.
+
+- **How the call is made.** It goes straight to the upstream, as
+  **Direct to upstream** in [Replay](replay.md) does: the
+  internal-address checks and the tenant's TLS verification apply, but
+  no pipeline runs on it and it is not recorded, so **The call as
+  saved** is its only copy (the first 64 KB, or just the size for a body
+  kept in a file).
+- **How long it waits.** As long as a
+  [Configuration](#the-configuration-plugin) step's timeout allows, else
+  10 seconds.
+- **Writes ask first.** A `POST`, `PUT`, `PATCH` or `DELETE` asks first,
+  since it repeats a write.
+- **The body kept.** The body is kept whole up to 16 MiB; over 64 KB it
+  lives in a file in the body storage directory (beside the tenant's
+  mock bodies), removed when you call again with a smaller answer, use
+  the recording again or delete the pipeline. A larger body is kept cut
+  at 64 KB and reported as not previewed.
+- **Compressed answers.** A `gzip`, `deflate` (zlib-wrapped or raw),
+  `br` or `zstd` answer is decoded for the steps and **Show body**, as
+  traffic decodes it, with the upstream's `Content-Encoding` still
+  shown; another coding, several, or one that does not decode is
+  reported as not previewed.
+- **An unsaved pipeline.** It works on an unsaved pipeline too (one you
+  are creating from an exchange): **Save** keeps the answer, closing
+  without creating it drops it.
 
 Only a forward-proxy exchange can call its upstream from the preview: a
 reverse-proxy exchange's upstream is the one its [site](reverse-proxy.md)
@@ -4053,8 +4225,7 @@ expanded row), on each pipeline of an exchange's executions and on a
 Call step's called pipeline there (previewing that exchange), and from
 **View pipeline** in the Pipeline Executions window. An exchange's
 **Pipelines** badge, and **Show** beside its pipelines' time, open the
-innermost pipeline that still exists; **Flow** in the editor's heading
-opens it too. It shows the saved pipeline, or your draft while you have
+innermost pipeline that still exists. It shows the saved pipeline, or your draft while you have
 one open. Every member can open it; a member who may write pipelines can
 change it there. It is also a page of its own at `/pipelines/<id>/flow`.
 
@@ -4233,15 +4404,20 @@ on an exchange: a dry run as the editor's preview does, of your draft
 when you have one open in the editor (rerun as it changes), else the
 saved pipeline. Steps that reach outside use what they recorded, the
 upstream's response is the recorded one, and wrappers show what they
-recorded. **Preview against**, under the toolbar, offers **Connected
-exchange** (or *none*), **Linked exchange** (the one the editor previewed
-when you pressed **Flow**, or whose executions you came from) and
-**Last match** in the day; it starts on the linked exchange, else the
-connected one, else the last match. The refresh
-button after **Last match** looks for a newer match, and a preview on
-**Last match** moves to it. The Pipeline card's settings show the last
-match, or **No match in the last day**, with a button that looks again. With no exchange, the **Request** end
-says how to get one.
+recorded.
+
+**Preview against**, under the toolbar, picks the exchange:
+
+- It offers **Connected exchange** (or *none*), **Linked exchange** (the
+  one you opened the flow from: an exchange or one of its executions)
+  and **Last match** in the day.
+- It starts on the linked exchange, else the connected one, else the
+  last match.
+- The refresh button after **Last match** looks for a newer match, and a
+  preview on **Last match** moves to it.
+- The Pipeline card's settings show the last match, or **No match in the
+  last day**, with a button that looks again.
+- With no exchange, the **Request** end says how to get one.
 
 The diagram marks each step with what it did (**applied**,
 **responded**, **failed**, …; a choice **branch 1**, **otherwise** or
@@ -4255,16 +4431,21 @@ call**).
 
 A step's details show its form (locked outside edit mode), its outcome
 per phase with time and reductions, the calls it used, its outputs,
-masked as everywhere, and **Open exchange**. **What it changed** shows
-the head's method, URL, status and headers before and after, a body's
-line diff (full bodies behind **Show**), or the answer it gave; a step
-that changed nothing says so. The Upstream or Continue step shows the
-upstream call instead: what was sent (method, URL, headers, body) and
-the body that came back before After. A step of another pipeline (a
-wrapper's, a called one's) shows what the exchange recorded. **On this
-exchange**, under a step's form, sums up the run: the exchange, outcome
-per phase with time and reductions, its error, what it changed. The
-preview reruns a moment after every draft change, here or in the
+masked as everywhere, and **Open exchange**.
+
+- **What it changed** shows the head's method, URL, status and headers
+  before and after, a body's line diff (full bodies behind **Show**), or
+  the answer it gave; a step that changed nothing says so.
+- **The Upstream or Continue step** shows the upstream call instead:
+  what was sent (method, URL, headers, body) and the body that came back
+  before After.
+- **A step of another pipeline** (a wrapper's, a called one's) shows
+  what the exchange recorded.
+- **On this exchange**, under a step's form, sums up the run: the
+  exchange, outcome per phase with time and reductions, its error, what
+  it changed.
+
+The preview reruns a moment after every draft change, here or in the
 editor; while a newer run is coming the last result stays, dimmed, with
 **Updating…**.
 
@@ -4275,21 +4456,25 @@ many more), headers set or removed, the answer, or its error. Drag the
 card's corner to set its largest size, which the browser remembers; it
 scrolls inside without moving the diagram.
 
-Steps that ran show their time in microseconds, all phases summed. Steps
-that call out also show, in purple, the outside time the exchange
-recorded (the Upstream step the response time, a Request step its calls,
-every attempt and redirect). **Request**, the first box, shows the
-client's method, with who sent it (the proxy user, else the client's
-address) and how long ago; **Response**, the last, shows the status the
-client gets (the dry run's, else the recorded one) with the exchange's
-response time and this pipeline's dry-run time. Their details, the
-Upstream step's and a Request step's end with **Timing**: the dry-run
-time and every time the exchange recorded, from the request body's
-arrival and the pipelines' matching, request and response phases to the
-**time to first byte** (when the proxy had the response head) and the
-response time. The **Match** box says **matched** or **not matched** and
-how long matching took, and lists under **On this exchange** which host
-pattern and conditions held.
+The boxes carry times:
+
+- **Steps that ran** show their time in microseconds, all phases summed.
+  Steps that call out also show, in purple, the outside time the
+  exchange recorded (the Upstream step the response time, a Request step
+  its calls, every attempt and redirect).
+- **Request**, the first box, shows the client's method, with who sent
+  it (the proxy user, else the client's address) and how long ago.
+- **Response**, the last, shows the status the client gets (the dry
+  run's, else the recorded one) with the exchange's response time and
+  this pipeline's dry-run time.
+- **Timing** ends their details, the Upstream step's and a Request
+  step's: the dry-run time and every time the exchange recorded, from
+  the request body's arrival and the pipelines' matching, request and
+  response phases to the **time to first byte** (when the proxy had the
+  response head) and the response time.
+- **Match** says **matched** or **not matched** and how long matching
+  took, and lists under **On this exchange** which host pattern and
+  conditions held.
 
 A step that reaches outside (a Request or Call step) shows the editor's
 call strip in its details: whether a kept output is used, **Run** (**Run
@@ -4306,36 +4491,47 @@ reaches it, its default script is replaced by what **Generate from**
 would build. **Generate from** works as in the editor.
 
 **Request** and **Response**, the ends of the flow, show what the
-exchange received and sent, as the monitor does. **Request** first
-lists what goes **into the pipeline**, as the editor's [inputs
-box](#inputs-from-other-pipelines): the **parameters** (with their
-source, and **Run as a call**), the **context** the wrappers would write
-and the **variables** it begins with. Change them as in the editor
-(**Add** or remove context rows; **Reset to the recorded values**); the
-changes are for the preview only and go when you switch exchange
-(connecting the current one keeps them). **Inputs**, in the bar, opens
-the **Request** end anywhere in the flow, with the request itself
-editable: method, URL, headers, body (**Find in body** on its label's
-line marks every match). A value left as shown keeps the
-recorded one. The URL and the body show what the tenant masks as the
-mask, for everyone. A header the tenant masks shows as the mask and runs as
-recorded: a member who may see it unmasked reveals it with the eye (and
-hides it again), anyone else types a value over it with the pencil; a body too large or not text runs as recorded and says so. Nothing
-is sent and the response stays the recorded one. While anything differs,
-**Inputs** and the **Request** end say *edited*, and **Back to
-recorded** undoes it all. The **Response** end shows the status the
-client gets: after the pipelines around this one ran their way out, so a
-wrapper that fails there (an inner parameter this pipeline left
-unfilled) shows its error status and **failed on the way out**, with the
-reason on hover. What the last action said (**Saved.**, **Connected.**)
-stands on the **Editing** line as an **Info**, a save the checks warned
-about as a **Warning**; an error keeps a row of its own. **Response**
-first lists what the dry run
-wrote **out of the pipeline** (its variables); its **What the pipeline
-changed** has the editor's sampling of a large body and **Run on the
-full body**. Both follow the draft as you edit. Below them, folded,
-**Recorded response** is what came back when the exchange went through;
-no edit changes it, so open it to compare.
+exchange received and sent, as the monitor does.
+
+The **Request** end:
+
+- **What goes into the pipeline.** **Request** first lists what goes
+  **into the pipeline**, as the editor's
+  [inputs box](#inputs-from-other-pipelines): the **parameters** (with
+  their source, and **Run as a call**), the **context** the wrappers
+  would write and the **variables** it begins with. Change them as in
+  the editor (**Add** or remove context rows; **Reset to the recorded
+  values**); the changes are for the preview only and go when you switch
+  exchange (connecting the current one keeps them).
+- **Editing the request.** **Inputs**, in the bar, opens the **Request**
+  end anywhere in the flow, with the request itself editable: method,
+  URL, headers, body (**Find in body** on its label's line marks every
+  match). A value left as shown keeps the recorded one. Nothing is sent
+  and the response stays the recorded one.
+- **Masked values.** The URL and the body show what the tenant masks as
+  the mask, for everyone. A header the tenant masks shows as the mask
+  and runs as recorded: a member who may see it unmasked reveals it with
+  the eye (and hides it again), anyone else types a value over it with
+  the pencil. A body too large or not text runs as recorded and says so.
+- **Undoing.** While anything differs, **Inputs** and the **Request**
+  end say *edited*, and **Back to recorded** undoes it all.
+
+The **Response** end:
+
+- **The status the client gets**: after the pipelines around this one
+  ran their way out, so a wrapper that fails there (an inner parameter
+  this pipeline left unfilled) shows its error status and **failed on
+  the way out**, with the reason on hover.
+- **What comes out of the pipeline.** **Response** first lists what the
+  dry run wrote **out of the pipeline** (its variables); its **What the
+  pipeline changed** has the editor's sampling of a large body and **Run
+  on the full body**. Both follow the draft as you edit.
+- **Recorded response**, below them, folded, is what came back when the
+  exchange went through; no edit changes it, so open it to compare.
+
+What the last action said (**Saved.**, **Connected.**) stands on the
+**Editing** line as an **Info**, a save the checks warned about as a
+**Warning**; an error keeps a row of its own.
 
 A Call step that passed inputs lists them on its box: **Inputs**, then
 `name = value` (six, then a count; long values cut; hover for all),
@@ -4352,51 +4548,63 @@ of this.
 
 **Executions** lists the pipeline's executions in a time range, newest
 first, 20 to a page: time, method and path, status, duration and
-revision. The range is the monitor's control (**Today** by default,
-**‹ ›**, **Custom**), kept with the page in the address. **Refresh**
-reads the list again in the same window. One execution is always
-picked: the exchange you came from, else the newest. An exchange you
-came from outside the range is pinned on top, marked **Opened**, as is a
-connected exchange that is older or no longer stored, marked
-**Connected**. A link to another pipeline's flow from here (a caller, a
-called pipeline, a wrapper) opens that pipeline's **Executions** on the
-same exchange; from the other tabs it opens its **Configuration**. Picking one shows it on the diagram,
-and the preview stays on its exchange in **Configuration**, where
-**Preview against** names it **Selected execution**. Nothing is stored
-by picking. With a step selected, the right panel has two tabs,
-**Execution** and the step's details.
+revision.
+
+- **The range** is the monitor's control (**Today** by default, **‹ ›**,
+  **Custom**), kept with the page in the address. **Refresh** reads the
+  list again in the same window.
+- **One execution is always picked**: the exchange you came from, else
+  the newest.
+- **Pinned rows.** An exchange you came from outside the range is pinned
+  on top, marked **Opened**, as is a connected exchange that is older or
+  no longer stored, marked **Connected**.
+- **Picking one** shows it on the diagram, and the preview stays on its
+  exchange in **Configuration**, where **Preview against** names it
+  **Selected execution**. Nothing is stored by picking.
+- **With a step selected**, the right panel has two tabs, **Execution**
+  and the step's details.
+- **A link to another pipeline's flow** from here (a caller, a called
+  pipeline, a wrapper) opens that pipeline's **Executions** on the same
+  exchange; from the other tabs it opens its **Configuration**.
 
 The bar over the diagram has a toggle, **As recorded** or **Preview**,
 and a line saying what is drawn:
 
-- **As recorded** (the default): the pipeline at the revision that execution ran
-  on, read-only, with what was recorded and nothing run again. Each
-  step's outcome and time, a response cache's hit or miss and whether
-  its Close stored the response, the wrappers and the called pipelines are
-  the recording's; **Match** says the request matched (an execution
-  keeps no condition's result) and how long the proxy took to find this
-  pipeline, the pipelines it tried before it included; **Response** shows the status the client
-  got; a step's box lists the values it wrote, and its details show its
-  recorded entry. The line reads **As recorded · rev 4 · ‹time›**.
-  **Inputs** and the response cache switches are hidden: nothing drawn
-  runs again. Hovering a field that holds a template in a selected step's
-  details shows what it gives on a dry run of the recorded request, which
-  the tooltip says: a template that reads what an earlier step gave can
-  differ from what the exchange got when it went through.
-  An execution recorded before revisions were kept, or at a revision no
-  version holds any more, is laid over the pipeline as it is now, with a
-  note naming the recorded steps it has no place for. When a step in
-  **Before** answered (a response cache hit, a Throttle or Circuit breaker
-  skipping to After), or the cache around **Upstream** hit, **Upstream**
-  is **skipped**, with the reason: *the cache answered* for a hit,
-  *Before answered* for a Throttle or Circuit breaker. Its outputs are the
-  answer, which **After** reads as it would the upstream's. An
-  **Upstream** that ran shows, in its details, the body it sent, before
-  any step changed it, and a **Response cache** that hit shows the answer
-  it gave: its status, headers and body, before any step after it changed
-  them (**Response** has what the client got too). An older hit
-  recorded over HTTP/1.1 may show there the body After made of it, which
-  was recorded in its place.
+- **As recorded** (the default): the pipeline at the revision that
+  execution ran on, read-only, with what was recorded and nothing run
+  again. The line reads **As recorded · rev 4 · ‹time›**.
+  - **What is the recording's.** Each step's outcome and time, a
+    response cache's hit or miss and whether its Close stored the
+    response, the wrappers and the called pipelines. A step's box lists
+    the values it wrote, and its details show its recorded entry.
+  - **Match** says the request matched (an execution keeps no
+    condition's result) and how long the proxy took to find this
+    pipeline, the pipelines it tried before it included.
+  - **Response** shows the status the client got.
+  - **Inputs** and the response cache switches are hidden: nothing drawn
+    runs again.
+  - **Templates.** Hovering a field that holds a template in a selected
+    step's details shows what it gives on a dry run of the recorded
+    request, which the tooltip says: a template that reads what an
+    earlier step gave can differ from what the exchange got when it went
+    through.
+  - **An execution without its revision**, recorded before revisions
+    were kept, or at a revision no version holds any more, is laid over
+    the pipeline as it is now, with a note naming the recorded steps it
+    has no place for.
+  - **A skipped Upstream.** When a step in **Before** answered (a
+    response cache hit, a Throttle or Circuit breaker skipping to
+    After), or the cache around **Upstream** hit, **Upstream** is
+    **skipped**, with the reason: *the cache answered* for a hit,
+    *Before answered* for a Throttle or Circuit breaker. Its outputs are
+    the answer, which **After** reads as it would the upstream's.
+  - **An Upstream that ran** shows, in its details, the body it sent,
+    before any step changed it.
+  - **A Response cache that hit** shows the answer it gave: its status,
+    headers and body, before any step after it changed them
+    (**Response** has what the client got too). An older hit recorded
+    over HTTP/1.1 may show there the body After made of it, which was
+    recorded in its place.
 - **Preview** runs the exchange through a revision you pick in
   **Preview against**: your draft (when you have one open), the current
   revision, or an earlier one (newest first; the one the execution ran
@@ -4481,32 +4689,44 @@ whose licensing leaves out version history.
 **Tests** lists the pipeline's [tests](#pipeline-tests) left of the
 diagram, 20 to a page, oldest first, and runs them as the editor's
 **Run all** does: on the draft the flow draws, else the saved pipeline,
-sending and storing nothing. They run when you open the tab and after
-every draft change, yours or an assistant's; while the draft has unsaved
-changes they run on the other tabs too. **Run again** runs them anyway.
-Each test shows that run's result in words and colour (**Passed**,
-**Failed**, **Error**, …) and its latest stored run (**Saved:**). The
-**Tests** tab carries a failure count that follows the draft as you edit
-in **Configuration**; without unsaved changes, and until the first run
-ends, it comes from the stored runs. When the pipeline has a draft the flow does not draw
-(someone else's, or one you left), a note says the flow and its tests
-show the saved pipeline until you open **Configuration**.
+sending and storing nothing.
+
+- **When they run.** When you open the tab and after every draft change,
+  yours or an assistant's; while the draft has unsaved changes they run
+  on the other tabs too. **Run again** runs them anyway.
+- **What a test shows.** That run's result in words and colour
+  (**Passed**, **Failed**, **Error**, …) and its latest stored run
+  (**Saved:**).
+- **The failure count.** The **Tests** tab carries a failure count that
+  follows the draft as you edit in **Configuration**; without unsaved
+  changes, and until the first run ends, it comes from the stored runs.
+- **A draft the flow does not draw.** When the pipeline has a draft the
+  flow does not draw (someone else's, or one you left), a note says the
+  flow and its tests show the saved pipeline until you open
+  **Configuration**.
 
 While there are tests, one is picked: the last you picked, else the
-first on the page. Its run is drawn on the flow: steps marked or faded,
-**Request** with the test's method, **Response** with how it ended, and
-each step the test mocks or asserts on with a purple band along its top
-and its facts as pills (`Mocked 200` on the **Upstream**, with how many
-of the assertions on the request sent there passed, a Request step's
-mocked statuses, `Spy: 1 passed`, how many other assertions passed), each
-in words; **Response** is outlined in the same purple when the test
-asserts on what the client gets, with how many of those assertions passed
-under it. A switched-off assertion is not counted. Its details on the right show the
-request, the outcome, the failed expectations (shown as the mask for a
-member who sees values masked; for anyone else, each value the tenant's
-lists hide reads as its token, in review too), **History**, **Check staleness**, **Delete** and **Edit**
-(**View** if you may not change tests); a clicked step gets a tab beside
-**Test**. In Parallel and Text the details sit under the list.
+first on the page. Its run is drawn on the flow:
+
+- steps marked or faded;
+- **Request** with the test's method, **Response** with how it ended;
+- each step the test mocks or asserts on with a purple band along its
+  top and its facts as pills (`Mocked 200` on the **Upstream**, with how
+  many of the assertions on the request sent there passed, a Request
+  step's mocked statuses, `Spy: 1 passed`, how many other assertions
+  passed), each in words;
+- **Response** outlined in the same purple when the test asserts on what
+  the client gets, with how many of those assertions passed under it.
+
+A switched-off assertion is not counted.
+
+The picked test's details on the right show the request, the outcome,
+the failed expectations (shown as the mask for a member who sees values
+masked; for anyone else, each value the tenant's lists hide reads as its
+token, in review too), **History**, **Check staleness**, **Delete** and
+**Edit** (**View** if you may not change tests); a clicked step gets a
+tab beside **Test**. In Parallel and Text the details sit under the
+list.
 
 A click on a node shows, read-only, what the test has of it; the step's
 own settings stay on **Configuration**:
@@ -4523,18 +4743,25 @@ own settings stay on **Configuration**:
   staleness**; a failed run lists each expectation and why, with
   **Expected and actual** (JSON or XML formatted, with a copy button).
 
-**Edit** (only for members who may change tests) puts a bar under the
-toolbar with the test's name, **Run** and **Take result as
-expectations**, puts **Save**, **Discard** and **Done** in the footer
-where the pipeline's **Save** and **Discard** go (with a note beside
-**Save** while the test has no expectations to save), and makes the column's
-fields editable. **Add Assertion** opens the row it adds. The pipeline cannot be edited meanwhile: its
-draft stays drawn and the tests run on it, and in Parallel and Text its
-editor is read-only. **Save** keeps the test, updates the list and runs
-the tests again; it is greyed out until something changes, except on a
-new test. With unsaved changes, **Done**, another test, tab or
-layout, and closing the Workbench tab ask first (**Keep editing** or
-**Discard and close**), as the browser does before you leave.
+**Edit** (only for members who may change tests) does three things:
+
+- It puts a bar under the toolbar with the test's name, **Run** and
+  **Take result as expectations**.
+- It puts **Save**, **Discard** and **Done** in the footer where the
+  pipeline's **Save** and **Discard** go (with a note beside **Save**
+  while the test has no expectations to save).
+- It makes the column's fields editable. **Add Assertion** opens the row
+  it adds.
+
+While a test is edited:
+
+- The pipeline cannot be edited: its draft stays drawn and the tests run
+  on it, and in Parallel and Text its editor is read-only.
+- **Save** keeps the test, updates the list and runs the tests again; it
+  is greyed out until something changes, except on a new test.
+- With unsaved changes, **Done**, another test, tab or layout, and
+  closing the Workbench tab ask first (**Keep editing** or **Discard and
+  close**), as the browser does before you leave.
 
 When the test is saved elsewhere while it is open (a verdict in **Review
 failures**, **Accept new result**, another member), the editor reads it
@@ -4552,25 +4779,29 @@ went; open a line to edit it (a failed one starts open). A step's
 
 - **Input** and **Output**: what went into and came out of the step, by
   side and part (method, URL, a header, the body or the JSON body;
-  status, a header, the body or the JSON body). **Body** is checked as a
-  test's body assertion: equals (with **Ignore fields** and **Normalize
-  JSON**), contains, a regular expression, a JSONPath, a JSON Schema,
-  empty or not empty. **JSON body** checks one field at a JSON path, and
-  the other parts are checked with **equals**, **contains**, **exists**
-  or **matches**. Each row shows what the latest run **Recorded**, and a
-  new row starts with it. A failed equality shows its **Diff**, with
-  **Ignore** per differing field of a whole body; **Accept recorded
-  value** (in edit mode) and **Accept new result** (in the review, for
-  every such row) take the recorded value, while contains, patterns and
-  schemas stay as written. The **Response** node offers the same for a
-  status, header or body. A step that did not run fails its Input and
-  Output. What a step sees depends on its phase: a head step (a Rewrite
-  on headers, a condition) the method, URL or status and headers; a body
-  step (a Script, a Transform) the body only, its first 64 KB and only
-  if text; an answering step has the answer as its Output; a Request
-  step's Input and Output are the message it passed through (its call is
-  in its **Mock** and **Step result**); the Upstream has neither (**Assertions
-  on the request sent** and its **Mock** cover it).
+  status, a header, the body or the JSON body).
+  - **How each part is checked.** **Body** is checked as a test's body
+    assertion: equals (with **Ignore fields** and **Normalize JSON**),
+    contains, a regular expression, a JSONPath, a JSON Schema, empty or
+    not empty. **JSON body** checks one field at a JSON path, and the
+    other parts are checked with **equals**, **contains**, **exists** or
+    **matches**.
+  - **The recorded value.** Each row shows what the latest run
+    **Recorded**, and a new row starts with it.
+  - **A failed equality** shows its **Diff**, with **Ignore** per
+    differing field of a whole body; **Accept recorded value** (in edit
+    mode) and **Accept new result** (in the review, for every such row)
+    take the recorded value, while contains, patterns and schemas stay
+    as written. The **Response** node offers the same for a status,
+    header or body.
+  - **A step that did not run** fails its Input and Output.
+  - **What a step sees depends on its phase**: a head step (a Rewrite on
+    headers, a condition) the method, URL or status and headers; a body
+    step (a Script, a Transform) the body only, its first 64 KB and only
+    if text; an answering step has the answer as its Output; a Request
+    step's Input and Output are the message it passed through (its call
+    is in its **Mock** and **Step result**); the Upstream has neither
+    (**Assertions on the request sent** and its **Mock** cover it).
 - **Called**: **exactly** a count, **at least** a count, or **never**.
   A step counts once per run (a retry inside it is one run; a step run
   in both the request and response phase counts the larger); a step not
@@ -4664,8 +4895,8 @@ step too, and on a For each step the inputs its iterations share.
 - **Parallel** shows [the editor](#the-pipeline-editor) instead of the
   diagram, with its Save at the foot; the selected step is brought into
   view, and the last card you click or type into is selected when the
-  diagram comes back. The flow's tabs stand in for the editor's Flow,
-  History and Tests buttons, and the diagram's switches are not offered.
+  diagram comes back. The flow's tabs hold **History** and **Tests**,
+  and the diagram's switches are not offered.
   In **Tests** and **History** the list is the first column (Tests
   replaces the details column, History folds the preview). On
   **Executions** and **History** the editor is read-only. A comparison
@@ -4764,7 +4995,7 @@ that exchange's executions whatever **Started by** says.
 Find the request on the monitor's [HTTP](app:/monitor?monitor_tab=http)
 tab: its **Pipelines** badge says whether pipelines acted on it and
 opens their executions, in the order they ran, as a
-[Workbench](getting-started.md#the-workbench) tab; here, **Exchange ID**
+[Workbench](workbench.md#exchange-tabs) tab; here, **Exchange ID**
 filters to the same rows. No row for a request you expected means the
 host pattern or a condition did not hold, the pipeline is disabled, or,
 on a compiled tenant, the active version predates the pipeline or was

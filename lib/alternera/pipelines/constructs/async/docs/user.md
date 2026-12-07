@@ -54,7 +54,7 @@ can:
   steps:
     - plugin: request
       configuration:
-        url: https://audit.example/orders/${input.order}
+        url: https://audit.example.com/orders/${input.order}
 ```
 
 They run as a started pipeline's would, in the run's own request,
@@ -83,8 +83,8 @@ as anywhere else. **Inputs** are the rows the run reads, and below them:
 - **Run timeout (ms)**: `run_timeout_ms`.
 - **If no run slot is free**: **Fail the step** or **Skip the step**
   (`when_full`).
-- **At most at once**: `max_parallel`, empty for the tenant's limit
-  alone.
+- **At most at once**: `max_parallel`, 1 to 1000, empty for the tenant's
+  limit alone.
 - **Record runs, as exchanges under this one**: `record_runs`.
 
 Only what differs from the default is stored.

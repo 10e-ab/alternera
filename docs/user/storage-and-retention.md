@@ -133,10 +133,26 @@ with its unit: **HTTP Exchanges**, **WebSocket Sessions & Messages**,
 
 A period is counted in the partition unit. The bounds are 0–12 weeks,
 0–365 days or 0–24 months, and the defaults are 4 weeks
-(`RETENTION_DEFAULT_WEEKS`, with a per-table
-`*_RETENTION_DEFAULT_WEEKS` override), 30 days or 1 month; the
-installation can move each (`RETENTION_MAX_DAYS`,
-`RETENTION_DEFAULT_MONTHS` and so on). The pipeline test runs and
+(`RETENTION_DEFAULT_WEEKS`), 30 days or 1 month; the installation can
+move each (`RETENTION_MAX_DAYS`, `RETENTION_DEFAULT_MONTHS` and so on).
+
+Six of the tables have a weekly default of their own, which falls back
+to `RETENTION_DEFAULT_WEEKS` when it is not set:
+
+| Field | Variable |
+|-------|----------|
+| **WebSocket Sessions & Messages** | `WEBSOCKET_RETENTION_DEFAULT_WEEKS` |
+| **Pipeline Executions** | `PIPELINE_EXECUTIONS_RETENTION_DEFAULT_WEEKS` |
+| **Test Executions** | `TEST_EXECUTIONS_RETENTION_DEFAULT_WEEKS` |
+| **Passthrough Stats** | `PASSTHROUGH_STATS_RETENTION_DEFAULT_WEEKS` |
+| **Certificate Errors** | `CERTIFICATE_ERRORS_RETENTION_DEFAULT_WEEKS` |
+| **Performance Metrics** | `PERFORMANCE_METRICS_RETENTION_DEFAULT_WEEKS` |
+
+**HTTP Exchanges**, **Inbound Connections** and **Outbound Connections**
+have no variable of their own: their default is
+`RETENTION_DEFAULT_WEEKS`.
+
+The pipeline test runs and
 results follow **Test Executions**. Changing the
 interval converts the retention numbers approximately (×7 between days
 and weeks, ×30 between days and months); `0` stays `0`, and a value
