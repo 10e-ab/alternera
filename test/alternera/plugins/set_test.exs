@@ -89,15 +89,15 @@ defmodule Alternera.Plugins.SetTest do
     end
 
     test "a row has from or value, and only a from has a default" do
-      assert {:error, ["Set value 1: it takes from or value, not both"]} =
+      assert {:error, ["Set value 1: from and value cannot be set together"]} =
                init("request", [
                  %{"to" => var("a"), "from" => header("A"), "value" => "x"}
                ])
 
-      assert {:error, ["Set value 1: it needs from (a place) or value"]} =
+      assert {:error, ["Set value 1: from or value is required"]} =
                init("request", [%{"to" => var("a")}])
 
-      assert {:error, ["Set value 2: only a from takes a default"]} =
+      assert {:error, ["Set value 2: default needs from"]} =
                init("request", [
                  %{"to" => var("a"), "value" => "x"},
                  %{"to" => var("b"), "value" => "x", "default" => "y"}
@@ -105,18 +105,19 @@ defmodule Alternera.Plugins.SetTest do
     end
 
     test "null is no value" do
-      assert {:error, ["Set value 1: the value is null, which is no value"]} =
+      assert {:error, ["Set value 1: value must not be null"]} =
                init("request", [%{"to" => var("a"), "value" => nil}])
     end
 
     test "a row needs a place, and the direction bounds it" do
-      assert {:error, ["Set value 1: it says nowhere to write (to)"]} =
+      assert {:error, ["Set value 1: to is required"]} =
                init("request", [%{"value" => "x"}])
 
-      assert {:error, ["Set value 1: a response step cannot write the request header X-A" <> _]} =
+      assert {:error,
+              ["Set value 1: to: a response step cannot write the request header X-A" <> _]} =
                init("response", [%{"to" => header("X-A"), "value" => "x"}])
 
-      assert {:error, ["Set value 1: a request step cannot read the response body" <> _]} =
+      assert {:error, ["Set value 1: from: a request step cannot read the response body" <> _]} =
                init("request", [%{"to" => var("a"), "from" => %{"in" => "response_body"}}])
     end
 
@@ -153,23 +154,39 @@ defmodule Alternera.Plugins.SetTest do
     end
 
     test "unknown keys and a shape that is not a list are refused" do
-      assert {:error, ["unknown Set setting(s): nope"]} =
+      assert {:error, ["nope is not a setting"]} =
                Set.init(%{"direction" => "request", "nope" => 1})
 
-      assert {:error, ["the values of a Set step are a list"]} = init("request", %{})
+      assert {:error, ["values must be a list"]} = init("request", %{})
 
-      assert {:error, ["Set value 1: unknown setting(s) nope"]} =
+      assert {:error, ["Set value 1: nope is not a setting"]} =
                init("request", [%{"to" => var("a"), "value" => "x", "nope" => 1}])
     end
 
     test "a limit on the rows and on a value" do
       rows = List.duplicate(%{"to" => var("a"), "value" => "x"}, 65)
-      assert {:error, ["a Set step holds at most 64 values"]} = init("request", rows)
+      assert {:error, ["values must hold at most 64 items"]} = init("request", rows)
 
       big = String.duplicate("x", 65_537)
 
-      assert {:error, ["Set value 1: the value is over 65536 bytes"]} =
+      assert {:error, ["Set value 1: value must be at most 65536 bytes as JSON"]} =
                init("request", [%{"to" => var("a"), "value" => big}])
+    end
+  end
+
+  describe "load/1" do
+    test "a kept row's template is named by its stored index, after a skipped row" do
+      settings = %{
+        "direction" => "request",
+        "values" => [
+          %{"value" => "lost"},
+          %{"to" => var("b"), "value" => "${path}"}
+        ]
+      }
+
+      assert {:ok, %{rows: [row]}, [skipped]} = Set.load(settings)
+      assert skipped =~ "Set value 1"
+      assert row.value == {:template, ["values", 1, "value"]}
     end
   end
 

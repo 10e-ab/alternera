@@ -7,7 +7,8 @@ defmodule Alternera.Proxy.CredentialRedaction do
   profile's token (`authorize`, through
   `Proxy.ForwardCall`'s `redact_credentials`), and a plugin's signed call
   through the same option (an SQS step's, whose `Authorization` header
-  holds its signature). A grant's request body
+  holds its signature and `X-Amz-Security-Token` its session token). A
+  grant's request body
   holds the client secret, the resource-owner password or the refresh token,
   its `Authorization` header a Basic client credential, and its response the
   access, refresh and ID tokens.
@@ -39,7 +40,9 @@ defmodule Alternera.Proxy.CredentialRedaction do
   @credential_fields ~w(access_token refresh_token id_token client_secret password
                         client_assertion assertion token)
 
-  @credential_headers ~w(authorization proxy-authorization)
+  # `x-amz-security-token` is an AWS session token, which a signed SQS call
+  # sends beside its signature.
+  @credential_headers ~w(authorization proxy-authorization x-amz-security-token)
 
   # The JSON types read field by field: `application/json` and Amazon's
   # JSON protocols, which an SQS call speaks. Any other JSON type (a
@@ -48,8 +51,9 @@ defmodule Alternera.Proxy.CredentialRedaction do
   @json_types ~w(application/json application/x-amz-json-1.0 application/x-amz-json-1.1)
 
   @doc """
-  Replaces the value of every `Authorization` / `Proxy-Authorization` header
-  (any case) in a header map with the redaction marker.
+  Replaces the value of every `Authorization`, `Proxy-Authorization` and
+  `X-Amz-Security-Token` header (any case) in a header map with the
+  redaction marker.
   """
   @spec redact_headers(map()) :: map()
   def redact_headers(headers) when is_map(headers) do

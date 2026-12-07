@@ -182,21 +182,25 @@ defmodule Alternera.Plugins.Transform.Body do
     validate_action(Map.get(transformation, "action"), transformation)
   end
 
-  defp validate_action(action, _t) when action in ["replace", "append", "prepend"], do: :ok
+  defp validate_action(action, t) when action in ["replace", "append", "prepend"],
+    do: text_value(action, "value", Map.get(t, "value"))
 
   defp validate_action("regex_replace", t) do
-    case Map.get(t, "pattern") do
-      pattern when pattern in [nil, ""] ->
-        {:error, "regex_replace needs a pattern"}
+    with :ok <- text_value("regex_replace", "pattern", Map.get(t, "pattern")),
+         :ok <- text_value("regex_replace", "replacement", Map.get(t, "replacement")) do
+      case Map.get(t, "pattern") do
+        pattern when pattern in [nil, ""] ->
+          {:error, "regex_replace needs a pattern"}
 
-      pattern ->
-        case SafeRegex.compile(to_string(pattern)) do
-          {:ok, _regex} ->
-            :ok
+        pattern ->
+          case SafeRegex.compile(to_string(pattern)) do
+            {:ok, _regex} ->
+              replacement(Map.get(t, "replacement"))
 
-          {:error, reason} ->
-            {:error, "regex_replace pattern does not compile: #{inspect(reason)}"}
-        end
+            {:error, reason} ->
+              {:error, "regex_replace pattern does not compile: #{inspect(reason)}"}
+          end
+      end
     end
   end
 
@@ -215,9 +219,11 @@ defmodule Alternera.Plugins.Transform.Body do
   end
 
   defp validate_action("json_merge", t) do
-    case decode_ordered(to_string(Map.get(t, "value") || "")) do
-      {:ok, %OrderedObject{}} -> :ok
-      _ -> {:error, "json_merge value must be a JSON object"}
+    with :ok <- text_value("json_merge", "value", Map.get(t, "value")) do
+      case decode_ordered(to_string(Map.get(t, "value") || "")) do
+        {:ok, %OrderedObject{}} -> :ok
+        _ -> {:error, "json_merge value must be a JSON object"}
+      end
     end
   end
 
@@ -225,6 +231,29 @@ defmodule Alternera.Plugins.Transform.Body do
     do:
       {:error,
        "unknown body action #{inspect(action)}; expected one of #{Enum.join(@actions, ", ")}"}
+
+  # A text action's value is text, or a number or boolean taken as its
+  # text; a map or a list has no text, and `to_string/1` would raise on it
+  # as the step runs.
+  defp text_value(_action, _key, value)
+       when is_nil(value) or is_binary(value) or is_number(value) or is_boolean(value),
+       do: :ok
+
+  defp text_value(action, key, value),
+    do: {:error, "#{action} #{key} must be text, not #{shape(value)}"}
+
+  defp shape(value) when is_map(value), do: "an object"
+  defp shape(value) when is_list(value), do: "a list"
+  defp shape(value), do: inspect(value, limit: 3)
+
+  defp replacement(nil), do: :ok
+
+  defp replacement(replacement) do
+    case SafeRegex.check_replacement(to_string(replacement)) do
+      :ok -> :ok
+      {:error, message} -> {:error, "regex_replace " <> message}
+    end
+  end
 
   ## Text
 
@@ -245,6 +274,10 @@ defmodule Alternera.Plugins.Transform.Body do
 
       {:error, reason} when reason in [:match_limit, :match_limit_recursion] ->
         {:skip, "pattern exceeded the backtracking limit"}
+
+      # A template's resolved value the replacement syntax cannot take.
+      {:error, {:replacement, message}} ->
+        {:skip, message}
 
       {:error, _reason} ->
         {:skip, "pattern does not compile"}

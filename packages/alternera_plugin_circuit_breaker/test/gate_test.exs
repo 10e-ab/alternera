@@ -40,7 +40,7 @@ defmodule Alternera.Plugins.CircuitBreaker.GateTest do
           Server.report(pass, outcome)
           :sent
 
-        {:error, _retry_in} ->
+        {:error, _state, _retry_in} ->
           :refused
       end
     end
@@ -59,8 +59,13 @@ defmodule Alternera.Plugins.CircuitBreaker.GateTest do
 
       Process.sleep(220)
       assert {:ok, trial} = Server.permit(guard)
-      # One trial at a time.
-      assert {:error, 0} = Server.permit(guard)
+      # One trial at a time; the refusal still says when to try again.
+      assert {:error, :half_open, retry_in} = Server.permit(guard)
+      assert is_integer(retry_in) and retry_in > 0
+
+      assert {:error, "circuit_open", message, ^retry_in} = Gate.enter([guard], 1_000, [])
+      assert message =~ "half open and its trial calls are out"
+      refute message =~ "0 ms more"
       Server.report(trial, {:response, 200, []})
       assert state(guard).state == :closed
       assert attempt(guard, {:response, 200, []}) == :sent
@@ -143,7 +148,9 @@ defmodule Alternera.Plugins.CircuitBreaker.GateTest do
       assert Gate.default("max_wait_ms") == nil
       assert Gate.limit("open_ms") == 100..3_600_000
       assert Gate.limit("calls") == nil
-      assert Gate.setting_errors(%{"on" => ["nope"]}) == ["on lists outcomes of #{Enum.join(Gate.failure_kinds(), ", ")}"]
+      assert Gate.setting_errors(%{"on" => ["nope"]}) == [
+               "on must hold outcomes of #{Enum.join(Gate.failure_kinds(), ", ")}, not \"nope\""
+             ]
 
       assert Gate.settings(%{}) ==
                %{failures: 5, open_ms: 30_000, trial_calls: 1, on: Gate.default_failures()}

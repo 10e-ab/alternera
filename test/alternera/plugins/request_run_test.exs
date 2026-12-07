@@ -641,12 +641,12 @@ defmodule Alternera.Plugins.RequestRunTest do
       # side effect alone.
       assert {:ok, %{targets: []}} = init.([], "request")
 
-      assert {:error, ["Request: targets: the response body goes to one place"]} =
+      assert {:error, ["targets: the response body goes to one place"]} =
                init.([to_var("body", "a"), to_var("body", "b")], "request")
 
       assert {:error,
               [
-                "Request: targets: a step that writes the response body runs in the body phase" <>
+                "targets: a step that writes the response body runs in the body phase" <>
                   _
               ]} =
                init.(

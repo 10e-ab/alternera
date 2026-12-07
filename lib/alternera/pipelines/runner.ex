@@ -2091,7 +2091,8 @@ defmodule Alternera.Pipelines.Runner do
           {binary(), [stream_filter()]} | {:error, stream_failure()}
   def stream_start(filters) do
     chain(filters, <<>>, [], fn filter, input ->
-      with {mid, filter} <- feed(filter, input) do
+      # `feed/2`'s `{:error, failure}` is a pair too: matched on the binary.
+      with {mid, filter} when is_binary(mid) <- feed(filter, input) do
         out = IO.iodata_to_binary([filter.first, mid])
 
         filter = %{
@@ -2152,7 +2153,7 @@ defmodule Alternera.Pipelines.Runner do
   defp finish_chain([], out, summaries), do: {out, Map.new(summaries)}
 
   defp finish_chain([filter | rest] = left, input, summaries) do
-    with {mid, filter} <- feed(filter, input),
+    with {mid, filter} when is_binary(mid) <- feed(filter, input),
          {:ok, last, summary, finish} <- finish_filter(filter) do
       last = filter |> client_piece(last) |> IO.iodata_to_binary()
 
@@ -2284,11 +2285,13 @@ defmodule Alternera.Pipelines.Runner do
   defp feed(filter, input) do
     {us, {reductions, result}} =
       :timer.tc(fn ->
-        Reductions.measure(fn -> CallAdapter.stream_chunk(input, filter.state) end)
+        Reductions.measure(fn ->
+          guarded(fn -> CallAdapter.stream_chunk(input, filter.state) end)
+        end)
       end)
 
     case result do
-      {:ok, out, state} ->
+      {:ok, out, state} when is_binary(out) or is_list(out) ->
         out = IO.iodata_to_binary(out)
 
         {out,
@@ -2301,28 +2304,86 @@ defmodule Alternera.Pipelines.Runner do
              reductions: filter.reductions + reductions
          }}
 
-      {:error, type, message} ->
-        {:error, stream_failure(filter, type, message)}
+      other ->
+        {:error, off_contract(filter, "chunk/2", other)}
     end
   end
 
   defp finish_filter(filter) do
     {us, {reductions, result}} =
-      :timer.tc(fn -> Reductions.measure(fn -> CallAdapter.stream_finish(filter.state) end) end)
+      :timer.tc(fn ->
+        Reductions.measure(fn -> guarded(fn -> CallAdapter.stream_finish(filter.state) end) end)
+      end)
 
     case result do
-      {:ok, last, summary} ->
+      {:ok, last, summary} when (is_binary(last) or is_list(last)) and is_map(summary) ->
         {:ok, last, summary, %{us: us, reductions: reductions}}
 
       # The filter took no part: the body went on as it came, and the step
       # is recorded as skipped (`stream_outcomes/2`), as it would be held.
-      {:skip, last, reason} ->
+      {:skip, last, reason} when is_binary(last) or is_list(last) ->
         {:ok, last, %{@stream_skip => reason}, %{us: us, reductions: reductions}}
 
-      {:error, type, message} ->
-        {:error, stream_failure(filter, type, message)}
+      other ->
+        {:error, off_contract(filter, "finish/1", other)}
     end
   end
+
+  # A filter's call runs in the connection's process (the codec feeds it
+  # inline), so what it raises, throws or exits with is caught here and
+  # fails its step, as a held step's crash does; it never takes the
+  # connection down.
+  defp guarded(fun) do
+    fun.()
+  catch
+    kind, reason -> {:raised, kind, reason, __STACKTRACE__}
+  end
+
+  # What a filter gave that is not a chunk or a finish: an error of the
+  # contract's shape fails the step with it; a crash fails it `crashed`
+  # (logged with its stack trace); anything else is an `invalid_result`.
+  defp off_contract(filter, _callback, {:error, type, message})
+       when (is_binary(type) or is_atom(type)) and is_binary(message),
+       do: stream_failure(filter, type, message)
+
+  defp off_contract(filter, callback, {:raised, kind, reason, stacktrace}) do
+    step = filter.step
+
+    Logger.error(
+      "Pipeline #{inspect(step.pipeline_name)} (#{step.pipeline_id}) step " <>
+        "#{Prepare.label(step.path, step.step_id, step.plugin)} crashed in its body " <>
+        "filter's #{callback} for exchange #{step.exchange_id || "unknown"}:\n" <>
+        Exception.format(kind, reason, stacktrace),
+      exch_id: step.exchange_id,
+      trace_id: Map.get(step, :trace_id)
+    )
+
+    stream_failure(filter, "crashed", caught_message(kind, reason, stacktrace))
+  end
+
+  # The message names what came back by its shape only: a filter's answer
+  # may hold body bytes, which an error must not carry.
+  defp off_contract(filter, callback, other) do
+    stream_failure(
+      filter,
+      "invalid_result",
+      "a body filter's #{callback} answers {:ok, …}, {:skip, …} or {:error, type, message}, " <>
+        "not #{shape(other)}"
+    )
+  end
+
+  defp shape(term) when is_tuple(term) and tuple_size(term) > 0 do
+    case elem(term, 0) do
+      tag when is_atom(tag) -> "a #{tuple_size(term)}-tuple tagged #{inspect(tag)}"
+      _other -> "a #{tuple_size(term)}-tuple"
+    end
+  end
+
+  defp shape(term) when is_atom(term), do: inspect(term)
+  defp shape(term) when is_list(term), do: "a list"
+  defp shape(term) when is_map(term), do: "a map"
+  defp shape(term) when is_binary(term), do: "a string"
+  defp shape(_term), do: "a value of another kind"
 
   # A filter that cannot go on fails its step: the error is logged and
   # emitted as a held step's is (`log_failure/2`), and carries the step's
@@ -6346,6 +6407,17 @@ defmodule Alternera.Pipelines.Runner do
     end
   rescue
     error in UnresolvedVariableError -> {:error, UnresolvedVariableError.type(), error.message}
+  catch
+    # The plugin's start (`call/3`) raised, threw or exited: the step fails
+    # `crashed`, as a held step's crash does, and planning does not raise.
+    kind, reason ->
+      Logger.error(
+        "Pipeline step #{inspect(Map.get(step, :step_id) || Map.get(step, :id))} " <>
+          "(#{step.plugin}) crashed starting its body stream:\n" <>
+          Exception.format(kind, reason, __STACKTRACE__)
+      )
+
+      {:error, "crashed", caught_message(kind, reason, __STACKTRACE__)}
   end
 
   # ── steps that reach outside, in a preview ─────────────────────────────

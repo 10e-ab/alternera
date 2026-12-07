@@ -47,10 +47,10 @@ defmodule Alternera.Plugins.ValidateTest do
 
     test "refuses a missing, non-object, invalid or oversized schema, and unknown keys" do
       assert {:error, [message]} = Validate.init(%{"direction" => "request"})
-      assert message =~ "needs a schema"
+      assert message == "schema or schemas is required"
 
       assert {:error, [message]} = Validate.init(%{"direction" => "request", "schema" => "x"})
-      assert message =~ "JSON object"
+      assert message == "schema must be an object"
 
       assert {:error, [message]} =
                Validate.init(%{"direction" => "request", "schema" => %{"type" => "nope"}})
@@ -64,7 +64,7 @@ defmodule Alternera.Plugins.ValidateTest do
       assert {:error, [message]} =
                Validate.init(%{"direction" => "request", "schema" => @schema, "extra" => 1})
 
-      assert message =~ "unknown Validate JSON setting"
+      assert message == "extra is not a setting"
     end
 
     test "a schema that is not JSON is refused, not raised" do
@@ -270,7 +270,7 @@ defmodule Alternera.Plugins.ValidateTest do
       assert {:ok, %{on_invalid: :continue}} =
                Validate.init(Map.put(rows("continue"), "schema", @schema))
 
-      assert {:error, ["on_invalid \"maybe\" is not one of fail, continue"]} =
+      assert {:error, ["on_invalid must be fail or continue"]} =
                Validate.init(%{
                  "direction" => "request",
                  "schema" => @schema,

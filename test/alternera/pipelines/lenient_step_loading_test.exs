@@ -18,6 +18,7 @@ defmodule Alternera.Pipelines.LenientStepLoadingTest do
   alias Alternera.Pipelines.Runner
   alias Alternera.Plugins.Configuration
   alias Alternera.Plugins.Rewrite
+  alias Alternera.Plugins.Transform
 
   # Stored above the pivot: the side gives it its direction.
   @rewrite %{
@@ -59,8 +60,7 @@ defmodule Alternera.Pipelines.LenientStepLoadingTest do
 
       assert {:ok, opts, [skipped]} = Rewrite.load(@rewrite_settings)
       assert [%{"type" => "headers"}] = opts.rewrites
-      assert skipped =~ "request rewrite 2"
-      assert skipped =~ "prefix"
+      assert skipped =~ "rewrite 2: type must be"
     end
 
     test "Configuration keeps the readable overrides and names the unreadable one" do
@@ -89,6 +89,39 @@ defmodule Alternera.Pipelines.LenientStepLoadingTest do
 
       assert {:error, [_ | _]} = Configuration.load(%{"retry_policy" => "bogus"})
       assert {:error, [_ | _]} = Rewrite.load(%{"rewrites" => []})
+    end
+
+    # A row the plugin's own check refuses (`settings_opts/1`, not the
+    # schema) is skipped as the schema's are, the others kept at their
+    # stored places, where their templates are.
+    test "Rewrite skips a row its own check refuses and keeps the next at its stored index" do
+      settings = %{
+        "direction" => "request",
+        "rewrites" => [
+          %{"type" => "headers", "set" => %{"Bad Name" => "1"}},
+          %{"type" => "headers", "set" => %{"X-Path" => "${path}"}}
+        ]
+      }
+
+      assert {:error, _} = Rewrite.init(settings)
+      assert {:ok, opts, [skipped]} = Rewrite.load(settings)
+      assert skipped =~ "rewrite 1"
+      assert [{%{"set" => %{"X-Path" => "${path}"}}, 1}] = opts.indexed
+    end
+
+    test "Transform skips a row its own check refuses and keeps the next at its stored index" do
+      settings = %{
+        "direction" => "request",
+        "actions" => [
+          %{"action" => "replace", "value" => %{"not" => "text"}},
+          %{"action" => "append", "value" => "${path}"}
+        ]
+      }
+
+      assert {:error, _} = Transform.init(settings)
+      assert {:ok, opts, [skipped]} = Transform.load(settings)
+      assert skipped =~ "action 1"
+      assert [{%{"value" => "${path}"}, 1, ["value"]}] = opts.indexed
     end
 
     test "settings without a problem load as init/1 prepares them" do
@@ -120,7 +153,7 @@ defmodule Alternera.Pipelines.LenientStepLoadingTest do
           assert %{flow: %{request: [step]}} = sections
           assert step.error == nil
           assert [skipped] = step.skipped
-          assert skipped =~ "prefix"
+          assert skipped =~ "rewrite 2: type must be"
 
           pipeline = Map.merge(%{id: "p-1", name: "Legacy"}, sections)
 
@@ -135,7 +168,7 @@ defmodule Alternera.Pipelines.LenientStepLoadingTest do
       assert log =~ "Legacy"
       assert log =~ "p-1"
       assert log =~ "step before/0"
-      assert log =~ "request rewrite 2"
+      assert log =~ "rewrite 2: type must be"
     end
 
     test "a step with nothing usable is unavailable" do
@@ -213,7 +246,7 @@ defmodule Alternera.Pipelines.LenientStepLoadingTest do
                    }
                  ] = matched.step_outcomes
 
-          assert rewrite_skipped =~ "prefix"
+          assert rewrite_skipped =~ "rewrite 2: type must be"
           assert configuration_skipped =~ "retry_policy"
         end
 

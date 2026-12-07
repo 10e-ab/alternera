@@ -96,7 +96,8 @@ defmodule Alternera.Plugins.Script do
     own_body_handle: true,
     name: "Script",
     description:
-      "Runs a Lua script on the body as a string and sends on the string it returns: for a change Transform's actions cannot express, on JSON, XML or any other body. It can also set named values in its outputs table, each written where its To row says."
+      "Runs a Lua script on the body as a string and sends on the string it returns: for a change Transform's actions cannot express, on JSON, XML or any other body. It can also set named values in its outputs table, each written where its To row says.",
+    settings: :cast
 
   require Logger
 
@@ -352,7 +353,7 @@ defmodule Alternera.Plugins.Script do
   end
 
   @impl true
-  def init(settings), do: Settings.init(settings)
+  def settings_opts(cast), do: Settings.opts(cast)
 
   @impl true
   def outputs, do: Settings.outputs()
@@ -1331,17 +1332,18 @@ defmodule Alternera.Plugins.Script do
     [
       %{
         key: "direction",
-        type: :enum,
+        type: :direction,
         required: true,
-        values: Settings.directions(),
+        allows: [:request, :response, :answer],
         description:
-          "When the script runs: on the request, where it reads the request and the variables, or on the response, where it reads the response too."
+          "When the script runs: on the request, where it reads the request and the variables, or on the response, where it reads the response too. An Implementation's (answer) runs on the request, and its returned value goes to the response its flow makes."
       },
       %{
         key: "language",
         configurable: false,
         type: :enum,
         required: false,
+        default: "lua",
         values: Settings.languages(),
         description: "The script's language; `lua` (Lua 5.3) when absent."
       },
@@ -1350,14 +1352,26 @@ defmodule Alternera.Plugins.Script do
         configurable: false,
         type: :string,
         required: false,
+        max_length: Settings.max_source_bytes(),
         description:
           "The script, at most #{div(Settings.max_source_bytes(), 1024)} KiB; it must compile. It reads `req`, the request, and in After `res`, the response: each has `headers` (lower-case names), `body` (a string, nil when not held) and `content_type`, and `req` has `query` and the request facts a template reads: `path` (`${path}`, no query, after any earlier Rewrite), `method`, `request_id`, `timestamp` (Unix seconds, a number), `client_ip` and `client_cert` (a reverse site's verified client certificate, a table of `subject`, `issuer`, `common_name`, `sans`, `serial`, `fingerprint` and `not_after`, nil without one) and `caller` (the signed-in caller, a table of `id`, `name`, `method`, `subject`, `issuer`, `groups` and `scopes`, each left out when it has none, nil for an anonymous caller); assigning to any of these changes nothing; `vars` holds this pipeline's variables (each pipeline has its own), and in a catch or On error `err` the error it handles; it may set named values in its global `outputs` table (`outputs.order_id = 42`) for `targets` outputs rows. It returns what goes to `target`: a string for a body, a header or a query parameter, any JSON value for a variable; nil leaves it unchanged, anything else fails the step. A body target is the whole body, never a path in it. For a body target, a second return value, a string, replaces the Content-Type header (`return json.encode(v), \"application/json\"`); without one the header stays, unless the body is exactly what `json.encode` or `xml.encode` returned: it then becomes application/json or application/xml, when the header is not already of that kind; for any other target it is ignored. The bodies the step holds follow from what its text reads. JSON goes through `json.decode(req.body)` and `json.encode(value)`, XML through `xml.decode(res.body)` (an element tree of name, attrs and children; a DOCTYPE is refused) and `xml.encode(tree)`, with `xml.find`, `xml.findall`, `xml.text`, `xml.attr`, `xml.element` and `xml.totable`. `pipeline.call(\"<name>\", inputs)` runs another pipeline of the tenant on the exchange, with `inputs` (an optional table) as its `input`, and returns its result (what its Return step names, or what its last producing step made), or true when it has none; its failure is the step's. In a called pipeline the global `input` holds the inputs its caller passed. Each call has the step's timeout (default 10 s) and a memory limit; an error or a limit fails the step. Without a source the step does nothing."
+      },
+      %{
+        key: "mode",
+        configurable: false,
+        type: :enum,
+        required: false,
+        values: Settings.modes(),
+        description:
+          "`stream`: a record script, whose `each` is called per element of the body's array as it arrives, so the body is never held whole; `full_body`: the script runs once on the whole body, held for it. Absent, the source's: `stream` when it defines `each`. A source that does not match its mode is refused."
       },
       %{
         key: "outputs",
         configurable: false,
         type: :list,
         required: false,
+        max_items: DeclaredOutputs.max(),
+        item_label: "entry",
         description:
           "The named values the script sets in its `outputs` table, declared: later steps are offered these names, and renaming one in the list moves the steps that read it. Only the proxy's analysis reads the list; at run time the script sets whatever it assigns. A name the script assigns but the list lacks, or one the list declares that the script assigns nowhere, is a warning on save. Without the list, the names are what the script assigns (`outputs.<name> =`). At most #{DeclaredOutputs.max()} entries.",
         item: %{

@@ -330,8 +330,10 @@ defmodule AlterneraWeb.PipelinesLive.EditorScriptTargetTest do
 
     assert has_element?(view, "##{@card}[data-error='true']")
 
-    # The message is at the To it is about, not in the step's box.
-    assert view |> element("##{@card}-to-errors") |> render() =~ "variable needs a name"
+    # The message is at the To it is about, by its key, not in the step's box.
+    assert view |> element("##{@card}-to-0-loc-target-error") |> render() =~
+             "variable needs a name"
+
     refute has_element?(view, "##{@card}-errors")
   end
 

@@ -112,12 +112,12 @@ defmodule Alternera.Plugins.ServeApiContractTest do
 
   test "the settings are checked" do
     assert {:error, [message]} = ServeApi.init(%{"api_definition" => "Orders", "format" => "xml"})
-    assert message =~ ~s(format "xml" is not one of json, yaml)
+    assert message == "format must be json or yaml"
 
     assert {:error, [message]} = ServeApi.init(%{"api_definition" => "Orders", "extra" => 1})
-    assert message =~ "unknown Serve API definition setting(s): extra"
+    assert message == "extra is not a setting"
 
     assert {:error, [message]} = ServeApi.init(%{})
-    assert message =~ "needs an API definition"
+    assert message == "api_definition is required"
   end
 end

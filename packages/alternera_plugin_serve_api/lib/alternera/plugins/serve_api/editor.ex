@@ -21,13 +21,12 @@ defmodule Alternera.Plugins.ServeApi.Editor do
       warning while it holds `draft`, which a pipeline release refuses.
     * **Format**, JSON or YAML (`format`, stored only as `"yaml"`).
 
-  The settings go to the pipeline editor with
-  `Plugin.Editor.notify_step_settings_changed/2`.
+  It is on the editor base (`use Alternera.Plugin.Editor`), which refuses
+  every event while read only, logs one it does not take and reports the
+  settings to the pipeline editor (`put_settings/2`).
   """
-  use Phoenix.LiveComponent
-  require Logger
+  use Alternera.Plugin.Editor
 
-  import Alternera.Plugin.Editor
   import Alternera.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
   alias Alternera.Plugin.Editor.DefinitionVersion
@@ -42,41 +41,30 @@ defmodule Alternera.Plugins.ServeApi.Editor do
   def update(assigns, socket) do
     {:ok,
      socket
-     |> assign(assigns)
-     |> assign_new(:errors, fn -> [] end)
-     |> assign_new(:read_only, fn -> false end)
-     |> assign_new(:api_definitions, fn -> [] end)
-     |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])}
+     |> update_props(assigns)
+     |> assign_new(:api_definitions, fn -> [] end)}
   end
 
   @impl true
-  def handle_event(event, params, %{assigns: %{read_only: true}} = socket) do
-    Logger.warning(
-      "ServeApiEditor #{event} refused: the pipeline editor is read-only (#{inspect(Map.keys(params))})"
-    )
-
-    {:noreply, socket}
-  end
-
   def handle_event("change", %{"_target" => [name]} = params, socket)
       when is_map_key(params, name) do
     settings = settings(socket.assigns.settings)
 
     case {String.replace_prefix(name, socket.assigns.prefix <> "-", ""), Map.fetch!(params, name)} do
       {"api-definition", ""} ->
-        put_settings(socket, Map.delete(settings, "api_definition"))
+        report(socket, Map.delete(settings, "api_definition"))
 
       {"api-definition", definition} when is_binary(definition) ->
-        put_settings(socket, Map.put(settings, "api_definition", definition))
+        report(socket, Map.put(settings, "api_definition", definition))
 
       {"api-definition-version", version} when is_binary(version) ->
-        put_settings(socket, put_text(settings, "api_definition_version", version))
+        report(socket, put_text(settings, "api_definition_version", version))
 
       {"format", "yaml"} ->
-        put_settings(socket, Map.put(settings, "format", "yaml"))
+        report(socket, Map.put(settings, "format", "yaml"))
 
       {"format", "json"} ->
-        put_settings(socket, Map.delete(settings, "format"))
+        report(socket, Map.delete(settings, "format"))
 
       {field, value} ->
         Logger.warning("ServeApiEditor ignored a change of #{field} to #{inspect(value)}")
@@ -84,19 +72,12 @@ defmodule Alternera.Plugins.ServeApi.Editor do
     end
   end
 
-  def handle_event(event, params, socket) do
-    Logger.warning("ServeApiEditor ignored #{event}: #{inspect(Map.keys(params))}")
-    {:noreply, socket}
-  end
-
-  # The pipeline editor hears of a change only when the settings changed.
-  defp put_settings(socket, settings) do
-    if settings == settings(socket.assigns.settings) do
-      {:noreply, socket}
-    else
-      notify_step_settings_changed(socket.assigns, settings)
-      {:noreply, assign(socket, :settings, settings)}
-    end
+  # The pipeline editor hears of a change only when the settings changed,
+  # as this editor keeps them (`settings/1`).
+  defp report(socket, settings) do
+    if settings == settings(socket.assigns.settings),
+      do: {:noreply, socket},
+      else: {:noreply, put_settings(socket, settings)}
   end
 
   defp picked(definitions, name), do: Enum.find(definitions, &(&1.name == name))

@@ -15,8 +15,8 @@ is an applied step with no writes of its own. A run that set nothing in
 `outputs` hands on none, a row without a key (the whole table) included,
 so a place it points at keeps
 what it had rather than becoming `{}`. A failed run carries none. The step registers `body` and the
-keyed `outputs` output; `Settings.init/1` parses a To list
-(`Targets.parse/3`) into its one `body` row, checked as the single
+keyed `outputs` output; the SDK's cast parses a To list
+(`Targets.parse/3`) and `Settings.opts/1` splits it into its one `body` row, checked as the single
 `target` is, and the `outputs` rows (`opts.outputs`); a list of
 `outputs` rows only makes `target` nil, so the returned value is dropped
 and the step needs no body (its signature names no body), and a record script with
@@ -34,7 +34,7 @@ or the response status; the default place is stored as no key. `Reads.output_nam
 
 A Full body script that does nothing but map the records of its own
 whole body runs on the same held path (`Script.AutoStream`).
-`Settings.init/1` recognises it by its parse tree: `local input =
+`Settings.opts/1` recognises it by its parse tree: `local input =
 json.decode(res.body)` (any options table), a `map(input, function(r)
 … end)` into a `local output` or straight into the encode, and `return
 json.encode(…)`, or the decode inlined into the `map`; or the loop form,
@@ -127,7 +127,7 @@ which the runner moves onto the step's outcome.
 
 A record script defines a top-level global `each`
 (`Script.Reads.each?/1`: `function each(r)` or `each = function(r)` in
-the chunk, never a `local` one or `M.each`); `Settings.init/1` records
+the chunk, never a `local` one or `M.each`); `Settings.opts/1` records
 it as `records: true` and refuses one that also names `pipeline.call`
 (`Reads.calls_pipeline?/1`), which would run a pipeline per record. On a
 held body (`context.body_held?`) `Script.call/3` passes `records: true` in the env and the
@@ -280,7 +280,7 @@ both give the same bytes; text around the array that does not decode is
 a `:not_json` skip held and a `malformed_body` failure streamed.
 
 A Script step's `mode` is `stream` or `full_body`
-(`Settings.init/1`): a `stream` source must define `each` and a
+(`Settings.opts/1`): a `stream` source must define `each` and a
 `full_body` one must not, refused otherwise; absent, it is the source's
 (`stream` with `each`), so steps saved before it keep working. A
 `stream` source that reads its own body (`Reads.reads_body?/2`, an
@@ -301,8 +301,13 @@ cue whatever its section does, as `chooses_streaming?/0` asks.
 A Script step is `{"direction", "language": "lua", "source", "mode",
 "target"}`; the source is at most 64 KiB and `target` a
 `Plugin.Location`, the direction's whole body when absent, refused when
-the direction may not write it. `Plugins.Script.Settings.init/1` parses
-the source with `Script.Lua.check/1` (the compile `prepare/1` uses) and
+the direction may not write it. The plugin casts its settings with the
+SDK (`settings: :cast`, `Alternera.Plugin.Settings`): the schema checks
+the direction (`request`, `response` or `answer`), the language, the
+source's type and size, the mode, the declared outputs' fields and count
+and the To list; `Plugins.Script.Settings.opts/1`, its
+`settings_opts/1`, checks the rest, each refusal keyed at its field. It
+parses the source with `Script.Lua.check/1` (the compile `prepare/1` uses) and
 refuses a syntax error with its line, and returns `%{direction, source, hash, target, reads}`, the
 hash being the source's SHA-256 and `reads` `Script.Reads.analyse/1` of
 the source: plain data, no Luerl state.
@@ -363,10 +368,12 @@ not its dependencies.
 The `outputs` setting declares the named values a script sets
 (`Script.DeclaredOutputs`): entries of `name`, `type` (`text`, `number`,
 `boolean`, `json`) and `description`, each name a Lua name that is no
-keyword, at most 64 characters, declared once, at most 32 entries;
-`Settings.init/1` reports every refused entry at once
-(`"Script outputs: entry 2 (end): …"`), which the editor places under
-the entry. Nothing at run time reads it: a script sets whatever it
+keyword, at most 64 characters, declared once, at most 32 entries; the
+schema checks the entries' keys, types and count, and
+`DeclaredOutputs.errors/1` each name and a name declared twice, every
+refused entry at once, keyed at it (`["outputs", 1, "name"]`, read as
+`"entry 2: …"`), which the editor places under the entry
+(`RowErrors.split_keyed/6`). Nothing at run time reads it: a script sets whatever it
 assigns. `output_keys/1` (the Plugin behaviour's, which feeds the From
 picker through `Editor.Sections.readable_step/3` and the flow's chips
 through `FlowGraph`) answers the declared names, or without a
@@ -411,7 +418,7 @@ long string as the key) fails that check rather than being left behind.
 
 `Plugins.Script.Memo` keeps what a source gives, by the SHA-256 of the
 source: its parse and its analysis (`Reads`' `parse/1` and
-`analyse/1`), which `Settings.init/1`, the signature and the other hooks
+`analyse/1`), which `Settings.opts/1`, the signature and the other hooks
 that read the source call each time a pipeline is prepared, and a
 compile check that passed (`Lua.check/1`; a refusal compiles, and a
 compiler crash is logged, every time). All of it is pure, and none of
@@ -926,7 +933,7 @@ The facts are not recorded: what a step records is unchanged. The plugin never d
 `json.decode(req.body)` and returns `json.encode(…)`. The env's `mode` is
 `:string` for a body, a header or a query target and `:value` for a
 variable (a body target is always the whole body:
-`Script.Settings.init/1` refuses a path). The call fetches or prepares the state, calls
+`Script.Settings.opts/1` refuses a path). The call fetches or prepares the state, calls
 the chunk, and sends back what it returned: in `:string` mode a string,
 after the cap check, with its second value (a string is the new content
 type, anything else `{:error, {:result, …}}`, and so is a content type

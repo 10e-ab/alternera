@@ -70,16 +70,17 @@ defmodule Alternera.Plugins.Set do
     directional: true,
     name: "Set",
     description:
-      "Sets values: each row writes a header, a query parameter, a body or a body field, a variable or the response status, from another place or from a value of its own."
+      "Sets values: each row writes a header, a query parameter, a body or a body field, a variable or the response status, from another place or from a value of its own.",
+    settings: :cast
 
   @behaviour Alternera.Plugin.Provisional.Editing
 
   alias Alternera.Plugin.Inputs
   alias Alternera.Plugin.Location
+  alias Alternera.Plugin.SettingError
+  alias Alternera.Plugin.Settings
   alias Alternera.Plugins.Set.Editor
 
-  @keys ~w(direction values)
-  @row_keys ~w(to from value default)
   @max_rows 64
   @max_value_bytes 65_536
   # Measured with `Plugin.Provisional.HeapPeak` on 8 MB of JSON objects: a
@@ -88,72 +89,75 @@ defmodule Alternera.Plugins.Set do
   @impl true
   def memory_factor(_settings), do: 14
 
+  # The schema checks the rows' keys, their places against the direction,
+  # their values' JSON and size, and the row count. Left here: a row's
+  # `from` or `value` (by key, since an empty text, list or object is a
+  # value to write, which a rule would count as unset), a header that goes
+  # to a whole variable, and what a body phase cannot write. An
+  # Implementation of own steps (`answer`) runs on the request and may
+  # write the response its flow makes.
+  # A row is named by its stored index (`Settings.rows/2`): a lenient load
+  # keeps only the rows it can use, at their stored places.
   @impl true
-  def init(settings) when is_map(settings) do
-    with :ok <- known_keys(settings),
-         {:ok, direction, access} <- direction(Map.get(settings, "direction")),
-         {:ok, rows} <- rows(Map.get(settings, "values", []), access),
-         opts = %{direction: direction, answer?: access == :answer, rows: rows},
-         :ok <- fits_phase(opts) do
-      {:ok, opts}
-    else
-      {:error, message} -> {:error, [message]}
+  def settings_opts(%{direction: direction, side: side, locations: locations} = cast) do
+    with {:ok, indexed} <- rows(Settings.rows(cast, ["values"]), locations),
+         :ok <- fits_phase(side, indexed) do
+      {:ok,
+       %{direction: side, answer?: direction == :answer, rows: Enum.map(indexed, &elem(&1, 0))}}
     end
   end
 
-  def init(_settings), do: {:error, ["Set settings must be an object"]}
+  defp rows(rows, locations) do
+    {parsed, errors} =
+      Enum.reduce(rows, {[], []}, fn {row, index}, {parsed, errors} ->
+        case row(row, index, locations) do
+          {:ok, row} -> {[{row, index} | parsed], errors}
+          {:error, error} -> {parsed, [error | errors]}
+        end
+      end)
 
-  defp known_keys(settings) do
-    case Enum.map(Map.keys(settings), &to_string/1) -- @keys do
-      [] -> :ok
-      unknown -> {:error, "unknown Set setting(s): #{Enum.join(Enum.sort(unknown), ", ")}"}
+    if errors == [], do: {:ok, Enum.reverse(parsed)}, else: {:error, Enum.reverse(errors)}
+  end
+
+  defp row(row, index, locations) do
+    at = ["values", index]
+    to = Map.fetch!(locations, at ++ ["to"])
+
+    with {:ok, source} <- source(row, at, locations),
+         :ok <- markable(to, source, at) do
+      {:ok, source |> Map.put(:to, to) |> template_paths(index)}
     end
   end
 
-  defp direction(nil), do: {:error, "a Set step needs a direction (its section gives it)"}
+  defp source(%{"from" => _from, "value" => _value}, at, _locations),
+    do: {:error, SettingError.new(at ++ ["value"], "from and value cannot be set together")}
 
-  defp direction(raw) do
-    case Location.direction(raw) do
-      {:ok, :answer} -> {:ok, :request, :answer}
-      {:ok, direction} -> {:ok, direction, direction}
-      {:error, message} -> {:error, "Set: #{message}"}
-    end
-  end
+  defp source(%{"default" => _default} = row, at, _locations) when not is_map_key(row, "from"),
+    do: {:error, SettingError.new(at ++ ["default"], "default needs from")}
 
-  defp rows(rows, _access) when is_list(rows) and length(rows) > @max_rows,
-    do: {:error, "a Set step holds at most #{@max_rows} values"}
+  defp source(%{"from" => _from} = row, at, locations),
+    do:
+      {:ok,
+       %{
+         from: Map.fetch!(locations, at ++ ["from"]),
+         value: nil,
+         default: literal(Map.get(row, "default"))
+       }}
 
-  defp rows(rows, access) when is_list(rows) do
-    rows
-    |> Enum.with_index(1)
-    |> Enum.reduce_while({:ok, []}, fn {row, index}, {:ok, parsed} ->
-      case row(row, access, index - 1) do
-        {:ok, row} -> {:cont, {:ok, [row | parsed]}}
-        {:error, message} -> {:halt, {:error, "Set value #{index}: #{message}"}}
-      end
-    end)
-    |> case do
-      {:ok, parsed} -> {:ok, Enum.reverse(parsed)}
-      error -> error
-    end
-  end
+  defp source(%{"value" => value}, _at, _locations),
+    do: {:ok, %{from: nil, value: literal(value), default: nil}}
 
-  defp rows(_rows, _access), do: {:error, "the values of a Set step are a list"}
+  defp source(_row, at, _locations),
+    do: {:error, SettingError.new(at ++ ["from"], "from or value is required")}
 
-  defp row(%{} = row, access, index) do
-    with :ok <- row_keys(row),
-         {:ok, to} <- to(Map.get(row, "to"), access),
-         {:ok, source} <- source(row, access),
-         :ok <- markable(to, source) do
-      {:ok, source |> Map.put(:to, to) |> at(index)}
-    end
-  end
-
-  defp row(_row, _access, _index), do: {:error, "it is not an object"}
+  # Text is a template; any other JSON is written as it is.
+  defp literal(nil), do: nil
+  defp literal(value) when is_binary(value), do: {:template, value}
+  defp literal(value), do: {:json, value}
 
   # A template is resolved by its settings path (`Inputs.resolve/2`), where
   # the signature holds its text and secrecy.
-  defp at(row, index) do
+  defp template_paths(row, index) do
     row
     |> Map.update!(:value, &template_at(&1, ["values", index, "value"]))
     |> Map.update!(:default, &template_at(&1, ["values", index, "default"]))
@@ -164,78 +168,22 @@ defmodule Alternera.Plugins.Set do
 
   # A variable holding a header is masked as that header, whole
   # (`Pipelines.StepVars`), so a header takes all of one, as a To row's does.
-  defp markable(%{in: :vars, path: [_ | _]} = to, %{from: %{in: kind}})
+  defp markable(%{in: :vars, path: [_ | _]} = to, %{from: %{in: kind}}, at)
        when kind in [:request_headers, :response_headers],
-       do: {:error, "a header goes to a whole variable, not the #{Location.describe(to)}"}
+       do:
+         {:error,
+          SettingError.new(
+            at ++ ["to"],
+            "a header goes to a whole variable, not the #{Location.describe(to)}"
+          )}
 
-  defp markable(_to, _source), do: :ok
+  defp markable(_to, _source, _at), do: :ok
 
-  defp row_keys(row) do
-    case Enum.map(Map.keys(row), &to_string/1) -- @row_keys do
-      [] -> :ok
-      unknown -> {:error, "unknown setting(s) #{Enum.join(Enum.sort(unknown), ", ")}"}
-    end
-  end
+  defp fits_phase(direction, indexed) do
+    rows = Enum.map(indexed, &elem(&1, 0))
 
-  defp to(nil, _access), do: {:error, "it says nowhere to write (to)"}
-
-  defp to(to, access) do
-    with {:ok, location} <- Location.parse(to),
-         :ok <- Location.allowed(location, access, :write) do
-      {:ok, location}
-    end
-  end
-
-  defp source(%{"from" => _from, "value" => _value}, _access),
-    do: {:error, "it takes from or value, not both"}
-
-  defp source(%{"default" => _default} = row, _access) when not is_map_key(row, "from"),
-    do: {:error, "only a from takes a default"}
-
-  defp source(%{"from" => from} = row, access) do
-    with {:ok, location} <- Location.parse(from),
-         :ok <- Location.allowed(location, access, :read),
-         {:ok, default} <- default(row) do
-      {:ok, %{from: location, value: nil, default: default}}
-    end
-  end
-
-  defp source(%{"value" => value}, _access) do
-    with {:ok, value} <- literal(value, "value") do
-      {:ok, %{from: nil, value: value, default: nil}}
-    end
-  end
-
-  defp source(_row, _access), do: {:error, "it needs from (a place) or value"}
-
-  defp default(%{"default" => default}), do: literal(default, "default")
-  defp default(_row), do: {:ok, nil}
-
-  defp literal(nil, key), do: {:error, "the #{key} is null, which is no value"}
-
-  defp literal(value, key) when is_binary(value) do
-    if byte_size(value) > @max_value_bytes,
-      do: {:error, "the #{key} is over #{@max_value_bytes} bytes"},
-      else: {:ok, {:template, value}}
-  end
-
-  defp literal(value, key) do
-    case Jason.encode(value) do
-      {:ok, text} when byte_size(text) > @max_value_bytes ->
-        {:error, "the #{key} is over #{@max_value_bytes} bytes"}
-
-      {:ok, _text} ->
-        {:ok, {:json, value}}
-
-      {:error, _reason} ->
-        {:error, "the #{key} must be text or JSON"}
-    end
-  end
-
-  defp fits_phase(%{direction: direction, rows: rows} = opts) do
-    if body_step?(opts) do
-      rows
-      |> Enum.with_index(1)
+    if body_step?(%{direction: direction, rows: rows}) do
+      indexed
       |> Enum.find(fn {row, _index} -> settled?(row.to, direction) end)
       |> case do
         nil ->
@@ -243,8 +191,13 @@ defmodule Alternera.Plugins.Set do
 
         {row, index} ->
           {:error,
-           "Set value #{index}: the #{Location.describe(row.to)} cannot be written in a step " <>
-             "with a value on the body, which runs after it is settled; give it a step of its own"}
+           [
+             SettingError.new(
+               ["values", index, "to"],
+               "the #{Location.describe(row.to)} cannot be written in a step " <>
+                 "with a value on the body, which runs after it is settled; give it a step of its own"
+             )
+           ]}
       end
     else
       :ok
@@ -371,10 +324,20 @@ defmodule Alternera.Plugins.Set do
   def settings_schema do
     [
       %{
+        key: "direction",
+        type: :direction,
+        required: true,
+        allows: [:request, :response, :answer],
+        description:
+          "The message the step works on, from its section; an Implementation's (answer) works on the request and may write the response."
+      },
+      %{
         key: "values",
         configurable: false,
         type: :list,
-        required: true,
+        required: false,
+        default: [],
+        max_items: @max_rows,
         description:
           "The values to set, in order; each row sees what the rows before it wrote. At most " <>
             "#{@max_rows} rows. A step with a row on its own body cannot write the query or the " <>
@@ -395,16 +358,20 @@ defmodule Alternera.Plugins.Set do
       ),
       %{
         key: "value",
-        type: :string,
+        type: :json,
+        max_bytes: @max_value_bytes,
+        null: false,
         role: :template,
         required: false,
         description:
           "The value instead of `from`: text is a template, any other JSON is written as it " <>
-            "is. At most #{@max_value_bytes} bytes."
+            "is. At most #{@max_value_bytes} bytes as JSON."
       },
       %{
         key: "default",
-        type: :string,
+        type: :json,
+        max_bytes: @max_value_bytes,
+        null: false,
         role: :template,
         label_suffix: " (default)",
         required: false,

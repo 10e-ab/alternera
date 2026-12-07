@@ -48,17 +48,27 @@ defmodule Alternera.Plugins.TransformSourceTargetTest do
       base = %{"direction" => "response", "actions" => []}
       row = %{"output" => "body", "to" => to}
 
-      assert {:error, ["Transform: this step takes one To row"]} =
+      assert {:error, ["To row 2: writes where row 1 writes" <> _]} =
                Transform.init(Map.put(base, "targets", [row, row]))
 
-      assert {:error, ["Transform: To row 1: " <> _]} =
+      other = %{"output" => "body", "to" => %{"in" => "vars", "name" => "other"}}
+
+      assert {:error, ["this step takes one To row"]} =
+               Transform.init(Map.put(base, "targets", [row, other]))
+
+      assert {:error, ["To row 1: " <> _]} =
                Transform.init(Map.put(base, "targets", [%{"output" => "status", "to" => to}]))
 
-      assert {:error, ["Transform: a step takes \"targets\" or \"target\", not both"]} =
+      assert {:error, [both]} =
                Transform.init(base |> Map.put("targets", [row]) |> Map.put("target", to))
 
-      assert {:error, ["Transform: a step takes \"targets\" or \"target\", not both"]} =
+      assert both =~ ~s{"targets" or "target"}
+
+      # A stored step keeps its `target` and skips the To list beside it.
+      assert {:ok, %{target: %{in: :vars, name: "out"}}, [skipped]} =
                Transform.load(base |> Map.put("targets", [row]) |> Map.put("target", to))
+
+      assert skipped =~ ~s{"targets" or "target"}
     end
 
     test "registers one output, the body" do
@@ -80,19 +90,19 @@ defmodule Alternera.Plugins.TransformSourceTargetTest do
     end
 
     test "the direction bounds them" do
-      assert {:error, ["Transform: a request step cannot read the response body" <> _]} =
+      assert {:error, ["source: a request step cannot read the response body" <> _]} =
                Transform.init(%{
                  "direction" => "request",
                  "source" => %{"in" => "response_body"}
                })
 
-      assert {:error, ["Transform: a response step cannot write the request header X-A" <> _]} =
+      assert {:error, ["To row 1: a response step cannot write the request header X-A" <> _]} =
                Transform.init(%{
                  "direction" => "response",
                  "target" => %{"in" => "request_headers", "name" => "X-A"}
                })
 
-      assert {:error, ["Transform: the query parameters cannot be written at once: name one"]} =
+      assert {:error, ["To row 1: the query parameters cannot be written at once: name one"]} =
                Transform.init(%{"direction" => "request", "target" => %{"in" => "query"}})
     end
 
@@ -329,8 +339,7 @@ defmodule Alternera.Plugins.TransformSourceTargetTest do
   end
 
   test "a step that reads the request body cannot write the URL" do
-    assert {:error,
-            ["Transform: a step that reads the request body cannot write the URL path" <> _]} =
+    assert {:error, ["a step that reads the request body cannot write the URL path" <> _]} =
              Transform.init(%{
                "direction" => "request",
                "source" => %{"in" => "request_body", "path" => "id"},

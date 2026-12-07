@@ -1282,7 +1282,6 @@ defmodule Alternera.Testing.PipelineProfiles do
         "method" => "GET",
         "url" => url,
         "proxy_user_id" => caller.id,
-        "timeout_ms" => 10_000,
         "targets" => [
           %{"output" => "status", "to" => %{"in" => "vars", "name" => "svc_status"}}
         ]
@@ -1353,7 +1352,6 @@ defmodule Alternera.Testing.PipelineProfiles do
                "method" => "POST",
                "url" => url,
                "proxy_user_id" => caller.id,
-               "timeout_ms" => 60_000,
                "source" => %{"in" => "request_body"},
                "targets" => [
                  %{"output" => "status", "to" => %{"in" => "vars", "name" => "svc_status"}}

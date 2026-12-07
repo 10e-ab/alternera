@@ -350,7 +350,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorSetTest do
     refute has_element?(view, "##{@card}-errors")
   end
 
-  test "a refusal whose words name no picker shows under the row", %{
+  test "a refusal shows under the picker its key names, whatever its words", %{
     conn: conn,
     pipeline: pipeline
   } do
@@ -359,7 +359,8 @@ defmodule AlterneraWeb.PipelinesLive.EditorSetTest do
     pick(view, 0, "target", "vars", nil)
     save(view, pipeline)
 
-    assert has_element?(view, "##{@card}-value-0-error")
+    assert has_element?(view, "##{@card}-value-0-loc-target-error")
+    refute has_element?(view, "##{@card}-value-0-error")
     refute has_element?(view, "##{@card}-errors")
   end
 

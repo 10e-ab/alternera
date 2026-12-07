@@ -105,7 +105,8 @@ defmodule Alternera.Plugins.ValidateApi do
     body_required: true,
     runs_bodiless: true,
     checks_head: true,
-    json_doc: true
+    json_doc: true,
+    settings: :cast
 
   require Logger
 
@@ -113,94 +114,57 @@ defmodule Alternera.Plugins.ValidateApi do
   alias Alternera.Plugin.Inputs
   alias Alternera.Plugin.JsonDoc
   alias Alternera.Plugin.Location
+  alias Alternera.Plugin.SettingError
   alias Alternera.Plugin.Targets
   alias Alternera.Plugins.ValidateApi.Check
 
   @request_checks ~w(path query headers cookies body)
   @response_checks ~w(status headers body)
-  @keys ~w(direction api_definition api_definition_version on_invalid targets) ++
-          ~w(request_check response_check) ++
-          Enum.uniq(@request_checks ++ @response_checks)
   @on_invalid ~w(fail continue)
   @run_or_skip ~w(run skip skip_head skip_body)
-  @directions ~w(request response)
   @max_errors 50
   @max_error_message_bytes 500
   @max_message_bytes 2_000
   @shown_errors 10
 
+  # The checks of the other side are refused by the rules; an
+  # Implementation of own steps (`answer`) checks the request.
   @impl true
-  def init(settings) when is_map(settings) do
-    settings = Map.new(settings, fn {key, value} -> {to_string(key), value} end)
+  def settings_rules do
+    for(
+      key <- @request_checks -- @response_checks,
+      do: {:only_when, key, direction: [:request, :answer]}
+    ) ++
+      for key <- @response_checks -- @request_checks,
+          do: {:only_when, key, direction: [:response]}
+  end
 
-    with :ok <- known_keys(settings),
-         {:ok, direction, access} <- direction(Map.get(settings, "direction")),
-         {:ok, checks} <- checks(settings, direction),
-         left_out = left_out(settings, direction),
-         {:ok, definition} <- definition(Map.get(settings, "api_definition")),
-         {:ok, on_invalid} <- on_invalid(Map.get(settings, "on_invalid")),
-         :ok <- run_or_skip(settings, "request_check"),
-         :ok <- run_or_skip(settings, "response_check"),
-         {:ok, rows} <- rows(settings, access) do
+  # The schema checks the keys, the direction, the booleans, the enums and
+  # the To rows. Left here: the definition (a name, or the compiled one
+  # the host put in its place, `Check.prepare/1`), and what the checks and
+  # a Configuration step's skip make of the settings. An Implementation of
+  # own steps checks the request, and its rows may write the response its
+  # flow makes (the cast parsed them so).
+  @impl true
+  def settings_opts(%{values: values, side: side, targets: targets}) do
+    with {:ok, definition} <- definition(values["api_definition"]) do
+      left_out = left_out(values, side)
+
       {:ok,
        %{
-         direction: direction,
+         direction: side,
          definition: definition,
-         checks: without(checks, left_out),
+         checks: values |> on(own_checks(side)) |> with_media_type() |> without(left_out),
          left_out: left_out,
-         on_invalid: on_invalid,
-         targets: rows
+         on_invalid: String.to_existing_atom(values["on_invalid"]),
+         targets: targets || []
        }}
-    else
-      {:error, messages} when is_list(messages) -> {:error, messages}
-      {:error, message} -> {:error, [message]}
     end
   end
 
-  def init(_settings), do: {:error, ["Validate API definition settings must be an object"]}
-
-  defp known_keys(settings) do
-    case Map.keys(settings) -- @keys do
-      [] ->
-        :ok
-
-      unknown ->
-        {:error,
-         "unknown Validate API definition setting(s): #{Enum.join(Enum.sort(unknown), ", ")}"}
-    end
-  end
-
-  defp direction(direction) when direction in @directions,
-    do: {:ok, String.to_existing_atom(direction), String.to_existing_atom(direction)}
-
-  # An Implementation of own steps: it checks the request, and its rows may
-  # write the response its flow makes.
-  defp direction("answer"), do: {:ok, :request, :answer}
-
-  defp direction(nil),
-    do: {:error, "a Validate API definition step needs a direction (its section gives it)"}
-
-  defp direction(other), do: {:error, "direction #{inspect(other)} is not request or response"}
-
-  # Each check of the step's side is on unless its setting is `false`; a
-  # check of the other side is refused.
-  defp checks(settings, direction) do
-    {own, other} =
-      if direction == :request,
-        do: {@request_checks, @response_checks -- @request_checks},
-        else: {@response_checks, @request_checks -- @response_checks}
-
-    cond do
-      key = Enum.find(other, &Map.has_key?(settings, &1)) ->
-        {:error, "#{key} is checked on a #{opposite(direction)}, not on a #{direction}"}
-
-      key = Enum.find(own, &(Map.get(settings, &1, true) not in [true, false])) ->
-        {:error, "#{key} must be true or false"}
-
-      true ->
-        {:ok, settings |> on(own) |> with_media_type()}
-    end
-  end
+  # Each check of the step's side is on unless its setting is `false`.
+  defp own_checks(:request), do: @request_checks
+  defp own_checks(:response), do: @response_checks
 
   defp on(settings, own), do: MapSet.new(for key <- own, Map.get(settings, key, true), do: key)
 
@@ -212,7 +176,7 @@ defmodule Alternera.Plugins.ValidateApi do
 
   # The run a Configuration step left out (`skip_head`, `skip_body`), by
   # the field of the step's side; the runner does not run it, and the
-  # other run checks the rest.
+  # other run checks the rest. A filled `skip` never runs the step.
   defp left_out(settings, direction) do
     key = if direction == :request, do: "request_check", else: "response_check"
 
@@ -229,44 +193,21 @@ defmodule Alternera.Plugins.ValidateApi do
   defp without(checks, :head),
     do: MapSet.intersection(checks, MapSet.new(["body", "media_type"]))
 
-  defp opposite(:request), do: :response
-  defp opposite(:response), do: :request
-
   defp definition(name) when is_binary(name) and name != "", do: {:ok, {:name, name}}
 
   defp definition(%{} = compiled) do
     case Check.prepare(compiled) do
-      {:ok, definition} -> {:ok, definition}
-      {:error, messages} -> {:error, Enum.map(messages, &"API definition: #{&1}")}
+      {:ok, definition} ->
+        {:ok, definition}
+
+      {:error, messages} ->
+        {:error,
+         Enum.map(messages, &SettingError.new(["api_definition"], "API definition: #{&1}"))}
     end
   end
 
-  defp definition(_other), do: {:error, "a Validate API definition step needs an API definition"}
-
-  defp on_invalid(nil), do: {:ok, :fail}
-  defp on_invalid(value) when value in @on_invalid, do: {:ok, String.to_existing_atom(value)}
-
-  defp on_invalid(other),
-    do: {:error, "on_invalid #{inspect(other)} is not one of #{Enum.join(@on_invalid, ", ")}"}
-
-  # Read by the runner before the step runs (the fields' `skips`): a step
-  # filled with `skip` never runs, so a filled value is only checked here.
-  defp run_or_skip(settings, key) do
-    case Map.get(settings, key) do
-      value when value in [nil | @run_or_skip] ->
-        :ok
-
-      other ->
-        {:error, "#{key} #{inspect(other)} is not one of #{Enum.join(@run_or_skip, ", ")}"}
-    end
-  end
-
-  defp rows(settings, direction) do
-    case Targets.parse(settings, outputs(), direction) do
-      {:ok, rows} -> {:ok, rows}
-      {:error, message} -> {:error, "Validate API definition: " <> message}
-    end
-  end
+  defp definition(_other),
+    do: {:error, [SettingError.new(["api_definition"], "api_definition is required")]}
 
   @impl true
   def outputs do
@@ -875,11 +816,11 @@ defmodule Alternera.Plugins.ValidateApi do
     [
       %{
         key: "direction",
-        type: :enum,
+        type: :direction,
         required: true,
-        values: @directions,
+        allows: [:request, :response, :answer],
         description:
-          "The message the step checks: its head where the step stands among the head steps, its body in the body phase."
+          "The message the step checks (an Implementation's, answer, checks the request): its head where the step stands among the head steps, its body in the body phase."
       },
       %{
         key: "api_definition",
@@ -922,6 +863,7 @@ defmodule Alternera.Plugins.ValidateApi do
         required: false,
         configurable: false,
         values: @on_invalid,
+        default: "fail",
         description:
           "What a mismatch is: `fail` (default) fails the step with type validation, the To rows' values on the error (error.outputs); `continue` writes valid false and the errors and goes on."
       },

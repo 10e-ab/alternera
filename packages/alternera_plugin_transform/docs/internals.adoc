@@ -2,8 +2,7 @@
 == Transform
 
 `packages/alternera_plugin_transform` holds the Transform step plugin
-(`Plugins.Transform`) with its settings shape (`Transform.Settings`), its
-body actions (`Transform.Body`), its body filter (`Transform.Filter`) and
+(`Plugins.Transform`) with its body actions (`Transform.Body`), its body filter (`Transform.Filter`) and
 its pattern helper (`Transform.Regex`). It depends on the SDK alone; its
 editor is the proxy's built-in one, shared with Rewrite
 (`{:builtin, :transform}`). Transform is written in the plugin model
@@ -14,14 +13,24 @@ true` and `writes_url: true`: it defines `call/3`, `signature/2` and
 A step's settings are a required `"direction"`, an `"actions"` list of
 body actions without a `type`, and the optional `"source"`, `"target"`
 (or a one-row `"targets"` To list, read back as the `"target"` it names,
-`Targets.single_target/2`) and `"content_type"`. `source` and `target`
-are `Plugin.Location` objects that default to the direction's whole
-body; `init/1` refuses one the direction may not read or write
-(`Location.allowed/3`), and a URL target on a step that reads the
-request body, whose request line has gone by then. `load/1` skips an
-action `init/1` would refuse and names it, keeping the others at their
-stored places (`indexed`), the places their templates have in the
-signature. `memory_factor/1` is 16 when any action is a JSON one (its
+`Targets.single_target/2`) and `"content_type"`. The SDK casts them
+(`settings: :cast`, `Alternera.Plugin.Settings`): the direction
+(`request`, `response` or `answer`), each action a variant by its
+`action` with the fields it reads, a value or replacement `:json` (a
+number or a boolean is taken as its text), and `source` and the To row,
+`Plugin.Location` objects the direction may read or write
+(`Location.allowed/3`); both default to the direction's whole body.
+`settings_opts/1` refuses what the schema cannot say: an action
+`Transform.Body.validate/1` refuses (a pattern that does not compile, a
+replacement naming a missing group, a merge value that is not a JSON
+object, a text value that is an object or a list), a URL target on a
+step that reads the request body, whose request line has gone by then,
+and a content type that is not one header value. A lenient load skips
+an action the cast refuses and names it, keeping the others at their
+stored places (`indexed`, `Settings.rows/2`), the places their templates
+have in the signature; what `settings_opts/1` refuses, a source the
+load skipped and a load that skipped every stored action refuse the
+step. `memory_factor/1` is 16 when any action is a JSON one (its
 `action` starts with `json_`) and 8 otherwise: measured with
 `Plugin.Provisional.HeapPeak` on 8 MB of JSON objects, actions on the
 bytes (`replace`, `regex_replace`, `append`, `prepend`) peak at 4 to 7
@@ -42,8 +51,8 @@ it. A step with both defaults and no action touches nothing and runs in
 its head phase, writing nothing.
 
 `call/3` resolves the values that hold a reference (`Inputs.resolve/2`,
-by stored place; a value without one is taken as it is, which `init/1`
-works out once). A step on its own body, in its body phase, answers
+by stored place; a value without one is taken as it is, which
+`settings_opts/1` works out once). A step on its own body, in its body phase, answers
 `{:stream, first, {Transform.Filter, state}, writes}`, the writes the
 `Content-Type` only. Actions that are all `replace`, `append` and
 `prepend`, none of whose values names a secret, stream:

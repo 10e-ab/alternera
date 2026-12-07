@@ -48,13 +48,13 @@ defmodule Alternera.Plugins.ThrottleContractTest do
   end
 
   test "init/1 refuses an unknown setting, a bad on_refusal and a throttle with no rule" do
-    assert {:error, ["unknown setting(s): failures"]} =
+    assert {:error, ["failures is not a setting"]} =
              Throttle.init(%{"max_concurrent" => 1, "failures" => 3})
 
     assert {:error, [~s(on_refusal is "fail" or "skip_to_after")]} =
              PluginTest.init(Throttle, %{"max_concurrent" => 1, "on_refusal" => "later"})
 
-    assert {:error, ["a throttle needs calls with per_ms, max_concurrent or both"]} =
+    assert {:error, ["calls, per_ms or max_concurrent is required"]} =
              Throttle.init(%{})
   end
 

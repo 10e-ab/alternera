@@ -22,14 +22,12 @@ defmodule Alternera.Plugins.ResponseCache.Editor do
   `notify`. A number is kept as an integer when it is one, as
   typed otherwise, so the save refuses it by name; a blank field is left
   out. A condition is named in the condition editor's events by its list
-  and place (`skip_lookup_when-0`). The settings go to the pipeline editor
-  with `Alternera.Plugin.Editor.notify_step_settings_changed/2`.
+  and place (`skip_lookup_when-0`). It is on the editor base (`use
+  Alternera.Plugin.Editor`): the base refuses every event while read
+  only, logs one it does not take, and reports the settings
+  (`put_settings/2`).
   """
-  use Phoenix.LiveComponent
-  require Logger
-
-  import Alternera.Plugin.Editor,
-    only: [notify_step_settings_changed: 2, put_number: 3, put_text: 3, section_toggle: 1]
+  use Alternera.Plugin.Editor
 
   import Alternera.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
@@ -58,25 +56,14 @@ defmodule Alternera.Plugins.ResponseCache.Editor do
   def update(assigns, socket) do
     {:ok,
      socket
-     |> assign(assigns)
-     |> assign_new(:read_only, fn -> false end)
-     |> assign_new(:errors, fn -> [] end)
+     |> update_props(assigns)
      |> assign_new(:steps_before, fn -> [] end)
      |> assign_new(:name_hints, fn -> %{} end)
      |> assign_new(:store_names, fn -> [] end)
-     |> assign_new(:editing_in, fn -> nil end)
-     |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])}
+     |> assign_new(:editing_in, fn -> nil end)}
   end
 
   @impl true
-  def handle_event(event, params, %{assigns: %{read_only: true}} = socket) do
-    Logger.warning(
-      "ResponseCache.Editor #{event} refused: the pipeline editor is read-only (#{inspect(Map.keys(params))})"
-    )
-
-    {:noreply, socket}
-  end
-
   # A setting's input (`<prefix>-cache-<field>`): its value, as typed.
   def handle_event("change", %{"_target" => [name]} = params, socket)
       when is_map_key(params, name) do
@@ -193,11 +180,6 @@ defmodule Alternera.Plugins.ResponseCache.Editor do
     end
   end
 
-  def handle_event(event, params, socket) do
-    Logger.warning("ResponseCache.Editor ignored #{event}: #{inspect(Map.keys(params))}")
-    {:noreply, socket}
-  end
-
   # A setting's new value (`handle_event("change", …)`), by the field it is for.
   defp change_field(socket, settings, name, field, value) do
     cond do
@@ -233,10 +215,7 @@ defmodule Alternera.Plugins.ResponseCache.Editor do
 
   defp changed(socket, settings, settings), do: {:noreply, socket}
 
-  defp changed(socket, _settings, changed) do
-    notify_step_settings_changed(socket.assigns, changed)
-    {:noreply, assign(socket, :settings, changed)}
-  end
+  defp changed(socket, _settings, changed), do: {:noreply, put_settings(socket, changed)}
 
   # A condition by its key, `<list>-<index>`: changed, or removed.
   defp change_condition(socket, key, change) do
@@ -332,7 +311,7 @@ defmodule Alternera.Plugins.ResponseCache.Editor do
   defp on_miss_errors(%{"on_miss" => value}) do
     if value in ResponseCache.on_miss_values(),
       do: [],
-      else: ["on_miss is \"run\" or \"fail\""]
+      else: ["on_miss must be run or fail"]
   end
 
   defp on_miss_errors(_settings), do: []

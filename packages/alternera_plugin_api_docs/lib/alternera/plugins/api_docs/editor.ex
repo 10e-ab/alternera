@@ -17,13 +17,12 @@ defmodule Alternera.Plugins.ApiDocs.Editor do
     * **Try it out** (`try_it_out`, stored only as `false`) and **Title**
       (`title`).
 
-  The settings go to the pipeline editor with
-  `Plugin.Editor.notify_step_settings_changed/2`.
+  It is on the editor base (`use Alternera.Plugin.Editor`), which refuses
+  every event while read only, logs one it does not take and reports the
+  settings to the pipeline editor (`put_settings/2`).
   """
-  use Phoenix.LiveComponent
-  require Logger
+  use Alternera.Plugin.Editor
 
-  import Alternera.Plugin.Editor
   import Alternera.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
   @keys ~w(api_definitions api_definitions_version try_it_out title)
@@ -38,24 +37,13 @@ defmodule Alternera.Plugins.ApiDocs.Editor do
   def update(assigns, socket) do
     {:ok,
      socket
-     |> assign(assigns)
-     |> assign_new(:errors, fn -> [] end)
-     |> assign_new(:read_only, fn -> false end)
-     |> assign_new(:api_definitions, fn -> [] end)
-     |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])}
+     |> update_props(assigns)
+     |> assign_new(:api_definitions, fn -> [] end)}
   end
 
   @impl true
-  def handle_event(event, params, %{assigns: %{read_only: true}} = socket) do
-    Logger.warning(
-      "ApiDocsEditor #{event} refused: the pipeline editor is read-only (#{inspect(Map.keys(params))})"
-    )
-
-    {:noreply, socket}
-  end
-
   def handle_event("scope", %{"scope" => "all"}, socket) do
-    put_settings(socket, Map.delete(settings(socket.assigns.settings), "api_definitions"))
+    report(socket, Map.delete(settings(socket.assigns.settings), "api_definitions"))
   end
 
   def handle_event("scope", %{"scope" => "some"}, socket) do
@@ -68,7 +56,7 @@ defmodule Alternera.Plugins.ApiDocs.Editor do
       _all ->
         # Some, with every definition ticked to start from.
         names = Enum.map(socket.assigns.api_definitions, & &1.name)
-        put_settings(socket, put_names(settings, names))
+        report(socket, put_names(settings, names))
     end
   end
 
@@ -82,10 +70,10 @@ defmodule Alternera.Plugins.ApiDocs.Editor do
         {:noreply, socket}
 
       name in names ->
-        put_settings(socket, put_names(settings, List.delete(names, name)))
+        report(socket, put_names(settings, List.delete(names, name)))
 
       true ->
-        put_settings(socket, put_names(settings, names ++ [name]))
+        report(socket, put_names(settings, names ++ [name]))
     end
   end
 
@@ -95,10 +83,10 @@ defmodule Alternera.Plugins.ApiDocs.Editor do
 
     case {String.replace_prefix(name, socket.assigns.prefix <> "-", ""), Map.fetch!(params, name)} do
       {"version", version} when is_binary(version) ->
-        put_settings(socket, put_text(settings, "api_definitions_version", version))
+        report(socket, put_text(settings, "api_definitions_version", version))
 
       {"title", title} when is_binary(title) ->
-        put_settings(socket, put_text(settings, "title", title))
+        report(socket, put_text(settings, "title", title))
 
       {"try-it-out", value} ->
         settings =
@@ -106,7 +94,7 @@ defmodule Alternera.Plugins.ApiDocs.Editor do
             do: Map.delete(settings, "try_it_out"),
             else: Map.put(settings, "try_it_out", false)
 
-        put_settings(socket, settings)
+        report(socket, settings)
 
       {field, value} ->
         Logger.warning("ApiDocsEditor ignored a change of #{field} to #{inspect(value)}")
@@ -114,21 +102,14 @@ defmodule Alternera.Plugins.ApiDocs.Editor do
     end
   end
 
-  def handle_event(event, params, socket) do
-    Logger.warning("ApiDocsEditor ignored #{event}: #{inspect(Map.keys(params))}")
-    {:noreply, socket}
-  end
-
   defp put_names(settings, names), do: Map.put(settings, "api_definitions", names)
 
-  # The pipeline editor hears of a change only when the settings changed.
-  defp put_settings(socket, settings) do
-    if settings == settings(socket.assigns.settings) do
-      {:noreply, socket}
-    else
-      notify_step_settings_changed(socket.assigns, settings)
-      {:noreply, assign(socket, :settings, settings)}
-    end
+  # The pipeline editor hears of a change only when the settings changed,
+  # as this editor keeps them (`settings/1`).
+  defp report(socket, settings) do
+    if settings == settings(socket.assigns.settings),
+      do: {:noreply, socket},
+      else: {:noreply, put_settings(socket, settings)}
   end
 
   # Only the keys the plugin reads, string keys; `try_it_out` only as false.

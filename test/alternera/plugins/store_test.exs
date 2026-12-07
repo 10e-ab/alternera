@@ -350,6 +350,18 @@ defmodule Alternera.Plugins.StoreTest do
       assert result.error.type == "store_key_not_found"
     end
 
+    test "a default of null is none: the get misses and says it may", %{tenant: t} do
+      settings = %{"operation" => "get", "store" => "s", "key" => "nope", "default" => nil}
+      result = run(t, [step("get", settings)])
+
+      assert result.error.type == "store_key_not_found"
+      assert "store_key_not_found" in Alternera.Plugins.Store.raises(settings)
+
+      refute "store_key_not_found" in Alternera.Plugins.Store.raises(
+               Map.put(settings, "default", "none")
+             )
+    end
+
     test "a try catches store_key_not_found by name", %{tenant: t} do
       try_node = %{
         "id" => "try-1",

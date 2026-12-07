@@ -57,7 +57,7 @@ defmodule Alternera.Plugins.RateLimitTest do
 
       assert {:ok, %{rate: %{burst: 9}, key: "${var.tenant}"}} =
                RateLimit.init(%{
-                 "requests" => "5",
+                 "requests" => 5,
                  "per_seconds" => 60,
                  "burst" => 9,
                  "key" => "${var.tenant}"
@@ -69,7 +69,14 @@ defmodule Alternera.Plugins.RateLimitTest do
       assert {:error, [_]} = RateLimit.init(%{"requests" => 0, "per_seconds" => 1})
       assert {:error, [_]} = RateLimit.init(%{"requests" => 1, "per_seconds" => 3601})
 
-      assert {:error, ["unknown Rate limit setting(s): name"]} =
+      # A string of digits is its number, as stored steps may hold it.
+      assert {:ok, %{rate: %{requests: 5, per_seconds: 1}}} =
+               RateLimit.init(%{"requests" => " 5", "per_seconds" => "1"})
+
+      assert {:error, ["requests must be a whole number from 1 to 1000000"]} =
+               RateLimit.init(%{"requests" => "five", "per_seconds" => 1})
+
+      assert {:error, ["name is not a setting"]} =
                RateLimit.init(%{"requests" => 1, "per_seconds" => 1, "name" => "x"})
     end
 

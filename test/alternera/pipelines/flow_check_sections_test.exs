@@ -82,7 +82,7 @@ defmodule Alternera.Pipelines.FlowCheckSectionsTest do
     }
 
     assert [message] = messages(check(response([transform])))
-    assert message =~ "after step shape: Transform: To row 1: "
+    assert message =~ "after step shape: To row 1: "
   end
 
   test "a head-only step inside a choice that waits for the body is refused" do

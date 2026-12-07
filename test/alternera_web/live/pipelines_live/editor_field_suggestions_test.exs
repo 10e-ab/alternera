@@ -367,7 +367,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorFieldSuggestionsTest do
       add_step(view, "throttle")
 
       assert [%{"value" => "partner-erp", "description" => "Used in Partner"}] =
-               entries(render(view), "pipeline-step-before-0-guard-name")
+               entries(render(view), "pipeline-step-before-0-f-name")
     end
 
     test "a Circuit breaker container is offered the steps' names", %{

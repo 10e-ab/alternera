@@ -2,46 +2,39 @@ defmodule Alternera.Plugins.CircuitBreaker.Editor do
   @moduledoc """
   Editor for a Circuit breaker step that opens the rest of the exchange in
   Before (`Alternera.Plugins.CircuitBreaker`, whose `editor/0` names
-  it), on the editor contract (`Alternera.Plugin.Editor`). Its settings
-  are a Circuit breaker container's, and so are its fields: the ones the
-  container's panel shows, with the same labels (`fields/0`), each blank at
-  its default (the placeholder), the outcomes counted as failures as
-  checkboxes, and what is wrong with them as the save would say it
-  (`Gate.setting_errors/1`). One setting is the step's own, not a
-  container's: On refusal (`on_refusal`), a segmented Fail / Skip to After
-  whose Fail, the default, leaves the key out, so a step never touched there
-  keeps the settings it had.
+  it), on the editor base (`use Alternera.Plugin.Editor`). Its fields are
+  the plugin's schema (`CircuitBreaker.settings_schema/0`), which a
+  Circuit breaker container's are too: the numbers drawn by the default
+  editor's `Default.field/1`, each blank at its default (the
+  placeholder) with its error under it, and three of its own:
+
+    * Name, a text input that suggests the names steps and containers of
+      its kind use across the tenant (`shared_names`,
+      `Plugin.Editor.shared_name_suggestions/1`), since the same name
+      shares a circuit;
+    * Counts as a failure (`on`), one checkbox per outcome
+      (`Gate.failure_kinds/0`), at least one kept;
+    * On refusal (`on_refusal`), the step's own setting, which the call
+      adapter checks and no schema field holds: a segmented Fail / Skip to
+      After whose Fail, the default, leaves the key out, so a step never
+      touched there keeps the settings it had.
+
+  The errors are the host's `setting_errors` after a refused save, else
+  the plugin's own (`Alternera.Plugin.Settings.errors/2`) over the
+  settings as they are typed.
 
   The Throttle step's editor is built the same way in its own package; what
   the two share is written out in each, by decision, so neither package
   depends on the other.
-
-  Of the props (`Alternera.Plugin.Editor.props/0`) it reads `id`,
-  `prefix` (the step's DOM id), `settings`, `read_only`, `shared_names`
-  (the names steps and containers of its kind use across the tenant,
-  which Name suggests, `Plugin.Editor.shared_name_suggestions/1`) and,
-  through the
-  notify, `node_key` and `notify`. A number is kept as an integer when it is
-  one, as typed otherwise, so the save refuses it by name; a blank field is
-  left out (`Plugin.Editor.put_number/3`, `put_text/3`). The settings go to
-  the pipeline editor with
-  `Alternera.Plugin.Editor.notify_step_settings_changed/2`.
   """
-  use Phoenix.LiveComponent
-  require Logger
-
-  import Alternera.Plugin.Editor,
-    only: [
-      notify_step_settings_changed: 2,
-      put_number: 3,
-      put_text: 3,
-      section_toggle: 1,
-      shared_name_suggestions: 1
-    ]
+  use Alternera.Plugin.Editor
 
   import Alternera.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
   alias Alternera.Plugin.CallAdapter
+  alias Alternera.Plugin.Editor.Default
+  alias Alternera.Plugin.Editor.RowErrors
+  alias Alternera.Plugin.Settings
   alias Alternera.Plugins.CircuitBreaker
   alias Alternera.Plugins.CircuitBreaker.Gate
 
@@ -54,48 +47,21 @@ defmodule Alternera.Plugins.CircuitBreaker.Editor do
     "tls" => "TLS failure"
   }
 
+  # The fields `Default.field/1` draws; Name and `on` are drawn here.
+  @numbers ~w(failures open_ms trial_calls)
+
   @impl true
   def update(assigns, socket) do
-    {:ok,
-     socket
-     |> assign(assigns)
-     |> assign_new(:read_only, fn -> false end)
-     |> assign_new(:shared_names, fn -> [] end)
-     |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])}
-  end
-
-  @impl true
-  def handle_event(event, params, %{assigns: %{read_only: true}} = socket) do
-    Logger.warning(
-      "CircuitBreaker.Editor #{event} refused: the pipeline editor is read-only (#{inspect(Map.keys(params))})"
-    )
-
-    {:noreply, socket}
-  end
-
-  # A setting's input (`<prefix>-guard-<field>`): its value, as typed.
-  def handle_event("change", %{"_target" => [name]} = params, socket)
-      when is_map_key(params, name) do
-    field = String.replace_prefix(name, socket.assigns.prefix <> "-guard-", "")
-    settings = settings(socket.assigns.settings)
-
-    case {Map.fetch!(params, name), List.keyfind(fields(), field, 0)} do
-      {value, {"name", _label, :text}} when is_binary(value) ->
-        changed(socket, settings, put_text(settings, field, value))
-
-      {value, {_field, _label, :number}} when is_binary(value) ->
-        changed(socket, settings, put_number(settings, field, value))
-
-      {value, _field} ->
-        Logger.warning("CircuitBreaker.Editor ignored #{name} = #{inspect(value)}")
-        {:noreply, socket}
-    end
+    socket = update_props(socket, assigns)
+    {:ok, assign(socket, schema: CircuitBreaker.settings_schema(), outputs: [])}
   end
 
   # An outcome checkbox (`<prefix>-guard-on[<outcome>]`, a hidden "false"
   # before the checkbox's "true"): none left keeps the one there was.
-  def handle_event("change", %{"_target" => [name, outcome]} = params, socket) do
-    settings = settings(socket.assigns.settings)
+  @impl true
+  def handle_event("change", %{"_target" => [name, outcome]} = params, socket)
+      when name != "" do
+    settings = socket.assigns.settings
     value = get_in(params, [name, outcome])
 
     if name == socket.assigns.prefix <> "-guard-on" and value in ["true", "false"] and
@@ -103,28 +69,28 @@ defmodule Alternera.Plugins.CircuitBreaker.Editor do
       counted = failures_counted(settings["on"])
       counted = if value == "true", do: [outcome | counted], else: counted -- [outcome]
       on = Enum.filter(Gate.failure_kinds(), &(&1 in counted))
-      changed(socket, settings, if(on == [], do: settings, else: Map.put(settings, "on", on)))
-    else
-      Logger.warning(
-        "CircuitBreaker.Editor ignored an outcome #{inspect({name, outcome, value})}"
-      )
 
-      {:noreply, socket}
+      {:noreply,
+       put_settings(socket, if(on == [], do: settings, else: Map.put(settings, "on", on)))}
+    else
+      field_change(socket, params)
     end
   end
+
+  def handle_event("change", params, socket), do: field_change(socket, params)
 
   # On refusal: "fail", the default, is left out of the settings. The
   # choice comes as `choice`: a browser sends a button's own `value`
   # attribute (empty here) as `value`, over a `phx-value-value`.
   def handle_event("on_refusal", %{"choice" => value}, socket) do
-    settings = settings(socket.assigns.settings)
+    settings = socket.assigns.settings
 
     cond do
       value == "fail" ->
-        changed(socket, settings, Map.delete(settings, "on_refusal"))
+        {:noreply, put_settings(socket, Map.delete(settings, "on_refusal"))}
 
       value in CallAdapter.on_refusal_values() ->
-        changed(socket, settings, Map.put(settings, "on_refusal", value))
+        {:noreply, put_settings(socket, Map.put(settings, "on_refusal", value))}
 
       true ->
         Logger.warning("CircuitBreaker.Editor ignored on_refusal #{inspect(value)}")
@@ -132,41 +98,16 @@ defmodule Alternera.Plugins.CircuitBreaker.Editor do
     end
   end
 
-  def handle_event(event, params, socket) do
-    Logger.warning("CircuitBreaker.Editor ignored #{event}: #{inspect(Map.keys(params))}")
-    {:noreply, socket}
-  end
+  # A field `Default.field/1` draws, or Name: its value, as typed.
+  defp field_change(socket, params) do
+    case Default.handle_field_event("change", params, socket.assigns) do
+      {:ok, settings} ->
+        {:noreply, put_settings(socket, settings)}
 
-  defp changed(socket, settings, settings), do: {:noreply, socket}
-
-  defp changed(socket, _settings, changed) do
-    notify_step_settings_changed(socket.assigns, changed)
-    {:noreply, assign(socket, :settings, changed)}
-  end
-
-  # The settings a field edits, in order, as `{field, label, input}`, with
-  # the labels the container's panel gives them.
-  defp fields,
-    do: [
-      {"name", "Name", :text},
-      {"failures", "Failures", :number},
-      {"open_ms", "Open for (ms)", :number},
-      {"trial_calls", "Trial calls", :number},
-      {"on", "Counts as a failure", :failures}
-    ]
-
-  defp placeholder("name"), do: "its own"
-
-  defp placeholder(field) do
-    case Gate.default(field) do
-      nil -> "none"
-      value -> to_string(value)
+      :error ->
+        Logger.warning("CircuitBreaker.Editor ignored a change of #{inspect(params["_target"])}")
+        {:noreply, socket}
     end
-  end
-
-  defp range(field) do
-    range = Gate.limit(field)
-    {Integer.to_string(range.first), Integer.to_string(range.last)}
   end
 
   defp failure_options,
@@ -180,26 +121,32 @@ defmodule Alternera.Plugins.CircuitBreaker.Editor do
   defp on_refusal(%{"on_refusal" => "skip_to_after"}), do: "skip_to_after"
   defp on_refusal(_settings), do: "fail"
 
-  defp settings(settings) when is_map(settings),
-    do: Map.new(settings, fn {key, value} -> {to_string(key), value} end)
+  # The host's keyed errors after a refused save, else the plugin's own
+  # over the settings as typed.
+  defp keyed([_ | _] = setting_errors, _settings), do: setting_errors
+  defp keyed(_none, settings), do: Settings.errors(CircuitBreaker, settings)
 
-  defp settings(_settings), do: %{}
-
-  defp text(nil), do: ""
-  defp text(value), do: to_string(value)
+  defp error_text(keyed, key) do
+    case RowErrors.at(keyed, [key]) do
+      nil -> nil
+      error -> RowErrors.field_text(error)
+    end
+  end
 
   @impl true
   def render(assigns) do
-    settings = settings(assigns.settings)
+    keyed = keyed(assigns.setting_errors, assigns.settings)
 
     assigns =
       assign(assigns,
-        values: settings,
-        fields: fields(),
-        counted: failures_counted(settings["on"]),
-        on_refusal: on_refusal(settings),
-        problems:
-          Enum.map(Gate.setting_errors(settings) ++ on_refusal_errors(settings), &labelled/1)
+        keyed: keyed,
+        name_field: Enum.find(assigns.schema, &(&1.key == "name")),
+        numbers: Enum.filter(assigns.schema, &(&1.key in @numbers)),
+        name_error: error_text(keyed, "name"),
+        on_error: error_text(keyed, "on"),
+        counted: failures_counted(assigns.settings["on"]),
+        on_refusal: on_refusal(assigns.settings),
+        problems: unplaced(keyed) ++ on_refusal_errors(assigns.settings)
       )
 
     ~H"""
@@ -209,84 +156,90 @@ defmodule Alternera.Plugins.CircuitBreaker.Editor do
         <p id={"#{@prefix}-guard-help"} class="text-xs text-gray-500 dark:text-gray-300">
           Refuses the exchange here (circuit_open, 503) while the circuit is open; its Close in After counts the response status. After Failures failed exchanges in a row the circuit opens for Open for, then Trial calls go through. Steps and containers with the same Name share one circuit across the tenant's pipelines.
         </p>
+        <ul
+          :if={@problems != []}
+          id={"#{@prefix}-guard-problems"}
+          role="alert"
+          class="list-disc pl-5 text-xs text-red-600 dark:text-red-400"
+        >
+          <li :for={problem <- @problems}>{problem}</li>
+        </ul>
         <div id={"#{@prefix}-guard-settings"} class="grid grid-cols-1 md:grid-cols-4 gap-3">
-          <%= for {field, label, input} <- @fields do %>
-            <%= case input do %>
-              <% :failures -> %>
-                <fieldset id={"#{@prefix}-guard-#{field}"} class="md:col-span-4">
-                  <legend class="block text-xs font-medium text-gray-600 dark:text-gray-300">
-                    {label}
-                  </legend>
-                  <div class="mt-1 flex flex-wrap items-center gap-4">
-                    <label
-                      :for={{outcome, outcome_label} <- failure_options()}
-                      class="inline-flex items-center gap-1 text-xs text-gray-700 dark:text-gray-300"
-                    >
-                      <input
-                        type="hidden"
-                        name={"#{@prefix}-guard-on[#{outcome}]"}
-                        value="false"
-                      />
-                      <input
-                        type="checkbox"
-                        id={"#{@prefix}-guard-on-#{outcome}"}
-                        name={"#{@prefix}-guard-on[#{outcome}]"}
-                        phx-change="change"
-                        phx-target={@myself}
-                        value="true"
-                        checked={outcome in @counted}
-                        disabled={@read_only or @counted == [outcome]}
-                        title={@counted == [outcome] && "A breaker counts at least one outcome"}
-                        class="alternera-check"
-                      /> {outcome_label}
-                    </label>
-                  </div>
-                </fieldset>
-              <% input -> %>
-                <div>
-                  <label
-                    for={"#{@prefix}-guard-#{field}"}
-                    class="block text-xs font-medium text-gray-600 dark:text-gray-300"
-                  >
-                    {label}
-                  </label>
-                  <%!-- The one text field is Name: steps and containers that give the
-                       same one share a gate, so the names in use are offered. --%>
-                  <.suggest_input
-                    :if={input == :text}
-                    id={"#{@prefix}-guard-#{field}"}
-                    name={"#{@prefix}-guard-#{field}"}
-                    value={text(@values[field])}
-                    suggestions={shared_name_suggestions(@shared_names)}
-                    placeholder={placeholder(field)}
-                    spellcheck="false"
-                    phx-change="change"
-                    phx-target={@myself}
-                    phx-debounce="300"
-                    disabled={@read_only}
-                    class="alternera-input-sm w-full font-mono"
-                    wrapper_class="mt-1"
-                  />
-                  <input
-                    :if={input == :number}
-                    type="number"
-                    id={"#{@prefix}-guard-#{field}"}
-                    name={"#{@prefix}-guard-#{field}"}
-                    value={text(@values[field])}
-                    placeholder={placeholder(field)}
-                    min={elem(range(field), 0)}
-                    max={elem(range(field), 1)}
-                    autocomplete="off"
-                    spellcheck="false"
-                    phx-change="change"
-                    phx-target={@myself}
-                    phx-debounce="300"
-                    disabled={@read_only}
-                    class="alternera-input-sm mt-1 w-full"
-                  />
-                </div>
-            <% end %>
-          <% end %>
+          <%!-- Name: steps and containers that give the same one share a
+               circuit, so the names in use are offered. --%>
+          <div class="space-y-1">
+            <label
+              for={"#{@prefix}-f-name"}
+              class="block text-xs font-medium text-gray-700 dark:text-gray-300"
+            >
+              {Default.label(@name_field)}
+            </label>
+            <.suggest_input
+              id={"#{@prefix}-f-name"}
+              name={"#{@prefix}-f[name]"}
+              value={@settings["name"]}
+              suggestions={shared_name_suggestions(@shared_names)}
+              placeholder="its own"
+              spellcheck="false"
+              phx-change="change"
+              phx-target={@myself}
+              phx-debounce="300"
+              disabled={@read_only}
+              aria-invalid={@name_error && "true"}
+              class={["alternera-input-xs w-full font-mono", @name_error && "alternera-input-error"]}
+            />
+            <p
+              :if={@name_error}
+              id={"#{@prefix}-f-name-error"}
+              role="alert"
+              class="text-xs font-medium text-red-700 dark:text-red-300"
+            >
+              {@name_error}
+            </p>
+          </div>
+          <Default.field
+            :for={field <- @numbers}
+            field={field}
+            path={[field.key]}
+            settings={@settings}
+            prefix={@prefix}
+            setting_errors={@keyed}
+            read_only={@read_only}
+            target={@myself}
+          />
+          <fieldset id={"#{@prefix}-guard-on"} class="md:col-span-4">
+            <legend class="block text-xs font-medium text-gray-600 dark:text-gray-300">
+              Counts as a failure
+            </legend>
+            <div class="mt-1 flex flex-wrap items-center gap-4">
+              <label
+                :for={{outcome, outcome_label} <- failure_options()}
+                class="inline-flex items-center gap-1 text-xs text-gray-700 dark:text-gray-300"
+              >
+                <input type="hidden" name={"#{@prefix}-guard-on[#{outcome}]"} value="false" />
+                <input
+                  type="checkbox"
+                  id={"#{@prefix}-guard-on-#{outcome}"}
+                  name={"#{@prefix}-guard-on[#{outcome}]"}
+                  phx-change="change"
+                  phx-target={@myself}
+                  value="true"
+                  checked={outcome in @counted}
+                  disabled={@read_only or @counted == [outcome]}
+                  title={@counted == [outcome] && "A breaker counts at least one outcome"}
+                  class="alternera-check"
+                /> {outcome_label}
+              </label>
+            </div>
+            <p
+              :if={@on_error}
+              id={"#{@prefix}-guard-on-error"}
+              role="alert"
+              class="mt-1 text-xs font-medium text-red-700 dark:text-red-300"
+            >
+              {@on_error}
+            </p>
+          </fieldset>
         </div>
         <div id={"#{@prefix}-guard-on_refusal"}>
           <span
@@ -322,43 +275,30 @@ defmodule Alternera.Plugins.CircuitBreaker.Editor do
             {on_refusal_help(@on_refusal)}
           </p>
         </div>
-        <ul
-          :if={@problems != []}
-          id={"#{@prefix}-guard-problems"}
-          class="list-disc pl-5 text-xs text-red-600 dark:text-red-400"
-        >
-          <li :for={problem <- @problems}>{problem}</li>
-        </ul>
       </div>
     </div>
     """
   end
 
-  # A stored value the save refuses (`CircuitBreaker.init/1`), said here.
+  # The errors no field shows: the settings' own (not an object).
+  defp unplaced(keyed) do
+    keys = Enum.map(CircuitBreaker.settings_schema(), & &1.key)
+
+    for %{key: key, message: message} <- keyed,
+        not match?([first | _] when is_binary(first), key) or hd(key) not in keys,
+        do: message
+  end
+
+  # A stored value the save refuses (`Plugin.CallAdapter.init/2`), said here.
   defp on_refusal_errors(%{"on_refusal" => value}) do
     if value in CallAdapter.on_refusal_values(),
       do: [],
       else: [
-        "on_refusal is #{Enum.map_join(CallAdapter.on_refusal_values(), " or ", &inspect/1)}"
+        "On refusal is #{Enum.map_join(CallAdapter.on_refusal_values(), " or ", &inspect/1)}"
       ]
   end
 
   defp on_refusal_errors(_settings), do: []
-
-  # `Gate` names settings by their keys, as the API and the YAML write
-  # them; here they read as the fields above are labelled. `on` is left
-  # as it is: the word is too common to replace.
-  defp labelled(message) do
-    fields()
-    |> Enum.reject(fn {field, _label, _input} -> field == "on" end)
-    |> Enum.reduce(message, fn {field, label, _input}, message ->
-      String.replace(message, ~r/\b#{field}\b/, label)
-    end)
-    |> String.replace(~r/\Aon_refusal\b/, "On refusal")
-    |> then(fn message ->
-      String.upcase(String.first(message)) <> String.slice(message, 1..-1//1)
-    end)
-  end
 
   # What On refusal does, with the status the plugin says it refuses with
   # (`exchange_opener/0`).

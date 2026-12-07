@@ -609,6 +609,16 @@ defmodule Alternera.Plugins.Store do
     end
   end
 
+  @known_errors [
+    :store_key_not_found,
+    :store_key_exists,
+    :store_value_too_large,
+    :store_full,
+    :store_invalid_value,
+    :store_type_mismatch,
+    :store_unavailable
+  ]
+
   # The host's own refusals of a name or a key are this step's
   # `store_invalid_value`; the init and `writable/3` checked both first.
   defp store_error(reason, opts, key) when reason in [:store_invalid_name, :store_reserved_key],
@@ -620,8 +630,20 @@ defmodule Alternera.Plugins.Store do
       {:error, "store_invalid_value",
        "cache #{inspect(opts.cache)} is not a cache container of this pipeline"}
 
-  defp store_error(reason, opts, key) do
+  defp store_error(reason, opts, key) when reason in @known_errors do
     {:error, Atom.to_string(reason), describe_error(reason, opts.store, key)}
+  end
+
+  # A reason the host gives that this step does not know (the SDK types a
+  # store error as any atom): the step fails `store_unavailable`, a type
+  # it declares, with the reason in the message, and the reason is logged.
+  defp store_error(reason, opts, key) do
+    Logger.error(
+      "Store step: store #{opts.store} answered #{inspect(reason)} for " <>
+        "#{inspect(key)}, a reason the step does not know"
+    )
+
+    {:error, "store_unavailable", "store #{opts.store} failed: #{inspect(reason, limit: 5)}"}
   end
 
   defp describe_error(:store_key_not_found, store, key),
@@ -749,7 +771,7 @@ defmodule Alternera.Plugins.Store do
       },
       %{
         key: "by",
-        type: :string,
+        type: :number,
         required: false,
         description:
           "update increment: the number to add (default 1; may be negative or a decimal)."
@@ -763,7 +785,7 @@ defmodule Alternera.Plugins.Store do
       },
       %{
         key: "initial",
-        type: :string,
+        type: :json,
         required: false,
         description: "update with create_if_missing: the starting value."
       },
@@ -813,7 +835,8 @@ defmodule Alternera.Plugins.Store do
   def raises(settings) when is_map(settings) do
     own =
       case Map.get(settings, "operation") do
-        "get" -> if Map.has_key?(settings, "default"), do: [], else: ["store_key_not_found"]
+        # A `default` of null is none, as `operation_opts/3` reads it.
+        "get" -> if Map.get(settings, "default") != nil, do: [], else: ["store_key_not_found"]
         "put" -> put_raises(settings)
         "update" -> update_raises(settings)
         _other -> []

@@ -1,7 +1,11 @@
 defmodule Alternera.Plugins.Script.Settings do
   @moduledoc """
-  Checks a Script step's settings (`init/1`) and words them for the
-  pipeline list (`describe/1`).
+  Prepares a Script step's settings once the SDK cast them against
+  `Plugins.Script.settings_schema/0` (`opts/1`, the plugin's
+  `settings_opts/1`), and words them for the pipeline list
+  (`describe/1`). The schema checks the direction, the language, the
+  source's type and size, the mode, the declared outputs' shape and count,
+  and the To list; what it cannot say is checked here, keyed at its field.
 
       %{"direction" => "response", "language" => "lua", "source" => "return string.upper(body)"}
 
@@ -62,6 +66,8 @@ defmodule Alternera.Plugins.Script.Settings do
   """
 
   alias Alternera.Plugin.Location
+  alias Alternera.Plugin.SettingError
+  alias Alternera.Plugin.Settings
   alias Alternera.Plugin.Targets
   alias Alternera.Plugins.Script.AutoStream
   alias Alternera.Plugins.Script.DeclaredOutputs
@@ -72,7 +78,6 @@ defmodule Alternera.Plugins.Script.Settings do
 
   @directions ~w(request response)
   @languages ~w(lua)
-  @keys ~w(direction language source target targets mode outputs)
   @modes ~w(stream full_body)
   @max_source_bytes 64 * 1024
 
@@ -130,26 +135,28 @@ defmodule Alternera.Plugins.Script.Settings do
   @doc "The largest source a step takes, in bytes."
   def max_source_bytes, do: @max_source_bytes
 
-  @spec init(term()) :: {:ok, opts()} | {:error, [String.t()]}
-  def init(settings) when is_map(settings) do
-    settings = Map.new(settings, fn {k, v} -> {to_string(k), v} end)
+  @doc """
+  The prepared form of settings the SDK cast (`Alternera.Plugin.Settings`):
+  `{:ok, opts}`, or `{:error, errors}` keyed at the field each is about.
+  """
+  @spec opts(Settings.t()) ::
+          {:ok, opts()} | {:error, [SettingError.t() | String.t()]}
+  def opts(%Settings{values: values, side: direction} = cast) do
+    access = cast.direction
 
-    with :ok <- known_keys(settings),
-         :ok <- declared_outputs(settings["outputs"]),
-         {:ok, direction, access} <- direction(settings["direction"]),
-         :ok <- language(settings["language"]),
-         {:ok, source} <- source(settings["source"]),
+    with :ok <- declared_outputs(Settings.rows(cast, ["outputs"])),
+         {:ok, source} <- at(["source"], source(values["source"])),
          # Parsed once for every question asked of it below.
          parsed = source && Reads.parsed(source),
-         {:ok, records} <- records(parsed),
-         {:ok, mode} <- mode(settings["mode"], records, source),
-         {:ok, records_at, records_as, omit} <- stream_line(parsed, records),
-         {:ok, hooks} <- hooks(parsed, records, records_at, records_as),
-         {:ok, target, output_rows} <- targets(settings, direction, access),
-         :ok <- record_outputs(records, output_rows),
+         {:ok, records} <- at(["source"], records(parsed)),
+         {:ok, mode} <- at(["mode"], mode(values["mode"], records, source)),
+         {:ok, records_at, records_as, omit} <- at(["source"], stream_line(parsed, records)),
+         {:ok, hooks} <- at(["source"], hooks(parsed, records, records_at, records_as)),
+         {:ok, target, output_rows} <- cast_targets(values, cast.targets, direction, access),
+         :ok <- at(["targets"], record_outputs(records, output_rows)),
          # By the source, so it is kept (`Script.Memo`).
          reads = if(parsed, do: Reads.analyse(source), else: %{fields: [], unknown: false}),
-         :ok <- streamable(mode, source, reads, target, direction) do
+         :ok <- at(["mode"], streamable(mode, source, reads, target, direction)) do
       {:ok,
        %{
          direction: direction,
@@ -157,7 +164,7 @@ defmodule Alternera.Plugins.Script.Settings do
          source: source,
          hash: source && hash(source),
          target: target,
-         target_row?: target_row?(settings, target),
+         target_row?: target_row?(values, target),
          outputs: output_rows,
          reads: reads,
          records: records,
@@ -169,13 +176,15 @@ defmodule Alternera.Plugins.Script.Settings do
          mode: mode,
          auto_stream: auto_stream(mode, {source, parsed}, target, output_rows, direction)
        }}
-    else
-      {:error, messages} when is_list(messages) -> {:error, messages}
-      {:error, message} -> {:error, [message]}
     end
   end
 
-  def init(_settings), do: {:error, ["Script settings must be an object"]}
+  # A check's refusal, keyed at the field it is about.
+  defp at(_key, :ok), do: :ok
+  defp at(_key, {:ok, _value} = ok), do: ok
+  defp at(_key, {:ok, _a, _b} = ok), do: ok
+  defp at(_key, {:ok, _a, _b, _c} = ok), do: ok
+  defp at(key, {:error, message}), do: {:error, [SettingError.new(key, message)]}
 
   # A Full body script that only maps the records of its own whole body
   # runs per record (`Script.AutoStream`): the source it runs then, and
@@ -195,10 +204,12 @@ defmodule Alternera.Plugins.Script.Settings do
 
   defp auto_stream(_mode, _read, _target, _outputs, _direction), do: nil
 
-  # The named values the step declares (`Script.DeclaredOutputs`), every
-  # problem at once.
-  defp declared_outputs(list) do
-    case DeclaredOutputs.errors(list) do
+  # The named values the step declares (`Script.DeclaredOutputs`): each
+  # name, every problem at once.
+  # Each entry with its stored index (`Settings.rows/2`), so a lenient
+  # load names a kept entry where it is stored.
+  defp declared_outputs(rows) do
+    case DeclaredOutputs.errors(rows) do
       [] -> :ok
       errors -> {:error, errors}
     end
@@ -234,23 +245,14 @@ defmodule Alternera.Plugins.Script.Settings do
   @spec hash(String.t()) :: String.t()
   def hash(source), do: :sha256 |> :crypto.hash(source) |> Base.encode16(case: :lower)
 
-  defp known_keys(settings) do
-    case settings |> Map.keys() |> Kernel.--(@keys) do
-      [] -> :ok
-      unknown -> {:error, "Unknown Script setting(s): #{Enum.join(Enum.sort(unknown), ", ")}"}
-    end
-  end
-
   # `answer` (an Implementation of own steps) runs as a request
   # step whose writes may reach the response its flow makes, and whose
-  # returned value goes there by default.
+  # returned value goes there by default. For `place/1`, which reads
+  # stored settings the cast has not seen.
   defp direction("request"), do: {:ok, :request, :request}
   defp direction("response"), do: {:ok, :response, :response}
   defp direction("answer"), do: {:ok, :request, :answer}
-  defp direction(nil), do: {:error, "Script needs a direction: request or response"}
-
-  defp direction(other),
-    do: {:error, "Script direction must be request or response, got #{inspect(other)}"}
+  defp direction(_other), do: :error
 
   # Where the returned value goes when the step names no place: the whole
   # body of its direction, the response it makes for an `answer` step.
@@ -263,28 +265,57 @@ defmodule Alternera.Plugins.Script.Settings do
   # set in `outputs`, for the steps after it (`Plugin.StepOutputs`), as
   # an empty list does for a Request or a Call.
   defp targets(%{"targets" => _rows} = settings, direction, access) do
-    with {:ok, rows} <- prefixed(Targets.parse(settings, outputs(), access), "Script: ") do
-      case Enum.split_with(rows, &(&1.output == "body")) do
-        {[], []} ->
-          {:ok, nil, []}
-
-        # Only outputs: what the script returns goes nowhere, so the step
-        # holds no body for it and runs on the head.
-        {[], output_rows} ->
+    with {:ok, rows} <- prefixed(Targets.parse(settings, outputs(), access), "Script: "),
+         {:ok, row, output_rows} <- result_row(rows) do
+      case row do
+        nil ->
           {:ok, nil, output_rows}
 
-        {[row], output_rows} ->
+        row ->
           with {:ok, target} <- target(Location.to_settings(row.to), direction, access),
                do: {:ok, target, output_rows}
-
-        {_several, _output_rows} ->
-          {:error, "Script: the returned value goes to one place: one Result row"}
       end
     end
   end
 
   defp targets(settings, direction, access) do
     with {:ok, target} <- target(settings["target"], direction, access), do: {:ok, target, []}
+  end
+
+  # The same from the rows the cast parsed, which it checked against the
+  # direction: the body row's place must be a whole body.
+  defp cast_targets(%{"targets" => _rows}, rows, _direction, _access) do
+    with {:ok, row, output_rows} <- at(["targets"], result_row(rows)) do
+      case row do
+        nil ->
+          {:ok, nil, output_rows}
+
+        %{to: to} ->
+          index = Enum.find_index(rows, &(&1 == row))
+
+          with :ok <- at(["targets", index, "to"], whole_body(to)),
+               do: {:ok, to, output_rows}
+      end
+    end
+  end
+
+  # The single `"target"` is the To list's one row, keyed as it.
+  defp cast_targets(_values, [%{to: to}], _direction, _access) do
+    with :ok <- at(["targets", 0, "to"], whole_body(to)), do: {:ok, to, []}
+  end
+
+  defp cast_targets(_values, _rows, direction, access),
+    do: {:ok, default_target(direction, access), []}
+
+  # The To list's body row, if any, and its outputs rows. Only outputs:
+  # what the script returns goes nowhere, so the step holds no body for it
+  # and runs on the head.
+  defp result_row(rows) do
+    case Enum.split_with(rows, &(&1.output == "body")) do
+      {[], output_rows} -> {:ok, nil, output_rows}
+      {[row], output_rows} -> {:ok, row, output_rows}
+      {_several, _output_rows} -> {:error, "the returned value goes to one place: one Result row"}
+    end
   end
 
   @doc """
@@ -344,7 +375,7 @@ defmodule Alternera.Plugins.Script.Settings do
 
   # A record script's outputs: when they would be written is not defined.
   defp record_outputs(true, [_ | _]),
-    do: {:error, "Script: a record script (each) cannot write outputs rows"}
+    do: {:error, "a record script (each) cannot write outputs rows"}
 
   defp record_outputs(_records, _rows), do: :ok
 
@@ -352,7 +383,7 @@ defmodule Alternera.Plugins.Script.Settings do
 
   defp target(settings, _direction, access) do
     with {:ok, target} <- prefixed(Location.parse(settings), "Script target: "),
-         :ok <- whole_body(target),
+         :ok <- prefixed(whole_body(target), "Script target: "),
          :ok <- prefixed(Location.allowed(target, access, :write), "Script: ") do
       {:ok, target}
     end
@@ -363,7 +394,7 @@ defmodule Alternera.Plugins.Script.Settings do
   defp whole_body(%{in: kind, path: [_ | _]}) when kind in [:request_body, :response_body],
     do:
       {:error,
-       "Script target: a script writes a whole body; to change one field, decode and encode the body in the script"}
+       "a script writes a whole body; to change one field, decode and encode the body in the script"}
 
   defp whole_body(_target), do: :ok
 
@@ -380,19 +411,11 @@ defmodule Alternera.Plugins.Script.Settings do
   def own_body(:request), do: :request_body
   def own_body(:response), do: :response_body
 
-  defp language(language) when language in @languages, do: :ok
-  defp language(nil), do: :ok
-
-  defp language(other),
-    do: {:error, ~s(Script language must be "lua", got #{inspect(other)})}
-
+  # The schema checked its type and size.
   defp source(source) when is_binary(source) do
     cond do
       String.trim(source) == "" ->
         {:ok, nil}
-
-      byte_size(source) > @max_source_bytes ->
-        {:error, "Script source is #{byte_size(source)} bytes; at most #{@max_source_bytes}"}
 
       not String.valid?(source) ->
         {:error, "Script source is not valid UTF-8"}
@@ -408,7 +431,6 @@ defmodule Alternera.Plugins.Script.Settings do
   end
 
   defp source(nil), do: {:ok, nil}
-  defp source(other), do: {:error, "Script source must be text, got #{inspect(other, limit: 3)}"}
 
   @doc """
   The keys of a `stream` line's `from`: `$.customers`, `customers`,
@@ -450,9 +472,6 @@ defmodule Alternera.Plugins.Script.Settings do
     do:
       {:error,
        "Script is in Full body mode but defines each, a Stream script's function: switch to Stream, or remove each"}
-
-  defp mode(other, _records, _source),
-    do: {:error, "Script mode must be stream or full_body, got #{inspect(other)}"}
 
   # `head` and `tail` are a Stream script's, on the keys around an
   # array inside the body; elsewhere a function of either name is the
@@ -496,7 +515,7 @@ defmodule Alternera.Plugins.Script.Settings do
         {:ok, [], nil, Omit.none()}
 
       {{:error, message}, _records} ->
-        {:error, "Script: " <> message}
+        {:error, message}
 
       {{:ok, _line}, false} ->
         {:error,
@@ -513,7 +532,7 @@ defmodule Alternera.Plugins.Script.Settings do
   defp stream_omit(%{omit_nulls: nulls, omit_empty: empty}) do
     case Omit.parse(nulls, empty) do
       {:ok, omit} -> {:ok, omit}
-      {:error, message} -> {:error, "Script: stream's " <> message}
+      {:error, message} -> {:error, "stream's " <> message}
     end
   end
 
@@ -524,8 +543,7 @@ defmodule Alternera.Plugins.Script.Settings do
 
     if Enum.any?(keys, &String.contains?(&1, ["[", "]"])),
       do:
-        {:error,
-         "Script: stream's from names object keys only (rows, data.items), got #{inspect(from)}"},
+        {:error, "stream's from names object keys only (rows, data.items), got #{inspect(from)}"},
       else: {:ok, keys}
   end
 
@@ -535,7 +553,7 @@ defmodule Alternera.Plugins.Script.Settings do
   defp as_name(_name, []),
     do:
       {:error,
-       "Script: stream's as renames an array inside the body; the body itself has no name to change"}
+       "stream's as renames an array inside the body; the body itself has no name to change"}
 
   defp as_name(name, path), do: {:ok, if(name == List.last(path), do: nil, else: name)}
 

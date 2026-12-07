@@ -61,33 +61,30 @@ defmodule Alternera.Plugins.TransformTest do
     end
 
     test "need a direction" do
-      assert {:error, ["Rewrite needs a direction: request or response"]} =
-               Rewrite.init(%{"rewrites" => [@header]})
+      assert {:error, ["direction is required"]} = Rewrite.init(%{"rewrites" => [@header]})
 
-      assert {:error, ["Transform needs a direction: request or response"]} =
-               Transform.init(%{})
+      assert {:error, ["direction is required"]} = Transform.init(%{})
 
       assert {:error, [message]} = Rewrite.init(%{"direction" => "both"})
-      assert message == ~s{Rewrite direction must be request or response, got "both"}
+      assert message =~ "direction must be"
     end
 
     test "refuse an unknown setting, the old shapes among them" do
-      assert {:error, ["Unknown Rewrite setting(s): request"]} =
+      assert {:error, ["request is not a setting"]} =
                Rewrite.init(%{"direction" => "request", "request" => [@header]})
 
-      assert {:error, ["Transform settings must be an object"]} = Transform.init([])
+      assert {:error, ["settings must be an object"]} = Transform.init([])
 
-      assert {:error, ["Unknown Transform setting(s): transformations"]} =
+      assert {:error, ["transformations is not a setting"]} =
                Transform.init(%{"direction" => "request", "transformations" => []})
     end
 
     test "refuse a list that is not a list and an entry without a type, naming the position" do
-      assert {:error, ["request rewrites must be a list"]} =
+      assert {:error, ["rewrites must be a list"]} =
                Rewrite.init(%{"direction" => "request", "rewrites" => "nope"})
 
       assert {:error, [message]} = Rewrite.init(request([@header, %{"add" => %{}}]))
-      assert message =~ "request rewrite 2:"
-      assert message =~ "type"
+      assert message =~ "rewrite 2: type must be"
     end
   end
 
@@ -105,15 +102,15 @@ defmodule Alternera.Plugins.TransformTest do
       assert {:ok, _} = Rewrite.init(request([url]))
 
       assert {:error, [message]} = Rewrite.init(request([%{"type" => "url"}]))
-      assert message =~ ~s{"url" is not a rewrite on the request}
+      assert message =~ "rewrite 1: type must be protocol, rewrite_host, rewrite_url"
     end
 
     test "a URL rewrite needs an absolute http(s) URL with a host" do
       for {target, expected} <- [
-            {nil, "a URL rewrite needs a target_url"},
-            {"/v2/orders", "is not an absolute http or https URL with a host"},
-            {"ftp://files.example.com/x", "is not an absolute http or https URL with a host"},
-            {"https://example.com/a b", "carries a space or a control character"}
+            {nil, "rewrite 1: target_url is required"},
+            {"/v2/orders", "rewrite 1: target_url must match"},
+            {"ftp://files.example.com/x", "rewrite 1: target_url must match"},
+            {"https://example.com/a b", "rewrite 1: target_url must match"}
           ] do
         rewrite = %{"type" => "rewrite_url", "target_url" => target}
         assert {:error, [message]} = Rewrite.init(request([rewrite])), inspect(target)
@@ -126,24 +123,24 @@ defmodule Alternera.Plugins.TransformTest do
 
       assert {:error, [message]} = Rewrite.init(response([@response_header, @path]))
 
-      assert message ==
-               ~s{response rewrite 2: a Rewrite step on the response changes headers only, not "rewrite"}
+      assert message == "rewrite 2: type rewrite is only for a direction of request or answer"
+
+      # An Implementation's own step changes the request, every type.
+      assert {:ok, _} = Rewrite.init(Map.put(request([@path]), "direction", "answer"))
     end
 
-    test "refuses a body transformation, pointing at Transform" do
+    test "refuses a body transformation" do
       body = %{"type" => "body", "action" => "append", "value" => "!"}
       assert {:error, [message]} = Rewrite.init(request([body]))
-
-      assert message ==
-               ~s{request rewrite 1: "body" belongs in a Transform step; a Rewrite step changes the head}
+      assert message =~ "rewrite 1: type must be protocol"
 
       assert {:error, [message]} = Rewrite.init(request([@request_body]))
-      assert message =~ "request rewrite 1: a rewrite needs a type"
+      assert message =~ "rewrite 1: type must be"
     end
 
     test "refuses a type it does not know, listing the ones it takes" do
       assert {:error, [message]} = Rewrite.init(request([%{"type" => "add_header"}]))
-      assert message =~ ~s{request rewrite 1: "add_header" is not a rewrite on the request}
+      assert message =~ "rewrite 1: type must be"
       assert message =~ "headers, path"
     end
 
@@ -151,15 +148,15 @@ defmodule Alternera.Plugins.TransformTest do
       assert {:error, [message]} =
                Rewrite.init(request([%{"type" => "protocol", "target_protocol" => "ftp"}]))
 
-      assert message =~ ~s{target_protocol must be http or https, got "ftp"}
+      assert message =~ "rewrite 1: target_protocol must be http or https"
 
       assert {:error, [message]} = Rewrite.init(request([%{"type" => "protocol"}]))
-      assert message =~ "target_protocol must be http or https, got nil"
+      assert message =~ "rewrite 1: target_protocol is required"
 
       assert {:error, [message]} =
                Rewrite.init(request([%{"type" => "path", "action" => "suffix", "value" => "/x"}]))
 
-      assert message =~ "a path rewrite's action must be one of prefix, strip_prefix, rewrite"
+      assert message =~ "rewrite 1: action must be prefix, strip_prefix or rewrite"
     end
 
     test "keeps main's head grammar checks" do
@@ -167,10 +164,10 @@ defmodule Alternera.Plugins.TransformTest do
       bad_path = %{"type" => "path", "action" => "prefix", "value" => "/a b"}
 
       assert {:error, [message]} = Rewrite.init(request([bad_name]))
-      assert message =~ ~s{"X Bad" is not a valid header name}
+      assert message =~ ~s{rewrite 1: add: "X Bad" is not a valid header name}
 
       assert {:error, [message]} = Rewrite.init(request([bad_path]))
-      assert message =~ "carries a space or a control character"
+      assert message =~ "rewrite 1: value must match"
     end
   end
 
@@ -184,27 +181,62 @@ defmodule Alternera.Plugins.TransformTest do
       assert {:error, [message]} = Transform.init(request_actions([@request_body, @header]))
 
       assert message ==
-               ~s{request action 2: "headers" belongs in a Rewrite step; a Transform step changes the body}
+               "action 2: action must be replace, append, prepend, regex_replace, json_set, json_remove, json_rename or json_merge"
     end
 
     test "refuses an action carrying a type" do
       typed = %{"type" => "body", "action" => "append", "value" => "!"}
       assert {:error, [message]} = Transform.init(request_actions([typed]))
 
-      assert message ==
-               ~s{request action 1: a Transform action has no "type"; drop "type": "body"}
+      assert message == "action 1: type is not a setting"
     end
 
     test "refuses an action that would always be skipped, or none" do
       bad = %{"action" => "regex_replace", "pattern" => "("}
       assert {:error, [message]} = Transform.init(response_actions([bad]))
-      assert message =~ "response action 1: regex_replace pattern does not compile"
+      assert message =~ "action 1: regex_replace pattern does not compile"
 
       assert {:error, [message]} = Transform.init(response_actions([%{"value" => "x"}]))
-      assert message =~ "response action 1: unknown body action nil"
+      assert message =~ "action 1: action must be replace"
 
-      assert {:error, ["response actions must be a list"]} =
+      assert {:error, ["actions must be a list"]} =
                Transform.init(%{"direction" => "response", "actions" => "append"})
+    end
+
+    test "refuses a regex replacement the replacement syntax cannot take" do
+      for replacement <- ["\\g{x}", "\\g{1", "<\\g{}>"] do
+        bad = %{"action" => "regex_replace", "pattern" => "(a)", "replacement" => replacement}
+        assert {:error, [message]} = Transform.init(response_actions([bad]))
+        assert message =~ "action 1: regex_replace the replacement"
+      end
+
+      good = %{"action" => "regex_replace", "pattern" => "(a)", "replacement" => "<\\g{1}>"}
+      assert {:ok, _opts} = Transform.init(response_actions([good]))
+    end
+
+    test "a replacement resolved to bad syntax as it runs skips the action, never raises" do
+      bad = %{"action" => "regex_replace", "pattern" => "(a)", "replacement" => "\\g{x}"}
+      assert {"abc", [%{action: "regex_replace", reason: reason}]} = Body.apply("abc", [bad])
+      assert reason =~ "group reference"
+    end
+
+    test "refuses a text action whose value or replacement is not text" do
+      for {action, key} <- [
+            {"replace", "value"},
+            {"append", "value"},
+            {"prepend", "value"},
+            {"regex_replace", "replacement"},
+            {"json_merge", "value"}
+          ],
+          value <- [%{"a" => 1}, [1]] do
+        pattern = if action == "regex_replace", do: %{"pattern" => "a"}, else: %{}
+        bad = Map.merge(pattern, %{"action" => action, key => value})
+        assert {:error, [message]} = Transform.init(response_actions([bad]))
+        assert message =~ "action 1: #{action} #{key} must be text"
+      end
+
+      assert {:ok, _opts} =
+               Transform.init(response_actions([%{"action" => "append", "value" => 1}]))
     end
   end
 
@@ -440,11 +472,11 @@ defmodule Alternera.Plugins.TransformTest do
       assert {:ok, %{content_type: nil}} = Transform.init(typed(request_actions([]), ""))
       assert {:ok, %{content_type: nil}} = Transform.init(request_actions([]))
 
-      assert {:error, ["Transform content_type: the content type holds a control" <> _]} =
+      assert {:error, ["content_type: the content type holds a control" <> _]} =
                Transform.init(typed(request_actions([]), "text/plain\r\n"))
 
       # A stored step with a bad one is refused too: the codec cannot send it.
-      assert {:error, ["Transform content_type: " <> _]} =
+      assert {:error, ["content_type: " <> _]} =
                Transform.load(typed(request_actions([]), " text/plain"))
     end
 
@@ -477,6 +509,10 @@ defmodule Alternera.Plugins.TransformTest do
 
     assert Transform.describe(request_actions([])) == "Transform (request): none"
     assert Transform.describe(%{}) == "Transform (no direction): none"
+
+    # An Implementation's own step.
+    assert Transform.describe(%{"direction" => "answer"}) == "Transform (answer): none"
+    assert Rewrite.describe(%{"direction" => "answer"}) == "Rewrite (answer): none"
   end
 
   # The generated reference documents `settings_schema/0`; these hold it to
@@ -490,7 +526,7 @@ defmodule Alternera.Plugins.TransformTest do
   defp sample(_kind, %{key: "pattern"}), do: "a+"
   defp sample(_kind, %{key: "field"}), do: "user.name"
   defp sample("json_merge", %{key: "value"}), do: ~s({"debug": true})
-  defp sample(_kind, %{type: :string}), do: "/sample"
+  defp sample(_kind, %{type: type}) when type in [:string, :json], do: "/sample"
 
   defp entry(tag, %{value: kind, fields: fields}, keep) do
     for field <- fields, keep.(field), into: %{tag => kind}, do: {field.key, sample(kind, field)}
@@ -500,7 +536,15 @@ defmodule Alternera.Plugins.TransformTest do
 
   defp check_list_schema(plugin, list_key) do
     %{item: %{tag: tag, variants: variants}} = schema_field(plugin, list_key)
-    directions = schema_field(plugin, "direction").values
+    # An Implementation's step (answer) changes the request: it takes what a
+    # request step takes, so the request and response sides are the ones to
+    # tell apart.
+    directions =
+      case schema_field(plugin, "direction") do
+        %{allows: allows} -> for d <- allows, d != :answer, do: Atom.to_string(d)
+        %{values: values} -> values
+      end
+
     settings = &%{"direction" => &1, list_key => [&2]}
 
     for variant <- variants do

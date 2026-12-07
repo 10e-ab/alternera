@@ -25,6 +25,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.StepFields do
   import AlterneraWeb.Components.EnabledSwitch, only: [switch_button: 1]
 
   alias Alternera.Pipelines
+  alias Alternera.Plugin.Settings
   alias AlterneraWeb.PipelinesLive.EditingInside
   alias AlterneraWeb.PipelinesLive.EditingPresence
   alias AlterneraWeb.PipelinesLive.EditorTree
@@ -58,6 +59,23 @@ defmodule AlterneraWeb.PipelinesLive.Editor.StepFields do
     step_errors
     |> Map.get(key, [])
     |> Enum.reject(&String.starts_with?(&1, @own_field_prefixes))
+  end
+
+  @doc """
+  The keyed errors (`Alternera.Plugin.SettingError`s) a step editor shows
+  at its fields, beside the refused save's messages (`errors`): none while
+  the save refused nothing, else `Alternera.Plugin.Settings.errors/2` over
+  the editor's settings (`Draft.editor_settings/3`, direction included)
+  for a `settings: :cast` plugin, and none for another, whose editor
+  places the messages itself.
+  """
+  @spec setting_errors(module(), map(), [String.t()]) :: [Alternera.Plugin.SettingError.t()]
+  def setting_errors(_plugin, _settings, []), do: []
+
+  def setting_errors(plugin, settings, _errors) do
+    if Settings.cast?(plugin),
+      do: Settings.errors(plugin, settings),
+      else: []
   end
 
   @doc """

@@ -59,7 +59,9 @@ as `[:alternera, :pipelines, :circuit_breaker, :state]` and logged,
 a warning on opening. A breaker that cannot be asked lets the call
 through, logged as an error. A closed breaker with no failures counted
 and no held or trial pass out stops after 60 s idle; an open one is kept. A refusal waits the time left
-open, which `Gate.refusal/2` makes the error's `retry_after_ms`, beside
+open (at least 1 ms), or, half open with every trial pass out, a
+second, since when the trials end cannot be known; `Gate.refusal/2`
+makes it the error's `retry_after_ms`, beside
 the status 503 its `refuses:` declares; the proxy's `ErrorAnswer` turns it into a `Retry-After`
 header. `Gate.leave/2` reports a breaker's passes and logs and skips
 anything else.
@@ -71,8 +73,10 @@ anything else.
 refuses: %{"circuit_open" => 503}`,
 xref:plugins.adoc#plugin-sdk-around-shape[`call/3` and `leave/3`]), and
 the same plugin is both the step and a container's wrapper (a container
-stored as `%{"type" => "around", "plugin" => "circuit_breaker", "settings" => …}`). `init/1`
-takes the container's settings, refusing an unknown key by name, into
+stored as `%{"type" => "around", "plugin" => "circuit_breaker", "settings" => …}`). It is cast
+(`settings: :cast`): `init/1` checks the container's settings against
+its `settings_schema/0` and the `on` outcomes (`Gate.on_errors/1`, a check a schema cannot say),
+refusing an unknown key by name, and its `settings_opts/1` builds
 `%{kind: :circuit_breaker, name:, settings:}`; `on_refusal` is the
 adapter's, taken off before. `call/3` builds the guard, named as a
 container's (`"<pipeline id>/<step id>"` when it has no name), and enters
@@ -97,15 +101,16 @@ answering the refusal and skipping to After below the Close; `raises/1`,
 the adapter's, lists `circuit_open` only for the first, and `responses/1`
 503 only for the second.
 
-`Plugins.CircuitBreaker.Editor` is the step's Configuration section, a
-`Phoenix.LiveComponent` on `Plugin.Editor`: the container's fields, read
-and checked with the gate's vocabulary (`default/1`, `limit/1`,
-`failure_kinds/0`, `setting_errors/1`) and written with the editor
-package's `put_text/3` and `put_number/3`, the outcomes counted as
-failures as checkboxes, and On refusal
-(`CallAdapter.on_refusal_values/0`), whose status comes from
-`exchange_opener/0`. It sends each change with
-`notify_step_settings_changed/2`. The containers' fields in the proxy's
+`Plugins.CircuitBreaker.Editor` is the step's Configuration section, on
+the editor base (`use Alternera.Plugin.Editor`): Name with the shared
+names it suggests, the numbers drawn by the default editor's
+`Default.field/1` from the schema (each blank at its default), the
+outcomes counted as failures as checkboxes (`failure_kinds/0`), and On
+refusal (`CallAdapter.on_refusal_values/0`), whose status comes from
+`exchange_opener/0`. Each refusal shows under the field its key names:
+the host's `setting_errors` after a refused save, else
+`Plugin.Settings.errors/2` as the settings are typed. It sends each
+change with the base's `put_settings/2`. The containers' fields in the proxy's
 editor are the proxy's own (`PipelinesLive.GuardText`), read through the
 facade.
 

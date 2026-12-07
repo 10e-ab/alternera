@@ -9,25 +9,27 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.FailEditor do
 
   Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
   which every DOM id and input name here starts with), `node_key`,
-  `settings`, `errors`, `read_only`, `notify`, and `name_hints` and
+  `settings`, `errors`, `setting_errors` (each refusal under the field
+  its key names), `read_only`, `notify`, and `name_hints` and
   `steps_before`, from which Message and Error target suggest the `${…}`
   references (`Editor.TemplateSuggestions.for_step/1`); it ignores the
-  others. Every field reports as it is typed (`change`, `_target` naming it) and is
+  others. It is on the editor base (`use Alternera.Plugin.Editor`), which
+  refuses every event while read only and logs one it does not take.
+  Every field reports as it is typed (`change`, `_target` naming it) and is
   kept as typed: a type that is not a slug or a status that is not a
   number is refused by name on save. Blank fields are left out of the
-  settings, which go to the pipeline editor with
-  `PipelinesLive.Editor.notify_step_settings_changed/2`.
+  settings, which go to the pipeline editor through the base's
+  `put_settings/2`.
   """
-  use AlterneraWeb, :live_component
-  require Logger
+  use Alternera.Plugin.Editor
 
   import Alternera.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
   alias Alternera.Pipelines.Runner.Error, as: RunnerError
   alias Alternera.Plugin.Editor.ByMatch
+  alias Alternera.Plugin.Editor.RowErrors
   alias Alternera.Plugin.Editor.TemplateSuggestions
   alias Alternera.Plugins.Fail
-  alias AlterneraWeb.PipelinesLive.Editor
   alias AlterneraWeb.PipelinesLive.Editor.StepFields
 
   @fields %{
@@ -43,23 +45,12 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.FailEditor do
   def update(assigns, socket) do
     {:ok,
      socket
-     |> assign(assigns)
-     |> assign_new(:errors, fn -> [] end)
+     |> update_props(assigns)
      |> assign_new(:configured, fn -> %{} end)
-     |> assign_new(:read_only, fn -> false end)
-     |> assign_new(:editing_in, fn -> nil end)
-     |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])}
+     |> assign_new(:editing_in, fn -> nil end)}
   end
 
   @impl true
-  def handle_event(event, params, %{assigns: %{read_only: true}} = socket) do
-    Logger.warning(
-      "FailEditor #{event} refused: the pipeline editor is read-only (#{inspect(Map.keys(params))})"
-    )
-
-    {:noreply, socket}
-  end
-
   def handle_event("change", %{"_target" => [name]} = params, socket)
       when is_map_key(params, name) do
     suffix = String.replace_prefix(name, socket.assigns.prefix <> "-", "")
@@ -68,22 +59,14 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.FailEditor do
       {:ok, key} ->
         settings = put(settings(socket.assigns.settings), key, Map.fetch!(params, name))
 
-        if settings == settings(socket.assigns.settings) do
-          {:noreply, socket}
-        else
-          Editor.notify_step_settings_changed(socket.assigns, settings)
-          {:noreply, assign(socket, :settings, settings)}
-        end
+        if settings == settings(socket.assigns.settings),
+          do: {:noreply, socket},
+          else: {:noreply, put_settings(socket, settings)}
 
       :error ->
         Logger.warning("FailEditor ignored a change of #{name}")
         {:noreply, socket}
     end
-  end
-
-  def handle_event(event, params, socket) do
-    Logger.warning("FailEditor ignored #{event}: #{inspect(Map.keys(params))}")
-    {:noreply, socket}
   end
 
   defp put(settings, key, value) when is_binary(value) do
@@ -132,7 +115,8 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.FailEditor do
         values: settings(assigns.settings),
         input_class: @input_class,
         template_suggestions: TemplateSuggestions.for_step(assigns),
-        type_suggestions: type_suggestions()
+        type_suggestions: type_suggestions(),
+        error: &field_error(assigns.setting_errors, &1)
       )
 
     ~H"""
@@ -157,8 +141,15 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.FailEditor do
               phx-change="change"
               phx-debounce="300"
               phx-target={@myself}
-              class={[@input_class, "font-mono"]}
+              class={[@input_class, "font-mono", @error.("type") && "alternera-input-error"]}
             />
+            <p
+              :if={@error.("type")}
+              id={"#{@prefix}-type-error"}
+              class="mt-1 text-xs text-red-600 dark:text-red-400"
+            >
+              {@error.("type")}
+            </p>
           </div>
           <div>
             <label for={"#{@prefix}-status"} class={label_class()}>Status</label>
@@ -175,6 +166,13 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.FailEditor do
               phx-target={@myself}
               class={@input_class}
             />
+            <p
+              :if={@error.("status")}
+              id={"#{@prefix}-status-error"}
+              class="mt-1 text-xs text-red-600 dark:text-red-400"
+            >
+              {@error.("status")}
+            </p>
           </div>
         </div>
         <div>
@@ -191,6 +189,13 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.FailEditor do
             phx-target={@myself}
             class={@input_class}
           />
+          <p
+            :if={@error.("message")}
+            id={"#{@prefix}-message-error"}
+            class="mt-1 text-xs text-red-600 dark:text-red-400"
+          >
+            {@error.("message")}
+          </p>
         </div>
         <div>
           <label for={"#{@prefix}-error-target"} class={label_class()}>Error target</label>
@@ -207,6 +212,13 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.FailEditor do
             phx-target={@myself}
             class={[@input_class, "font-mono"]}
           />
+          <p
+            :if={@error.("error_target")}
+            id={"#{@prefix}-error-target-error"}
+            class="mt-1 text-xs text-red-600 dark:text-red-400"
+          >
+            {@error.("error_target")}
+          </p>
         </div>
       </div>
     </div>
@@ -219,6 +231,13 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.FailEditor do
   # type of the step's own is typed as it is.
   defp type_suggestions do
     Enum.map(RunnerError.types(), &%{value: &1.type, description: &1.description})
+  end
+
+  defp field_error(setting_errors, key) do
+    case RowErrors.at(setting_errors, [key]) do
+      nil -> nil
+      error -> RowErrors.field_text(error)
+    end
   end
 
   defp label_class, do: "block text-xs font-medium text-gray-700 dark:text-gray-300"

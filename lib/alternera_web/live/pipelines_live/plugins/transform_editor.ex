@@ -10,14 +10,16 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.TransformEditor do
 
   It edits the step's list in its stored form, `settings["rewrites"]` for
   Rewrite and `settings["actions"]` (body actions without a `type`) for
-  Transform, and hands every change to the pipeline editor with
-  `PipelinesLive.Editor.notify_step_settings_changed/2`: the settings with
-  the new list (the pipeline editor drops `direction` again). Rows are
-  addressed by their position in the list.
+  Transform, and hands every change to the pipeline editor with the
+  editor base's `put_settings/2` (`use Alternera.Plugin.Editor`, which also
+  refuses an event while read-only and logs one it does not know): the
+  settings with the new list (the pipeline editor drops `direction`
+  again). Rows are addressed by their position in the list.
 
   Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
   which every DOM id and input name here starts with), `node_key`,
-  `plugin`, `settings`, `errors`, `tenant_id`, `read_only`, `json_paths`
+  `plugin`, `settings`, `errors`, `setting_errors`, `tenant_id`,
+  `read_only`, `json_paths`
   (`%{request: [...], response: [...]}`, offered as completions for a JSON
   field), `name_hints` (`PipelinesLive.NameHints`: the source exchange's
   header and query parameter names, offered as completions for a name, with
@@ -63,18 +65,25 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.TransformEditor do
   one place to another is a Set step's now. Likewise `json_set` is no
   longer offered, and a stored one shows and edits like any other action.
 
+  Both plugins cast their settings (`settings: :cast`): an error shows at
+  its row, and a source's or target's at its picker, by its key, from the
+  host's `setting_errors`, else the plugin's own
+  (`Alternera.Plugin.Settings.errors/2`) while the save refused the
+  settings.
+
   Under the list, one note says what a body transformation costs, or that
   the tenant has body transformations off.
   """
-  use AlterneraWeb, :live_component
-  require Logger
+  use Alternera.Plugin.Editor
 
   import Alternera.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
   alias Alternera.Plugin.Editor.HeaderSuggestions
   alias Alternera.Plugin.Editor.LocationPicker
+  alias Alternera.Plugin.Editor.RowErrors
+  alias Alternera.Plugin.Settings
   alias Alternera.Plugins.Rewrite
-  alias AlterneraWeb.PipelinesLive.Editor
+  alias Alternera.Plugins.Transform
   alias AlterneraWeb.PipelinesLive.Editor.StepFields
 
   # The body actions in the order the action select offers them, with the
@@ -119,9 +128,7 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.TransformEditor do
   def update(assigns, socket) do
     socket =
       socket
-      |> assign(assigns)
-      |> assign_new(:errors, fn -> [] end)
-      |> assign_new(:read_only, fn -> false end)
+      |> update_props(assigns)
       |> assign_new(:editing_in, fn -> nil end)
       |> assign_new(:local_error, fn -> nil end)
       |> assign_new(:entries, fn -> %{} end)
@@ -150,15 +157,6 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.TransformEditor do
 
   defp side_for(_settings), do: "request"
 
-  @impl true
-  def handle_event(event, params, %{assigns: %{read_only: true}} = socket) do
-    Logger.warning(
-      "TransformEditor #{event} refused: the pipeline editor is read-only (#{inspect(params)})"
-    )
-
-    {:noreply, socket}
-  end
-
   # The "Add rewrite..." / "Add action..." picker. The change carries the form's
   # inputs; the picker is named after this step and side.
   def handle_event("add", params, socket) do
@@ -179,8 +177,7 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.TransformEditor do
         do: Map.delete(settings, "content_type"),
         else: Map.put(settings, "content_type", value)
 
-    Editor.notify_step_settings_changed(socket.assigns, settings)
-    {:noreply, assign(socket, :settings, settings)}
+    {:noreply, put_settings(socket, settings)}
   end
 
   # A text field's change, as it is typed. The payload carries the whole
@@ -204,8 +201,7 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.TransformEditor do
 
     case LocationPicker.changed(params, prefix, settings || %{}, side_for(settings)) do
       {:ok, settings} ->
-        Editor.notify_step_settings_changed(socket.assigns, settings)
-        {:noreply, assign(socket, :settings, settings)}
+        {:noreply, put_settings(socket, settings)}
 
       :error ->
         Logger.warning("TransformEditor ignored a location change: #{inspect(params)}")
@@ -268,11 +264,6 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.TransformEditor do
     edit_entries(socket, row, list, fn entries ->
       with {:ok, at} <- parse_row(entry, entries), do: {:ok, List.delete_at(entries, at)}
     end)
-  end
-
-  def handle_event(event, params, socket) do
-    Logger.warning("TransformEditor ignored #{event}: #{inspect(params)}")
-    {:noreply, socket}
   end
 
   # The input a change event is about: `_target`, or, without one, the only
@@ -521,14 +512,35 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.TransformEditor do
         |> Map.put("direction", socket.assigns.side)
         |> Map.put(key, list)
 
-      Editor.notify_step_settings_changed(socket.assigns, settings)
-      {:noreply, socket |> assign(:settings, settings) |> assign(:local_error, nil)}
+      {:noreply, socket |> put_settings(settings) |> assign(:local_error, nil)}
     end
   end
 
   # The stored key of the step's list.
   defp list_key("transform"), do: "actions"
   defp list_key(_plugin), do: "rewrites"
+
+  defp module("transform"), do: Transform
+  defp module(_plugin), do: Rewrite
+
+  # The settings errors by key: the host's, else the plugin's own while
+  # the save refused the settings.
+  defp keyed(%{setting_errors: [_ | _] = errors}), do: errors
+
+  defp keyed(%{errors: [_ | _], settings: %{} = settings, plugin: plugin}),
+    do: Settings.errors(module(plugin), settings)
+
+  defp keyed(_assigns), do: []
+
+  # Each row's first error, by its key (`RowErrors.split_keyed/6`).
+  defp row_errors(keyed, assigns, count) do
+    key = list_key(assigns.plugin)
+    label = if key == "actions", do: "action", else: "rewrite"
+
+    keyed
+    |> RowErrors.split_keyed(assigns.errors, key, label, count)
+    |> elem(0)
+  end
 
   # The prompt of the list's picker.
   defp add_label("transform"), do: "Add action..."
@@ -545,6 +557,12 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.TransformEditor do
 
   defp content_type(%{"content_type" => value}) when is_binary(value), do: value
   defp content_type(_settings), do: ""
+
+  # The target's error: its own (a URL after the body), or its To row's.
+  defp target_error(errors, keyed) do
+    LocationPicker.error_for(errors, "target", keyed, ["target"]) ||
+      LocationPicker.error_for(errors, "target", keyed, ["targets"])
+  end
 
   # The side whose `Content-Type` values the field suggests.
   defp content_type_side(%{"direction" => "request"}), do: :request
@@ -663,9 +681,14 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.TransformEditor do
     header_hints = Map.get(hints, String.to_existing_atom(side <> "_headers"), [])
     query_hints = if side == "request", do: Map.get(hints, :query, []), else: []
 
+    rows = display_rows(assigns.plugin, transformations(assigns))
+    keyed = keyed(assigns)
+
     assigns =
       assigns
-      |> assign(:rows, display_rows(assigns.plugin, transformations(assigns)))
+      |> assign(:rows, rows)
+      |> assign(:keyed, keyed)
+      |> assign(:row_errors, row_errors(keyed, assigns, length(rows)))
       |> assign(:paths_json, if(paths != [], do: Jason.encode!(paths)))
       |> assign(:name_hints_by_type, %{
         "headers" => name_hint(header_hints, :ignore_case, String.to_existing_atom(side)),
@@ -723,7 +746,7 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.TransformEditor do
               prefix={@prefix}
               role="source"
               label="From"
-              error={LocationPicker.error_for(@errors, "source")}
+              error={LocationPicker.error_for(@errors, "source", @keyed, ["source"])}
               side={@side}
               settings={@settings || %{}}
               hints={@location_hints}
@@ -735,7 +758,7 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.TransformEditor do
               prefix={@prefix}
               role="target"
               label="To"
-              error={LocationPicker.error_for(@errors, "target")}
+              error={target_error(@errors, @keyed)}
               errors={@errors}
               side={@side}
               settings={@settings || %{}}
@@ -832,6 +855,14 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.TransformEditor do
                 class="mb-2 text-xs text-amber-700 dark:text-amber-300"
               >
                 {disallowed_reason(@side)}
+              </p>
+
+              <p
+                :if={@row_errors[row] && !MapSet.member?(@disallowed, row)}
+                id={"#{@prefix}-#{@side}-#{row}-error"}
+                class="mb-2 text-xs text-red-600 dark:text-red-400"
+              >
+                {@row_errors[row]}
               </p>
 
               <.row_fields

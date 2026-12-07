@@ -42,7 +42,8 @@ defmodule Alternera.Plugins.ResponseCache do
     docs: "../../../docs/response_cache.md",
     guide: "../../../docs/guide.md",
     recipes: "../../../docs/recipes.md",
-    previews: :enter
+    previews: :enter,
+    settings: :cast
 
   @behaviour Alternera.Plugin.Provisional.Analysis
   @behaviour Alternera.Plugin.Provisional.Checks
@@ -57,13 +58,18 @@ defmodule Alternera.Plugins.ResponseCache do
   @status_header %{in: :response_headers, name: "x-cache-status", lower: "x-cache-status"}
   # A bypass that says nothing at its Close: the cache does not apply.
   @quiet ~w(method unavailable test_run)
-  @setting_keys ~w(key ttl store wait_ms skip_lookup_when store_when limits response on_miss)
   @limit_keys ~w(max_entries max_value_bytes max_bytes max_body_bytes spill_threshold_bytes)
   @on_miss ~w(run fail)
+  # The bounds the host checks a cache's `ttl` and `wait_ms` against
+  # (`Checks.cache_settings_errors/1`), written here for the schema; a
+  # limit has no upper bound but the largest whole number stored.
+  @max_ttl_seconds 31_536_000
+  @max_wait_ms 60_000
+  @max_limit 9_223_372_036_854_775_807
 
   @doc "The keys a step's settings may hold."
   @spec setting_keys() :: [String.t()]
-  def setting_keys, do: @setting_keys
+  def setting_keys, do: Enum.map(settings_schema(), & &1.key)
 
   @doc "What a miss does: run on, or fail `cache_miss`."
   @spec on_miss_values() :: [String.t()]
@@ -73,25 +79,144 @@ defmodule Alternera.Plugins.ResponseCache do
   @spec default_statuses() :: [100..599]
   def default_statuses, do: @default_statuses
 
-  # The shape is checked here; the key, the bounds, the store name and the
-  # conditions as a container's are (`flow_errors/2`), on a save.
+  # A response cache container's settings, with the step's own `on_miss`;
+  # none is a Configuration step's to fill (`configurable: false`).
+  # The schema says their shapes; the bounds a container has too (the
+  # key's grammar, `ttl`, `wait_ms`, the store name, the statuses) are the
+  # host's (`Checks.cache_settings_errors/1`, which `settings_opts/1` runs),
+  # so a step and a container say the same.
   @impl true
-  def init(settings) when is_map(settings) or is_nil(settings) do
-    settings = Map.new(settings || %{}, fn {key, value} -> {to_string(key), value} end)
-
-    case Map.keys(settings) -- @setting_keys do
-      [] ->
-        case Map.get(settings, "on_miss", "run") do
-          on_miss when on_miss in @on_miss -> {:ok, config(settings, on_miss)}
-          _other -> {:error, ["on_miss is \"run\" or \"fail\""]}
-        end
-
-      unknown ->
-        {:error, ["unknown setting(s): #{unknown |> Enum.sort() |> Enum.join(", ")}"]}
-    end
+  def settings_schema do
+    [
+      %{
+        key: "key",
+        type: :string,
+        required: false,
+        configurable: false,
+        label: "Key",
+        description:
+          "What the request is cached under, in the cache key's grammar; none is the method and the URL."
+      },
+      %{
+        key: "ttl",
+        type: :integer,
+        range: {0, @max_ttl_seconds},
+        required: false,
+        configurable: false,
+        label: "TTL (s)",
+        description: "How long an entry is kept, in seconds; none keeps it the store's time."
+      },
+      %{
+        key: "store",
+        type: :string,
+        required: false,
+        configurable: false,
+        label: "Store",
+        description: "The store the entries are kept in; none is the cache's own."
+      },
+      %{
+        key: "wait_ms",
+        type: :integer,
+        range: {0, @max_wait_ms},
+        required: false,
+        configurable: false,
+        label: "Wait (ms)",
+        description: "How long a miss waits for a fill of the same key already in flight."
+      },
+      %{
+        key: "skip_lookup_when",
+        type: :json,
+        required: false,
+        configurable: false,
+        description: "Conditions on the request: when one holds, the cache is not looked in."
+      },
+      %{
+        key: "store_when",
+        type: :json,
+        required: false,
+        configurable: false,
+        description:
+          "Conditions on the response as it reaches the Close: a response is kept only when they hold."
+      },
+      %{
+        key: "limits",
+        type: :map,
+        required: false,
+        configurable: false,
+        description: "The cache's bounds, each a whole number of 1 or more.",
+        fields:
+          Enum.map(
+            @limit_keys,
+            &%{
+              key: &1,
+              type: :integer,
+              range: {1, @max_limit},
+              required: false,
+              description: "The #{&1} bound."
+            }
+          )
+      },
+      %{
+        key: "response",
+        type: :map,
+        required: false,
+        configurable: false,
+        description: "Which responses are kept, and whether the Close writes X-Cache-Status.",
+        fields: [
+          %{
+            key: "statuses",
+            type: :json,
+            required: false,
+            description:
+              "The statuses kept; none keeps #{Enum.map_join(@default_statuses, ", ", &to_string/1)}."
+          },
+          %{
+            key: "cache_authorized",
+            type: :boolean,
+            required: false,
+            description: "Keeps responses to requests with credentials."
+          },
+          %{
+            key: "allow_set_cookie",
+            type: :boolean,
+            required: false,
+            description: "Keeps responses that set a cookie."
+          },
+          %{
+            key: "status_header",
+            type: :boolean,
+            required: false,
+            description: "Writes X-Cache-Status (hit, miss or bypass) at the Close."
+          }
+        ]
+      },
+      %{
+        key: "on_miss",
+        type: :enum,
+        values: @on_miss,
+        default: "run",
+        required: false,
+        configurable: false,
+        label: "On miss",
+        description: "`run` runs on through the Implementation; `fail` raises cache_miss (504)."
+      }
+    ]
   end
 
-  def init(_settings), do: {:error, ["settings must be an object"]}
+  # The condition lists and `statuses` are `:json` in the schema: a list
+  # of condition objects (keys by their type) or of whole numbers is no
+  # item the schema can say; the flow's checks and the host's say what is
+  # wrong with them.
+  # The host's checks of a cache's own settings, checked as a container's,
+  # so a bad bound is refused rather than dropped; the conditions are
+  # checked against the flow on a save (`flow_errors/2`).
+  @impl true
+  def settings_opts(%{values: values}) do
+    case Checks.cache_settings_errors(values) do
+      [] -> {:ok, config(values, values["on_miss"])}
+      errors -> {:error, errors}
+    end
+  end
 
   # The cache the host looks the request up in
   # (`Plugin.Provisional.ResponseCache.config/0`, the shape a cache
@@ -247,9 +372,9 @@ defmodule Alternera.Plugins.ResponseCache do
         ],
         else: []
 
+    # A cache's own settings are `init/1`'s, which the save runs too.
     on_error ++
       reads_body ++
-      Checks.cache_settings_errors(settings) ++
       conditions_errors(settings, "skip_lookup_when", :request) ++
       conditions_errors(settings, "store_when", :response)
   end

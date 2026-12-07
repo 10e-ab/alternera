@@ -35,8 +35,19 @@ defmodule Alternera.Plugins.CircuitBreaker.Gate do
 
   require Logger
 
+  alias Alternera.Plugin.SettingError
+  alias Alternera.Plugin.Settings
   alias Alternera.Plugins.CircuitBreaker
   alias Alternera.Plugins.CircuitBreaker.Server
+
+  # The settings' atoms, for `settings/1`: the keys of
+  # `CircuitBreaker.settings_schema/0`.
+  @atoms %{
+    "failures" => :failures,
+    "open_ms" => :open_ms,
+    "trial_calls" => :trial_calls,
+    "on" => :on
+  }
 
   @registry Alternera.Plugins.CircuitBreaker.Registry
   @supervisor Alternera.Plugins.CircuitBreaker.Supervisor
@@ -55,74 +66,67 @@ defmodule Alternera.Plugins.CircuitBreaker.Gate do
           | {:error, String.t()}
           | :not_sent
 
-  @keys ~w(name failures open_ms trial_calls on)
-  @atoms Map.new(@keys, &{&1, String.to_atom(&1)})
-
-  @limits %{
-    "failures" => 1..1_000,
-    "open_ms" => 100..3_600_000,
-    "trial_calls" => 1..100
-  }
-
-  @defaults %{
-    "failures" => 5,
-    "open_ms" => 30_000,
-    "trial_calls" => 1
-  }
-
   @doc "The settings a Circuit breaker container takes, beside `id`, `type`, `description`, `enabled` and `steps`."
   @spec setting_keys() :: [String.t()]
-  def setting_keys, do: @keys
+  def setting_keys, do: Enum.map(CircuitBreaker.settings_schema(), & &1.key)
 
   @doc "A setting's default, nil when it has none or is not a breaker's."
   @spec default(String.t()) :: term()
-  def default(key), do: Map.get(@defaults, key)
+  def default(key), do: key |> field() |> then(&(&1 && Map.get(&1, :default)))
 
   @doc "A numeric setting's allowed range, nil for one that is not a breaker's number."
   @spec limit(String.t()) :: Range.t() | nil
-  def limit(key), do: Map.get(@limits, key)
+  def limit(key) do
+    case field(key) do
+      %{range: {first, last}} -> first..last
+      _none -> nil
+    end
+  end
+
+  defp field(key), do: Enum.find(CircuitBreaker.settings_schema(), &(&1.key == key))
 
   @doc """
   What is wrong with a stored container's settings (string keys), as
-  messages; `[]` when nothing is.
+  messages; `[]` when nothing is. The step's schema
+  (`CircuitBreaker.settings_schema/0`) and `on_errors/1` check them, so a
+  container and a step say the same. Keys that are not a breaker's are the
+  container's own, checked where they are read.
   """
   @spec setting_errors(map()) :: [String.t()]
   def setting_errors(node) do
-    numbers =
-      for key <- @keys,
-          Map.has_key?(@limits, key),
-          value = Map.get(node, key),
-          not is_nil(value),
-          not (is_integer(value) and value in @limits[key]) do
-        range = @limits[key]
-        "#{key} is a whole number from #{range.first} to #{range.last}"
+    schema = CircuitBreaker.settings_schema()
+
+    errors =
+      case Settings.cast_schema(schema, Map.take(node, setting_keys()), configurable: []) do
+        {:ok, cast} -> on_errors(cast.values)
+        {:error, errors} -> errors
       end
 
-    numbers ++ name_errors(node) ++ on_errors(node)
+    Enum.map(errors, &Settings.message(schema, &1))
   end
 
-  defp name_errors(node) do
-    case Map.get(node, "name") do
-      nil -> []
-      name when is_binary(name) and byte_size(name) in 1..100 -> []
-      _other -> ["name is text of 1 to 100 characters"]
-    end
-  end
-
-  defp on_errors(node) do
-    case Map.get(node, "on") do
+  @doc """
+  What is wrong with the outcomes `on` counts (cast settings, where the
+  schema has checked it is a list of text): each must be one of
+  `failure_kinds/0`.
+  """
+  @spec on_errors(map()) :: [SettingError.t()]
+  def on_errors(%{"on" => on}) when is_list(on) do
+    case Enum.find_index(on, &(&1 not in failure_kinds())) do
       nil ->
         []
 
-      [_ | _] = on when is_list(on) ->
-        if Enum.all?(on, &(&1 in failure_kinds())),
-          do: [],
-          else: ["on lists outcomes of #{Enum.join(failure_kinds(), ", ")}"]
-
-      _other ->
-        ["on lists outcomes of #{Enum.join(failure_kinds(), ", ")}"]
+      at ->
+        [
+          SettingError.new(
+            ["on"],
+            "on must hold outcomes of #{Enum.join(failure_kinds(), ", ")}, not #{inspect(Enum.at(on, at))}"
+          )
+        ]
     end
   end
+
+  def on_errors(_values), do: []
 
   @doc """
   A container's settings as the gate reads them (atom keys, defaults
@@ -134,7 +138,7 @@ defmodule Alternera.Plugins.CircuitBreaker.Gate do
     get = fn key -> Map.get(node, key, Map.get(node, Map.fetch!(@atoms, key))) end
 
     settings =
-      @keys
+      setting_keys()
       |> List.delete("name")
       |> Map.new(fn key -> {Map.fetch!(@atoms, key), with_default(key, get.(key))} end)
 
@@ -183,12 +187,19 @@ defmodule Alternera.Plugins.CircuitBreaker.Gate do
       {:ok, pass} ->
         permit(rest, owner, hold?, [pass | passes])
 
-      {:error, retry_in_ms} ->
+      {:error, :open, retry_in_ms} ->
         leave(passes, :not_sent)
 
         {:error, "circuit_open",
          "circuit breaker #{guard.name} is open; calls are refused for #{seconds(retry_in_ms)} more",
          retry_in_ms}
+
+      {:error, :half_open, retry_in_ms} ->
+        leave(passes, :not_sent)
+
+        {:error, "circuit_open",
+         "circuit breaker #{guard.name} is half open and its trial calls are out; " <>
+           "calls are refused until they come back", retry_in_ms}
     end
   end
 

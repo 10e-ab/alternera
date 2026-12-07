@@ -387,6 +387,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditor do
     assigns =
       assign(assigns,
         editor: editor(assigns.node),
+        plugin_module: plugin_module(assigns.node),
         errors: errors,
         unplaced_errors: Enum.reject(errors, &LocationPicker.role_of_error/1),
         configured_entries:
@@ -456,6 +457,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditor do
                 section={@node.side}
                 settings={@latest || Draft.editor_settings(@node.plugin, @node.settings, @node.side)}
                 errors={@errors}
+                setting_errors={
+                  StepFields.setting_errors(
+                    @plugin_module,
+                    @latest || Draft.editor_settings(@node.plugin, @node.settings, @node.side),
+                    @errors
+                  )
+                }
+                plugin_module={@plugin_module}
                 tenant_id={@flow.tenant_id}
                 read_only={not @editing?}
                 json_paths={FlowState.json_paths(@flow)}
@@ -608,6 +617,16 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditor do
   end
 
   defp editor(_node), do: nil
+
+  # The installed plugin of a plugin step, nil for the rest.
+  defp plugin_module(%{kind: :step, plugin: plugin_id}) when is_binary(plugin_id) do
+    case StepKinds.fetch(plugin_id) do
+      {:ok, plugin} -> plugin
+      _none -> nil
+    end
+  end
+
+  defp plugin_module(_node), do: nil
 
   defp no_editor_text(%{plugin: plugin}) when plugin in ["continue", "upstream"],
     do: "No settings: it passes the request on."

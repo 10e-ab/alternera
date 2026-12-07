@@ -124,7 +124,7 @@ defmodule Alternera.Plugins.ScriptExchangeTest do
   end
 
   test "a body target is the whole body, never a path in it" do
-    assert {:error, ["Script target: a script writes a whole body;" <> _]} =
+    assert {:error, ["To row 1: a script writes a whole body;" <> _]} =
              Script.init(
                step("response", "return 'x'", %{"in" => "response_body", "path" => "a"})[
                  "settings"

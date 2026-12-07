@@ -137,6 +137,24 @@ defmodule Alternera.Plugins.Throttle.GateTest do
       Server.release(pass, {:response, 200, []})
     end
 
+    # The caller's call gives up 5 s past the wait (the server did not
+    # answer in time), so this test takes that long.
+    test "a call that timed out on a busy throttle leaves no turn behind" do
+      guard = throttle(%{max_concurrent: 1, max_wait_ms: 0})
+      pid = Gate.whereis({guard.tenant_id, nil, guard.name})
+      owner = self()
+      :ok = :sys.suspend(pid)
+
+      gave_up = Task.async(fn -> Server.acquire(guard, 0, owner) end)
+      assert {:error, "the throttle did not answer", nil} = Task.await(gave_up, 10_000)
+
+      :ok = :sys.resume(pid)
+      assert {:ok, %{out: 0, waiting: 0}} = Server.info(pid)
+
+      assert {:ok, pass} = Server.acquire(guard, 0)
+      Server.release(pass, {:response, 200, []})
+    end
+
     test "the same name shares one state; Gate.list shows it" do
       guard = throttle(%{max_concurrent: 2})
       {:ok, pass} = Server.acquire(guard, 1_000)

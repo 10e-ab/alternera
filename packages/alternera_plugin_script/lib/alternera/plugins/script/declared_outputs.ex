@@ -24,11 +24,11 @@ defmodule Alternera.Plugins.Script.DeclaredOutputs do
   one per declared name it assigns nowhere.
   """
 
+  alias Alternera.Plugin.SettingError
   alias Alternera.Plugins.Script.Reads
 
   @max 32
   @types ~w(text number boolean json)
-  @keys ~w(name type description)
   @name ~r/\A[A-Za-z_][A-Za-z0-9_]{0,63}\z/
   @keywords ~w(and break do else elseif end false for function goto if in local nil not or
                repeat return then true until while)
@@ -50,39 +50,33 @@ defmodule Alternera.Plugins.Script.DeclaredOutputs do
   def name?(name), do: is_binary(name) and Regex.match?(@name, name) and name not in @keywords
 
   @doc """
-  What is wrong with a stored `"outputs"` setting (nil or a list), one
-  message per problem, `"Script outputs: entry <n> (<name>): …"`; `[]`
-  when it is valid.
+  What the schema cannot say of a declared list the cast passed (its
+  rows' keys, types and count are the schema's), given as
+  `Settings.rows/2` gives it, each entry with its stored index: each name,
+  keyed at it (`["outputs", index, "name"]`), and a name declared twice;
+  `[]` when it is valid.
   """
-  @spec errors(term()) :: [String.t()]
-  def errors(nil), do: []
-
-  def errors(list) when is_list(list) and length(list) > @max,
-    do: ["Script outputs: a step declares at most #{@max} named values"]
-
-  def errors(list) when is_list(list) do
+  @spec errors([{map(), non_neg_integer()}]) :: [SettingError.t()]
+  def errors(rows) when is_list(rows) do
     {errors, _seen} =
-      list
-      |> Enum.with_index(1)
-      |> Enum.reduce({[], MapSet.new()}, fn {entry, index}, {errors, seen} ->
-        case entry_errors(entry) do
-          [] ->
+      Enum.reduce(rows, {[], MapSet.new()}, fn {entry, index}, {errors, seen} ->
+        at = ["outputs", index, "name"]
+
+        case name_error(entry["name"]) do
+          nil ->
             name = String.trim(entry["name"])
 
             if MapSet.member?(seen, name),
-              do: {["#{label(entry, index)}: declared twice" | errors], seen},
+              do: {[SettingError.new(at, "#{name} is declared twice") | errors], seen},
               else: {errors, MapSet.put(seen, name)}
 
-          problems ->
-            label = label(entry, index)
-            {Enum.reverse(Enum.map(problems, &"#{label}: #{&1}")) ++ errors, seen}
+          problem ->
+            {[SettingError.new(at, problem) | errors], seen}
         end
       end)
 
     Enum.reverse(errors)
   end
-
-  def errors(_other), do: ["Script outputs must be a list of named values"]
 
   @doc """
   The declared names of `settings` (a step's stored settings), in order;
@@ -261,23 +255,6 @@ defmodule Alternera.Plugins.Script.DeclaredOutputs do
     end
   end
 
-  defp entry_errors(%{} = entry) do
-    keys = Enum.map(Map.keys(entry), &to_string/1)
-    name = entry["name"]
-    type = entry["type"] || "text"
-    description = entry["description"]
-
-    [
-      if(keys -- @keys != [], do: "unknown key(s) #{Enum.join(Enum.sort(keys -- @keys), ", ")}"),
-      name_error(name),
-      if(type not in @types, do: "the type is text, number, boolean or json"),
-      if(not (is_nil(description) or is_binary(description)), do: "the description is text")
-    ]
-    |> Enum.reject(&is_nil/1)
-  end
-
-  defp entry_errors(_other), do: ["a named value is an object with a name"]
-
   defp name_error(name) when is_binary(name) do
     trimmed = String.trim(name)
 
@@ -297,11 +274,6 @@ defmodule Alternera.Plugins.Script.DeclaredOutputs do
   end
 
   defp name_error(_name), do: "the name is empty"
-
-  defp label(%{"name" => name}, index) when is_binary(name) and name != "",
-    do: "Script outputs: entry #{index} (#{String.trim(name)})"
-
-  defp label(_entry, index), do: "Script outputs: entry #{index}"
 
   defp list(settings), do: field(settings, "outputs")
 

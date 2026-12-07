@@ -92,7 +92,7 @@ defmodule Alternera.Plugins.AuthorizeTest do
   test "takes no settings" do
     assert {:ok, %{}} = Authorize.init(%{})
     assert {:error, [message]} = Authorize.init(%{"auth_profile_id" => "x"})
-    assert message =~ "takes no settings"
+    assert message == "auth_profile_id is not a setting"
   end
 
   test "sets the profile's token and redacts the header it wrote", %{tenant_id: tenant_id} do

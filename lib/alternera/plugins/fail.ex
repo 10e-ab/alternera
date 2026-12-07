@@ -31,7 +31,8 @@ defmodule Alternera.Plugins.Fail do
     description:
       "Raises an error of a chosen type, with a message and optionally a status, for a try's catch or On error to handle.",
     any_phase: true,
-    exchange: true
+    exchange: true,
+    settings: :cast
 
   @behaviour Alternera.Plugin.Provisional.Analysis
 
@@ -46,80 +47,30 @@ defmodule Alternera.Plugins.Fail do
   alias Alternera.Plugin.Error
   alias Alternera.Plugin.Inputs
 
-  @keys ~w(type message status error_target)
   @max_message_bytes 2_000
   @max_target_bytes 256
+  # `Plugin.Error.valid_type?/1`'s slug, or empty for the default.
+  @type_pattern "^(?:[a-z0-9][a-z0-9_-]{0,63})?$"
 
   @impl true
-  def init(settings) when is_map(settings) do
-    with :ok <- known_keys(settings),
-         {:ok, type} <- type(Map.get(settings, "type")),
-         {:ok, message} <- message(Map.get(settings, "message")),
-         {:ok, status} <- status(Map.get(settings, "status")),
-         {:ok, target} <- error_target(Map.get(settings, "error_target")) do
-      {:ok, %{type: type, message: message, status: status, target: target}}
-    else
-      {:error, message} -> {:error, [message]}
-    end
+  # A stored message is a template even when empty, which the cast drops as
+  # unset: whether there is one is the stored settings' (`raw`).
+  def settings_opts(%{values: values, raw: raw}) do
+    {:ok,
+     %{
+       type: type(values["type"]),
+       message: message(values, raw),
+       status: values["status"],
+       target: values["error_target"]
+     }}
   end
 
-  def init(_settings), do: {:error, ["Fail settings must be an object"]}
+  defp message(values, %{"message" => ""}), do: {:template, Map.get(values, "message", "")}
+  defp message(%{"message" => message}, _raw), do: {:template, message}
+  defp message(_values, _raw), do: "failed on purpose"
 
-  defp known_keys(settings) do
-    case Enum.map(Map.keys(settings), &to_string/1) -- @keys do
-      [] -> :ok
-      unknown -> {:error, "unknown Fail setting(s): #{Enum.join(Enum.sort(unknown), ", ")}"}
-    end
-  end
-
-  defp type(nil), do: {:ok, "failed"}
-  defp type(""), do: {:ok, "failed"}
-
-  defp type(type) when is_binary(type) do
-    type = String.trim(type)
-
-    if Error.valid_type?(type),
-      do: {:ok, type},
-      else:
-        {:error,
-         "type #{inspect(type)} must be lowercase letters, digits, - and _, starting with a letter or digit (at most 64)"}
-  end
-
-  defp type(other), do: {:error, "type #{inspect(other)} is not text"}
-
-  defp message(nil), do: {:ok, "failed on purpose"}
-
-  defp message(message) when is_binary(message) and byte_size(message) <= @max_message_bytes,
-    do: {:ok, {:template, message}}
-
-  defp message(message) when is_binary(message),
-    do: {:error, "the message is over #{@max_message_bytes} bytes"}
-
-  defp message(_other), do: {:error, "the message must be text"}
-
-  defp error_target(nil), do: {:ok, nil}
-  defp error_target(""), do: {:ok, nil}
-
-  defp error_target(target) when is_binary(target) and byte_size(target) <= @max_target_bytes,
-    do: {:ok, target}
-
-  defp error_target(target) when is_binary(target),
-    do: {:error, "the error target is over #{@max_target_bytes} bytes"}
-
-  defp error_target(_other), do: {:error, "the error target must be text"}
-
-  defp status(nil), do: {:ok, nil}
-  defp status(""), do: {:ok, nil}
-  defp status(status) when is_integer(status) and status in 100..599, do: {:ok, status}
-
-  defp status(status) when is_binary(status) do
-    case Integer.parse(String.trim(status)) do
-      {number, ""} -> status(number)
-      _ -> {:error, "status #{inspect(status)} is not a number"}
-    end
-  end
-
-  defp status(status), do: {:error, "status #{inspect(status)} is not in 100..599"}
+  defp type(type) when type in [nil, ""], do: "failed"
+  defp type(type), do: type
 
   # The message reaches the error, the logs and the client, and the target
   # the error answer: plain variables only, never a secret (`secrecy:
@@ -152,6 +103,8 @@ defmodule Alternera.Plugins.Fail do
         configurable: false,
         type: :string,
         required: false,
+        trim: true,
+        pattern: @type_pattern,
         description:
           "The error type, a slug (lowercase letters, digits, `-` and `_`); `failed` when left out. A catch matches it in its error types."
       },
@@ -162,6 +115,7 @@ defmodule Alternera.Plugins.Fail do
         secrecy: :plain,
         template_label: "message",
         required: false,
+        max_length: @max_message_bytes,
         description:
           "The error message, a template (`${var.<name>}`, `${var.<name>.<path>}`, `${error.<name>}`, `${path}`, a plain tenant variable `{{NAME}}`; never a secret), at most #{@max_message_bytes} bytes."
       },
@@ -180,6 +134,7 @@ defmodule Alternera.Plugins.Fail do
         secrecy: :plain,
         template_label: "error target",
         required: false,
+        max_length: @max_target_bytes,
         description:
           "What in the request the error is about, a template (`q`, `${var.field}`; never a secret), at most #{@max_target_bytes} bytes: `error.target`, and the `target` of the error answer the client gets when nothing answers. Empty is none."
       }
@@ -200,9 +155,17 @@ defmodule Alternera.Plugins.Fail do
 
   @impl true
   def raises(settings) when is_map(settings) do
-    case type(Map.get(settings, "type")) do
-      {:ok, type} -> [type]
-      {:error, _message} -> []
+    case Map.get(settings, "type") do
+      type when type in [nil, ""] ->
+        ["failed"]
+
+      type when is_binary(type) ->
+        if Error.valid_type?(String.trim(type)),
+          do: [String.trim(type)],
+          else: []
+
+      _other ->
+        []
     end
   end
 

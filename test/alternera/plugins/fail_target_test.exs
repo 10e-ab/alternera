@@ -72,9 +72,16 @@ defmodule Alternera.Plugins.FailTargetTest do
       assert {:ok, %{target: nil}} = Fail.init(%{})
 
       assert {:error, [message]} = Fail.init(%{"error_target" => String.duplicate("x", 257)})
-      assert message =~ "256 bytes"
+      assert message == "error_target must be text of at most 256 bytes"
 
       assert {:error, [_message]} = Fail.init(%{"error_target" => 7})
+
+      # An empty message is a message, a default none.
+      assert {:ok, %{message: {:template, ""}}} = Fail.init(%{"message" => ""})
+      assert {:ok, %{message: "failed on purpose"}} = Fail.init(%{})
+
+      # A status stored as a string of digits is its number.
+      assert {:ok, %{status: 404}} = Fail.init(%{"status" => "404"})
     end
 
     test "the save-time checks see it as a template, as they see the message" do

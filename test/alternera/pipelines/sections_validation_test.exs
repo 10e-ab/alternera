@@ -148,7 +148,7 @@ defmodule Alternera.Pipelines.SectionsValidationTest do
     assert Enum.any?(
              messages(result),
              &(&1 =~
-                 ~s{after step after/0: response rewrite 1: a Rewrite step on the response changes headers only, not "rewrite"})
+                 "after step after/0: rewrite 1: type rewrite is only for a direction of request or answer")
            )
 
     body_in_rewrite = %{
@@ -166,7 +166,7 @@ defmodule Alternera.Pipelines.SectionsValidationTest do
     assert Enum.any?(
              messages(result),
              &(&1 =~
-                 ~s{before step before/1: request rewrite 1: "body" belongs in a Transform step})
+                 "before step before/1: rewrite 1: type must be protocol, rewrite_host")
            )
   end
 

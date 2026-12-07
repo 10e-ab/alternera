@@ -642,7 +642,7 @@ defmodule Alternera.Mcp.PipelineGuide do
                "secret_access_key": "{{secret.NAME}}" (exactly one reference),
                "region" (from an AWS queue URL when left out)}; the key pair
     usually from a configuration step's plugins key. send takes source,
-    message_group_id, deduplication_id, delay_seconds, attributes [{name,
+    message_group_id, deduplication_id, delay_s, attributes [{name,
     value}]; receive max_messages, wait_time_s, visibility_timeout_s,
     when_empty (return|continue), delete (manual|immediate); delete and
     release receipt_handle, release also visibility_timeout_s or delay

@@ -37,7 +37,7 @@ defmodule AlterneraPluginScript.MixProject do
   defp sdk(app) do
     case System.get_env("ALTERNERA_SDK_PATH") do
       unset when unset in [nil, ""] ->
-        {app, "~> 0.9.0", override: true}
+        {app, "~> 0.10.1", override: true}
 
       checkout ->
         # Absolute only: Mix evaluates a package's mix.exs from that package's

@@ -77,8 +77,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorSkippedEntriesTest do
 
     note = view |> element("#pipeline-step-before-0-skipped") |> render()
     assert note =~ "1 entry is not applied"
-    assert note =~ "request rewrite 2"
-    assert note =~ "prefix"
+    assert note =~ "rewrite 2: type must be"
     refute has_element?(view, "#pipeline-step-before-1-skipped")
 
     capture_log(fn ->

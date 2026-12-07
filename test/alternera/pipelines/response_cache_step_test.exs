@@ -15,6 +15,7 @@ defmodule Alternera.Pipelines.ResponseCacheStepTest do
   alias Alternera.Pipelines.Runner
   alias Alternera.Pipelines.Runner.Error
   alias Alternera.Pipelines.Store.ResponseFill
+  alias Alternera.Plugins.ResponseCache
 
   @request %{
     id: "r1",
@@ -338,13 +339,43 @@ defmodule Alternera.Pipelines.ResponseCacheStepTest do
       assert inspect(errors) =~ "a Response cache step stands in Before only"
     end
 
+    test "its init refuses a bad bound, limit or rule rather than dropping it" do
+      for {settings, message} <- [
+            {%{"ttl" => -1}, "ttl must be"},
+            {%{"ttl" => "an hour"}, "ttl must be"},
+            {%{"wait_ms" => 1.5}, "wait_ms must be"},
+            {%{"limits" => %{"max_entries" => "ten"}}, "limits.max_entries"},
+            {%{"limits" => %{"max_rows" => 10}}, "limits.max_rows is not a setting"},
+            {%{"response" => %{"statuses" => [200, 999]}}, "response.statuses"},
+            {%{"response" => %{"statuses" => "200"}}, "response.statuses"},
+            {%{"response" => %{"cache_authorized" => "yes"}}, "response.cache_authorized"}
+          ] do
+        assert {:error, errors} = ResponseCache.init(settings)
+        assert inspect(errors) =~ message, "#{inspect(settings)}: #{inspect(errors)}"
+      end
+
+      assert {:ok, %{ttl: 60}} = ResponseCache.init(%{"ttl" => 60})
+      # A string of digits is its number.
+      assert {:ok, %{ttl: 60}} = ResponseCache.init(%{"ttl" => "60"})
+
+      # A save says it once, though both the init and the flow check see it.
+      assert {:error, errors} =
+               check(%{
+                 "before" => [cache(%{"ttl" => -1})],
+                 "implementation" => upstream(),
+                 "after" => [close()]
+               })
+
+      assert length(Regex.scan(~r/ttl must be/, inspect(errors))) == 1, inspect(errors)
+    end
+
     test "its settings are checked as a container's" do
       for {settings, message} <- [
             {%{"ttl" => -1}, "ttl must be"},
             {%{"key" => "${body}"}, "cannot read the body"},
             {%{"response" => %{"statuses" => []}}, "response.statuses"},
             {%{"store" => "no spaces allowed"}, "store must be a store name"},
-            {%{"on_miss" => "later"}, "on_miss is"},
+            {%{"on_miss" => "later"}, "on_miss must be run or fail"},
             {%{"store_when" => [%{"type" => "body", "value" => "x"}]}, "store_when"}
           ] do
         assert {:error, errors} =

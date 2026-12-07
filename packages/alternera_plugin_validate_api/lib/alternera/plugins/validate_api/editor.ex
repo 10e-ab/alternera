@@ -28,13 +28,12 @@ defmodule Alternera.Plugins.ValidateApi.Editor do
     * **To** (`targets`), the `TargetList` of the plugin's outputs (`valid`,
       `errors`), left out of the settings while there are none.
 
-  The settings go to the pipeline editor with
-  `Plugin.Editor.notify_step_settings_changed/2`.
+  It is on the editor base (`use Alternera.Plugin.Editor`), which refuses
+  every event while read only and logs one it does not take; the To rows'
+  errors come by key (`setting_errors`, `TargetList.list/1`). The settings
+  go to the pipeline editor with `put_settings/2`.
   """
-  use Phoenix.LiveComponent
-  require Logger
-
-  import Alternera.Plugin.Editor
+  use Alternera.Plugin.Editor
 
   import Alternera.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
@@ -65,43 +64,32 @@ defmodule Alternera.Plugins.ValidateApi.Editor do
   def update(assigns, socket) do
     {:ok,
      socket
-     |> assign(assigns)
-     |> assign_new(:errors, fn -> [] end)
-     |> assign_new(:read_only, fn -> false end)
+     |> update_props(assigns)
      |> assign_new(:json_paths, fn -> %{} end)
      |> assign_new(:name_hints, fn -> %{} end)
-     |> assign_new(:api_definitions, fn -> [] end)
-     |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])}
+     |> assign_new(:api_definitions, fn -> [] end)}
   end
 
   @impl true
-  def handle_event(event, params, %{assigns: %{read_only: true}} = socket) do
-    Logger.warning(
-      "ValidateApiEditor #{event} refused: the pipeline editor is read-only (#{inspect(Map.keys(params))})"
-    )
-
-    {:noreply, socket}
-  end
-
   def handle_event("change", %{"_target" => [name]} = params, socket)
       when is_map_key(params, name) do
     settings = settings(socket.assigns.settings)
 
     case {String.replace_prefix(name, socket.assigns.prefix <> "-", ""), Map.fetch!(params, name)} do
       {"api-definition", ""} ->
-        put_settings(socket, Map.delete(settings, "api_definition"))
+        report(socket, Map.delete(settings, "api_definition"))
 
       {"api-definition", definition} when is_binary(definition) ->
-        put_settings(socket, Map.put(settings, "api_definition", definition))
+        report(socket, Map.put(settings, "api_definition", definition))
 
       {"api-definition-version", version} when is_binary(version) ->
-        put_settings(socket, put_text(settings, "api_definition_version", version))
+        report(socket, put_text(settings, "api_definition_version", version))
 
       {"on-invalid", "continue"} ->
-        put_settings(socket, Map.put(settings, "on_invalid", "continue"))
+        report(socket, Map.put(settings, "on_invalid", "continue"))
 
       {"on-invalid", "fail"} ->
-        put_settings(socket, Map.delete(settings, "on_invalid"))
+        report(socket, Map.delete(settings, "on_invalid"))
 
       {field, value} ->
         Logger.warning("ValidateApiEditor ignored a change of #{field} to #{inspect(value)}")
@@ -126,7 +114,7 @@ defmodule Alternera.Plugins.ValidateApi.Editor do
         do: Map.delete(settings, key),
         else: Map.put(settings, key, false)
 
-    put_settings(socket, settings)
+    report(socket, settings)
   end
 
   def handle_event("targets", params, socket) do
@@ -135,7 +123,7 @@ defmodule Alternera.Plugins.ValidateApi.Editor do
 
     case TargetList.changed(params, prefix, rows(settings), side(settings), ValidateApi.outputs()) do
       {:ok, rows} ->
-        put_settings(socket, put_rows(settings, rows))
+        report(socket, put_rows(settings, rows))
 
       :error ->
         Logger.warning("ValidateApiEditor ignored a To row change: #{inspect(Map.keys(params))}")
@@ -146,7 +134,7 @@ defmodule Alternera.Plugins.ValidateApi.Editor do
   def handle_event("add_target", _params, socket) do
     settings = settings(socket.assigns.settings)
 
-    put_settings(
+    report(
       socket,
       put_rows(settings, TargetList.add(rows(settings), ValidateApi.outputs()))
     )
@@ -157,7 +145,7 @@ defmodule Alternera.Plugins.ValidateApi.Editor do
 
     case TargetList.remove(rows(settings), row) do
       {:ok, rows} ->
-        put_settings(socket, put_rows(settings, rows))
+        report(socket, put_rows(settings, rows))
 
       :error ->
         Logger.warning("ValidateApiEditor ignored remove_target #{inspect(row)}")
@@ -165,19 +153,12 @@ defmodule Alternera.Plugins.ValidateApi.Editor do
     end
   end
 
-  def handle_event(event, params, socket) do
-    Logger.warning("ValidateApiEditor ignored #{event}: #{inspect(Map.keys(params))}")
-    {:noreply, socket}
-  end
-
-  # The pipeline editor hears of a change only when the settings changed.
-  defp put_settings(socket, settings) do
-    if settings == settings(socket.assigns.settings) do
-      {:noreply, socket}
-    else
-      notify_step_settings_changed(socket.assigns, settings)
-      {:noreply, assign(socket, :settings, settings)}
-    end
+  # The pipeline editor hears of a change only when the settings changed,
+  # as this editor keeps them (`settings/1`).
+  defp report(socket, settings) do
+    if settings == settings(socket.assigns.settings),
+      do: {:noreply, socket},
+      else: {:noreply, put_settings(socket, settings)}
   end
 
   defp versions(definition), do: DefinitionVersion.versions(definition)
@@ -447,6 +428,7 @@ defmodule Alternera.Plugins.ValidateApi.Editor do
           outputs={@outputs}
           side={@side}
           errors={@errors}
+          setting_errors={@setting_errors}
           hints={@location_hints}
           target={@myself}
           input_class={@row_input_class}

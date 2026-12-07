@@ -2,83 +2,51 @@ defmodule Alternera.Plugins.Throttle.Editor do
   @moduledoc """
   Editor for a Throttle step that opens the rest of the exchange in Before
   (`Alternera.Plugins.Throttle`, whose `editor/0` names it), on the
-  editor contract (`Alternera.Plugin.Editor`). Its settings are a
-  Throttle container's, and so are its fields: the ones the container's
-  panel shows, with the same labels (`fields/0`), each blank at its default
-  (the placeholder), and what is wrong with them as the save would say it
-  (`Gate.setting_errors/1`). One setting is the step's own, not a
-  container's: On refusal (`on_refusal`), a segmented Fail / Skip to After
-  whose Fail, the default, leaves the key out, so a step never touched there
-  keeps the settings it had.
+  editor base (`use Alternera.Plugin.Editor`). Its fields are the
+  plugin's schema (`Throttle.settings_schema/0`), which a Throttle
+  container's are too, drawn by the default editor's `Default.field/1`
+  with each error at its field, save for two:
+
+    * Name, a text input that suggests the names steps and containers of
+      its kind use across the tenant (`shared_names`,
+      `Plugin.Editor.shared_name_suggestions/1`), since the same name
+      shares a gate;
+    * On refusal (`on_refusal`), the step's own setting, which the call
+      adapter checks and no schema field holds: a segmented Fail / Skip to
+      After whose Fail, the default, leaves the key out, so a step never
+      touched there keeps the settings it had.
+
+  The errors are the host's `setting_errors` after a refused save, else
+  the plugin's own (`Alternera.Plugin.Settings.errors/2`) over the
+  settings as they are typed, so a field says what the save would refuse
+  before it is saved.
 
   The Circuit breaker step's editor is built the same way in its own
   package; what the two share is written out in each, by decision, so
   neither package depends on the other.
-
-  Of the props (`Alternera.Plugin.Editor.props/0`) it reads `id`,
-  `prefix` (the step's DOM id), `settings`, `read_only`, `shared_names`
-  (the names steps and containers of its kind use across the tenant,
-  which Name suggests, `Plugin.Editor.shared_name_suggestions/1`) and,
-  through the
-  notify, `node_key` and `notify`. A number is kept as an integer when it is
-  one, as typed otherwise, so the save refuses it by name; a blank field is
-  left out (`Plugin.Editor.put_number/3`, `put_text/3`). The settings go to
-  the pipeline editor with
-  `Alternera.Plugin.Editor.notify_step_settings_changed/2`.
   """
-  use Phoenix.LiveComponent
-  require Logger
-
-  import Alternera.Plugin.Editor,
-    only: [
-      notify_step_settings_changed: 2,
-      put_number: 3,
-      put_text: 3,
-      section_toggle: 1,
-      shared_name_suggestions: 1
-    ]
+  use Alternera.Plugin.Editor
 
   import Alternera.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
   alias Alternera.Plugin.CallAdapter
+  alias Alternera.Plugin.Editor.Default
+  alias Alternera.Plugin.Editor.RowErrors
+  alias Alternera.Plugin.Settings
   alias Alternera.Plugins.Throttle
-  alias Alternera.Plugins.Throttle.Gate
 
   @impl true
   def update(assigns, socket) do
-    {:ok,
-     socket
-     |> assign(assigns)
-     |> assign_new(:read_only, fn -> false end)
-     |> assign_new(:shared_names, fn -> [] end)
-     |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])}
+    socket = update_props(socket, assigns)
+    {:ok, assign(socket, schema: Throttle.settings_schema(), outputs: [])}
   end
 
+  # A field's input (`Default.field/1`, Name's too): its value, as typed.
   @impl true
-  def handle_event(event, params, %{assigns: %{read_only: true}} = socket) do
-    Logger.warning(
-      "Throttle.Editor #{event} refused: the pipeline editor is read-only (#{inspect(Map.keys(params))})"
-    )
-
-    {:noreply, socket}
-  end
-
-  # A setting's input (`<prefix>-guard-<field>`): its value, as typed.
-  def handle_event("change", %{"_target" => [name]} = params, socket)
-      when is_map_key(params, name) do
-    field = String.replace_prefix(name, socket.assigns.prefix <> "-guard-", "")
-    settings = settings(socket.assigns.settings)
-
-    case {Map.fetch!(params, name), List.keyfind(fields(), field, 0)} do
-      {value, {"name", _label, :text}} when is_binary(value) ->
-        changed(socket, settings, put_text(settings, field, value))
-
-      {value, {_field, _label, :number}} when is_binary(value) ->
-        changed(socket, settings, put_number(settings, field, value))
-
-      {value, _field} ->
-        Logger.warning("Throttle.Editor ignored #{name} = #{inspect(value)}")
-        {:noreply, socket}
+  def handle_event("change", params, socket) do
+    case Default.handle_field_event("change", params, socket.assigns) do
+      {:ok, settings} -> {:noreply, put_settings(socket, settings)}
+      :error -> {:noreply, socket}
     end
   end
 
@@ -86,14 +54,14 @@ defmodule Alternera.Plugins.Throttle.Editor do
   # choice comes as `choice`: a browser sends a button's own `value`
   # attribute (empty here) as `value`, over a `phx-value-value`.
   def handle_event("on_refusal", %{"choice" => value}, socket) do
-    settings = settings(socket.assigns.settings)
+    settings = socket.assigns.settings
 
     cond do
       value == "fail" ->
-        changed(socket, settings, Map.delete(settings, "on_refusal"))
+        {:noreply, put_settings(socket, Map.delete(settings, "on_refusal"))}
 
       value in CallAdapter.on_refusal_values() ->
-        changed(socket, settings, Map.put(settings, "on_refusal", value))
+        {:noreply, put_settings(socket, Map.put(settings, "on_refusal", value))}
 
       true ->
         Logger.warning("Throttle.Editor ignored on_refusal #{inspect(value)}")
@@ -101,67 +69,30 @@ defmodule Alternera.Plugins.Throttle.Editor do
     end
   end
 
-  def handle_event(event, params, socket) do
-    Logger.warning("Throttle.Editor ignored #{event}: #{inspect(Map.keys(params))}")
-    {:noreply, socket}
-  end
-
-  defp changed(socket, settings, settings), do: {:noreply, socket}
-
-  defp changed(socket, _settings, changed) do
-    notify_step_settings_changed(socket.assigns, changed)
-    {:noreply, assign(socket, :settings, changed)}
-  end
-
-  # The settings a field edits, in order, as `{field, label, input}`, with
-  # the labels the container's panel gives them.
-  defp fields,
-    do: [
-      {"name", "Name", :text},
-      {"calls", "Calls", :number},
-      {"per_ms", "Period (ms)", :number},
-      {"max_concurrent", "Max at a time", :number},
-      {"max_wait_ms", "Max wait (ms)", :number}
-    ]
-
-  defp placeholder("name"), do: "its own"
-
-  defp placeholder(field) do
-    case Gate.default(field) do
-      nil -> "none"
-      value -> to_string(value)
-    end
-  end
-
-  defp range(field) do
-    range = Gate.limit(field)
-    {Integer.to_string(range.first), Integer.to_string(range.last)}
-  end
-
   # `"skip_to_after"` when set so, else `"fail"`, the default (a value the
   # save refuses reads as the default).
   defp on_refusal(%{"on_refusal" => "skip_to_after"}), do: "skip_to_after"
   defp on_refusal(_settings), do: "fail"
 
-  defp settings(settings) when is_map(settings),
-    do: Map.new(settings, fn {key, value} -> {to_string(key), value} end)
-
-  defp settings(_settings), do: %{}
-
-  defp text(nil), do: ""
-  defp text(value), do: to_string(value)
+  # The host's keyed errors after a refused save, else the plugin's own
+  # over the settings as typed.
+  defp keyed([_ | _] = setting_errors, _settings), do: setting_errors
+  defp keyed(_none, settings), do: Settings.errors(Throttle, settings)
 
   @impl true
   def render(assigns) do
-    settings = settings(assigns.settings)
+    keyed = keyed(assigns.setting_errors, assigns.settings)
+    [name | numbers] = assigns.schema
+    name_error = RowErrors.at(keyed, ["name"])
 
     assigns =
       assign(assigns,
-        values: settings,
-        fields: fields(),
-        on_refusal: on_refusal(settings),
-        problems:
-          Enum.map(Gate.setting_errors(settings) ++ on_refusal_errors(settings), &labelled/1)
+        keyed: keyed,
+        name_field: name,
+        numbers: numbers,
+        name_error: name_error && RowErrors.field_text(name_error),
+        on_refusal: on_refusal(assigns.settings),
+        problems: unplaced(keyed) ++ on_refusal_errors(assigns.settings)
       )
 
     ~H"""
@@ -171,49 +102,57 @@ defmodule Alternera.Plugins.Throttle.Editor do
         <p id={"#{@prefix}-guard-help"} class="text-xs text-gray-500 dark:text-gray-300">
           Waits here for a turn and holds it for the rest of the exchange, until its Close in After gives it back: at most Calls per Period, at most Max at a time, or both. No turn within Max wait fails the step throttled (429). Steps and containers with the same Name share their turns across the tenant's pipelines.
         </p>
+        <ul
+          :if={@problems != []}
+          id={"#{@prefix}-guard-problems"}
+          role="alert"
+          class="list-disc pl-5 text-xs text-red-600 dark:text-red-400"
+        >
+          <li :for={problem <- @problems}>{problem}</li>
+        </ul>
         <div id={"#{@prefix}-guard-settings"} class="grid grid-cols-1 md:grid-cols-4 gap-3">
-          <div :for={{field, label, input} <- @fields}>
+          <%!-- Name: steps and containers that give the same one share a
+               gate, so the names in use are offered. --%>
+          <div class="space-y-1">
             <label
-              for={"#{@prefix}-guard-#{field}"}
-              class="block text-xs font-medium text-gray-600 dark:text-gray-300"
+              for={"#{@prefix}-f-name"}
+              class="block text-xs font-medium text-gray-700 dark:text-gray-300"
             >
-              {label}
+              {Default.label(@name_field)}
             </label>
-            <%!-- The one text field is Name: steps and containers that give the
-                 same one share a gate, so the names in use are offered. --%>
             <.suggest_input
-              :if={input == :text}
-              id={"#{@prefix}-guard-#{field}"}
-              name={"#{@prefix}-guard-#{field}"}
-              value={text(@values[field])}
+              id={"#{@prefix}-f-name"}
+              name={"#{@prefix}-f[name]"}
+              value={@settings["name"]}
               suggestions={shared_name_suggestions(@shared_names)}
-              placeholder={placeholder(field)}
+              placeholder="its own"
               spellcheck="false"
               phx-change="change"
               phx-target={@myself}
               phx-debounce="300"
               disabled={@read_only}
-              class="alternera-input-sm w-full font-mono"
-              wrapper_class="mt-1"
+              aria-invalid={@name_error && "true"}
+              class={["alternera-input-xs w-full font-mono", @name_error && "alternera-input-error"]}
             />
-            <input
-              :if={input == :number}
-              type="number"
-              id={"#{@prefix}-guard-#{field}"}
-              name={"#{@prefix}-guard-#{field}"}
-              value={text(@values[field])}
-              placeholder={placeholder(field)}
-              min={elem(range(field), 0)}
-              max={elem(range(field), 1)}
-              autocomplete="off"
-              spellcheck="false"
-              phx-change="change"
-              phx-target={@myself}
-              phx-debounce="300"
-              disabled={@read_only}
-              class="alternera-input-sm mt-1 w-full"
-            />
+            <p
+              :if={@name_error}
+              id={"#{@prefix}-f-name-error"}
+              role="alert"
+              class="text-xs font-medium text-red-700 dark:text-red-300"
+            >
+              {@name_error}
+            </p>
           </div>
+          <Default.field
+            :for={field <- @numbers}
+            field={field}
+            path={[field.key]}
+            settings={@settings}
+            prefix={@prefix}
+            setting_errors={@keyed}
+            read_only={@read_only}
+            target={@myself}
+          />
         </div>
         <div id={"#{@prefix}-guard-on_refusal"}>
           <span
@@ -249,41 +188,31 @@ defmodule Alternera.Plugins.Throttle.Editor do
             {on_refusal_help(@on_refusal)}
           </p>
         </div>
-        <ul
-          :if={@problems != []}
-          id={"#{@prefix}-guard-problems"}
-          class="list-disc pl-5 text-xs text-red-600 dark:text-red-400"
-        >
-          <li :for={problem <- @problems}>{problem}</li>
-        </ul>
       </div>
     </div>
     """
   end
 
-  # A stored value the save refuses (`Throttle.init/1`), said here.
+  # The errors no field shows: the settings' own (not an object) and the
+  # rules' that land on none of the fields.
+  defp unplaced(keyed) do
+    keys = Enum.map(Throttle.settings_schema(), & &1.key)
+
+    for %{key: key, message: message} <- keyed,
+        not match?([first | _] when is_binary(first), key) or hd(key) not in keys,
+        do: message
+  end
+
+  # A stored value the save refuses (`Plugin.CallAdapter.init/2`), said here.
   defp on_refusal_errors(%{"on_refusal" => value}) do
     if value in CallAdapter.on_refusal_values(),
       do: [],
       else: [
-        "on_refusal is #{Enum.map_join(CallAdapter.on_refusal_values(), " or ", &inspect/1)}"
+        "On refusal is #{Enum.map_join(CallAdapter.on_refusal_values(), " or ", &inspect/1)}"
       ]
   end
 
   defp on_refusal_errors(_settings), do: []
-
-  # `Gate` names settings by their keys, as the API and the YAML write
-  # them; here they read as the fields above are labelled.
-  defp labelled(message) do
-    fields()
-    |> Enum.reduce(message, fn {field, label, _input}, message ->
-      String.replace(message, ~r/\b#{field}\b/, label)
-    end)
-    |> String.replace(~r/\Aon_refusal\b/, "On refusal")
-    |> then(fn message ->
-      String.upcase(String.first(message)) <> String.slice(message, 1..-1//1)
-    end)
-  end
 
   # What On refusal does, with the status the plugin says it refuses with
   # (`exchange_opener/0`).

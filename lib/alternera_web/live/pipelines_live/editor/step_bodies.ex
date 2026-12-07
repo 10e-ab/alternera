@@ -202,6 +202,14 @@ defmodule AlterneraWeb.PipelinesLive.Editor.StepBodies do
             }
             configured={ConfiguredByList.configured(@configured_by, @settings, @node.plugin)}
             pair={Map.get(@ctx.pairs, @node.key)}
+            setting_errors={
+              StepFields.setting_errors(
+                plugin,
+                @settings,
+                StepFields.settings_errors(@ctx.step_errors, @node.key)
+              )
+            }
+            plugin_module={plugin}
             notify={@ctx.myself}
           />
         </fieldset>

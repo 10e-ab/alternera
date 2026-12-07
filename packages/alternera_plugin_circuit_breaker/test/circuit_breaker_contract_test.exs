@@ -48,10 +48,10 @@ defmodule Alternera.Plugins.CircuitBreakerContractTest do
   end
 
   test "init/1 refuses an unknown setting and an outcome it does not know" do
-    assert {:error, ["unknown setting(s): max_concurrent"]} =
+    assert {:error, ["max_concurrent is not a setting"]} =
              CircuitBreaker.init(%{"max_concurrent" => 1})
 
-    assert {:error, ["on lists outcomes of " <> _]} = CircuitBreaker.init(%{"on" => ["nope"]})
+    assert {:error, ["on must hold outcomes of " <> _]} = CircuitBreaker.init(%{"on" => ["nope"]})
   end
 
   test "shared_names/1 is the name its gate is shared under, none when blank" do

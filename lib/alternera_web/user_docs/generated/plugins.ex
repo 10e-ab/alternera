@@ -106,7 +106,8 @@ defmodule AlterneraWeb.UserDocs.Generated.Plugins do
           Enum.join(phases(plugin), ", "),
           if(Catalogue.side_effect?(plugin), do: "yes, can be run", else: "no")
         ]
-      ]) <> settings_section(meta, documented_fields(plugin, meta))
+      ]) <>
+      settings_section(meta, documented_fields(plugin, meta), Catalogue.settings_rules(plugin))
   end
 
   defp page_link(plugin, meta) do
@@ -131,14 +132,53 @@ defmodule AlterneraWeb.UserDocs.Generated.Plugins do
 
   defp direction_note(_meta), do: ""
 
-  @settings_headers ["Key", "Type", "Required", "Values", "Description"]
+  @settings_headers ["Key", "Type", "Required", "Default", "Values", "Description"]
 
-  defp settings_section(_meta, []), do: ""
+  defp settings_section(_meta, [], _rules), do: ""
 
-  defp settings_section(meta, fields) do
+  defp settings_section(meta, fields, rules) do
     "### #{meta.name} settings\n\n" <>
       direction_note(meta) <>
-      fields_table(fields) <> Enum.map_join(fields, "", &variants_section/1)
+      fields_table(fields) <>
+      rules_section("The settings", rules) <>
+      Enum.map_join(fields, "", &variants_section/1)
+  end
+
+  # The rules over an object's keys (`settings_rules/0`, a list item's or
+  # variant's `rules`), one line each.
+  defp rules_section(_whose, []), do: ""
+
+  defp rules_section(whose, rules),
+    do: "#{whose} follow these rules:\n\n" <> Enum.map_join(rules, "", &"- #{rule(&1)}\n") <> "\n"
+
+  @doc """
+  A settings rule (`Alternera.Plugin.Settings`, "Rules") in words, its keys
+  in code spans: `{:one_of, ["schema", "schemas"]}` is "exactly one of
+  `schema` or `schemas` is set".
+  """
+  @spec rule(Alternera.Plugin.Settings.rule()) :: String.t()
+  def rule({:one_of, keys}), do: "exactly one of #{codes(keys, "or")} is set"
+  def rule({:at_most_one, keys}), do: "at most one of #{codes(keys, "or")} is set"
+  def rule({:together, keys}), do: "#{codes(keys, "and")} are set together or not at all"
+
+  def rule({:at_least_one, groups}) do
+    alternatives = Enum.map_join(groups, " or ", &codes(List.wrap(&1), "with"))
+    "at least #{alternatives} is set"
+  end
+
+  def rule({:requires, key, other}),
+    do: "#{Markdown.code(key)} needs #{codes(List.wrap(other), "and")}"
+
+  def rule({:only_when, key, direction: directions}),
+    do:
+      "#{Markdown.code(key)} is only for a " <>
+        Enum.map_join(directions, " or ", &Atom.to_string/1) <> " step"
+
+  defp codes([one], _word), do: Markdown.code(one)
+
+  defp codes(keys, word) do
+    {init, [last]} = Enum.split(keys, -1)
+    Enum.map_join(init, ", ", &Markdown.code/1) <> " #{word} " <> Markdown.code(last)
   end
 
   defp fields_table(fields) do
@@ -149,6 +189,7 @@ defmodule AlterneraWeb.UserDocs.Generated.Plugins do
           Markdown.code(field.key),
           type_label(field),
           if(field.required, do: "yes", else: "no"),
+          default_cell(field),
           values_cell(field),
           location_cell(field.description)
         ]
@@ -162,12 +203,19 @@ defmodule AlterneraWeb.UserDocs.Generated.Plugins do
     "Each entry of #{Markdown.code(key)} names its #{Markdown.code(tag)}:\n\n" <>
       Enum.map_join(variants, "", fn variant ->
         "**#{Markdown.code(variant.value)}**#{only(variant)}: #{variant.description}\n\n" <>
-          fields_table(variant.fields)
+          fields_table(variant.fields) <>
+          rules_section("Its fields", Map.get(variant, :rules, []))
       end)
   end
 
-  defp variants_section(%{key: key, item: %{fields: fields}}) do
-    "Each entry of #{Markdown.code(key)} is an object:\n\n" <> fields_table(fields)
+  defp variants_section(%{key: key, item: %{fields: fields} = item}) do
+    "Each entry of #{Markdown.code(key)} is an object:\n\n" <>
+      fields_table(fields) <> rules_section("Each entry's fields", Map.get(item, :rules, []))
+  end
+
+  defp variants_section(%{key: key, type: :map, fields: fields} = field) do
+    "#{Markdown.code(key)} is an object:\n\n" <>
+      fields_table(fields) <> rules_section("Its fields", Map.get(field, :rules, []))
   end
 
   defp variants_section(_field), do: ""
@@ -212,10 +260,43 @@ defmodule AlterneraWeb.UserDocs.Generated.Plugins do
   end
 
   defp values_cell(%{type: :integer, range: {min, max}}), do: "#{min}–#{max}"
+  defp values_cell(%{type: :number, range: {min, max}}), do: "#{min}–#{max}"
+  defp values_cell(%{type: :map, fields: _fields}), do: "an object, below"
   defp values_cell(%{type: :map}), do: "name to value"
+
+  defp values_cell(%{type: :direction} = field),
+    do:
+      field
+      |> Map.get(:allows, [:request, :response])
+      |> Enum.map_join(", ", &Markdown.code(Atom.to_string(&1)))
 
   defp values_cell(%{type: :list, item: %{tag: tag, variants: variants}}),
     do: "by #{Markdown.code(tag)}: " <> Enum.map_join(variants, ", ", &Markdown.code(&1.value))
 
+  defp values_cell(%{type: :string} = field), do: string_bounds(field)
+  defp values_cell(%{type: :list} = field), do: list_bounds(field)
+
+  defp values_cell(%{type: :json, max_bytes: max}), do: "any JSON, at most #{max} bytes encoded"
   defp values_cell(_field), do: ""
+
+  defp string_bounds(field) do
+    [
+      bounds(Map.get(field, :min_length), Map.get(field, :max_length), "bytes"),
+      if(pattern = Map.get(field, :pattern), do: "matches #{Markdown.code(pattern)}")
+    ]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join("; ")
+  end
+
+  defp list_bounds(field),
+    do: bounds(Map.get(field, :min_items), Map.get(field, :max_items), "entries") || ""
+
+  defp bounds(nil, nil, _unit), do: nil
+  defp bounds(min, nil, unit), do: "at least #{min} #{unit}"
+  defp bounds(nil, max, unit), do: "at most #{max} #{unit}"
+  defp bounds(min, max, unit), do: "#{min}–#{max} #{unit}"
+
+  # The value an absent key means (`default`), as JSON.
+  defp default_cell(%{default: default}), do: Markdown.code(Jason.encode!(default))
+  defp default_cell(_field), do: ""
 end

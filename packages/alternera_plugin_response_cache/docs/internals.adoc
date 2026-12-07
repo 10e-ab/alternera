@@ -16,8 +16,12 @@ its settings against the flow and edits them.
 [[response-cache-plugin-step]]
 === The step
 
-`init/1` refuses a setting it does not know (the container's keys and
-`on_miss`) and an `on_miss` other than `"run"` or `"fail"`, and builds a
+The plugin is `settings: :cast`: its `settings_schema/0` lists the
+container's keys and `on_miss` (`"run"` by default), none of them
+configurable, so the generated `init/1` refuses a setting it does not
+know, an `on_miss` other than `"run"` or `"fail"`, a `ttl` outside 0 to
+31536000, a `wait_ms` outside 0 to 60000, a limit or a response rule that
+is not one or not of its type. `settings_opts/1` builds a
 `Plugin.Provisional.ResponseCache` config with `new_config/1`: the key
 (`default_key/0` when it has none), `ttl` and `wait_ms` as whole numbers
 or nil, the store, the two condition lists, the limits it knows and the
@@ -68,9 +72,13 @@ Clear. `exchange_opener/0` ranks it 0 with no refusal status and says that
 its hits land below the Close; `raises/1` lists `{"cache_miss", 504}` for
 `on_miss: "fail"`, so the error answer keeps that status.
 
-`flow_errors/2` (`Plugin.Provisional.Checks`) checks the settings as a
-container's, through the host: the key, `ttl`, `wait_ms`, `store`,
-`response` and `limits` with `cache_settings_errors/1`, `skip_lookup_when`
+`settings_opts/1` then checks the settings as a container's, through the
+host: the key, `ttl`, `wait_ms`, `store`, `response` and `limits` with
+`cache_settings_errors/1`, so what the schema cannot say (the key's
+grammar, the store name, the statuses, which the schema holds as
+`:json`, as it does the two condition lists) is refused with its message
+rather than dropped (a save runs `init/1` too).
+`flow_errors/2` (`Plugin.Provisional.Checks`) checks `skip_lookup_when`
 on the request and `store_when` on the response with
 `condition_errors/2`, and on top that the key does not read the body
 (`cache_key_reads_body?/1`: it is looked up on the request head) and that

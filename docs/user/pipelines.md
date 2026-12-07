@@ -3638,8 +3638,7 @@ today: a Rewrite type it no longer takes, an invalid header name, a
 Configuration value it cannot read. Traffic skips that entry and applies
 the rest; a step with no usable entry left is not applied. The editor
 names the skipped entries under the step ("1 entry is not applied:
-request rewrite 2: "prefix" is not a rewrite on the request (it takes
-…)"). The pipeline still saves with the step as it is, but changing the
+rewrite 2: type must be protocol, rewrite_host, …"). The pipeline still saves with the step as it is, but changing the
 step means fixing or removing the entry, since a changed step is checked
 in full. Each execution records them under the step as
 `skipped_entries`, shown with their reasons in the Pipeline Executions

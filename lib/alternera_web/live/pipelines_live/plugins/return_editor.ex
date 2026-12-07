@@ -10,15 +10,16 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.ReturnEditor do
 
   Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
   which every DOM id and input name here starts with), `node_key`,
-  `settings` (with the step's side in `direction`), `errors`, `read_only`,
-  `json_paths`, `name_hints`, `steps_before` and `notify` (it ignores the
-  others). The choice and the value report through `change` (`_target`
+  `settings` (with the step's side in `direction`), `errors`,
+  `setting_errors` (From's error by its key), `read_only`, `json_paths`,
+  `name_hints`, `steps_before` and `notify` (it ignores the others); it is
+  on the editor base (`use Alternera.Plugin.Editor`), which refuses every
+  event while read only and logs one it does not take. The choice and the value report through `change` (`_target`
   naming the field), the picker through `location`. The settings go to
   the pipeline editor with
   `PipelinesLive.Editor.notify_step_settings_changed/2`.
   """
-  use AlterneraWeb, :live_component
-  require Logger
+  use Alternera.Plugin.Editor
 
   import Alternera.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
@@ -26,7 +27,6 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.ReturnEditor do
   alias Alternera.Plugin.Editor.LocationPicker
   alias Alternera.Plugin.Editor.TemplateSuggestions
   alias Alternera.Plugins.Return
-  alias AlterneraWeb.PipelinesLive.Editor
   alias AlterneraWeb.PipelinesLive.Editor.StepFields
 
   @modes [{"Value", "value"}, {"From", "from"}]
@@ -38,40 +38,29 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.ReturnEditor do
   def update(assigns, socket) do
     {:ok,
      socket
-     |> assign(assigns)
-     |> assign_new(:errors, fn -> [] end)
+     |> update_props(assigns)
      |> assign_new(:configured, fn -> %{} end)
-     |> assign_new(:read_only, fn -> false end)
      |> assign_new(:editing_in, fn -> nil end)
      |> assign_new(:json_paths, fn -> %{} end)
      |> assign_new(:name_hints, fn -> %{} end)
-     |> assign_new(:steps_before, fn -> [] end)
-     |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])}
+     |> assign_new(:steps_before, fn -> [] end)}
   end
 
   @impl true
-  def handle_event(event, params, %{assigns: %{read_only: true}} = socket) do
-    Logger.warning(
-      "ReturnEditor #{event} refused: the pipeline editor is read-only (#{inspect(Map.keys(params))})"
-    )
-
-    {:noreply, socket}
-  end
-
   def handle_event("change", %{"_target" => [name]} = params, socket)
       when is_map_key(params, name) do
     settings = settings(socket.assigns.settings)
 
     case {String.replace_prefix(name, socket.assigns.prefix <> "-", ""), Map.fetch!(params, name)} do
       {"mode", "value"} ->
-        put_settings(socket, settings |> Map.delete("from") |> Map.put_new("value", ""))
+        report(socket, settings |> Map.delete("from") |> Map.put_new("value", ""))
 
       {"mode", "from"} ->
         from = %{"in" => LocationPicker.default_body("source", side(settings))}
-        put_settings(socket, settings |> Map.delete("value") |> Map.put_new("from", from))
+        report(socket, settings |> Map.delete("value") |> Map.put_new("from", from))
 
       {"value", value} when is_binary(value) ->
-        put_settings(socket, settings |> Map.delete("from") |> Map.put("value", value))
+        report(socket, settings |> Map.delete("from") |> Map.put("value", value))
 
       {field, value} ->
         Logger.warning("ReturnEditor ignored a change of #{field} to #{inspect(value)}")
@@ -96,7 +85,7 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.ReturnEditor do
         from =
           Map.get(changed, "source", %{"in" => LocationPicker.default_body("source", side)})
 
-        put_settings(socket, settings |> Map.delete("value") |> Map.put("from", from))
+        report(socket, settings |> Map.delete("value") |> Map.put("from", from))
 
       :error ->
         Logger.warning("ReturnEditor ignored a location change: #{inspect(Map.keys(params))}")
@@ -104,19 +93,12 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.ReturnEditor do
     end
   end
 
-  def handle_event(event, params, socket) do
-    Logger.warning("ReturnEditor ignored #{event}: #{inspect(Map.keys(params))}")
-    {:noreply, socket}
-  end
-
-  # The pipeline editor hears of a change only when the settings changed.
-  defp put_settings(socket, settings) do
-    if settings == settings(socket.assigns.settings) do
-      {:noreply, socket}
-    else
-      Editor.notify_step_settings_changed(socket.assigns, settings)
-      {:noreply, assign(socket, :settings, settings)}
-    end
+  # The pipeline editor hears of a change only when the settings changed,
+  # as this editor keeps them (`settings/1`).
+  defp report(socket, settings) do
+    if settings == settings(socket.assigns.settings),
+      do: {:noreply, socket},
+      else: {:noreply, put_settings(socket, settings)}
   end
 
   # Only the keys the plugin reads, string keys.
@@ -207,7 +189,7 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.ReturnEditor do
             prefix={@prefix}
             role="source"
             label="From"
-            error={LocationPicker.error_for(@errors, "source")}
+            error={LocationPicker.error_for(@errors, "source", @setting_errors, ["from"])}
             side={@side}
             settings={@picker_settings}
             hints={@location_hints}
