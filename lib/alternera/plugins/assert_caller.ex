@@ -47,6 +47,7 @@ defmodule Alternera.Plugins.AssertCaller do
   @max_audience_bytes 500
   # A header name (a token), or empty for the default.
   @token_header "^(?:[!#$%&'*+\\-.^_`|~0-9A-Za-z]{1,64})?$"
+  @token_header_regex Regex.compile!(@token_header)
 
   # Headers the request needs as they are: its credentials and framing, the
   # hop-by-hop ones a forwarder strips or acts on, and those the proxy writes
@@ -111,7 +112,7 @@ defmodule Alternera.Plugins.AssertCaller do
     raw = if is_binary(raw), do: String.trim(raw), else: raw
 
     {name, at} =
-      case is_binary(raw) && Regex.match?(~r/#{@token_header}/, raw) && header(raw) do
+      case is_binary(raw) && Regex.match?(@token_header_regex, raw) && header(raw) do
         {:ok, name} when raw != "" -> {name, ["header"]}
         _default -> {@default_header, []}
       end

@@ -345,7 +345,7 @@ vocabulary alone, and with neither all of it, which the JSON:API
 `describe` action also returns. Under the assistant's compact tool
 profile a call with neither is answered with an error that names the
 recipes and `plugin` instead (`ToolProfile.refusal/2`): all of it is
-some 87 KB. `list_pipeline_plugins` is the short form of its plugin list
+some 170 KB. `list_pipeline_plugins` is the short form of its plugin list
 (`Catalogue.installed/0`): one row per installed plugin with its `source`
 (`PluginRegistry.source/1`: `built_in`, `configured` or `experimental`)
 and the OTP application and version its module belongs to.

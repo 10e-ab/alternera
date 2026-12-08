@@ -152,7 +152,7 @@ defmodule Alternera.Plugins.Script.Settings do
          {:ok, mode} <- at(["mode"], mode(values["mode"], records, source)),
          {:ok, records_at, records_as, omit} <- at(["source"], stream_line(parsed, records)),
          {:ok, hooks} <- at(["source"], hooks(parsed, records, records_at, records_as)),
-         {:ok, target, output_rows} <- cast_targets(values, cast.targets, direction, access),
+         {:ok, target, output_rows} <- cast_targets(values, cast, direction, access),
          :ok <- at(["targets"], record_outputs(records, output_rows)),
          # By the source, so it is kept (`Script.Memo`).
          reads = if(parsed, do: Reads.analyse(source), else: %{fields: [], unknown: false}),
@@ -283,28 +283,31 @@ defmodule Alternera.Plugins.Script.Settings do
   end
 
   # The same from the rows the cast parsed, which it checked against the
-  # direction: the body row's place must be a whole body.
-  defp cast_targets(%{"targets" => _rows}, rows, _direction, _access) do
+  # direction: the body row's place must be a whole body. The rows are the
+  # ones a lenient load kept, so the body row's error is keyed by its
+  # stored index (`Settings.rows/2`), not its place among them.
+  defp cast_targets(%{"targets" => _rows}, %Settings{targets: rows} = cast, _direction, _access) do
     with {:ok, row, output_rows} <- at(["targets"], result_row(rows)) do
       case row do
         nil ->
           {:ok, nil, output_rows}
 
         %{to: to} ->
-          index = Enum.find_index(rows, &(&1 == row))
+          place = Enum.find_index(rows, &(&1 == row))
+          stored = cast |> Settings.rows(["targets"]) |> Enum.map(&elem(&1, 1))
 
-          with :ok <- at(["targets", index, "to"], whole_body(to)),
+          with :ok <- at(["targets", Enum.at(stored, place, place), "to"], whole_body(to)),
                do: {:ok, to, output_rows}
       end
     end
   end
 
   # The single `"target"` is the To list's one row, keyed as it.
-  defp cast_targets(_values, [%{to: to}], _direction, _access) do
+  defp cast_targets(_values, %Settings{targets: [%{to: to}]}, _direction, _access) do
     with :ok <- at(["targets", 0, "to"], whole_body(to)), do: {:ok, to, []}
   end
 
-  defp cast_targets(_values, _rows, direction, access),
+  defp cast_targets(_values, _cast, direction, access),
     do: {:ok, default_target(direction, access), []}
 
   # The To list's body row, if any, and its outputs rows. Only outputs:

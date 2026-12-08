@@ -114,6 +114,22 @@ defmodule Alternera.Plugins.ScriptTest do
                  ])
                )
 
+      # A lenient load that skipped a bad row before the body row keys the
+      # body row's error by its stored index, so that row is skipped too.
+      assert {:ok, %{target: nil}, skipped} =
+               Script.load(
+                 Map.put(base, "targets", [
+                   %{"output" => "body", "to" => %{"in" => "nowhere"}},
+                   %{"output" => "body", "to" => %{"in" => "response_body", "path" => "a"}}
+                 ])
+               )
+
+      assert [
+               "skipped: To row 1: unknown location" <> _,
+               "skipped: To row 2: a script writes" <> _
+             ] =
+               skipped
+
       assert [%{name: "body", default?: true}, %{name: "outputs", keyed?: true}] =
                Script.outputs()
     end

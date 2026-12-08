@@ -210,7 +210,7 @@ defmodule Alternera.Plugins.Request do
       source: {["source"], source(cast, access)},
       targets: {["targets"], checked_rows(cast.targets || [], direction)},
       proxy_user_id: {["proxy_user_id"], proxy_user(values["proxy_user_id"])},
-      success_statuses: {["success_statuses"], success_statuses(values["success_statuses"])},
+      success_statuses: {["success_statuses"], success_statuses(values, cast.raw)},
       retry: {["retry", "on"], retry}
     }
 
@@ -527,6 +527,15 @@ defmodule Alternera.Plugins.Request do
       do: {:ok, String.downcase(id)},
       else: {:error, "proxy_user_id is not a proxy user's id"}
   end
+
+  # The cast reads an empty list as unset and fills the default, but a
+  # stored empty list says no status is a success, which no call can meet:
+  # whether one was stored is the stored settings' (`raw`). The editor
+  # leaves the key out when the field is cleared.
+  defp success_statuses(_values, %{"success_statuses" => empty}) when empty in [[], nil],
+    do: {:error, "success_statuses is a non-empty list"}
+
+  defp success_statuses(values, _raw), do: success_statuses(values["success_statuses"])
 
   defp success_statuses([_ | _] = entries) do
     Enum.reduce_while(entries, {:ok, []}, fn entry, {:ok, acc} ->

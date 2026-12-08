@@ -272,6 +272,12 @@ defmodule Alternera.Plugins.RequestTest do
       assert {:error, ["success_statuses is a non-empty list"]} =
                Request.init(settings(%{"success_statuses" => "2xx"}))
 
+      # A stored empty list is no success at all, not the default.
+      for empty <- [[], nil] do
+        assert {:error, ["success_statuses is a non-empty list"]} =
+                 Request.init(settings(%{"success_statuses" => empty}))
+      end
+
       assert {:error, ["retry.max_attempts must be a whole number from 1 to 5"]} =
                Request.init(settings(%{"retry" => %{"max_attempts" => 9}}))
 
