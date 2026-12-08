@@ -6397,7 +6397,7 @@ defmodule Alternera.Pipelines.Runner do
   # (`Plugin.UnresolvedVariableError`, raised wherever the plugin resolves
   # it) is the step's failure of type `unresolved_variable`, not a crash, as
   # in `run_plugin/3`.
-  defp stream_start(step, context) do
+  defp stream_start(step, context, frame) do
     case Fill.opts(step, step.opts, Map.get(context, :directives, %{})) do
       {:ok, opts, adapter} ->
         CallAdapter.stream_init(step.module, opts, Map.put(context, :adapter, adapter))
@@ -6411,10 +6411,15 @@ defmodule Alternera.Pipelines.Runner do
     # The plugin's start (`call/3`) raised, threw or exited: the step fails
     # `crashed`, as a held step's crash does, and planning does not raise.
     kind, reason ->
+      exchange_id = exchange_id(frame)
+
       Logger.error(
         "Pipeline step #{inspect(Map.get(step, :step_id) || Map.get(step, :id))} " <>
-          "(#{step.plugin}) crashed starting its body stream:\n" <>
-          Exception.format(kind, reason, __STACKTRACE__)
+          "(#{step.plugin}) crashed starting its body stream for exchange " <>
+          "#{exchange_id || "unknown"}:\n" <>
+          Exception.format(kind, reason, __STACKTRACE__),
+        exch_id: exchange_id,
+        trace_id: trace_hex(frame)
       )
 
       {:error, "crashed", caught_message(kind, reason, __STACKTRACE__)}
@@ -8067,7 +8072,7 @@ defmodule Alternera.Pipelines.Runner do
         {us, {reductions, started}} =
           :timer.tc(fn ->
             Reductions.measure(fn ->
-              stream_start(step, context)
+              stream_start(step, context, frame)
             end)
           end)
 

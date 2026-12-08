@@ -332,7 +332,8 @@ LiveView; `alternera_ui_kit`, `alternera_resource_sdk` and
 [10e-ab/alternera-sdk](https://github.com/10e-ab/alternera-sdk) (Apache 2.0),
 with their own CI and an example plugin, and the proxy and every package
 under `packages/` take them through `sdk/1` in their `mix.exs`: from Hex
-(`~> 0.9.0`), or from a checkout when `ALTERNERA_SDK_PATH` names one (an absolute path;
+(`~> 0.10.1` for `alternera_plugin_sdk`, `~> 0.10.0` for the other four),
+or from a checkout when `ALTERNERA_SDK_PATH` names one (an absolute path;
 `sdk/1` refuses a relative one). To change a contract and the proxy
 together, check alternera-sdk out, point `ALTERNERA_SDK_PATH` at it, run
 this suite against it (the SDK's own CI runs only its packages' tests), and
