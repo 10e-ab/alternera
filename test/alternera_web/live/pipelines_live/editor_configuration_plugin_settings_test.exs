@@ -129,7 +129,8 @@ defmodule AlterneraWeb.PipelinesLive.EditorConfigurationPluginSettingsTest do
 
     add_field(view, "request", "success_statuses")
     assert has_element?(view, "textarea##{@prefix}-plugin-request-success_statuses")
-    set_value(view, "request", "success_statuses", "200\n\n201\n")
+    # A JSON field: its value is typed as JSON, statuses as text or numbers.
+    set_value(view, "request", "success_statuses", ~s(["200", 201]))
 
     add_plugin(view, "fail")
     add_field(view, "fail", "status")
@@ -149,7 +150,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorConfigurationPluginSettingsTest do
                "request" => %{
                  "method" => "POST",
                  "url" => "{{BASE_URL}}/v1",
-                 "success_statuses" => ["200", "201"]
+                 "success_statuses" => ["200", 201]
                },
                "fail" => %{"status" => 418},
                "store" => %{"create_if_missing" => false}

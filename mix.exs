@@ -210,7 +210,7 @@ defmodule Alternera.MixProject do
       sdk(:alternera_resource_sdk),
       # The contract of a resource package's own UI.
       sdk(:alternera_resource_ui),
-      split_dep(:alternera_resources_finance, "~> 0.9.0", "ALTERNERA_FINANCE_PATH"),
+      split_dep(:alternera_resources_finance, "~> 0.9.1", "ALTERNERA_FINANCE_PATH"),
       {:alternera_plugin_throttle, path: "packages/alternera_plugin_throttle"},
       {:alternera_plugin_circuit_breaker, path: "packages/alternera_plugin_circuit_breaker"},
       {:alternera_plugin_response_cache, path: "packages/alternera_plugin_response_cache"},
@@ -223,8 +223,8 @@ defmodule Alternera.MixProject do
       {:alternera_plugin_transform, path: "packages/alternera_plugin_transform"},
       {:alternera_plugin_script, path: "packages/alternera_plugin_script"},
       {:alternera_plugin_request, path: "packages/alternera_plugin_request"},
-      split_dep(:alternera_plugin_anypoint_mq, "~> 0.9.0", "ALTERNERA_ANYPOINT_MQ_PATH"),
-      split_dep(:alternera_plugin_sqs, "~> 0.9.0", "ALTERNERA_SQS_PATH"),
+      split_dep(:alternera_plugin_anypoint_mq, "~> 0.9.1", "ALTERNERA_ANYPOINT_MQ_PATH"),
+      split_dep(:alternera_plugin_sqs, "~> 0.9.1", "ALTERNERA_SQS_PATH"),
       # The plugin hosts' runtime and the Camel and Command steps on it.
       camel(:alternera_plugin_hosts),
       camel(:alternera_plugin_camel),
@@ -409,7 +409,7 @@ defmodule Alternera.MixProject do
   defp wasm(app) do
     case System.get_env("ALTERNERA_WASM_PATH") do
       unset when unset in [nil, ""] ->
-        {app, "~> 0.9.2", override: true}
+        {app, "~> 0.9.3", override: true}
 
       checkout ->
         if Path.type(checkout) != :absolute,

@@ -280,6 +280,9 @@ defmodule Alternera.Pipelines.Catalogue do
 
   defp field(field) do
     field
+    # Whether the cast trims a value is how it reads one, nothing a writer
+    # of settings does differently; left out to keep each entry small.
+    |> Map.delete(:trim)
     |> Map.update!(:type, &Atom.to_string/1)
     # The field's role (`Plugin.Signature`): what the field is to
     # the step, a location it reads, a target it writes, a template.
