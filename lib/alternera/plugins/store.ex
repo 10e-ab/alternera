@@ -640,7 +640,7 @@ defmodule Alternera.Plugins.Store do
   defp store_error(reason, opts, key) do
     Logger.error(
       "Store step: store #{opts.store} answered #{inspect(reason)} for " <>
-        "#{inspect(key)}, a reason the step does not know"
+        "#{inspect(key, limit: 5, printable_limit: 200)}, a reason the step does not know"
     )
 
     {:error, "store_unavailable", "store #{opts.store} failed: #{inspect(reason, limit: 5)}"}

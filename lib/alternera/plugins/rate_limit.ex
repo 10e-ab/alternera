@@ -55,7 +55,10 @@ defmodule Alternera.Plugins.RateLimit do
   @impl true
   def settings_opts(%{values: values}) do
     requests = values["requests"]
-    key = values["key"] || @default_key
+    # The cast leaves an empty key out; checked here too, so the default's
+    # template is never placed at the settings' `key`.
+    own_key? = values["key"] not in [nil, ""]
+    key = if own_key?, do: values["key"], else: @default_key
 
     {:ok,
      %{
@@ -67,7 +70,7 @@ defmodule Alternera.Plugins.RateLimit do
        key: key,
        # Where its template is in the signature: the settings', or the
        # default's (`signature/2`).
-       key_at: if(Map.has_key?(values, "key"), do: ["key"], else: [])
+       key_at: if(own_key?, do: ["key"], else: [])
      }}
   end
 
