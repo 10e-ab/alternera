@@ -3,7 +3,8 @@ defmodule Alternera.Pipelines.PluginSaveWarnings do
   The warnings plugins give about their steps when a pipeline is saved
   (`c:Alternera.Plugin.save_warnings/2`): what only the plugin's
   outside world can tell, such as a Camel plugin host's check of the routes
-  a step holds. Each enabled step whose settings its plugin's `init/1`
+  a step holds. Each enabled step whose settings (with the direction its
+  section gives them, as the runner prepares them) its plugin's `init/1`
   takes is asked, all at once, and a step that has not answered within
   6 s gives a warning saying so instead of holding the save up. A draft
   checked on every edit leaves these checks out
@@ -53,8 +54,8 @@ defmodule Alternera.Pipelines.PluginSaveWarnings do
   end
 
   defp steps(lists) do
-    for {node, _path} <-
-          Enum.flat_map(Flow.keys(), &Node.flatten(Flow.get(lists, &1), &1, skip_disabled: true)),
+    for section <- Flow.keys(),
+        {node, _path} <- Node.flatten(Flow.get(lists, section), section, skip_disabled: true),
         is_map(node),
         Node.type(node) == :step,
         not Node.disabled?(node),
@@ -62,7 +63,9 @@ defmodule Alternera.Pipelines.PluginSaveWarnings do
         is_binary(plugin),
         {:ok, module} <- [PluginRegistry.fetch(plugin)],
         function_exported?(module, :save_warnings, 2),
-        settings = Node.settings(node),
+        # Stored steps name no direction: the section gives it, as the
+        # runner does, or a plugin that needs one refuses them here.
+        settings = Flow.with_section_direction(Node.settings(node), section),
         match?({:ok, _opts}, module.init(settings)),
         do: {Node.id(node) || plugin, module, settings}
   end

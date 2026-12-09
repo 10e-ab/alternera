@@ -200,7 +200,8 @@ plugin's guide as topic `migrate:<plugin id>/<slug>`
   only the plugin's outside world can: a plugin host's check of the
   routes a Camel step holds. `Plugin.save_warnings/3` calls it, or gives
   `[]` for a plugin without one or one that raises (logged). The proxy
-  asks it for every enabled step whose settings `init/1` takes when a
+  asks it for every enabled step whose settings `init/1` takes, with the
+  direction its section gives them (`Flow.with_section_direction/2`), when a
   pipeline is saved (`Pipelines.PluginSaveWarnings`, all at once, each
   with 6 s before it gives a "could not be checked" warning instead), and
   never on an import or a draft checked on every edit. A warning never refuses the save.

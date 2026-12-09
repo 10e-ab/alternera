@@ -6,7 +6,11 @@ defmodule Alternera.Plugins.CamelTest do
   alias Alternera.Plugins.Camel
 
   defp settings(overrides \\ %{}),
-    do: Map.merge(%{"host" => "erp", "route" => "customer.lookup"}, overrides)
+    do:
+      Map.merge(
+        %{"direction" => "request", "host" => "erp", "route" => "customer.lookup"},
+        overrides
+      )
 
   describe "init/1" do
     test "takes a host, an operation, inputs and a To list" do
@@ -29,24 +33,26 @@ defmodule Alternera.Plugins.CamelTest do
     end
 
     test "refuses a missing or malformed host or route" do
-      assert {:error, ["Camel: host is required"]} = Camel.init(%{"route" => "x"})
-      assert {:error, ["Camel: route is required"]} = Camel.init(%{"host" => "erp"})
-      assert {:error, [message]} = Camel.init(settings(%{"host" => "ERP host"}))
-      assert message =~ "not a host name"
-      assert {:error, [message]} = Camel.init(settings(%{"route" => "a b"}))
-      assert message =~ "not a route name"
+      assert {:error, ["host is required"]} =
+               Camel.init(%{"direction" => "request", "route" => "x"})
+
+      assert {:error, ["route is required"]} =
+               Camel.init(%{"direction" => "request", "host" => "erp"})
+
+      assert {:error, ["direction is required"]} = Camel.init(Map.delete(settings(), "direction"))
+      assert {:error, ["host must match " <> _]} = Camel.init(settings(%{"host" => "ERP host"}))
+      assert {:error, ["route must match " <> _]} = Camel.init(settings(%{"route" => "a b"}))
       assert {:error, [_]} = Camel.init(settings(%{"host" => 3}))
     end
 
     test "refuses unknown settings, bad inputs and bad targets" do
-      assert {:error, ["Camel: unknown setting(s): url"]} =
-               Camel.init(settings(%{"url" => "x"}))
+      assert {:error, ["url is not a setting"]} = Camel.init(settings(%{"url" => "x"}))
 
       assert {:error, [_]} =
                Camel.init(settings(%{"inputs" => [%{"name" => "1x", "value" => "v"}]}))
 
       assert {:error, [_]} = Camel.init(settings(%{"targets" => [%{"output" => "status"}]}))
-      assert {:error, ["Camel: settings are an object"]} = Camel.init("x")
+      assert {:error, ["settings must be an object"]} = Camel.init("x")
     end
 
     test "each input says where it goes: a field, or a header with a source, unless it says" do
@@ -67,10 +73,10 @@ defmodule Alternera.Plugins.CamelTest do
 
       assert Enum.map(inputs, & &1.as) == [:header, :header, :property]
 
-      assert {:error, ["Camel: input 4: as field needs a call without a source" <> _]} =
+      assert {:error, ["input 4: as field needs a call without a source" <> _]} =
                Camel.init(settings(Map.put(source, "inputs", rows)))
 
-      assert {:error, ["Camel: input 1: as is field, header or property" <> _]} =
+      assert {:error, ["input 1: as must be field, header or property"]} =
                Camel.init(
                  settings(%{"inputs" => [%{"name" => "a", "value" => "1", "as" => "x"}]})
                )
@@ -96,7 +102,7 @@ defmodule Alternera.Plugins.CamelTest do
             "AlterneraErrorType",
             "alternera_x"
           ] do
-        assert {:error, ["Camel: input 0: " <> _]} =
+        assert {:error, ["input 1: name " <> _]} =
                  Camel.init(settings(%{"inputs" => [%{"name" => name, "value" => "v"}]}))
       end
 
@@ -132,7 +138,7 @@ defmodule Alternera.Plugins.CamelTest do
     keys = Enum.map(Camel.settings_schema(), & &1.key)
 
     assert Enum.sort(keys) ==
-             Enum.sort(~w(host route definition inputs source content_type targets))
+             Enum.sort(~w(direction host route definition inputs source content_type targets))
   end
 
   test "describe/1" do
@@ -174,14 +180,14 @@ defmodule Alternera.Plugins.CamelTest do
 
     test "refuses a content type without a source, or one that is not a media type" do
       assert {:error, [message]} = Camel.init(settings(%{"content_type" => "text/csv"}))
-      assert message =~ "there is none"
+      assert message == "content_type needs source"
 
       assert {:error, [message]} =
                Camel.init(
                  settings(%{"source" => %{"in" => "request_body"}, "content_type" => "csv"})
                )
 
-      assert message =~ "not a media type"
+      assert message =~ "content_type must match"
     end
 
     test "a response-side step that sends the request body keeps it" do
