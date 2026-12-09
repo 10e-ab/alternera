@@ -346,7 +346,7 @@ The plugin hosts' runtime and the two plugins on it, `alternera_plugin_hosts`,
 `alternera_plugin_command`, live in
 [10e-ab/alternera-camel](https://github.com/10e-ab/alternera-camel)
 (Apache 2.0), taken through `camel/1` in `mix.exs`: from Hex
-(`~> 0.9.0`), or from a checkout when `ALTERNERA_CAMEL_PATH` names one (an
+(`~> 0.9.1`), or from a checkout when `ALTERNERA_CAMEL_PATH` names one (an
 absolute path). Their tests through real pipelines stay here
 (`test/alternera/plugins/camel_*`, `command_*`, `test/alternera/plugin_hosts/`)
 and run the Camel host at `HostSpec.default_root()`, the package's
