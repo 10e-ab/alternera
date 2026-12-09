@@ -15,23 +15,25 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.AssertCallerEditor do
 
   Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
   which every DOM id and input name here starts with), `node_key`,
-  `settings`, `errors`, `read_only` and `notify` (it ignores the others).
+  `settings`, `errors`, `setting_errors` (each refusal under the field its
+  key names), `read_only` and `notify` (it ignores the others).
   Every text field reports as it is typed (`change`, `_target` naming it)
   and is kept as typed: a lifetime that is not a number, or a header that
-  is not a header name, is refused by the plugin's `init/1` on save. Blank
+  is not a header name, is refused by the plugin on save. Blank
   fields, and Anonymous caller on From Configuration, are left out of the
   settings, which go to the pipeline editor with
-  `PipelinesLive.Editor.notify_step_settings_changed/2`.
+  the base's `put_settings/2` (it is on the editor base, `use
+  Alternera.Plugin.Editor`, which refuses every event while read only and
+  logs one it does not take).
   """
-  use AlterneraWeb, :live_component
-  require Logger
+  use Alternera.Plugin.Editor
 
   import Alternera.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
   alias Alternera.Plugin.Editor.ByMatch
   alias Alternera.Plugin.Editor.HeaderSuggestions
+  alias Alternera.Plugin.Editor.RowErrors
   alias Alternera.Plugins.AssertCaller
-  alias AlterneraWeb.PipelinesLive.Editor
   alias AlterneraWeb.PipelinesLive.Editor.StepFields
 
   @fields %{
@@ -53,30 +55,19 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.AssertCallerEditor do
   def update(assigns, socket) do
     {:ok,
      socket
-     |> assign(assigns)
-     |> assign_new(:errors, fn -> [] end)
+     |> update_props(assigns)
      |> assign_new(:configured, fn -> %{} end)
-     |> assign_new(:read_only, fn -> false end)
-     |> assign_new(:editing_in, fn -> nil end)
-     |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])}
+     |> assign_new(:editing_in, fn -> nil end)}
   end
 
   @impl true
-  def handle_event(event, params, %{assigns: %{read_only: true}} = socket) do
-    Logger.warning(
-      "AssertCallerEditor #{event} refused: the pipeline editor is read-only (#{inspect(Map.keys(params))})"
-    )
-
-    {:noreply, socket}
-  end
-
   def handle_event("change", %{"_target" => [name]} = params, socket)
       when is_map_key(params, name) do
     suffix = String.replace_prefix(name, socket.assigns.prefix <> "-", "")
 
     case Map.fetch(@fields, suffix) do
       {:ok, key} ->
-        put_settings(
+        report(
           socket,
           put(settings(socket.assigns.settings), key, Map.fetch!(params, name))
         )
@@ -98,21 +89,13 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.AssertCallerEditor do
         do: Map.delete(settings, "anonymous"),
         else: Map.put(settings, "anonymous", value)
 
-    put_settings(socket, settings)
+    report(socket, settings)
   end
 
-  def handle_event(event, params, socket) do
-    Logger.warning("AssertCallerEditor ignored #{event}: #{inspect(Map.keys(params))}")
-    {:noreply, socket}
-  end
-
-  defp put_settings(socket, settings) do
-    if settings == settings(socket.assigns.settings) do
-      {:noreply, socket}
-    else
-      Editor.notify_step_settings_changed(socket.assigns, settings)
-      {:noreply, assign(socket, :settings, settings)}
-    end
+  defp report(socket, settings) do
+    if settings == settings(socket.assigns.settings),
+      do: {:noreply, socket},
+      else: {:noreply, put_settings(socket, settings)}
   end
 
   defp put(settings, key, value) when is_binary(value) do
@@ -211,6 +194,13 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.AssertCallerEditor do
             phx-target={@myself}
             class={[@input_class, "font-mono"]}
           />
+          <p
+            :if={field_error(@setting_errors, "audience")}
+            id={"#{@prefix}-audience-error"}
+            class="mt-1 text-xs text-red-600 dark:text-red-400"
+          >
+            {field_error(@setting_errors, "audience")}
+          </p>
           <p class={help_class()}>
             What the upstream calls itself: the token's aud, which it checks.
           </p>
@@ -237,6 +227,13 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.AssertCallerEditor do
               phx-target={@myself}
               class={@input_class}
             />
+            <p
+              :if={field_error(@setting_errors, "lifetime_seconds")}
+              id={"#{@prefix}-lifetime-error"}
+              class="mt-1 text-xs text-red-600 dark:text-red-400"
+            >
+              {field_error(@setting_errors, "lifetime_seconds")}
+            </p>
             <p class={help_class()}>5 to 3600; 60 when left empty.</p>
           </div>
           <div>
@@ -253,6 +250,13 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.AssertCallerEditor do
               phx-target={@myself}
               class={[@input_class, "font-mono"]}
             />
+            <p
+              :if={field_error(@setting_errors, "header")}
+              id={"#{@prefix}-header-error"}
+              class="mt-1 text-xs text-red-600 dark:text-red-400"
+            >
+              {field_error(@setting_errors, "header")}
+            </p>
           </div>
         </div>
         <div>
@@ -300,6 +304,14 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.AssertCallerEditor do
 
   defp anonymous_help(_fail),
     do: "A request with no signed-in caller fails the step with unauthenticated (401)."
+
+  # A refusal under the field its key names.
+  defp field_error(setting_errors, key) do
+    case RowErrors.at(setting_errors, [key]) do
+      nil -> nil
+      error -> RowErrors.field_text(error)
+    end
+  end
 
   defp label_class, do: "block text-xs font-medium text-gray-700 dark:text-gray-300"
 

@@ -12,6 +12,11 @@ defmodule Alternera.Plugins.Transform.Regex do
   when that completes is the replacement made, with `Regex.replace/3` and
   its syntax (`\\1`, `\\g{1}`).
 
+  `Regex.replace/3` raises on a replacement it cannot parse (`\\g{x}`, an
+  unclosed `\\g{1`), so a replacement is checked first
+  (`check_replacement/1`): when the step is saved, and again as it runs,
+  since a template's resolved value can bring the syntax in.
+
   A compiled pattern is kept in the SDK's cache (`Plugin.Provisional.Cache`,
   under `"transform"`), keyed by its text: a pattern comes from a saved step,
   never from traffic.
@@ -30,14 +35,33 @@ defmodule Alternera.Plugins.Transform.Regex do
   end
 
   @doc """
+  Whether `Regex.replace/3` can take `replacement`: `:ok`, or
+  `{:error, message}` for a `\\g{…}` group reference that is not a
+  closed number. The check is the replacement parsed for real, on an
+  empty match.
+  """
+  @spec check_replacement(String.t()) :: :ok | {:error, String.t()}
+  def check_replacement(replacement) when is_binary(replacement) do
+    _ = Regex.replace(~r//, "", replacement)
+    :ok
+  rescue
+    _error in [MatchError, ArgumentError] ->
+      {:error,
+       "the replacement #{inspect(String.slice(replacement, 0, 100))} has a group " <>
+         "reference that is not \\g{N} with N a number"}
+  end
+
+  @doc """
   Every match of `pattern` in `string` replaced: `{:ok, result}`, or
   `{:error, reason}` for a pattern that does not compile or that ran past
-  the match or recursion limit (logged).
+  the match or recursion limit (logged), or `{:error, {:replacement,
+  message}}` for a replacement `check_replacement/1` refuses (logged).
   """
   @spec safe_replace(String.t(), String.t(), String.t()) :: {:ok, String.t()} | {:error, term()}
   def safe_replace(pattern, string, replacement)
       when is_binary(pattern) and is_binary(string) and is_binary(replacement) do
-    with {:ok, regex} <- compile(pattern) do
+    with {:ok, regex} <- compile(pattern),
+         :ok <- runnable_replacement(replacement) do
       opts = [:global, {:capture, :none}, {:match_limit, @match_limit}, :report_errors]
 
       case :re.run(string, regex.re_pattern, opts) do
@@ -57,6 +81,17 @@ defmodule Alternera.Plugins.Transform.Regex do
           Logger.warning("Transform regex_replace failed: #{inspect(reason)}")
           {:error, reason}
       end
+    end
+  end
+
+  defp runnable_replacement(replacement) do
+    case check_replacement(replacement) do
+      :ok ->
+        :ok
+
+      {:error, message} ->
+        Logger.warning("Transform regex_replace stopped: #{message}")
+        {:error, {:replacement, message}}
     end
   end
 end

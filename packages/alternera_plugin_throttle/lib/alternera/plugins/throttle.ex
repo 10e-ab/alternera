@@ -32,37 +32,80 @@ defmodule Alternera.Plugins.Throttle do
     docs: "../../../docs/throttle.md",
     guide: "../../../docs/guide.md",
     recipes: "../../../docs/recipes.md",
-    refuses: %{"throttled" => 429}
+    refuses: %{"throttled" => 429},
+    settings: :cast
 
   @behaviour Alternera.Plugin.Provisional.Analysis
   @behaviour Alternera.Plugin.Provisional.Editing
 
   alias Alternera.Plugins.Throttle.Gate
 
+  # A Throttle container's settings (`Gate`), which the step shares; the
+  # container checks its own against this schema too
+  # (`Gate.setting_errors/1`), so the two cannot drift.
   @impl true
-  def init(settings) when is_map(settings) do
-    case Map.keys(settings) -- Gate.setting_keys() do
-      [] ->
-        case Gate.setting_errors(settings) do
-          [] ->
-            {:ok,
-             %{
-               kind: :throttle,
-               name: Map.get(settings, "name"),
-               settings: Gate.settings(settings)
-             }}
-
-          errors ->
-            {:error, errors}
-        end
-
-      unknown ->
-        {:error, ["unknown setting(s): #{unknown |> Enum.sort() |> Enum.join(", ")}"]}
-    end
+  def settings_schema do
+    [
+      %{
+        key: "name",
+        type: :string,
+        required: false,
+        min_length: 1,
+        max_length: 100,
+        trim: true,
+        label: "Name",
+        description:
+          "Steps and containers with the same name share their turns across the tenant's pipelines; none gives the step a throttle of its own."
+      },
+      %{
+        key: "calls",
+        type: :integer,
+        required: false,
+        range: {1, 10_000},
+        label: "Calls",
+        description: "Turns given per Period."
+      },
+      %{
+        key: "per_ms",
+        type: :integer,
+        required: false,
+        range: {1, 3_600_000},
+        label: "Period (ms)",
+        description: "The period Calls counts over, in milliseconds."
+      },
+      %{
+        key: "max_concurrent",
+        type: :integer,
+        required: false,
+        range: {1, 10_000},
+        label: "Max at a time",
+        description: "Turns held at once."
+      },
+      %{
+        key: "max_wait_ms",
+        type: :integer,
+        required: false,
+        range: {0, 300_000},
+        default: 10_000,
+        label: "Max wait (ms)",
+        description: "How long the step waits for a turn before it fails throttled."
+      }
+    ]
   end
 
-  def init(nil), do: init(%{})
-  def init(_settings), do: {:error, ["settings must be an object"]}
+  # A rate (calls with per_ms), a cap or both. The second rule names the
+  # three keys apart: grouped as `[["calls", "per_ms"], "max_concurrent"]`
+  # it would refuse a half-set rate a second time, beside the first.
+  @impl true
+  def settings_rules,
+    do: [
+      {:together, ["calls", "per_ms"]},
+      {:at_least_one, ["calls", "per_ms", "max_concurrent"]}
+    ]
+
+  @impl true
+  def settings_opts(%{values: values}),
+    do: {:ok, %{kind: :throttle, name: values["name"], settings: Gate.settings(values)}}
 
   # Its turn belongs to the exchange, so the process that holds it is the
   # door's (`context.owner`), not the task the step runs in, and it waits at

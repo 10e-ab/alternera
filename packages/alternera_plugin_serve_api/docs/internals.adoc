@@ -32,14 +32,14 @@ have an order set by hand is a `Jason.OrderedObject` in the document,
 put there by the host: the document is for writing, not for walking
 with `Map`.
 
-`init/1` writes the body once and keeps it in the opts: for `json`
+`settings_opts/1` writes the body once and keeps it in the opts: for `json`
 `Jason.encode/2`, pretty-printed, with OpenAPI's top-level keys in the
 specification's order; for `yaml` `Plugin.Host.write_yaml/1`, the
 proxy's `Pipelines.YamlSource.write/1`, so that a JSON step never
 writes YAML. Both writers keep the order of an ordered object, so an
 operation's named examples are served in the order set for them.
 Where no
-tenant is at hand the field still holds the name and `init/1` keeps
+tenant is at hand the field still holds the name and `settings_opts/1` keeps
 `{:name, name}`; a step that runs with it (no host read it) fails
 `api_definition_unread` with status 502 and logs.
 

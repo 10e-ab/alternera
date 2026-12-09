@@ -63,7 +63,8 @@ defmodule Alternera.Plugins.Validate do
       "Checks a JSON body against a JSON Schema: a mismatch fails the step with type validation, or, with On mismatch: Continue, is written as valid false and the list of errors, each where its To row says.",
     directional: true,
     body_required: true,
-    json_doc: true
+    json_doc: true,
+    settings: :cast
 
   @behaviour Alternera.Plugin.Provisional.Editing
 
@@ -74,13 +75,12 @@ defmodule Alternera.Plugins.Validate do
   alias Alternera.Plugin.JsonDoc
   alias Alternera.Plugin.Location
   alias Alternera.Plugin.Provisional.JsonSchema
+  alias Alternera.Plugin.SettingError
   alias Alternera.Plugin.Targets
 
-  @keys ~w(direction schema schemas on_invalid targets)
   @on_invalid ~w(fail continue)
   @max_errors 50
   @max_error_message_bytes 500
-  @directions ~w(request response)
   @max_schema_bytes 262_144
   @max_message_bytes 2_000
   @shown_errors 10
@@ -92,63 +92,24 @@ defmodule Alternera.Plugins.Validate do
   def memory_factor(_settings), do: 14
 
   @impl true
-  def init(settings) when is_map(settings) do
-    with :ok <- known_keys(settings),
-         {:ok, direction, access} <- direction(Map.get(settings, "direction")),
-         {:ok, schema, schemas} <- schemas(settings, direction),
-         {:ok, on_invalid} <- on_invalid(Map.get(settings, "on_invalid")),
-         {:ok, rows} <- rows(settings, access) do
+  def settings_rules,
+    do: [{:one_of, ["schema", "schemas"]}, {:only_when, "schemas", direction: [:response]}]
+
+  # The schema keys left to it: a status key's form and uniqueness, the
+  # size as JSON, and that each schema compiles. An Implementation of own
+  # steps (`answer`) checks the request body, and its rows may write the
+  # response its flow makes (the cast parsed them so).
+  @impl true
+  def settings_opts(%{values: values, side: side, targets: targets}) do
+    with {:ok, schema, schemas} <- schemas(values) do
       {:ok,
        %{
-         direction: direction,
+         direction: side,
          schema: schema,
          schemas: schemas,
-         on_invalid: on_invalid,
-         targets: rows
+         on_invalid: String.to_existing_atom(values["on_invalid"]),
+         targets: targets || []
        }}
-    else
-      {:error, message} -> {:error, [message]}
-    end
-  end
-
-  def init(_settings), do: {:error, ["Validate JSON settings must be an object"]}
-
-  defp known_keys(settings) do
-    case Enum.map(Map.keys(settings), &to_string/1) -- @keys do
-      [] ->
-        :ok
-
-      unknown ->
-        {:error, "unknown Validate JSON setting(s): #{Enum.join(Enum.sort(unknown), ", ")}"}
-    end
-  end
-
-  defp direction(direction) when direction in @directions,
-    do: {:ok, String.to_existing_atom(direction), String.to_existing_atom(direction)}
-
-  # An Implementation of own steps: it checks the request body,
-  # and its rows may write the response its flow makes.
-  defp direction("answer"), do: {:ok, :request, :answer}
-
-  defp direction(nil),
-    do: {:error, "a Validate JSON step needs a direction (its section gives it)"}
-
-  defp direction(other), do: {:error, "direction #{inspect(other)} is not request or response"}
-
-  defp on_invalid(nil), do: {:ok, :fail}
-  defp on_invalid(value) when value in @on_invalid, do: {:ok, String.to_existing_atom(value)}
-
-  defp on_invalid(other),
-    do: {:error, "on_invalid #{inspect(other)} is not one of #{Enum.join(@on_invalid, ", ")}"}
-
-  defp rows(settings, direction) do
-    case Targets.parse(
-           Map.new(settings, fn {k, v} -> {to_string(k), v} end),
-           outputs(),
-           direction
-         ) do
-      {:ok, rows} -> {:ok, rows}
-      {:error, message} -> {:error, "Validate JSON: " <> message}
     end
   end
 
@@ -176,39 +137,35 @@ defmodule Alternera.Plugins.Validate do
   end
 
   # One schema (`schema`), or on the response side one per status
-  # (`schemas`), never both.
-  defp schemas(%{"schema" => _, "schemas" => _}, _direction),
-    do: {:error, "a Validate JSON step has a schema or schemas by status, not both"}
-
-  defp schemas(%{"schemas" => by_status}, :response) when is_map(by_status) do
-    with {:ok, json} <- encode(by_status),
-         :ok <- size(byte_size(json)),
+  # (`schemas`): the rules let only one through, and an empty `schemas`
+  # is not set, so it holds at least one status.
+  defp schemas(%{"schemas" => by_status}) when is_map(by_status) do
+    with :ok <- at(["schemas"], encode(by_status)),
          {:ok, schemas} <- status_schemas(by_status) do
       {:ok, nil, schemas}
     end
   end
 
-  defp schemas(%{"schemas" => by_status}, :response) when not is_map(by_status),
-    do: {:error, "schemas must be an object of a status (200, 4XX or default) to a schema"}
-
-  defp schemas(%{"schemas" => _}, _request),
-    do: {:error, "schemas by status are for a response; a request has one schema"}
-
-  defp schemas(settings, _direction) do
-    with {:ok, schema} <- schema(Map.get(settings, "schema")), do: {:ok, schema, nil}
+  defp schemas(%{"schema" => schema}) do
+    with {:ok, schema} <- at(["schema"], schema(schema)), do: {:ok, schema, nil}
   end
 
-  defp status_schemas(by_status) when map_size(by_status) == 0,
-    do: {:error, "schemas by status needs at least one status"}
+  # A message at `key`, as the cast's errors are.
+  defp at(_key, :ok), do: :ok
+  defp at(_key, {:ok, value}), do: {:ok, value}
+  defp at(key, {:error, message}), do: {:error, [SettingError.new(key, message)]}
 
   defp status_schemas(by_status) do
     Enum.reduce_while(by_status, {:ok, %{}}, fn {key, schema}, {:ok, acc} ->
-      with {:ok, status} <- status_key(to_string(key)),
+      key = to_string(key)
+
+      with {:ok, status} <- status_key(key),
            :ok <- unique_status(acc, status),
            {:ok, schema} <- schema(schema) do
         {:cont, {:ok, Map.put(acc, status, schema)}}
       else
-        {:error, message} -> {:halt, {:error, "status #{to_string(key)}: " <> message}}
+        {:error, message} ->
+          {:halt, {:error, [SettingError.new(["schemas", key], "schemas #{key}: " <> message)]}}
       end
     end)
   end
@@ -227,13 +184,10 @@ defmodule Alternera.Plugins.Validate do
     if Map.has_key?(acc, status), do: {:error, "is listed twice"}, else: :ok
   end
 
-  defp schema(nil), do: {:error, "a Validate JSON step needs a schema"}
-
   # A schema that cannot be written as JSON (a term no encoder takes, text
   # that is not UTF-8) is refused, not raised.
   defp schema(schema) when is_map(schema) do
-    with {:ok, json} <- encode(schema),
-         :ok <- size(byte_size(json)),
+    with :ok <- encode(schema),
          :ok <- JsonSchema.check(schema) |> describe_schema_error() do
       {:ok, schema}
     end
@@ -243,7 +197,7 @@ defmodule Alternera.Plugins.Validate do
 
   defp encode(schema) do
     case Jason.encode(schema) do
-      {:ok, json} -> {:ok, json}
+      {:ok, json} -> size(byte_size(json))
       {:error, _reason} -> {:error, "the schema is not JSON"}
     end
   rescue
@@ -485,17 +439,18 @@ defmodule Alternera.Plugins.Validate do
     [
       %{
         key: "direction",
-        type: :enum,
+        type: :direction,
         required: true,
-        values: @directions,
-        description: "The message whose body the step checks, and so the one phase it runs in."
+        allows: [:request, :response, :answer],
+        description:
+          "The message whose body the step checks, and so the one phase it runs in; an Implementation's (answer) checks the request's."
       },
       %{
         key: "schema",
         configurable: false,
         type: :map,
         json_schema: :one,
-        required: true,
+        required: false,
         description:
           "A JSON Schema (2020-12 or draft 7 by its $schema, none meaning draft 7; also 2019-09, 6 and 4), at most #{@max_schema_bytes} bytes as JSON. The body must be JSON and match it. Not with schemas. {\"$ref\": \"registry:<name>\"} names a stored schema (an API definition's Schemas tab), anywhere in it."
       },
@@ -513,6 +468,7 @@ defmodule Alternera.Plugins.Validate do
         type: :enum,
         required: false,
         values: @on_invalid,
+        default: "fail",
         description:
           "What a mismatch is: `fail` (default) fails the step with type validation, the To rows' values on the error (error.outputs); `continue` writes valid false and the errors and goes on."
       },

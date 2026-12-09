@@ -20,20 +20,22 @@ defmodule Alternera.PluginContractTest do
   # calls, a Command step the host and operation.
   @fixtures %{
     "camel" => [
-      %{"host" => "erp", "route" => "customer.lookup"},
+      %{"direction" => "request", "host" => "erp", "route" => "customer.lookup"},
       %{
+        "direction" => "request",
         "host" => "erp",
         "route" => "customer.lookup",
-        "source" => %{"in" => "body"},
+        "source" => %{"in" => "request_body"},
         "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "customer"}}]
       }
     ],
     "command" => [
-      %{"host" => "pricing", "operation" => "quote"},
+      %{"direction" => "request", "host" => "pricing", "operation" => "quote"},
       %{
+        "direction" => "request",
         "host" => "pricing",
         "operation" => "quote",
-        "source" => %{"in" => "body"},
+        "source" => %{"in" => "request_body"},
         "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "quote"}}]
       }
     ],

@@ -25,6 +25,18 @@ defmodule Alternera.Proxy.CredentialRedactionTest do
     end
   end
 
+  test "replaces an AWS session token, as a signed SQS call sends it" do
+    headers = %{
+      "X-Amz-Security-Token" => "IQoJb3JpZ2luX2VjE...",
+      "x-amz-date" => "20261207T120000Z"
+    }
+
+    assert CredentialRedaction.redact_headers(headers) == %{
+             "X-Amz-Security-Token" => @marker,
+             "x-amz-date" => "20261207T120000Z"
+           }
+  end
+
   describe "redact_recorded_body/2 on a form body" do
     test "redacts credential fields and keeps every other parameter in order" do
       body = "grant_type=password&username=ada&password=p%40ss&client_id=demo&client_secret=s3"

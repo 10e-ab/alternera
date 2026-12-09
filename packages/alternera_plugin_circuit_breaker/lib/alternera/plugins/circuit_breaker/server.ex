@@ -30,18 +30,23 @@ defmodule Alternera.Plugins.CircuitBreaker.Server do
   alias Alternera.Plugins.CircuitBreaker.Gate
 
   @idle_ms 60_000
+  @trials_out_retry_ms 1_000
 
   def start_link(key),
     do: GenServer.start_link(__MODULE__, key, name: Gate.via(key))
 
   @doc """
   Whether a call may go: `{:ok, pass}` to give to `report/2`, or
-  `{:error, retry_in_ms}` while the circuit is open. The pass is
+  `{:error, :open, retry_in_ms}` while the circuit is open, the time it
+  stays open, and `{:error, :half_open, retry_in_ms}` while it is half
+  open with every trial call out, a second (`@trials_out_retry_ms`), since
+  when the trials end cannot be known. `retry_in_ms` is at least 1. The pass is
   `owner`'s: its exit gives a trial's place back. A held pass (`hold?`,
   a Circuit breaker step's) is kept even while closed, so a second
   report of it counts nothing.
   """
-  @spec permit(Gate.guard(), pid(), boolean()) :: {:ok, tuple()} | {:error, non_neg_integer()}
+  @spec permit(Gate.guard(), pid(), boolean()) ::
+          {:ok, tuple()} | {:error, :open | :half_open, pos_integer()}
   def permit(guard, owner \\ self(), hold? \\ false),
     do: call(guard, {:permit, guard.settings, owner, hold?})
 
@@ -118,11 +123,11 @@ defmodule Alternera.Plugins.CircuitBreaker.Server do
           state = %{state | trials: Map.put(state.trials, ref, monitor)}
           reply({:reply, {:ok, {:circuit_breaker, self(), ref}}, put_pass(state, ref, :trial)})
         else
-          reply({:reply, {:error, 0}, state})
+          reply({:reply, {:error, :half_open, @trials_out_retry_ms}, state})
         end
 
       :open ->
-        reply({:reply, {:error, max(state.open_until - now(), 0)}, state})
+        reply({:reply, {:error, :open, max(state.open_until - now(), 1)}, state})
     end
   end
 

@@ -25,39 +25,58 @@ defmodule Alternera.Plugins.ScriptDeclaredOutputsTest do
     end
 
     test "each problem is refused, all at once, naming the entry" do
+      # The schema's checks of each entry's keys and type come first.
+      assert {:error, messages} =
+               Script.init(
+                 settings([
+                   entry("kind", "date"),
+                   %{"name" => "x", "default" => 1},
+                   entry("ok")
+                 ])
+               )
+
+      assert messages == [
+               "entry 1: type must be text, number, boolean or json",
+               "entry 2: default is not a setting"
+             ]
+
+      # Then every name, at once.
       assert {:error, messages} =
                Script.init(
                  settings([
                    entry("2nd"),
                    entry("end"),
-                   entry("kind", "date"),
                    entry(""),
-                   %{"name" => "x", "default" => 1},
                    entry("ok"),
                    entry("ok", "number")
                  ])
                )
 
       assert messages == [
-               "Script outputs: entry 1 (2nd): a name needs a letter or _ first, then letters, digits and _ (at most 64)",
-               "Script outputs: entry 2 (end): the name end is a Lua keyword, which outputs.end cannot name",
-               "Script outputs: entry 3 (kind): the type is text, number, boolean or json",
-               "Script outputs: entry 4: the name is empty",
-               "Script outputs: entry 5 (x): unknown key(s) default",
-               "Script outputs: entry 7 (ok): declared twice"
+               "entry 1: a name needs a letter or _ first, then letters, digits and _ (at most 64)",
+               "entry 2: the name end is a Lua keyword, which outputs.end cannot name",
+               "entry 3: the name is empty",
+               "entry 5: ok is declared twice"
              ]
+    end
+
+    test "a load names a kept entry by its stored place, after a skipped one" do
+      assert {:ok, %{outputs: []}, skipped} =
+               Script.load(settings([entry("kind", "date"), entry("end")]))
+
+      assert "skipped: entry 2: the name end is a Lua keyword, which outputs.end cannot name" in skipped
     end
 
     test "at most 32 entries, and a list it must be" do
       too_many = for index <- 1..33, do: entry("v#{index}")
 
-      assert {:error, ["Script outputs: a step declares at most 32 named values"]} =
+      assert {:error, ["outputs must hold at most 32 items"]} =
                Script.init(settings(too_many))
 
-      assert {:error, ["Script outputs must be a list of named values"]} =
+      assert {:error, ["outputs must be a list"]} =
                Script.init(settings(%{"sum" => "text"}))
 
-      assert {:error, ["Script outputs: entry 1: a named value is an object with a name"]} =
+      assert {:error, ["entry 1: the item must be an object"]} =
                Script.init(settings(["sum"]))
     end
   end

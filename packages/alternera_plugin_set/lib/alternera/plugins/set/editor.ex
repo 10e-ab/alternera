@@ -29,18 +29,19 @@ defmodule Alternera.Plugins.Set.Editor do
   Of the props (`Alternera.Plugin.Editor`) it reads `id`, `prefix`, which
   every DOM id and input name here starts with (`<prefix>-value-<row>…`, rows
   from 0), `settings`, `errors`, `read_only`, `json_paths`, `name_hints`,
-  `steps_before` and, through the notify, `node_key` and `notify`. Fields
-  report through `change` (`_target` naming the field), the pickers through
-  `location`, and read-only disables every control. A save error about a row
-  (`Set value N: …`, rows from 1, read by `RowErrors.split/4`) shows at its
-  row, under the picker it is about when it says which;
-  `LocationPicker.role_of_error/1` keeps it out of the step's error box.
+  `steps_before`, `setting_errors` and, through the notify, `node_key` and
+  `notify`. Fields report through `change` (`_target` naming the field), the
+  pickers through `location`; it is on the editor base (`use
+  Alternera.Plugin.Editor`), which refuses every event while read only and
+  logs one it does not take. A save error about a row shows at its row,
+  under the picker its key names (`["values", row, "to"]` at To,
+  `"from"` at From), from the host's `setting_errors`, else the plugin's own
+  (`Alternera.Plugin.Settings.errors/2`) while the save refused the
+  settings; a refusal the settings pass (a check of the whole pipeline)
+  shows at its row by its words (`Set value N: …`, `RowErrors.split/4`).
+  `LocationPicker.role_of_error/1` keeps them out of the step's error box.
   """
-  use Phoenix.LiveComponent
-  require Logger
-
-  import Alternera.Plugin.Editor,
-    only: [icon: 1, notify_step_settings_changed: 2, section_toggle: 1]
+  use Alternera.Plugin.Editor
 
   import Alternera.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
@@ -48,6 +49,9 @@ defmodule Alternera.Plugins.Set.Editor do
   alias Alternera.Plugin.Editor.RowErrors
   alias Alternera.Plugin.Editor.TargetList
   alias Alternera.Plugin.Editor.TemplateSuggestions
+  alias Alternera.Plugin.SettingError
+  alias Alternera.Plugin.Settings
+  alias Alternera.Plugins.Set
 
   @modes [{"From", "from"}, {"Text", "text"}, {"JSON", "json"}]
   @row_keys ~w(to from value default)
@@ -62,14 +66,11 @@ defmodule Alternera.Plugins.Set.Editor do
 
     {:ok,
      socket
-     |> assign(assigns)
+     |> update_props(assigns)
      |> assign(:ui, ui)
-     |> assign_new(:errors, fn -> [] end)
-     |> assign_new(:read_only, fn -> false end)
      |> assign_new(:json_paths, fn -> %{} end)
      |> assign_new(:name_hints, fn -> %{} end)
-     |> assign_new(:steps_before, fn -> [] end)
-     |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])}
+     |> assign_new(:steps_before, fn -> [] end)}
   end
 
   defp changed_elsewhere?(%{settings: incoming}, %{assigns: %{settings: settings}}),
@@ -78,14 +79,6 @@ defmodule Alternera.Plugins.Set.Editor do
   defp changed_elsewhere?(_assigns, _socket), do: false
 
   @impl true
-  def handle_event(event, params, %{assigns: %{read_only: true}} = socket) do
-    Logger.warning(
-      "SetEditor #{event} refused: the pipeline editor is read-only (#{inspect(Map.keys(params))})"
-    )
-
-    {:noreply, socket}
-  end
-
   def handle_event("change", %{"_target" => [name]} = params, socket)
       when is_map_key(params, name) do
     rows = rows(socket.assigns.settings)
@@ -133,7 +126,7 @@ defmodule Alternera.Plugins.Set.Editor do
 
   def handle_event("add_value", _params, socket) do
     settings = settings(socket.assigns.settings)
-    put_settings(socket, Map.put(settings, "values", settings["values"] ++ [new_row(settings)]))
+    report(socket, Map.put(settings, "values", settings["values"] ++ [new_row(settings)]))
   end
 
   def handle_event("remove_value", %{"row" => row}, socket) do
@@ -160,11 +153,6 @@ defmodule Alternera.Plugins.Set.Editor do
     else
       _ -> ignore(socket, "move_value #{direction}", row)
     end
-  end
-
-  def handle_event(event, params, socket) do
-    Logger.warning("SetEditor ignored #{event}: #{inspect(Map.keys(params))}")
-    {:noreply, socket}
   end
 
   # `<prefix>-value-<row>-<part>`, a picker's part starting with `loc-`.
@@ -318,7 +306,7 @@ defmodule Alternera.Plugins.Set.Editor do
 
     socket
     |> assign(:ui, ui)
-    |> put_settings(socket.assigns.settings |> settings() |> Map.put("values", values))
+    |> report(socket.assigns.settings |> settings() |> Map.put("values", values))
   end
 
   defp put_row(socket, rows, at, row, ui) do
@@ -327,17 +315,15 @@ defmodule Alternera.Plugins.Set.Editor do
 
     socket
     |> assign(:ui, ui)
-    |> put_settings(Map.put(settings, "values", List.replace_at(rows, at, row)))
+    |> report(Map.put(settings, "values", List.replace_at(rows, at, row)))
   end
 
-  # The pipeline editor hears of a change only when the settings changed.
-  defp put_settings(socket, settings) do
-    if settings == settings(socket.assigns.settings) do
-      {:noreply, socket}
-    else
-      notify_step_settings_changed(socket.assigns, settings)
-      {:noreply, assign(socket, :settings, settings)}
-    end
+  # The pipeline editor hears of a change only when the settings changed,
+  # as this editor keeps them (`settings/1`).
+  defp report(socket, settings) do
+    if settings == settings(socket.assigns.settings),
+      do: {:noreply, socket},
+      else: {:noreply, put_settings(socket, settings)}
   end
 
   # Only the keys the plugin reads, string keys.
@@ -397,27 +383,61 @@ defmodule Alternera.Plugins.Set.Editor do
   defp field_text(nil), do: ""
   defp field_text(value), do: Jason.encode!(value)
 
-  # The save error about a row (`RowErrors.split/4`), by what it is about:
-  # `:target`, `:source`, or `:row` when its words do not say (a From picker
-  # shows only on a From row).
-  defp row_error(nil, _mode), do: %{}
-  defp row_error(reason, mode), do: %{error_place(String.downcase(reason), mode) => reason}
+  # The step's errors by key: the host's, else the plugin's own while the
+  # save refused the settings (none when they pass).
+  defp keyed(%{setting_errors: [_ | _] = errors}), do: errors
+  defp keyed(%{errors: [_ | _], settings: settings}), do: Settings.errors(Set, settings)
+  defp keyed(_assigns), do: []
 
-  defp error_place(text, mode) do
-    cond do
-      String.contains?(text, ["cannot read", "write only"]) and mode == "from" -> :source
-      String.contains?(text, ["cannot write", "cannot be written", "read only"]) -> :target
-      String.contains?(text, "nowhere to write") -> :target
-      true -> :row
-    end
+  # Each row's errors by where they show: `:target` (To), `:source` (From,
+  # on a From row) or `:row`, and the row errors past the last row, which
+  # show above the values. A refusal no keyed error says (a check of the
+  # whole pipeline, which the settings pass) shows at its row by its words
+  # (`Set value N: …`).
+  defp row_errors(keyed, errors, count, modes) do
+    rendered = Enum.map(keyed, &Settings.message(Set, &1))
+    {by_words, rest} = RowErrors.split((errors || []) -- rendered, "Set value", count)
+
+    {by_row, past} =
+      Enum.reduce(keyed, {%{}, []}, fn %SettingError{} = error, {by_row, past} ->
+        case SettingError.row(error, "values") do
+          at when is_integer(at) and at < count ->
+            place = place(error.key, Map.get(modes, at))
+            text = RowErrors.field_text(error)
+            {Map.update(by_row, at, %{place => text}, &Map.put_new(&1, place, text)), past}
+
+          at when is_integer(at) ->
+            {by_row, past ++ [Settings.message(Set, error)]}
+
+          nil ->
+            {by_row, past}
+        end
+      end)
+
+    by_row =
+      Enum.reduce(by_words, by_row, fn {at, text}, by_row ->
+        Map.update(by_row, at, %{row: text}, &Map.put_new(&1, :row, text))
+      end)
+
+    {by_row, past ++ rest}
   end
+
+  defp place(["values", _at, "to" | _rest], _mode), do: :target
+  defp place(["values", _at, "from" | _rest], "from"), do: :source
+  defp place(_key, _mode), do: :row
 
   @impl true
   def render(assigns) do
     settings = settings(assigns.settings)
     side = side(settings)
     rows = settings["values"]
-    {row_errors, rest} = RowErrors.split(assigns.errors, "Set value", length(rows))
+
+    modes =
+      rows
+      |> Enum.with_index()
+      |> Map.new(fn {row, at} -> {at, row_mode(row, Map.get(assigns.ui, at))} end)
+
+    {row_errors, rest} = row_errors(keyed(assigns), assigns.errors, length(rows), modes)
 
     assigns =
       assign(assigns,
@@ -445,7 +465,7 @@ defmodule Alternera.Plugins.Set.Editor do
               text: shown_text(row, mode, ui),
               default: field_text(row["default"]),
               parse_error: ui && Map.get(ui, :error),
-              errors: row_error(row_errors[at], mode),
+              errors: Map.get(row_errors, at, %{}),
               step_errors: assigns.errors || []
             }
           end)

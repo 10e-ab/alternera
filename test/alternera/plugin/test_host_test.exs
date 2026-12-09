@@ -62,14 +62,21 @@ defmodule Alternera.Plugin.TestHostTest do
     assert_received {:bodies, nil, "res"}
   end
 
-  test "the SDK defaults to the stand-in, and the proxy names its own host" do
+  test "the SDK falls back to the stand-in under mix test alone, and the proxy names its own host" do
     app = Path.join(:code.lib_dir(:alternera_plugin_sdk), "ebin/alternera_plugin_sdk.app")
     {:ok, [{:application, :alternera_plugin_sdk, spec}]} = :file.consult(app)
 
-    assert spec[:env] == [host: Host]
+    # The SDK names no host of its own: with none configured it takes the
+    # stand-in under `mix test` and refuses to guess anywhere else.
+    refute Keyword.has_key?(spec[:env] || [], :host)
+    assert Alternera.Plugin.Host.resolve(:error, true) == Host
 
-    assert Application.fetch_env!(:alternera_plugin_sdk, :host) ==
-             PluginHost
+    assert_raise RuntimeError, ~r/no plugin host is configured/, fn ->
+      Alternera.Plugin.Host.resolve(:error, false)
+    end
+
+    assert Application.fetch_env!(:alternera_plugin_sdk, :host) == PluginHost
+    assert Alternera.Plugin.Host.impl() == PluginHost
   end
 
   test "a reference is {{NAME}} or {{secret.NAME}}" do

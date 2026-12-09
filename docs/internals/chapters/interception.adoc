@@ -1216,12 +1216,12 @@ does not name `sdk:`.
   picks the side and so the one phase the step runs in, and one optional
   list: Rewrite `{"direction": …, "rewrites": [...]}`, entries
   naming their `type`; Transform `{"direction": …, "actions": [...]}`,
-  body actions without a type. Each reads the shape with a module of its
-  own, one plugin per package: `Plugins.Rewrite.Settings` in Rewrite's
-  package and `Plugins.Transform.Settings`, whose `init/3` reads the
-  shape and hands each entry to the plugin's check; a message names
-  the direction, the entry's noun and its 1-based position
-  (`request rewrite 2: …`, `response action 1: …`). A request
+  body actions without a type. Both are cast (`settings: :cast`): the
+  schema holds the list, each entry's variant by its `type` (or action)
+  and fields, and `settings_opts/1` adds what a schema cannot say; a
+  message names the entry's noun and its 1-based position
+  (`rewrite 2: …`, `action 1: …`), and a lenient load leaves out a
+  refused entry and keeps the others at their stored places. A request
   Rewrite step takes the types `protocol`, `rewrite_host`, `rewrite_url`,
   `headers`, `path`, `rewrite` and `query`, a response one `headers`
   only; the type is checked first, then that each text field is text,
@@ -2493,7 +2493,13 @@ settings vocabulary (`setting_keys/0`, `setting_errors/1`, `default/1`,
 `limit/1`), `settings/1`, `enter/3`, `leave/2` and `refusal/2`, plus
 `failure_kinds/0` and `default_failures/0`, optional callbacks a breaker
 must export. The packages depend on the SDK alone, so they do not name
-the behaviour; `Guards.load!/0`, in `Application.start/2` after
+the behaviour. Each gate takes its vocabulary from its plugin's
+`settings_schema/0`: the keys, the defaults and the limits are the
+schema's, and `setting_errors/1` casts a container's settings against
+that schema with the plugin's `settings_rules/0`
+(`Plugin.Settings.cast_schema/3`, no Configuration fill), so a guard
+container and a guard step refuse the same settings in the same words;
+`Guards.load!/0`, in `Application.start/2` after
 `PluginRegistry.check_build!/0`, raises unless the setting is a map with a
 loaded module for each kind that exports every callback its kind needs,
 and keeps the map in `:persistent_term`. Before that, at compile time (the
@@ -6161,10 +6167,11 @@ Its `previews: :enter` runs it in a dry run, and its signature
 always skip to below the Close) puts it among
 `FlowCheck.opener_plugins/0`, so the pairing rules, the editor's pairs
 and the canvas brackets cover it. The step checks its own settings
-against the flow (`flow_errors/2`) with the container's vocabulary,
-which the host answers from `FlowCheck.cache_settings_errors/1` (the
-key, `ttl`, `wait_ms`, `store`, `response` and `limits`, as
-`cache_setting_errors/3` checks a container's) and
+with the container's vocabulary, which the host answers: its `init/1`
+from `FlowCheck.cache_settings_errors/1` (the key, `ttl`, `wait_ms`,
+`store`, `response` and `limits`, as `cache_setting_errors/3` checks a
+container's, so a save and a load refuse them alike), and against the
+flow (`flow_errors/2`) from
 `FlowCheck.condition_list_errors/2` (`skip_lookup_when` on the request,
 `store_when` on the response); on top, its key may not read the body
 (`CacheKey.reads_body?/1`), and it takes no `on_error` but `"fail"`,
@@ -10450,6 +10457,20 @@ event exactly as a held step's failure is logged (`log_failure/2`), and
 return `{:error, %{key: key, error: error}}`. Neither On error nor the
 step's `continue` policy runs: what went out cannot be taken back.
 
+A filter runs in the connection's process, since the codec feeds it
+inline, so the runner guards each `chunk/2` and `finish/1` call
+(`guarded/1`): one that raises, throws or exits fails its step
+`crashed`, logged at error with its stack trace beside the failure line
+(`off_contract/3`), and an answer that is none of the contract's shapes
+(`{:ok, iodata, state}`, `{:ok, iodata, summary}`, `{:skip, iodata,
+reason}`, `{:error, type, message}` with a text or atom type) fails it
+`invalid_result`. Either is the same `{:error, failure}` as above, never
+an exception into the connection. The plugin's start (`call/3`, through
+`CallAdapter.stream_init/3`) runs while the body is planned; one that
+raises, throws or exits is caught in `stream_start/2` and fails the
+step `crashed`, which ends the plan held (`{:hold, ...}`), and the held
+run fails the step as a held step's crash does.
+
 The codec ends the body where it is and records the failure through
 `BodyRewrite.record_stream_failure/4`. `Runner.stream_failed/2` turns
 the plan's outcomes into the failed step's outcome (`:failed`, its
@@ -12398,7 +12419,8 @@ redaction marker and keeping the rest, so a failed grant still shows the
 `grant_type` sent and the `error` answered. JSON is `application/json`
 and Amazon's `application/x-amz-json-1.0` and `-1.1` (`@json_types`), so
 an SQS call's request and answer are recorded with their fields; its
-credential is the `Authorization` header, masked by name. A JSON body
+credentials are the `Authorization` header and, with a session token, the
+`X-Amz-Security-Token` header, masked by name. A JSON body
 with no credential field keeps its bytes as sent; one with a field is
 re-encoded. A body it cannot read in full
 — a `content-encoding` other than identity, a truncated prefix, a staged

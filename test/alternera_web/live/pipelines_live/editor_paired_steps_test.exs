@@ -384,27 +384,30 @@ defmodule AlterneraWeb.PipelinesLive.EditorPairedStepsTest do
          %{conn: conn, tenant: tenant} do
       view = open(conn, tenant)
 
-      assert has_element?(view, "#pipeline-step-before-2-guard-calls[value='10']")
-      assert has_element?(view, "#pipeline-step-before-2-guard-per_ms[value='5000']")
-      assert has_element?(view, "#pipeline-step-before-2-guard-max_wait_ms")
+      assert has_element?(view, "#pipeline-step-before-2-f-calls[value='10']")
+      assert has_element?(view, "#pipeline-step-before-2-f-per_ms[value='5000']")
+      assert has_element?(view, "#pipeline-step-before-2-f-max_wait_ms[placeholder='10000']")
       assert has_element?(view, "#pipeline-step-before-0-guard-on-5xx")
 
-      name = "pipeline-step-before-2-guard-calls"
+      id = "pipeline-step-before-2-f-calls"
+      name = "pipeline-step-before-2-f"
 
       view
-      |> element("##{name}")
-      |> render_change(%{"_target" => [name], name => "20"})
+      |> element("##{id}")
+      |> render_change(%{"_target" => [name, "calls"], name => %{"calls" => "20"}})
 
-      assert has_element?(view, "##{name}[value='20']")
+      assert has_element?(view, "##{id}[value='20']")
 
-      # Calls without a period: what the save would refuse, said here.
-      name = "pipeline-step-before-2-guard-per_ms"
-      view |> element("##{name}") |> render_change(%{"_target" => [name], name => ""})
+      # Calls without a period: what the save would refuse, said at the
+      # field the rule lands on.
+      view
+      |> element("#pipeline-step-before-2-f-per_ms")
+      |> render_change(%{"_target" => [name, "per_ms"], name => %{"per_ms" => ""}})
 
       assert has_element?(
                view,
-               "#pipeline-step-before-2-guard-problems",
-               "Calls and Period (ms) go together"
+               "#pipeline-step-before-2-f-per_ms-error",
+               "Calls and per_ms go together"
              )
 
       assert has_element?(view, "#pipeline-step-after-0-close", "Closes erp-turn")

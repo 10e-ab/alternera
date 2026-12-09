@@ -61,6 +61,8 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.RequestEditor do
   Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
   which every DOM id and input name here starts with), `node_key`,
   `settings` (with the section's side in `direction`), `errors`,
+  `setting_errors` (the same errors by key: From's and the To list's are
+  shown where they are),
   `read_only`, `json_paths`, `name_hints`, `steps_before`, `played_header_names`,
   `granted_proxy_users` and `notify`. Every field reports as it is typed
   (`change`, its own `phx-change` inside the pipeline form, `_target`
@@ -145,6 +147,7 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.RequestEditor do
      socket
      |> assign(assigns)
      |> assign_new(:errors, fn -> [] end)
+     |> assign_new(:setting_errors, fn -> [] end)
      |> assign_new(:read_only, fn -> false end)
      |> assign_new(:editing_in, fn -> nil end)
      |> assign_new(:json_paths, fn -> %{} end)
@@ -756,7 +759,7 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.RequestEditor do
               prefix={@prefix}
               role="source"
               label="From"
-              error={LocationPicker.error_for(@errors, "source")}
+              error={LocationPicker.error_for(@errors, "source", @setting_errors, ["source"])}
               side={@side}
               settings={@values}
               hints={@location_hints}
@@ -773,6 +776,7 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.RequestEditor do
           outputs={@outputs}
           side={@side}
           errors={@errors}
+          setting_errors={@setting_errors}
           hints={@location_hints}
           key_suggestions={TargetList.key_suggestions(@played_header_names, @name_hints || %{})}
           target={@myself}

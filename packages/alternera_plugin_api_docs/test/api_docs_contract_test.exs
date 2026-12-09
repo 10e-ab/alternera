@@ -218,7 +218,7 @@ defmodule Alternera.Plugins.ApiDocsContractTest do
     assert message =~ "try_it_out"
 
     assert {:error, [message]} = ApiDocs.init(%{"extra" => 1})
-    assert message =~ "unknown Serve API docs setting(s): extra"
+    assert message =~ "extra is not a setting"
 
     assert {:error, [message]} = ApiDocs.init(%{"api_definitions" => "Orders"})
     assert message =~ "must list the names"

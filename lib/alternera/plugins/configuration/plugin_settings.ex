@@ -192,9 +192,11 @@ defmodule Alternera.Plugins.Configuration.PluginSettings do
   end
 
   defp typed(%{type: type}, value)
-       when (type == :list and is_list(value)) or (type == :map and is_map(value)) do
-    # A list or a map may hold templates in its items (Respond's header
-    # values): none may be an exchange template either.
+       when (type == :list and is_list(value)) or (type == :map and is_map(value)) or
+              type == :json do
+    # A list, a map or any JSON value may hold templates in its items
+    # (Respond's header values): none may be an exchange template either.
+    # The step's own cast checks a JSON value's shape.
     if Enum.any?(texts(value), &String.contains?(&1, "${")),
       do:
         {:error,

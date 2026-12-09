@@ -35,37 +35,83 @@ defmodule Alternera.Plugins.CircuitBreaker do
     docs: "../../../docs/circuit_breaker.md",
     guide: "../../../docs/guide.md",
     recipes: "../../../docs/recipes.md",
-    refuses: %{"circuit_open" => 503}
+    refuses: %{"circuit_open" => 503},
+    settings: :cast
 
   @behaviour Alternera.Plugin.Provisional.Analysis
   @behaviour Alternera.Plugin.Provisional.Editing
 
   alias Alternera.Plugins.CircuitBreaker.Gate
 
+  # A Circuit breaker container's settings (`Gate`), which the step
+  # shares; the container checks its own against this schema too
+  # (`Gate.setting_errors/1`), so the two cannot drift.
   @impl true
-  def init(settings) when is_map(settings) do
-    case Map.keys(settings) -- Gate.setting_keys() do
-      [] ->
-        case Gate.setting_errors(settings) do
-          [] ->
-            {:ok,
-             %{
-               kind: :circuit_breaker,
-               name: Map.get(settings, "name"),
-               settings: Gate.settings(settings)
-             }}
-
-          errors ->
-            {:error, errors}
-        end
-
-      unknown ->
-        {:error, ["unknown setting(s): #{unknown |> Enum.sort() |> Enum.join(", ")}"]}
-    end
+  def settings_schema do
+    [
+      %{
+        key: "name",
+        type: :string,
+        required: false,
+        min_length: 1,
+        max_length: 100,
+        trim: true,
+        label: "Name",
+        description:
+          "Steps and containers with the same name share one circuit across the tenant's pipelines; none gives the step a circuit of its own."
+      },
+      %{
+        key: "failures",
+        type: :integer,
+        required: false,
+        range: {1, 1_000},
+        default: 5,
+        label: "Failures",
+        description: "Failed exchanges in a row that open the circuit."
+      },
+      %{
+        key: "open_ms",
+        type: :integer,
+        required: false,
+        range: {100, 3_600_000},
+        default: 30_000,
+        label: "Open for (ms)",
+        description: "How long the circuit stays open before trial calls go through."
+      },
+      %{
+        key: "trial_calls",
+        type: :integer,
+        required: false,
+        range: {1, 100},
+        default: 1,
+        label: "Trial calls",
+        description: "Calls let through while half open, to decide whether it closes."
+      },
+      %{
+        key: "on",
+        type: :list,
+        item: :string,
+        required: false,
+        min_items: 1,
+        label: "Counts as a failure",
+        description:
+          "The outcomes counted as failures, of #{Enum.join(Gate.failure_kinds(), ", ")}; none set counts #{Enum.join(Gate.default_failures(), ", ")}."
+      }
+    ]
   end
 
-  def init(nil), do: init(%{})
-  def init(_settings), do: {:error, ["settings must be an object"]}
+  # The schema says `on` is a list of text; which words it takes is the
+  # gate's (`Gate.on_errors/1`, the container's check too).
+  @impl true
+  def settings_opts(%{values: values}) do
+    case Gate.on_errors(values) do
+      [] ->
+        {:ok, %{kind: :circuit_breaker, name: values["name"], settings: Gate.settings(values)}}
+
+      errors ->
+        {:error, errors}
+    end
+  end
 
   # As a step, its pass belongs to the exchange, so the process that holds
   # it is the door's (`context.owner`), not the task the step runs in, and

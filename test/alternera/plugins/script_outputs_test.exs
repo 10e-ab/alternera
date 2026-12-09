@@ -85,14 +85,14 @@ defmodule Alternera.Plugins.ScriptOutputsTest do
     assert {:ok, %{outputs: [%{key: "n"}], target: nil}} =
              Script.init(Map.put(base, "targets", [to_var("n", "n")]))
 
-    assert {:error, ["Script: the returned value goes to one place: one Result row"]} =
+    assert {:error, ["the returned value goes to one place: one Result row"]} =
              Script.init(
                Map.put(base, "targets", [body, %{body | "to" => %{"in" => "vars", "name" => "b"}}])
              )
 
     record = Map.put(base, "source", "function each(r) return r end")
 
-    assert {:error, ["Script: a record script (each) cannot write outputs rows"]} =
+    assert {:error, ["a record script (each) cannot write outputs rows"]} =
              Script.init(Map.put(record, "targets", [to_var("n", "n")]))
   end
 

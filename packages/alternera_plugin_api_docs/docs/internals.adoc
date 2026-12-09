@@ -42,7 +42,7 @@ release control), and one that fails to read is left out with a
 warning; a listed one that
 fails fails the field, and so the step's preparation. The settings then
 hold `%{"definitions" => [document]}`. Where no tenant is at hand the
-plugin's `init/1` sees the list as stored, keeps the names
+plugin's `settings_opts/1` sees the list as stored, keeps the names
 (`{:names, names}`) and answers `api_definitions_unread` (502) if such
 a step ever runs.
 
@@ -60,7 +60,11 @@ pipeline whose step shows every definition carries none of them.
 [[api-docs-plugin-page]]
 === The page
 
-`init/1` writes each document as JSON once. `call/3` reads the request's
+The step casts its settings by its schema (`settings: :cast`): the
+schema refuses an unknown key, a `try_it_out` that is not a boolean
+(`true` when absent) and a `title` over 200 bytes once trimmed;
+`settings_opts/1` makes an empty title "API docs" and writes each
+document as JSON once. `call/3` reads the request's
 path and host (`%{in: :url}`) and two query parameters, which
 `signature/2` declares. With `alternera-api-docs` set to a file the page
 loads (`Page.asset/1`: `swagger-ui-bundle.js`, `swagger-ui.css`,
@@ -79,7 +83,7 @@ them all, with a picker. `?api=<name>` picks the one shown first.
 
 `Page.render/1` writes no inline script: the documents, the first index
 and `try_it_out` go into a `<script type="application/json">` element,
-each document as the JSON `init/1` wrote with `<`, `>`, `&`, U+2028 and
+each document as the JSON `settings_opts/1` wrote with `<`, `>`, `&`, U+2028 and
 U+2029 as `\u` escapes (`Page.safe/1`), and `priv/swagger-ui/init.js`
 starts Swagger UI from it, `supportedSubmitMethods` empty when Try it
 out is off. `init.js` writes a server whose URL is a path (`/v1`, as a

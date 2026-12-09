@@ -64,6 +64,38 @@ defmodule Alternera.Plugins.RewriteContractTest do
              PluginTest.run_step(step, :request, @request)
   end
 
+  test "a query parameter named like a framing header is written, not skipped" do
+    step =
+      PluginTest.step!(Rewrite, %{
+        "direction" => "request",
+        "rewrites" => [
+          %{
+            "type" => "query",
+            "add" => %{"content-length" => "5"},
+            "remove" => ["transfer-encoding"]
+          }
+        ]
+      })
+
+    assert {:cont, _request, %{writes: writes} = extras} =
+             PluginTest.run_step(step, :request, @request)
+
+    assert {%{in: :query, name: "content-length"}, "5"} in writes
+    assert {%{in: :query, name: "transfer-encoding"}, :remove} in writes
+    refute get_in(extras, [:summary, :skipped])
+  end
+
+  test "an atom-keyed rewrite is refused, not saved to do nothing" do
+    assert {:error, [message]} =
+             PluginTest.init(Rewrite, %{
+               "direction" => "request",
+               "rewrites" => [%{type: "headers", set: %{"X-Env" => "staging"}}]
+             })
+
+    # The cast reads text keys only: an atom-keyed rewrite has no type.
+    assert message =~ "rewrite 1: type must be"
+  end
+
   test "a header name that is not an RFC 9110 token is refused" do
     assert {:error, [message]} =
              PluginTest.init(Rewrite, %{

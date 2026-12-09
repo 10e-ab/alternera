@@ -125,7 +125,7 @@ defmodule Alternera.Pipelines.ApiDefinitions.ValidateApiStepTest do
       assert Exception.message(error) =~ "api_definition: there is no API definition named Nope"
 
       assert {:error, error} = create_pipeline(ctx, [step(%{})])
-      assert Exception.message(error) =~ "a Validate API definition step needs an API definition"
+      assert Exception.message(error) =~ "api_definition is required"
     end
 
     test "of an import checks only that the step names one", ctx do

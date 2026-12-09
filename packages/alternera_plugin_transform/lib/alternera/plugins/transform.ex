@@ -1,7 +1,8 @@
 defmodule Alternera.Plugins.Transform do
   @moduledoc """
   Changes the body of the request before it is forwarded, or of the
-  response before it is returned. Settings (`Plugins.Transform.Settings`):
+  response before it is returned. Settings (`settings_schema/0`, cast by
+  the SDK, `Alternera.Plugin.Settings`):
 
       %{"direction" => "response", "actions" => [%{"action" => "json_remove", "field" => "user.password"}]}
 
@@ -10,10 +11,13 @@ defmodule Alternera.Plugins.Transform do
   `json_set`, `json_remove`, `json_rename`, `json_merge`), each with the
   fields it reads and no `type`. An entry with a `type` is refused; a
   head rewrite belongs in a Rewrite step (`Plugins.Rewrite`). An action
-  that would always be skipped (an unknown one, a pattern that does not
-  compile, a JSON action without a field, a `json_rename` without a
-  `to`, a merge value that is not a JSON object) is refused too
-  (`Transform.Body.validate/1`).
+  that would always be skipped is refused too: the schema refuses an
+  unknown one, a JSON action without a field, a `json_rename` without a
+  `to`; `Transform.Body.validate/1`, in `settings_opts/1`, a pattern that
+  does not compile, a replacement naming a group the pattern lacks, a
+  merge value that is not a JSON object and a text value that is an
+  object or a list. A value is `:json` in the schema because a number or
+  a boolean is taken as its text.
 
   ## Source and target
 
@@ -85,21 +89,20 @@ defmodule Alternera.Plugins.Transform do
     json_doc: true,
     name: "Transform",
     description:
-      "Changes the body of the request before it is forwarded, or of the response before it is returned."
+      "Changes the body of the request before it is forwarded, or of the response before it is returned.",
+    settings: :cast
 
   require Logger
 
   alias Alternera.Plugin.Inputs
   alias Alternera.Plugin.JsonPath
   alias Alternera.Plugin.Location
+  alias Alternera.Plugin.SettingError
+  alias Alternera.Plugin.Settings
   alias Alternera.Plugin.Targets
   alias Alternera.Plugins.Transform.Body
   alias Alternera.Plugins.Transform.Filter
-  alias Alternera.Plugins.Transform.Settings
 
-  @shape %{name: "Transform", key: :actions, noun: "action"}
-  @location_keys ["source", "target"]
-  @own_keys @location_keys ++ ["content_type"]
   # The keys of an action that hold a value it writes: its templates.
   @value_keys ~w(value replacement)
 
@@ -135,54 +138,53 @@ defmodule Alternera.Plugins.Transform do
   defp json_action?(%{"action" => "json_" <> _rest}), do: true
   defp json_action?(_action), do: false
 
-  # The prepared settings keep the actions as stored, and `indexed`, each
-  # with its place in the stored list: the place its templates have in the
-  # step's signature (`["actions", index, "value"]`).
-  @impl true
-  def init(settings) when is_map(settings) do
-    with {:ok, settings} <- single_target(settings) do
-      {own, rest} = split_own(settings)
-
-      case Settings.init(rest, @shape, &problem/2) do
-        {:ok, opts} ->
-          case put_own(opts, own) do
-            {:ok, opts} -> {:ok, indexed(opts, Enum.with_index(opts.actions))}
-            {:error, message} -> {:error, [message]}
-          end
-
-        {:error, messages} ->
-          {:error, messages}
-      end
-    end
-  end
-
-  def init(settings), do: Settings.init(settings, @shape, &problem/2)
-
-  # A stored step: the actions `init/1` would refuse are skipped and named,
-  # the others kept at their stored places. A source or target it cannot
+  # The prepared settings keep the actions the cast kept, and `indexed`,
+  # each with its place in the stored list (`Settings.rows/2`): the place
+  # its templates have in the step's signature (`["actions", index,
+  # "value"]`). A lenient load that left every stored action out leaves
+  # the step nothing to do: it is unavailable. A source or target it cannot
   # use, or a content type that is not one header value, refuses the step:
   # reading or writing elsewhere than its settings say, or sending a header
   # the codec cannot, would be worse than not running.
   @impl true
-  def load(settings) when is_map(settings) do
-    with {:ok, settings} <- single_target(settings),
-         {own, rest} = split_own(settings),
-         {:ok, opts, skipped} <- Settings.load(rest, @shape, &problem/2) do
-      stored =
-        rest
-        |> Settings.value("actions", :actions)
-        |> List.wrap()
-        |> Enum.with_index()
-        |> Enum.filter(fn {action, _index} -> is_map(action) and problem(action, nil) == nil end)
+  def settings_opts(%Settings{} = cast) do
+    indexed = Settings.rows(cast, ["actions"])
 
-      case put_own(opts, own) do
-        {:ok, opts} -> {:ok, indexed(opts, stored), skipped}
-        {:error, message} -> {:error, [message]}
-      end
+    opts = %{
+      direction: cast.side,
+      answer?: cast.direction == :answer,
+      actions: Enum.map(indexed, &elem(&1, 0))
+    }
+
+    with :ok <- action_problems(indexed),
+         :ok <- usable(indexed, cast.raw),
+         :ok <- source_kept(cast),
+         {:ok, values} <- single_target(cast.values),
+         {:ok, opts} <- put_own(opts, values, cast) do
+      {:ok, indexed(opts, indexed)}
     end
   end
 
-  def load(settings), do: Settings.load(settings, @shape, &problem/2)
+  # What the schema cannot say of an action (`Body.validate/1`).
+  defp action_problems(indexed) do
+    errors =
+      for {action, index} <- indexed,
+          {:error, message} <- [Body.validate(action)],
+          do: SettingError.new(["actions", index], message)
+
+    if errors == [], do: :ok, else: {:error, errors}
+  end
+
+  defp usable([], %{"actions" => [_ | _]}), do: {:error, ["no action is usable"]}
+  defp usable(_indexed, _raw), do: :ok
+
+  # A lenient load skips an optional field its checks refuse; a source it
+  # skipped would read the step's own body instead, so the step is refused.
+  defp source_kept(%Settings{raw: %{"source" => source}, locations: locations})
+       when source != nil and not is_map_key(locations, ["source"]),
+       do: {:error, [SettingError.new(["source"], "source is not a place this step can read")]}
+
+  defp source_kept(_cast), do: :ok
 
   # Each action with its stored place and the keys whose value holds a
   # reference: only those are resolved as the step runs.
@@ -196,27 +198,24 @@ defmodule Alternera.Plugins.Transform do
     )
   end
 
-  # A one-row To list is the target it names (`Targets.single_target/2`).
-  defp single_target(settings) do
-    case Targets.single_target(settings, outputs()) do
-      {:ok, settings} -> {:ok, settings}
-      {:error, message} -> {:error, ["Transform: " <> message]}
+  # A one-row To list is the target it names (`Targets.single_target/2`):
+  # one row, of the body. The cast parsed the rows and checked each place
+  # against the direction.
+  defp single_target(values) do
+    case Targets.single_target(values, outputs()) do
+      {:ok, values} -> {:ok, values}
+      {:error, message} -> {:error, [SettingError.new(["targets"], message)]}
     end
-  end
-
-  # The settings this plugin reads itself, beside the shared shape: the
-  # locations and the content type.
-  defp split_own(settings) do
-    {Map.take(settings, @own_keys), Map.drop(settings, @own_keys)}
   end
 
   # `routed?`: the settings name a target, which is the step's To row: the
   # host writes the `body` output there (`Plugin.CallAdapter`). Without one
   # the step writes its direction's body itself.
-  defp put_own(opts, own) do
-    with {:ok, opts} <- put_locations(opts, Map.take(own, @location_keys)),
-         {:ok, content_type} <- content_type(Map.get(own, "content_type")) do
-      opts = Map.merge(opts, %{content_type: content_type, routed?: Map.has_key?(own, "target")})
+  defp put_own(opts, values, cast) do
+    with {:ok, opts} <- put_locations(opts, cast),
+         {:ok, content_type} <- content_type(Map.get(values, "content_type")) do
+      opts =
+        Map.merge(opts, %{content_type: content_type, routed?: Map.has_key?(values, "target")})
 
       {:ok,
        Map.merge(opts, %{
@@ -242,19 +241,27 @@ defmodule Alternera.Plugins.Transform do
 
   defp content_type(value) do
     case Alternera.Plugin.check_content_type(value) do
-      :ok -> {:ok, value}
-      {:error, reason} -> {:error, "Transform content_type: #{reason}"}
+      :ok ->
+        {:ok, value}
+
+      {:error, reason} ->
+        {:error, [SettingError.new(["content_type"], "content_type: #{reason}")]}
     end
   end
 
-  defp put_locations(%{direction: direction} = opts, locations) do
-    access = if Map.get(opts, :answer?) == true, do: :answer, else: direction
+  # The cast parsed the source and the target (the To list's one row) and
+  # checked them against the direction.
+  defp put_locations(%{direction: direction} = opts, %Settings{} = cast) do
+    own = %{in: own_body(direction), path: nil}
+    source = Map.get(cast.locations, ["source"], own)
 
-    with {:ok, source} <- location(locations, "source", direction),
-         {:ok, target} <- location(locations, "target", direction),
-         :ok <- allowed(source, access, :read),
-         :ok <- allowed(target, access, :write),
-         :ok <- url_after_body(source, target) do
+    target =
+      case cast.targets do
+        [%{to: target}] -> target
+        _none -> own
+      end
+
+    with :ok <- url_after_body(source, target) do
       {:ok, Map.merge(opts, %{source: source, target: target})}
     end
   end
@@ -264,30 +271,15 @@ defmodule Alternera.Plugins.Transform do
   defp url_after_body(%{in: :request_body}, %{in: :url} = target),
     do:
       {:error,
-       "Transform: a step that reads the request body cannot write the " <>
-         "#{Location.describe(target)}: the request line is set before the body is read"}
+       [
+         SettingError.new(
+           ["target"],
+           "a step that reads the request body cannot write the " <>
+             "#{Location.describe(target)}: the request line is set before the body is read"
+         )
+       ]}
 
   defp url_after_body(_source, _target), do: :ok
-
-  defp location(locations, key, direction) do
-    case Map.fetch(locations, key) do
-      :error ->
-        {:ok, %{in: own_body(direction), path: nil}}
-
-      {:ok, settings} ->
-        case Location.parse(settings) do
-          {:ok, location} -> {:ok, location}
-          {:error, message} -> {:error, "Transform #{key}: #{message}"}
-        end
-    end
-  end
-
-  defp allowed(location, direction, access) do
-    case Location.allowed(location, direction, access) do
-      :ok -> :ok
-      {:error, message} -> {:error, "Transform: #{message}"}
-    end
-  end
 
   defp own_body(:request), do: :request_body
   defp own_body(:response), do: :response_body
@@ -572,8 +564,8 @@ defmodule Alternera.Plugins.Transform do
   def editor, do: {:builtin, :transform}
 
   @impl true
-  def describe(settings) do
-    base = Settings.describe(settings, @shape)
+  def describe(settings) when is_map(settings) do
+    base = "Transform (#{described_direction(settings)}): #{count(Map.get(settings, "actions"))}"
 
     described =
       case {settings_location(settings, "source"), settings_location(settings, "target")} do
@@ -587,6 +579,18 @@ defmodule Alternera.Plugins.Transform do
     end
   end
 
+  def describe(_settings), do: "Transform: none"
+
+  defp described_direction(%{"direction" => direction})
+       when direction in ["request", "response", "answer"],
+       do: direction
+
+  defp described_direction(_settings), do: "no direction"
+
+  defp count([_one]), do: "1 action"
+  defp count([_ | _] = actions), do: "#{length(actions)} actions"
+  defp count(_none), do: "none"
+
   defp settings_location(settings, key) when is_map(settings) do
     with %{} = location <- Map.get(settings, key),
          {:ok, parsed} <- Location.parse(location) do
@@ -599,7 +603,14 @@ defmodule Alternera.Plugins.Transform do
   @impl true
   def settings_schema do
     [
-      Settings.direction_field(),
+      %{
+        key: "direction",
+        type: :direction,
+        required: true,
+        allows: [:request, :response, :answer],
+        description:
+          "The message the step changes, and so the one phase it runs in; an Implementation's (answer) changes the request, and its writes may reach the response its flow makes."
+      },
       # The place the step reads (`Plugin.Signature`); its target is the
       # To list's single-row form, which the `targets` field's role reads.
       "source"
@@ -619,6 +630,8 @@ defmodule Alternera.Plugins.Transform do
         configurable: false,
         type: :list,
         required: false,
+        default: [],
+        item_label: "action",
         description:
           "The body actions, applied in order to the decoded body. They run only while the tenant has `body_transformations_enabled` on, on a body within `body_inspect_max_bytes`; otherwise the body is forwarded untouched and the execution records the action as skipped.",
         item: %{tag: "action", variants: Enum.map(Body.actions(), &variant/1)}
@@ -658,11 +671,12 @@ defmodule Alternera.Plugins.Transform do
          key: "pattern",
          type: :string,
          required: true,
+         min_length: 1,
          description: "The regular expression; it must compile."
        },
        %{
          key: "replacement",
-         type: :string,
+         type: :json,
          required: false,
          role: :template,
          description:
@@ -677,7 +691,7 @@ defmodule Alternera.Plugins.Transform do
        json_field(),
        %{
          key: "value",
-         type: :string,
+         type: :json,
          required: false,
          role: :template,
          description:
@@ -697,6 +711,7 @@ defmodule Alternera.Plugins.Transform do
          key: "to",
          type: :string,
          required: true,
+         min_length: 1,
          description:
            "The field's new path, written like `field` (`user.full_name`); a key of that name already in the object is replaced."
        }
@@ -708,7 +723,7 @@ defmodule Alternera.Plugins.Transform do
      [
        %{
          key: "value",
-         type: :string,
+         type: :json,
          required: true,
          role: :template,
          description:
@@ -720,7 +735,7 @@ defmodule Alternera.Plugins.Transform do
   defp text_value(description),
     do: %{
       key: "value",
-      type: :string,
+      type: :json,
       required: false,
       role: :template,
       description:
@@ -733,25 +748,10 @@ defmodule Alternera.Plugins.Transform do
       key: "field",
       type: :string,
       required: true,
+      min_length: 1,
       description:
         "A dot path of object keys (`user.address.city`, a leading `$.` ignored); a number addresses an array element."
     }
-  end
-
-  defp problem(action, _direction) do
-    case Settings.value(action, "type", :type) do
-      nil ->
-        case Body.validate(action) do
-          :ok -> nil
-          {:error, message} -> message
-        end
-
-      type when type in ["body", :body] ->
-        ~s{a Transform action has no "type"; drop "type": "body"}
-
-      type ->
-        "#{inspect(type)} belongs in a Rewrite step; a Transform step changes the body"
-    end
   end
 
   # It fails with no type of its own: what is wrong with its settings the

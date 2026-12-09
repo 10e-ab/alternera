@@ -167,6 +167,53 @@ defmodule Alternera.Plugins.RequestTest do
     end
   end
 
+  describe "load/1" do
+    test "a kept header's template is named by its stored index, after a skipped row" do
+      headers = [%{"value" => "lost"}, %{"name" => "X-Path", "value" => "${path}"}]
+
+      assert {:ok, %{headers: [{"X-Path", "${path}", 1}]}, [skipped]} =
+               Request.load(settings(%{"headers" => headers}))
+
+      assert skipped =~ "name is required"
+    end
+  end
+
+  describe "init/1 and the settings schema agree" do
+    test "follow_redirects and authorize are booleans in both" do
+      schema = Map.new(Request.settings_schema(), &{&1.key, &1})
+
+      for key <- ["follow_redirects", "authorize"] do
+        assert schema[key].type == :boolean
+        assert {:ok, _opts} = Request.init(settings(%{key => true}))
+        assert {:ok, _opts} = Request.init(settings(%{key => false}))
+
+        assert {:error, ["#{key} must be true or false"]} ==
+                 Request.init(settings(%{key => "true"}))
+      end
+    end
+
+    test "the retry field lists every key init/1 takes" do
+      %{fields: fields} = Enum.find(Request.settings_schema(), &(&1.key == "retry"))
+
+      assert Enum.map(fields, & &1.key) == ~w(max_attempts delay_ms backoff on attempt_timeout_ms)
+
+      assert {:error, ["retry.max_attempt is not a setting"]} =
+               Request.init(settings(%{"retry" => %{"max_attempt" => 3}}))
+    end
+
+    test "an unknown direction or setting is refused, not ignored" do
+      assert {:error, ["direction must be request, response or answer"]} =
+               Request.init(settings(%{"direction" => "sideways"}))
+
+      assert {:error, ["folow_redirects is not a setting"]} =
+               Request.init(settings(%{"folow_redirects" => true}))
+
+      for direction <- [nil, "request", "response", "answer"] do
+        assert {:ok, _opts} = Request.init(settings(%{"direction" => direction}))
+      end
+    end
+  end
+
   describe "init/1" do
     test "the URL's origin is fixed; the path and query may hold templates" do
       assert {:ok, opts} = Request.init(Map.put(settings(), "direction", "request"))
@@ -175,13 +222,13 @@ defmodule Alternera.Plugins.RequestTest do
       refute opts.follow_redirects
       assert opts.success_statuses == [200..299]
 
-      assert {:error, ["Request: the url's scheme, host and port take no ${…}" <> _]} =
+      assert {:error, ["the url's scheme, host and port take no ${…}" <> _]} =
                Request.init(settings(%{"url" => "https://${var.host}/x"}))
 
       # A secret may not pick the host: it would send the value to a host
       # its text chose (046 FR-016). A plain variable may, so an
       # environment can name its own service.
-      assert {:error, ["Request: the url's scheme, host and port take no ${…}" <> _]} =
+      assert {:error, ["the url's scheme, host and port take no ${…}" <> _]} =
                Request.init(settings(%{"url" => "https://{{secret.TOKEN}}.example.com/x"}))
 
       for url <- ["https://{{API_HOST}}/x", "https://api.example.com:{{PORT}}/x"] do
@@ -189,10 +236,10 @@ defmodule Alternera.Plugins.RequestTest do
         assert url == origin <> "/x"
       end
 
-      assert {:error, ["Request: url must be an http:// or https:// URL" <> _]} =
+      assert {:error, ["url must be an http:// or https:// URL" <> _]} =
                Request.init(settings(%{"url" => "ftp://h/x"}))
 
-      assert {:error, ["Request: the url carries user:password@" <> _]} =
+      assert {:error, ["the url carries user:password@" <> _]} =
                Request.init(settings(%{"url" => "https://u:p@api.example.com/x"}))
 
       assert Request.origin("http://h:8080/a?b=${var.c}") == "http://h:8080"
@@ -200,10 +247,10 @@ defmodule Alternera.Plugins.RequestTest do
     end
 
     test "it refuses framing headers and a missing user, and takes a missing target" do
-      assert {:error, ["Request: header Host is the proxy's to set"]} =
+      assert {:error, ["headers 1: Host is the proxy's to set"]} =
                Request.init(settings(%{"headers" => [%{"name" => "Host", "value" => "x"}]}))
 
-      assert {:error, ["Request: proxy_user_id is required" <> _]} =
+      assert {:error, ["proxy_user_id is required"]} =
                Request.init(Map.delete(settings(), "proxy_user_id"))
 
       # A step without a target is allowed now (spec 056): its targets may
@@ -215,13 +262,26 @@ defmodule Alternera.Plugins.RequestTest do
       assert {:ok, %{success_statuses: [200..204, 304..304, 400..499]}} =
                Request.init(settings(%{"success_statuses" => ["200-204", "304", "4xx"]}))
 
-      assert {:error, ["Request: success status \"2xxx\"" <> _]} =
+      assert {:error, ["success status \"2xxx\"" <> _]} =
                Request.init(settings(%{"success_statuses" => ["2xxx"]}))
 
-      assert {:error, ["Request: retry max_attempts is 1 to 5"]} =
+      # A status may be a number, as stored steps hold them.
+      assert {:ok, %{success_statuses: [201..201, 200..299]}} =
+               Request.init(settings(%{"success_statuses" => [201, "2xx"]}))
+
+      assert {:error, ["success_statuses is a non-empty list"]} =
+               Request.init(settings(%{"success_statuses" => "2xx"}))
+
+      # A stored empty list is no success at all, not the default.
+      for empty <- [[], nil] do
+        assert {:error, ["success_statuses is a non-empty list"]} =
+                 Request.init(settings(%{"success_statuses" => empty}))
+      end
+
+      assert {:error, ["retry.max_attempts must be a whole number from 1 to 5"]} =
                Request.init(settings(%{"retry" => %{"max_attempts" => 9}}))
 
-      assert {:error, ["Request: retry on lists outcomes of" <> _]} =
+      assert {:error, ["retry on lists outcomes of" <> _]} =
                Request.init(settings(%{"retry" => %{"on" => ["sometimes"]}}))
 
       assert {:ok, %{retry: %{attempt_timeout_ms: nil}}} = Request.init(settings())
@@ -229,8 +289,12 @@ defmodule Alternera.Plugins.RequestTest do
       assert {:ok, %{retry: %{attempt_timeout_ms: 2_000}}} =
                Request.init(settings(%{"retry" => %{"attempt_timeout_ms" => 2_000}}))
 
-      for bad <- [0, 600_001, "2000", 1.5] do
-        assert {:error, ["Request: retry attempt_timeout_ms is 1 to 600000"]} =
+      # A string of digits is its number.
+      assert {:ok, %{retry: %{attempt_timeout_ms: 2_000}}} =
+               Request.init(settings(%{"retry" => %{"attempt_timeout_ms" => "2000"}}))
+
+      for bad <- [0, 600_001, "2s", 1.5] do
+        assert {:error, ["retry.attempt_timeout_ms must be a whole number from 1 to 600000"]} =
                  Request.init(settings(%{"retry" => %{"attempt_timeout_ms" => bad}}))
       end
     end

@@ -10,13 +10,13 @@ defmodule Alternera.Plugins.ApiDocs do
 
   The definitions are read when the pipeline is prepared, not while it
   runs: `api_definitions` is marked `api_definition: :documents`
-  (`Alternera.Plugin.schema_field`), so the host hands `init/1`
+  (`Alternera.Plugin.schema_field`), so the host hands `settings_opts/1`
   `%{"definitions" => [document]}`, each document standing on its own
   (its registry schemas under `components.schemas`, its examples written
   in, its base path as `servers`) with the definition's `hosts`. None
   listed is every definition of the tenant; no version reads each one's
-  newest release, `draft` the drafts. `init/1` writes each document as
-  JSON once.
+  newest release, `draft` the drafts. `settings_opts/1` writes each document
+  as JSON once.
 
   Which definitions a request sees: the one whose hosts hold the
   request's host and whose base path the request's path is under (the
@@ -39,14 +39,15 @@ defmodule Alternera.Plugins.ApiDocs do
     guide: "../../../docs/guide.md",
     name: "Serve API docs",
     description:
-      "Answers the request with a page that shows API definitions from the APIs tab as browsable docs, with their examples: one definition by the request's path, or all of them with a picker. Put it in a pipeline at a path such as /docs. Before only."
+      "Answers the request with a page that shows API definitions from the APIs tab as browsable docs, with their examples: one definition by the request's path, or all of them with a picker. Put it in a pipeline at a path such as /docs. Before only.",
+    settings: :cast
 
   require Logger
 
   alias Alternera.Plugin.Inputs
+  alias Alternera.Plugin.SettingError
   alias Alternera.Plugins.ApiDocs.Page
 
-  @keys ~w(api_definitions api_definitions_version try_it_out title)
   @default_title "API docs"
   @max_title 200
 
@@ -55,47 +56,23 @@ defmodule Alternera.Plugins.ApiDocs do
   @asset %{in: :query, name: Page.asset_param()}
   @api %{in: :query, name: "api"}
 
+  # The schema checks the keys, `try_it_out` and `title`; left here: the
+  # definitions, the names or the documents the host read in their place.
   @impl true
-  def init(settings) when is_map(settings) do
-    settings = Map.new(settings, fn {key, value} -> {to_string(key), value} end)
+  def settings_opts(%{values: values}) do
+    case definitions(values["api_definitions"]) do
+      {:ok, definitions} ->
+        {:ok,
+         %{
+           definitions: definitions,
+           try_it_out: values["try_it_out"],
+           title: if(values["title"] in [nil, ""], do: @default_title, else: values["title"])
+         }}
 
-    with :ok <- known_keys(settings),
-         {:ok, try_it_out} <- try_it_out(Map.get(settings, "try_it_out")),
-         {:ok, title} <- title(Map.get(settings, "title")),
-         {:ok, definitions} <- definitions(Map.get(settings, "api_definitions")) do
-      {:ok, %{definitions: definitions, try_it_out: try_it_out, title: title}}
-    else
-      {:error, message} -> {:error, [message]}
+      {:error, message} ->
+        {:error, [SettingError.new(["api_definitions"], message)]}
     end
   end
-
-  def init(_settings), do: {:error, ["Serve API docs settings must be an object"]}
-
-  defp known_keys(settings) do
-    case Map.keys(settings) -- @keys do
-      [] ->
-        :ok
-
-      unknown ->
-        {:error, "unknown Serve API docs setting(s): #{Enum.join(Enum.sort(unknown), ", ")}"}
-    end
-  end
-
-  defp try_it_out(nil), do: {:ok, true}
-  defp try_it_out(value) when is_boolean(value), do: {:ok, value}
-  defp try_it_out(other), do: {:error, "try_it_out #{inspect(other)} is not true or false"}
-
-  defp title(nil), do: {:ok, @default_title}
-
-  defp title(title) when is_binary(title) do
-    case String.trim(title) do
-      "" -> {:ok, @default_title}
-      title when byte_size(title) > @max_title -> {:error, "title is over #{@max_title} bytes"}
-      title -> {:ok, title}
-    end
-  end
-
-  defp title(other), do: {:error, "title #{inspect(other)} is not text"}
 
   # As the host hands them, read; as stored (no tenant at hand), the names.
   defp definitions(%{"definitions" => documents}) when is_list(documents) do
@@ -310,6 +287,7 @@ defmodule Alternera.Plugins.ApiDocs do
         type: :boolean,
         required: false,
         configurable: false,
+        default: true,
         description:
           "Whether the page lets a reader send requests to the API from the docs (true, the default). They go to the definition's servers, its base path on the same host when it gives none, and pass through the proxy like any other request."
       },
@@ -318,6 +296,8 @@ defmodule Alternera.Plugins.ApiDocs do
         type: :string,
         required: false,
         configurable: false,
+        trim: true,
+        max_length: @max_title,
         description: "The page's title, \"API docs\" when none is given."
       }
     ]

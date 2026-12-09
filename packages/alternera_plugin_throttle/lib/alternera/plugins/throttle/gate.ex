@@ -33,8 +33,18 @@ defmodule Alternera.Plugins.Throttle.Gate do
 
   require Logger
 
+  alias Alternera.Plugin.Settings
   alias Alternera.Plugins.Throttle
   alias Alternera.Plugins.Throttle.Server
+
+  # The settings' atoms, for `settings/1`: the keys of
+  # `Throttle.settings_schema/0`.
+  @atoms %{
+    "calls" => :calls,
+    "per_ms" => :per_ms,
+    "max_concurrent" => :max_concurrent,
+    "max_wait_ms" => :max_wait_ms
+  }
 
   @registry Alternera.Plugins.Throttle.Registry
   @supervisor Alternera.Plugins.Throttle.Supervisor
@@ -53,68 +63,43 @@ defmodule Alternera.Plugins.Throttle.Gate do
           | {:error, String.t()}
           | :not_sent
 
-  @keys ~w(name calls per_ms max_concurrent max_wait_ms)
-  @atoms Map.new(@keys, &{&1, String.to_atom(&1)})
-
-  @limits %{
-    "calls" => 1..10_000,
-    "per_ms" => 1..3_600_000,
-    "max_concurrent" => 1..10_000,
-    "max_wait_ms" => 0..300_000
-  }
-
-  @defaults %{"max_wait_ms" => 10_000}
-
   @doc "The settings a Throttle container takes, beside `id`, `type`, `description`, `enabled` and `steps`."
   @spec setting_keys() :: [String.t()]
-  def setting_keys, do: @keys
+  def setting_keys, do: Enum.map(Throttle.settings_schema(), & &1.key)
 
   @doc "A setting's default, nil when it has none or is not a throttle's."
   @spec default(String.t()) :: term()
-  def default(key), do: Map.get(@defaults, key)
+  def default(key), do: key |> field() |> then(&(&1 && Map.get(&1, :default)))
 
   @doc "A numeric setting's allowed range, nil for one that is not a throttle's number."
   @spec limit(String.t()) :: Range.t() | nil
-  def limit(key), do: Map.get(@limits, key)
-
-  @doc """
-  What is wrong with a stored container's settings (string keys), as
-  messages; `[]` when nothing is.
-  """
-  @spec setting_errors(map()) :: [String.t()]
-  def setting_errors(node) do
-    numbers =
-      for key <- @keys,
-          Map.has_key?(@limits, key),
-          value = Map.get(node, key),
-          not is_nil(value),
-          not (is_integer(value) and value in @limits[key]) do
-        range = @limits[key]
-        "#{key} is a whole number from #{range.first} to #{range.last}"
-      end
-
-    numbers ++ name_errors(node) ++ rule_errors(node)
-  end
-
-  defp name_errors(node) do
-    case Map.get(node, "name") do
-      nil -> []
-      name when is_binary(name) and byte_size(name) in 1..100 -> []
-      _other -> ["name is text of 1 to 100 characters"]
+  def limit(key) do
+    case field(key) do
+      %{range: {first, last}} -> first..last
+      _none -> nil
     end
   end
 
-  defp rule_errors(node) do
-    calls? = not is_nil(Map.get(node, "calls"))
-    per? = not is_nil(Map.get(node, "per_ms"))
+  defp field(key), do: Enum.find(Throttle.settings_schema(), &(&1.key == key))
 
-    [
-      if(calls? != per?, do: "calls and per_ms go together"),
-      if(not calls? and not per? and is_nil(Map.get(node, "max_concurrent")),
-        do: "a throttle needs calls with per_ms, max_concurrent or both"
-      )
-    ]
-    |> Enum.reject(&is_nil/1)
+  @doc """
+  What is wrong with a stored container's settings (string keys), as
+  messages; `[]` when nothing is. The step's schema and rules
+  (`Throttle.settings_schema/0`, `settings_rules/0`) check them, so a
+  container and a step say the same. Keys that are not a throttle's are
+  the container's own, checked where they are read.
+  """
+  @spec setting_errors(map()) :: [String.t()]
+  def setting_errors(node) do
+    schema = Throttle.settings_schema()
+
+    case Settings.cast_schema(schema, Map.take(node, setting_keys()),
+           rules: Throttle.settings_rules(),
+           configurable: []
+         ) do
+      {:ok, _cast} -> []
+      {:error, errors} -> Enum.map(errors, &Settings.message(schema, &1))
+    end
   end
 
   @doc """
@@ -126,7 +111,7 @@ defmodule Alternera.Plugins.Throttle.Gate do
   def settings(node) do
     get = fn key -> Map.get(node, key, Map.get(node, Map.fetch!(@atoms, key))) end
 
-    @keys
+    setting_keys()
     |> List.delete("name")
     |> Map.new(fn key -> {Map.fetch!(@atoms, key), with_default(key, get.(key))} end)
   end

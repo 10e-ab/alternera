@@ -146,10 +146,11 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.ConfigurationEditor.PluginSettingsG
     raw |> String.split(~r/\R/) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
   end
 
-  def stored_value(%{type: type}, raw) when type in [:list, :map] do
+  def stored_value(%{type: type}, raw) when type in [:list, :map, :json] do
     case Jason.decode(raw) do
       {:ok, value} when type == :list and is_list(value) -> value
       {:ok, value} when type == :map and is_map(value) -> value
+      {:ok, value} when type == :json -> value
       _other -> raw
     end
   end
@@ -665,7 +666,7 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.ConfigurationEditor.PluginSettingsG
           rows="4"
           disabled={@read_only}
           phx-debounce="300"
-          placeholder={if @field.type == :map, do: "{ }", else: "[ ]"}
+          placeholder={if @field.type == :list, do: "[ ]", else: "{ }"}
           spellcheck="false"
           aria-describedby={"#{@id}-help"}
           class={[@class, "font-mono"]}
@@ -693,7 +694,7 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.ConfigurationEditor.PluginSettingsG
   defp input_kind(%{type: :boolean}), do: :boolean
   defp input_kind(%{type: :integer}), do: :integer
   defp input_kind(%{type: :list, item: :string}), do: :lines
-  defp input_kind(%{type: type}) when type in [:list, :map], do: :json
+  defp input_kind(%{type: type}) when type in [:list, :map, :json], do: :json
   defp input_kind(_field), do: :string
 
   defp range_bound(%{range: range}, index) when is_tuple(range), do: elem(range, index)

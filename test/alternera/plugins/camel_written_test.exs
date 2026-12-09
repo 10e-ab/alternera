@@ -125,6 +125,7 @@ defmodule Alternera.Plugins.CamelWrittenTest do
   defp settings(definition, overrides \\ %{}) do
     Map.merge(
       %{
+        "direction" => "request",
         "host" => "camel-written",
         "route" => "main",
         "definition" => definition,
@@ -882,10 +883,10 @@ defmodule Alternera.Plugins.CamelWrittenTest do
 
   test "settings: the entry is a route name, the document text and not empty" do
     assert {:error, [message]} = Camel.init(settings("  "))
-    assert message =~ "definition is empty"
+    assert message =~ "definition must match"
 
     assert {:error, [message]} = Camel.init(settings(@lookup, %{"route" => "a/b"}))
-    assert message =~ "is not a route name"
+    assert message =~ "must name a route of the routes written here"
 
     assert {:error, [message]} = Camel.init(settings(42))
     assert message =~ "definition must be text"

@@ -155,6 +155,7 @@ defmodule Alternera.Plugins.Request do
     exchange: true,
     writes_url: true,
     name: "Request",
+    settings: :cast,
     description:
       "Calls an HTTP or HTTPS service as a proxy user and writes its response body, status and headers into the exchange, each where its To row says. It reaches outside the proxy: in the editor's preview it sends nothing until you play it, and a played call's output is kept for later previews."
 
@@ -170,6 +171,8 @@ defmodule Alternera.Plugins.Request do
   alias Alternera.Plugin.Provisional.Credentials
   alias Alternera.Plugin.Provisional.Outbound
   alias Alternera.Plugin.Provisional.SavedOutput
+  alias Alternera.Plugin.SettingError
+  alias Alternera.Plugin.Settings
   alias Alternera.Plugin.StepOutputs
   alias Alternera.Plugin.Targets
   alias Alternera.Plugins.Request.ContentCoding
@@ -197,59 +200,76 @@ defmodule Alternera.Plugins.Request do
   @encoded_reference ~r/%7[Bb]%7[Bb]secret\.([A-Z0-9_]+)%7[Dd]%7[Dd]/
 
   @impl true
-  def init(settings) when is_map(settings) do
-    {direction, access} = direction(settings)
+  def settings_opts(%Settings{values: values} = cast) do
+    {direction, access} = sides(cast.direction)
+    retry = retry(values["retry"])
 
-    with {:ok, method} <- method(settings),
-         {:ok, origin, rest} <- url(settings),
-         {:ok, headers} <- headers(settings),
-         {:ok, source} <- location(settings, "source", access, :read),
-         {:ok, targets} <- targets(settings, direction, access),
-         {:ok, user} <- proxy_user(settings),
-         {:ok, statuses} <- success_statuses(settings),
-         {:ok, follow?} <- follow_redirects(settings),
-         {:ok, retry} <- retry(settings),
-         {:ok, trace_context} <- trace_context(settings),
-         {:ok, authorize?} <- authorize(settings) do
-      {:ok,
-       %{
-         direction: direction,
-         answer?: access == :answer,
-         method: method,
-         origin: origin,
-         path: rest,
-         headers: headers,
-         source: source,
-         target: body_target(targets),
-         targets: targets,
-         proxy_user_id: user,
-         success_statuses: statuses,
-         follow_redirects: follow?,
-         retry: retry,
-         trace_context: trace_context,
-         authorize: authorize?
-       }}
-    else
-      {:error, message} -> {:error, ["Request: " <> message]}
+    checks = %{
+      url: {["url"], url(values["url"])},
+      headers: {["headers"], headers(Settings.rows(cast, ["headers"]))},
+      source: {["source"], source(cast, access)},
+      targets: {["targets"], checked_rows(cast.targets || [], direction)},
+      proxy_user_id: {["proxy_user_id"], proxy_user(values["proxy_user_id"])},
+      success_statuses: {["success_statuses"], success_statuses(values, cast.raw)},
+      retry: {["retry", "on"], retry}
+    }
+
+    case for({_name, {key, {:error, error}}} <- checks, do: setting_error(key, error)) do
+      [] ->
+        ok = Map.new(checks, fn {name, {_key, result}} -> {name, ok_value(result)} end)
+        {origin, path} = ok.url
+
+        {:ok,
+         %{
+           direction: direction,
+           answer?: access == :answer,
+           method: values["method"],
+           origin: origin,
+           path: path,
+           headers: ok.headers,
+           source: ok.source,
+           target: body_target(ok.targets),
+           targets: ok.targets,
+           proxy_user_id: ok.proxy_user_id,
+           success_statuses: ok.success_statuses,
+           follow_redirects: values["follow_redirects"],
+           retry: ok.retry,
+           trace_context: values["trace_context"],
+           authorize: values["authorize"]
+         }}
+
+      errors ->
+        {:error, errors}
     end
   end
 
-  def init(_settings), do: {:error, ["Request: settings are an object"]}
+  defp ok_value({:ok, value}), do: value
 
-  # `answer` (an Implementation of own steps) runs as a request
-  # step whose rows may write the response its flow makes.
-  defp direction(settings) do
-    case Map.get(settings, "direction") do
-      "response" -> {:response, :response}
-      "answer" -> {:request, :answer}
-      _ -> {:request, :request}
-    end
-  end
+  defp setting_error(_key, %SettingError{} = error), do: error
+  defp setting_error(key, message), do: SettingError.new(key, message)
 
-  defp method(settings) do
-    case Map.get(settings, "method", "GET") do
-      method when method in @methods -> {:ok, method}
-      other -> {:error, "method #{inspect(other)} is not one of #{Enum.join(@methods, ", ")}"}
+  # `answer` (an Implementation of own steps) runs as a request step whose
+  # rows may write the response its flow makes; a step with no direction
+  # is a request step.
+  defp sides(nil), do: {:request, :request}
+  defp sides(:answer), do: {:request, :answer}
+  defp sides(direction), do: {direction, direction}
+
+  # The cast checks a location against the step's direction only when it
+  # has one: without, it is read as a request step's.
+  defp source(%Settings{locations: locations, direction: direction}, access) do
+    case {Map.get(locations, ["source"]), direction} do
+      {nil, _direction} ->
+        {:ok, nil}
+
+      {location, nil} ->
+        case Location.allowed(location, access, :read) do
+          :ok -> {:ok, location}
+          {:error, message} -> {:error, "source: #{message}"}
+        end
+
+      {location, _direction} ->
+        {:ok, location}
     end
   end
 
@@ -259,15 +279,10 @@ defmodule Alternera.Plugins.Request do
   # by the request never can. The rest is kept as a template. Required, but a Configuration
   # step may fill it: the runner fails the step `not_configured` when it is
   # still empty.
-  defp url(settings) do
-    case Map.get(settings, "url") do
-      empty when empty in [nil, ""] -> {:ok, nil, nil}
-      _url -> parse_url(settings)
-    end
-  end
+  defp url(empty) when empty in [nil, ""], do: {:ok, {nil, nil}}
 
-  defp parse_url(settings) do
-    with url when is_binary(url) <- Map.get(settings, "url"),
+  defp url(url) do
+    with url when is_binary(url) <- url,
          [_, scheme, authority, rest] <-
            Regex.run(~r{\A(https?)://([^/?#]+)(.*)\z}s, url) || :not_http,
          bare = Regex.replace(@plain_variable, authority, "1"),
@@ -275,14 +290,8 @@ defmodule Alternera.Plugins.Request do
          false <- String.contains?(bare, "@") && :userinfo,
          {:ok, %URI{host: host}} when is_binary(host) and host != "" <-
            URI.new("#{scheme}://#{bare}/") do
-      {:ok, "#{scheme}://#{authority}", if(rest == "", do: "/", else: rest)}
+      {:ok, {"#{scheme}://#{authority}", if(rest == "", do: "/", else: rest)}}
     else
-      nil ->
-        {:error, "url is required"}
-
-      :not_http ->
-        {:error, "url must be an http:// or https:// URL with a host"}
-
       true ->
         {:error,
          "the url's scheme, host and port take no ${…} and no secret: " <>
@@ -303,46 +312,39 @@ defmodule Alternera.Plugins.Request do
   """
   @spec origin(term()) :: String.t() | nil
   def origin(url) do
-    case url(%{"url" => url}) do
-      {:ok, origin, _rest} -> origin
+    case url(url) do
+      {:ok, {origin, _rest}} -> origin
       {:error, _message} -> nil
     end
   end
 
-  defp headers(settings) do
-    settings
-    |> Map.get("headers", [])
-    |> case do
-      list when is_list(list) -> Enum.reduce_while(list, {:ok, []}, &header/2)
-      _ -> {:error, "headers is a list of {name, value} objects"}
-    end
+  # The cast has checked each is a {name, value} object of text; the name
+  # must be a token, and not one the call is framed with. Each keeps its
+  # stored index (`Settings.rows/2`), where its value's template is.
+  defp headers(entries) do
+    entries
+    |> Enum.reduce_while({:ok, []}, fn {entry, index}, {:ok, acc} ->
+      name = String.trim(entry["name"])
+
+      cond do
+        not Regex.match?(~r/\A[!#$%&'*+\-.^_`|~0-9A-Za-z]+\z/, name) ->
+          {:halt,
+           {:error,
+            SettingError.new(["headers", index, "name"], "name #{inspect(name)} is not a token")}}
+
+        String.downcase(name) in Outbound.framing_headers() ->
+          {:halt,
+           {:error, SettingError.new(["headers", index, "name"], "#{name} is the proxy's to set")}}
+
+        true ->
+          {:cont, {:ok, [{name, entry["value"] || "", index} | acc]}}
+      end
+    end)
     |> case do
       {:ok, headers} -> {:ok, Enum.reverse(headers)}
       error -> error
     end
   end
-
-  defp header(%{"name" => name} = entry, {:ok, acc}) when is_binary(name) do
-    value = Map.get(entry, "value", "")
-    name = String.trim(name)
-
-    cond do
-      not Regex.match?(~r/\A[!#$%&'*+\-.^_`|~0-9A-Za-z]+\z/, name) ->
-        {:halt, {:error, "header name #{inspect(name)} is not a token"}}
-
-      # Headers the call is framed with; a step may not set them.
-      String.downcase(name) in Outbound.framing_headers() ->
-        {:halt, {:error, "header #{name} is the proxy's to set"}}
-
-      not is_binary(value) ->
-        {:halt, {:error, "header #{name} has a value that is not text"}}
-
-      true ->
-        {:cont, {:ok, [{name, value} | acc]}}
-    end
-  end
-
-  defp header(_entry, _acc), do: {:halt, {:error, "a header is a {name, value} object"}}
 
   @impl true
   def outputs do
@@ -377,49 +379,25 @@ defmodule Alternera.Plugins.Request do
     ]
   end
 
-  # The To list (`Plugin.Targets`), or the single target every step had
-  # before it, which keeps its own messages. The response body to one place
-  # at most, since a spooled body is consumed by the write. No row at all:
+  # The To rows the cast parsed (`Plugin.Targets`, a single `"target"`
+  # read as the body's row). The response body to one place at most,
+  # since a spooled body is consumed by the write. No row at all:
   # the call's response is only kept (the step's outputs), in every
   # section. To make the response, rows name it: body to the response body,
   # and the status and Content-Type where wanted.
-  defp targets(settings, direction, access) do
+  defp checked_rows(rows, direction) do
     cond do
-      Map.has_key?(settings, "targets") ->
-        parse_rows(settings, direction, access)
+      Enum.count(rows, &(&1.output == "body")) > 1 ->
+        {:error, "targets: the response body goes to one place"}
 
-      Map.has_key?(settings, "target") ->
-        with {:ok, target} <- location(settings, "target", access, :write) do
-          {:ok, [%{output: "body", key: nil, kind: :body, to: target}]}
-        end
+      body_phase?(rows, direction) and
+          Enum.any?(rows, &match?(%{to: %{in: :response_status}}, &1)) ->
+        {:error,
+         "targets: a step that writes the response body runs in the body phase, " <>
+           "where the response status is no longer written; write the status to a variable"}
 
       true ->
-        {:ok, []}
-    end
-  end
-
-  defp parse_rows(settings, direction, access) do
-    case Targets.parse(settings, outputs(), access) do
-      {:ok, []} ->
-        {:ok, []}
-
-      {:ok, rows} ->
-        cond do
-          Enum.count(rows, &(&1.output == "body")) > 1 ->
-            {:error, "targets: the response body goes to one place"}
-
-          body_phase?(rows, direction) and
-              Enum.any?(rows, &match?(%{to: %{in: :response_status}}, &1)) ->
-            {:error,
-             "targets: a step that writes the response body runs in the body phase, " <>
-               "where the response status is no longer written; write the status to a variable"}
-
-          true ->
-            {:ok, rows}
-        end
-
-      {:error, message} ->
-        {:error, message}
+        {:ok, rows}
     end
   end
 
@@ -539,61 +517,36 @@ defmodule Alternera.Plugins.Request do
     end
   end
 
-  defp location(settings, key, direction, access) do
-    case Map.get(settings, key) do
-      nil when key == "source" ->
-        {:ok, nil}
-
-      nil ->
-        {:error, "target is required: where the response body is written"}
-
-      %{} = loc ->
-        with {:ok, location} <- Location.parse(loc),
-             :ok <- Location.allowed(location, direction, access) do
-          {:ok, location}
-        else
-          {:error, message} -> {:error, "#{key}: #{message}"}
-        end
-
-      _ ->
-        {:error, "#{key} is a location object"}
-    end
-  end
-
   # A proxy user's id: a UUID in its hyphenated form, either case.
   @uuid ~r/\A[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\z/
 
-  defp proxy_user(settings) do
-    case Map.get(settings, "proxy_user_id") do
-      id when is_binary(id) ->
-        id = String.trim(id)
+  defp proxy_user(id) do
+    id = String.trim(id)
 
-        if Regex.match?(@uuid, id),
-          do: {:ok, String.downcase(id)},
-          else: {:error, "proxy_user_id is not a proxy user's id"}
-
-      _ ->
-        {:error, "proxy_user_id is required: the proxy user the call is made as"}
-    end
+    if Regex.match?(@uuid, id),
+      do: {:ok, String.downcase(id)},
+      else: {:error, "proxy_user_id is not a proxy user's id"}
   end
 
-  defp success_statuses(settings) do
-    case Map.get(settings, "success_statuses", ["2xx"]) do
-      [_ | _] = entries ->
-        Enum.reduce_while(entries, {:ok, []}, fn entry, {:ok, acc} ->
-          case status_range(entry) do
-            {:ok, range} ->
-              {:cont, {:ok, acc ++ [range]}}
+  # The cast reads an empty list as unset and fills the default, but a
+  # stored empty list says no status is a success, which no call can meet:
+  # whether one was stored is the stored settings' (`raw`). The editor
+  # leaves the key out when the field is cleared.
+  defp success_statuses(_values, %{"success_statuses" => empty}) when empty in [[], nil],
+    do: {:error, "success_statuses is a non-empty list"}
 
-            :error ->
-              {:halt, {:error, "success status #{inspect(entry)} is not 2xx, 201 or 200-204"}}
-          end
-        end)
+  defp success_statuses(values, _raw), do: success_statuses(values["success_statuses"])
 
-      _ ->
-        {:error, "success_statuses is a non-empty list"}
-    end
+  defp success_statuses([_ | _] = entries) do
+    Enum.reduce_while(entries, {:ok, []}, fn entry, {:ok, acc} ->
+      case status_range(entry) do
+        {:ok, range} -> {:cont, {:ok, acc ++ [range]}}
+        :error -> {:halt, {:error, "success status #{inspect(entry)} is not 2xx, 201 or 200-204"}}
+      end
+    end)
   end
+
+  defp success_statuses(_other), do: {:error, "success_statuses is a non-empty list"}
 
   defp status_range(entry) when is_integer(entry) and entry in 100..599, do: {:ok, entry..entry}
 
@@ -622,88 +575,31 @@ defmodule Alternera.Plugins.Request do
 
   @trace_contexts ~w(tenant send off)
 
-  defp trace_context(settings) do
-    case Map.get(settings, "trace_context", "tenant") do
-      value when value in @trace_contexts -> {:ok, value}
-      _ -> {:error, "trace_context is one of #{Enum.join(@trace_contexts, ", ")}"}
-    end
-  end
-
   # Whether the call carries the trace on the wire: the step's choice, or
   # for "tenant" the exchange's (`OutboundCall.send_traceparent?/2`).
   defp trace_choice(%{trace_context: "send"}), do: true
   defp trace_choice(%{trace_context: "off"}), do: false
   defp trace_choice(_opts), do: :tenant
 
-  defp authorize(settings) do
-    case Map.get(settings, "authorize", false) do
-      flag when is_boolean(flag) -> {:ok, flag}
-      _ -> {:error, "authorize is true or false"}
+  # No retry is one attempt; a retry the cast filled with its fields'
+  # defaults, its outcomes checked here (the schema types a list's items
+  # only as text).
+  defp retry(nil),
+    do: {:ok, %{max_attempts: 1, delay_ms: 0, backoff: "none", on: [], attempt_timeout_ms: nil}}
+
+  defp retry(retry) do
+    if Enum.all?(retry["on"], &(&1 in @retry_on)) do
+      {:ok,
+       %{
+         max_attempts: retry["max_attempts"],
+         delay_ms: retry["delay_ms"],
+         backoff: retry["backoff"],
+         on: retry["on"],
+         attempt_timeout_ms: retry["attempt_timeout_ms"]
+       }}
+    else
+      {:error, "retry on lists outcomes of #{Enum.join(@retry_on, ", ")}"}
     end
-  end
-
-  defp follow_redirects(settings) do
-    case Map.get(settings, "follow_redirects", false) do
-      flag when is_boolean(flag) -> {:ok, flag}
-      _ -> {:error, "follow_redirects is true or false"}
-    end
-  end
-
-  defp retry(settings) do
-    case Map.get(settings, "retry") do
-      nil ->
-        {:ok, %{max_attempts: 1, delay_ms: 0, backoff: "none", on: [], attempt_timeout_ms: nil}}
-
-      %{} = retry ->
-        max = Map.get(retry, "max_attempts", 1)
-        delay = Map.get(retry, "delay_ms", 0)
-        backoff = Map.get(retry, "backoff", "none")
-        on = Map.get(retry, "on", ["5xx", "connection", "timeout"])
-        attempt_timeout = Map.get(retry, "attempt_timeout_ms")
-
-        with :ok <- check_max_attempts(max),
-             :ok <- check_delay(delay),
-             :ok <- check_backoff(backoff),
-             :ok <- check_retry_on(on),
-             :ok <- check_attempt_timeout(attempt_timeout) do
-          {:ok,
-           %{
-             max_attempts: max,
-             delay_ms: delay,
-             backoff: backoff,
-             on: on,
-             attempt_timeout_ms: attempt_timeout
-           }}
-        end
-
-      _ ->
-        {:error, "retry is an object"}
-    end
-  end
-
-  defp check_max_attempts(max) when is_integer(max) and max in 1..@max_attempts, do: :ok
-  defp check_max_attempts(_max), do: {:error, "retry max_attempts is 1 to #{@max_attempts}"}
-
-  defp check_delay(delay) when is_integer(delay) and delay in 0..@max_delay_ms, do: :ok
-  defp check_delay(_delay), do: {:error, "retry delay_ms is 0 to #{@max_delay_ms}"}
-
-  defp check_attempt_timeout(nil), do: :ok
-
-  defp check_attempt_timeout(ms) when is_integer(ms) and ms in 1..@max_attempt_timeout_ms,
-    do: :ok
-
-  defp check_attempt_timeout(_ms),
-    do: {:error, "retry attempt_timeout_ms is 1 to #{@max_attempt_timeout_ms}"}
-
-  defp check_backoff(backoff) when backoff in @backoffs, do: :ok
-
-  defp check_backoff(_backoff),
-    do: {:error, "retry backoff is one of #{Enum.join(@backoffs, ", ")}"}
-
-  defp check_retry_on(on) do
-    if is_list(on) and Enum.all?(on, &(&1 in @retry_on)),
-      do: :ok,
-      else: {:error, "retry on lists outcomes of #{Enum.join(@retry_on, ", ")}"}
   end
 
   ## The runner's view of the step
@@ -999,7 +895,7 @@ defmodule Alternera.Plugins.Request do
          redact_credentials?: false,
          references: %{
            url: opts.origin <> opts.path,
-           header_values: Enum.map(opts.headers, fn {_name, value} -> value end),
+           header_values: Enum.map(opts.headers, fn {_name, value, _index} -> value end),
            source: opts.source
          }
        }}
@@ -1361,9 +1257,7 @@ defmodule Alternera.Plugins.Request do
   # declares; a value without a reference is sent as it is.
   defp outgoing_headers(inputs, headers, content_type) do
     resolved =
-      headers
-      |> Enum.with_index()
-      |> Enum.map(fn {{name, value}, index} ->
+      Enum.map(headers, fn {name, value, index} ->
         if references?(value),
           do: {name, Inputs.resolve(inputs, ["headers", index, "value"])},
           else: {name, value}
@@ -1948,11 +1842,21 @@ defmodule Alternera.Plugins.Request do
   def settings_schema do
     [
       %{
+        key: "direction",
+        type: :direction,
+        # A step stored without one is a request step.
+        required: false,
+        allows: [:request, :response, :answer],
+        description:
+          "The section the step runs in: request (the default), response, or answer (an Implementation's, a request step whose rows may write the response its flow makes)."
+      },
+      %{
         key: "method",
         type: :enum,
         required: false,
         values: @methods,
-        description: "The call's method. Defaults to GET."
+        default: "GET",
+        description: "The call's method."
       },
       %{
         key: "url",
@@ -1974,7 +1878,12 @@ defmodule Alternera.Plugins.Request do
           "Headers sent with the call; values may hold templates and tenant variables, a credential as a secret one (`Bearer {{secret.API_KEY}}`), which the call's recording shows as the reference. The framing headers (Host, Content-Length, Connection, …) are the proxy's. A credential's value does not belong here: name a secret variable, or let a forward-side pipeline matched on the service's host and the proxy user add it.",
         item: %{
           fields: [
-            %{key: "name", type: :string, required: true, description: "The header name."},
+            %{
+              key: "name",
+              type: :string,
+              required: true,
+              description: "The header name."
+            },
             %{
               key: "value",
               type: :string,
@@ -1984,12 +1893,12 @@ defmodule Alternera.Plugins.Request do
           ]
         }
       },
-      "source"
-      |> Location.schema_field(
+      Location.schema_field(
+        "source",
         "The body sent with the call. A value that is not text is sent as JSON. Without one the call has no body.",
-        false
-      )
-      |> Map.put(:role, :location),
+        required: false,
+        role: :location
+      ),
       Location.schema_field(
         "target",
         "Where the response body is written: a whole body as it came, a JSON path or a variable as JSON when the body is JSON. Required unless `targets` is given.",
@@ -2010,42 +1919,90 @@ defmodule Alternera.Plugins.Request do
       },
       %{
         key: "success_statuses",
-        type: :list,
+        # A list of ranges (`2xx`, `200-204`) and statuses, as text or as
+        # numbers (`201`), which no list item says: read by
+        # `success_statuses/1`.
+        type: :json,
         required: false,
+        default: ["2xx"],
         description:
-          "The statuses that count as success: `2xx`, `201` or `200-204`. Defaults to `[\"2xx\"]`; any other status fails the step with `http_status`.",
-        item: :string
+          "The statuses that count as success: `2xx`, `201` or `200-204`; any other status fails the step with `http_status`."
       },
       %{
         key: "follow_redirects",
-        type: :enum,
+        type: :boolean,
         required: false,
-        values: ["true", "false"],
+        default: false,
         description:
-          "Whether a redirect is followed: at most #{@max_redirects}, to the same origin, each a call of its own. Off by default, and then a redirect is a status like any other."
+          "Whether a redirect is followed: at most #{@max_redirects}, to the same origin, each a call of its own; when off, a redirect is a status like any other."
       },
       %{
         key: "authorize",
-        type: :enum,
+        # It changes what the step raises (`auth_failed`): the step's own
+        # choice, as the contract asks of such a setting.
+        configurable: false,
+        type: :boolean,
         required: false,
-        values: ["true", "false"],
+        default: false,
         description:
-          "Whether the call carries the token of the tenant's auth profile for its URL, the profile a replay to that URL would use, in its Authorization header. A 401 gets one more call with a token fetched then. No profile for the URL, or no token, fails the step with auth_failed and sends nothing, as does a call made on the proxy's own token request for that profile, which cannot wait for the token it is fetching. The call is recorded with its credentials redacted. Off by default."
+          "Whether the call carries, in its Authorization header, the token of the tenant's auth profile for its URL; a 401 gets one more call with a fresh token. No profile, no token, or a call on the profile's own token request fails the step with auth_failed and sends nothing. The credentials are redacted in the recording."
       },
       %{
         key: "retry",
         type: :map,
         required: false,
+        fields: [
+          %{
+            key: "max_attempts",
+            type: :integer,
+            required: false,
+            range: {1, @max_attempts},
+            default: 1,
+            description: "Attempts, the first included."
+          },
+          %{
+            key: "delay_ms",
+            type: :integer,
+            required: false,
+            range: {0, @max_delay_ms},
+            default: 0,
+            description: "Wait before the second attempt, ms."
+          },
+          %{
+            key: "backoff",
+            type: :enum,
+            required: false,
+            values: @backoffs,
+            default: "none",
+            description: "How the wait grows."
+          },
+          %{
+            key: "on",
+            type: :list,
+            required: false,
+            item: :string,
+            default: ["5xx", "connection", "timeout"],
+            description: "The outcomes retried: #{Enum.join(@retry_on, ", ")}."
+          },
+          %{
+            key: "attempt_timeout_ms",
+            type: :integer,
+            required: false,
+            range: {1, @max_attempt_timeout_ms},
+            description: "One attempt's limit; a `timeout` outcome past it."
+          }
+        ],
         description:
-          "Re-sends the call: `max_attempts` (1 to #{@max_attempts}), `delay_ms` (0 to #{@max_delay_ms}) between attempts, `backoff` (#{Enum.join(@backoffs, ", ")}) and `on`, the outcomes retried (#{Enum.join(@retry_on, ", ")}). Every attempt and delay counts against the step's timeout."
+          "Re-sends the call when an attempt's outcome is in `on`. Every attempt and delay counts against the step's timeout."
       },
       %{
         key: "trace_context",
         type: :enum,
         required: false,
         values: @trace_contexts,
+        default: "tenant",
         description:
-          "Whether the call carries the exchange's trace as a W3C `traceparent` header, so the called service's logs can be matched to the proxy's recordings: `tenant` (the default) follows an earlier Configuration step's `pipeline_calls_send_traceparent`, else the tenant's \"Send a traceparent on pipeline calls\" setting, `send` always, `off` never. When sent, the proxy writes `traceparent` and `tracestate`; the step's own values for them are replaced."
+          "Whether the call carries the exchange's trace as W3C `traceparent` and `tracestate` (replacing the step's own), to match the called service's logs to the recordings: `tenant` follows an earlier Configuration step's `pipeline_calls_send_traceparent`, else the tenant setting; `send` always; `off` never."
       }
     ]
   end

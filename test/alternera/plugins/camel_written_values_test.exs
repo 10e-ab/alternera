@@ -119,6 +119,7 @@ defmodule Alternera.Plugins.CamelWrittenValuesTest do
 
   defp settings(definition) do
     %{
+      "direction" => "request",
       "host" => "camel-values",
       "route" => "main",
       "definition" => definition,

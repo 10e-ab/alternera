@@ -28,7 +28,8 @@ It takes the container's settings:
   is refused `circuit_open` at the step.
 - **Trial calls** (`trial_calls`, 1 to 100; 1 by default): when the time is up, that
   many exchanges go through. A trial that succeeds closes the circuit; one
-  that fails opens it again.
+  that fails opens it again. A request that arrives while the trials are
+  out is refused `circuit_open`, with a `Retry-After` of one second.
 - **Name** (`name`, at most 100 characters): steps and containers with the same name share one
   circuit across the tenant's pipelines. A step without a name has its own.
   Each [environment](variables-and-auth-profiles.md#environments) has its own circuit under

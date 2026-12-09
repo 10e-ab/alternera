@@ -102,7 +102,7 @@ defmodule Alternera.Plugins.ResponseCacheContractTest do
   end
 
   test "init/1 refuses an unknown setting and an unknown on_miss" do
-    assert {:error, ["unknown setting(s): nope"]} = ResponseCache.init(%{"nope" => 1})
+    assert {:error, ["nope is not a setting"]} = ResponseCache.init(%{"nope" => 1})
     assert {:error, [_message]} = ResponseCache.init(%{"on_miss" => "later"})
   end
 

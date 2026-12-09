@@ -37,74 +37,42 @@ defmodule Alternera.Plugins.RateLimit do
       "Refuses a request at once (429, Retry-After) when its key, the caller by default, is over a rate of requests per period.",
     refuses: %{"rate_limited" => 429},
     previews: :skip,
-    exchange: true
+    exchange: true,
+    settings: :cast
 
   alias Alternera.Plugin.CallAdapter
   alias Alternera.Plugin.Inputs
   alias Alternera.Plugin.Provisional.Rate
 
-  @keys ~w(requests per_seconds burst key)
   @default_key "${caller.key}"
   @max_key_bytes 256
   @max_requests 1_000_000
   @max_per_seconds 3_600
 
+  # `requests` and `per_seconds` are required, but a Configuration step may
+  # fill them: the runner fails the step `not_configured` when they are
+  # still empty.
   @impl true
-  def init(settings) when is_map(settings) do
-    settings = Map.new(settings, fn {key, value} -> {to_string(key), value} end)
+  def settings_opts(%{values: values}) do
+    requests = values["requests"]
+    # The cast leaves an empty key out; checked here too, so the default's
+    # template is never placed at the settings' `key`.
+    own_key? = values["key"] not in [nil, ""]
+    key = if own_key?, do: values["key"], else: @default_key
 
-    with :ok <- known_keys(settings),
-         # Required, but a Configuration step may fill them: the runner
-         # fails the step `not_configured` when they are still empty.
-         {:ok, requests} <- integer(settings, "requests", 1, @max_requests, false),
-         {:ok, per_seconds} <- integer(settings, "per_seconds", 1, @max_per_seconds, false),
-         {:ok, burst} <- integer(settings, "burst", 1, @max_requests, false),
-         {:ok, key} <- key(Map.get(settings, "key")) do
-      {:ok,
-       %{
-         rate: %{requests: requests, per_seconds: per_seconds, burst: burst || requests},
-         key: key,
-         # Where its template is in the signature: the settings', or the
-         # default's (`signature/2`).
-         key_at: if(key == Map.get(settings, "key"), do: ["key"], else: [])
-       }}
-    else
-      {:error, message} -> {:error, [message]}
-    end
+    {:ok,
+     %{
+       rate: %{
+         requests: requests,
+         per_seconds: values["per_seconds"],
+         burst: values["burst"] || requests
+       },
+       key: key,
+       # Where its template is in the signature: the settings', or the
+       # default's (`signature/2`).
+       key_at: if(own_key?, do: ["key"], else: [])
+     }}
   end
-
-  def init(_settings), do: {:error, ["Rate limit settings must be an object"]}
-
-  defp known_keys(settings) do
-    case Map.keys(settings) -- @keys do
-      [] -> :ok
-      unknown -> {:error, "unknown Rate limit setting(s): #{Enum.join(Enum.sort(unknown), ", ")}"}
-    end
-  end
-
-  defp integer(settings, name, min, max, required?) do
-    case Map.get(settings, name) do
-      nil when required? -> {:error, "#{name} is required"}
-      nil -> {:ok, nil}
-      "" when not required? -> {:ok, nil}
-      value when is_integer(value) and value >= min and value <= max -> {:ok, value}
-      value when is_binary(value) -> parse(name, value, min, max)
-      _value -> {:error, "#{name} must be a whole number from #{min} to #{max}"}
-    end
-  end
-
-  defp parse(name, value, min, max) do
-    case Integer.parse(String.trim(value)) do
-      {number, ""} when number >= min and number <= max -> {:ok, number}
-      _ -> {:error, "#{name} must be a whole number from #{min} to #{max}"}
-    end
-  end
-
-  defp key(nil), do: {:ok, @default_key}
-  defp key(""), do: {:ok, @default_key}
-  defp key(key) when is_binary(key) and byte_size(key) <= @max_key_bytes, do: {:ok, key}
-  defp key(key) when is_binary(key), do: {:error, "the key is over #{@max_key_bytes} bytes"}
-  defp key(_key), do: {:error, "the key must be text"}
 
   @impl true
   def sides, do: [:request]
@@ -175,6 +143,7 @@ defmodule Alternera.Plugins.RateLimit do
         secrecy: :plain,
         template_label: "key",
         required: false,
+        max_length: @max_key_bytes,
         description:
           "What is counted apart, a template (`${caller.key}` by default, `${client_ip}`, `${var.<name>}`; never a secret), at most #{@max_key_bytes} bytes. A key that resolves empty is one key shared by every such request."
       }

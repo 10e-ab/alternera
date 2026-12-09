@@ -104,15 +104,31 @@ defmodule Alternera.Plugins.ScriptTest do
 
       row = %{"output" => "body", "to" => to}
 
-      assert {:error, ["Script: To row 2 (body): writes where row 1 writes" <> _]} =
+      assert {:error, ["To row 2: writes where row 1 writes" <> _]} =
                Script.init(Map.put(base, "targets", [row, row]))
 
-      assert {:error, ["Script target: a script writes a whole body" <> _]} =
+      assert {:error, ["To row 1: a script writes a whole body" <> _]} =
                Script.init(
                  Map.put(base, "targets", [
                    %{"output" => "body", "to" => %{"in" => "response_body", "path" => "a"}}
                  ])
                )
+
+      # A lenient load that skipped a bad row before the body row keys the
+      # body row's error by its stored index, so that row is skipped too.
+      assert {:ok, %{target: nil}, skipped} =
+               Script.load(
+                 Map.put(base, "targets", [
+                   %{"output" => "body", "to" => %{"in" => "nowhere"}},
+                   %{"output" => "body", "to" => %{"in" => "response_body", "path" => "a"}}
+                 ])
+               )
+
+      assert [
+               "skipped: To row 1: unknown location" <> _,
+               "skipped: To row 2: a script writes" <> _
+             ] =
+               skipped
 
       assert [%{name: "body", default?: true}, %{name: "outputs", keyed?: true}] =
                Script.outputs()
@@ -127,13 +143,13 @@ defmodule Alternera.Plugins.ScriptTest do
     end
 
     test "refuse another language, a missing direction, unknown keys" do
-      assert {:error, [~s(Script language must be "lua", got "js")]} =
+      assert {:error, ["language must be lua"]} =
                Script.init(%{"direction" => "request", "language" => "js", "source" => "x=1"})
 
-      assert {:error, ["Script needs a direction: request or response"]} =
+      assert {:error, ["direction is required"]} =
                Script.init(%{"language" => "lua"})
 
-      assert {:error, ["Unknown Script setting(s): code"]} =
+      assert {:error, ["code is not a setting"]} =
                Script.init(%{"direction" => "request", "code" => "x"})
     end
 
@@ -161,13 +177,16 @@ defmodule Alternera.Plugins.ScriptTest do
 
     test "settings_schema/0 lists the keys init/1 takes, with its values" do
       schema = Script.settings_schema()
-      assert Enum.map(schema, & &1.key) == ~w(direction language source outputs target targets)
+
+      assert Enum.map(schema, & &1.key) ==
+               ~w(direction language source mode outputs target targets)
+
       by_key = Map.new(schema, &{&1.key, &1})
 
-      for direction <- by_key["direction"].values, language <- by_key["language"].values do
+      for direction <- by_key["direction"].allows, language <- by_key["language"].values do
         assert {:ok, _} =
                  Script.init(%{
-                   "direction" => direction,
+                   "direction" => Atom.to_string(direction),
                    "language" => language,
                    "source" => "return res.body"
                  })

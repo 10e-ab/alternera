@@ -311,20 +311,13 @@ defmodule AlterneraWeb.PipelinesLive.EditorRequestTest do
       :ok
     end
 
-    # A Configuration step may set it, so it is a select whose first
-    # choice leaves the key out (`Plugin.Editor.ByMatch`).
-    test "starts From Configuration, stored as no key", %{
-      conn: conn,
-      tenant: tenant,
-      pipeline: pipeline
-    } do
+    # It decides whether the step can fail `auth_failed`: the step's own
+    # choice (`configurable: false`), so a checkbox, off as no key.
+    test "starts off, stored as no key", %{conn: conn, tenant: tenant, pipeline: pipeline} do
       view = trace_step(conn, pipeline)
 
-      assert has_element?(
-               view,
-               "##{@card}-authorize option[value=''][selected]",
-               "From Configuration (off)"
-             )
+      assert has_element?(view, "input[type=checkbox]##{@card}-authorize")
+      refute has_element?(view, "input##{@card}-authorize[checked]")
 
       refute Map.has_key?(saved_settings(view, pipeline, tenant), "authorize")
     end
@@ -333,27 +326,11 @@ defmodule AlterneraWeb.PipelinesLive.EditorRequestTest do
       view = trace_step(conn, pipeline)
 
       type_into(view, "#{@card}-authorize", "true")
-      assert has_element?(view, "##{@card}-authorize option[value='true'][selected]")
+      assert has_element?(view, "input##{@card}-authorize[checked]")
       assert saved_settings(view, pipeline, tenant)["authorize"] == true
     end
 
-    test "Off stores authorize: false, so it beats Configuration", %{
-      conn: conn,
-      tenant: tenant,
-      pipeline: pipeline
-    } do
-      view = trace_step(conn, pipeline)
-
-      type_into(view, "#{@card}-authorize", "false")
-      assert has_element?(view, "##{@card}-authorize option[value='false'][selected]")
-      assert saved_settings(view, pipeline, tenant)["authorize"] == false
-    end
-
-    test "From Configuration again removes the key", %{
-      conn: conn,
-      tenant: tenant,
-      pipeline: pipeline
-    } do
+    test "Off again removes the key", %{conn: conn, tenant: tenant, pipeline: pipeline} do
       view = trace_step(conn, pipeline)
 
       type_into(view, "#{@card}-authorize", "true")

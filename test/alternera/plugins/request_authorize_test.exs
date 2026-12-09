@@ -159,7 +159,7 @@ defmodule Alternera.Plugins.RequestAuthorizeTest do
       end)
 
   test "authorize is true or false" do
-    assert {:error, ["Request: authorize is true or false"]} =
+    assert {:error, ["authorize must be true or false"]} =
              Request.init(%{
                "method" => "GET",
                "url" => "https://erp.example.test/x",

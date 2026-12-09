@@ -182,7 +182,7 @@ defmodule Alternera.Pipelines.GuardsTest do
                  "steps" => [request_step()]
                })
 
-      assert inspect(errors) =~ "calls with per_ms, max_concurrent or both"
+      assert inspect(errors) =~ "calls, per_ms or max_concurrent is required"
 
       assert {:error, errors} =
                check(%{
@@ -193,7 +193,7 @@ defmodule Alternera.Pipelines.GuardsTest do
                  "steps" => [request_step()]
                })
 
-      assert inspect(errors) =~ "calls is a whole number from 1 to 10000"
+      assert inspect(errors) =~ "calls must be a whole number from 1 to 10000"
       assert inspect(errors) =~ "calls and per_ms go together"
 
       assert {:ok, %{"before" => [node]}} =
@@ -218,7 +218,7 @@ defmodule Alternera.Pipelines.GuardsTest do
                  "steps" => [request_step()]
                })
 
-      assert inspect(errors) =~ "on lists outcomes of"
+      assert inspect(errors) =~ "on must hold outcomes of"
       assert inspect(errors) =~ "calls"
 
       assert {:ok, _} =

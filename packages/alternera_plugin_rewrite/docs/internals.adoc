@@ -2,25 +2,32 @@
 == Rewrite
 
 `packages/alternera_plugin_rewrite` holds the Rewrite step plugin
-(`Plugins.Rewrite`) and its settings shape (`Plugins.Rewrite.Settings`).
-It depends on the SDK alone: its editor is the proxy's built-in Transform
+(`Plugins.Rewrite`). It depends on the SDK alone: its editor is the proxy's built-in Transform
 editor (`editor/0` returns `{:builtin, :transform}`), so it needs no
 editor contract. What the step takes, and how its settings are checked
 and loaded, is described with Transform's in
 xref:index.adoc#interception[the interception chapter].
 
-`Plugins.Rewrite.Settings` reads the shape, a required `direction` and an
-optional `rewrites` list, and hands each entry to the plugin's check.
-Transform reads the same shape with a copy of its own
-(`Plugins.Transform.Settings`), because the two plugins share no package
-but the SDK. A header name is checked as an RFC 9110 token, untrimmed,
-by `Location.header_name?/1`, the SDK's rule, which a proxy test keeps
-equal to `Proxy.Streaming.H1Grammar.token?/1`.
+Rewrite casts its settings with the SDK (`settings: :cast`,
+`Alternera.Plugin.Settings`): its schema is a required `direction`
+(`request`, `response` or `answer`) and an optional `rewrites` list,
+each row a variant by its `type` with the fields that type reads. The
+cast checks the type, the fields, `target_protocol` and a path rewrite's
+`action` as enums, and a path and a `rewrite_url` target against a
+`pattern` (no space or control character; an absolute `http` or `https`
+URL with a host), and a lenient load skips a row it refuses
+(`skipped`). `settings_opts/1` checks what the schema cannot say: a
+request-only type on a response step (the variants' `only` is
+documentation, the cast does not apply it) and header names, map keys
+no field describes, as RFC 9110 tokens, untrimmed, by
+`Location.header_name?/1`, the SDK's rule, which a proxy test keeps
+equal to `Proxy.Streaming.H1Grammar.token?/1`. Those refuse the step
+on a load too, as does a load that skipped every stored rewrite.
 
 Rewrite is a `call/3` plugin (xref:plugins.adoc#plugin-sdk-call-shape[Inputs in, writes out])
-with `writes_url: true`. Its `init/1` keeps the stored `rewrites` and
-`indexed`, each with its place in the list, the place its templates
-have in the signature. `call/3` turns each rewrite in order into
+with `writes_url: true`. Its `settings_opts/1` keeps the rewrites the
+cast kept and `indexed`, each with its stored place in the list
+(`Settings.rows/2`), the place its templates have in the signature. `call/3` turns each rewrite in order into
 writes: a header added or set as its value, removed as `:remove`,
 modified as `{:put_if_present, value}`; a query parameter added or
 modified as its value, removed as `:remove`; a path computed from the

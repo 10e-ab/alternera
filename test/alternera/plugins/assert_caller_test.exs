@@ -94,10 +94,14 @@ defmodule Alternera.Plugins.AssertCallerTest do
       assert {:ok, %{lifetime: 300, header: "x-caller", anonymous: :skip}} =
                AssertCaller.init(%{
                  "audience" => "a",
-                 "lifetime_seconds" => "300",
+                 "lifetime_seconds" => 300,
                  "header" => "X-Caller",
                  "anonymous" => "skip"
                })
+
+      # A string of digits is its number, as stored steps may hold it.
+      assert {:ok, %{lifetime: 300}} =
+               AssertCaller.init(%{"audience" => "a", "lifetime_seconds" => "300"})
 
       assert {:error, _} = AssertCaller.init(%{"audience" => "a", "lifetime_seconds" => 4})
       assert {:error, _} = AssertCaller.init(%{"audience" => "a", "lifetime_seconds" => 3601})

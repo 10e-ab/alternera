@@ -17,7 +17,11 @@ defmodule Alternera.Plugins.Throttle.Server do
   refusal says when to try again (`retry_in/2`), the client's Retry-After.
 
   Calls wait in arrival order. A caller that dies gives its turn back,
-  waiting or out (the process is monitored). A process with nothing out,
+  waiting or out (the process is monitored). So does a call that gave up
+  waiting for the server's answer (a server too busy to answer within
+  the wait and 5 s): its caller cancels its ticket, the waiter is dropped
+  and a turn already granted to it is given back, since nobody will use
+  it. A process with nothing out,
   nothing waiting and no start inside the window stops after a minute idle.
   """
 
@@ -43,7 +47,18 @@ defmodule Alternera.Plugins.Throttle.Server do
           {:ok, tuple()} | {:error, String.t(), pos_integer() | nil}
   def acquire(guard, timeout_ms, owner \\ self()) do
     wait_ms = min(timeout_ms, guard.settings.max_wait_ms)
-    call(guard, {:acquire, guard.settings, owner, wait_ms}, wait_ms + 5_000)
+    # The ticket names this call's turn: the grant is passed under it, and
+    # a call that gives up cancels it.
+    ticket = make_ref()
+
+    case call(guard, {:acquire, guard.settings, owner, wait_ms, ticket}, wait_ms + 5_000) do
+      {:gave_up, pid} ->
+        GenServer.cast(pid, {:cancel, ticket})
+        {:error, "the throttle did not answer", nil}
+
+      result ->
+        result
+    end
   end
 
   @doc "Gives a turn back, with what the call came back with; a turn given back already is a no-op."
@@ -65,6 +80,11 @@ defmodule Alternera.Plugins.Throttle.Server do
   catch
     :exit, {reason, _call} when reason in [:noproc, :normal] and not retried? ->
       call(guard, message, timeout, true)
+
+    # Still there, too busy to answer: the call is cancelled (`acquire/3`).
+    :exit, {:timeout, {GenServer, :call, [pid | _rest]}} = reason ->
+      Logger.error("[Throttle] #{guard.name} did not answer: #{inspect(reason)}")
+      {:gave_up, pid}
 
     :exit, reason ->
       Logger.error("[Throttle] #{guard.name} did not answer: #{inspect(reason)}")
@@ -91,10 +111,11 @@ defmodule Alternera.Plugins.Throttle.Server do
   end
 
   @impl true
-  def handle_call({:acquire, settings, pid, wait_ms}, from, state) do
+  def handle_call({:acquire, settings, pid, wait_ms, ticket}, from, state) do
     now = now()
 
     waiter = %{
+      ticket: ticket,
       from: from,
       pid: pid,
       monitor: Process.monitor(pid),
@@ -135,6 +156,19 @@ defmodule Alternera.Plugins.Throttle.Server do
     end
   end
 
+  # The caller gave up on its call: a waiter is dropped, and a turn
+  # granted under its ticket (the reply went nowhere) is given back.
+  def handle_cast({:cancel, ticket}, state) do
+    {cancelled, waiting} = Enum.split_with(state.waiting, &(&1.ticket == ticket))
+    Enum.each(cancelled, &Process.demonitor(&1.monitor, [:flush]))
+    state = %{state | waiting: waiting}
+
+    case cancelled do
+      [] -> handle_cast({:release, ticket, :cancelled}, state)
+      _waiter -> state |> serve(now()) |> reply()
+    end
+  end
+
   @impl true
   def handle_info(:serve, state), do: %{state | timer: nil} |> serve(now()) |> reply()
 
@@ -163,7 +197,7 @@ defmodule Alternera.Plugins.Throttle.Server do
 
   defp grant(%{waiting: [waiter | rest]} = state, now) do
     if ready_at(state, now) <= now do
-      ref = make_ref()
+      ref = waiter.ticket
       GenServer.reply(waiter.from, {:ok, {:throttle, self(), ref}})
 
       state =

@@ -6,10 +6,13 @@ defmodule Alternera.Plugins.Script.Editor do
   source in a monospace textarea.
 
   The source reports as it is typed (`change`, debounced 500 ms) and is
-  stored as typed. Each change is parsed with `Plugins.Script.init/1`, which
-  only parses (it never runs the script), and a refusal is shown under the
-  textarea with its line while there is no save error to show; the save's
-  own refusal arrives in `errors` and is shown under the step.
+  stored as typed. Each change is checked as the save checks it
+  (`Alternera.Plugin.Settings.errors/2`, which only parses the script, never
+  runs it), and a refusal is shown under the textarea with its line while
+  there is no save error to show; the save's own refusal arrives in
+  `errors` (and by key in `setting_errors`) and is shown under the step.
+  Each error shows by its key: a To row's at its row, a declared named
+  value's at its entry, the rest under the source.
 
   "Generate from" (`generate`, shown while the pipeline editor has an
   exchange to preview against) asks the pipeline editor
@@ -93,25 +96,25 @@ defmodule Alternera.Plugins.Script.Editor do
   Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
   which every DOM id and input name here starts with), `node_key`,
   `settings` (with the section's side in `direction`), `errors`,
-  `tenant_id`, `read_only`, `step_input?`, `json_paths`, `starter` (the
-  source last generated for the step, or nil) and `notify` (it ignores the others the
-  pipeline editor passes every step editor). The new settings go to the pipeline
-  editor with `Plugin.Editor.notify_step_settings_changed/2` as
+  `setting_errors`, `tenant_id`, `read_only`, `step_input?`, `json_paths`,
+  `starter` (the source last generated for the step, or nil) and `notify`
+  (it ignores the others the pipeline editor passes every step editor). It
+  is on the editor base (`use Alternera.Plugin.Editor`). The new settings
+  go to the pipeline editor with the base's `put_settings/2` as
   `%{"direction" => …, "language" => "lua", "source" => …}`, with
   `"target"` or `"targets"` as the To list says and `"mode"`. A read-only
-  editor refuses every event, Generate included, as the other step editors
-  do (the pipeline editor's fieldset disables its buttons).
+  editor refuses every event, Generate included (the base does, and the
+  pipeline editor's fieldset disables its buttons).
   """
-  use Phoenix.LiveComponent
-  require Logger
+  use Alternera.Plugin.Editor
 
-  import Alternera.Plugin.Editor
   import Alternera.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
   alias Alternera.Plugin.Editor.LocationPicker
   alias Alternera.Plugin.Editor.RowErrors
   alias Alternera.Plugin.Editor.TargetList
-  alias Alternera.Plugin.Targets
+  alias Alternera.Plugin.SettingError
+  alias Alternera.Plugin.Settings
   alias Alternera.Plugins.Script
   alias Alternera.Plugins.Script.DeclaredOutputs
   alias Alternera.Plugins.Script.Reads
@@ -127,9 +130,7 @@ defmodule Alternera.Plugins.Script.Editor do
 
     socket =
       socket
-      |> assign(assigns)
-      |> assign_new(:errors, fn -> [] end)
-      |> assign_new(:read_only, fn -> false end)
+      |> update_props(assigns)
       |> assign_new(:step_input?, fn -> false end)
       |> assign_new(:starter, fn -> nil end)
       |> assign_new(:generate_note, fn -> nil end)
@@ -161,14 +162,6 @@ defmodule Alternera.Plugins.Script.Editor do
   end
 
   @impl true
-  def handle_event(event, params, %{assigns: %{read_only: true}} = socket) do
-    Logger.warning(
-      "ScriptEditor #{event} refused: the pipeline editor is read-only (#{inspect(Map.keys(params))})"
-    )
-
-    {:noreply, socket}
-  end
-
   # A field's change. The payload carries the whole pipeline form;
   # `_target` names the input that changed.
   def handle_event("change", params, socket) do
@@ -213,7 +206,7 @@ defmodule Alternera.Plugins.Script.Editor do
          {at, ""} <- Integer.parse(index),
          %{} = entry <- Enum.at(list, at),
          value when is_binary(value) <- Map.get(params, name) do
-      put_settings(
+      report(
         socket,
         Map.put(settings, "outputs", List.replace_at(list, at, Map.put(entry, field, value)))
       )
@@ -234,7 +227,7 @@ defmodule Alternera.Plugins.Script.Editor do
     settings = settings(socket.assigns.settings)
 
     if DeclaredOutputs.suggested_rename(settings) == {old, new} do
-      put_settings(socket, DeclaredOutputs.rename(settings, old, new))
+      report(socket, DeclaredOutputs.rename(settings, old, new))
     else
       Logger.warning("ScriptEditor ignored rename_declared #{inspect(old)} to #{inspect(new)}")
       {:noreply, socket}
@@ -252,7 +245,7 @@ defmodule Alternera.Plugins.Script.Editor do
 
       {:noreply, socket}
     else
-      put_settings(socket, Map.put(settings, "outputs", list ++ [DeclaredOutputs.new("")]))
+      report(socket, Map.put(settings, "outputs", list ++ [DeclaredOutputs.new("")]))
     end
   end
 
@@ -262,7 +255,7 @@ defmodule Alternera.Plugins.Script.Editor do
 
     case Integer.parse(to_string(index)) do
       {at, ""} when at >= 0 and at < length(list) ->
-        put_settings(socket, put_declared(settings, List.delete_at(list, at)))
+        report(socket, put_declared(settings, List.delete_at(list, at)))
 
       _other ->
         Logger.warning("ScriptEditor ignored remove_declared #{inspect(index)}")
@@ -278,7 +271,7 @@ defmodule Alternera.Plugins.Script.Editor do
 
     case undeclared(settings) do
       [] when list == [] ->
-        put_settings(socket, Map.put(settings, "outputs", [DeclaredOutputs.new("")]))
+        report(socket, Map.put(settings, "outputs", [DeclaredOutputs.new("")]))
 
       names ->
         added =
@@ -286,7 +279,7 @@ defmodule Alternera.Plugins.Script.Editor do
           |> Enum.take(DeclaredOutputs.max() - length(list))
           |> Enum.map(&DeclaredOutputs.new/1)
 
-        put_settings(socket, Map.put(settings, "outputs", list ++ added))
+        report(socket, Map.put(settings, "outputs", list ++ added))
     end
   end
 
@@ -316,13 +309,13 @@ defmodule Alternera.Plugins.Script.Editor do
 
     cond do
       fits?(settings["source"], mode) ->
-        socket |> assign(check: check(settings)) |> put_settings(settings)
+        socket |> assign(check: check(settings)) |> report(settings)
 
       # The check is for the settings as they now stand: a starter that
       # arrives replaces the source, and `update/2` clears it then; when none
       # does, the mismatch stays in view.
       socket.assigns.step_input? ->
-        {:noreply, socket} = socket |> assign(check: check(settings)) |> put_settings(settings)
+        {:noreply, socket} = socket |> assign(check: check(settings)) |> report(settings)
         request_step_input(socket.assigns, String.to_existing_atom(mode))
         {:noreply, socket}
 
@@ -332,13 +325,8 @@ defmodule Alternera.Plugins.Script.Editor do
         settings =
           Map.put(settings, "source", source)
 
-        socket |> assign(check: nil, generate_note: nil) |> put_settings(settings)
+        socket |> assign(check: nil, generate_note: nil) |> report(settings)
     end
-  end
-
-  def handle_event(event, params, socket) do
-    Logger.warning("ScriptEditor ignored #{event}: #{inspect(Map.keys(params))}")
-    {:noreply, socket}
   end
 
   # A To row's output, key or location (`TargetList`).
@@ -349,7 +337,7 @@ defmodule Alternera.Plugins.Script.Editor do
 
     case TargetList.changed(params, prefix, rows(settings), side, Script.outputs()) do
       {:ok, rows} ->
-        put_settings(socket, put_rows(settings, rows))
+        report(socket, put_rows(settings, rows))
 
       :error ->
         Logger.warning("ScriptEditor ignored a To row change: #{inspect(Map.keys(params))}")
@@ -368,7 +356,7 @@ defmodule Alternera.Plugins.Script.Editor do
         rows -> TargetList.add(rows, Script.outputs(), key_suggestions(settings))
       end
 
-    put_settings(socket, put_rows(settings, rows))
+    report(socket, put_rows(settings, rows))
   end
 
   # The returned value written again: its row, to the side's whole body,
@@ -379,7 +367,7 @@ defmodule Alternera.Plugins.Script.Editor do
 
     if Enum.any?(rows, &result_row?/1),
       do: {:noreply, socket},
-      else: put_settings(socket, put_rows(settings, [default_row(settings["direction"]) | rows]))
+      else: report(socket, put_rows(settings, [default_row(settings["direction"]) | rows]))
   end
 
   # A named value copied to a variable: an `outputs` row with nothing
@@ -388,7 +376,7 @@ defmodule Alternera.Plugins.Script.Editor do
   defp target_event("add_named", _params, socket) do
     settings = settings(socket.assigns.settings)
     row = %{"output" => "outputs", "to" => %{"in" => "vars", "name" => ""}}
-    put_settings(socket, put_rows(settings, rows(settings) ++ [row]))
+    report(socket, put_rows(settings, rows(settings) ++ [row]))
   end
 
   defp target_event("remove_target", %{"row" => row}, socket) do
@@ -396,7 +384,7 @@ defmodule Alternera.Plugins.Script.Editor do
 
     case TargetList.remove(rows(settings), row) do
       {:ok, rows} ->
-        put_settings(socket, put_rows(settings, rows))
+        report(socket, put_rows(settings, rows))
 
       :error ->
         Logger.warning("ScriptEditor ignored remove_target #{inspect(row)}")
@@ -435,21 +423,24 @@ defmodule Alternera.Plugins.Script.Editor do
 
   defp typed(socket, field, value) do
     settings = put_field(settings(socket.assigns.settings), field, value)
-    socket |> assign(check: check(settings), generate_note: nil) |> put_settings(settings)
+    socket |> assign(check: check(settings), generate_note: nil) |> report(settings)
   end
 
   # What the plugin refuses in the settings as they stand, nil for none.
+  # The settings as edited, checked as the save checks them: their errors
+  # by key (`Alternera.Plugin.Settings.errors/2`), nil when they pass.
   defp check(settings) do
-    case Script.init(settings) do
-      {:ok, _opts} ->
+    case Settings.errors(Script, settings) do
+      [] ->
         nil
 
-      {:error, messages} ->
+      errors ->
         Logger.warning(
-          "ScriptEditor: the settings as edited are refused: #{Enum.join(messages, "; ")}"
+          "ScriptEditor: the settings as edited are refused: " <>
+            Enum.map_join(errors, "; ", &Settings.message(Script, &1))
         )
 
-        messages
+        errors
     end
   end
 
@@ -546,14 +537,12 @@ defmodule Alternera.Plugins.Script.Editor do
   defp mode_label("stream"), do: "Stream"
   defp mode_label("full_body"), do: "Full body"
 
-  # The pipeline editor hears of a change only when the settings changed.
-  defp put_settings(socket, settings) do
-    if settings == socket.assigns.settings do
-      {:noreply, socket}
-    else
-      notify_step_settings_changed(socket.assigns, settings)
-      {:noreply, socket |> assign(:settings, settings) |> recheck_targets(settings)}
-    end
+  # The pipeline editor hears of a change only when the settings changed
+  # (the editor base's `put_settings/2`).
+  defp report(socket, settings) do
+    if settings == socket.assigns.settings,
+      do: {:noreply, socket},
+      else: {:noreply, socket |> put_settings(settings) |> recheck_targets(settings)}
   end
 
   # A change to the To rows or the declared named values is checked at
@@ -667,16 +656,17 @@ defmodule Alternera.Plugins.Script.Editor do
   defp undeclared(settings),
     do: Reads.output_names(settings["source"]) -- DeclaredOutputs.names(settings)
 
-  # The save's or the check's messages about the declaration: each entry's
-  # first, by its place from 0 below `count` (`RowErrors.split/4`, the
-  # label `entry`: "Script outputs: entry 2 (end): …"), and the rest
-  # without their "Script outputs: ".
-  defp declared_errors(messages, count) do
-    {by_entry, rest} = RowErrors.split(messages, "entry", count)
-    {by_entry, Enum.map(rest, &String.replace_prefix(to_string(&1), "Script outputs: ", ""))}
-  end
+  # The save's or the check's errors about the declaration: each entry's
+  # first, by its place from 0 below `count` (`RowErrors.split_keyed/6`
+  # under `outputs`, the label `entry`), and the rest as text.
+  defp declared_errors(keyed, count),
+    do: RowErrors.split_keyed(keyed, [], "outputs", "entry", count)
 
-  defp declared_message?(message), do: String.starts_with?(to_string(message), "Script outputs")
+  # The settings errors by key: the host's, else the plugin's own while the
+  # save refused the settings, else the check's of the settings as edited.
+  defp keyed(%{setting_errors: [_ | _] = errors}, _settings), do: errors
+  defp keyed(%{errors: [_ | _]}, settings), do: Settings.errors(Script, settings)
+  defp keyed(%{check: check}, _settings), do: check || []
 
   defp source_of(settings), do: settings(settings)["source"]
 
@@ -700,14 +690,9 @@ defmodule Alternera.Plugins.Script.Editor do
   # The messages about the To rows, said in the section's words: "To row 2
   # (outputs · id): writes where row 1 writes" becomes "Named value id:
   # writes where the returned value writes".
-  # Only the To list's own messages (`Plugin.Targets`): a row's
-  # (`Targets.row_error/1`), the single target's (`Script target: `), or
-  # one about the quoted `"targets"` / `"target"` keys. A message that
-  # merely says the word target stays with the script's.
-  @to_message ~r/^(?:Script target: |(?:Script: )?.*"targets?")/
-
-  defp to_message?(message),
-    do: Targets.row_error(message) != nil or Regex.match?(@to_message, to_string(message))
+  # Only the To list's own errors: by their key, under `targets` or
+  # `target`.
+  defp to_error?(%SettingError{key: [key | _]}), do: key in ["targets", "target"]
 
   defp to_words(message, rows) do
     message
@@ -749,9 +734,7 @@ defmodule Alternera.Plugins.Script.Editor do
   # line (`line 3: syntax error before: end`), from the save's refusal when
   # there is one, else from the check of the source as typed. Luerl counts
   # lines from the script's first line, as the editor does.
-  defp error_marker(check, errors) do
-    messages = if errors != [], do: errors, else: check || []
-
+  defp error_marker(messages) do
     Enum.find_value(messages, {nil, nil}, fn message ->
       case Regex.run(~r/line (\d+): (.*)/s, to_string(message)) do
         [_all, line, text] -> {line, text}
@@ -773,9 +756,9 @@ defmodule Alternera.Plugins.Script.Editor do
   # What the Named values part reads of the declared list: its entries,
   # each entry's message, the messages that belong to no entry, and how the
   # list and the source disagree.
-  defp declared_assigns(settings, declared_messages) do
+  defp declared_assigns(settings, declared_keyed) do
     declared = declared_list(settings)
-    {declared_errors, declared_rest} = declared_errors(declared_messages, length(declared))
+    {declared_errors, declared_rest} = declared_errors(declared_keyed, length(declared))
 
     [
       declared: declared,
@@ -795,20 +778,27 @@ defmodule Alternera.Plugins.Script.Editor do
     parsed = Reads.parsed(settings["source"] || "")
     each? = Reads.each?(parsed)
 
-    {error_line, error_message} = error_marker(assigns.check, assigns.errors)
     rows = rows(settings)
-    messages = if assigns.errors != [], do: assigns.errors, else: assigns.check || []
-    {to_messages, source_messages} = Enum.split_with(messages, &to_message?/1)
-    # A row's own messages go to its picker, which marks its fields and
+    keyed = keyed(assigns, settings)
+    # A save error the plugin does not key (one about the whole pipeline)
+    # stays with the script's.
+    plain = if keyed == [], do: assigns.errors, else: []
+    messages = Enum.map(keyed, &Settings.message(Script, &1)) ++ plain
+    {error_line, error_message} = error_marker(messages)
+    {to_keyed, source_keyed} = Enum.split_with(keyed, &to_error?/1)
+    # A row's own errors go to its picker, which marks its fields and
     # says why under them, in the section's words; the rest stay under it.
     {row_errors, to_messages} =
-      TargetList.row_errors(to_messages, length(rows), &to_words(&1, rows))
+      RowErrors.split_keyed(to_keyed, [], "targets", "To row", length(rows), &to_words(&1, rows))
 
-    {declared_messages, source_messages} = Enum.split_with(source_messages, &declared_message?/1)
+    {declared_keyed, source_keyed} =
+      Enum.split_with(source_keyed, &match?(%SettingError{key: ["outputs" | _]}, &1))
+
+    source_messages = Enum.map(source_keyed, &Settings.message(Script, &1)) ++ plain
 
     assigns =
       assigns
-      |> assign(declared_assigns(settings, declared_messages))
+      |> assign(declared_assigns(settings, declared_keyed))
       |> assign(
         direction: settings["direction"],
         source: settings["source"],

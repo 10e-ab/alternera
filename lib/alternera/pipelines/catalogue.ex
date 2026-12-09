@@ -121,7 +121,7 @@ defmodule Alternera.Pipelines.Catalogue do
   a step's To list may write, with each one's kind, whether it takes a
   key and which one a single `target` writes) and its `settings`
   (`settings_schema/0` without `direction`, which a step takes from its
-  side).
+  side) with the `settings_rules` over them.
   """
   @spec plugins() :: [map()]
   def plugins, do: Enum.map(StepKinds.all(), &plugin/1)
@@ -143,9 +143,38 @@ defmodule Alternera.Pipelines.Catalogue do
       replays_recorded: function_exported?(plugin, :replay_recorded, 2),
       phases: phases(plugin),
       outputs: Enum.map(plugin.outputs(), &output/1),
-      settings: plugin |> settings_fields(meta) |> Enum.map(&field/1)
+      settings: plugin |> settings_fields(meta) |> Enum.map(&field/1),
+      # The rules over the settings' top level (`settings_rules/0` of a
+      # `settings: :cast` plugin), as `rule/1` gives them.
+      settings_rules: plugin |> settings_rules() |> Enum.map(&rule/1)
     }
   end
+
+  @doc """
+  The rules over `plugin`'s settings' top level: its `settings_rules/0`,
+  `[]` for a plugin that has none (`Alternera.Plugin.Settings`, "Rules").
+  """
+  @spec settings_rules(module()) :: [Alternera.Plugin.Settings.rule()]
+  def settings_rules(plugin) do
+    if Code.ensure_loaded?(plugin) and function_exported?(plugin, :settings_rules, 0),
+      do: plugin.settings_rules(),
+      else: []
+  end
+
+  # A rule as plain data: `%{rule: "one_of", keys: [...]}`, `keys` a list
+  # of groups for `at_least_one`, `key` and `needs` for `requires`, `key`
+  # and `directions` for `only_when`.
+  defp rule({kind, keys}) when kind in [:one_of, :at_most_one, :together],
+    do: %{rule: Atom.to_string(kind), keys: keys}
+
+  defp rule({:at_least_one, groups}),
+    do: %{rule: "at_least_one", keys: Enum.map(groups, &List.wrap/1)}
+
+  defp rule({:requires, key, other}),
+    do: %{rule: "requires", key: key, needs: List.wrap(other)}
+
+  defp rule({:only_when, key, direction: directions}),
+    do: %{rule: "only_when", key: key, directions: Enum.map(directions, &Atom.to_string/1)}
 
   @doc """
   Every installed plugin and pipeline construct (`StepKinds.all/0`), in
@@ -251,6 +280,9 @@ defmodule Alternera.Pipelines.Catalogue do
 
   defp field(field) do
     field
+    # Whether the cast trims a value is how it reads one, nothing a writer
+    # of settings does differently; left out to keep each entry small.
+    |> Map.delete(:trim)
     |> Map.update!(:type, &Atom.to_string/1)
     # The field's role (`Plugin.Signature`): what the field is to
     # the step, a location it reads, a target it writes, a template.
@@ -275,20 +307,35 @@ defmodule Alternera.Pipelines.Catalogue do
     end)
     # A field a Configuration step fills on one side's steps only.
     |> maybe_update(:configurable_on, &Atom.to_string/1)
+    # A direction field's directions, a location field's kinds.
+    |> maybe_update(:allows, fn directions -> Enum.map(directions, &Atom.to_string/1) end)
+    |> maybe_update(:kinds, fn kinds -> Enum.map(kinds, &to_string/1) end)
+    # An object's known keys and the rules over them.
+    |> maybe_update(:fields, fn fields -> Enum.map(fields, &field/1) end)
+    |> maybe_update(:rules, fn rules -> Enum.map(rules, &rule/1) end)
   end
 
   defp item(:string), do: "string"
-  defp item(%{fields: fields}), do: %{fields: Enum.map(fields, &field/1)}
+
+  defp item(%{fields: fields} = item) do
+    %{fields: Enum.map(fields, &field/1)}
+    |> put_rules(item)
+  end
 
   defp item(%{tag: tag, variants: variants}) do
     %{
       tag: tag,
       variants:
         Enum.map(variants, fn variant ->
-          Map.update!(variant, :fields, fn fields -> Enum.map(fields, &field/1) end)
+          variant
+          |> Map.update!(:fields, fn fields -> Enum.map(fields, &field/1) end)
+          |> maybe_update(:rules, fn rules -> Enum.map(rules, &rule/1) end)
         end)
     }
   end
+
+  defp put_rules(map, %{rules: rules}), do: Map.put(map, :rules, Enum.map(rules, &rule/1))
+  defp put_rules(map, _item), do: map
 
   defp maybe_update(map, key, fun) do
     case Map.fetch(map, key) do

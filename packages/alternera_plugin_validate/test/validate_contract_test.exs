@@ -52,11 +52,11 @@ defmodule Alternera.Plugins.ValidateContractTest do
     assert {:error, "validation", _, %{status: 502}} = PluginTest.run(Validate, :response_body, "[]", opts)
   end
 
-  test "init/1 names the step in what it refuses" do
-    assert {:error, ["a Validate JSON step needs a schema"]} =
+  test "init/1 refuses a missing schema, an unknown key and a schema that does not compile" do
+    assert {:error, ["schema or schemas is required"]} =
              Validate.init(%{"direction" => "request"})
 
-    assert {:error, ["unknown Validate JSON setting(s): nope"]} =
+    assert {:error, ["nope is not a setting"]} =
              Validate.init(%{"direction" => "request", "schema" => @schema, "nope" => 1})
 
     assert {:error, ["the schema is not valid: " <> _]} =
@@ -135,22 +135,22 @@ defmodule Alternera.Plugins.ValidateContractTest do
     test "init/1 refuses what it cannot use" do
       response = fn settings -> Validate.init(Map.put(settings, "direction", "response")) end
 
-      assert {:error, ["a Validate JSON step has a schema or schemas by status, not both"]} =
+      assert {:error, ["schema and schemas cannot be set together"]} =
                response.(%{"schema" => @schema, "schemas" => %{"200" => @schema}})
 
-      assert {:error, ["schemas by status needs at least one status"]} =
+      assert {:error, ["schema or schemas is required"]} =
                response.(%{"schemas" => %{}})
 
-      assert {:error, ["status 2Y0: is not a status (100..599), a class (1XX..5XX) or default"]} =
+      assert {:error, ["schemas 2Y0: is not a status (100..599), a class (1XX..5XX) or default"]} =
                response.(%{"schemas" => %{"2Y0" => @schema}})
 
-      assert {:error, ["status 4xx: is listed twice"]} =
+      assert {:error, ["schemas 4xx: is listed twice"]} =
                response.(%{"schemas" => %{"4XX" => @schema, "4xx" => @schema}})
 
-      assert {:error, ["status 200: the schema is not valid: " <> _]} =
+      assert {:error, ["schemas 200: the schema is not valid: " <> _]} =
                response.(%{"schemas" => %{"200" => %{"type" => "nope"}}})
 
-      assert {:error, ["schemas by status are for a response; a request has one schema"]} =
+      assert {:error, ["schemas is only for a response step"]} =
                Validate.init(%{"direction" => "request", "schemas" => %{"200" => @schema}})
     end
   end

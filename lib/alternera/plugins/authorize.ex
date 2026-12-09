@@ -47,7 +47,8 @@ defmodule Alternera.Plugins.Authorize do
     name: "Authorize",
     description:
       "Sends the request with the token of the tenant's auth profile for the host it goes to, the profile a replay to that URL would use, in its Authorization header, and once more with a new token when the upstream answers 401; fails with auth_failed when no profile applies or its token cannot be fetched.",
-    exchange: true
+    exchange: true,
+    settings: :cast
 
   alias Alternera.Plugin.Inputs
   alias Alternera.Plugin.Provisional.Credentials
@@ -64,13 +65,10 @@ defmodule Alternera.Plugins.Authorize do
   @impl true
   def sides, do: [:request]
 
+  # It takes no settings: the host the request goes to picks the profile,
+  # and the empty schema refuses any key by name.
   @impl true
-  def init(settings) when settings == %{}, do: {:ok, %{}}
-
-  def init(settings) when is_map(settings),
-    do: {:error, ["Authorize takes no settings: the host the request goes to picks the profile"]}
-
-  def init(_settings), do: {:error, ["Authorize settings must be an object"]}
+  def settings_opts(_cast), do: {:ok, %{}}
 
   # It has no settings, so the schema says nothing: it reads where the
   # request goes and writes its Authorization header.

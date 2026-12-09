@@ -38,19 +38,20 @@ defmodule Alternera.Plugins.Validate.Editor do
       (`valid`, `errors`): none by default, and left out of the settings
       while there are none.
 
-  Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
+  It is on the editor base (`use Alternera.Plugin.Editor`), which refuses
+  every event while read only and logs one it does not take. Assigns from
+  the pipeline editor: `id`, `prefix` (the step's DOM id,
   which every DOM id and input name here starts with), `node_key`,
   `settings` (with the step's side in `direction`), `errors`,
+  `setting_errors` (the To rows' errors by row, `TargetList.list/1`),
   `read_only`, `json_paths`, `name_hints`, `api_definitions` and `notify`
   (it ignores the others). The schema and On mismatch report as they change (`change`,
   `_target` naming the field), the To list through `targets`,
   `add_target` and `remove_target`. The settings go to the pipeline
   editor with `Plugin.Editor.notify_step_settings_changed/2`.
   """
-  use Phoenix.LiveComponent
-  require Logger
+  use Alternera.Plugin.Editor
 
-  import Alternera.Plugin.Editor
   import Alternera.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
   alias Alternera.Plugin.Editor.ByMatch
@@ -77,34 +78,23 @@ defmodule Alternera.Plugins.Validate.Editor do
   def update(assigns, socket) do
     {:ok,
      socket
-     |> assign(assigns)
-     |> assign_new(:errors, fn -> [] end)
+     |> update_props(assigns)
      |> assign_new(:configured, fn -> %{} end)
-     |> assign_new(:read_only, fn -> false end)
      |> assign_new(:parse_error, fn -> nil end)
      |> assign_new(:status_errors, fn -> %{} end)
      |> assign_new(:json_paths, fn -> %{} end)
      |> assign_new(:name_hints, fn -> %{} end)
-     |> assign_new(:api_definitions, fn -> [] end)
-     |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])}
+     |> assign_new(:api_definitions, fn -> [] end)}
   end
 
   @impl true
-  def handle_event(event, params, %{assigns: %{read_only: true}} = socket) do
-    Logger.warning(
-      "ValidateEditor #{event} refused: the pipeline editor is read-only (#{inspect(Map.keys(params))})"
-    )
-
-    {:noreply, socket}
-  end
-
   def handle_event("change", %{"_target" => [name]} = params, socket)
       when is_map_key(params, name) do
     case {String.replace_prefix(name, socket.assigns.prefix <> "-", ""), Map.fetch!(params, name)} do
       {"schema", text} when is_binary(text) ->
         {schema, parse_error} = parse(text)
         settings = Map.put(settings(socket.assigns.settings), "schema", schema)
-        socket |> assign(:parse_error, parse_error) |> put_settings(settings)
+        socket |> assign(:parse_error, parse_error) |> report(settings)
 
       {"status-" <> rest, value} when is_binary(value) ->
         status_change(socket, rest, value)
@@ -113,13 +103,13 @@ defmodule Alternera.Plugins.Validate.Editor do
         namespace_change(socket, rest, value)
 
       {"on-invalid", "continue"} ->
-        put_settings(socket, Map.put(settings(socket.assigns.settings), "on_invalid", "continue"))
+        report(socket, Map.put(settings(socket.assigns.settings), "on_invalid", "continue"))
 
       {"on-invalid", "fail"} ->
-        put_settings(socket, put_fail(settings(socket.assigns.settings)))
+        report(socket, put_fail(settings(socket.assigns.settings)))
 
       {"on-invalid", ""} ->
-        put_settings(socket, Map.delete(settings(socket.assigns.settings), "on_invalid"))
+        report(socket, Map.delete(settings(socket.assigns.settings), "on_invalid"))
 
       {field, value} ->
         Logger.warning("ValidateEditor ignored a change of #{field} to #{inspect(value)}")
@@ -146,7 +136,7 @@ defmodule Alternera.Plugins.Validate.Editor do
         settings
         |> Map.delete("schema")
         |> Map.put("schemas", %{"default" => schema})
-        |> then(&put_settings(assign(socket, :status_errors, %{}), &1))
+        |> then(&report(assign(socket, :status_errors, %{}), &1))
 
       {"one", %{"schemas" => by_status}} ->
         schema = Map.get(by_status, "default") || by_status |> status_rows() |> first_schema()
@@ -154,7 +144,7 @@ defmodule Alternera.Plugins.Validate.Editor do
         settings
         |> Map.delete("schemas")
         |> Map.put("schema", schema)
-        |> then(&put_settings(assign(socket, :status_errors, %{}), &1))
+        |> then(&report(assign(socket, :status_errors, %{}), &1))
 
       {"one", _one} ->
         {:noreply, socket}
@@ -173,7 +163,7 @@ defmodule Alternera.Plugins.Validate.Editor do
         {:noreply, socket}
 
       %{"schemas" => by_status} ->
-        put_settings(
+        report(
           socket,
           Map.put(settings, "schemas", Map.put(by_status, "", %{"type" => "object"}))
         )
@@ -193,7 +183,7 @@ defmodule Alternera.Plugins.Validate.Editor do
          true <- map_size(by_status) > 1 do
       socket
       |> assign(:status_errors, Map.delete(socket.assigns.status_errors, key))
-      |> put_settings(Map.put(settings, "schemas", Map.delete(by_status, key)))
+      |> report(Map.put(settings, "schemas", Map.delete(by_status, key)))
     else
       _not_removable ->
         Logger.warning("ValidateEditor ignored remove_status #{inspect(row)}")
@@ -208,7 +198,7 @@ defmodule Alternera.Plugins.Validate.Editor do
 
     case TargetList.changed(params, prefix, rows(settings), side(settings), Validate.outputs()) do
       {:ok, rows} ->
-        put_settings(socket, put_rows(settings, rows))
+        report(socket, put_rows(settings, rows))
 
       :error ->
         Logger.warning("ValidateEditor ignored a To row change: #{inspect(Map.keys(params))}")
@@ -218,7 +208,7 @@ defmodule Alternera.Plugins.Validate.Editor do
 
   def handle_event("add_target", _params, socket) do
     settings = settings(socket.assigns.settings)
-    put_settings(socket, put_rows(settings, TargetList.add(rows(settings), Validate.outputs())))
+    report(socket, put_rows(settings, TargetList.add(rows(settings), Validate.outputs())))
   end
 
   def handle_event("remove_target", %{"row" => row}, socket) do
@@ -226,7 +216,7 @@ defmodule Alternera.Plugins.Validate.Editor do
 
     case TargetList.remove(rows(settings), row) do
       {:ok, rows} ->
-        put_settings(socket, put_rows(settings, rows))
+        report(socket, put_rows(settings, rows))
 
       :error ->
         Logger.warning("ValidateEditor ignored remove_target #{inspect(row)}")
@@ -234,19 +224,12 @@ defmodule Alternera.Plugins.Validate.Editor do
     end
   end
 
-  def handle_event(event, params, socket) do
-    Logger.warning("ValidateEditor ignored #{event}: #{inspect(Map.keys(params))}")
-    {:noreply, socket}
-  end
-
-  # The pipeline editor hears of a change only when the settings changed.
-  defp put_settings(socket, settings) do
-    if settings == settings(socket.assigns.settings) do
-      {:noreply, socket}
-    else
-      notify_step_settings_changed(socket.assigns, settings)
-      {:noreply, assign(socket, :settings, settings)}
-    end
+  # The pipeline editor hears of a change only when the settings changed,
+  # as this editor keeps them (`settings/1`).
+  defp report(socket, settings) do
+    if settings == settings(socket.assigns.settings),
+      do: {:noreply, socket},
+      else: {:noreply, put_settings(socket, settings)}
   end
 
   # `<row>-key` renames a row's status; `<row>-schema` replaces its schema.
@@ -262,7 +245,7 @@ defmodule Alternera.Plugins.Validate.Editor do
 
           socket
           |> assign(:status_errors, put_error(socket.assigns.status_errors, key, parse_error))
-          |> put_settings(Map.put(settings, "schemas", Map.put(by_status, key, schema)))
+          |> report(Map.put(settings, "schemas", Map.put(by_status, key, schema)))
 
         "key" ->
           rename_status(socket, settings, by_status, key, String.trim(value))
@@ -281,7 +264,7 @@ defmodule Alternera.Plugins.Validate.Editor do
 
     with [_, row] <- Regex.run(~r/^(\d+)-version$/, rest),
          {namespace, _version} <- Enum.at(namespaces(settings), String.to_integer(row)) do
-      put_settings(socket, put_namespace_version(settings, namespace, String.trim(value)))
+      report(socket, put_namespace_version(settings, namespace, String.trim(value)))
     else
       _other ->
         Logger.warning("ValidateEditor ignored a change of namespace-#{rest}")
@@ -415,7 +398,7 @@ defmodule Alternera.Plugins.Validate.Editor do
 
       socket
       |> assign(:status_errors, put_error(errors, new_key, keep_parse_error(error)))
-      |> put_settings(Map.put(settings, "schemas", Map.put(by_status, new_key, schema)))
+      |> report(Map.put(settings, "schemas", Map.put(by_status, new_key, schema)))
     end
   end
 
@@ -780,6 +763,7 @@ defmodule Alternera.Plugins.Validate.Editor do
           outputs={@outputs}
           side={@side}
           errors={@errors}
+          setting_errors={@setting_errors}
           hints={@location_hints}
           target={@myself}
           input_class={@row_input_class}

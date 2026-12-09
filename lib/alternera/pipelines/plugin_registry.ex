@@ -300,8 +300,11 @@ defmodule Alternera.Pipelines.PluginRegistry do
   end
 
   # A configured plugin's `editor/0` names its own LiveComponent (the
-  # proxy holds no editor for it); anything else would fail when the step
-  # is first drawn.
+  # proxy holds no editor for it), or, for a `settings: :cast` plugin that
+  # defines none, the SDK's `Alternera.Plugin.Editor.Default`, which `use
+  # Alternera.Plugin` names for it after checking at compile time that it
+  # can draw the schema (`Alternera.Plugin.Settings.drawable?/1`); anything
+  # else would fail when the step is first drawn.
   defp check_editor!(module) do
     case module.editor() do
       {:builtin, id} when is_atom(id) ->

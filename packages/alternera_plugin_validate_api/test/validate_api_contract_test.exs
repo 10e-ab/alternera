@@ -761,13 +761,13 @@ defmodule Alternera.Plugins.ValidateApiContractTest do
   end
 
   test "init/1 refuses a check of the other side and a definition that is not one" do
-    assert {:error, ["query is checked on a request, not on a response"]} =
+    assert {:error, ["query is only for a request or answer step"]} =
              ValidateApi.init(%{"direction" => "response", "api_definition" => "x", "query" => false})
 
-    assert {:error, ["a Validate API definition step needs an API definition"]} =
+    assert {:error, ["api_definition is required"]} =
              ValidateApi.init(%{"direction" => "request"})
 
-    assert {:error, ["unknown Validate API definition setting(s): nope"]} =
+    assert {:error, ["nope is not a setting"]} =
              ValidateApi.init(%{"direction" => "request", "api_definition" => "x", "nope" => 1})
   end
 

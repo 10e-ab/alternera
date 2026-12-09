@@ -34,17 +34,20 @@ defmodule Alternera.Plugins.AssertCaller do
     docs: "assert_caller/docs/user.md",
     name: "Assert caller",
     description:
-      "Adds a short-lived JWT the tenant signs, naming the signed-in caller (proxy user or token subject, groups, scopes), for an upstream to check against the tenant's key set; fails with unauthenticated for an anonymous caller unless told to skip."
+      "Adds a short-lived JWT the tenant signs, naming the signed-in caller (proxy user or token subject, groups, scopes), for an upstream to check against the tenant's key set; fails with unauthenticated for an anonymous caller unless told to skip.",
+    settings: :cast
 
   alias Alternera.Plugin.Location
   alias Alternera.Plugin.Provisional.Identity
+  alias Alternera.Plugin.SettingError
 
-  @keys ~w(audience lifetime_seconds header anonymous)
   @default_header "alternera-caller"
   @default_lifetime 60
   @lifetime_range 5..3600
   @max_audience_bytes 500
-  @token_header ~r/^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,64}$/
+  # A header name (a token), or empty for the default.
+  @token_header "^(?:[!#$%&'*+\\-.^_`|~0-9A-Za-z]{1,64})?$"
+  @token_header_regex Regex.compile!(@token_header)
 
   # Headers the request needs as they are: its credentials and framing, the
   # hop-by-hop ones a forwarder strips or acts on, and those the proxy writes
@@ -56,94 +59,39 @@ defmodule Alternera.Plugins.AssertCaller do
   @impl true
   def sides, do: [:request]
 
+  # `audience` is required, but a Configuration step may fill it: the
+  # runner fails the step `not_configured` when it is still empty. The
+  # header's location is built here, once, with its lower-case name.
   @impl true
-  def init(settings) when is_map(settings) do
-    with :ok <- known_keys(settings),
-         {:ok, audience} <- audience(Map.get(settings, "audience")),
-         {:ok, lifetime} <- lifetime(Map.get(settings, "lifetime_seconds")),
-         {:ok, header} <- header(Map.get(settings, "header")),
-         {:ok, anonymous} <- anonymous(Map.get(settings, "anonymous")) do
-      # The header's location built here, once, with its lower-case name.
-      {:ok,
-       %{
-         audience: audience,
-         lifetime: lifetime,
-         header: header,
-         location: header_location(header),
-         anonymous: anonymous
-       }}
-    else
-      {:error, message} -> {:error, [message]}
+  def settings_opts(%{values: values}) do
+    case header(values["header"]) do
+      {:ok, header} ->
+        {:ok,
+         %{
+           audience: values["audience"],
+           lifetime: values["lifetime_seconds"],
+           header: header,
+           location: header_location(header),
+           anonymous: if(values["anonymous"] == "skip", do: :skip, else: :fail)
+         }}
+
+      {:error, error} ->
+        {:error, [error]}
     end
   end
 
-  def init(_settings), do: {:error, ["Assert caller settings must be an object"]}
+  defp header(header) when header in [nil, ""], do: {:ok, @default_header}
 
-  defp known_keys(settings) do
-    case Enum.map(Map.keys(settings), &to_string/1) -- @keys do
-      [] ->
-        :ok
-
-      unknown ->
-        {:error, "unknown Assert caller setting(s): #{Enum.join(Enum.sort(unknown), ", ")}"}
-    end
+  defp header(header) do
+    if reserved_header?(header),
+      do:
+        {:error,
+         SettingError.new(
+           ["header"],
+           "header #{inspect(header)} is one the request needs for itself"
+         )},
+      else: {:ok, String.downcase(header)}
   end
-
-  # Required, but a Configuration step may fill it: the runner fails the
-  # step `not_configured` when it is still empty.
-  defp audience(audience) when is_binary(audience) do
-    case String.trim(audience) do
-      "" ->
-        {:ok, nil}
-
-      trimmed when byte_size(trimmed) <= @max_audience_bytes ->
-        {:ok, trimmed}
-
-      _long ->
-        {:error, "the audience is over #{@max_audience_bytes} bytes"}
-    end
-  end
-
-  defp audience(nil), do: {:ok, nil}
-  defp audience(_other), do: {:error, "the audience must be text"}
-
-  defp lifetime(nil), do: {:ok, @default_lifetime}
-  defp lifetime(""), do: {:ok, @default_lifetime}
-
-  defp lifetime(seconds) when is_integer(seconds) and seconds in @lifetime_range,
-    do: {:ok, seconds}
-
-  defp lifetime(seconds) when is_binary(seconds) do
-    case Integer.parse(String.trim(seconds)) do
-      {number, ""} -> lifetime(number)
-      _ -> {:error, "the lifetime #{inspect(seconds)} is not a number"}
-    end
-  end
-
-  defp lifetime(seconds),
-    do:
-      {:error,
-       "the lifetime #{inspect(seconds)} is not in #{@lifetime_range.first}..#{@lifetime_range.last} seconds"}
-
-  defp header(nil), do: {:ok, @default_header}
-  defp header(""), do: {:ok, @default_header}
-
-  defp header(header) when is_binary(header) do
-    header = String.trim(header)
-
-    cond do
-      not Regex.match?(@token_header, header) ->
-        {:error, "the header #{inspect(header)} is not a header name"}
-
-      reserved_header?(String.downcase(header)) ->
-        {:error, "the header #{inspect(header)} is one the request needs for itself"}
-
-      true ->
-        {:ok, String.downcase(header)}
-    end
-  end
-
-  defp header(_other), do: {:error, "the header must be text"}
 
   @doc """
   Whether the token may not go in the header `name` (any case): one the
@@ -156,23 +104,17 @@ defmodule Alternera.Plugins.AssertCaller do
     name in @reserved_headers or String.starts_with?(name, "x-forwarded-")
   end
 
-  defp anonymous(nil), do: {:ok, :fail}
-  defp anonymous(""), do: {:ok, :fail}
-  defp anonymous("fail"), do: {:ok, :fail}
-  defp anonymous("skip"), do: {:ok, :skip}
-  defp anonymous(other), do: {:error, "anonymous #{inspect(other)} is neither fail nor skip"}
-
   # The header it writes, named by the settings (or the default, which the
   # schema cannot say: its `at` is `[]`).
   @impl true
   def signature(settings, derived) do
     raw = if is_map(settings), do: Map.get(settings, "header"), else: nil
+    raw = if is_binary(raw), do: String.trim(raw), else: raw
 
     {name, at} =
-      case header(raw) do
-        {:ok, name} when is_binary(raw) and raw != "" -> {name, ["header"]}
-        {:ok, name} -> {name, []}
-        {:error, _message} -> {@default_header, []}
+      case is_binary(raw) && Regex.match?(@token_header_regex, raw) && header(raw) do
+        {:ok, name} when raw != "" -> {name, ["header"]}
+        _default -> {@default_header, []}
       end
 
     %{derived | writes: derived.writes ++ [%{location: header_location(name), at: at}]}
@@ -233,6 +175,8 @@ defmodule Alternera.Plugins.AssertCaller do
         key: "audience",
         type: :string,
         required: true,
+        trim: true,
+        max_length: @max_audience_bytes,
         description:
           "The assertion's `aud`: what the upstream calls itself, which it checks. At most #{@max_audience_bytes} bytes."
       },
@@ -241,6 +185,7 @@ defmodule Alternera.Plugins.AssertCaller do
         type: :integer,
         required: false,
         range: {@lifetime_range.first, @lifetime_range.last},
+        default: @default_lifetime,
         description:
           "How long the assertion is valid, in seconds; #{@default_lifetime} when left out."
       },
@@ -250,6 +195,8 @@ defmodule Alternera.Plugins.AssertCaller do
         configurable: false,
         type: :string,
         required: false,
+        trim: true,
+        pattern: @token_header,
         description:
           "The header the assertion goes in, `Alternera-Caller` when left out. A header of that name the client sent is replaced."
       },
@@ -258,6 +205,7 @@ defmodule Alternera.Plugins.AssertCaller do
         type: :enum,
         required: false,
         values: ["fail", "skip"],
+        default: "fail",
         description:
           "What a request with no signed-in caller gets: `fail` (the default) fails the step with `unauthenticated` (401), `skip` sends it on without the header."
       }

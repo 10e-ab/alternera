@@ -10,7 +10,7 @@ defmodule Alternera.Plugins.ServeApi do
 
   The definition is read when the pipeline is prepared, not while it
   runs: `api_definition` is marked `api_definition: :document`
-  (`Alternera.Plugin.schema_field`), so the host hands `init/1` the
+  (`Alternera.Plugin.schema_field`), so the host hands `settings_opts/1` the
   document of the version the step reads, with every registry schema it
   reaches under `components.schemas` and its base path as `servers`.
   With no `api_definition_version` (the usual case) the step follows the
@@ -22,12 +22,12 @@ defmodule Alternera.Plugins.ServeApi do
   active pipeline release's pin under release control).
   `api_definition_version` is a rare override: a version range (`^1.2`)
   serves the release it picks, `draft` the revision the traffic reads,
-  which a pipeline release refuses. `init/1` writes the answer's body
+  which a pipeline release refuses. `settings_opts/1` writes the answer's body
   then, once: JSON here, YAML by the host's writer
   (`Plugin.Host.write_yaml/1`). The host hands an operation's named
   examples as a `Jason.OrderedObject` in the order set for them, which
   both writers keep. Where no tenant is at
-  hand (a save's checks, the editor) `init/1` sees the name and checks
+  hand (a save's checks, the editor) `settings_opts/1` sees the name and checks
   the rest.
 
   The answer is status 200 with `Content-Type` `application/json` (the
@@ -41,47 +41,27 @@ defmodule Alternera.Plugins.ServeApi do
     guide: "../../../docs/guide.md",
     name: "Serve API definition",
     description:
-      "Answers the request with an API definition from the APIs tab, its whole OpenAPI document as JSON or YAML, with the schemas it refers to. Put it in a pipeline at a path such as /openapi.json. Before only."
+      "Answers the request with an API definition from the APIs tab, its whole OpenAPI document as JSON or YAML, with the schemas it refers to. Put it in a pipeline at a path such as /openapi.json. Before only.",
+    settings: :cast
 
   require Logger
 
   alias Alternera.Plugin.Host
 
-  @keys ~w(api_definition api_definition_version format)
+  alias Alternera.Plugin.SettingError
+
   @formats ~w(json yaml)
   @content_types %{"json" => "application/json", "yaml" => "application/yaml"}
 
+  # The schema checks the keys and the format; left here: the definition,
+  # a name or the document the host read in its place, written once.
   @impl true
-  def init(settings) when is_map(settings) do
-    settings = Map.new(settings, fn {key, value} -> {to_string(key), value} end)
-
-    with :ok <- known_keys(settings),
-         {:ok, format} <- format(Map.get(settings, "format")),
-         {:ok, definition} <- definition(Map.get(settings, "api_definition"), format) do
-      {:ok, %{format: format, definition: definition}}
-    else
-      {:error, message} -> {:error, [message]}
+  def settings_opts(%{values: values}) do
+    case definition(values["api_definition"], values["format"]) do
+      {:ok, definition} -> {:ok, %{format: values["format"], definition: definition}}
+      {:error, message} -> {:error, [SettingError.new(["api_definition"], message)]}
     end
   end
-
-  def init(_settings), do: {:error, ["Serve API definition settings must be an object"]}
-
-  defp known_keys(settings) do
-    case Map.keys(settings) -- @keys do
-      [] ->
-        :ok
-
-      unknown ->
-        {:error,
-         "unknown Serve API definition setting(s): #{Enum.join(Enum.sort(unknown), ", ")}"}
-    end
-  end
-
-  defp format(nil), do: {:ok, "json"}
-  defp format(format) when format in @formats, do: {:ok, format}
-
-  defp format(other),
-    do: {:error, "format #{inspect(other)} is not one of #{Enum.join(@formats, ", ")}"}
 
   defp definition(name, _format) when is_binary(name) and name != "", do: {:ok, {:name, name}}
 
@@ -99,8 +79,7 @@ defmodule Alternera.Plugins.ServeApi do
     end
   end
 
-  defp definition(_other, _format),
-    do: {:error, "a Serve API definition step needs an API definition"}
+  defp definition(_other, _format), do: {:error, "api_definition is required"}
 
   defp body(document, "json") do
     case Jason.encode(ordered(document), pretty: true) do
@@ -178,6 +157,7 @@ defmodule Alternera.Plugins.ServeApi do
         required: false,
         configurable: false,
         values: @formats,
+        default: "json",
         description:
           "How the document is written: `json` (default, `application/json`) or `yaml` (`application/yaml`)."
       }

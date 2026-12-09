@@ -240,7 +240,7 @@ defmodule Alternera.Assistant.Turn.ToolProfile do
   A call `profile` answers itself, with this error text, instead of
   running it; nil for one it runs. Under the compact profile,
   `describe_pipelines` without `plugin` or `vocabulary`: the whole
-  catalogue is some 87 KB, more than a local model's context keeps, and a
+  catalogue is some 170 KB, more than a local model's context keeps, and a
   model that asked for it learned nothing it could use. The error names the
   smaller ways to the same answers.
 

@@ -93,10 +93,38 @@ plugin's guide as topic `migrate:<plugin id>/<slug>`
   whose every entry is skipped, a Configuration step with no readable
   override but something skipped. The default, injected by `use
   Alternera.Plugin` for a plugin that does not define it, is `init/1`
-  skipping nothing. Rewrite and Transform each keep a copy of theirs
-  (`Plugins.Rewrite.Settings.load/3`, `Plugins.Transform.Settings.load/3`); Configuration's keeps the readable
-  overrides. The options of either must be plain data, because the
+  skipping nothing; a cast plugin's is the SDK's (below), and
+  Configuration's keeps the readable overrides. The options of either must be plain data, because the
   compiler embeds them in the generated module as a literal.
+* `use Alternera.Plugin, settings: :cast` writes both from the schema
+  instead (`Plugin.Settings`): `Settings.init/2` checks the settings
+  against `settings_schema/0` and the optional `settings_rules/0`
+  (`one_of`, `at_most_one`, `at_least_one`, `together`, `requires`,
+  `only_when`), fills defaults, trims, parses location fields and To
+  rows, and hands a `%Settings{values, direction, side, locations,
+  targets, raw}` to the plugin's `settings_opts/1`, which builds the
+  prepared options and adds the checks a schema cannot say. A refusal is
+  a `%SettingError{key, role, rule, message}` keyed by the setting's path,
+  worded `<field> must be …`, `… is required` or `… is not a setting`, a
+  list row's prefixed with its label and number; `init/1` returns their
+  messages. `Settings.load/2` is the lenient load: it re-casts the stored
+  settings with the bad parts left out, a row `settings_opts/1` refuses
+  with an error keyed inside it included, and keeps the stored row
+  indexes, so a plugin names a row by `Settings.rows/2`, never by its
+  place in `values`. A rule counts `""`, `[]` and `%{}` as unset, and so
+  does the cast for an empty top-level field a Configuration step may
+  fill, so a plugin that takes an empty value as one (Return's and Set's
+  `value`, read from `raw`) keeps that check in `settings_opts/1`. The
+  implicit direction allows `request` and `response`; a plugin whose
+  steps may stand among an Implementation's own declares
+  `%{key: "direction", type: :direction, allows: [...]}`. Throttle,
+  Circuit breaker, Validate, Set, Response cache, Serve API, Serve API
+  docs, Validate API, Request, Rewrite, Transform, Script, Return, Fail,
+  Authorize, Rate limit and Assert caller are cast; Map, unused, is not. Configuration, Resource lookup, Respond and
+  Store write `init/1` themselves: their values are a template or a
+  location, a number or a template, or a template or JSON, which no
+  schema type says, and Configuration reads the tenant settings'
+  vocabulary (`Pipelines.SettingOverrides`) leniently.
 * `call/3` runs the step: it reads what it needs through `Plugin.Inputs`
   and returns what to write, an answer, a hold, a refusal, a skip or a
   failure (<<plugin-sdk-call-shape>>). Which phases a step runs in comes
@@ -114,10 +142,14 @@ plugin's guide as topic `migrate:<plugin id>/<slug>`
   editor returns the LiveComponent module itself, as `Plugins.Script` does
   with `Plugins.Script.Editor`.
 * `settings_schema/0` describes the settings `init/1` takes as plain
-  data, one map per key: `key`, `type` (`:enum`, `:integer`, `:string`,
-  `:boolean`, `:map` or `:list`), `required`, `description`, and by type
+  data, one map per key: `key`, `type` (`:enum`, `:integer`, `:number`,
+  `:string`, `:boolean`, `:json`, `:direction`, `:map` or `:list`),
+  `required`, `default`, `description`, and by type
   `values` and `aliases` (older spellings an enum still reads, each to
-  today's value), `range` (`{min, max}`, inclusive) or `item`, which is
+  today's value), `range` (`{min, max}`, inclusive), `min_length`,
+  `max_length`, `pattern` and `trim` on text, `max_bytes` and `null` on
+  JSON, `min_items` and `max_items` on a list, `allows` on a direction,
+  or `item`, which is
   `:string`, the objects of a list told apart by one key,
   `%{tag: "type", variants: [...]}`, each variant with its `value`,
   `description`, `fields` and an optional `only`
@@ -136,7 +168,10 @@ plugin's guide as topic `migrate:<plugin id>/<slug>`
   `configurable` absent, `false` or `:only`, `reveal` a boolean,
   `json_schema` `:one` or `:by_key` on a `:map`. The `reference-plugins`
   page of the user guide is generated from it
-  (`AlterneraWeb.UserDocs.Generated.Plugins`). The built-in plugins
+  (`AlterneraWeb.UserDocs.Generated.Plugins`), each field with its
+  default and bounds and a plugin's `settings_rules/0` in words, and
+  `Pipelines.Catalogue` gives the MCP tools and the assistant the same
+  schema as data, its `settings_rules` too. The built-in plugins
   build it from the constants their `init/1` checks against
   (`Map.Settings.directions/0`, `outputs/0` and `missing_modes/0`,
   `Script.Settings.directions/0` and `languages/0`, `Rewrite.types/1`, `Rewrite.protocols/0` and `path_actions/0`,
@@ -165,7 +200,8 @@ plugin's guide as topic `migrate:<plugin id>/<slug>`
   only the plugin's outside world can: a plugin host's check of the
   routes a Camel step holds. `Plugin.save_warnings/3` calls it, or gives
   `[]` for a plugin without one or one that raises (logged). The proxy
-  asks it for every enabled step whose settings `init/1` takes when a
+  asks it for every enabled step whose settings `init/1` takes, with the
+  direction its section gives them (`Flow.with_section_direction/2`), when a
   pipeline is saved (`Pipelines.PluginSaveWarnings`, all at once, each
   with 6 s before it gives a "could not be checked" warning instead), and
   never on an import or a draft checked on every edit. A warning never refuses the save.
@@ -1752,7 +1788,16 @@ headers to the catalogue yet.
 Such an editor builds on
 `Alternera.Plugin.Editor` in `alternera_plugin_editor`, apart
 from the SDK so that the runtime SDK does not depend on LiveView: its
-`props/0` names the 31 assigns `StepBodies` passes every step editor,
+`props/0` names the 33 assigns `StepBodies` and the flow view's
+`FlowStepEditor` pass every step editor (`setting_errors`, a refused
+save's `SettingError`s for a cast plugin by `Editor.StepFields.setting_errors/3`,
+and `plugin_module` among them),
+`use Alternera.Plugin.Editor` is the editor base (a read-only guard and a
+catch-all that logs an event the editor does not take, around its
+`handle_event/3`, and `put_settings/2` and `update_props/2`; every proxy
+step editor a cast plugin uses is on it, and a cast plugin without
+`editor/0` gets `Plugin.Editor.Default`, which the registry's editor check
+accepts),
 `notify_step_settings_changed/2` reports new settings to the pipeline editor,
 `put_text/3` and `put_number/3` put a field as typed into the settings (blank
 left out, a number kept as an integer when it is one and as typed otherwise,

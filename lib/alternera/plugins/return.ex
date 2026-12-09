@@ -32,63 +32,44 @@ defmodule Alternera.Plugins.Return do
     description:
       "Ends a called pipeline's flow: its value (a template, or a place it reads) is the result of the Call step that ran the pipeline. Outside a call it ends the current side's steps.",
     any_phase: true,
-    exchange: true
+    exchange: true,
+    settings: :cast
 
   alias Alternera.Plugin.Inputs
   alias Alternera.Plugin.Location
+  alias Alternera.Plugin.SettingError
 
-  @keys ~w(from value direction)
   @max_value_bytes 8_000
 
+  # The schema checks the keys, the direction and the place `from` reads
+  # (`locations`), and the value's size. One of the two is hand-written: an
+  # empty value is a result, which a rule would count as unset.
   @impl true
-  def init(settings) when is_map(settings) do
-    direction =
-      case Location.direction(Map.get(settings, "direction", "request")) do
-        {:ok, direction} -> direction
-        {:error, _message} -> :request
+  def settings_opts(%{values: values, direction: direction, locations: locations, raw: raw}) do
+    direction = direction || :request
+
+    # The cast drops an empty configurable value, but an empty body is a
+    # body: a stored `"value" => ""` returns nothing, as it always has.
+    values =
+      case raw do
+        %{"value" => ""} -> Map.put_new(values, "value", "")
+        _other -> values
       end
 
-    with :ok <- known_keys(settings),
-         {:ok, source} <- source(settings, direction) do
-      {:ok, Map.put(source, :direction, direction)}
-    else
-      {:error, message} -> {:error, [message]}
+    case values do
+      %{"from" => _from, "value" => _value} ->
+        {:error, [SettingError.new(["value"], "from and value cannot be set together")]}
+
+      %{"from" => _from} ->
+        {:ok, %{from: Map.fetch!(locations, ["from"]), value: nil, direction: direction}}
+
+      %{"value" => value} ->
+        {:ok, %{from: nil, value: value, direction: direction}}
+
+      _neither ->
+        {:error, [SettingError.new(["from"], "from or value is required")]}
     end
   end
-
-  def init(_settings), do: {:error, ["Return settings must be an object"]}
-
-  defp known_keys(settings) do
-    case Enum.map(Map.keys(settings), &to_string/1) -- @keys do
-      [] -> :ok
-      unknown -> {:error, "unknown Return setting(s): #{Enum.join(Enum.sort(unknown), ", ")}"}
-    end
-  end
-
-  defp source(%{"from" => _from, "value" => _value}, _direction),
-    do: {:error, "Return takes from or value, not both"}
-
-  defp source(%{"from" => from}, direction) do
-    with {:ok, location} <- Location.parse(from),
-         :ok <- Location.allowed(location, direction, :read) do
-      {:ok, %{from: location, value: nil}}
-    else
-      {:error, message} -> {:error, "Return from: #{message}"}
-    end
-  end
-
-  defp source(%{"value" => value}, _direction)
-       when is_binary(value) and byte_size(value) <= @max_value_bytes,
-       do: {:ok, %{from: nil, value: value}}
-
-  defp source(%{"value" => value}, _direction) when is_binary(value),
-    do: {:error, "the value is over #{@max_value_bytes} bytes"}
-
-  defp source(%{"value" => _value}, _direction),
-    do: {:error, "the value must be text (a template)"}
-
-  defp source(_settings, _direction),
-    do: {:error, "Return needs from (a place) or value (a template)"}
 
   # `{:return, value}`: the runner ends the walk with it (`Pipelines.Runner`).
   @impl true
@@ -116,6 +97,15 @@ defmodule Alternera.Plugins.Return do
   @impl true
   def settings_schema do
     [
+      %{
+        key: "direction",
+        type: :direction,
+        required: false,
+        default: "request",
+        allows: [:request, :response, :answer],
+        description:
+          "The message the step reads from, from its section; an Implementation's (answer) reads the request and what its steps wrote."
+      },
       Map.put(
         Location.schema_field(
           "from",
@@ -132,6 +122,7 @@ defmodule Alternera.Plugins.Return do
         secrecy: :plain,
         template_label: "value",
         required: false,
+        max_length: @max_value_bytes,
         description:
           "The result as a template (`${input.<name>}`, `${steps.<id>.<output>}`, `${var.<name>}`, …), instead of `from`; at most #{@max_value_bytes} bytes."
       }

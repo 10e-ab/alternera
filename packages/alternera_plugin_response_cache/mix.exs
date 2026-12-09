@@ -33,7 +33,9 @@ defmodule AlterneraPluginResponseCache.MixProject do
   defp sdk(app) do
     case System.get_env("ALTERNERA_SDK_PATH") do
       unset when unset in [nil, ""] ->
-        {app, "~> 0.9.0", override: true}
+        # 0.10.1 bumped the SDK alone: the other four stay at 0.10.0.
+        requirement = if app == :alternera_plugin_sdk, do: "~> 0.10.1", else: "~> 0.10.0"
+        {app, requirement, override: true}
 
       checkout ->
         # Absolute only: Mix evaluates a package's mix.exs from that package's

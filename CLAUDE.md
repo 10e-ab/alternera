@@ -332,7 +332,8 @@ LiveView; `alternera_ui_kit`, `alternera_resource_sdk` and
 [10e-ab/alternera-sdk](https://github.com/10e-ab/alternera-sdk) (Apache 2.0),
 with their own CI and an example plugin, and the proxy and every package
 under `packages/` take them through `sdk/1` in their `mix.exs`: from Hex
-(`~> 0.9.0`), or from a checkout when `ALTERNERA_SDK_PATH` names one (an absolute path;
+(`~> 0.10.1` for `alternera_plugin_sdk`, `~> 0.10.0` for the other four),
+or from a checkout when `ALTERNERA_SDK_PATH` names one (an absolute path;
 `sdk/1` refuses a relative one). To change a contract and the proxy
 together, check alternera-sdk out, point `ALTERNERA_SDK_PATH` at it, run
 this suite against it (the SDK's own CI runs only its packages' tests), and
@@ -345,7 +346,7 @@ The plugin hosts' runtime and the two plugins on it, `alternera_plugin_hosts`,
 `alternera_plugin_command`, live in
 [10e-ab/alternera-camel](https://github.com/10e-ab/alternera-camel)
 (Apache 2.0), taken through `camel/1` in `mix.exs`: from Hex
-(`~> 0.9.0`), or from a checkout when `ALTERNERA_CAMEL_PATH` names one (an
+(`~> 0.9.1`), or from a checkout when `ALTERNERA_CAMEL_PATH` names one (an
 absolute path). Their tests through real pipelines stay here
 (`test/alternera/plugins/camel_*`, `command_*`, `test/alternera/plugin_hosts/`)
 and run the Camel host at `HostSpec.default_root()`, the package's
@@ -378,7 +379,7 @@ The WebAssembly framework and the plugins on it
 `alternera_plugin_wasm_module`) live the same way in
 [10e-ab/alternera-wasm](https://github.com/10e-ab/alternera-wasm) (Apache
 2.0, with their internals chapters), taken through `wasm/1` in `mix.exs`:
-from Hex (`~> 0.9.2`), or from a checkout when `ALTERNERA_WASM_PATH` names
+from Hex (`~> 0.9.3`), or from a checkout when `ALTERNERA_WASM_PATH` names
 one. Docker, the dev container and CI take the host program from the
 framework's GitHub release with `mix alternera.wasm_host --fetch`, checked
 against the checksums the Hex package ships. Their tests that need the

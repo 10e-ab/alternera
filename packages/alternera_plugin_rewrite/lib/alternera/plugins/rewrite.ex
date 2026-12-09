@@ -1,7 +1,8 @@
 defmodule Alternera.Plugins.Rewrite do
   @moduledoc """
   Changes the head of the request before it is forwarded, or of the
-  response before it is returned. Settings (`Plugins.Rewrite.Settings`):
+  response before it is returned. Settings (`settings_schema/0`, cast by
+  the SDK, `Alternera.Plugin.Settings`):
 
       %{"direction" => "request", "rewrites" => [%{"type" => "headers", "set" => %{"X-Env" => "staging"}}]}
 
@@ -19,20 +20,22 @@ defmodule Alternera.Plugins.Rewrite do
   the runner adopts them as the exchange, records the writes as the step's
   `written`, and makes the `Host` header follow a host write.
 
-  `init/1` also checks the two things a rewrite writes into a
-  message head as they stand: header names, which must be field names
-  (RFC 9110 §5.1 tokens), and a rewritten path, which may carry neither a
-  space nor a control character. Either would change where a line of the
-  head ends or what it means to the upstream that reads it. A
-  `rewrite_url` target must be an absolute `http` or `https` URL with a
-  host, for the same reason. A `protocol` rewrite's `target_protocol` and
-  a `path` rewrite's `action` must be values this plugin applies
-  (`protocols/0`, `path_actions/0`): any other would do nothing. A write
-  with such a rewrite is refused. A step stored before a check existed is
-  loaded leniently (`load/1`): the rewrites it would refuse are skipped,
-  logged and recorded on the step's outcome, and the others apply; a step
-  with no usable rewrite is unavailable. `H1PoolForwarder` applies the same
-  two checks when it rebuilds a request.
+  The schema also checks the two things a rewrite writes into a
+  message head as they stand: a rewritten path, which may carry neither a
+  space nor a control character (a `pattern`), and, in `settings_opts/1`,
+  header names, which must be field names (RFC 9110 §5.1 tokens). Either
+  would change where a line of the head ends or what it means to the
+  upstream that reads it. A `rewrite_url` target must be an absolute
+  `http` or `https` URL with a host, for the same reason (a `pattern`). A
+  `protocol` rewrite's `target_protocol` and a `path` rewrite's `action`
+  must be values this plugin applies (`protocols/0`, `path_actions/0`):
+  any other would do nothing. A step stored before a check existed is
+  loaded leniently (the SDK's `load/1`): a rewrite the schema or
+  `settings_opts/1` refuses (a request-only type on the response, a header
+  name) is skipped, logged and recorded on the step's outcome, and the
+  others apply at their stored places; a step with no usable rewrite is
+  unavailable. `H1PoolForwarder` applies the header and path checks when it
+  rebuilds a request.
   """
 
   use Alternera.Plugin,
@@ -41,13 +44,13 @@ defmodule Alternera.Plugins.Rewrite do
     writes_url: true,
     name: "Rewrite",
     description:
-      "Changes the head of the request before it is forwarded, or of the response before it is returned: headers, and on the request path, query, host and protocol."
+      "Changes the head of the request before it is forwarded, or of the response before it is returned: headers, and on the request path, query, host and protocol.",
+    settings: :cast
 
   alias Alternera.Plugin.Inputs
   alias Alternera.Plugin.Location
-  alias Alternera.Plugins.Rewrite.Settings
-
-  @shape %{name: "Rewrite", key: :rewrites, noun: "rewrite"}
+  alias Alternera.Plugin.SettingError
+  alias Alternera.Plugin.Settings
 
   @request_types ~w(protocol rewrite_host rewrite_url headers path rewrite query)
   @response_types ~w(headers)
@@ -56,19 +59,11 @@ defmodule Alternera.Plugins.Rewrite do
   @upstream %{in: :upstream, name: "url"}
   # The headers that frame the body: the proxy sets them (`Plugin.Location`).
   @framing_headers ["content-length", "transfer-encoding"]
-  # The fields a rewrite takes as text.
-  @string_fields [
-    {"type", :type},
-    {"field", :field},
-    {"action", :action},
-    {"value", :value},
-    {"pattern", :pattern},
-    {"replacement", :replacement},
-    {"position", :position},
-    {"target_host", :target_host},
-    {"target_url", :target_url},
-    {"path", :path}
-  ]
+  # A path a rewrite writes: no space or control character.
+  @path_pattern "^[^\\x00-\\x20\\x7F]*$"
+  # An absolute http or https URL with a host, without spaces or control
+  # characters.
+  @url_pattern "^(?i)https?://[^\\x00-\\x20\\x7F/?#]+([/?#][^\\x00-\\x20\\x7F]*)?$"
 
   @doc "The rewrite types a step takes on `direction`."
   @spec types(String.t()) :: [String.t()]
@@ -83,33 +78,32 @@ defmodule Alternera.Plugins.Rewrite do
   @spec path_actions() :: [String.t()]
   def path_actions, do: @path_actions
 
-  # The prepared settings keep the rewrites as stored, and `indexed`, each
-  # with its place in the stored list: the place its templates have in the
-  # step's signature (`["rewrites", index, "set", name]`).
+  # The prepared settings keep the rewrites the cast kept, and `indexed`,
+  # each with its place in the stored list (`Settings.rows/2`): the place
+  # its templates have in the step's signature (`["rewrites", index,
+  # "set", name]`). A lenient load that left every stored rewrite out
+  # leaves the step nothing to do: it is unavailable, as before.
   @impl true
-  def init(settings) do
-    with {:ok, opts} <- Settings.init(settings, @shape, &problem/2) do
-      {:ok, prepared(opts, Enum.with_index(opts.rewrites))}
-    end
-  end
+  def settings_opts(%Settings{} = cast) do
+    indexed = Settings.rows(cast, ["rewrites"])
 
-  # A stored step: the rewrites `init/1` would refuse are skipped and named,
-  # the others kept at their stored places.
-  @impl true
-  def load(settings) do
-    with {:ok, opts, skipped} <- Settings.load(settings, @shape, &problem/2) do
-      direction = Atom.to_string(opts.direction)
+    stored? = match?(%{"rewrites" => [_ | _]}, cast.raw)
 
-      indexed =
-        settings
-        |> Settings.value("rewrites", :rewrites)
-        |> List.wrap()
-        |> Enum.with_index()
-        |> Enum.filter(fn {rewrite, _index} ->
-          is_map(rewrite) and problem(rewrite, direction) == nil
-        end)
+    case Enum.flat_map(indexed, fn {rewrite, index} -> problems(rewrite, index) end) do
+      [] when indexed == [] and stored? ->
+        {:error, ["no rewrite is usable"]}
 
-      {:ok, prepared(opts, indexed), skipped}
+      [] ->
+        opts = %{
+          direction: cast.side,
+          answer?: cast.direction == :answer,
+          rewrites: Enum.map(indexed, &elem(&1, 0))
+        }
+
+        {:ok, prepared(opts, indexed)}
+
+      errors ->
+        {:error, errors}
     end
   end
 
@@ -121,7 +115,7 @@ defmodule Alternera.Plugins.Rewrite do
 
     {reads, writes} =
       settings
-      |> Settings.value("rewrites", :rewrites)
+      |> Map.get("rewrites")
       |> List.wrap()
       |> Enum.filter(&is_map/1)
       |> Enum.flat_map(&places(&1, direction))
@@ -391,7 +385,6 @@ defmodule Alternera.Plugins.Rewrite do
         values
         |> Map.keys()
         |> Enum.map(&to_string/1)
-        |> Enum.reject(&framing?/1)
         |> Enum.map(write)
 
       _none ->
@@ -399,8 +392,10 @@ defmodule Alternera.Plugins.Rewrite do
     end
   end
 
+  # A query parameter's: the framing headers (`framing?/1`) are no concern
+  # of a query, so a parameter named `content-length` is written as any.
   defp removed(rewrite, write),
-    do: rewrite |> Map.get("remove") |> names() |> Enum.reject(&framing?/1) |> Enum.map(write)
+    do: rewrite |> Map.get("remove") |> names() |> Enum.map(write)
 
   # A reverse site's door sets the request's upstream; elsewhere
   # `upstream.url` reads the request's own URL (`Plugin.Location`), so a
@@ -450,18 +445,45 @@ defmodule Alternera.Plugins.Rewrite do
   @impl true
   def editor, do: {:builtin, :transform}
 
+  @doc ~s{"Rewrite (<direction>): N rewrite(s)", or "Rewrite (<direction>): none".}
   @impl true
-  def describe(settings), do: Settings.describe(settings, @shape)
+  def describe(settings) when is_map(settings) do
+    direction =
+      case Map.get(settings, "direction") do
+        direction when direction in ["request", "response", "answer"] -> direction
+        _other -> "no direction"
+      end
+
+    count =
+      case Map.get(settings, "rewrites") do
+        [_one] -> "1 rewrite"
+        [_ | _] = list -> "#{length(list)} rewrites"
+        _none -> "none"
+      end
+
+    "Rewrite (#{direction}): #{count}"
+  end
+
+  def describe(_settings), do: "Rewrite: none"
 
   @impl true
   def settings_schema do
     [
-      Settings.direction_field(),
+      %{
+        key: "direction",
+        type: :direction,
+        required: true,
+        allows: [:request, :response, :answer],
+        description:
+          "The message the step changes, and so the one phase it runs in; an Implementation's (answer) changes the request, and its writes may reach the response its flow makes."
+      },
       %{
         key: "rewrites",
         configurable: false,
         type: :list,
         required: false,
+        default: [],
+        item_label: "rewrite",
         description:
           "The rewrites, applied in order. Each names its type; a response step takes headers only.",
         item: %{tag: "type", variants: Enum.map(@request_types, &variant/1)}
@@ -473,7 +495,12 @@ defmodule Alternera.Plugins.Rewrite do
   # request only says so. A type without a clause here fails the schema
   # test rather than going undocumented.
   defp variant(type) do
-    only = if type in @response_types, do: %{}, else: %{only: %{"direction" => ["request"]}}
+    # An Implementation's own step (answer) changes the request too.
+    only =
+      if type in @response_types,
+        do: %{},
+        else: %{only: %{"direction" => ["request", "answer"]}}
+
     {description, fields} = type_schema(type)
     Map.merge(%{value: type, description: description, fields: fields}, only)
   end
@@ -510,6 +537,7 @@ defmodule Alternera.Plugins.Rewrite do
          key: "target_url",
          type: :string,
          required: true,
+         pattern: @url_pattern,
          description: "An absolute `http` or `https` URL with a host, without spaces."
        }
      ]}
@@ -549,6 +577,7 @@ defmodule Alternera.Plugins.Rewrite do
          key: "value",
          type: :string,
          required: false,
+         pattern: @path_pattern,
          description: "The prefix or the new path, without spaces or control characters."
        }
      ]}
@@ -561,6 +590,7 @@ defmodule Alternera.Plugins.Rewrite do
          key: "new_path",
          type: :string,
          required: false,
+         pattern: @path_pattern,
          description:
            "The new path, without spaces or control characters; a leading `/` is added when missing."
        }
@@ -614,138 +644,30 @@ defmodule Alternera.Plugins.Rewrite do
     }
   end
 
-  # The type first, so a body action reads as one; then the schema; then
-  # what the rewrite writes into the head.
-  defp problem(transformation, direction) do
-    with nil <- type_problem(value(transformation, "type", :type), direction) do
-      field_problem(transformation) || head_problem(transformation)
-    end
-  end
+  # What the schema cannot say of one rewrite (the cast checked its type,
+  # fields, enums, path and URL, and a request-only type by its variant's
+  # `only`): header names, map keys no schema field describes.
+  defp problems(%{"type" => "headers"} = rewrite, index),
+    do: header_name_problems(rewrite, ["rewrites", index])
 
-  # The fields a rewrite takes as text are text when present.
-  defp field_problem(transformation) do
-    Enum.find_value(@string_fields, fn {key, atom_key} ->
-      case value(transformation, key, atom_key) do
-        nil -> nil
-        text when is_binary(text) -> nil
-        _other -> "#{key} is invalid"
-      end
-    end)
-  end
+  defp problems(_rewrite, _index), do: []
 
-  defp type_problem(type, direction) do
-    cond do
-      type in types(direction) ->
-        nil
-
-      type == "body" ->
-        ~s{"body" belongs in a Transform step; a Rewrite step changes the head}
-
-      type == nil ->
-        "a rewrite needs a type (#{Enum.join(types(direction), ", ")}); " <>
-          "a body action belongs in a Transform step"
-
-      direction == "response" and type in @request_types ->
-        "a Rewrite step on the response changes headers only, not #{inspect(type)}"
-
-      true ->
-        "#{inspect(type)} is not a rewrite on the #{direction} " <>
-          "(it takes #{Enum.join(types(direction), ", ")})"
-    end
-  end
-
-  defp head_problem(transformation) do
-    case value(transformation, "type", :type) do
-      "headers" ->
-        header_name_problem(transformation)
-
-      "protocol" ->
-        protocol_problem(value(transformation, "target_protocol", :target_protocol))
-
-      "path" ->
-        path_action_problem(transformation) ||
-          path_problem(value(transformation, "value", :value))
-
-      "rewrite" ->
-        path_problem(value(transformation, "new_path", :new_path))
-
-      "rewrite_url" ->
-        url_problem(value(transformation, "target_url", :target_url))
-
-      _other ->
-        nil
-    end
-  end
-
-  # A protocol or path rewrite outside these values would always do nothing.
-  defp protocol_problem(protocol) do
-    unless protocol in @protocols do
-      "target_protocol must be #{Enum.join(@protocols, " or ")}, got #{inspect(protocol)}"
-    end
-  end
-
-  defp path_action_problem(transformation) do
-    action = value(transformation, "action", :action)
-
-    unless action in @path_actions do
-      "a path rewrite's action must be one of #{Enum.join(@path_actions, ", ")}, " <>
-        "got #{inspect(action)}"
-    end
-  end
-
-  defp header_name_problem(transformation) do
+  defp header_name_problems(rewrite, at) do
     named =
-      for {key, atom_key} <- [{"add", :add}, {"set", :set}, {"modify", :modify}],
-          headers = value(transformation, key, atom_key),
-          is_map(headers),
+      for key <- ["add", "set", "modify"],
+          %{} = headers <- [Map.get(rewrite, key)],
           name <- Map.keys(headers),
-          do: name
+          do: {key, name}
 
-    removed =
-      case value(transformation, "remove", :remove) do
-        names when is_list(names) -> names
-        _other -> []
-      end
+    removed = for name <- List.wrap(Map.get(rewrite, "remove")), do: {"remove", name}
 
-    case Enum.find(named ++ removed, &(not header_name?(&1))) do
-      nil -> nil
-      name -> "#{inspect(name)} is not a valid header name"
+    case Enum.find(named ++ removed, fn {_key, name} -> not Location.header_name?(name) end) do
+      nil ->
+        []
+
+      {key, name} ->
+        [SettingError.new(at ++ [key], "#{key}: #{inspect(name)} is not a valid header name")]
     end
-  end
-
-  defp header_name?(name) when is_binary(name), do: Location.header_name?(name)
-  defp header_name?(name) when is_atom(name), do: Location.header_name?(Atom.to_string(name))
-  defp header_name?(_name), do: false
-
-  defp path_problem(path) when is_binary(path) do
-    if String.match?(path, ~r/[\x00-\x20\x7F]/) do
-      "path #{inspect(path)} carries a space or a control character"
-    end
-  end
-
-  defp path_problem(_path), do: nil
-
-  defp url_problem(url) when is_binary(url) and url != "" do
-    cond do
-      String.match?(url, ~r/[\x00-\x20\x7F]/) ->
-        "URL #{inspect(url)} carries a space or a control character"
-
-      match?(
-        %URI{scheme: scheme, host: host}
-        when scheme in ["http", "https"] and host not in [nil, ""],
-        URI.parse(url)
-      ) ->
-        nil
-
-      true ->
-        "URL #{inspect(url)} is not an absolute http or https URL with a host"
-    end
-  end
-
-  defp url_problem(_url), do: "a URL rewrite needs a target_url"
-
-  defp value(transformation, key, atom_key) do
-    Map.get(transformation, key) || Map.get(transformation, atom_key)
   end
 
   # It fails with no type of its own: what is wrong with its settings the
