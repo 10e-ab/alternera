@@ -224,7 +224,7 @@ defmodule Alternera.MixProject do
       {:alternera_plugin_script, path: "packages/alternera_plugin_script"},
       {:alternera_plugin_request, path: "packages/alternera_plugin_request"},
       split_dep(:alternera_plugin_anypoint_mq, "~> 0.9.1", "ALTERNERA_ANYPOINT_MQ_PATH"),
-      split_dep(:alternera_plugin_sqs, "~> 0.9.1", "ALTERNERA_SQS_PATH"),
+      split_dep(:alternera_plugin_sqs, "~> 0.9.2", "ALTERNERA_SQS_PATH"),
       # The plugin hosts' runtime and the Camel and Command steps on it.
       camel(:alternera_plugin_hosts),
       camel(:alternera_plugin_camel),
