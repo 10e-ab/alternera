@@ -629,9 +629,7 @@ defmodule Alternera.Plugins.Camel.EditorTest do
       write_routes(view, "  ")
       save(view, pipeline)
 
-      # Camel 0.9.1 casts `definition` with the pattern \S, and the SDK
-      # words a pattern error with the pattern itself.
-      assert view |> element("##{@card}-definition-error") |> render() =~ "Definition must match"
+      assert view |> element("##{@card}-definition-error") |> render() =~ "Definition is empty"
 
       # The hook puts these on what a screen reader focuses.
       assert has_element?(
@@ -1014,16 +1012,15 @@ defmodule Alternera.Plugins.Camel.EditorTest do
       refute has_element?(view, "##{@card}-listed [data-status='missing']")
       refute has_element?(view, "##{@card}-listed-add-all")
 
-      # An added row has no value yet, and an input needs one to save.
-      for i <- 0..2, do: type_into(view, "#{@card}-input-#{i}-value", "v#{i}")
+      # An added row saves with an empty value.
       save(view, pipeline)
 
       assert [%{"settings" => settings}] = request_steps(pipeline, tenant)
 
       assert settings["inputs"] == [
-               %{"name" => "who", "value" => "v0", "as" => "header"},
-               %{"name" => "name", "value" => "v1", "as" => "field"},
-               %{"name" => "role", "value" => "v2", "as" => "property"}
+               %{"name" => "who", "value" => "", "as" => "header"},
+               %{"name" => "name", "value" => "", "as" => "field"},
+               %{"name" => "role", "value" => "", "as" => "property"}
              ]
     end
 
@@ -1276,12 +1273,10 @@ defmodule Alternera.Plugins.Camel.EditorTest do
 
       assert has_element?(view, "##{@card}-listed-0[data-status='sent']")
       assert has_element?(view, "##{@card}-input-0-as-field[aria-checked='true']")
-      # An added row has no value yet, and an input needs one to save.
-      type_into(view, "#{@card}-input-0-value", "Ada")
       save(view, pipeline)
 
       assert [%{"settings" => settings}] = request_steps(pipeline, tenant)
-      assert settings["inputs"] == [%{"name" => "name", "value" => "Ada", "as" => "field"}]
+      assert settings["inputs"] == [%{"name" => "name", "value" => "", "as" => "field"}]
     end
 
     defp ready?(deadline) do

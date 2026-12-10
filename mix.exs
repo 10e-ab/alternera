@@ -354,7 +354,7 @@ defmodule Alternera.MixProject do
   defp camel(app) do
     case System.get_env("ALTERNERA_CAMEL_PATH") do
       unset when unset in [nil, ""] ->
-        {app, "~> 0.9.1"}
+        {app, "~> 0.9.2"}
 
       checkout ->
         # Absolute only, as ALTERNERA_SDK_PATH below.

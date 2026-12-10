@@ -883,7 +883,7 @@ defmodule Alternera.Plugins.CamelWrittenTest do
 
   test "settings: the entry is a route name, the document text and not empty" do
     assert {:error, [message]} = Camel.init(settings("  "))
-    assert message =~ "definition must match"
+    assert message =~ "definition is empty"
 
     assert {:error, [message]} = Camel.init(settings(@lookup, %{"route" => "a/b"}))
     assert message =~ "must name a route of the routes written here"
