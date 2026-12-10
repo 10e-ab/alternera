@@ -2,11 +2,11 @@ defmodule AlterneraWeb.Workbench.SchemaHistoryItem do
   @moduledoc """
   A stored JSON Schema's version history as a Workbench item
   (`AlterneraWeb.Workbench.Item`), keyed
-  `"schema-history:<tenant id>:<schema id>"`: the pipeline history tab's
-  panel (`Workbench.PipelineHistoryItem`, `Components.VersionHistory`) for a
-  schema. Every save of a schema is a version (`Schema.Version`, a
-  snapshot with who made it), so the panel lists them, shows what each
-  changed since the one before, compares two and restores one.
+  `"schema-history:<tenant id>:<schema id>"`: the version history panel
+  (`Components.VersionHistory`) for a schema. Every save of a schema is a
+  version (`Schema.Version`, a snapshot with who made it), so the panel
+  lists them, shows what each changed since the one before, compares two
+  and restores one.
 
   The tenant is in the key, as in `Workbench.SchemaItem`, and the tab opens
   with `tenant: :key`. Behind the `version_history` feature, as the

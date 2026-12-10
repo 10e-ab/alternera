@@ -1530,6 +1530,13 @@ defmodule Alternera.ExportImport.Importer do
     proxy_users: :include_proxy_users
   ]
 
+  # The groups of `@resource_includes` the file has entries of, in that
+  # order.
+  defp tenant_resource_groups(parsed) do
+    resources = Map.get(parsed, :tenant_resources) || %{}
+    for {group, _option} <- @resource_includes, Map.get(resources, group, []) != [], do: group
+  end
+
   # The file's environments, variables, reverse sites and proxy users, each
   # group dropped whose `:include_*` option is false.
   defp included_resources(parsed, opts) do
@@ -2544,6 +2551,9 @@ defmodule Alternera.ExportImport.Importer do
           resources: record_summary
         }),
       changes: changes,
+      # The environments, variables, reverse sites and proxy users the file
+      # carries, whatever is ticked: the page's Include box for each.
+      tenant_resource_groups: tenant_resource_groups(parsed),
       # The secret variables the file names (`TenantResources.preview/4`):
       # whether each has a value here or among `:secrets`.
       secrets: secrets,

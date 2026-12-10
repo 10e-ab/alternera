@@ -181,7 +181,8 @@ by `scripts/assistant_spike.sh`:
   `ToolScope.needs_card/0`, an explicit list: every delete, every
   `update_tenant_*` settings tool, and the tools that change trust or
   routing (certificates and CAs, reverse sites, the active compiled
-  pipelines, auth profiles and their tokens), every pipeline save
+  pipelines, auth profiles and their tokens, and how callers sign in:
+  trusted issuers, usage plans, token subjects and API keys), every pipeline save
   (`save_pipeline_text`, `save_pipeline_changes`,
   `commit_editing_session`: while
   the tenant runs interpreted a saved pipeline serves traffic at once), and

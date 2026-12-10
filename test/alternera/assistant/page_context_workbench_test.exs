@@ -24,11 +24,11 @@ defmodule Alternera.Assistant.PageContextWorkbenchTest do
     test "keeps the tab in focus and the other drawn tabs" do
       assert %PageContext{
                workbench_tab: "pipeline-flow:" <> @pipeline,
-               workbench_shown: ["pipeline-history:" <> @other]
+               workbench_shown: ["pipeline-flow:" <> @other]
              } =
                context(
                  workbench_tab: "pipeline-flow:#{@pipeline}",
-                 workbench_shown: ["pipeline-history:#{@other}"]
+                 workbench_shown: ["pipeline-flow:#{@other}"]
                )
     end
 
@@ -92,14 +92,14 @@ defmodule Alternera.Assistant.PageContextWorkbenchTest do
         prompt(
           context(
             workbench_tab: "pipeline-flow:#{@pipeline}",
-            workbench_shown: ["pipeline-history:#{@other}"]
+            workbench_shown: ["pipeline-flow:#{@other}"]
           )
         )
 
       assert prompt =~ "its tab in focus: the flow view of pipeline #{@pipeline}"
 
       assert prompt =~
-               "also shown in another Workbench pane: the version history of pipeline #{@other}"
+               "also shown in another Workbench pane: the flow view of pipeline #{@other}"
 
       refute prompt =~ "they mean pipeline #{@other}"
     end

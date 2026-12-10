@@ -63,7 +63,7 @@ defmodule AlterneraWeb.CliApiTest do
           password: "password123",
           tenant_id: ctx.tenant.id
         })
-        |> json_response(200)
+        |> json_response(201)
 
       assert %{"api_key" => "apikey_" <> _, "role" => "tenant_admin"} = body["data"]
 
@@ -86,7 +86,7 @@ defmodule AlterneraWeb.CliApiTest do
           password: "password123",
           tenant: ctx.tenant.slug
         })
-        |> json_response(200)
+        |> json_response(201)
 
       assert body["data"]["tenant_id"] == ctx.tenant.id
     end
@@ -139,7 +139,7 @@ defmodule AlterneraWeb.CliApiTest do
           password: "password123",
           tenant: shared
         })
-        |> json_response(200)
+        |> json_response(201)
 
       assert body["data"]["tenant_id"] == mine.id
     end

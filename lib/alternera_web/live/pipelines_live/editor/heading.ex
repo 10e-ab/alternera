@@ -39,8 +39,6 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Heading do
     required: true,
     doc: "the exchange the preview runs on; the Flow link opens the flow on it"
 
-  attr :show_history, :boolean, required: true
-
   attr :editing, :map,
     required: true,
     doc: "this client's place in the editing session, nil outside one"
@@ -104,25 +102,6 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Heading do
       >
         <.icon name="hero-rectangle-group" class="w-3.5 h-3.5 mr-1" /> Flow
       </.link>
-      <%!-- With the Workbench on, the history opens as a tab after this
-         one (`Workbench.PipelineHistoryItem`; the hook takes the click
-         before `phx-click`); without it, the panel below the editor. --%>
-      <%= if @pipeline.id && not @embedded &&
-               Alternera.Licensing.feature_enabled?(:version_history) do %>
-        <button
-          type="button"
-          id={@dom_prefix <> "pipeline-editor-history"}
-          phx-click="toggle_history"
-          phx-target={@myself}
-          data-workbench-open={"pipeline-history:#{@pipeline.id}"}
-          class={[
-            "alternera-btn alternera-btn-xs",
-            if(@show_history, do: "alternera-btn-primary", else: "alternera-btn-secondary")
-          ]}
-        >
-          <.icon name="hero-clock" class="w-3.5 h-3.5 mr-1" /> History
-        </button>
-      <% end %>
       <%!-- The draft's note, in the heading's line: empty (its
          placeholder) until the draft has changes, so another client's
          first change never moves anything; the discard question

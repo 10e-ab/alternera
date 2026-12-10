@@ -193,6 +193,30 @@ defmodule AlterneraWeb.PipelinesLive.FlowParallelTest do
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?revision=1")
       refute has_element?(view, "#pipeline-flow-layout-parallel")
     end
+
+    test "the version history a test's history row opens can be closed", %{
+      conn: conn,
+      pipeline: pipeline
+    } do
+      Alternera.Licensing.put_test_override(
+        :features,
+        Map.merge(Map.new(Alternera.Licensing.configured_features()), %{version_history: true})
+      )
+
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+      view |> element("#pipeline-flow-layout-parallel") |> render_click()
+
+      # A test's history row's Changes (`TestsPanel`'s `tests_show_version`).
+      view
+      |> with_target("[id^='pipeline-editor-component-']")
+      |> render_click("tests_show_version", %{"version" => Ecto.UUID.generate()})
+
+      assert has_element?(view, "#pipeline-editor-history-panel")
+
+      view |> element("#pipeline-editor-history-close") |> render_click()
+
+      refute has_element?(view, "#pipeline-editor-history-panel")
+    end
   end
 
   describe "the Workbench tab" do

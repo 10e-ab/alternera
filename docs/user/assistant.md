@@ -792,11 +792,9 @@ try to talk it into any of them:
   - reverse sites, the active compiled pipelines and the release
     control;
   - auth profiles: creating or changing one, or its token;
-  - changing a proxy user's API key, a trusted issuer or a usage plan,
+  - creating or changing a trusted issuer or a usage plan, changing a
+    proxy user's API key, registering a token subject for a proxy user,
     resetting a caller's usage, and rotating the caller signing key.
-
-Creating a trusted issuer or a usage plan, and registering a token
-subject for a proxy user, ask nothing first.
 
 ### Running them without asking
 
@@ -813,8 +811,9 @@ agent may take without a card, on every backend:
 - **Tenant settings**, a store's settings among them;
 - **Trust, access and routing**: certificates and CAs, reverse sites,
   the active compiled pipelines and the release control, auth profiles
-  and their tokens, proxy users' API keys, trusted issuers and usage
-  plans, resetting a caller's usage and rotating the caller signing key;
+  and their tokens, proxy users' API keys and token subjects, trusted
+  issuers and usage plans, resetting a caller's usage and rotating the
+  caller signing key;
 - **Requests sent from the proxy**: running a pipeline step.
 
 None is picked until you pick it, and only the kinds the current

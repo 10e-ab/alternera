@@ -18,10 +18,9 @@ defmodule AlterneraWeb.Workbench do
   `"pipeline-flow:<pipeline id>"` (`Workbench.PipelineFlowItem`; a new
   pipeline's is `"pipeline-flow:new"`, seeded with a query,
   `"pipeline-flow:new?from_exchange=<id>"`, which opens as
-  `"pipeline-flow:new:<uuid>"`),
-  `"pipeline-history:<pipeline id>"` (`Workbench.PipelineHistoryItem`)
-  and the test editor, `"test:<test id>"` or, for a test not saved yet,
-  `"test:new"` with the seed as a query (`"test:new?type=spy&from_exchange=<id>"`,
+  `"pipeline-flow:new:<uuid>"`), the test editor, `"test:<test id>"` or,
+  for a test not saved yet, `"test:new"` with the seed as a query
+  (`"test:new?type=spy&from_exchange=<id>"`,
   `Workbench.TestEditorItem.new_key/1`), which opens as `"test:new:<uuid>"`,
   and the pipeline test editor, `"pipeline-test:<test id>"` or, for a test
   not saved yet, `"pipeline-test:new?pipeline=<pipeline id>"`, which opens
@@ -75,7 +74,6 @@ defmodule AlterneraWeb.Workbench do
   alias AlterneraWeb.Workbench.ExchangeItem
   alias AlterneraWeb.Workbench.PipelineExecutionsItem
   alias AlterneraWeb.Workbench.PipelineFlowItem
-  alias AlterneraWeb.Workbench.PipelineHistoryItem
   alias AlterneraWeb.Workbench.PipelineTestEditorItem
   alias AlterneraWeb.Workbench.ProxyUserItem
   alias AlterneraWeb.Workbench.ReleaseCompareItem
@@ -310,7 +308,6 @@ defmodule AlterneraWeb.Workbench do
           TestExecutionItem,
           PipelineExecutionsItem,
           PipelineFlowItem,
-          PipelineHistoryItem,
           ExchangeItem,
           TestEditorItem,
           PipelineTestEditorItem,

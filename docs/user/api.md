@@ -124,7 +124,7 @@ It takes:
 - `name` (default *alternera cli*);
 - `expires_in_days` (default 90, at most 365).
 
-It answers the key once:
+It answers the key once, with `201`:
 
 ```json
 {"data": {"api_key": "apikey_…", "expires_at": "…", "role": "tenant_admin",
@@ -156,8 +156,8 @@ from a script:
 - `POST /api/admin/api-keys` with `tenant` (id, slug or name) and
   optionally `name` and `expires_in_days` makes a key of your own for a
   tenant you are a member of, with your role there, and answers it once
-  with `201`, in the body [a key from a password](#a-key-from-a-password)
-  answers (that route answers `200`). It
+  with `201` and the body [a key from a password](#a-key-from-a-password)
+  answers. It
   takes a key with no tenant, the one the
   [server's console](#creating-an-api-key) prints, say, so a setup script
   needs no password. The new key lives as long as `expires_in_days` says,

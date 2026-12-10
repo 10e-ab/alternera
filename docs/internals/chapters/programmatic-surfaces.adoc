@@ -1200,7 +1200,9 @@ session must stick to one node.
   sites of a cycle (a swap), which no order can write. A name the tenant lacks is left unset
   with a warning. Writes run as the actor when there is one.
   `include_environments`, `include_variables`, `include_reverse_sites`
-  and `include_proxy_users` leave a group out. Format version 18 adds
+  and `include_proxy_users` leave a group out; the preview's
+  `tenant_resource_groups` names the groups the file carries, whatever
+  is left out, for the import page's Include boxes. Format version 18 adds
   the records of the resource packages (`ExportImport.ResourceRecords`):
   Export All reads every hosted resource of the tenant with the system
   actor and passes them to `Archive.create_archive/4` as

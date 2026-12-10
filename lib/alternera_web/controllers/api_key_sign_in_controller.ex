@@ -15,8 +15,8 @@ defmodule AlterneraWeb.ApiKeySignInController do
   The key gets the user's role: with `tenant_id` the role of their
   membership there (a key of a tenant they do not belong to is refused);
   without, a super admin's key is a `super_admin` key, and anyone else is
-  asked to name a tenant. The answer holds the key once, as the API key
-  page shows it once:
+  asked to name a tenant. The answer, a `201`, holds the key once, as the
+  API key page shows it once:
 
       {"data": {"api_key": "...", "expires_at": "...", "role": "tenant_admin",
                 "tenant_id": "...", "email": "..."}}
@@ -42,7 +42,7 @@ defmodule AlterneraWeb.ApiKeySignInController do
          {:ok, role, tenant_id} <- ApiKeyMint.key_role(user, tenant_id),
          {:ok, key} <- ApiKeyMint.mint(user, role, tenant_id, days, params["name"]) do
       Logger.info("[ApiKeySignIn] minted a #{role} key for user #{user.id}")
-      json(conn, ApiKeyMint.answer(user, key, role, tenant_id))
+      conn |> put_status(201) |> json(ApiKeyMint.answer(user, key, role, tenant_id))
     else
       {:error, status, message} ->
         conn |> put_status(status) |> json(%{error: message})

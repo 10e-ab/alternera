@@ -46,6 +46,7 @@ defmodule Alternera.Assistant.ToolScopeTest do
     assert ToolScope.card_group(:delete_pipeline) == :deletes
     assert ToolScope.card_group(:update_tenant_basic) == :settings
     assert ToolScope.card_group(:create_reverse_site) == :trust
+    assert ToolScope.card_group(:create_trusted_issuer) == :trust
     assert ToolScope.card_group(:run_pipeline_step) == :outbound
     assert ToolScope.card_group(:save_pipeline_text) == :writes
     assert ToolScope.card_group(:list_pipelines) == nil
@@ -70,6 +71,9 @@ defmodule Alternera.Assistant.ToolScopeTest do
           :create_proxy_client_cert,
           :upload_server_certificate,
           :create_reverse_site,
+          :create_trusted_issuer,
+          :create_usage_plan,
+          :create_proxy_user_jwt_subject,
           :set_auth_profile_token,
           :create_auth_profile,
           :update_auth_profile,
