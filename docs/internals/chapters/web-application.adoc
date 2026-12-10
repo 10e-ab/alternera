@@ -2518,11 +2518,8 @@ neighbour. An item type implements `Workbench.Item`: the trace
 (`TestExecutionItem`), Pipeline Executions (`PipelineExecutionsItem`), a
 pipeline's flow (`PipelineFlowItem`, which draws the flow page's
 `PipelinesLive.FlowState` with `PipelinesLive.FlowComponents`, the
-pipeline editor in its Parallel and Text layouts), a
-pipeline's version history (`PipelineHistoryItem`, hosting
-`Components.VersionHistory`; it answers the restore messages the
-component sends its process), the test editor (`TestEditorItem`) and the
-pipeline test editor
+pipeline editor in its Parallel and Text layouts), the test editor
+(`TestEditorItem`) and the pipeline test editor
 (`PipelineTestEditorItem`), named by keys `"<type>:<id>"`
 (`Workbench.parse_key/1`). The pipeline test editor has no editing
 session: its component holds the draft (`Testing.PipelineTestDraft`) and

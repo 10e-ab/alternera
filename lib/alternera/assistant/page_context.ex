@@ -587,7 +587,6 @@ defmodule Alternera.Assistant.PageContext do
   # their keys: how the line names each, and what its id is.
   @workbench_tabs %{
     "pipeline-flow" => {"the flow view of pipeline ~s", :pipeline},
-    "pipeline-history" => {"the version history of pipeline ~s", :pipeline},
     "pipeline-test" => {"the editor of pipeline test ~s", nil},
     "test" => {"the test editor of test ~s", :test},
     "trace" => {"the trace of exchange ~s", :exchange},

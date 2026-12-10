@@ -51,8 +51,9 @@ name.
 4. Pick the [import mode](#choosing-an-import-mode): **Create only** for
    a first copy, **Update existing** to refresh an earlier copy.
 5. Choose what to import (see [below](#choosing-what-to-import)).
-6. **Apply Import** and read **Results**: each failed test, pipeline or
-   settings group is listed there by name with its reason.
+6. **Apply Import** and read **Results**: each failed test, pipeline,
+   settings group, environment, variable, reverse site or proxy user is
+   listed there by name with its reason.
 7. On a target with [release control](pipelines.md#releases) on, the
    imported pipelines are not live yet: put them in a release, try it
    by [making it live in an environment](pipelines.md#releases) first
@@ -127,14 +128,14 @@ this": untick what you want to leave out or keep as it is.
   whole, or one setting to keep the target's value. A group that would
   change nothing is not written: **Results** count it as **Unchanged**.
 - **Environments, variables, reverse sites and proxy users**, which only
-  an **Export all** ZIP carries, have no checkbox under **Include:** and
-  no tick each: the page imports them all, under the mode you picked.
-  Each one the import creates or updates is listed under **Changes**,
-  marked `create` or `update`, an updated one with what it changes; the
-  four tiles do not count them. To leave one of these groups out,
-  import [over the API](#importing-over-the-api) with its `include_*`
-  option, or with the [command-line client](cli.md#moving-configuration)'s
-  `--skip`.
+  an **Export all** ZIP carries, each have a checkbox under **Include:**
+  when the file carries any; untick one to leave that group out whole.
+  There is no tick per entry: a group is imported whole, under the mode
+  you picked. Each one the import creates or updates is listed under
+  **Changes**, marked `create` or `update`, an updated one with what it
+  changes, and counted in the tiles. Each is written with your own
+  rights: one your role or the tenant's licence does not allow fails,
+  and **Results** says so.
 
 The preview checks what is left: if a pipeline would be refused on save
 after your ticks, the page says why. An import over the API takes the
@@ -537,8 +538,11 @@ where the import would write it, a pipeline whose save would be refused
 single-file export whose `resource_type` is not `test`, `pipeline`,
 `pipeline_release`, `resource_records` or `tenant_settings`, or a
 document that is not a mapping. The **Include:** checkboxes for **Tests**, **Pipelines**,
-**Settings**, **Recipes**, **Schemas**, **API definitions** and
-**Resources** leave a group out. Nothing is written until you apply.
+**Settings**, **Recipes**, **Schemas**, **API definitions**,
+**Resources**, **Environments**, **Variables in the file**, **Reverse
+sites** and **Proxy users** leave a group out. **Variables in the file**
+covers only the file's variables: the [Variables step](#the-variables-step)
+still writes the values you enter there. Nothing is written until you apply.
 
 Schemas are written first, before the tests and pipelines, so a
 pipeline whose Validate JSON step refers to a schema in the same file
@@ -689,9 +693,12 @@ lists it as a failed settings group, while the rest of the file lands.
 and **Failed** for tests and for pipelines, **Created**, **Replaced**,
 **Unchanged**, **Skipped** and **Failed** for recipes,
 **Created**, **Updated**, **Unchanged**, **Skipped** and **Failed** for
-schemas, for API definitions and for each resource whose records the
+schemas, for API definitions, for each resource whose records the
 file carries (each shown when the file carries any; a resource this
-build does not host with its records skipped and the reason), and
+build does not host with its records skipped and the reason) and for
+the environments, variables, reverse sites and proxy users of an
+**Export all** ZIP (each shown when the import touched any, in orange
+when any of its writes failed), and
 **Updated**,
 **Unchanged** and **Failed** settings groups. When the file's pipelines
 carry [triggers](pipeline-triggers.md#import-export-and-releases), a
@@ -710,13 +717,6 @@ Tests** and **Go to Pipelines** appear for whichever kind the import
 created or updated. Imported tests and pipelines are ordinary ones
 afterwards; a pipeline still has to be compiled where compiled matching
 is in use.
-
-The environments, variables, reverse sites and proxy users of an
-**Export all** ZIP have no card on **Results**. What the import created,
-updated, left unchanged or failed to write among them is in the answer
-of an [import over the API](#importing-over-the-api); the page shows the
-ones it is about to write in the preview's **Changes** list, and a write
-that fails is recorded in the server log.
 
 ### Importing over the API
 
@@ -749,7 +749,7 @@ Both routes take the options that leave parts of the file out:
 | Option | What it leaves out | Also taken by MCP's |
 |--------|--------------------|---------------------|
 | `include_tests`, `include_pipelines`, `include_settings`, `include_recipes`, `include_schemas`, `include_api_definitions` | A group, as the **Include:** checkboxes do | `import_apply` (the same six) |
-| `include_environments`, `include_variables`, `include_reverse_sites`, `include_proxy_users` | One of the other groups of an **Export all** ZIP | |
+| `include_environments`, `include_variables`, `include_reverse_sites`, `include_proxy_users` | One of the other groups of an **Export all** ZIP, as the **Include:** checkboxes do | |
 | `include_resources` | Every resource record, as unticking **Resources** does | `import_apply` |
 | `leave_out_schemas`, `leave_out_api_definitions` | Single schemas and API definitions, as the pick lists' unticked ones: each a list of the file's names | `import_validate` and `import_apply` |
 
@@ -801,7 +801,8 @@ same, with `created`, `updated`, `unchanged`, `skipped`, `failed` and
 Writing an environment needs the `environments` licence. On a target
 without it, each environment the import would create or update counts
 as `failed` under `environments`, with the reason in `errors`, and the
-rest of the file still lands.
+rest of the file still lands; the page's **Results** lists them on the
+**Environments** card.
 
 The [resource](resources.md) records of an **Export all** ZIP are
 written after those, a resource that others refer to before the ones

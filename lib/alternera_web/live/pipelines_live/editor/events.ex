@@ -146,7 +146,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Events do
     tests_schedule_cancel tests_schedule_remove tests_review tests_check_staleness
     tests_review_updates)
   @text_events ~w(pipeline_text_change pipeline_text_open pipeline_text_suggest)
-  @preview_events ~w(clear_exchange_link link_last_match link_opened_exchange preview_context_add preview_context_remove preview_full_body preview_inputs_change preview_inputs_reset preview_sampling refresh_last_match run_preview set_exchange_id_input set_preview_source toggle_history update_exchange_link)
+  @preview_events ~w(clear_exchange_link link_last_match link_opened_exchange preview_context_add preview_context_remove preview_full_body preview_inputs_change preview_inputs_reset preview_sampling refresh_last_match run_preview set_exchange_id_input set_preview_source close_history update_exchange_link)
 
   @doc """
   An editor event the read-only check let through, handled by its
@@ -1566,13 +1566,13 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Events do
 
   # ── preview ─────────────────────────────────────────────
   #
-  # The preview and the exchange it runs against: History, sampling, the
+  # The preview and the exchange it runs against: sampling, the
   # full body, the preview's inputs, Run preview, its source, and the
-  # linked exchange and the last match.
+  # linked exchange and the last match; and closing the version history a
+  # test's history row opened.
 
-  defp preview_event("toggle_history", _params, socket) do
-    {:noreply, assign(socket, :show_history, !socket.assigns.show_history)}
-  end
+  defp preview_event("close_history", _params, socket),
+    do: {:noreply, assign(socket, show_history: false, history_focus_version: nil)}
 
   # Refresh: reads the exchange again (it may have been deleted since the
   # editor opened) and re-runs the preview. With "Last match" selected it

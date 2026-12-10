@@ -18,6 +18,20 @@ defmodule AlterneraWeb.ImportLive do
 
   @accepted_extensions ~w(.yaml .yml .zip)
 
+  # The environments, variables, reverse sites and proxy users of an
+  # Export all file (`Importer`'s `@resource_includes`): the preview's and
+  # the results' key, the Include assign and option, the tick's value and
+  # its label.
+  @tenant_resource_groups [
+    {:environments, :include_environments, "environments", "Environments"},
+    # Not "Variables": the Variables step writes the ones the pipelines
+    # need, whatever this tick says.
+    {:tenant_variables, :include_variables, "variables", "Variables in the file"},
+    {:reverse_sites, :include_reverse_sites, "reverse_sites", "Reverse sites"},
+    {:proxy_users, :include_proxy_users, "proxy_users", "Proxy users"}
+  ]
+  @tenant_resource_values Enum.map(@tenant_resource_groups, &elem(&1, 2))
+
   @impl true
   def mount(_params, _session, socket) do
     current_user = socket.assigns[:current_user]
@@ -38,6 +52,10 @@ defmodule AlterneraWeb.ImportLive do
       |> assign(:include_schemas, true)
       |> assign(:include_api_definitions, true)
       |> assign(:include_resources, true)
+      |> assign(:include_environments, true)
+      |> assign(:include_variables, true)
+      |> assign(:include_reverse_sites, true)
+      |> assign(:include_proxy_users, true)
       |> assign(:keep_access, false)
       |> assign(:pipeline_pick, nil)
       |> assign(:tests_left_out, MapSet.new())
@@ -349,27 +367,33 @@ defmodule AlterneraWeb.ImportLive do
             <% resource_summary = Map.get(@preview.summary, :resources, %{}) %>
             <% resource_total =
               resource_totals(if(@include_resources, do: resource_summary, else: %{})) %>
+            <%!-- Environments, variables, reverse sites and proxy users: a
+                  group left out is not in the summary's counts. --%>
+            <% tenant_total = tenant_resource_totals(@preview.summary) %>
             <% total_create =
               Map.get(@preview.summary.tests, :create, 0) +
                 Map.get(@preview.summary.pipelines, :create, 0) +
                 Map.get(recipe_summary, :create, 0) +
                 Map.get(schema_summary, :create, 0) +
                 Map.get(definition_summary, :create, 0) +
-                resource_total.create %>
+                resource_total.create +
+                tenant_total.create %>
             <% total_update =
               Map.get(@preview.summary.tests, :update, 0) +
                 Map.get(@preview.summary.pipelines, :update, 0) +
                 Map.get(recipe_summary, :replace, 0) +
                 Map.get(schema_summary, :update, 0) +
                 Map.get(definition_summary, :update, 0) +
-                resource_total.update %>
+                resource_total.update +
+                tenant_total.update %>
             <% total_unchanged =
               Map.get(@preview.summary.tests, :skip, 0) +
                 Map.get(@preview.summary.pipelines, :skip, 0) +
                 Map.get(recipe_summary, :skip, 0) +
                 Map.get(schema_summary, :skip, 0) +
                 Map.get(definition_summary, :skip, 0) +
-                resource_total.skip %>
+                resource_total.skip +
+                tenant_total.skip %>
             <%!-- The settings the import changes, those left out not
                   counted; listed under the tiles. --%>
             <% total_settings = settings_count(@preview, @settings_left_out) %>
@@ -494,7 +518,14 @@ defmodule AlterneraWeb.ImportLive do
               Enum.any?(@preview.changes, &(&1.resource_type == "api_definition")) or
                 definition_summary |> Map.values() |> Enum.sum() > 0 %>
             <% has_resources = resource_summary != %{} %>
-            <%= if Enum.any?([
+            <% tenant_groups = @preview[:tenant_resource_groups] || [] %>
+            <% tenant_includes = %{
+              include_environments: @include_environments,
+              include_variables: @include_variables,
+              include_reverse_sites: @include_reverse_sites,
+              include_proxy_users: @include_proxy_users
+            } %>
+            <%= if tenant_groups != [] or Enum.any?([
                      has_tests,
                      has_pipelines,
                      has_settings,
@@ -716,6 +747,23 @@ defmodule AlterneraWeb.ImportLive do
                   >
                     (needs the tenant admin role)
                   </span>
+                </label>
+                <%!-- Each written with the user's own rights: a write they
+                      may not make shows as failed on the Results step. --%>
+                <label
+                  :for={{group, key, value, label} <- tenant_resource_groups()}
+                  :if={group in tenant_groups}
+                  class="inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <input
+                    id={"import-include-#{value}"}
+                    type="checkbox"
+                    checked={Map.fetch!(tenant_includes, key)}
+                    phx-click="toggle_include"
+                    phx-value-group={value}
+                    class="alternera-check"
+                  />
+                  <span class="text-sm text-gray-700 dark:text-gray-300">{label}</span>
                 </label>
               </div>
             <% end %>
@@ -1198,6 +1246,48 @@ defmodule AlterneraWeb.ImportLive do
                   <li :for={error <- Map.get(definition_results, :errors, [])}>{error}</li>
                 </ul>
               </div>
+              <%!-- Environments, variables, reverse sites and proxy users,
+                    a card per group the import touched. --%>
+              <div
+                :for={{group, _key, value, label} <- tenant_resource_groups()}
+                :if={touched?(@results[group] || %{})}
+                id={"import-results-#{value}"}
+                data-failed={@results[group].failed > 0}
+                class={[
+                  "bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 rounded-lg p-4",
+                  if(@results[group].failed > 0,
+                    do: "border-l-orange-500",
+                    else: "border-l-emerald-500"
+                  )
+                ]}
+              >
+                <% counts = @results[group] %>
+                <%!-- Orange, not red, for a failure: readable with red-green
+                      colour blindness, as the Observatory's outcomes are. --%>
+                <h3 class={[
+                  "text-sm font-semibold mb-2",
+                  if(counts.failed > 0,
+                    do: "text-orange-700 dark:text-orange-400",
+                    else: "text-emerald-700 dark:text-emerald-400"
+                  )
+                ]}>
+                  {label}
+                </h3>
+                <div class="text-xs text-gray-700 dark:text-gray-300 space-y-1">
+                  <p>Created: {counts.created}</p>
+                  <p>Updated: {counts.updated}</p>
+                  <p>Unchanged: {counts.unchanged}</p>
+                  <p>Skipped: {counts.skipped}</p>
+                  <p>Failed: {counts.failed}</p>
+                </div>
+                <ul
+                  :if={counts.errors != []}
+                  id={"import-results-#{value}-errors"}
+                  class="mt-2 list-disc pl-5 text-xs text-red-700 dark:text-red-300 space-y-1"
+                >
+                  <li :for={error <- counts.errors}>{error}</li>
+                </ul>
+              </div>
               <%!-- The resource packages' records, a card per resource. --%>
               <div
                 :for={{name, counts} <- Enum.sort_by(@results[:resources] || %{}, &elem(&1, 0))}
@@ -1502,6 +1592,14 @@ defmodule AlterneraWeb.ImportLive do
     end
   end
 
+  # Environments, variables, reverse sites and proxy users: each written
+  # with the user's own rights, so no role is checked here.
+  def handle_event("toggle_include", %{"group" => group}, socket)
+      when group in @tenant_resource_values do
+    {_group, key, _value, _label} = List.keyfind(@tenant_resource_groups, group, 2)
+    {:noreply, flip_include(socket, key)}
+  end
+
   def handle_event("toggle_include", %{"group" => "settings"}, socket) do
     {:noreply, assign(socket, :include_settings, !socket.assigns.include_settings)}
   end
@@ -1768,7 +1866,11 @@ defmodule AlterneraWeb.ImportLive do
       include_pipelines: assigns[:include_pipelines] != false,
       include_schemas: assigns[:include_schemas] != false,
       include_api_definitions: assigns[:include_api_definitions] != false
-    ]
+    ] ++
+      for(
+        {_group, key, _value, _label} <- @tenant_resource_groups,
+        do: {key, assigns[key] != false}
+      )
   end
 
   # What is ticked, for `Importer.validate/3` and `Importer.apply_import/4`.
@@ -1882,11 +1984,31 @@ defmodule AlterneraWeb.ImportLive do
 
   # The resource packages' counts (`summary.resources`, one entry per
   # resource) summed.
-  defp resource_totals(summary) do
-    Enum.reduce(Map.values(summary), %{create: 0, update: 0, skip: 0}, fn counts, acc ->
-      Map.new(acc, fn {key, total} -> {key, total + Map.get(counts, key, 0)} end)
+  defp resource_totals(summary), do: resource_totals_of(Map.values(summary))
+
+  defp tenant_resource_groups, do: @tenant_resource_groups
+
+  # The summed counts of the environments, variables, reverse sites and
+  # proxy users the preview would write.
+  defp tenant_resource_totals(summary) do
+    @tenant_resource_groups
+    |> Enum.map(fn {group, _key, _value, _label} -> Map.get(summary, group, %{}) end)
+    |> resource_totals_of()
+  end
+
+  defp resource_totals_of(counts) do
+    Enum.reduce(counts, %{create: 0, update: 0, skip: 0}, fn group, acc ->
+      Map.new(acc, fn {key, total} -> {key, total + Map.get(group, key, 0)} end)
     end)
   end
+
+  # Whether an apply counted anything in a group.
+  defp touched?(counts),
+    do:
+      Enum.any?(
+        [:created, :updated, :unchanged, :skipped, :failed],
+        &(Map.get(counts, &1, 0) > 0)
+      )
 
   # Whether an import wrote records of a kind, so the Results step links there.
   defp written?(counts), do: Map.get(counts, :created, 0) + Map.get(counts, :updated, 0) > 0

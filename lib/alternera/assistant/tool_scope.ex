@@ -576,8 +576,13 @@ defmodule Alternera.Assistant.ToolScope do
       # Release control decides whether a save is live at once
       :set_pipeline_release_control,
       :update_proxy_user_api_key,
+      # A new issuer's tokens, or a subject mapped to a proxy user, sign
+      # callers in; a new plan sets their limits
+      :create_trusted_issuer,
       :update_trusted_issuer,
+      :create_usage_plan,
       :update_usage_plan,
+      :create_proxy_user_jwt_subject,
       :reset_caller_usage,
       :rotate_caller_signing_key,
       :create_upstream_ca_cert,

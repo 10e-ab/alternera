@@ -110,7 +110,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
   # panel's events (`TestsPanel.events/0`) run the draft without storing
   # anything, or write tests, which takes the test role and not the
   # pipeline one: they check it themselves.
-  @read_only_events ~w(toggle_history run_preview set_preview_source refresh_last_match
+  @read_only_events ~w(close_history run_preview set_preview_source refresh_last_match
     toggle_tests tests_run_all tests_run tests_accept tests_delete save_pipeline_test
     tests_run_saved tests_toggle_history tests_show_version tests_toggle_auto
     tests_schedule_edit tests_schedule_change tests_schedule_save tests_schedule_toggle
@@ -1397,7 +1397,6 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
           given_pipeline={@given_pipeline}
           form={@form}
           preview_exchange_id={@preview_exchange_id}
-          show_history={@show_history}
           editing={@editing}
           editing_clients={@editing_clients}
           presence_in_frame?={@presence_in_frame?}
@@ -1747,7 +1746,24 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
 
         <%!-- Version History Panel --%>
         <%= if @show_history && Map.get(@pipeline, :id) && Alternera.Licensing.feature_enabled?(:version_history) do %>
-          <div class="mt-6 border-t border-gray-200 dark:border-gray-700 pt-6">
+          <div
+            id={@dom_prefix <> "pipeline-editor-history-panel"}
+            class="mt-6 border-t border-gray-200 dark:border-gray-700 pt-6"
+          >
+            <%!-- Opened from a test's history row (`tests_show_version`);
+                 nothing else in the editor toggles it. --%>
+            <div class="flex justify-end mb-2">
+              <button
+                type="button"
+                id={@dom_prefix <> "pipeline-editor-history-close"}
+                phx-click="close_history"
+                phx-target={@myself}
+                aria-label="Close version history"
+                class="alternera-icon-btn"
+              >
+                <.icon name="hero-x-mark" class="w-4 h-4" />
+              </button>
+            </div>
             <.live_component
               module={AlterneraWeb.Components.VersionHistory}
               id={"pipeline-history-#{Map.get(@pipeline, :id)}"}
