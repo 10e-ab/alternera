@@ -199,9 +199,9 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       "pipelines_live/index.html.heex"
     ),
     section.(
-      :pipeline_editor,
+      :parallel_layout,
       "/pipelines/:id/flow (the Parallel and Text layouts)",
-      :pipeline_editor,
+      :parallel_layout,
       "pipelines_live/editor/heading.ex"
     ),
     page.(
