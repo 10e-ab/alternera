@@ -69,6 +69,8 @@ starts over, and **Delete** in **Load** removes your own saved search.
 A saved search is yours; with sharing available you can share it with the
 tenant's members, who can use it but not change or delete it. Saved
 searches belong to their resource and are not listed on the Search page.
+An assistant can search a resource, and save, run and change these
+searches, through the [MCP tools](mcp.md#searching-resources).
 
 ### Table and tree
 

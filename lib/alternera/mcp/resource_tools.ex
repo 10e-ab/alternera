@@ -27,6 +27,7 @@ defmodule Alternera.Mcp.ResourceTools do
   alias Alternera.Mcp.ErrorLog
   alias Alternera.Resource.Info, as: ResourceSdkInfo
   alias Alternera.Resource.Verifiers.Expose
+  alias Alternera.Resources.Query
   alias Alternera.Resources.Records
   alias Alternera.Resources.Registry
   alias Ash.Resource.Info, as: ResourceInfo
@@ -76,7 +77,14 @@ defmodule Alternera.Mcp.ResourceTools do
       `records` (each with its `id` and public fields) and `count` (the total that match,
       not the page size). `resource` is the name from list_resources. `filter` is a map of
       field to a value (equality) or to `{"op": op, "value": value}` with op one of
-      eq, not_eq, contains (case-insensitive text), gt, gte, lt, lte. `sort` is a list of
+      eq, not_eq, contains (case-insensitive text), gt, gte, lt, lte; its conditions are all
+      AND-ed. For and/or/not, give `query` instead: the Resources page's advanced search, a
+      group `{"combinator": "and"|"or", "not": bool, "conditions": [{"field", "operator",
+      "value"}], "groups": [group]}` whose fields and operators describe_resource_search_fields
+      lists; a condition the resource cannot use is refused with `invalid`, naming it. Or give
+      `search`, the page's simple search: a text looked for in the fields `search_in` names
+      (by default the lookup key and the text list fields). `filter` applies on top of either;
+      `query` and `search` together are refused. `sort` is a list of
       field names, a leading "-" for descending (["-decimals", "code"]); by default the lookup
       key. `limit` is 1 to 200 (default 50, larger values are capped at 200), `offset` skips
       records. Needs the resource to expose `read` over MCP.
@@ -89,6 +97,18 @@ defmodule Alternera.Mcp.ResourceTools do
 
       argument :filter, :map do
         description ~s|Field to value, or field to {"op": "gt", "value": 1}|
+      end
+
+      argument :query, :map do
+        description ~s|An advanced search: {"combinator": "or", "conditions": [{"field": "code", "operator": "eq", "value": "SEK"}], "groups": []}|
+      end
+
+      argument :search, :string do
+        description "A simple search: text looked for in the search_in fields"
+      end
+
+      argument :search_in, {:array, :string} do
+        description "The fields a simple search looks in (default: the lookup key and text list fields)"
       end
 
       argument :sort, {:array, :string} do
@@ -348,11 +368,84 @@ defmodule Alternera.Mcp.ResourceTools do
     with {:ok, ctx} <- ctx(context),
          {:ok, entry} <- exposed(args.resource, :read),
          {:ok, sort} <- parse_sort(entry, args[:sort]),
-         opts = query_opts(args, sort),
-         {:ok, %{records: records, count: count}} <- Records.list(entry, ctx, opts) do
-      {:ok, %{records: Enum.map(records, &record(entry, &1)), count: count}}
+         {:ok, where} <- search_where(entry, ctx, args),
+         opts = query_opts(args, sort) ++ [where: where],
+         {:ok, page} <- page(entry, ctx, opts) do
+      {:ok, page}
     else
       {:error, error} -> failure("query", args, error)
+    end
+  end
+
+  # The `:where` of an advanced `query` or a simple `search`, as the
+  # Resources page compiles them (`Resources.Query`); nil for neither.
+  defp search_where(entry, ctx, args) do
+    query = args[:query]
+    search = if is_binary(args[:search]) and String.trim(args[:search]) != "", do: args[:search]
+    search_in = args[:search_in]
+
+    cond do
+      is_map(query) and search ->
+        {:error, :query_and_search}
+
+      search_in not in [nil, []] and is_nil(search) ->
+        {:error, :search_in_without_search}
+
+      is_map(query) ->
+        compile_query(entry, ctx, query)
+
+      true ->
+        with {:ok, fields} <- search_in_fields(entry, search_in) do
+          Query.simple(entry, ctx, search, fields)
+        end
+    end
+  end
+
+  @doc """
+  The fields a simple search of `entry` looks in: `fields` when each is a
+  field the search may name (`Resources.Query.fields/1`), the default
+  (`Query.default_search_in/1`) for nil or `[]`, else
+  `{:error, {:unknown_search_in, names}}`. An unknown name would otherwise
+  be dropped, and a search in no field matches nothing.
+  """
+  @spec search_in_fields(Registry.entry(), [String.t()] | nil) ::
+          {:ok, [String.t()]} | {:error, {:unknown_search_in, [String.t()]}}
+  def search_in_fields(entry, fields) when fields in [nil, []],
+    do: {:ok, Query.default_search_in(entry)}
+
+  def search_in_fields(entry, fields) do
+    known = Query.fields(entry)
+
+    case Enum.reject(fields, &Map.has_key?(known, &1)) do
+      [] -> {:ok, Enum.uniq(fields)}
+      unknown -> {:error, {:unknown_search_in, unknown}}
+    end
+  end
+
+  @doc """
+  The filter the advanced query tree `query` compiles to for `entry`
+  (`Resources.Query.compile/3`, its keys made strings first), or
+  `{:error, {:query_invalid, messages}}` naming each condition that cannot
+  be used.
+  """
+  @spec compile_query(Registry.entry(), Records.ctx(), map()) ::
+          {:ok, Ash.Expr.t() | nil} | {:error, {:query_invalid, [String.t()]}}
+  def compile_query(entry, ctx, query) do
+    case Query.compile(entry, ctx, deep_stringify(query)) do
+      {:ok, where} -> {:ok, where}
+      {:error, messages} -> {:error, {:query_invalid, messages}}
+    end
+  end
+
+  @doc """
+  A page of `entry`'s records for the `Records.list/3` options `opts`, each
+  record as the query tool returns it, and the `count` that match.
+  """
+  @spec page(Registry.entry(), Records.ctx(), keyword()) ::
+          {:ok, %{records: [map()], count: non_neg_integer()}} | {:error, term()}
+  def page(entry, ctx, opts) do
+    with {:ok, %{records: records, count: count}} <- Records.list(entry, ctx, opts) do
+      {:ok, %{records: Enum.map(records, &record(entry, &1)), count: count}}
     end
   end
 
@@ -363,6 +456,12 @@ defmodule Alternera.Mcp.ResourceTools do
       offset: args[:offset] || 0
     ] ++ if(sort == :default, do: [], else: [sort: sort])
   end
+
+  defp deep_stringify(%{} = map) when not is_struct(map),
+    do: Map.new(map, fn {k, v} -> {to_string(k), deep_stringify(v)} end)
+
+  defp deep_stringify(list) when is_list(list), do: Enum.map(list, &deep_stringify/1)
+  defp deep_stringify(value), do: value
 
   defp get_record(args, context) do
     with {:ok, ctx} <- ctx(context),
@@ -647,6 +746,14 @@ defmodule Alternera.Mcp.ResourceTools do
     end
   end
 
+  @doc """
+  The registry entry of the resource `name` if it exposes its primary read
+  action over MCP: what query and get need, and what the resource saved-search
+  tools (`Mcp.ResourceSearchTools`) check before they read records.
+  """
+  @spec readable(String.t()) :: {:ok, Registry.entry()} | {:error, term()}
+  def readable(name), do: exposed(name, :read)
+
   # The entry of `name`, if it exposes the primary action of `type` over MCP.
   defp exposed(name, type) do
     case Registry.get(name) do
@@ -702,8 +809,13 @@ defmodule Alternera.Mcp.ResourceTools do
   defp json(value) when is_map(value), do: Map.new(value, fn {k, v} -> {k, json(v)} end)
   defp json(value), do: value
 
-  # Every error leaves as a string that starts with its code, logged first.
-  defp failure(operation, args, error) do
+  @doc """
+  An error of a resource tool as the string it answers with, starting with
+  its code (`invalid`, `not_exposed`, ...), logged first. `args[:resource]`
+  names the resource in the message.
+  """
+  @spec failure(String.t(), map(), term()) :: {:error, String.t()}
+  def failure(operation, args, error) do
     {level, message} = explain(error, args)
     log(level, "Resource tool #{operation} on #{inspect(args[:resource])}: #{message}", error)
     {:error, message}
@@ -722,6 +834,23 @@ defmodule Alternera.Mcp.ResourceTools do
 
   defp explain({:bad_since, text}, _args),
     do: {:warning, "invalid: since #{inspect(text)} is not an ISO 8601 date or date and time"}
+
+  defp explain(:query_and_search, _args),
+    do: {:warning, "invalid: give an advanced `query` or a simple `search`, not both"}
+
+  defp explain(:search_in_without_search, _args),
+    do: {:warning, "invalid: `search_in` is where a simple `search` looks; give the `search` too"}
+
+  defp explain({:unknown_search_in, unknown}, args) do
+    known = args[:resource] |> resource_fields() |> Enum.join(", ")
+
+    {:warning,
+     "invalid: search_in names #{Enum.join(unknown, ", ")}, not fields of " <>
+       "#{args[:resource]} (fields: #{known})"}
+  end
+
+  defp explain({:query_invalid, messages}, _args),
+    do: {:warning, "invalid: " <> Enum.join(messages, "; ")}
 
   defp explain(:no_reference, _args),
     do: {:warning, "invalid: give the record's `id` or its lookup `key`"}
@@ -779,6 +908,13 @@ defmodule Alternera.Mcp.ResourceTools do
     if match?(%{class: :invalid}, error),
       do: {:warning, "invalid: " <> text},
       else: {:error, "error: " <> text}
+  end
+
+  defp resource_fields(name) do
+    case is_binary(name) && Registry.get(name) do
+      %{} = entry -> entry |> Query.fields() |> Map.keys() |> Enum.sort()
+      _ -> []
+    end
   end
 
   # The resource module a tool call names, so a field error can say what a

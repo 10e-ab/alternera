@@ -16,8 +16,10 @@ defmodule AlterneraWeb.ResourcesLive.Search do
 
   A saved search is an `Alternera.Search.SavedSearch` under the
   resource's own search type (`Resources.Query.search_type/1`), so the
-  Search page and its MCP tools never list it. It is owned and shared as
-  every saved search is: the owner changes or deletes it, a shared one is
+  Search page and its MCP tools never list it; `Mcp.ResourceSearchTools`
+  reads, writes and runs it over MCP, storing what `attributes/3` stores.
+  It is owned and shared as every saved search is: the owner changes or
+  deletes it, a shared one is
   read by every member of the tenant. It keeps everything the list shows
   but the page: `search_mode` and `simple_query` as the Search page writes
   them, the table layout it links (`table_layout_id`), and in

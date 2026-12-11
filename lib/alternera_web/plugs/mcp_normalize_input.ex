@@ -41,6 +41,7 @@ defmodule AlterneraWeb.Plugs.McpNormalizeInput do
   alias Alternera.AssistantTraffic
   alias Alternera.Licensing
   alias Alternera.Mcp.ChoiceArguments
+  alias Alternera.Mcp.ResourceSearchTools
   alias Alternera.Mcp.ResourceTools
   alias Alternera.Mcp.SessionStore
   alias Alternera.Pipelines.PluginRegistry
@@ -300,7 +301,8 @@ defmodule AlterneraWeb.Plugs.McpNormalizeInput do
       {"the assistant feature is disabled", Licensing.feature_enabled?(:assistant),
        [:assistant_permission, :propose_form_values]},
       {"the resources feature is disabled or no resource package is installed",
-       Alternera.Resources.available?() and ResourceRegistry.all() != [], ResourceTools.tools()},
+       Alternera.Resources.available?() and ResourceRegistry.all() != [],
+       ResourceTools.tools() ++ ResourceSearchTools.tools()},
       # A plugin's tools while the plugin is not installed (an experimental
       # one without `:experimental_plugins`).
       {"its plugin is not installed", false,

@@ -110,6 +110,185 @@ defmodule Alternera.Mcp.ResourceToolsTest do
                )
     end
 
+    test "an advanced query: and, or, not and nested groups", %{viewer: viewer, tenant: t} do
+      query = fn tree ->
+        {:ok, %{records: records, count: count}} =
+          run(:query_resource_records, %{resource: "finance.currency", query: tree}, viewer, t)
+
+        {Enum.map(records, & &1.code), count}
+      end
+
+      # decimals = 2 AND name starts with "kr"
+      assert {~w(NOK SEK), 2} =
+               query.(%{
+                 "combinator" => "and",
+                 "conditions" => [
+                   %{"field" => "decimals", "operator" => "eq", "value" => "2"},
+                   %{"field" => "name", "operator" => "starts_with", "value" => "kr"}
+                 ]
+               })
+
+      # code = JPY OR code = EUR, atom keys as an Elixir caller writes them
+      assert {~w(EUR JPY), 2} =
+               query.(%{
+                 combinator: "or",
+                 conditions: [
+                   %{field: "code", operator: "eq", value: "JPY"},
+                   %{field: "code", operator: "eq", value: "EUR"}
+                 ]
+               })
+
+      # NOT (name contains "kron"), and a nested OR group
+      assert {~w(EUR JPY), 2} =
+               query.(%{
+                 "combinator" => "and",
+                 "not" => true,
+                 "conditions" => [
+                   %{"field" => "name", "operator" => "contains", "value" => "kron"}
+                 ]
+               })
+
+      assert {~w(JPY SEK), 2} =
+               query.(%{
+                 "combinator" => "and",
+                 "conditions" => [%{"field" => "decimals", "operator" => "lte", "value" => 2}],
+                 "groups" => [
+                   %{
+                     "combinator" => "or",
+                     "conditions" => [
+                       %{"field" => "decimals", "operator" => "eq", "value" => 0},
+                       %{"field" => "code", "operator" => "eq", "value" => "SEK"}
+                     ]
+                   }
+                 ]
+               })
+
+      # A disabled condition and an empty value are skipped, as on the page.
+      assert {_all, 4} =
+               query.(%{
+                 "combinator" => "and",
+                 "conditions" => [
+                   %{"field" => "code", "operator" => "eq", "value" => "SEK", "enabled" => false},
+                   %{"field" => "name", "operator" => "contains", "value" => ""}
+                 ]
+               })
+    end
+
+    test "the filter applies on top of a query", %{viewer: viewer, tenant: t} do
+      assert {:ok, %{count: 1, records: [%{code: "SEK"}]}} =
+               run(
+                 :query_resource_records,
+                 %{
+                   resource: "finance.currency",
+                   filter: %{"code" => "SEK"},
+                   query: %{
+                     "combinator" => "and",
+                     "conditions" => [%{"field" => "decimals", "operator" => "eq", "value" => 2}]
+                   }
+                 },
+                 viewer,
+                 t
+               )
+    end
+
+    test "an advanced query names each condition it cannot use", %{viewer: viewer, tenant: t} do
+      result =
+        run(
+          :query_resource_records,
+          %{
+            resource: "finance.currency",
+            query: %{
+              "combinator" => "and",
+              "conditions" => [
+                %{"field" => "colour", "operator" => "eq", "value" => "red"},
+                %{"field" => "decimals", "operator" => "contains", "value" => "2"},
+                %{"field" => "decimals", "operator" => "gt", "value" => "two"}
+              ]
+            }
+          },
+          viewer,
+          t
+        )
+
+      text = error_text(result)
+      assert text =~ "invalid: "
+      assert text =~ ~s("colour" is not a field of this resource)
+      assert text =~ ~s(Decimals cannot be searched with "contains")
+      assert text =~ ~s(Decimals: "two" is not a whole number)
+    end
+
+    test "a simple search looks in the search_in fields", %{viewer: viewer, tenant: t} do
+      args = %{resource: "finance.currency"}
+
+      # By default the lookup key and the text list fields: code and name.
+      assert {:ok, %{count: 2, records: records}} =
+               run(:query_resource_records, Map.put(args, :search, "kron"), viewer, t)
+
+      assert Enum.map(records, & &1.code) == ~w(NOK SEK)
+
+      assert {:ok, %{count: 1, records: [%{code: "SEK"}]}} =
+               run(:query_resource_records, Map.put(args, :search, "sek"), viewer, t)
+
+      assert {:ok, %{count: 0}} =
+               run(
+                 :query_resource_records,
+                 Map.merge(args, %{search: "sek", search_in: ["name"]}),
+                 viewer,
+                 t
+               )
+
+      # A number column matches the text read as a number.
+      assert {:ok, %{count: 1, records: [%{code: "JPY"}]}} =
+               run(
+                 :query_resource_records,
+                 Map.merge(args, %{search: "0", search_in: ["decimals"]}),
+                 viewer,
+                 t
+               )
+    end
+
+    test "search_in is checked: unknown fields and no search are refused, [] is the default",
+         %{viewer: viewer, tenant: t} do
+      args = %{resource: "finance.currency"}
+
+      text =
+        error_text(
+          run(
+            :query_resource_records,
+            Map.merge(args, %{search: "kron", search_in: ["nmae", "code"]}),
+            viewer,
+            t
+          )
+        )
+
+      assert text =~ "invalid: search_in names nmae, not fields of finance.currency"
+      assert text =~ "fields: code, decimals"
+
+      assert error_text(
+               run(:query_resource_records, Map.put(args, :search_in, ["name"]), viewer, t)
+             ) =~ "give the `search` too"
+
+      assert {:ok, %{count: 2}} =
+               run(
+                 :query_resource_records,
+                 Map.merge(args, %{search: "kron", search_in: []}),
+                 viewer,
+                 t
+               )
+    end
+
+    test "a query and a search together are refused", %{viewer: viewer, tenant: t} do
+      result =
+        run(
+          :query_resource_records,
+          %{resource: "finance.currency", search: "sek", query: %{"combinator" => "and"}},
+          viewer,
+          t
+        )
+
+      assert error_text(result) =~ "not both"
+    end
+
     test "a limit over 200 is capped, not refused", %{viewer: viewer, tenant: t} do
       assert {:ok, %{count: 4, records: records}} =
                run(

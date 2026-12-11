@@ -1693,7 +1693,8 @@ licence first.
   is searched, and sorted, through the target's lookup key. Its saved searches and
   table layouts are `SavedSearch` and `TableLayout` rows under the search
   type `resource:<package>.<resource>`, which the Search page and the saved
-  search MCP tools leave out. The tree view reads at most 1000 records, in
+  search MCP tools leave out; `Mcp.ResourceSearchTools` reads and writes
+  them instead. The tree view reads at most 1000 records, in
   pages of 200, and groups them in memory (`ResourcesLive.Tree`).
   `ResourcesLive` is also the host of a package's own UI
   (xref:plugins.adoc#resource-ui[A resource package's own UI]): it builds
@@ -1734,6 +1735,41 @@ licence first.
   the same record, as **History** does, and shows a keyed reference by its
   field and the key of the record each stored id names (`Records.keys/3`;
   an id whose record is gone stays an id).
+  `query_resource_records` also takes the page's searches: `query`, an
+  advanced tree compiled by `Query.compile/3` (its keys made strings
+  first; a condition it cannot use is an `invalid` naming it, and nothing
+  runs), or `search` with `search_in`, through `Query.simple/4`
+  (`search_in` checked by `ResourceTools.search_in_fields/2`: an unknown
+  name is `invalid`, not dropped, and `search_in` without a `search` is
+  refused); either is
+  the `:where` of `Records.list/3`, with `filter` on top.
+  `Mcp.ResourceSearchTools` holds seven more: `describe_resource_search_fields`
+  (`Query.fields/1` and `Query.kind/2` per public attribute) and the
+  page's saved searches, `list_`, `get_`, `create_`, `update_`, `delete_`
+  and `run_resource_saved_search`. They write a `SavedSearch` exactly as
+  `ResourcesLive.Search.attributes/3` does: `search_mode`, `simple_query`
+  and `query_structure` with `query` (the tree with the builder's keys, a
+  condition `id` from `QueryHelper.generate_condition_id/0` and the value
+  as its text, a list joined by commas, so an item holding a comma, or a
+  value that is a map, is refused; a missing operator is stored as
+  `contains`, what `Query.compile/3` reads it as, and a condition with
+  `not` becomes a nested group with `not`, the only negation the
+  builder shows), `search_in`, `sort` (`[field, dir]`), `view` (`table`)
+  and `group_by` (`Query.default_group_by/1`, which `ResourcesLive.Grid`
+  delegates to); `table_layout_id` is nil. A create or update compiles the
+  tree first and stores nothing that does not compile. `get` answers the
+  page link `ResourcesLive.Search.params/2` gives, built in the tool
+  (`url/2`) since `Alternera.Mcp` may not call the web layer. `run`
+  compiles the stored search as `Grid.search_opts/3` does and reads a page
+  through `ResourceTools.page/3`. `SavedSearch`'s own policies decide who
+  reads and changes a search; `shared: true` is refused without
+  `multi_tenant`. Get, update and run check that the search's resource is
+  hosted and readable (`ResourceTools.readable/1`); list and delete do
+  not, so a removed package's searches can still be deleted. A traffic search's id is `not_found` here, as a resource
+  search's is in `Mcp.SavedSearchTools`. They share the resource tools'
+  gate in `McpNormalizeInput` and their place in `Assistant.ToolScope`;
+  the delete is behind the card, and `run_resource_saved_search` is a read
+  (`@reads_named_as_writes`).
 * *Pipelines.* The `resource_lookup` step and Lua's `resources.get` call
   `Plugin.Host.resource_get/3`, which `Plugins.PluginHost` answers, after a
   licence check, from `Resources.Cache.lookup/3`, which keeps a record's

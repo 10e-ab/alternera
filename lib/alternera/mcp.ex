@@ -1478,8 +1478,9 @@ defmodule Alternera.Mcp do
     tool :query_resource_records, Alternera.Mcp.ResourceTools, :query_resource_records do
       description """
       A page of a resource's records and the `count` that match. `filter`: field to a value or
-      to {"op", "value"} (eq, not_eq, contains, gt, gte, lt, lte); `sort`: ["-code"]; `limit`
-      at most 200 (default 50); `offset`.
+      to {"op", "value"} (eq, not_eq, contains, gt, gte, lt, lte), AND-ed. `query`: an advanced
+      and/or/not tree (describe_resource_search_fields); `search`: a simple text, in the
+      `search_in` fields. `sort`: ["-code"]; `limit` at most 200 (default 50); `offset`.
       """
     end
 
@@ -1523,6 +1524,63 @@ defmodule Alternera.Mcp do
       description """
       Who changed which records of a resource and when, newest first: `action`, `at`, `by`,
       `changes` (field to from/to). `id` or `key` for one record; `since` (ISO 8601); `limit`.
+      """
+    end
+
+    # The Resources page's searches: its fields, and its saved searches
+    tool :describe_resource_search_fields,
+         Alternera.Mcp.ResourceSearchTools,
+         :describe_resource_search_fields do
+      description """
+      A resource's searchable fields with their operators and values, and the advanced query
+      tree's shape: what query_resource_records' `query` and a saved resource search take.
+      """
+    end
+
+    tool :list_resource_saved_searches,
+         Alternera.Mcp.ResourceSearchTools,
+         :list_resource_saved_searches do
+      description """
+      The Resources page's saved searches you may read (own and shared), of one `resource` or
+      all: id, name, resource, mode, shared, owned_by_me.
+      """
+    end
+
+    tool :get_resource_saved_search,
+         Alternera.Mcp.ResourceSearchTools,
+         :get_resource_saved_search do
+      description """
+      One saved resource search: its query or simple search, sort, and `url` on the Resources page.
+      """
+    end
+
+    tool :create_resource_saved_search,
+         Alternera.Mcp.ResourceSearchTools,
+         :create_resource_saved_search do
+      description """
+      Save a search of a resource for the Resources page: an advanced `query` or a simple
+      `search` (with `search_in`), `sort`, `shared` (needs multi_tenant). Checked first.
+      """
+    end
+
+    tool :update_resource_saved_search,
+         Alternera.Mcp.ResourceSearchTools,
+         :update_resource_saved_search do
+      description "Change a saved resource search you created; only what you pass changes."
+    end
+
+    tool :delete_resource_saved_search,
+         Alternera.Mcp.ResourceSearchTools,
+         :delete_resource_saved_search do
+      description "Delete a saved resource search you created."
+    end
+
+    tool :run_resource_saved_search,
+         Alternera.Mcp.ResourceSearchTools,
+         :run_resource_saved_search do
+      description """
+      Run a saved resource search: its `records` and `count`, in its sort; `limit` (at most 200),
+      `offset`. Reads only.
       """
     end
 
@@ -2492,6 +2550,7 @@ defmodule Alternera.Mcp do
     resource Alternera.Mcp.SavedSearchTools
     resource Alternera.Mcp.StoreTools
     resource Alternera.Mcp.ResourceTools
+    resource Alternera.Mcp.ResourceSearchTools
     resource Alternera.Mcp.CertificateTools
     resource Alternera.Mcp.TrustStoreTools
     resource Alternera.Mcp.ReverseProxyTools
