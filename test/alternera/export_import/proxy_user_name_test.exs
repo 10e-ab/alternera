@@ -3,8 +3,9 @@ defmodule Alternera.ExportImport.ProxyUserNameTest do
   A Request or Async step exports its proxy user's display name
   (`proxy_user_name`) next to `proxy_user_id`, in the step's
   `configuration`. An import into another tenant acts as that tenant's
-  granted user of the same name, and stores no name; a name it has none
-  or several of leaves the exported id. A document that writes a step's
+  granted user of the same name, and stores no name; a name no granted
+  user has leaves the exported id. (A display name is unique in a tenant,
+  so a name finds one user at most.) A document that writes a step's
   `settings`, as format version 5 did, still imports.
   """
   use Alternera.DataCase, async: true
@@ -127,7 +128,7 @@ defmodule Alternera.ExportImport.ProxyUserNameTest do
     refute Map.has_key?(step["settings"], "proxy_user_name")
   end
 
-  test "a name two users share finds neither: the exported id is kept",
+  test "a name only an ungranted user has finds no one: the exported id is kept",
        %{source: s, target: t} do
     exported = granted(s, "shared")
 
@@ -137,8 +138,7 @@ defmodule Alternera.ExportImport.ProxyUserNameTest do
       |> Exporter.export_pipeline()
       |> Exporter.to_yaml()
 
-    granted(t, "shared")
-    granted(t, "shared")
+    TestHelpers.create_proxy_user(t, %{display_name: "shared"})
 
     assert {:ok, %{pipelines: %{created: 1}}} = Importer.apply_import(yaml, t.id, :create_only)
     assert [%{implementation: [%{"settings" => %{"proxy_user_id" => id}}]}] = read_all(t)
@@ -176,7 +176,7 @@ defmodule Alternera.ExportImport.ProxyUserNameTest do
 
   test "an id the tenant has keeps its user, though not granted, whatever its name",
        %{target: t} do
-    revoked = TestHelpers.create_proxy_user(t, %{display_name: "erp"})
+    revoked = TestHelpers.create_proxy_user(t, %{display_name: "erp (old)"})
     granted(t, "erp")
 
     assert {:ok, %{pipelines: %{created: 1}}} =
@@ -186,7 +186,7 @@ defmodule Alternera.ExportImport.ProxyUserNameTest do
   end
 
   test "an id is matched trimmed, as the pipeline checks it", %{target: t} do
-    revoked = TestHelpers.create_proxy_user(t, %{display_name: "erp"})
+    revoked = TestHelpers.create_proxy_user(t, %{display_name: "erp (old)"})
     granted(t, "erp")
 
     assert {:ok, %{pipelines: %{created: 1}}} =

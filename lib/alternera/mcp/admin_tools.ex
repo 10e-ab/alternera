@@ -517,7 +517,7 @@ defmodule Alternera.Mcp.AdminTools do
 
             {:error, error} ->
               ErrorLog.log("create proxy user", error)
-              {:error, "Failed to create proxy user: #{inspect(error)}"}
+              {:error, "Failed to create proxy user: #{ErrorMessage.detailed(error)}"}
           end
         rescue
           error ->
@@ -717,7 +717,7 @@ defmodule Alternera.Mcp.AdminTools do
 
                     {:error, error} ->
                       ErrorLog.log("update proxy user", error)
-                      {:error, "Failed to update proxy user: #{inspect(error)}"}
+                      {:error, "Failed to update proxy user: #{ErrorMessage.detailed(error)}"}
                   end
 
                 {:error, message} ->

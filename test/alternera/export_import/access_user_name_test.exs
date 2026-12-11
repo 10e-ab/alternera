@@ -3,8 +3,9 @@ defmodule Alternera.ExportImport.AccessUserNameTest do
   An access block exports its proxy users' display names
   (`access_proxy_user_names`, id to name) next to `access_proxy_users`.
   An import into another tenant lets in that tenant's user of the same
-  name; a name it has none or several of keeps the exported id, which
-  lets no one in, and the preview warns.
+  name; a name it has none of keeps the exported id, which lets no one in,
+  and the preview warns. (A display name is unique in a tenant, so a name
+  finds one user at most.)
   """
   use Alternera.DataCase, async: true
 
@@ -70,13 +71,12 @@ defmodule Alternera.ExportImport.AccessUserNameTest do
     assert imported_users(t) == [local.id]
   end
 
-  test "a name the tenant has none or several of keeps the id, with a warning",
+  test "a name the tenant has none of keeps the id, with a warning",
        %{source: s, target: t} do
     missing = user(s, "billing-service")
     shared = user(s, "shared")
     yaml = exported_yaml(s, [missing, shared])
-    user(t, "shared")
-    user(t, "shared")
+    local = user(t, "shared")
 
     assert {:ok, %{warnings: warnings}} = Importer.validate(yaml, t.id)
 
@@ -85,10 +85,10 @@ defmodule Alternera.ExportImport.AccessUserNameTest do
              &(&1 =~ ~s(lets in proxy user "billing-service", who is not found here))
            )
 
-    assert Enum.any?(warnings, &(&1 =~ ~s(lets in proxy user "shared")))
+    refute Enum.any?(warnings, &(&1 =~ ~s(lets in proxy user "shared")))
 
     assert {:ok, %{pipelines: %{created: 1}}} = Importer.apply_import(yaml, t.id, :create_only)
-    assert imported_users(t) == [missing.id, shared.id]
+    assert Enum.sort(imported_users(t)) == Enum.sort([missing.id, local.id])
   end
 
   test "an id the tenant has is kept, whatever the file names it", %{target: t} do

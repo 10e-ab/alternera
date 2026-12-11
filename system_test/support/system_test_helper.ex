@@ -829,7 +829,11 @@ defmodule Alternera.SystemTest.SystemTestHelper do
   def create_test_proxy_user(tenant, opts \\ []) do
     auth_methods = Keyword.get(opts, :auth_methods, [:password])
     auth_match = Keyword.get(opts, :auth_match, :any)
-    display_name = Keyword.get(opts, :display_name, "Test Proxy User")
+    # Display names are unique in a tenant, and a tenant outlives one test.
+    display_name =
+      Keyword.get_lazy(opts, :display_name, fn ->
+        "Test Proxy User #{Base.encode16(:crypto.strong_rand_bytes(4), case: :lower)}"
+      end)
     test_control_headers = Keyword.get(opts, :test_control_headers, false)
 
     {:ok, proxy_user} =

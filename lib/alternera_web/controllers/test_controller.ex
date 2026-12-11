@@ -529,7 +529,11 @@ defmodule AlterneraWeb.TestController do
           {:cont, {:ok, [proxy_user | created]}}
 
         {:error, error} ->
-          Enum.each(created, &remove_or_deactivate_minted(&1, actor, tenant_id))
+          Enum.each(
+            created,
+            &remove_or_deactivate_minted(&1, actor, tenant_id, @minted_identity_prefix)
+          )
+
           {:halt, {:error, error}}
       end
     end)
@@ -553,7 +557,7 @@ defmodule AlterneraWeb.TestController do
       :create,
       %{
         tenant_id: tenant_id,
-        display_name: "#{@minted_identity_prefix} #{n}",
+        display_name: minted_name("#{@minted_identity_prefix} #{n}"),
         auth_methods: [:password],
         auth_match: :any,
         active: true,
@@ -565,6 +569,13 @@ defmodule AlterneraWeb.TestController do
     )
     |> Ash.create(tenant: tenant_id)
   end
+
+  # A minted user's display name: its prefix and a random suffix. Display
+  # names are unique in a tenant, and two runs minting in one tenant at the
+  # same time would otherwise both create `Minted Test Identity 1` and the
+  # second would be refused. The rotations find their users by the prefix.
+  defp minted_name(base),
+    do: "#{base} #{Base.encode16(:crypto.strong_rand_bytes(4), case: :lower)}"
 
   defp destroy_previous_minted(tenant_id, actor) do
     require Ash.Query
@@ -580,7 +591,7 @@ defmodule AlterneraWeb.TestController do
         # Multitenancy is attribute-based with global? true — double-check
         # ownership so a global read can never delete another tenant's users
         |> Enum.filter(&(&1.tenant_id == tenant_id))
-        |> Enum.each(&remove_or_deactivate_minted(&1, actor, tenant_id))
+        |> Enum.each(&remove_or_deactivate_minted(&1, actor, tenant_id, @minted_identity_prefix))
 
         :ok
 
@@ -601,7 +612,7 @@ defmodule AlterneraWeb.TestController do
   # Callers run outside any surrounding transaction, so Ash dispatches each
   # write's notifications itself and its after_transaction hooks (auth-cache
   # invalidation, cert-store refresh) fire against committed state.
-  defp remove_or_deactivate_minted(proxy_user, actor, tenant_id) do
+  defp remove_or_deactivate_minted(proxy_user, actor, tenant_id, prefix) do
     case Ash.destroy(proxy_user,
            action: :destroy_minted_test_identity,
            actor: actor,
@@ -616,8 +627,16 @@ defmodule AlterneraWeb.TestController do
             "deactivating it instead: #{inspect(destroy_error)}"
         )
 
+        # Renamed too, so the name is free for nothing that matches it by
+        # chance. It keeps the prefix of the rotation it belongs to
+        # (`prefix`), so that rotation, and only that one, tries the delete
+        # once more.
+        retired = "#{prefix} retired #{String.slice(proxy_user.id, 0, 8)}"
+
         case proxy_user
-             |> Ash.Changeset.for_update(:update, %{active: false}, actor: actor)
+             |> Ash.Changeset.for_update(:update, %{active: false, display_name: retired},
+               actor: actor
+             )
              |> Ash.update(tenant: tenant_id) do
           {:ok, _} ->
             :ok
@@ -704,7 +723,7 @@ defmodule AlterneraWeb.TestController do
       :create,
       %{
         tenant_id: tenant_id,
-        display_name: @minted_cert_identity_prefix,
+        display_name: minted_name(@minted_cert_identity_prefix),
         # Certificate identity ONLY: with :password or :ip also enabled, a
         # run could authenticate by another route and the measurement would
         # silently stop being about client certificates.
@@ -760,7 +779,9 @@ defmodule AlterneraWeb.TestController do
         # Multitenancy is attribute-based with global? true — same
         # double-check as destroy_previous_minted/2.
         |> Enum.filter(&(&1.tenant_id == tenant_id))
-        |> Enum.each(&remove_or_deactivate_minted(&1, actor, tenant_id))
+        |> Enum.each(
+          &remove_or_deactivate_minted(&1, actor, tenant_id, @minted_cert_identity_prefix)
+        )
 
         :ok
 

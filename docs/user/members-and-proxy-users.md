@@ -218,7 +218,10 @@ never gated.
 
 A proxy user is the identity a connection on the proxy port resolves
 to. It carries a **Display Name** (up to 100 characters, shown in logs
-and on exchanges), a generated username of the form
+and on exchanges, and unique in the tenant: an export names a pipeline's
+proxy user by it, so a second user of the same name is refused; case
+counts, so `Billing` and `billing` are two names), a generated username of
+the form
 `proxy_user_<16 hex digits>`, an **Active** flag, and the
 [authentication methods](#authentication-methods) below. The tenant page's
 [**Proxy users**](app:/tenants/{tenant}?tenants_tab=proxy) page

@@ -54,7 +54,7 @@ defmodule Alternera.SystemTest.PipelineSecretsRequestStepTest do
       ProxyUser.create(
         %{
           tenant_id: ctx.tenant.id,
-          display_name: "ST047 request caller #{System.unique_integer([:positive])}",
+          display_name: "ST047 request caller #{Base.encode16(:crypto.strong_rand_bytes(4), case: :lower)}",
           auth_methods: [:password],
           auth_match: :any,
           active: true,

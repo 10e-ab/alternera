@@ -719,6 +719,16 @@ defmodule Alternera.Accounts.ProxyUser do
 
   identities do
     identity :unique_username, [:username]
+
+    # A display name names one user in its tenant (attribute multitenancy
+    # puts `tenant_id` in the index). An export carries a step's proxy user
+    # by this name, and an import into another tenant finds the user by it
+    # (`ExportImport.Importer`, `Pipelines.Triggers.Transfer`), so two users
+    # of one name would leave the step pointing at neither. Exact match, as
+    # those lookups are.
+    identity :unique_display_name, [:display_name] do
+      message "another proxy user in this tenant already has this name"
+    end
   end
 
   @doc """

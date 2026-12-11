@@ -189,7 +189,7 @@ defmodule Alternera.SystemTest.PipelineScenarioHelper do
       ProxyUser.create(
         %{
           tenant_id: ctx.tenant.id,
-          display_name: "#{ctx.prefix} caller #{System.unique_integer([:positive])}",
+          display_name: "#{ctx.prefix} caller #{Base.encode16(:crypto.strong_rand_bytes(4), case: :lower)}",
           auth_methods: [:password],
           auth_match: :any,
           active: true,
