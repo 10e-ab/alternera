@@ -492,6 +492,13 @@ defmodule AlterneraWeb.Router do
         :delete_resource_record,
         :list_resource_changes,
         :run_resource_calculation,
+        :describe_resource_search_fields,
+        :list_resource_saved_searches,
+        :get_resource_saved_search,
+        :create_resource_saved_search,
+        :update_resource_saved_search,
+        :delete_resource_saved_search,
+        :run_resource_saved_search,
         # Pipeline store tools (spec 062)
         :list_stores,
         :get_store_entry,

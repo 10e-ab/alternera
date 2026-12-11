@@ -210,7 +210,8 @@ through `ash_ai`; the tool implementations are grouped by area under
 | `SchemaTools` | The schema registry: listing, reading, saving and deleting schemas, and `format_yaml`.
 | `UsagePlanTools` | Usage plans and per-caller usage: `get_caller_usage`, `reset_caller_usage`.
 | `StoreTools` | Stores: listing them and their keys, reading and deleting an entry, clearing a store, updating its configuration.
-| `ResourceTools` | Resource packages' records: listing resources, querying, reading, creating, updating and deleting records, their change history and `run_resource_calculation`.
+| `ResourceTools` | Resource packages' records: listing resources, querying (a filter, or the Resources page's simple or advanced search), reading, creating, updating and deleting records, their change history and `run_resource_calculation`.
+| `ResourceSearchTools` | The Resources page's search fields and saved searches: describing, listing, reading, creating, updating, deleting and running them.
 | `TrustStoreTools` | The trusted roots and blocked certificates, installation-wide and per tenant, and checking and applying a trusted-roots update.
 | `AssistantTools` | `assistant_permission` and `propose_form_values`, which only the assistant calls (<<assistant>>).
 | `SettingsTools` | Reading and updating tenant settings by group.

@@ -96,6 +96,7 @@ The full list, with every argument, is generated from the code on
 |---------------------------|----------------------------------------------------------------------------------|----------------------------------------------|
 | Proxy traffic             | `search_http_proxy_logs`, `get_http_traffic_timeline`, `get_http_exchange_body`  | Any tenant role                              |
 | Saved searches            | `describe_search_fields`, `list_saved_searches`, `create_saved_search`, `run_saved_search` | Any tenant role; changes only your own searches |
+| Resource searches         | `describe_resource_search_fields`, `list_resource_saved_searches`, `create_resource_saved_search`, `run_resource_saved_search` | Any tenant role; changes only your own searches |
 | Tests                     | `list_tests`, `get_test_guide`, `create_test`, `create_test_from_exchange`, `grep_tests`, `lint_tests`, `save_test_changes` | Writes need `test_admin` or above            |
 | Pipeline tests            | `list_pipeline_tests`, `create_pipeline_test`, `run_pipeline_tests`, `set_pipeline_test_schedule` | Reads any role; writes and runs `test_admin` or above |
 | Pipeline releases         | `list_pipeline_releases`, `create_pipeline_release`, `activate_pipeline_release` (`environment_id` for one environment), `promote_pipeline_release`, `roll_back_pipeline_release`, `list_environments`, `export_pipeline_release`, `discard_pipeline_release`, `set_pipeline_release_control` | Reads any role; writes `tenant_admin`   |
@@ -180,16 +181,19 @@ apply the rest, as described under
 
 ### Reading and editing resources [pro]
 
-Eight tools work with the records of [resources](resources.md), each
-resource named `<package>.<resource>` (`finance.currency`):
+Eight tools work with the records of [resources](resources.md), and seven
+more with their searches (below), each resource named
+`<package>.<resource>` (`finance.currency`):
 
 - `list_resources` lists the resources this installation has, with their
   fields, their calculations and the actions their definition opens to
   MCP.
 - `query_resource_records` lists records: `filter` maps a field to a value,
   or to `{"op": …, "value": …}` with `eq`, `not_eq`, `contains` (text,
-  ignoring case), `gt`, `gte`, `lt` or `lte`; `sort` is a list such as
-  `["-code"]`; `limit` is at most 200 and `offset` pages.
+  ignoring case), `gt`, `gte`, `lt` or `lte`, every condition of it
+  required; `query` is an advanced search and `search` a simple one, as on
+  the page (below); `sort` is a list such as `["-code"]`; `limit` is at
+  most 200 and `offset` pages.
 - `get_resource_record`, `update_resource_record` and
   `delete_resource_record` take a record's `id` or its `key`, the value of
   the resource's lookup key; `create_resource_record` and
@@ -211,6 +215,65 @@ tools work in the session's tenant: any role reads, writing needs
 `tenant_admin`. Without the `resources` gate, or with no resource package
 in the build, the eight tools are not listed; nor are they on an
 instance that gained the gate after it started, until it restarts.
+
+### Searching resources [pro]
+
+The **Search** of a resource on [**Resources**](app:/resources) is open to
+MCP too, simple and advanced, and so are its saved searches:
+
+- `describe_resource_search_fields` names a resource's fields, the
+  operators each takes and what its value is (text, a number, a date, one
+  of a list of values, or the lookup key of the record a reference names),
+  the fields a simple search looks in by default, and the shape of an
+  advanced search.
+- `query_resource_records` runs either without saving it. `search` is the
+  simple search: a text looked for in the fields `search_in` names (by
+  default the lookup key and the text columns), any of them matching. A
+  field in `search_in` the resource does not have is refused with
+  `invalid`, and so is `search_in` without a `search`.
+  `query` is the advanced search, the same tree as the page's query
+  builder, with `and` or `or` groups that can be turned round with `not`
+  and nested to any depth:
+
+  ```json
+  {"combinator": "or",
+   "conditions": [{"field": "name", "operator": "starts_with", "value": "kr"}],
+   "groups": [{"combinator": "and", "not": true,
+               "conditions": [{"field": "decimals", "operator": "gt", "value": "2"}]}]}
+  ```
+
+  Only a group is turned round: to negate one condition, put it in a group
+  of its own with `"not": true` (a saved search keeps a condition given
+  `"not"` that way, which is how the page shows it). A list value, for
+  `in` and `not_in`, is a list of values, none holding a comma. A
+  condition with an empty value, or with `"enabled": false`, is left out,
+  as on the page. A field the resource does not have, an operator the field
+  does not take or a value it cannot read is refused with `invalid`, which
+  names each such condition. `filter` still applies on top of either; a
+  `query` and a `search` together are refused.
+- `create_resource_saved_search` saves either search under a name, with a
+  `sort` (`"-code"` for descending), and checks it as `query_resource_records`
+  does first. It is stored as the page stores it, so it is listed under
+  **Load** on the resource's **Search** and opens there; a search saved on
+  the page runs over MCP the same way. `get_resource_saved_search` returns
+  it with a link that opens it on the page, and
+  `list_resource_saved_searches` lists yours and the shared ones, of one
+  resource or of all.
+- `run_resource_saved_search` returns the records it matches, as
+  `query_resource_records` does, in its sort, with `limit` and `offset`.
+- `update_resource_saved_search` changes only what it is given: a `query`
+  makes it an advanced search and a `search` a simple one.
+  `delete_resource_saved_search` removes it.
+
+As with the traffic searches, any tenant role may save a search, only the
+person who saved it may change or delete it, and `shared: true` needs the
+`multi_tenant` feature. The two sets of tools keep apart: the
+`*_saved_search` tools never list or run a resource's search, and these
+never a traffic one. Every tool but the delete needs the `resources` gate,
+and every one but the list and the delete needs the resource to open
+`read` to MCP, so a search of a resource package since removed is still
+listed and can still be deleted. They are listed only where the resource
+tools are.
 
 ### Changing tenant settings
 

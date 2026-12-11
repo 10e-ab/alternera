@@ -111,8 +111,15 @@ defmodule Alternera.Assistant.ContextBudget do
     # tenant's own switch decides whether any site is served (an agent read
     # `enabled: true` on a site that answered 421), and the protocol
     # settings arguments list the values they take; about 280 bytes.
-    config_only: %{tools: 167_600, count: 221},
-    masked: %{tools: 205_150, count: 261},
+    # 170,450 and 208,100, 227 and 267 on 2026-12-10: the Resources page's
+    # search over MCP, query_resource_records' `query` and `search`
+    # arguments and the resource saved-search tools
+    # (describe_resource_search_fields, list/get/create/update/delete/run
+    # _resource_saved_search), so the assistant runs and saves the page's
+    # and/or/not searches; about 2,800 bytes, listed only where a resource
+    # package is installed.
+    config_only: %{tools: 170_450, count: 227},
+    masked: %{tools: 208_100, count: 267},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and

@@ -162,6 +162,28 @@ defmodule Alternera.Resources.Query do
     |> Enum.map(&to_string/1)
   end
 
+  @doc """
+  The columns of the tree's default grouping: the first reference among
+  the list fields, else the first list field that is not the lookup key.
+  """
+  @spec default_group_by(Registry.entry()) :: [String.t()]
+  def default_group_by(entry) do
+    reference = Enum.find(entry.list_fields, &reference_field?(entry, &1))
+    other = Enum.find(entry.list_fields, &(&1 != entry.lookup_key))
+
+    case reference || other do
+      nil -> []
+      field -> [to_string(field)]
+    end
+  end
+
+  defp reference_field?(entry, field) do
+    case ResourceInfo.attribute(entry.module, field) do
+      nil -> false
+      attr -> reference_target(entry, attr) != nil
+    end
+  end
+
   # -- simple ----------------------------------------------------------------
 
   @doc """

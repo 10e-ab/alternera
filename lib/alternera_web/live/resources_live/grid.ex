@@ -332,15 +332,7 @@ defmodule AlterneraWeb.ResourcesLive.Grid do
   the list fields, else the first list field that is not the lookup key.
   """
   @spec default_group_by(Registry.entry()) :: [String.t()]
-  def default_group_by(entry) do
-    reference = Enum.find(entry.list_fields, &reference(entry, &1))
-    other = Enum.find(entry.list_fields, &(&1 != entry.lookup_key))
-
-    case reference || other do
-      nil -> []
-      field -> [to_string(field)]
-    end
-  end
+  defdelegate default_group_by(entry), to: Query
 
   # -- references and cells --------------------------------------------------
 

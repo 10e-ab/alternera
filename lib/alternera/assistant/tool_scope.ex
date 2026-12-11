@@ -368,6 +368,15 @@ defmodule Alternera.Assistant.ToolScope do
     :delete_resource_record,
     :list_resource_changes,
     :run_resource_calculation,
+    # The Resources page's searches over those records: the fields, and
+    # its saved searches (own and shared, as the traffic ones are).
+    :describe_resource_search_fields,
+    :list_resource_saved_searches,
+    :get_resource_saved_search,
+    :create_resource_saved_search,
+    :update_resource_saved_search,
+    :delete_resource_saved_search,
+    :run_resource_saved_search,
     :create_variable,
     :update_variable,
     :delete_variable,
@@ -543,6 +552,7 @@ defmodule Alternera.Assistant.ToolScope do
       :delete_reverse_site,
       :delete_server_certificate,
       :delete_saved_search,
+      :delete_resource_saved_search,
       :delete_schema,
       :delete_api_definition,
       :delete_api_example,
@@ -639,8 +649,9 @@ defmodule Alternera.Assistant.ToolScope do
   # updates a staleness check finds, the token state a forced fetch leaves.
   @writes_named_as_reads ~w(check_pipeline_test_staleness fetch_auth_profile_token)
   # And the other way round: a resource calculation reads the records and
-  # changes nothing (`Mcp.ResourceTools` runs only read-only actions).
-  @reads_named_as_writes ~w(run_resource_calculation)
+  # changes nothing (`Mcp.ResourceTools` runs only read-only actions), and
+  # neither does running a saved resource search.
+  @reads_named_as_writes ~w(run_resource_calculation run_resource_saved_search)
 
   @doc """
   Whether the tool `name` may change what a page shows: any tool but the
