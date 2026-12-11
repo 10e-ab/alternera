@@ -260,6 +260,10 @@ defmodule Alternera.Application do
       # path. After the licence loader, which has waited for the database,
       # and ahead of the proxy listeners, so the first dial sees it.
       Alternera.SsrfAllowlist.Loader,
+      # The plugins turned off, for the installation and per tenant
+      # (Pipelines.PluginSwitches), snapshotted ahead of the listeners so the
+      # first request's steps see them.
+      Alternera.Pipelines.PluginSwitches.Loader,
       # The roots upstream TLS dials trust and the certificates they refuse
       # (managed Mozilla list, blocklists). Ahead of the listeners, so the
       # first dial sees the operator's choices.

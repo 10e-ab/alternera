@@ -49,6 +49,7 @@ defmodule Alternera.Pipelines.Runner.Prepare do
   alias Alternera.Pipelines.Guards
   alias Alternera.Pipelines.Node
   alias Alternera.Pipelines.PluginRegistry
+  alias Alternera.Pipelines.PluginSwitches
   alias Alternera.Pipelines.Runner
   alias Alternera.Pipelines.Runner.Fill
   alias Alternera.Pipelines.SchemaRegistry
@@ -1483,7 +1484,17 @@ defmodule Alternera.Pipelines.Runner.Prepare do
   defp prepare_enabled(plugin_id, settings, path, ctx, step_id, passed) do
     case StepKinds.fetch(plugin_id) do
       {:ok, module} ->
-        prepare_in(module, settings, path, ctx, step_id, passed)
+        case PluginSwitches.off_reason(plugin_id, Map.get(ctx.identity, :tenant_id)) do
+          nil ->
+            prepare_in(module, settings, path, ctx, step_id, passed)
+
+          reason ->
+            # Turned off (`PluginSwitches`): the step stays as stored and is
+            # recorded unavailable, as a plugin that is not installed is.
+            unavailable(plugin_id, step_id, nil, [
+              "plugin #{inspect(plugin_id)} is #{PluginSwitches.reason_text(reason)}"
+            ])
+        end
 
       :error ->
         prepare_log(ctx.identity, :warning, fn ->

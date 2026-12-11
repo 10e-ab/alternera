@@ -113,7 +113,7 @@ defmodule Alternera.Resources.Registry do
       raise ArgumentError,
             "resource packages configured under :alternera, :resource_domains differ from " <>
               "the ones this build was compiled with (#{inspect(runtime)} against " <>
-              "#{inspect(@configured)}); set the key in config/plugins.exs and rebuild"
+              "#{inspect(@configured)}); set resource_domains in config/plugins.exs and rebuild"
     end
   end
 

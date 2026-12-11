@@ -119,6 +119,10 @@ defmodule Alternera.Pipelines.PluginRegistry do
   @spec known() :: [module()]
   def known, do: @shipped ++ @experimental ++ @configured
 
+  @doc "The ids of `known/0`."
+  @spec known_ids() :: [String.t()]
+  def known_ids, do: Enum.map(known(), & &1.__plugin__().id)
+
   @doc """
   The OTP applications, other than the proxy's, that the plugins this build
   knows come from: the experimental and configured packages. `mix

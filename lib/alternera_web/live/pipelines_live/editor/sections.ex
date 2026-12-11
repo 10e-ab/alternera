@@ -363,7 +363,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Sections do
       as_recorded: as_recorded_keys(sections),
       body_transformations?: Settings.body_transformations_enabled?(assigns.tenant_id),
       over_limit: assigns.over_limit,
-      available: StepKinds.all(),
+      available: StepKinds.offered(assigns.tenant_id),
       proxy_user_options: assigns.proxy_user_options,
       call_targets:
         Enum.map(

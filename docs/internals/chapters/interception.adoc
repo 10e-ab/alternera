@@ -1204,11 +1204,8 @@ one of each. How a plugin works internally is in the second book,
 xref:plugins.adoc[the plugins guide].
 
 The modules a step builds on are listed in
-xref:plugins.adoc#plugin-sdk-modules[What a step builds on]. A
-plugin from elsewhere comes in through the git-ignored `config/plugins.exs`,
-which `config.exs` imports and `mix.exs` reads for its dependencies, with
-`plugins.lock` as the lock; `PluginRegistry.check_configured!/0` refuses one that
-does not name `sdk:`.
+xref:plugins.adoc#plugin-sdk-modules[What a step builds on].
+
 
 * *Rewrite* (`rewrite`) and *Transform* (`transform`), no feature, are
   split by what they change: Rewrite the message head, Transform the
@@ -1560,6 +1557,97 @@ no node has, else its default. A step id is therefore given when its
 step is created and kept after, through a reorder, a move into a
 container, into another section or into On error, and through a client (an
 MCP tool, an old export) that sends the nodes back without ids.
+
+[[plugin-build-list]]
+===== The build list
+
+`mix.exs` takes its plugin packages from two data files, each a map
+evaluated with `Code.eval_file/1` whose `deps:` it passes through
+`package_dep/1`. The tracked `config/plugin_packages.exs` lists the
+first-party packages that live in repositories of their own (the finance
+resources, the queue plugins, the plugin hosts with Camel and Command, the
+WebAssembly framework and its language steps), each with a `checkout:`
+naming the env var that points the build at a checkout instead of Hex: a
+string for a repository of one package, `{"ENV", :subdir}` for one holding
+several, each in a directory named after it. `checkout_path/2` refuses a
+relative path. The git-ignored `config/plugins.exs` is this installation's
+own list, `%{deps: [...], plugins: [...], resource_domains: [...]}`,
+written by `mix alternera.plugin` (`Mix.Tasks.Alternera.Plugin`) or by
+hand; `config.exs` both `import_config`s it, so a change recompiles, and
+evaluates it for `:plugins` and `:resource_domains`. With it present the
+lock is `plugins.lock`. `mix alternera.plugin add` fetches and compiles
+the package in a subprocess, finds the modules in its ebin that export
+`__plugin__/0`, writes them, and regenerates the plugin assets, restoring
+the file when a step fails; `remove` names the pipelines that still use its
+plugins (`Pipelines.PluginUsage`, which reads the stored sections and walks
+containers with `Node.steps_in/1`). `PluginRegistry.check_configured!/0`
+refuses a configured plugin that does not name `sdk:`.
+
+[[plugin-installation-settings]]
+===== Installation settings
+
+A package declares the settings that belong to the installation with
+`installation_schema/0` (the SDK's `Plugin.Installation`; a package with
+no plugin names a module in its application env's `:installation_schema`,
+as the WebAssembly framework does). `config/runtime.exs` calls
+`Plugins.InstallationSettings.load/1` before any application starts: it
+reads the YAML file `ALTERNERA_PLUGINS_CONFIG` names (in dev
+`config/plugins.yaml` when it exists), resolves `${env:NAME}` and
+`${file:/path}` references, lays the `ALTERNERA_WASM_*` variables over the
+file (not under test), takes each section's `enabled:` out as a pin, and
+checks each section with `Installation.check/3`, which casts it (atom keys,
+enum strings to atoms) and returns every error with its path. Any problem
+raises, so the node does not start; a literal value in a `secret: true`
+field is a problem outside dev. The cast sections go into their packages'
+application env with `config/2`, and `:installation_settings` (a report
+with each value's source, secrets masked as `********`, and the required
+keys a package lacks) and `:plugin_pins` into the proxy's.
+
+[[plugin-switches]]
+===== Turning plugins off
+
+`Pipelines.PluginSwitch` holds a row per plugin turned off, `tenant_id`
+nil for the installation; a plugin with no row is on. A super admin
+switches at the installation and a tenant admin at the tenant, on the
+Plugins pages (`AlterneraWeb.Admin.PluginsTab`), through
+`Pipelines.PluginSwitches.turn_off/3` and `turn_on/2`, which refuse a
+pinned plugin and write as the system actor (the resource's policy
+admits no other). `off_reason/2` answers `:configuration` for a pin set to
+false (a pin set to true is on at both scopes), then `:installation`, then
+`:tenant`, from a `:persistent_term` snapshot that
+`PluginSwitches.Loader` reads at boot, every 60 s
+(`:plugin_switches_reload_interval_ms`) and at once on another node's
+`{:plugin_switches_changed, node, tenant_id}` on the `plugin_switches`
+topic; a re-read that changes the snapshot drops every prepared pipeline
+(`Pipelines.Cache.clear(:all, :plugin_switched)`). The writing node reads
+at once, clears the scope's prepared pipelines, and takes each affected
+tenant on a compiled version to interpreted with
+`Releases.follow_compiled/1`, which compiles it again, in a task under
+`Alternera.TaskSupervisor`; a version pinned on a proxy user is left as
+it was built. A compile takes `PluginSwitches.fingerprint/1` (the
+installation's and the tenant's off sets) before it starts, and
+`CompilationSupervisor` activates what it built only when the fingerprint
+is unchanged, as it does for a release, else it compiles again. Pins are
+fixed for the node's life, and each compiled version records the ones it
+was built under (`plugin_pins` in its metadata,
+`PluginSwitches.pins_signature/0`); once `CompilationSupervisor` runs
+(the Loader retries every second until it does),
+`PluginSwitches.follow_pins/0` takes to interpreted, and compiles again,
+each tenant whose active version was built under other pins, so a restart
+with unchanged settings recompiles nothing. Under test a write
+puts the test's own rows into a `ScopedEnv` override (`:plugin_switches`)
+of the calling process tree instead.
+
+A plugin that is off takes the path of one that is not installed, with
+its own message (`PluginSwitches.reason_text/1`): `Runner.Prepare` marks
+its steps unavailable with module nil, `FlowCheck` refuses a new or
+changed step and keeps a stored one or an import's, `StepKinds.offered/1`
+leaves it out of the Add step pickers and `Catalogue.plugins/1`,
+`installed/1` and `describe/1` out of what the MCP tools and the text
+editor are told, and `FlowGraph.build/2` notes its steps with the reason.
+The Plugins page counts the pipelines that hold a plugin's steps with
+`Pipelines.PluginUsage`, on mount and when its scope changes, and the
+released revision's steps too where it differs from the stored one.
 
 [[resource-packages]]
 ==== Resource packages

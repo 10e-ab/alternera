@@ -38,7 +38,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowAddPanel do
     {side, plugins, pivots} =
       case FlowEditing.place(assigns.flow, list) do
         {:ok, side} ->
-          {side, FlowEditing.offered_plugins(side, list), Map.get(selected, :pivots, [])}
+          {side, FlowEditing.offered_plugins(side, list, assigns.flow.tenant_id),
+           Map.get(selected, :pivots, [])}
 
         {:error, _gone} ->
           {nil, [], []}

@@ -246,6 +246,49 @@ defmodule Alternera.Pipelines.Storage do
     end
   end
 
+  @doc """
+  The plugin pins the tenant's active compiled version was built under
+  (`PluginSwitches.pins_signature/0`): `{:ok, nil}` with no active version,
+  `{:ok, []}` for one built before pins were recorded.
+  """
+  @spec active_version_plugin_pins(binary()) :: {:ok, [String.t()] | nil} | {:error, term()}
+  def active_version_plugin_pins(tenant_id) do
+    with {:ok, %{active_version: version}} when is_integer(version) <-
+           get_compilation_status(tenant_id),
+         {:ok, metadata} <- version_metadata(tenant_id, version) do
+      {:ok, Map.get(metadata, :plugin_pins) || Map.get(metadata, "plugin_pins") || []}
+    else
+      {:ok, _no_active} -> {:ok, nil}
+      {:error, :not_found} -> {:ok, nil}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp version_metadata(tenant_id, version) do
+    query =
+      CompiledModule
+      |> Ash.Query.for_read(:by_tenant_and_version, %{tenant_id: tenant_id, version: version},
+        actor: Alternera.SystemActor.new(),
+        tenant: tenant_id
+      )
+      |> Ash.Query.select([:version, :metadata])
+
+    case Ash.read(query) do
+      {:ok, [module]} ->
+        {:ok, if(is_map(module.metadata), do: module.metadata, else: %{})}
+
+      {:ok, []} ->
+        {:error, :not_found}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read metadata of version #{version} for tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
   # Metadata written through JSON comes back with string keys, metadata set
   # in-process with atoms; both spellings are read.
   defp compiler_options_from_metadata(metadata) when is_map(metadata) do

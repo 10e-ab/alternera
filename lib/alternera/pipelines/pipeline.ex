@@ -607,7 +607,7 @@ defmodule Alternera.Pipelines.Pipeline do
       limits).
       """
 
-      run fn _input, _context -> {:ok, Catalogue.describe()} end
+      run fn _input, context -> {:ok, Catalogue.describe(context.tenant)} end
     end
 
     action :match_test, :map do

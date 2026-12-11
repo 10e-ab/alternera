@@ -1204,7 +1204,7 @@ defmodule Alternera.Mcp.PipelinesTools do
         description "true: only the vocabulary (locations, conditions, error types, limits)"
       end
 
-      run fn input, _context -> describe(input.arguments) end
+      run fn input, context -> describe(input.arguments, context.tenant) end
     end
 
     action :list_pipeline_plugins, {:array, :map} do
@@ -1216,7 +1216,7 @@ defmodule Alternera.Mcp.PipelinesTools do
       describe_pipelines has each plugin's settings, phases and outputs.
       """
 
-      run fn _input, _context -> {:ok, Catalogue.installed()} end
+      run fn _input, context -> {:ok, Catalogue.installed(context.tenant)} end
     end
 
     action :match_test_pipelines, :map do
@@ -2003,8 +2003,8 @@ defmodule Alternera.Mcp.PipelinesTools do
 
   # describe_pipelines: the whole catalogue, one plugin's entry, or the
   # vocabulary alone.
-  defp describe(%{plugin: id}) when is_binary(id) and id != "" do
-    %{plugins: plugins} = Catalogue.describe()
+  defp describe(%{plugin: id}, tenant_id) when is_binary(id) and id != "" do
+    %{plugins: plugins} = Catalogue.describe(tenant_id)
 
     case Enum.find(plugins, &(&1.id == id)) do
       nil ->
@@ -2017,8 +2017,10 @@ defmodule Alternera.Mcp.PipelinesTools do
     end
   end
 
-  defp describe(%{vocabulary: true}), do: {:ok, Map.take(Catalogue.describe(), [:vocabulary])}
-  defp describe(_arguments), do: {:ok, Catalogue.describe()}
+  defp describe(%{vocabulary: true}, _tenant_id),
+    do: {:ok, %{vocabulary: Catalogue.vocabulary()}}
+
+  defp describe(_arguments, tenant_id), do: {:ok, Catalogue.describe(tenant_id)}
 
   # Compiled-pipelines is a licensed feature. MCP actions that activate a compiled
   # version do so via a SystemActor (bypassing authorization), so gate them

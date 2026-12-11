@@ -85,6 +85,7 @@ defmodule Alternera.Pipelines.FlowCheck do
   alias Alternera.Pipelines.Matcher
   alias Alternera.Pipelines.Node
   alias Alternera.Pipelines.PathParams
+  alias Alternera.Pipelines.PluginSwitches
   alias Alternera.Pipelines.Runner
   alias Alternera.Pipelines.Runner.Error
   alias Alternera.Pipelines.Step
@@ -180,7 +181,8 @@ defmodule Alternera.Pipelines.FlowCheck do
     base = %{
       stored: stored_definitions,
       import?: import?,
-      upstream?: Keyword.get(opts, :upstream?)
+      upstream?: Keyword.get(opts, :upstream?),
+      tenant_id: Keyword.get(opts, :tenant_id)
     }
 
     legacy_errors =
@@ -2361,9 +2363,9 @@ defmodule Alternera.Pipelines.FlowCheck do
   defp plugin_errors(%{"plugin" => id} = step, path, ctx) do
     case StepKinds.fetch(id) do
       {:ok, plugin} ->
-        case init(plugin, step, ctx) do
-          :ok -> []
-          {:error, message} -> [err(ctx, step, path, message)]
+        case PluginSwitches.off_reason(id, ctx.tenant_id) do
+          nil -> init_errors(plugin, step, path, ctx)
+          reason -> switched_off_errors(id, reason, step, path, ctx)
         end
 
       :error ->
@@ -2381,6 +2383,35 @@ defmodule Alternera.Pipelines.FlowCheck do
           true ->
             [err(ctx, step, path, "plugin #{inspect(id)} is not installed")]
         end
+    end
+  end
+
+  defp init_errors(plugin, step, path, ctx) do
+    case init(plugin, step, ctx) do
+      :ok -> []
+      {:error, message} -> [err(ctx, step, path, message)]
+    end
+  end
+
+  # A plugin turned off (`PluginSwitches`) is refused as one that is not
+  # installed is: a stored step and an import keep it, a new or changed
+  # step is refused, and the message says why.
+  defp switched_off_errors(id, reason, step, path, ctx) do
+    text = PluginSwitches.reason_text(reason)
+
+    cond do
+      ctx.import? ->
+        Logger.warning(
+          "Pipeline import keeps a step of plugin #{inspect(id)}, which is #{text}; it will not run"
+        )
+
+        []
+
+      stored?(step, ctx) ->
+        []
+
+      true ->
+        [err(ctx, step, path, "plugin #{inspect(id)} is #{text}")]
     end
   end
 

@@ -224,7 +224,7 @@ defmodule AlterneraWeb.TenantShow.RecipesSection do
         {:noreply,
          push_event(socket, "recipe_pipeline:schema", %{
            id: pipeline_editor_id(editor),
-           schema: TextMode.schema(%{call_targets: []})
+           schema: TextMode.schema(%{call_targets: [], tenant_id: socket.assigns.tenant.id})
          })}
     end
   end

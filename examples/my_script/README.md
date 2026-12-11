@@ -27,6 +27,12 @@ mix deps.get && mix test
 To build it into the proxy, from the proxy's root:
 
 ```bash
+mix alternera.plugin add my_script --path examples/my_script
+```
+
+or copy the file the task would write:
+
+```bash
 cp examples/my_script/plugins.exs config/plugins.exs
 ```
 

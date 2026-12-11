@@ -40,6 +40,7 @@ defmodule Alternera.Pipelines do
     resource Alternera.Pipelines.PipelineReleaseActivation
     resource Alternera.Pipelines.EnvironmentGitRead
     resource Alternera.Pipelines.PluginFile
+    resource Alternera.Pipelines.PluginSwitch
     resource Alternera.Pipelines.CompilationStatus
     resource Alternera.Pipelines.StoreConfig
     resource Alternera.Pipelines.StoreEntry

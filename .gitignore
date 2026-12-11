@@ -161,3 +161,4 @@ deploy/caddy.d/*
 # Written by `mix alternera.plugin_assets`.
 /assets/js/plugin_hooks.js
 /assets/css/plugin_sources.css
+/config/plugins.yaml

@@ -12,31 +12,52 @@ example that lives here.
 
 ## Building it into the proxy
 
-Create `config/plugins.exs` in your checkout of the proxy. It is git-ignored.
+`mix alternera.plugin` adds a package to your checkout's build, from Hex,
+from a git repository at a tag, or from a directory:
+
+```bash
+mix alternera.plugin add my_plugin
+```
+
+```bash
+mix alternera.plugin add my_plugin --git https://example.com/my_plugin.git --tag v1.0.0
+```
+
+```bash
+mix alternera.plugin add my_plugin --path ../my_plugin
+```
+
+It writes `config/plugins.exs`, a git-ignored data file, fetches and
+compiles the package, finds the modules in it that are plugins (`--only`
+names the ones to build in), and regenerates the plugin assets. The file
+can be written by hand too:
 
 ```elixir
-import Config
-
-config :alternera, :plugins, [MyPlugin]
-
-config :alternera, :plugin_deps, [
-  {:my_plugin, git: "https://example.com/my_plugin.git", tag: "v1.0.0"}
-]
+%{
+  deps: [{:my_plugin, git: "https://example.com/my_plugin.git", tag: "v1.0.0"}],
+  plugins: [MyPlugin],
+  resource_domains: []
+}
 ```
 
-```bash
-mix deps.get
-```
-
-```bash
-mix assets.build
-```
+`mix alternera.plugin list` shows every package of the build, where it
+comes from, its plugin ids and its installation settings; `remove` takes a
+package out and names the pipelines that still use its plugins. The
+first-party packages that live in repositories of their own are listed in
+the tracked `config/plugin_packages.exs`, and are turned off in the UI, not
+removed.
 
 With the file present the lock is `plugins.lock`, git-ignored and seeded from
 `mix.lock`, so your build changes no tracked file. In a Docker build the file and
 the lock are copied in, before `mix deps.get`, and only `packages/` comes with
 them: a `path:` dependency has to live under `packages/` there, and a private git
 dependency needs build secrets. The dev image builds without plugins.
+
+A plugin that needs settings of the installation rather than of a step (a
+host to run on, a limit) declares them with `installation_schema/0`; the
+operator sets them in the installation settings file
+(`ALTERNERA_PLUGINS_CONFIG`, the user guide's Plugins page), checked when
+the node starts.
 
 ## Examples
 

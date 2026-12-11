@@ -97,8 +97,10 @@ defmodule AlterneraWeb.UserDocs.Help do
     admin_license: {"admin-users-and-tenants", "the-licence-key"},
     admin_email: {"admin-users-and-tenants", "email"},
     admin_resource_packages: {"resources", "packages-that-left-the-build"},
+    admin_plugins: {"plugins", "turning-a-plugin-off-for-every-tenant"},
     # tenant tabs
     tenant_settings: {"tenant-settings", "settings-groups"},
+    tenant_plugins: {"plugins", "turning-a-plugin-off-for-a-tenant"},
     # The tenant page's sidebar entries that are not one settings group.
     caller_sign_in: {"reverse-proxy", "asking-callers-to-sign-in"},
     usage_plans: {"reverse-proxy", "limiting-how-often-each-caller-calls"},

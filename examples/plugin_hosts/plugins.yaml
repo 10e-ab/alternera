@@ -1,0 +1,54 @@
+# The plugin host examples, for the Camel step and the experimental Command
+# step, as installation settings (docs/user/plugins.md). Copy
+# this file to config/plugins.yaml (dev reads it when it exists; elsewhere
+# ALTERNERA_PLUGINS_CONFIG names the file), replace /path/to/alternera-camel
+# with a checkout of github.com/10e-ab/alternera-camel, build its host there
+# (alternera_plugin_camel/build_hosts.sh) and set `tenant` to the slug of
+# the tenant the hosts serve (every host belongs to one). The SQL Server
+# routes need examples/sqlserver/run_local.sh in that checkout.
+
+alternera_plugin_camel:
+  hosts:
+    # One host runs always; a second starts while the first has 8 calls in
+    # flight (grow_at) and stops after ten idle minutes.
+    - name: camel-example
+      tenant: demo
+      pool: {min: 1, max: 2}
+      root: /path/to/alternera-camel/alternera_plugin_camel/plugin_host
+      routes:
+        - file:/path/to/alternera-camel/alternera_plugin_camel/plugin_host/examples/routes/*.yaml
+        - file:/path/to/alternera-camel/alternera_plugin_camel/plugin_host/examples/sqlserver/local.yaml
+      properties: file:/path/to/alternera-camel/alternera_plugin_camel/plugin_host/examples/sqlserver/local.properties
+      # Calls go over each member's loopback HTTP port and are recorded as
+      # exchanges of their own.
+      protocol: http2
+      # The editor's Reload, and a reload whenever a route file changes.
+      reload: watch
+      # Steps may hold routes of their own ("written here") that query the
+      # erp data source and call the customer routes, and may define pools
+      # of their own to the local SQL Server container.
+      written_routes:
+        components: [sql, sql-stored, log]
+        beans: [erp]
+        calls: [customer.lookup, customer.by_tier]
+        bean_types: [com.zaxxer.hikari.HikariDataSource]
+        jdbc_urls:
+          - "jdbc:sqlserver://localhost:14330;database=*;encrypt=true;trustServerCertificate=true"
+        max_pool_size: 2
+
+# Any program that speaks the protocol is a command host; this one is the
+# Camel host's JVM, started by hand.
+alternera_plugin_command:
+  hosts:
+    - name: command-example
+      tenant: demo
+      pool: {min: 1, max: 2}
+      executable: java
+      args:
+        - -cp
+        - /path/to/alternera-camel/alternera_plugin_camel/plugin_host/target/lib/*
+        - alternera.pluginhost.PluginHost
+        - --routes
+        - file:/path/to/alternera-camel/alternera_plugin_camel/plugin_host/examples/routes/*.yaml
+      cd: /path/to/alternera-camel/alternera_plugin_camel/plugin_host
+      protocol: msgpack
