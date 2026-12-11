@@ -166,7 +166,7 @@ defmodule Alternera.Pipelines.PluginSwitches do
       |> Ash.create()
       |> case do
         {:ok, _row} ->
-          changed(tenant_id)
+          changed(tenant_id, &add_switch(&1, tenant_id, plugin_id))
 
         {:error, error} ->
           Logger.error(
@@ -196,7 +196,7 @@ defmodule Alternera.Pipelines.PluginSwitches do
              strategy: [:atomic, :stream]
            ) do
         %Ash.BulkResult{status: :success} ->
-          changed(tenant_id)
+          changed(tenant_id, &remove_switch(&1, tenant_id, plugin_id))
 
         %Ash.BulkResult{errors: errors} ->
           Logger.error(
@@ -205,6 +205,31 @@ defmodule Alternera.Pipelines.PluginSwitches do
 
           {:error, errors}
       end
+    end
+  end
+
+  # The write just made, applied to a snapshot: what this node enforces when
+  # the rows cannot be read back after it.
+  defp add_switch(snapshot, nil, id),
+    do: Map.update!(snapshot, :installation, &MapSet.put(&1, id))
+
+  defp add_switch(snapshot, tenant_id, id),
+    do: update_in(snapshot, [:tenants, Access.key(tenant_id, MapSet.new())], &MapSet.put(&1, id))
+
+  defp remove_switch(snapshot, nil, id),
+    do: Map.update!(snapshot, :installation, &MapSet.delete(&1, id))
+
+  defp remove_switch(snapshot, tenant_id, id),
+    do:
+      update_in(snapshot, [:tenants, Access.key(tenant_id, MapSet.new())], &MapSet.delete(&1, id))
+
+  # The rows as read back, or, when they cannot be read (logged by read/0),
+  # the current snapshot with this write applied: the page that wrote is
+  # told it worked, so this node enforces it at once either way.
+  defp after_write(edit) do
+    case read() do
+      {:ok, snapshot} -> snapshot
+      :error -> edit.(snapshot())
     end
   end
 
@@ -284,12 +309,8 @@ defmodule Alternera.Pipelines.PluginSwitches do
       do:
         if(Process.whereis(Alternera.Pipelines.CompilationSupervisor), do: :ok, else: :not_ready)
 
-    defp changed(tenant_id) do
-      case read() do
-        {:ok, snapshot} -> ScopedEnv.put_test_override(:plugin_switches, snapshot)
-        :error -> :ok
-      end
-
+    defp changed(tenant_id, edit) do
+      ScopedEnv.put_test_override(:plugin_switches, after_write(edit))
       clear_prepared(tenant_id)
     end
   else
@@ -301,12 +322,8 @@ defmodule Alternera.Pipelines.PluginSwitches do
     # others hear it. A step is prepared once per pipeline list, so the
     # prepared lists go, and a tenant on a compiled version goes interpreted
     # until a compile with the switch in it is active.
-    defp changed(tenant_id) do
-      case read() do
-        {:ok, snapshot} -> put_snapshot(snapshot)
-        :error -> :unchanged
-      end
-
+    defp changed(tenant_id, edit) do
+      put_snapshot(after_write(edit))
       clear_prepared(tenant_id)
 
       Phoenix.PubSub.broadcast_from(
@@ -364,12 +381,22 @@ defmodule Alternera.Pipelines.PluginSwitches do
     """
     @spec follow_compiled(String.t() | nil) :: :ok
     def follow_compiled(tenant_id) do
-      {:ok, _pid} =
-        Task.Supervisor.start_child(Alternera.TaskSupervisor, fn ->
-          for id <- affected_tenants(tenant_id), do: Releases.follow_compiled(id)
-        end)
+      # The switch is written by now: a task that cannot start must not crash
+      # the page that wrote it. The tenants stay on their compiled version,
+      # which still holds the plugin, until their next compile.
+      case Task.Supervisor.start_child(Alternera.TaskSupervisor, fn ->
+             for id <- affected_tenants(tenant_id), do: Releases.follow_compiled(id)
+           end) do
+        {:ok, _pid} ->
+          :ok
 
-      :ok
+        {:error, reason} ->
+          Logger.error(
+            "[PluginSwitches] compiled tenants#{scope_text(tenant_id)} could not be taken to interpreted after a plugin switch: #{inspect(reason)}"
+          )
+
+          :ok
+      end
     end
 
     defp affected_tenants(nil) do
