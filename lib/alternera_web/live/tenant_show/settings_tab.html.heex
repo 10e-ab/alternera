@@ -482,7 +482,7 @@
               Disabled — no retry
             </option>
             <option value="safe" selected={@form_data["retry_policy"] == "safe"}>
-              Safe — GET and HEAD only
+              Safe — GET, HEAD, OPTIONS and TRACE
             </option>
             <option value="idempotent" selected={@form_data["retry_policy"] == "idempotent"}>
               Idempotent — the standard idempotent methods

@@ -1295,7 +1295,7 @@ runs on the head and reads the variable unset; the save warns about it.
 ### What a field suggests
 
 A step's fields suggest in a list under the field (arrow keys and Enter,
-or a click), in the pipeline editor and in the flow view's step details
+or a click), in the Parallel layout and in the flow view's step details
 alike. A field that takes a template (a Respond body or header value, a
 Fail message, a Request URL, a Set value, a Rate limit or cache key, a
 Store key, prefix, default or text value, a Return value)
@@ -3431,10 +3431,10 @@ Members who may not change pipelines always watch. An assistant using
 the MCP tools does not count against the one-editor limit: one person
 and their assistants can edit together without the licence.
 
-## The pipeline editor
+## The Parallel layout
 
-The editor is the flow's **Parallel** layout
-([the flow view](#the-flow-view)), at `/pipelines/<id>/flow` and at
+The **Parallel** layout of [the flow view](#the-flow-view) is where a
+pipeline is edited as a form, at `/pipelines/<id>/flow` and at
 `/pipelines/new/flow` for a new pipeline, where **Create Pipeline** on
 a recorded exchange leads. A link with `?step=<step id>` opens the flow
 on that step. Its heading stays in view as you scroll and holds the
@@ -3443,7 +3443,7 @@ title and the **Enabled** switch; the flow's own tabs hold **History**,
 saved with the rest of the form; off, it reads **Disabled · matches no
 traffic** and the heading's bottom edge turns amber.
 
-The editor has three columns:
+The layout has three columns:
 
 - **Details**: the **Connected Exchange** box
   ([below](#connecting-an-exchange)); **Name** (unique within the
@@ -4891,7 +4891,7 @@ step too, and on a For each step the inputs its iterations share.
 
 - **Horizontal** and **Vertical** turn the flow left to right or top to
   bottom (in vertical, a container's lanes sit side by side).
-- **Parallel** shows [the editor](#the-pipeline-editor) instead of the
+- **Parallel** shows [the Parallel layout](#the-parallel-layout) instead of the
   diagram, with its Save at the foot; the selected step is brought into
   view, and the last card you click or type into is selected when the
   diagram comes back. The flow's tabs hold **History** and **Tests**,

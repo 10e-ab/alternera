@@ -81,7 +81,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Heading do
           @pipeline.id -> "Edit Pipeline"
           true -> "Create New Pipeline"
         end}
-        <.help_link topic={:pipeline_editor} />
+        <.help_link topic={:parallel_layout} />
       </h2>
       <Panels.pipeline_enabled_switch
         form={@form}

@@ -628,7 +628,7 @@ drops the connection before answering or a reused connection times out:
 | Choice | Methods re-sent |
 |--------|-----------------|
 | **Disabled** | None |
-| **Safe** (GET and HEAD only, the default) | GET, HEAD, OPTIONS and TRACE |
+| **Safe** (the default) | GET, HEAD, OPTIONS and TRACE |
 | **Idempotent** (the standard idempotent methods) | Those plus PUT and DELETE |
 | **All methods** | Every method |
 
