@@ -111,3 +111,9 @@ fly.toml
 /notebooks/
 /security_reports/
 /docs/internals/build/
+
+# This checkout's own plugin list and installation settings: a build takes
+# its plugins file only where the Dockerfile copies it on purpose
+# (`config/plugins.ex[s]`), and the settings file holds dev secrets and
+# paths an image must not carry; a container gets it at run time.
+/config/plugins.yaml

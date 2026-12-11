@@ -618,13 +618,18 @@ defmodule Alternera.Pipelines.Releases do
     end
   end
 
-  # An active compiled version holds the set it was built from, so a
-  # release would not reach traffic. The tenant goes interpreted, which
-  # serves the release from the next request, and a compile from the
-  # released list brings it back (`compile_tenant/2` activates what it
-  # builds). Without the compile licence it stays interpreted. A version
-  # pinned on a proxy user is that user's own choice and is left alone.
-  defp follow_compiled(tenant_id) do
+  @doc """
+  Takes a tenant that serves a compiled version to interpreted, and
+  compiles again from what is released. An active compiled version holds
+  the set it was built from, so a release (or a plugin turned on or off,
+  `PluginSwitches`) would not reach traffic. The tenant goes interpreted,
+  which serves the change from the next request, and a compile brings it
+  back (`compile_tenant/2` activates what it builds). Without the compile
+  licence it stays interpreted. A version pinned on a proxy user is that
+  user's own choice and is left alone.
+  """
+  @spec follow_compiled(String.t()) :: :ok
+  def follow_compiled(tenant_id) do
     case active_compiled_version(tenant_id) do
       nil ->
         :ok

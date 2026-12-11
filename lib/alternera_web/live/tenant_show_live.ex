@@ -96,6 +96,7 @@ defmodule AlterneraWeb.TenantShowLive do
     "git_repository" => "Git repository",
     "variables" => "Variables",
     "authorization" => "Authorization",
+    "plugins" => "Plugins",
     "storage" => "Storage",
     "performance" => "Performance",
     "notifications" => "Notifications",

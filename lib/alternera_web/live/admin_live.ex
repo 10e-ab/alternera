@@ -108,6 +108,7 @@ defmodule AlterneraWeb.AdminLive do
     {"email", "Email", "Services"},
     {"assistant", "Assistant", "Services"},
     {"notifications", "Notifications", "Installation"},
+    {"plugins", "Plugins", "Installation"},
     {"resource_packages", "Resource packages", "Installation"},
     {"license", "License", "Installation"}
   ]

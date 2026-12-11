@@ -204,6 +204,7 @@
           group="Proxy"
         />
         <:tab id="proxy" label="Proxy users" group="Proxy" count={@stats.proxy_user_count} />
+        <:tab id="plugins" label="Plugins" group="Proxy" />
         <:tab
           id="reverse_sites"
           label="Sites"
@@ -511,6 +512,14 @@
             tenant={@tenant}
             current_user={@current_user}
             timezone={@timezone}
+          />
+        <% "plugins" -> %>
+          <.live_component
+            module={AlterneraWeb.Admin.PluginsTab}
+            id="plugins-tab"
+            tenant={@tenant}
+            current_user={@current_user}
+            can_manage={@can_manage_tenant_data}
           />
         <% "storage" -> %>
           <.live_component

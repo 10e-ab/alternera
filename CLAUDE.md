@@ -332,7 +332,7 @@ LiveView; `alternera_ui_kit`, `alternera_resource_sdk` and
 [10e-ab/alternera-sdk](https://github.com/10e-ab/alternera-sdk) (Apache 2.0),
 with their own CI and an example plugin, and the proxy and every package
 under `packages/` take them through `sdk/1` in their `mix.exs`: from Hex
-(`~> 0.10.1` for `alternera_plugin_sdk`, `~> 0.10.0` for the other four),
+(`~> 0.10.2` for `alternera_plugin_sdk`, `~> 0.10.0` for the other four),
 or from a checkout when `ALTERNERA_SDK_PATH` names one (an absolute path;
 `sdk/1` refuses a relative one). To change a contract and the proxy
 together, check alternera-sdk out, point `ALTERNERA_SDK_PATH` at it, run
@@ -345,9 +345,12 @@ The plugin hosts' runtime and the two plugins on it, `alternera_plugin_hosts`,
 `alternera_plugin_camel` (with the Java Camel host) and
 `alternera_plugin_command`, live in
 [10e-ab/alternera-camel](https://github.com/10e-ab/alternera-camel)
-(Apache 2.0), taken through `camel/1` in `mix.exs`: from Hex
-(`~> 0.9.1`), or from a checkout when `ALTERNERA_CAMEL_PATH` names one (an
-absolute path). Their tests through real pipelines stay here
+(Apache 2.0), listed in `config/plugin_packages.exs` (read by `mix.exs`):
+from Hex (`~> 0.9.3`), or from a checkout when `ALTERNERA_CAMEL_PATH` names
+one (an absolute path). Their hosts are installation settings: the
+`alternera_plugin_camel:` and `alternera_plugin_command:` sections of the
+YAML file `ALTERNERA_PLUGINS_CONFIG` names (in dev `config/plugins.yaml`;
+`examples/plugin_hosts/plugins.yaml` is the example set). Their tests through real pipelines stay here
 (`test/alternera/plugins/camel_*`, `command_*`, `test/alternera/plugin_hosts/`)
 and run the Camel host at `HostSpec.default_root()`, the package's
 `plugin_host`: they skip unless it is built, which only a checkout does
@@ -358,7 +361,7 @@ the host, and run those tests.
 The Amazon SQS plugin, `alternera_plugin_sqs`, left the same way, for
 [10e-ab/alternera-sqs](https://github.com/10e-ab/alternera-sqs) (Apache
 2.0, its own CI, its internals chapter with it): the proxy takes it
-through `split_dep/3` in `mix.exs`, from Hex or from a checkout named by
+through `config/plugin_packages.exs`, from Hex or from a checkout named by
 `ALTERNERA_SQS_PATH` (absolute). Its proxy-side tests
 (`test/alternera/plugins/sqs_run_test.exs`, the SQS trigger tests under
 `test/alternera/pipelines/`) stay here. To change it and the proxy
@@ -369,7 +372,7 @@ version.
 The Anypoint MQ plugin, `alternera_plugin_anypoint_mq`, left the same way
 for [10e-ab/alternera-anypoint-mq](https://github.com/10e-ab/alternera-anypoint-mq)
 (Apache 2.0) with its own tests, user guide page and internals chapter; the
-proxy takes it from Hex through `split_dep/3` in `mix.exs`, or from a
+proxy takes it from Hex through `config/plugin_packages.exs`, or from a
 checkout when `ALTERNERA_ANYPOINT_MQ_PATH` names one (absolute). Its
 behavioural tests with the proxy around stay in `test/` here.
 
@@ -378,8 +381,8 @@ The WebAssembly framework and the plugins on it
 `alternera_wasm_host`, `alternera_plugin_javascript`, `alternera_plugin_lua54`,
 `alternera_plugin_wasm_module`) live the same way in
 [10e-ab/alternera-wasm](https://github.com/10e-ab/alternera-wasm) (Apache
-2.0, with their internals chapters), taken through `wasm/1` in `mix.exs`:
-from Hex (`~> 0.9.3`), or from a checkout when `ALTERNERA_WASM_PATH` names
+2.0, with their internals chapters), listed in `config/plugin_packages.exs`:
+from Hex (`~> 0.9.4`), or from a checkout when `ALTERNERA_WASM_PATH` names
 one. Docker, the dev container and CI take the host program from the
 framework's GitHub release with `mix alternera.wasm_host --fetch`, checked
 against the checksums the Hex package ships. Their tests that need the
@@ -398,8 +401,8 @@ package's), and `mix alternera.plugin_assets` writes the two generated files
 that bring every package's hooks and Tailwind classes into the bundle
 (`assets/js/plugin_hooks.js`, `assets/css/plugin_sources.css`); `mix
 assets.build` and `mix phx.server` run it, and both files are git-ignored
-because a build with `config/plugins.exs` (`docs/WRITING_PLUGINS.md`) writes
-other content. A package that
+because a build with `config/plugins.exs` (written by `mix alternera.plugin`,
+`docs/WRITING_PLUGINS.md`) writes other content. A package that
 ships a hook needs `compilers: [:phoenix_live_view] ++ Mix.compilers()` in
 its `mix.exs`.
 
@@ -408,10 +411,10 @@ its `mix.exs`.
 `alternera_resources_finance` (currencies, exchange rates, units of measure,
 VAT codes) lives in its own repository,
 [10e-ab/alternera-finance](https://github.com/10e-ab/alternera-finance)
-(Apache 2.0), with its own CI. The proxy takes it from Hex (`split_dep/3` in
-`mix.exs`), or from a checkout when `ALTERNERA_FINANCE_PATH` names one (an
+(Apache 2.0), with its own CI. The proxy takes it from Hex (listed in
+`config/plugin_packages.exs`), or from a checkout when `ALTERNERA_FINANCE_PATH` names one (an
 absolute path). It stays opt-in: a build hosts it only when
-`:resource_domains` in `config/plugins.exs` lists
+`resource_domains` in `config/plugins.exs` lists
 `Alternera.Resources.Finance`, and `config/test.exs` does, because the
 proxy's resource tests use it as their fixture. To change it and the proxy
 together, point `ALTERNERA_FINANCE_PATH` at a checkout, run this suite, and

@@ -105,7 +105,8 @@ defmodule Alternera.Pipelines.Catalogue do
 
   @doc "The plugins and the vocabulary: what `describe_pipelines` returns."
   @spec describe() :: %{plugins: [map()], vocabulary: map()}
-  def describe, do: %{plugins: plugins(), vocabulary: vocabulary()}
+  def describe(tenant_id \\ :all),
+    do: %{plugins: plugins(tenant_id), vocabulary: vocabulary()}
 
   @doc """
   Every installed plugin and pipeline construct (`StepKinds.all/0`), in
@@ -122,9 +123,16 @@ defmodule Alternera.Pipelines.Catalogue do
   key and which one a single `target` writes) and its `settings`
   (`settings_schema/0` without `direction`, which a step takes from its
   side) with the `settings_rules` over them.
+
+  Given a tenant id, the plugins turned off for that tenant are left out
+  (`StepKinds.offered/1`): the assistant is not offered what it cannot
+  write.
   """
-  @spec plugins() :: [map()]
-  def plugins, do: Enum.map(StepKinds.all(), &plugin/1)
+  @spec plugins(:all | String.t() | nil) :: [map()]
+  def plugins(tenant_id \\ :all), do: Enum.map(kinds(tenant_id), &plugin/1)
+
+  defp kinds(:all), do: StepKinds.all()
+  defp kinds(tenant_id), do: StepKinds.offered(tenant_id)
 
   defp plugin(plugin) do
     meta = StepKinds.meta(plugin)
@@ -185,8 +193,8 @@ defmodule Alternera.Pipelines.Catalogue do
   comes from. `plugins/0` has the settings,
   phases and outputs.
   """
-  @spec installed() :: [map()]
-  def installed, do: Enum.map(StepKinds.all(), &installed_plugin/1)
+  @spec installed(:all | String.t() | nil) :: [map()]
+  def installed(tenant_id \\ :all), do: Enum.map(kinds(tenant_id), &installed_plugin/1)
 
   defp installed_plugin(plugin) do
     meta = StepKinds.meta(plugin)

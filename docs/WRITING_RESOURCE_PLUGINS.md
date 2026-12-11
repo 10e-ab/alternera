@@ -14,23 +14,22 @@ guide page is that repository's `docs/user.md`.
 
 ## Building it into the proxy
 
-List the domain in the git-ignored `config/plugins.exs`, beside any step
-plugins, and the package under `:plugin_deps` when it is not already a
-dependency of the proxy:
+List the domain under `resource_domains` in the git-ignored
+`config/plugins.exs`, beside any step plugins, and the package under `deps`
+when it is not already a dependency of the proxy (`mix alternera.plugin add`
+writes the dep):
 
 ```elixir
-import Config
-
-config :alternera, :resource_domains, [Alternera.Resources.Finance]
-
-config :alternera, :plugin_deps, [
-  {:my_resources, git: "https://example.com/my_resources.git", tag: "v1.0.0"}
-]
+%{
+  deps: [{:my_resources, git: "https://example.com/my_resources.git", tag: "v1.0.0"}],
+  resource_domains: [MyResources.Domain]
+}
 ```
 
-The finance package is a dependency of every proxy build already (from Hex,
-or from a checkout of alternera-finance when `ALTERNERA_FINANCE_PATH` names
-one, an absolute path), so it needs only the `:resource_domains` line.
+The finance package is a dependency of every proxy build already (listed in
+`config/plugin_packages.exs`, from Hex, or from a checkout of
+alternera-finance when `ALTERNERA_FINANCE_PATH` names one, an absolute
+path), so it needs only `resource_domains: [Alternera.Resources.Finance]`.
 
 ```bash
 mix deps.get

@@ -43,6 +43,12 @@ defmodule Alternera.MultitenancyInvariantTest do
   # Resources that have a `tenant_id` attribute but are intentionally
   # NOT tenant-scoped at the read layer. Add a one-line reason.
   @global_resource_exceptions [
+    # A plugin turned off: `tenant_id` nil is the whole installation, a
+    # tenant's id that tenant. Read whole into `PluginSwitches`' snapshot
+    # by the system actor alone (its policy forbids every other actor);
+    # no request reads it with a tenant.
+    Alternera.Pipelines.PluginSwitch,
+
     # Junction table: links users to tenants. Queried by `user_id`
     # across tenants ("which tenants does this user belong to") in
     # auth flows (`live_user_auth.ex`, `mcp_session_tenant.ex`,

@@ -467,6 +467,14 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       "admin/assistant_card.html.heex"
     ),
     tab.(
+      :admin_plugins,
+      @admin_bar,
+      "plugins",
+      "/admin?admin_tab=plugins",
+      :admin_plugins,
+      "admin/plugins_tab.ex"
+    ),
+    tab.(
       :admin_resource_packages,
       @admin_bar,
       "resource_packages",
@@ -694,6 +702,14 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       "/tenants/:id?tenants_tab=notifications",
       :tenant_notifications,
       "tenant_show/notifications_tab.ex"
+    ),
+    tab.(
+      :tenant_plugins,
+      @tenant_bar,
+      "plugins",
+      "/tenants/:id?tenants_tab=plugins",
+      :tenant_plugins,
+      "admin/plugins_tab.ex"
     ),
     tab.(
       :tenant_storage,

@@ -289,7 +289,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.TextMode do
       parameter: Enum.map(@parameter, &field/1),
       plugins:
         Enum.map(
-          Catalogue.plugins(),
+          Catalogue.plugins(assigns.tenant_id),
           &Map.take(&1, [:id, :name, :description, :sides, :settings])
         ),
       conditions:

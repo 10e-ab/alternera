@@ -293,59 +293,33 @@ if env = System.get_env("PIPELINE_EXECUTION_BUFFER_ENABLED") do
   config :alternera, pipeline_execution_buffer_enabled: env == "true"
 end
 
-# The WebAssembly module plugin's guards on uploads (defaults in
-# Alternera.Plugins.WasmModule.upload_settings/0): uploads on, 8 MiB a
-# module, 10 new modules a tenant compiles a minute on a node, 256 MiB of a
-# tenant's stored modules. The framework keeps up to 256 MiB of compiled
-# uploaded modules per node (UploadedModules). Not applied under test.
-if config_env() != :test do
-  wasm_module =
-    [
-      if(env = System.get_env("ALTERNERA_WASM_MODULE_UPLOADS_ENABLED"),
-        do: {:uploads_enabled, env != "false"}
-      ),
-      if(val = env_int.("ALTERNERA_WASM_MODULE_MAX_BYTES"), do: {:max_module_bytes, val}),
-      if(val = env_int.("ALTERNERA_WASM_MODULE_UPLOADS_PER_MINUTE"),
-        do: {:uploads_per_minute, val}
-      ),
-      if(val = env_int.("ALTERNERA_WASM_MODULE_TENANT_BYTES"), do: {:max_tenant_bytes, val})
-    ]
-    |> Enum.reject(&is_nil/1)
+# The plugin packages' installation settings (Camel and Command hosts, the
+# WebAssembly runtime's limits and cache, ...): the YAML file
+# ALTERNERA_PLUGINS_CONFIG names (in dev, config/plugins.yaml when it exists),
+# with the ALTERNERA_WASM_* variables laid over it, each section checked
+# against its package's installation_schema/0. Anything wrong stops the boot
+# here, every problem listed (Alternera.Plugins.InstallationSettings). The
+# file and the variables are not applied under test, where a dev shell's must
+# not leak in;
+# a secret may be a literal only in dev.
+plugins_config =
+  Alternera.Plugins.InstallationSettings.path(
+    config_env(),
+    Path.expand("plugins.yaml", __DIR__)
+  )
 
-  if wasm_module != [], do: config(:alternera_plugin_wasm_module, wasm_module)
+case Alternera.Plugins.InstallationSettings.load(
+       path: plugins_config,
+       env_layer: config_env() != :test,
+       literal_secrets: config_env() == :dev
+     ) do
+  {:ok, loaded} ->
+    for {app, values} <- loaded.config, do: config(app, values)
+    config :alternera, installation_settings: loaded.report, plugin_pins: loaded.pins
 
-  if val = env_int.("ALTERNERA_WASM_UPLOADED_CACHE_BYTES") do
-    config :alternera_plugin_wasm_framework, uploaded_cache_bytes: val
-  end
-
-  # The language steps' runtime: `port` (the default), guests in OS
-  # processes of the framework's host program, which the images carry and
-  # `mix alternera.wasm_host` builds (Runtime.Port), or `wasmex`, in the
-  # node. The framework reads ALTERNERA_WASM_RUNTIME itself as it starts
-  # (Runtime.resolve/0): `port` asked for without the host program stops
-  # the node; unset, a missing program falls back to wasmex with a warning.
-  # The port pool: processes kept warm (default: the node's processors) and
-  # at most (four times that); a process idle past
-  # ALTERNERA_WASM_PORT_IDLE_MS goes.
-  wasm_pool =
-    [
-      if(val = env_int.("ALTERNERA_WASM_PORT_MIN"), do: {:port_min, val}),
-      if(val = env_int.("ALTERNERA_WASM_PORT_MAX"), do: {:port_max, val}),
-      if(val = env_int.("ALTERNERA_WASM_PORT_IDLE_MS"), do: {:port_idle_ms, val})
-    ]
-    |> Enum.reject(&is_nil/1)
-
-  if wasm_pool != [], do: config(:alternera_plugin_wasm_framework, wasm_pool)
-
-  if path = System.get_env("ALTERNERA_WASM_HOST_PATH") do
-    config :alternera_plugin_wasm_framework, host_path: path
-  end
-
-  # Where the port runtime keeps its compiled modules (default: the
-  # system's temporary directory, which must not be mounted noexec).
-  if dir = System.get_env("ALTERNERA_WASM_CACHE_DIR") do
-    config :alternera_plugin_wasm_framework, cache_dir: dir
-  end
+  {:error, problems} ->
+    raise "The plugins' installation settings#{if plugins_config, do: " (#{plugins_config})"} " <>
+            "are wrong:\n  " <> Enum.join(problems, "\n  ")
 end
 
 # Web sign-in throttle (Accounts.SignInThrottle; on by default). "false" turns

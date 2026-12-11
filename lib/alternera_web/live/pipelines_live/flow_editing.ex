@@ -1574,14 +1574,15 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
 
   @doc """
   The plugins the picker offers on `side` at the list `list`: installed,
-  allowed there, never Continue or Upstream (`offered_pivots/2`
+  on for the tenant (`StepKinds.offered/1`), allowed there, never Continue or Upstream (`offered_pivots/2`
   offers those where they may stand), never Close (it comes with its opener),
   an opener of the rest of the exchange only where it may stand
   (`ExchangePairs.opener_place?/1`), by name.
   """
-  @spec offered_plugins(String.t(), String.t()) :: [module()]
-  def offered_plugins(side, list) do
-    StepKinds.all()
+  @spec offered_plugins(String.t(), String.t(), String.t() | nil) :: [module()]
+  def offered_plugins(side, list, tenant_id) do
+    tenant_id
+    |> StepKinds.offered()
     |> Enum.filter(&plugin_offered?(&1, side, list))
     |> Enum.sort_by(&StepKinds.meta(&1).name)
   end

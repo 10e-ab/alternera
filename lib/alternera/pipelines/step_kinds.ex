@@ -15,6 +15,7 @@ defmodule Alternera.Pipelines.StepKinds do
 
   alias Alternera.Pipelines.Constructs
   alias Alternera.Pipelines.PluginRegistry
+  alias Alternera.Pipelines.PluginSwitches
   alias Alternera.Plugin
   alias Alternera.Plugin.CallAdapter
 
@@ -44,6 +45,17 @@ defmodule Alternera.Pipelines.StepKinds do
   @doc "Every installed plugin and every construct, in display order (the Add step picker)."
   @spec all() :: [module()]
   def all, do: in_order(PluginRegistry.all())
+
+  @doc """
+  `all/0` less the plugins turned off for `tenant_id` (`PluginSwitches`):
+  what the Add step picker and the assistant's catalogue offer.
+  """
+  @spec offered(String.t() | nil) :: [module()]
+  def offered(tenant_id) do
+    Enum.filter(all(), fn kind ->
+      Constructs.module?(kind) or PluginSwitches.enabled?(meta(kind).id, tenant_id)
+    end)
+  end
 
   @doc "The kinds the user guide documents: the documented plugins and every construct."
   @spec documented() :: [module()]

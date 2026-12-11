@@ -53,8 +53,8 @@ ENV MIX_ENV="prod"
 COPY mix.exs mix.lock plugins.loc[k] ./
 COPY packages packages
 # `mix deps.get` loads config.exs, which imports the environment's file, so
-# that file comes along here too.
-COPY config/config.exs config/${MIX_ENV}.exs config/plugins.ex[s] config/
+# that file comes along here too; mix.exs reads the first-party package list.
+COPY config/config.exs config/${MIX_ENV}.exs config/plugin_packages.exs config/plugins.ex[s] config/
 RUN mix deps.get --only $MIX_ENV
 
 # copy compile-time config files before we compile dependencies
@@ -179,6 +179,8 @@ RUN mix local.hex --force \
 
 COPY mix.exs mix.lock ./
 COPY packages packages
+# mix.exs reads the first-party package list.
+COPY config/plugin_packages.exs config/
 RUN mix deps.get
 
 COPY config/config.exs config/dev.exs config/

@@ -308,6 +308,8 @@ defmodule Alternera.Pipelines.CompilationSupervisor do
   defp do_compile_tenant(tenant_id, load_after_compile, compiler_options) do
     Logger.info("Starting compilation for tenant #{tenant_id}")
 
+    switches = Pipelines.PluginSwitches.fingerprint(tenant_id)
+
     with {:ok, _status} <- Storage.set_compiling(tenant_id),
          {:ok, pipelines} <- fetch_tenant_pipelines(tenant_id),
          {:ok, version} <-
@@ -316,7 +318,7 @@ defmodule Alternera.Pipelines.CompilationSupervisor do
            activate_unless_released(
              tenant_id,
              version,
-             pipelines,
+             {pipelines, switches},
              load_after_compile,
              compiler_options
            ) do
@@ -506,6 +508,9 @@ defmodule Alternera.Pipelines.CompilationSupervisor do
       compiled.metadata
       |> Map.put(:compiler_options, compiler_options)
       |> Map.put(:pipeline_revisions, Map.new(pipelines, &{&1["id"], &1["revision"]}))
+      # The plugins pinned on or off when it was built: a node that boots with
+      # other pins compiles the tenant again (`PluginSwitches.follow_pins/0`).
+      |> Map.put(:plugin_pins, Pipelines.PluginSwitches.pins_signature())
       |> Map.merge(build.metadata)
 
     Logger.debug(
@@ -543,14 +548,22 @@ defmodule Alternera.Pipelines.CompilationSupervisor do
   defp record_status(_tenant_id, _version, _compiled, %{record_status?: false}),
     do: {:ok, :not_recorded}
 
-  # A release while this compile ran: what it built is no longer what
-  # everyone gets, and the release's own compile was refused as a second
-  # one for this tenant. So this one goes round again from the new set.
-  defp activate_unless_released(tenant_id, version, pipelines, load_after_compile, options) do
-    if Pipelines.Releases.compiled_current?(tenant_id, pipelines) do
+  # A release, or a plugin turned on or off, while this compile ran: what it
+  # built is no longer what everyone gets, and the release's own compile was
+  # refused as a second one for this tenant. So this one goes round again
+  # from the new set.
+  defp activate_unless_released(
+         tenant_id,
+         version,
+         {pipelines, switches},
+         load_after_compile,
+         options
+       ) do
+    if Pipelines.Releases.compiled_current?(tenant_id, pipelines) and
+         Pipelines.PluginSwitches.fingerprint(tenant_id) == switches do
       maybe_load_module(tenant_id, version, load_after_compile)
     else
-      Logger.info("Tenant #{tenant_id} released during compile; compiling again")
+      Logger.info("Tenant #{tenant_id} released or switched during compile; compiling again")
       do_compile_tenant(tenant_id, load_after_compile, options)
     end
   end

@@ -196,6 +196,17 @@ plugin's guide as topic `migrate:<plugin id>/<slug>`
   in place (`EditorTree.cache_pivot_upstream/1`), and the response
   cache's "Remove the cache" takes it out again
   (`EditorTree.uncache_pivot_upstream/2`).
+* `installation_schema/0` (optional, default `[]`) describes the
+  settings of the installation rather than of a step (a host to run on, a
+  limit), in `settings_schema/0`'s field shape plus `secret: true` for a
+  field that must come from a reference, not a literal.
+  `Plugin.Installation.check/3` casts a section against it and returns
+  every problem with its path, `schema_for_app/2` merges the schemas of a
+  package's plugins with its application env's `:installation_schema`
+  (a package with no plugin), and `mask/2` hides the secrets for display;
+  the contract kit's `Test.installation_problems/1` checks the schema
+  itself. The proxy reads the file and puts each package's cast section
+  into its application env (xref:index.adoc#plugin-installation-settings[Installation settings]).
 * `save_warnings(settings, %{tenant_id: …})` (optional) gives warnings
   only the plugin's outside world can: a plugin host's check of the
   routes a Camel step holds. `Plugin.save_warnings/3` calls it, or gives

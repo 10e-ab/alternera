@@ -348,8 +348,8 @@ jobs:
       run: node --test $(find assets/js -name '*.test.mjs' -not -path '*/node_modules/*' | sort)
 
   # No other job has a plugins file, and everything it drives (the optional
-  # import in config.exs, plugin_deps in mix.exs, plugins.lock, the override on
-  # the SDK) does nothing without one. My Script 2.0 is built in the way a
+  # import in config.exs, plugin_deps in mix.exs reading config/plugins.exs,
+  # plugins.lock, the override on the SDK) does nothing without one. My Script 2.0 is built in the way a
   # developer's plugin is, and run on a real response. Restore only, so this
   # build's _build never reaches the cache the other jobs use.
   plugins-file:

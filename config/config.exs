@@ -1042,9 +1042,26 @@ config :alternera, Oban,
     observatory_scheduler: 1
   ]
 
-# The plugins this installation builds with (docs/WRITING_PLUGINS.md). Imported,
-# not read, so that Mix recompiles when it changes.
-if File.exists?(Path.expand("plugins.exs", __DIR__)), do: import_config("plugins.exs")
+# The plugins this installation builds with (docs/WRITING_PLUGINS.md): a
+# plain data file, `%{deps: [...], plugins: [...], resource_domains: [...]}`,
+# which mix.exs reads for `deps` and `mix alternera.plugin` writes. Imported
+# as well as read, so that Mix tracks it and recompiles when it changes;
+# importing a file that holds only a map configures nothing.
+plugins_file = Path.expand("plugins.exs", __DIR__)
+
+if File.exists?(plugins_file) do
+  import_config("plugins.exs")
+
+  case Code.eval_file(plugins_file) do
+    {%{} = plugin_list, _binding} ->
+      for key <- [:plugins, :resource_domains], Map.has_key?(plugin_list, key) do
+        config :alternera, key, List.wrap(Map.fetch!(plugin_list, key))
+      end
+
+    {other, _binding} ->
+      raise "config/plugins.exs must hold a map, got: #{inspect(other)}"
+  end
+end
 
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.

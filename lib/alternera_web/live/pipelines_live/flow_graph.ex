@@ -52,6 +52,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowGraph do
   alias Alternera.Pipelines.ContextRefs
   alias Alternera.Pipelines.Flow
   alias Alternera.Pipelines.Node
+  alias Alternera.Pipelines.PluginSwitches
   alias Alternera.Pipelines.Step
   alias Alternera.Pipelines.StepAnalysis
   alias Alternera.Pipelines.StepKinds
@@ -122,6 +123,31 @@ defmodule AlterneraWeb.PipelinesLive.FlowGraph do
     sections = Enum.map(Flow.step_keys(), &section(&1, pipeline, prefix))
 
     %{sections: sections, on_error: section(:on_error, pipeline, prefix)}
+    |> mark_switched_off(Keyword.get(opts, :tenant_id) || field(pipeline, :tenant_id))
+  end
+
+  # A step whose plugin is turned off for the pipeline's tenant
+  # (`PluginSwitches`) is drawn inactive with the reason as its note; it
+  # stays as stored and runs again once the plugin is turned back on.
+  defp mark_switched_off(flow, tenant_id) do
+    %{
+      sections: Enum.map(flow.sections, &switched_off_section(&1, tenant_id)),
+      on_error: switched_off_section(flow.on_error, tenant_id)
+    }
+  end
+
+  defp switched_off_section(%{nodes: nodes} = section, tenant_id),
+    do: %{section | nodes: Enum.map(nodes, &switched_off_node(&1, tenant_id))}
+
+  defp switched_off_node(node, tenant_id) do
+    node = %{node | lanes: Enum.map(node.lanes, &switched_off_section(&1, tenant_id))}
+
+    with %{kind: :step, plugin: plugin, note: nil} when is_binary(plugin) <- node,
+         reason when reason != nil <- PluginSwitches.off_reason(plugin, tenant_id) do
+      %{node | note: PluginSwitches.reason_text(reason)}
+    else
+      _on -> node
+    end
   end
 
   @doc "The node at this path, at any depth of the flow and On error, or nil."

@@ -67,6 +67,7 @@
           group="Installation"
           count={if @installation_notifications != [], do: length(@installation_notifications)}
         />
+        <:tab :if={"plugins" in @shown_pages} id="plugins" label="Plugins" group="Installation" />
         <:tab
           :if={"resource_packages" in @shown_pages}
           id="resource_packages"
@@ -118,6 +119,15 @@
           current_user={@current_user}
           timezone={@timezone}
           notifications_revision={@notifications_revision}
+        />
+      <% end %>
+
+      <%!-- The plugins built in: on and off for every tenant, and the installation settings --%>
+      <%= if @active_tab == "plugins" and "plugins" in @shown_pages do %>
+        <.live_component
+          module={AlterneraWeb.Admin.PluginsTab}
+          id="plugins-tab"
+          current_user={@current_user}
         />
       <% end %>
 

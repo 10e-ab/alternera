@@ -83,6 +83,8 @@ ENV MIX_ENV=dev
 # Copy mix files and install dependencies
 COPY --chown=deploy:deploy mix.exs mix.lock ./
 COPY --chown=deploy:deploy packages packages
+# mix.exs reads the first-party package list.
+COPY --chown=deploy:deploy config/plugin_packages.exs config/
 RUN mix deps.get
 
 # Copy config files and compile dependencies

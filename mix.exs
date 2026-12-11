@@ -67,19 +67,63 @@ defmodule Alternera.MixProject do
   defp elixirc_paths(:test), do: ["lib", "test/support"]
   defp elixirc_paths(_), do: ["lib"]
 
+  # The first-party packages from other repositories (tracked), and this
+  # installation's own plugins (git-ignored, usually absent, written by
+  # `mix alternera.plugin`): plain data files, `%{deps: [...], ...}`
+  # (docs/WRITING_PLUGINS.md).
+  @plugin_packages Path.expand("config/plugin_packages.exs", __DIR__)
   @plugins_file Path.expand("config/plugins.exs", __DIR__)
   @plugins_lock Path.expand("plugins.lock", __DIR__)
 
-  # The plugins file names the dependencies of this installation's own plugins
-  # (docs/WRITING_PLUGINS.md). It is git-ignored and usually absent.
-  defp plugin_deps do
-    if File.exists?(@plugins_file) do
-      @plugins_file
-      |> Config.Reader.read!(env: Mix.env())
-      |> get_in([:alternera, :plugin_deps])
-      |> List.wrap()
+  defp plugin_deps, do: plugin_deps(@plugin_packages) ++ plugin_deps(@plugins_file)
+
+  defp plugin_deps(file) do
+    if File.exists?(file) do
+      case Code.eval_file(file) do
+        {%{} = list, _binding} ->
+          list |> Map.get(:deps, []) |> List.wrap() |> Enum.map(&package_dep/1)
+
+        {other, _binding} ->
+          Mix.raise("#{Path.relative_to_cwd(file)} must hold a map, got: #{inspect(other)}")
+      end
     else
       []
+    end
+  end
+
+  # A dep from Hex, or from a checkout when the env var `checkout:` names
+  # holds one (an absolute path, while the package and this code change
+  # together): `"ENV"` is the package's own repository, `{"ENV", :subdir}` a
+  # repository of several packages, each in a directory named after it. A
+  # dep without `checkout:` is taken as written.
+  defp package_dep({app, requirement, opts}) when is_binary(requirement) and is_list(opts) do
+    {checkout, opts} = Keyword.pop(opts, :checkout)
+
+    case checkout_path(app, checkout) do
+      nil when opts == [] -> {app, requirement}
+      nil -> {app, requirement, opts}
+      path -> {app, [path: path] ++ opts}
+    end
+  end
+
+  defp package_dep(dep), do: dep
+
+  defp checkout_path(_app, nil), do: nil
+  defp checkout_path(app, {env, :subdir}), do: checkout_path(app, env, &Path.join(&1, "#{app}"))
+  defp checkout_path(app, env) when is_binary(env), do: checkout_path(app, env, & &1)
+
+  defp checkout_path(_app, env, to_path) do
+    case System.get_env(env) do
+      unset when unset in [nil, ""] ->
+        nil
+
+      checkout ->
+        # Absolute only: Mix evaluates a package's mix.exs from that
+        # package's directory, where a relative path names somewhere else.
+        if Path.type(checkout) != :absolute,
+          do: Mix.raise("#{env} must be an absolute path, got: #{checkout}")
+
+        to_path.(checkout)
     end
   end
 
@@ -204,13 +248,11 @@ defmodule Alternera.MixProject do
       # The proxy's look as components, under both UI contracts.
       sdk(:alternera_ui_kit),
       {:alternera_plugin_map, path: "packages/alternera_plugin_map"},
-      # Resource packages (spec 069): the contract, and the first-party
-      # reference package (github.com/10e-ab/alternera-finance), which a build
-      # hosts only when `:resource_domains` in config/plugins.exs lists it.
+      # Resource packages (spec 069): the contract. The first-party reference
+      # package is in config/plugin_packages.exs.
       sdk(:alternera_resource_sdk),
       # The contract of a resource package's own UI.
       sdk(:alternera_resource_ui),
-      split_dep(:alternera_resources_finance, "~> 0.9.1", "ALTERNERA_FINANCE_PATH"),
       {:alternera_plugin_throttle, path: "packages/alternera_plugin_throttle"},
       {:alternera_plugin_circuit_breaker, path: "packages/alternera_plugin_circuit_breaker"},
       {:alternera_plugin_response_cache, path: "packages/alternera_plugin_response_cache"},
@@ -223,17 +265,6 @@ defmodule Alternera.MixProject do
       {:alternera_plugin_transform, path: "packages/alternera_plugin_transform"},
       {:alternera_plugin_script, path: "packages/alternera_plugin_script"},
       {:alternera_plugin_request, path: "packages/alternera_plugin_request"},
-      split_dep(:alternera_plugin_anypoint_mq, "~> 0.9.1", "ALTERNERA_ANYPOINT_MQ_PATH"),
-      split_dep(:alternera_plugin_sqs, "~> 0.9.2", "ALTERNERA_SQS_PATH"),
-      # The plugin hosts' runtime and the Camel and Command steps on it.
-      camel(:alternera_plugin_hosts),
-      camel(:alternera_plugin_camel),
-      camel(:alternera_plugin_command),
-      # The WebAssembly framework and the language steps on it.
-      wasm(:alternera_plugin_wasm_framework),
-      wasm(:alternera_plugin_javascript),
-      wasm(:alternera_plugin_lua54),
-      wasm(:alternera_plugin_wasm_module),
       # CSV import and export of resource records (spec 069, FR-014).
       {:nimble_csv, "~> 1.2"},
       {:yaml_elixir, "~> 2.9"},
@@ -346,25 +377,6 @@ defmodule Alternera.MixProject do
     ]
   end
 
-  # The plugin hosts' runtime and the Camel and Command plugins from Hex (their
-  # source is github.com/10e-ab/alternera-camel), or from a checkout of that
-  # repository when ALTERNERA_CAMEL_PATH names one, while they and this code
-  # change together. In a checkout the Camel package's host is built there
-  # (`alternera_plugin_camel/build_hosts.sh`), and the host tests run it.
-  defp camel(app) do
-    case System.get_env("ALTERNERA_CAMEL_PATH") do
-      unset when unset in [nil, ""] ->
-        {app, "~> 0.9.2"}
-
-      checkout ->
-        # Absolute only, as ALTERNERA_SDK_PATH below.
-        if Path.type(checkout) != :absolute,
-          do: Mix.raise("ALTERNERA_CAMEL_PATH must be an absolute path, got: #{checkout}")
-
-        {app, path: Path.join(checkout, Atom.to_string(app))}
-    end
-  end
-
   # The SDK's packages from Hex (their source is github.com/10e-ab/alternera-sdk),
   # or from a checkout of that repository when ALTERNERA_SDK_PATH names one,
   # while a contract and this code change together. Overridden: in a checkout
@@ -372,8 +384,8 @@ defmodule Alternera.MixProject do
   defp sdk(app) do
     case System.get_env("ALTERNERA_SDK_PATH") do
       unset when unset in [nil, ""] ->
-        # 0.10.1 bumped the SDK alone: the other four stay at 0.10.0.
-        requirement = if app == :alternera_plugin_sdk, do: "~> 0.10.1", else: "~> 0.10.0"
+        # 0.10.1 and 0.10.2 bumped the SDK alone: the other four stay at 0.10.0.
+        requirement = if app == :alternera_plugin_sdk, do: "~> 0.10.2", else: "~> 0.10.0"
         {app, requirement, override: true}
 
       checkout ->
@@ -381,39 +393,6 @@ defmodule Alternera.MixProject do
         # directory, where a relative path names somewhere else.
         if Path.type(checkout) != :absolute,
           do: Mix.raise("ALTERNERA_SDK_PATH must be an absolute path, got: #{checkout}")
-
-        {app, path: Path.join(checkout, Atom.to_string(app)), override: true}
-    end
-  end
-
-  # A package that left this repository for one of its own, from Hex, or from
-  # a checkout of that repository when `env` names one (an absolute path),
-  # while the package and the proxy change together.
-  defp split_dep(app, requirement, env) do
-    case System.get_env(env) do
-      unset when unset in [nil, ""] ->
-        {app, requirement}
-
-      checkout ->
-        if Path.type(checkout) != :absolute,
-          do: Mix.raise("#{env} must be an absolute path, got: #{checkout}")
-
-        {app, path: checkout}
-    end
-  end
-
-  # The WebAssembly packages from Hex (their source is
-  # github.com/10e-ab/alternera-wasm), or from a checkout of that repository
-  # when ALTERNERA_WASM_PATH names one, while they and the proxy change
-  # together. Overridden: in a checkout they name each other by path.
-  defp wasm(app) do
-    case System.get_env("ALTERNERA_WASM_PATH") do
-      unset when unset in [nil, ""] ->
-        {app, "~> 0.9.3", override: true}
-
-      checkout ->
-        if Path.type(checkout) != :absolute,
-          do: Mix.raise("ALTERNERA_WASM_PATH must be an absolute path, got: #{checkout}")
 
         {app, path: Path.join(checkout, Atom.to_string(app)), override: true}
     end
