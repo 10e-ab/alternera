@@ -31,12 +31,12 @@ defmodule Alternera.Proxy.JwtSignIn do
     what keeps an ID token out (an issuer's `audiences` name the API, never
     an app's client id);
   * the claim `subject_claim` names is a string;
-  * the subject is mapped to a proxy user (`ProxyUserJwtSubject`) who is
+  * the subject is mapped to a client (`ClientJwtSubject`) who is
     active and may sign in at the site, or the issuer accepts unmapped
     subjects.
 
-  A mapped caller signs in as its proxy user, and its groups are that user's
-  (`CallerGroups`). An unmapped one has no proxy user; its groups are the
+  A mapped client signs in as its client, and its groups are that user's
+  (`ClientGroups`). An unmapped one has no client; its groups are the
   list the issuer's `groups_claim` names. Either carries
   the token's scopes, from `scope_claim`, for a pipeline's access block.
 
@@ -50,7 +50,7 @@ defmodule Alternera.Proxy.JwtSignIn do
   require Logger
   require Ash.Query
 
-  alias Alternera.Accounts.ProxyUserJwtSubject
+  alias Alternera.Accounts.ClientJwtSubject
   alias Alternera.Accounts.TrustedIssuer
   alias Alternera.HeaderUtils
   alias Alternera.Proxy.IntrospectionCache
@@ -67,7 +67,7 @@ defmodule Alternera.Proxy.JwtSignIn do
   @typedoc "What the request carries once signed in, merged into `auth_info`."
   @type identity :: %{
           required(:method) => :jwt,
-          required(:proxy_user_id) => String.t() | nil,
+          required(:client_id) => String.t() | nil,
           required(:display_name) => String.t(),
           required(:tenant_id) => String.t(),
           required(:trusted_issuer_id) => String.t(),
@@ -91,7 +91,7 @@ defmodule Alternera.Proxy.JwtSignIn do
   an issuer the site trusts, `{:ok, identity}`, `{:error, detail}` when it
   does not sign in, or `{:unavailable, detail}` when the proxy could not
   check it: the issuer, its key set or the token's subject mapping could
-  not be read. An unavailable check is not the caller's failure, and
+  not be read. An unavailable check is not the client's failure, and
   `Proxy.ReverseSignIn` does not count it against the address.
   """
   @spec check(map(), String.t() | nil, String.t()) ::
@@ -127,7 +127,7 @@ defmodule Alternera.Proxy.JwtSignIn do
 
   # A token that is no JWT names no issuer: each introspection issuer of the
   # site is asked in turn until one answers active. Inactive everywhere is
-  # the caller's failure; a provider that could not be asked, with none
+  # the client's failure; a provider that could not be asked, with none
   # active, is the proxy's. A site with no introspection issuer does not
   # take such a token as presented.
   defp check_opaque(reverse, token, tenant_id) do
@@ -297,7 +297,7 @@ defmodule Alternera.Proxy.JwtSignIn do
   end
 
   # A key set that cannot be had (`JwksCache` logs why) is the proxy's
-  # failure, not the caller's.
+  # failure, not the client's.
   defp issuer_keys(issuer, kid) do
     case JwksCache.keys(issuer, kid) do
       {:ok, keys} -> {:ok, keys}
@@ -410,7 +410,7 @@ defmodule Alternera.Proxy.JwtSignIn do
         {:ok,
          %{
            method: :jwt,
-           proxy_user_id: nil,
+           client_id: nil,
            display_name: subject,
            tenant_id: issuer.tenant_id,
            trusted_issuer_id: issuer.id,
@@ -421,14 +421,14 @@ defmodule Alternera.Proxy.JwtSignIn do
          }}
 
       {:ok, nil} ->
-        {:error, "subject #{inspect(subject)} of issuer #{issuer.id} is mapped to no proxy user"}
+        {:error, "subject #{inspect(subject)} of issuer #{issuer.id} is mapped to no client"}
 
       {:ok, user} ->
         with :ok <- usable(user, site_id) do
           {:ok,
            %{
              method: :jwt,
-             proxy_user_id: user.proxy_user_id,
+             client_id: user.client_id,
              display_name: user.display_name,
              tenant_id: issuer.tenant_id,
              trusted_issuer_id: issuer.id,
@@ -446,13 +446,13 @@ defmodule Alternera.Proxy.JwtSignIn do
   defp usable(user, site_id) do
     cond do
       not user.user_active ->
-        {:error, "proxy user #{user.proxy_user_id} is inactive"}
+        {:error, "client #{user.client_id} is inactive"}
 
       user.tenant_disabled ->
-        {:error, "proxy user #{user.proxy_user_id}: tenant disabled"}
+        {:error, "client #{user.client_id}: tenant disabled"}
 
       not site_allowed?(user, site_id) ->
-        {:error, "proxy user #{user.proxy_user_id}: site not allowed"}
+        {:error, "client #{user.client_id}: site not allowed"}
 
       true ->
         :ok
@@ -491,12 +491,12 @@ defmodule Alternera.Proxy.JwtSignIn do
   end
 
   @doc """
-  Drops the cached subjects of one proxy user, and every cached "mapped to
+  Drops the cached subjects of one client, and every cached "mapped to
   no one", since a new mapping may be this user's.
   """
   @spec forget_user(String.t()) :: :ok
-  def forget_user(proxy_user_id) do
-    TtlCache.match_delete(@table, {{:subject, :_, :_}, %{proxy_user_id: proxy_user_id}, :_})
+  def forget_user(client_id) do
+    TtlCache.match_delete(@table, {{:subject, :_, :_}, %{client_id: client_id}, :_})
     TtlCache.match_delete(@table, {{:subject, :_, :_}, nil, :_})
   end
 
@@ -550,12 +550,12 @@ defmodule Alternera.Proxy.JwtSignIn do
 
   defp mapped_subject(issuer_id, subject) do
     cached({:subject, issuer_id, subject}, fn ->
-      ProxyUserJwtSubject
+      ClientJwtSubject
       |> Ash.Query.filter(trusted_issuer_id == ^issuer_id and subject == ^subject)
-      |> Ash.Query.load(proxy_user: [:tenant])
+      |> Ash.Query.load(client: [:tenant])
       |> Ash.read(authorize?: false)
       |> case do
-        {:ok, [mapping]} -> {:ok, user_entry(mapping.proxy_user)}
+        {:ok, [mapping]} -> {:ok, user_entry(mapping.client)}
         {:ok, []} -> {:ok, nil}
         {:error, error} -> {:error, error}
       end
@@ -564,7 +564,7 @@ defmodule Alternera.Proxy.JwtSignIn do
 
   defp user_entry(user) do
     %{
-      proxy_user_id: user.id,
+      client_id: user.id,
       display_name: user.display_name,
       tenant_id: user.tenant_id,
       user_active: user.active,

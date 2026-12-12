@@ -22,9 +22,9 @@ defmodule Alternera.Proxy.TrafficReadsBoundedTest do
 
   @guard Alternera.Proxy.Preparations.RequireTimeRange
 
-  # ProxyUser is guarded through calculations rather than its own reads, and
+  # Client is guarded through calculations rather than its own reads, and
   # its actions are not traffic reads.
-  @skip_resources [Alternera.Accounts.ProxyUser]
+  @skip_resources [Alternera.Accounts.Client]
 
   defp guarded_resources do
     for domain <- Application.fetch_env!(:alternera, :ash_domains),

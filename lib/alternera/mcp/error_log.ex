@@ -12,7 +12,7 @@ defmodule Alternera.Mcp.ErrorLog do
   Ash already carries the distinction in the error's `class`:
 
     * `:invalid` — the request was bad (`NotFound`, changeset validations,
-      resource-defined refusals like "cannot delete a proxy user that has been
+      resource-defined refusals like "cannot delete a client that has been
       used"). The caller is told; we log at `:warning`.
     * `:forbidden` — policy denied it. Same: expected, `:warning`.
     * `:framework` / `:unknown` / anything else — a DB failure, a bug, an

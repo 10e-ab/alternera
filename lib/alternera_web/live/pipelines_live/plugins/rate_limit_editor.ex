@@ -3,7 +3,7 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.RateLimitEditor do
   Editor for a Rate limit step's settings (`Alternera.Plugins.RateLimit`),
   mounted by the pipeline editor once per step: **Requests** (1..1,000,000)
   per **Per seconds** (1..3600), **Burst** (optional: blank is Requests) and
-  **Key** (a template, optional: blank is `${caller.key}`).
+  **Key** (a template, optional: blank is `${client.ref}`).
 
   Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
   which every DOM id and input name here starts with), `node_key`,
@@ -213,7 +213,7 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.RateLimitEditor do
             value={text(@values["key"])}
             mode="template"
             suggestions={@template_suggestions}
-            {ByMatch.field(@by_match, "key", default: "${caller.key}")}
+            {ByMatch.field(@by_match, "key", default: "${client.ref}")}
             maxlength="256"
             spellcheck="false"
             phx-change="change"
@@ -232,7 +232,7 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.RateLimitEditor do
 
   defp key_hint,
     do:
-      "What is counted apart, a template: ${caller.key}, ${client_ip}, ${var.name}. A key that resolves empty is one key every such request shares."
+      "What is counted apart, a template: ${client.ref}, ${client_ip}, ${var.name}. A key that resolves empty is one key every such request shares."
 
   defp label_class, do: "block text-xs font-medium text-gray-700 dark:text-gray-300"
 end

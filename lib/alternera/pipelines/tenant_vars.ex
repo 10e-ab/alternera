@@ -32,7 +32,7 @@ defmodule Alternera.Pipelines.TenantVars do
   `Testing.VariableSubstitutor`'s cache: the tenant's global variables,
   with an environment's own values over them. `environment/1` answers
   which environment that is, from the request the pipeline runs for (the
-  proxy user's, else the reverse site's, `Proxy.RequestEnvironment`); it
+  client's, else the reverse site's, `Proxy.RequestEnvironment`); it
   is the one place that decides it. Every load on the pipeline path goes
   through those two functions.
   """
@@ -112,7 +112,7 @@ defmodule Alternera.Pipelines.TenantVars do
 
   @doc """
   `scope/2` that says when the variables could not be read: `{:ok,
-  scope}`, or `:error` rather than a scope with none. For a caller that
+  scope}`, or `:error` rather than a scope with none. For a client that
   acts on a variable being gone (a plugin host stopped when one it reads
   is deleted), which a failed read must not look like.
   """

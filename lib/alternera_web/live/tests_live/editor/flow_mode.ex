@@ -250,8 +250,8 @@ defmodule AlterneraWeb.TestsLive.Editor.FlowMode do
 
     %{
       collab
-      | clients:
-          Enum.map(collab.clients, &%{&1 | focus: canvas_node(&1.focus, &1[:field], spy?)}),
+      | participants:
+          Enum.map(collab.participants, &%{&1 | focus: canvas_node(&1.focus, &1[:field], spy?)}),
         marks: Enum.map(collab.marks, &%{&1 | node: canvas_node(&1.node, &1.field, spy?)})
     }
   end

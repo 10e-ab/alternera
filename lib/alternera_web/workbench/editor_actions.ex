@@ -1,7 +1,7 @@
 defmodule AlterneraWeb.Workbench.EditorActions do
   @moduledoc """
   The save row of a Workbench editor's footer (an API definition, a
-  schema, a trigger, a reverse site, a proxy user), drawn as the pipeline
+  schema, a trigger, a reverse site, a client), drawn as the pipeline
   editor's: **Discard** and **Save** always there for a saved record and
   disabled while nothing changed, their state the only sign of unsaved
   changes; Discard in the destructive outline and asking first. A record not created yet has no Discard (there

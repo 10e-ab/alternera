@@ -17,7 +17,7 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTabFilterOracleTest do
 
   ## Excluded from the generator
 
-    * `proxy_user_id` — needs a real proxy user per value, so every run would
+    * `client_id` — needs a real client per value, so every run would
       be inserting accounts to filter on.
     * `connection_id` — the filter matches either the row uuid or the numeric
       per-connection id, and resolving which against generated rows would

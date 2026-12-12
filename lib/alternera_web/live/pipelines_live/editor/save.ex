@@ -164,7 +164,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Save do
           request_body_index: body_index(params, "request_body_index"),
           response_body_index: body_index(params, "response_body_index"),
           access_groups: AccessFields.parse_groups(params["access_groups"]),
-          access_proxy_users: AccessFields.parse_ids(params["access_proxy_users"]),
+          access_clients: AccessFields.parse_ids(params["access_clients"]),
           access_scopes: AccessFields.parse_scopes(params["access_scopes"]),
           conditions: params["conditions"] || [],
           before: Map.get(sections, "before", []),
@@ -220,7 +220,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Save do
       # Posted by the Access fields (hidden ones while they are disabled);
       # a submit without them keeps the stored block.
       access_groups: posted_access_groups(params, socket.assigns.given_pipeline),
-      access_proxy_users: posted_access_users(params, socket.assigns.given_pipeline),
+      access_clients: posted_access_users(params, socket.assigns.given_pipeline),
       access_scopes: posted_access_scopes(params, socket.assigns.given_pipeline),
       conditions: params["conditions"] || [],
       before: Map.get(sections, "before", []),
@@ -276,9 +276,9 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Save do
   end
 
   defp posted_access_users(params, stored) do
-    current = Map.get(stored, :access_proxy_users) || []
+    current = Map.get(stored, :access_clients) || []
 
-    case Map.fetch(params, "access_proxy_users") do
+    case Map.fetch(params, "access_clients") do
       {:ok, posted} -> AccessFields.parse_ids(posted, current)
       :error -> current
     end
@@ -390,7 +390,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Save do
       request_body_index: :string,
       response_body_index: :string,
       access_groups: {:array, :string},
-      access_proxy_users: {:array, :string},
+      access_clients: {:array, :string},
       access_scopes: {:array, :string},
       enabled: :boolean,
       private: :boolean,
@@ -406,7 +406,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Save do
       |> Map.put(:request_body_index, body_index(pipeline, :request_body_index))
       |> Map.put(:response_body_index, body_index(pipeline, :response_body_index))
       |> Map.put(:access_groups, Map.get(pipeline, :access_groups) || [])
-      |> Map.put(:access_proxy_users, Map.get(pipeline, :access_proxy_users) || [])
+      |> Map.put(:access_clients, Map.get(pipeline, :access_clients) || [])
       |> Map.put(:access_scopes, Map.get(pipeline, :access_scopes) || [])
 
     {pipeline, types}
@@ -432,7 +432,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Save do
   end
 
   # The access block's fields as they post (`AccessFields`): the groups as
-  # comma-separated text, the proxy users' ids after a blank, in the order
+  # comma-separated text, the clients' ids after a blank, in the order
   # the pipeline has them.
   defp access_params(params, pipeline) do
     params
@@ -449,12 +449,12 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Save do
       end
     end)
     |> then(fn params ->
-      case Map.fetch(params, "access_proxy_users") do
+      case Map.fetch(params, "access_clients") do
         {:ok, posted} ->
           Map.put(
             params,
-            "access_proxy_users",
-            AccessFields.parse_ids(posted, pipeline.access_proxy_users)
+            "access_clients",
+            AccessFields.parse_ids(posted, pipeline.access_clients)
           )
 
         :error ->
@@ -488,9 +488,9 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Save do
       max: 32,
       message: "at most %{count} groups"
     )
-    |> Ecto.Changeset.validate_length(:access_proxy_users,
+    |> Ecto.Changeset.validate_length(:access_clients,
       max: 100,
-      message: "at most %{count} proxy users"
+      message: "at most %{count} clients"
     )
     |> Ecto.Changeset.validate_change(:access_scopes, fn :access_scopes, scopes ->
       case Enum.reject(scopes, &Regex.match?(@access_scope, &1)) do

@@ -53,9 +53,9 @@ defmodule Alternera.Pipelines.Condition do
     |> validate_readable_negate(attrs)
     |> validate_operator()
     |> validate_template()
-    |> validate_proxy_user()
-    |> validate_caller_group()
-    |> validate_caller_scope()
+    |> validate_client()
+    |> validate_client_group()
+    |> validate_client_scope()
   end
 
   # A path template that does not parse matches nothing
@@ -103,32 +103,32 @@ defmodule Alternera.Pipelines.Condition do
     end
   end
 
-  # A proxy_user condition names one proxy user by id. A blank or malformed
+  # A client condition names one client by id. A blank or malformed
   # one can never equal an authenticated user's id, so it would quietly match
   # nothing (or, negated, everything).
-  defp validate_proxy_user(changeset) do
-    if get_field(changeset, :type) == "proxy_user" do
+  defp validate_client(changeset) do
+    if get_field(changeset, :type) == "client" do
       case Ecto.UUID.cast(get_field(changeset, :value) || "") do
         {:ok, _} -> changeset
-        :error -> add_error(changeset, :value, "must be the id of a proxy user")
+        :error -> add_error(changeset, :value, "must be the id of a client")
       end
     else
       changeset
     end
   end
 
-  # A caller_group condition names one group, in the form groups are stored
-  # in (`Accounts.ProxyUser`); any other spelling could never be a caller's
+  # A client_group condition names one group, in the form groups are stored
+  # in (`Accounts.Client`); any other spelling could never be a client's
   # group, so it would quietly match nothing (or, negated, everything).
   @group_name ~r/^[a-z0-9][a-z0-9._-]{0,63}$/
 
-  # A caller_scope condition names one scope, in the grammar a token's scope
+  # A client_scope condition names one scope, in the grammar a token's scope
   # has (RFC 6749 3.3, as `Pipeline.access_scopes`): a space or a quote could
   # never be one, so it would match nothing (or, negated, everything).
   @scope ~r/^[\x21\x23-\x5B\x5D-\x7E]{1,128}$/
 
-  defp validate_caller_scope(changeset) do
-    if get_field(changeset, :type) == "caller_scope" and
+  defp validate_client_scope(changeset) do
+    if get_field(changeset, :type) == "client_scope" and
          not Regex.match?(@scope, get_field(changeset, :value) || "") do
       add_error(
         changeset,
@@ -141,8 +141,8 @@ defmodule Alternera.Pipelines.Condition do
     end
   end
 
-  defp validate_caller_group(changeset) do
-    if get_field(changeset, :type) == "caller_group" do
+  defp validate_client_group(changeset) do
+    if get_field(changeset, :type) == "client_group" do
       if Regex.match?(@group_name, get_field(changeset, :value) || "") do
         changeset
       else

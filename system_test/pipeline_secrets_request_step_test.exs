@@ -33,7 +33,7 @@ defmodule Alternera.SystemTest.PipelineSecretsRequestStepTest do
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1])
 
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
   alias Alternera.SystemTest.PipelineScenarioHelper, as: H
   alias Alternera.SystemTest.PipelineUpstream
   alias Alternera.SystemTest.SecretVars
@@ -51,7 +51,7 @@ defmodule Alternera.SystemTest.PipelineSecretsRequestStepTest do
     SecretVars.create!(ctx, @key, @secret_value, true)
 
     {:ok, caller} =
-      ProxyUser.create(
+      Client.create(
         %{
           tenant_id: ctx.tenant.id,
           display_name: "ST047 request caller #{Base.encode16(:crypto.strong_rand_bytes(4), case: :lower)}",
@@ -64,7 +64,7 @@ defmodule Alternera.SystemTest.PipelineSecretsRequestStepTest do
         tenant: ctx.tenant.id
       )
 
-    SystemTestHelper.ResourceTracker.track_proxy_user(caller.id)
+    SystemTestHelper.ResourceTracker.track_client(caller.id)
     {:ok, Map.put(ctx, :caller, caller)}
   end
 
@@ -172,7 +172,7 @@ defmodule Alternera.SystemTest.PipelineSecretsRequestStepTest do
   end
 
   defp request_step(ctx, settings) do
-    %{"plugin" => "request", "settings" => Map.merge(%{"proxy_user_id" => ctx.caller.id}, settings)}
+    %{"plugin" => "request", "settings" => Map.merge(%{"as_client_id" => ctx.caller.id}, settings)}
   end
 
   # A step's `written` trace records each write with the value written, so a

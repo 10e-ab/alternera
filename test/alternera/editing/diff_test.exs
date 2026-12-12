@@ -127,7 +127,7 @@ defmodule Alternera.Editing.DiffTest do
     assert "replace_condition" in types and "add_condition" in types
   end
 
-  test "a step added at the start of a section, with the id the client chose" do
+  test "a step added at the start of a section, with the id the participant chose" do
     current = doc()
     wanted = Map.update!(current, "on_error", &[rewrite("fresh") | &1])
 

@@ -42,7 +42,7 @@ defmodule Alternera.Proxy.ReverseSite do
     ManageHostnames
   }
 
-  alias Alternera.Accounts.Changes.BroadcastCallerLimitsChanged
+  alias Alternera.Accounts.Changes.BroadcastClientLimitsChanged
   alias Alternera.Accounts.Validations.{EnvironmentInTenant, UsagePlanInTenant}
 
   alias Alternera.Proxy.ReverseSite.Validations.{
@@ -61,7 +61,7 @@ defmodule Alternera.Proxy.ReverseSite do
     table "reverse_sites"
     repo Alternera.Repo
 
-    # Existing sites keep signing callers in with API keys alone.
+    # Existing sites keep signing clients in with API keys alone.
     migration_defaults sign_in_methods: ~s(["api_key"])
 
     references do
@@ -71,7 +71,7 @@ defmodule Alternera.Proxy.ReverseSite do
       # refuses to destroy a certificate while any site references it —
       # nilifying here would silently contradict that app-layer guard.
       reference :server_certificate, on_delete: :restrict
-      # NO ACTION, as `ProxyUser.usage_plan`: a tenant's deletion takes its
+      # NO ACTION, as `Client.usage_plan`: a tenant's deletion takes its
       # sites and plans together; `UsagePlan` refuses deleting one in use.
       reference :default_usage_plan, on_delete: :nothing
       reference :anonymous_usage_plan, on_delete: :nothing
@@ -192,7 +192,7 @@ defmodule Alternera.Proxy.ReverseSite do
       change {ManageHostnames, []}
       change {RefreshChange, []}
 
-      change {BroadcastCallerLimitsChanged,
+      change {BroadcastClientLimitsChanged,
               attributes: [:default_usage_plan_id, :anonymous_usage_plan_id]}
     end
 
@@ -247,7 +247,7 @@ defmodule Alternera.Proxy.ReverseSite do
       change {ManageHostnames, []}
       change {RefreshChange, []}
 
-      change {BroadcastCallerLimitsChanged,
+      change {BroadcastClientLimitsChanged,
               attributes: [:default_usage_plan_id, :anonymous_usage_plan_id, :sign_in]}
     end
 
@@ -272,7 +272,7 @@ defmodule Alternera.Proxy.ReverseSite do
       require_atomic? false
 
       change {RefreshChange, []}
-      change {BroadcastCallerLimitsChanged, []}
+      change {BroadcastClientLimitsChanged, []}
     end
 
     # The first of `hostnames` another site claims, or nil, by the rule a
@@ -444,7 +444,7 @@ defmodule Alternera.Proxy.ReverseSite do
       public? true
       constraints one_of: [:open, :optional, :required]
 
-      description "Whether callers sign in: open (no one does; any credential is passed on untouched), optional (a caller may, and a request without a credential goes on anonymous) or required (a request without one that signs in is answered 401). Under optional and required a credential that does not sign in is answered 401, and one that does is removed before the request goes on."
+      description "Whether clients sign in: open (no one does; any credential is passed on untouched), optional (a client may, and a request without a credential goes on anonymous) or required (a request without one that signs in is answered 401). Under optional and required a credential that does not sign in is answered 401, and one that does is removed before the request goes on."
     end
 
     attribute :sign_in_methods, {:array, :atom} do
@@ -457,7 +457,7 @@ defmodule Alternera.Proxy.ReverseSite do
                     one_of: [:api_key, :jwt, :tenant_token, :client_certificate, :client_address]
                   ]
 
-      description "How callers sign in when sign_in is optional or required: api_key (a proxy user's API key), jwt (a token from one of trusted_issuer_ids), tenant_token (an access token from the tenant's own token endpoint, minted for this site), client_certificate (a proxy user's registered certificate, asked for in the TLS handshake) and client_address (an IP address reserved to a proxy user that signs in by address; only when the request presents no other credential, and only the connection's own address: behind a load balancer it is the balancer's). A credential of a method not listed is not looked at."
+      description "How clients sign in when sign_in is optional or required: api_key (a client's API key), jwt (a token from one of trusted_issuer_ids), tenant_token (an access token from the tenant's own token endpoint, minted for this site), client_certificate (a client's registered certificate, asked for in the TLS handshake) and client_address (an IP address reserved to a client that signs in by address; only when the request presents no other credential, and only the connection's own address: behind a load balancer it is the balancer's). A credential of a method not listed is not looked at."
     end
 
     attribute :trusted_issuer_ids, {:array, :uuid} do
@@ -466,7 +466,7 @@ defmodule Alternera.Proxy.ReverseSite do
       public? true
       constraints max_length: 20
 
-      description "The trusted issuers whose tokens sign callers in, for the jwt method. A token of another issuer is not looked at."
+      description "The trusted issuers whose tokens sign clients in, for the jwt method. A token of another issuer is not looked at."
     end
 
     attribute :pass_token_upstream, :boolean do
@@ -474,7 +474,7 @@ defmodule Alternera.Proxy.ReverseSite do
       default false
       public? true
 
-      description "Whether a token that signed a caller in (the jwt method) goes on to the upstream in its Authorization header, for an upstream that checks the same token itself. Off: the proxy removes it, as it always removes an API key."
+      description "Whether a token that signed a client in (the jwt method) goes on to the upstream in its Authorization header, for an upstream that checks the same token itself. Off: the proxy removes it, as it always removes an API key."
     end
 
     attribute :rate_limit_fields, :boolean do
@@ -482,7 +482,7 @@ defmodule Alternera.Proxy.ReverseSite do
       default false
       public? true
 
-      description "Whether responses carry RateLimit-Policy and RateLimit fields, telling a caller with a usage plan what it has left. They name no plan and no caller."
+      description "Whether responses carry RateLimit-Policy and RateLimit fields, telling a client with a usage plan what it has left. They name no plan and no client."
     end
 
     attribute :api_key_header, :string do
@@ -544,7 +544,7 @@ defmodule Alternera.Proxy.ReverseSite do
       allow_nil? true
       public? true
 
-      description "The environment this site's requests run in, unless the signed-in proxy user names one of its own. Empty: none."
+      description "The environment this site's requests run in, unless the signed-in client names one of its own. Empty: none."
     end
 
     create_timestamp :inserted_at, public?: true
@@ -577,7 +577,7 @@ defmodule Alternera.Proxy.ReverseSite do
       public? true
       attribute_writable? true
 
-      description "The usage plan of a caller that signed in and has none of its own (neither its proxy user nor its issuer names one). Empty: such a caller is not limited."
+      description "The usage plan of a client that signed in and has none of its own (neither its client nor its issuer names one). Empty: such a client is not limited."
     end
 
     belongs_to :anonymous_usage_plan, Alternera.Accounts.UsagePlan do
@@ -585,7 +585,7 @@ defmodule Alternera.Proxy.ReverseSite do
       public? true
       attribute_writable? true
 
-      description "The usage plan of a caller that did not sign in, counted by its address. Only where sign_in is optional."
+      description "The usage plan of a client that did not sign in, counted by its address. Only where sign_in is optional."
     end
   end
 

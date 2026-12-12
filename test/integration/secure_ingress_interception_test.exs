@@ -89,10 +89,10 @@ defmodule Alternera.Integration.SecureIngressInterceptionTest do
 
     # :client_cert among the methods or the store excludes the registration
     # from handshake matching (unified auth model, Amendment 1).
-    proxy_user =
-      create_proxy_user(tenant, %{auth_methods: [:password, :client_cert], auth_match: :any})
+    client =
+      create_client(tenant, %{auth_methods: [:password, :client_cert], auth_match: :any})
 
-    register_cert!(tenant, proxy_user)
+    register_cert!(tenant, client)
     :ok = ProxyClientCertStore.refresh()
 
     origin = MtlsFixtures.mtls_server(client_auth: :none)
@@ -105,7 +105,7 @@ defmodule Alternera.Integration.SecureIngressInterceptionTest do
       origin: origin,
       origin_cert_der: MtlsFixtures.fixtures().server.cert_der,
       tenant: tenant,
-      proxy_user: proxy_user
+      client: client
     }
   end
 

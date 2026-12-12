@@ -11,7 +11,7 @@ defmodule Alternera.Pipelines.ExchangeExecutions do
   versions last recorded, and a Call step's called pipeline is named as it
   is now (`DeletedNames.put_on_executions/2`). The usage plan the exchange
   was counted against is named for the details
-  (`Proxy.RecordedCaller.put_plan_names/2`).
+  (`Proxy.RecordedClient.put_plan_names/2`).
 
   The exchange is read apart from its executions because the two are kept
   for different times (`http_exchanges_retention`,
@@ -30,7 +30,7 @@ defmodule Alternera.Pipelines.ExchangeExecutions do
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.PipelineExecution
   alias Alternera.Proxy.HttpExchange
-  alias Alternera.Proxy.RecordedCaller
+  alias Alternera.Proxy.RecordedClient
   alias Alternera.Proxy.TrafficQuery
 
   @typedoc """
@@ -192,7 +192,7 @@ defmodule Alternera.Pipelines.ExchangeExecutions do
          executions
          |> in_chain_order()
          |> DeletedNames.put_on_executions(tenant_id)
-         |> RecordedCaller.put_plan_names(tenant_id)}
+         |> RecordedClient.put_plan_names(tenant_id)}
 
       {:error, error} ->
         Logger.error(

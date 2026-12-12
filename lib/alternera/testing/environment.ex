@@ -32,8 +32,8 @@ defmodule Alternera.Testing.Environment do
   Every tenant has one built-in environment, `builtin`, named Saved: it
   follows saves, runs here and comes first, and it cannot be deleted
   (`ensure_saved/1` makes it with the tenant). It is the one environment a
-  tenant without the `environments` licence runs requests in, so proxy
-  users, reverse sites, replays and Try it out can send traffic to what is
+  tenant without the `environments` licence runs requests in, so
+  clients, reverse sites, replays and Try it out can send traffic to what is
   saved before a release makes it live; without the licence it holds no
   variables or settings of its own (`Pipelines.EnvironmentSettings`).
 
@@ -128,7 +128,7 @@ defmodule Alternera.Testing.Environment do
       # copies in the substitutor would otherwise keep resolving.
       change Alternera.Testing.Changes.InvalidateVariableCache
 
-      # The foreign keys clear `environment_id` on the proxy users and sites
+      # The foreign keys clear `environment_id` on the clients and sites
       # that named it; their cached copies would otherwise keep stamping it.
       # Its stores go too (`Store.drop_environment/2`), and its place in
       # the triggers and their states (`Triggers.forget_environment/2`): no
@@ -708,17 +708,17 @@ defmodule Alternera.Testing.Environment do
   end
 
   # What runs requests in the environment here, for a refusal to name:
-  # "2 reverse sites", "1 proxy user", "1 trigger". A new environment has
+  # "2 reverse sites", "1 client", "1 trigger". A new environment has
   # none.
   defp request_users(%{data: %{id: id}}) when is_binary(id) do
     case Repo.query(
            "SELECT (SELECT count(*) FROM reverse_sites WHERE environment_id = $1), " <>
-             "(SELECT count(*) FROM proxy_users WHERE environment_id = $1), " <>
+             "(SELECT count(*) FROM clients WHERE environment_id = $1), " <>
              "(SELECT count(*) FROM pipeline_triggers WHERE $1 = ANY(environment_ids))",
            [Ecto.UUID.dump!(id)]
          ) do
       {:ok, %{rows: [[sites, users, triggers]]}} ->
-        [count(sites, "reverse site"), count(users, "proxy user"), count(triggers, "trigger")]
+        [count(sites, "reverse site"), count(users, "client"), count(triggers, "trigger")]
         |> Enum.reject(&is_nil/1)
 
       {:error, error} ->

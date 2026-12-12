@@ -657,7 +657,7 @@ defmodule Alternera.FilterGenerators do
   @doc """
   Generates a connections filter map with 0-3 active fields.
 
-  `proxy_user_id` is excluded: it needs a real proxy user per value, which
+  `client_id` is excluded: it needs a real client per value, which
   would make every run insert accounts to filter on. `connection_id` is
   excluded because the filter matches either the row uuid or the numeric
   per-connection id, and resolving that against generated rows would
@@ -700,13 +700,13 @@ defmodule Alternera.FilterGenerators do
 
   The params are flat and two of them are renamed on the way in:
   `build_initial_filters/2` reads `conn_type` into `"connection_type"` and
-  `proxy_user` into `"proxy_user_id"`. The rest keep their names.
+  `client` into `"as_client_id"`. The rest keep their names.
   """
   def encode_inbound_connection_filters(filters, window \\ nil) do
     filters
     |> Enum.map(fn
       {"connection_type", value} -> {"conn_type", value}
-      {"proxy_user_id", value} -> {"proxy_user", value}
+      {"client_id", value} -> {"client", value}
       {"host", value} -> {"conn_host", value}
       {"status", value} -> {"conn_status", value}
       {key, value} -> {key, value}

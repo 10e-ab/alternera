@@ -60,7 +60,7 @@ defmodule Alternera.Proxy.AuthenticatorUnknownUserCostTest do
   end
 
   test "a wrong password for a real user is hashed (the baseline)", %{tenant: tenant} do
-    user = create_proxy_user(tenant, %{auth_methods: [:password], auth_match: :any})
+    user = create_client(tenant, %{auth_methods: [:password], auth_match: :any})
 
     assert {:error, :authentication_failed} =
              Authenticator.authenticate(basic(user.username, "wrong"))
@@ -78,7 +78,7 @@ defmodule Alternera.Proxy.AuthenticatorUnknownUserCostTest do
   end
 
   test "so does a user who does not authenticate by password", %{tenant: tenant} do
-    user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+    user = create_client(tenant, %{auth_methods: [:ip], auth_match: :any})
 
     assert {:error, :authentication_failed} =
              Authenticator.authenticate(basic(user.username, "x"))

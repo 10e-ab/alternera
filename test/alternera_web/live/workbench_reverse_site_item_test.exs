@@ -6,7 +6,7 @@ defmodule AlterneraWeb.WorkbenchReverseSiteItemTest do
   switches serving at once and deletes the site. With the Workbench on, the
   Sites page's New and Edit open it instead of the modal.
 
-  As in `workbench_proxy_user_item_test.exs`, the hook's events are pushed
+  As in `workbench_client_item_test.exs`, the hook's events are pushed
   with `render_hook/3`.
   """
 

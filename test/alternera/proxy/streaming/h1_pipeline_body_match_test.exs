@@ -375,7 +375,7 @@ defmodule Alternera.Proxy.Streaming.H1PipelineBodyMatchTest do
   end
 
   # INT-5 in docs/PROXY_SECURITY_REVIEW.md: the test-control headers are
-  # acted on only for a proxy user that is opted in to them. A request that
+  # acted on only for a client that is opted in to them. A request that
   # carries one goes past a matching mock to the upstream, so the header of a
   # client that may not send it must not decide that here either.
   describe "a test-control header and a pipeline with a body condition" do
@@ -392,8 +392,8 @@ defmodule Alternera.Proxy.Streaming.H1PipelineBodyMatchTest do
     end
 
     defp opted_in(tenant) do
-      proxy_user = create_proxy_user(tenant, %{test_control_headers: true})
-      [auth_info: %{proxy_user_id: proxy_user.id, tenant_id: tenant.id, method: "basic"}]
+      client = create_client(tenant, %{test_control_headers: true})
+      [auth_info: %{client_id: client.id, tenant_id: tenant.id, method: "basic"}]
     end
 
     setup %{tenant: tenant} do
@@ -414,7 +414,7 @@ defmodule Alternera.Proxy.Streaming.H1PipelineBodyMatchTest do
       refute_receive {:upstream_request, _}, 50
     end
 
-    test "body read: an opted-in proxy user's request goes to the upstream", %{tenant: tenant} do
+    test "body read: an opted-in client's request goes to the upstream", %{tenant: tenant} do
       create_mock(
         tenant,
         %{"1" => path_condition("/orders"), "2" => body_condition("needle")},
@@ -436,7 +436,7 @@ defmodule Alternera.Proxy.Streaming.H1PipelineBodyMatchTest do
       refute_receive {:upstream_request, _}, 50
     end
 
-    test "body over the cap: an opted-in proxy user's request goes to the upstream", %{
+    test "body over the cap: an opted-in client's request goes to the upstream", %{
       tenant: tenant
     } do
       create_mock(tenant, %{"1" => path_condition("/orders")}, "head-mock")

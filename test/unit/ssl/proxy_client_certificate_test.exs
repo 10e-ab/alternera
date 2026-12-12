@@ -9,9 +9,9 @@ defmodule Alternera.SSL.ProxyClientCertificateTest do
   wrinkles pinned here:
 
     * fingerprint identity is GLOBAL, not per tenant (one cert ⇒ exactly
-      one proxy user — unambiguous handshake resolution)
-    * `belongs_to :proxy_user` must resolve within the SAME tenant
-      (`proxy_user_not_found` otherwise — no cross-tenant probing)
+      one client — unambiguous handshake resolution)
+    * `belongs_to :client` must resolve within the SAME tenant
+      (`client_not_found` otherwise — no cross-tenant probing)
     * a PEM with multiple certificates is refused (`invalid_pem`) —
       pinning wants only the leaf, chains are meaningless here
     * certificate material immutable after create (rotation is
@@ -33,9 +33,9 @@ defmodule Alternera.SSL.ProxyClientCertificateTest do
 
   alias Alternera.SSL.Errors.{
     CertificateExpired,
+    ClientNotFound,
     InvalidPem,
-    PemRequired,
-    ProxyUserNotFound
+    PemRequired
   }
 
   setup do
@@ -46,13 +46,13 @@ defmodule Alternera.SSL.ProxyClientCertificateTest do
 
     fx = MtlsFixtures.fixtures()
     tenant = TestHelpers.create_tenant()
-    proxy_user = TestHelpers.create_proxy_user(tenant)
+    client = TestHelpers.create_client(tenant)
 
     # create_user(current_tenant_id:) already creates a tenant_admin
     # membership (TestHelpers.maybe_set_current_tenant/2).
     admin = TestHelpers.create_user(%{current_tenant_id: tenant.id})
 
-    {:ok, fx: fx, tenant: tenant, proxy_user: proxy_user, admin: admin}
+    {:ok, fx: fx, tenant: tenant, client: client, admin: admin}
   end
 
   defp valid_params(ctx, overrides \\ %{}) do
@@ -60,7 +60,7 @@ defmodule Alternera.SSL.ProxyClientCertificateTest do
       %{
         name: "laptop-cert",
         cert_pem: ctx.fx.client.cert_pem,
-        proxy_user_id: ctx.proxy_user.id
+        client_id: ctx.client.id
       },
       overrides
     )
@@ -137,7 +137,7 @@ defmodule Alternera.SSL.ProxyClientCertificateTest do
       assert DateTime.compare(cert.valid_until, DateTime.utc_now()) == :gt
 
       assert cert.active == true
-      assert cert.proxy_user_id == ctx.proxy_user.id
+      assert cert.client_id == ctx.client.id
       # Multitenancy fills tenant_id — never the caller.
       assert cert.tenant_id == ctx.tenant.id
     end
@@ -227,15 +227,15 @@ defmodule Alternera.SSL.ProxyClientCertificateTest do
 
       other_tenant = TestHelpers.create_tenant()
       other_admin = TestHelpers.create_user(%{current_tenant_id: other_tenant.id})
-      other_proxy_user = TestHelpers.create_proxy_user(other_tenant)
+      other_client = TestHelpers.create_client(other_tenant)
 
       result =
         create_cert(
-          valid_params(ctx, %{proxy_user_id: other_proxy_user.id}),
+          valid_params(ctx, %{client_id: other_client.id}),
           %{tenant: other_tenant, admin: other_admin}
         )
 
-      # One cert ⇒ exactly one proxy user, globally: a second registration
+      # One cert ⇒ exactly one client, globally: a second registration
       # anywhere is rejected. In ANOTHER tenant the refusal is the opaque
       # CertificateNotRegistrable (it must not confirm the certificate exists).
       assert_error(result, Alternera.SSL.Errors.CertificateNotRegistrable)
@@ -249,20 +249,20 @@ defmodule Alternera.SSL.ProxyClientCertificateTest do
     end
   end
 
-  describe "create — proxy user binding" do
-    test "proxy_user belonging to a different tenant → proxy_user_not_found", ctx do
+  describe "create — client binding" do
+    test "client belonging to a different tenant → client_not_found", ctx do
       other_tenant = TestHelpers.create_tenant()
-      foreign_proxy_user = TestHelpers.create_proxy_user(other_tenant)
+      foreign_client = TestHelpers.create_client(other_tenant)
 
-      valid_params(ctx, %{proxy_user_id: foreign_proxy_user.id})
+      valid_params(ctx, %{client_id: foreign_client.id})
       |> create_cert(ctx)
-      |> assert_error(ProxyUserNotFound)
+      |> assert_error(ClientNotFound)
     end
 
-    test "nonexistent proxy_user id → proxy_user_not_found", ctx do
-      valid_params(ctx, %{proxy_user_id: Ecto.UUID.generate()})
+    test "nonexistent client id → client_not_found", ctx do
+      valid_params(ctx, %{client_id: Ecto.UUID.generate()})
       |> create_cert(ctx)
-      |> assert_error(ProxyUserNotFound)
+      |> assert_error(ClientNotFound)
     end
   end
 
@@ -296,7 +296,7 @@ defmodule Alternera.SSL.ProxyClientCertificateTest do
         generate_cert!(
           %{
             name: "generated-laptop",
-            proxy_user_id: ctx.proxy_user.id,
+            client_id: ctx.client.id,
             validity_days: 30
           },
           ctx
@@ -314,7 +314,7 @@ defmodule Alternera.SSL.ProxyClientCertificateTest do
       assert is_binary(cert.serial_number)
 
       assert cert.active == true
-      assert cert.proxy_user_id == ctx.proxy_user.id
+      assert cert.client_id == ctx.client.id
       assert cert.tenant_id == ctx.tenant.id
 
       # validity_until ≈ now + validity_days (exact — no backdating on
@@ -337,7 +337,7 @@ defmodule Alternera.SSL.ProxyClientCertificateTest do
     end
 
     test "validity_days defaults to 365 when omitted", ctx do
-      cert = generate_cert!(%{name: "default-validity", proxy_user_id: ctx.proxy_user.id}, ctx)
+      cert = generate_cert!(%{name: "default-validity", client_id: ctx.client.id}, ctx)
 
       expected_until = DateTime.add(DateTime.utc_now(), 365, :day)
       assert abs(DateTime.diff(cert.valid_until, expected_until, :second)) < 60
@@ -346,7 +346,7 @@ defmodule Alternera.SSL.ProxyClientCertificateTest do
     test "validity_days below the 1-day minimum is rejected", ctx do
       assert {:error, %Ash.Error.Invalid{}} =
                generate_cert(
-                 %{name: "too-short", proxy_user_id: ctx.proxy_user.id, validity_days: 0},
+                 %{name: "too-short", client_id: ctx.client.id, validity_days: 0},
                  ctx
                )
     end
@@ -354,7 +354,7 @@ defmodule Alternera.SSL.ProxyClientCertificateTest do
     test "validity_days above the 1095-day maximum is rejected", ctx do
       assert {:error, %Ash.Error.Invalid{}} =
                generate_cert(
-                 %{name: "too-long", proxy_user_id: ctx.proxy_user.id, validity_days: 1096},
+                 %{name: "too-long", client_id: ctx.client.id, validity_days: 1096},
                  ctx
                )
     end
@@ -368,7 +368,7 @@ defmodule Alternera.SSL.ProxyClientCertificateTest do
                generate_cert(
                  %{
                    name: "smuggled-cert",
-                   proxy_user_id: ctx.proxy_user.id,
+                   client_id: ctx.client.id,
                    cert_pem: ctx.fx.client.cert_pem
                  },
                  ctx
@@ -376,7 +376,7 @@ defmodule Alternera.SSL.ProxyClientCertificateTest do
     end
 
     test "the private key is never persisted: reloading the record has no key metadata", ctx do
-      cert = generate_cert!(%{name: "reload-me", proxy_user_id: ctx.proxy_user.id}, ctx)
+      cert = generate_cert!(%{name: "reload-me", client_id: ctx.client.id}, ctx)
       assert cert.__metadata__[:private_key_pem]
 
       {:ok, reloaded} =
@@ -386,14 +386,14 @@ defmodule Alternera.SSL.ProxyClientCertificateTest do
       refute reloaded.__metadata__[:private_key_pem]
     end
 
-    test "generated cert's proxy_user must belong to the same tenant → proxy_user_not_found",
+    test "generated cert's client must belong to the same tenant → client_not_found",
          ctx do
       other_tenant = TestHelpers.create_tenant()
-      foreign_proxy_user = TestHelpers.create_proxy_user(other_tenant)
+      foreign_client = TestHelpers.create_client(other_tenant)
 
-      %{name: "cross-tenant", proxy_user_id: foreign_proxy_user.id}
+      %{name: "cross-tenant", client_id: foreign_client.id}
       |> generate_cert(ctx)
-      |> assert_error(ProxyUserNotFound)
+      |> assert_error(ClientNotFound)
     end
   end
 

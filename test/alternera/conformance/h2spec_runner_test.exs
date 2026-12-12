@@ -292,7 +292,7 @@ defmodule Alternera.Conformance.H2specRunnerTest do
       assert message =~ "intercepts"
     end
 
-    test "a door that hangs up without a byte points at the IP-bound proxy user" do
+    test "a door that hangs up without a byte points at the IP-bound client" do
       message = hint({:error, :closed_before_ack})
       assert message =~ "closed the connection without sending anything"
       assert message =~ "setup_tenants.exs"
@@ -328,7 +328,7 @@ defmodule Alternera.Conformance.H2specRunnerTest do
       assert message =~ "relay"
     end
 
-    test "a 407 points at the proxy user and the alias" do
+    test "a 407 points at the client and the alias" do
       message = hint({:ok, %{status: 407, headers: []}})
       assert message =~ "407"
       assert message =~ "setup_tenants.exs"

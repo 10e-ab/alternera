@@ -39,10 +39,10 @@ defmodule Alternera.SsrfAllowlist do
 
   The two doors ask different questions. A reverse site's upstream is typed
   once by a tenant admin; a forward target is chosen per request by any
-  proxy user of any tenant. An entry therefore answers for the reverse door
+  client of any tenant. An entry therefore answers for the reverse door
   alone unless it says `@forward` or `@both`: one list used to answer for
   both, so allowing `127.0.0.1` for a site to front a local service let
-  every proxy user `CONNECT` to every port of it. `allows?/4` is the one
+  every client `CONNECT` to every port of it. `allows?/4` is the one
   place an entry is matched against a dial.
 
   The saved snapshot is global to the VM. A test that sets it with

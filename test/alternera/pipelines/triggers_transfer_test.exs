@@ -10,7 +10,7 @@ defmodule Alternera.Pipelines.TriggersTransferTest do
 
   import Alternera.TestHelpers
 
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
   alias Alternera.ExportImport.Exporter
   alias Alternera.ExportImport.Importer
   alias Alternera.Pipelines.Pipeline
@@ -31,9 +31,9 @@ defmodule Alternera.Pipelines.TriggersTransferTest do
 
     # The same consumer user in both, under different ids.
     dev_runner =
-      create_proxy_user(dev, %{display_name: "queue-runner", pipelines_may_act_as: true})
+      create_client(dev, %{display_name: "queue-runner", pipelines_may_act_as: true})
 
-    create_proxy_user(prod, %{display_name: "queue-runner", pipelines_may_act_as: true})
+    create_client(prod, %{display_name: "queue-runner", pipelines_may_act_as: true})
 
     %{dev: dev, prod: prod, dev_user: dev_user, prod_user: prod_user, dev_runner: dev_runner}
   end
@@ -66,7 +66,7 @@ defmodule Alternera.Pipelines.TriggersTransferTest do
           tenant_id: ctx.dev.id,
           name: "orders-consumer",
           pipeline_id: pipeline.id,
-          proxy_user_id: ctx.dev_runner.id,
+          as_client_id: ctx.dev_runner.id,
           enabled: true,
           mode: :continuous,
           max_parallel: 3,
@@ -90,9 +90,9 @@ defmodule Alternera.Pipelines.TriggersTransferTest do
   # own.
   defp prod_schedule!(ctx) do
     pipeline = pipeline!(ctx.prod, ctx.prod_user, "Prod schedule")
-    [runner] = ProxyUser.granted_proxy_users(ctx.prod.id)
+    [runner] = Client.granted_clients(ctx.prod.id)
 
-    trigger!(ctx, pipeline, %{tenant_id: ctx.prod.id, proxy_user_id: runner.id})
+    trigger!(ctx, pipeline, %{tenant_id: ctx.prod.id, as_client_id: runner.id})
   end
 
   defp triggers(tenant),
@@ -108,7 +108,7 @@ defmodule Alternera.Pipelines.TriggersTransferTest do
     do: Importer.apply_import(yaml, tenant.id, mode, actor: user)
 
   describe "a pipeline's export" do
-    test "carries its triggers with the proxy user by name; a version has none", ctx do
+    test "carries its triggers with the client by name; a version has none", ctx do
       pipeline = pipeline!(ctx.dev, ctx.dev_user)
       trigger!(ctx, pipeline)
 
@@ -120,7 +120,7 @@ defmodule Alternera.Pipelines.TriggersTransferTest do
                "mode" => "continuous",
                "max_parallel" => 3,
                "enabled" => true,
-               "proxy_user_name" => "queue-runner"
+               "as_client_name" => "queue-runner"
              } = doc
 
       refute Map.has_key?(Exporter.export_pipeline(pipeline, %{}, %{}), "triggers")
@@ -137,11 +137,11 @@ defmodule Alternera.Pipelines.TriggersTransferTest do
 
       [landed] = triggers(ctx.prod)
       [prod_pipeline] = Ash.read!(Pipeline, tenant: ctx.prod.id, authorize?: false)
-      [prod_runner] = ProxyUser.granted_proxy_users(ctx.prod.id)
+      [prod_runner] = Client.granted_clients(ctx.prod.id)
 
       assert %{enabled: false, mode: :continuous, max_parallel: 3, record_runs: false} = landed
       assert landed.pipeline_id == prod_pipeline.id
-      assert landed.proxy_user_id == prod_runner.id
+      assert landed.as_client_id == prod_runner.id
     end
 
     test "reads a file exported while triggers were called schedules", ctx do
@@ -181,7 +181,7 @@ defmodule Alternera.Pipelines.TriggersTransferTest do
                import!(pipeline_yaml(pipeline), ctx.prod, ctx.prod_user, :overwrite_all)
     end
 
-    test "says which trigger failed when its proxy user is missing", ctx do
+    test "says which trigger failed when its client is missing", ctx do
       pipeline = pipeline!(ctx.dev, ctx.dev_user)
       trigger!(ctx, pipeline)
       third = create_tenant()

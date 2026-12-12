@@ -12,7 +12,7 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
   New and Edit open the trigger's editor in the Workbench
   (`Workbench.TriggerItem`), whose key names the tenant
   (`tenant: :key`). The switch writes `enabled` at once; a refusal (the
-  tenant's `max_trigger_runs`, a proxy user that lost its grant) shows
+  tenant's `max_trigger_runs`, a client that lost its grant) shows
   its message in the tab's error callout.
 
   The times are in the user's zone, which the Last run and When headings

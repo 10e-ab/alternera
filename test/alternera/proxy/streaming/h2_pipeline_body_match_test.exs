@@ -18,7 +18,7 @@ defmodule Alternera.Proxy.Streaming.H2PipelineBodyMatchTest do
 
   import Alternera.H2TestClient
   import Alternera.PipelineFactory, only: [insert_pipeline: 1]
-  import Alternera.TestHelpers, only: [create_proxy_user: 2, create_tenant: 0]
+  import Alternera.TestHelpers, only: [create_client: 2, create_tenant: 0]
 
   alias Alternera.Pipelines
   alias Alternera.Testing.{Test, TestMatcher}
@@ -240,7 +240,7 @@ defmodule Alternera.Proxy.Streaming.H2PipelineBodyMatchTest do
   end
 
   # INT-5 in docs/PROXY_SECURITY_REVIEW.md: the test-control headers are
-  # acted on only for a proxy user that is opted in to them. A request that
+  # acted on only for a client that is opted in to them. A request that
   # carries one goes past a matching mock to the upstream, so the header of a
   # client that may not send it must not decide that here either.
   describe "a test-control header and a pipeline with a body condition" do
@@ -258,11 +258,11 @@ defmodule Alternera.Proxy.Streaming.H2PipelineBodyMatchTest do
     end
 
     defp opted_in(tenant) do
-      proxy_user = create_proxy_user(tenant, %{test_control_headers: true})
+      client = create_client(tenant, %{test_control_headers: true})
 
       [
         auth_info: %{
-          proxy_user_id: proxy_user.id,
+          client_id: client.id,
           tenant_id: tenant.id,
           method: "basic",
           record_exchange: false
@@ -293,7 +293,7 @@ defmodule Alternera.Proxy.Streaming.H2PipelineBodyMatchTest do
       refute_receive {:upstream_hit, _}, 50
     end
 
-    test "stream held: an opted-in proxy user's request goes to the upstream", ctx do
+    test "stream held: an opted-in client's request goes to the upstream", ctx do
       create_mock(
         ctx.tenant,
         %{"1" => path_condition("/orders"), "2" => body_condition("needle")},
@@ -313,7 +313,7 @@ defmodule Alternera.Proxy.Streaming.H2PipelineBodyMatchTest do
       refute_receive {:upstream_hit, _}, 50
     end
 
-    test "body over the cap: an opted-in proxy user's request goes to the upstream", ctx do
+    test "body over the cap: an opted-in client's request goes to the upstream", ctx do
       create_mock(ctx.tenant, %{"1" => path_condition("/orders")}, "head-mock")
       allow_body_matching(ctx.tenant, 16)
 

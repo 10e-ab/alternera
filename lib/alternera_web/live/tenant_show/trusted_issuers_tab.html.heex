@@ -1,10 +1,10 @@
 <div id="trusted-issuers-tab">
   <.alternera_section
     title="Trusted issuers"
-    description="Identity providers whose tokens a reverse site may sign callers in with, checked against the provider's key set (JWT) or by asking its introspection endpoint. A site trusts only the issuers it names."
+    description="Identity providers whose tokens a reverse site may sign clients in with, checked against the provider's key set (JWT) or by asking its introspection endpoint. A site trusts only the issuers it names."
   >
     <:action>
-      <.help_link topic={:caller_sign_in} />
+      <.help_link topic={:tokens} />
       <.alternera_button
         type="button"
         id="new-trusted-issuer"
@@ -26,7 +26,7 @@
       min_width="min-w-[48rem]"
       id="trusted-issuers-list"
       rows={@issuers}
-      empty_message="No trusted issuers yet. Add one to let reverse sites sign callers in with its tokens."
+      empty_message="No trusted issuers yet. Add one to let reverse sites sign clients in with its tokens."
       resizable={false}
     >
       <:col :let={issuer} label="Name" class="w-40 flex-shrink-0">
@@ -127,12 +127,12 @@
     </.alternera_simple_table>
   </.alternera_section>
 
-  <%!-- Unmapped callers: the issuer's most active subjects no proxy user maps,
-        read when it opens (`CallerUsage`). --%>
+  <%!-- Unmapped clients: the issuer's most active subjects no client maps,
+        read when it opens (`ClientUsage`). --%>
   <.alternera_modal
     id="trusted-issuer-subjects-modal"
     show={@subjects_issuer != nil}
-    title={"Unmapped callers of #{if @subjects_issuer, do: @subjects_issuer.name, else: ""}"}
+    title={"Unmapped clients of #{if @subjects_issuer, do: @subjects_issuer.name, else: ""}"}
     on_cancel="hide_subjects"
     on_cancel_target={@myself}
   >
@@ -159,7 +159,7 @@
             </.callout>
           <% {:ok, []} -> %>
             <p id="trusted-issuer-subjects-empty" class="text-sm text-gray-500 dark:text-gray-300">
-              No unmapped caller has used the plan or been refused in the current window.
+              No unmapped client has used the plan or been refused in the current window.
             </p>
           <% {:ok, rows} -> %>
             <p class="text-xs text-gray-500 dark:text-gray-300">
@@ -186,17 +186,17 @@
                 >
                   <td class="font-mono break-all">{row.subject}</td>
                   <td class="text-right font-mono" data-role="used">
-                    {if row.used, do: CallerUsage.delimit(row.used), else: "—"}
+                    {if row.used, do: ClientUsage.delimit(row.used), else: "—"}
                   </td>
                   <td class="text-right font-mono" data-role="refusals">
-                    {CallerUsage.delimit(row.refusals_today)}
+                    {ClientUsage.delimit(row.refusals_today)}
                   </td>
                   <td :if={@can_reset_usage} class="text-right">
                     <button
                       type="button"
                       id={"reset-trusted-issuer-subject-#{index}"}
                       phx-click="reset_subject"
-                      phx-value-caller-key={row.caller_key}
+                      phx-value-client-ref={row.client_ref}
                       phx-target={@myself}
                       data-confirm={"Reset the usage of #{row.subject}? Its rate starts with a full burst and this window's quota counts from zero, at every site."}
                       class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
@@ -403,26 +403,26 @@
             placeholder="None"
             maxlength={100}
             class="font-mono"
-            help="Where an unmapped caller's groups are read from. Empty: such a caller has none."
+            help="Where an unmapped client's groups are read from. Empty: such a client has none."
           />
         </div>
 
         <.alternera_checkbox
           id="trusted-issuer-accept-unmapped"
-          label="Sign in subjects mapped to no proxy user"
+          label="Sign in subjects mapped to no client"
           name="issuer_form[accept_unmapped_subjects]"
           checked={@issuer_form["accept_unmapped_subjects"] == "true"}
-          help="Such a caller exists only for the request, with the groups its token names. Off: its token is refused with 401. A mapped subject signs in as its proxy user, with that user's groups."
+          help="Such a client exists only for the request, with the groups its token names. Off: its token is refused with 401. A mapped subject signs in as its client, with that user's groups."
         />
 
         <.alternera_select
           id="trusted-issuer-unmapped-usage-plan"
-          label="Plan for unmapped callers"
+          label="Plan for unmapped clients"
           name="issuer_form[unmapped_usage_plan_id]"
           value={@issuer_form["unmapped_usage_plan_id"]}
           options={UsagePlansTab.plan_options(@usage_plans)}
           prompt="No plan"
-          help="The usage plan each caller this issuer signs in with no proxy user is counted against, by its subject. A mapped subject is on its proxy user's plan. Add plans in the Usage plans section below."
+          help="The usage plan each client this issuer signs in with no client is counted against, by its subject. A mapped subject is on its client's plan. Add plans in the Usage plans section below."
         />
       </form>
     </:body>

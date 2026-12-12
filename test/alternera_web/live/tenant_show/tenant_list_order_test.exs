@@ -1,8 +1,8 @@
 defmodule AlterneraWeb.TenantShow.TenantListOrderTest do
   @moduledoc """
-  The Tenant Members and Proxy Users lists issued no `sort`, so a paginated
-  member or proxy user could change page between two visits. Members now come
-  oldest first, proxy users by display name.
+  The Tenant Members and Clients lists issued no `sort`, so a paginated
+  member or client could change page between two visits. Members now come
+  oldest first, clients by display name.
   """
 
   use AlterneraWeb.ConnCase, async: true
@@ -51,15 +51,15 @@ defmodule AlterneraWeb.TenantShow.TenantListOrderTest do
     assert positions(html, emails) == Enum.sort(positions(html, emails))
   end
 
-  test "proxy users are listed by display name", %{conn: conn, tenant: tenant, admin: admin} do
+  test "clients are listed by display name", %{conn: conn, tenant: tenant, admin: admin} do
     names =
       for n <- ["Zulu client", "Alpha client", "Mike client"],
           do: "#{n} #{System.unique_integer([:positive])}"
 
-    Enum.each(names, &create_proxy_user(tenant, %{display_name: &1}))
+    Enum.each(names, &create_client(tenant, %{display_name: &1}))
 
     conn = log_in_user(conn, admin)
-    {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=proxy")
+    {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=clients")
 
     assert_eventually(fn ->
       html = render(view)

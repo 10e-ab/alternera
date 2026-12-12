@@ -11,7 +11,7 @@ defmodule Alternera.Editing.DraftDiff do
   a renamed step is one item, not a removal and an addition.
 
   `agent` names the agent whose entry touched the item last (the log's
-  `"client_kind"`), nil when that was a person: what the editors mark
+  `"participant_kind"`), nil when that was a person: what the editors mark
   until their user has seen it (`AlterneraWeb.EditingFeedback`).
 
   Who: the entries of the draft's log since its last save (the
@@ -352,7 +352,7 @@ defmodule Alternera.Editing.DraftDiff do
       item
       | by: by,
         at: last && last["at"],
-        agent: if(last && last["client_kind"] == "agent", do: last["by"])
+        agent: if(last && last["participant_kind"] == "agent", do: last["by"])
     }
   end
 

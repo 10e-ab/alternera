@@ -40,7 +40,7 @@ where it acts.
 
 | Inbound client certificates
 | `SSL.ProxyClientCertificate`, `SSL.ProxyClientCertStore`
-| Presented *by a client* to the secure ingress; resolves to a proxy user
+| Presented *by a client* to the secure ingress; resolves to a client
   by fingerprint.
 |===
 
@@ -714,7 +714,7 @@ dials and fails again.
 === Inbound client certificates
 
 `SSL.ProxyClientCertificate` stores a public certificate and binds its
-fingerprint to one proxy user. Uniqueness is global, not per tenant, so a
+fingerprint to one client. Uniqueness is global, not per tenant, so a
 handshake resolves unambiguously. The fingerprint stays its tenant's after
 a delete: the `:destroy` action writes an
 `SSL.ProxyClientCertificateTombstone` (fingerprint, deleting tenant, time)
@@ -761,7 +761,7 @@ detail rather than a policy.
 Outbound dials use `session_tickets: :auto` and resume normally. OTP
 29.1.2 is the floor for this: on 29.1.1 a concurrent handshake could take the
 ticket another had offered, and a server that accepted it got
-`illegal_parameter` back, a 502 to the caller. The
+`illegal_parameter` back, a 502 to the client. The
 interception path sets `:disabled`, and the secure ingress runs its own
 per-listener ticket machinery instead of the stock one. Both of the latter
 follow from the same fact: these listeners upgrade an already-accepted
@@ -883,7 +883,7 @@ from `signature_algs` alone, so a client that narrows its offer far
 enough is refused with `insufficient_security`. Earlier releases also
 fed `signature_algs_cert` into that choice and answered such a client
 with SHA-224. The reverse listener sets the option only for a site that
-signs callers in with a client certificate and verifies none against a
+signs clients in with a client certificate and verifies none against a
 CA bundle of its own
 (xref:reverse-ingress.adoc[reverse ingress]); such a certificate is then
 judged as the ingress judges it. Every other site leaves the option unset

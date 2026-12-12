@@ -190,7 +190,7 @@ defmodule AlterneraWeb.DocsLiveTest do
 
     test "resolve_app_links/3 rewrites only app links" do
       html =
-        ~s(<p><a href="/tenants/{tenant}?tenants_tab=proxy" data-phx-link="redirect" data-phx-link-state="push"><strong>Proxy Users</strong></a> ) <>
+        ~s(<p><a href="/tenants/{tenant}?tenants_tab=clients" data-phx-link="redirect" data-phx-link-state="push"><strong>Clients</strong></a> ) <>
           ~s(<a href="/monitor?monitor_tab=http&amp;x=1" data-phx-link="redirect" data-phx-link-state="push">HTTP</a> ) <>
           ~s(<a href="/docs/other">other</a></p>)
 
@@ -198,12 +198,12 @@ defmodule AlterneraWeb.DocsLiveTest do
                String.replace(html, "{tenant}", "t-1")
 
       assert DocsLive.resolve_app_links(html, nil, false) ==
-               ~s(<p><strong>Proxy Users</strong> ) <>
+               ~s(<p><strong>Clients</strong> ) <>
                  ~s(<a href="/monitor?monitor_tab=http&amp;x=1" data-phx-link="redirect" data-phx-link-state="push">HTTP</a> ) <>
                  ~s(<a href="/docs/other">other</a></p>)
 
       assert DocsLive.resolve_app_links(html, "t-1", true) ==
-               ~s(<p><a href="/tenants/t-1?tenant_id=t-1&amp;tenants_tab=proxy" data-phx-link="redirect" data-phx-link-state="push"><strong>Proxy Users</strong></a> ) <>
+               ~s(<p><a href="/tenants/t-1?tenant_id=t-1&amp;tenants_tab=clients" data-phx-link="redirect" data-phx-link-state="push"><strong>Clients</strong></a> ) <>
                  ~s(<a href="/monitor?monitor_tab=http&amp;tenant_id=t-1&amp;x=1" data-phx-link="redirect" data-phx-link-state="push">HTTP</a> ) <>
                  ~s(<a href="/docs/other">other</a></p>)
     end

@@ -150,7 +150,7 @@ defmodule Alternera.Pipelines.Runner.Error do
       type: "forbidden",
       source: "proxy",
       description:
-        "The pipeline's access block (access_groups, access_proxy_users) does not allow the caller, so the request was refused (403) before any of its steps ran. No On error or catch sees it, and no other pipeline runs instead."
+        "The pipeline's access block (access_groups, access_clients) does not allow the client, so the request was refused (403) before any of its steps ran. No On error or catch sees it, and no other pipeline runs instead."
     },
     %{
       type: "memory_limit",
@@ -191,7 +191,7 @@ defmodule Alternera.Pipelines.Runner.Error do
       type: "not_found",
       source: "step",
       description:
-        "A Call step or pipeline.call named a pipeline that does not exist or is disabled, or a Request step's proxy user is no longer granted to pipelines."
+        "A Call step or pipeline.call named a pipeline that does not exist or is disabled, or a Request step's client is no longer granted to pipelines."
     },
     %{
       type: "depth_exceeded",
@@ -254,10 +254,10 @@ defmodule Alternera.Pipelines.Runner.Error do
         "An Async step found no free run slot (the tenant's Async runs per node, or the step's max_parallel) and its when_full is fail; no run started."
     },
     %{
-      type: "no_proxy_user",
+      type: "no_client",
       source: "step",
       description:
-        "An Async step names no proxy_user_id and the request signed in as no proxy user (a reverse site's request), so there is no one to make the run as; no run started."
+        "An Async step names no client_id and the request signed in as no client (a reverse site's request), so there is no one to make the run as; no run started."
     },
     %{
       type: "store_key_not_found",

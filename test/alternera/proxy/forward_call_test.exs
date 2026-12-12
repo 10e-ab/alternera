@@ -1,8 +1,8 @@
 defmodule Alternera.Proxy.ForwardCallTest do
   @moduledoc """
   FR-045b: a Request step's call (`Proxy.ForwardCall`) and a client of the
-  forward port, as the same proxy user, get the same forward side: the same
-  pipelines matched on host and proxy user, the same headers at the
+  forward port, as the same client, get the same forward side: the same
+  pipelines matched on host and client, the same headers at the
   upstream, the same recorded fields and the same refusals. The call keeps
   the error type where the client gets a status (FR-055).
 
@@ -17,12 +17,12 @@ defmodule Alternera.Proxy.ForwardCallTest do
   import Alternera.TenantVarFixtures
   import Alternera.TestHelpers
 
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
   alias Alternera.Pipelines
   alias Alternera.Pipelines.SecretParts
   alias Alternera.Pipelines.WireSecrets
   alias Alternera.Plugin.Body
-  alias Alternera.Proxy.CallerAssertion
+  alias Alternera.Proxy.ClientIdentityToken
   alias Alternera.Proxy.ForwardCall
   alias Alternera.Proxy.HeldBytesBudget
   alias Alternera.Proxy.InternalHttpClient
@@ -37,7 +37,7 @@ defmodule Alternera.Proxy.ForwardCallTest do
     tenant = create_tenant(%{body_transformations_enabled: false})
 
     user =
-      create_proxy_user(tenant, %{
+      create_client(tenant, %{
         auth_methods: [:password],
         auth_match: :any,
         pipelines_may_act_as: true
@@ -82,7 +82,7 @@ defmodule Alternera.Proxy.ForwardCallTest do
           url: "http://127.0.0.1:#{ctx.upstream.port}#{path}",
           headers: [],
           tenant_id: ctx.tenant.id,
-          proxy_user_id: ctx.user.id,
+          as_client_id: ctx.user.id,
           parent_exchange_id: Uniq.UUID.uuid7(),
           depth: 1,
           timeout_ms: 5_000
@@ -270,8 +270,8 @@ defmodule Alternera.Proxy.ForwardCallTest do
     end
   end
 
-  # A forward-side pipeline matched on the upstream's host and the proxy
-  # user, as the one that adds a service's credentials (FR-047).
+  # A forward-side pipeline matched on the upstream's host and the
+  # client, as the one that adds a service's credentials (FR-047).
   defp credentials_pipeline(ctx, on_receive) do
     insert_pipeline(%{
       tenant_id: ctx.tenant.id,
@@ -280,7 +280,7 @@ defmodule Alternera.Proxy.ForwardCallTest do
       enabled: true,
       priority: 10,
       continue: true,
-      conditions: [%{"type" => "proxy_user", "value" => ctx.user.id}],
+      conditions: [%{"type" => "client", "value" => ctx.user.id}],
       on_receive: on_receive
     })
 
@@ -308,7 +308,7 @@ defmodule Alternera.Proxy.ForwardCallTest do
       enabled: true,
       priority: 10,
       continue: true,
-      conditions: [%{"type" => "proxy_user", "value" => ctx.user.id}],
+      conditions: [%{"type" => "client", "value" => ctx.user.id}],
       request_transformations: steps
     }
     |> Map.merge(extra)
@@ -368,7 +368,7 @@ defmodule Alternera.Proxy.ForwardCallTest do
   defp row(tenant_id, url_suffix, attempts \\ 150) do
     result =
       TrafficRepo.query(
-        "SELECT id, url, status_code, direction, proxy_user_id, " <>
+        "SELECT id, url, status_code, direction, client_id, " <>
           "cardinality(applied_pipeline_ids) > 0, " <>
           "answered_by, auth_method, parent_exchange_id " <>
           "FROM http_exchanges WHERE tenant_id = $1 AND url LIKE $2 " <>
@@ -384,7 +384,7 @@ defmodule Alternera.Proxy.ForwardCallTest do
             url: url,
             status: status,
             direction: direction,
-            proxy_user_id: user && Ecto.UUID.load!(user),
+            client_id: user && Ecto.UUID.load!(user),
             pipelines_applied: applied,
             answered_by: answered,
             auth_method: auth,
@@ -403,7 +403,7 @@ defmodule Alternera.Proxy.ForwardCallTest do
 
   # The fields the two paths must record alike.
   defp parity_fields(row),
-    do: Map.take(row, [:direction, :proxy_user_id, :pipelines_applied, :answered_by, :status])
+    do: Map.take(row, [:direction, :client_id, :pipelines_applied, :answered_by, :status])
 
   ## ── parity ────────────────────────────────────────────────────────────
 
@@ -431,7 +431,7 @@ defmodule Alternera.Proxy.ForwardCallTest do
     [call_row] = row(ctx.tenant.id, "/call")
 
     assert parity_fields(port_row) == parity_fields(call_row)
-    assert call_row.proxy_user_id == ctx.user.id
+    assert call_row.client_id == ctx.user.id
     assert call_row.pipelines_applied
     assert call_row.auth_method == "pipeline"
     assert call_row.id == response.exchange_id
@@ -441,18 +441,18 @@ defmodule Alternera.Proxy.ForwardCallTest do
 
   ## ── the caller the call is made for ───────────────────────────────────
 
-  test "an Assert caller step on the forward side names the original caller, the user in act",
+  test "a Pass client identity step on the forward side names the original caller, the user in act",
        ctx do
-    on_exit(&CallerAssertion.clear/0)
+    on_exit(&ClientIdentityToken.clear/0)
 
     credentials_pipeline(ctx, [
-      set_header("X-Caller", "${caller.id}|${caller.method}"),
-      %{"plugin" => "assert_caller", "settings" => %{"audience" => "orders-service"}}
+      set_header("X-Caller", "${client.id}|${client.method}"),
+      %{"plugin" => "pass_client_identity", "settings" => %{"audience" => "orders-service"}}
     ])
 
     caller = %{
       method: :jwt,
-      proxy_user_id: nil,
+      client_id: nil,
       display_name: "svc-7",
       subject: "svc-7",
       token_iss: "https://login.example.com/",
@@ -460,7 +460,7 @@ defmodule Alternera.Proxy.ForwardCallTest do
       trusted_issuer_id: "not carried"
     }
 
-    on_behalf_of = CallerAssertion.on_behalf_of(caller)
+    on_behalf_of = ClientIdentityToken.on_behalf_of(caller)
     refute Map.has_key?(on_behalf_of, :trusted_issuer_id)
 
     assert {{:ok, %{status: 200}}, _call} =
@@ -473,11 +473,11 @@ defmodule Alternera.Proxy.ForwardCallTest do
         5_000 -> flunk("the upstream got no request")
       end
 
-    # The forward side's pipelines see the proxy user the call is made as.
+    # The forward side's pipelines see the client the call is made as.
     assert String.downcase(upstream) =~ "x-caller: #{ctx.user.id}|pipeline"
 
-    [_, assertion] = Regex.run(~r/alternera-caller: ([^\r\n]+)/i, upstream)
-    {:ok, %{"keys" => [key]}} = CallerAssertion.key_set(ctx.tenant.id)
+    [_, assertion] = Regex.run(~r/alternera-client: ([^\r\n]+)/i, upstream)
+    {:ok, %{"keys" => [key]}} = ClientIdentityToken.key_set(ctx.tenant.id)
 
     assert {true, %JOSE.JWT{fields: claims}, _} =
              JOSE.JWT.verify_strict(JOSE.JWK.from_map(key), ["ES256"], assertion)
@@ -679,7 +679,7 @@ defmodule Alternera.Proxy.ForwardCallTest do
               "method" => "GET",
               "url" => "http://127.0.0.1:#{ctx.upstream.port}#{to}",
               "target" => %{"in" => "vars", "name" => "hop"},
-              "proxy_user_id" => ctx.user.id
+              "as_client_id" => ctx.user.id
             }
           }
         ]
@@ -996,7 +996,7 @@ defmodule Alternera.Proxy.ForwardCallTest do
         url: "http://127.0.0.1:#{ctx.upstream.port}/big",
         headers: [],
         tenant_id: ctx.tenant.id,
-        proxy_user_id: ctx.user.id,
+        as_client_id: ctx.user.id,
         parent_exchange_id: Uniq.UUID.uuid7(),
         depth: 1,
         timeout_ms: 5_000
@@ -1019,7 +1019,7 @@ defmodule Alternera.Proxy.ForwardCallTest do
         url: "http://127.0.0.1:#{ctx.upstream.port}/big-chunked",
         headers: [],
         tenant_id: ctx.tenant.id,
-        proxy_user_id: ctx.user.id,
+        as_client_id: ctx.user.id,
         parent_exchange_id: Uniq.UUID.uuid7(),
         depth: 1,
         timeout_ms: 5_000
@@ -1722,7 +1722,7 @@ defmodule Alternera.Proxy.ForwardCallTest do
         enabled: true,
         priority: 10,
         continue: true,
-        conditions: [%{"type" => "proxy_user", "value" => ctx.user.id}],
+        conditions: [%{"type" => "client", "value" => ctx.user.id}],
         implementation: [%{"id" => "upstream", "type" => "upstream"}],
         on_error: [%{"plugin" => "respond", "settings" => %{"status" => "200", "body" => "ok"}}]
       })
@@ -1818,12 +1818,12 @@ defmodule Alternera.Proxy.ForwardCallTest do
   end
 
   test "a call as an own user that is inactive or another tenant's fails not_found", ctx do
-    inactive = create_proxy_user(ctx.tenant, %{active: false})
-    stranger = create_proxy_user(create_tenant())
+    inactive = create_client(ctx.tenant, %{active: false})
+    stranger = create_client(create_tenant())
 
     for user <- [inactive, stranger] do
       assert {{:error, "not_found", _}, _} =
-               via_call(ctx, "/own", %{as_own_user: true, proxy_user_id: user.id})
+               via_call(ctx, "/own", %{as_own_user: true, as_client_id: user.id})
     end
 
     refute_received {:upstream_request, _}
@@ -1833,16 +1833,16 @@ defmodule Alternera.Proxy.ForwardCallTest do
     other = create_tenant()
 
     stranger =
-      create_proxy_user(other, %{
+      create_client(other, %{
         auth_methods: [:password],
         auth_match: :any,
         pipelines_may_act_as: true
       })
 
-    assert {:ok, _} = ProxyUser.fetch_granted_proxy_user(other.id, stranger.id)
+    assert {:ok, _} = Client.fetch_granted_client(other.id, stranger.id)
 
     assert {{:error, "not_found", _}, _} =
-             via_call(ctx, "/stranger", %{proxy_user_id: stranger.id})
+             via_call(ctx, "/stranger", %{as_client_id: stranger.id})
   end
 
   test "a line break in a resolved header or path is refused, never sent", ctx do

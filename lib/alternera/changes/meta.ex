@@ -21,7 +21,7 @@ defmodule Alternera.Changes.Meta do
       (an MCP client or a JSON:API key), `:user`, or `:system` (no user).
     * `origin` — the process that asked for the write, from the changeset
       context's `:change_origin`. A list page passes its own pid, and an
-      editing session the pid of the client that saved, so the page that
+      editing session the pid of the participant that saved, so the page that
       made a change does not mark it as someone else's. nil when not given.
     * `at` — when the event was built (UTC).
   """

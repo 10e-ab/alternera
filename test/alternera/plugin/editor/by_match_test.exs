@@ -4,7 +4,7 @@ defmodule Alternera.Plugin.Editor.ByMatchTest do
   (`Plugin.Editor.ByMatch`): the placeholder, the first choice, the note
   under a required field left empty and the hint under an empty list. The
   fields are real ones: Rate limit's `requests` (required, configurable),
-  `burst` (optional), Assert caller's `header` (`configurable: false`) and
+  `burst` (optional), Pass client identity's `header` (`configurable: false`) and
   Request's `headers` (a list).
   """
   use ExUnit.Case, async: true
@@ -13,7 +13,7 @@ defmodule Alternera.Plugin.Editor.ByMatchTest do
   import Phoenix.LiveViewTest
 
   alias Alternera.Plugin.Editor.ByMatch
-  alias Alternera.Plugins.AssertCaller
+  alias Alternera.Plugins.PassClientIdentity
   alias Alternera.Plugins.RateLimit
   alias Alternera.Plugins.Request
 
@@ -53,10 +53,10 @@ defmodule Alternera.Plugin.Editor.ByMatchTest do
     end
 
     test "a field no Configuration step may set keeps the editor's own" do
-      assert ByMatch.placeholder(AssertCaller, "header", default: "Alternera-Caller") ==
-               "Alternera-Caller"
+      assert ByMatch.placeholder(PassClientIdentity, "header", default: "Alternera-Client") ==
+               "Alternera-Client"
 
-      assert ByMatch.placeholder(AssertCaller, "header", example: "x", fallback: "y") == "y"
+      assert ByMatch.placeholder(PassClientIdentity, "header", example: "x", fallback: "y") == "y"
     end
   end
 
@@ -67,8 +67,8 @@ defmodule Alternera.Plugin.Editor.ByMatchTest do
     end
 
     test "is the fallback for a field no Configuration step may set" do
-      assert ByMatch.choice_label(AssertCaller, "header", "x") == nil
-      assert ByMatch.choice_label(AssertCaller, "header", "x", "None") == "None"
+      assert ByMatch.choice_label(PassClientIdentity, "header", "x") == nil
+      assert ByMatch.choice_label(PassClientIdentity, "header", "x", "None") == "None"
     end
   end
 
@@ -87,7 +87,7 @@ defmodule Alternera.Plugin.Editor.ByMatchTest do
       assert ByMatch.title(Request, "follow_redirects", default: "off") ==
                "No Configuration step sets it, so the default applies: off."
 
-      assert ByMatch.title(AssertCaller, "header", default: "x") == nil
+      assert ByMatch.title(PassClientIdentity, "header", default: "x") == nil
     end
 
     test "a context leaves out the hover of a field the step sets itself" do

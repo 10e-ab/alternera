@@ -70,11 +70,11 @@ defmodule Alternera.SystemTest.WebSocketAdvancedTest do
 
   setup context do
     tenant = SystemTestHelper.get_system_test_tenant()
-    proxy_user = SystemTestHelper.get_system_test_proxy_user()
+    client = SystemTestHelper.get_system_test_client()
 
     assigns = %{
       tenant: tenant,
-      proxy_user: proxy_user
+      client: client
     }
 
     if context[:needs_test_server] do

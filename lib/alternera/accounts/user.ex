@@ -463,7 +463,7 @@ defmodule Alternera.Accounts.User do
       # address that is free come back with the same error list. Registration
       # is disabled (registration_enabled? false above), and the cooldown
       # validation below still caps this to one accepted request a minute
-      # per caller, capping how fast a correct password could be used to
+      # per client, capping how fast a correct password could be used to
       # probe addresses this way. The residual race is still there:
       # two callers can request the same free address concurrently, both
       # pass this check before either commits, and the second to confirm

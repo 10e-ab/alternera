@@ -29,7 +29,7 @@ defmodule Alternera.Pipelines.TriggersMessageRunTest do
   setup do
     checkout_proxy_repos!()
     tenant = create_tenant()
-    user = create_proxy_user(tenant, %{pipelines_may_act_as: true})
+    user = create_client(tenant, %{pipelines_may_act_as: true})
     %{tenant: tenant, user: user}
   end
 
@@ -63,7 +63,7 @@ defmodule Alternera.Pipelines.TriggersMessageRunTest do
           tenant_id: ctx.tenant.id,
           name: "c#{System.unique_integer([:positive])}",
           pipeline_id: pipeline.id,
-          proxy_user_id: ctx.user.id,
+          as_client_id: ctx.user.id,
           mode: :source,
           source: "memory_queue",
           source_settings: %{"queue" => "orders"},
@@ -541,7 +541,7 @@ defmodule Alternera.Pipelines.TriggersMessageRunTest do
 
     test "a body the tenant does not transform fails the step that reads it", ctx do
       tenant = create_tenant(%{body_transformations_enabled: false})
-      user = create_proxy_user(tenant, %{pipelines_may_act_as: true})
+      user = create_client(tenant, %{pipelines_may_act_as: true})
       ctx = %{ctx | tenant: tenant, user: user}
       trigger = consumer(ctx, [read_order()], %{}, %{over_limit: "bypass"})
 

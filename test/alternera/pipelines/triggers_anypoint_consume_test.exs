@@ -112,7 +112,7 @@ defmodule Alternera.Pipelines.TriggersAnypointConsumeTest do
     Stub.stub(fn _request -> Stub.json(%{"access_token" => "mq-token", "expires_in" => 3600}) end)
 
     tenant = create_tenant()
-    user = create_proxy_user(tenant, %{pipelines_may_act_as: true})
+    user = create_client(tenant, %{pipelines_may_act_as: true})
 
     profile =
       AuthProfile
@@ -182,7 +182,7 @@ defmodule Alternera.Pipelines.TriggersAnypointConsumeTest do
         tenant_id: ctx.tenant.id,
         name: "c#{System.unique_integer([:positive])}",
         pipeline_id: pipeline.id,
-        proxy_user_id: ctx.user.id,
+        as_client_id: ctx.user.id,
         mode: :source,
         source: "anypoint_mq",
         source_settings: %{

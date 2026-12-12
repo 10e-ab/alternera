@@ -316,17 +316,17 @@ defmodule Alternera.Mcp.PipelineGuide do
     the upstream answers, so it cannot renew a token on a 401: a request
     step with "authorize": true can.
     """,
-    "assert_caller" => """
+    "pass_client_identity" => """
     settings: {"audience": "<what the upstream calls itself>" (required),
-               "lifetime_seconds": 5..3600 (60), "header": "Alternera-Caller",
+               "lifetime_seconds": 5..3600 (60), "header": "Alternera-Client",
                "anonymous": "fail|skip"}
     Request side only. Adds a short-lived ES256 JWT the tenant signs, naming
-    the signed-in caller: sub (proxy user id, or an unmapped token caller's
-    subject), auth_method, proxy_user_id, token_iss/token_sub, groups,
+    the signed-in client: sub (client id, or an unmapped token's
+    subject), auth_method, client_id, token_iss/token_sub, groups,
     scope, aud = audience, iss = the tenant's issuer. The upstream verifies
-    it against the key set get_caller_assertion_keys names. A header of the
+    it against the key set get_token_signing_keys names. A header of the
     same name the client sent is removed; the header written is redacted in
-    the recording. An anonymous caller fails with unauthenticated (401), or
+    the recording. An anonymous client fails with unauthenticated (401), or
     goes on without the header with "anonymous": "skip".
     """,
     "respond" => """
@@ -401,8 +401,8 @@ defmodule Alternera.Mcp.PipelineGuide do
     {"type": "async", "id", "settings": {...}}, a node of its own type.
     settings: {"pipeline_id": "<id>",
                "inputs": [<as Call's>],
-               "proxy_user_id": "<id>" (optional: the run is made as the
-               proxy user the request signed in as; without one, needed),
+               "as_client_id": "<id>" (optional: the run is made as the
+               client the request signed in as; without one, needed),
                "run_timeout_ms": <1 to 600000, default 10000>,
                "when_full": "fail" | "skip" (default fail),
                "max_parallel": <1 to 1000, optional>,
@@ -463,7 +463,7 @@ defmodule Alternera.Mcp.PipelineGuide do
     "rate_limit" => """
     settings: "requests" (1..1000000, required) per "per_seconds"
     (1..3600, required), "burst" (1..1000000, default requests) and "key",
-    a template counted apart (default "${caller.key}"; never a secret, at
+    a template counted apart (default "${client.ref}"; never a secret, at
     most 256 bytes; one that resolves empty is a key every such request
     shares). A request-side step: over the rate it fails "rate_limited",
     error.status 429 with Retry-After; a try's catch or on_error may answer
@@ -626,7 +626,7 @@ defmodule Alternera.Mcp.PipelineGuide do
     """,
     "anypoint_mq" => """
     settings: {"operation": "publish|consume|ack|nack", "destination": "<queue>",
-               "proxy_user_id": "<id>", "broker_url", "organization_id",
+               "as_client_id": "<id>", "broker_url", "organization_id",
                "environment_id" (usually from a configuration step's plugins key)}.
     publish takes source, message_id, message_group_id, delivery_delay_ms,
     properties [{name, value}]; consume polling_time_ms, batch_size,
@@ -638,7 +638,7 @@ defmodule Alternera.Mcp.PipelineGuide do
     "sqs" => """
     settings: {"operation": "send|receive|delete|release|counts",
                "queue_url": "https://sqs.<region>.amazonaws.com/<account>/<queue>",
-               "proxy_user_id": "<id>", "access_key_id": "{{VAR}}",
+               "as_client_id": "<id>", "access_key_id": "{{VAR}}",
                "secret_access_key": "{{secret.NAME}}" (exactly one reference),
                "region" (from an AWS queue URL when left out)}; the key pair
     usually from a configuration step's plugins key. send takes source,
@@ -682,14 +682,14 @@ defmodule Alternera.Mcp.PipelineGuide do
                "source": <location> (the body sent; optional),
                "targets": [{"output": "body|status|headers", "key": "<header, for headers>",
                             "to": <location>}...],
-               "proxy_user_id": "<id>",
+               "as_client_id": "<id>",
                "success_statuses": ["2xx"], "follow_redirects": false,
                "authorize": false,
                "retry": {"max_attempts": 1..5, "delay_ms": 0..10000,
                          "backoff": "none|linear|exponential",
                          "on": ["5xx", "4xx", "connection", "timeout", "unavailable", "tls"],
                          "attempt_timeout_ms": 1..600000 (optional)}}
-    Calls an HTTP(S) service through the forward side as the proxy user
+    Calls an HTTP(S) service through the forward side as the client
     and writes what it returned where its "targets" rows say (the To
     list; describe_pipelines lists each plugin's outputs): "body" (as it
     came to a whole body, as JSON to a JSON path or a variable; one row at
@@ -706,9 +706,9 @@ defmodule Alternera.Mcp.PipelineGuide do
     and masked as that header. The URL's scheme, host and
     port are fixed; only the path and query take templates (each value
     percent-encoded, a ${path.<name>} value its / too, a . or .. segment
-    refused). The proxy user must be
+    refused). The client must be
     the tenant's, active, with pipelines_may_act_as granted
-    (update_proxy_user); forward-side pipelines matched on the service's
+    (update_client); forward-side pipelines matched on the service's
     host and that user add its credentials. With "authorize": true the call
     carries the token of the tenant's auth profile for its URL (the profile
     a replay to that URL uses) in its Authorization header; a 401 gets one
@@ -749,7 +749,7 @@ defmodule Alternera.Mcp.PipelineGuide do
     2. join_editing_session (pipeline_id, or none for a new pipeline;
        watch: true to only read; text: true for YAML text in place of
        the document) returns a token and the draft: document, rev, errors,
-       changes (against the saved pipeline, with who), activity, clients.
+       changes (against the saved pipeline, with who), activity, participants.
        Change the text and pass it whole to apply_editing_text; the
        operations below are for what the text cannot say.
     3. Before a change that takes you a while, focus_editing_session
@@ -759,7 +759,7 @@ defmodule Alternera.Mcp.PipelineGuide do
     4. apply_editing_ops (token, ops, base_rev: the rev you last saw)
        applies each operation on its own: applied, gone (removed in the
        meantime) or invalid with a reason. It also returns "others": what
-       other clients did after base_rev. Apply them to your copy, or join
+       other participants did after base_rev. Apply them to your copy, or join
        again when the result carries a snapshot instead.
        apply_editing_text also returns "tests", the pipeline's tests on
        the draft (after ops: get_editing_changes tests: true). Fix or
@@ -1502,10 +1502,10 @@ defmodule Alternera.Mcp.PipelineGuide do
     is logged as an error whatever it says.
 
     #### Access block
-    "access_groups" (group names) and "access_proxy_users" (proxy user ids)
-    say who may run a pipeline once it is picked: a caller signed in as a
-    proxy user in one of the groups, or named. Anyone else, an anonymous
-    caller too, is answered 403 with error type "forbidden" before any of
+    "access_groups" (group names) and "access_clients" (client ids)
+    say who may run a pipeline once it is picked: a
+    client in one of the groups, or named. Anyone else, an anonymous
+    client too, is answered 403 with error type "forbidden" before any of
     its steps runs; no On error or catch sees it, and no lower-priority
     pipeline runs instead. Both empty (default): anyone. A condition picks a pipeline; an access block
     refuses, so use it where a miss must not reach another pipeline.

@@ -35,7 +35,7 @@ defmodule Alternera.Editing.Sessions do
   The drafts with unsaved edits among a tenant's documents of `kind`, as
   `%{document_id => %{last_editor:, updated_at:, editing:}}`, for the
   list's draft badge. `editing` names who is editing the document now, on
-  any instance (its live `Editing.Client` rows, one read for the tenant).
+  any instance (its live `Editing.Participant` rows, one read for the tenant).
   A failed read is logged and shows no badge.
   """
   @spec drafts(String.t(), :pipeline | :test) :: %{String.t() => map()}
@@ -65,7 +65,7 @@ defmodule Alternera.Editing.Sessions do
   # Who edits each document of `kind` now, by document id: the names of
   # the live `:edit` rows, by name.
   defp editing_names(tenant_id, kind) do
-    Alternera.Editing.Client
+    Alternera.Editing.Participant
     |> Ash.Query.filter(kind == ^kind and mode == :edit and last_seen > ago(90, :second))
     |> Ash.Query.sort(name: :asc)
     |> Ash.read(actor: Alternera.SystemActor.new(), tenant: tenant_id)
@@ -76,32 +76,32 @@ defmodule Alternera.Editing.Sessions do
         |> Map.new(fn {id, names} -> {id, names |> Enum.reject(&is_nil/1) |> Enum.uniq()} end)
 
       {:error, error} ->
-        Logger.error("Editing clients of tenant #{tenant_id} not read: #{inspect(error)}")
+        Logger.error("Editing participants of tenant #{tenant_id} not read: #{inspect(error)}")
         %{}
     end
   end
 
   @doc """
-  Who is in a document's draft now: its local session's clients and the
-  live `Editing.Client` rows of every instance, one entry per client id,
-  as `%{id, name, client_kind, mode, focus}`. Empty when nobody is.
+  Who is in a document's draft now: its local session's participants and the
+  live `Editing.Participant` rows of every instance, one entry per participant id,
+  as `%{id, name, participant_kind, mode, focus}`. Empty when nobody is.
   """
   @spec participants(String.t(), :pipeline | :test, String.t()) :: [map()]
   def participants(tenant_id, kind, document_id) do
-    local = local_clients({tenant_id, kind, document_id})
+    local = local_participants({tenant_id, kind, document_id})
 
     rows =
       tenant_id
       |> live_rows(kind, document_id)
-      |> Enum.map(&row_client/1)
+      |> Enum.map(&row_participant/1)
 
     Enum.uniq_by(local ++ rows, & &1.id)
   end
 
   @doc """
   The tenant's drafts with people in them, on any instance: a local session
-  with clients, or live `Editing.Client` rows. Each is `%{kind,
-  document_id, name, rev, diverged, clients}`; `name` is the draft
+  with participants, or live `Editing.Participant` rows. Each is `%{kind,
+  document_id, name, rev, diverged, participants}`; `name` is the draft
   document's, "New pipeline" (or "New test") for a document not saved yet
   that has none.
   """
@@ -116,10 +116,10 @@ defmodule Alternera.Editing.Sessions do
 
     local =
       for {^tenant_id, kind, document_id} = key <- local_keys(),
-          clients = local_clients(key),
-          clients != [],
+          participants = local_participants(key),
+          participants != [],
           into: %{},
-          do: {{kind, document_id}, clients}
+          do: {{kind, document_id}, participants}
 
     keys = Enum.uniq(Map.keys(rows) ++ Map.keys(local))
     drafts = drafts_by_key(tenant_id, keys)
@@ -128,9 +128,9 @@ defmodule Alternera.Editing.Sessions do
     |> Enum.map(fn {kind, document_id} = doc_key ->
       draft = Map.get(drafts, doc_key)
 
-      clients =
+      participants =
         Map.get(local, doc_key) ||
-          rows |> Map.get(doc_key, []) |> Enum.map(&row_client/1)
+          rows |> Map.get(doc_key, []) |> Enum.map(&row_participant/1)
 
       %{
         kind: kind,
@@ -138,7 +138,7 @@ defmodule Alternera.Editing.Sessions do
         name: draft_name(draft, kind, document_id),
         rev: draft && draft.rev,
         diverged: draft != nil and draft.diverged_at != nil,
-        clients: clients
+        participants: participants
       }
     end)
     |> Enum.sort_by(&{&1.name, &1.document_id})
@@ -146,29 +146,29 @@ defmodule Alternera.Editing.Sessions do
 
   defp local_keys, do: Registry.select(@registry, [{{:"$1", :_, :_}, [], [:"$1"]}])
 
-  defp local_clients(key) do
+  defp local_participants(key) do
     case lookup(key) do
       nil -> []
-      pid -> snapshot_clients(key, pid)
+      pid -> snapshot_participants(key, pid)
     end
   end
 
-  defp snapshot_clients(key, pid) do
+  defp snapshot_participants(key, pid) do
     pid
     |> Session.snapshot()
-    |> Map.fetch!(:clients)
-    |> Enum.map(&Map.take(&1, [:id, :name, :client_kind, :mode, :focus]))
+    |> Map.fetch!(:participants)
+    |> Enum.map(&Map.take(&1, [:id, :name, :participant_kind, :mode, :focus]))
   catch
     :exit, reason ->
       Logger.warning("Editing session #{inspect(key)} not reachable: #{inspect(reason)}")
       []
   end
 
-  defp row_client(row),
+  defp row_participant(row),
     do: %{
-      id: row.client_id,
+      id: row.participant_id,
       name: row.name,
-      client_kind: row.client_kind,
+      participant_kind: row.participant_kind,
       mode: row.mode,
       focus: row.focus,
       last_seen: row.last_seen
@@ -176,7 +176,7 @@ defmodule Alternera.Editing.Sessions do
 
   defp live_rows(tenant_id, kind, document_id) do
     query =
-      Alternera.Editing.Client
+      Alternera.Editing.Participant
       |> Ash.Query.filter(last_seen > ago(90, :second))
       |> then(fn q -> if kind, do: Ash.Query.filter(q, kind == ^kind), else: q end)
       |> then(fn q ->
@@ -188,7 +188,7 @@ defmodule Alternera.Editing.Sessions do
         rows
 
       {:error, error} ->
-        Logger.error("Editing clients of tenant #{tenant_id} not read: #{inspect(error)}")
+        Logger.error("Editing participants of tenant #{tenant_id} not read: #{inspect(error)}")
         []
     end
   end
@@ -222,7 +222,7 @@ defmodule Alternera.Editing.Sessions do
 
   @doc """
   Drops a document's unsaved edits: through its session when one runs (its
-  clients follow), else on the draft row.
+  participants follow), else on the draft row.
   """
   @spec discard(key(), term()) :: :ok | {:error, term()}
   def discard(key, actor) do
@@ -232,16 +232,16 @@ defmodule Alternera.Editing.Sessions do
       Rejoin.run(
         fn -> running(key) end,
         fn pid ->
-          with {:ok, client_id, _snapshot} <- Session.join(pid, actor, mode: :edit),
-               do: {:ok, pid, client_id}
+          with {:ok, participant_id, _snapshot} <- Session.join(pid, actor, mode: :edit),
+               do: {:ok, pid, participant_id}
         end,
         "Discard of #{inspect(key)}"
       )
 
     case joined do
-      {:ok, pid, client_id} ->
-        result = Session.discard(pid, client_id)
-        Session.leave(pid, client_id)
+      {:ok, pid, participant_id} ->
+        result = Session.discard(pid, participant_id)
+        Session.leave(pid, participant_id)
         result
 
       {:error, :no_session} ->
@@ -339,7 +339,7 @@ defmodule Alternera.Editing.Sessions do
   @doc """
   Joins the session of `key` as `actor` (`Editing.Session.join/3`, with
   `join_opts`), opened first (`open/2`, with `open_opts`):
-  `{:ok, pid, client_id, snapshot}`, or the error of either. A session
+  `{:ok, pid, participant_id, snapshot}`, or the error of either. A session
   that stops on its idle timer between the two is opened and joined again
   (`Editing.Rejoin`); one that keeps stopping gives `{:error, :stopped}`.
   """
@@ -347,15 +347,15 @@ defmodule Alternera.Editing.Sessions do
           {:ok, pid(), String.t(), map()} | {:error, term()}
   def open_and_join(key, actor, join_opts \\ [], open_opts \\ []) do
     with_session(key, open_opts, fn pid ->
-      with {:ok, client_id, snapshot} <- Session.join(pid, actor, join_opts),
-           do: {:ok, pid, client_id, snapshot}
+      with {:ok, participant_id, snapshot} <- Session.join(pid, actor, join_opts),
+           do: {:ok, pid, participant_id, snapshot}
     end)
   end
 
   @doc """
   Opens the session of `key` (`open/2`) and runs `join` on it: for a
   caller whose join is more than one `Editing.Session.join/3` (watching
-  when editing is refused, reusing a client it already has). `join` runs
+  when editing is refused, reusing a participant it already has). `join` runs
   again on a fresh session when the session stopped as it ran
   (`Editing.Rejoin`), so it must join and read, nothing more; its result
   is returned. An error from `open/2` is returned as it is.

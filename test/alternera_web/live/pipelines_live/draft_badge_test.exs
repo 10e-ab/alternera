@@ -2,7 +2,7 @@ defmodule AlterneraWeb.PipelinesLive.DraftBadgeTest do
   @moduledoc """
   The pipelines list's draft badge (feature 055): a pipeline with unsaved
   edits is marked, and the badge's title names who left them and who is
-  in the editor now (their live `Editing.Client` rows).
+  in the editor now (their live `Editing.Participant` rows).
   """
 
   # Each test's editing sessions are keyed by its own tenant and stopped
@@ -71,7 +71,7 @@ defmodule AlterneraWeb.PipelinesLive.DraftBadgeTest do
     |> form("#pipeline-editor-form", %{"pipeline" => %{"name" => "Edited by Ada"}})
     |> render_change()
 
-    # Ada's page goes away (a closed browser tab), and with it her client.
+    # Ada's page goes away (a closed browser tab), and with it her participant.
     Process.flag(:trap_exit, true)
     ref = Process.monitor(editor.pid)
     Process.exit(editor.pid, :kill)

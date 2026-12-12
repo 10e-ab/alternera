@@ -307,7 +307,7 @@ defmodule Alternera.Mcp.SettingsTools do
       certificate_errors_retention, performance_metrics_retention,
       inbound_connections_retention, outbound_connections_retention, cleanup_interval_hours,
       compiled_versions_to_keep (compiled pipeline/mock/spy versions kept per kind by data
-      cleanup; the active and proxy-user-pinned versions are always kept; 0 = keep all).
+      cleanup; the active and client-pinned versions are always kept; 0 = keep all).
       """
 
       argument :http_exchanges_retention, :integer do

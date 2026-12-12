@@ -7,14 +7,14 @@ This directory contains end-to-end system tests for Alternera that run against a
 **Never start a system test run while another one is active** (including the
 Observatory scheduled runs, which fire every 2 hours at :30 and take ~30
 minutes). All suites share the same two test tenants and continuously mutate
-their settings via the system API — protocol preferences, rate limits, proxy
-users. Concurrent suites overwrite each other's tenant state mid-test and
+their settings via the system API — protocol preferences, rate limits,
+clients. Concurrent suites overwrite each other's tenant state mid-test and
 produce false failures that convincingly imitate real proxy bugs:
 
 - **502** — a concurrent suite reverting `outbound_protocol_preference` flips
   requests off the H1→H2 bridge onto plain HTTP/1.1 against an HTTP/2-only
   test upstream.
-- **407 / 429** — proxy-user mutations invalidate the IP-auth cache; a burst
+- **407 / 429** — client mutations invalidate the IP-auth cache; a burst
   of unauthenticated-looking requests can trip the `AuthRateLimiter` into a
   60-second IP block that cascades across subsequent test files.
 

@@ -51,7 +51,7 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
   alias AlterneraWeb.Components.ExchangeChanges
   alias AlterneraWeb.Components.HttpExchangeComponents
   alias AlterneraWeb.Components.OutsideMark
-  alias AlterneraWeb.Components.RecordedCallerFields
+  alias AlterneraWeb.Components.RecordedClientFields
   alias AlterneraWeb.Live.Hooks.SaveExecutionTestHook
   alias AlterneraWeb.PipelinesLive.FlowComponents
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
@@ -460,17 +460,17 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
             </span>
           </div>
         </:col>
-        <%!-- The exchange's caller, copied onto the row: its name, or its key
-             when it had none; the key in the tooltip. --%>
-        <:col :let={execution} label="Caller" class="hidden 2xl:block w-36">
+        <%!-- The exchange's client, copied onto the row: its name, or its reference
+             when it had none; the reference in the tooltip. --%>
+        <:col :let={execution} label="Client" class="hidden 2xl:block w-36">
           <div
-            :if={RecordedCallerFields.caller_label(execution)}
+            :if={RecordedClientFields.client_label(execution)}
             class="truncate"
-            title={Map.get(execution, :caller_key)}
+            title={Map.get(execution, :client_ref)}
           >
-            {RecordedCallerFields.caller_label(execution)}
+            {RecordedClientFields.client_label(execution)}
           </div>
-          <span :if={!RecordedCallerFields.caller_label(execution)} class="text-gray-400">-</span>
+          <span :if={!RecordedClientFields.client_label(execution)} class="text-gray-400">-</span>
         </:col>
         <:col :let={execution} label="Host" class="hidden xl:block w-48">
           <div class="truncate font-mono">
@@ -844,14 +844,14 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
                 covers environments. --%>
           <.details_subsection
             :if={
-              Map.get(@execution, :caller_key) || Map.get(@execution, :usage_plan_id) ||
+              Map.get(@execution, :client_ref) || Map.get(@execution, :usage_plan_id) ||
                 Map.get(@execution, :environment_label)
             }
-            title="Caller"
-            id={"execution-caller-#{@execution.id}"}
-            remember="execution-details-caller"
+            title="Client"
+            id={"execution-client-#{@execution.id}"}
+            remember="execution-details-client"
           >
-            <RecordedCallerFields.caller_fields
+            <RecordedClientFields.client_fields
               record={@execution}
               id_prefix={"execution-#{@execution.id}"}
             />
@@ -2281,7 +2281,7 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
   why), a Respond step as `responded`, and a Call step as `called` with the
   called pipeline's steps nested under it (`calls`). A Request step's dry
   run (the editor's preview, which sends nothing) shows as "would call
-  <method> <url> as <proxy user>", the name from `proxy_user_names`.
+  <method> <url> as <client>", the name from `client_names`.
 
   A step whose plugin reaches outside the proxy (`side_effect?/0`,
   `Pipelines.Catalogue.side_effect?/1`) carries a muted globe beside its
@@ -2313,10 +2313,10 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
     default: nil,
     doc: "the masking scope for the variables, or nil when they come masked"
 
-  attr :proxy_user_names, :map,
+  attr :client_names, :map,
     default: %{},
     doc:
-      "proxy user id => display name: a Request step's dry run (the editor's preview) says what it would call as whom"
+      "client id => display name: a Request step's dry run (the editor's preview) says what it would call as whom"
 
   attr :settings_tenant_id, :string,
     default: nil,
@@ -2568,7 +2568,7 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
             steps={row.calls}
             descriptions={%{}}
             vars_scope={@vars_scope}
-            proxy_user_names={@proxy_user_names}
+            client_names={@client_names}
             settings_tenant_id={@settings_tenant_id}
             call_links={@call_links}
             call_responses={@call_responses}
@@ -2840,7 +2840,7 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
     outcome = to_string(detail(step, :outcome) || "unknown")
 
     response = step_response_outcome(step)
-    bodies = step_body_outcomes(step, assigns.proxy_user_names)
+    bodies = step_body_outcomes(step, assigns.client_names)
 
     type = detail(step, :type)
     summary = detail(step, :summary)
@@ -2893,7 +2893,7 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
         |> shown_urls(assigns.vars_scope),
       outside?: is_nil(type) and outside_plugin?(plugin),
       saved_output: saved_output([summary | body_summaries]),
-      would_call: would_call(summary, assigns.proxy_user_names),
+      would_call: would_call(summary, assigns.client_names),
       error: detail(step, :error),
       skipped: List.wrap(detail(step, :skipped_entries)),
       response: response,
@@ -2972,7 +2972,7 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
     end
   end
 
-  defp step_body_outcomes(step, proxy_user_names) do
+  defp step_body_outcomes(step, client_names) do
     for side <- [:request, :response],
         recorded = ExchangeChanges.step_body_outcome(step, side),
         body = phase_outcome(recorded),
@@ -2981,7 +2981,7 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
           body
           |> Map.merge(body_details(recorded))
           |> Map.put(:side, side)
-          |> Map.put(:would_call, would_call(detail(recorded, :summary), proxy_user_names))
+          |> Map.put(:would_call, would_call(detail(recorded, :summary), client_names))
   end
 
   defp step_row_name(nil, plugin), do: step_plugin_name(plugin)
@@ -3702,13 +3702,13 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
   defp shown_summary(_summary), do: %{}
 
   # A Request step's dry run (`Plugins.Request`, the editor's preview)
-  # records what it would call and as which proxy user instead of calling:
+  # records what it would call and as which client instead of calling:
   # one line, "would call GET https://… as <display name>" (the id when the
   # name is not known).
   defp would_call(%{} = summary, names) do
     case detail(summary, :would_call) do
       call when is_binary(call) ->
-        case detail(summary, :as_proxy_user_id) do
+        case detail(summary, :as_client_id) do
           id when is_binary(id) -> "would call #{call} as #{Map.get(names, id) || id}"
           _ -> "would call #{call}"
         end
@@ -3723,7 +3723,7 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
   defp without_would_call(%{} = summary) do
     if is_nil(detail(summary, :would_call)),
       do: summary,
-      else: Map.drop(summary, [:would_call, :as_proxy_user_id, "would_call", "as_proxy_user_id"])
+      else: Map.drop(summary, [:would_call, :as_client_id, "would_call", "as_client_id"])
   end
 
   defp without_would_call(summary), do: summary
@@ -3759,7 +3759,7 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
       summary
       |> Enum.map(fn {key, value} -> {to_string(key), value} end)
       |> Enum.reject(fn {key, value} ->
-        key in ["reason", "would_call", "as_proxy_user_id", "fingerprint", "saved_output", "call"] or
+        key in ["reason", "would_call", "as_client_id", "fingerprint", "saved_output", "call"] or
           value in [[], %{}, nil]
       end)
       |> Enum.sort()

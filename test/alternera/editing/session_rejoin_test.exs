@@ -55,11 +55,11 @@ defmodule Alternera.Editing.SessionRejoinTest do
       join_after_idle(1, fn pid ->
         send(test_pid, {:joining, pid})
 
-        with {:ok, client, snapshot} <- Session.join(pid, ctx.ada),
-             do: {:ok, pid, client, snapshot}
+        with {:ok, participant, snapshot} <- Session.join(pid, ctx.ada),
+             do: {:ok, pid, participant, snapshot}
       end)
 
-    assert {:ok, pid, client, _snapshot} =
+    assert {:ok, pid, participant, _snapshot} =
              Sessions.with_session(ctx.key, [idle_ms: @idle_ms], join)
 
     assert_received {:joining, first}
@@ -68,7 +68,7 @@ defmodule Alternera.Editing.SessionRejoinTest do
     refute Process.alive?(first)
     assert Process.alive?(pid)
     assert Sessions.lookup(ctx.key) == pid
-    assert Session.held_by?(pid, client, ctx.ada)
+    assert Session.held_by?(pid, participant, ctx.ada)
   end
 
   test "a session that keeps idling out gives :stopped", ctx do
@@ -78,11 +78,11 @@ defmodule Alternera.Editing.SessionRejoinTest do
   end
 
   test "open_and_join joins a running session", ctx do
-    assert {:ok, pid, client, %{document: _}} =
+    assert {:ok, pid, participant, %{document: _}} =
              Sessions.open_and_join(ctx.key, ctx.ada, [mode: :edit], idle_ms: 60_000)
 
     assert Sessions.lookup(ctx.key) == pid
-    assert Session.held_by?(pid, client, ctx.ada)
+    assert Session.held_by?(pid, participant, ctx.ada)
   end
 
   test "open_and_join returns the join's refusal as it is", ctx do
@@ -95,22 +95,24 @@ defmodule Alternera.Editing.SessionRejoinTest do
 
     join =
       join_after_idle(1, fn pid ->
-        with {:ok, client, _snapshot} <- ReviewSession.join(pid, ctx.ada, pid: self()),
-             do: {:ok, pid, client}
+        with {:ok, participant, _snapshot} <- ReviewSession.join(pid, ctx.ada, pid: self()),
+             do: {:ok, pid, participant}
       end)
 
     open = fn -> ReviewSessions.open(tenant_id, idle_ms: @idle_ms) end
 
-    assert {:ok, pid, client} = Rejoin.run(open, join, "Review session of tenant #{tenant_id}")
+    assert {:ok, pid, participant} =
+             Rejoin.run(open, join, "Review session of tenant #{tenant_id}")
+
     assert ReviewSessions.lookup(tenant_id) == pid
-    :ok = ReviewSession.leave(pid, client)
+    :ok = ReviewSession.leave(pid, participant)
   end
 
   test "open_and_join joins the review session", ctx do
-    assert {:ok, pid, client, %{clients: [_ada]}} =
+    assert {:ok, pid, participant, %{participants: [_ada]}} =
              ReviewSessions.open_and_join(ctx.tenant.id, ctx.ada, [pid: self()], idle_ms: 60_000)
 
-    :ok = ReviewSession.leave(pid, client)
+    :ok = ReviewSession.leave(pid, participant)
   end
 
   test "a join that exits for another reason is not retried" do

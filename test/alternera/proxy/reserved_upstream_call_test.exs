@@ -89,7 +89,7 @@ defmodule Alternera.Proxy.ReservedUpstreamCallTest do
 
     [row] = rows(ctx.tenant.id, "/members")
     assert row.url == "http://#{@host}:#{ctx.port}/members"
-    assert row.proxy_user_id == nil
+    assert row.client_id == nil
     assert row.parent_exchange_id == parent.view.request.id
     assert row.status == 200
     refute Map.has_key?(row.headers, "member-token")
@@ -309,8 +309,8 @@ defmodule Alternera.Proxy.ReservedUpstreamCallTest do
     refute_received {:upstream_request, _}
   end
 
-  test "a proxy user's call to the name is blocked as any client's is", ctx do
-    user = create_proxy_user(ctx.tenant, %{pipelines_may_act_as: true})
+  test "a client's call to the name is blocked as any client's is", ctx do
+    user = create_client(ctx.tenant, %{pipelines_may_act_as: true})
 
     assert {:error, "blocked", _message, %{exchange_id: _}} =
              ForwardCall.request(%{
@@ -318,7 +318,7 @@ defmodule Alternera.Proxy.ReservedUpstreamCallTest do
                url: "http://#{@host}:#{ctx.port}/as-user",
                headers: [],
                tenant_id: ctx.tenant.id,
-               proxy_user_id: user.id,
+               as_client_id: user.id,
                parent_exchange_id: Uniq.UUID.uuid7(),
                depth: 1,
                timeout_ms: 5_000
@@ -358,7 +358,7 @@ defmodule Alternera.Proxy.ReservedUpstreamCallTest do
   defp rows(tenant_id, path, attempts \\ 150) do
     result =
       TrafficRepo.query(
-        "SELECT url, status_code, proxy_user_id, parent_exchange_id, request_headers " <>
+        "SELECT url, status_code, client_id, parent_exchange_id, request_headers " <>
           "FROM http_exchanges WHERE tenant_id = $1 AND url LIKE $2",
         [Ecto.UUID.dump!(tenant_id), "%" <> path]
       )
@@ -369,7 +369,7 @@ defmodule Alternera.Proxy.ReservedUpstreamCallTest do
           %{
             url: url,
             status: status,
-            proxy_user_id: user && Ecto.UUID.load!(user),
+            client_id: user && Ecto.UUID.load!(user),
             parent_exchange_id: parent && Ecto.UUID.load!(parent),
             headers: Map.new(headers, fn {k, v} -> {String.downcase(k), v} end)
           }

@@ -12,7 +12,7 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
   import Ecto.Query, except: [update: 3]
   import AlterneraWeb.Components.ConnectionComponents
 
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
   alias Alternera.Partition.UUIDv7
   alias Alternera.Repo
   alias Alternera.Search.QueryBuilder
@@ -55,7 +55,7 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
   # input is hidden on the other — every one-sided filter added to the heex
   # subtab branch and the apply_*_filters pipeline MUST also appear here, or
   # the other subtab's active-filter badge counts a control it doesn't render.
-  @inbound_only_filter_keys ["connection_type", "proxy_user_id"]
+  @inbound_only_filter_keys ["connection_type", "client_id"]
   @outbound_only_filter_keys ["pool_type"]
 
   @impl true
@@ -92,7 +92,7 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
      # monotonic ms: what StatsRefresh.due?/3 decides the tick's re-read on.
      |> assign(:conn_stats_read_at, nil)
      |> assign(:conn_stats_read_ms, nil)
-     |> assign(:proxy_user_options, [])
+     |> assign(:client_options, [])
      |> stream(:connections, [])}
   end
 
@@ -257,8 +257,8 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
         RowExpansion.parse(expanded_param_value(assigns, other_subtab(initial_params.subtab)))
       )
       |> assign(
-        :proxy_user_options,
-        load_proxy_user_options(socket.assigns.tenant_id, socket.assigns.current_user)
+        :client_options,
+        load_client_options(socket.assigns.tenant_id, socket.assigns.current_user)
       )
       |> assign(:subtab, initial_params.subtab)
       |> assign(:conn_time_range, initial_params.time_range)
@@ -295,7 +295,7 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
       "status" => assigns[:status] || "",
       "close_reason" => assigns[:close_reason] || "",
       "connection_id" => connection_id,
-      "proxy_user_id" => sanitize_proxy_user_param(assigns[:proxy_user])
+      "client_id" => sanitize_client_param(assigns[:client])
     }
   end
 
@@ -304,18 +304,18 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
   # of at query time, so the active-filter badge and the query always agree —
   # silently ignoring it at query time would show "1 active filter" over
   # unfiltered results.
-  defp sanitize_proxy_user_param(value) when is_binary(value) and value != "" do
+  defp sanitize_client_param(value) when is_binary(value) and value != "" do
     case QueryBuilder.validate_uuid_filter(value) do
       :ok ->
         value
 
       {:error, _} ->
-        Logger.warning("Ignoring invalid proxy_user URL filter param: #{inspect(value)}")
+        Logger.warning("Ignoring invalid client URL filter param: #{inspect(value)}")
         ""
     end
   end
 
-  defp sanitize_proxy_user_param(_), do: ""
+  defp sanitize_client_param(_), do: ""
 
   # Apply cross-tab filter when already initialized and connection_id or subtab changes via URL
   defp maybe_apply_cross_tab_filter(socket, assigns) do
@@ -389,7 +389,7 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
               socket
 
             conn ->
-              stream_insert(socket, :connections, name_proxy_user(conn, socket))
+              stream_insert(socket, :connections, name_client(conn, socket))
           end
 
         row ->
@@ -666,38 +666,38 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
 
   # --- Private functions ---
 
-  # Options for the inbound "Proxy User" filter select: the tenant's proxy
-  # users, including inactive ones — historical connections keep referencing
+  # Options for the inbound "Client" filter select: the tenant's
+  # clients, including inactive ones — historical connections keep referencing
   # a user after it's deactivated, and the filter must still find them.
   #
-  # Read through the Ash resource so ProxyUser's read policy applies (roster
-  # visible to tenant_admin/test_admin only) — a raw proxy_users query here
+  # Read through the Ash resource so Client's read policy applies (roster
+  # visible to tenant_admin/test_admin only) — a raw clients query here
   # bypassed the policy the rest of the monitor deliberately honors
-  # (see http_tab.ex load_proxy_user_cached/3).
-  # A row's proxy-user name comes from the options above, which ProxyUser's
+  # (see http_tab.ex load_client_cached/3).
+  # A row's client name comes from the options above, which Client's
   # read policy decided, never from the row: the rows are raw queries (and
-  # live broadcasts that carry the name), and a join on proxy_users showed
+  # live broadcasts that carry the name), and a join on clients showed
   # the roster to a log_viewer the policy keeps it from. A viewer without the
   # roster sees the id.
-  defp name_proxy_user(%{proxy_user_id: id} = row, socket) when is_binary(id) do
-    name = Enum.find_value(socket.assigns.proxy_user_options, fn {n, uid} -> uid == id && n end)
-    Map.put(row, :proxy_user_display_name, name)
+  defp name_client(%{client_id: id} = row, socket) when is_binary(id) do
+    name = Enum.find_value(socket.assigns.client_options, fn {n, uid} -> uid == id && n end)
+    Map.put(row, :client_display_name, name)
   end
 
-  defp name_proxy_user(row, _socket), do: Map.delete(row, :proxy_user_display_name)
+  defp name_client(row, _socket), do: Map.delete(row, :client_display_name)
 
-  defp load_proxy_user_options(nil, _current_user), do: []
-  defp load_proxy_user_options(_tenant_id, nil), do: []
+  defp load_client_options(nil, _current_user), do: []
+  defp load_client_options(_tenant_id, nil), do: []
 
-  defp load_proxy_user_options(tenant_id, current_user) do
-    case ProxyUser.read(actor: current_user, tenant: tenant_id) do
+  defp load_client_options(tenant_id, current_user) do
+    case Client.read(actor: current_user, tenant: tenant_id) do
       {:ok, users} ->
         users
         |> Enum.sort_by(& &1.display_name)
         |> Enum.map(&{&1.display_name, &1.id})
 
       {:error, error} ->
-        Logger.error("Failed to load proxy user filter options: #{inspect(error)}")
+        Logger.error("Failed to load client filter options: #{inspect(error)}")
         []
     end
   end
@@ -710,7 +710,7 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
       "status" => "",
       "close_reason" => "",
       "connection_id" => "",
-      "proxy_user_id" => ""
+      "client_id" => ""
     }
   end
 
@@ -843,7 +843,7 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
       )
 
     {connections, has_next_page} = PaginationHelpers.sentinel_pagination(all_results, per_page)
-    {Enum.map(connections, &name_proxy_user(&1, socket)), has_next_page}
+    {Enum.map(connections, &name_client(&1, socket)), has_next_page}
   end
 
   # Either a lookback in minutes or an absolute `{from, to}` window. A custom
@@ -923,7 +923,7 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
          ) do
         if socket.assigns.conn_page == 1 do
           socket
-          |> stream_insert(:connections, name_proxy_user(conn_data, socket),
+          |> stream_insert(:connections, name_client(conn_data, socket),
             at: 0,
             limit: @page_size
           )
@@ -943,7 +943,7 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
         socket
 
       conn ->
-        conn = name_proxy_user(conn, socket)
+        conn = name_client(conn, socket)
 
         # Gate on the IMMUTABLE filters only: a row that never matched the
         # filtered view must not be inserted by its close event, but status
@@ -974,12 +974,12 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
   # The filters whose answer can never change over a connection's lifetime
   # (unlike status). Used both for live-open inserts and close updates.
   defp connection_passes_immutable_filters?(conn, subtab, filters, window) do
-    # connection_type / proxy_user apply to inbound only, pool_type to outbound
+    # connection_type / client apply to inbound only, pool_type to outbound
     subtab_ok =
       case subtab do
         "inbound" ->
           type_match?(conn, filters["connection_type"]) and
-            proxy_user_match?(conn, filters["proxy_user_id"])
+            client_match?(conn, filters["client_id"])
 
         "outbound" ->
           pool_type_match?(conn, filters["pool_type"])
@@ -1064,11 +1064,11 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
     Map.get(conn, :pool_type) == type
   end
 
-  defp proxy_user_match?(_conn, nil), do: true
-  defp proxy_user_match?(_conn, ""), do: true
+  defp client_match?(_conn, nil), do: true
+  defp client_match?(_conn, ""), do: true
 
-  defp proxy_user_match?(conn, proxy_user_id) do
-    Map.get(conn, :proxy_user_id) == proxy_user_id
+  defp client_match?(conn, client_id) do
+    Map.get(conn, :client_id) == client_id
   end
 
   defp host_match?(_conn, _subtab, nil), do: true
@@ -1136,7 +1136,7 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
         disconnected_at: c.disconnected_at,
         close_reason: c.close_reason,
         auth_method: c.auth_method,
-        proxy_user_id: type(c.proxy_user_id, :string),
+        client_id: type(c.client_id, :string),
         total_request_count: c.total_request_count,
         bytes_sent: c.bytes_sent,
         bytes_received: c.bytes_received,
@@ -1266,7 +1266,7 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
       close_initiator: c.close_initiator,
       goaway_error_code: c.goaway_error_code,
       tls_session_resumed: c.tls_session_resumed,
-      proxy_user_id: type(c.proxy_user_id, :string),
+      client_id: type(c.client_id, :string),
       client_cert_fingerprint: c.client_cert_fingerprint,
       tls_to_proxy: c.tls_to_proxy
     })
@@ -1400,7 +1400,7 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
     |> maybe_filter_status(filters)
     |> maybe_filter_close_reason(filters)
     |> maybe_filter_connection_id(filters, :inbound)
-    |> maybe_filter_proxy_user(filters)
+    |> maybe_filter_client(filters)
   end
 
   defp apply_outbound_filters(query, filters) do
@@ -1469,23 +1469,23 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
 
   defp maybe_filter_pool_type(query, _), do: query
 
-  # Value is a proxy_users.id UUID — the select only emits DB-sourced values,
+  # Value is a clients.id UUID — the select only emits DB-sourced values,
   # and URL params are sanitized in build_initial_filters/2, so the :error
   # branch is defense in depth for any future unvalidated write into
   # conn_filters. It must not fail silently: dropping the predicate returns
   # unfiltered results while the badge still counts the filter as active.
-  defp maybe_filter_proxy_user(query, %{"proxy_user_id" => id}) when is_binary(id) and id != "" do
+  defp maybe_filter_client(query, %{"client_id" => id}) when is_binary(id) and id != "" do
     case Ecto.UUID.cast(id) do
       {:ok, uuid} ->
-        where(query, [c], c.proxy_user_id == type(^uuid, :binary_id))
+        where(query, [c], c.client_id == type(^uuid, :binary_id))
 
       :error ->
-        Logger.warning("Ignoring invalid proxy_user_id filter value: #{inspect(id)}")
+        Logger.warning("Ignoring invalid client_id filter value: #{inspect(id)}")
         query
     end
   end
 
-  defp maybe_filter_proxy_user(query, _filters), do: query
+  defp maybe_filter_client(query, _filters), do: query
 
   defp maybe_filter_status(query, %{"status" => ""}), do: query
   defp maybe_filter_status(query, %{"status" => nil}), do: query
@@ -1706,7 +1706,7 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
     "status" => "conn_status",
     "close_reason" => "close_reason",
     "connection_id" => "connection_id",
-    "proxy_user_id" => "proxy_user"
+    "client_id" => "client"
   }
 
   defp conn_filters_to_url_params(filters) do

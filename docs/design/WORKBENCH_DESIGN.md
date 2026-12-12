@@ -350,7 +350,7 @@ up to four panes.
   `data-pipeline-editor`, not `#pipeline-editor`. Every hook of a
   LiveView hears every event it pushes, so the editing session's events
   to `EditingFocus` (`editing:cursor`, `editing:field-value`,
-  `editing:flash`, `editing:clients`) name the editor's form (`scope`,
+  `editing:flash`, `editing:participants`) name the editor's form (`scope`,
   `EditingFeedback.push/3`) and a hook takes only its own; the ids in
   `editing:field-value` carry the prefix, and a toast's **Show** looks
   inside that form. Events matched by something else than an id are

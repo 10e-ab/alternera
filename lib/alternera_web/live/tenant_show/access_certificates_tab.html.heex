@@ -4,7 +4,7 @@
   <div phx-hook="Download" id="access-certificate-download-handler" style="display: none;"></div>
   <.alternera_section
     title="Access Certificates"
-    description="Public client certificates that authenticate inbound clients to the proxy's secure listener. Register or generate them here first, then assign each to a proxy user when you create it — an unassigned certificate authenticates as nobody. Only derived metadata is shown; no private key is ever uploaded or stored."
+    description="Public client certificates that authenticate inbound clients to the proxy's secure listener. Register or generate them here first, then assign each to a client when you create it — an unassigned certificate authenticates as nobody. Only derived metadata is shown; no private key is ever uploaded or stored."
   >
     <:action>
       <div class="flex items-center gap-2">
@@ -50,7 +50,7 @@
       min_width="min-w-[64rem]"
       id="access-certificates-list"
       rows={@certificates}
-      empty_message="No access certificates yet. Register a client's public certificate (or generate one here) — you assign it to a proxy user when you create that user below."
+      empty_message="No access certificates yet. Register a client's public certificate (or generate one here) — you assign it to a client when you create that client below."
       resizable={false}
     >
       <:col :let={cert} label="Name / Status" class="w-44 flex-shrink-0">
@@ -71,16 +71,16 @@
           </span>
         </div>
       </:col>
-      <:col :let={cert} label="Proxy User" class="w-44 flex-shrink-0">
-        <%= if cert.proxy_user_id do %>
-          <div class="truncate text-gray-700 dark:text-gray-300" title={proxy_user_name(cert)}>
-            {proxy_user_name(cert)}
+      <:col :let={cert} label="Client" class="w-44 flex-shrink-0">
+        <%= if cert.client_id do %>
+          <div class="truncate text-gray-700 dark:text-gray-300" title={client_name(cert)}>
+            {client_name(cert)}
           </div>
         <% else %>
           <span
             id={"access-certificate-unassigned-#{cert.id}"}
             class="text-xs text-amber-700 dark:text-amber-400"
-            title="Not bound to a proxy user, so it authenticates as nobody. Assign it when creating or editing a proxy user."
+            title="Not bound to a client, so it authenticates as nobody. Assign it when creating or editing a client."
           >
             Unassigned
           </span>
@@ -213,31 +213,30 @@
 
         <div>
           <label
-            for="access-certificate-proxy-user"
+            for="access-certificate-client"
             class="block text-sm font-medium mb-1 text-gray-700 dark:text-gray-300"
           >
-            Proxy User
-            <span class="font-normal text-gray-500 dark:text-gray-300">(optional)</span>
+            Client <span class="font-normal text-gray-500 dark:text-gray-300">(optional)</span>
           </label>
           <select
-            id="access-certificate-proxy-user"
-            name="access_certificate_form[proxy_user_id]"
+            id="access-certificate-client"
+            name="access_certificate_form[client_id]"
             class="alternera-input w-full"
           >
-            <option value="" selected={@certificate_form["proxy_user_id"] in [nil, ""]}>
+            <option value="" selected={@certificate_form["client_id"] in [nil, ""]}>
               Leave unassigned for now
             </option>
             <option
-              :for={user <- @proxy_users}
+              :for={user <- @clients}
               value={user.id}
-              selected={@certificate_form["proxy_user_id"] == user.id}
+              selected={@certificate_form["client_id"] == user.id}
             >
               {user.display_name}
             </option>
           </select>
           <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
-            Clients presenting this certificate authenticate as this proxy user. You can
-            leave it unassigned and pick the certificate when you create the user — an
+            Clients presenting this certificate authenticate as this client. You can
+            leave it unassigned and pick the certificate when you create the client — an
             unassigned certificate simply does not authenticate until it is bound.
           </p>
         </div>
@@ -321,31 +320,30 @@
 
         <div>
           <label
-            for="generate-access-certificate-proxy-user"
+            for="generate-access-certificate-client"
             class="block text-sm font-medium mb-1 text-gray-700 dark:text-gray-300"
           >
-            Proxy User
-            <span class="font-normal text-gray-500 dark:text-gray-300">(optional)</span>
+            Client <span class="font-normal text-gray-500 dark:text-gray-300">(optional)</span>
           </label>
           <select
-            id="generate-access-certificate-proxy-user"
-            name="generate_access_certificate_form[proxy_user_id]"
+            id="generate-access-certificate-client"
+            name="generate_access_certificate_form[client_id]"
             class="alternera-input w-full"
           >
-            <option value="" selected={@generate_form["proxy_user_id"] in [nil, ""]}>
+            <option value="" selected={@generate_form["client_id"] in [nil, ""]}>
               Leave unassigned for now
             </option>
             <option
-              :for={user <- @proxy_users}
+              :for={user <- @clients}
               value={user.id}
-              selected={@generate_form["proxy_user_id"] == user.id}
+              selected={@generate_form["client_id"] == user.id}
             >
               {user.display_name}
             </option>
           </select>
           <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
-            Clients presenting this certificate authenticate as this proxy user. You can
-            leave it unassigned and pick the certificate when you create the user — an
+            Clients presenting this certificate authenticate as this client. You can
+            leave it unassigned and pick the certificate when you create the client — an
             unassigned certificate simply does not authenticate until it is bound.
           </p>
         </div>

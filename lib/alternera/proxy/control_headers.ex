@@ -21,7 +21,7 @@ defmodule Alternera.Proxy.ControlHeaders do
     alternera-depth
     alternera-assistant-traffic
     alternera-release-preview
-    alternera-caller
+    alternera-client
     alternera-trace
     alternera-host-token
     alternera-inputs

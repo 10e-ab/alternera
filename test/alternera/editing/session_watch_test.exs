@@ -1,6 +1,6 @@
 defmodule Alternera.Editing.SessionWatchTest do
   @moduledoc """
-  `Editing.SessionWatch`: a client hears that its session went down, in
+  `Editing.SessionWatch`: a participant hears that its session went down, in
   the envelope it routes the session's messages by, once per session and
   tag, and not for a `:normal` stop.
   """
@@ -90,11 +90,11 @@ defmodule Alternera.Editing.SessionWatchTest do
     refute_receive {:editing, :key, _message}, 50
   end
 
-  test "the watcher ends with its client" do
+  test "the watcher ends with its participant" do
     pid = session()
     test = self()
 
-    client =
+    participant =
       spawn(fn ->
         :ok = SessionWatch.watch(pid, {:editing, :key})
         send(test, :watching)
@@ -107,14 +107,14 @@ defmodule Alternera.Editing.SessionWatchTest do
     assert_receive :watching
 
     assert_eventually_registered(fn ->
-      Registry.lookup(Alternera.Editing.SessionWatchRegistry, {client, pid, :editing})
+      Registry.lookup(Alternera.Editing.SessionWatchRegistry, {participant, pid, :editing})
     end)
 
     [{watcher, _value}] =
-      Registry.lookup(Alternera.Editing.SessionWatchRegistry, {client, pid, :editing})
+      Registry.lookup(Alternera.Editing.SessionWatchRegistry, {participant, pid, :editing})
 
     ref = Process.monitor(watcher)
-    send(client, :done)
+    send(participant, :done)
     assert_receive {:DOWN, ^ref, :process, ^watcher, :normal}
 
     stop(pid, :boom)

@@ -35,7 +35,7 @@ defmodule Alternera.Integration.ForwardProxyH1AuthRateLimitTest do
 
     upstream = start_plain_upstream!("auth-rate-limit-upstream-ok")
     tenant = create_tenant()
-    proxy_user = create_proxy_user(tenant, %{auth_methods: [:password], auth_match: :any})
+    client = create_client(tenant, %{auth_methods: [:password], auth_match: :any})
 
     # Empties the limiter, now and on exit.
     %{port: port} = start_forward_proxy!()
@@ -43,7 +43,7 @@ defmodule Alternera.Integration.ForwardProxyH1AuthRateLimitTest do
     %{
       port: port,
       upstream: upstream,
-      auth: basic_auth_header(proxy_user.username, proxy_user.__metadata__[:plaintext_password])
+      auth: basic_auth_header(client.username, client.__metadata__[:plaintext_password])
     }
   end
 

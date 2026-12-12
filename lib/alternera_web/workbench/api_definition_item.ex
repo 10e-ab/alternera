@@ -454,7 +454,7 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionItem do
       do: {:ok, ApiDefinitionDraft.rejoin(state, reason, user), []}
 
   # The shared draft's messages (`Editing.Session`, routed here by
-  # `editing_key/1`): another client's edits, a resync, who is in it.
+  # `editing_key/1`): another participant's edits, a resync, who is in it.
   def handle_info({:editing, key, message}, %{state: %{draft: %{key: key}} = state}, _ctx),
     do: {:ok, ApiDefinitionDraft.on_message(state, message), []}
 
@@ -490,10 +490,10 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionItem do
     >
       <.icon name="hero-users" class="h-4 w-4" /> Also in this draft:
       <.alternera_badge
-        :for={client <- ApiDefinitionDraft.others(@state)}
-        color={if(client[:client_kind] in [:agent, "agent"], do: "purple", else: "sky")}
+        :for={participant <- ApiDefinitionDraft.others(@state)}
+        color={if(participant[:participant_kind] in [:agent, "agent"], do: "purple", else: "sky")}
       >
-        {client[:name] || "someone"}{if client[:mode] in [:watch, "watch"], do: " (reading)"}
+        {participant[:name] || "someone"}{if participant[:mode] in [:watch, "watch"], do: " (reading)"}
       </.alternera_badge>
     </span>
     """

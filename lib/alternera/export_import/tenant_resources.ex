@@ -1,6 +1,6 @@
 defmodule Alternera.ExportImport.TenantResources do
   @moduledoc """
-  A tenant's reverse sites, environments, variables and proxy users in an
+  A tenant's reverse sites, environments, variables and clients in an
   export (format version 17), and its systems and dismissed hosts (format
   version 19): the documents written for them (`export/1`) and what an
   import does with a file's (`preview/4`, `apply/6`), for
@@ -42,7 +42,7 @@ defmodule Alternera.ExportImport.TenantResources do
       naming the other one.
     * a **dismissed host** is its `host`, created when the tenant has not
       dismissed it; the tenant's other dismissed hosts stay.
-    * a **proxy user** is matched by its `display_name` and carries its
+    * a **client** is matched by its `display_name` and carries its
       access settings, with its reverse sites, usage plan and environment
       by name. Its
       credentials do not travel: one created here gets a new username and,
@@ -50,7 +50,7 @@ defmodule Alternera.ExportImport.TenantResources do
       and reserved addresses are made here.
 
   An import with an actor runs the resources' policies, so setting a site's
-  or proxy user's environment needs the `environments` licence (but for the
+  or client's environment needs the `environments` licence (but for the
   built-in Saved one); one without (`write_opts/2`) writes it regardless.
   That is harmless: without the licence `Proxy.RequestEnvironment` runs a
   request only in Saved, whatever else is stored.
@@ -60,7 +60,7 @@ defmodule Alternera.ExportImport.TenantResources do
   `:variables` key, for the variables the pipelines need.
 
   A record is matched by its key (an environment's and a site's name, a
-  variable's environment and key, a proxy user's display name): created
+  variable's environment and key, a client's display name): created
   when the tenant has none, skipped under Create only when it has one,
   Unchanged when it holds what the file says, updated otherwise (Update
   existing and Overwrite all write the same). Only the fields a document
@@ -73,16 +73,16 @@ defmodule Alternera.ExportImport.TenantResources do
   file does not name are left alone.
 
   The groups are written in the order they refer to each other:
-  environments, variables, reverse sites, proxy users, systems, dismissed
+  environments, variables, reverse sites, clients, systems, dismissed
   hosts. The importer writes
   them before the schemas, API definitions and pipelines, which refer to
-  sites and proxy users.
+  sites and clients.
   """
 
   require Ash.Query
   require Logger
 
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
   alias Alternera.Accounts.TrustedIssuer
   alias Alternera.Accounts.UsagePlan
   alias Alternera.ErrorMessage
@@ -101,7 +101,7 @@ defmodule Alternera.ExportImport.TenantResources do
     :environments,
     :tenant_variables,
     :reverse_sites,
-    :proxy_users,
+    :clients,
     :systems,
     :dismissed_hosts
   ]
@@ -110,7 +110,7 @@ defmodule Alternera.ExportImport.TenantResources do
     environments: "environment",
     tenant_variables: "variable",
     reverse_sites: "reverse_site",
-    proxy_users: "proxy_user",
+    clients: "client",
     systems: "system",
     dismissed_hosts: "dismissed_host"
   }
@@ -155,7 +155,7 @@ defmodule Alternera.ExportImport.TenantResources do
 
   @doc """
   The archive entry name of a document, without the directory: an
-  environment's, site's or proxy user's name, a variable's
+  environment's, site's or client's name, a variable's
   `<environment>__<key>` (`_global__<key>` for a global one), made safe
   and lower-cased by the archive as every entry name is.
   """
@@ -163,7 +163,7 @@ defmodule Alternera.ExportImport.TenantResources do
   def entry_name(:tenant_variables, doc),
     do: "#{doc["environment"] || "_global"}__#{doc["key"]}"
 
-  def entry_name(:proxy_users, doc), do: to_string(doc["display_name"])
+  def entry_name(:clients, doc), do: to_string(doc["display_name"])
   def entry_name(:systems, doc), do: to_string(doc["key"])
   def entry_name(:dismissed_hosts, doc), do: to_string(doc["host"])
   def entry_name(_group, doc), do: to_string(doc["name"])
@@ -174,7 +174,7 @@ defmodule Alternera.ExportImport.TenantResources do
   `{:ok, %{group => [document]}}` of `tenant_id`'s records, each group
   sorted by key, or `{:error, message}` (logged). The records are read
   without policies, so the caller says what its actor may have:
-  `proxy_users: false` leaves the proxy users out (an empty group), as
+  `clients: false` leaves the clients out (an empty group), as
   their own read policy does for a member below test admin; every member
   may read the rest.
   """
@@ -184,7 +184,7 @@ defmodule Alternera.ExportImport.TenantResources do
          {:ok, envs} <- read(Environment, tenant_id),
          {:ok, vars} <- read(Variable, tenant_id),
          {:ok, sites} <- read(ReverseSite, tenant_id, load: [:hostnames]),
-         {:ok, users} <- read_proxy_users(tenant_id, Keyword.get(opts, :proxy_users, true)),
+         {:ok, users} <- read_clients(tenant_id, Keyword.get(opts, :clients, true)),
          {:ok, systems} <- read(ExternalSystem, tenant_id, load: [:endpoints]),
          {:ok, dismissed} <- read(DismissedHost, tenant_id) do
       env_names = Map.new(envs, &{&1.id, &1.name})
@@ -195,18 +195,18 @@ defmodule Alternera.ExportImport.TenantResources do
          tenant_variables:
            vars |> Enum.map(&variable_doc(&1, env_names)) |> sort(:tenant_variables),
          reverse_sites: sites |> Enum.map(&site_doc(&1, refs)) |> sort(:reverse_sites),
-         proxy_users:
+         clients:
            users
            |> Enum.map(&user_doc(&1, Map.new(sites, fn s -> {s.id, s.name} end), refs))
-           |> sort(:proxy_users),
+           |> sort(:clients),
          systems: systems |> Enum.map(&system_doc(&1, env_names)) |> sort(:systems),
          dismissed_hosts: dismissed |> Enum.map(&dismissed_doc/1) |> sort(:dismissed_hosts)
        }}
     end
   end
 
-  defp read_proxy_users(tenant_id, true), do: read(ProxyUser, tenant_id)
-  defp read_proxy_users(_tenant_id, false), do: {:ok, []}
+  defp read_clients(tenant_id, true), do: read(Client, tenant_id)
+  defp read_clients(_tenant_id, false), do: {:ok, []}
 
   defp sort(docs, group), do: Enum.sort_by(docs, &key(group, &1))
 
@@ -309,7 +309,7 @@ defmodule Alternera.ExportImport.TenantResources do
   @doc "The key a document is matched by within its group."
   @spec key(atom(), map()) :: term()
   def key(:tenant_variables, doc), do: {doc["environment"], doc["key"]}
-  def key(:proxy_users, doc), do: doc["display_name"]
+  def key(:clients, doc), do: doc["display_name"]
   def key(:systems, doc), do: doc["key"]
   def key(:dismissed_hosts, doc), do: doc["host"]
   def key(_group, doc), do: doc["name"]
@@ -539,8 +539,8 @@ defmodule Alternera.ExportImport.TenantResources do
   defp write(:reverse_sites, attrs, nil, opts),
     do: ReverseSite |> Ash.Changeset.for_create(:create, attrs, opts) |> Ash.create()
 
-  defp write(:proxy_users, attrs, nil, opts) do
-    ProxyUser
+  defp write(:clients, attrs, nil, opts) do
+    Client
     |> Ash.Changeset.for_create(:create, Map.put(attrs, :tenant_id, opts[:tenant]), opts)
     |> Ash.create()
   end
@@ -627,7 +627,7 @@ defmodule Alternera.ExportImport.TenantResources do
   # What an update action does not accept.
   defp update_drops(:environments), do: [:tenant_id]
   defp update_drops(:tenant_variables), do: [:tenant_id]
-  defp update_drops(:proxy_users), do: [:tenant_id]
+  defp update_drops(:clients), do: [:tenant_id]
   defp update_drops(_group), do: []
 
   defp message(error) when is_exception(error), do: ErrorMessage.human(error)
@@ -893,13 +893,13 @@ defmodule Alternera.ExportImport.TenantResources do
   defp stored_secret?(_existing, _supplied), do: false
 
   defp valid_key?(:tenant_variables, doc), do: present?(doc["key"])
-  defp valid_key?(:proxy_users, doc), do: present?(doc["display_name"])
+  defp valid_key?(:clients, doc), do: present?(doc["display_name"])
   defp valid_key?(:systems, doc), do: present?(doc["key"])
   defp valid_key?(:dismissed_hosts, doc), do: present?(doc["host"])
   defp valid_key?(_group, doc), do: present?(doc["name"])
 
   defp key_field(:tenant_variables), do: "key"
-  defp key_field(:proxy_users), do: "display_name"
+  defp key_field(:clients), do: "display_name"
   defp key_field(:systems), do: "key"
   defp key_field(:dismissed_hosts), do: "host"
   defp key_field(_group), do: "name"
@@ -964,7 +964,7 @@ defmodule Alternera.ExportImport.TenantResources do
     end
   end
 
-  defp attrs(:proxy_users, doc, existing, refs, _supplied) do
+  defp attrs(:clients, doc, existing, refs, _supplied) do
     with {:ok, fields} <- typed_fields(doc, @user_fields, [:auth_match]) do
       fields =
         if Map.has_key?(fields, :auth_methods),
@@ -1170,7 +1170,7 @@ defmodule Alternera.ExportImport.TenantResources do
          {:ok, envs} <- read(Environment, tenant_id),
          {:ok, vars} <- read(Variable, tenant_id),
          {:ok, sites} <- read(ReverseSite, tenant_id, load: [:hostnames]),
-         {:ok, users} <- read(ProxyUser, tenant_id),
+         {:ok, users} <- read(Client, tenant_id),
          {:ok, systems} <- read(ExternalSystem, tenant_id, load: [:endpoints]),
          {:ok, dismissed} <- read(DismissedHost, tenant_id) do
       env_names = Map.new(envs, &{&1.id, &1.name})
@@ -1181,7 +1181,7 @@ defmodule Alternera.ExportImport.TenantResources do
          environments: :environments |> by_key(envs, &environment_doc/1) |> put_builtin(envs),
          tenant_variables: by_key(:tenant_variables, vars, &variable_doc(&1, env_names)),
          reverse_sites: by_key(:reverse_sites, sites, &site_doc(&1, refs)),
-         proxy_users: by_key(:proxy_users, users, &user_doc(&1, site_names, refs)),
+         clients: by_key(:clients, users, &user_doc(&1, site_names, refs)),
          systems: by_key(:systems, systems, &system_doc(&1, env_names)),
          dismissed_hosts: by_key(:dismissed_hosts, dismissed, &dismissed_doc/1)
        }}
@@ -1265,7 +1265,7 @@ defmodule Alternera.ExportImport.TenantResources do
   defp resource_label(Environment), do: "environments"
   defp resource_label(Variable), do: "variables"
   defp resource_label(ReverseSite), do: "reverse sites"
-  defp resource_label(ProxyUser), do: "proxy users"
+  defp resource_label(Client), do: "clients"
   defp resource_label(UsagePlan), do: "usage plans"
   defp resource_label(TrustedIssuer), do: "trusted issuers"
   defp resource_label(ServerCertificate), do: "server certificates"

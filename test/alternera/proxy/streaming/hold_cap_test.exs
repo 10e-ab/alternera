@@ -287,7 +287,7 @@ defmodule Alternera.Proxy.Streaming.HoldCapTest do
           "method" => "POST",
           "url" => "https://upstream.test/echo",
           "source" => %{"in" => "request_body"},
-          "proxy_user_id" => "00000000-0000-0000-0000-0000000000aa"
+          "as_client_id" => "00000000-0000-0000-0000-0000000000aa"
         }
       }
     end

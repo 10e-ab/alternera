@@ -129,9 +129,9 @@ defmodule AlterneraWeb.Tests.TestsListTab do
      # The tenant's shared review (`Review.Session`), joined while a review
      # modal is open: see `sync_review_session/1`.
      |> assign(:review_session, nil)
-     |> assign(:review_client_id, nil)
+     |> assign(:review_participant_id, nil)
      |> assign(:review_join_tried?, false)
-     |> assign(:review_clients, [])
+     |> assign(:review_participants, [])
      |> assign(:review_proposals, %{})
      |> assign(:review_taken, MapSet.new())
      |> assign(:review_focus, nil)
@@ -3176,9 +3176,9 @@ defmodule AlterneraWeb.Tests.TestsListTab do
       origin: review_origin(socket)
     ]
 
-  # The review session's client id; a view reviewing alone (no session)
+  # The review session's participant id; a view reviewing alone (no session)
   # has none and is named by its LiveView process instead.
-  defp review_origin(socket), do: socket.assigns.review_client_id || self()
+  defp review_origin(socket), do: socket.assigns.review_participant_id || self()
 
   # The same, naming the candidate a verdict is about (for the notification).
   defp update_review_opts(socket, candidate, verdict) do
@@ -5733,7 +5733,7 @@ defmodule AlterneraWeb.Tests.TestsListTab do
   # In a shared review (spec 060) each step asks the session which entry to
   # open (`claim_first/2`): the first one nobody else is on, claimed in the
   # same call, so two views opening the queue at once never land on the same
-  # item. Entries another client has open are passed over, neither opened
+  # item. Entries another participant has open are passed over, neither opened
   # nor pruned, so they keep their slots. When only such entries are left
   # ahead the session hands back the nearest of them rather than dead-ending
   # — someone being on an item is a hint, not a lock.
@@ -6094,7 +6094,7 @@ defmodule AlterneraWeb.Tests.TestsListTab do
 
   # -- Shared review session (spec 060) --
   #
-  # While either review modal is open the view is a process client of the
+  # While either review modal is open the view is a process participant of the
   # tenant's `Review.Session`: everybody in the review is shown in the
   # modal, the item on screen is this view's claim (`focus`), Next and
   # Previous pass over items somebody else is on, and an agent's proposed
@@ -6168,13 +6168,13 @@ defmodule AlterneraWeb.Tests.TestsListTab do
     # A session that idles out as it is joined is opened again
     # (`Review.Sessions.open_and_join/4`).
     case ReviewSessions.open_and_join(tenant_id, socket.assigns.current_user, pid: self()) do
-      {:ok, pid, client_id, snapshot} ->
+      {:ok, pid, participant_id, snapshot} ->
         SessionWatch.watch(pid, {:review, tenant_id})
 
         assign(socket,
           review_session: pid,
-          review_client_id: client_id,
-          review_clients: snapshot.clients,
+          review_participant_id: participant_id,
+          review_participants: snapshot.participants,
           review_proposals: snapshot.proposals,
           review_solo_with: nil
         )
@@ -6210,9 +6210,9 @@ defmodule AlterneraWeb.Tests.TestsListTab do
 
     assign(socket,
       review_session: nil,
-      review_client_id: nil,
+      review_participant_id: nil,
       review_join_tried?: false,
-      review_clients: [],
+      review_participants: [],
       review_proposals: %{},
       review_taken: MapSet.new(),
       review_focus: nil,
@@ -6224,7 +6224,7 @@ defmodule AlterneraWeb.Tests.TestsListTab do
   defp sync_review_focus(socket) do
     item = review_item(socket.assigns)
 
-    if socket.assigns.review_client_id && item != socket.assigns.review_focus do
+    if socket.assigns.review_participant_id && item != socket.assigns.review_focus do
       case review_call(socket, "focus", &ReviewSession.focus(&1, &2, item)) do
         {{:ok, :ok}, socket} ->
           assign(socket, :review_focus, item)
@@ -6247,7 +6247,7 @@ defmodule AlterneraWeb.Tests.TestsListTab do
   # The first of `items` nobody else in the review is on (else the first),
   # claimed in the same session call so two views opening at once never pick
   # the same one. Alone (not joined, refused, session gone) it picks from the
-  # view's own copy of the clients, as before. The claimed item becomes
+  # view's own copy of the participants, as before. The claimed item becomes
   # `review_focus`: should the walk then fail to open it and the view show
   # something else, `sync_review_focus/1` sees the difference and claims what
   # is actually on screen.
@@ -6281,10 +6281,10 @@ defmodule AlterneraWeb.Tests.TestsListTab do
   # the view reviews alone from then on.
   defp review_call(socket, what, fun) do
     case socket.assigns do
-      %{review_session: pid, review_client_id: client_id}
-      when is_pid(pid) and is_binary(client_id) ->
+      %{review_session: pid, review_participant_id: participant_id}
+      when is_pid(pid) and is_binary(participant_id) ->
         try do
-          {{:ok, fun.(pid, client_id)}, socket}
+          {{:ok, fun.(pid, participant_id)}, socket}
         catch
           :exit, reason ->
             Logger.error(
@@ -6294,8 +6294,8 @@ defmodule AlterneraWeb.Tests.TestsListTab do
             {:exit,
              assign(socket,
                review_session: nil,
-               review_client_id: nil,
-               review_clients: [],
+               review_participant_id: nil,
+               review_participants: [],
                review_proposals: %{}
              )}
         end
@@ -6305,25 +6305,25 @@ defmodule AlterneraWeb.Tests.TestsListTab do
     end
   end
 
-  # Items another client of the review is on, as review item keys.
+  # Items another participant of the review is on, as review item keys.
   defp claimed_by_others(socket) do
-    me = socket.assigns.review_client_id
+    me = socket.assigns.review_participant_id
 
-    socket.assigns.review_clients
+    socket.assigns.review_participants
     |> Enum.reject(&(&1.id == me or is_nil(&1.focus)))
     |> MapSet.new(& &1.focus)
   end
 
   @doc false
-  # The other clients on `item`, for the modal's "Ben is on this".
+  # The other participants on `item`, for the modal's "Ben is on this".
   def review_others_on(_assigns, nil), do: []
 
   def review_others_on(assigns, item) do
-    me = assigns.review_client_id
-    Enum.filter(assigns.review_clients, &(&1.focus == item and &1.id != me))
+    me = assigns.review_participant_id
+    Enum.filter(assigns.review_participants, &(&1.focus == item and &1.id != me))
   end
 
-  defp handle_review_message(%{assigns: %{review_client_id: nil}} = socket, _message),
+  defp handle_review_message(%{assigns: %{review_participant_id: nil}} = socket, _message),
     do: socket
 
   # The session went down (`Editing.SessionWatch`): let go of, so that
@@ -6341,17 +6341,17 @@ defmodule AlterneraWeb.Tests.TestsListTab do
 
     assign(socket,
       review_session: nil,
-      review_client_id: nil,
+      review_participant_id: nil,
       review_join_tried?: false,
-      review_clients: [],
+      review_participants: [],
       review_focus: nil
     )
   end
 
   defp handle_review_message(socket, {:session_down, _pid, _reason}), do: socket
 
-  defp handle_review_message(socket, {:presence, clients}),
-    do: assign(socket, :review_clients, clients)
+  defp handle_review_message(socket, {:presence, participants}),
+    do: assign(socket, :review_participants, participants)
 
   defp handle_review_message(socket, {:proposals, proposals}),
     do: assign(socket, :review_proposals, proposals)
@@ -6817,16 +6817,16 @@ defmodule AlterneraWeb.Tests.TestsListTab do
   # position in this view's queue (a click opens it), "here" on the item on
   # screen, or "elsewhere" outside this view's queue.
   attr :id, :string, required: true
-  attr :clients, :list, required: true
+  attr :participants, :list, required: true
   attr :me, :string, default: nil
   attr :places, :map, default: %{}
   attr :myself, :any, required: true
 
-  defp review_clients(assigns) do
+  defp review_participants(assigns) do
     ~H"""
-    <div :if={@clients != []} id={@id} class="flex min-w-0 items-center">
+    <div :if={@participants != []} id={@id} class="flex min-w-0 items-center">
       <EditingPresence.header
-        clients={@clients}
+        participants={@participants}
         me={@me}
         noun="review"
         places={@places}
@@ -6838,18 +6838,18 @@ defmodule AlterneraWeb.Tests.TestsListTab do
   end
 
   @doc false
-  # Where each other client in the review is, for its chip: by client id,
+  # Where each other participant in the review is, for its chip: by participant id,
   # `%{label, title, jump}` (see `EditingPresence.header/1`). `queue` is the
   # items of the review on screen, in order.
   def review_places(assigns, queue) do
     current = review_item(assigns)
     total = length(queue)
 
-    for client <- assigns.review_clients,
-        client.id != assigns.review_client_id,
-        place = review_place(client.focus, current, queue, total),
+    for participant <- assigns.review_participants,
+        participant.id != assigns.review_participant_id,
+        place = review_place(participant.focus, current, queue, total),
         into: %{},
-        do: {client.id, place}
+        do: {participant.id, place}
   end
 
   defp review_place(nil, _current, _queue, _total), do: nil
@@ -6876,10 +6876,10 @@ defmodule AlterneraWeb.Tests.TestsListTab do
 
   # Who else is on this item, a decision made here by somebody else, and an
   # agent's proposal for it. Shared by both review modals; who is in the
-  # review shows in the modal's heading (`review_clients/1`).
+  # review shows in the modal's heading (`review_participants/1`).
   attr :id, :string, required: true
   attr :item, :string, default: nil
-  attr :clients, :list, required: true
+  attr :participants, :list, required: true
   attr :others, :list, default: []
   attr :solo_with, :list, default: nil
   attr :outside, :map, default: nil
@@ -6890,7 +6890,7 @@ defmodule AlterneraWeb.Tests.TestsListTab do
   defp review_presence(assigns) do
     ~H"""
     <div
-      :if={@clients != [] or @solo_with != nil}
+      :if={@participants != [] or @solo_with != nil}
       id={@id}
       data-review-item={@item}
       class="space-y-2"
@@ -6902,8 +6902,8 @@ defmodule AlterneraWeb.Tests.TestsListTab do
       >
         <.icon name="hero-eye" class="w-3.5 h-3.5 inline mr-1" />
         {Enum.map_join(@others, ", ", & &1.name)} {if length(@others) == 1, do: "is", else: "are"} on this
-        <span :for={client <- Enum.filter(@others, &(&1[:note] not in [nil, ""]))}>
-          ({client.name}: {client.note})
+        <span :for={participant <- Enum.filter(@others, &(&1[:note] not in [nil, ""]))}>
+          ({participant.name}: {participant.note})
         </span>
       </p>
       <.callout :if={@solo_with} id={@id <> "-solo"} kind={:info} size={:sm}>

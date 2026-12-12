@@ -1534,7 +1534,7 @@ defmodule Alternera.Pipelines.Preview do
       port: uri.port,
       client_ip: Map.get(exchange, :client_ip),
       tenant_id: tenant_id,
-      auth_info: %{proxy_user_id: Map.get(exchange, :proxy_user_id)},
+      auth_info: %{client_id: Map.get(exchange, :client_id)},
       body: body_or_empty(body),
       has_body: (Map.get(exchange, :request_body_size) || 0) > 0 or body_or_empty(body) != ""
     }

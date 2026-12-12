@@ -577,11 +577,11 @@ defmodule Alternera.Mcp.CertificateTools do
       description """
       Register a client certificate for cert-based authentication on the
       secure forward-proxy listener. Clients presenting this certificate
-      during the TLS handshake authenticate as the bound proxy user.
+      during the TLS handshake authenticate as the bound client.
 
       Public certificate material only — no private key is ever uploaded.
       The fingerprint is globally unique: one certificate resolves to
-      exactly one proxy user.
+      exactly one client.
       """
 
       argument :name, :string do
@@ -596,8 +596,8 @@ defmodule Alternera.Mcp.CertificateTools do
         allow_nil? false
       end
 
-      argument :proxy_user_id, :string do
-        description "UUID of the proxy user this certificate authenticates as"
+      argument :client_id, :string do
+        description "UUID of the client this certificate authenticates as"
         allow_nil? false
       end
 
@@ -611,7 +611,7 @@ defmodule Alternera.Mcp.CertificateTools do
               name: input.arguments[:name],
               description: input.arguments[:description],
               cert_pem: input.arguments[:cert_pem],
-              proxy_user_id: input.arguments[:proxy_user_id]
+              client_id: input.arguments[:client_id]
             }
             |> Map.reject(fn {_k, v} -> is_nil(v) end)
 
@@ -636,7 +636,7 @@ defmodule Alternera.Mcp.CertificateTools do
     action :generate_proxy_client_cert, :map do
       description """
       Generate a proxy-ingress access certificate server-side: an RSA-2048
-      key and a self-signed certificate bound to one proxy user, registered
+      key and a self-signed certificate bound to one client, registered
       for cert-based authentication on the secure forward-proxy listener.
 
       The private key is returned ONCE in this response (private_key_pem)
@@ -652,8 +652,8 @@ defmodule Alternera.Mcp.CertificateTools do
 
       argument :description, :string, description: "Optional description"
 
-      argument :proxy_user_id, :string do
-        description "UUID of the proxy user this certificate authenticates as"
+      argument :client_id, :string do
+        description "UUID of the client this certificate authenticates as"
         allow_nil? false
       end
 
@@ -672,7 +672,7 @@ defmodule Alternera.Mcp.CertificateTools do
             %{
               name: input.arguments[:name],
               description: input.arguments[:description],
-              proxy_user_id: input.arguments[:proxy_user_id],
+              client_id: input.arguments[:client_id],
               validity_days: input.arguments[:validity_days]
             }
             |> Map.reject(fn {_k, v} -> is_nil(v) end)
@@ -851,7 +851,7 @@ defmodule Alternera.Mcp.CertificateTools do
     end
 
     action :delete_tenant, :map do
-      description "Delete a tenant. Requires super_admin role. Destructive: refused unless the tenant is disabled, has no other members, and its content and credentials (environments, variables, tests, pipelines, saved searches, auth profiles, API keys, certificates, reverse sites) were deleted first — the error lists what remains. Proxy users and all recorded traffic are deleted with the tenant."
+      description "Delete a tenant. Requires super_admin role. Destructive: refused unless the tenant is disabled, has no other members, and its content and credentials (environments, variables, tests, pipelines, saved searches, auth profiles, API keys, certificates, reverse sites) were deleted first — the error lists what remains. Clients and all recorded traffic are deleted with the tenant."
 
       argument :tenant_id, :string do
         description "UUID of the tenant to delete"
@@ -1095,7 +1095,7 @@ defmodule Alternera.Mcp.CertificateTools do
       valid_from: cert.valid_from,
       valid_until: cert.valid_until,
       active: cert.active,
-      proxy_user_id: cert.proxy_user_id,
+      client_id: cert.client_id,
       inserted_at: cert.inserted_at,
       updated_at: cert.updated_at
     }

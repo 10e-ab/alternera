@@ -88,11 +88,11 @@ end
 
 defmodule Alternera.SystemTest.ReverseClientAuthTest do
   @moduledoc """
-  How a proxy user signs in, end to end against a live proxy
-  (`Accounts.SignInMethods`, `Proxy.ReverseSignIn`, `Proxy.CallerNetworks`,
+  How a client signs in, end to end against a live proxy
+  (`Accounts.SignInMethods`, `Proxy.ReverseSignIn`, `Proxy.ClientNetworks`,
   the forward port's `Proxy.Authenticator`).
 
-  A proxy user has one list of sign-in methods for both doors (password,
+  A client has one list of sign-in methods for both doors (password,
   API key, a trusted issuer's token, client certificate, IP address),
   combined per door with Any or All, and "Only from" (`allowed_networks`),
   which restricts whatever signed the user in and never identifies anyone.
@@ -113,11 +113,11 @@ defmodule Alternera.SystemTest.ReverseClientAuthTest do
   * a trusted issuer's token and a client certificate, alone and under All;
   * the same answers over HTTP/2 at the reverse TLS listener.
 
-  The caller's address is varied by binding the client socket to a
+  The client's address is varied by binding the client socket to a
   loopback alias: `127.0.0.2` is reserved to a test user, `127.0.0.99` is
   nobody's. Both must be configured on the loopback interface
   (`sudo ifconfig lo0 alias 127.0.0.2 up`, the same for `.99`), and neither
-  may be reserved in the target database. Proxy users, keys, reserved
+  may be reserved in the target database. Clients, keys, reserved
   addresses, the trusted issuer and certificates are written on the proxy
   node by RPC, so its caches see every change; the site is created through
   the JSON:API (`ReverseSite`).
@@ -134,10 +134,10 @@ defmodule Alternera.SystemTest.ReverseClientAuthTest do
 
   use ExUnit.Case, async: false
 
+  alias Alternera.Accounts.Client
+  alias Alternera.Accounts.ClientApiKey
+  alias Alternera.Accounts.ClientJwtSubject
   alias Alternera.Accounts.ProxyIpAddress
-  alias Alternera.Accounts.ProxyUser
-  alias Alternera.Accounts.ProxyUserApiKey
-  alias Alternera.Accounts.ProxyUserJwtSubject
   alias Alternera.Accounts.TrustedIssuer
   alias Alternera.Proxy.AuthRateLimiter
   alias Alternera.Proxy.JwksCache
@@ -241,7 +241,7 @@ defmodule Alternera.SystemTest.ReverseClientAuthTest do
 
     test "a key that does not sign in is counted until the address is blocked", ctx do
       # A key's format but no one's key; a token of another shape is no key.
-      wrong = ProxyUserApiKey.key_prefix() <> "nope"
+      wrong = ClientApiKey.key_prefix() <> "nope"
 
       for n <- 1..10 do
         assert %{status: 401} = get(ctx, "/key-wrong-#{n}", bearer(wrong), from: @stranger)
@@ -424,7 +424,7 @@ defmodule Alternera.SystemTest.ReverseClientAuthTest do
       assert %{status: 401} = get(ctx, "/token-after", bearer(token), from: @reserved)
     end
 
-    test "a token stops when Only from no longer covers its caller", ctx do
+    test "a token stops when Only from no longer covers its client", ctx do
       assert %{status: 200, json: %{"access_token" => token}} =
                token_request(ctx, ctx.token_user, ctx.token_key, from: @reserved)
 
@@ -607,14 +607,14 @@ defmodule Alternera.SystemTest.ReverseClientAuthTest do
 
   # Every record a test makes is removed when the test ends, the last made
   # first (`on_exit` runs in reverse), so a key or address goes before its
-  # user. A proxy user that served traffic cannot be deleted for a day, so
+  # user. A client that served traffic cannot be deleted for a day, so
   # it is switched off instead (and swept by name on a later run).
   defp track!(record) do
     on_exit(fn -> remove(record) end)
     record
   end
 
-  defp remove(%ProxyUser{} = user) do
+  defp remove(%Client{} = user) do
     case :rpc.call(proxy_node(), Ash, :destroy, [user, [authorize?: false]]) do
       :ok ->
         :ok
@@ -626,11 +626,11 @@ defmodule Alternera.SystemTest.ReverseClientAuthTest do
                [action: :update, authorize?: false]
              ]) do
           {:ok, _} -> :ok
-          other -> Logger.warning("could not switch off proxy user #{user.id}: #{inspect(other)}")
+          other -> Logger.warning("could not switch off client #{user.id}: #{inspect(other)}")
         end
 
       other ->
-        Logger.warning("could not remove proxy user #{user.id}: #{inspect(other)}")
+        Logger.warning("could not remove client #{user.id}: #{inspect(other)}")
     end
   end
 
@@ -653,21 +653,21 @@ defmodule Alternera.SystemTest.ReverseClientAuthTest do
         Map.new(attrs)
       )
 
-    track!(rpc!(Ash, :create!, [ProxyUser, attrs, opts(ctx)]))
+    track!(rpc!(Ash, :create!, [Client, attrs, opts(ctx)]))
   end
 
   # Read fresh for the same reason as `site!/2`.
   defp update_user!(user, attrs) do
     read = [tenant: user.tenant_id, authorize?: false]
-    user = rpc!(Ash, :get!, [ProxyUser, user.id, read])
+    user = rpc!(Ash, :get!, [Client, user.id, read])
     rpc!(Ash, :update!, [user, Map.new(attrs), Keyword.put(read, :action, :update)])
   end
 
   defp key!(ctx, user) do
     key =
       rpc!(Ash, :create!, [
-        ProxyUserApiKey,
-        %{proxy_user_id: user.id, tenant_id: ctx.tenant.id, name: "system test"},
+        ClientApiKey,
+        %{client_id: user.id, tenant_id: ctx.tenant.id, name: "system test"},
         opts(ctx)
       ])
 
@@ -679,7 +679,7 @@ defmodule Alternera.SystemTest.ReverseClientAuthTest do
       rpc!(Ash, :create!, [
         ProxyIpAddress,
         %{
-          proxy_user_id: user.id,
+          client_id: user.id,
           tenant_id: ctx.tenant.id,
           ip_address: @reserved_text,
           description: @name_prefix <> "address",
@@ -693,9 +693,9 @@ defmodule Alternera.SystemTest.ReverseClientAuthTest do
   defp subject!(ctx, user, subject) do
     track!(
       rpc!(Ash, :create!, [
-        ProxyUserJwtSubject,
+        ClientJwtSubject,
         %{
-          proxy_user_id: user.id,
+          client_id: user.id,
           trusted_issuer_id: ctx.issuer.id,
           tenant_id: ctx.tenant.id,
           subject: subject
@@ -709,7 +709,7 @@ defmodule Alternera.SystemTest.ReverseClientAuthTest do
     track!(
       rpc!(Ash, :create!, [
         ProxyClientCertificate,
-        %{name: @name_prefix <> "certificate", cert_pem: client.pem, proxy_user_id: user.id},
+        %{name: @name_prefix <> "certificate", cert_pem: client.pem, client_id: user.id},
         opts(ctx)
       ])
     )
@@ -726,22 +726,22 @@ defmodule Alternera.SystemTest.ReverseClientAuthTest do
 
     {:ok, %{rows: rows}} =
       Alternera.Repo.query(
-        "SELECT id::text FROM proxy_users WHERE tenant_id = $1 AND display_name LIKE $2 AND active",
+        "SELECT id::text FROM clients WHERE tenant_id = $1 AND display_name LIKE $2 AND active",
         [Ecto.UUID.dump!(tenant_id), @name_prefix <> "%"]
       )
 
     for [id] <- rows do
       for resource <- [
             ProxyIpAddress,
-            ProxyUserApiKey,
-            ProxyUserJwtSubject,
+            ClientApiKey,
+            ClientJwtSubject,
             ProxyClientCertificate
           ],
           record <- rpc!(Ash, :read!, [resource, read]),
-          record.proxy_user_id == id,
+          record.client_id == id,
           do: remove(record)
 
-      remove(rpc!(Ash, :get!, [ProxyUser, id, read]))
+      remove(rpc!(Ash, :get!, [Client, id, read]))
     end
 
     for issuer <- rpc!(Ash, :read!, [TrustedIssuer, read]),
@@ -786,12 +786,12 @@ defmodule Alternera.SystemTest.ReverseClientAuthTest do
 
   # ── recording ────────────────────────────────────────────────────────────
 
-  # The exchange names the method and the proxy user that signed in.
+  # The exchange names the method and the client that signed in.
   defp assert_signed_in(ctx, path, method, user_id, attempts \\ 50) do
     {:ok, %{rows: rows}} =
       Alternera.Repo.query(
         "SELECT auth_method FROM http_exchanges " <>
-          "WHERE tenant_id = $1 AND url LIKE $2 AND proxy_user_id::text = $3",
+          "WHERE tenant_id = $1 AND url LIKE $2 AND client_id::text = $3",
         [Ecto.UUID.dump!(ctx.tenant.id), "%" <> path, user_id]
       )
 
@@ -804,7 +804,7 @@ defmodule Alternera.SystemTest.ReverseClientAuthTest do
         assert_signed_in(ctx, path, method, user_id, attempts - 1)
 
       [] ->
-        flunk("no exchange recorded for #{path} as proxy user #{user_id}")
+        flunk("no exchange recorded for #{path} as client #{user_id}")
     end
   end
 

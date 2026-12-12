@@ -2,9 +2,9 @@ defmodule Alternera.Pipelines.TriggersSqsConsumeTest do
   @moduledoc """
   A source trigger over a real queue: the SQS source (`Sqs.Source`)
   against ElasticMQ, its calls through the proxy's own forward call as the
-  trigger's proxy user, its secret revealed from the tenant's secrets, and
+  trigger's client, its secret revealed from the tenant's secrets, and
   a pipeline run for each message, which acks it; and the source's calls
-  counted towards the proxy user's usage plan, as the runs are.
+  counted towards the client's usage plan, as the runs are.
 
   ElasticMQ speaks SQS's JSON protocol and does not check signatures. Left
   out by default; with ElasticMQ on port 9324 (`ELASTICMQ_URL` for another
@@ -27,8 +27,8 @@ defmodule Alternera.Pipelines.TriggersSqsConsumeTest do
   alias Alternera.Pipelines.Triggers.Runner
   alias Alternera.Pipelines.Triggers.Unit
   alias Alternera.Pipelines.TriggerState
-  alias Alternera.Proxy.CallerLimits
-  alias Alternera.Proxy.CallerLimits.Plans
+  alias Alternera.Proxy.ClientLimits
+  alias Alternera.Proxy.ClientLimits.Plans
 
   @moduletag :elasticmq
   @moduletag timeout: 60_000
@@ -41,7 +41,7 @@ defmodule Alternera.Pipelines.TriggersSqsConsumeTest do
   setup do
     checkout_proxy_repos!()
     tenant = create_tenant()
-    user = create_proxy_user(tenant, %{pipelines_may_act_as: true})
+    user = create_client(tenant, %{pipelines_may_act_as: true})
     create_variable(tenant.id, "SQS_SECRET", "not-checked", secret: true)
 
     base = System.get_env("ELASTICMQ_URL", "http://127.0.0.1:9324")
@@ -119,7 +119,7 @@ defmodule Alternera.Pipelines.TriggersSqsConsumeTest do
     assert state.last_consumer_error =~ "could not receive: response_too_large"
   end
 
-  test "the source's calls count towards the proxy user's usage plan, as the runs do", ctx do
+  test "the source's calls count towards the client's usage plan, as the runs do", ctx do
     plan =
       UsagePlan
       |> Ash.Changeset.for_create(
@@ -138,7 +138,7 @@ defmodule Alternera.Pipelines.TriggersSqsConsumeTest do
     on_exit(fn ->
       :ets.match_delete(Plans.table(), {{ctx.tenant.id, :_}, :_})
       :ets.match_delete(Plans.table(), {{ctx.tenant.id, :_, :_}, :_})
-      CallerLimits.forget(ctx.tenant.id, "user:" <> ctx.user.id)
+      ClientLimits.forget(ctx.tenant.id, "client:" <> ctx.user.id)
     end)
 
     {200, _sent} =
@@ -152,7 +152,7 @@ defmodule Alternera.Pipelines.TriggersSqsConsumeTest do
     assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 30_000
 
     # A receive, the run, a delete, and the poll that was waiting at the stop.
-    {:ok, usage} = CallerLimits.usage(ctx.tenant.id, "user:" <> ctx.user.id)
+    {:ok, usage} = ClientLimits.usage(ctx.tenant.id, "client:" <> ctx.user.id)
     assert [%{bucket: "forward", used: used}] = Enum.filter(usage, &(&1.period == :day))
     assert used >= 3
   end
@@ -179,7 +179,7 @@ defmodule Alternera.Pipelines.TriggersSqsConsumeTest do
         tenant_id: ctx.tenant.id,
         name: "c#{System.unique_integer([:positive])}",
         pipeline_id: pipeline.id,
-        proxy_user_id: ctx.user.id,
+        as_client_id: ctx.user.id,
         mode: :source,
         source: "sqs",
         source_settings: %{

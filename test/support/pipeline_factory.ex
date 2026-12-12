@@ -279,7 +279,7 @@ defmodule Alternera.PipelineFactory do
             :parameters,
             :context,
             :access_groups,
-            :access_proxy_users,
+            :access_clients,
             :access_scopes
           ]
       )
@@ -405,8 +405,8 @@ defmodule Alternera.PipelineFactory do
       response_time_us: attrs[:response_time_us],
       status_code: attrs[:status_code],
       reductions: attrs[:reductions],
-      caller_key: attrs[:caller_key],
-      caller_name: attrs[:caller_name],
+      client_ref: attrs[:client_ref],
+      client_name: attrs[:client_name],
       usage_plan_id: attrs[:usage_plan_id],
       environment_id: attrs[:environment_id]
     }

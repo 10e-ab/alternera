@@ -60,7 +60,7 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
   setup do
     checkout_proxy_repos!(shared: false)
     tenant = create_tenant()
-    user = create_proxy_user(tenant, %{pipelines_may_act_as: true})
+    user = create_client(tenant, %{pipelines_may_act_as: true})
     %{tenant: tenant, user: user}
   end
 
@@ -93,7 +93,7 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
           tenant_id: ctx.tenant.id,
           name: "c#{System.unique_integer([:positive])}",
           pipeline_id: pipeline.id,
-          proxy_user_id: ctx.user.id,
+          as_client_id: ctx.user.id,
           mode: :source,
           source: "memory_queue",
           source_settings: %{"queue" => "orders"}
@@ -1393,11 +1393,11 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
   describe "an export and import" do
     test "keeps the source, its settings, the retry times and the batch", ctx do
       runner =
-        create_proxy_user(ctx.tenant, %{display_name: "queue-runner", pipelines_may_act_as: true})
+        create_client(ctx.tenant, %{display_name: "queue-runner", pipelines_may_act_as: true})
 
       {:ok, trigger} =
         consumer(ctx, pipeline(ctx), %{
-          proxy_user_id: runner.id,
+          as_client_id: runner.id,
           source_settings: %{"queue" => "{{QUEUE_NAME}}", "max_hold_ms" => 600_000},
           retry_base_ms: 1_000,
           retry_max_ms: 60_000,
@@ -1416,12 +1416,12 @@ defmodule Alternera.Pipelines.TriggersConsumeTest do
              } = doc
 
       other = create_tenant()
-      create_proxy_user(other, %{display_name: "queue-runner", pipelines_may_act_as: true})
+      create_client(other, %{display_name: "queue-runner", pipelines_may_act_as: true})
       admin = create_user(%{current_tenant_id: other.id})
       target = pipeline(%{tenant: other})
 
       assert [{:created, _name}] =
-               Transfer.write(target.id, [Map.delete(doc, "proxy_user_id")], other.id, admin)
+               Transfer.write(target.id, [Map.delete(doc, "as_client_id")], other.id, admin)
 
       [copy] = Trigger.list_for_tenant!(other.id, authorize?: false, tenant: other.id)
       assert copy.mode == :source

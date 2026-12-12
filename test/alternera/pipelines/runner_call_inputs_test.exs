@@ -351,7 +351,7 @@ defmodule Alternera.Pipelines.RunnerCallInputsTest do
         "settings" => %{
           "method" => "GET",
           "url" => "https://backend.example/parts/AB-12",
-          "proxy_user_id" => @user,
+          "as_client_id" => @user,
           "targets" => []
         }
       }
@@ -623,7 +623,7 @@ defmodule Alternera.Pipelines.RunnerCallInputsTest do
               "settings" => %{
                 "method" => "GET",
                 "url" => "https://backend.example/x",
-                "proxy_user_id" => @user,
+                "as_client_id" => @user,
                 "targets" => []
               }
             }

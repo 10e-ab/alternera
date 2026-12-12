@@ -1,6 +1,6 @@
 defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
   @moduledoc """
-  The pipeline editor as a client of the pipeline's editing session
+  The pipeline editor as a participant of the pipeline's editing session
   (`PipelinesLive.Editor`, `Alternera.Editing.Session`): it joins the
   session (`join_session/1`), sends the editor's changes as operations
   (`sync_session/1`), follows renames, shows refusals and resyncs, and
@@ -14,16 +14,16 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
 
   ## Editing together
 
-  The editor is a client of the pipeline's editing session
+  The editor is a participant of the pipeline's editing session
   (`Alternera.Editing.Session`). The header (`#editing-presence`,
   `PipelinesLive.EditingPresence`) shows everyone in it. The
-  `EditingFocus` hook on the form reports where this client is
+  `EditingFocus` hook on the form reports where this participant is
   (`editing_focus` with a node and a field or none, `editing_blur`): a
   click or focus anywhere in a node's card puts it in that node, and a
   field marked `data-editing-node` and `data-editing-field` puts it in
   that field. A node card shows the others in it, a solid chip each in
   their colour, with a left border and ring in the first one's colour
-  (`<dom>-editing-clients`); a field shows the others in it and who is
+  (`<dom>-editing-participants`); a field shows the others in it and who is
   typing in it (`editing-in-<node>-<field>`). Nothing is held: every field
   stays enabled for everyone and the last change wins. A step's plugin
   settings are one field, a fieldset around the plugin's editor
@@ -41,19 +41,19 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
 
   A folded section or container card shows on its header who else is
   inside it (`<dom>-editing-inside`, `PipelinesLive.EditingInside`), and
-  a folded section or card another client's operation lands in says so
+  a folded section or card another participant's operation lands in says so
   for a few seconds (`<dom>-editing-note`, cleared by `send_update_after`).
   A branch or catch does the same on its header line, its chips open or
   folded. A card's subsections show who is in one of their fields on
   their heading line, open or closed (`<disclosure id>-editing`): Id &
   description (`step_id`, `description`), Advanced (`on_error`,
   `timeout_ms`), a plugin's Configuration (`settings`), a branch's Id &
-  description. Header chips are the first client and "+N" for the rest,
+  description. Header chips are the first participant and "+N" for the rest,
   names cut short, and give way to the title when the header is narrow.
 
   Presence never moves the page: field chips are drawn over it, a card's
   accent is a box shadow, header chips sit in one row of a fixed height,
-  the draft note's line is kept from the start, and a step another client
+  the draft note's line is kept from the start, and a step another participant
   renames keeps its key (and so its card, step editor and folding).
 
   The same hook draws the others' mouse pointers and text carets
@@ -63,7 +63,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
   the mouse; `"caret"` with `node`, `field`, `offset` and `input`, the
   index of the text input among the field's; nil for none), which goes
   to the session as it is (`Session.cursor/4`), and gets the others' as
-  the push event `"editing:cursor"`, with `"editing:clients"` (the ids
+  the push event `"editing:cursor"`, with `"editing:participants"` (the ids
   still in the session) on every presence change. Nothing of it is kept
   in the assigns.
 
@@ -104,7 +104,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
   @activity_kept 50
 
   # How long a folded section's or card's header shows what another
-  # client just did inside it.
+  # participant just did inside it.
   @note_ms 5_000
 
   @doc """
@@ -149,13 +149,13 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
     open_opts = open_opts(given, socket.assigns.tenant_id)
 
     case Sessions.with_session(key, open_opts, &join_as(&1, user, mode)) do
-      {:ok, pid, client_id, snapshot, watching} ->
+      {:ok, pid, participant_id, snapshot, watching} ->
         SessionWatch.watch(pid, {:editing, key})
 
         socket
         |> assign(:editing, %{
           pid: pid,
-          client_id: client_id,
+          participant_id: participant_id,
           key: key,
           doc: snapshot.document,
           rev: snapshot.rev
@@ -211,8 +211,8 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
   # who edits (`watching`, nil when editing).
   defp join_as(pid, user, mode) do
     case Session.join(pid, user, mode: mode) do
-      {:ok, client_id, snapshot} ->
-        {:ok, pid, client_id, snapshot, nil}
+      {:ok, participant_id, snapshot} ->
+        {:ok, pid, participant_id, snapshot, nil}
 
       {:error, {:editor_cap, names}} ->
         Editor.log(
@@ -221,7 +221,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
         )
 
         case Session.join(pid, user, mode: :watch) do
-          {:ok, client_id, snapshot} -> {:ok, pid, client_id, snapshot, names}
+          {:ok, participant_id, snapshot} -> {:ok, pid, participant_id, snapshot, names}
           other -> other
         end
 
@@ -261,8 +261,8 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
   unmount, so the page leaves it once it shows another editor or none
   (`Live.Shared.ModalEditorNav.release_session/2`).
   """
-  def tell_session(%{assigns: %{editing: %{pid: pid, client_id: client_id}}} = socket) do
-    Editor.notify_host(socket, {:pipeline_editor_session, socket.assigns.id, pid, client_id})
+  def tell_session(%{assigns: %{editing: %{pid: pid, participant_id: participant_id}}} = socket) do
+    Editor.notify_host(socket, {:pipeline_editor_session, socket.assigns.id, pid, participant_id})
     socket
   end
 
@@ -376,14 +376,14 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
     |> Map.reject(fn {_field, value} -> is_nil(value) end)
   end
 
-  @doc "An editing session's snapshot on the socket: whether the draft diverged, whether it is dirty, its clients and activity, any open confirmation cleared."
+  @doc "An editing session's snapshot on the socket: whether the draft diverged, whether it is dirty, its participants and activity, any open confirmation cleared."
   def assign_snapshot_state(socket, snapshot) do
     socket
     |> assign(:editing_diverged, snapshot.diverged)
     |> assign(:editing_confirm, nil)
     |> assign(:editing_discard_confirm, false)
     |> put_dirty(unsaved?(snapshot))
-    |> assign(:editing_clients, snapshot.clients)
+    |> assign(:editing_participants, snapshot.participants)
     |> assign(:editing_activity, Map.get(snapshot, :activity, []))
     |> assign_changes(Map.get(snapshot, :changes, []))
     |> assign_can_start()
@@ -392,43 +392,43 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
 
   @doc """
   Tells the Workbench tab the editor is drawn in (`host_tag`) who is in
-  the draft, `{:pipeline_editor_presence, clients, me}`, for its title row
+  the draft, `{:pipeline_editor_presence, participants, me}`, for its title row
   (`FlowComponents.frame_presence/1`); only when what the row draws
-  changed, so a client's typing or focus moving tells nothing. The flow
+  changed, so a participant's typing or focus moving tells nothing. The flow
   page draws them in the editor's heading and hears none.
   """
   def tell_presence(%{assigns: %{host_tag: tag}} = socket) when not is_nil(tag) do
-    clients = Enum.map(socket.assigns[:editing_clients] || [], &presence_fields/1)
-    told = {clients, editing_me(socket)}
+    participants = Enum.map(socket.assigns[:editing_participants] || [], &presence_fields/1)
+    told = {participants, editing_me(socket)}
 
     case socket.assigns do
       %{presence_told: ^told} ->
         socket
 
       _changed ->
-        Editor.notify_host(socket, {:pipeline_editor_presence, clients, elem(told, 1)})
+        Editor.notify_host(socket, {:pipeline_editor_presence, participants, elem(told, 1)})
         assign(socket, :presence_told, told)
     end
   end
 
   def tell_presence(socket), do: socket
 
-  # What `EditingPresence.header/1` reads of a client.
-  defp presence_fields(client),
-    do: Map.take(client, [:id, :name, :client_kind, :mode, :remote])
+  # What `EditingPresence.header/1` reads of a participant.
+  defp presence_fields(participant),
+    do: Map.take(participant, [:id, :name, :participant_kind, :mode, :remote])
 
-  defp editing_me(%{assigns: %{editing: %{client_id: id}}}), do: id
+  defp editing_me(%{assigns: %{editing: %{participant_id: id}}}), do: id
   defp editing_me(_socket), do: nil
 
   # A watcher may start editing once nobody else edits, here or on another
   # instance, unless it may not write pipelines at all.
   defp assign_can_start(socket) do
-    me = socket.assigns.editing && socket.assigns.editing.client_id
+    me = socket.assigns.editing && socket.assigns.editing.participant_id
 
     can? =
       not is_nil(socket.assigns.editing_watching) and not socket.assigns.read_only_access and
-        not Enum.any?(socket.assigns.editing_clients, fn client ->
-          client.id != me and to_string(client.mode) == "edit"
+        not Enum.any?(socket.assigns.editing_participants, fn participant ->
+          participant.id != me and to_string(participant.mode) == "edit"
         end)
 
     assign(socket, :editing_can_start, can?)
@@ -578,7 +578,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
   defp send_ops(editing, ops) do
     ops
     |> Enum.reduce_while({:ok, editing.rev, []}, fn op, {:ok, last, refused} ->
-      case Session.apply(editing.pid, editing.client_id, op) do
+      case Session.apply(editing.pid, editing.participant_id, op) do
         {:ok, rev} ->
           {:cont, {:ok, rev, refused}}
 
@@ -677,7 +677,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
     end
   end
 
-  # Where this client is goes by the node's id: typing in its Id field
+  # Where this participant is goes by the node's id: typing in its Id field
   # renames it, so the editor tells the session it is in the new id.
   defp follow_rename(%{assigns: %{editing_focus: {old, field}}} = socket, renames)
        when is_map_key(renames, old) do
@@ -751,7 +751,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
       else: socket
   end
 
-  # The pipeline fields another client set: a Save does not take them from
+  # The pipeline fields another participant set: a Save does not take them from
   # the submitted form until this page changes them again
   # (`EditingPostedFields`).
   defp mark_stale(socket, ops) do
@@ -774,7 +774,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
     )
   end
 
-  # Another client's values into the fields this page shows: LiveView leaves
+  # Another participant's values into the fields this page shows: LiveView leaves
   # a focused input's value alone, so `EditingFocus` sets it while the user
   # has not typed there (`EditorSync.field_values/3`).
   # A condition's inputs by their DOM ids (`pipeline-condition-<key>-<field>`,
@@ -823,7 +823,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
               {:error, reason} ->
                 Editor.log(
                   :warning,
-                  "PipelinesLive.Editor: another client's #{inspect(op["type"])} does not apply to the copy: #{inspect(reason)}"
+                  "PipelinesLive.Editor: another participant's #{inspect(op["type"])} does not apply to the copy: #{inspect(reason)}"
                 )
 
                 doc
@@ -837,7 +837,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
         |> assign(:editing, %{editing | doc: doc, rev: rev})
         |> mark_stale(ops)
         |> put_dirty(true)
-        # A step another client renamed keeps its key (its card, its step
+        # A step another participant renamed keeps its key (its card, its step
         # editor and its folding) under the new id: without this the tree
         # took it for a new node and remounted its card on every keystroke
         # in the other's Id field.
@@ -859,7 +859,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
   def on_session_message(socket, {:resync, snapshot}) do
     before = socket.assigns.editing.doc
     # What changed against this copy, as the operations that would have
-    # done it: the same marks and pushes as another client's operations.
+    # done it: the same marks and pushes as another participant's operations.
     %{ops: changed} = Diff.diff(before, snapshot.document)
 
     socket
@@ -877,27 +877,27 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
   def on_session_message(socket, {:diverged, info}),
     do: socket |> assign(:editing_diverged, info) |> assign(:editing_confirm, nil)
 
-  def on_session_message(socket, {:presence, clients}) do
+  def on_session_message(socket, {:presence, participants}) do
     socket
-    |> assign(:editing_clients, clients)
+    |> assign(:editing_participants, participants)
     |> assign_can_start()
     |> tell_presence()
-    |> EditingFeedback.push("editing:clients", %{
-      ids: Enum.map(clients, & &1.id),
-      typing: for(client <- clients, client[:typing], do: client.id)
+    |> EditingFeedback.push("editing:participants", %{
+      ids: Enum.map(participants, & &1.id),
+      typing: for(participant <- participants, participant[:typing], do: participant.id)
     })
-    |> EditingFeedback.after_presence(clients, socket.assigns.editing.doc)
+    |> EditingFeedback.after_presence(participants, socket.assigns.editing.doc)
   end
 
-  # Another client's pointer or caret: straight on to the EditingFocus
+  # Another participant's pointer or caret: straight on to the EditingFocus
   # hook, which draws it. No assign, no render.
   def on_session_message(socket, {:cursor, info}) do
     EditingFeedback.push(socket, "editing:cursor", %{
-      client_id: info.client_id,
+      participant_id: info.participant_id,
       name: info.name,
       kind: info.kind,
       position: info.position,
-      color: EditingPresence.solid_color(info.client_id)
+      color: EditingPresence.solid_color(info.participant_id)
     })
   end
 
@@ -998,8 +998,8 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
     |> update(:editing_change_open, &MapSet.intersection(&1, keys))
   end
 
-  # Another client's operations that land inside a folded section or card:
-  # its header says so, in that client's colour, for `@note_ms`. An
+  # Another participant's operations that land inside a folded section or card:
+  # its header says so, in that participant's colour, for `@note_ms`. An
   # unfolded part shows the change itself.
   defp note_inside(socket, entries, before) do
     now = EditingInside.places(socket.assigns.sections)
@@ -1020,7 +1020,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
         id: id,
         text: text,
         code: code,
-        color: EditingPresence.name_solid_color(entry[:by], socket.assigns.editing_clients)
+        color: EditingPresence.name_solid_color(entry[:by], socket.assigns.editing_participants)
       }
 
       Phoenix.LiveView.send_update_after(
@@ -1059,9 +1059,9 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
   defp node_parts(_step), do: []
 
   @doc """
-  ── where this client is ────────────────────────────────────────────────
+  ── where this participant is ────────────────────────────────────────────────
 
-  The `EditingFocus` hook reports the node this client is in, and the
+  The `EditingFocus` hook reports the node this participant is in, and the
   field in it (or none); the session shows it to the others. Nothing is
   held: the others' fields stay enabled and the last change wins.
   """
@@ -1075,7 +1075,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
     if new == old do
       socket
     else
-      Session.focus(editing.pid, editing.client_id, node, field)
+      Session.focus(editing.pid, editing.participant_id, node, field)
       assign(socket, :editing_focus, new)
     end
   end

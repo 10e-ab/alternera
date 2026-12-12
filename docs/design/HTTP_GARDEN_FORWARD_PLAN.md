@@ -19,7 +19,7 @@ baseline". Two of the handoff's assumptions did not survive verification
 
 | # | Question | Decision |
 |---|---|---|
-| 1 | Identity on `:8888` | **A source-bound loopback relay inside the runner's BEAM.** The driver container keeps talking to `host.docker.internal:<relay port>`; the relay dials `127.0.0.1:8888` **from `127.0.0.3`**, which `system_test/setup_tenants.exs` already binds to the System Test tenant's IP-authed proxy user **(verified)**. No new auth resource, no JSON:API on `ProxyUser`, no Python on the host, no compose port publishing. §2 |
+| 1 | Identity on `:8888` | **A source-bound loopback relay inside the runner's BEAM.** The driver container keeps talking to `host.docker.internal:<relay port>`; the relay dials `127.0.0.1:8888` **from `127.0.0.3`**, which `system_test/setup_tenants.exs` already binds to the System Test tenant's IP-authed client **(verified)**. No new auth resource, no JSON:API on `Client`, no Python on the host, no compose port publishing. §2 |
 | 2 | Which tenant | **System Test** (`TEST_TENANT_ID`, exactly as the reverse suite). Attribution is proven by a real request in preflight, not assumed from config. §2.3 |
 | 3 | Reaching the echo | **Not a pipeline.** A transforming pipeline makes the forwarder **rebuild the header block from its parsed view** **(verified)**, which erases the five findings the suite exists to measure. Instead `a` resolves to loopback on the proxy host (`/etc/hosts`), the echo is published on **`127.0.0.1:80`**, and `a` is on the SSRF allowlist. Corpus bytes stay identical to the reverse suite. §3 |
 | 4 | Why not a parameterised `Host` | The garden's own quirk probes hard-code `Host: a` **(verified)**; on the forward path they would all 502 and quirk normalisation would degrade to defaults. §3.2 |
@@ -60,7 +60,7 @@ driver (container) ──► host.docker.internal:18888   LoopbackRelay (runner 
 | option | cost | why not |
 |---|---|---|
 | host-side driver (handoff #1) | `docker` SDK + `pyyaml` on the host (`targets.py` enumerates containers at import time, even for external services **(verified)**), compose port publishing, a `source_address` wrapper | three new host dependencies for one socket option |
-| JSON:API on `ProxyUser` (#2) | product auth surface for a test | policies to think through; wrong reason |
+| JSON:API on `Client` (#2) | product auth surface for a test | policies to think through; wrong reason |
 | manual prerequisite (#3) | operator binds an alias | **this is what the relay reduces to** — and the alias is already a system-test prerequisite |
 | customer-tenant attribution (#4) | none | that tenant has 33 enabled pipelines **(verified via MCP)** — a naive run would measure *those* |
 
@@ -98,7 +98,7 @@ the relay, and the answer decides:
 | answer | meaning | message |
 |---|---|---|
 | `200` whose body echoes the request | identity, DNS, SSRF, self-loop all good | proceed |
-| `407` | `127.0.0.3` is not bound to a proxy user | "run `mix run system_test/setup_tenants.exs` and `sudo ifconfig lo0 alias 127.0.0.3 up`" |
+| `407` | `127.0.0.3` is not bound to a client | "run `mix run system_test/setup_tenants.exs` and `sudo ifconfig lo0 alias 127.0.0.3 up`" |
 | `429` | rate-limited from an earlier failure | "wait 60 s" |
 | `502`/`403` | SSRF block or `a` unresolved | "add `a` to the SSRF allowlist / `/etc/hosts`" (§9) |
 | `200` from something other than the echo | a mock in the tenant answered | "tests/mocks in the System Test tenant intercept `a`" |
@@ -171,7 +171,7 @@ includes the tenant, so nothing is shared with the customer tenant's pooled conn
 ## 4. Tenant fixtures — almost none
 
 `Fixtures.with_protocols(api, log, [:http1], [:http1], …)` only. No reverse
-site, no `reverse_proxy_enabled` flip, no pipeline, no proxy user. The identity
+site, no `reverse_proxy_enabled` flip, no pipeline, no client. The identity
 and the echo route are **prerequisites verified by preflight** (§2.3),
 which is the handoff's option 3 — chosen deliberately because the
 prerequisite already exists for the system tests, and a suite that creates

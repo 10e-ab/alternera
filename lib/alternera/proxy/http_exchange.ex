@@ -114,7 +114,7 @@ defmodule Alternera.Proxy.HttpExchange do
     defaults [:read, :destroy]
 
     read :api_get do
-      description "One HTTP exchange, masked for a caller who may not see recorded values unmasked."
+      description "One HTTP exchange, masked for a client who may not see recorded values unmasked."
 
       # The real JSON:API get route always filters on `id` before this
       # preparation runs (AshJsonApi builds that filter from the path param),
@@ -149,8 +149,8 @@ defmodule Alternera.Proxy.HttpExchange do
         :requested_at,
         :auth_method,
         :auth_ip,
-        :caller_key,
-        :caller_name,
+        :client_ref,
+        :client_name,
         :usage_plan_id,
         # Response fields
         :status_code,
@@ -194,7 +194,7 @@ defmodule Alternera.Proxy.HttpExchange do
         :test_assertion_failed,
         # Multitenancy fields
         :tenant_id,
-        :proxy_user_id,
+        :client_id,
         # Protocol fields
         :client_protocol,
         :upstream_protocol,
@@ -975,27 +975,27 @@ defmodule Alternera.Proxy.HttpExchange do
       description "IP address used for authentication if IP auth was used"
     end
 
-    # Who the caller was, as the usage plans count it (`Proxy.RecordedCaller`):
-    # kept on the row so per-caller usage needs no join and survives the
-    # proxy user's rename or delete.
-    attribute :caller_key, :string do
+    # Who the client was, as the usage plans count it (`Proxy.RecordedClient`):
+    # kept on the row so per-client usage needs no join and survives the
+    # client's rename or delete.
+    attribute :client_ref, :string do
       allow_nil? true
       public? true
 
-      description "The signed-in caller's key, as usage plans count it: user:<proxy user id>, or subject:<issuer id>:<subject> for a token caller with no proxy user. Null for an anonymous caller"
+      description "The signed-in client's key, as usage plans count it: client:<client id>, or subject:<issuer id>:<subject> for a token subject mapped to no client. Null for an anonymous client"
     end
 
-    attribute :caller_name, :string do
+    attribute :client_name, :string do
       allow_nil? true
       public? true
 
-      description "The caller's name when the request was made: the proxy user's display name, or the token subject of a caller with no proxy user"
+      description "The client's name when the request was made: the client's display name, or the token subject of a request mapped to no client"
     end
 
     attribute :usage_plan_id, :uuid do
       allow_nil? true
       public? true
-      description "The usage plan the caller's rate and quota were counted against, if any"
+      description "The usage plan the client's rate and quota were counted against, if any"
     end
 
     # Client protocol attribute (browser/client to proxy)
@@ -1260,7 +1260,7 @@ defmodule Alternera.Proxy.HttpExchange do
       public? true
 
       description "The Testing.Environment the request ran in " <>
-                    "(`Proxy.RequestEnvironment`: the proxy user's, else the " <>
+                    "(`Proxy.RequestEnvironment`: the client's, else the " <>
                     "reverse site's), nil for none. A soft reference like " <>
                     "reverse_site_id: a deleted environment's id stays on the row."
     end
@@ -1294,9 +1294,9 @@ defmodule Alternera.Proxy.HttpExchange do
       public? true
     end
 
-    belongs_to :proxy_user, Alternera.Accounts.ProxyUser do
+    belongs_to :client, Alternera.Accounts.Client do
       allow_nil? true
-      description "The proxy user who made the request"
+      description "The client who made the request"
     end
 
     belongs_to :test_execution, Alternera.Testing.TestExecution do

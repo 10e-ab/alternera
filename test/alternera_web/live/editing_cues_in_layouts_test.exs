@@ -87,12 +87,12 @@ defmodule AlterneraWeb.EditingCuesInLayoutsTest do
       agent_joins(ctx.key, ctx.ada)
 
       assert eventually(fn ->
-               has_element?(view, "#workbench-modal-title-center [data-editing-client]")
+               has_element?(view, "#workbench-modal-title-center [data-editing-participant]")
              end)
 
       # The tabs stay in the toolbar; fullscreen hides the frame.
       assert has_element?(view, ".alternera-flow-header [id$='-flow-mode-tests']")
-      assert has_element?(view, ".alternera-flow-fullscreen-only [data-editing-client]")
+      assert has_element?(view, ".alternera-flow-fullscreen-only [data-editing-participant]")
     end
 
     test "the user in another window is in the title row too", ctx do
@@ -102,14 +102,14 @@ defmodule AlterneraWeb.EditingCuesInLayoutsTest do
       render_hook(view, "init", %{"url" => "http://localhost/pipelines", "stored" => nil})
 
       # The same user's editor in another window (another process) holds
-      # the draft before the tab opens; the diagram edits as that client
+      # the draft before the tab opens; the diagram edits as that participant
       # but is not it.
       {:ok, session} = Sessions.open(ctx.key, idle_ms: 60_000)
       {:ok, _id, _snapshot} = Session.join(session, ctx.ada)
       render_hook(view, "open", %{"item" => "pipeline-flow:#{ctx.pipeline.id}"})
 
       assert eventually(fn ->
-               has_element?(view, "#workbench-modal-title-center [data-editing-client]")
+               has_element?(view, "#workbench-modal-title-center [data-editing-participant]")
              end)
     end
 
@@ -120,7 +120,7 @@ defmodule AlterneraWeb.EditingCuesInLayoutsTest do
       {session, agent} = agent_joins(ctx.key, ctx.ada)
 
       assert eventually(fn ->
-               has_element?(view, "#pipeline-flow-editing-presence [data-editing-client]")
+               has_element?(view, "#pipeline-flow-editing-presence [data-editing-participant]")
              end)
 
       :ok = Session.working_on(session, agent, "tag", "settings", "adding a header")
@@ -162,13 +162,13 @@ defmodule AlterneraWeb.EditingCuesInLayoutsTest do
         me: "me",
         target: nil,
         open: nil,
-        clients: [
+        participants: [
           %{
             id: "a",
             name: "agent",
             focus: "meta",
             field: "host_pattern",
-            client_kind: :agent,
+            participant_kind: :agent,
             mode: :edit
           }
         ],
@@ -221,7 +221,7 @@ defmodule AlterneraWeb.EditingCuesInLayoutsTest do
       agent_joins(ctx.key, ctx.ada)
 
       assert eventually(fn ->
-               has_element?(view, "#workbench-modal-title-center [data-editing-client]")
+               has_element?(view, "#workbench-modal-title-center [data-editing-participant]")
              end)
 
       # The editor's heading keeps its own row for fullscreen only.
@@ -283,10 +283,10 @@ defmodule AlterneraWeb.EditingCuesInLayoutsTest do
   end
 
   describe "marks/3" do
-    test "leave this client out, and a place the text does not show" do
+    test "leave this participant out, and a place the text does not show" do
       collab = %{
         me: "me",
-        clients: [
+        participants: [
           %{id: "me", name: "Ada", focus: "tag"},
           %{id: "a", name: "agent", focus: "tag", field: nil},
           %{id: "b", name: "Bob", focus: "gone", field: nil}
@@ -301,7 +301,7 @@ defmodule AlterneraWeb.EditingCuesInLayoutsTest do
     end
 
     test "do not read the text when nobody is there" do
-      collab = %{me: "me", clients: [%{id: "me", focus: "tag"}], marks: []}
+      collab = %{me: "me", participants: [%{id: "me", focus: "tag"}], marks: []}
       assert EditingTextMarks.marks(collab, fn -> flunk("read") end, fn _, _ -> 1 end) == []
     end
   end

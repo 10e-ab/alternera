@@ -251,17 +251,17 @@ defmodule Alternera.SecureIngressTestHelpers do
 
   @doc """
   Register a client certificate (the shared mTLS fixture leaf by default,
-  override with `cert_pem:`) for `proxy_user`. Callers refresh the store
+  override with `cert_pem:`) for `client`. Callers refresh the store
   themselves when they need the accept path to see it (`refresh_cert_store!/0`).
   """
-  def register_cert!(tenant, proxy_user, opts \\ []) do
+  def register_cert!(tenant, client, opts \\ []) do
     cert_pem = Keyword.get(opts, :cert_pem, MtlsFixtures.fixtures().client.cert_pem)
 
     ProxyClientCertificate
     |> Ash.Changeset.for_create(:create, %{
       name: "access cert #{System.unique_integer([:positive])}",
       cert_pem: cert_pem,
-      proxy_user_id: proxy_user.id
+      client_id: client.id
     })
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end

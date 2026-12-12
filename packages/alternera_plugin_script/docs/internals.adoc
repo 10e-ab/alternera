@@ -1050,7 +1050,7 @@ names either as a bare name (a regular expression, not a parse) and
 does not already start with it gets the first line
 `local body, content_type = req.body, req.content_type` (`res.` on a
 response step); compiled versions are deleted with their status rows and
-proxy-user pins to one cleared. An export of format 1 gets the same line
+client pins to one cleared. An export of format 1 gets the same line
 on import (`ExportImport.Format.migrate/2`, which the importer runs on a
 document older than the current format).
 

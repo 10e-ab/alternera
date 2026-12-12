@@ -109,10 +109,10 @@ The full list, with every argument, is generated from the code on
 | Schemas                   | `list_schemas`, `get_schema`, `format_yaml`, `save_schema`, `delete_schema`      | Reads and `format_yaml` any role; writes `tenant_admin` |
 | Pipeline triggers         | `list_pipeline_triggers`, `get_pipeline_trigger`, `save_pipeline_trigger`, `delete_pipeline_trigger`, `run_pipeline_trigger_now` | Reads any role; writes and `run_pipeline_trigger_now` `tenant_admin` |
 | Systems                   | `list_systems`, `get_system`, `get_system_traffic`, `list_unassigned_hosts`, `create_system`, `update_system`, `delete_system`, `add_system_endpoint`, `update_system_endpoint`, `delete_system_endpoint`, `dismiss_hosts`, `restore_hosts` | Reads any role; writes `tenant_admin` |
-| Usage plans and caller usage | `list_usage_plans`, `get_caller_usage`, `create_usage_plan`, `update_usage_plan`, `delete_usage_plan`, `reset_caller_usage` | Reads any role; writes and `reset_caller_usage` `tenant_admin` |
-| Trusted issuers and caller sign-in | `list_trusted_issuers`, `create_trusted_issuer`, `update_trusted_issuer`, `delete_trusted_issuer`, `list_proxy_user_jwt_subjects`, `create_proxy_user_jwt_subject`, `delete_proxy_user_jwt_subject`, `get_caller_assertion_keys`, `rotate_caller_signing_key` | `tenant_admin`, the reads too |
-| Proxy users' API keys     | `list_proxy_user_api_keys`, `create_proxy_user_api_key`, `update_proxy_user_api_key`, `delete_proxy_user_api_key` | `test_admin` or above, the list too |
-| Members, proxy users, auth profiles | `add_tenant_member`, `create_proxy_user`, `create_auth_profile`                   | Reads any role; writes `tenant_admin`        |
+| Usage plans and client usage | `list_usage_plans`, `get_client_usage`, `create_usage_plan`, `update_usage_plan`, `delete_usage_plan`, `reset_client_usage` | Reads any role; writes and `reset_client_usage` `tenant_admin` |
+| Trusted issuers and client sign-in | `list_trusted_issuers`, `create_trusted_issuer`, `update_trusted_issuer`, `delete_trusted_issuer`, `list_client_jwt_subjects`, `create_client_jwt_subject`, `delete_client_jwt_subject`, `get_token_signing_keys`, `rotate_token_signing_key` | `tenant_admin`, the reads too |
+| Clients' API keys     | `list_client_api_keys`, `create_client_api_key`, `update_client_api_key`, `delete_client_api_key` | `test_admin` or above, the list too |
+| Members, clients, auth profiles | `add_tenant_member`, `create_client`, `create_auth_profile`                   | Reads any role; writes `tenant_admin`        |
 | Variables                 | `list_variables`, `create_variable`, `update_variable`, `delete_variable`        | Reads any role; writes `test_admin` or above |
 | Reverse proxy             | `list_reverse_sites`, `create_reverse_site`, `upload_server_certificate`         | Reads any role; writes `tenant_admin`        |
 | Version history, export and import | `list_test_versions`, `compare_versions`, `export_all`, `import_apply`  | Any tenant role; `import_apply` `tenant_admin` |
@@ -129,11 +129,11 @@ passes every check. Tools run as the key's user with the key's role, through
 the same authorization policies the UI and the JSON:API enforce, and a
 key acts with the lower of its own role and the role its owner holds in
 the tenant now
-([which role is asked](members-and-proxy-users.md#which-role-is-asked));
+([which role is asked](members-and-clients.md#which-role-is-asked));
 a key whose owner has no enabled membership in the key's tenant gets no
 tenant, so its tools fail with their missing-tenant error. The same
 capabilities on the other surfaces are compared under
-[what each role may do](members-and-proxy-users.md#what-each-role-may-do).
+[what each role may do](members-and-clients.md#what-each-role-may-do).
 
 A tool the role may not call returns an error naming the missing
 permission rather than silently doing less. A refused or failed call
@@ -159,8 +159,8 @@ version (`compiled_pipelines`), `add_tenant_member` and
 they set `view_unmasked`), the `list_*_versions` tools and
 `compare_versions` (`version_history`), `create_user` (`multi_user`),
 `update_store_config` making a store synchronized or persistent
-(`synchronized_store`, `persistent_store`), `update_proxy_user` with
-a `mock_version` or `spy_version` (`compiled_proxy_users`), and
+(`synchronized_store`, `persistent_store`), `update_client` with
+a `mock_version` or `spy_version` (`compiled_clients`), and
 `activate_pipeline_release` and `roll_back_pipeline_release` with an
 `environment_id` (`environments`). `promote_pipeline_release` is not
 refused: without `environments` the order holds no named environment,
@@ -168,7 +168,7 @@ so it goes to the default one, which needs release control. What undoes
 a gated feature stays open:
 `deactivate_compiled_pipelines` and `activate_compiled_pipelines` with a
 null version, so a tenant can always return to interpreted matching;
-`update_proxy_user` with `clear_version_pins`, which unpins the named
+`update_client` with `clear_version_pins`, which unpins the named
 kinds (`mock`, `spy`).
 
 The settings tools are the one exception: without `rate_limiting`,

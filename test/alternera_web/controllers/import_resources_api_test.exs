@@ -4,7 +4,7 @@ defmodule AlterneraWeb.ImportResourcesApiTest do
   MCP: `include_resources` leaves them out of an apply, and MCP's
   `export_all` writes them as the Export All download does, with the
   tenant's variables and other tenant resources; neither export gives a
-  member below test admin the proxy users.
+  member below test admin the clients.
   """
   # async: false — the lookup cache an import clears is the node's.
   use AlterneraWeb.ConnCase, async: false
@@ -116,19 +116,19 @@ defmodule AlterneraWeb.ImportResourcesApiTest do
     assert Enum.any?(names, &String.starts_with?(&1, "variables/"))
   end
 
-  # Proxy users are readable by a tenant or test admin only
-  # (`Accounts.ProxyUser`), so neither export hands them to a log viewer.
-  test "both exports leave the proxy users out for a log viewer", ctx do
-    create_proxy_user(ctx.source, %{display_name: "billing"})
+  # Clients are readable by a tenant or test admin only
+  # (`Accounts.Client`), so neither export hands them to a log viewer.
+  test "both exports leave the clients out for a log viewer", ctx do
+    create_client(ctx.source, %{display_name: "billing"})
 
     for {role, expected} <- [tenant_admin: 1, test_admin: 1, log_viewer: 0] do
       actor = member_with_key(ctx.source, role)
 
-      assert {:ok, %{data: data, tenant_resources: %{proxy_users: ^expected}}} =
+      assert {:ok, %{data: data, tenant_resources: %{clients: ^expected}}} =
                mcp(:export_all, %{}, ctx.source, actor),
              "MCP export_all as #{role}"
 
-      assert proxy_user_entries(Base.decode64!(data)) == expected
+      assert client_entries(Base.decode64!(data)) == expected
 
       user = create_user(%{})
       create_membership(user, ctx.source, to_string(role))
@@ -139,12 +139,12 @@ defmodule AlterneraWeb.ImportResourcesApiTest do
         |> put_req_header("authorization", "Bearer #{key.__metadata__[:plaintext_api_key]}")
         |> get("/api/tenants/#{ctx.source.id}/export")
 
-      assert proxy_user_entries(response(conn, 200)) == expected, "HTTP export as #{role}"
+      assert client_entries(response(conn, 200)) == expected, "HTTP export as #{role}"
     end
   end
 
-  defp proxy_user_entries(zip) do
+  defp client_entries(zip) do
     {:ok, files} = :zip.unzip(zip, [:memory])
-    Enum.count(files, fn {name, _} -> String.starts_with?(to_string(name), "proxy_users/") end)
+    Enum.count(files, fn {name, _} -> String.starts_with?(to_string(name), "clients/") end)
   end
 end

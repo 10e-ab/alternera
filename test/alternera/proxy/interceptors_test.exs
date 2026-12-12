@@ -9,8 +9,8 @@ defmodule Alternera.Proxy.InterceptorsTest do
   @proxy ~r/^Elixir\.Alternera\.(Proxy|ReverseProxy)(\.|$)/
   @interceptors ~r/^Elixir\.Alternera\.(Pipelines|Plugins?|Testing|Review)(\.|$)/
   # The SDK modules the proxy calls: the body handle it spools and streams;
-  # `Plugin.Variables.caller_key/2`, the caller key a usage plan counts
-  # under and a template reads as `${caller.key}`; and
+  # `Plugin.Variables.client_ref/2`, the client key a usage plan counts
+  # under and a template reads as `${client.ref}`; and
   # `Plugin.Provisional.Source.empty_receive?/3`, which tells the recording a
   # source trigger's empty receive. The SDK depends on nothing of the
   # proxy, so they call none of the above.

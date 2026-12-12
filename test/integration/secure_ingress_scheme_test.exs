@@ -45,12 +45,12 @@ defmodule Alternera.Integration.SecureIngressSchemeTest do
     tenant = create_tenant()
     # :client_cert among the methods or the store excludes the registration
     # from handshake matching (unified auth model, Phase 3.5b amendment).
-    proxy_user =
-      create_proxy_user(tenant, %{auth_methods: [:password, :client_cert], auth_match: :any})
+    client =
+      create_client(tenant, %{auth_methods: [:password, :client_cert], auth_match: :any})
 
-    password = proxy_user.__metadata__[:plaintext_password]
+    password = client.__metadata__[:plaintext_password]
 
-    registration = register_cert!(tenant, proxy_user)
+    registration = register_cert!(tenant, client)
     refresh_cert_store!()
 
     %{port: port} = start_forward_proxy!()
@@ -59,7 +59,7 @@ defmodule Alternera.Integration.SecureIngressSchemeTest do
       port: port,
       upstream: upstream,
       tenant: tenant,
-      proxy_user: proxy_user,
+      client: client,
       password: password,
       registration: registration
     }
@@ -219,7 +219,7 @@ defmodule Alternera.Integration.SecureIngressSchemeTest do
           rows =
             traffic_query(
               "SELECT tls_to_proxy, client_cert_fingerprint, auth_method, alpn_protocol, " <>
-                "tls_version, handshake_duration_us, proxy_user_id " <>
+                "tls_version, handshake_duration_us, client_id " <>
                 "FROM inbound_connections WHERE id = $1",
               [inbound_id]
             )
@@ -239,7 +239,7 @@ defmodule Alternera.Integration.SecureIngressSchemeTest do
           assert alpn == "http/1.1"
           assert tls_version != nil, "tls_version must be recorded"
           assert is_integer(hs_us) and hs_us > 0, "handshake_duration_us must be recorded"
-          assert Ecto.UUID.load!(pu_id) == ctx.proxy_user.id
+          assert Ecto.UUID.load!(pu_id) == ctx.client.id
         end,
         timeout: 10_000
       )
@@ -252,7 +252,7 @@ defmodule Alternera.Integration.SecureIngressSchemeTest do
       # credentials are still owed on the first request head. An audit row
       # must never claim an authentication that never happened, and once it
       # does happen it must record the COMBINATION (contract §5), not "cert".
-      ctx.proxy_user
+      ctx.client
       |> Ash.Changeset.for_update(:update, %{
         auth_methods: [:password, :client_cert],
         auth_match: :all
@@ -278,7 +278,7 @@ defmodule Alternera.Integration.SecureIngressSchemeTest do
           # also matches connections other files opened.
           rows =
             traffic_query(
-              "SELECT auth_method, proxy_user_id FROM inbound_connections " <>
+              "SELECT auth_method, client_id FROM inbound_connections " <>
                 "WHERE client_cert_fingerprint = $1 AND tenant_id = $2",
               [fx.client.fingerprint_sha256, Ecto.UUID.dump!(ctx.tenant.id)]
             )
@@ -290,7 +290,7 @@ defmodule Alternera.Integration.SecureIngressSchemeTest do
                  "a connection that 407'd must not claim it authenticated, got: #{inspect(auth_method)}"
 
           assert pu_id == nil,
-                 "a connection that 407'd must not be attributed to a proxy user"
+                 "a connection that 407'd must not be attributed to a client"
         end,
         timeout: 10_000
       )
@@ -305,7 +305,7 @@ defmodule Alternera.Integration.SecureIngressSchemeTest do
           absolute_get(
             ctx.upstream.port,
             "/all-satisfied",
-            [basic_auth_header(ctx.proxy_user.username, ctx.password)],
+            [basic_auth_header(ctx.client.username, ctx.password)],
             "close"
           )
         )
@@ -317,7 +317,7 @@ defmodule Alternera.Integration.SecureIngressSchemeTest do
         fn ->
           rows =
             traffic_query(
-              "SELECT auth_method, proxy_user_id FROM inbound_connections " <>
+              "SELECT auth_method, client_id FROM inbound_connections " <>
                 "WHERE client_cert_fingerprint = $1 AND tenant_id = $2 " <>
                 "AND auth_method IS NOT NULL",
               [fx.client.fingerprint_sha256, Ecto.UUID.dump!(ctx.tenant.id)]
@@ -329,7 +329,7 @@ defmodule Alternera.Integration.SecureIngressSchemeTest do
           assert auth_method == "cert+basic",
                  "the recorded method must be the passing combination, got: #{inspect(auth_method)}"
 
-          assert Ecto.UUID.load!(pu_id) == ctx.proxy_user.id
+          assert Ecto.UUID.load!(pu_id) == ctx.client.id
         end,
         timeout: 10_000
       )
@@ -350,7 +350,7 @@ defmodule Alternera.Integration.SecureIngressSchemeTest do
           absolute_get(
             ctx.upstream.port,
             "/nocert-recorded",
-            [basic_auth_header(ctx.proxy_user.username, ctx.password)]
+            [basic_auth_header(ctx.client.username, ctx.password)]
           )
         )
 
@@ -374,7 +374,7 @@ defmodule Alternera.Integration.SecureIngressSchemeTest do
           rows =
             traffic_query(
               "SELECT tls_to_proxy, client_cert_fingerprint, auth_method, alpn_protocol, " <>
-                "tls_version, handshake_duration_us, proxy_user_id, tenant_id " <>
+                "tls_version, handshake_duration_us, client_id, tenant_id " <>
                 "FROM inbound_connections WHERE id = $1",
               [inbound_id]
             )
@@ -389,7 +389,7 @@ defmodule Alternera.Integration.SecureIngressSchemeTest do
           assert alpn == "http/1.1", "handshake-time TLS facts must survive the deferral"
           assert tls_version != nil
           assert is_integer(hs_us) and hs_us > 0
-          assert Ecto.UUID.load!(pu_id) == ctx.proxy_user.id
+          assert Ecto.UUID.load!(pu_id) == ctx.client.id
           assert Ecto.UUID.load!(t_id) == ctx.tenant.id
         end,
         timeout: 10_000
@@ -409,7 +409,7 @@ defmodule Alternera.Integration.SecureIngressSchemeTest do
           sock,
           "CONNECT 127.0.0.1:#{echo.port} HTTP/1.1\r\n" <>
             "Host: 127.0.0.1:#{echo.port}\r\n" <>
-            basic_auth_header(ctx.proxy_user.username, ctx.password) <> "\r\n\r\n"
+            basic_auth_header(ctx.client.username, ctx.password) <> "\r\n\r\n"
         )
 
       assert {:ok, resp} = recv_response(sock)
@@ -420,7 +420,7 @@ defmodule Alternera.Integration.SecureIngressSchemeTest do
         fn ->
           rows =
             traffic_query(
-              "SELECT tls_to_proxy, auth_method, proxy_user_id FROM inbound_connections " <>
+              "SELECT tls_to_proxy, auth_method, client_id FROM inbound_connections " <>
                 "WHERE tenant_id = $1 AND tls_to_proxy = true",
               [Ecto.UUID.dump!(ctx.tenant.id)]
             )
@@ -429,7 +429,7 @@ defmodule Alternera.Integration.SecureIngressSchemeTest do
                  "expected exactly the CONNECT connection's row for this tenant"
 
           assert auth_method == "basic"
-          assert Ecto.UUID.load!(pu_id) == ctx.proxy_user.id
+          assert Ecto.UUID.load!(pu_id) == ctx.client.id
         end,
         timeout: 10_000
       )
@@ -442,7 +442,7 @@ defmodule Alternera.Integration.SecureIngressSchemeTest do
           absolute_get(
             ctx.upstream.port,
             "/plain-recorded",
-            [basic_auth_header(ctx.proxy_user.username, ctx.password)]
+            [basic_auth_header(ctx.client.username, ctx.password)]
           )
         )
 

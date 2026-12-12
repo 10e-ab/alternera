@@ -184,7 +184,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorAccessScopesTest do
 
     assert has_element?(
              view,
-             "#pipeline-access-#{pipeline.id}[title*='signed-in callers carrying the scopes orders:read']"
+             "#pipeline-access-#{pipeline.id}[title*='signed-in clients carrying the scopes orders:read']"
            )
   end
 end

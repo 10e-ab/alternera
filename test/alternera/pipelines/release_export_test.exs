@@ -307,16 +307,16 @@ defmodule Alternera.Pipelines.ReleaseExportTest do
              }
     end
 
-    test "a kept proxy user grant stays, though the file names a user of the same name", ctx do
-      dev_svc = create_proxy_user(ctx.dev, %{display_name: "svc"})
-      prod_svc = create_proxy_user(ctx.prod, %{display_name: "svc"})
-      other = create_proxy_user(ctx.prod, %{display_name: "other"})
+    test "a kept client grant stays, though the file names a user of the same name", ctx do
+      dev_svc = create_client(ctx.dev, %{display_name: "svc"})
+      prod_svc = create_client(ctx.prod, %{display_name: "svc"})
+      other = create_client(ctx.prod, %{display_name: "other"})
 
       grant = fn tenant, name, user ->
         Pipeline
         |> Ash.read!(tenant: tenant.id, authorize?: false)
         |> Enum.find(&(&1.name == name))
-        |> Ash.Changeset.for_update(:update, %{access_proxy_users: [to_string(user.id)]},
+        |> Ash.Changeset.for_update(:update, %{access_clients: [to_string(user.id)]},
           tenant: tenant.id,
           authorize?: false
         )
@@ -335,8 +335,8 @@ defmodule Alternera.Pipelines.ReleaseExportTest do
         |> Ash.read!(tenant: ctx.prod.id, authorize?: false)
         |> Enum.find(&(&1.name == "Moved"))
 
-      assert moved.access_proxy_users == [to_string(other.id)]
-      refute to_string(prod_svc.id) in moved.access_proxy_users
+      assert moved.access_clients == [to_string(other.id)]
+      refute to_string(prod_svc.id) in moved.access_clients
     end
 
     test "by default the file's access is written", ctx do
@@ -429,7 +429,7 @@ defmodule Alternera.Pipelines.ReleaseExportTest do
     assert warnings(yaml, ctx.prod, ctx.prod_user) == []
   end
 
-  test "a proxy user the target does not have is named in the preview", ctx do
+  test "a client the target does not have is named in the preview", ctx do
     pipeline =
       Pipeline
       |> Ash.Changeset.for_create(
@@ -457,7 +457,7 @@ defmodule Alternera.Pipelines.ReleaseExportTest do
         "- id: request\n" <>
           "        plugin: request\n" <>
           "        configuration:\n" <>
-          "          proxy_user_id: #{stray}\n" <>
+          "          as_client_id: #{stray}\n" <>
           "          url: http://moved.example.com/\n" <>
           "      - id: upstream\n"
       )

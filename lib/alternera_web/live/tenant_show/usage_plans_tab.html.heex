@@ -1,7 +1,7 @@
 <div id="usage-plans-tab">
   <.alternera_section
     title="Usage plans"
-    description="How much one caller may send: a rate, a quota per day or month, or both. Assign a plan to a proxy user, to a trusted issuer for its unmapped callers, or to a reverse site for its signed-in and anonymous callers."
+    description="How much one client may send: a rate, a quota per day or month, or both. Assign a plan to a client, to a trusted issuer for its unmapped clients, or to a reverse site for its signed-in and anonymous clients."
   >
     <:action>
       <.help_link topic={:usage_plans} />
@@ -26,7 +26,7 @@
       min_width="min-w-[40rem]"
       id="usage-plans-list"
       rows={@plans}
-      empty_message="No usage plans yet. Add one to limit how much a caller may send."
+      empty_message="No usage plans yet. Add one to limit how much a client may send."
       resizable={false}
     >
       <:col :let={plan} label="Name" class="flex-1 min-w-0">
@@ -74,7 +74,7 @@
             phx-click="delete_plan"
             phx-value-id={plan.id}
             phx-target={@myself}
-            data-confirm={"Delete the usage plan \"#{plan.name}\"? A plan still assigned to a proxy user, an issuer or a site cannot be deleted."}
+            data-confirm={"Delete the usage plan \"#{plan.name}\"? A plan still assigned to a client, an issuer or a site cannot be deleted."}
             class="text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300"
             title="Delete"
           >
@@ -124,7 +124,7 @@
           value={@plan_form["description"]}
           placeholder="Who the plan is for"
           maxlength={500}
-          help="A note for this tenant's admins. Never sent to a caller."
+          help="A note for this tenant's admins. Never sent to a client."
         />
 
         <fieldset id="usage-plan-rate" class="space-y-2 border-0 p-0 min-w-0">
@@ -167,7 +167,7 @@
           </div>
           <p class="text-xs text-gray-500 dark:text-gray-300">
             On average Requests per that many seconds, with up to Burst at once after a quiet
-            spell. Empty Requests: the plan has no rate. A caller over it is answered 429.
+            spell. Empty Requests: the plan has no rate. A client over it is answered 429.
           </p>
         </fieldset>
 

@@ -1153,10 +1153,10 @@
     },
     {
       "name": "MCP - Admin",
-      "description": "MCP tools for proxy user, membership, and variable management",
+      "description": "MCP tools for client, membership, and variable management",
       "item": [
         {
-          "name": "List Proxy Users",
+          "name": "List Clients",
           "request": {
             "method": "POST",
             "header": [
@@ -1171,7 +1171,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"list_proxy_users\",\n    \"arguments\": {\n      \"input\": {}\n    }\n  }\n}"
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"list_clients\",\n    \"arguments\": {\n      \"input\": {}\n    }\n  }\n}"
             },
             "url": {
               "raw": "{{base_url}}/mcp",
@@ -1182,12 +1182,12 @@
                 "mcp"
               ]
             },
-            "description": "List proxy users for tenant"
+            "description": "List clients for tenant"
           },
           "response": []
         },
         {
-          "name": "Create Proxy User",
+          "name": "Create Client",
           "request": {
             "method": "POST",
             "header": [
@@ -1202,7 +1202,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"create_proxy_user\",\n    \"arguments\": {\n      \"input\": {\n        \"display_name\": \"New User\",\n        \"auth_mode\": \"basic\"\n      }\n    }\n  }\n}"
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"create_client\",\n    \"arguments\": {\n      \"input\": {\n        \"display_name\": \"New User\",\n        \"auth_mode\": \"basic\"\n      }\n    }\n  }\n}"
             },
             "url": {
               "raw": "{{base_url}}/mcp",
@@ -1213,12 +1213,12 @@
                 "mcp"
               ]
             },
-            "description": "Create proxy user (returns password)"
+            "description": "Create client (returns password)"
           },
           "response": []
         },
         {
-          "name": "Update Proxy User",
+          "name": "Update Client",
           "request": {
             "method": "POST",
             "header": [
@@ -1233,7 +1233,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"update_proxy_user\",\n    \"arguments\": {\n      \"input\": {\n        \"proxy_user_id\": \"uuid-here\",\n        \"display_name\": \"Updated\"\n      }\n    }\n  }\n}"
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"update_client\",\n    \"arguments\": {\n      \"input\": {\n        \"client_id\": \"uuid-here\",\n        \"display_name\": \"Updated\"\n      }\n    }\n  }\n}"
             },
             "url": {
               "raw": "{{base_url}}/mcp",
@@ -1244,12 +1244,12 @@
                 "mcp"
               ]
             },
-            "description": "Update proxy user"
+            "description": "Update client"
           },
           "response": []
         },
         {
-          "name": "Regenerate Proxy User",
+          "name": "Regenerate Client",
           "request": {
             "method": "POST",
             "header": [
@@ -1264,7 +1264,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"regenerate_proxy_user\",\n    \"arguments\": {\n      \"input\": {\n        \"proxy_user_id\": \"uuid-here\"\n      }\n    }\n  }\n}"
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"regenerate_client\",\n    \"arguments\": {\n      \"input\": {\n        \"client_id\": \"uuid-here\"\n      }\n    }\n  }\n}"
             },
             "url": {
               "raw": "{{base_url}}/mcp",
@@ -1280,7 +1280,7 @@
           "response": []
         },
         {
-          "name": "Delete Proxy User",
+          "name": "Delete Client",
           "request": {
             "method": "POST",
             "header": [
@@ -1295,7 +1295,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"delete_proxy_user\",\n    \"arguments\": {\n      \"input\": {\n        \"proxy_user_id\": \"uuid-here\"\n      }\n    }\n  }\n}"
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"delete_client\",\n    \"arguments\": {\n      \"input\": {\n        \"client_id\": \"uuid-here\"\n      }\n    }\n  }\n}"
             },
             "url": {
               "raw": "{{base_url}}/mcp",
@@ -1306,7 +1306,7 @@
                 "mcp"
               ]
             },
-            "description": "Delete proxy user"
+            "description": "Delete client"
           },
           "response": []
         },

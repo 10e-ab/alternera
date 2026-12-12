@@ -297,7 +297,7 @@ defmodule Alternera.Mcp.VersionTools do
     end
 
     action :export_all, :map do
-      description "Export all tests, pipelines, recipes, registry schemas, API definitions, settings, environments, variables (secrets without their values), reverse sites, proxy users (without their credentials; only for a tenant_admin or test_admin key) and resource records as a base64-encoded ZIP archive, as the HTTP API's export does."
+      description "Export all tests, pipelines, recipes, registry schemas, API definitions, settings, environments, variables (secrets without their values), reverse sites, clients (without their credentials; only for a tenant_admin or test_admin key) and resource records as a base64-encoded ZIP archive, as the HTTP API's export does."
 
       run fn _input, context ->
         tenant_id = context.tenant
@@ -316,7 +316,7 @@ defmodule Alternera.Mcp.VersionTools do
                ),
              {:ok, resources} <-
                TenantResources.export(tenant_id,
-                 proxy_users: reads_proxy_users?(Map.get(context, :actor), tenant_id)
+                 clients: reads_clients?(Map.get(context, :actor), tenant_id)
                ),
              {:ok, records} <- ResourceRecords.export(tenant_id) do
           scope = MaskingAccess.scope(Map.get(context, :actor), tenant_id)
@@ -531,13 +531,13 @@ defmodule Alternera.Mcp.VersionTools do
 
   # Helpers
 
-  # Proxy users go into an export only for an actor their own read policy
-  # admits (`Accounts.ProxyUser`: tenant_admin or test_admin), since
+  # Clients go into an export only for an actor their own read policy
+  # admits (`Accounts.Client`: tenant_admin or test_admin), since
   # `TenantResources.export/2` reads without policies. The system actor
   # passes as it does every policy here.
-  defp reads_proxy_users?(%{system: true}, _tenant_id), do: true
+  defp reads_clients?(%{system: true}, _tenant_id), do: true
 
-  defp reads_proxy_users?(actor, tenant_id),
+  defp reads_clients?(actor, tenant_id),
     do: EffectiveRole.one_of?(actor, tenant_id, [:tenant_admin, :test_admin])
 
   defp mask_test(test, :unmasked), do: test

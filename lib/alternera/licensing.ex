@@ -65,7 +65,7 @@ defmodule Alternera.Licensing do
     multi_tenant
     compiled_pipelines
     compiled_tests
-    compiled_proxy_users
+    compiled_clients
     rate_limiting
     advanced_staleness
     test_staleness
@@ -158,8 +158,8 @@ defmodule Alternera.Licensing do
       "Compiles pipelines into native modules so matching runs without interpretation.",
     compiled_tests:
       "Compiles mocks and spies into native modules so matching runs without interpretation.",
-    compiled_proxy_users:
-      "Pins one proxy user to a compiled pipeline, mock or spy version other than the tenant's active one.",
+    compiled_clients:
+      "Pins one client to a compiled pipeline, mock or spy version other than the tenant's active one.",
     rate_limiting:
       "Per-tenant recording rate limits: at a ceiling traffic is still proxied but no longer recorded.",
     advanced_staleness:

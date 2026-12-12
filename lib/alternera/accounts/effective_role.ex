@@ -129,7 +129,7 @@ defmodule Alternera.Accounts.EffectiveRole do
 
   @doc """
   `{:ok, id}` when the actor is a user, `:error` for any other actor (the
-  system actor, a proxy user). `Checks.ActorTenantMembership` judges only
+  system actor, a client). `Checks.ActorTenantMembership` judges only
   users.
   """
   @impl Alternera.Checks.ActorRoles

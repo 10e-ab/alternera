@@ -1,6 +1,6 @@
 defmodule AlterneraWeb.TenantShow.LicensedTabsTest do
   @moduledoc """
-  The reverse proxy entries (Sites, Caller sign-in, Usage plans), Variables
+  The reverse proxy entries (Sites, Client sign-in, Usage plans), Variables
   and Authorization show every control to a tenant admin. Environments
   exists only while its licensed feature is on: unlicensed it is hidden
   whatever rows the tenant still holds, its URL id lands on the default
@@ -111,7 +111,7 @@ defmodule AlterneraWeb.TenantShow.LicensedTabsTest do
       assert has_element?(view, "#new-server-certificate")
       assert has_element?(view, "#generate-server-certificate")
 
-      {:ok, view, _html} = live(conn, tab_path(tenant, "caller_sign_in"))
+      {:ok, view, _html} = live(conn, tab_path(tenant, "tokens"))
       assert has_element?(view, "#trusted-issuers-tab")
       assert has_element?(view, "#token-endpoint-section")
       refute has_element?(view, "#reverse-sites-tab")

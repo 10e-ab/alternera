@@ -5,7 +5,7 @@
 #
 # This script sets up the environment for load testing:
 # 1. Creates loopback alias for 127.0.0.4 (load test client IP)
-# 2. Creates the "Load Test" tenant and proxy user via RPC
+# 2. Creates the "Load Test" tenant and client via RPC
 #
 # Usage:
 #   ./load_test/setup_load_test.sh          # Full setup
@@ -132,7 +132,7 @@ setup_network() {
 # Setup tenant via RPC
 setup_tenant() {
     echo ""
-    echo "Setting up Load Test tenant and proxy user..."
+    echo "Setting up Load Test tenant and client..."
 
     # Check if server is running
     if ! (command -v nc &>/dev/null && nc -z -w 3 127.0.0.1 8888 2>/dev/null) && ! timeout 3 bash -c "echo > /dev/tcp/127.0.0.1/8888" 2>/dev/null; then

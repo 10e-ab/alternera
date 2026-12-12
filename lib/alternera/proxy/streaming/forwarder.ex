@@ -150,7 +150,7 @@ defmodule Alternera.Proxy.Streaming.Forwarder do
           # exchanges to inbound TLS metadata / lifetime.
           inbound_connection_id: Map.get(ctx, :inbound_connection_id),
           # Threaded so the recording path (pipeline_executions etc.) can
-          # attribute exchanges to the authenticated proxy user.
+          # attribute exchanges to the authenticated client.
           auth_info: Map.get(ctx, :auth_info),
           # Reverse-proxy ingress context (feature 026); nil on the
           # forward path. Carries the site's fixed upstream + header

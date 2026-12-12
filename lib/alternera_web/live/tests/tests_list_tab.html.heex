@@ -625,10 +625,10 @@
     stack_patch={ModalEditorNav.live_paths(AlterneraWeb.TestsLive)}
   >
     <:title_extra>
-      <.review_clients
-        id="failure-review-presence-clients"
-        clients={if @failure_queue != [], do: @review_clients, else: []}
-        me={@review_client_id}
+      <.review_participants
+        id="failure-review-presence-participants"
+        participants={if @failure_queue != [], do: @review_participants, else: []}
+        me={@review_participant_id}
         places={review_places(assigns, failure_queue_items(assigns))}
         myself={@myself}
       />
@@ -750,7 +750,7 @@
           <.review_presence
             id="failure-review-presence"
             item={review_item}
-            clients={@review_clients}
+            participants={@review_participants}
             others={review_others_on(assigns, review_item)}
             solo_with={@review_solo_with}
             outside={@review_outside_decision}
@@ -880,10 +880,10 @@
     size="4xl"
   >
     <:title_extra>
-      <.review_clients
-        id="diff-review-presence-clients"
-        clients={@review_clients}
-        me={@review_client_id}
+      <.review_participants
+        id="diff-review-presence-participants"
+        participants={@review_participants}
+        me={@review_participant_id}
         places={review_places(assigns, review_queue_items(assigns))}
         myself={@myself}
       />
@@ -998,7 +998,7 @@
           <.review_presence
             id="diff-review-presence"
             item={review_item}
-            clients={@review_clients}
+            participants={@review_participants}
             others={review_others_on(assigns, review_item)}
             solo_with={@review_solo_with}
             outside={@review_outside_decision}

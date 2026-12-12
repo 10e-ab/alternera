@@ -38,7 +38,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorderEnvironmentTest do
     %{tenant: tenant, env: env, stream: stream}
   end
 
-  defp prepared(tenant_id, proxy_user_id) do
+  defp prepared(tenant_id, client_id) do
     %{
       record_id: Uniq.UUID.uuid7(),
       method: "GET",
@@ -51,7 +51,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorderEnvironmentTest do
       auth_method: :none,
       auth_ip: "127.0.0.1",
       tenant_id: tenant_id,
-      proxy_user_id: proxy_user_id,
+      client_id: client_id,
       client_protocol: "HTTP/1.1",
       inbound_connection_id: nil,
       outbound_connection_id: nil,
@@ -87,8 +87,8 @@ defmodule Alternera.Proxy.HttpExchangeRecorderEnvironmentTest do
 
   defp response, do: %Response{status: 200, headers: %{}, body: "ok", trailers: [], private: %{}}
 
-  test "the proxy user's environment lands on the row and the broadcast", ctx do
-    user = create_proxy_user(ctx.tenant, %{environment_id: ctx.env.id})
+  test "the client's environment lands on the row and the broadcast", ctx do
+    user = create_client(ctx.tenant, %{environment_id: ctx.env.id})
     prepared = prepared(ctx.tenant.id, user.id)
 
     HttpExchangeRecorder.record_exchange_async(prepared, response(), 1_000, 0)

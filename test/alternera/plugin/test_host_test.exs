@@ -224,18 +224,18 @@ defmodule Alternera.Plugin.TestHostTest do
     assert {:ok, %{value: "Bearer t"}} = Host.authorization(%{}, "https://a.test/", nil)
   end
 
-  test "the caller is the one signed in, anonymous without one; a signature names its claims" do
-    assert Host.caller_claims(%{}, "orders", 60) == :anonymous
+  test "the client is the one signed in, anonymous without one; a signature names its claims" do
+    assert Host.client_claims(%{}, "orders", 60) == :anonymous
 
     Plugin.Test.sign_in("user-1")
 
     assert {:ok, %{"sub" => "user-1", "aud" => "orders"} = claims} =
-             Host.caller_claims(%{}, "orders", 60)
+             Host.client_claims(%{}, "orders", 60)
 
-    assert {:ok, "test-assertion." <> text} = Host.sign_caller(%{}, claims)
+    assert {:ok, "test-token." <> text} = Host.sign_client_identity(%{}, claims)
     assert text =~ "sub=user-1"
 
     Plugin.Test.sign_in(nil)
-    assert Host.caller_claims(%{}, "orders", 60) == :anonymous
+    assert Host.client_claims(%{}, "orders", 60) == :anonymous
   end
 end

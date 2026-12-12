@@ -375,7 +375,7 @@ defmodule Alternera.Conformance.HttpGardenRunnerTest do
       assert message =~ "mock"
     end
 
-    test "407 points at the proxy-user binding" do
+    test "407 points at the client binding" do
       assert {:error, message} =
                Runner.classify_preflight(
                  "HTTP/1.1 407 Proxy Authentication Required\r\n\r\n",

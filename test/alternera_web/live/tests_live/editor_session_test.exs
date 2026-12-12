@@ -1,6 +1,6 @@
 defmodule AlterneraWeb.TestsLive.EditorSessionTest do
   @moduledoc """
-  The tests editor as a client of its editing session (feature 055, phase
+  The tests editor as a participant of its editing session (feature 055, phase
   4): the working copy is a draft that survives a reload, Save keeps the
   editor open, a new test opens again at its edit route, a save made
   elsewhere is announced and blocks Save until someone takes it or

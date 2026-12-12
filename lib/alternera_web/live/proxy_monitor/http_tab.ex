@@ -15,14 +15,14 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
   require Logger
   require Ash.Query
 
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
   alias Alternera.DataMasker
   alias Alternera.MaskedSearch
   alias Alternera.Partition.UUIDv7
   alias Alternera.Proxy.ExchangeCalls
   alias Alternera.Proxy.ExchangeTrace
   alias Alternera.Proxy.HttpExchange
-  alias Alternera.Proxy.RecordedCaller
+  alias Alternera.Proxy.RecordedClient
   alias Alternera.Proxy.SiteCache
   alias Alternera.Proxy.Streaming.Termination
   alias Alternera.Proxy.TraceContext
@@ -3459,7 +3459,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
       :response_storage_type,
       :response_is_truncated,
       :response_body_decompressed,
-      :proxy_user_id,
+      :client_id,
       :pipelines_applied,
       :applied_pipeline_ids,
       :applied_pipeline_revisions,
@@ -3568,7 +3568,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     case Ash.read(query, actor: actor, authorize?: current_user != nil, timeout: 5_000) do
       {:ok, exchanges} ->
         # Convert Ash structs to minimal maps immediately to reduce memory usage.
-        # Don't load proxy_user here - it's only needed for expanded rows and
+        # Don't load client here - it's only needed for expanded rows and
         # will be loaded on-demand in maybe_fetch_row_details.
         results =
           Enum.map(exchanges, fn exchange ->
@@ -3878,14 +3878,14 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
 
     case result do
       {:ok, %HttpExchange{} = loaded_exchange} ->
-        # Load proxy_user with caching to avoid repeated DB queries
+        # Load client with caching to avoid repeated DB queries
         loaded_exchange_with_user =
-          load_proxy_user_cached(loaded_exchange, current_user, tenant_id)
+          load_client_cached(loaded_exchange, current_user, tenant_id)
 
         cached =
           loaded_exchange_with_user
-          |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange_with_user))
-          |> RecordedCaller.put_plan_name(tenant_id)
+          |> Map.put(:client_name, get_client_name(loaded_exchange_with_user))
+          |> RecordedClient.put_plan_name(tenant_id)
           |> EnvironmentTag.put_environment(tenant_id)
           |> put_call_count(tenant_id)
           |> put_parent_call(tenant_id)
@@ -4022,34 +4022,34 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     end
   end
 
-  # Extract proxy user name from loaded association (only used for expanded rows)
-  # Load proxy_user with shared TTL caching to avoid repeated DB queries
-  defp load_proxy_user_cached(exchange, _current_user, _tenant_id)
-       when is_nil(exchange.proxy_user_id) do
+  # Extract client name from loaded association (only used for expanded rows)
+  # Load client with shared TTL caching to avoid repeated DB queries
+  defp load_client_cached(exchange, _current_user, _tenant_id)
+       when is_nil(exchange.client_id) do
     exchange
   end
 
-  defp load_proxy_user_cached(exchange, current_user, tenant_id) do
+  defp load_client_cached(exchange, current_user, tenant_id) do
     # Actor-scoped key: RecordCache is a single shared ETS table, and the
-    # ProxyUser read policy is stricter than HttpExchange's (tenant_admin /
+    # Client read policy is stricter than HttpExchange's (tenant_admin /
     # test_admin only) — a key without the actor would serve one admin's
     # authorized read to any same-tenant member for the TTL window,
     # bypassing the Ash policy the cache fronts.
-    cache_key = {:proxy_user, exchange.proxy_user_id, current_user.id}
+    cache_key = {:client, exchange.client_id, current_user.id}
 
     case RecordCache.get(cache_key) do
-      {:ok, proxy_user} ->
-        Map.put(exchange, :proxy_user, proxy_user)
+      {:ok, client} ->
+        Map.put(exchange, :client, client)
 
       :miss ->
-        case Ash.get(ProxyUser, exchange.proxy_user_id, actor: current_user, tenant: tenant_id) do
-          {:ok, proxy_user} ->
-            RecordCache.put(cache_key, proxy_user, Defaults.monitor_record_cache_ttl_ms())
-            Map.put(exchange, :proxy_user, proxy_user)
+        case Ash.get(Client, exchange.client_id, actor: current_user, tenant: tenant_id) do
+          {:ok, client} ->
+            RecordCache.put(cache_key, client, Defaults.monitor_record_cache_ttl_ms())
+            Map.put(exchange, :client, client)
 
           {:error, error} ->
             Logger.warning(
-              "[HttpTab] Failed to load proxy_user #{exchange.proxy_user_id}: #{inspect(error)}"
+              "[HttpTab] Failed to load client #{exchange.client_id}: #{inspect(error)}"
             )
 
             exchange
@@ -4057,6 +4057,6 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     end
   end
 
-  defp get_proxy_user_name(%{proxy_user: %{name: name}}) when not is_nil(name), do: name
-  defp get_proxy_user_name(_), do: nil
+  defp get_client_name(%{client: %{name: name}}) when not is_nil(name), do: name
+  defp get_client_name(_), do: nil
 end

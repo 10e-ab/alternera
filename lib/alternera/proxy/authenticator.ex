@@ -2,7 +2,7 @@ defmodule Alternera.Proxy.Authenticator do
   @moduledoc """
   Handles proxy authentication with caching for performance.
   Supports both HTTP Basic Authentication (RFC 7617) and IP-based authentication.
-  Credentials live on `ProxyUser`, scoped to a tenant.
+  Credentials live on `Client`, scoped to a tenant.
 
   ## Test Isolation
 
@@ -17,15 +17,15 @@ defmodule Alternera.Proxy.Authenticator do
   """
 
   require Logger
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
   alias Alternera.Accounts.SignInMethods
   alias Alternera.HeaderUtils
   alias Alternera.Proxy.ApiKeySignIn
   alias Alternera.Proxy.AuthRateLimiter
-  alias Alternera.Proxy.CallerAssertion
-  alias Alternera.Proxy.CallerGroups
-  alias Alternera.Proxy.CallerNetworks
-  alias Alternera.Proxy.GrantedProxyUsers
+  alias Alternera.Proxy.ClientGroups
+  alias Alternera.Proxy.ClientIdentityToken
+  alias Alternera.Proxy.ClientNetworks
+  alias Alternera.Proxy.GrantedClients
   alias Alternera.Proxy.InternalAuth
   alias Alternera.Proxy.JwtSignIn
   alias Alternera.Proxy.RequestEnvironment
@@ -91,12 +91,12 @@ defmodule Alternera.Proxy.Authenticator do
     # of create_named_table/1 leaves them alone.
     create_named_table(auth_table)
     create_named_table(ip_table)
-    CallerGroups.init_cache()
-    GrantedProxyUsers.init_cache()
+    ClientGroups.init_cache()
+    GrantedClients.init_cache()
     ApiKeySignIn.init_cache()
-    CallerNetworks.init_cache()
+    ClientNetworks.init_cache()
     JwtSignIn.init_cache()
-    CallerAssertion.init_cache()
+    ClientIdentityToken.init_cache()
     RequestEnvironment.init_cache()
 
     # Don't pre-load IP addresses during init - they'll be loaded on first auth attempt
@@ -123,14 +123,14 @@ defmodule Alternera.Proxy.Authenticator do
 
   @doc """
   Authenticate a request using either IP address or Proxy-Authorization header.
-  Returns {:ok, proxy_user_id, auth_info} if authenticated, {:error, reason} otherwise.
+  Returns {:ok, client_id, auth_info} if authenticated, {:error, reason} otherwise.
 
   A presented `Proxy-Authorization` header is evaluated before the source
   address: it names the user, and the address counts only as evidence for
   that user. A header that does not verify fails the request; the address
   does not stand in for it. Without a header the address alone decides.
   auth_info is a map with :method ("ip", "basic", or "both"), :ip (if IP auth was used),
-  :tenant_id, :display_name, and :proxy_user_id (same value as the tuple's second
+  :tenant_id, :display_name, and :client_id (same value as the tuple's second
   element — carried in the map so downstream consumers that only thread auth_info
   can attribute without a parallel positional parameter).
   """
@@ -165,7 +165,7 @@ defmodule Alternera.Proxy.Authenticator do
     # client assume a tenant. A present-but-invalid token falls through to
     # normal auth (which will reject the `Internal` scheme).
     case maybe_internal_token_auth(headers, client_ip) do
-      {:ok, _proxy_user_id, _info} = ok ->
+      {:ok, _client_id, _info} = ok ->
         ok
 
       :not_internal ->
@@ -200,10 +200,10 @@ defmodule Alternera.Proxy.Authenticator do
   #     address.
   defp authenticate_presented_credential(headers, ip_auth_result) do
     case try_basic_auth(headers) do
-      {:ok, proxy_user_id, _tenant_id, _display_name, _mock_version, _spy_version, _methods,
-       _match} = credential ->
+      {:ok, client_id, _tenant_id, _display_name, _mock_version, _spy_version, _methods, _match} =
+          credential ->
         case ip_auth_result do
-          {:ok, ^proxy_user_id, ip, _methods_match, _tenant_id, _display_name, _mock_version,
+          {:ok, ^client_id, ip, _methods_match, _tenant_id, _display_name, _mock_version,
            _spy_version} ->
             own_address_auth(credential, ip)
 
@@ -219,17 +219,17 @@ defmodule Alternera.Proxy.Authenticator do
   # Both the credential and the address belong to this user, so every
   # method but a client certificate has passed.
   defp own_address_auth(
-         {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, methods, match},
+         {:ok, client_id, tenant_id, display_name, mock_version, spy_version, methods, match},
          ip
        ) do
     granted = fn method ->
-      {:ok, proxy_user_id,
+      {:ok, client_id,
        %{
          method: method,
          ip: ip,
          tenant_id: tenant_id,
          display_name: display_name,
-         proxy_user_id: proxy_user_id,
+         client_id: client_id,
          mock_version: mock_version,
          spy_version: spy_version
        }}
@@ -241,7 +241,7 @@ defmodule Alternera.Proxy.Authenticator do
 
       :client_cert in methods ->
         Logger.warning(
-          "Authentication failed - proxy user #{proxy_user_id} requires a client certificate " <>
+          "Authentication failed - client #{client_id} requires a client certificate " <>
             "(auth_match :all) which this connection did not present"
         )
 
@@ -253,23 +253,23 @@ defmodule Alternera.Proxy.Authenticator do
   end
 
   # The second layer over a password or a reserved address: a user with
-  # allowed networks (`Proxy.CallerNetworks`) is refused from any other
+  # allowed networks (`Proxy.ClientNetworks`) is refused from any other
   # address. The forward door answers it as it answers every refusal (407,
   # counted against the address), since it has no response that says a
   # credential was right but its place was wrong. The proxy's own internal
-  # token names no proxy user and is not checked.
-  defp within_networks({:ok, proxy_user_id, _info} = result, client_ip)
-       when is_binary(proxy_user_id) do
-    case CallerNetworks.check(proxy_user_id, client_ip) do
+  # token names no client and is not checked.
+  defp within_networks({:ok, client_id, _info} = result, client_ip)
+       when is_binary(client_id) do
+    case ClientNetworks.check(client_id, client_ip) do
       :ok ->
         result
 
       {:error, detail} ->
-        Logger.warning("Authentication failed - proxy user #{proxy_user_id}: #{detail}")
+        Logger.warning("Authentication failed - client #{client_id}: #{detail}")
         {:error, :source_not_allowed}
 
       {:unavailable, detail} ->
-        Logger.warning("Authentication failed - proxy user #{proxy_user_id}: #{detail}")
+        Logger.warning("Authentication failed - client #{client_id}: #{detail}")
         {:error, :authentication_unavailable}
     end
   end
@@ -287,19 +287,19 @@ defmodule Alternera.Proxy.Authenticator do
   # passed — what remains is the user's auth_match policy over the OTHER
   # selected methods.
   defp handle_ip_auth_result(
-         {:ok, proxy_user_id, ip, {methods, match}, tenant_id, display_name, mock_version,
+         {:ok, client_id, ip, {methods, match}, tenant_id, display_name, mock_version,
           spy_version},
          _headers
        ) do
     cond do
       match == :any or methods == [:ip] ->
-        {:ok, proxy_user_id,
+        {:ok, client_id,
          %{
            method: "ip",
            ip: ip,
            tenant_id: tenant_id,
            display_name: display_name,
-           proxy_user_id: proxy_user_id,
+           client_id: client_id,
            mock_version: mock_version,
            spy_version: spy_version
          }}
@@ -310,7 +310,7 @@ defmodule Alternera.Proxy.Authenticator do
         # enforces the non-cert extras itself and never consults this
         # path). Here — plain leg or certless TLS leg — it must fail.
         Logger.warning(
-          "Authentication failed - proxy user #{proxy_user_id} requires a client certificate " <>
+          "Authentication failed - client #{client_id} requires a client certificate " <>
             "(auth_match :all) which this connection did not present"
         )
 
@@ -321,7 +321,7 @@ defmodule Alternera.Proxy.Authenticator do
         # and this request presented none (a presented credential takes
         # `authenticate_presented_credential/2` instead).
         Logger.warning(
-          "Authentication failed - proxy user #{proxy_user_id} requires credentials as well " <>
+          "Authentication failed - client #{client_id} requires credentials as well " <>
             "as its address (auth_match :all) and the request presented none"
         )
 
@@ -342,7 +342,7 @@ defmodule Alternera.Proxy.Authenticator do
   end
 
   defp handle_basic_only_auth(
-         {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, methods, match},
+         {:ok, client_id, tenant_id, display_name, mock_version, spy_version, methods, match},
          _ip_auth_result
        ) do
     # Credential verification already required :password in methods; what
@@ -350,20 +350,20 @@ defmodule Alternera.Proxy.Authenticator do
     # We are on the basic-only path, so IP evidence has already failed.
     cond do
       match == :any or methods == [:password] ->
-        {:ok, proxy_user_id,
+        {:ok, client_id,
          %{
            method: "basic",
            ip: nil,
            tenant_id: tenant_id,
            display_name: display_name,
-           proxy_user_id: proxy_user_id,
+           client_id: client_id,
            mock_version: mock_version,
            spy_version: spy_version
          }}
 
       :client_cert in methods ->
         Logger.warning(
-          "Authentication failed - proxy user #{proxy_user_id} requires a client certificate " <>
+          "Authentication failed - client #{client_id} requires a client certificate " <>
             "(auth_match :all) which this connection did not present"
         )
 
@@ -388,15 +388,15 @@ defmodule Alternera.Proxy.Authenticator do
   end
 
   @doc """
-  Whether `client_ip` is on `proxy_user_id`'s active IP allowlist (via the
+  Whether `client_ip` is on `client_id`'s active IP allowlist (via the
   IP cache). Used by the secure-ingress cert leg to enforce the `:ip`
   member of an `auth_match: :all` method set at handshake time — the
   user's overall policy is NOT re-evaluated here (the cert method is
   already satisfied by the caller).
   """
-  def ip_matches_user?(client_ip, proxy_user_id) do
+  def ip_matches_user?(client_ip, client_id) do
     case authenticate_by_ip(client_ip) do
-      {:ok, ^proxy_user_id, _ip, _methods_match, _tenant_id, _display_name, _mock_version,
+      {:ok, ^client_id, _ip, _methods_match, _tenant_id, _display_name, _mock_version,
        _spy_version} ->
         true
 
@@ -406,20 +406,19 @@ defmodule Alternera.Proxy.Authenticator do
   end
 
   @doc """
-  The proxy user that reserved the address `client_ip` (a string), from
+  The client that reserved the address `client_ip` (a string), from
   the IP cache, which holds only users with `:ip` among their methods:
-  who a reverse site that accepts the client address signs a caller in as
+  who a reverse site that accepts the client address signs a client in as
   (`Proxy.ReverseSignIn`), which applies the user's own policy; nil when
   no user reserved the address.
   """
   @spec reserved_address_user(String.t() | nil) ::
-          %{proxy_user_id: String.t(), tenant_id: String.t(), display_name: String.t() | nil}
+          %{client_id: String.t(), tenant_id: String.t(), display_name: String.t() | nil}
           | nil
   def reserved_address_user(client_ip) when is_binary(client_ip) do
     case authenticate_by_ip(client_ip) do
-      {:ok, proxy_user_id, _ip, _methods_match, tenant_id, display_name, _mock_version,
-       _spy_version} ->
-        %{proxy_user_id: proxy_user_id, tenant_id: tenant_id, display_name: display_name}
+      {:ok, client_id, _ip, _methods_match, tenant_id, display_name, _mock_version, _spy_version} ->
+        %{client_id: client_id, tenant_id: tenant_id, display_name: display_name}
 
       _ ->
         nil
@@ -429,7 +428,7 @@ defmodule Alternera.Proxy.Authenticator do
   def reserved_address_user(_client_ip), do: nil
 
   @doc """
-  Resolve `Proxy-Authorization` basic credentials to a proxy user WITHOUT
+  Resolve `Proxy-Authorization` basic credentials to a client WITHOUT
   applying the user's auth_match policy. Used by the secure-ingress cert
   leg to enforce the `:password` member of an `auth_match: :all` method
   set — the cert method is already satisfied, so running the full
@@ -441,9 +440,8 @@ defmodule Alternera.Proxy.Authenticator do
   """
   def resolve_password_credentials(headers) do
     case try_basic_auth(headers) do
-      {:ok, proxy_user_id, _tenant_id, _display_name, _mock_version, _spy_version, _methods,
-       _match} ->
-        {:ok, proxy_user_id}
+      {:ok, client_id, _tenant_id, _display_name, _mock_version, _spy_version, _methods, _match} ->
+        {:ok, client_id}
 
       {:error, reason} ->
         {:error, reason}
@@ -456,7 +454,7 @@ defmodule Alternera.Proxy.Authenticator do
   `auth_match` policy — WITHOUT applying that policy.
 
   Used by the secure-ingress `rpsr/1` channel auth (feature 030, D13) for
-  its credential-FIRST evaluation on no-cert connections: the caller
+  its credential-FIRST evaluation on no-cert connections: the client
   enforces the named user's policy itself (with the certificate absent and
   the observed peer address as IP evidence). `authenticate/2` reads a
   presented credential the same way, before the address, but applies the
@@ -467,10 +465,10 @@ defmodule Alternera.Proxy.Authenticator do
   """
   def resolve_credential_identity(headers) do
     case try_basic_auth(headers) do
-      {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, methods, match} ->
+      {:ok, client_id, tenant_id, display_name, mock_version, spy_version, methods, match} ->
         {:ok,
          %{
-           proxy_user_id: proxy_user_id,
+           client_id: client_id,
            tenant_id: tenant_id,
            display_name: display_name,
            mock_version: mock_version,
@@ -506,7 +504,7 @@ defmodule Alternera.Proxy.Authenticator do
     Map.get(headers, "proxy-authorization") || Map.get(headers, "Proxy-Authorization")
   end
 
-  # Returns {:ok, proxy_user_id, auth_info} for a valid internal token on a
+  # Returns {:ok, client_id, auth_info} for a valid internal token on a
   # loopback connection, or :not_internal otherwise (no token, not loopback,
   # or the token is unknown/spent/expired — `InternalAuth.consume/1` is
   # single-use, so this also enforces one-request-per-token).
@@ -521,7 +519,7 @@ defmodule Alternera.Proxy.Authenticator do
          ip: client_ip,
          tenant_id: tenant_id,
          display_name: "Internal",
-         proxy_user_id: nil,
+         client_id: nil,
          # Threaded into the recording ctx so the caller can opt the replay
          # out of being persisted as a new exchange.
          record_exchange: record_exchange,
@@ -583,9 +581,9 @@ defmodule Alternera.Proxy.Authenticator do
 
   defp authenticate_with_header(auth_header) do
     with {:ok, credentials} <- parse_basic_auth(auth_header),
-         {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, methods, match} <-
+         {:ok, client_id, tenant_id, display_name, mock_version, spy_version, methods, match} <-
            verify_credentials(credentials) do
-      {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, methods, match}
+      {:ok, client_id, tenant_id, display_name, mock_version, spy_version, methods, match}
     else
       error -> error
     end
@@ -618,24 +616,23 @@ defmodule Alternera.Proxy.Authenticator do
     cache_key = {username, hash_for_cache(password)}
 
     case check_cache(cache_key) do
-      {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, methods, match} ->
+      {:ok, client_id, tenant_id, display_name, mock_version, spy_version, methods, match} ->
         # The cache holds the (expensive) Bcrypt verification, never the
         # user's continued right to authenticate: revocation must take
         # effect immediately, including on nodes whose local cache the
         # write-hook invalidation never reached (no clustering — see
-        # invalidate_proxy_user_cache/1). So re-check active status here,
+        # invalidate_client_cache/1). So re-check active status here,
         # as the pre-auth_methods code did on every request.
-        case proxy_user_status(proxy_user_id) do
+        case client_status(client_id) do
           :active ->
             Logger.debug("✓ Auth cache HIT for username: #{username}")
 
-            {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, methods,
-             match}
+            {:ok, client_id, tenant_id, display_name, mock_version, spy_version, methods, match}
 
           :inactive ->
             Logger.warning(
-              "Authentication failed - cached credentials for #{username} belong to proxy user " <>
-                "#{proxy_user_id}, which is no longer active — dropping the cache entry"
+              "Authentication failed - cached credentials for #{username} belong to client " <>
+                "#{client_id}, which is no longer active — dropping the cache entry"
             )
 
             :ets.delete(auth_table_name(), cache_key)
@@ -650,25 +647,23 @@ defmodule Alternera.Proxy.Authenticator do
           # Evicting here would also throw away the Bcrypt work, so recovery
           # would arrive with a thundering herd of re-hashes.
           :unknown ->
-            {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, methods,
-             match}
+            {:ok, client_id, tenant_id, display_name, mock_version, spy_version, methods, match}
         end
 
       :miss ->
         Logger.debug("✗ Auth cache MISS for username: #{username} - querying database")
         # Cache miss, verify against database
         case verify_from_database(username, password) do
-          {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, methods, match} ->
+          {:ok, client_id, tenant_id, display_name, mock_version, spy_version, methods, match} ->
             # Update cache
             update_cache(
               cache_key,
-              {proxy_user_id, tenant_id, display_name, mock_version, spy_version, methods, match}
+              {client_id, tenant_id, display_name, mock_version, spy_version, methods, match}
             )
 
             Logger.debug("✓ Cached credentials for username: #{username}")
 
-            {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, methods,
-             match}
+            {:ok, client_id, tenant_id, display_name, mock_version, spy_version, methods, match}
 
           error ->
             error
@@ -682,8 +677,8 @@ defmodule Alternera.Proxy.Authenticator do
   # revocation, which is the difference between a stale cache entry living
   # out its TTL and every cached credential in the installation being
   # refused at once.
-  @spec proxy_user_status(binary()) :: :active | :inactive | :unknown
-  defp proxy_user_status(proxy_user_id) do
+  @spec client_status(binary()) :: :active | :inactive | :unknown
+  defp client_status(client_id) do
     require Ash.Query
 
     # `tenant.disabled` rides the same query: a disabled tenant revokes every
@@ -691,8 +686,8 @@ defmodule Alternera.Proxy.Authenticator do
     # being deactivated. This is also what makes disabling take effect across
     # nodes for cached basic-auth entries — the write-hook invalidation is
     # node-local, but this re-check hits the database on every cached hit.
-    case ProxyUser
-         |> Ash.Query.filter(id == ^proxy_user_id and active == true and tenant.disabled == false)
+    case Client
+         |> Ash.Query.filter(id == ^client_id and active == true and tenant.disabled == false)
          |> Ash.Query.select([:id])
          |> Ash.read(actor: Alternera.SystemActor.new()) do
       {:ok, [_ | _]} ->
@@ -703,7 +698,7 @@ defmodule Alternera.Proxy.Authenticator do
 
       {:error, error} ->
         Logger.error(
-          "Could not confirm whether proxy user #{proxy_user_id} is still active " <>
+          "Could not confirm whether client #{client_id} is still active " <>
             "(#{inspect(error)}) — serving the cached credential until its TTL expires; " <>
             "a revocation made during this outage will lag by up to that TTL"
         )
@@ -716,7 +711,7 @@ defmodule Alternera.Proxy.Authenticator do
     # verdict: unknown, not revoked.
     e ->
       Logger.error(
-        "Could not confirm whether proxy user #{proxy_user_id} is still active " <>
+        "Could not confirm whether client #{client_id} is still active " <>
           "(#{Exception.message(e)}) — serving the cached credential until its TTL expires"
       )
 
@@ -729,35 +724,34 @@ defmodule Alternera.Proxy.Authenticator do
     # Looks the user up by username, with two extra gates folded into the
     # query: the user must be active and their tenant must not be disabled —
     # a disabled tenant's users cannot authenticate by any method.
-    case ProxyUser
+    case Client
          |> Ash.Query.filter(
            username == ^username and active == true and tenant.disabled == false
          )
          |> Ash.read(actor: Alternera.SystemActor.new()) do
-      {:ok, [proxy_user | _]} ->
+      {:ok, [client | _]} ->
         # A user without the :password method has no usable password —
         # their password_hash is the "not_used" placeholder, which must
         # never verify (previously auth_mode :ip users skipped Bcrypt
         # entirely and any password "verified" here, gated only later).
-        if password_verified?(proxy_user, password) do
-          {:ok, proxy_user.id, proxy_user.tenant_id, proxy_user.display_name,
-           proxy_user.mock_version, proxy_user.spy_version,
-           SignInMethods.forward(proxy_user.auth_methods), proxy_user.auth_match}
+        if password_verified?(client, password) do
+          {:ok, client.id, client.tenant_id, client.display_name, client.mock_version,
+           client.spy_version, SignInMethods.forward(client.auth_methods), client.auth_match}
         else
-          Logger.warning("Invalid password for proxy user: #{username}")
+          Logger.warning("Invalid password for client: #{username}")
           {:error, :invalid_credentials}
         end
 
       {:ok, []} ->
         Bcrypt.no_user_verify()
-        Logger.warning("No active proxy user found with username: #{username}")
+        Logger.warning("No active client found with username: #{username}")
         {:error, :invalid_credentials}
 
       {:error, error} ->
         Bcrypt.no_user_verify()
 
         Logger.error(
-          "Could not look up proxy user #{inspect(username)} to verify a password: " <>
+          "Could not look up client #{inspect(username)} to verify a password: " <>
             inspect(error)
         )
 
@@ -771,9 +765,9 @@ defmodule Alternera.Proxy.Authenticator do
   # Every refusal costs one Bcrypt verification, so that how long a refusal
   # takes does not tell an unknown username, or a user who has no password,
   # from a wrong password. `no_user_verify/0` hashes and answers false.
-  defp password_verified?(proxy_user, password) do
-    if :password in proxy_user.auth_methods,
-      do: Bcrypt.verify_pass(password, proxy_user.password_hash),
+  defp password_verified?(client, password) do
+    if :password in client.auth_methods,
+      do: Bcrypt.verify_pass(password, client.password_hash),
       else: Bcrypt.no_user_verify()
   end
 
@@ -786,11 +780,11 @@ defmodule Alternera.Proxy.Authenticator do
 
     case :ets.lookup(ip_table, client_ip) do
       [
-        {^client_ip, proxy_user_id, methods_match, tenant_id, display_name, mock_version,
-         spy_version, expiry}
+        {^client_ip, client_id, methods_match, tenant_id, display_name, mock_version, spy_version,
+         expiry}
       ] ->
         if System.monotonic_time(:millisecond) < expiry do
-          {:ok, proxy_user_id, client_ip, methods_match, tenant_id, display_name, mock_version,
+          {:ok, client_id, client_ip, methods_match, tenant_id, display_name, mock_version,
            spy_version}
         else
           # Cache expired - refresh and retry
@@ -818,10 +812,10 @@ defmodule Alternera.Proxy.Authenticator do
 
     case :ets.lookup(ip_table, client_ip) do
       [
-        {^client_ip, proxy_user_id, methods_match, tenant_id, display_name, mock_version,
-         spy_version, _}
+        {^client_ip, client_id, methods_match, tenant_id, display_name, mock_version, spy_version,
+         _}
       ] ->
-        {:ok, proxy_user_id, client_ip, methods_match, tenant_id, display_name, mock_version,
+        {:ok, client_id, client_ip, methods_match, tenant_id, display_name, mock_version,
          spy_version}
 
       _none_or_older_shape ->
@@ -937,8 +931,8 @@ defmodule Alternera.Proxy.Authenticator do
     import Ecto.Query
 
     from ip in "proxy_ip_addresses",
-      join: pu in "proxy_users",
-      on: ip.proxy_user_id == pu.id,
+      join: pu in "clients",
+      on: ip.client_id == pu.id,
       join: t in "tenants",
       on: pu.tenant_id == t.id,
       where:
@@ -946,10 +940,10 @@ defmodule Alternera.Proxy.Authenticator do
           fragment("? = ANY(?)", "ip", pu.auth_methods),
       select: %{
         ip_address: ip.ip_address,
-        proxy_user_id: type(ip.proxy_user_id, Ecto.UUID),
-        proxy_user_display_name: pu.display_name,
-        proxy_user_auth_methods: pu.auth_methods,
-        proxy_user_auth_match: pu.auth_match,
+        client_id: type(ip.client_id, Ecto.UUID),
+        client_display_name: pu.display_name,
+        client_auth_methods: pu.auth_methods,
+        client_auth_match: pu.auth_match,
         tenant_id: type(ip.tenant_id, Ecto.UUID),
         mock_version: pu.mock_version,
         spy_version: pu.spy_version
@@ -957,26 +951,26 @@ defmodule Alternera.Proxy.Authenticator do
   end
 
   defp insert_ip_entry(ip_table, ip_data, expiry) do
-    methods = parse_auth_methods(ip_data.proxy_user_auth_methods)
-    match = parse_auth_match(ip_data.proxy_user_auth_match)
+    methods = parse_auth_methods(ip_data.client_auth_methods)
+    match = parse_auth_match(ip_data.client_auth_match)
 
     :ets.insert(
       ip_table,
-      {ip_data.ip_address, ip_data.proxy_user_id, {methods, match}, ip_data.tenant_id,
-       ip_data.proxy_user_display_name, ip_data.mock_version, ip_data.spy_version, expiry}
+      {ip_data.ip_address, ip_data.client_id, {methods, match}, ip_data.tenant_id,
+       ip_data.client_display_name, ip_data.mock_version, ip_data.spy_version, expiry}
     )
   end
 
-  # Post-invalidation targeted reload: re-resolves one proxy user's active
+  # Post-invalidation targeted reload: re-resolves one client's active
   # IPs against the committed DB state. Disabled/deleted users simply get no
   # rows, so their entries stay gone. Leaves `:last_refresh` untouched — no
   # false cold start, no full-table reload.
-  defp reload_ips_for_proxy_user(ip_table, proxy_user_id) do
+  defp reload_ips_for_client(ip_table, client_id) do
     import Ecto.Query
 
     query =
       from [ip, _pu] in active_ip_query(),
-        where: ip.proxy_user_id == type(^proxy_user_id, Ecto.UUID)
+        where: ip.client_id == type(^client_id, Ecto.UUID)
 
     expiry = System.monotonic_time(:millisecond) + cache_ttl_ms()
 
@@ -989,9 +983,7 @@ defmodule Alternera.Proxy.Authenticator do
     e ->
       # Fail closed for this user only: their entries stay deleted (misses
       # return :ip_not_authorized) until the next successful full refresh.
-      Logger.error(
-        "Failed to reload IP cache for proxy user #{proxy_user_id}: #{Exception.message(e)}"
-      )
+      Logger.error("Failed to reload IP cache for client #{client_id}: #{Exception.message(e)}")
 
       :ok
   end
@@ -1106,9 +1098,8 @@ defmodule Alternera.Proxy.Authenticator do
       [{^cache_key, value, expiry}] ->
         if System.monotonic_time(:millisecond) < expiry do
           case value do
-            {proxy_user_id, tenant_id, display_name, mock_version, spy_version, methods, match} ->
-              {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, methods,
-               match}
+            {client_id, tenant_id, display_name, mock_version, spy_version, methods, match} ->
+              {:ok, client_id, tenant_id, display_name, mock_version, spy_version, methods, match}
 
             _ ->
               # Unknown/older cache format (pre-auth_methods entries lack
@@ -1139,7 +1130,7 @@ defmodule Alternera.Proxy.Authenticator do
 
   Blunt by design, and meant for the test-mode reset endpoint
   (`POST /api/test/auth/force-refresh-ip-cache`). Production invalidation is
-  per proxy user (`invalidate_proxy_user_cache/1`), per tenant
+  per client (`invalidate_client_cache/1`), per tenant
   (`invalidate_tenant_cache/1`) or, for the whole table,
   `refresh_ip_cache/0`: those reload the affected entries and leave
   `:last_refresh` in place. Dropping that marker makes the next refresh a
@@ -1168,13 +1159,13 @@ defmodule Alternera.Proxy.Authenticator do
   whatever the table held under that key.
 
   Lets a caller that has just written an allowlist row have it recognised
-  immediately, without fabricating an entry: the row decides the proxy user,
+  immediately, without fabricating an entry: the row decides the client,
   tenant, display name and the mock/spy versions, exactly as a full refresh
   would (`insert_ip_entry/3`). Addresses are globally unique
   (`ProxyIpAddress.identity :unique_ip`), so at most one row can match.
 
-  Returns `{:ok, proxy_user_id, tenant_id}`, or `{:error, :not_allowlisted}`
-  when the address has no active row for an active proxy user of an enabled
+  Returns `{:ok, client_id, tenant_id}`, or `{:error, :not_allowlisted}`
+  when the address has no active row for an active client of an enabled
   tenant whose `auth_methods` include `:ip` — in which case any entry the table
   held for it is removed.
   """
@@ -1189,7 +1180,7 @@ defmodule Alternera.Proxy.Authenticator do
       case Alternera.Repo.all(query) do
         [ip_data | _] ->
           insert_ip_entry(ip_table, ip_data, System.monotonic_time(:millisecond) + cache_ttl_ms())
-          {:ok, ip_data.proxy_user_id, ip_data.tenant_id}
+          {:ok, ip_data.client_id, ip_data.tenant_id}
 
         [] ->
           :ets.delete(ip_table, ip_address)
@@ -1206,17 +1197,17 @@ defmodule Alternera.Proxy.Authenticator do
   end
 
   @doc """
-  Invalidates all auth caches for a specific proxy user, its cached groups
-  (`CallerGroups`), pipeline grant (`GrantedProxyUsers`), API keys
+  Invalidates all auth caches for a specific client, its cached groups
+  (`ClientGroups`), pipeline grant (`GrantedClients`), API keys
   (`ApiKeySignIn`) and JWT subjects (`JwtSignIn`) included.
   Forces re-authentication on next request to pick up version changes.
   """
-  def invalidate_proxy_user_cache(proxy_user_id) do
+  def invalidate_client_cache(client_id) do
     # Clear IP cache entries for this user
     ip_table = ip_table_name()
 
     if table_exists?(ip_table) do
-      :ets.match_delete(ip_table, {:_, proxy_user_id, :_, :_, :_, :_, :_, :_})
+      :ets.match_delete(ip_table, {:_, client_id, :_, :_, :_, :_, :_, :_})
 
       # Re-resolve THIS user's entries from the just-committed DB state.
       # Deleting alone locks the user's IPs out until the TTL expires — the
@@ -1227,30 +1218,30 @@ defmodule Alternera.Proxy.Authenticator do
       # `:last_refresh` marker instead is worse: the next refresh becomes a
       # false cold start (full-table reload + `AuthRateLimiter.clear/1` for
       # every cached IP). A targeted reload touches neither.
-      reload_ips_for_proxy_user(ip_table, proxy_user_id)
+      reload_ips_for_client(ip_table, client_id)
     end
 
     # Clear basic auth cache entries for this user
-    # The auth cache stores {cache_key, {proxy_user_id, ...}, expiry}
+    # The auth cache stores {cache_key, {client_id, ...}, expiry}
     auth_table = auth_table_name()
 
     if table_exists?(auth_table) do
       match_spec = [
-        {{:_, {proxy_user_id, :_, :_, :_, :_, :_, :_}, :_}, [], [true]},
-        {{:_, {proxy_user_id, :_, :_, :_, :_, :_}, :_}, [], [true]},
-        {{:_, {proxy_user_id, :_, :_, :_, :_}, :_}, [], [true]},
-        {{:_, {proxy_user_id, :_, :_}, :_}, [], [true]}
+        {{:_, {client_id, :_, :_, :_, :_, :_, :_}, :_}, [], [true]},
+        {{:_, {client_id, :_, :_, :_, :_, :_}, :_}, [], [true]},
+        {{:_, {client_id, :_, :_, :_, :_}, :_}, [], [true]},
+        {{:_, {client_id, :_, :_}, :_}, [], [true]}
       ]
 
       :ets.select_delete(auth_table, match_spec)
     end
 
-    CallerGroups.forget(proxy_user_id)
-    GrantedProxyUsers.forget(proxy_user_id)
-    ApiKeySignIn.forget_user(proxy_user_id)
-    CallerNetworks.forget_user(proxy_user_id)
-    JwtSignIn.forget_user(proxy_user_id)
-    RequestEnvironment.forget_user(proxy_user_id)
+    ClientGroups.forget(client_id)
+    GrantedClients.forget(client_id)
+    ApiKeySignIn.forget_user(client_id)
+    ClientNetworks.forget_user(client_id)
+    JwtSignIn.forget_user(client_id)
+    RequestEnvironment.forget_user(client_id)
 
     :ok
   end
@@ -1263,8 +1254,8 @@ defmodule Alternera.Proxy.Authenticator do
   table refuses nobody. See `refresh_ip_cache/0` for why the IP side cannot
   be treated the same way.
 
-  Node-local, like `invalidate_proxy_user_cache/1`. The cached groups
-  (`CallerGroups`), pipeline grants (`GrantedProxyUsers`), API keys
+  Node-local, like `invalidate_client_cache/1`. The cached groups
+  (`ClientGroups`), pipeline grants (`GrantedClients`), API keys
   (`ApiKeySignIn`), JWT sign-in (`JwtSignIn`) and request environments
   (`RequestEnvironment`) go with it.
   """
@@ -1272,12 +1263,12 @@ defmodule Alternera.Proxy.Authenticator do
   def clear_auth_cache do
     auth_table = auth_table_name()
 
-    CallerGroups.clear()
-    GrantedProxyUsers.clear()
+    ClientGroups.clear()
+    GrantedClients.clear()
     ApiKeySignIn.clear()
-    CallerNetworks.clear()
+    ClientNetworks.clear()
     JwtSignIn.clear()
-    CallerAssertion.clear()
+    ClientIdentityToken.clear()
     RequestEnvironment.clear()
 
     if table_exists?(auth_table) do
@@ -1292,8 +1283,8 @@ defmodule Alternera.Proxy.Authenticator do
   @doc """
   Reloads the whole IP cache from the database.
 
-  The "every user" counterpart to `invalidate_proxy_user_cache/1`: entries
-  whose IP, proxy user or tenant is no longer eligible disappear, every other
+  The "every user" counterpart to `invalidate_client_cache/1`: entries
+  whose IP, client or tenant is no longer eligible disappear, every other
   entry is re-resolved from the committed database state.
 
   Deleting the entries instead of reloading them is NOT equivalent. The miss
@@ -1311,14 +1302,14 @@ defmodule Alternera.Proxy.Authenticator do
   Synchronous and unbounded by the caller: a full-table query, plus up to
   `#{@wait_timeout_ms}`ms spent waiting on another process's refresh when the
   lock is held. Meant for an operator or test endpoint, never a per-request
-  path — those invalidate per proxy user or per tenant.
+  path — those invalidate per client or per tenant.
 
   Answers `:ok` once the reload has been attempted; a reload that fails leaves
   the previous contents in place and is logged by `do_refresh_ip_cache/0`.
   `{:error, :no_ip_cache}` means there was no table to reload, as in
   `clear_ip_cache/0`.
 
-  Node-local, like `invalidate_proxy_user_cache/1`.
+  Node-local, like `invalidate_client_cache/1`.
   """
   @spec refresh_ip_cache() :: :ok | {:error, :no_ip_cache}
   def refresh_ip_cache do
@@ -1339,8 +1330,8 @@ defmodule Alternera.Proxy.Authenticator do
   end
 
   @doc """
-  Invalidates all auth caches for every proxy user of a tenant, its cached
-  pipeline grants (`GrantedProxyUsers`), API keys (`ApiKeySignIn`) and JWT
+  Invalidates all auth caches for every client of a tenant, its cached
+  pipeline grants (`GrantedClients`), API keys (`ApiKeySignIn`) and JWT
   sign-in (`JwtSignIn`) included.
 
   Called when a tenant's `disabled` flag flips (see
@@ -1351,11 +1342,11 @@ defmodule Alternera.Proxy.Authenticator do
   restores the tenant's IP entries so its clients aren't refused — and then
   rate-limit blocked — until the TTL expires.
 
-  Node-local, like `invalidate_proxy_user_cache/1`; other nodes reconcile via
+  Node-local, like `invalidate_client_cache/1`; other nodes reconcile via
   the basic-auth per-request DB re-check (immediate) and the IP cache TTL.
   """
   def invalidate_tenant_cache(tenant_id) do
-    GrantedProxyUsers.forget_tenant(tenant_id)
+    GrantedClients.forget_tenant(tenant_id)
     ApiKeySignIn.forget_tenant(tenant_id)
     JwtSignIn.forget_tenant(tenant_id)
     ip_table = ip_table_name()
@@ -1363,7 +1354,7 @@ defmodule Alternera.Proxy.Authenticator do
     if table_exists?(ip_table) do
       :ets.match_delete(ip_table, {:_, :_, :_, tenant_id, :_, :_, :_, :_})
 
-      # Targeted reload for the same reason invalidate_proxy_user_cache/1
+      # Targeted reload for the same reason invalidate_client_cache/1
       # does one: deleting alone locks the tenant's IPs out until the TTL
       # expires even after a re-enable, because the miss path refuses to
       # reload while `:last_refresh` is fresh.

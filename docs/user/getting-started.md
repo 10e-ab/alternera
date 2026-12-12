@@ -84,10 +84,10 @@ for), returns the response to `curl`, and records both as one
 
 Run it on the proxy's own machine the first time. An installation
 whose first-install seed was run
-([the first start](installing.md#the-first-start)) has one proxy user,
-**Localhost Proxy User**, which admits connections from `127.0.0.1`
+([the first start](installing.md#the-first-start)) has one client,
+**Localhost Client**, which admits connections from `127.0.0.1`
 without credentials; from any other address the proxy
-answers `407 Proxy Authentication Required` until a proxy user admits
+answers `407 Proxy Authentication Required` until a client admits
 the client (see
 [how the proxy knows the tenant](#how-the-proxy-knows-the-tenant)).
 
@@ -125,7 +125,7 @@ covers trusting the CA in browsers, runtimes and the system store.
 
 ## How the proxy knows the tenant
 
-Every inbound connection is attributed to a tenant through a proxy user
+Every inbound connection is attributed to a tenant through a client
 of that tenant, by the client's source address, a
 `Proxy-Authorization` password or a client certificate.
 [Authentication methods](connecting-clients.md#authentication-methods)

@@ -248,13 +248,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepChangesTest do
 
   test "Request says who made it and when, Response the status the client gets",
        %{conn: conn, tenant: tenant} = ctx do
-    user = create_proxy_user(tenant, %{display_name: "Ada the tester"})
+    user = create_client(tenant, %{display_name: "Ada the tester"})
 
     exchange =
       create_http_exchange(tenant, %{
         url: "https://changes-#{tenant.id}.example.com/who",
         status_code: 201,
-        proxy_user_id: user.id,
+        client_id: user.id,
         requested_at: DateTime.add(DateTime.utc_now(), -2 * 3600, :second),
         response_headers: %{"content-type" => "text/plain"}
       })

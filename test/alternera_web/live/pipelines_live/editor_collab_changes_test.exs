@@ -1,7 +1,7 @@
 defmodule AlterneraWeb.PipelinesLive.EditorCollabChangesTest do
   @moduledoc """
   Two pipeline editors on one editing session (feature 055, phase 2):
-  what another client's change looks like here (a flash, a toast, a value
+  what another participant's change looks like here (a flash, a toast, a value
   pushed into a focused field), and agents, the page's user's own
   assistant among them (spec 057).
 
@@ -30,7 +30,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorCollabChangesTest do
 
   setup :setup_editor_collab
 
-  describe "what another client does, seen in the editor" do
+  describe "what another participant does, seen in the editor" do
     test "a person's change flashes with their name and raises no toast", ctx do
       a = open(ctx.ada, ctx)
       b = open(ctx.bob, ctx)
@@ -180,7 +180,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorCollabChangesTest do
       # The session has handled the join, but the presence reaches the view
       # by a message of its own, which a loaded CI runner can deliver later.
       assert eventually(fn ->
-               has_element?(a, "#editing-presence [data-editing-client]", "dev-agent")
+               has_element?(a, "#editing-presence [data-editing-participant]", "dev-agent")
              end)
 
       assert has_element?(a, "#editing-presence .hero-cpu-chip")
@@ -207,7 +207,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorCollabChangesTest do
       settle(ctx)
 
       assert eventually(fn ->
-               not has_element?(a, "#editing-presence [data-editing-client]", "dev-agent")
+               not has_element?(a, "#editing-presence [data-editing-participant]", "dev-agent")
              end)
     end
   end

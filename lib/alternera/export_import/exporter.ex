@@ -6,7 +6,7 @@ defmodule Alternera.ExportImport.Exporter do
   require Logger
   require Ash.Query
 
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
   alias Alternera.BodyEgress
   alias Alternera.BodyStorage
   alias Alternera.DataMasker
@@ -107,12 +107,12 @@ defmodule Alternera.ExportImport.Exporter do
   deadline and match. A step's settings are written `configuration`, the
   editor's word for them (format version 6). A call step carries the called
   pipeline's name (`pipeline_name`) next to its id, a Request or Anypoint MQ step its
-  proxy user's display name (`proxy_user_name`) next to `proxy_user_id`, and
-  an access block the names of its proxy users (`access_proxy_user_names`, id
-  to name) next to `access_proxy_users`, so an import into another tenant can
-  find the pipeline or user it means (`Importer`). `names` maps pipeline ids to names and `users` proxy user
+  client's display name (`as_client_name`) next to `as_client_id`, and
+  an access block the names of its clients (`access_client_names`, id
+  to name) next to `access_clients`, so an import into another tenant can
+  find the pipeline or user it means (`Importer`). `names` maps pipeline ids to names and `users` client
   ids to display names (an archive passes the tenant's, `pipeline_names/1`
-  and `proxy_user_names/1`); without them the names are read. `opts`:
+  and `client_names/1`); without them the names are read. `opts`:
   `:scope` (a `t:Alternera.DataMasker.scope/0`, default `:unmasked`),
   which masks the recorded values of the pipeline's tests
   (`Testing.PipelineTests.export_tests/3`); `:triggers`, `:read` to write
@@ -197,7 +197,7 @@ defmodule Alternera.ExportImport.Exporter do
   # What the pipeline declares (spec 059): its parameters, call and
   # wrapper ones, and the context it owns (spec 063).
   defp put_access(doc, rule, users) do
-    [:access_groups, :access_proxy_users, :access_scopes]
+    [:access_groups, :access_clients, :access_scopes]
     |> Enum.reduce(doc, fn key, doc ->
       case Map.get(rule, key) do
         [_ | _] = list -> Map.put(doc, Atom.to_string(key), list)
@@ -207,12 +207,12 @@ defmodule Alternera.ExportImport.Exporter do
     |> put_access_user_names(users)
   end
 
-  # The proxy users' names, only those found: a user deleted since keeps
+  # The clients' names, only those found: a user deleted since keeps
   # just its id.
-  defp put_access_user_names(%{"access_proxy_users" => ids} = doc, users) do
+  defp put_access_user_names(%{"access_clients" => ids} = doc, users) do
     case Map.new(for id <- ids, name = Map.get(users, to_string(id)), do: {to_string(id), name}) do
       names when map_size(names) == 0 -> doc
-      names -> Map.put(doc, "access_proxy_user_names", names)
+      names -> Map.put(doc, "access_client_names", names)
     end
   end
 
@@ -240,7 +240,7 @@ defmodule Alternera.ExportImport.Exporter do
     with {:ok, pipelines} <- pinned_pipelines(tenant_id, selection),
          {:ok, contracts} <- ReleaseClosure.of(release, pipelines) do
       names = Map.merge(called_names(pipelines, tenant_id), pipeline_names(pipelines))
-      users = if pipelines == [], do: %{}, else: proxy_user_names(tenant_id)
+      users = if pipelines == [], do: %{}, else: client_names(tenant_id)
 
       exported =
         Enum.map(pipelines, fn pipeline ->
@@ -422,7 +422,7 @@ defmodule Alternera.ExportImport.Exporter do
     %{
       pipelines: names || call_names(rule),
       users: users || step_user_names(rule),
-      user_plugins: PluginRegistry.proxy_user_plugin_ids()
+      user_plugins: PluginRegistry.as_client_plugin_ids()
     }
   end
 
@@ -430,17 +430,17 @@ defmodule Alternera.ExportImport.Exporter do
        when plugin in ["call", "for_each"],
        do: put_name(settings, "pipeline_name", Map.get(names.pipelines, id))
 
-  # An Async step names the pipeline it starts and may name the proxy user
+  # An Async step names the pipeline it starts and may name the client
   # its run is made as.
   defp with_names("async", settings, names) do
     settings
     |> put_name("pipeline_name", Map.get(names.pipelines, settings["pipeline_id"]))
-    |> put_name("proxy_user_name", Map.get(names.users, settings["proxy_user_id"]))
+    |> put_name("as_client_name", Map.get(names.users, settings["as_client_id"]))
   end
 
-  defp with_names(plugin, %{"proxy_user_id" => id} = settings, names) do
+  defp with_names(plugin, %{"as_client_id" => id} = settings, names) do
     if plugin in names.user_plugins,
-      do: put_name(settings, "proxy_user_name", Map.get(names.users, id)),
+      do: put_name(settings, "as_client_name", Map.get(names.users, id)),
       else: settings
   end
 
@@ -456,38 +456,38 @@ defmodule Alternera.ExportImport.Exporter do
     |> Pipelines.Node.steps_in()
   end
 
-  @doc "The display names of a tenant's proxy users by id, for `export_pipeline/3`."
-  @spec proxy_user_names(String.t()) :: %{String.t() => String.t()}
-  def proxy_user_names(tenant_id) when is_binary(tenant_id) do
-    ProxyUser
+  @doc "The display names of a tenant's clients by id, for `export_pipeline/3`."
+  @spec client_names(String.t()) :: %{String.t() => String.t()}
+  def client_names(tenant_id) when is_binary(tenant_id) do
+    Client
     |> Ash.Query.filter(tenant_id == ^tenant_id)
-    |> read_user_names("the proxy users of tenant #{tenant_id}")
+    |> read_user_names("the clients of tenant #{tenant_id}")
   end
 
-  defp step_user_names(rule), do: proxy_user_names_of([rule])
+  defp step_user_names(rule), do: client_names_of([rule])
 
   @doc """
-  The display names, by id, of the proxy users the pipelines' steps act as
-  (a Request step, an Async step, another proxy-user plugin's) and their
+  The display names, by id, of the clients the pipelines' steps act as
+  (a Request step, an Async step, another client plugin's) and their
   access blocks name, read from the tenant of the first that has one: the
   `users` of `export_pipeline/4` for several versions of one pipeline
   (`PipelinesLive.FlowHistory.text_diff/2`). No read when none names one.
   """
-  @spec proxy_user_names_of([map()]) :: %{String.t() => String.t()}
-  def proxy_user_names_of(rules) when is_list(rules) do
+  @spec client_names_of([map()]) :: %{String.t() => String.t()}
+  def client_names_of(rules) when is_list(rules) do
     tenant_id = Enum.find_value(rules, &Map.get(&1, :tenant_id))
-    read_named_users(proxy_user_ids_of(rules), tenant_id)
+    read_named_users(client_ids_of(rules), tenant_id)
   end
 
   @doc """
-  The ids of the proxy users the pipelines' steps act as and their access
-  blocks name, as `proxy_user_names_of/1` reads them, without a read: for
+  The ids of the clients the pipelines' steps act as and their access
+  blocks name, as `client_names_of/1` reads them, without a read: for
   a caller that keeps the names and reads again only for an id it has not
   seen (`PipelinesLive.Editor.TextMode`).
   """
-  @spec proxy_user_ids_of([map()]) :: [String.t()]
-  def proxy_user_ids_of(rules) when is_list(rules) do
-    plugins = PluginRegistry.proxy_user_plugin_ids()
+  @spec client_ids_of([map()]) :: [String.t()]
+  def client_ids_of(rules) when is_list(rules) do
+    plugins = PluginRegistry.as_client_plugin_ids()
     rules |> Enum.flat_map(&named_user_ids(&1, plugins)) |> Enum.uniq()
   end
 
@@ -496,17 +496,17 @@ defmodule Alternera.ExportImport.Exporter do
       rule
       |> flow_steps()
       |> Enum.flat_map(fn
-        %{"plugin" => plugin, "settings" => %{"proxy_user_id" => id}} when is_binary(id) ->
+        %{"plugin" => plugin, "settings" => %{"as_client_id" => id}} when is_binary(id) ->
           if plugin in plugins, do: [id], else: []
 
-        %{"type" => "async", "settings" => %{"proxy_user_id" => id}} when is_binary(id) ->
+        %{"type" => "async", "settings" => %{"as_client_id" => id}} when is_binary(id) ->
           [id]
 
         _ ->
           []
       end)
 
-    step_ids ++ Enum.map(Map.get(rule, :access_proxy_users) || [], &to_string/1)
+    step_ids ++ Enum.map(Map.get(rule, :access_clients) || [], &to_string/1)
   end
 
   defp read_named_users(ids, tenant_id) do
@@ -528,9 +528,9 @@ defmodule Alternera.ExportImport.Exporter do
         %{}
 
       {ids, tenant_id} ->
-        ProxyUser
+        Client
         |> Ash.Query.filter(id in ^ids and tenant_id == ^tenant_id)
-        |> read_user_names("the proxy users #{inspect(ids)} act as")
+        |> read_user_names("the clients #{inspect(ids)} act as")
     end
   end
 
@@ -806,7 +806,7 @@ defmodule Alternera.ExportImport.Exporter do
     head: ~w(format_version resource_type id name description enabled private type plugin
              host_pattern conditions errors when
              priority deadline_ms body_max_bytes over_limit failure_log_level
-             request_body_index response_body_index access_groups access_proxy_users access_scopes labels parameters context configuration timeout_ms then
+             request_body_index response_body_index access_groups access_clients access_scopes labels parameters context configuration timeout_ms then
              output path operator value digest),
     tail:
       ~w(branches steps otherwise catches before implementation after on_error tests requires),

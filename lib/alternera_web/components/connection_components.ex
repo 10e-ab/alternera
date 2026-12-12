@@ -336,7 +336,7 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
             <.details_field label="Type">
               <.connection_type_badge type={@conn.connection_type} />
             </.details_field>
-            <%!-- Auth Method / Proxy User moved to the "Client identity"
+            <%!-- Auth Method / Client moved to the "Client identity"
                 section below, next to the certificate that proved them. --%>
             <.details_field
               :if={@conn.close_reason}
@@ -383,14 +383,14 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
 
           <%!-- Who was on the other end, and how they proved it. These four
               facts used to be split between Connection Details (auth
-              method, proxy user) and TLS Details (certificate, TLS to
+              method, client) and TLS Details (certificate, TLS to
               proxy), so answering "who was this?" meant reading two
               sections. TLS Details keeps the crypto facts — version,
               cipher, ALPN — which describe the pipe, not the peer.
               Hidden entirely when nothing identified the client. --%>
           <.details_section
             :if={
-              @conn.auth_method || @conn[:proxy_user_id] || @conn[:tls_to_proxy] ||
+              @conn.auth_method || @conn[:client_id] || @conn[:tls_to_proxy] ||
                 @conn[:client_cert_fingerprint]
             }
             title="Client Identity"
@@ -400,14 +400,14 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
               label="Auth Method"
               value={String.upcase(to_string(@conn.auth_method))}
             />
-            <%!-- display_name is set by the page from the proxy users the
-                viewer may read (ProxyUser's read policy); a viewer without
+            <%!-- display_name is set by the page from the clients the
+                viewer may read (Client's read policy); a viewer without
                 that roster, or a deleted user's connection, shows the raw id --%>
             <.details_field
-              :if={@conn[:proxy_user_id]}
-              label="Proxy User"
-              value={@conn[:proxy_user_display_name] || @conn.proxy_user_id}
-              monospace={is_nil(@conn[:proxy_user_display_name])}
+              :if={@conn[:client_id]}
+              label="Client"
+              value={@conn[:client_display_name] || @conn.client_id}
+              monospace={is_nil(@conn[:client_display_name])}
             />
             <%!-- Secure forward-proxy ingress (feature 029): whether the
                 client dialed the PROXY itself over TLS, as opposed to TLS

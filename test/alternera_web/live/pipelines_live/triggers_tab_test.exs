@@ -32,7 +32,7 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabTest do
   setup %{conn: conn} do
     tenant = create_tenant()
     user = create_user(%{current_tenant_id: tenant.id})
-    proxy_user = create_proxy_user(tenant, %{pipelines_may_act_as: true})
+    client = create_client(tenant, %{pipelines_may_act_as: true})
 
     pipeline =
       insert_pipeline(%{
@@ -46,11 +46,7 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabTest do
       })
 
     {:ok,
-     conn: log_in_user(conn, user),
-     tenant: tenant,
-     user: user,
-     proxy_user: proxy_user,
-     pipeline: pipeline}
+     conn: log_in_user(conn, user), tenant: tenant, user: user, client: client, pipeline: pipeline}
   end
 
   defp put_features(overrides) do
@@ -67,7 +63,7 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabTest do
           tenant_id: ctx.tenant.id,
           name: "s#{System.unique_integer([:positive])}",
           pipeline_id: ctx.pipeline.id,
-          proxy_user_id: ctx.proxy_user.id,
+          as_client_id: ctx.client.id,
           mode: :interval,
           interval_ms: 60_000,
           inputs: %{"queue" => "orders"}
@@ -226,7 +222,7 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabTest do
           tenant_id: ctx.tenant.id,
           name: "unreadable",
           pipeline_id: elsewhere.id,
-          proxy_user_id: ctx.proxy_user.id,
+          as_client_id: ctx.client.id,
           mode: :interval,
           interval_ms: 60_000
         })
@@ -643,7 +639,7 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabTest do
       change(view, %{
         "name" => "orders",
         "pipeline_name" => ctx.pipeline.name,
-        "proxy_user_name" => ctx.proxy_user.username,
+        "as_client_name" => ctx.client.username,
         "max_parallel" => "2",
         "inputs" => %{"queue" => "orders", "batch" => ""}
       })
@@ -718,7 +714,7 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabTest do
       change(view, %{
         "name" => "no-queue",
         "pipeline_name" => ctx.pipeline.name,
-        "proxy_user_name" => ctx.proxy_user.username
+        "as_client_name" => ctx.client.username
       })
 
       view |> element("#wb-trigger-save") |> render_click()
@@ -821,7 +817,7 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabTest do
       change(view, %{
         "name" => "orders-in",
         "pipeline_name" => worker.name,
-        "proxy_user_name" => ctx.proxy_user.username,
+        "as_client_name" => ctx.client.username,
         "max_parallel" => "4",
         "batch_size" => "8",
         "source_settings" => %{"queue" => "orders", "max_hold_ms" => "180000"},
@@ -1011,7 +1007,7 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabTest do
       change(view, %{
         "name" => "no-source",
         "pipeline_name" => worker.name,
-        "proxy_user_name" => ctx.proxy_user.username
+        "as_client_name" => ctx.client.username
       })
 
       view |> element("#wb-trigger-save") |> render_click()

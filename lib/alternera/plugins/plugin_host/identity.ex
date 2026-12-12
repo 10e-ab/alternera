@@ -1,22 +1,22 @@
 defmodule Alternera.Plugins.PluginHost.Identity do
   @moduledoc """
-  The proxy's answer to `Plugin.Provisional.Identity` (Assert caller): the
-  claims of an assertion naming the exchange's signed-in caller
-  (`Proxy.CallerAssertion.claims/4`, from the request's `auth_info`, the
-  proxy user or the token's subject), signed with the tenant's key
-  (`Proxy.CallerAssertion.sign/2`).
+  The proxy's answer to `Plugin.Provisional.Identity` (Pass client identity): the
+  claims of an assertion naming the exchange's signed-in client
+  (`Proxy.ClientIdentityToken.claims/4`, from the request's `auth_info`, the
+  client or the token's subject), signed with the tenant's key
+  (`Proxy.ClientIdentityToken.sign/2`).
   """
 
-  alias Alternera.Proxy.CallerAssertion
+  alias Alternera.Proxy.ClientIdentityToken
 
   require Logger
 
   @doc "See `Plugin.Provisional.Identity.caller/3`."
-  def caller_claims(context, audience, lifetime_seconds) do
+  def client_claims(context, audience, lifetime_seconds) do
     request = Map.get(context, :exchange_request) || %{}
     tenant_id = Map.get(context, :tenant_id)
 
-    case CallerAssertion.claims(
+    case ClientIdentityToken.claims(
            Map.get(request, :auth_info),
            tenant_id,
            audience,
@@ -28,16 +28,16 @@ defmodule Alternera.Plugins.PluginHost.Identity do
   end
 
   @doc "See `Plugin.Provisional.Identity.sign/2`."
-  def sign_caller(context, claims) do
+  def sign_client_identity(context, claims) do
     tenant_id = Map.get(context, :tenant_id)
 
-    case CallerAssertion.sign(tenant_id, claims) do
+    case ClientIdentityToken.sign(tenant_id, claims) do
       {:ok, token} ->
         {:ok, token}
 
       {:error, detail} ->
         Logger.warning(
-          "[Assert caller] could not sign for tenant #{tenant_id}: #{inspect(detail)}"
+          "[Pass client identity] could not sign for tenant #{tenant_id}: #{inspect(detail)}"
         )
 
         {:error, to_string(detail)}

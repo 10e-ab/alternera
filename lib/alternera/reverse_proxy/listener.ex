@@ -41,7 +41,7 @@ defmodule Alternera.ReverseProxy.Listener do
   identity (`SSL.ClientIdentity`) goes to the ingress in the TLS metadata
   as `:client_cert`.
 
-  A site that signs callers in with a client certificate (`sign_in`
+  A site that signs clients in with a client certificate (`sign_in`
   optional or required, `:client_certificate` in `sign_in_methods`) and has
   no bundle of its own asks for one too, with the forward door's options
   (`SecureIngress`): no certificate authorities named, no chain validation.
@@ -513,7 +513,7 @@ defmodule Alternera.ReverseProxy.Listener do
       :client_certificate in Map.get(entry, :sign_in_methods, [])
   end
 
-  # A site that signs callers in with a client certificate, and verifies none
+  # A site that signs clients in with a client certificate, and verifies none
   # against a CA bundle of its own, asks for one with the forward door's
   # options (`SecureIngress`): `verify_peer` with an accept-all `verify_fun`
   # puts the CertificateRequest on the wire without validating a chain,

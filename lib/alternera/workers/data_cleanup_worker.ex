@@ -492,7 +492,7 @@ defmodule Alternera.Workers.DataCleanupWorker do
 
   # Old compiled pipeline/mock/spy module versions, bounded by the tenant's
   # `compiled_versions_to_keep`. The pruner never raises and never deletes the
-  # active or a proxy-user-pinned version; see CompiledVersionPruner.
+  # active or a client-pinned version; see CompiledVersionPruner.
   defp prune_compiled_versions(tenant, stats) do
     {:ok, %{pipelines: pipelines, mock: mocks, spy: spies}} =
       CompiledVersionPruner.prune_tenant(tenant)

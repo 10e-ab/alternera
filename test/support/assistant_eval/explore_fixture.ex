@@ -67,7 +67,7 @@ defmodule Alternera.AssistantEval.ExploreFixture do
       - id: fetch-customer
         plugin: request
         configuration:
-          proxy_user_id: __PROXY_USER__
+          as_client_id: __CLIENT__
           method: GET
           url: https://crm.internal/customers/lookup
           headers:
@@ -112,7 +112,7 @@ defmodule Alternera.AssistantEval.ExploreFixture do
       - id: price
         plugin: request
         configuration:
-          proxy_user_id: __PROXY_USER__
+          as_client_id: __CLIENT__
           method: GET
           url: https://billing.internal/prices/legacy
     implementation:
@@ -174,7 +174,7 @@ defmodule Alternera.AssistantEval.ExploreFixture do
       - id: charge
         plugin: request
         configuration:
-          proxy_user_id: __PROXY_USER__
+          as_client_id: __CLIENT__
           method: POST
           url: https://billing.internal/charge
           headers:
@@ -196,7 +196,7 @@ defmodule Alternera.AssistantEval.ExploreFixture do
       - id: refund
         plugin: request
         configuration:
-          proxy_user_id: __PROXY_USER__
+          as_client_id: __CLIENT__
           method: POST
           url: https://billing.internal/refunds
           headers:
@@ -221,7 +221,7 @@ defmodule Alternera.AssistantEval.ExploreFixture do
       - id: fetch-invoice
         plugin: request
         configuration:
-          proxy_user_id: __PROXY_USER__
+          as_client_id: __CLIENT__
           method: GET
           url: https://billing.internal/invoices
           headers:
@@ -317,7 +317,7 @@ defmodule Alternera.AssistantEval.ExploreFixture do
       - id: rates
         plugin: request
         configuration:
-          proxy_user_id: __PROXY_USER__
+          as_client_id: __CLIENT__
           method: GET
           url: https://carriers.internal/rates
     implementation:
@@ -331,7 +331,7 @@ defmodule Alternera.AssistantEval.ExploreFixture do
       - id: model
         plugin: request
         configuration:
-          proxy_user_id: __PROXY_USER__
+          as_client_id: __CLIENT__
           method: POST
           url: https://ml.internal/recommend
     implementation:
@@ -395,10 +395,10 @@ defmodule Alternera.AssistantEval.ExploreFixture do
 
   @doc """
   Builds the tenant: helpers first, so the Call steps resolve their names,
-  a proxy user the Request steps call as and the secrets they name.
+  a client the Request steps call as and the secrets they name.
   """
   def build!(ctx) do
-    caller = TestHelpers.create_proxy_user(ctx.tenant, %{pipelines_may_act_as: true})
+    caller = TestHelpers.create_client(ctx.tenant, %{pipelines_may_act_as: true})
 
     # The secrets the steps name, so that the tests run through them.
     for key <- ~w(CRM_TOKEN PAYMENT_API_KEY BILLING_TOKEN) do
@@ -419,12 +419,12 @@ defmodule Alternera.AssistantEval.ExploreFixture do
     names =
       Enum.reduce(@helpers ++ @endpoints, names(ctx), fn yaml, names ->
         pipeline =
-          pipeline!(ctx, String.replace(yaml, "__PROXY_USER__", to_string(caller.id)), names)
+          pipeline!(ctx, String.replace(yaml, "__CLIENT__", to_string(caller.id)), names)
 
         Map.put(names, pipeline.name, to_string(pipeline.id))
       end)
 
-    # The fillers name no pipeline and no proxy user, so what their text
+    # The fillers name no pipeline and no client, so what their text
     # parses to is the same for every tenant: parsed once per VM, not per
     # build (the YAML parse was about a quarter of a build).
     for fields <- filler_fields(names) do

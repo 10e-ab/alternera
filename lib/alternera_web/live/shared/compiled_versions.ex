@@ -9,7 +9,7 @@ defmodule AlterneraWeb.Live.Shared.CompiledVersions do
   so every version is offered.
 
   Before pruning existed each dropdown carried its own hard cap (100 on the pipelines
-  page, 25 per proxy-user row, none on the tests page) to keep an unbounded
+  page, 25 per client row, none on the tests page) to keep an unbounded
   version list from rendering thousands of `<option>`s. Retention is that bound
   now.
 

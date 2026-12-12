@@ -396,7 +396,7 @@ defmodule Alternera.Proxy.Connect do
     # other dial of them (`SelfLoopGuard`, which the H1, H2 and WebSocket
     # dials already ask). The SSRF guard does not cover it: the node's own
     # routable address is on no deny list, and an allowlist entry for loopback
-    # admits `127.0.0.1` on every port. Inside such a tunnel a proxy user
+    # admits `127.0.0.1` on every port. Inside such a tunnel a client
     # reached the forward door again from the node's own address, where ten
     # wrong credentials block that address for every internal call the node
     # makes through itself (introspection, key sets, token fetches).
@@ -646,7 +646,7 @@ defmodule Alternera.Proxy.Connect do
           target_port: port,
           tenant_id: tenant_id
         }
-        |> Map.merge(ConnectionRecorder.proxy_user_attrs(auth_info))
+        |> Map.merge(ConnectionRecorder.client_attrs(auth_info))
         |> Map.merge(tls_info)
         |> Map.merge(ConnectionRecorder.local_addr_attrs(socket))
       )
@@ -1762,7 +1762,7 @@ defmodule Alternera.Proxy.Connect do
                 :ip,
                 :tenant_id,
                 :display_name,
-                :proxy_user_id,
+                :client_id,
                 :inbound_connection_id,
                 # See plaintext path: the mock/spy version selection.
                 :mock_version,
@@ -2149,7 +2149,7 @@ defmodule Alternera.Proxy.Connect do
           handshake_duration_us: handshake_duration_us,
           auth_method: auth_method
         }
-        |> Map.merge(ConnectionRecorder.proxy_user_attrs(auth_info))
+        |> Map.merge(ConnectionRecorder.client_attrs(auth_info))
         |> Map.merge(tls_info)
         |> Map.merge(proxy_cert)
         |> Map.merge(ConnectionRecorder.local_addr_attrs(ssl_socket))
@@ -2966,7 +2966,7 @@ defmodule Alternera.Proxy.Connect do
         target_port: port,
         tenant_id: tenant_id
       }
-      |> Map.merge(ConnectionRecorder.proxy_user_attrs(auth_info))
+      |> Map.merge(ConnectionRecorder.client_attrs(auth_info))
       |> Map.merge(ConnectionRecorder.local_addr_attrs(socket))
     )
   end

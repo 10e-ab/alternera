@@ -1,7 +1,7 @@
 #!/usr/bin/env elixir
 
 # Cleanup script to remove all test data created by integration tests
-# This includes test tenant, proxy users, and exchanges
+# This includes test tenant, clients, and exchanges
 #
 # Run from project root: elixir scripts/cleanup_test_data.exs
 
@@ -17,7 +17,7 @@ defmodule TestDataCleanup do
     IO.puts("=" <> String.duplicate("=", 50))
     IO.puts("This will delete:")
     IO.puts("  • Test tenant: #{@test_tenant_name}")
-    IO.puts("  • All proxy users for this tenant")
+    IO.puts("  • All clients for this tenant")
     IO.puts("  • All tenant admins for this tenant") 
     IO.puts("  • All exchanges/requests/responses for this tenant")
     IO.puts("")
@@ -53,8 +53,8 @@ defmodule TestDataCleanup do
           # 2. Delete proxy IP addresses
           delete_proxy_ip_addresses(conn, tenant_id)
           
-          # 3. Delete proxy users
-          delete_proxy_users(conn, tenant_id)
+          # 3. Delete clients
+          delete_clients(conn, tenant_id)
           
           # 4. Delete tenant users (admins)
           delete_tenant_users(conn, tenant_id)
@@ -144,11 +144,11 @@ defmodule TestDataCleanup do
     end
   end
   
-  defp delete_proxy_users(conn, tenant_id) do
-    IO.write("  Deleting proxy users... ")
+  defp delete_clients(conn, tenant_id) do
+    IO.write("  Deleting clients... ")
     
     # First get the users for logging
-    list_query = "SELECT username FROM proxy_users WHERE tenant_id = $1"
+    list_query = "SELECT username FROM clients WHERE tenant_id = $1"
     
     users = case Postgrex.query(conn, list_query, [tenant_id]) do
       {:ok, %{rows: rows}} -> Enum.map(rows, fn [username] -> username end)
@@ -156,7 +156,7 @@ defmodule TestDataCleanup do
     end
     
     if users != [] do
-      delete_query = "DELETE FROM proxy_users WHERE tenant_id = $1"
+      delete_query = "DELETE FROM clients WHERE tenant_id = $1"
       
       case Postgrex.query(conn, delete_query, [tenant_id]) do
         {:ok, %{num_rows: num}} ->
@@ -165,7 +165,7 @@ defmodule TestDataCleanup do
           IO.puts("❌ Failed: #{inspect(error)}")
       end
     else
-      IO.puts("✅ No proxy users to delete")
+      IO.puts("✅ No clients to delete")
     end
   end
   

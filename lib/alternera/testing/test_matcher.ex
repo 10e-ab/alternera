@@ -13,8 +13,8 @@ defmodule Alternera.Testing.TestMatcher do
   compiled BEAM module (`TestsRuntime.execute_match/3`), and the compiled
   module's answer is final: a compiled no-match is a no-match, never a second
   try through the interpreter. Interpreted matching runs only when there is no
-  compiled module to ask — compiled tests disabled, no active version, a proxy
-  user pinned to version 0 or to a version that no longer exists — or when the
+  compiled module to ask — compiled tests disabled, no active version, a
+  client pinned to version 0 or to a version that no longer exists — or when the
   compiled module raised, exited or threw. When only the mock side lacks a
   module and the compiled spy matches, `execute_match/3` asks
   `find_first_interpreted_mock/2`, and a mock it finds is served instead.
@@ -780,7 +780,7 @@ defmodule Alternera.Testing.TestMatcher do
   mock matches, and a pipeline's answer ends the request before that lookup,
   so the codecs ask this for those answers instead.
 
-  Asks the compiled spy module when there is one (with the proxy user's spy
+  Asks the compiled spy module when there is one (with the client's spy
   version), the interpreted scan over the spies otherwise. Reads the host
   no-match cache, whose entries mean no test of either type, but never
   writes it: a host with no spies may still have mocks. `prepare:` works as
@@ -1117,27 +1117,27 @@ defmodule Alternera.Testing.TestMatcher do
     }
   end
 
-  defp dispatch_extract_details("proxy_user", condition, request) do
+  defp dispatch_extract_details("client", condition, request) do
     %{
-      type: "proxy_user",
+      type: "client",
       expected: Map.get(condition, "value"),
-      actual: Matching.request_proxy_user_id(request)
+      actual: Matching.request_client_id(request)
     }
   end
 
-  defp dispatch_extract_details("caller_group", condition, request) do
+  defp dispatch_extract_details("client_group", condition, request) do
     %{
-      type: "caller_group",
+      type: "client_group",
       expected: Map.get(condition, "value"),
-      actual: Matching.request_caller_groups(request)
+      actual: Matching.request_client_groups(request)
     }
   end
 
-  defp dispatch_extract_details("caller_scope", condition, request) do
+  defp dispatch_extract_details("client_scope", condition, request) do
     %{
-      type: "caller_scope",
+      type: "client_scope",
       expected: Map.get(condition, "value"),
-      actual: Matching.request_caller_scopes(request)
+      actual: Matching.request_client_scopes(request)
     }
   end
 
@@ -1359,7 +1359,7 @@ defmodule Alternera.Testing.TestMatcher do
   scan matches (`{:ok, test, match_info}`, else `{:error, :no_match}`).
   Mock matching is otherwise unchanged: the codecs pass the request the
   tests see at that point, with its identity restored. The scan reads the
-  enabled list, not a compiled version, so a proxy user's pinned mock
+  enabled list, not a compiled version, so a client's pinned mock
   version does not apply to it. Writes nothing to the host no-match
   cache. `prepare:` works as in `find_matching_test_with_mode/3`.
   """

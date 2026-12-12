@@ -3,8 +3,8 @@ defmodule Alternera.RecordCache do
   Shared, TTL-bounded ETS cache for short-lived memoization of database records
   on LiveView / render paths.
 
-  This exists to replace per-process **process-dictionary** caches (e.g. proxy
-  user / tenant / rule lookups memoized while rendering expanded monitor rows).
+  This exists to replace per-process **process-dictionary** caches (e.g.
+  client / tenant / rule lookups memoized while rendering expanded monitor rows).
   Those pdict caches grew unbounded for the life of the LiveView process and were
   never invalidated, so a renamed tenant or rule kept showing a stale value.
 
@@ -15,7 +15,7 @@ defmodule Alternera.RecordCache do
     * cross-session sharing — one table instead of one copy per LiveView process,
     * one place for the caching policy instead of three hand-rolled copies.
 
-  Keys are namespaced tuples chosen by the caller, e.g. `{:proxy_user, id}`.
+  Keys are namespaced tuples chosen by the caller, e.g. `{:client, id}`.
   Only cache immutable-enough-for-a-few-seconds records here; anything requiring
   strong consistency should read through to the database.
   """

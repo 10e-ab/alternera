@@ -41,16 +41,16 @@ defmodule Alternera.SSL.ProxyClientCertStore do
 
   @typedoc """
   Match-ready registration entry, as cached (keyed by fingerprint). Carries
-  the proxy user's per-user version pins so the accept path never needs a
+  the client's per-user version pins so the accept path never needs a
   DB read (handler processes run outside any test sandbox, and the hot
   path must stay ETS-only).
   """
   @type entry :: %{
-          proxy_user_id: binary() | nil,
+          client_id: binary() | nil,
           tenant_id: binary(),
           display_name: binary() | nil,
           cert_active: boolean(),
-          proxy_user_active: boolean(),
+          client_active: boolean(),
           auth_methods: [atom()],
           auth_match: :any | :all,
           all_reverse_sites: boolean(),
@@ -106,7 +106,7 @@ defmodule Alternera.SSL.ProxyClientCertStore do
   @doc """
   Resolve a client certificate presented at reverse site `site_id`
   (`Proxy.ReverseSignIn`). As `match/1`, but without the method check:
-  the reverse door asks whether the proxy user may sign in at the site
+  the reverse door asks whether the client may sign in at the site
   (`all_reverse_sites`, `reverse_site_ids`), `:site_not_allowed` when not,
   and `ReverseSignIn` then whether the user signs in with a certificate
   (`Accounts.SignInMethods`).
@@ -186,7 +186,7 @@ defmodule Alternera.SSL.ProxyClientCertStore do
     # `handle_continue`, so one repeatable raise became a restart loop that
     # exhausted the supervisor's restart intensity and took the whole
     # application down with it (observed 2026-09-12: a dev hot-recompile
-    # purged `ProxyUser` mid-reload, `Ash.Query.load(:proxy_user)` raised
+    # purged `Client` mid-reload, `Ash.Query.load(:client)` raised
     # ArgumentError, four crashes landed in 35ms, app exited).
     exception ->
       Logger.error(
@@ -322,13 +322,13 @@ defmodule Alternera.SSL.ProxyClientCertStore do
       entry.cert_active != true ->
         {:error, :inactive}
 
-      # Registered but not yet bound to a proxy user: there is no identity to
+      # Registered but not yet bound to a client: there is no identity to
       # authenticate AS. Distinguished from :user_inactive so the log says
       # "finish assigning this certificate", not "this user is disabled".
-      entry.proxy_user_id == nil ->
+      entry.client_id == nil ->
         {:error, :unassigned}
 
-      entry.proxy_user_active != true ->
+      entry.client_active != true ->
         {:error, :user_inactive}
 
       # Unified auth model: a registration only participates in handshake
@@ -356,7 +356,7 @@ defmodule Alternera.SSL.ProxyClientCertStore do
   # raising. It exists because the containment guarantee in `read_snapshot/0`
   # is about EXCEPTIONS, and there is no honest way to make the real Ash read
   # throw from a test — the sandbox hands every process a connection, and the
-  # production trigger (a hot recompile purging `ProxyUser`) cannot be staged
+  # production trigger (a hot recompile purging `Client`) cannot be staged
   # in-process without killing the suite the same way it killed the app.
   defp load_entries do
     case Application.get_env(:alternera, __MODULE__, [])[:loader] do
@@ -374,7 +374,7 @@ defmodule Alternera.SSL.ProxyClientCertStore do
     # triggers a refresh so the flip doesn't wait on the periodic reload.
     ProxyClientCertificate
     |> Ash.Query.filter(tenant.disabled == false)
-    |> Ash.Query.load(:proxy_user)
+    |> Ash.Query.load(:client)
     |> Ash.read(authorize?: false)
     |> case do
       {:ok, certs} -> {:ok, Enum.map(certs, &to_row/1)}
@@ -386,24 +386,24 @@ defmodule Alternera.SSL.ProxyClientCertStore do
     row =
       Map.merge(
         %{
-          proxy_user_id: cert.proxy_user_id,
+          client_id: cert.client_id,
           tenant_id: cert.tenant_id,
           cert_active: cert.active,
           valid_from: cert.valid_from,
           valid_until: cert.valid_until
         },
-        proxy_user_fields(cert.proxy_user)
+        client_fields(cert.client)
       )
 
     {cert.fingerprint_sha256, row}
   end
 
-  # The certificate's proxy user as the row carries it; a certificate whose
+  # The certificate's client as the row carries it; a certificate whose
   # user is gone gets the fields of an inactive user with no methods.
-  defp proxy_user_fields(nil) do
+  defp client_fields(nil) do
     %{
       display_name: nil,
-      proxy_user_active: false,
+      client_active: false,
       auth_methods: [],
       auth_match: :any,
       all_reverse_sites: false,
@@ -413,16 +413,16 @@ defmodule Alternera.SSL.ProxyClientCertStore do
     }
   end
 
-  defp proxy_user_fields(proxy_user) do
+  defp client_fields(client) do
     %{
-      display_name: proxy_user.display_name,
-      proxy_user_active: proxy_user.active == true,
-      auth_methods: SignInMethods.forward(proxy_user.auth_methods || []),
-      auth_match: proxy_user.auth_match || :any,
-      all_reverse_sites: proxy_user.all_reverse_sites == true,
-      reverse_site_ids: proxy_user.reverse_site_ids || [],
-      mock_version: proxy_user.mock_version,
-      spy_version: proxy_user.spy_version
+      display_name: client.display_name,
+      client_active: client.active == true,
+      auth_methods: SignInMethods.forward(client.auth_methods || []),
+      auth_match: client.auth_match || :any,
+      all_reverse_sites: client.all_reverse_sites == true,
+      reverse_site_ids: client.reverse_site_ids || [],
+      mock_version: client.mock_version,
+      spy_version: client.spy_version
     }
   end
 

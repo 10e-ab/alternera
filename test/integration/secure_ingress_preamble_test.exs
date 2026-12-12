@@ -4,7 +4,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
   `specs/030-relay-channel-auth/contracts/preamble_protocol.md` and research
   D3–D8/D13.
 
-  The headline: a proxy user requiring cert+password (`auth_match: :all`)
+  The headline: a client requiring cert+password (`auth_match: :all`)
   authenticates through the relay's channel preamble for EVERY inner
   protocol — h2c included, which today is refused with
   `:password_credentials_required` because HPACK cannot be spliced.
@@ -50,8 +50,8 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
     tenant = set_tenant!(create_tenant(), %{allowed_outbound_protocols: [:http1, :https1]})
 
     # THE fixture this feature exists for: cert+password, both required.
-    proxy_user =
-      create_proxy_user(tenant, %{
+    client =
+      create_client(tenant, %{
         auth_methods: [:password, :client_cert],
         auth_match: :all,
         display_name: "Tunnel mTLS+Password (test)",
@@ -59,9 +59,9 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
         relay_client_address: true
       })
 
-    password = proxy_user.__metadata__[:plaintext_password]
+    password = client.__metadata__[:plaintext_password]
 
-    registration = register_cert!(tenant, proxy_user)
+    registration = register_cert!(tenant, client)
     refresh_cert_store!()
 
     upstream = start_plain_upstream!("preamble-upstream-ok")
@@ -72,7 +72,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
       port: port,
       upstream: upstream,
       tenant: tenant,
-      proxy_user: proxy_user,
+      client: client,
       password: password,
       registration: registration
     }
@@ -95,7 +95,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
       sock =
         rpsr_connect!(ctx.port,
           identity: :client,
-          auth: {ctx.proxy_user.username, ctx.password},
+          auth: {ctx.client.username, ctx.password},
           client_ip: "10.1.2.3",
           client_port: 54_321,
           trailing: frames
@@ -114,7 +114,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
       sock =
         rpsr_connect!(ctx.port,
           identity: :client,
-          auth: {ctx.proxy_user.username, ctx.password}
+          auth: {ctx.client.username, ctx.password}
         )
 
       resp = request!(sock, absolute_get(ctx.upstream.port, path))
@@ -137,7 +137,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
       sock =
         rpsr_connect!(ctx.port,
           identity: :client,
-          auth: {ctx.proxy_user.username, ctx.password}
+          auth: {ctx.client.username, ctx.password}
         )
 
       connect_head =
@@ -169,7 +169,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
       sock =
         rpsr_connect!(ctx.port,
           identity: :client,
-          auth: {ctx.proxy_user.username, ctx.password},
+          auth: {ctx.client.username, ctx.password},
           client_ip: "203.0.113.7",
           client_port: 61_234
         )
@@ -189,14 +189,14 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
                "channel (D7), got: #{inspect(row.client_ip)}"
 
       assert row.alpn_protocol == "rpsr/1"
-      assert row.proxy_user_id == ctx.proxy_user.id
+      assert row.client_id == ctx.client.id
     end
 
     # TLS-7 in docs/PROXY_SECURITY_REVIEW.md: being authenticated is not
     # enough to choose the address the row records.
     test "without the permission the observed address is recorded, not the asserted one",
          ctx do
-      ctx.proxy_user
+      ctx.client
       |> Ash.Changeset.for_update(:update, %{relay_client_address: false}, authorize?: false)
       |> Ash.update!(authorize?: false, tenant: ctx.tenant.id)
 
@@ -205,7 +205,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
       sock =
         rpsr_connect!(ctx.port,
           identity: :client,
-          auth: {ctx.proxy_user.username, ctx.password},
+          auth: {ctx.client.username, ctx.password},
           client_ip: "203.0.113.7",
           client_port: 61_234
         )
@@ -216,14 +216,14 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
 
       row = assert_inbound_row_for(ctx.tenant.id, path)
       assert row.client_ip == "127.0.0.1"
-      assert row.proxy_user_id == ctx.proxy_user.id
+      assert row.client_id == ctx.client.id
     end
   end
 
   describe "password-only channel — no certificate (Option B, D3)" do
     setup ctx do
       pw_user =
-        create_proxy_user(ctx.tenant, %{
+        create_client(ctx.tenant, %{
           auth_methods: [:password],
           auth_match: :any,
           display_name: "Password-only relay user",
@@ -259,13 +259,13 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
       row = assert_inbound_row_for(ctx.tenant.id, path)
       assert row.auth_method == "basic", "the password method attributes the row (D8)"
       assert row.client_ip == "198.51.100.4"
-      assert row.proxy_user_id == ctx.pw_user.id
+      assert row.client_id == ctx.pw_user.id
     end
 
     test "a password-only user without the permission is recorded at the observed address",
          ctx do
       plain =
-        create_proxy_user(ctx.tenant, %{
+        create_client(ctx.tenant, %{
           auth_methods: [:password],
           auth_match: :any,
           display_name: "Password-only user, no relay permission"
@@ -286,7 +286,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
 
       row = assert_inbound_row_for(ctx.tenant.id, path)
       assert row.client_ip == "127.0.0.1"
-      assert row.proxy_user_id == plain.id
+      assert row.client_id == plain.id
     end
 
     test "h2c succeeds for the password-only user", ctx do
@@ -326,7 +326,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
       sock =
         rpsr_connect!(ctx.port,
           identity: :client,
-          auth: {ctx.proxy_user.username, "definitely-not-the-password"}
+          auth: {ctx.client.username, "definitely-not-the-password"}
         )
 
       assert {:error, :closed} = :ssl.recv(sock, 0, 5_000)
@@ -339,7 +339,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
     end
 
     test "a valid credential for a DIFFERENT user refuses (cert channel, :all)", ctx do
-      other = create_proxy_user(ctx.tenant, %{auth_methods: [:password], auth_match: :any})
+      other = create_client(ctx.tenant, %{auth_methods: [:password], auth_match: :any})
 
       sock =
         rpsr_connect!(ctx.port,
@@ -348,14 +348,14 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
         )
 
       assert {:error, :closed} = :ssl.recv(sock, 0, 5_000),
-             "under :all the credential must resolve to the SAME proxy user as the cert"
+             "under :all the credential must resolve to the SAME client as the cert"
     end
 
     test "a present-but-INVALID credential refuses even when nothing is owed", ctx do
       # A cert-only (:any) user owes no password — but a wrong credential is
       # evidence of misconfiguration and always refuses (D5, both tables).
       cert_only =
-        create_proxy_user(ctx.tenant, %{
+        create_client(ctx.tenant, %{
           auth_methods: [:client_cert],
           auth_match: :any,
           display_name: "Cert-only"
@@ -379,7 +379,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
       sock =
         rpsr_connect!(ctx.port,
           identity: :none,
-          auth: {ctx.proxy_user.username, ctx.password}
+          auth: {ctx.client.username, ctx.password}
         )
 
       assert {:error, :closed} = :ssl.recv(sock, 0, 5_000),
@@ -409,7 +409,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
             {:error, reason}
 
           {:ok, sock} ->
-            _ = :ssl.send(sock, build_preamble(auth: {ctx.proxy_user.username, ctx.password}))
+            _ = :ssl.send(sock, build_preamble(auth: {ctx.client.username, ctx.password}))
             outcome = :ssl.recv(sock, 0, 5_000)
             :ssl.close(sock)
             outcome
@@ -429,7 +429,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
       # connection observes. Without D13 the channel would silently
       # authenticate as B and ignore the explicit credential.
       user_b =
-        create_proxy_user(ctx.tenant, %{
+        create_client(ctx.tenant, %{
           auth_methods: [:ip],
           auth_match: :any,
           display_name: "Ambient IP user B"
@@ -443,7 +443,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
       scrub_ip_cache_on_exit("127.0.0.1")
 
       user_a =
-        create_proxy_user(ctx.tenant, %{
+        create_client(ctx.tenant, %{
           auth_methods: [:password],
           auth_match: :any,
           display_name: "Credentialed user A"
@@ -467,7 +467,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
 
       row = assert_inbound_row_for(ctx.tenant.id, path)
 
-      assert row.proxy_user_id == ctx.user_a.id,
+      assert row.client_id == ctx.user_a.id,
              "the explicit credential selects the identity — the ambient allowlist " <>
                "match for B must not override it (D13)"
     end
@@ -491,7 +491,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
     test "the allowlist is enforced against the OBSERVED address", ctx do
       # Passing case: allowlist contains the observed 127.0.0.1.
       both_user =
-        create_proxy_user(ctx.tenant, %{
+        create_client(ctx.tenant, %{
           auth_methods: [:password, :ip],
           auth_match: :all,
           display_name: "ip+password :all (allowlisted)"
@@ -518,7 +518,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
       # selection, never policy bypass). Asserting a client-ip on the
       # allowlist must not help (Q2).
       strict_user =
-        create_proxy_user(ctx.tenant, %{
+        create_client(ctx.tenant, %{
           auth_methods: [:password, :ip],
           auth_match: :all,
           display_name: "ip+password :all (elsewhere)"
@@ -544,7 +544,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
     test "the connection proceeds under per-request auth; the asserted client-ip is IGNORED",
          ctx do
       pw_user =
-        create_proxy_user(ctx.tenant, %{auth_methods: [:password], auth_match: :any})
+        create_client(ctx.tenant, %{auth_methods: [:password], auth_match: :any})
 
       path = "/preamble-anon-#{System.unique_integer([:positive])}"
 
@@ -583,7 +583,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
 
     test "an asserted client-ip does NOT satisfy an :ip-method user (Q2)", ctx do
       ip_user =
-        create_proxy_user(ctx.tenant, %{
+        create_client(ctx.tenant, %{
           auth_methods: [:ip],
           auth_match: :any,
           display_name: "IP-only, far away"
@@ -611,7 +611,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
   describe "http/1.1 fallback is byte-for-byte 029 (regression guard)" do
     test "a cert-only user works over http/1.1 with no preamble", ctx do
       cert_only =
-        create_proxy_user(ctx.tenant, %{auth_methods: [:client_cert], auth_match: :any})
+        create_client(ctx.tenant, %{auth_methods: [:client_cert], auth_match: :any})
 
       register_cert!(ctx.tenant, cert_only, cert_pem: MtlsFixtures.stranger_client().cert_pem)
       refresh_cert_store!()
@@ -636,7 +636,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
           absolute_get(
             ctx.upstream.port,
             "/fallback-all-header",
-            [basic_auth_header(ctx.proxy_user.username, ctx.password)]
+            [basic_auth_header(ctx.client.username, ctx.password)]
           )
         )
 
@@ -677,7 +677,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
           absolute_get(
             ctx.upstream.port,
             "/unlicensed-relay-fallback",
-            [basic_auth_header(ctx.proxy_user.username, ctx.password)]
+            [basic_auth_header(ctx.client.username, ctx.password)]
           )
         )
 
@@ -702,7 +702,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
       sock =
         rpsr_connect!(ctx.port,
           identity: :client,
-          auth: {ctx.proxy_user.username, ctx.password}
+          auth: {ctx.client.username, ctx.password}
         )
 
       assert {:error, :closed} = :ssl.recv(sock, 0, 5_000),
@@ -721,7 +721,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
       # let one client's failures elsewhere blackhole them all, while the
       # identical client on 029's http/1.1 is admitted with no gate at all.
       cert_only =
-        create_proxy_user(ctx.tenant, %{
+        create_client(ctx.tenant, %{
           auth_methods: [:client_cert],
           auth_match: :any,
           display_name: "Cert-only, nothing owed"
@@ -769,7 +769,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
   describe "per-request Proxy-Authorization is IGNORED on a relay channel" do
     setup ctx do
       channel_user =
-        create_proxy_user(ctx.tenant, %{
+        create_client(ctx.tenant, %{
           auth_methods: [:password],
           auth_match: :any,
           display_name: "Relay-configured channel user",
@@ -777,10 +777,10 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
         })
 
       other_user =
-        create_proxy_user(ctx.tenant, %{
+        create_client(ctx.tenant, %{
           auth_methods: [:password],
           auth_match: :any,
-          display_name: "Some other proxy user"
+          display_name: "Some other client"
         })
 
       %{
@@ -822,9 +822,9 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
 
       row = assert_inbound_row_for(ctx.tenant.id, path)
 
-      assert row.proxy_user_id == ctx.channel_user.id,
+      assert row.client_id == ctx.channel_user.id,
              "the CHANNEL user must serve — a client-supplied credential may never " <>
-               "select a different proxy user"
+               "select a different client"
 
       assert row.client_ip == "198.51.100.9"
     end
@@ -856,7 +856,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
       :ssl.close(sock)
 
       row = assert_inbound_row_for(ctx.tenant.id, path)
-      assert row.proxy_user_id == ctx.channel_user.id
+      assert row.client_id == ctx.channel_user.id
     end
 
     test "H1: an ip-only user's courtesy credential is ignored", ctx do
@@ -864,7 +864,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
       # helpers attach proxy-authorization to every request, and an
       # :ip-method user's credential can never verify.
       ip_user =
-        create_proxy_user(ctx.tenant, %{
+        create_client(ctx.tenant, %{
           auth_methods: [:ip],
           auth_match: :any,
           display_name: "IP-authed client behind the relay"
@@ -906,7 +906,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
       :ssl.close(sock)
 
       row = assert_inbound_row_for(ctx.tenant.id, path)
-      assert row.proxy_user_id == ctx.channel_user.id
+      assert row.client_id == ctx.channel_user.id
     end
 
     test "CONNECT: a client-supplied credential does not re-point the tunnel", ctx do
@@ -948,7 +948,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
       sock =
         rpsr_connect!(ctx.port,
           identity: :client,
-          auth: {ctx.proxy_user.username, ctx.password},
+          auth: {ctx.client.username, ctx.password},
           trailing: fragment
         )
 
@@ -967,7 +967,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
       sock =
         rpsr_connect!(ctx.port,
           identity: :client,
-          auth: {ctx.proxy_user.username, ctx.password},
+          auth: {ctx.client.username, ctx.password},
           client_ip: "203.0.113.9",
           client_port: 61_235
         )
@@ -1055,7 +1055,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
   defp deadline, do: System.monotonic_time(:millisecond) + 10_000
 
   # The Authenticator IP cache is global ETS keyed by IP string. It cannot
-  # be cleaned with `invalidate_proxy_user_cache/1` from on_exit: on_exit
+  # be cleaned with `invalidate_client_cache/1` from on_exit: on_exit
   # callbacks run LIFO, i.e. BEFORE the DataCase sandbox owner stops, so the
   # invalidation's DB reload still SEES the test's uncommitted rows and
   # faithfully re-inserts the entry it just deleted. Delete the ETS keys
@@ -1091,7 +1091,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
       fn ->
         rows =
           traffic_query(
-            "SELECT auth_method, client_ip, client_port, alpn_protocol, proxy_user_id " <>
+            "SELECT auth_method, client_ip, client_port, alpn_protocol, client_id " <>
               "FROM inbound_connections WHERE id = $1",
             [inbound_id]
           )
@@ -1103,7 +1103,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
           client_ip: client_ip,
           client_port: client_port,
           alpn_protocol: alpn,
-          proxy_user_id: pu_id && Ecto.UUID.load!(pu_id)
+          client_id: pu_id && Ecto.UUID.load!(pu_id)
         }
       end,
       timeout: 10_000

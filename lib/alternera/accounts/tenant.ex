@@ -345,7 +345,7 @@ defmodule Alternera.Accounts.Tenant do
     # Deleting a tenant is deliberately hard but possible: it must be disabled,
     # have no other members, and the operator must have removed its content and
     # credentials first (see Alternera.Accounts.TenantDeletion). What is
-    # left — proxy users, recorded traffic, partitions, files, caches — goes
+    # left — clients, recorded traffic, partitions, files, caches — goes
     # with it. The same rules apply to the admin UI, MCP and the JSON:API.
     destroy :destroy do
       primary? true
@@ -705,7 +705,7 @@ defmodule Alternera.Accounts.Tenant do
     # auth, client certs, reverse-proxy vhosts) so a disabled tenant's
     # traffic is refused on the next request, not after the cache TTLs.
     # No-op on updates that don't change the flag. Update only, like the
-    # cache drop above: a destroyed tenant cascades its proxy users and IPs
+    # cache drop above: a destroyed tenant cascades its clients and IPs
     # away, and the auth caches converge via their TTL/periodic reloads.
     change Alternera.Accounts.Changes.RefreshAuthCachesOnDisabledChange,
       on: [:update]
@@ -1211,7 +1211,7 @@ defmodule Alternera.Accounts.Tenant do
 
     # Compiled pipeline/mock/spy module versions kept per kind by
     # Alternera.CompiledVersionPruner (DataCleanupWorker). The active
-    # version and any version pinned on a proxy user are always kept on top.
+    # version and any version pinned on a client are always kept on top.
     attribute :compiled_versions_to_keep, :integer do
       description "Compiled pipeline/mock/spy versions to keep per kind; older ones are pruned by data cleanup (0 = keep every version)"
       allow_nil? false
@@ -1751,7 +1751,7 @@ defmodule Alternera.Accounts.Tenant do
 
   relationships do
     has_many :memberships, Alternera.Accounts.UserTenantMembership
-    has_many :proxy_users, Alternera.Accounts.ProxyUser
+    has_many :clients, Alternera.Accounts.Client
     has_many :http_exchanges, Alternera.Proxy.HttpExchange
     has_many :api_keys, Alternera.Accounts.ApiKey
     has_many :certificates, Alternera.SSL.TenantCertificate

@@ -1,8 +1,8 @@
 defmodule Alternera.Mcp.UsagePlanTools do
   @moduledoc """
   MCP tools for the tenant's usage plans (`Accounts.UsagePlan`): list,
-  create, change and delete them. Assigning one is a field of the proxy
-  user, trusted issuer and reverse site tools.
+  create, change and delete them. Assigning one is a field of the
+  client, trusted issuer and reverse site tools.
   """
 
   use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
@@ -12,20 +12,20 @@ defmodule Alternera.Mcp.UsagePlanTools do
   alias Alternera.Accounts.UsagePlan
   alias Alternera.ErrorMessage
   alias Alternera.Mcp.ErrorLog
-  alias Alternera.Proxy.CallerLimits
+  alias Alternera.Proxy.ClientLimits
 
   @limit_fields UsagePlan.limit_fields()
 
   @caller_args_doc """
-  Name the caller by proxy_user_id, or by caller_key as `${caller.key}`
-  reads it: user:<proxy_user_id>, subject:<trusted_issuer_id>:<subject>, or
+  Name the client by client_id, or by client_ref as `${client.ref}`
+  reads it: client:<client_id>, subject:<trusted_issuer_id>:<subject>, or
   address:<ip> for an anonymous one.
   """
 
   actions do
     action :list_usage_plans, :map do
       description """
-      List the tenant's usage plans: what each lets one caller send (a rate
+      List the tenant's usage plans: what each lets one client send (a rate
       per window with a burst, a quota per calendar day or month in UTC).
       """
 
@@ -50,12 +50,12 @@ defmodule Alternera.Mcp.UsagePlanTools do
       description """
       Create a usage plan: a rate (rate_requests per rate_per_seconds, with
       rate_burst that may pass at once), a quota (quota_requests per
-      quota_period, day or month in UTC), or both. Assign it to a proxy user,
-      a trusted issuer or a reverse site to limit callers.
+      quota_period, day or month in UTC), or both. Assign it to a client,
+      a trusted issuer or a reverse site to limit clients.
       """
 
       argument :name, :string do
-        description "What the plan is called (1-100 characters, unique in the tenant); never sent to a caller"
+        description "What the plan is called (1-100 characters, unique in the tenant); never sent to a client"
         allow_nil? false
       end
 
@@ -100,7 +100,7 @@ defmodule Alternera.Mcp.UsagePlanTools do
 
     action :update_usage_plan, :map do
       description """
-      Change a usage plan; callers of it see the change within seconds.
+      Change a usage plan; clients on it see the change within seconds.
       Pass remove_rate or remove_quota to drop that limit.
       """
 
@@ -164,7 +164,7 @@ defmodule Alternera.Mcp.UsagePlanTools do
 
     action :delete_usage_plan, :map do
       description """
-      Delete a usage plan. Refused while a proxy user, trusted issuer or
+      Delete a usage plan. Refused while a client, trusted issuer or
       reverse site names it: the error says how many.
       """
 
@@ -201,21 +201,23 @@ defmodule Alternera.Mcp.UsagePlanTools do
       end
     end
 
-    action :get_caller_usage, :map do
+    action :get_client_usage, :map do
       description """
-                  Show what one caller has used of its quota today and this month, per
+                  Show what one client has used of its quota today and this month, per
                   site (bucket site:<reverse_site_id>) and at the forward proxy port
                   (bucket forward), summed over every node up to the last few seconds.
                   """ <> @caller_args_doc
 
-      argument :proxy_user_id, :uuid, description: "UUID of a proxy user"
-      argument :caller_key, :string, description: "The caller key, as ${caller.key} reads it"
+      argument :client_id, :uuid, description: "UUID of a client"
+
+      argument :client_ref, :string,
+        description: "The client reference, as ${client.ref} reads it"
 
       run fn input, context ->
-        with_context(context, "get_caller_usage", fn tenant_id, _opts ->
-          with {:ok, key} <- caller_key(input.arguments),
-               {:ok, rows} <- CallerLimits.usage(tenant_id, key) do
-            {:ok, %{caller_key: key, usage: rows}}
+        with_context(context, "get_client_usage", fn tenant_id, _opts ->
+          with {:ok, key} <- client_ref(input.arguments),
+               {:ok, rows} <- ClientLimits.usage(tenant_id, key) do
+            {:ok, %{client_ref: key, usage: rows}}
           else
             {:error, message} when is_binary(message) -> {:error, message}
             {:error, error} -> {:error, "Failed to read the usage: #{inspect(error)}"}
@@ -224,21 +226,23 @@ defmodule Alternera.Mcp.UsagePlanTools do
       end
     end
 
-    action :reset_caller_usage, :map do
+    action :reset_client_usage, :map do
       description """
-                  Start one caller again: forget its rate on every node and delete what
+                  Start one client again: forget its rate on every node and delete what
                   it has used of today's and this month's quota, at every site and the
                   forward proxy port. Changes no plan.
                   """ <> @caller_args_doc
 
-      argument :proxy_user_id, :uuid, description: "UUID of a proxy user"
-      argument :caller_key, :string, description: "The caller key, as ${caller.key} reads it"
+      argument :client_id, :uuid, description: "UUID of a client"
+
+      argument :client_ref, :string,
+        description: "The client reference, as ${client.ref} reads it"
 
       run fn input, context ->
-        with_context(context, "reset_caller_usage", fn tenant_id, _opts ->
-          with {:ok, key} <- caller_key(input.arguments),
-               {:ok, rows} <- CallerLimits.reset(tenant_id, key) do
-            {:ok, %{caller_key: key, reset: true, rows_deleted: rows}}
+        with_context(context, "reset_client_usage", fn tenant_id, _opts ->
+          with {:ok, key} <- client_ref(input.arguments),
+               {:ok, rows} <- ClientLimits.reset(tenant_id, key) do
+            {:ok, %{client_ref: key, reset: true, rows_deleted: rows}}
           else
             {:error, message} when is_binary(message) -> {:error, message}
             {:error, error} -> {:error, "Failed to reset the usage: #{inspect(error)}"}
@@ -253,7 +257,7 @@ defmodule Alternera.Mcp.UsagePlanTools do
       authorize_if always()
     end
 
-    policy action([:list_usage_plans, :get_caller_usage]) do
+    policy action([:list_usage_plans, :get_client_usage]) do
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
     end
 
@@ -261,7 +265,7 @@ defmodule Alternera.Mcp.UsagePlanTools do
              :create_usage_plan,
              :update_usage_plan,
              :delete_usage_plan,
-             :reset_caller_usage
+             :reset_client_usage
            ]) do
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin]}
     end
@@ -294,15 +298,15 @@ defmodule Alternera.Mcp.UsagePlanTools do
       else: attrs
   end
 
-  defp caller_key(%{proxy_user_id: id}) when is_binary(id), do: {:ok, "user:" <> id}
+  defp client_ref(%{client_id: id}) when is_binary(id), do: {:ok, "client:" <> id}
 
-  defp caller_key(%{caller_key: key}) when is_binary(key) do
-    if String.starts_with?(key, ["user:", "subject:", "address:"]),
+  defp client_ref(%{client_ref: key}) when is_binary(key) do
+    if String.starts_with?(key, ["client:", "subject:", "address:"]),
       do: {:ok, key},
-      else: {:error, "caller_key must start with user:, subject: or address:"}
+      else: {:error, "client_ref must start with user:, subject: or address:"}
   end
 
-  defp caller_key(_arguments), do: {:error, "Give proxy_user_id or caller_key"}
+  defp client_ref(_arguments), do: {:error, "Give client_id or client_ref"}
 
   defp format(plan) do
     Map.take(plan, [

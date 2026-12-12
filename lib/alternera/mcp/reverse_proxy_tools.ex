@@ -180,7 +180,7 @@ defmodule Alternera.Mcp.ReverseProxyTools do
       end
 
       argument :sign_in, :atom do
-        description "Whether callers sign in: open (default; no one does), optional (a caller may; a request without a credential goes on anonymous) or required (a request without one that signs in is answered 401). Under both, a credential that does not sign in is answered 401. How: sign_in_methods"
+        description "Whether clients sign in: open (default; no one does), optional (a client may; a request without a credential goes on anonymous) or required (a request without one that signs in is answered 401). Under both, a credential that does not sign in is answered 401. How: sign_in_methods"
         constraints one_of: [:open, :optional, :required]
       end
 
@@ -189,7 +189,7 @@ defmodule Alternera.Mcp.ReverseProxyTools do
       end
 
       argument :sign_in_methods, {:array, :atom} do
-        description "How callers sign in under optional and required: any of api_key (a proxy user's API key), jwt (a token from one of trusted_issuer_ids), tenant_token (an access token from the tenant's own token endpoint, minted for this site), client_certificate (a proxy user's registered client certificate, asked for in the TLS handshake) and client_address (an IP address reserved to a proxy user that signs in by address; only when the request presents no other credential, and only the connection's own address: behind a load balancer it is the balancer's). Default [api_key]"
+        description "How clients sign in under optional and required: any of api_key (a client's API key), jwt (a token from one of trusted_issuer_ids), tenant_token (an access token from the tenant's own token endpoint, minted for this site), client_certificate (a client's registered client certificate, asked for in the TLS handshake) and client_address (an IP address reserved to a client that signs in by address; only when the request presents no other credential, and only the connection's own address: behind a load balancer it is the balancer's). Default [api_key]"
 
         constraints items: [
                       one_of: [
@@ -203,23 +203,23 @@ defmodule Alternera.Mcp.ReverseProxyTools do
       end
 
       argument :trusted_issuer_ids, {:array, :uuid} do
-        description "The trusted issuers (list_trusted_issuers) whose tokens sign callers in, for the jwt method; the whole list"
+        description "The trusted issuers (list_trusted_issuers) whose tokens sign clients in, for the jwt method; the whole list"
       end
 
       argument :pass_token_upstream, :boolean do
-        description "Whether a jwt that signed a caller in goes on upstream in Authorization, for one that checks it (default false: removed)"
+        description "Whether a jwt that signed a client in goes on upstream in Authorization, for one that checks it (default false: removed)"
       end
 
       argument :default_usage_plan_id, :uuid do
-        description "The usage plan (list_usage_plans) of a caller that signs in with no plan of its own; null for none"
+        description "The usage plan (list_usage_plans) of a client that signs in with no plan of its own; null for none"
       end
 
       argument :anonymous_usage_plan_id, :uuid do
-        description "The usage plan of a caller that does not sign in, counted by its address; only where sign_in is optional; null for none"
+        description "The usage plan of a client that does not sign in, counted by its address; only where sign_in is optional; null for none"
       end
 
       argument :rate_limit_fields, :boolean do
-        description "Whether responses carry RateLimit-Policy and RateLimit fields for callers with a usage plan. Default false"
+        description "Whether responses carry RateLimit-Policy and RateLimit fields for clients with a usage plan. Default false"
       end
 
       run fn input, context ->
@@ -363,7 +363,7 @@ defmodule Alternera.Mcp.ReverseProxyTools do
       end
 
       argument :sign_in, :atom do
-        description "Whether callers sign in: open (no one does), optional (a caller may; a request without a credential goes on anonymous) or required (a request without one that signs in is answered 401). Under both, a credential that does not sign in is answered 401. How: sign_in_methods"
+        description "Whether clients sign in: open (no one does), optional (a client may; a request without a credential goes on anonymous) or required (a request without one that signs in is answered 401). Under both, a credential that does not sign in is answered 401. How: sign_in_methods"
         constraints one_of: [:open, :optional, :required]
       end
 
@@ -372,7 +372,7 @@ defmodule Alternera.Mcp.ReverseProxyTools do
       end
 
       argument :sign_in_methods, {:array, :atom} do
-        description "How callers sign in under optional and required: any of api_key (a proxy user's API key), jwt (a token from one of trusted_issuer_ids), tenant_token (an access token from the tenant's own token endpoint, minted for this site), client_certificate (a proxy user's registered client certificate, asked for in the TLS handshake) and client_address (an IP address reserved to a proxy user that signs in by address; only when the request presents no other credential, and only the connection's own address: behind a load balancer it is the balancer's). Default [api_key]"
+        description "How clients sign in under optional and required: any of api_key (a client's API key), jwt (a token from one of trusted_issuer_ids), tenant_token (an access token from the tenant's own token endpoint, minted for this site), client_certificate (a client's registered client certificate, asked for in the TLS handshake) and client_address (an IP address reserved to a client that signs in by address; only when the request presents no other credential, and only the connection's own address: behind a load balancer it is the balancer's). Default [api_key]"
 
         constraints items: [
                       one_of: [
@@ -386,23 +386,23 @@ defmodule Alternera.Mcp.ReverseProxyTools do
       end
 
       argument :trusted_issuer_ids, {:array, :uuid} do
-        description "The trusted issuers (list_trusted_issuers) whose tokens sign callers in, for the jwt method; the whole list"
+        description "The trusted issuers (list_trusted_issuers) whose tokens sign clients in, for the jwt method; the whole list"
       end
 
       argument :pass_token_upstream, :boolean do
-        description "Whether a jwt that signed a caller in goes on upstream in Authorization, for one that checks it (default false: removed)"
+        description "Whether a jwt that signed a client in goes on upstream in Authorization, for one that checks it (default false: removed)"
       end
 
       argument :default_usage_plan_id, :uuid do
-        description "The usage plan (list_usage_plans) of a caller that signs in with no plan of its own; null for none"
+        description "The usage plan (list_usage_plans) of a client that signs in with no plan of its own; null for none"
       end
 
       argument :anonymous_usage_plan_id, :uuid do
-        description "The usage plan of a caller that does not sign in, counted by its address; only where sign_in is optional; null for none"
+        description "The usage plan of a client that does not sign in, counted by its address; only where sign_in is optional; null for none"
       end
 
       argument :rate_limit_fields, :boolean do
-        description "Whether responses carry RateLimit-Policy and RateLimit fields for callers with a usage plan. Default false"
+        description "Whether responses carry RateLimit-Policy and RateLimit fields for clients with a usage plan. Default false"
       end
 
       run fn input, context ->
@@ -653,7 +653,7 @@ defmodule Alternera.Mcp.ReverseProxyTools do
 
       Requires the tenant to have an active CA. The resulting certificate is
       only trusted by clients that already trust that CA (typically internal
-      callers that trust it for interception) — public hostnames still need an
+      clients that trust it for interception) — public hostnames still need an
       uploaded, publicly-trusted certificate. The generated private key is
       encrypted at rest and never returned.
       """

@@ -869,14 +869,14 @@ defmodule Alternera.Mcp do
       """
     end
 
-    # Editing a pipeline together with others (lease clients in a session)
+    # Editing a pipeline together with others (lease participants in a session)
     tool :list_editing_sessions, Alternera.Mcp.EditingTools, :list_editing_sessions do
       description """
       List the pipeline and test drafts that people or agents are editing
       now (kind "pipeline" or "test" to see one kind): kind, document_id
       ("new:..." for one not saved yet), name, rev, diverged (the saved
-      document changed under the draft) and the clients
-      in it (name, client_kind user or agent, mode edit or watch, focus).
+      document changed under the draft) and who is
+      in it (name, participant_kind user or agent, mode edit or watch, focus).
       Join one with join_editing_session.
       """
     end
@@ -890,7 +890,7 @@ defmodule Alternera.Mcp do
                   start a draft of a new pipeline. watch: true only reads (any role);
                   editing a pipeline needs tenant_admin. Returns a token for the other editing tools and the
                   draft: document, rev, errors, changes (what the draft changes against
-                  the saved pipeline, with who), activity, clients, diverged.
+                  the saved pipeline, with who), activity, participants, diverged.
                   Nothing is locked: if you and someone else change the same field the
                   later change wins. Your place expires after 5 minutes without a call;
                   any editing call renews it. The operations apply_editing_ops takes,
@@ -902,7 +902,7 @@ defmodule Alternera.Mcp do
     tool :get_editing_changes, Alternera.Mcp.EditingTools, :get_editing_changes do
       description """
       What the others did in a joined draft after since_rev: ops (each with
-      by, at, rev), the new rev, errors, changes, activity, clients and
+      by, at, rev), the new rev, errors, changes, activity, participants and
       diverged. Call it in a loop with the rev you last saw, before you
       apply operations that depend on what is there. If since_rev is older
       than the history kept, resync is true and the whole snapshot comes
@@ -916,7 +916,7 @@ defmodule Alternera.Mcp do
       in it see them at once, named by your API key. Pass base_rev, the rev
       you last saw. Returns one result per operation (applied, gone,
       watching, denied or {invalid: message}), the new rev, and others: the
-      operations other clients made after base_rev. An operation on a node
+      operations other participants made after base_rev. An operation on a node
       that was removed meanwhile is gone. Nothing is saved until
       commit_editing_session.
       """
@@ -1020,7 +1020,7 @@ defmodule Alternera.Mcp do
       and no commit; a dismissed change is not offered again until
       restore_dismissed_change or an edit of the mock), and
       leave_review_session. Returns a token for the other review tools, your
-      client_id, the clients in the review, open proposals and seq. Your
+      participant_id, who is in the review, open proposals and seq. Your
       place expires after 5 minutes without a call; any review call renews
       it. Without the collaborative-editing licence a second person is not
       let in, agents always are.
@@ -1140,56 +1140,56 @@ defmodule Alternera.Mcp do
       description "Update user admin status or disable/enable account. Requires super_admin."
     end
 
-    # Admin tools - Proxy Users
-    tool :list_proxy_users, Alternera.Mcp.AdminTools, :list_proxy_users do
-      description "List proxy users for the current tenant."
+    # Admin tools - Clients
+    tool :list_clients, Alternera.Mcp.AdminTools, :list_clients do
+      description "List clients for the current tenant."
     end
 
-    tool :create_proxy_user, Alternera.Mcp.AdminTools, :create_proxy_user do
-      description "Create a proxy user. Returns generated username and password."
+    tool :create_client, Alternera.Mcp.AdminTools, :create_client do
+      description "Create a client. Returns generated username and password."
     end
 
-    tool :update_proxy_user, Alternera.Mcp.AdminTools, :update_proxy_user do
+    tool :update_client, Alternera.Mcp.AdminTools, :update_client do
       description """
-      Update a proxy user's display name, active status, auth mode, groups
+      Update a client's display name, active status, auth mode, groups
       or the reverse sites its API keys sign in at.
-      Also pins the compiled mock/spy version served to this user
+      Also pins the compiled mock/spy version served to this client
       (mock_version/spy_version; setting a non-nil value requires the
-      compiled_proxy_users license) or clears pins back to the tenant
+      compiled_clients license) or clears pins back to the tenant
       default via clear_version_pins (mock, spy), which is never gated.
       Which pipelines it runs follows its environment, not a pin.
       """
     end
 
-    tool :delete_proxy_user, Alternera.Mcp.AdminTools, :delete_proxy_user do
-      description "Delete a proxy user (fails if used in exchanges)."
+    tool :delete_client, Alternera.Mcp.AdminTools, :delete_client do
+      description "Delete a client (fails if used in exchanges)."
     end
 
-    tool :regenerate_proxy_user, Alternera.Mcp.AdminTools, :regenerate_proxy_user do
-      description "Regenerate proxy user credentials. Returns new password."
+    tool :regenerate_client, Alternera.Mcp.AdminTools, :regenerate_client do
+      description "Regenerate client credentials. Returns new password."
     end
 
-    tool :list_proxy_user_api_keys, Alternera.Mcp.AdminTools, :list_proxy_user_api_keys do
-      description "List a proxy user's API keys (name, first characters, active, expiry)."
+    tool :list_client_api_keys, Alternera.Mcp.AdminTools, :list_client_api_keys do
+      description "List a client's API keys (name, first characters, active, expiry)."
     end
 
-    tool :create_proxy_user_api_key, Alternera.Mcp.AdminTools, :create_proxy_user_api_key do
+    tool :create_client_api_key, Alternera.Mcp.AdminTools, :create_client_api_key do
       description """
-      Mint an API key a proxy user signs in with at reverse sites. Returns
+      Mint an API key a client signs in with at reverse sites. Returns
       the key once.
       """
     end
 
-    tool :update_proxy_user_api_key, Alternera.Mcp.AdminTools, :update_proxy_user_api_key do
-      description "Rename, turn off or on, or change the expiry of a proxy user's API key."
+    tool :update_client_api_key, Alternera.Mcp.AdminTools, :update_client_api_key do
+      description "Rename, turn off or on, or change the expiry of a client's API key."
     end
 
-    tool :delete_proxy_user_api_key, Alternera.Mcp.AdminTools, :delete_proxy_user_api_key do
-      description "Delete a proxy user's API key; it stops signing in on the next request."
+    tool :delete_client_api_key, Alternera.Mcp.AdminTools, :delete_client_api_key do
+      description "Delete a client's API key; it stops signing in on the next request."
     end
 
     tool :list_trusted_issuers, Alternera.Mcp.AdminTools, :list_trusted_issuers do
-      description "List the identity providers whose JWTs reverse sites may sign callers in with."
+      description "List the identity providers whose JWTs reverse sites may sign clients in with."
     end
 
     tool :create_trusted_issuer, Alternera.Mcp.AdminTools, :create_trusted_issuer do
@@ -1424,13 +1424,13 @@ defmodule Alternera.Mcp do
     end
 
     tool :list_usage_plans, Alternera.Mcp.UsagePlanTools, :list_usage_plans do
-      description "List the tenant's usage plans: the rate and quota each lets one caller send."
+      description "List the tenant's usage plans: the rate and quota each lets one client send."
     end
 
     tool :create_usage_plan, Alternera.Mcp.UsagePlanTools, :create_usage_plan do
       description """
       Create a usage plan (a rate, a daily or monthly quota, or both) to
-      assign to proxy users, trusted issuers and reverse sites.
+      assign to clients, trusted issuers and reverse sites.
       """
     end
 
@@ -1442,41 +1442,41 @@ defmodule Alternera.Mcp do
       description "Delete a usage plan that nothing is assigned to."
     end
 
-    tool :get_caller_usage, Alternera.Mcp.UsagePlanTools, :get_caller_usage do
-      description "Show what one caller has used of its usage plan's quota today and this month, per site."
+    tool :get_client_usage, Alternera.Mcp.UsagePlanTools, :get_client_usage do
+      description "Show what one client has used of its usage plan's quota today and this month, per site."
     end
 
-    tool :reset_caller_usage, Alternera.Mcp.UsagePlanTools, :reset_caller_usage do
-      description "Start one caller's rate and quota again on every node, at every site."
+    tool :reset_client_usage, Alternera.Mcp.UsagePlanTools, :reset_client_usage do
+      description "Start one client's rate and quota again on every node, at every site."
     end
 
-    tool :get_caller_assertion_keys, Alternera.Mcp.AdminTools, :get_caller_assertion_keys do
-      description "Show the issuer and key set URL upstreams verify caller assertions with, and the key that signs now."
+    tool :get_token_signing_keys, Alternera.Mcp.AdminTools, :get_token_signing_keys do
+      description "Show the issuer and key set URL upstreams verify client identity tokens with, and the key that signs now."
     end
 
-    tool :rotate_caller_signing_key, Alternera.Mcp.AdminTools, :rotate_caller_signing_key do
-      description "Make a new caller-assertion signing key; the old one stays published for a day."
+    tool :rotate_token_signing_key, Alternera.Mcp.AdminTools, :rotate_token_signing_key do
+      description "Make a new client-identity-token signing key; the old one stays published for a day."
     end
 
-    tool :list_proxy_user_jwt_subjects,
+    tool :list_client_jwt_subjects,
          Alternera.Mcp.AdminTools,
-         :list_proxy_user_jwt_subjects do
-      description "List the token subjects (issuer and subject) a proxy user signs in as."
+         :list_client_jwt_subjects do
+      description "List the token subjects (issuer and subject) a client signs in as."
     end
 
-    tool :create_proxy_user_jwt_subject,
+    tool :create_client_jwt_subject,
          Alternera.Mcp.AdminTools,
-         :create_proxy_user_jwt_subject do
+         :create_client_jwt_subject do
       description """
-      Map a trusted issuer's token subject to a proxy user, so that JWT
-      signs in as the user.
+      Map a trusted issuer's token subject to a client, so that JWT
+      signs in as the client.
       """
     end
 
-    tool :delete_proxy_user_jwt_subject,
+    tool :delete_client_jwt_subject,
          Alternera.Mcp.AdminTools,
-         :delete_proxy_user_jwt_subject do
-      description "Remove a subject mapping; the token stops signing in as the user."
+         :delete_client_jwt_subject do
+      description "Remove a subject mapping; the token stops signing in as the client."
     end
 
     # Admin tools - Tenant Members
@@ -2014,7 +2014,7 @@ defmodule Alternera.Mcp do
       description """
       Register a client certificate (public PEM, no key) for cert-based
       authentication on the secure forward-proxy listener, bound to one
-      proxy user.
+      client.
       """
     end
 
@@ -2023,7 +2023,7 @@ defmodule Alternera.Mcp do
          :generate_proxy_client_cert do
       description """
       Generate a proxy-ingress access certificate (RSA-2048, self-signed)
-      bound to one proxy user. The private key is returned once and never
+      bound to one client. The private key is returned once and never
       stored.
       """
     end
@@ -2221,7 +2221,7 @@ defmodule Alternera.Mcp do
     end
 
     tool :delete_tenant, Alternera.Mcp.CertificateTools, :delete_tenant do
-      description "Delete a tenant (super_admin). Refused unless the tenant is disabled, has no other members, and its content and credentials were removed first — the error lists what remains; proxy users and recorded traffic go with the tenant."
+      description "Delete a tenant (super_admin). Refused unless the tenant is disabled, has no other members, and its content and credentials were removed first — the error lists what remains; clients and recorded traffic go with the tenant."
     end
 
     # Observability tools

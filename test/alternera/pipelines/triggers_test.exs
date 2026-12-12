@@ -35,7 +35,7 @@ defmodule Alternera.Pipelines.TriggersTest do
   setup do
     checkout_proxy_repos!()
     tenant = create_tenant()
-    user = create_proxy_user(tenant, %{pipelines_may_act_as: true})
+    user = create_client(tenant, %{pipelines_may_act_as: true})
     %{tenant: tenant, user: user}
   end
 
@@ -69,7 +69,7 @@ defmodule Alternera.Pipelines.TriggersTest do
           tenant_id: ctx.tenant.id,
           name: "s#{System.unique_integer([:positive])}",
           pipeline_id: pipeline.id,
-          proxy_user_id: ctx.user.id,
+          as_client_id: ctx.user.id,
           mode: :interval,
           interval_ms: 60_000
         },
@@ -197,7 +197,7 @@ defmodule Alternera.Pipelines.TriggersTest do
           "url" => "http://127.0.0.1:#{origin}/trigger-secret",
           "headers" => [%{"name" => "X-Key", "value" => "${input.key}"}],
           "target" => %{"in" => "vars", "name" => "sent"},
-          "proxy_user_id" => ctx.user.id
+          "as_client_id" => ctx.user.id
         }
       }
 

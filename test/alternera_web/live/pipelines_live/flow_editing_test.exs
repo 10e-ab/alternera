@@ -9,7 +9,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditingTest do
   `AlterneraWeb.PipelinesLive.FlowEditingStepsTest` (adding, moving and
   removing steps) and `AlterneraWeb.PipelinesLive.FlowEditingSettingsTest`
   (the boxes, a container's settings, renames, a refused save, the linked
-  exchange, the quiet client); the three share
+  exchange, the quiet participant); the three share
   `AlterneraWeb.FlowEditingHelpers` and run side by side.
 
   Each test's editing session is keyed by its own pipeline, and it carries
@@ -397,8 +397,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditingTest do
 
       # Taken elsewhere (the editor's callout), not through the canvas row.
       pid = Sessions.lookup(ctx.key)
-      client = Session.client_of(pid, ctx.user, 1_000)
-      {:ok, _} = Session.resolve_divergence(pid, client, :take_theirs)
+      participant = Session.participant_of(pid, ctx.user, 1_000)
+      {:ok, _} = Session.resolve_divergence(pid, participant, :take_theirs)
       settle(view)
       refute has_element?(view, "#{flow}-edit-diverged")
 

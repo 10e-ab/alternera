@@ -98,9 +98,9 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Events do
   alias Alternera.Pipelines.StepRefs
   alias Alternera.Pipelines.StepWatchdog
   alias Alternera.Testing.PipelineTests
+  alias AlterneraWeb.Components.ClientCondition
   alias AlterneraWeb.Components.ConditionEditor
   alias AlterneraWeb.Components.HostPatternField
-  alias AlterneraWeb.Components.ProxyUserCondition
   alias AlterneraWeb.EditingFeedback
   alias AlterneraWeb.EditingPostedFields
   alias AlterneraWeb.NotificationHelpers
@@ -181,12 +181,12 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Events do
 
   # ── session ─────────────────────────────────────────────
   #
-  # The editing session: where this client is (focus, caret, pointer),
+  # The editing session: where this participant is (focus, caret, pointer),
   # Start editing, the draft against the stored pipeline (Take theirs,
   # Overwrite, Discard), the marks of what an agent changed, and the
   # Changes and Activity panels.
 
-  # Where this client is: the field (or node) with the focus.
+  # Where this participant is: the field (or node) with the focus.
   # The page's user has seen what an agent changed there
   # (`EditingFeedback.collab/6`): the mark goes until a newer change. The
   # keys come joined by "|" from the mark's Seen, as a list from the
@@ -225,11 +225,11 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Events do
   defp session_event("editing_blur", _params, socket),
     do: {:noreply, SessionBridge.move_focus(socket, nil, nil)}
 
-  # This client's mouse pointer or text caret, for the others to see.
+  # This participant's mouse pointer or text caret, for the others to see.
   defp session_event("editing_cursor", params, socket) do
-    with %{editing: %{pid: pid, client_id: client_id}} <- socket.assigns,
+    with %{editing: %{pid: pid, participant_id: participant_id}} <- socket.assigns,
          {:ok, kind, position} <- cursor_params(params) do
-      Session.cursor(pid, client_id, kind, position)
+      Session.cursor(pid, participant_id, kind, position)
     else
       {:error, reason} ->
         Editor.log(
@@ -256,14 +256,14 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Events do
     user = socket.assigns.current_user
 
     case session_call(fn -> Session.join(editing.pid, user, mode: :edit) end) do
-      {:ok, client_id, snapshot} ->
-        session_call(fn -> Session.leave(editing.pid, editing.client_id) end)
+      {:ok, participant_id, snapshot} ->
+        session_call(fn -> Session.leave(editing.pid, editing.participant_id) end)
 
         {:noreply,
          socket
          |> assign(:editing, %{
            editing
-           | client_id: client_id,
+           | participant_id: participant_id,
              doc: snapshot.document,
              rev: snapshot.rev
          })
@@ -327,7 +327,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Events do
   defp session_event("editing_discard_cancel", _params, socket),
     do: {:noreply, assign(socket, :editing_discard_confirm, false)}
 
-  # A saved pipeline's draft goes back to the stored pipeline: every client
+  # A saved pipeline's draft goes back to the stored pipeline: every participant
   # gets `{:resync, snapshot}`, this one too. A new pipeline's draft is
   # deleted and its session stops: the editor closes. *Discard and close*,
   # in the page's close warning (which is its confirmation), discards the
@@ -338,7 +338,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Events do
     close? = event == "editing_discard_close"
     socket = assign(socket, :editing_discard_confirm, false)
 
-    case session_call(fn -> Session.discard(editing.pid, editing.client_id) end) do
+    case session_call(fn -> Session.discard(editing.pid, editing.participant_id) end) do
       :ok when close? ->
         Editor.notify_host(socket, {:pipeline_draft_discarded, "Unsaved changes discarded"})
         {:noreply, assign(socket, :editing, nil)}
@@ -384,7 +384,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Events do
          _params,
          %{assigns: %{editing: %{} = editing}} = socket
        ) do
-    case Session.resolve_divergence(editing.pid, editing.client_id, :take_theirs) do
+    case Session.resolve_divergence(editing.pid, editing.participant_id, :take_theirs) do
       {:ok, snapshot} ->
         {:noreply,
          socket
@@ -406,7 +406,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Events do
   defp session_event("editing_overwrite", _params, %{assigns: %{editing: %{} = editing}} = socket) do
     socket = SessionBridge.sync_session(socket)
 
-    case Session.resolve_divergence(editing.pid, editing.client_id, :overwrite) do
+    case Session.resolve_divergence(editing.pid, editing.participant_id, :overwrite) do
       {:ok, %{pipeline_id: id} = info} ->
         saved(socket, id, false, save_warnings(info))
 
@@ -619,7 +619,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Events do
     pipeline = socket.assigns.pipeline
 
     # Only the field the user changed, on top of the ones typed before: the
-    # form posts every field, and one another client changed while it had
+    # form posts every field, and one another participant changed while it had
     # the focus here still holds the old text (`EditingPostedFields`).
     typed =
       socket.assigns.form_params
@@ -742,7 +742,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Events do
         if socket.assigns.editing do
           # The submitted form is the last word on its fields: one typed
           # without a change event of its own is in it. Not on a field
-          # another client set after this page last changed it, unless it
+          # another participant set after this page last changed it, unless it
           # has the focus here (`EditingPostedFields`).
           posted =
             pipeline_params
@@ -1375,10 +1375,10 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Events do
     {:noreply, change_condition(socket, key, :remove)}
   end
 
-  # The proxy user select names itself after its condition: a change event
+  # The client select names itself after its condition: a change event
   # carries the input's own name and value, not its phx-value-* attributes.
-  defp steps_event("update_condition", %{"proxy_user_condition" => _} = params, socket) do
-    {key, value} = ProxyUserCondition.changed(params)
+  defp steps_event("update_condition", %{"client_condition" => _} = params, socket) do
+    {key, value} = ClientCondition.changed(params)
     {:noreply, change_condition(socket, key, &Map.put(&1, "value", value))}
   end
 
@@ -1924,7 +1924,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Events do
   defp commit(socket, close?, writes) do
     editing = socket.assigns.editing
 
-    case Session.commit(editing.pid, editing.client_id, close: close?, with: writes) do
+    case Session.commit(editing.pid, editing.participant_id, close: close?, with: writes) do
       {:ok, %{created: true, pipeline_id: id} = info} ->
         Save.created(socket, id, close?, save_warnings(info))
         {:noreply, socket |> assign(:editing, nil) |> assign(:rename_wizard, nil)}
@@ -2243,7 +2243,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Events do
           else:
             EditorTree.new_step(
               id,
-              NewStep.initial_settings(id, side, socket.assigns.granted_proxy_users),
+              NewStep.initial_settings(id, side, socket.assigns.granted_clients),
               Pipelines.Step.default_id(id, taken)
             )
 

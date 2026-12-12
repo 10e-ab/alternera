@@ -166,7 +166,7 @@ defmodule Alternera.Pipelines.Pipeline do
         :request_body_index,
         :response_body_index,
         :access_groups,
-        :access_proxy_users,
+        :access_clients,
         :access_scopes,
         :labels,
         :source_exchange_id
@@ -310,7 +310,7 @@ defmodule Alternera.Pipelines.Pipeline do
         :request_body_index,
         :response_body_index,
         :access_groups,
-        :access_proxy_users,
+        :access_clients,
         :access_scopes,
         :labels,
         :source_exchange_id
@@ -534,7 +534,7 @@ defmodule Alternera.Pipelines.Pipeline do
 
     action :run_step, :map do
       description """
-      Run one step that reaches outside (a Request step) for real, with the inputs the preview has at that point, and save its output on the pipeline so later previews feed it to the steps after it. Sends the call as the step's proxy user and records it. Needs the right to edit the pipeline. Returns the preview, masked, with played.
+      Run one step that reaches outside (a Request step) for real, with the inputs the preview has at that point, and save its output on the pipeline so later previews feed it to the steps after it. Sends the call as the step's client and records it. Needs the right to edit the pipeline. Returns the preview, masked, with played.
       """
 
       argument :pipeline_id, :uuid do
@@ -878,16 +878,16 @@ defmodule Alternera.Pipelines.Pipeline do
       constraints max_length: 32,
                   items: [match: ~r/^[a-z0-9][a-z0-9._-]{0,63}$/, max_length: 64]
 
-      description "Groups whose callers may run this pipeline: a caller signed in as a proxy user in one of them (ProxyUser.groups) is allowed. With access_proxy_users, the pipeline's access block; both empty (default): anyone may run it. A caller the block does not allow is answered 403 forbidden when the pipeline is picked, before any of its steps runs and without falling through to another pipeline. Each name lower-case letters, digits, ., _ and -, at most 64 characters; at most 32."
+      description "Groups whose clients may run this pipeline: a client in one of them (Client.groups) is allowed. With access_clients, the pipeline's access block; both empty (default): anyone may run it. A client the block does not allow is answered 403 forbidden when the pipeline is picked, before any of its steps runs and without falling through to another pipeline. Each name lower-case letters, digits, ., _ and -, at most 64 characters; at most 32."
     end
 
-    attribute :access_proxy_users, {:array, :uuid} do
+    attribute :access_clients, {:array, :uuid} do
       allow_nil? false
       default []
       public? true
       constraints max_length: 100
 
-      description "Proxy users (by id) who may run this pipeline, whatever their groups. With access_groups, the pipeline's access block; both empty (default): anyone may run it. An id that names no proxy user of the tenant allows no one."
+      description "Clients (by id) who may run this pipeline, whatever their groups. With access_groups, the pipeline's access block; both empty (default): anyone may run it. An id that names no client of the tenant allows no one."
     end
 
     attribute :access_scopes, {:array, :string} do
@@ -896,7 +896,7 @@ defmodule Alternera.Pipelines.Pipeline do
       public? true
       constraints max_length: 32, items: [match: ~r/^[\x21\x23-\x5B\x5D-\x7E]{1,128}$/]
 
-      description "Scopes a caller must all carry to run this pipeline, from the token it signed in with (a JWT's scope claim, TrustedIssuer.scope_claim). Checked as well as access_groups and access_proxy_users when those are set; on its own, any signed-in caller with the scopes may run it. A caller signed in another way carries none. Each scope 1 to 128 printable characters, no space, quote or backslash (RFC 6749); at most 32."
+      description "Scopes a client must all carry to run this pipeline, from the token it signed in with (a JWT's scope claim, TrustedIssuer.scope_claim). Checked as well as access_groups and access_clients when those are set; on its own, any signed-in caller with the scopes may run it. A caller signed in another way carries none. Each scope 1 to 128 printable characters, no space, quote or backslash (RFC 6749); at most 32."
     end
 
     # Which saved state of the pipeline this is: 1 when created, one more
@@ -1002,7 +1002,7 @@ defmodule Alternera.Pipelines.Pipeline do
     calculate :callers, {:array, :map}, Calculations.Callers do
       public? true
 
-      description "The tenant's other pipelines that call this one (Call steps by id or name, literal pipeline.call in a Script), as id and name, sorted by name; nil when they could not be read. A pipeline with callers cannot be deleted."
+      description "The tenant's other pipelines that call this one (Call steps by id or name, literal pipeline.call in a Script), as id and name, sorted by name; nil when they could not be read. A pipeline with clients cannot be deleted."
     end
   end
 

@@ -30,8 +30,8 @@ defmodule AlterneraWeb.PipelinesLive.EditorAccessTest do
         role: :tenant_admin
       })
 
-    ada = create_proxy_user(tenant, %{display_name: "Ada", groups: ["partners"]})
-    bo = create_proxy_user(tenant, %{display_name: "Bo"})
+    ada = create_client(tenant, %{display_name: "Ada", groups: ["partners"]})
+    bo = create_client(tenant, %{display_name: "Bo"})
 
     {:ok, conn: log_in_user(conn, user), tenant: tenant, ada: ada, bo: bo}
   end
@@ -96,13 +96,13 @@ defmodule AlterneraWeb.PipelinesLive.EditorAccessTest do
   end
 
   describe "the editor's Details column" do
-    test "shows the block's fields and the tenant's proxy users", %{
+    test "shows the block's fields and the tenant's clients", %{
       conn: conn,
       tenant: tenant,
       ada: ada,
       bo: bo
     } do
-      pipeline = create_pipeline(tenant, %{access_groups: ["ops"], access_proxy_users: [bo.id]})
+      pipeline = create_pipeline(tenant, %{access_groups: ["ops"], access_clients: [bo.id]})
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "#pipeline-access h3", "Access")
@@ -123,7 +123,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorAccessTest do
 
       view
       |> form("#pipeline-editor-form", %{
-        "pipeline" => %{"access_proxy_users" => [bo.id, ada.id]}
+        "pipeline" => %{"access_clients" => [bo.id, ada.id]}
       })
       |> render_change()
 
@@ -132,16 +132,16 @@ defmodule AlterneraWeb.PipelinesLive.EditorAccessTest do
       # The draft's changes list the block, its values lists.
       _ = render(view)
       assert has_element?(view, "#editing-draft-changes", "Access groups")
-      assert has_element?(view, "#editing-draft-changes", "Access proxy users")
+      assert has_element?(view, "#editing-draft-changes", "Access clients")
 
       save(view, pipeline, %{
         "access_groups" => "partners, ops",
-        "access_proxy_users" => [bo.id, ada.id]
+        "access_clients" => [bo.id, ada.id]
       })
 
       stored = stored(pipeline)
       assert stored.access_groups == ["partners", "ops"]
-      assert Enum.sort(stored.access_proxy_users) == Enum.sort([ada.id, bo.id])
+      assert Enum.sort(stored.access_clients) == Enum.sort([ada.id, bo.id])
     end
 
     test "a group name in another form is shown and not saved", %{conn: conn, tenant: tenant} do
@@ -161,7 +161,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorAccessTest do
       bo: bo
     } do
       pipeline =
-        create_pipeline(tenant, %{access_groups: ["partners"], access_proxy_users: [bo.id]})
+        create_pipeline(tenant, %{access_groups: ["partners"], access_clients: [bo.id]})
 
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=parallel")
       save(view, pipeline, %{"name" => "Renamed with a block"})
@@ -169,7 +169,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorAccessTest do
       stored = stored(pipeline)
       assert stored.name == "Renamed with a block"
       assert stored.access_groups == ["partners"]
-      assert stored.access_proxy_users == [bo.id]
+      assert stored.access_clients == [bo.id]
     end
 
     test "a save whose form does not post the block keeps it", %{
@@ -178,7 +178,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorAccessTest do
       bo: bo
     } do
       pipeline =
-        create_pipeline(tenant, %{access_groups: ["partners"], access_proxy_users: [bo.id]})
+        create_pipeline(tenant, %{access_groups: ["partners"], access_clients: [bo.id]})
 
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=parallel")
 
@@ -186,7 +186,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorAccessTest do
 
       stored = stored(pipeline)
       assert stored.access_groups == ["partners"]
-      assert stored.access_proxy_users == [bo.id]
+      assert stored.access_clients == [bo.id]
     end
   end
 
@@ -211,18 +211,18 @@ defmodule AlterneraWeb.PipelinesLive.EditorAccessTest do
       view
       |> element("#pipeline-flow-pipeline-access-form")
       |> render_change(%{
-        "_target" => ["pipeline", "access_proxy_users"],
-        "pipeline" => %{"access_proxy_users" => ["", ada.id]}
+        "_target" => ["pipeline", "access_clients"],
+        "pipeline" => %{"access_clients" => ["", ada.id]}
       })
 
       assert draft_document(pipeline)["access_groups"] == ["partners", "ops"]
-      assert draft_document(pipeline)["access_proxy_users"] == [ada.id]
+      assert draft_document(pipeline)["access_clients"] == [ada.id]
 
       view |> element("#pipeline-flow-edit-save") |> render_click()
 
       stored = stored(pipeline)
       assert stored.access_groups == ["partners", "ops"]
-      assert stored.access_proxy_users == [ada.id]
+      assert stored.access_clients == [ada.id]
     end
   end
 
@@ -235,10 +235,10 @@ defmodule AlterneraWeb.PipelinesLive.EditorAccessTest do
       create_pipeline(tenant, %{
         host_pattern: host,
         access_groups: ["partners"],
-        access_proxy_users: [bo.id]
+        access_clients: [bo.id]
       })
 
-    title = "[title*='groups partners'][title*='1 proxy user']"
+    title = "[title*='groups partners'][title*='1 client']"
 
     {:ok, view, _html} = live(conn, ~p"/pipelines")
     view |> element("button[data-tree-node='group']") |> render_click()

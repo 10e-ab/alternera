@@ -33,10 +33,10 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
 
   alias Alternera.JwtTestHelpers
   alias Alternera.Pipelines
-  alias Alternera.Pipelines.CallerLimitsRingPeer
+  alias Alternera.Pipelines.ClientLimitsRingPeer
   alias Alternera.Pipelines.Store.Ring
   alias Alternera.Proxy.AuthRateLimiter
-  alias Alternera.Proxy.CallerLimits
+  alias Alternera.Proxy.ClientLimits
   alias Alternera.Proxy.ConnectionTracker
   alias Alternera.Proxy.JwtSignIn
   alias Alternera.Proxy.Streaming.H2FrameRouter
@@ -165,17 +165,17 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
       assert_eventually(
         fn ->
           rows =
-            exchange_rows(ctx.tenant.id, "/h2-bridge", "method, url, auth_method, proxy_user_id")
+            exchange_rows(ctx.tenant.id, "/h2-bridge", "method, url, auth_method, client_id")
 
-          assert [[method, url, auth_method, proxy_user_id] | _] = rows,
+          assert [[method, url, auth_method, client_id] | _] = rows,
                  "expected a recorded http_exchange for /h2-bridge"
 
           assert method == "GET"
           assert url =~ "/h2-bridge"
-          # A reverse client is no proxy user; the row names the site door,
+          # This request signed in as no client; the row names the site door,
           # as the HTTP/1.1 reverse path does.
           assert auth_method == "reverse_site"
-          assert proxy_user_id == nil
+          assert client_id == nil
         end,
         timeout: 10_000
       )
@@ -769,7 +769,7 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
       %{answer_host: host, answer_site: site}
     end
 
-    test "a pipeline's answer and the 404 carry a planned caller's RateLimit fields", ctx do
+    test "a pipeline's answer and the 404 carry a planned client's RateLimit fields", ctx do
       plan =
         Alternera.Accounts.UsagePlan
         |> Ash.Changeset.for_create(
@@ -790,11 +790,11 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
         rate_limit_fields: true
       })
 
-      :ok = CallerLimits.Plans.load(CallerLimits.Plans.table(), ctx.tenant.id)
-      on_exit(fn -> :ets.match_delete(CallerLimits.Plans.table(), {{ctx.tenant.id, :_}, :_}) end)
+      :ok = ClientLimits.Plans.load(ClientLimits.Plans.table(), ctx.tenant.id)
+      on_exit(fn -> :ets.match_delete(ClientLimits.Plans.table(), {{ctx.tenant.id, :_}, :_}) end)
 
       on_exit(fn ->
-        :ets.match_delete(CallerLimits.Plans.table(), {{ctx.tenant.id, :_, :_}, :_})
+        :ets.match_delete(ClientLimits.Plans.table(), {{ctx.tenant.id, :_, :_}, :_})
       end)
 
       {sock, ps} = h2_connect(ctx.tls_port, ctx.answer_host)
@@ -869,8 +869,8 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
   end
 
   # API-key sign-in (`Proxy.ReverseSignIn`) is decided per stream: one
-  # connection carries the streams of different callers. A stream that
-  # signs in goes on without its key, carrying the caller for the pipelines
+  # connection carries the streams of different clients. A stream that
+  # signs in goes on without its key, carrying the client for the pipelines
   # and the recording; one that does not is answered 401 on the stream, and
   # the connection carries on.
   describe "a site that requires sign-in" do
@@ -878,16 +878,16 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
       RP.update_reverse_site!(ctx.site_a, %{sign_in: :required})
 
       user =
-        create_proxy_user(ctx.tenant, %{
+        create_client(ctx.tenant, %{
           auth_methods: [:api_key, :jwt, :client_cert],
           groups: ["partners"],
           reverse_site_ids: [ctx.site_a.id]
         })
 
       key =
-        Alternera.Accounts.ProxyUserApiKey
+        Alternera.Accounts.ClientApiKey
         |> Ash.Changeset.for_create(:create, %{
-          proxy_user_id: user.id,
+          client_id: user.id,
           tenant_id: ctx.tenant.id,
           name: "h2 key"
         })
@@ -943,7 +943,7 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
                  exchange_rows(
                    ctx.tenant.id,
                    "/h2-signed-in",
-                   "status_code, auth_method, proxy_user_id::text, request_headers::text"
+                   "status_code, auth_method, client_id::text, request_headers::text"
                  )
 
         refute headers =~ ctx.key
@@ -1039,7 +1039,7 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
       end)
     end
 
-    test "a caller over its usage plan's rate gets 429 on the stream; one under it the fields",
+    test "a client over its usage plan's rate gets 429 on the stream; one under it the fields",
          ctx do
       plan =
         Alternera.Accounts.UsagePlan
@@ -1055,11 +1055,11 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
       |> Ash.update!(authorize?: false)
 
       RP.update_reverse_site!(ctx.site_a, %{rate_limit_fields: true})
-      :ok = CallerLimits.Plans.load(CallerLimits.Plans.table(), ctx.tenant.id)
-      on_exit(fn -> :ets.match_delete(CallerLimits.Plans.table(), {{ctx.tenant.id, :_}, :_}) end)
+      :ok = ClientLimits.Plans.load(ClientLimits.Plans.table(), ctx.tenant.id)
+      on_exit(fn -> :ets.match_delete(ClientLimits.Plans.table(), {{ctx.tenant.id, :_}, :_}) end)
 
       on_exit(fn ->
-        :ets.match_delete(CallerLimits.Plans.table(), {{ctx.tenant.id, :_, :_}, :_})
+        :ets.match_delete(ClientLimits.Plans.table(), {{ctx.tenant.id, :_, :_}, :_})
       end)
 
       {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
@@ -1094,26 +1094,26 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
                  )
       end)
 
-      # Who the stream's caller was and its plan (`Proxy.RecordedCaller`),
+      # Who the stream's client was and its plan (`Proxy.RecordedClient`),
       # on the passing and the refused stream alike.
-      caller = ["user:" <> ctx.user.id, ctx.user.display_name, plan.id]
+      client = ["client:" <> ctx.user.id, ctx.user.display_name, plan.id]
 
       for path <- ["/h2-limited-ok", "/h2-limited-refused"] do
         assert_eventually(fn ->
-          assert [^caller] =
+          assert [^client] =
                    exchange_rows(
                      ctx.tenant.id,
                      path,
-                     "caller_key, caller_name, usage_plan_id::text"
+                     "client_ref, client_name, usage_plan_id::text"
                    )
         end)
       end
     end
 
-    test "a caller whose rate another node counts is checked in the stream's decision task",
+    test "a client whose rate another node counts is checked in the stream's decision task",
          ctx do
       peer = start_rate_peer!()
-      {_user, key, rate_key} = remote_planned_caller!(ctx, peer)
+      {_user, key, rate_key} = remote_planned_client!(ctx, peer)
 
       {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
       pair = H2HpackCodecPair.new(4096, 4096)
@@ -1138,9 +1138,9 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
 
       # Counted on the peer, not here.
       assert [{^rate_key, _tat}] =
-               :erpc.call(peer, :ets, :lookup, [CallerLimits.Rate.table(), rate_key])
+               :erpc.call(peer, :ets, :lookup, [ClientLimits.Rate.table(), rate_key])
 
-      assert :ets.lookup(CallerLimits.Rate.table(), rate_key) == []
+      assert :ets.lookup(ClientLimits.Rate.table(), rate_key) == []
 
       # The owner hangs: the stream is answered from a count kept here,
       # starting at a full burst, after the owner's timeout.
@@ -1150,7 +1150,7 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
 
       pair = request.(pair, 5, "/h2-remote-fallback")
       assert {"200", _headers, ps, pair} = read_response_head(sock, ps, pair, 5)
-      assert [{^rate_key, _tat}] = :ets.lookup(CallerLimits.Rate.table(), rate_key)
+      assert [{^rate_key, _tat}] = :ets.lookup(ClientLimits.Rate.table(), rate_key)
 
       pair = request.(pair, 7, "/h2-remote-fallback-refused")
       assert {"429", _headers, _ps, _pair} = read_response_head(sock, ps, pair, 7)
@@ -1160,18 +1160,18 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
     test "a stream waiting on a slow rate owner holds no other stream of the connection",
          ctx do
       peer = start_rate_peer!()
-      {_user, key, _rate_key} = remote_planned_caller!(ctx, peer)
+      {_user, key, _rate_key} = remote_planned_client!(ctx, peer)
 
       # A wait long enough to see: inline, it would hold the stream after it.
-      limits = Application.get_env(:alternera, :caller_limits, [])
+      limits = Application.get_env(:alternera, :client_limits, [])
 
       Application.put_env(
         :alternera,
-        :caller_limits,
+        :client_limits,
         Keyword.put(limits, :rate_owner_timeout_ms, 1_500)
       )
 
-      on_exit(fn -> Application.put_env(:alternera, :caller_limits, limits) end)
+      on_exit(fn -> Application.put_env(:alternera, :client_limits, limits) end)
 
       os_pid = :erpc.call(peer, :os, :getpid, [])
       signal_peer!(os_pid, "STOP")
@@ -1192,7 +1192,7 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
 
       started = System.monotonic_time(:millisecond)
       pair = request.(pair, 1, "/h2-slow-owner", key)
-      # The setup's caller has no plan.
+      # The setup's client has no plan.
       pair = request.(pair, 3, "/h2-beside-slow-owner", ctx.key)
 
       # Stream 3 is answered first, while stream 1 still waits on its owner.
@@ -1204,14 +1204,14 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
       :ssl.close(sock)
     end
 
-    test "a pipeline matches the groups of the stream's caller", ctx do
+    test "a pipeline matches the groups of the stream's client", ctx do
       insert_pipeline(%{
         tenant_id: ctx.tenant.id,
         name: "partners answer",
         host_pattern: ctx.host_a,
         enabled: true,
         priority: 10,
-        conditions: [%{"type" => "caller_group", "value" => "partners"}],
+        conditions: [%{"type" => "client_group", "value" => "partners"}],
         on_receive: [
           %{
             "id" => "answer",
@@ -1239,7 +1239,7 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
       :ssl.close(sock)
     end
 
-    test "an access block refuses another stream's caller with 403, no fall-through", ctx do
+    test "an access block refuses another stream's client with 403, no fall-through", ctx do
       for {name, priority, attrs} <- [
             {"ops only", 10, %{access_groups: ["ops"]}},
             {"catch-all", 20, %{}}
@@ -1286,7 +1286,7 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
   # JWT and client-certificate sign-in (`Proxy.ReverseSignIn`) per stream,
   # as API keys above: a JWT stream signs in on its own, and a client
   # certificate, the connection's, signs in each stream of it.
-  describe "a site that signs callers in with a JWT or a client certificate" do
+  describe "a site that signs clients in with a JWT or a client certificate" do
     setup ctx do
       Stub.install()
       on_exit(fn -> JwtSignIn.clear() end)
@@ -1305,7 +1305,7 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
       })
 
       user =
-        create_proxy_user(ctx.tenant, %{
+        create_client(ctx.tenant, %{
           auth_methods: [:api_key, :jwt, :client_cert],
           reverse_site_ids: [ctx.site_a.id]
         })
@@ -1363,7 +1363,7 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
                  exchange_rows(
                    ctx.tenant.id,
                    "/h2-jwt",
-                   "status_code, auth_method, proxy_user_id::text"
+                   "status_code, auth_method, client_id::text"
                  )
       end)
     end
@@ -1405,7 +1405,7 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
                  exchange_rows(
                    ctx.tenant.id,
                    "/h2-cert-2",
-                   "status_code, auth_method, proxy_user_id::text"
+                   "status_code, auth_method, client_id::text"
                  )
       end)
     end
@@ -1770,23 +1770,23 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
     <<length::24, type::8, flags::8, 0::1, stream_id::31, payload::binary>>
   end
 
-  # A proxy user signed in by API key whose rate `peer` owns
-  # (`CallerLimits.Rate.owner/1`), on a plan of one request a minute with
+  # A client signed in by API key whose rate `peer` owns
+  # (`ClientLimits.Rate.owner/1`), on a plan of one request a minute with
   # the RateLimit fields on at site A: `{user, key, rate_key}`.
-  defp remote_planned_caller!(ctx, peer) do
+  defp remote_planned_client!(ctx, peer) do
     bucket = "site:" <> ctx.site_a.id
 
     {user, key} =
       Enum.find_value(1..40, fn _ ->
         user =
-          create_proxy_user(ctx.tenant, %{
+          create_client(ctx.tenant, %{
             auth_methods: [:api_key],
             reverse_site_ids: [ctx.site_a.id]
           })
 
-        if CallerLimits.Rate.owner({ctx.tenant.id, bucket, "user:" <> user.id}) == peer,
+        if ClientLimits.Rate.owner({ctx.tenant.id, bucket, "client:" <> user.id}) == peer,
           do: {user, mint_api_key!(user, ctx.tenant)}
-      end) || flunk("no caller lands on #{peer}")
+      end) || flunk("no client lands on #{peer}")
 
     plan =
       Alternera.Accounts.UsagePlan
@@ -1802,14 +1802,14 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
     |> Ash.update!(authorize?: false)
 
     RP.update_reverse_site!(ctx.site_a, %{rate_limit_fields: true})
-    :ok = CallerLimits.Plans.load(CallerLimits.Plans.table(), ctx.tenant.id)
-    on_exit(fn -> :ets.match_delete(CallerLimits.Plans.table(), {{ctx.tenant.id, :_}, :_}) end)
+    :ok = ClientLimits.Plans.load(ClientLimits.Plans.table(), ctx.tenant.id)
+    on_exit(fn -> :ets.match_delete(ClientLimits.Plans.table(), {{ctx.tenant.id, :_}, :_}) end)
 
     on_exit(fn ->
-      :ets.match_delete(CallerLimits.Plans.table(), {{ctx.tenant.id, :_, :_}, :_})
+      :ets.match_delete(ClientLimits.Plans.table(), {{ctx.tenant.id, :_, :_}, :_})
     end)
 
-    {user, key, {ctx.tenant.id, bucket, "user:" <> user.id}}
+    {user, key, {ctx.tenant.id, bucket, "client:" <> user.id}}
   end
 
   # Stops or resumes a peer's OS process through the shell's own `kill`:
@@ -1819,8 +1819,8 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
     :ok
   end
 
-  # A `:peer` node in the pipeline store's ring running `CallerLimits.Rate`
-  # (`Pipelines.CallerLimitsRingPeer`), this VM made a distributed node for
+  # A `:peer` node in the pipeline store's ring running `ClientLimits.Rate`
+  # (`Pipelines.ClientLimitsRingPeer`), this VM made a distributed node for
   # the test.
   defp start_rate_peer! do
     {_, 0} = System.cmd("epmd", ["-daemon"])
@@ -1849,7 +1849,7 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
     end)
 
     Node.connect(node)
-    :ok = :erpc.call(node, CallerLimitsRingPeer, :boot, [node()])
+    :ok = :erpc.call(node, ClientLimitsRingPeer, :boot, [node()])
 
     assert_eventually(fn ->
       assert Enum.sort(Ring.members()) == Enum.sort([node(), node])
@@ -1860,9 +1860,9 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
 
   defp mint_api_key!(user, tenant) do
     key =
-      Alternera.Accounts.ProxyUserApiKey
+      Alternera.Accounts.ClientApiKey
       |> Ash.Changeset.for_create(:create, %{
-        proxy_user_id: user.id,
+        client_id: user.id,
         tenant_id: tenant.id,
         name: "h2 key #{System.unique_integer([:positive])}"
       })

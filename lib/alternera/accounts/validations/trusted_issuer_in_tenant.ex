@@ -1,7 +1,7 @@
 defmodule Alternera.Accounts.Validations.TrustedIssuerInTenant do
   @moduledoc """
   Refuses a row whose `trusted_issuer_id` names another tenant's issuer, as
-  `ProxyUserInTenant` does for proxy users: the foreign key alone would let
+  `ClientInTenant` does for clients: the foreign key alone would let
   a tenant admin who knew the id map subjects of an issuer it does not own.
   An unknown issuer is refused with the same error as a foreign one.
   """

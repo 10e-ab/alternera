@@ -2418,7 +2418,7 @@ window.addEventListener("phx:pipeline_scroll_to_node", (e) => {
   scrollToWhenDrawn(`[data-node-key="${CSS.escape(key)}"]`, flash === true);
 });
 
-// A section list that jumps to its sections (the Workbench's proxy user
+// A section list that jumps to its sections (the Workbench's client
 // editor): `JS.dispatch("alternera:scroll-into-view", to: "#section")`
 // fires on the section, which brings itself to the top of whatever
 // scrolls it (the Workbench frame's body).

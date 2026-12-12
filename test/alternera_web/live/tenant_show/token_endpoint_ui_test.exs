@@ -1,9 +1,9 @@
 defmodule AlterneraWeb.TenantShow.TokenEndpointUiTest do
   @moduledoc """
   The screens of the tenant's token endpoint: the Token scopes field of the
-  proxy-user modals (`ProxyUser.token_scopes`), the "Token from this
+  client modals (`Client.token_scopes`), the "Token from this
   tenant's token endpoint" sign-in method of the site form, and the Token
-  endpoint section of the Caller sign-in page (its URL and
+  endpoint section of the Client sign-in page (its URL and
   `Tenant.access_token_lifetime_s`).
   """
 
@@ -14,7 +14,7 @@ defmodule AlterneraWeb.TenantShow.TokenEndpointUiTest do
 
   require Ash.Query
 
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
   alias Alternera.Accounts.Tenant
   alias Alternera.Proxy.ReverseSite
 
@@ -29,45 +29,45 @@ defmodule AlterneraWeb.TenantShow.TokenEndpointUiTest do
     view
   end
 
-  defp tenant_proxy_users(tenant) do
-    ProxyUser
+  defp tenant_clients(tenant) do
+    Client
     |> Ash.Query.filter(tenant_id == ^tenant.id)
     |> Ash.read!(authorize?: false, tenant: tenant.id)
   end
 
-  describe "token scopes on a proxy user" do
+  describe "token scopes on a client" do
     test "create stores the scopes, split on spaces and commas", %{conn: conn, tenant: tenant} do
-      view = open(conn, tenant, "proxy")
-      view |> element("#new-proxy-user") |> render_click()
+      view = open(conn, tenant, "clients")
+      view |> element("#new-client") |> render_click()
 
-      assert has_element?(view, "#create_proxy_user_token_scopes")
+      assert has_element?(view, "#create_client_token_scopes")
 
       view
-      |> form("form#create-proxy-user-form", %{
-        "create_proxy_user_form" => %{
+      |> form("form#create-client-form", %{
+        "create_client_form" => %{
           "display_name" => "Orders client",
           "token_scopes" => "orders:read, orders:write orders:read"
         }
       })
       |> render_submit()
 
-      assert [user] = tenant_proxy_users(tenant)
+      assert [user] = tenant_clients(tenant)
       assert user.token_scopes == ["orders:read", "orders:write"]
     end
 
     test "edit prefills and replaces them", %{conn: conn, tenant: tenant} do
-      user = create_proxy_user(tenant, %{token_scopes: ["a", "b"]})
-      view = open(conn, tenant, "proxy")
+      user = create_client(tenant, %{token_scopes: ["a", "b"]})
+      view = open(conn, tenant, "clients")
 
-      assert_eventually(fn -> assert has_element?(view, "#edit-proxy-user-#{user.id}") end)
-      view |> element("#edit-proxy-user-#{user.id}") |> render_click()
-      assert has_element?(view, "#edit_proxy_user_token_scopes[value='a b']")
+      assert_eventually(fn -> assert has_element?(view, "#edit-client-#{user.id}") end)
+      view |> element("#edit-client-#{user.id}") |> render_click()
+      assert has_element?(view, "#edit_client_token_scopes[value='a b']")
 
       view
-      |> form("form#edit-proxy-user-form", %{"edit_proxy_user_form" => %{"token_scopes" => "c"}})
+      |> form("form#edit-client-form", %{"edit_client_form" => %{"token_scopes" => "c"}})
       |> render_submit()
 
-      assert Ash.get!(ProxyUser, user.id, tenant: tenant.id, authorize?: false).token_scopes ==
+      assert Ash.get!(Client, user.id, tenant: tenant.id, authorize?: false).token_scopes ==
                ["c"]
     end
   end
@@ -110,7 +110,7 @@ defmodule AlterneraWeb.TenantShow.TokenEndpointUiTest do
 
   describe "the Token endpoint section" do
     test "shows the URL and saves the lifetime", %{conn: conn, tenant: tenant} do
-      view = open(conn, tenant, "caller_sign_in")
+      view = open(conn, tenant, "tokens")
 
       assert has_element?(view, "#token-endpoint-url-code", "/oauth/#{tenant.id}/token")
       assert has_element?(view, "#token-lifetime[value='600']")
@@ -124,7 +124,7 @@ defmodule AlterneraWeb.TenantShow.TokenEndpointUiTest do
     end
 
     test "refuses a lifetime out of range", %{conn: conn, tenant: tenant} do
-      view = open(conn, tenant, "caller_sign_in")
+      view = open(conn, tenant, "tokens")
 
       view
       |> form("#token-lifetime-form", %{"access_token_lifetime_s" => "30"})

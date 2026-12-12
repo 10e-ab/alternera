@@ -1,16 +1,16 @@
 defmodule Alternera.Editing.Session do
   @moduledoc """
   The editing session of one document: the one place its working copy
-  lives while it is open, shared by every client editing or watching it.
+  lives while it is open, shared by every participant editing or watching it.
 
   One process per key `{tenant_id, kind, document_id}`
   (`Editing.Sessions`), registered in `Alternera.Editing.SessionRegistry`
-  and started under `Editing.SessionSupervisor`. A client joins with its
+  and started under `Editing.SessionSupervisor`. A participant joins with its
   pid and gets a snapshot; the session monitors the pid and sends it every
   change as `{:editing, key, message}`:
 
-    * `{:ops, rev, [%{op:, by:, at:, rev:, client_id:, client_kind:, assistant_of:}]}` —
-      operations applied, in order, and by whom; a client applies `op` to
+    * `{:ops, rev, [%{op:, by:, at:, rev:, participant_id:, participant_kind:, assistant_of:}]}` —
+      operations applied, in order, and by whom; a participant applies `op` to
       its copy with `Editing.Document.apply/2`;
     * `{:resync, snapshot}` — replace the copy (after a save, *Take
       theirs*, or a write that lost the race to another instance);
@@ -18,8 +18,8 @@ defmodule Alternera.Editing.Session do
     * `{:diverged, info}` — the stored document changed outside the
       session (`info`: `by`, `at`, `version_id`);
     * `{:committed, info}` — the document was saved;
-    * `{:presence, clients}` — local clients and, from their
-      `Editing.Client` rows, clients of other instances (`remote: true`),
+    * `{:presence, participants}` — local participants and, from their
+      `Editing.Participant` rows, participants of other instances (`remote: true`),
       each with where it is and what it is typing in;
     * `{:activity, [entry]}` — an operation or an outside change was
       logged (a resync's snapshot carries the activity instead);
@@ -31,36 +31,36 @@ defmodule Alternera.Editing.Session do
 
   ## Where everyone is
 
-  Nothing is locked: two clients may change the same field, and the later
-  change wins. What the session shares instead is where each client is
+  Nothing is locked: two participants may change the same field, and the later
+  change wins. What the session shares instead is where each participant is
   (`focus/4`: a node, and a field in it, or nil) and what it is typing in:
   an operation that sets a field (`Editing.Fields.keys_of/1`) marks its
-  client as typing in that field for `typing_ms` (default 3 s,
+  participant as typing in that field for `typing_ms` (default 3 s,
   `:editing_typing_ms`), renewed by each further change. Neither is
   persisted or logged. Mouse pointers and text carets (`cursor/4`) are
-  passed straight on to the other clients and not kept at all.
+  passed straight on to the other participants and not kept at all.
 
-  ## Lease clients (MCP agents)
+  ## Lease participants (MCP agents)
 
-  A client without a process joins with `lease: true` (`"mcp:<uuid>"`).
+  A participant without a process joins with `lease: true` (`"mcp:<uuid>"`).
   An agent that already holds one here (the same assistant conversation,
   else the same user with the same API key) gets that one back, renewed
   and in the mode it now asks for, so joining again never adds a second
   participant; another conversation or key is another agent. A lease
-  client gets no messages and asks instead, `changes_since/3` and
+  participant gets no messages and asks instead, `changes_since/3` and
   `apply_many/4` answering with what others did since a revision it
   names, from a history of the last `ops_history` operations (default
   500), which a save, *Take theirs*, a discard or a resync clears (a
   revision older than the history gets a snapshot). Each call renews its
   lease (`lease_ms`, default 5 min); the heartbeat drops a lease not
-  renewed. A lease client may make `rate_per_s` calls a second (default
+  renewed. A lease participant may make `rate_per_s` calls a second (default
   20).
 
   ## Editors, watchers and the licence
 
   Without the `:collaborative_editing` gate a session takes one editing
   user, counting editors of other instances by their rows; a second is
-  refused with `{:editor_cap, names}` and may watch. Agents (a client
+  refused with `{:editor_cap, names}` and may watch. Agents (a participant
   whose actor is an API key) neither count nor are refused: one person
   plus their agents may edit without the gate. The gate is read at every
   join, so a lapse never throws anyone out.
@@ -68,10 +68,10 @@ defmodule Alternera.Editing.Session do
   ## Other instances
 
   Every `heartbeat_ms` (default 15 s, `:editing_heartbeat_ms`) the
-  session writes its clients' `Editing.Client` rows, deletes the
+  session writes its participants' `Editing.Participant` rows, deletes the
   tenant's rows not seen for 90 seconds and reads the other instances'
   rows of its document. While any exist it reads the draft row every
-  `poll_ms` (default 5 s, `:editing_poll_ms`) and resyncs its clients
+  `poll_ms` (default 5 s, `:editing_poll_ms`) and resyncs its participants
   when another instance's session moved it.
 
   ## The draft row
@@ -80,11 +80,11 @@ defmodule Alternera.Editing.Session do
   `Editing.Draft` before it is broadcast, with a compare-and-set on the
   row's `rev`. The row is what outlives the process: a session is never
   restarted (`:temporary`, `Editing.SessionSupervisor`), and the next one
-  opened under the key resumes from it, while a crashed session's clients
+  opened under the key resumes from it, while a crashed session's participants
   are told (`Editing.SessionWatch`) and join that one. The compare-and-set
   is what keeps two instances apart without a cluster: a session whose
   write finds the row moved (`Ash.Error.Changes.StaleRecord`) reloads it,
-  applies the operation again on the fresh copy, and resyncs its clients.
+  applies the operation again on the fresh copy, and resyncs its participants.
   `rev` only increases; a save and *Take theirs* advance it too.
 
   ## Saving
@@ -97,14 +97,14 @@ defmodule Alternera.Editing.Session do
   `commit/3` runs the pipeline's own `:update` (or `:create`) action as
   the saving user, so every check, cache clear and version of a save
   happens as before. It is refused while the stored pipeline has moved
-  since the draft started (`base_updated_at`), until a client chooses
+  since the draft started (`base_updated_at`), until a participant chooses
   *Take theirs* or *Overwrite* (`resolve_divergence/3`). The session
   hears of outside writes on `"pipelines:<tenant_id>"`
   (`Pipelines.Changes.ClearCacheAfterChange`); a draft without unsaved
   edits simply follows the stored document.
 
   The session stops `idle_ms` (default ten minutes, `:editing_idle_ms` in
-  the application environment) after its last client left. The draft row
+  the application environment) after its last participant left. The draft row
   stays, except a new document's, which nobody could find again.
 
   A new pipeline's draft created or discarded ends for good: how goes in
@@ -119,13 +119,13 @@ defmodule Alternera.Editing.Session do
 
   alias Alternera.Accounts.ApiKey
   alias Alternera.Editing.Access, as: EditingAccess
-  alias Alternera.Editing.Client, as: ClientRow
   alias Alternera.Editing.Draft
   alias Alternera.Editing.DraftDiff
   alias Alternera.Editing.EndedDrafts
   alias Alternera.Editing.Errors.WriteRefused
   alias Alternera.Editing.Fields
   alias Alternera.Editing.Kind
+  alias Alternera.Editing.Participant, as: ParticipantRow
   alias Alternera.InstanceIdentity
   alias Alternera.Licensing
   alias Alternera.Pipelines.LoopOrphans
@@ -143,7 +143,7 @@ defmodule Alternera.Editing.Session do
   @activity_cap 50
   @persist_attempts 3
 
-  defmodule Client do
+  defmodule Participant do
     @moduledoc false
     defstruct [
       :id,
@@ -151,7 +151,7 @@ defmodule Alternera.Editing.Session do
       :ref,
       :actor,
       :name,
-      :client_kind,
+      :participant_kind,
       :mode,
       :focus,
       :field,
@@ -160,12 +160,12 @@ defmodule Alternera.Editing.Session do
       :lease_until,
       :joined_at,
       :note,
-      # The user whose assistant this client is (spec 057): set for a
+      # The user whose assistant this participant is (spec 057): set for a
       # conversation key, so that user's own editor need not toast its
       # changes while the sidebar already shows them.
       :assistant_of,
       calls: [],
-      # A client that writes but is told nothing (`join/3`'s `quiet:`):
+      # A participant that writes but is told nothing (`join/3`'s `quiet:`):
       # the flow view, which redraws as an observer.
       quiet: false
     ]
@@ -201,7 +201,7 @@ defmodule Alternera.Editing.Session do
     # an exchange or an operation, whose seeded fields are its changes.
     base_seed: nil,
     errors: %{},
-    clients: %{},
+    participants: %{},
     observers: %{},
     remote: %{},
     activity: [],
@@ -221,9 +221,9 @@ defmodule Alternera.Editing.Session do
 
   @doc """
   Joins `pid` (default the caller) as `actor`. `mode` is `:edit`
-  (default) or `:watch`. Returns the client id and a snapshot.
+  (default) or `:watch`. Returns the participant id and a snapshot.
 
-  `quiet: true` joins a client that is sent no `{:editing, key, _}`
+  `quiet: true` joins a participant that is sent no `{:editing, key, _}`
   messages: it applies, commits and discards like any other and shows in
   the presence, but learns of changes as an observer (`observe/2`). The
   flow view joins so: its process may also host the pipeline's editor
@@ -237,19 +237,19 @@ defmodule Alternera.Editing.Session do
 
   @doc "Applies an operation (`Editing.Document`). Returns the new revision."
   @spec apply(pid(), String.t(), map()) :: {:ok, non_neg_integer()} | {:error, term()}
-  def apply(session, client_id, op),
-    do: GenServer.call(session, {:apply, client_id, op}, @call_timeout)
+  def apply(session, participant_id, op),
+    do: GenServer.call(session, {:apply, participant_id, op}, @call_timeout)
 
   @doc """
-  Where the client is: a node id (`"meta"` for the pipeline's own fields,
+  Where the participant is: a node id (`"meta"` for the pipeline's own fields,
   `"labels"` for a label) and the field in it, or nil for both.
   """
   @spec focus(pid(), String.t(), String.t() | nil, String.t() | nil) :: :ok
-  def focus(session, client_id, node, field \\ nil),
-    do: GenServer.cast(session, {:focus, client_id, node, field})
+  def focus(session, participant_id, node, field \\ nil),
+    do: GenServer.cast(session, {:focus, participant_id, node, field})
 
   @doc """
-  What a lease client (an agent) is working on, before its operations
+  What a lease participant (an agent) is working on, before its operations
   land: its place (`node`, `field`, as `focus/4`) and a short `note`
   ("translating the output"), shown to the others in its presence entry
   (`:note`). Its next applied operation moves it there and clears the
@@ -257,19 +257,19 @@ defmodule Alternera.Editing.Session do
   """
   @spec working_on(pid(), String.t(), String.t() | nil, String.t() | nil, String.t() | nil) ::
           :ok | {:error, term()}
-  def working_on(session, client_id, node, field, note) do
+  def working_on(session, participant_id, node, field, note) do
     note = if is_binary(note), do: note |> String.trim() |> String.slice(0, 200)
-    GenServer.call(session, {:working_on, client_id, node, field, note}, @call_timeout)
+    GenServer.call(session, {:working_on, participant_id, node, field, note}, @call_timeout)
   end
 
   @doc """
-  Where the client's mouse pointer (`:pointer`) or text caret (`:caret`)
-  is, passed on to the other clients as `{:cursor, info}`; nil when it has
-  none. Not kept, not persisted: a client sends it as it moves.
+  Where the participant's mouse pointer (`:pointer`) or text caret (`:caret`)
+  is, passed on to the other participants as `{:cursor, info}`; nil when it has
+  none. Not kept, not persisted: a participant sends it as it moves.
   """
   @spec cursor(pid(), String.t(), :pointer | :caret, map() | nil) :: :ok
-  def cursor(session, client_id, kind, position) when kind in [:pointer, :caret],
-    do: GenServer.cast(session, {:cursor, client_id, kind, position})
+  def cursor(session, participant_id, kind, position) when kind in [:pointer, :caret],
+    do: GenServer.cast(session, {:cursor, participant_id, kind, position})
 
   @doc """
   Saves the working copy. `close: true` also leaves. `with:` a list of
@@ -282,90 +282,92 @@ defmodule Alternera.Editing.Session do
   `{:error, {:base_moved, info}}`, or the action's error.
   """
   @spec commit(pid(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
-  def commit(session, client_id, opts \\ []),
-    do: GenServer.call(session, {:commit, client_id, opts}, @call_timeout)
+  def commit(session, participant_id, opts \\ []),
+    do: GenServer.call(session, {:commit, participant_id, opts}, @call_timeout)
 
   @doc """
-  Applies up to 100 operations from a lease client, each on its own.
+  Applies up to 100 operations from a lease participant, each on its own.
   Returns `results` (`:applied`, `:gone`, `{:invalid, msg}` or the
   refusal, one per operation), the new `rev`, and `others`: what other
-  clients did after `base_rev` (or `snapshot` when that is older than the
+  participants did after `base_rev` (or `snapshot` when that is older than the
   history).
   """
   @spec apply_many(pid(), String.t(), [map()], non_neg_integer()) ::
           {:ok, map()} | {:error, term()}
-  def apply_many(session, client_id, ops, base_rev),
-    do: GenServer.call(session, {:apply_many, client_id, ops, base_rev}, @call_timeout)
+  def apply_many(session, participant_id, ops, base_rev),
+    do: GenServer.call(session, {:apply_many, participant_id, ops, base_rev}, @call_timeout)
 
   @doc """
   What changed after `rev`: `{:ok, %{ops, rev, errors, changes, activity,
-  clients, diverged}}`, or `{:resync, snapshot}` when `rev` is older than
+  participants, diverged}}`, or `{:resync, snapshot}` when `rev` is older than
   the history.
   """
   @spec changes_since(pid(), String.t(), non_neg_integer()) ::
           {:ok, map()} | {:resync, map()} | {:error, term()}
-  def changes_since(session, client_id, rev),
-    do: GenServer.call(session, {:changes_since, client_id, rev}, @call_timeout)
+  def changes_since(session, participant_id, rev),
+    do: GenServer.call(session, {:changes_since, participant_id, rev}, @call_timeout)
 
   @doc "After an outside change: `:take_theirs` (reload, edits lost) or `:overwrite` (save anyway)."
   @spec resolve_divergence(pid(), String.t(), :take_theirs | :overwrite) ::
           {:ok, map()} | {:error, term()}
-  def resolve_divergence(session, client_id, choice) when choice in [:take_theirs, :overwrite],
-    do: GenServer.call(session, {:resolve, client_id, choice}, @call_timeout)
+  def resolve_divergence(session, participant_id, choice)
+      when choice in [:take_theirs, :overwrite],
+      do: GenServer.call(session, {:resolve, participant_id, choice}, @call_timeout)
 
   @doc "Drops the unsaved edits: the copy goes back to the stored document (a new one is deleted)."
   @spec discard(pid(), String.t()) :: :ok | {:error, term()}
-  def discard(session, client_id),
-    do: GenServer.call(session, {:discard, client_id}, @call_timeout)
+  def discard(session, participant_id),
+    do: GenServer.call(session, {:discard, participant_id}, @call_timeout)
 
   @doc "Leaves the session."
   @spec leave(pid(), String.t()) :: :ok
-  def leave(session, client_id), do: GenServer.call(session, {:leave, client_id}, @call_timeout)
+  def leave(session, participant_id),
+    do: GenServer.call(session, {:leave, participant_id}, @call_timeout)
 
   @doc """
-  Whether `client_id` is in the session and was joined by `actor`: the same
-  user with the same API key (or none). Client ids are shown to every
+  Whether `participant_id` is in the session and was joined by `actor`: the same
+  user with the same API key (or none). Participant ids are shown to every
   participant, so an MCP token naming one proves nothing on its own.
   """
   @spec held_by?(pid(), String.t(), term()) :: boolean()
-  def held_by?(session, client_id, actor),
-    do: GenServer.call(session, {:held_by?, client_id, actor}, @call_timeout)
+  def held_by?(session, participant_id, actor),
+    do: GenServer.call(session, {:held_by?, participant_id, actor}, @call_timeout)
 
   @doc """
-  The id of a client `actor` joined to edit (`:edit` mode, as a user, not
+  The id of a participant `actor` joined to edit (`:edit` mode, as a user, not
   an assistant's or an API key's), or nil: whether that user has the
   draft open in an editor. The earliest joined when there are several
   (two browser tabs). Another surface of the same user (the flow view,
-  `PipelinesLive.FlowState`) applies its operations as that client, so
+  `PipelinesLive.FlowState`) applies its operations as that participant, so
   they reach the open editor as the user's own edits. A surface that can
   do without the answer passes a short `timeout` and takes the exit.
   """
-  @spec client_of(pid(), term(), timeout()) :: String.t() | nil
-  def client_of(session, actor, timeout \\ @call_timeout),
-    do: GenServer.call(session, {:client_of, actor}, timeout)
+  @spec participant_of(pid(), term(), timeout()) :: String.t() | nil
+  def participant_of(session, actor, timeout \\ @call_timeout),
+    do: GenServer.call(session, {:participant_of, actor}, timeout)
 
   @doc """
-  The ids of the clients process `pid` joined as (a page's own editors),
+  The ids of the participants process `pid` joined as (a page's own editors),
   none when it joined none. What tells a page's own places from another
-  window of the same user, which `client_of/3` does not: the flow view
+  window of the same user, which `participant_of/3` does not: the flow view
   shows everyone in the draft but these (`FlowComponents.frame_presence/1`).
   """
-  @spec clients_of_process(pid(), pid(), timeout()) :: [String.t()]
-  def clients_of_process(session, pid, timeout \\ @call_timeout),
-    do: GenServer.call(session, {:clients_of_process, pid}, timeout)
+  @spec participants_of_process(pid(), pid(), timeout()) :: [String.t()]
+  def participants_of_process(session, pid, timeout \\ @call_timeout),
+    do: GenServer.call(session, {:participants_of_process, pid}, timeout)
 
   @doc """
   Whether the draft holds nothing a save over the document would lose
-  from anyone but `actor`'s user: no unsaved changes, no client of another
-  instance, and each of `client_ids` (the people a caller found in the
-  draft, `Editing.Sessions.participants/3`) a client of this session and
+  from anyone but `actor`'s user: no unsaved changes, no participant of another
+  instance, and each of `participant_ids` (the people a caller found in the
+  draft, `Editing.Sessions.participants/3`) a participant of this session and
   that user's own (a browser tab, or an assistant or key acting as them).
   A save then reaches the draft as a new base it takes quietly, so
   `Mcp.DraftGuard` lets it through.
   """
   @spec only_user_clean?(pid(), term(), [String.t()]) :: boolean()
-  def only_user_clean?(session, actor, client_ids),
-    do: GenServer.call(session, {:only_user_clean?, actor, client_ids}, @call_timeout)
+  def only_user_clean?(session, actor, participant_ids),
+    do: GenServer.call(session, {:only_user_clean?, actor, participant_ids}, @call_timeout)
 
   @doc """
   Has `pid` (default the caller) told `{:editing_observed, key}` whenever
@@ -442,23 +444,28 @@ defmodule Alternera.Editing.Session do
     access = join_access(state, mode, actor)
 
     if access == :granted do
-      client = join_client(state, opts, actor)
+      participant = join_participant(state, opts, actor)
 
-      client = %{
-        client
+      participant = %{
+        participant
         | actor: actor,
           name: display_name(actor),
-          client_kind: if(ApiKey.from_actor(actor), do: :agent, else: :user),
+          participant_kind: if(ApiKey.from_actor(actor), do: :agent, else: :user),
           assistant_of: assistant_of(actor),
           mode: mode,
-          joined_at: client.joined_at || DateTime.utc_now()
+          joined_at: participant.joined_at || DateTime.utc_now()
       }
 
-      state = cancel_idle(%{state | clients: Map.put(state.clients, client.id, client)})
-      upsert_row(state, client)
-      broadcast(state, {:presence, client_list(state)})
+      state =
+        cancel_idle(%{
+          state
+          | participants: Map.put(state.participants, participant.id, participant)
+        })
+
+      upsert_row(state, participant)
+      broadcast(state, {:presence, participant_list(state)})
       notify_observers(state)
-      {:reply, {:ok, client.id, snapshot_of(state)}, state}
+      {:reply, {:ok, participant.id, snapshot_of(state)}, state}
     else
       Logger.warning(
         "Editing session #{inspect(state.key)}: #{mode} refused for #{inspect(actor_id(actor))} (#{inspect(access)})"
@@ -468,10 +475,10 @@ defmodule Alternera.Editing.Session do
     end
   end
 
-  def handle_call({:apply, client_id, op}, _from, state) do
-    with {:ok, state} <- leased(state, client_id),
-         {:ok, client} <- editor(state, client_id) do
-      case do_apply(state, client, op) do
+  def handle_call({:apply, participant_id, op}, _from, state) do
+    with {:ok, state} <- leased(state, participant_id),
+         {:ok, participant} <- editor(state, participant_id) do
+      case do_apply(state, participant, op) do
         {:ok, state} -> {:reply, {:ok, state.rev}, state}
         {:error, reason, state} -> {:reply, {:error, reason}, state}
       end
@@ -480,15 +487,15 @@ defmodule Alternera.Editing.Session do
     end
   end
 
-  def handle_call({:apply_many, client_id, ops, base_rev}, _from, state)
+  def handle_call({:apply_many, participant_id, ops, base_rev}, _from, state)
       when is_list(ops) and is_integer(base_rev) do
-    with {:ok, state} <- leased(state, client_id),
-         :ok <- not_too_many(state, client_id, ops) do
+    with {:ok, state} <- leased(state, participant_id),
+         :ok <- not_too_many(state, participant_id, ops) do
       {results, state} =
-        case editor(state, client_id) do
-          {:ok, client} ->
+        case editor(state, participant_id) do
+          {:ok, participant} ->
             Enum.map_reduce(ops, state, fn op, state ->
-              case do_apply(state, client, op) do
+              case do_apply(state, participant, op) do
                 {:ok, state} -> {:applied, state}
                 {:error, reason, state} -> {reason, state}
               end
@@ -496,16 +503,19 @@ defmodule Alternera.Editing.Session do
 
           {:error, reason} ->
             Logger.warning(
-              "Editing session #{inspect(state.key)}: #{length(ops)} operations from #{client_id} refused: #{inspect(reason)}"
+              "Editing session #{inspect(state.key)}: #{length(ops)} operations from #{participant_id} refused: #{inspect(reason)}"
             )
 
             {Enum.map(ops, fn _op -> reason end), state}
         end
 
-      state = follow_agent(state, client_id, ops, results)
+      state = follow_agent(state, participant_id, ops, results)
 
       reply =
-        Map.merge(%{results: results, rev: state.rev}, others_since(state, client_id, base_rev))
+        Map.merge(
+          %{results: results, rev: state.rev},
+          others_since(state, participant_id, base_rev)
+        )
 
       {:reply, {:ok, reply}, state}
     else
@@ -513,13 +523,13 @@ defmodule Alternera.Editing.Session do
     end
   end
 
-  def handle_call({:working_on, client_id, node, field, note}, _from, state) do
-    case leased(state, client_id) do
+  def handle_call({:working_on, participant_id, node, field, note}, _from, state) do
+    case leased(state, participant_id) do
       {:ok, state} ->
-        client = Map.fetch!(state.clients, client_id)
-        client = %{client | focus: node, field: field, note: note}
-        state = %{state | clients: Map.put(state.clients, client_id, client)}
-        broadcast(state, {:presence, client_list(state)})
+        participant = Map.fetch!(state.participants, participant_id)
+        participant = %{participant | focus: node, field: field, note: note}
+        state = %{state | participants: Map.put(state.participants, participant_id, participant)}
+        broadcast(state, {:presence, participant_list(state)})
         {:reply, :ok, state}
 
       {:error, reason} ->
@@ -527,8 +537,8 @@ defmodule Alternera.Editing.Session do
     end
   end
 
-  def handle_call({:changes_since, client_id, rev}, _from, state) when is_integer(rev) do
-    case leased(state, client_id) do
+  def handle_call({:changes_since, participant_id, rev}, _from, state) when is_integer(rev) do
+    case leased(state, participant_id) do
       {:ok, state} ->
         if rev >= history_floor(state) do
           ops = state.history |> Enum.filter(&(&1.rev > rev)) |> Enum.reverse()
@@ -536,12 +546,12 @@ defmodule Alternera.Editing.Session do
           {:reply,
            {:ok,
             %{
-              ops: Enum.map(ops, &Map.delete(&1, :client_id)),
+              ops: Enum.map(ops, &Map.delete(&1, :participant_id)),
               rev: state.rev,
               errors: state.errors,
               changes: state.changes,
               activity: state.activity,
-              clients: client_list(state),
+              participants: participant_list(state),
               diverged: state.diverged
             }}, state}
         else
@@ -553,21 +563,21 @@ defmodule Alternera.Editing.Session do
     end
   end
 
-  def handle_call({:commit, client_id, opts}, _from, state) do
-    with {:ok, state} <- leased(state, client_id),
-         {:ok, client} <- editor(state, client_id) do
-      commit_as(state, client, client_id, opts)
+  def handle_call({:commit, participant_id, opts}, _from, state) do
+    with {:ok, state} <- leased(state, participant_id),
+         {:ok, participant} <- editor(state, participant_id) do
+      commit_as(state, participant, participant_id, opts)
     else
       {:error, reason} -> {:reply, {:error, reason}, state}
     end
   end
 
-  def handle_call({:resolve, client_id, :overwrite}, from, state),
-    do: handle_call({:commit, client_id, [force: true]}, from, state)
+  def handle_call({:resolve, participant_id, :overwrite}, from, state),
+    do: handle_call({:commit, participant_id, [force: true]}, from, state)
 
-  def handle_call({:resolve, client_id, :take_theirs}, _from, state) do
-    with {:ok, client} <- editor(state, client_id),
-         {:ok, next} <- take_stored(state, "take theirs", client.name) do
+  def handle_call({:resolve, participant_id, :take_theirs}, _from, state) do
+    with {:ok, participant} <- editor(state, participant_id),
+         {:ok, next} <- take_stored(state, "take theirs", participant.name) do
       # Taking theirs drops the draft's changes, as a discard does.
       clear_loop_orphans(state)
       {:reply, {:ok, snapshot_of(next)}, next}
@@ -576,31 +586,32 @@ defmodule Alternera.Editing.Session do
     end
   end
 
-  def handle_call({:discard, client_id}, _from, state) do
-    case editor(state, client_id) do
-      {:ok, client} -> discard_draft(state, client)
+  def handle_call({:discard, participant_id}, _from, state) do
+    case editor(state, participant_id) do
+      {:ok, participant} -> discard_draft(state, participant)
       {:error, reason} -> {:reply, {:error, reason}, state}
     end
   end
 
-  def handle_call({:leave, client_id}, _from, state) do
-    state = drop_client(state, client_id)
+  def handle_call({:leave, participant_id}, _from, state) do
+    state = drop_participant(state, participant_id)
     {:reply, :ok, schedule_idle(state)}
   end
 
   def handle_call(:snapshot, _from, state), do: {:reply, snapshot_of(state), state}
 
-  def handle_call({:client_of, actor}, _from, state) do
+  def handle_call({:participant_of, actor}, _from, state) do
     me = identity(actor)
 
     id =
       if me != :nobody do
-        state.clients
+        state.participants
         |> Map.values()
         |> Enum.sort_by(& &1.joined_at, DateTime)
         |> Enum.find_value(fn
-          %Client{mode: :edit, client_kind: :user, assistant_of: nil, actor: actor} = client ->
-            if identity(actor) == me, do: client.id
+          %Participant{mode: :edit, participant_kind: :user, assistant_of: nil, actor: actor} =
+              participant ->
+            if identity(actor) == me, do: participant.id
 
           _other ->
             nil
@@ -610,33 +621,33 @@ defmodule Alternera.Editing.Session do
     {:reply, id, state}
   end
 
-  def handle_call({:clients_of_process, pid}, _from, state) do
-    ids = for {id, %Client{pid: ^pid}} <- state.clients, do: id
+  def handle_call({:participants_of_process, pid}, _from, state) do
+    ids = for {id, %Participant{pid: ^pid}} <- state.participants, do: id
     {:reply, ids, state}
   end
 
-  def handle_call({:only_user_clean?, actor, client_ids}, _from, state) do
+  def handle_call({:only_user_clean?, actor, participant_ids}, _from, state) do
     user = actor_id(actor)
 
     own? = fn id ->
-      case Map.fetch(state.clients, id) do
-        {:ok, client} -> actor_id(client.actor) == user
+      case Map.fetch(state.participants, id) do
+        {:ok, participant} -> actor_id(participant.actor) == user
         :error -> false
       end
     end
 
     clean? =
-      user != nil and client_ids != [] and not unsaved?(state) and state.remote == %{} and
-        Enum.all?(client_ids, own?) and
-        Enum.all?(Map.values(state.clients), &(actor_id(&1.actor) == user))
+      user != nil and participant_ids != [] and not unsaved?(state) and state.remote == %{} and
+        Enum.all?(participant_ids, own?) and
+        Enum.all?(Map.values(state.participants), &(actor_id(&1.actor) == user))
 
     {:reply, clean?, state}
   end
 
-  def handle_call({:held_by?, client_id, actor}, _from, state) do
+  def handle_call({:held_by?, participant_id, actor}, _from, state) do
     held? =
-      case state.clients do
-        %{^client_id => %Client{actor: joined}} ->
+      case state.participants do
+        %{^participant_id => %Participant{actor: joined}} ->
           identity(actor) != :nobody and identity(joined) == identity(actor)
 
         _ ->
@@ -664,15 +675,15 @@ defmodule Alternera.Editing.Session do
     {:noreply, %{state | observers: Map.new(kept)}}
   end
 
-  def handle_cast({:focus, client_id, node, field}, state) do
-    case state.clients do
-      %{^client_id => %Client{focus: ^node, field: ^field}} ->
+  def handle_cast({:focus, participant_id, node, field}, state) do
+    case state.participants do
+      %{^participant_id => %Participant{focus: ^node, field: ^field}} ->
         {:noreply, state}
 
-      %{^client_id => client} ->
-        client = %{client | focus: node, field: field}
-        state = %{state | clients: Map.put(state.clients, client_id, client)}
-        broadcast(state, {:presence, client_list(state)})
+      %{^participant_id => participant} ->
+        participant = %{participant | focus: node, field: field}
+        state = %{state | participants: Map.put(state.participants, participant_id, participant)}
+        broadcast(state, {:presence, participant_list(state)})
         {:noreply, state}
 
       _ ->
@@ -680,16 +691,22 @@ defmodule Alternera.Editing.Session do
     end
   end
 
-  def handle_cast({:cursor, client_id, kind, position}, state) do
-    case state.clients do
-      %{^client_id => client} ->
+  def handle_cast({:cursor, participant_id, kind, position}, state) do
+    case state.participants do
+      %{^participant_id => participant} ->
         message =
-          {:cursor, %{client_id: client_id, name: client.name, kind: kind, position: position}}
+          {:cursor,
+           %{
+             participant_id: participant_id,
+             name: participant.name,
+             kind: kind,
+             position: position
+           }}
 
-        Enum.each(state.clients, fn
-          {^client_id, _client} -> :ok
-          {_id, %Client{pid: nil}} -> :ok
-          {_id, %Client{quiet: true}} -> :ok
+        Enum.each(state.participants, fn
+          {^participant_id, _participant} -> :ok
+          {_id, %Participant{pid: nil}} -> :ok
+          {_id, %Participant{quiet: true}} -> :ok
           {_id, other} -> send(other.pid, {:editing, state.key, message})
         end)
 
@@ -702,9 +719,12 @@ defmodule Alternera.Editing.Session do
 
   @impl true
   def handle_info({:DOWN, ref, :process, _pid, _reason}, state) do
-    case Enum.find(state.clients, fn {_id, client} -> client.ref == ref end) do
-      {client_id, _client} -> {:noreply, state |> drop_client(client_id) |> schedule_idle()}
-      nil -> {:noreply, %{state | observers: Map.delete(state.observers, ref)}}
+    case Enum.find(state.participants, fn {_id, participant} -> participant.ref == ref end) do
+      {participant_id, _participant} ->
+        {:noreply, state |> drop_participant(participant_id) |> schedule_idle()}
+
+      nil ->
+        {:noreply, %{state | observers: Map.delete(state.observers, ref)}}
     end
   end
 
@@ -715,12 +735,12 @@ defmodule Alternera.Editing.Session do
 
   def handle_info(:poll, state), do: {:noreply, poll(%{state | poll_timer: nil})}
 
-  def handle_info({:typing_done, client_id, ref}, state) do
-    case state.clients do
-      %{^client_id => %Client{typing_ref: ^ref} = client} ->
-        client = %{client | typing: nil, typing_ref: nil}
-        state = %{state | clients: Map.put(state.clients, client_id, client)}
-        broadcast(state, {:presence, client_list(state)})
+  def handle_info({:typing_done, participant_id, ref}, state) do
+    case state.participants do
+      %{^participant_id => %Participant{typing_ref: ^ref} = participant} ->
+        participant = %{participant | typing: nil, typing_ref: nil}
+        state = %{state | participants: Map.put(state.participants, participant_id, participant)}
+        broadcast(state, {:presence, participant_list(state)})
         {:noreply, state}
 
       _ ->
@@ -732,7 +752,7 @@ defmodule Alternera.Editing.Session do
   # editor is gone (its key is random), so the draft goes with the session.
   def handle_info(:idle_stop, state) do
     cond do
-      state.clients != %{} ->
+      state.participants != %{} ->
         {:noreply, state}
 
       new_document?(state) ->
@@ -766,11 +786,13 @@ defmodule Alternera.Editing.Session do
 
   def handle_info(_message, state), do: {:noreply, state}
 
-  defp commit_as(state, client, client_id, opts) do
-    case save(state, client, opts) do
+  defp commit_as(state, participant, participant_id, opts) do
+    case save(state, participant, opts) do
       {:ok, info, state} ->
         state =
-          if Keyword.get(opts, :close, false), do: drop_client(state, client_id), else: state
+          if Keyword.get(opts, :close, false),
+            do: drop_participant(state, participant_id),
+            else: state
 
         if info.created,
           do: {:stop, :normal, {:ok, info}, state},
@@ -781,14 +803,14 @@ defmodule Alternera.Editing.Session do
     end
   end
 
-  defp discard_draft(state, client) do
+  defp discard_draft(state, participant) do
     if new_document?(state) do
       destroy_draft(state)
-      end_new_draft(state, :discarded, client, :discarded)
+      end_new_draft(state, :discarded, participant, :discarded)
       clear_loop_orphans(state)
       {:stop, :normal, :ok, state}
     else
-      case take_stored(state, "discard", client.name) do
+      case take_stored(state, "discard", participant.name) do
         {:ok, next} ->
           clear_loop_orphans(state)
           {:reply, :ok, next}
@@ -955,15 +977,15 @@ defmodule Alternera.Editing.Session do
 
   # Writes the operation to the draft row. A row another instance moved is
   # reloaded and the operation applied again on it.
-  defp persist(state, client, op, document, applied, attempts) do
+  defp persist(state, participant, op, document, applied, attempts) do
     rev = state.rev + 1
-    entry = entry(client, applied, rev)
+    entry = entry(participant, applied, rev)
 
     case update_draft(state, :apply_op, %{
            base_rev: state.rev,
            document: document,
            entry: entry,
-           last_editor: client.name
+           last_editor: participant.name
          }) do
       {:ok, _draft} ->
         {:ok, %{state | document: document, rev: rev, dirty: true},
@@ -971,12 +993,12 @@ defmodule Alternera.Editing.Session do
           [
             %{
               op: applied,
-              by: client.name,
+              by: participant.name,
               at: now_iso(),
               rev: rev,
-              client_id: client.id,
-              client_kind: client.client_kind,
-              assistant_of: client.assistant_of
+              participant_id: participant.id,
+              participant_kind: participant.participant_kind,
+              assistant_of: participant.assistant_of
             }
           ]}, entry}
 
@@ -986,9 +1008,14 @@ defmodule Alternera.Editing.Session do
         })
 
         case read_draft(state) do
-          {:ok, %Draft{} = draft} -> reapply(from_draft(state, draft), client, op, attempts - 1)
-          {:ok, nil} -> {:error, :draft_missing}
-          {:error, _error} -> {:error, :not_saved}
+          {:ok, %Draft{} = draft} ->
+            reapply(from_draft(state, draft), participant, op, attempts - 1)
+
+          {:ok, nil} ->
+            {:error, :draft_missing}
+
+          {:error, _error} ->
+            {:error, :not_saved}
         end
 
       {:error, :stale} ->
@@ -1008,10 +1035,10 @@ defmodule Alternera.Editing.Session do
   end
 
   # The operation again, on the row as another instance left it.
-  defp reapply(state, client, op, attempts) do
+  defp reapply(state, participant, op, attempts) do
     case document_of(state).apply(state.document, op) do
       {:ok, document, applied} ->
-        case persist(state, client, op, document, applied, attempts) do
+        case persist(state, participant, op, document, applied, attempts) do
           {:ok, state, _how, entry} -> {:ok, state, :resync, entry}
           other -> other
         end
@@ -1033,14 +1060,14 @@ defmodule Alternera.Editing.Session do
     state
   end
 
-  defp entry(client, op, rev) do
+  defp entry(participant, op, rev) do
     # What and where, never a value: settings can hold secrets. A new
     # node's id and a renamed node's new id are names, not values, and are
     # what lets `Editing.DraftDiff` tell who added or renamed it.
     %{
       "at" => now_iso(),
-      "by" => client.name,
-      "client_kind" => Atom.to_string(client.client_kind),
+      "by" => participant.name,
+      "participant_kind" => Atom.to_string(participant.participant_kind),
       "type" => op["type"],
       "target" => op["id"] || op["list"] || op["owner"] || op["key"],
       "field" => op["field"],
@@ -1125,12 +1152,12 @@ defmodule Alternera.Editing.Session do
   # `opts`: `force` (save over a stored document that moved) and
   # `context`, the action's changeset context (the tests editor names the
   # source a masked value is restored from, `RestoreMaskedWrites`).
-  defp save(state, client, opts) do
+  defp save(state, participant, opts) do
     case kind_of(state).refuse_save(state.document, state.stored, state.tenant_id) do
       :ok ->
         if new_document?(state),
-          do: create(state, client, opts),
-          else: update(state, client, opts)
+          do: create(state, participant, opts),
+          else: update(state, participant, opts)
 
       {:error, error} ->
         Logger.warning("Editing session #{inspect(state.key)}: save refused: #{inspect(error)}")
@@ -1138,20 +1165,20 @@ defmodule Alternera.Editing.Session do
     end
   end
 
-  # The save's changeset context: the caller's, plus the saving client's
+  # The save's changeset context: the caller's, plus the saving participant's
   # page as the change origin (`Changes.Meta`), so the list under that
   # editor does not mark its own save as someone else's (spec 061). A lease
-  # (MCP) client has no page, and its save is marked everywhere.
-  defp save_context(client, opts) do
+  # (MCP) participant has no page, and its save is marked everywhere.
+  defp save_context(participant, opts) do
     context = Keyword.get(opts, :context, %{})
 
-    case client.pid do
+    case participant.pid do
       pid when is_pid(pid) -> Map.put_new(context, :change_origin, pid)
       nil -> context
     end
   end
 
-  defp create(state, client, opts) do
+  defp create(state, participant, opts) do
     # A field the draft leaves empty takes the action's default.
     attrs =
       state.document
@@ -1161,18 +1188,18 @@ defmodule Alternera.Editing.Session do
 
     kind_of(state).resource()
     |> Ash.Changeset.for_create(:create, attrs,
-      actor: client.actor,
+      actor: participant.actor,
       tenant: state.tenant_id,
-      context: save_context(client, opts)
+      context: save_context(participant, opts)
     )
     |> Ash.create()
     |> case do
       {:ok, created} ->
         destroy_draft(state)
 
-        info = saved_info(state, created, nil, true, client)
+        info = saved_info(state, created, nil, true, participant)
 
-        end_new_draft(state, {:created, to_string(created.id)}, client, {:committed, info})
+        end_new_draft(state, {:created, to_string(created.id)}, participant, {:committed, info})
         {:ok, info, state}
 
       {:error, error} ->
@@ -1181,7 +1208,7 @@ defmodule Alternera.Editing.Session do
     end
   end
 
-  defp update(state, client, opts) do
+  defp update(state, participant, opts) do
     with {:ok, %{} = current} <- read_stored(state),
          :ok <- base_unchanged(state, current, Keyword.get(opts, :force, false)) do
       attrs =
@@ -1191,8 +1218,8 @@ defmodule Alternera.Editing.Session do
 
       current
       |> Ash.Changeset.for_update(:update, attrs,
-        actor: client.actor,
-        context: save_context(client, opts)
+        actor: participant.actor,
+        context: save_context(participant, opts)
       )
       |> update_with(Keyword.get(opts, :with, []), kind_of(state))
       |> case do
@@ -1201,9 +1228,9 @@ defmodule Alternera.Editing.Session do
           state = %{state | stored: updated}
           version_id = latest_version(state)[:version_id]
 
-          case rebase(state, updated, version_id, client.name, "save") do
+          case rebase(state, updated, version_id, participant.name, "save") do
             {:ok, state} ->
-              info = saved_info(state, updated, version_id, false, client)
+              info = saved_info(state, updated, version_id, false, participant)
 
               broadcast(state, {:committed, info})
               broadcast(state, {:resync, snapshot_of(state)})
@@ -1446,7 +1473,7 @@ defmodule Alternera.Editing.Session do
   end
 
   # A stored document of this kind was destroyed; if it was this one, the
-  # session's clients are told and it ends.
+  # session's participants are told and it ends.
   defp follow_deleted(state) do
     if new_document?(state) do
       {:noreply, state}
@@ -1579,16 +1606,16 @@ defmodule Alternera.Editing.Session do
   defp stale?(%{errors: errors}) when is_list(errors), do: Enum.any?(errors, &stale?/1)
   defp stale?(_error), do: false
 
-  # ── clients ─────────────────────────────────────────────────────────────
+  # ── participants ─────────────────────────────────────────────────────────────
 
-  defp editor(state, client_id) do
-    case state.clients do
-      %{^client_id => %Client{mode: :watch}} ->
+  defp editor(state, participant_id) do
+    case state.participants do
+      %{^participant_id => %Participant{mode: :watch}} ->
         {:error, :watching}
 
-      %{^client_id => client} ->
-        case EditingAccess.edit(state.kind, client.actor, state.tenant_id) do
-          :granted -> {:ok, client}
+      %{^participant_id => participant} ->
+        case EditingAccess.edit(state.kind, participant.actor, state.tenant_id) do
+          :granted -> {:ok, participant}
           other -> {:error, other}
         end
 
@@ -1597,40 +1624,40 @@ defmodule Alternera.Editing.Session do
     end
   end
 
-  defp drop_client(state, client_id) do
-    case Map.pop(state.clients, client_id) do
-      {nil, _clients} ->
+  defp drop_participant(state, participant_id) do
+    case Map.pop(state.participants, participant_id) do
+      {nil, _participants} ->
         state
 
-      {client, clients} ->
-        if client.ref, do: Process.demonitor(client.ref, [:flush])
-        delete_row(state, client_id)
-        state = %{state | clients: clients}
-        broadcast(state, {:presence, client_list(state)})
+      {participant, participants} ->
+        if participant.ref, do: Process.demonitor(participant.ref, [:flush])
+        delete_row(state, participant_id)
+        state = %{state | participants: participants}
+        broadcast(state, {:presence, participant_list(state)})
         notify_observers(state)
         state
     end
   end
 
-  defp client_list(state) do
+  defp participant_list(state) do
     local =
-      state.clients
+      state.participants
       |> Map.values()
       |> Enum.sort_by(& &1.joined_at, DateTime)
-      |> Enum.map(fn client ->
-        client
-        |> Map.take([:id, :name, :client_kind, :mode, :focus, :field, :note, :assistant_of])
-        |> Map.merge(%{typing: typing_wire(client.typing), remote: false})
+      |> Enum.map(fn participant ->
+        participant
+        |> Map.take([:id, :name, :participant_kind, :mode, :focus, :field, :note, :assistant_of])
+        |> Map.merge(%{typing: typing_wire(participant.typing), remote: false})
       end)
 
     local ++ (state.remote |> Map.values() |> Enum.sort_by(& &1.id))
   end
 
   defp broadcast(state, message) do
-    Enum.each(state.clients, fn
-      {_id, %Client{pid: nil}} -> :ok
-      {_id, %Client{quiet: true}} -> :ok
-      {_id, client} -> send(client.pid, {:editing, state.key, message})
+    Enum.each(state.participants, fn
+      {_id, %Participant{pid: nil}} -> :ok
+      {_id, %Participant{quiet: true}} -> :ok
+      {_id, participant} -> send(participant.pid, {:editing, state.key, message})
     end)
 
     if observed?(message), do: notify_observers(state)
@@ -1639,9 +1666,9 @@ defmodule Alternera.Editing.Session do
 
   # The draft of a new document is over: on record first, so that whoever
   # hears of it finds the key closed. Tests keep their own way of ending.
-  defp end_new_draft(%{kind: kind} = state, outcome, client, message)
+  defp end_new_draft(%{kind: kind} = state, outcome, participant, message)
        when kind in [:pipeline, "pipeline"] do
-    info = %{outcome: outcome, by: client.name, client_id: client.id}
+    info = %{outcome: outcome, by: participant.name, participant_id: participant.id}
     EndedDrafts.put(state.key, info)
     broadcast(state, message)
 
@@ -1650,7 +1677,7 @@ defmodule Alternera.Editing.Session do
     end)
   end
 
-  defp end_new_draft(state, _outcome, _client, message), do: broadcast(state, message)
+  defp end_new_draft(state, _outcome, _participant, message), do: broadcast(state, message)
 
   defp notify_observers(state, tag \\ :editing_observed),
     do: Enum.each(state.observers, fn {_ref, pid} -> send(pid, {tag, state.key}) end)
@@ -1662,7 +1689,7 @@ defmodule Alternera.Editing.Session do
   # about it (`PipelinesLive.Editor.Heading.notices/1`). Who has it open
   # changes on a join and a leave, which tell the observers themselves
   # (`notify_observers/1`); the
-  # rest of `:presence` (a focus, typing, another instance's clients) does
+  # rest of `:presence` (a focus, typing, another instance's participants) does
   # not change the draft, and goes as `around_draft?/1`.
   defp observed?({:ops, _rev, _ops}), do: true
   defp observed?({tag, _detail}) when tag in [:resync, :committed, :diverged], do: true
@@ -1687,22 +1714,22 @@ defmodule Alternera.Editing.Session do
       changes: state.changes,
       diverged: state.diverged,
       base: %{updated_at: state.base_updated_at, version_id: state.base_version_id},
-      clients: client_list(state)
+      participants: participant_list(state)
     }
   end
 
   # ── applying, for one operation or many ─────────────────────────────────
 
-  defp do_apply(state, client, op) do
+  defp do_apply(state, participant, op) do
     started = System.monotonic_time()
 
     with {:ok, document, applied} <- document_of(state).apply(state.document, op),
          {:ok, state, how, entry} <-
-           persist(state, client, op, document, applied, @persist_attempts) do
+           persist(state, participant, op, document, applied, @persist_attempts) do
       state =
         state
-        |> typing(client.id, op)
-        |> remember(how, client.id)
+        |> typing(participant.id, op)
+        |> remember(how, participant.id)
         |> log_activity(entry, how)
         |> announce(how)
         |> revalidate()
@@ -1717,7 +1744,7 @@ defmodule Alternera.Editing.Session do
     else
       {:error, reason} ->
         Logger.warning(
-          "Editing session #{inspect(state.key)}: #{inspect(op["type"])} from #{client.id} refused: #{inspect(reason)}"
+          "Editing session #{inspect(state.key)}: #{inspect(op["type"])} from #{participant.id} refused: #{inspect(reason)}"
         )
 
         {:error, reason, state}
@@ -1729,19 +1756,19 @@ defmodule Alternera.Editing.Session do
 
   # An agent has no page to say where it is: it is where its last applied
   # operation landed, and what it said it was working on is done.
-  defp follow_agent(state, client_id, ops, results) do
+  defp follow_agent(state, participant_id, ops, results) do
     last =
       ops
       |> Enum.zip(results)
       |> Enum.filter(fn {_op, result} -> result == :applied end)
       |> List.last()
 
-    case {last, state.clients} do
-      {{op, :applied}, %{^client_id => %Client{pid: nil} = client}} ->
+    case {last, state.participants} do
+      {{op, :applied}, %{^participant_id => %Participant{pid: nil} = participant}} ->
         {node, field} = Fields.place(op)
-        client = %{client | focus: node, field: field, note: nil}
-        state = %{state | clients: Map.put(state.clients, client_id, client)}
-        broadcast(state, {:presence, client_list(state)})
+        participant = %{participant | focus: node, field: field, note: nil}
+        state = %{state | participants: Map.put(state.participants, participant_id, participant)}
+        broadcast(state, {:presence, participant_list(state)})
         state
 
       _ ->
@@ -1751,12 +1778,13 @@ defmodule Alternera.Editing.Session do
 
   # The history `changes_since/3` answers from. A resync means operations
   # this session never saw, so the history starts over.
-  defp remember(state, {:ops, ops}, client_id) do
-    entries = Enum.map(ops, &Map.put(&1, :client_id, client_id))
+  defp remember(state, {:ops, ops}, participant_id) do
+    entries = Enum.map(ops, &Map.put(&1, :participant_id, participant_id))
     %{state | history: Enum.take(Enum.reverse(entries) ++ state.history, state.ops_history)}
   end
 
-  defp remember(state, :resync, _client_id), do: %{state | history: [], history_from: state.rev}
+  defp remember(state, :resync, _participant_id),
+    do: %{state | history: [], history_from: state.rev}
 
   # The oldest revision the history can answer from: where it started, or,
   # once full, just before the oldest operation it still holds.
@@ -1767,13 +1795,13 @@ defmodule Alternera.Editing.Session do
     end
   end
 
-  defp others_since(state, client_id, base_rev) do
+  defp others_since(state, participant_id, base_rev) do
     if base_rev >= history_floor(state) or base_rev >= state.rev do
       others =
         state.history
-        |> Enum.filter(&(&1.rev > base_rev and &1.client_id != client_id))
+        |> Enum.filter(&(&1.rev > base_rev and &1.participant_id != participant_id))
         |> Enum.reverse()
-        |> Enum.map(&Map.delete(&1, :client_id))
+        |> Enum.map(&Map.delete(&1, :participant_id))
 
       %{others: others}
     else
@@ -1781,35 +1809,36 @@ defmodule Alternera.Editing.Session do
     end
   end
 
-  defp not_too_many(state, client_id, ops) do
+  defp not_too_many(state, participant_id, ops) do
     if length(ops) <= @max_ops_per_call do
       :ok
     else
       Logger.warning(
-        "Editing session #{inspect(state.key)}: #{length(ops)} operations from #{client_id} refused: too many"
+        "Editing session #{inspect(state.key)}: #{length(ops)} operations from #{participant_id} refused: too many"
       )
 
       {:error, :too_many}
     end
   end
 
-  # A lease client's call renews its lease and counts against its rate;
-  # a process client's passes untouched.
-  defp leased(state, client_id) do
-    case state.clients do
-      %{^client_id => %Client{lease_until: until} = client} when is_integer(until) ->
+  # A lease participant's call renews its lease and counts against its rate;
+  # a process participant's passes untouched.
+  defp leased(state, participant_id) do
+    case state.participants do
+      %{^participant_id => %Participant{lease_until: until} = participant}
+      when is_integer(until) ->
         now = now_ms()
-        calls = Enum.filter(client.calls, &(now - &1 < 1_000))
+        calls = Enum.filter(participant.calls, &(now - &1 < 1_000))
 
         if length(calls) >= state.rate_per_s do
           Logger.warning(
-            "Editing session #{inspect(state.key)}: #{client_id} refused: more than #{state.rate_per_s} calls a second"
+            "Editing session #{inspect(state.key)}: #{participant_id} refused: more than #{state.rate_per_s} calls a second"
           )
 
           {:error, :rate_limited}
         else
-          client = %{client | calls: [now | calls], lease_until: now + state.lease_ms}
-          {:ok, put_in(state.clients[client_id], client)}
+          participant = %{participant | calls: [now | calls], lease_until: now + state.lease_ms}
+          {:ok, put_in(state.participants[participant_id], participant)}
         end
 
       _ ->
@@ -1819,15 +1848,18 @@ defmodule Alternera.Editing.Session do
 
   # ── where everyone is ───────────────────────────────────────────────────
 
-  # A change to a field marks its client as typing in it for `typing_ms`;
+  # A change to a field marks its participant as typing in it for `typing_ms`;
   # each further change renews it (an older timer finds its ref replaced).
-  defp typing(state, client_id, op) do
-    case {Fields.keys_of(op), state.clients} do
-      {[key | _], %{^client_id => client}} ->
+  defp typing(state, participant_id, op) do
+    case {Fields.keys_of(op), state.participants} do
+      {[key | _], %{^participant_id => participant}} ->
         ref = make_ref()
-        Process.send_after(self(), {:typing_done, client_id, ref}, state.typing_ms)
-        state = put_in(state.clients[client_id], %{client | typing: key, typing_ref: ref})
-        if client.typing != key, do: broadcast(state, {:presence, client_list(state)})
+        Process.send_after(self(), {:typing_done, participant_id, ref}, state.typing_ms)
+
+        state =
+          put_in(state.participants[participant_id], %{participant | typing: key, typing_ref: ref})
+
+        if participant.typing != key, do: broadcast(state, {:presence, participant_list(state)})
         state
 
       _ ->
@@ -1862,14 +1894,15 @@ defmodule Alternera.Editing.Session do
       me = actor_id(actor)
 
       local =
-        for {_id, %Client{mode: :edit, client_kind: :user} = client} <- state.clients,
-            actor_id(client.actor) != me,
-            do: client.name
+        for {_id, %Participant{mode: :edit, participant_kind: :user} = participant} <-
+              state.participants,
+            actor_id(participant.actor) != me,
+            do: participant.name
 
       remote =
         for row <- read_rows(state),
             row.mode == :edit,
-            row.client_kind != :agent,
+            row.participant_kind != :agent,
             row.instance_id != InstanceIdentity.id(),
             do: row.name
 
@@ -1896,33 +1929,35 @@ defmodule Alternera.Editing.Session do
 
   # ── other instances ─────────────────────────────────────────────────────
 
-  defp beat(%{clients: clients} = state) when clients == %{}, do: state
+  defp beat(%{participants: participants} = state) when participants == %{}, do: state
 
   defp beat(state) do
     now = now_ms()
 
     state =
-      state.clients
-      |> Enum.filter(fn {_id, client} -> client.lease_until && client.lease_until < now end)
-      |> Enum.reduce(state, fn {client_id, _client}, state ->
-        Logger.info("Editing session #{inspect(state.key)}: lease of #{client_id} ran out")
-        drop_client(state, client_id)
+      state.participants
+      |> Enum.filter(fn {_id, participant} ->
+        participant.lease_until && participant.lease_until < now
+      end)
+      |> Enum.reduce(state, fn {participant_id, _participant}, state ->
+        Logger.info("Editing session #{inspect(state.key)}: lease of #{participant_id} ran out")
+        drop_participant(state, participant_id)
       end)
 
-    Enum.each(state.clients, fn {_id, client} -> upsert_row(state, client) end)
+    Enum.each(state.participants, fn {_id, participant} -> upsert_row(state, participant) end)
     sweep_rows(state)
     me = InstanceIdentity.id()
 
     remote =
       for row <- read_rows(state),
           row.instance_id != me,
-          not Map.has_key?(state.clients, row.client_id),
+          not Map.has_key?(state.participants, row.participant_id),
           into: %{} do
-        {row.client_id,
+        {row.participant_id,
          %{
-           id: row.client_id,
+           id: row.participant_id,
            name: row.name,
-           client_kind: row.client_kind,
+           participant_kind: row.participant_kind,
            mode: row.mode,
            focus: row.focus,
            field: nil,
@@ -1934,7 +1969,7 @@ defmodule Alternera.Editing.Session do
     state =
       if remote != state.remote do
         state = %{state | remote: remote}
-        broadcast(state, {:presence, client_list(state)})
+        broadcast(state, {:presence, participant_list(state)})
         state
       else
         state
@@ -1978,20 +2013,20 @@ defmodule Alternera.Editing.Session do
     schedule_poll(state)
   end
 
-  defp upsert_row(state, client) do
-    ClientRow
+  defp upsert_row(state, participant) do
+    ParticipantRow
     |> Ash.Changeset.for_create(
       :upsert,
       %{
         tenant_id: state.tenant_id,
         kind: state.kind,
         document_id: state.document_id,
-        client_id: client.id,
+        participant_id: participant.id,
         instance_id: InstanceIdentity.id(),
-        name: client.name,
-        client_kind: client.client_kind,
-        mode: client.mode,
-        focus: client.focus,
+        name: participant.name,
+        participant_kind: participant.participant_kind,
+        mode: participant.mode,
+        focus: participant.focus,
         last_seen: DateTime.utc_now()
       },
       system(state)
@@ -2003,13 +2038,13 @@ defmodule Alternera.Editing.Session do
 
       {:error, error} ->
         Logger.error(
-          "Editing session #{inspect(state.key)}: client row of #{client.id} not written: #{inspect(error)}"
+          "Editing session #{inspect(state.key)}: participant row of #{participant.id} not written: #{inspect(error)}"
         )
     end
   end
 
   defp read_rows(state) do
-    ClientRow
+    ParticipantRow
     |> Ash.Query.for_read(
       :for_draft,
       %{kind: state.kind, document_id: state.document_id},
@@ -2022,7 +2057,7 @@ defmodule Alternera.Editing.Session do
 
       {:error, error} ->
         Logger.error(
-          "Editing session #{inspect(state.key)}: client rows not read: #{inspect(error)}"
+          "Editing session #{inspect(state.key)}: participant rows not read: #{inspect(error)}"
         )
 
         []
@@ -2030,7 +2065,7 @@ defmodule Alternera.Editing.Session do
   end
 
   defp sweep_rows(state) do
-    ClientRow
+    ParticipantRow
     |> Ash.Query.for_read(:stale, %{}, system(state))
     |> Ash.read()
     |> case do
@@ -2039,19 +2074,20 @@ defmodule Alternera.Editing.Session do
 
       {:error, error} ->
         Logger.error(
-          "Editing session #{inspect(state.key)}: stale client rows not read: #{inspect(error)}"
+          "Editing session #{inspect(state.key)}: stale participant rows not read: #{inspect(error)}"
         )
     end
   end
 
-  # A client's row goes when it leaves. A session that dies leaves its rows
+  # A participant's row goes when it leaves. A session that dies leaves its rows
   # behind; the 90-second rule ignores them and a later sweep deletes them.
   # A leave can come after the database is gone (a test's sandbox, a
   # shutdown), so a failure here is only a warning.
-  defp delete_row(state, client_id) do
-    ClientRow
+  defp delete_row(state, participant_id) do
+    ParticipantRow
     |> Ash.Query.filter(
-      kind == ^state.kind and document_id == ^state.document_id and client_id == ^client_id
+      kind == ^state.kind and document_id == ^state.document_id and
+        participant_id == ^participant_id
     )
     |> Ash.read(system(state))
     |> case do
@@ -2060,20 +2096,20 @@ defmodule Alternera.Editing.Session do
 
       {:error, error} ->
         Logger.warning(
-          "Editing session #{inspect(state.key)}: client row of #{client_id} not read: #{inspect(error)}"
+          "Editing session #{inspect(state.key)}: participant row of #{participant_id} not read: #{inspect(error)}"
         )
     end
   rescue
     error ->
       Logger.warning(
-        "Editing session #{inspect(state.key)}: client row of #{client_id} not deleted: " <>
+        "Editing session #{inspect(state.key)}: participant row of #{participant_id} not deleted: " <>
           Exception.message(error)
       )
   catch
     # The connection's owner went away mid-query: the pool exits the caller.
     :exit, reason ->
       Logger.warning(
-        "Editing session #{inspect(state.key)}: client row of #{client_id} not deleted: " <>
+        "Editing session #{inspect(state.key)}: participant row of #{participant_id} not deleted: " <>
           inspect(reason)
       )
   end
@@ -2085,12 +2121,12 @@ defmodule Alternera.Editing.Session do
 
       {:error, error} ->
         Logger.warning(
-          "Editing session #{inspect(state.key)}: client row #{row.client_id} not deleted: #{inspect(error)}"
+          "Editing session #{inspect(state.key)}: participant row #{row.participant_id} not deleted: #{inspect(error)}"
         )
     end
   end
 
-  defp schedule_idle(%{clients: clients} = state) when clients == %{} do
+  defp schedule_idle(%{participants: participants} = state) when participants == %{} do
     state = cancel_idle(state)
     %{state | idle_timer: Process.send_after(self(), :idle_stop, state.idle_ms)}
   end
@@ -2110,18 +2146,18 @@ defmodule Alternera.Editing.Session do
   defp document_of(state), do: kind_of(state).document()
 
   # What a save returns and broadcasts. `pipeline_id` / `test_id` /
-  # `api_definition_id` name the saved document for the clients that read
+  # `api_definition_id` name the saved document for the participants that read
   # it by its kind's name;
   # `warnings` are the save's own (a pipeline's validations put them on the
   # record's metadata, `Pipelines.Changes.ValidateDeclarations`), for the
   # editor to show.
-  defp saved_info(state, record, version_id, created?, client) do
+  defp saved_info(state, record, version_id, created?, participant) do
     %{
       document_id: record.id,
       version_id: version_id,
       created: created?,
       warnings: Map.get(record.__metadata__ || %{}, :warnings, []),
-      by: client.name,
+      by: participant.name,
       at: now_iso()
     }
     |> Map.put(String.to_existing_atom("#{state.kind}_id"), record.id)
@@ -2165,7 +2201,7 @@ defmodule Alternera.Editing.Session do
   end
 
   # A save made with an API key (an agent's `update_pipeline`) names the
-  # key, as a session client of that key is named; others name the user.
+  # key, as a session participant of that key is named; others name the user.
   defp saved_by(%{api_key_name: name}) when is_binary(name) and name != "", do: name
   defp saved_by(%{user: %{} = user}), do: display_name(user)
   defp saved_by(_version), do: "someone"
@@ -2211,14 +2247,14 @@ defmodule Alternera.Editing.Session do
   defp actor_id(%{id: id}), do: id
   defp actor_id(_actor), do: nil
 
-  # The client a join adds (`handle_call({:join, …})`): an agent's lease,
+  # The participant a join adds (`handle_call({:join, …})`): an agent's lease,
   # renewed when it holds one, or a LiveView, monitored.
-  defp join_client(state, opts, actor) do
+  defp join_participant(state, opts, actor) do
     if Keyword.get(opts, :lease, false) do
       case lease_of(state, actor) do
         # Its place, not what it was doing: a note or a focus from
         # before would tell the others it is still working there.
-        %Client{} = held ->
+        %Participant{} = held ->
           %{
             held
             | lease_until: now_ms() + state.lease_ms,
@@ -2229,7 +2265,7 @@ defmodule Alternera.Editing.Session do
           }
 
         nil ->
-          %Client{
+          %Participant{
             id: "mcp:" <> Ecto.UUID.generate(),
             lease_until: now_ms() + state.lease_ms
           }
@@ -2237,7 +2273,7 @@ defmodule Alternera.Editing.Session do
     else
       pid = Keyword.fetch!(opts, :pid)
 
-      %Client{
+      %Participant{
         id: "lv:" <> Ecto.UUID.generate(),
         pid: pid,
         ref: Process.monitor(pid),
@@ -2246,7 +2282,7 @@ defmodule Alternera.Editing.Session do
     end
   end
 
-  # The lease client `actor` already holds, which a join of theirs takes
+  # The lease participant `actor` already holds, which a join of theirs takes
   # again (renewed, in the mode now asked for) in place of a second chip:
   # an agent that lost its token, or joins anew each turn, stays one
   # participant. Held by the same assistant conversation (one conversation
@@ -2259,9 +2295,9 @@ defmodule Alternera.Editing.Session do
         nil
 
       who ->
-        Enum.find_value(state.clients, fn
-          {"mcp:" <> _, %Client{actor: held} = client} ->
-            if lease_identity(held) == who, do: client
+        Enum.find_value(state.participants, fn
+          {"mcp:" <> _, %Participant{actor: held} = participant} ->
+            if lease_identity(held) == who, do: participant
 
           _other ->
             nil
@@ -2279,8 +2315,8 @@ defmodule Alternera.Editing.Session do
     end
   end
 
-  # Who an actor is, for `held_by?/3` and `client_of/2`: its user and the key it came with.
-  # An actor without a user id is nobody, and nobody holds a client.
+  # Who an actor is, for `held_by?/3` and `participant_of/2`: its user and the key it came with.
+  # An actor without a user id is nobody, and nobody holds a participant.
   defp identity(actor) do
     case actor_id(actor) do
       nil ->

@@ -57,7 +57,7 @@ defmodule AlterneraWeb.UserDocs do
       it is rewritten to `/monitor?monitor_tab=http`, navigated live
       (`data-phx-link`) and marked `class="docs-app-link"`, which the CSS
       draws with an arrow so it reads differently from a link to another
-      page. `app:/tenants/{tenant}?tenants_tab=proxy` carries a
+      page. `app:/tenants/{tenant}?tenants_tab=clients` carries a
       placeholder that `AlterneraWeb.DocsLive` replaces with the reader's
       current tenant when it shows the page, or renders as plain text when
       there is none. `test/alternera_web/user_docs_app_links_test.exs`

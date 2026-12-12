@@ -1,7 +1,7 @@
 defmodule Alternera.Mcp.EditingToolsTestsKindTest do
   @moduledoc """
   The MCP editing tools on a test (kind "test", feature 055 phase 4): an
-  agent lists, joins, applies operations a human client receives, saves
+  agent lists, joins, applies operations a human participant receives, saves
   and leaves; a large body is cut in results; `update_test` is refused
   while the draft has people in it unless `force`, and refused as stale on
   an old `expected_updated_at`.
@@ -162,8 +162,8 @@ defmodule Alternera.Mcp.EditingToolsTestsKindTest do
     assert %{note: "translating", focus: "meta", field: "response_text_body"} =
              ctx.session
              |> Session.snapshot()
-             |> Map.fetch!(:clients)
-             |> Enum.find(&(&1.client_kind == :agent))
+             |> Map.fetch!(:participants)
+             |> Enum.find(&(&1.participant_kind == :agent))
   end
 
   test "a key without a test-writing role may only watch", ctx do

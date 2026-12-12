@@ -52,11 +52,11 @@ defmodule Alternera.Integration.SecureIngressConnectGuardsTest do
         ignored_hosts: ["127.0.0.1", "169.254.169.254", "::1", "localhost"]
       })
 
-    proxy_user =
-      create_proxy_user(tenant, %{auth_methods: [:password, :client_cert], auth_match: :any})
+    client =
+      create_client(tenant, %{auth_methods: [:password, :client_cert], auth_match: :any})
 
-    password = proxy_user.__metadata__[:plaintext_password]
-    register_cert!(tenant, proxy_user)
+    password = client.__metadata__[:plaintext_password]
+    register_cert!(tenant, client)
     :ok = ProxyClientCertStore.refresh()
 
     %{port: port} = start_forward_proxy!()
@@ -67,7 +67,7 @@ defmodule Alternera.Integration.SecureIngressConnectGuardsTest do
       port: port,
       target_port: listening_port!(),
       tenant: tenant,
-      proxy_user: proxy_user,
+      client: client,
       password: password
     }
   end
@@ -146,7 +146,7 @@ defmodule Alternera.Integration.SecureIngressConnectGuardsTest do
     end
 
     test "a refused CONNECT on the plain leg records the same exchange", ctx do
-      auth = basic_auth_header(ctx.proxy_user.username, ctx.password)
+      auth = basic_auth_header(ctx.client.username, ctx.password)
 
       without_ssrf_allowlist(fn ->
         sock = tcp_connect!(ctx.port)
@@ -278,7 +278,7 @@ defmodule Alternera.Integration.SecureIngressConnectGuardsTest do
       # the quota verdict and tunnel anyway.
       assert {:ok, sock} = MtlsFixtures.mtls_client(ctx.port, identity: :none)
 
-      credentials = Base.encode64("#{ctx.proxy_user.username}:#{ctx.password}")
+      credentials = Base.encode64("#{ctx.client.username}:#{ctx.password}")
 
       response =
         connect_response(

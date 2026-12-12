@@ -534,16 +534,16 @@ defmodule Alternera.Testing.TestsCompiler do
     {:client_ip, operator(c, "equals"), Map.get(c, "pattern") || Map.get(c, "value", "")}
   end
 
-  defp condition_fingerprint(%{"type" => "proxy_user"} = c) do
-    {:proxy_user, Map.get(c, "value")}
+  defp condition_fingerprint(%{"type" => "client"} = c) do
+    {:client, Map.get(c, "value")}
   end
 
-  defp condition_fingerprint(%{"type" => "caller_group"} = c) do
-    {:caller_group, Map.get(c, "value")}
+  defp condition_fingerprint(%{"type" => "client_group"} = c) do
+    {:client_group, Map.get(c, "value")}
   end
 
-  defp condition_fingerprint(%{"type" => "caller_scope"} = c) do
-    {:caller_scope, Map.get(c, "value")}
+  defp condition_fingerprint(%{"type" => "client_scope"} = c) do
+    {:client_scope, Map.get(c, "value")}
   end
 
   defp condition_fingerprint(%{"type" => "boolean", "field" => field, "value" => value}) do

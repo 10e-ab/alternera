@@ -15,7 +15,7 @@ defmodule Alternera.Mcp.TriggerToolsTest do
   setup do
     tenant = TestHelpers.create_tenant()
     Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
-    user = TestHelpers.create_proxy_user(tenant, %{pipelines_may_act_as: true})
+    user = TestHelpers.create_client(tenant, %{pipelines_may_act_as: true})
 
     pipeline =
       insert_pipeline(%{
@@ -51,7 +51,7 @@ defmodule Alternera.Mcp.TriggerToolsTest do
           %{
             name: "orders",
             pipeline_id: ctx.pipeline.id,
-            proxy_user_id: ctx.user.id,
+            as_client_id: ctx.user.id,
             mode: :continuous
           },
           attrs
@@ -125,7 +125,7 @@ defmodule Alternera.Mcp.TriggerToolsTest do
              run(ctx, :save_pipeline_trigger, %{
                name: "schedule-waits",
                pipeline_id: ctx.pipeline.id,
-               proxy_user_id: ctx.user.id,
+               as_client_id: ctx.user.id,
                mode: :interval,
                interval_ms: 60_000,
                poll_wait_ms: 5_000
@@ -159,7 +159,7 @@ defmodule Alternera.Mcp.TriggerToolsTest do
              run(ctx, :save_pipeline_trigger, %{
                name: "nightly",
                pipeline_id: ctx.pipeline.id,
-               proxy_user_id: ctx.user.id,
+               as_client_id: ctx.user.id,
                mode: :cron,
                cron: "every night"
              })

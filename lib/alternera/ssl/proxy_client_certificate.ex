@@ -4,17 +4,17 @@ defmodule Alternera.SSL.ProxyClientCertificate do
   (specs/029-secure-forward-proxy/data-model.md §1). Inbound mirror of
   `Alternera.SSL.UpstreamClientCertificate` — a public certificate
   only, no private key, no Vault, no key columns — used to pin which
-  `Alternera.Accounts.ProxyUser` a client presenting this certificate
+  `Alternera.Accounts.Client` a client presenting this certificate
   authenticates as when dialing the secure forward-proxy listener.
 
   Distinct from `UpstreamClientCertificate` (identity the PROXY presents
   to upstream servers) — this is the identity an INBOUND client presents
   to the proxy itself. Also distinct in scope: fingerprint uniqueness here
-  is GLOBAL (one cert ⇒ exactly one proxy user, unambiguous handshake
+  is GLOBAL (one cert ⇒ exactly one client, unambiguous handshake
   resolution), not per-tenant.
 
   Certificate material is immutable after create — rotation is
-  create-new + delete-old, preserving the fingerprint↔proxy-user binding
+  create-new + delete-old, preserving the fingerprint↔client binding
   that `Alternera.SSL.ProxyClientCertStore` relies on at handshake
   time.
   """
@@ -49,11 +49,11 @@ defmodule Alternera.SSL.ProxyClientCertificate do
     references do
       # Unbind rather than destroy. Certificates are independent objects now
       # — registered before the user exists, and rebindable — so deleting a
-      # proxy user must not silently destroy certificate material the
+      # client must not silently destroy certificate material the
       # operator may still want to hand to a replacement user. The orphaned
       # registration stops authenticating immediately either way: the store
       # refuses an unbound certificate as `:unassigned`.
-      reference :proxy_user, on_delete: :nilify
+      reference :client, on_delete: :nilify
     end
   end
 
@@ -90,7 +90,7 @@ defmodule Alternera.SSL.ProxyClientCertificate do
       :valid_from,
       :valid_until,
       :active,
-      :proxy_user_id,
+      :client_id,
       :inserted_at,
       :updated_at
     ]
@@ -120,7 +120,7 @@ defmodule Alternera.SSL.ProxyClientCertificate do
       # it from the tenant context (Ash option / JSON:API path). Accepting
       # it would make it a required body attribute in the JSON:API schema
       # (028 gotcha — see UpstreamClientCertificate).
-      accept [:name, :description, :cert_pem, :proxy_user_id]
+      accept [:name, :description, :cert_pem, :client_id]
 
       change ValidateProxyClientCertificate
       change RefreshProxyClientCertStore
@@ -136,7 +136,7 @@ defmodule Alternera.SSL.ProxyClientCertificate do
 
       # No :cert_pem here (deliberately — GenerateProxyClientCertificate
       # derives it) and no :tenant_id, for the same reason as :create.
-      accept [:name, :description, :proxy_user_id]
+      accept [:name, :description, :client_id]
 
       # `allow_nil? true`, no attribute-level `default`: an Ash argument
       # default does not stop AshJsonApi from marking it required in the
@@ -162,10 +162,10 @@ defmodule Alternera.SSL.ProxyClientCertificate do
     update :update do
       primary? true
       # Certificate material is immutable — register a new certificate
-      # (create + delete) to rotate. `proxy_user_id` IS writable: binding is
+      # (create + delete) to rotate. `client_id` IS writable: binding is
       # what the create-a-user flow does after the fact, and setting it to
       # nil unbinds (parking the certificate without deleting it).
-      accept [:name, :description, :proxy_user_id]
+      accept [:name, :description, :client_id]
       require_atomic? false
 
       change ValidateProxyClientCertificateBinding
@@ -246,7 +246,7 @@ defmodule Alternera.SSL.ProxyClientCertificate do
     strategy :attribute
     attribute :tenant_id
     # Handshake-time and ProxyClientCertStore reads have no tenant context
-    # (ProxyUser precedent — lib/alternera/accounts/proxy_user.ex).
+    # (Client precedent — lib/alternera/accounts/client.ex).
     global? true
   end
 
@@ -335,13 +335,13 @@ defmodule Alternera.SSL.ProxyClientCertificate do
     end
 
     # Nullable on purpose: a certificate is registered or generated FIRST and
-    # bound to a proxy user afterwards (usually while creating that user).
+    # bound to a client afterwards (usually while creating that user).
     # Requiring the binding up front made the two objects mutually blocking —
     # a user authenticating by certificate was useless until a certificate
     # existed, and a certificate could not be created without a user.
     # An UNBOUND certificate never authenticates: the store refuses it with
     # `:unassigned` (see ProxyClientCertStore.evaluate/1).
-    belongs_to :proxy_user, Alternera.Accounts.ProxyUser do
+    belongs_to :client, Alternera.Accounts.Client do
       domain Alternera.Accounts
       allow_nil? true
       attribute_writable? true
@@ -351,7 +351,7 @@ defmodule Alternera.SSL.ProxyClientCertificate do
 
   identities do
     # Global, not per-tenant: one certificate must resolve to exactly one
-    # proxy user, unambiguously, regardless of which tenant registered it
+    # client, unambiguously, regardless of which tenant registered it
     # first — see the moduledoc and data-model.md §1.
     identity :unique_fingerprint, [:fingerprint_sha256], all_tenants?: true
   end

@@ -65,20 +65,20 @@ defmodule Alternera.Pipelines.ApiActionsRunTest do
     tenant = TestHelpers.create_tenant()
     admin = TestHelpers.member_with_key(tenant, :tenant_admin)
 
-    proxy_user =
-      TestHelpers.create_proxy_user(tenant, %{
+    client =
+      TestHelpers.create_client(tenant, %{
         auth_methods: [:password],
         auth_match: :any,
         pipelines_may_act_as: true
       })
 
     exchange = exchange(tenant, "https://runs.example.test/orders/7", ~s({"ok":true}))
-    pipeline = create_pipeline(tenant, proxy_user, exchange)
+    pipeline = create_pipeline(tenant, client, exchange)
 
     {:ok,
      tenant: tenant,
      admin: admin,
-     proxy_user: proxy_user,
+     client: client,
      exchange: exchange,
      pipeline: pipeline,
      context: %{actor: admin, tenant: tenant.id}}
@@ -107,14 +107,14 @@ defmodule Alternera.Pipelines.ApiActionsRunTest do
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
-  defp request_step(proxy_user, url \\ @url) do
+  defp request_step(client, url \\ @url) do
     %{
       "id" => "call-1",
       "plugin" => "request",
       "settings" => %{
         "url" => url,
         "target" => %{"in" => "vars", "name" => "checked"},
-        "proxy_user_id" => proxy_user.id
+        "as_client_id" => client.id
       }
     }
   end
@@ -128,14 +128,14 @@ defmodule Alternera.Pipelines.ApiActionsRunTest do
     "settings" => %{"rewrites" => [%{"type" => "headers", "add" => %{"X-A" => "1"}}]}
   }
 
-  defp create_pipeline(tenant, proxy_user, exchange) do
+  defp create_pipeline(tenant, client, exchange) do
     Pipeline
     |> Ash.Changeset.for_create(:create, %{
       tenant_id: tenant.id,
       name: "run #{System.unique_integer([:positive])}",
       host_pattern: "runs.example.test",
       source_exchange_id: exchange.id,
-      before: [request_step(proxy_user), @rewrite],
+      before: [request_step(client), @rewrite],
       implementation: [@upstream]
     })
     |> Ash.create!(authorize?: false, tenant: tenant.id)
@@ -249,7 +249,7 @@ defmodule Alternera.Pipelines.ApiActionsRunTest do
 
   describe "preview/2 after a run" do
     test "reuses the saved output, and marks it stale once the call changes",
-         %{pipeline: pipeline, tenant: tenant, proxy_user: proxy_user, context: context} do
+         %{pipeline: pipeline, tenant: tenant, client: client, context: context} do
       assert {:ok, %{run: %{step_id: "call-1"}}} =
                ApiActions.run_step(%{pipeline_id: pipeline.id, step_id: "call-1"}, context)
 
@@ -262,7 +262,7 @@ defmodule Alternera.Pipelines.ApiActionsRunTest do
 
       pipeline
       |> Ash.Changeset.for_update(:update, %{
-        before: [request_step(proxy_user, "https://service.example/other"), @rewrite]
+        before: [request_step(client, "https://service.example/other"), @rewrite]
       })
       |> Ash.update!(actor: context.actor, tenant: tenant.id)
 
@@ -363,12 +363,12 @@ defmodule Alternera.Pipelines.ApiActionsRunTest do
     end
 
     test "an Implementation's own step that writes the response it makes",
-         %{tenant: tenant, proxy_user: proxy_user, exchange: exchange, context: context} do
+         %{tenant: tenant, client: client, exchange: exchange, context: context} do
       # Its settings are valid only in the answer direction the runner
       # prepares them with; as stored they would be a request step that
       # writes a response that does not exist yet.
       step =
-        proxy_user
+        client
         |> request_step()
         |> put_in(["settings", "target"], %{"in" => "response_body"})
 
@@ -416,13 +416,13 @@ defmodule Alternera.Pipelines.ApiActionsRunTest do
   end
 
   # A pipeline whose one step, `call-1`, is a Request step.
-  defp recorded_callee(tenant, proxy_user, name) do
+  defp recorded_callee(tenant, client, name) do
     Pipeline
     |> Ash.Changeset.for_create(:create, %{
       tenant_id: tenant.id,
       name: "#{name} #{System.unique_integer([:positive])}",
       host_pattern: "callee.example.test",
-      implementation: [request_step(proxy_user)]
+      implementation: [request_step(client)]
     })
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
@@ -449,7 +449,7 @@ defmodule Alternera.Pipelines.ApiActionsRunTest do
     end
 
     test "a called pipeline's step takes the call it made inside the Call",
-         %{tenant: tenant, proxy_user: proxy_user, exchange: exchange, context: context} do
+         %{tenant: tenant, client: client, exchange: exchange, context: context} do
       call = exchange(tenant, @url, ~s({"ok":"inside"}), %{response_storage_type: :inline_text})
 
       callee =
@@ -459,7 +459,7 @@ defmodule Alternera.Pipelines.ApiActionsRunTest do
           name: "callee #{System.unique_integer([:positive])}",
           host_pattern: "callee.example.test",
           implementation: [
-            put_in(request_step(proxy_user), ["settings", "target"], %{
+            put_in(request_step(client), ["settings", "target"], %{
               "in" => "vars",
               "name" => "found"
             })
@@ -524,10 +524,10 @@ defmodule Alternera.Pipelines.ApiActionsRunTest do
     # callee has no execution of its own, the caller's Call step recorded
     # the calls it made.
     test "a callee previewed on its own takes the calls it made inside the caller's Call",
-         %{tenant: tenant, proxy_user: proxy_user, exchange: exchange, context: context} do
+         %{tenant: tenant, client: client, exchange: exchange, context: context} do
       call = exchange(tenant, @url, ~s({"ok":"inside"}), %{response_storage_type: :inline_text})
-      callee = recorded_callee(tenant, proxy_user, "callee alone")
-      other = recorded_callee(tenant, proxy_user, "not called")
+      callee = recorded_callee(tenant, client, "callee alone")
+      other = recorded_callee(tenant, client, "not called")
 
       PipelineFactory.insert_pipeline_execution(%{
         tenant_id: tenant.id,
@@ -562,9 +562,9 @@ defmodule Alternera.Pipelines.ApiActionsRunTest do
     # its calls are under its caller's Call step. Found broken in use: the
     # preview ran no step at all.
     test "a called pipeline previewed on its own takes the calls its caller's Call recorded",
-         %{tenant: tenant, proxy_user: proxy_user, exchange: exchange, context: context} do
+         %{tenant: tenant, client: client, exchange: exchange, context: context} do
       call = exchange(tenant, @url, ~s({"ok":"inside"}), %{response_storage_type: :inline_text})
-      callee = recorded_callee(tenant, proxy_user, "called alone")
+      callee = recorded_callee(tenant, client, "called alone")
 
       caller =
         Pipeline
@@ -614,10 +614,10 @@ defmodule Alternera.Pipelines.ApiActionsRunTest do
     end
 
     test "a Call step pointed elsewhere since keeps its calls under the pipeline it called",
-         %{tenant: tenant, proxy_user: proxy_user, exchange: exchange, context: context} do
+         %{tenant: tenant, client: client, exchange: exchange, context: context} do
       call = exchange(tenant, @url, ~s({"ok":"then"}), %{response_storage_type: :inline_text})
-      called = recorded_callee(tenant, proxy_user, "called then")
-      now = recorded_callee(tenant, proxy_user, "called now")
+      called = recorded_callee(tenant, client, "called then")
+      now = recorded_callee(tenant, client, "called now")
 
       # The step calls `now` today; the exchange went through `called`.
       caller = %{
@@ -670,9 +670,9 @@ defmodule Alternera.Pipelines.ApiActionsRunTest do
       do: %{id: "call-1", plugin: "request", summary: %{calls: [%{exchange_id: call.id}]}}
 
     test "a pipeline a Script called takes the calls it made inside the script's pipeline.call",
-         %{tenant: tenant, proxy_user: proxy_user, exchange: exchange, context: context} do
+         %{tenant: tenant, client: client, exchange: exchange, context: context} do
       call = exchange(tenant, @url, ~s({"ok":"scripted"}), %{response_storage_type: :inline_text})
-      callee = recorded_callee(tenant, proxy_user, "script callee")
+      callee = recorded_callee(tenant, client, "script callee")
 
       caller =
         Pipeline
@@ -735,10 +735,10 @@ defmodule Alternera.Pipelines.ApiActionsRunTest do
     # calls took its own response, and the preview replays them in that
     # order; a call past the recorded ones takes the last.
     test "a pipeline a Script called several times takes each call's own response, in order",
-         %{tenant: tenant, proxy_user: proxy_user, exchange: exchange, context: context} do
+         %{tenant: tenant, client: client, exchange: exchange, context: context} do
       first = exchange(tenant, @url, ~s({"n":1}), %{response_storage_type: :inline_text})
       second = exchange(tenant, @url, ~s({"n":2}), %{response_storage_type: :inline_text})
-      callee = recorded_callee(tenant, proxy_user, "called twice")
+      callee = recorded_callee(tenant, client, "called twice")
 
       caller =
         Pipeline
@@ -803,10 +803,10 @@ defmodule Alternera.Pipelines.ApiActionsRunTest do
     end
 
     test "a pipeline a For each called takes each element's own response, in order",
-         %{tenant: tenant, proxy_user: proxy_user, exchange: exchange, context: context} do
+         %{tenant: tenant, client: client, exchange: exchange, context: context} do
       first = exchange(tenant, @url, ~s({"n":1}), %{response_storage_type: :inline_text})
       second = exchange(tenant, @url, ~s({"n":2}), %{response_storage_type: :inline_text})
-      callee = recorded_callee(tenant, proxy_user, "each element")
+      callee = recorded_callee(tenant, client, "each element")
 
       caller = %{
         id: Ecto.UUID.generate(),
@@ -858,9 +858,9 @@ defmodule Alternera.Pipelines.ApiActionsRunTest do
     end
 
     test "a callee reached through a Call and then a Script finds the calls it made",
-         %{tenant: tenant, proxy_user: proxy_user, exchange: exchange, context: context} do
+         %{tenant: tenant, client: client, exchange: exchange, context: context} do
       call = exchange(tenant, @url, ~s({"ok":"deep"}), %{response_storage_type: :inline_text})
-      line = recorded_callee(tenant, proxy_user, "line")
+      line = recorded_callee(tenant, client, "line")
 
       rows =
         Pipeline

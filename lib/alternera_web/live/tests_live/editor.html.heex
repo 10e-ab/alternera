@@ -130,7 +130,7 @@
               collab={
                 EditingFeedback.collab(
                   @editing,
-                  @editing_clients,
+                  @editing_participants,
                   @editing_changes,
                   @editing_feedback,
                   @myself,
@@ -142,7 +142,7 @@
             />
           </div>
           <%!-- The draft's note (its placeholder until the draft has
-           changes, so another client's first change never moves the
+           changes, so another participant's first change never moves the
            editor; the discard question replaces the note in place) and
            who else is in this test's editing session, on a line of
            their own under the heading, where the first column's width
@@ -221,8 +221,8 @@
             >
               <EditingPresence.header
                 id_prefix={@dom_prefix <> "test-editing"}
-                clients={@editing_clients}
-                me={@editing.client_id}
+                participants={@editing_participants}
+                me={@editing.participant_id}
                 noun="test"
               />
             </div>
@@ -335,7 +335,7 @@
           collab={
             EditingFeedback.collab(
               @editing,
-              @editing_clients,
+              @editing_participants,
               @editing_changes,
               @editing_feedback,
               @myself,
@@ -367,7 +367,7 @@
                 collab={
                   EditingFeedback.collab(
                     @editing,
-                    @editing_clients,
+                    @editing_participants,
                     @editing_changes,
                     @editing_feedback,
                     @myself,
@@ -388,7 +388,7 @@
                 collab={
                   EditingFeedback.collab(
                     @editing,
-                    @editing_clients,
+                    @editing_participants,
                     @editing_changes,
                     @editing_feedback,
                     @myself,
@@ -410,7 +410,7 @@
                 collab={
                   EditingFeedback.collab(
                     @editing,
-                    @editing_clients,
+                    @editing_participants,
                     @editing_changes,
                     @editing_feedback,
                     @myself,
@@ -428,7 +428,7 @@
                 collab={
                   EditingFeedback.collab(
                     @editing,
-                    @editing_clients,
+                    @editing_participants,
                     @editing_changes,
                     @editing_feedback,
                     @myself,
@@ -484,7 +484,7 @@
                     collab={
                       EditingFeedback.collab(
                         @editing,
-                        @editing_clients,
+                        @editing_participants,
                         @editing_changes,
                         @editing_feedback,
                         @myself,
@@ -510,7 +510,7 @@
                 <ConditionEditor.rows
                   conditions={Map.get(@test, :conditions) || %{}}
                   target={@myself}
-                  proxy_user_options={@proxy_user_options}
+                  client_options={@client_options}
                   class="space-y-3"
                   id_prefix={@dom_prefix <> "condition-"}
                   name_key="field"
@@ -546,7 +546,7 @@
                       collab={
                         EditingFeedback.collab(
                           @editing,
-                          @editing_clients,
+                          @editing_participants,
                           @editing_changes,
                           @editing_feedback,
                           @myself,
@@ -599,7 +599,7 @@
                 collab={
                   EditingFeedback.collab(
                     @editing,
-                    @editing_clients,
+                    @editing_participants,
                     @editing_changes,
                     @editing_feedback,
                     @myself,
@@ -626,7 +626,7 @@
                 collab={
                   EditingFeedback.collab(
                     @editing,
-                    @editing_clients,
+                    @editing_participants,
                     @editing_changes,
                     @editing_feedback,
                     @myself,
@@ -651,7 +651,7 @@
                 collab={
                   EditingFeedback.collab(
                     @editing,
-                    @editing_clients,
+                    @editing_participants,
                     @editing_changes,
                     @editing_feedback,
                     @myself,
@@ -1243,7 +1243,7 @@
       :if={@editing && @editor_tab == :configuration}
       id_prefix={@dom_prefix <> "test-editing"}
       items={@editing_changes}
-      clients={@editing_clients}
+      participants={@editing_participants}
       open={@editing_change_open}
       target={@myself}
     />
@@ -1252,7 +1252,7 @@
       :if={@editing && @editor_tab == :activity}
       id_prefix={@dom_prefix <> "test-editing"}
       activity={@editing_activity}
-      clients={@editing_clients}
+      participants={@editing_participants}
       all?={@editing_activity_all}
       target={@myself}
       noun="test"

@@ -1,7 +1,7 @@
 defmodule AlterneraWeb.Components.SectionJump do
   @moduledoc """
   A short list of a long form's sections, each a button that brings its
-  section into view (the Workbench's proxy user editor). Hidden on a
+  section into view (the Workbench's client editor). Hidden on a
   phone, where the sections simply follow one another.
 
   A click dispatches `alternera:scroll-into-view` on the section
@@ -14,9 +14,9 @@ defmodule AlterneraWeb.Components.SectionJump do
 
   ## Example
 
-      <.section_jump id="proxy-user-nav">
-        <:item id="proxy-user-nav-sign-in" to="#proxy-user-sign-in">Sign-in</:item>
-        <:item id="proxy-user-nav-delete" to="#proxy-user-delete" danger>Delete</:item>
+      <.section_jump id="client-nav">
+        <:item id="client-nav-sign-in" to="#client-sign-in">Sign-in</:item>
+        <:item id="client-nav-delete" to="#client-delete" danger>Delete</:item>
       </.section_jump>
   """
 

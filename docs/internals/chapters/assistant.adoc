@@ -181,7 +181,7 @@ by `scripts/assistant_spike.sh`:
   `ToolScope.needs_card/0`, an explicit list: every delete, every
   `update_tenant_*` settings tool, and the tools that change trust or
   routing (certificates and CAs, reverse sites, the active compiled
-  pipelines, auth profiles and their tokens, and how callers sign in:
+  pipelines, auth profiles and their tokens, and how clients sign in:
   trusted issuers, usage plans, token subjects and API keys), every pipeline save
   (`save_pipeline_text`, `save_pipeline_changes`,
   `commit_editing_session`: while
@@ -247,7 +247,7 @@ by `scripts/assistant_spike.sh`:
   for example <example>." (`Conventions.hint/2`), the tests template
   starts with a comment line for the test-name rule, and a refusal names
   the line it is about. `Mcp.DraftGuard` lets a save through a draft only
-  the user's own clients are in with no unsaved changes, and the open
+  the user's own participants are in with no unsaved changes, and the open
   editor takes the saved pipeline. When a save is refused with
   `editing_session_open` the agent does not retry but says who has it
   open and asks whether to join or save over it, and passes `force` only
@@ -727,7 +727,7 @@ kind ran. A worker process runs the loop:
   pipelines page (the review tools with a review item open; the API
   definitions, their examples and the schemas on its `apis` tab), and on the
   tenant page the tools of the page it shows (reverse sites, certificates,
-  authorization with Caller sign-in and Usage plans, variables and stores,
+  authorization with Client sign-in and Usage plans, variables and stores,
   members, and settings on every settings page). They stand
   after the core, so a server that caches by prefix keeps the core when
   the user moves to another area, and the list is the same while they
@@ -1359,7 +1359,7 @@ offered: the JSON form of a pipeline (`get_pipeline`, `create_pipeline`,
 `update_pipeline`, `validate_pipeline`), since the assistant reads and
 writes pipelines as text, the only form whose check runs the callers'
 tests and says what a save removes; the tools that return a secret (the auth token fetch, the
-proxy-user password tools, the generated client key, the exports), that
+client password tools, the generated client key, the exports), that
 would widen what the key may read (`update_tenant_masking`, the imports),
 that change who may do what (memberships, roles, accounts, tenants), that
 act on the installation rather than the tenant (the user directory, the
@@ -1376,8 +1376,8 @@ conversation key, and with `fields: :all` on every write of
 conversation cannot change the rules its own saves are checked against; it is a validation rather than a policy because the
 tenant's policies begin with a super-admin bypass. The level is read per request, so a lowered
 level applies from the agent's next tool call. The editor shows the
-agent's lease client as "Assistant for <name>" (`Editing.Session`), and the
-session's client carries `assistant_of`, the key's user, on every `{:ops,
+agent's lease participant as "Assistant for <name>" (`Editing.Session`), and the
+session's participant carries `assistant_of`, the key's user, on every `{:ops,
 …}` entry and in the presence list. `EditingFeedback` raises no toast for
 the changes and notes of the page user's own assistant while that user's
 sidebar is open; they still flash and stay marked, and every other
@@ -1829,8 +1829,8 @@ The server also keeps the tokens of the drafts its agent is in: the
 when the agent's own `leave_editing_session` succeeds. Clearing the
 context, a tenant switch, the idle stop and the sidebar's **New
 conversation** (`ConversationServer.leave_drafts/1`) leave them all
-through `Editing.ClientToken.release/1`, which decodes a token to its
-session and lease client and calls `Editing.Session.leave/2`; a session
+through `Editing.ParticipantToken.release/1`, which decodes a token to its
+session and lease participant and calls `Editing.Session.leave/2`; a session
 that is gone has nothing to leave. Without it the previous agent would
 stay in the editor's list until its five-minute lease ran out, and a new
 conversation that joined the same draft would show up beside it. The agent

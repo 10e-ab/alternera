@@ -85,7 +85,7 @@ defmodule Alternera.Pipelines.RunnerStepOutputsTest do
           %{
             "method" => "GET",
             "url" => "https://backend.example/languages",
-            "proxy_user_id" => @user,
+            "as_client_id" => @user,
             "targets" => []
           },
           extra

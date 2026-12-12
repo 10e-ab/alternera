@@ -78,7 +78,9 @@ defmodule AlterneraWeb.PipelinesLive.PluginEditorTest do
     assigns = %{
       editing: %{
         node: "n1",
-        clients: [%{id: "c1", name: "Ann", mode: "edit", client_kind: "user", focus: "n1"}]
+        participants: [
+          %{id: "c1", name: "Ann", mode: "edit", participant_kind: "user", focus: "n1"}
+        ]
       }
     }
 
@@ -89,11 +91,11 @@ defmodule AlterneraWeb.PipelinesLive.PluginEditorTest do
 
     assert html =~ "data-settings-heading"
     assert html =~ ~s(id="s-editing")
-    assert html =~ ~s(data-editing-client="c1")
+    assert html =~ ~s(data-editing-participant="c1")
     assert html =~ "Ann, editing — in this step&#39;s configuration"
 
     # Nobody else there: no chips, but the line still keeps the card's own off.
-    assigns = %{editing: %{node: "n1", clients: []}}
+    assigns = %{editing: %{node: "n1", participants: []}}
 
     alone =
       rendered_to_string(~H"""

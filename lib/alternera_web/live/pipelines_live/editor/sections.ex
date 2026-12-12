@@ -248,9 +248,9 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Sections do
     default: nil,
     doc: "the preview's exchange; a Call step's Edit link carries it to the called pipeline"
 
-  attr :proxy_user_options, :list, default: []
+  attr :client_options, :list, default: []
   attr :call_targets, :list, default: []
-  attr :granted_proxy_users, :list, default: []
+  attr :granted_clients, :list, default: []
 
   attr :current_user_id, :any,
     default: nil,
@@ -290,11 +290,11 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Sections do
   attr :site, :atom, default: :forward
   attr :private?, :boolean, default: false, doc: "the draft is a private pipeline"
   attr :myself, :any, required: true
-  attr :collab, :map, default: nil, doc: "the editing session's clients (`collab/1`)"
+  attr :collab, :map, default: nil, doc: "the editing session's participants (`collab/1`)"
 
   attr :notes, :map,
     default: %{},
-    doc: "what another client just did inside a folded section or card, by region"
+    doc: "what another participant just did inside a folded section or card, by region"
 
   attr :live_errors, :map,
     default: %{},
@@ -364,14 +364,14 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Sections do
       body_transformations?: Settings.body_transformations_enabled?(assigns.tenant_id),
       over_limit: assigns.over_limit,
       available: StepKinds.offered(assigns.tenant_id),
-      proxy_user_options: assigns.proxy_user_options,
+      client_options: assigns.client_options,
       call_targets:
         Enum.map(
           assigns.call_targets,
           &Map.take(&1, [:id, :name, :private?, :inputs, :parameters])
         ),
       calls_back: calls_back(assigns.call_targets, assigns.pipeline_id),
-      granted_proxy_users: assigns.granted_proxy_users,
+      granted_clients: assigns.granted_clients,
       pipeline_id: assigns.pipeline_id,
       pivot_key: EditorTree.pivot_key(sections),
       pivot_try: EditorTree.pivot_try(sections),
@@ -924,7 +924,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Sections do
 
   @doc """
   On a folded section's or container card's header: chips of the others
-  inside it (`EditingInside.clients_inside/3`) and the note of what one
+  inside it (`EditingInside.participants_inside/3`) and the note of what one
   of them just did there. One line of a fixed height that cuts off what
   does not fit, so the header keeps its size.
   """
@@ -937,12 +937,12 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Sections do
       assign(
         assigns,
         :inside,
-        EditingInside.clients_inside(assigns.ctx.collab, assigns.ctx.places, assigns.region)
+        EditingInside.participants_inside(assigns.ctx.collab, assigns.ctx.places, assigns.region)
       )
 
     ~H"""
     <span class="flex h-5 min-w-0 flex-[0_1000_auto] items-center gap-1 overflow-hidden">
-      <EditingPresence.chips id={"#{@dom}-editing-inside"} clients={@inside} where="inside" />
+      <EditingPresence.chips id={"#{@dom}-editing-inside"} participants={@inside} where="inside" />
       <StepFields.folded_note dom={@dom} region={@region} ctx={@ctx} />
     </span>
     """

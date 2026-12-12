@@ -33,8 +33,15 @@ defmodule AlterneraPluginValidateApi.MixProject do
   defp sdk(app) do
     case System.get_env("ALTERNERA_SDK_PATH") do
       unset when unset in [nil, ""] ->
-        # 0.10.1 and 0.10.2 bumped the SDK alone: the other four stay at 0.10.0.
-        requirement = if app == :alternera_plugin_sdk, do: "~> 0.10.2", else: "~> 0.10.0"
+        # 0.10.3 renamed the caller to the client; the editor and the UI kit moved to
+        # 0.10.1 with it, and the two resource packages stay at 0.10.0.
+        requirement =
+          case app do
+            :alternera_plugin_sdk -> "~> 0.10.3"
+            app when app in [:alternera_plugin_editor, :alternera_ui_kit] -> "~> 0.10.1"
+            _other -> "~> 0.10.0"
+          end
+
         {app, requirement, override: true}
 
       checkout ->

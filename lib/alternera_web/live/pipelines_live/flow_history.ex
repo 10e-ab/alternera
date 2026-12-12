@@ -47,11 +47,11 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistory do
 
   @meta_fields ~w(name description priority enabled deadline_ms body_max_bytes over_limit
                   failure_log_level request_body_index response_body_index access_groups
-                  access_proxy_users access_scopes labels parameters context)a
+                  access_clients access_scopes labels parameters context)a
 
   # A version saved before the access block existed has none: the same as
   # an empty one.
-  @access_fields ~w(access_groups access_proxy_users access_scopes)a
+  @access_fields ~w(access_groups access_clients access_scopes)a
 
   @type version :: %{
           id: String.t(),
@@ -404,13 +404,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistory do
   @doc """
   The line diff (`DiffHelper.numbered_diff/2`) of two pipelines as the
   export writes them, without their tests: they are not part of a version.
-  An empty list when they read the same. A step's proxy user and the
+  An empty list when they read the same. A step's client and the
   access block's carry their display names as the export writes them,
   read once for both.
   """
   @spec text_diff(map(), map()) :: [map()]
   def text_diff(old, new) do
-    users = Exporter.proxy_user_names_of([old, new])
+    users = Exporter.client_names_of([old, new])
     DiffHelper.numbered_diff(yaml(old, users), yaml(new, users))
   end
 

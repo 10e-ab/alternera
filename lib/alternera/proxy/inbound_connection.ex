@@ -338,11 +338,11 @@ defmodule Alternera.Proxy.InboundConnection do
     end
 
     # Deliberately NOT a belongs_to/FK: connection rows are written by async
-    # fire-and-forget inserts that must not start failing when a proxy user
+    # fire-and-forget inserts that must not start failing when a client
     # is deleted, and the row is a historical record of who authenticated —
     # it should survive the user's deletion.
-    attribute :proxy_user_id, :uuid do
-      description "Proxy user this connection authenticated as (auth_method says HOW, this says WHO); nil when auth never resolved a user"
+    attribute :client_id, :uuid do
+      description "Client this connection authenticated as (auth_method says HOW, this says WHO); nil when auth never resolved a user"
     end
 
     attribute :instance_id, :string do

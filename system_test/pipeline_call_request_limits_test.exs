@@ -29,7 +29,7 @@ defmodule Alternera.SystemTest.PipelineCallRequestLimitsTest do
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1])
 
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
   alias Alternera.SystemTest.PipelineScenarioHelper, as: H
   alias Alternera.SystemTest.SystemTestHelper
 
@@ -39,7 +39,7 @@ defmodule Alternera.SystemTest.PipelineCallRequestLimitsTest do
     ctx = PipelineMatrix.setup!(ctx, "ST047 Limits")
 
     {:ok, caller} =
-      ProxyUser.create(
+      Client.create(
         %{
           tenant_id: ctx.tenant.id,
           display_name: "ST047 limits caller #{Base.encode16(:crypto.strong_rand_bytes(4), case: :lower)}",
@@ -52,7 +52,7 @@ defmodule Alternera.SystemTest.PipelineCallRequestLimitsTest do
         tenant: ctx.tenant.id
       )
 
-    SystemTestHelper.ResourceTracker.track_proxy_user(caller.id)
+    SystemTestHelper.ResourceTracker.track_client(caller.id)
 
     # c3 <- c2 <- c1 <- the matched pipeline: each sets its header.
     c3 = H.create_pipeline!(ctx, "chain c3", "/never-sent-c3", %{on_receive: [H.set_header("X-C3", "1")]})
@@ -69,7 +69,7 @@ defmodule Alternera.SystemTest.PipelineCallRequestLimitsTest do
   end
 
   defp request_step(ctx, settings),
-    do: %{"plugin" => "request", "settings" => Map.merge(%{"proxy_user_id" => ctx.caller.id}, settings)}
+    do: %{"plugin" => "request", "settings" => Map.merge(%{"as_client_id" => ctx.caller.id}, settings)}
 
   defp row_path(ctx, base), do: "/#{base}-#{ctx.door}-#{ctx.mode}"
 

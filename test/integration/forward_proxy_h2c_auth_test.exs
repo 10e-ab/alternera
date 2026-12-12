@@ -4,7 +4,7 @@ defmodule Alternera.Integration.ForwardProxyH2cAuthTest do
   port.
 
   The front door authenticates an h2c connection by source IP alone; when no
-  proxy user matches, the connection is served with no tenant. Every
+  client matches, the connection is served with no tenant. Every
   HTTP/1.1 request on the same port without credentials is answered 407, and
   the TLS leg refuses anonymous H2 with GOAWAY(HTTP_1_1_REQUIRED) — see
   `SecureIngressH2cTest`. These cases pin the plain port to the same rule:
@@ -45,16 +45,16 @@ defmodule Alternera.Integration.ForwardProxyH2cAuthTest do
     # H1-only outbound: served as this tenant, an h2c request reaches the
     # HTTP/1.1 origin through the H2→H1 bridge.
     tenant = set_tenant!(create_tenant(), %{allowed_outbound_protocols: [:http1, :https1]})
-    proxy_user = create_proxy_user(tenant)
+    client = create_client(tenant)
     %{port: port} = start_forward_proxy!()
 
     %{
       port: port,
       tenant: tenant,
-      proxy_user_id: proxy_user.id,
+      client_id: client.id,
       origin: start_plain_origin!(),
-      username: proxy_user.username,
-      password: proxy_user.__metadata__[:plaintext_password]
+      username: client.username,
+      password: client.__metadata__[:plaintext_password]
     }
   end
 
@@ -81,7 +81,7 @@ defmodule Alternera.Integration.ForwardProxyH2cAuthTest do
     :gen_tcp.close(sock)
   end
 
-  test "the recorded exchange names the proxy user and the auth method", ctx do
+  test "the recorded exchange names the client and the auth method", ctx do
     sock = connect!(ctx.port)
     send_h2_request!(sock, ctx.origin.port, basic(ctx.username, ctx.password))
     assert recv_h2_status(sock) == {:ok, "200"}
@@ -89,8 +89,8 @@ defmodule Alternera.Integration.ForwardProxyH2cAuthTest do
 
     assert_eventually(
       fn ->
-        assert [[proxy_user_id, auth_method]] = exchange_auth_rows(ctx.tenant.id)
-        assert proxy_user_id == Ecto.UUID.dump!(ctx.proxy_user_id)
+        assert [[client_id, auth_method]] = exchange_auth_rows(ctx.tenant.id)
+        assert client_id == Ecto.UUID.dump!(ctx.client_id)
         assert auth_method == "basic"
       end,
       timeout: 10_000
@@ -100,12 +100,12 @@ defmodule Alternera.Integration.ForwardProxyH2cAuthTest do
   # A preface carries no headers, so a registered source address is all the
   # front door has. The identity it resolves has to reach the codec, as it
   # does on HTTP/1.1 and on the TLS leg; handed none, the codec treated the
-  # connection as anonymous and ignored the test-control headers of a proxy
-  # user that is opted in to them. Seen from outside: an UPDATE request goes
+  # connection as anonymous and ignored the test-control headers of a
+  # client that is opted in to them. Seen from outside: an UPDATE request goes
   # past a matching mock to the origin, so the real response can be recorded.
-  test "a connection authenticated by its source address is served as that proxy user", ctx do
+  test "a connection authenticated by its source address is served as that client", ctx do
     by_address =
-      create_proxy_user(ctx.tenant, %{
+      create_client(ctx.tenant, %{
         auth_methods: [:ip],
         auth_match: :any,
         test_control_headers: true
@@ -134,7 +134,7 @@ defmodule Alternera.Integration.ForwardProxyH2cAuthTest do
     assert recv_h2_status(sock) == {:ok, "200"}
 
     assert dials(ctx.origin) == 1,
-           "the opted-in proxy user's UPDATE request must reach the origin, not the mock"
+           "the opted-in client's UPDATE request must reach the origin, not the mock"
 
     :gen_tcp.close(sock)
   end
@@ -273,7 +273,7 @@ defmodule Alternera.Integration.ForwardProxyH2cAuthTest do
   defp exchange_auth_rows(tenant_id) do
     {:ok, %{rows: rows}} =
       Alternera.TrafficRepo.query(
-        "SELECT proxy_user_id, auth_method FROM http_exchanges WHERE tenant_id = $1",
+        "SELECT client_id, auth_method FROM http_exchanges WHERE tenant_id = $1",
         [Ecto.UUID.dump!(tenant_id)]
       )
 

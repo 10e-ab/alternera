@@ -3,7 +3,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditingSettingsTest do
   The flow view as an editor: the Pipeline and Match boxes, a container's
   own settings, the declared parameters and context, renaming an output or
   a step, a refused save, a choice's branches, the linked exchange, and the
-  quiet session client the flow writes with (`Editing.Session.join/3`'s
+  quiet session participant the flow writes with (`Editing.Session.join/3`'s
   `quiet:`).
 
   Split from `AlterneraWeb.PipelinesLive.FlowEditingTest` so that ExUnit
@@ -907,7 +907,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditingSettingsTest do
     end
   end
 
-  describe "a quiet client" do
+  describe "a quiet participant" do
     test "is told nothing; an observer is", %{user: user, pipeline: pipeline, key: key} do
       {:ok, pid} = Sessions.open(key, seed: %{})
       {:ok, quiet, _snapshot} = Session.join(pid, user, mode: :edit, quiet: true)

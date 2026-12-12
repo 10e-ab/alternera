@@ -1,7 +1,7 @@
 defmodule Alternera.Pipelines.AccessTest do
   @moduledoc """
   A pipeline's access block (`Pipelines.Access`), checked as the cascade
-  enters it (`Runner.cascade_step/2`): a caller it does not allow stops on
+  enters it (`Runner.cascade_step/2`): a client it does not allow stops on
   a 403 `forbidden` error that no On error sees, before any of the
   pipeline's steps runs and without the next pipeline running instead.
   """
@@ -55,20 +55,20 @@ defmodule Alternera.Pipelines.AccessTest do
     Runner.finish_cascade(request, applied)
   end
 
-  defp caller(proxy_user_id, groups),
-    do: Map.put(@request, :auth_info, %{proxy_user_id: proxy_user_id, groups: groups})
+  defp caller(client_id, groups),
+    do: Map.put(@request, :auth_info, %{client_id: client_id, groups: groups})
 
   defp put_auth(request, fields), do: %{request | auth_info: Map.merge(request.auth_info, fields)}
 
   describe "allows?/2" do
     test "a pipeline without a block allows anyone, anonymous too" do
       assert Access.allows?(%{}, @request)
-      assert Access.allows?(%{access_groups: [], access_proxy_users: []}, @request)
+      assert Access.allows?(%{access_groups: [], access_clients: []}, @request)
     end
 
-    test "a block allows a caller in one of its groups or named in it" do
+    test "a block allows a client in one of its groups or named in it" do
       by_group = %{access_groups: ["partners", "ops"]}
-      by_user = %{access_proxy_users: [@user_id]}
+      by_user = %{access_clients: [@user_id]}
 
       assert Access.allows?(by_group, caller(@other_id, ["ops"]))
       refute Access.allows?(by_group, caller(@other_id, ["billing"]))
@@ -76,7 +76,7 @@ defmodule Alternera.Pipelines.AccessTest do
       refute Access.allows?(by_user, caller(@other_id, ["partners"]))
     end
 
-    test "an anonymous caller is never allowed by a block" do
+    test "an anonymous client is never allowed by a block" do
       refute Access.allows?(%{access_groups: ["partners"]}, @request)
       refute Access.allows?(%{access_groups: ["partners"]}, caller(nil, ["partners"]))
     end
@@ -93,13 +93,13 @@ defmodule Alternera.Pipelines.AccessTest do
       refute Access.allows?(both, put_auth(caller(@user_id, ["ops"]), holding))
     end
 
-    test "a JWT caller with no proxy user is signed in, by its token's groups and scopes" do
-      jwt = %{method: :jwt, subject: "svc", proxy_user_id: nil, groups: ["ops"], scopes: ["a"]}
+    test "a JWT client with no client is signed in, by its token's groups and scopes" do
+      jwt = %{method: :jwt, subject: "svc", client_id: nil, groups: ["ops"], scopes: ["a"]}
       request = Map.put(@request, :auth_info, jwt)
 
       assert Access.allows?(%{access_groups: ["ops"]}, request)
       assert Access.allows?(%{access_scopes: ["a"]}, request)
-      refute Access.allows?(%{access_proxy_users: [@user_id]}, request)
+      refute Access.allows?(%{access_clients: [@user_id]}, request)
 
       refute Access.allows?(
                %{access_scopes: ["a"]},
@@ -130,7 +130,7 @@ defmodule Alternera.Pipelines.AccessTest do
        catch_all: pipeline("catch-all", %{implementation: [respond(200, "open")]})}
     end
 
-    test "an allowed caller runs the pipeline", ctx do
+    test "an allowed client runs the pipeline", ctx do
       {request, [_applied]} =
         cascade([ctx.partners, ctx.catch_all], caller(@user_id, ["partners"]))
 
@@ -138,7 +138,7 @@ defmodule Alternera.Pipelines.AccessTest do
                request.pipeline_result
     end
 
-    test "a refused caller gets 403, not the next pipeline and not On error", ctx do
+    test "a refused client gets 403, not the next pipeline and not On error", ctx do
       {request, [applied]} = cascade([ctx.partners, ctx.catch_all], caller(@user_id, ["ops"]))
 
       assert %{
@@ -158,7 +158,7 @@ defmodule Alternera.Pipelines.AccessTest do
 
       inner =
         pipeline("inner", %{implementation: [respond(200, "inner")]}, %{
-          access_proxy_users: [@user_id]
+          access_clients: [@user_id]
         })
 
       {request, [first, second]} = cascade([outer, inner], caller(@other_id, []))

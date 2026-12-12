@@ -22,8 +22,8 @@ and its admin account is that tenant's admin.
 
 The header is one line: the name, an **Active** or **Disabled** pill and
 the creation date (hover it for the time in UTC). Under it a line of
-counts: members (every membership, whatever its role), proxy users,
-requests and tests. Members and proxy users open their pages here;
+counts: members (every membership, whatever its role), clients,
+requests and tests. Members and clients open their pages here;
 requests and tests open the [monitor](app:/monitor) and
 [Tests](app:/tests) when this is the tenant you work in, and are plain
 counts otherwise. The counts fill in a moment after the page opens.
@@ -49,20 +49,20 @@ A super admin on an installation with `super_admin_bypass` opens every
 tenant page without a membership. Without that gate a super admin is
 admitted only through a `tenant_admin` membership of their own, and then
 without the super-admin actions. Roles are described under
-[members and roles](members-and-proxy-users.md#members-and-roles).
+[members and roles](members-and-clients.md#members-and-roles).
 
 Super admins with the gate also get **Disable tenant** / **Enable
 tenant** and **Delete tenant** in the **Actions** menu. Disable asks
 first, then refuses the tenant's traffic and the API requests for it
 from the next request and closes its open proxy connections; API keys
-and proxy users keep their own enabled state, so Enable restores their
+and clients keep their own enabled state, so Enable restores their
 access as it was. A member whose current tenant it is is moved, the next
 time they open the application, to another enabled tenant they belong
 to, and that one stays their current tenant: Enable does not move them
 back. Delete asks for confirmation and refuses while the
 tenant is still enabled or still holds members, environments, variables,
 tests, pipelines, saved searches, auth profiles, API keys, certificates
-or reverse sites; proxy users, the built-in Saved environment and all
+or reverse sites; clients, the built-in Saved environment and all
 recorded traffic go with it. With
 the `multi_tenant` feature **← Back to Tenants** returns to the admin
 page's [Tenants](app:/admin?admin_tab=tenants) tab, and while you are
@@ -78,17 +78,17 @@ phone they are a drop-down above the content. Each has a
 |-------|-------|----|------------|
 | Tenant | [Overview](app:/tenants/{tenant}?tenants_tab=overview) | `overview` | always (the default) |
 | Tenant | [Members](app:/tenants/{tenant}?tenants_tab=members) | `members` | `multi_tenant` |
-| Tenant | [API keys](app:/tenants/{tenant}?tenants_tab=api) | `api` | `multi_user` |
+| Tenant | [Member API keys](app:/tenants/{tenant}?tenants_tab=api) | `api` | `multi_user` |
 | Tenant | [History](app:/tenants/{tenant}?tenants_tab=history) | `history` | `version_history` |
 | Proxy | [Settings](app:/tenants/{tenant}?tenants_tab=settings) | `settings` | always |
 | Proxy | [Privacy](app:/tenants/{tenant}?tenants_tab=privacy) | `privacy` | always |
 | Proxy | [Rate limits](app:/tenants/{tenant}?tenants_tab=rate_limits) | `rate_limits` | `rate_limiting`, or stored limits after a lapse |
-| Proxy | [Proxy users](app:/tenants/{tenant}?tenants_tab=proxy) | `proxy` | always |
 | Reverse proxy | [Sites](app:/tenants/{tenant}?tenants_tab=reverse_sites) | `reverse_sites` | always |
-| Reverse proxy | [Caller sign-in](app:/tenants/{tenant}?tenants_tab=caller_sign_in) | `caller_sign_in` | always |
-| Reverse proxy | [Usage plans](app:/tenants/{tenant}?tenants_tab=usage_plans) | `usage_plans` | always |
+| Clients | [Clients](app:/tenants/{tenant}?tenants_tab=clients) | `clients` | always |
+| Clients | [Tokens](app:/tenants/{tenant}?tenants_tab=tokens) | `tokens` | always |
+| Clients | [Usage plans](app:/tenants/{tenant}?tenants_tab=usage_plans) | `usage_plans` | always |
 | Certificates | [Domain](app:/tenants/{tenant}?tenants_tab=certificates) | `certificates` | always |
-| Certificates | [Upstream client](app:/tenants/{tenant}?tenants_tab=client_certificates) | `client_certificates` | always |
+| Certificates | [Upstream identity](app:/tenants/{tenant}?tenants_tab=client_certificates) | `client_certificates` | always |
 | Certificates | [Verification](app:/tenants/{tenant}?tenants_tab=ssl_verification) | `ssl_verification` | always |
 | Testing | [Auto-mock and staleness](app:/tenants/{tenant}?tenants_tab=automock) | `automock` | always |
 | Testing | [Variables](app:/tenants/{tenant}?tenants_tab=variables) | `variables` | always |
@@ -112,7 +112,7 @@ sub-tabs (`tenants_tab=assistant&assistant_tab=conventions`) opens the
 Assistant group's page of that name. Without its gate, the id of an entry
 shown only with `rate_limiting`, `environments` or `assistant` leads to
 **Overview**, whatever rows the tenant still holds; the rows are kept.
-The id of another gated entry (Members, API keys, History) without its
+The id of another gated entry (Members, Member API keys, History) without its
 gate shows an empty page, and an unknown id shows "Unknown tab".
 
 ### Overview
@@ -165,7 +165,7 @@ elsewhere:
 
 Every write from the page authorises the `tenant_admin` role and goes
 through the tenant's general update action, except the **Sites**
-switch and the token lifetime on **Caller sign-in**, which use the
+switch and the token lifetime on **Tokens**, which use the
 reverse-proxy group's own.
 The MCP settings tools write one group each — `update_tenant_basic`,
 `update_tenant_masking` and so on through `update_tenant_reverse_proxy`
@@ -862,7 +862,7 @@ the installation's connection limit
 (`ALTERNERA_MAX_TOTAL_CONNECTIONS`): below that half nothing is
 held back, and once it is full each address is admitted only while it
 holds less than its share of it, so a few addresses cannot keep everyone
-else out. An address that is registered for a proxy user is not held to
+else out. An address that is registered for a client is not held to
 a share. A reverse site can carry a cap of its own on top of the
 tenant's quota: see "Capping a site's connections" under
 [Sites](reverse-proxy.md#sites).
@@ -881,7 +881,7 @@ three **Auto-mock headers** checkboxes, all on by default, allow the
 `ALTERNERA-TEST-CREATE`, `-UPDATE` and `-DELETE` request headers;
 a switched-off operation is skipped, not refused. They are the tenant's
 half of the permission: the headers also need a
-[proxy user](members-and-proxy-users.md#creating-a-proxy-user) with
+[client](members-and-clients.md#creating-a-client) with
 **Test-control headers** switched on.
 
 The **Staleness diff ignore rules** and **Assertion ignore rules**
@@ -946,7 +946,7 @@ field on the page: set it with `update_tenant_reverse_proxy` or the
 API. Lowering it below the current count keeps the existing sites;
 `0` allows none. The group's third field, `access_token_lifetime_s`
 (60 to 3600 seconds, default 600), is **Token lifetime (seconds)** on the
-[**Caller sign-in**](app:/tenants/{tenant}?tenants_tab=caller_sign_in)
+[**Tokens**](app:/tenants/{tenant}?tenants_tab=tokens)
 page; see [tokens from the tenant](reverse-proxy.md#tokens-from-the-tenant). Fields: [Reverse proxy](reference-settings.md#reverse-proxy).
 
 ## History [pro]

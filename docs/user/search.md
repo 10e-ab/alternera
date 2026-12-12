@@ -203,7 +203,7 @@ in the value, `|` for alternatives), **Type** (**All HTTP** for HTTP,
 HTTPS and HTTP/2 together, or one type), **Status** (**Open** or
 **Closed**), **Connection ID** (the numeric id an inbound row's details
 show, or the row's full UUID, the id its exchanges, sessions and errors
-carry) and **Time Range**. The proxy user is an advanced condition
+carry) and **Time Range**. The client is an advanced condition
 here, not a select.
 
 Advanced search offers **Target Host**, **Client IP**, **SNI Hostname**,
@@ -211,7 +211,7 @@ Advanced search offers **Target Host**, **Client IP**, **SNI Hostname**,
 Fingerprint**, **GOAWAY Error**, **Close Initiator**, **Auth Method**
 and **Instance** (contains, does not contain, equals, not equals),
 **Close Reason** (the same four on the raw reason), **Connection UUID**
-and **Proxy User ID** (the same four), **Connection ID** (equals, not
+and **Client ID** (the same four), **Connection ID** (equals, not
 equals), **Target Port**, **Client Port** and **Local Port** (equals,
 not equals, in, not in, greater/less than or equal), **Type** (the stored names `http`, `https`, `http2`,
 `websocket` and `passthrough`; equals, not equals, in, not in),
@@ -317,15 +317,15 @@ into the Executions tab's details: every step's outcome and **View Exchange**
 and **View pipeline**. Table
 layouts add **Engine Time** (the whole cascade's time, the same on
 every pipeline that ran on one exchange), **Reductions**, **Error
-Message**, **Caller**, **Usage Plan** and the ids.
+Message**, **Client**, **Usage Plan** and the ids.
 
-Each row also carries the caller of the exchange it ran on and the usage
+Each row also carries the client of the exchange it ran on and the usage
 plan the exchange was counted against, as the HTTP type records them (see
-[per-caller usage](#per-caller-usage)).
+[per-client usage](#per-client-usage)).
 
 Response and Status are recorded from this version on: older rows show
 `-` there and are left out of the response time graph. Rows written
-before the caller was copied have no caller or plan. A terminated
+before the client was copied have no client or plan. A terminated
 exchange (a client that hung up, an upstream that broke off) has no
 response time either, as on the HTTP type.
 
@@ -335,7 +335,7 @@ current name, `|` for alternatives), **Outcome** (**Succeeded** or
 as on the HTTP type), **Method**,
 **Status** (codes or classes such as `200|5xx`), **Processing ≥ (ms)**
 (fractions allowed, such as `0.5`), **Revision**, **Error** (text in the
-error message), **Caller** (the caller's name or key, `|` for
+error message), **Client** (the client's name or key, `|` for
 alternatives), **Pipeline ID**, **Exchange ID** and **Execution ID**
 (one full id each) and **Time Range**. **Open in Search** on the
 Executions tab fills them in from its own filters and runs the search.
@@ -346,8 +346,8 @@ with masked query values blanked), **Method**, **Status Code**,
 **Revision**, **Processing Time (ms)**, **Engine Time (ms)**, **Response
 Time (ms)**, **Reductions**, **Succeeded**, **Conditions Matched**,
 **Called by a step** (the run of a pipeline a Call step, **For each** or
-Script called, not one the request matched), **Error Message**, **Caller**, **Usage Plan**, **Usage Plan ID** and
-**Execution ID**, **Pipeline ID** and **HTTP Exchange ID**, the caller
+Script called, not one the request matched), **Error Message**, **Client**, **Usage Plan**, **Usage Plan ID** and
+**Execution ID**, **Pipeline ID** and **HTTP Exchange ID**, the client
 fields matched as on the HTTP type. A new condition starts on **URL**.
 
 The timeline plots **Executions** (succeeded and failed stacked per
@@ -363,11 +363,11 @@ search to one pipeline to chart that pipeline alone. **Timestamp**,
 **Pipeline** (by revision), **Processing**, **Response** and **Status**
 sort the table, newest first by default; the tree's levels are
 **pipeline** and **outcome** (the default grouping), **revision**,
-**host**, **method**, **status**, **caller** and **plan**, and its rows
+**host**, **method**, **status**, **client** and **plan**, and its rows
 sort by **Time**,
 **Pipeline**, **Processing Time** or **Response Time**. Grouping by
 pipeline, then revision, shows how a new revision changed the times and
-the failures; grouping by pipeline, then caller, shows which callers a
+the failures; grouping by pipeline, then client, shows which clients a
 pipeline fails for. A link with an `execution_id` opens this type with the id
 filled in and a custom range of one hour either side of it.
 
@@ -380,16 +380,16 @@ monitor's filter panel without its **Direction**, **Termination**,
 [advanced search](app:/search?search_tab=advanced)):
 **Methods**, **URL**, **Body**, **Headers**, **Query Params**,
 **Status**, **Protocol (Server)**, **Client Protocol**, **Min Time
-(ms)** / **Max Time (ms)**, **Req Size** / **Resp Size**, **Caller**,
+(ms)** / **Max Time (ms)**, **Req Size** / **Resp Size**, **Client**,
 **Exchange ID**, **Connection ID** and **Time Range**.
 Fields combine with AND; inside a text field a bar separates
 alternatives (`shop|api`). The syntax is the monitor's (see
 [filtering exchanges](recording.md#filtering-exchanges)): **URL** matches
 the path before the first `?`; **Body** searches text bodies stored
 inline; **Status** takes codes and `2xx` to `5xx`; the size fields take
-`>100`, `>=1MB`, `<500KB` or `>100&<1MB`; **Caller** matches the name
-a caller who signed in had at the time, or its key (see [per-caller
-usage](#per-caller-usage)); **Exchange ID** and
+`>100`, `>=1MB`, `<500KB` or `>100&<1MB`; **Client** matches the name
+a client who signed in had at the time, or its key (see [per-client
+usage](#per-client-usage)); **Exchange ID** and
 **Connection ID** take one full id each, so `|` is refused there, and a
 connection id finds inbound or outbound. A field that does not parse
 disables **Search** with "Fix validation errors first". The label of a
@@ -495,8 +495,7 @@ one to add it at the end. Available is sorted by name, so a column you
 remove lands in its place there. The table always keeps at least one
 column.
 Available also lists values the table leaves out by default, such
-as an HTTP exchange's **Exchange ID**, **Client IP**, **Proxy User**,
-**Caller**, **Usage Plan**,
+as an HTTP exchange's **Exchange ID**, **Client IP**, **Client**, **Usage Plan**,
 **TTFB**, **Retries**, **Outcome** and **Trace ID**, its pipeline times
 (**Pipeline Time**, **Pipeline Match**, **Pipeline Execution** and its
 **Pipeline Request** and **Pipeline Response** phases, **Pipeline
@@ -510,7 +509,7 @@ built-in columns. Nothing that masking can hide is among them (headers,
 query strings and bodies), and a URL column shows the URL without its
 query string. Every extra column sorts like the
 table's own, under the same **Search Sort Limit** (see [the
-table](#the-table)), except **Proxy User**, **Caller** and **Usage
+table](#the-table)), except **Client** and **Usage
 Plan**. A column a layout shows
 stays on screen at any window width, where the built-in columns drop
 some on narrow windows.
@@ -592,8 +591,8 @@ is ignored.
 |-----------------------------------------|------------------------------------------------------|
 | **URL**                                 | contains and does not contain match the path before the first `?`; equals and not equals compare the whole stored URL |
 | **Forwarded URL**, **Forwarded Host**   | where a pipeline sent the request ([**Forwarded To**](recording.md#exchange-detail)) and the `Host` it sent: **Forwarded URL** takes the operators of **URL**, **Forwarded Host** contains, does not contain, equals, not equals. An exchange no pipeline moved has neither, so does not contain and not equals keep it |
-| **Client IP**, **Proxy User**           | contains, does not contain, equals, not equals       |
-| **Caller**                              | contains, does not contain, equals, not equals — the name the caller had when it called, or its key (`user:<proxy user id>`, or `subject:<issuer id>:<subject>` for a token caller with no proxy user). A request that did not sign in has neither, so does not contain and not equals keep it |
+| **Client IP**                           | contains, does not contain, equals, not equals       |
+| **Client**                              | contains, does not contain, equals, not equals — the name the client had when it called, or its key (`client:<client id>`, or `subject:<issuer id>:<subject>` for a token subject mapped to no client). A request that did not sign in has neither, so does not contain and not equals keep it |
 | **Usage Plan**, **Usage Plan ID**       | contains, does not contain, equals, not equals — the [usage plan](usage-plans.md) the request was counted against, by its current name or its id. A plan deleted since matches no name, only its id. A request counted against no plan has neither, so does not contain and not equals keep it |
 | **Exchange ID**                         | contains, does not contain, equals, not equals       |
 | **Connection ID**                       | contains, does not contain, equals, not equals — matches the inbound OR the outbound connection, the way simple search's **Connection ID** box does. Does not contain and not equals keep the exchanges that have no id on that side |
@@ -623,7 +622,7 @@ is ignored.
 | **Secret Written To**                   | equals, not equals — a part of the exchange a pipeline step wrote a secret into (URL, Request headers, Request body, Response headers, Response body, Variables), or Any part. An exchange no step wrote a secret into, and one recorded before the proxy noted it, has none, so not equals keeps it |
 | **Called By (Exchange ID)**             | equals, not equals — one full exchange id: the calls that exchange's pipeline made ([calls a pipeline made](recording.md#calls-a-pipeline-made)). A value that is not a full id matches nothing; not equals keeps the exchanges no pipeline made |
 | **Trace ID**                            | equals, not equals — one trace: 32 hexadecimal digits, the id with dashes, or a whole `traceparent` value. Equals finds every exchange of the trace, the one that started it included ([traces](recording.md#traces)); a value that is none of the three matches nothing |
-| **ALPN Protocol**, **Auth Method**, **Auth IP** | contains, does not contain, equals, not equals — the negotiated ALPN token (`h2`, `http/1.1`), how the client authenticated (on the forward port `basic`, `ip`, `both`, `cert` and its combinations such as `cert+basic`; at a reverse site the sign-in method, such as `api_key` or `jwt`, or `reverse_site` for a caller that did not sign in) and the address that IP authentication matched. The negative operators keep exchanges that have no value |
+| **ALPN Protocol**, **Auth Method**, **Auth IP** | contains, does not contain, equals, not equals — the negotiated ALPN token (`h2`, `http/1.1`), how the client authenticated (on the forward port `basic`, `ip`, `both`, `cert` and its combinations such as `cert+basic`; at a reverse site the sign-in method, such as `api_key` or `jwt`, or `reverse_site` for a client that did not sign in) and the address that IP authentication matched. The negative operators keep exchanges that have no value |
 | **Load Test Run ID**, **Load Test Scenario** | contains, does not contain, equals, not equals  |
 | **Load Test Protocol**, **Load Test Size** | equals, not equals, in, not in — the protocols and sizes the load-test runner uses |
 | **Load Test Door**, **Load Test Pipeline**, **Load Test Pipeline Mode** | equals, not equals, in, not in — the door (forward or reverse), pipeline profile and evaluation mode (interpreted or compiled) of a load run that went through pipelines. Not equals and not in keep traffic that carries no such tag |
@@ -662,50 +661,49 @@ finds a run's warmup traffic and not equals `warmup` leaves it out. Size
 was sent as `x-load-test-payload` before it was renamed; **Load Test
 Size** matches both spellings, so older runs stay findable.
 
-### Per-caller usage
+### Per-client usage
 
-Every exchange records who called, when the caller signed in: at a
-[reverse site](reverse-proxy.md#asking-callers-to-sign-in) with an API key,
+Every exchange records who called, when the client signed in: at a
+[reverse site](reverse-proxy.md#asking-clients-to-sign-in) with an API key,
 a token or a client certificate, or at the forward proxy port as a
-[proxy user](members-and-proxy-users.md#proxy-users). It keeps the caller's **key**
-(`user:<proxy user id>`, or `subject:<issuer id>:<subject>` for a token
-caller mapped to no proxy user), the **name** the caller had then (the
-proxy user's display name, or the token's subject) and the [usage
+[client](members-and-clients.md#clients). It keeps the client's **key**
+(`client:<client id>`, or `subject:<issuer id>:<subject>` for a token
+subject mapped to no client), the **name** the client had then (the
+client's display name, or the token's subject) and the [usage
 plan](usage-plans.md) the request was counted against. The name stays on
-the exchange after the proxy user is renamed or deleted. A caller that
+the exchange after the client is renamed or deleted. A client that
 did not sign in has no key or name, only its **Client IP**, and still
 carries the anonymous plan of a site that counted it.
 
-To see one caller's traffic, type its name or key into simple search's
-**Caller** box; its graphs then count that caller's requests, statuses
-and response times. To compare callers, switch to **Tree** and add the
-**caller** level (or **plan**, to group by usage plan): each group counts
-its exchanges and its responses of 400 and up. A caller refused for its
+To see one client's traffic, type its name or key into simple search's
+**Client** box; its graphs then count that client's requests, statuses
+and response times. To compare clients, switch to **Tree** and add the
+**client** level (or **plan**, to group by usage plan): each group counts
+its exchanges and its responses of 400 and up. A client refused for its
 rate or quota is recorded with its name and plan as well, so **Outcome
-Reason** `rate_limited` or `quota_exceeded` and the **caller** level
+Reason** `rate_limited` or `quota_exceeded` and the **client** level
 together show who hit their limits. Exchanges recorded before the proxy
-kept the caller have none. What a caller has used of its quota today
+kept the client have none. What a client has used of its quota today
 and this month is a different number, counted per site: see [seeing and
-resetting a caller's usage](usage-plans.md#seeing-and-resetting-a-callers-usage).
-The pipeline executions of an exchange carry the same caller and plan, so
+resetting a client's usage](usage-plans.md#seeing-and-resetting-a-clients-usage).
+The pipeline executions of an exchange carry the same client and plan, so
 the [Pipeline Executions](#pipeline-executions) type filters and groups by
 them too.
 
 An expanded exchange shows them under **Client**, after **Auth IP**:
-**Caller** (the name, else the key), **Caller Key** with a copy button,
+**Client** (the name, else the reference), **Client ref** with a copy button,
 and **Usage Plan**, by the plan's current name, or **(deleted plan)**
 for one deleted since (**(plan unavailable)** when the name could not be
 read). An expanded execution shows the same rows in its
-**Caller** group, and the Pipelines page's **Executions** tab has a
-**Caller** column. In advanced mode **Caller** and **Usage Plan** have
+**Client** group, and the Pipelines page's **Executions** tab has a
+**Client** column. In advanced mode **Client** and **Usage Plan** have
 the magnifier buttons of [building conditions from a
 row](#building-conditions-from-a-row).
 
 ### Building conditions from a row
 
 In advanced mode every expanded row grows a pair of magnifier buttons
-next to its **URL**, **Method**, **Client IP**, **Proxy User**,
-**Caller**, **Usage Plan** and **Status**, next to each request header and query parameter, and on the
+next to its **URL**, **Method**, **Client IP**, **Client**, **Usage Plan** and **Status**, next to each request header and query parameter, and on the
 bodies. **+** appends a condition for that value to the root group and
 **−** appends its negation; neither runs the search, so several can be
 collected before pressing **Search**. URL and the bodies add a contains
@@ -779,7 +777,7 @@ column sorting rests on the scan and the time range alone (see
 organises them by the keys shown as pills under **Organize by**: by
 default **host** then **path**, or the Search **Default Organize By** on
 the tenant's [**Tree views**](tenant-settings.md#tree-views) card;
-**url**, **method**, **status**, **caller** and **plan** can be
+**url**, **method**, **status**, **client** and **plan** can be
 added with **+ Add level**, removed with the pill's cross, and reordered
 by dragging when there is more than one. Removing every key gives a flat
 list. Hosts are lower-cased and an exchange without one files under

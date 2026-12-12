@@ -1,7 +1,7 @@
 defmodule Alternera.Proxy.TtlCache do
   @moduledoc """
   The ETS cache under the authentication caches that `Authenticator.init_cache/0`
-  creates (`CallerGroups`, `CallerNetworks`, `GrantedProxyUsers`,
+  creates (`ClientGroups`, `ClientNetworks`, `GrantedClients`,
   `ApiKeySignIn`, `JwtSignIn`): one named table each, rows
   `{key, value, expires_at}` read until `expires_at`
   (`System.monotonic_time(:millisecond)`), and dropped by the write hooks

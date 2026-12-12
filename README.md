@@ -46,15 +46,15 @@ The reverse proxy publishes your own APIs, so the same node can stand in
 front of them as a gateway, and everything above still applies to what
 passes through it:
 
-- **Callers sign in** at a site with an API key, a JWT or an introspected
+- **Clients sign in** at a site with an API key, a JWT or an introspected
   token from an identity provider the site trusts, a token from the
   tenant's own token endpoint, a client certificate, or a reserved client
   address. A site can require sign-in, make it optional, or leave it open.
-- **Usage plans** give each caller a rate, a burst and a daily or monthly
-  quota, answer `429` to one over it, and count each caller's usage.
+- **Usage plans** give each client a rate, a burst and a daily or monthly
+  quota, answer `429` to one over it, and count each client's usage.
 - **Pipeline steps** control the traffic itself: a circuit breaker for an
   upstream that keeps failing, a response cache, a throttle that makes
-  exchanges take turns, and checks of who the caller is.
+  exchanges take turns, and checks of who the client is.
 - **API definitions** keep an OpenAPI document of each API, with
   versioned releases and an active version. Requests and responses can be
   validated against it, **drift** shows where the definition and the
@@ -63,7 +63,7 @@ passes through it:
   examples, saved by hand or taken from recorded traffic, and the
   definition itself as an OpenAPI document.
 
-There is no developer portal where callers sign up for their own keys,
+There is no developer portal where clients sign up for their own keys,
 and no billing: keys and plans are given out by the tenant's
 administrators.
 

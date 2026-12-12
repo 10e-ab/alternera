@@ -120,7 +120,7 @@ plugin's guide as topic `migrate:<plugin id>/<slug>`
   `%{key: "direction", type: :direction, allows: [...]}`. Throttle,
   Circuit breaker, Validate, Set, Response cache, Serve API, Serve API
   docs, Validate API, Request, Rewrite, Transform, Script, Return, Fail,
-  Authorize, Rate limit and Assert caller are cast; Map, unused, is not. Configuration, Resource lookup, Respond and
+  Authorize, Rate limit and Pass client identity are cast; Map, unused, is not. Configuration, Resource lookup, Respond and
   Store write `init/1` themselves: their values are a template or a
   location, a number or a template, or a template or JSON, which no
   schema type says, and Configuration reads the tenant settings'
@@ -430,7 +430,7 @@ the runner merges across the steps
 (xref:index.adoc#interception[Interception]): the last step to set a key
 wins, the redaction lists are unioned, and `plugin_settings` merges per
 plugin and per key. Configuration, Authorize and
-Assert caller set them.
+Pass client identity set them.
 
 [[plugin-sdk-call-outputs]]
 ==== Outputs and the To list
@@ -1257,8 +1257,8 @@ fingerprint is made with (`fingerprint_key/0`), the tenant's cap on a
 body read for inspection (`body_inspect_max_bytes/1`), a step's rate
 (`rate_check/4`, `Provisional.Rate`), a request's credentials and a
 call's (`authorization/3`, `call_authorization/3`,
-`Provisional.Credentials`) and the signed-in caller
-(`caller_claims/3`, `sign_caller/2`, `Provisional.Identity`), and a
+`Provisional.Credentials`) and the signed-in client
+(`client_claims/3`, `sign_client_identity/2`, `Provisional.Identity`), and a
 resource record by its lookup key (`resource_get/3`, spec 069) and a
 resource's generic action run (`resource_run/5`, whose `dry_run?: true`
 leaves an action that may write unrun, `{:ok, :not_run}`), the two optional
@@ -1273,8 +1273,8 @@ calls (without one a call fails `unavailable`), the stub
 `Plugin.Test.stub_authorization/1` set for credentials (without one none
 apply), the stores `Plugin.Test.secret_store/2` marked secret, a cache
 target to invalidate as `%{store: name, key: key}` (nothing resolved on
-the exchange), and the caller `Plugin.Test.sign_in/1` signed in (anonymous
-without one; a signature is `test-assertion.` and the claims as
+the exchange), and the client `Plugin.Test.sign_in/1` signed in (anonymous
+without one; a signature is `test-token.` and the claims as
 `key=value` pairs), the resource records `Plugin.Test.stub_resources/1`
 set (a name it did not set is an unknown resource), the resource actions
 `Plugin.Test.stub_resource_actions/1` set (each a function of the input),
@@ -1462,12 +1462,12 @@ callback `Plugin.Host` declares.
   itself), or `{:error, message, outbound_us}` when the token could not
   be fetched. `renew:` the `Authorization` value a call was answered 401
   with drops that token first. The proxy logs every refusal.
-* `Provisional.Identity` is the exchange's signed-in caller:
+* `Provisional.Identity` is the exchange's signed-in client:
   `caller(context, audience, lifetime_seconds)` answers an assertion's
-  claims (string keys, `"sub"` the caller) or `:anonymous`, and
+  claims (string keys, `"sub"` the client) or `:anonymous`, and
   `sign(context, claims)` a token signed with the tenant's key, through
-  the host's `caller_claims/3` and `sign_caller/2`. The proxy answers them
-  with `Proxy.CallerAssertion` (`Plugins.PluginHost.Identity`).
+  the host's `client_claims/3` and `sign_client_identity/2`. The proxy answers them
+  with `Proxy.ClientIdentityToken` (`Plugins.PluginHost.Identity`).
 * `Provisional.Calls` runs a pipeline of the tenant from inside a step
   (xref:index.adoc#pipeline-calls[Pipeline calls]).
 * `Provisional.Reductions` and `StepHeap` are a step's work counter and the
@@ -1616,7 +1616,7 @@ callback `Plugin.Host` declares.
   left unsettled), and `close/3` is always `:ok`. Opts and messages must
   be plain data (`plain_data?/1`: no pid, port, reference, function or
   compiled regex). A source makes its calls with `Outbound.call/3` on
-  `Source.call_context/2` of the context `open/2` got, as the proxy user
+  `Source.call_context/2` of the context `open/2` got, as the client
   that context names, and passes the context on unchanged: what of its
   calls is recorded rides in it. The proxy's side is `Triggers.Source`
   (xref:index.adoc#trigger-sources[Message sources]).
@@ -1628,14 +1628,14 @@ callback `Plugin.Host` declares.
 Request step's is made: through the forward side
 (xref:index.adoc#request-steps[Request steps and the forward side]), recorded
 as a child of the running exchange and in its trace. It names exactly one of
-`as: {:proxy_user, id}`, a granted proxy user whose pipelines the call
+`as: {:client, id}`, a granted client whose pipelines the call
 meets, and `upstream: %{plugin: module, protocol: :http1 | :http2,
 headers: [...]}`, a name the plugin claims. Anything else, and a
 `plugin` that is not a plugin module, raises `ArgumentError` before the host
 is asked; the module becomes its `__plugin__/0` id. `Plugins.PluginHost`
 hands the call to `Pipelines.OutboundCall.request/3`, which the Request step
 shares for the exchange's parts (`context_fields/1`: tenant, parent exchange,
-trace, the secret token, the token fetch, the signed-in caller, the depth,
+trace, the secret token, the token fetch, the signed-in client, the depth,
 and the environment the exchange runs in, which its calls run in too).
 It reads them from the view's request, or, for a step without the view
 (`exchange?/1` false), from the context's `exchange_request`, the reference
@@ -1703,9 +1703,9 @@ call: `ForwardCall` checks `upstream` before anything is sent (a protocol of
 and values without CR, LF or NUL, lower-cased, none of them a field the call
 is framed with, `ForwardCall.framing_headers/0` and `keep-alive`, and none of
 the call's own headers carrying one of those names), else `invalid_request`. The call acts
-as no proxy user: its `auth_info` is `method: "pipeline"` with display name
-`Plugin <id>` and no `proxy_user_id`, so it meets the tenant's pipelines that
-match no proxy user. The handler's `forward_call` option carries `reserved`
+as no client: its `auth_info` is `method: "pipeline"` with display name
+`Plugin <id>` and no `client_id`, so it meets the tenant's pipelines that
+match no client. The handler's `forward_call` option carries `reserved`
 (plugin, normalised host, headers, `http2?`). `H1PoolForwarder` treats the
 request as the plugin's only while its target is still that host and the host
 is still that plugin's (`reserved_target/2`): a forward pipeline that moves
@@ -1761,7 +1761,7 @@ rendering the components of the module `config :alternera_plugin_editor,
 :conditions` names, the proxy's `Components.ConditionEditor`, and answers
 `types/1` and `default_condition/1` from it. The condition editor stays in
 the proxy because its types and operators are the matcher's (`Matching`,
-`Pipelines.Matcher`) and its rows draw masked values and the proxy user
+`Pipelines.Matcher`) and its rows draw masked values and the client
 select. The facade passes on only the attributes a step editor needs
 (`id_prefix`, `text_event`, `steps_before`, `numbered_labels`), not the
 match editor's (`name_key`, `enabled_toggle`, masking, presence). The
@@ -1867,8 +1867,8 @@ A template field suggests from `Editor.TemplateSuggestions`.
 `step_entries/1` takes `name_hints` and `steps_before` from the editor's
 assigns and gives the request's facts, `${input.…}`, `${var.…}`,
 `${path.…}` and `${context.…}` by name, then the error's fields, then the
-caller's (`${caller.key}` to `${caller.scopes}`, always offered, empty
-without a signed-in caller), then the outputs of the steps before.
+client's (`${client.ref}` to `${client.scopes}`, always offered, empty
+without a signed-in client), then the outputs of the steps before.
 `json/2` puts whole values first (a header's typical values), marked
 `literal: true`, and encodes the list; `for_step/2` does both. The
 error's fields come only when `name_hints` carries `:error`. Both

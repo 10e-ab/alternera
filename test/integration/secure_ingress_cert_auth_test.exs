@@ -51,12 +51,12 @@ defmodule Alternera.Integration.SecureIngressCertAuthTest do
     # :client_cert must be among the methods or the store excludes the
     # registration from handshake matching; :password rides along so the
     # auth_match :all tests below have a real password to present.
-    proxy_user =
-      create_proxy_user(tenant, %{auth_methods: [:password, :client_cert], auth_match: :any})
+    client =
+      create_client(tenant, %{auth_methods: [:password, :client_cert], auth_match: :any})
 
-    password = proxy_user.__metadata__[:plaintext_password]
+    password = client.__metadata__[:plaintext_password]
 
-    registration = register_cert!(tenant, proxy_user)
+    registration = register_cert!(tenant, client)
     refresh_cert_store!()
 
     %{port: port} = start_forward_proxy!()
@@ -65,7 +65,7 @@ defmodule Alternera.Integration.SecureIngressCertAuthTest do
       port: port,
       upstream: upstream,
       tenant: tenant,
-      proxy_user: proxy_user,
+      client: client,
       password: password,
       registration: registration
     }
@@ -89,7 +89,7 @@ defmodule Alternera.Integration.SecureIngressCertAuthTest do
   describe "server-GENERATED access certificate (amendment 2, T041)" do
     test "a generated cert + returned key authenticate end-to-end on the TLS leg", ctx do
       gen_user =
-        create_proxy_user(ctx.tenant, %{
+        create_client(ctx.tenant, %{
           auth_methods: [:client_cert],
           auth_match: :any,
           display_name: "Generated-cert user"
@@ -99,7 +99,7 @@ defmodule Alternera.Integration.SecureIngressCertAuthTest do
         ProxyClientCertificate
         |> Ash.Changeset.for_create(
           :generate,
-          %{name: "e2e-generated", proxy_user_id: gen_user.id, validity_days: 30},
+          %{name: "e2e-generated", client_id: gen_user.id, validity_days: 30},
           authorize?: false,
           tenant: ctx.tenant.id
         )
@@ -142,9 +142,9 @@ defmodule Alternera.Integration.SecureIngressCertAuthTest do
       assert_cert_refused(ctx, identity: :client)
     end
 
-    test "a registration whose proxy user is deactivated is refused", ctx do
+    test "a registration whose client is deactivated is refused", ctx do
       assert_happy_baseline(ctx)
-      deactivate_proxy_user!(ctx.proxy_user, ctx.tenant)
+      deactivate_client!(ctx.client, ctx.tenant)
       assert_cert_refused(ctx, identity: :client)
     end
 
@@ -155,7 +155,7 @@ defmodule Alternera.Integration.SecureIngressCertAuthTest do
       assert_happy_baseline(ctx)
 
       password_only_user =
-        create_proxy_user(ctx.tenant, %{auth_methods: [:password], auth_match: :any})
+        create_client(ctx.tenant, %{auth_methods: [:password], auth_match: :any})
 
       _registration =
         register_cert!(ctx.tenant, password_only_user,
@@ -200,7 +200,7 @@ defmodule Alternera.Integration.SecureIngressCertAuthTest do
                |> Ash.Changeset.for_create(:create, %{
                  name: "expired cert #{System.unique_integer([:positive])}",
                  cert_pem: expired.cert_pem,
-                 proxy_user_id: ctx.proxy_user.id
+                 client_id: ctx.client.id
                })
                |> Ash.create(authorize?: false, tenant: ctx.tenant.id)
     end
@@ -233,7 +233,7 @@ defmodule Alternera.Integration.SecureIngressCertAuthTest do
   describe "auth_match :all over [password, client_cert] (LB §3)" do
     setup ctx do
       other_user =
-        create_proxy_user(ctx.tenant, %{
+        create_client(ctx.tenant, %{
           auth_methods: [:password],
           auth_match: :any,
           display_name: "Other"
@@ -249,7 +249,7 @@ defmodule Alternera.Integration.SecureIngressCertAuthTest do
       # a 407 closes the connection, exactly as it does for plain-path
       # unauthenticated requests. Each attempt therefore uses a fresh
       # TLS connection.
-      require_all_methods!(ctx.proxy_user, ctx.tenant)
+      require_all_methods!(ctx.client, ctx.tenant)
 
       # 1. cert alone is no longer sufficient → 407 (connection then closes)
       assert {:ok, sock1} =
@@ -269,7 +269,7 @@ defmodule Alternera.Integration.SecureIngressCertAuthTest do
           absolute_get(
             ctx.upstream.port,
             "/require-2",
-            [basic_auth_header(ctx.proxy_user.username, ctx.password)],
+            [basic_auth_header(ctx.client.username, ctx.password)],
             "close"
           )
         )
@@ -279,7 +279,7 @@ defmodule Alternera.Integration.SecureIngressCertAuthTest do
 
       :ssl.close(sock2)
 
-      # 3. fresh connection, credentials resolving to a DIFFERENT proxy user → 407
+      # 3. fresh connection, credentials resolving to a DIFFERENT client → 407
       assert {:ok, sock3} =
                MtlsFixtures.mtls_client(ctx.port, identity: :client, alpn: ["http/1.1"])
 
@@ -295,7 +295,7 @@ defmodule Alternera.Integration.SecureIngressCertAuthTest do
         )
 
       assert resp =~ "HTTP/1.1 407",
-             "credentials of a different proxy user must get 407, got: #{inspect(resp)}"
+             "credentials of a different client must get 407, got: #{inspect(resp)}"
 
       :ssl.close(sock3)
 
@@ -310,7 +310,7 @@ defmodule Alternera.Integration.SecureIngressCertAuthTest do
           absolute_get(
             ctx.upstream.port,
             "/require-4",
-            [basic_auth_header(ctx.proxy_user.username, ctx.password)],
+            [basic_auth_header(ctx.client.username, ctx.password)],
             "close"
           )
         )
@@ -323,8 +323,8 @@ defmodule Alternera.Integration.SecureIngressCertAuthTest do
 
     @tag :capture_log
     test ":all: a blocked source gets 429 and its password is not checked", ctx do
-      require_all_methods!(ctx.proxy_user, ctx.tenant)
-      credentials = [basic_auth_header(ctx.proxy_user.username, ctx.password)]
+      require_all_methods!(ctx.client, ctx.tenant)
+      credentials = [basic_auth_header(ctx.client.username, ctx.password)]
 
       # Baseline: the same request is served before the block.
       assert {:ok, sock} =
@@ -394,7 +394,7 @@ defmodule Alternera.Integration.SecureIngressCertAuthTest do
         {"unterminated request line", "GET http://localhost:9999/test\r\n"},
         {"complete head with a colon-less header line",
          "GET http://localhost:9999/test HTTP/1.1\r\nHost: localhost:9999\r\n" <>
-           basic_auth_header(ctx.proxy_user.username, ctx.password) <>
+           basic_auth_header(ctx.client.username, ctx.password) <>
            "\r\n" <>
            "InvalidHeader without colon\r\n\r\n"}
       ]
@@ -414,7 +414,7 @@ defmodule Alternera.Integration.SecureIngressCertAuthTest do
           {label, status}
         end
 
-      require_all_methods!(ctx.proxy_user, ctx.tenant)
+      require_all_methods!(ctx.client, ctx.tenant)
 
       for {label, head} <- malformed_heads do
         {status, elapsed_ms} = timed_response(ctx.port, head)
@@ -459,16 +459,16 @@ defmodule Alternera.Integration.SecureIngressCertAuthTest do
   # register_cert!/refresh_cert_store!/deactivate_registration! come from
   # Alternera.SecureIngressTestHelpers (shared with the sibling suites).
 
-  defp deactivate_proxy_user!(proxy_user, tenant) do
-    proxy_user
+  defp deactivate_client!(client, tenant) do
+    client
     |> Ash.Changeset.for_update(:update, %{active: false})
     |> Ash.update!(authorize?: false, tenant: tenant.id)
 
     refresh_cert_store!()
   end
 
-  defp require_all_methods!(proxy_user, tenant) do
-    proxy_user
+  defp require_all_methods!(client, tenant) do
+    client
     |> Ash.Changeset.for_update(:update, %{
       auth_methods: [:password, :client_cert],
       auth_match: :all

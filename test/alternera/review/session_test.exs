@@ -1,7 +1,7 @@
 defmodule Alternera.Review.SessionTest do
   @moduledoc """
   The tenant's shared test review (spec 060): who is in it and on which
-  item, agents as lease clients, proposals, the decisions it hears, other
+  item, agents as lease participants, proposals, the decisions it hears, other
   instances' rows and the `:collaborative_editing` gate.
   """
 
@@ -13,7 +13,7 @@ defmodule Alternera.Review.SessionTest do
   import ExUnit.CaptureLog
   import Alternera.TestHelpers
 
-  alias Alternera.Editing.Client
+  alias Alternera.Editing.Participant
   alias Alternera.Licensing
   alias Alternera.Review.Session
   alias Alternera.Review.Sessions
@@ -94,7 +94,7 @@ defmodule Alternera.Review.SessionTest do
   defp item, do: "candidate:" <> Ecto.UUID.generate()
 
   defp rows(ctx) do
-    Client
+    Participant
     |> Ash.Query.for_read(:for_draft, %{kind: :review, document_id: "tenant"})
     |> Ash.read!(actor: SystemActor.new(), tenant: ctx.tenant.id)
   end
@@ -102,7 +102,7 @@ defmodule Alternera.Review.SessionTest do
   test "people join, see each other, and see who is on which item", ctx do
     gate(true)
     {_pa, a, snap} = join_as(ctx.session, ctx.ada, :a)
-    assert [%{name: "Ada", mode: :edit, client_kind: :user}] = snap.clients
+    assert [%{name: "Ada", mode: :edit, participant_kind: :user}] = snap.participants
     assert_receive {:a, {:review, _, {:presence, [_]}}}
 
     {_pb, b, _snap} = join_as(ctx.session, ctx.bob, :b)
@@ -110,28 +110,28 @@ defmodule Alternera.Review.SessionTest do
 
     c1 = item()
     :ok = Session.focus(ctx.session, b, c1)
-    assert_receive {:a, {:review, _, {:presence, clients}}}
-    assert %{focus: ^c1} = Enum.find(clients, &(&1.id == b))
+    assert_receive {:a, {:review, _, {:presence, participants}}}
+    assert %{focus: ^c1} = Enum.find(participants, &(&1.id == b))
 
     assert Sessions.claims(ctx.tenant.id, a) == %{c1 => ["Bob"]}
-    assert Enum.any?(rows(ctx), &(&1.client_id == b and &1.focus == c1))
+    assert Enum.any?(rows(ctx), &(&1.participant_id == b and &1.focus == c1))
   end
 
   test "a log viewer joins to watch", ctx do
     gate(true)
     {_pid, _id, snap} = join_as(ctx.session, ctx.vic, :v)
-    assert [%{name: "Vic", mode: :watch}] = snap.clients
+    assert [%{name: "Vic", mode: :watch}] = snap.participants
   end
 
   test "a page that goes away leaves, with its row", ctx do
     gate(true)
     {pid, a, _snap} = join_as(ctx.session, ctx.ada, :a)
-    assert Enum.any?(rows(ctx), &(&1.client_id == a))
+    assert Enum.any?(rows(ctx), &(&1.participant_id == a))
 
     Process.unlink(pid)
     Process.exit(pid, :kill)
 
-    assert_eventually(fn -> assert Session.snapshot(ctx.session).clients == [] end)
+    assert_eventually(fn -> assert Session.snapshot(ctx.session).participants == [] end)
     assert_eventually(fn -> assert rows(ctx) == [] end)
   end
 
@@ -143,7 +143,7 @@ defmodule Alternera.Review.SessionTest do
   end
 
   describe "claim_first" do
-    test "two clients opening the same queue at once get different items", ctx do
+    test "two participants opening the same queue at once get different items", ctx do
       gate(true)
       {_pa, a, _snap} = join_as(ctx.session, ctx.ada, :a)
       {_pb, b, _snap} = join_as(ctx.session, ctx.bob, :b)
@@ -159,7 +159,7 @@ defmodule Alternera.Review.SessionTest do
 
       assert Enum.sort(claimed) == Enum.sort(Enum.take(queue, 2))
 
-      foci = Session.snapshot(ctx.session).clients |> Map.new(&{&1.id, &1.focus})
+      foci = Session.snapshot(ctx.session).participants |> Map.new(&{&1.id, &1.focus})
       assert Enum.sort([foci[a], foci[b]]) == Enum.sort(claimed)
     end
 
@@ -177,11 +177,11 @@ defmodule Alternera.Review.SessionTest do
       assert {:ok, ^c2} = Session.claim_first(ctx.session, a, [c2])
       assert {:ok, nil} = Session.claim_first(ctx.session, a, [])
 
-      foci = Session.snapshot(ctx.session).clients |> Map.new(&{&1.id, &1.focus})
+      foci = Session.snapshot(ctx.session).participants |> Map.new(&{&1.id, &1.focus})
       assert foci == %{a => c2, b => c2}
     end
 
-    test "refuses unknown items and clients that are not joined", ctx do
+    test "refuses unknown items and participants that are not joined", ctx do
       gate(true)
       {_pa, a, _snap} = join_as(ctx.session, ctx.ada, :a)
       assert {:error, :unknown_item} = Session.claim_first(ctx.session, a, [item(), "test:1"])
@@ -190,14 +190,14 @@ defmodule Alternera.Review.SessionTest do
   end
 
   describe "agents" do
-    test "join as lease clients, propose, and read what happened since", ctx do
+    test "join as lease participants, propose, and read what happened since", ctx do
       gate(true)
       {_pa, a, _snap} = join_as(ctx.session, ctx.ada, :a)
       {:ok, agent_id, snap} = Session.join(ctx.session, agent(ctx.ada), lease: true)
       assert "mcp:" <> _ = agent_id
 
-      assert %{client_kind: :agent, name: "review-agent"} =
-               Enum.find(snap.clients, &(&1.id == agent_id))
+      assert %{participant_kind: :agent, name: "review-agent"} =
+               Enum.find(snap.participants, &(&1.id == agent_id))
 
       c1 = item()
       :ok = Session.focus(ctx.session, agent_id, c1, "checking $.requestId")
@@ -224,7 +224,7 @@ defmodule Alternera.Review.SessionTest do
                changes.events
 
       assert {:ok, %{events: []}} = Session.changes_since(ctx.session, agent_id, changes.seq)
-      assert Enum.any?(changes.clients, &(&1.id == a))
+      assert Enum.any?(changes.participants, &(&1.id == a))
     end
 
     test "a person declines a proposal", ctx do
@@ -239,7 +239,7 @@ defmodule Alternera.Review.SessionTest do
                Session.changes_since(ctx.session, agent_id, 0)
     end
 
-    test "only the actor that joined holds the client", ctx do
+    test "only the actor that joined holds the participant", ctx do
       gate(true)
       {:ok, agent_id, _snap} = Session.join(ctx.session, agent(ctx.ada), lease: true)
       assert Session.held_by?(ctx.session, agent_id, agent(ctx.ada))
@@ -260,7 +260,7 @@ defmodule Alternera.Review.SessionTest do
       end)
 
       {:ok, agent_id, _snap} = Session.join(session, agent(ada), lease: true)
-      assert_eventually(fn -> assert Session.snapshot(session).clients == [] end)
+      assert_eventually(fn -> assert Session.snapshot(session).participants == [] end)
       assert {:error, :not_joined} = Session.changes_since(session, agent_id, 0)
     end
   end
@@ -283,17 +283,17 @@ defmodule Alternera.Review.SessionTest do
     test "a reviewer of another instance counts", ctx do
       gate(false)
 
-      Client
+      Participant
       |> Ash.Changeset.for_create(
         :upsert,
         %{
           tenant_id: ctx.tenant.id,
           kind: :review,
           document_id: "tenant",
-          client_id: "lv:remote",
+          participant_id: "lv:remote",
           instance_id: "another-instance",
           name: "Rita",
-          client_kind: :user,
+          participant_kind: :user,
           mode: :edit,
           last_seen: DateTime.utc_now()
         },

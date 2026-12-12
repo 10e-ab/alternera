@@ -122,7 +122,7 @@ defmodule Alternera.Pipelines.TriggersConsumeTwoNodesTest do
   end
 
   defp consumer(tenant, queue) do
-    user = create_proxy_user(tenant, %{pipelines_may_act_as: true})
+    user = create_client(tenant, %{pipelines_may_act_as: true})
 
     pipeline =
       insert_pipeline(%{
@@ -145,7 +145,7 @@ defmodule Alternera.Pipelines.TriggersConsumeTwoNodesTest do
         tenant_id: tenant.id,
         name: "c#{System.unique_integer([:positive])}",
         pipeline_id: pipeline.id,
-        proxy_user_id: user.id,
+        as_client_id: user.id,
         mode: :source,
         source: "memory_queue",
         # An empty poll of the in-memory queue waits a second, and a
@@ -199,7 +199,7 @@ defmodule Alternera.Pipelines.TriggersConsumeTwoNodesTest do
     id = Ecto.UUID.dump!(tenant.id)
 
     for table <-
-          ~w(pipeline_trigger_states pipeline_triggers pipelines_versions pipelines proxy_users) do
+          ~w(pipeline_trigger_states pipeline_triggers pipelines_versions pipelines clients) do
       Repo.query!("DELETE FROM #{table} WHERE tenant_id = $1", [id])
     end
 

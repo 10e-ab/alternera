@@ -61,7 +61,7 @@ defmodule Alternera.Editing.SessionCrashTest do
 
   test "a crashed session is not restarted; the next open resumes its draft", ctx do
     {:ok, session} = Sessions.open(ctx.crashing, idle_ms: 60_000)
-    {:ok, client, _snapshot} = Session.join(session, ctx.admin)
+    {:ok, participant, _snapshot} = Session.join(session, ctx.admin)
     :ok = SessionWatch.watch(session, {:editing, ctx.crashing})
     me = self()
 
@@ -72,7 +72,7 @@ defmodule Alternera.Editing.SessionCrashTest do
     end)
 
     assert {:ok, 1} =
-             Session.apply(session, client, %{
+             Session.apply(session, participant, %{
                "type" => "set_meta",
                "field" => "name",
                "value" => "Kept in the draft"
@@ -80,7 +80,7 @@ defmodule Alternera.Editing.SessionCrashTest do
 
     kill(session)
 
-    # Its client hears it, in the envelope it routes the session's messages by.
+    # Its participant hears it, in the envelope it routes the session's messages by.
     assert_receive {:editing, key, {:session_down, ^session, :killed}}
     assert key == ctx.crashing
 
@@ -92,7 +92,7 @@ defmodule Alternera.Editing.SessionCrashTest do
     snapshot = Session.snapshot(fresh)
     assert snapshot.document["name"] == "Kept in the draft"
     assert snapshot.rev == 1
-    assert snapshot.clients == []
+    assert snapshot.participants == []
   end
 
   test "a session crashing over and over never takes the other sessions down", ctx do

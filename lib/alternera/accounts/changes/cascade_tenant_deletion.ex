@@ -13,7 +13,7 @@ defmodule Alternera.Accounts.Changes.CascadeTenantDeletion do
       buffers for every destroy that is about to be refused. Rows that still
       arrive afterwards are swept from the global default partitions by
       `PartitionMaintenanceWorker`.
-    * `before_action` (inside the transaction): remember the proxy-user ids
+    * `before_action` (inside the transaction): remember the client ids
       (the FK cascade deletes the rows), and purge every row that neither a
       cascade nor a blocker covers. The blocker check itself runs as
       `TenantDeletable`'s own before_action hook, registered first, so it
@@ -43,12 +43,12 @@ defmodule Alternera.Accounts.Changes.CascadeTenantDeletion do
     end)
     |> Ash.Changeset.before_action(fn changeset ->
       tenant = changeset.data
-      proxy_user_ids = TenantDeletion.proxy_user_ids(tenant.id)
+      client_ids = TenantDeletion.client_ids(tenant.id)
 
       case TenantDeletion.purge_rows(tenant.id) do
         {:ok, purged} ->
           Ash.Changeset.put_context(changeset, :tenant_deletion, %{
-            proxy_user_ids: proxy_user_ids,
+            client_ids: client_ids,
             purged: purged
           })
 

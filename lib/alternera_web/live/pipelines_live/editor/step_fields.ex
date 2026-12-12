@@ -7,7 +7,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.StepFields do
   `step_description_field/1`, and a branch's `branch_id_field/1`,
   `branch_description_field/1`), the save errors under a card's header
   (`step_errors/1`), a branch's or catch's header (`part_header/1`), the
-  note a folded header shows of what another client just did inside it
+  note a folded header shows of what another participant just did inside it
   (`folded_note/1`), the subsection toggles (`disclosure/1`,
   `section_toggle/1`, which the plugin editors use too), and the notes
   under a step or above the form (`body_transformations_off_note/1`,
@@ -80,7 +80,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.StepFields do
 
   @doc """
   On a folded header (a section's, a container card's, a branch's or a
-  catch's), the note of what another client just did inside `region`
+  catch's), the note of what another participant just did inside `region`
   (`ctx.notes`), nil when there is none.
   """
   attr :dom, :string, required: true
@@ -161,7 +161,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.StepFields do
       class="mb-2"
       node={@node}
       fields={@fields}
-      clients={EditingPresence.in_fields(@collab, @node, @fields)}
+      participants={EditingPresence.in_fields(@collab, @node, @fields)}
     >
       {render_slot(@inner_block)}
     </.disclosure>
@@ -185,7 +185,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.StepFields do
   a kind, and the `PipelineFolds` hook remembers each per step
   (`Editor.Folds`).
 
-  `clients`, the others in one of its `fields` of `node`
+  `participants`, the others in one of its `fields` of `node`
   (`EditingPresence.in_fields/3`), show on its heading line
   (`<id>-editing`), open or closed, in a row that never changes the
   line's height.
@@ -196,7 +196,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.StepFields do
   attr :remember, :string, default: nil
   attr :fold, :string, default: nil
   attr :class, :string, default: nil
-  attr :clients, :list, default: []
+  attr :participants, :list, default: []
   attr :node, :string, default: nil
   attr :fields, :list, default: nil
   slot :inner_block, required: true
@@ -217,7 +217,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.StepFields do
       <:heading>
         <EditingPresence.chips
           id={"#{@id}-editing"}
-          clients={@clients}
+          participants={@participants}
           node={@node}
           fields={@fields}
           where={"in " <> @label}
@@ -232,7 +232,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.StepFields do
   @doc """
   The toggle of a step editor's Configuration section (a Transform or
   Rewrite step's direction and list, a Configuration step's overrides):
-  `Plugin.Editor.section_toggle/1`. `editing` (`%{node, clients}`, what the
+  `Plugin.Editor.section_toggle/1`. `editing` (`%{node, participants}`, what the
   pipeline editor hands a plugin's editor as `editing_in`) puts the others
   in the step's settings on the toggle's line (`<id>-editing`), open or
   closed, drawn by `settings_chips/1`.
@@ -268,7 +268,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.StepFields do
     ~H"""
     <EditingPresence.chips
       id={@id}
-      clients={@editing.clients}
+      participants={@editing.participants}
       node={@editing.node}
       fields={["settings"]}
       where="in this step's configuration"
@@ -281,7 +281,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.StepFields do
   The header of a branch or catch: a chevron and a title that fold the
   block (`toggle_part_collapsed`), with a summary of what is folded. Who
   else is in it (on the part, a condition of it or a node inside,
-  `EditingInside.clients_inside/3`) shows after the title, open or
+  `EditingInside.participants_inside/3`) shows after the title, open or
   folded (`<dom>-editing-inside`); folded, so does what one of them just
   did there (`<dom>-editing-note`). The title keeps its width; those give
   way first.
@@ -299,7 +299,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.StepFields do
       |> assign(:collapsed?, Map.get(assigns.part, :collapsed, false))
       |> assign(
         :inside,
-        EditingInside.clients_inside(
+        EditingInside.participants_inside(
           assigns.ctx.collab,
           assigns.ctx.places,
           {:part, assigns.part.key}
@@ -341,7 +341,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.StepFields do
       <span class="flex h-5 min-w-0 flex-[0_1000_auto] items-center gap-1 overflow-hidden">
         <EditingPresence.chips
           id={"#{@dom}-editing-inside"}
-          clients={@inside}
+          participants={@inside}
           where={"in " <> String.downcase(@label)}
           size={:sm}
         />

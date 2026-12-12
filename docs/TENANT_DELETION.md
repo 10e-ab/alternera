@@ -14,7 +14,7 @@ its count — until all of these hold:
 
 | Blocker | Why it is manual |
 |---|---|
-| Tenant is **disabled** | Forces the "are you sure" step. Disabling only sets the flag, whichever way it is done — the admin UI, MCP (`update_tenant_basic`), the JSON:API or a plain Ash update: the tenant's API keys and proxy users keep their own enabled state and are refused through the tenant for as long as it is disabled. The API keys still have to be **deleted** (they remain blockers); the proxy users go with the tenant. |
+| Tenant is **disabled** | Forces the "are you sure" step. Disabling only sets the flag, whichever way it is done — the admin UI, MCP (`update_tenant_basic`), the JSON:API or a plain Ash update: the tenant's API keys and clients keep their own enabled state and are refused through the tenant for as long as it is disabled. The API keys still have to be **deleted** (they remain blockers); the clients go with the tenant. |
 | No **other members** | Every organization member except the acting super admin has been removed. Your own membership is deleted with the tenant. |
 | No **environments, variables, tests, pipelines, scenarios, saved searches, auth profiles** | User-authored content. Delete (or export) it first. |
 | No **API keys** of the tenant, and no key of any user whose *default tenant* is this one | Operator-issued credentials. Delete them or change their default tenant. |
@@ -26,8 +26,8 @@ its count — until all of these hold:
 Once the blockers are clear, the destroy removes everything the tenant still
 owns:
 
-* proxy users and their IP addresses — including ones that have been used. The
-  per-proxy-user "preserve audit trail" rule protects history *inside* a live
+* clients and their IP addresses — including ones that have been used. The
+  per-client "preserve audit trail" rule protects history *inside* a live
   tenant; deleting the tenant is the decision to discard that history;
 * all recorded traffic: HTTP exchanges, inbound/outbound connections,
   WebSocket sessions and messages, certificate errors, passthrough stats,
@@ -54,7 +54,7 @@ history.
 1. Disable the tenant (admin → tenant → *Disable Tenant*, or
    `update_tenant_basic` over MCP, or `PATCH /api/json/tenants/:id/basic`).
    Its proxy traffic and API requests are refused from then on; its API keys
-   and proxy users are left as they are.
+   and clients are left as they are.
 2. Click *Delete Tenant*. If it is refused, the message lists what is left,
    e.g. `Tenant cannot be deleted: 3 environments, 1 other member, 2 API keys
    (including keys whose default tenant is this one) remain — remove them

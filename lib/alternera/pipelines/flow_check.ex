@@ -97,8 +97,8 @@ defmodule Alternera.Pipelines.FlowCheck do
   alias Alternera.Plugin.StepOutputs
   alias Alternera.Plugin.Template
 
-  @match_types ~w(path method header headers query protocol port client_ip proxy_user caller_group
-                  caller_scope url boolean)
+  @match_types ~w(path method header headers query protocol port client_ip client client_group
+                  client_scope url boolean)
   @var_operators ~w(equals not_equals exists not_empty contains regex)
   @status_operators ~w(equals in_list class range)
   @error_fields ~w(type message step_id status target attempt outputs step request response cause)

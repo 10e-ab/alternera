@@ -233,23 +233,23 @@ and no setup page. It creates:
 - one account, a super admin with the email `admin@example.com`, a member
   of that tenant as administrator. It has no usable password: the seeds
   set a random one that is never printed;
-- one proxy user, **Localhost Proxy User**, identified by address alone
+- one client, **Localhost Client**, identified by address alone
   and admitting `127.0.0.1` and `172.18.0.1`. It is what lets `curl` on
   the server's own machine use the proxy with no credentials.
 
 Running the seeds again changes nothing that exists: the account is
-created only when there are no users, the proxy user only when there are
-no proxy users, and a default tenant that lacks a CA or partitions is
+created only when there are no users, the client only when there are
+no clients, and a default tenant that lacks a CA or partitions is
 repaired.
 
 `172.18.0.1` is a container bridge's gateway address, there for a client
 that reaches the proxy from a container network. Where the proxy port is
 reachable through such a bridge, every client behind it arrives from
-that address and is admitted. Remove the address, or the whole proxy
-user, on the tenant's
-[**Proxy users**](app:/tenants/{tenant}?tenants_tab=proxy) page if that
+that address and is admitted. Remove the address, or the whole
+client, on the tenant's
+[**Clients**](app:/tenants/{tenant}?tenants_tab=clients) page if that
 is not what you want; see
-[allowing a client by IP address](members-and-proxy-users.md#allowing-a-client-by-ip-address).
+[allowing a client by IP address](members-and-clients.md#allowing-a-client-by-ip-address).
 
 Now open the web UI. While the seeded account is unclaimed, the sign-in
 page redirects to **First-run setup** at `/setup`, which asks for:

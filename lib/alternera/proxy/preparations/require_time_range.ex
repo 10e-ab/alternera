@@ -53,7 +53,7 @@ defmodule Alternera.Proxy.Preparations.RequireTimeRange do
 
     # But aggregate runs (`Ash.count!`, `Ash.aggregate`) never execute those
     # hooks — and an unbounded COUNT is precisely the query that scanned ten
-    # gigabytes in `ProxyUser.destroy` and 500ed identity rotation. Those
+    # gigabytes in `Client.destroy` and 500ed identity rotation. Those
     # arrive here fully built (the caller filters, THEN counts), so a query
     # that already carries a real filter can be judged now. A query with no
     # filter yet is still being assembled; it is left to the hook.

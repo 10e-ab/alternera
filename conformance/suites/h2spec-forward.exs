@@ -26,7 +26,7 @@
 #
 # PREREQUISITES, each verified by the preflight with a real h2c exchange:
 #   * `mix run system_test/setup_tenants.exs` has bound the source address
-#     to an IP-authed proxy user, and the alias is up
+#     to an IP-authed client, and the alias is up
 #     (macOS: sudo ifconfig lo0 alias 127.0.0.3 up);
 #   * the origin's alias is up (macOS: sudo ifconfig lo0 alias 127.0.0.5 up);
 #   * `127.0.0.5 http11probe` in the PROXY host's /etc/hosts;

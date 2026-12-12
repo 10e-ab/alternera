@@ -1,6 +1,6 @@
 defmodule Alternera.Accounts.SignInMethods do
   @moduledoc """
-  A proxy user's sign-in methods (`Accounts.ProxyUser.auth_methods`) and
+  A client's sign-in methods (`Accounts.Client.auth_methods`) and
   which door can check each one. The user's one list says how the user
   proves who it is; each door checks the methods it can and ignores the
   rest:
@@ -19,7 +19,7 @@ defmodule Alternera.Accounts.SignInMethods do
   `Authorization` header, so under `:all` they count as one: either.
 
   Where the user may call from is not a method: that is `allowed_networks`
-  (`Proxy.CallerNetworks`), shown as "Only from", which restricts whatever
+  (`Proxy.ClientNetworks`), shown as "Only from", which restricts whatever
   signed the user in and never identifies anyone.
   """
 
@@ -27,7 +27,7 @@ defmodule Alternera.Accounts.SignInMethods do
   @forward [:password, :client_cert, :ip]
   @reverse [:api_key, :jwt, :client_cert, :ip]
 
-  @doc "Every method a proxy user may have."
+  @doc "Every method a client may have."
   @spec all() :: [atom()]
   def all, do: @all
 
@@ -50,7 +50,7 @@ defmodule Alternera.Accounts.SignInMethods do
   def of_reverse_method(:client_certificate), do: :client_cert
   def of_reverse_method(:client_address), do: :ip
 
-  @doc "The label of a method, as the proxy user form shows it."
+  @doc "The label of a method, as the client form shows it."
   @spec label(atom()) :: String.t()
   def label(:password), do: "Password"
   def label(:api_key), do: "API key"

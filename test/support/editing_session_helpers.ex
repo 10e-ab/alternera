@@ -1,7 +1,7 @@
 defmodule Alternera.EditingSessionHelpers do
   @moduledoc """
   Shared setup for the editing-session tests: a tenant with two admins and
-  a log viewer, a pipeline, its session, and clients that are other
+  a log viewer, a pipeline, its session, and participants that are other
   processes forwarding what the session sends them.
   """
 
@@ -101,12 +101,12 @@ defmodule Alternera.EditingSessionHelpers do
 
   @doc """
   Drops from the test's mailbox everything `session` has sent so far to the
-  client forwarding as `tag` (`join_as/4`'s `forwarder`), and anything else
+  participant forwarding as `tag` (`join_as/4`'s `forwarder`), and anything else
   waiting there. The session is synced first, so whatever its calls and
   messages up to now sent is in the forwarder's mailbox; a marker sent
   through the forwarder after it then arrives behind all of it.
   """
-  def flush_client(session, forwarder, tag) do
+  def flush_participant(session, forwarder, tag) do
     _ = :sys.get_state(session)
     ref = make_ref()
     send(forwarder, {:flushed, ref})
@@ -114,7 +114,7 @@ defmodule Alternera.EditingSessionHelpers do
     receive do
       {^tag, {:flushed, ^ref}} -> drain()
     after
-      5_000 -> flunk("the client forwarding as #{inspect(tag)} did not pass the marker on")
+      5_000 -> flunk("the participant forwarding as #{inspect(tag)} did not pass the marker on")
     end
   end
 

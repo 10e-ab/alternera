@@ -3,7 +3,7 @@ defmodule AlterneraWeb.EditingFeedback do
   What a person sees when someone else changes the draft they are editing
   (feature 055), in the pipeline editor and the tests editor alike.
 
-    * Every change another client makes flashes what it changed:
+    * Every change another participant makes flashes what it changed:
       `editing:flash` `{targets: [%{node, field}], name, color}` to the
       `EditingFocus` hook, which rings the field (or the node's card) and
       labels it with who changed it for a few seconds.
@@ -59,7 +59,7 @@ defmodule AlterneraWeb.EditingFeedback do
   @max_places 4
 
   @doc """
-  After another client's operations (`{:ops, rev, entries}`, none of them
+  After another participant's operations (`{:ops, rev, entries}`, none of them
   this page's): the flash, and for an agent's the toast. `doc` is the
   document after them, for naming what changed.
   """
@@ -67,8 +67,8 @@ defmodule AlterneraWeb.EditingFeedback do
           Phoenix.LiveView.Socket.t()
   def after_ops(socket, entries, doc, before \\ nil) do
     entries
-    |> Enum.group_by(&Map.get(&1, :client_id))
-    |> Enum.reduce(socket, fn {client_id, entries}, socket ->
+    |> Enum.group_by(&Map.get(&1, :participant_id))
+    |> Enum.reduce(socket, fn {participant_id, entries}, socket ->
       places =
         entries
         |> Enum.map(&Fields.place(&1.op))
@@ -80,7 +80,7 @@ defmodule AlterneraWeb.EditingFeedback do
       kind =
         if own_assistant?(socket, List.last(entries)[:assistant_of]),
           do: :own_assistant,
-          else: List.last(entries)[:client_kind]
+          else: List.last(entries)[:participant_kind]
 
       keys = setting_keys(entries, before)
 
@@ -91,8 +91,8 @@ defmodule AlterneraWeb.EditingFeedback do
         |> Enum.uniq()
 
       socket
-      |> flash(client_id, name, places, kind in [:agent, "agent", :own_assistant], keys)
-      |> maybe_toast(client_id, name, kind, toast_places, doc)
+      |> flash(participant_id, name, places, kind in [:agent, "agent", :own_assistant], keys)
+      |> maybe_toast(participant_id, name, kind, toast_places, doc)
     end)
   end
 
@@ -129,22 +129,22 @@ defmodule AlterneraWeb.EditingFeedback do
   """
   @spec after_presence(Phoenix.LiveView.Socket.t(), [map()], map()) ::
           Phoenix.LiveView.Socket.t()
-  def after_presence(socket, clients, doc) do
+  def after_presence(socket, participants, doc) do
     feedback = feedback(socket)
     shown = feedback.notes
 
     now =
-      for %{client_kind: kind, note: note} = client <- clients,
+      for %{participant_kind: kind, note: note} = participant <- participants,
           to_string(kind) == "agent" and is_binary(note) and note != "",
-          not own_assistant?(socket, Map.get(client, :assistant_of)),
+          not own_assistant?(socket, Map.get(participant, :assistant_of)),
           into: %{},
-          do: {client.id, client}
+          do: {participant.id, participant}
 
     socket =
-      Enum.reduce(now, socket, fn {id, client}, socket ->
-        if Map.get(shown, id) == {client.note, client.focus, client.field},
+      Enum.reduce(now, socket, fn {id, participant}, socket ->
+        if Map.get(shown, id) == {participant.note, participant.focus, participant.field},
           do: socket,
-          else: note_toast(socket, client, doc)
+          else: note_toast(socket, participant, doc)
       end)
 
     socket =
@@ -155,7 +155,11 @@ defmodule AlterneraWeb.EditingFeedback do
         push_event(socket, "notification-dismiss", %{id: note_id(id)})
       end)
 
-    notes = Map.new(now, fn {id, client} -> {id, {client.note, client.focus, client.field}} end)
+    notes =
+      Map.new(now, fn {id, participant} ->
+        {id, {participant.note, participant.focus, participant.field}}
+      end)
+
     assign(socket, :editing_feedback, %{feedback | notes: notes})
   end
 
@@ -165,7 +169,7 @@ defmodule AlterneraWeb.EditingFeedback do
 
   @doc """
   What the editor's chips read (`EditingPresence`): who is here (`me`,
-  `clients`), what an agent changed and this page's user has not seen
+  `participants`), what an agent changed and this page's user has not seen
   (`marks`), the component the marks' events go to (`target`) and the
   mark whose before and after is open (`open`).
 
@@ -186,8 +190,8 @@ defmodule AlterneraWeb.EditingFeedback do
           String.t() | nil,
           String.t()
         ) :: map()
-  def collab(editing, clients, changes, feedback, target, open, id_prefix \\ "editing") do
-    clients = clients || []
+  def collab(editing, participants, changes, feedback, target, open, id_prefix \\ "editing") do
+    participants = participants || []
     seen = Map.get(feedback || %{}, :seen, MapSet.new())
     now = DateTime.utc_now()
 
@@ -207,7 +211,7 @@ defmodule AlterneraWeb.EditingFeedback do
           node: node,
           field: field,
           agent: agent,
-          color: EditingPresence.name_solid_color(agent, clients),
+          color: EditingPresence.name_solid_color(agent, participants),
           recent: recent?(at, now),
           keys: keys,
           changes:
@@ -218,8 +222,8 @@ defmodule AlterneraWeb.EditingFeedback do
       end)
 
     %{
-      me: editing && editing.client_id,
-      clients: clients,
+      me: editing && editing.participant_id,
+      participants: participants,
       marks: marks,
       target: target,
       open: open,
@@ -294,21 +298,21 @@ defmodule AlterneraWeb.EditingFeedback do
 
   # ── the flash ───────────────────────────────────────────────────────────
 
-  defp flash(socket, _client_id, _name, [], _agent?, _keys), do: socket
+  defp flash(socket, _participant_id, _name, [], _agent?, _keys), do: socket
 
   # An agent's change is labelled by its pill (`collab/6`): the flash only
   # rings it. A step's settings carry the keys that changed, for the hook
   # to find their controls.
-  defp flash(socket, client_id, name, places, agent?, keys) do
+  defp flash(socket, participant_id, name, places, agent?, keys) do
     push(socket, "editing:flash", %{
       targets:
         Enum.map(places, fn
           {node, "settings"} -> %{node: node, field: "settings", keys: Map.get(keys, node, [])}
           {node, field} -> %{node: node, field: field}
         end),
-      client_id: client_id,
+      participant_id: participant_id,
       name: name,
-      color: EditingPresence.solid_color(client_id),
+      color: EditingPresence.solid_color(participant_id),
       label: not agent?
     })
   end
@@ -332,13 +336,13 @@ defmodule AlterneraWeb.EditingFeedback do
 
   defp own_assistant?(_socket, _assistant_of), do: false
 
-  defp maybe_toast(socket, client_id, name, kind, places, doc)
+  defp maybe_toast(socket, participant_id, name, kind, places, doc)
        when kind in [:agent, "agent"] and places != [] do
     feedback = feedback(socket)
     now = System.monotonic_time(:millisecond)
 
     places =
-      case Map.get(feedback.changed, client_id) do
+      case Map.get(feedback.changed, participant_id) do
         {earlier, at} when now - at < @merge_ms -> Enum.uniq(earlier ++ places)
         _ -> places
       end
@@ -355,48 +359,48 @@ defmodule AlterneraWeb.EditingFeedback do
     socket
     |> push_event("notification", %{
       type: "info",
-      id: "editing-changed-#{client_id}",
+      id: "editing-changed-#{participant_id}",
       message: "#{name} #{what}",
       duration: @toast_ms,
       action: %{label: "Show", selector: selector(socket, unwrap(List.last(places)))}
     })
     |> assign(:editing_feedback, %{
       feedback
-      | changed: Map.put(feedback.changed, client_id, {places, now})
+      | changed: Map.put(feedback.changed, participant_id, {places, now})
     })
   end
 
-  defp maybe_toast(socket, _client_id, _name, _kind, _places, _doc), do: socket
+  defp maybe_toast(socket, _participant_id, _name, _kind, _places, _doc), do: socket
 
   # ── an agent's note ─────────────────────────────────────────────────────
 
-  defp note_toast(socket, client, doc) do
+  defp note_toast(socket, participant, doc) do
     where =
-      case client.focus do
+      case participant.focus do
         nil -> ""
-        node -> " on " <> label({node, client.field}, doc)
+        node -> " on " <> label({node, participant.field}, doc)
       end
 
     payload = %{
       type: "info",
-      id: note_id(client.id),
+      id: note_id(participant.id),
       persist: true,
-      message: "#{client.name} is working#{where}: #{client.note}"
+      message: "#{participant.name} is working#{where}: #{participant.note}"
     }
 
     payload =
-      if client.focus,
+      if participant.focus,
         do:
           Map.put(payload, :action, %{
             label: "Show",
-            selector: selector(socket, {client.focus, client.field})
+            selector: selector(socket, {participant.focus, participant.field})
           }),
         else: payload
 
     push_event(socket, "notification", payload)
   end
 
-  defp note_id(client_id), do: "editing-note-#{client_id}"
+  defp note_id(participant_id), do: "editing-note-#{participant_id}"
 
   # ── naming a place ──────────────────────────────────────────────────────
 
@@ -408,7 +412,7 @@ defmodule AlterneraWeb.EditingFeedback do
   }
 
   @doc """
-  What a client did at a place, for a toast: "added a step to Before" for
+  What a participant did at a place, for a toast: "added a step to Before" for
   an inserted node, else "changed" and the place (`label/2`).
   """
   @spec phrase({:added, {String.t(), nil}} | {String.t() | nil, String.t() | nil}, map()) ::

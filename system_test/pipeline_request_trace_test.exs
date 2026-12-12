@@ -27,7 +27,7 @@ defmodule Alternera.SystemTest.PipelineRequestTraceTest do
     async: false,
     parameterize: PipelineMatrix.rows(protocols: [:http1, :http2])
 
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
   alias Alternera.SystemTest.PipelineScenarioHelper, as: H
   alias Alternera.SystemTest.SystemTestHelper
 
@@ -39,7 +39,7 @@ defmodule Alternera.SystemTest.PipelineRequestTraceTest do
     ctx = PipelineMatrix.setup!(ctx, "ST054 Trace")
 
     {:ok, user} =
-      ProxyUser.create(
+      Client.create(
         %{
           tenant_id: ctx.tenant.id,
           display_name: "ST054 trace caller #{Base.encode16(:crypto.strong_rand_bytes(4), case: :lower)}",
@@ -52,7 +52,7 @@ defmodule Alternera.SystemTest.PipelineRequestTraceTest do
         tenant: ctx.tenant.id
       )
 
-    SystemTestHelper.ResourceTracker.track_proxy_user(user.id)
+    SystemTestHelper.ResourceTracker.track_client(user.id)
     {:ok, Map.put(ctx, :caller, user)}
   end
 
@@ -76,7 +76,7 @@ defmodule Alternera.SystemTest.PipelineRequestTraceTest do
         %{
           "plugin" => "request",
           "settings" => %{
-            "proxy_user_id" => ctx.caller.id,
+            "as_client_id" => ctx.caller.id,
             "method" => "GET",
             "url" => TestServer.url("/trace-echo"),
             "target" => %{"in" => "vars", "name" => "seen"},

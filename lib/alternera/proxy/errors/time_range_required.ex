@@ -10,8 +10,8 @@ defmodule Alternera.Proxy.Errors.TimeRangeRequired do
   gigabytes per table, and the symptom is never a wrong answer — it is a
   request that holds a database connection until something times out.
 
-  The same defect has now been found and hand-fixed three times (the proxy-user
-  usage stats, the IP-address usage stats, and `ProxyUser.destroy`'s
+  The same defect has now been found and hand-fixed three times (the client
+  usage stats, the IP-address usage stats, and `Client.destroy`'s
   "has this user been used?" guard, which 500ed identity rotation and failed
   every mtls load run). This error exists so the fourth one is impossible:
   the bound is a precondition of reading these resources, enforced by

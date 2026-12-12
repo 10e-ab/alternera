@@ -2562,7 +2562,7 @@ defmodule AlterneraWeb.TestsLive do
 
   # The tenant's shared review session (`Review.Session`) — who is in it,
   # on which item, and the agents' proposals — for the list tab whose review
-  # joined it. The LiveView pid is the session's client, so it lands here.
+  # joined it. The LiveView pid is the session's participant, so it lands here.
   def handle_info({:review, tenant_id, message}, socket) when is_binary(tenant_id) do
     forward_to_list_tab(socket, review_message: message)
     {:noreply, socket}
@@ -2586,13 +2586,13 @@ defmodule AlterneraWeb.TestsLive do
 
   # The editing session the shown editor joined, left when the page moves
   # on to another editor or to the list (`ModalEditorNav`).
-  defp editor_effect(socket, {:session, editor_id, pid, client_id}),
+  defp editor_effect(socket, {:session, editor_id, pid, participant_id}),
     do:
       ModalEditorNav.track_session(
         socket,
         editor_id,
         pid,
-        client_id,
+        participant_id,
         shown_editor_id(socket.assigns)
       )
 

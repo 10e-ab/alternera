@@ -143,52 +143,52 @@ defmodule AlterneraWeb.TestsEditorConditionsTest do
              nil
   end
 
-  describe "a Proxy User condition" do
+  describe "a Client condition" do
     setup %{tenant: tenant} do
-      alice = create_proxy_user(tenant, %{display_name: "Alice client"})
-      bob = create_proxy_user(tenant, %{display_name: "Bob client"})
-      exchange = create_exchange(tenant, %{proxy_user_id: alice.id})
+      alice = create_client(tenant, %{display_name: "Alice client"})
+      bob = create_client(tenant, %{display_name: "Bob client"})
+      exchange = create_exchange(tenant, %{client_id: alice.id})
       mock = create_test(tenant, %{created_from_request_id: exchange.id})
 
       {:ok, alice: alice, bob: bob, mock: mock}
     end
 
-    defp proxy_user_select_key(html) do
+    defp client_select_key(html) do
       [key] =
-        Regex.run(~r/name="proxy_user_condition\[([^\]]+)\]"/, html, capture: :all_but_first)
+        Regex.run(~r/name="client_condition\[([^\]]+)\]"/, html, capture: :all_but_first)
 
       key
     end
 
-    test "is prefilled with the linked exchange's proxy user and previews as a match", ctx do
+    test "is prefilled with the linked exchange's client and previews as a match", ctx do
       {:ok, view, _html} = live(ctx.conn, "/tests/#{ctx.mock.id}/edit")
 
       html =
         view
         |> element("#add-condition-picker")
-        |> render_change(%{"condition_type" => "proxy_user"})
+        |> render_change(%{"condition_type" => "client"})
 
-      key = proxy_user_select_key(html)
-      select = "#condition-#{key}-proxy-user"
+      key = client_select_key(html)
+      select = "#condition-#{key}-client"
 
       assert has_element?(view, "#{select} option[selected][value='#{ctx.alice.id}']")
       assert has_element?(view, "#{select} option[value='#{ctx.bob.id}']", "Bob client")
       refute render(view) =~ "Mismatch"
     end
 
-    test "saves the picked proxy user's id and previews another user as a mismatch", ctx do
+    test "saves the picked client's id and previews another user as a mismatch", ctx do
       {:ok, view, _html} = live(ctx.conn, "/tests/#{ctx.mock.id}/edit")
 
       key =
         view
         |> element("#add-condition-picker")
-        |> render_change(%{"condition_type" => "proxy_user"})
-        |> proxy_user_select_key()
+        |> render_change(%{"condition_type" => "client"})
+        |> client_select_key()
 
       html =
         view
-        |> element("#condition-#{key}-proxy-user")
-        |> render_change(%{"proxy_user_condition" => %{key => ctx.bob.id}})
+        |> element("#condition-#{key}-client")
+        |> render_change(%{"client_condition" => %{key => ctx.bob.id}})
 
       assert html =~ "Mismatch"
 
@@ -198,7 +198,7 @@ defmodule AlterneraWeb.TestsEditorConditionsTest do
 
       assert Enum.any?(
                Map.values(stored.conditions),
-               &(&1["type"] == "proxy_user" and &1["value"] == ctx.bob.id)
+               &(&1["type"] == "client" and &1["value"] == ctx.bob.id)
              )
     end
   end

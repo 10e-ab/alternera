@@ -689,7 +689,7 @@ another of the tenant's environments that runs on this installation. It
 starts on the first environment that follows saves, which is Saved, the
 first in every tenant's order, so under
 [release control](pipelines.md#releases) a Try runs the saved pipelines
-rather than what is live; pick **Live** to try what callers get. The line above the docs says what runs. It goes only to the
+rather than what is live; pick **Live** to try what clients get. The line above the docs says what runs. It goes only to the
 definition's hosts, takes a text body (no file uploads), and is there for
 the roles that may replay requests. The docs follow
 the app's light or dark theme. To publish the

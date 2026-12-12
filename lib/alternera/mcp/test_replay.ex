@@ -15,8 +15,8 @@ defmodule Alternera.Mcp.TestReplay do
   pattern, then every enabled condition row, variables substituted): the
   first enabled mock in priority order, else the first enabled spy. A
   request's test-id header is not followed, and neither a body nor the
-  signed-in proxy user's groups and scopes are read: a change whose rows
-  compare a request body, a proxy user, a caller group or a caller scope
+  signed-in client's groups and scopes are read: a change whose rows
+  compare a request body, a client, a client group or a client scope
   is refused.
 
   Only what differs is reported, and by name: the exchange's id, the test
@@ -146,7 +146,7 @@ defmodule Alternera.Mcp.TestReplay do
   # ── what may be replayed ──────────────────────────────────────────────
 
   # The enabled tests the change leaves alone but replay cannot evaluate
-  # faithfully (a body, a signed-in caller, or for a masked reader a masked
+  # faithfully (a body, a signed-in client, or for a masked reader a masked
   # key or a query string) are left out of both sides, so they neither win
   # in the wrong place nor tell a masked reader whether their row matched,
   # and named under `left_out_tests`. The changed tests were checked by
@@ -206,7 +206,7 @@ defmodule Alternera.Mcp.TestReplay do
     do: "a #{type} row compares the request body, which replay does not read"
 
   defp unreadable(%{"type" => type}, _scope)
-       when type in ["proxy_user", "caller_group", "caller_scope"],
+       when type in ["client", "client_group", "client_scope"],
        do: "a #{type} row compares who signed in, which a recorded exchange does not keep"
 
   defp unreadable(_row, :unmasked), do: nil

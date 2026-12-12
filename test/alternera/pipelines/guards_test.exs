@@ -253,7 +253,7 @@ defmodule Alternera.Pipelines.GuardsTest do
         "method" => "POST",
         "url" => "https://partner.example.com/invoices",
         "target" => %{"in" => "vars", "name" => "result"},
-        "proxy_user_id" => @user
+        "as_client_id" => @user
       },
       overrides
     )

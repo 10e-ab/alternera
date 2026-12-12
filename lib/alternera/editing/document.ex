@@ -9,7 +9,7 @@ defmodule Alternera.Editing.Document do
   `"host_pattern"`, `"priority"`, `"enabled"`, `"private"`, `"deadline_ms"`,
   `"body_max_bytes"`, `"over_limit"`, `"failure_log_level"`,
   `"request_body_index"`, `"response_body_index"`, `"access_groups"`,
-  `"access_proxy_users"`, `"access_scopes"` (the access block, `Pipelines.Access`), `"conditions"`, `"labels"`,
+  `"access_clients"`, `"access_scopes"` (the access block, `Pipelines.Access`), `"conditions"`, `"labels"`,
   `"parameters"` (the declared parameters, call and wrapper ones,
   `Pipelines.Declarations`, set as a whole with `set_parameters`),
   `"context"` (the context it owns, `Pipelines.ContextDeclarations`, set
@@ -21,14 +21,14 @@ defmodule Alternera.Editing.Document do
     * every branch, catch and condition carries an editing id under
       `"_eid"` (`b-<n>`, `c-<n>`, `cond-<n>`). Steps and containers are
       addressed by their stored `"id"`; branches, catches and conditions
-      have no id of their own a client could address (a branch's optional
+      have no id of their own a participant could address (a branch's optional
       `"id"` is not required), so the session gives them one for the life
       of the draft;
     * `"_seq"`, the counter those ids are minted from.
 
   Every node has its stored id from the moment the document is built
   (`Pipelines.Step.assign_flow_ids/2`, the rule a save applies), so two
-  clients always name a node the same way.
+  participants always name a node the same way.
 
   ## Operations
 
@@ -36,7 +36,7 @@ defmodule Alternera.Editing.Document do
   `specs/055-live-shared-editing/contracts/session-protocol.md`.
   `apply/2` returns the operation as applied: an id the reducer minted (a
   new node's id, a branch's, a catch's or a condition's `"_eid"`) is
-  filled in, so a client that applies the returned operation to the same
+  filled in, so a participant that applies the returned operation to the same
   document gets the same document. `move_branch` (`id`, `branch`, `index`)
   came after that vocabulary, with the flow view: it moves a branch among
   its choice's branches, whose order decides which one runs.
@@ -81,7 +81,7 @@ defmodule Alternera.Editing.Document do
   @meta_fields ~w(name description host_pattern priority enabled private deadline_ms body_max_bytes over_limit failure_log_level request_body_index response_body_index)
   # Set with `set_meta` too; stored only when the document has them, so a
   # draft written before the access block leaves the stored one as it is.
-  @access_fields ~w(access_groups access_proxy_users access_scopes)
+  @access_fields ~w(access_groups access_clients access_scopes)
   @node_fields ~w(step_id description enabled on_error timeout_ms)
   @branch_fields ~w(step_id description)
   @catch_fields ~w(errors then)
@@ -147,7 +147,7 @@ defmodule Alternera.Editing.Document do
       |> Map.update!("conditions", &condition_list/1)
       |> Map.update!("labels", &(&1 || %{}))
       |> Map.update!("access_groups", &(&1 || []))
-      |> Map.update!("access_proxy_users", &(&1 || []))
+      |> Map.update!("access_clients", &(&1 || []))
       |> Map.update!("access_scopes", &(&1 || []))
       |> Map.update!("parameters", &parameter_list/1)
       |> Map.update!("context", &parameter_list/1)
@@ -177,7 +177,7 @@ defmodule Alternera.Editing.Document do
           "request_body_index" => "auto",
           "response_body_index" => "auto",
           "access_groups" => [],
-          "access_proxy_users" => [],
+          "access_clients" => [],
           "access_scopes" => [],
           "conditions" => [],
           "labels" => %{},
@@ -261,7 +261,7 @@ defmodule Alternera.Editing.Document do
   def ids(doc), do: Enum.flat_map(Flow.names(), &Node.ids(doc[&1] || []))
 
   @doc """
-  Everything a client can address in the document: every node id and
+  Everything a participant can address in the document: every node id and
   every branch's, catch's and condition's editing id.
   """
   @spec addresses(t()) :: MapSet.t()
@@ -635,7 +635,7 @@ defmodule Alternera.Editing.Document do
     |> Enum.any?(fn loop -> loop["steps"] |> Node.steps_in() |> Enum.any?(&Flow.pivot?/1) end)
   end
 
-  # A node inserted by a client: string keys, an id when it has none (a
+  # A node inserted by a participant: string keys, an id when it has none (a
   # step's `default_id/2`, a container's `choice-<n>`/`try-<n>`), every
   # branch, catch and condition in it given an editing id, its plugins
   # checked against the section it goes to. Its steps take the pipeline's
@@ -900,7 +900,7 @@ defmodule Alternera.Editing.Document do
     end
   end
 
-  # A node a client inserts: a For each or an Async with the editor's mark
+  # A node a participant inserts: a For each or an Async with the editor's mark
   # in its settings takes its list as `set_settings` gives it one.
   defp hold_steps(node) do
     if Node.inline_scope_kind?(node["type"]),
@@ -1220,7 +1220,7 @@ defmodule Alternera.Editing.Document do
   end
 
   # A given id from the counter's series moves the counter past it, so a
-  # client replaying an applied operation leaves the same counter.
+  # participant replaying an applied operation leaves the same counter.
   defp bump_past(doc, given) do
     case Regex.run(~r/-(\d+)\z/, given) do
       [_, digits] ->

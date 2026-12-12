@@ -1,6 +1,6 @@
 defmodule Alternera.Proxy.ForwardCall do
   @moduledoc """
-  A pipeline's Request step calls the forward side as a proxy user,
+  A pipeline's Request step calls the forward side as a client,
   in process (FR-045, FR-045a).
 
   The call is served by the forward door's own handler,
@@ -12,7 +12,7 @@ defmodule Alternera.Proxy.ForwardCall do
   leaves no TIME_WAIT behind to use up the ephemeral ports (`connect/2`).
   Everything the forward side does to a
   client's request therefore happens to the call too, in the same code:
-  forward-side pipelines matched on the host and the proxy user (they add
+  forward-side pipelines matched on the host and the client (they add
   the called service's credentials, FR-047), mocks and spies, request and
   response body steps, the tenant's outbound protocols and the SSRF guard
   at the dial (FR-043), the H1 pool, and the recording.
@@ -20,18 +20,18 @@ defmodule Alternera.Proxy.ForwardCall do
   The forward port is not involved: no listener, no Authenticator, no
   tenant connection slot, no `SelfLoopGuard` exemption. The handler is
   started pre-authenticated, as the CONNECT tunnel starts it, with an
-  `auth_info` built from the granted proxy user (`method: "pipeline"`).
+  `auth_info` built from the granted client (`method: "pipeline"`).
   The caller of the exchange that made the call, when one signed in, rides
-  along as its `on_behalf_of` (`Proxy.CallerAssertion.on_behalf_of/1`):
-  the forward side's pipelines, conditions and templates see the proxy
-  user the call is made as, and an Assert caller step names the original
-  caller with that user in `act`.
+  along as its `on_behalf_of` (`Proxy.ClientIdentityToken.on_behalf_of/1`):
+  the forward side's pipelines, conditions and templates see the
+  client the call is made as, and a Pass client identity step names the original
+  client with that user in `act`.
 
   A plugin's call to a name it claims (`Alternera.ReservedUpstreams`)
-  comes this way with `upstream:` in place of `proxy_user_id`: the plugin's
+  comes this way with `upstream:` in place of `as_client_id`: the plugin's
   id, the `protocol` its processes speak (`:http1` or `:http2`) and
   `headers` written into the head as it leaves (a token, say). It acts as no
-  proxy user, so no proxy user's mock or spy pins apply, and it is recorded
+  client, so no client's mock or spy pins apply, and it is recorded
   under the plugin's name. While its target is still that name, the
   handler dials it where the plugin says (`SsrfProtection.resolve_upstream/4`
   with `:reserved`), speaks that protocol whatever the tenant's outbound
@@ -82,11 +82,11 @@ defmodule Alternera.Proxy.ForwardCall do
 
   require Logger
 
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
   alias Alternera.HeaderUtils
   alias Alternera.Plugin.Body
   alias Alternera.Proxy.BodySpool
-  alias Alternera.Proxy.GrantedProxyUsers
+  alias Alternera.Proxy.GrantedClients
   alias Alternera.Proxy.Interceptors.PipelineHook
   alias Alternera.Proxy.Streaming.{H1ChunkedDecoder, H1Grammar, H1PoolForwarder}
   alias Alternera.Proxy.TraceContext
@@ -102,12 +102,12 @@ defmodule Alternera.Proxy.ForwardCall do
           optional(:headers) => [{String.t(), String.t()}]
         }
 
-  @typedoc "One call, as the Request step builds it. One of `proxy_user_id` and `upstream`."
+  @typedoc "One call, as the Request step builds it. One of `as_client_id` and `upstream`."
   @type call :: %{
           required(:method) => String.t(),
           required(:url) => String.t(),
           required(:tenant_id) => String.t(),
-          optional(:proxy_user_id) => String.t(),
+          optional(:as_client_id) => String.t(),
           optional(:upstream) => upstream(),
           required(:timeout_ms) => pos_integer(),
           optional(:headers) => [{String.t(), String.t()}],
@@ -391,7 +391,7 @@ defmodule Alternera.Proxy.ForwardCall do
     end
   end
 
-  # A plugin's call acts as no proxy user.
+  # A plugin's call acts as no client.
   defp granted_user(%{upstream: %{plugin: plugin}}), do: {:ok, {:plugin, plugin}}
 
   # A run of an Async step made as the user its exchange signed in as
@@ -400,45 +400,45 @@ defmodule Alternera.Proxy.ForwardCall do
   # read from the exchange; a plugin's call never carries it
   # (`Pipelines.OutboundCall.request/3` builds its own).
   defp granted_user(%{as_own_user: true} = call) do
-    case ProxyUser.fetch_active_proxy_user(call.tenant_id, call.proxy_user_id) do
+    case Client.fetch_active_client(call.tenant_id, call.as_client_id) do
       {:ok, user} ->
         {:ok, user}
 
       {:error, :not_found} ->
         Logger.warning(
-          "[ForwardCall] proxy user #{inspect(call.proxy_user_id)} of tenant " <>
+          "[ForwardCall] client #{inspect(call.as_client_id)} of tenant " <>
             "#{call.tenant_id} is not an active user of the tenant"
         )
 
-        {:error, "not_found", "the proxy user is not an active user of the tenant"}
+        {:error, "not_found", "the client is not an active user of the tenant"}
     end
   end
 
   # A grant removed after the step was saved fails the call (FR-045a). The
   # grant is checked on every call against a per-node cache
-  # (`GrantedProxyUsers`): a revocation drops this node's entry at once;
+  # (`GrantedClients`): a revocation drops this node's entry at once;
   # another node's entry stands until its `auth_cache_ttl_ms` runs out.
   defp granted_user(call) do
-    case GrantedProxyUsers.fetch(call.tenant_id, call.proxy_user_id) do
+    case GrantedClients.fetch(call.tenant_id, call.as_client_id) do
       {:ok, user} ->
         {:ok, user}
 
       {:error, :not_found} ->
         Logger.warning(
-          "[ForwardCall] proxy user #{inspect(call.proxy_user_id)} of tenant " <>
+          "[ForwardCall] client #{inspect(call.as_client_id)} of tenant " <>
             "#{call.tenant_id} is not granted to pipelines"
         )
 
-        {:error, "not_found", "the proxy user is not granted to pipelines"}
+        {:error, "not_found", "the client is not granted to pipelines"}
     end
   end
 
-  # The forward door's auth_info for a proxy user (`Authenticator`), with the
+  # The forward door's auth_info for a client (`Authenticator`), with the
   # method the call is recorded under and the environment of the exchange
   # that made it. A call that carries an auth profile's
   # token (`redact_credentials`, a Request step with `authorize`) is recorded
   # with its credentials redacted, as the token fetch itself is
-  # (`Proxy.CredentialRedaction`). The caller the call is made for, when
+  # (`Proxy.CredentialRedaction`). The client the call is made for, when
   # one signed in, is `on_behalf_of`.
   defp auth_info({:plugin, plugin}, call) do
     %{
@@ -447,7 +447,7 @@ defmodule Alternera.Proxy.ForwardCall do
       ip: @client_ip,
       tenant_id: call.tenant_id,
       display_name: "Plugin " <> plugin,
-      proxy_user_id: nil
+      client_id: nil
     }
     |> with_environment(call)
     |> with_on_behalf_of(Map.get(call, :on_behalf_of))
@@ -461,7 +461,7 @@ defmodule Alternera.Proxy.ForwardCall do
       ip: @client_ip,
       tenant_id: call.tenant_id,
       display_name: user.display_name,
-      proxy_user_id: user.id,
+      client_id: user.id,
       mock_version: user.mock_version,
       spy_version: user.spy_version
     }
@@ -471,7 +471,7 @@ defmodule Alternera.Proxy.ForwardCall do
   end
 
   # The call runs in the environment of the exchange that made it, not the
-  # proxy user's own (`Proxy.RequestEnvironment.put/2` keeps it).
+  # client's own (`Proxy.RequestEnvironment.put/2` keeps it).
   defp with_environment(auth_info, call) do
     Map.merge(auth_info, %{
       environment_id: Map.get(call, :environment_id),

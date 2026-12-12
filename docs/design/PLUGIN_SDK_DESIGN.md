@@ -203,7 +203,7 @@ Landed 2026-11-07, for what the External plugin prototype found missing:
   `.internal`; the SSRF guard refuses the names to everyone, and only the
   plugin's own call dials one, where the plugin says (`ReservedUpstreams`).
 - `Plugin.Provisional.Outbound`: a plugin's call out through the forward side,
-  as a proxy user or to its own names (`Pipelines.OutboundCall`, shared with
+  as a client or to its own names (`Pipelines.OutboundCall`, shared with
   the Request step), and `Plugin.Test.stub_outbound/1`.
 - `Plugin.Provisional.Inputs` and `SavedOutput`: the Call step's inputs and
   the Request step's fingerprint and body copy, moved into the SDK.

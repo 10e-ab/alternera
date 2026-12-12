@@ -172,7 +172,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.TextMode do
   def dom_id(assigns), do: assigns.dom_prefix <> "pipeline-text"
 
   @doc """
-  The editor's draft as text. The proxy users' names are the ones kept in
+  The editor's draft as text. The clients' names are the ones kept in
   `:text_user_names` (`with_user_names/3`), never read here: the editor's
   template calls this on every render.
   """
@@ -194,17 +194,17 @@ defmodule AlterneraWeb.PipelinesLive.Editor.TextMode do
   defp stored(doc, assigns),
     do: doc |> Document.to_stored() |> Map.put(:tenant_id, Map.get(assigns, :tenant_id))
 
-  # The names of the proxy users `docs` name, kept in `:text_user_names`:
+  # The names of the clients `docs` name, kept in `:text_user_names`:
   # read again when one names an id not seen yet, or always with `force?`
   # (the text opened: a user renamed since shows by its new name).
   defp with_user_names(socket, docs, force?) do
     %{assigns: assigns} = socket
     kept = Map.get(assigns, :text_user_names, %{seen: MapSet.new(), names: %{}})
     pipelines = docs |> Enum.reject(&is_nil/1) |> Enum.map(&stored(&1, assigns))
-    ids = MapSet.new(Exporter.proxy_user_ids_of(pipelines))
+    ids = MapSet.new(Exporter.client_ids_of(pipelines))
 
     if force? or not MapSet.subset?(ids, kept.seen) do
-      names = Exporter.proxy_user_names_of(pipelines)
+      names = Exporter.client_names_of(pipelines)
       seen = if force?, do: ids, else: MapSet.union(kept.seen, ids)
       kept_names = if force?, do: %{}, else: kept.names
       assign(socket, :text_user_names, %{seen: seen, names: Map.merge(kept_names, names)})
@@ -338,7 +338,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.TextMode do
   # The pipeline's fields its attributes describe, and the lists.
   defp attribute_fields do
     ~w(private host_pattern deadline_ms body_max_bytes over_limit failure_log_level
-       request_body_index response_body_index access_groups access_proxy_users access_scopes
+       request_body_index response_body_index access_groups access_clients access_scopes
        labels parameters
        context before implementation after on_error)
     |> Enum.map(fn key ->

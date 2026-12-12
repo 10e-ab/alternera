@@ -7,7 +7,7 @@ defmodule Alternera.ExportImport.FormatTest do
     # Version 10 carries the tenant's assistant context switches, version 11
     # its own guide topics, version 12 its notes per plugin, version 13 its
     # registry schemas, version 14 its API definitions, version 17 its
-    # environments, variables, reverse sites and proxy users, version 18
+    # environments, variables, reverse sites and clients, version 18
     # the records of the resource packages, version 19 the systems and
     # dismissed hosts.
     test "returns 19" do

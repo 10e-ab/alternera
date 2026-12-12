@@ -2,8 +2,8 @@ defmodule AlterneraWeb.Live.Shared.ExchangeDetail do
   @moduledoc """
   An HTTP exchange as its details show it (`HttpExchangeComponents.http_exchange_details/1`):
   bodies, headers and the calculations the details read, under the viewer
-  (`actor`) and the tenant, with the proxy user's name, the usage plan's
-  (`RecordedCaller.put_plan_name/2`) and what the pipelines changed (`ExchangePipelineChanges.put/3`). Masking is the
+  (`actor`) and the tenant, with the client's name, the usage plan's
+  (`RecordedClient.put_plan_name/2`) and what the pipelines changed (`ExchangePipelineChanges.put/3`). Masking is the
   components' at render.
 
   Read by the monitor's HTTP tab for an expanded row (which adds the call
@@ -13,13 +13,13 @@ defmodule AlterneraWeb.Live.Shared.ExchangeDetail do
   """
 
   alias Alternera.Proxy.HttpExchange
-  alias Alternera.Proxy.RecordedCaller
+  alias Alternera.Proxy.RecordedClient
   alias AlterneraWeb.Components.BlockedAddressNote
   alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.Live.Shared.ExchangePipelineChanges
 
   @loads [
-    :proxy_user,
+    :client,
     :request_text_body,
     :request_binary_body,
     :response_text_body,
@@ -45,16 +45,16 @@ defmodule AlterneraWeb.Live.Shared.ExchangeDetail do
            Ash.load(db_exchange, @loads, actor: current_user, tenant: tenant_id) do
       {:ok,
        loaded_exchange
-       |> Map.put(:proxy_user_name, proxy_user_name(loaded_exchange))
-       |> RecordedCaller.put_plan_name(tenant_id)
+       |> Map.put(:client_name, client_name(loaded_exchange))
+       |> RecordedClient.put_plan_name(tenant_id)
        |> EnvironmentTag.put_environment(tenant_id)
        |> ExchangePipelineChanges.put(current_user, tenant_id)
        |> BlockedAddressNote.put_reverse_site_upstream(current_user, tenant_id)}
     end
   end
 
-  @doc "The name of the exchange's proxy user, when one is loaded and named."
-  @spec proxy_user_name(map()) :: String.t() | nil
-  def proxy_user_name(%{proxy_user: %{name: name}}) when not is_nil(name), do: name
-  def proxy_user_name(_exchange), do: nil
+  @doc "The name of the exchange's client, when one is loaded and named."
+  @spec client_name(map()) :: String.t() | nil
+  def client_name(%{client: %{name: name}}) when not is_nil(name), do: name
+  def client_name(_exchange), do: nil
 end

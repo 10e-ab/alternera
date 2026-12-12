@@ -32,8 +32,8 @@ defmodule AlterneraWeb.FlowTestEditHelpers do
     tenant = create_tenant(%{name: "T#{System.unique_integer([:positive])}"})
     admin = MaskingFixtures.member(tenant, "tenant_admin")
 
-    proxy_user =
-      create_proxy_user(tenant, %{
+    client =
+      create_client(tenant, %{
         auth_methods: [:password],
         auth_match: :any,
         pipelines_may_act_as: true
@@ -55,7 +55,7 @@ defmodule AlterneraWeb.FlowTestEditHelpers do
               "settings" => %{
                 "method" => "GET",
                 "url" => "https://stock.example/check",
-                "proxy_user_id" => proxy_user.id,
+                "as_client_id" => client.id,
                 "target" => %{"in" => "vars", "name" => "stock"}
               }
             }

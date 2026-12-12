@@ -55,7 +55,7 @@ defmodule Alternera.Proxy.Streaming.RecorderIntegrationTest do
       auth_method: :none,
       auth_ip: "127.0.0.1",
       tenant_id: tenant_id,
-      proxy_user_id: nil,
+      client_id: nil,
       client_protocol: "HTTP/1.1",
       inbound_connection_id: nil,
       outbound_connection_id: nil,

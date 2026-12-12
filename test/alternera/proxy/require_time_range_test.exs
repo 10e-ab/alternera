@@ -3,7 +3,7 @@ defmodule Alternera.Proxy.RequireTimeRangeTest do
   The traffic tables are partitioned on their UUIDv7 primary key, so a read
   that constrains neither the id nor a timestamp scans every partition the
   tenant owns. That defect has been found and hand-fixed three times (the
-  proxy-user usage stats, the IP-address usage stats, and `ProxyUser.destroy`'s
+  client usage stats, the IP-address usage stats, and `Client.destroy`'s
   usage guard — which 500ed identity rotation and failed every mtls load run).
 
   `Alternera.Proxy.Preparations.RequireTimeRange` makes the fourth one
@@ -47,7 +47,7 @@ defmodule Alternera.Proxy.RequireTimeRangeTest do
     test "an aggregate — the shape that took down identity rotation", %{tenant: tenant} do
       # `Ash.count!` never runs before_action hooks, so this is checked on a
       # separate path from the reads above. It is also the exact query that
-      # scanned ten gigabytes in ProxyUser.destroy.
+      # scanned ten gigabytes in Client.destroy.
       assert_raise Ash.Error.Invalid, ~r/partitioned traffic table/, fn ->
         HttpExchange
         |> Ash.Query.new()
@@ -57,11 +57,11 @@ defmodule Alternera.Proxy.RequireTimeRangeTest do
     end
 
     test "a bound on a RELATED resource's timestamp", %{tenant: tenant} do
-      # `proxy_user.inserted_at` bounds the proxy_users table, not this one —
+      # `client.inserted_at` bounds the clients table, not this one —
       # only the resource's own fields can prune its partitions.
       assert {:error, error} =
                HttpExchange
-               |> Ash.Query.filter(proxy_user.inserted_at > ago(1, :hour))
+               |> Ash.Query.filter(client.inserted_at > ago(1, :hour))
                |> Ash.read(authorize?: false, tenant: tenant.id)
 
       assert Exception.message(error) =~ "partitioned traffic table"

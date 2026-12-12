@@ -15,9 +15,9 @@ admins, the Admin page that holds them, and the installation's email
 and upstream-address settings are gated; [the licence key](#the-licence-key)
 says how an installation comes to have them.
 
-What a tenant admin manages inside one tenant (members, proxy users,
+What a tenant admin manages inside one tenant (members, clients,
 settings) is on [the tenant's own page](app:/tenants/{tenant}); see
-[Members and proxy users](members-and-proxy-users.md#members-and-roles).
+[Members and clients](members-and-clients.md#members-and-roles).
 Without the `super_admin_bypass` feature that page is also where the
 navigation bar's **Admin** link leads.
 
@@ -82,7 +82,7 @@ once. When [email is enabled](#email) it also gets a **Confirm your
 email address** message and shows **Pending** until the link is used.
 The account belongs to no tenant yet: add it on a tenant's
 [**Members**](app:/tenants/{tenant}?tenants_tab=members) page (see
-[Members and proxy users](members-and-proxy-users.md)), or it signs in
+[Members and clients](members-and-clients.md)), or it signs in
 to an empty application.
 
 ### Disabling a user
@@ -217,14 +217,14 @@ tenant is a super-admin action and does not itself need `multi_tenant`;
 the `create_tenant` MCP tool does the same with a super-admin key.
 
 A new tenant gets its own interception CA and the default settings. It
-has no members and no proxy users, so nothing can reach it yet. To put
+has no members and no clients, so nothing can reach it yet. To put
 it to use, open its page and:
 
 1. Add the people who will work in it on its **Members** page
-   ([members and roles](members-and-proxy-users.md#members-and-roles),
+   ([members and roles](members-and-clients.md#members-and-roles),
    gated by `multi_tenant`). The creator is not added automatically and
    reaches the tenant through the super-admin bypass.
-2. Create at least one [proxy user](members-and-proxy-users.md#proxy-users):
+2. Create at least one [client](members-and-clients.md#clients):
    the credentials a client presents are what tell the proxy which
    tenant its traffic belongs to
    ([how the proxy knows the tenant](getting-started.md#how-the-proxy-knows-the-tenant)).
@@ -249,7 +249,7 @@ one that handled the disable closes its connections at once and the
 others within about five minutes.
 
 Nobody can switch into a disabled tenant, and API requests for it are
-refused. Its data, API keys and proxy users are untouched and keep their
+refused. Its data, API keys and clients are untouched and keep their
 own enabled state. Signed-in sessions are not ended, but members' open
 pages reload. A member whose current tenant it was is moved to another
 tenant they hold an enabled membership in, and that move is saved:
@@ -276,7 +276,7 @@ first":
 - reverse-proxy sites
 
 Remove those first. Deleting the
-tenant also removes its proxy users and their IP addresses,
+tenant also removes its clients and their IP addresses,
 memberships, all recorded traffic (its partitions are dropped), version
 history, notifications, rate-limit state, compiled pipeline modules,
 stored body files, leftover SSL files on disk and pending background
@@ -318,12 +318,12 @@ with a membership in a tenant:
   picks the role. The person gets **You've been invited to
   Alternera**, follows **Set Up Your Account** within three days and
   chooses a password
-  ([adding or inviting a member](members-and-proxy-users.md#adding-or-inviting-a-member)).
+  ([adding or inviting a member](members-and-clients.md#adding-or-inviting-a-member)).
   With email off an unknown address is refused instead, and the first
   way is the only one.
 
 Either way the person then needs a way to send traffic — a
-[proxy user](members-and-proxy-users.md#creating-a-proxy-user) of their
+[client](members-and-clients.md#creating-a-client) of their
 own or a shared one — and the tenant CA
 ([connecting clients](connecting-clients.md)).
 
@@ -335,11 +335,11 @@ To take access away, pick the narrowest tool that does it:
 | Out of the installation, history kept | [**Disable User**](#disabling-a-user): every session ends and every API key the user owns stops working at once |
 | Gone for good | [**Delete User**](#deleting-a-user) |
 
-A proxy user is not tied to a person: deactivate or re-key the ones the
+A client is not tied to a person: deactivate or re-key the ones the
 person held credentials for
-([regenerating a lost password](members-and-proxy-users.md#regenerating-a-lost-password)),
+([regenerating a lost password](members-and-clients.md#regenerating-a-lost-password)),
 and revoke keys they created for shared use on the tenant's
-[**API keys**](app:/tenants/{tenant}?tenants_tab=api) page
+[**Member API keys**](app:/tenants/{tenant}?tenants_tab=api) page
 ([managing a tenant's keys](api.md#managing-a-tenants-keys)).
 
 ## A user's page [pro]
@@ -407,9 +407,9 @@ asks for the current one.
 
 Roles are not changed here. A member's role is set on the tenant's
 [**Members**](app:/tenants/{tenant}?tenants_tab=members) page — see
-[Members and roles](members-and-proxy-users.md#members-and-roles). API
+[Members and roles](members-and-clients.md#members-and-roles). API
 keys are likewise per tenant, under the tenant's
-[**API keys**](app:/tenants/{tenant}?tenants_tab=api) page and
+[**Member API keys**](app:/tenants/{tenant}?tenants_tab=api) page and
 [the user's own settings](app:/settings?settings_tab=api); see
 [The API](api.md#api-keys).
 
@@ -842,7 +842,7 @@ in lowercase:
   upstream on any port. It does not allow it as a forward-proxy target.
 - `:port` limits the entry to one port: `mule.local:8081`.
 - `@forward` allows the host as a forward-proxy or `CONNECT` target
-  instead, which every proxy user of every tenant can then reach:
+  instead, which every client of every tenant can then reach:
   `10.0.0.7:5432@forward`. Name the port where one is enough.
 - `@both` allows both: `localhost@both`. `@reverse` is the same as
   naming neither.

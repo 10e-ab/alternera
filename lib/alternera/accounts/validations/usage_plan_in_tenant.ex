@@ -1,7 +1,7 @@
 defmodule Alternera.Accounts.Validations.UsagePlanInTenant do
   @moduledoc """
   Refuses a usage plan of another tenant in the plan fields `attributes:`
-  names (`ProxyUser.usage_plan_id`, `TrustedIssuer.unmapped_usage_plan_id`,
+  names (`Client.usage_plan_id`, `TrustedIssuer.unmapped_usage_plan_id`,
   the site's default and anonymous plans), as `TrustedIssuerInTenant` does:
   the foreign key alone would let an admin who knew the id assign another
   tenant's plan. An unknown plan is refused with the same error.

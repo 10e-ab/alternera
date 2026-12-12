@@ -596,21 +596,21 @@ defmodule Alternera.Pipelines.CompiledPipelinesParityTest do
     end
   end
 
-  describe "caller_group condition parity" do
-    test "matches a caller in the group only" do
+  describe "client_group condition parity" do
+    test "matches a client in the group only" do
       condition_parity(
-        %{"type" => "caller_group", "value" => "partners"},
-        base_request(%{auth_info: %{proxy_user_id: "u", groups: ["partners"]}}),
-        base_request(%{auth_info: %{proxy_user_id: "u", groups: ["ops"]}})
+        %{"type" => "client_group", "value" => "partners"},
+        base_request(%{auth_info: %{client_id: "u", groups: ["partners"]}}),
+        base_request(%{auth_info: %{client_id: "u", groups: ["ops"]}})
       )
     end
 
     test "a request without groups never matches, negated always" do
-      plain = [pipeline(%{"conditions" => [%{"type" => "caller_group", "value" => "partners"}]})]
+      plain = [pipeline(%{"conditions" => [%{"type" => "client_group", "value" => "partners"}]})]
 
       negated = [
         pipeline(%{
-          "conditions" => [%{"type" => "caller_group", "value" => "partners", "negate" => true}]
+          "conditions" => [%{"type" => "client_group", "value" => "partners", "negate" => true}]
         })
       ]
 
@@ -626,27 +626,27 @@ defmodule Alternera.Pipelines.CompiledPipelinesParityTest do
     end
   end
 
-  describe "caller_scope condition parity" do
-    test "matches a caller holding the scope only" do
+  describe "client_scope condition parity" do
+    test "matches a client holding the scope only" do
       condition_parity(
-        %{"type" => "caller_scope", "value" => "orders:write"},
+        %{"type" => "client_scope", "value" => "orders:write"},
         base_request(%{auth_info: %{method: :jwt, scopes: ["orders:read", "orders:write"]}}),
         base_request(%{auth_info: %{method: :jwt, scopes: ["orders:read"]}})
       )
     end
 
     test "a request without scopes never matches, negated always" do
-      plain = [pipeline(%{"conditions" => [%{"type" => "caller_scope", "value" => "a"}]})]
+      plain = [pipeline(%{"conditions" => [%{"type" => "client_scope", "value" => "a"}]})]
 
       negated = [
         pipeline(%{
-          "conditions" => [%{"type" => "caller_scope", "value" => "a", "negate" => true}]
+          "conditions" => [%{"type" => "client_scope", "value" => "a", "negate" => true}]
         })
       ]
 
       assert_parity(plain, [
         {base_request(), :no_match},
-        {base_request(%{auth_info: %{method: :api_key, proxy_user_id: "u"}}), :no_match}
+        {base_request(%{auth_info: %{method: :api_key, client_id: "u"}}), :no_match}
       ])
 
       assert_parity(negated, [
@@ -656,42 +656,42 @@ defmodule Alternera.Pipelines.CompiledPipelinesParityTest do
     end
   end
 
-  describe "proxy_user condition parity" do
+  describe "client condition parity" do
     @user_id "5b0c3a1e-4a3f-4c1d-9d59-2b7f6f0f1a11"
     @other_id "0e1b8f7c-2d3a-4e5f-8a9b-1c2d3e4f5a6b"
 
-    test "matches the authenticated proxy user only" do
+    test "matches the authenticated client only" do
       condition_parity(
-        %{"type" => "proxy_user", "value" => @user_id},
-        base_request(%{auth_info: %{proxy_user_id: @user_id}}),
-        base_request(%{auth_info: %{proxy_user_id: @other_id}})
+        %{"type" => "client", "value" => @user_id},
+        base_request(%{auth_info: %{client_id: @user_id}}),
+        base_request(%{auth_info: %{client_id: @other_id}})
       )
     end
 
-    test "a request with no proxy user never matches" do
-      pipelines = [pipeline(%{"conditions" => [%{"type" => "proxy_user", "value" => @user_id}]})]
+    test "a request with no client never matches" do
+      pipelines = [pipeline(%{"conditions" => [%{"type" => "client", "value" => @user_id}]})]
 
       assert_parity(pipelines, [
         {base_request(), :no_match},
         {base_request(%{auth_info: nil}), :no_match},
         {base_request(%{auth_info: %{method: :reverse_site}}), :no_match},
-        {base_request(%{auth_info: %{proxy_user_id: nil}}), :no_match}
+        {base_request(%{auth_info: %{client_id: nil}}), :no_match}
       ])
     end
 
     test "a blank value matches nothing" do
-      pipelines = [pipeline(%{"conditions" => [%{"type" => "proxy_user", "value" => ""}]})]
+      pipelines = [pipeline(%{"conditions" => [%{"type" => "client", "value" => ""}]})]
 
       assert_parity(pipelines, [
-        {base_request(%{auth_info: %{proxy_user_id: @user_id}}), :no_match}
+        {base_request(%{auth_info: %{client_id: @user_id}}), :no_match}
       ])
     end
 
     test "negated" do
       condition_parity(
-        %{"type" => "proxy_user", "value" => @user_id, "negate" => true},
-        base_request(%{auth_info: %{proxy_user_id: @other_id}}),
-        base_request(%{auth_info: %{proxy_user_id: @user_id}})
+        %{"type" => "client", "value" => @user_id, "negate" => true},
+        base_request(%{auth_info: %{client_id: @other_id}}),
+        base_request(%{auth_info: %{client_id: @user_id}})
       )
     end
   end

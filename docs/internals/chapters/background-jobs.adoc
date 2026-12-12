@@ -440,7 +440,7 @@ of the pipelines the host matches, so the request to
 recorded before the rename are under `http://schedules.alternera/`;
 `Triggers.run_url_prefixes/0` names both, and the Executions tab's
 Triggered sub-tab keeps both out of Traffic. The
-exchange is made as the trigger's proxy user, but in the run's
+exchange is made as the trigger's client, but in the run's
 environment whatever that user's is: the call carries the unit's
 `environment_id` (nil for Live), and `ForwardCall` marks it inherited
 (`Proxy.RequestEnvironment.put/2`), so the run reads that environment's
@@ -537,11 +537,11 @@ give or take a flush. A consumer's entry in the last runs also carries
 
 ==== Export, import and releases
 
-`Triggers.Transfer` writes a pipeline's triggers as documents, the proxy
-user by id and display name, under the pipeline in an export
+`Triggers.Transfer` writes a pipeline's triggers as documents, the
+client by id and display name, under the pipeline in an export
 (`triggers: :read`). An import writes them after the pipelines land,
 matched by name: a new one is created disabled, one that exists takes the
-settings and keeps its `enabled`, and one whose proxy user the tenant does
+settings and keeps its `enabled`, and one whose client the tenant does
 not have (by id, or a single granted user of that name) fails and is
 listed, as does one the tenant holds under the same name as the other
 kind (`Trigger.kind/1`), which is left as it is. A release freezes its pipelines' triggers into
@@ -593,8 +593,8 @@ every `{{NAME}}` in the settings in the scope of the unit's environment
 (`TenantVars.resolve/4` on `WireSecrets.scope/1`, secrets refused; the
 tenant's global scope for Live) except
 in the `reveal: true` fields, checks them (`Source.init/2`), reads the
-capabilities and calls `open/2` with a context of the tenant, the proxy
-user, the unit's `environment_id` (which `OutboundCall.context_fields/1`
+capabilities and calls `open/2` with a context of the tenant, the
+client, the unit's `environment_id` (which `OutboundCall.context_fields/1`
 and `TenantVars` read for the source's own calls), the reveal keys, the plugin, `record_exchange` (`record_exchange/2`,
 below), a
 `time_left_ms` of the source's `max_wait_ms` plus 10 s, the time a call
@@ -933,7 +933,7 @@ for a message run, counting each message retried, or `settle_failed` with
 a consumer error when the source did not take it back (all of them when
 the task crashed), lets its message runs end and
 settle, and closes the source. An update that changes the
-source, its settings or the proxy user, while the source is open or a
+source, its settings or the client, while the source is open or a
 poll in flight may be opening it, closes the source once nothing is in
 flight or queued and opens it anew; any other update takes effect at the next poll.
 A trigger keeps its kind (`Triggers.Validate`), so no update turns a

@@ -17,7 +17,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowParallel do
   it joined (`session`, left when the layout goes back to the canvas or
   the Workbench stops drawing the tab) and the step to bring into view
   (`reveal`). A page closed needs nothing: the session monitors the
-  process that joined and drops its client when it goes.
+  process that joined and drops its participant when it goes.
 
   Parallel is for a pipeline as it is now, not an earlier revision (read
   only, drawn). A new pipeline has it too: the canvas and the editor work on
@@ -52,9 +52,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowParallel do
   @reading_note "Read-only on this tab: change the pipeline on Configuration."
 
   @type t :: %{
-          optional(:presence) => %{clients: [map()], me: String.t() | nil},
+          optional(:presence) => %{participants: [map()], me: String.t() | nil},
           host: PipelineEditorHost.state(),
-          session: %{editor_id: String.t(), pid: pid(), client_id: String.t()} | nil,
+          session: %{editor_id: String.t(), pid: pid(), participant_id: String.t()} | nil,
           reveal: {String.t(), reference()} | nil,
           step: String.t() | nil,
           draft: %{name: String.t() | nil, pipeline: map()} | nil,
@@ -308,7 +308,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowParallel do
   def ended(state, %{outcome: :discarded} = info),
     do: {state, [{:gone, :info, ended_message(state, info)}]}
 
-  @doc "What a client on an ended draft is told: `state` and `info`, or who and the outcome."
+  @doc "What a participant on an ended draft is told: `state` and `info`, or who and the outcome."
   @spec ended_message(map() | String.t() | nil, map() | term()) :: String.t()
   def ended_message(%{} = state, %{outcome: outcome} = info),
     do: ended_message(who(state, info), outcome)
@@ -318,14 +318,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowParallel do
   def ended_message(nil, :discarded), do: "This new pipeline's draft was discarded."
   def ended_message(by, :discarded), do: "This new pipeline's draft was discarded by #{by}."
 
-  # Who ended it, unless it was this flow's own client.
-  defp who(state, %{by: by, client_id: client_id}) do
+  # Who ended it, unless it was this flow's own participant.
+  defp who(state, %{by: by, participant_id: participant_id}) do
     own = [
-      get_in(state, [:draft, :client_id]),
-      get_in(state, [:parallel, :session, :client_id])
+      get_in(state, [:draft, :participant_id]),
+      get_in(state, [:parallel, :session, :participant_id])
     ]
 
-    if client_id not in own, do: by
+    if participant_id not in own, do: by
   end
 
   @doc "The editor component's id: one per pipeline. It ends up in a DOM id."
@@ -470,8 +470,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowParallel do
 
   # The session the drawn editor joined; an editor of another pipeline
   # (an older render) leaves at once.
-  defp effect(state, {:session, editor_id, pid, client_id}) do
-    session = %{editor_id: editor_id, pid: pid, client_id: client_id}
+  defp effect(state, {:session, editor_id, pid, participant_id}) do
+    session = %{editor_id: editor_id, pid: pid, participant_id: participant_id}
 
     if editor_id == editor_id(state) do
       case state.parallel.session do

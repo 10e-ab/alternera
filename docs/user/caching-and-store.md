@@ -363,8 +363,8 @@ container writes. A key that reads `${body}` makes the container wait
 for the request body, like a choice after a body step.
 
 Leave out of the key nothing that changes the answer. A cache whose key
-is only `${path}` around a Request step that sends the caller's token
-gives every caller the first caller's answer.
+is only `${path}` around a Request step that sends the client's token
+gives every client the first client's answer.
 
 Two requests that differ never share a key. In a value, every character
 the key's own text holds, and `%`, is written as `%XX`: with the key
@@ -431,7 +431,7 @@ whose path is `/rates/{currency}`:
       plugin: request
       configuration:
         url: https://rates.example.com/latest?base=${path.currency}
-        proxy_user_id: "<proxy user id>"
+        as_client_id: "<client id>"
         targets:
           - output: body
             to:
@@ -453,7 +453,7 @@ A whole answer kept per customer, with a Respond inside:
       plugin: request
       configuration:
         url: https://crm.example.com/c/${var.customer}
-        proxy_user_id: "<proxy user id>"
+        as_client_id: "<client id>"
     - id: answer
       plugin: respond
       configuration:
@@ -594,7 +594,7 @@ Each example gives a pipeline's sections in their stored form, as the
 MCP tools, the JSON:API and an import take them (see
 [Pipelines and steps](pipelines.md#pipelines-and-steps)); the host
 pattern and the conditions are left out. A Request step's
-`proxy_user_id` names the proxy user its call is made as (see
+`client_id` names the client its call is made as (see
 [the Request plugin](plugin-request.md)).
 
 ### A counter
@@ -672,7 +672,7 @@ before:
             configuration:
               method: POST
               url: https://auth.partner.example.com/oauth/token
-              proxy_user_id: "<proxy user id>"
+              as_client_id: "<client id>"
               targets:
                 - output: body
                   to:
@@ -747,7 +747,7 @@ before:
                 configuration:
                   method: GET
                   url: https://crm.example.com/api${path}
-                  proxy_user_id: "<proxy user id>"
+                  as_client_id: "<client id>"
               - id: answer
                 plugin: respond
                 configuration:

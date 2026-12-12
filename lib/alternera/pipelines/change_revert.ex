@@ -27,7 +27,7 @@ defmodule Alternera.Pipelines.ChangeRevert do
 
   @settings ~w(name description priority enabled deadline_ms body_max_bytes over_limit
                failure_log_level request_body_index response_body_index access_groups
-               access_proxy_users access_scopes labels parameters context)a
+               access_clients access_scopes labels parameters context)a
 
   @doc "The settings a `\"setting:<field>\"` change may name."
   @spec settings() :: [atom()]

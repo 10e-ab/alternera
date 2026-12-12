@@ -119,7 +119,7 @@ group's [Recipes](assistant.md#recipes) page lists with the plugin's id.
 | Serve API definition | `serve_api` | [Answers](plugin-serve_api.md) with an API definition's OpenAPI document |
 | Serve API docs | `api_docs` | [Answers](plugin-api_docs.md) with a page that shows API definitions as browsable docs |
 | Authorize     | `authorize`     | Sends the request with an [auth profile's](plugin-authorize.md) token |
-| Assert caller | `assert_caller` | [Tells the upstream](plugin-assert_caller.md) who the signed-in caller is, in a token the tenant signs |
+| Pass client identity | `pass_client_identity` | [Tells the upstream](plugin-pass_client_identity.md) who the signed-in client is, in a token the tenant signs |
 | Call pipeline | `call`          | [Runs another pipeline](plugin-call.md) on the exchange, with inputs, and gives its result |
 | For each      | `for_each`      | [Runs a pipeline](plugin-for_each.md) once for every element of a JSON array |
 | Async         | `async`         | [Starts another pipeline or steps of its own](plugin-async.md) in a request of its own and goes on without waiting for it |
@@ -682,7 +682,7 @@ its time. Each failure has a **type**:
 | `not_configured`, `invalid_config` | a step that leaves a setting to a [Configuration step](#plugin-settings) when none that ran before it set a required one, or set a value its plugin refuses |
 | `missing_value`, `unreadable_value` | a [Set](plugin-set.md) step whose From row, without **If missing**, has nothing to read, or reads a body that is not JSON or a path through a value that is not an object |
 | `invalid_items`, `too_many_items`, `no_items` | a [For each](plugin-for_each.md) step |
-| `async_full`, `no_proxy_user` | an [Async](plugin-async.md) step (no free slot for the run, no proxy user to make it as) |
+| `async_full`, `no_client` | an [Async](plugin-async.md) step (no free slot for the run, no client to make it as) |
 | `validation` | a [Validate JSON](plugin-validate.md) step whose body did not match its schema, was not JSON or could not be held |
 | `store_…` | a [Store](plugin-store.md) step (`store_key_not_found`, `store_key_exists`, `store_unavailable` and others) |
 | `connection`, `tls`, `timeout`, `unavailable`, `blocked` | an [upstream failure](#on-error), or a Request step's call |
@@ -782,7 +782,7 @@ by who failed:
 
 | Status | When | Types |
 |---|---|---|
-| 500 | the pipeline failed itself | `script_error`, `crashed`, `invalid_result`, `write_refused`, `memory_limit` when a step passed its own memory limit, `not_configured`, `invalid_config`, `unresolved_variable`, `input_error`, `missing_value`, `unreadable_value`, `depth_exceeded`, `not_found`, `invalid_request`, `blocked`, `failed`, `no_response`, `invalid_items`, `no_items`, `too_many_items`, `no_proxy_user`, `resource_not_found`, `resource_error` and the store errors |
+| 500 | the pipeline failed itself | `script_error`, `crashed`, `invalid_result`, `write_refused`, `memory_limit` when a step passed its own memory limit, `not_configured`, `invalid_config`, `unresolved_variable`, `input_error`, `missing_value`, `unreadable_value`, `depth_exceeded`, `not_found`, `invalid_request`, `blocked`, `failed`, `no_response`, `invalid_items`, `no_items`, `too_many_items`, `no_client`, `resource_not_found`, `resource_error` and the store errors |
 | 503 | nothing was available to serve it | `unavailable`, `store_unavailable`, `async_full`, and `memory_limit` when the proxy had no memory to spare for a request's step (with a `Retry-After`) |
 | 504 | the upstream or the pipeline ran out of time | `timeout`, `deadline` |
 | 502 | the upstream failed or answered badly | `connection`, `tls`, `response_too_large`, `auth_failed`, `no_upstream`, a response body the proxy could not read, `memory_limit` when the proxy had no memory to spare for a response's step, and a type a plugin raises of its own (a Camel step's `operation_failed`) |
@@ -943,15 +943,15 @@ from the settings, nothing run, in three groups, this pipeline's first:
   statuses. **may wrap** marks one that takes only some of this
   pipeline's requests (a header, query or pattern condition decides).
 - **The proxy, before any step**: what the proxy answers itself. On a
-  [reverse site](reverse-proxy.md) that signs callers in, 401 when the
+  [reverse site](reverse-proxy.md) that signs clients in, 401 when the
   sign-in fails or is missing, 403 for a signed-in user outside its
   allowed networks and 429 for too many failed sign-ins; 429 for a
-  caller's [usage plan](usage-plans.md) over its rate or quota; 403
-  when the pipeline's access block refuses the caller; 404 on a site
+  client's [usage plan](usage-plans.md) over its rate or quota; 403
+  when the pipeline's access block refuses the client; 404 on a site
   with no upstream when no pipeline answers; 503 while the database is
   down when the tenant refuses then. A pipeline also takes the forward
   proxy's requests for its host, so 407 when the proxy sign-in fails and
-  429 for the proxy user's usage plan are always listed. A disabled site
+  429 for the client's usage plan are always listed. A disabled site
   answers every request with 421 and adds nothing. The limits every request meets (a malformed
   request, one too large or too slow) are left out.
 
@@ -1302,7 +1302,7 @@ Store key, prefix, default or text value, a Return value)
 lists the references it can read, as a
 [Call input](plugin-call.md) does: the request's facts, the pipeline's
 inputs, variables, path parameters and context names, the signed-in
-caller's fields (`${caller.subject}`, `${caller.groups}`; empty where no
+client's fields (`${client.subject}`, `${client.groups}`; empty where no
 one signed in, see [Reverse proxy](reverse-proxy.md)) and the outputs of
 the steps before. A step inside On error or a Try's catch also lists
 the [error's fields](#the-errors-details) (`${error.message}`,
@@ -1498,9 +1498,9 @@ The [editor](app:/pipelines/new/flow) offers fourteen condition types under
 | Query Parameters | A query parameter by name, compared exactly, with the same operators as Request Headers on its value |
 | Port             | The request port                                                     |
 | Client IP        | The client address with **Equals**, **Starts with**, **Contains**, **Regex**, **Wildcard (use \*)** (`10.0.*`) or **In List** (comma-separated, each entry an exact address) |
-| Proxy User       | The [proxy user](members-and-proxy-users.md#proxy-users) the request authenticated as, picked from a list. A request that authenticated as none (reverse proxy traffic, a replay) never matches. The pipelines list names the user by id |
-| Caller Group     | A [group](members-and-proxy-users.md#groups) of the proxy user the request authenticated as, typed in the form groups take (`partners`). A request that authenticated as none never matches; negated, such a request always matches. A group taken from a user applies to its next request |
-| Caller Scope     | A scope of the token the request [signed in with](reverse-proxy.md#asking-callers-to-sign-in) at a reverse site, exactly, case included (`orders:write`). A request that signed in with an API key or a client certificate carries no scopes and never matches, nor does an anonymous one; negated, such a request always matches |
+| Client       | The [client](members-and-clients.md#clients) the request authenticated as, picked from a list. A request that authenticated as none (reverse proxy traffic, a replay) never matches. The pipelines list names the user by id |
+| Client Group     | A [group](members-and-clients.md#groups) of the client the request authenticated as, typed in the form groups take (`partners`). A request that authenticated as none never matches; negated, such a request always matches. A group taken from a user applies to its next request |
+| Client Scope     | A scope of the token the request [signed in with](reverse-proxy.md#asking-clients-to-sign-in) at a reverse site, exactly, case included (`orders:write`). A request that signed in with an API key or a client certificate carries no scopes and never matches, nor does an anonymous one; negated, such a request always matches |
 | Request Body     | The request body with **Contains**, **Equals (exact match)** or **Regex** (see [Body conditions](#body-conditions)) |
 | Request Body JSON | A JSON path into the body, e.g. `$.order.kind`, and an expected value; no value tests that the path exists |
 | Request Body XML | An XPath into the body, e.g. `//kind`, and an expected value; no value tests that the path exists |
@@ -1532,15 +1532,15 @@ the editor does not offer:
 
 An operator its condition type does not take, such as `ends_with` on a
 path, is refused when you save, with a message naming the ones it does
-take; Method, Protocol, Port, Proxy User, Caller Group, Caller Scope
+take; Method, Protocol, Port, Client, Client Group, Client Scope
 and `boolean` take `equals` only. `=` is the same as `equals`. A condition without an operator uses
 its type's default. Conditions saved before this check are not refused
 until you change them.
 
 These conditions mean the same on a pipeline as on a
-[mock or spy](tests.md#the-test-editor), apart from Caller Group and Caller
+[mock or spy](tests.md#the-test-editor), apart from Client Group and Caller
 Scope, which the test editor does not offer: a mock or spy is matched
-without the caller's groups. A condition of a type the proxy
+without the client's groups. A condition of a type the proxy
 does not know, or one missing the value it compares against (a method,
 protocol or port without a value), never matches, so its pipeline never
 applies. Older condition types are read as their current equivalent: `scheme` as **Protocol** (the scheme of the
@@ -1627,39 +1627,39 @@ private with **Any host**; give each the host to group it under.
 ### Who may run a pipeline
 
 Conditions decide which pipeline a request gets; they cannot keep a
-caller out. A request that misses a pipeline's **Caller Group** or
-**Caller Scope** condition goes on to the next pipeline that matches, so a catch-all lower down
+client out. A request that misses a pipeline's **Client Group** or
+**Client Scope** condition goes on to the next pipeline that matches, so a catch-all lower down
 would answer it. A pipeline's **Access** settings refuse instead:
 
-- **Groups**: callers in one of these groups may run the pipeline: a
-  [proxy user](members-and-proxy-users.md) in the group, or a token
-  caller without a proxy user whose token lists it.
-- **Proxy users**: these proxy users may run it, whatever their groups.
-- **Scopes**: a caller must carry every one of these scopes, from the
-  token it signed in with, as well as pass Groups and Proxy users when
-  they are set. A caller signed in with an API key, a certificate or a
+- **Groups**: clients in one of these groups may run the pipeline: a
+  [client](members-and-clients.md) in the group, or a token
+  token mapped to no client whose token lists it.
+- **Clients**: these clients may run it, whatever their groups.
+- **Scopes**: a client must carry every one of these scopes, from the
+  token it signed in with, as well as pass Groups and Clients when
+  they are set. A client signed in with an API key, a certificate or a
   password carries no scopes.
 
 With all three empty, the default, anyone may. Otherwise a request that
-picks the pipeline and whose caller the settings do not allow is
+picks the pipeline and whose client the settings do not allow is
 answered `403 Forbidden` with the [error answer](#the-error-answer) of
 type `forbidden`. None of the pipeline's steps runs, its **On error**
 does not see the refusal, and no other pipeline runs instead. An
-anonymous caller is refused too. Callers sign in at a reverse site with
+anonymous client is refused too. Clients sign in at a reverse site with
 an API key, a token or a client certificate
-([Asking callers to sign in](reverse-proxy.md#asking-callers-to-sign-in)),
-and through the forward proxy as a proxy user. The pipeline's execution
+([Asking clients to sign in](reverse-proxy.md#asking-clients-to-sign-in)),
+and through the forward proxy as a client. The pipeline's execution
 records the error.
 
 A pipeline that another pipeline calls with a [Call step](plugin-call.md)
 is not checked: the pipeline that calls it was. In the
 Text layout, an export and over MCP they are `access_groups`,
-`access_proxy_users` and `access_scopes`. The Text layout and an
-export name the proxy users too, in `access_proxy_user_names`, and a
-step that acts as a proxy user carries its name in `proxy_user_name`
-beside `proxy_user_id`. A save keeps only the ids, so editing a name in
+`access_clients` and `access_scopes`. The Text layout and an
+export name the clients too, in `access_client_names`, and a
+step that acts as a client carries its name in `as_client_name`
+beside `as_client_id`. A save keeps only the ids, so editing a name in
 the text changes nothing. An import into another environment lets in
-that environment's user of the same name
+that environment's client of the same name
 ([Import and export](import-export.md#importing)).
 
 With [release control](#releases) on, a saved change to these settings
@@ -1918,8 +1918,8 @@ What each one does exactly:
   templates: `${client_ip}`, `${request_id}`, `${timestamp}` (Unix
   seconds), `${method}`, `${path}`, `${client_cert.<field>}` (the verified
   [client certificate](reverse-proxy.md#client-certificates) of a reverse
-  site that asks for one), `${caller.<field>}` (the
-  [signed-in caller](reverse-proxy.md#asking-callers-to-sign-in):
+  site that asks for one), `${client.<field>}` (the
+  [signed-in client](reverse-proxy.md#asking-clients-to-sign-in):
   `id`, `name`, `method`, `subject`, `issuer`, `groups`, `scopes`),
   `${path.<name>}` (a
   [path template](#path-templates) value),
@@ -2546,10 +2546,10 @@ and `yes`/`no`, and a string of digits is read as a number.
   step that runs after this one fails and nothing handles it, in this
   pipeline, the pipelines it calls, the pipelines after it and the After
   sections. It may be lower than the tenant's (a public pipeline on a
-  tenant at **Full** can tell its callers nothing) or higher. A failure
+  tenant at **Full** can tell its clients nothing) or higher. A failure
   before the step ran keeps the level of the environment the request
   runs in, if that sets one, else the tenant's; one not raised by a step
-  (the pipelines could not be read, an access block refused the caller)
+  (the pipelines could not be read, an access block refused the client)
   keeps the tenant's level. A catch or On error reading `error.answer` sees the answer at
   this level.
 The four redaction lists apply whether the tenant's own redaction is on
@@ -3601,7 +3601,7 @@ A card's parts:
   type**, **Status**, **Message**, **Error target**), [Validate JSON](plugin-validate.md)
   (**JSON Schema**, a parse problem shown under it),
   [Request](plugin-request.md) (**Method**, **URL**, **Headers**,
-  **Send a body** with **From**, **To**, **Proxy user**, **Success
+  **Send a body** with **From**, **To**, **Client**, **Success
   statuses**, **Follow redirects**, **Authorize with the auth profile
   for this URL** and a **Retry** group) or [Call
   pipeline](plugin-call.md). An [Authorize](plugin-authorize.md) step
@@ -3965,7 +3965,7 @@ The step's card has a strip under its header, also when folded:
 
 - **Run** sends that one call for real, with the inputs the preview has
   at that point (the request as earlier steps left it, and outputs of
-  earlier steps you ran): as the step's proxy user, through the forward
+  earlier steps you ran): as the step's client, through the forward
   side and its pipelines, with its retries and redirects, recorded as an
   exchange whose parent is the previewed one. Every other step still
   runs dry. Once there is an output it reads **Run again**.
@@ -4005,7 +4005,7 @@ each with **Find in body**), masked as the exchange is. Headers a forward-side p
 only if the service echoes them.
 
 An output belongs to the call that made it: method, URL, headers, body
-and proxy user. When the step, or an earlier step, changes any of them,
+and client. When the step, or an earlier step, changes any of them,
 the output is stale and the card says what changed ("The step now calls
 GET …?v=2; this output came from GET …").
 
@@ -4465,7 +4465,7 @@ The boxes carry times:
   exchange recorded (the Upstream step the response time, a Request step
   its calls, every attempt and redirect).
 - **Request**, the first box, shows the client's method, with who sent
-  it (the proxy user, else the client's address) and how long ago.
+  it (the client, else the client's address) and how long ago.
 - **Response**, the last, shows the status the client gets (the dry
   run's, else the recorded one) with the exchange's response time and
   this pipeline's dry-run time.
@@ -5008,7 +5008,7 @@ compiled without **Record pipeline executions**.
 |-------------|--------------------------------------------------------------|
 | Timestamp, Host, Method, Path | From the original request                  |
 | Pipeline    | Its name and the revision that ran; a pipeline deleted since shows its last name, marked **(deleted)** |
-| Caller      | The signed-in caller of the exchange it ran on, by its name, else its key ([per-caller usage](search.md#per-caller-usage)); `-` for a request that did not sign in. Shown on wide windows only |
+| Client      | The signed-in client of the exchange it ran on, by its name, else its reference ([per-client usage](search.md#per-client-usage)); `-` for a request that did not sign in. Shown on wide windows only |
 | Status      | **Success**, or **Failed** with the error in the tooltip     |
 | Mode        | Interpreted, or compiled with the version number             |
 | Engine time | The whole evaluation's time, repeated on every row of a cascade |
@@ -5044,8 +5044,8 @@ outcomes, then the execution's details in groups that fold, each
 remembered per browser: **Summary** (any **Execution Error**, the match
 **Status**, **Conditions Matched** or **No Match**, **Result**, time and
 method), **Pipeline** (its name, description, revision, priority and
-**Evaluation Mode** badge), **Caller** (the exchange's **Caller**,
-**Caller Key** and **Usage Plan**, only when it had one, and the
+**Evaluation Mode** badge), **Client** (the exchange's **Client**,
+**Client ref** and **Usage Plan**, only when it had one, and the
 **Environment** it ran in), **Timing**
 (**Total Pipeline Engine Time** against **Pipeline Evaluation Time**,
 **Step Reductions**) and **Identifiers** (the execution, exchange and
@@ -5272,7 +5272,7 @@ saved, released or not. Every tenant has one,
 [Saved](variables-and-auth-profiles.md#saved-and-live), built in and
 free of licensing, so a saved change is tried on real traffic by sending
 it there before a release makes it live. Which environment a request runs in comes from
-its proxy user, else its reverse site, so a tester's proxy user or a
+its client, else its reverse site, so a tester's client or a
 second hostname for the site reaches it.
 [Replay](replay.md#replaying-from-a-pipeline) picks the environment for
 its one request. A release made live in an environment cannot be
@@ -5377,7 +5377,7 @@ it. **Source** downloads the selected version's generated Elixir as
 `pipelines_<tenant>_v<N>.ex` (the tenant id's first eight characters);
 the bin deletes it, switching the tenant to interpreted first if it is
 active. The cleanup worker prunes versions beyond the count but never
-the active one or one pinned to a proxy user.
+the active one or one pinned to a client.
 
 Badges describe the selected version: **Active**, **Metrics** (pipeline
 executions recorded), **Recording**, **Debug** or **No Recording**. Two
@@ -5398,8 +5398,8 @@ Through MCP, `compile_pipelines` compiles, `activate_compiled_pipelines`
 with a version activates it and with a null version returns to
 interpreted, as does `deactivate_compiled_pipelines`, and
 `get_pipelines_compilation_status` lists the versions. Which version a
-client gets can also be pinned per proxy user: [pinning a version to one
-proxy user](members-and-proxy-users.md#pinning-a-version-to-one-proxy-user).
+client gets can also be pinned per client: [pinning a version to one
+client](members-and-clients.md#pinning-a-version-to-one-client).
 
 ### After a licence lapse
 

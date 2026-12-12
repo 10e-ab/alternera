@@ -118,10 +118,10 @@ defmodule AlterneraWeb.WorkbenchTestEditorTest do
 
   defp session_key(tenant, "test:" <> id), do: Sessions.key(tenant.id, :test, id)
 
-  defp clients(tenant, key) do
+  defp participants(tenant, key) do
     case Sessions.lookup(session_key(tenant, key)) do
       nil -> []
-      pid -> Session.snapshot(pid).clients
+      pid -> Session.snapshot(pid).participants
     end
   end
 
@@ -287,7 +287,7 @@ defmodule AlterneraWeb.WorkbenchTestEditorTest do
       assert tab_keys(view) == []
       assert draft(ctx.tenant, key).dirty
       assert draft(ctx.tenant, key).document["name"] == "Kept for later"
-      assert clients(ctx.tenant, key) == []
+      assert participants(ctx.tenant, key) == []
     end
 
     test "Save and close saves and closes the tab, the neighbour selected", %{conn: conn} = ctx do
@@ -400,7 +400,7 @@ defmodule AlterneraWeb.WorkbenchTestEditorTest do
 
       settle(view, ctx.tenant, saved_key)
       assert has_element?(view, "#workbench-item-test-#{id} #p0-test-editor-form")
-      assert [_] = clients(ctx.tenant, saved_key)
+      assert [_] = participants(ctx.tenant, saved_key)
     end
   end
 
@@ -411,7 +411,7 @@ defmodule AlterneraWeb.WorkbenchTestEditorTest do
       one = "test:" <> ctx.one.id
       open(view, one)
       settle(view, ctx.tenant, one)
-      assert [_] = clients(ctx.tenant, one)
+      assert [_] = participants(ctx.tenant, one)
 
       type_name(view, "Draft across a switch")
       settle(view, ctx.tenant, one)
@@ -421,20 +421,20 @@ defmodule AlterneraWeb.WorkbenchTestEditorTest do
       settle(view, ctx.tenant, one)
       assert tab_keys(view) == [one, "test:" <> ctx.two.id]
       refute has_element?(view, "#wb-test-editor-close-warning")
-      assert clients(ctx.tenant, one) == []
-      assert [_] = clients(ctx.tenant, "test:" <> ctx.two.id)
+      assert participants(ctx.tenant, one) == []
+      assert [_] = participants(ctx.tenant, "test:" <> ctx.two.id)
       assert draft(ctx.tenant, one).dirty
 
       select_tab(view, one)
       settle(view, ctx.tenant, one)
-      assert [_] = clients(ctx.tenant, one)
-      assert clients(ctx.tenant, "test:" <> ctx.two.id) == []
+      assert [_] = participants(ctx.tenant, one)
+      assert participants(ctx.tenant, "test:" <> ctx.two.id) == []
       assert view |> element("#p0-test_name") |> render() =~ "Draft across a switch"
     end
 
     test "a new test's draft stays across a switch", %{conn: conn} = ctx do
       # A session stops `:editing_idle_ms` (100 ms in tests) after its last
-      # client leaves, and a new test's draft goes with it: on a busy machine
+      # participant leaves, and a new test's draft goes with it: on a busy machine
       # the switch back came later than that.
       Alternera.ScopedEnv.put_test_override(:editing_idle_ms, 60_000)
       view = mount_workbench(conn)
@@ -445,11 +445,11 @@ defmodule AlterneraWeb.WorkbenchTestEditorTest do
 
       open_test(view, ctx.one)
       settle(view, ctx.tenant, key)
-      assert clients(ctx.tenant, key) == []
+      assert participants(ctx.tenant, key) == []
 
       select_tab(view, key)
       settle(view, ctx.tenant, key)
-      assert [_] = clients(ctx.tenant, key)
+      assert [_] = participants(ctx.tenant, key)
       assert view |> element("#p0-test_name") |> render() =~ "New, kept"
     end
 
@@ -458,19 +458,19 @@ defmodule AlterneraWeb.WorkbenchTestEditorTest do
       one = "test:" <> ctx.one.id
       open(view, one)
       settle(view, ctx.tenant, one)
-      assert [_] = clients(ctx.tenant, one)
+      assert [_] = participants(ctx.tenant, one)
 
       view |> element("#workbench-minimise") |> render_click()
       settle(view, ctx.tenant, one)
-      assert clients(ctx.tenant, one) == []
+      assert participants(ctx.tenant, one) == []
 
       render_click(view, "restore", %{})
       settle(view, ctx.tenant, one)
-      assert [_] = clients(ctx.tenant, one)
+      assert [_] = participants(ctx.tenant, one)
 
       view |> element("#workbench-close") |> render_click()
       settle(view, ctx.tenant, one)
-      assert clients(ctx.tenant, one) == []
+      assert participants(ctx.tenant, one) == []
     end
   end
 

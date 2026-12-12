@@ -13,7 +13,7 @@ defmodule AlterneraWeb.RouteProtectionTest do
 
     * `@sign_in_routes` — browser surface: anonymous is redirected to /sign-in
     * `@api_routes`     — JSON surface: anonymous gets 401/403
-    * `@public_routes`  — deliberately served to anonymous callers
+    * `@public_routes`  — deliberately served to anonymous clients
     * `@open_routes`    — not session-gated; the answer depends on the payload
       or on installation state, so only "not refused as unauthenticated" holds
   """
@@ -160,7 +160,7 @@ defmodule AlterneraWeb.RouteProtectionTest do
     {:post, "/api/test/pipelines/compile-and-activate"},
     {:post, "/api/test/pipelines/deactivate-compiled"},
     {:post, "/api/test/auth/clear-rate-limit"},
-    {:post, "/api/test/auth/invalidate-proxy-user-cache"},
+    {:post, "/api/test/auth/invalidate-client-cache"},
     {:post, "/api/test/auth/force-refresh-ip-cache"},
     {:post, "/api/test/rate-limiting/pause"},
     {:post, "/api/test/rate-limiting/resume"},
@@ -181,7 +181,7 @@ defmodule AlterneraWeb.RouteProtectionTest do
     {:delete, "/sign-out"},
     # Load-balancer readiness probe: no pipeline, no DB, no session
     {:get, "/up"},
-    # A tenant's caller-assertion key set: public keys for upstreams, no
+    # A tenant's client-identity-token key set: public keys for upstreams, no
     # session, outside every pipeline
     {:get, "/.well-known/alternera/:tenant_id/jwks.json"},
     # API documentation (:swagger_ui, :api_public)
@@ -259,7 +259,7 @@ defmodule AlterneraWeb.RouteProtectionTest do
       end
     end
 
-    test "JSON routes reject anonymous callers", %{conn: conn} do
+    test "JSON routes reject anonymous clients", %{conn: conn} do
       api_conn = put_req_header(conn, "accept", "application/json")
 
       for {verb, path} <- @api_routes do
@@ -342,7 +342,7 @@ defmodule AlterneraWeb.RouteProtectionTest do
     end
   end
 
-  describe "routes that serve anonymous callers" do
+  describe "routes that serve anonymous clients" do
     test "public routes work without auth", %{conn: conn} do
       for {verb, path} <- @public_routes do
         resp = request(conn, verb, path)
@@ -362,7 +362,7 @@ defmodule AlterneraWeb.RouteProtectionTest do
         resp = request(conn, verb, path)
 
         refute resp.status in [401, 403],
-               "Expected #{label(verb, path)} to answer an anonymous caller " <>
+               "Expected #{label(verb, path)} to answer an anonymous client " <>
                  "rather than refuse it, got: #{resp.status}"
       end
     end

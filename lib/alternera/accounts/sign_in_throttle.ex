@@ -8,7 +8,7 @@ defmodule Alternera.Accounts.SignInThrottle do
   `POST /auth/user/password/sign_in` — is covered by the same counters.
   `Alternera.Proxy.AuthRateLimiter` is the proxy port's equivalent and
   is kept separate: a browser mistyping its password must not block the
-  proxy users behind the same address, nor the reverse.
+  clients behind the same address, nor the reverse.
 
   Two independent limits:
 

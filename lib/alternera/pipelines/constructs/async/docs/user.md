@@ -78,7 +78,7 @@ them. **Inline steps** draws the steps in a lane of their own under the
 step, in the list, the flow and Text, where you add, move and edit them
 as anywhere else. **Inputs** are the rows the run reads, and below them:
 
-- **Run as**: the proxy user the run is made as, empty for the one this
+- **Run as**: the client the run is made as, empty for the one this
   exchange signed in as.
 - **Run timeout (ms)**: `run_timeout_ms`.
 - **If no run slot is free**: **Fail the step** or **Skip the step**
@@ -115,11 +115,11 @@ requests the pipeline matched: a failed one never raises its
 
 ## Who the run is made as
 
-The run is made as the proxy user this request signed in as, unless the
-step names another in `proxy_user_id`, one that pipelines may act as. A
-request that signed in as no proxy user, such as one on a reverse
-site, needs `proxy_user_id`: without it the step fails with
-`no_proxy_user`.
+The run is made as the client this request signed in as, unless the
+step names another in `as_client_id`, one that pipelines may act as. A
+request that signed in as no client, such as one on a reverse
+site, needs `as_client_id`: without it the step fails with
+`no_client`.
 
 ## Limits
 
@@ -140,7 +140,7 @@ site, needs `proxy_user_id`: without it the step fails with
 - **Failures.** A run that fails is recorded as a failed exchange of its
   own; it never fails this request. The step fails only before the run
   starts: an input that does not resolve (`input_error`), a pipeline
-  that is disabled or gone (`not_found`), no proxy user, or no slot. A
+  that is disabled or gone (`not_found`), no client, or no slot. A
   run of its own steps fails the same way: in its own exchange.
 - **No guarantee.** A run in flight when the proxy stops is lost, and
   two runs started in order may finish in any order.

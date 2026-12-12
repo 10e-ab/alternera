@@ -19,11 +19,11 @@ defmodule Alternera.Integration.ReverseProxyJwtCertSignInTest do
   import Alternera.JwtTestHelpers
   import Alternera.PipelineFactory, only: [insert_pipeline: 1]
   import Alternera.ReverseProxyTestHelpers
-  import Alternera.TestHelpers, only: [assert_eventually: 1, create_proxy_user: 2]
+  import Alternera.TestHelpers, only: [assert_eventually: 1, create_client: 2]
 
   alias Alternera.Pipelines
   alias Alternera.Proxy.AuthRateLimiter
-  alias Alternera.Proxy.CallerAssertion
+  alias Alternera.Proxy.ClientIdentityToken
   alias Alternera.Proxy.JwtSignIn
   alias Alternera.SecureIngressTestHelpers
   alias Alternera.Test.MtlsFixtures
@@ -35,7 +35,7 @@ defmodule Alternera.Integration.ReverseProxyJwtCertSignInTest do
 
     on_exit(fn ->
       JwtSignIn.clear()
-      CallerAssertion.clear()
+      ClientIdentityToken.clear()
     end)
 
     listeners = start_reverse_listeners!()
@@ -54,7 +54,7 @@ defmodule Alternera.Integration.ReverseProxyJwtCertSignInTest do
     # A token and a certificate sign in only a user with their methods
     # (`Accounts.SignInMethods`).
     user =
-      create_proxy_user(tenant, %{
+      create_client(tenant, %{
         auth_methods: [:jwt, :client_cert],
         groups: ["partners"],
         reverse_site_ids: [site.id]
@@ -71,7 +71,7 @@ defmodule Alternera.Integration.ReverseProxyJwtCertSignInTest do
     }
   end
 
-  describe "a site that signs callers in with JWTs" do
+  describe "a site that signs clients in with JWTs" do
     setup ctx do
       key = signing_key()
       issuer = create_issuer!(ctx.tenant, %{jwks_url: "https://idp.example.com/jwks"})
@@ -121,7 +121,7 @@ defmodule Alternera.Integration.ReverseProxyJwtCertSignInTest do
                  exchange_rows(
                    ctx.tenant.id,
                    "/jwt-1",
-                   "status_code, auth_method, proxy_user_id::text, request_headers::text"
+                   "status_code, auth_method, client_id::text, request_headers::text"
                  )
 
         refute headers =~ token
@@ -226,17 +226,17 @@ defmodule Alternera.Integration.ReverseProxyJwtCertSignInTest do
       assert forwarded =~ "Bearer " <> token
     end
 
-    test "an Assert caller step tells the upstream who signed in, verifiably", ctx do
+    test "a Pass client identity step tells the upstream who signed in, verifiably", ctx do
       insert_pipeline(%{
         tenant_id: ctx.tenant.id,
-        name: "assert the caller",
+        name: "assert the client",
         host_pattern: ctx.host,
         enabled: true,
         priority: 10,
         on_receive: [
           %{
             "id" => "assert",
-            "plugin" => "assert_caller",
+            "plugin" => "pass_client_identity",
             "settings" => %{"audience" => "orders-service"}
           }
         ]
@@ -249,14 +249,14 @@ defmodule Alternera.Integration.ReverseProxyJwtCertSignInTest do
                h1_request(ctx.http_port, "GET", "/asserted", [
                  {"Host", ctx.host},
                  {"Authorization", "Bearer " <> token},
-                 {"Alternera-Caller", "forged"}
+                 {"Alternera-Client", "forged"}
                ])
 
       assert [forwarded] = upstream_requests(ctx.upstream)
       refute forwarded =~ "forged"
 
-      [_, assertion] = Regex.run(~r/alternera-caller: ([^\r\n]+)/i, forwarded)
-      {:ok, %{"keys" => keys}} = CallerAssertion.key_set(ctx.tenant.id)
+      [_, assertion] = Regex.run(~r/alternera-client: ([^\r\n]+)/i, forwarded)
+      {:ok, %{"keys" => keys}} = ClientIdentityToken.key_set(ctx.tenant.id)
       [jwk] = Enum.map(keys, &JOSE.JWK.from_map/1)
 
       assert {true, %JOSE.JWT{fields: claims}, _} =
@@ -275,10 +275,10 @@ defmodule Alternera.Integration.ReverseProxyJwtCertSignInTest do
       end)
     end
 
-    test "a template reads the caller that signed in", ctx do
+    test "a template reads the client that signed in", ctx do
       insert_pipeline(%{
         tenant_id: ctx.tenant.id,
-        name: "name the caller",
+        name: "name the client",
         host_pattern: ctx.host,
         enabled: true,
         priority: 10,
@@ -291,9 +291,9 @@ defmodule Alternera.Integration.ReverseProxyJwtCertSignInTest do
                 %{
                   "type" => "headers",
                   "set" => %{
-                    "X-Caller" =>
-                      "${caller.id}|${caller.method}|${caller.subject}|" <>
-                        "${caller.groups}|${caller.scopes}"
+                    "X-Client" =>
+                      "${client.id}|${client.method}|${client.subject}|" <>
+                        "${client.groups}|${client.scopes}"
                   }
                 }
               ]
@@ -314,11 +314,11 @@ defmodule Alternera.Integration.ReverseProxyJwtCertSignInTest do
       assert [forwarded] = upstream_requests(ctx.upstream)
 
       assert forwarded =~
-               "X-Caller: #{ctx.user.id}|jwt|orders-client|partners|orders:read,orders:write"
+               "X-Client: #{ctx.user.id}|jwt|orders-client|partners|orders:read,orders:write"
     end
   end
 
-  describe "a site that signs callers in with client certificates" do
+  describe "a site that signs clients in with client certificates" do
     setup ctx do
       SecureIngressTestHelpers.register_cert!(ctx.tenant, ctx.user)
       SecureIngressTestHelpers.refresh_cert_store!()
@@ -340,7 +340,7 @@ defmodule Alternera.Integration.ReverseProxyJwtCertSignInTest do
       }
     end
 
-    test "the certificate the client presents signs it in as its proxy user", ctx do
+    test "the certificate the client presents signs it in as its client", ctx do
       assert {:ok, %{status: 200, body: "upstream-ok"}} =
                tls_h1_request(ctx.tls_port,
                  sni: ctx.host,
@@ -355,7 +355,7 @@ defmodule Alternera.Integration.ReverseProxyJwtCertSignInTest do
                  exchange_rows(
                    ctx.tenant.id,
                    "/cert-signed-in",
-                   "status_code, auth_method, proxy_user_id::text"
+                   "status_code, auth_method, client_id::text"
                  )
       end)
     end
@@ -394,10 +394,10 @@ defmodule Alternera.Integration.ReverseProxyJwtCertSignInTest do
   end
 
   # A site that both verifies certificates against its own CA bundle
-  # (`ReverseSite.client_certificate`) and signs callers in by certificate:
+  # (`ReverseSite.client_certificate`) and signs clients in by certificate:
   # the chain is verified in the handshake first, and the request is then
   # signed in by fingerprint as at a site without a bundle.
-  describe "a site with a client CA bundle that signs callers in with certificates" do
+  describe "a site with a client CA bundle that signs clients in with certificates" do
     setup ctx do
       ca = new_ca("Partner CA")
       registered = issue(ca, "/O=Acme/CN=orders")
@@ -416,7 +416,7 @@ defmodule Alternera.Integration.ReverseProxyJwtCertSignInTest do
       %{site: site, ca: ca, partner: registered}
     end
 
-    test "a registered certificate from the bundle's CA signs its proxy user in", ctx do
+    test "a registered certificate from the bundle's CA signs its client in", ctx do
       assert {:ok, %{status: 200, body: "upstream-ok"}} =
                bundle_request(ctx, ctx.partner, "/bundle-signed-in")
 
@@ -427,7 +427,7 @@ defmodule Alternera.Integration.ReverseProxyJwtCertSignInTest do
                  exchange_rows(
                    ctx.tenant.id,
                    "/bundle-signed-in",
-                   "status_code, auth_method, proxy_user_id::text"
+                   "status_code, auth_method, client_id::text"
                  )
       end)
     end

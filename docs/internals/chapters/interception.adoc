@@ -99,8 +99,8 @@ its deps, so such a reference fails the compile
 (xref:appendix.adoc#appendix-boundaries[Boundaries]), and
 `Proxy.InterceptorsTest` reads every proxy module's BEAM import table as a
 second check, the one that also limits the SDK calls below. From the plugin SDK the proxy
-calls `Plugin.Body`, `Plugin.Variables.caller_key/2` (the
-<<caller-key,caller key>>) and `Plugin.Provisional.Source.empty_receive?/3`
+calls `Plugin.Body`, `Plugin.Variables.client_ref/2` (the
+<<client-ref,caller key>>) and `Plugin.Provisional.Source.empty_receive?/3`
 (which tells the recording a source trigger's empty receive), and reaches
 the rest of `Plugin.Variables`
 through the Kernel's `HttpUtils`; none of the three calls either family, and what `Plugin.Variables` needs from pipelines it asks of
@@ -151,7 +151,7 @@ serves every stream of the connection, unless it can run no step:
 `dispatch_admitted_stream/5` first asks for the decision without steps
 (`H2HolderCodec.decide_without_steps/4`, `PipelineHook.decide_without_steps/4`,
 <<pipeline-time>>), which answers in the loop for a stream to a host no
-pipeline names and with no deferred caller limits check; such a decision
+pipeline names and with no deferred client limits check; such a decision
 is a few ETS reads and cannot wait. For any other stream it
 starts the decision in a task (`start_decision/5`, under one of the phase task
 supervisors, `PhaseTask.supervisor/0`, unlinked and monitored, answering
@@ -652,9 +652,9 @@ and never match what its author means (a path `ends_with`). `=` is taken
 as `equals`; no operator takes the default; the body types and the
 legacy aliases are not checked (`:any`). Stored conditions are not
 checked again until a write changes them.
-A `proxy_user` condition's value must be a UUID, and a `caller_group`
-condition's a group name in the form `ProxyUser.groups` stores
-(`^[a-z0-9][a-z0-9._-]{0,63}$`); a `caller_scope` condition's value is
+A `client` condition's value must be a UUID, and a `client_group`
+condition's a group name in the form `Client.groups` stores
+(`^[a-z0-9][a-z0-9._-]{0,63}$`); a `client_scope` condition's value is
 one scope in the grammar `Pipeline.access_scopes` takes (printable ASCII
 other than space, `"` and `\`, at most 128); any other could never equal
 what the request carries.
@@ -905,7 +905,7 @@ moved step `"on_error": "continue"`, the behaviour every step had before
 error policies, so a release changes no existing pipeline's handling of a
 failing step. It moves `pipelines_versions.changes` the same way. Compiled
 versions embed prepared steps, so they are deleted with their status rows
-and proxy-user pins to a compiled version cleared: each tenant runs
+and client pins to a compiled version cleared: each tenant runs
 interpreted until it compiles again. `Sections.split_flat/2` applies the
 same rule to an export of format 2 (`ExportImport.Format.migrate/2`) and to
 a flat list handed to `Runner.prepare/2`. `down` writes the sections back
@@ -949,7 +949,7 @@ older (the importer, with the importing tenant's sites,
 `SiteUpstream.for_host/3`; the import's preview warns once per converted
 pipeline, naming the row) and `Flow.version_changes/2` to a stored
 version, which keeps its old shape. Compiled versions are deleted with
-their status rows and proxy-user pins cleared, as for the sections
+their status rows and client pins cleared, as for the sections
 migration. `down` joins the
 sections back: with a pivot, Before to `on_receive` and After to
 `on_send`, `continue` true for a Continue (a Try around the pivot is
@@ -1051,7 +1051,7 @@ shipped plugins, `shipped/0`, are `Plugins.Rewrite` (xref:plugins.adoc#rewrite-p
 (xref:plugins.adoc#transform-plugin[Transform]),
 `Plugins.Set` (xref:plugins.adoc#set-plugin[Set]), `Plugins.Script`
 (xref:plugins.adoc#script-plugin[Script]), `Plugins.Configuration`, `Plugins.Authorize`,
-`Plugins.AssertCaller`, `Plugins.Respond`, `Plugins.Fail`,
+`Plugins.PassClientIdentity`, `Plugins.Respond`, `Plugins.Fail`,
 `Plugins.Return`, `Plugins.Throttle`, `Plugins.RateLimit`
 (xref:plugins.adoc#rate-limit-plugin[Rate limit]), `Plugins.CircuitBreaker`,
 `Plugins.ResponseCache` (xref:plugins.adoc#response-cache-plugin[Response cache]), `Plugins.Validate` (xref:plugins.adoc#validate-plugin[Validate JSON]),
@@ -1623,7 +1623,7 @@ topic; a re-read that changes the snapshot drops every prepared pipeline
 at once, clears the scope's prepared pipelines, and takes each affected
 tenant on a compiled version to interpreted with
 `Releases.follow_compiled/1`, which compiles it again, in a task under
-`Alternera.TaskSupervisor`; a version pinned on a proxy user is left as
+`Alternera.TaskSupervisor`; a version pinned on a client is left as
 it was built. A compile takes `PluginSwitches.fingerprint/1` (the
 installation's and the tenant's off sets) before it starts, and
 `CompilationSupervisor` activates what it built only when the fingerprint
@@ -2947,19 +2947,19 @@ each render, sharing one `Raises.of/1` with On error's list.
 [[pipeline-access]]
 ==== A pipeline's access block
 
-A pipeline's `access_groups`, `access_proxy_users` and `access_scopes`
+A pipeline's `access_groups`, `access_clients` and `access_scopes`
 are its access block (`Pipelines.Access`): who may run it once it is
 picked. All three empty allow anyone. Otherwise `Access.allows?/2` lets a
-caller through when it has signed in (its `auth_info` names a
-`proxy_user_id`, or it is a JWT caller with a `subject` and no proxy user,
+client through when it has signed in (its `auth_info` names a
+`client_id`, or it signed in with a JWT that has a `subject` and maps to no client,
 <<reverse-sign-in>>) and:
 
-* when `access_groups` or `access_proxy_users` is set, the request's
-  `auth_info` names a proxy user in `access_proxy_users`, or its `groups`
-  (stamped by `Proxy.CallerGroups` in `Engine.do_apply_pipelines_direct/4`,
-  or from the token of an unmapped JWT caller) meet `access_groups`;
+* when `access_groups` or `access_clients` is set, the request's
+  `auth_info` names a client in `access_clients`, or its `groups`
+  (stamped by `Proxy.ClientGroups` in `Engine.do_apply_pipelines_direct/4`,
+  or from the token of an unmapped JWT) meet `access_groups`;
 * when `access_scopes` is set, its `scopes` hold every one of them. Only a
-  JWT caller carries scopes.
+  client that signed in with a JWT carries scopes.
 
 An anonymous request is never let through by a block.
 
@@ -2971,7 +2971,7 @@ compiled payload carries the three lists (`Compiler`, and
 older module, which has none and so allows anyone until the tenant
 recompiles; saving the pipeline recompiles it).
 
-A refused caller runs none of the pipeline's steps: `cascade_step/2`
+A refused client runs none of the pipeline's steps: `cascade_step/2`
 returns the request unchanged, the applied pipeline with a `:error`
 result of type `forbidden` (`Access.forbidden/1`, status 403, the
 `ErrorAnswer.sentence/2` message) marked `refused: true`, and
@@ -2992,7 +2992,7 @@ when the two revisions differ) and answers `:saved`, `:not_released`,
 (`FlowState.build/3`, so again after a save) and the editor when it is
 handed a pipeline, and `AccessFields.live_note/1` turns it into the
 **Saved, not live yet** callout. An export writes
-`access_proxy_user_names` beside `access_proxy_users`, which the importer
+`access_client_names` beside `access_clients`, which the importer
 uses to re-point an id the target tenant does not have
 (<<programmatic-surfaces>>).
 
@@ -3487,7 +3487,7 @@ location (`Location.read/2`, read only), `${input.<name>[.<path>]}`
 `input` node condition (`Matcher`) and a Script's `input` global
 (`Script.Lua`, an empty table outside a call) read. After the walk the
 caller's own `ex.input` is put back, so a callee never sees the inputs of
-its caller's caller. The callee's scope is `"<caller scope>><Call step
+its caller's caller. The callee's scope is `"<client scope>><Call step
 path>"` (plus `"#call-<n>"` for the n-th `pipeline.call` of one script
 step). In the call's entry phase (`call_entry/3`) `fresh_scope/2` drops
 what an earlier run of the same step left under that scope and the scopes
@@ -3743,7 +3743,7 @@ input into memory (`CallInputs.read_bodies/1`), since the run outlives
 the exchange; finds the callee as a Call step does (`callee/3`, else
 `not_found`); and takes the exchange's call fields
 (`OutboundCall.context_fields/1`: tenant, parent exchange, trace, secret
-token, the signed-in caller, the call depth plus one). It then asks
+token, the signed-in client, the call depth plus one). It then asks
 `Pipelines.AsyncRuns` to start the run. The step's outcome is
 `:started`, its summary the callee (`inline: true` for its own steps)
 and the run's `exchange_id`, which is
@@ -3757,7 +3757,7 @@ iteration (`call_pipeline/3` with the call's `call_seq` `#async` and
 runs in is in the `:request` head phase whatever the step's side, with a
 request of its own (`async_request/2`: a GET of `AsyncRun.url/2` with no
 headers and no body, from `AsyncRun.client_ip/0`, signed in by the
-`pipeline` method as the run's proxy user, as `ForwardCall` signs in a
+`pipeline` method as the run's client, as `ForwardCall` signs in a
 live run; nothing of the starting request's client or sign-in comes
 along), so the callee's request-side head steps run, an inline scope's
 all of them, and a called pipeline's After and body steps do not.
@@ -3766,21 +3766,21 @@ call's scope is cleared from the exchange (`async_done/3`), so what the
 callee did to the message is dropped. The step is `:started` with
 `dry_run: true` in its summary, the callee's outcomes as its `calls` and
 a minted `exchange_id`; a failure inside goes into the summary as
-`run_error` and does not fail the step. Neither a proxy user nor a slot
+`run_error` and does not fail the step. Neither a client nor a slot
 is needed. A test's call stub reaches a Request step inside an inline
 scope because `ApiActions.output_from_call/6` looks for the step's
 prepared settings among the inline callees' steps too
 (`with_inline_steps/1`).
 
-The run is made as the step's `proxy_user_id`, a user granted to
+The run is made as the step's `client_id`, a user granted to
 pipelines (`ValidateSections` refuses another on save, as for a Request
 step, and `ForwardCall` checks the grant when the run is made), or, when
-the step names none, as the proxy user the exchange signed in as. The
+the step names none, as the client the exchange signed in as. The
 runner reads that one from `ex.request.auth_info`, the request as the
 door gave it to `exchange/1`, never from the message a step returned; an
-exchange with none fails the step with `no_proxy_user`. That run carries
+exchange with none fails the step with `no_client`. That run carries
 `as_own_user: true`, and `ForwardCall.granted_user/1` then takes the user
-with `ProxyUser.fetch_active_proxy_user/2`: active, of the tenant, the
+with `Client.fetch_active_client/2`: active, of the tenant, the
 tenant enabled, no grant; a user that is not one fails the call
 `not_found`, logged at warning. Only `AsyncRun` sets the flag;
 `OutboundCall.request/3`, which every plugin's call goes through, builds
@@ -3937,7 +3937,7 @@ for the pipeline metrics' `async_started`, `async_refused` and
 ==== Request steps and the forward side
 
 A `request` step (`Plugins.Request`, in
-`packages/alternera_plugin_request`) calls a service as a proxy user of
+`packages/alternera_plugin_request`) calls a service as a client of
 the tenant. What the step does with its settings, its rows, an auth
 profile's token, its response, redirects and retries is in its own
 chapter (xref:plugins.adoc#request-plugin[Request]); this section is the
@@ -3957,15 +3957,15 @@ value resolved from the exchange must not add field lines, a second
 depth header among them; the proxy's framing headers are also written
 first, so `call_depth/1`, which takes the first, reads the proxy's), and
 the grant
-(`ProxyUser.fetch_granted_proxy_user/2`: of the tenant, active, with
+(`Client.fetch_granted_client/2`: of the tenant, active, with
 `pipelines_may_act_as`, the tenant not disabled; otherwise `not_found`; read through
-`Proxy.GrantedProxyUsers`, which caches a granted user per tenant and user
-for `auth_cache_ttl_ms` (`Proxy.TtlCache`) and is dropped with the proxy
-user's and the tenant's auth caches, so a revoked grant fails the next
+`Proxy.GrantedClients`, which caches a granted user per tenant and user
+for `auth_cache_ttl_ms` (`Proxy.TtlCache`) and is dropped with the
+client's and the tenant's auth caches, so a revoked grant fails the next
 call on this node and, on another node, once its entry expires). A plugin's
 own call to a name it
 claims (`upstream`, `Pipelines.OutboundCall`) has no grant: its `upstream` is
-checked instead, it acts as no proxy user, and the forwarder dials it where
+checked instead, it acts as no client, and the forwarder dials it where
 the plugin says
 (xref:plugins.adoc#plugin-sdk-outbound[Outbound calls and reserved names]). It then opens a listening
 socket on `127.0.0.1:0`, starts a task under `Alternera.TaskSupervisor`
@@ -3978,13 +3978,13 @@ connection the call used stays in the pool for the next call. The forward
 port, its acceptor, the Authenticator and the tenant's connection slot
 are not involved: the handler is started pre-authenticated, as the
 CONNECT tunnel starts it, with `auth_info` built from the user as the
-Authenticator builds it for a proxy user (`method: "pipeline"`, `ip:
+Authenticator builds it for a client (`method: "pipeline"`, `ip:
 "127.0.0.1"`, the user's id, display name and version pins, and the
-calling exchange's signed-in caller as `on_behalf_of`, which only an
-Assert caller step reads, <<reverse-ingress>>), and
+calling exchange's signed-in client as `on_behalf_of`, which only an
+Pass client identity step reads, <<reverse-ingress>>), and
 `upstream_scheme` the URL's. Everything the forward side does to a
 client's request therefore happens to the call: forward-side pipelines
-matched on host and proxy user (they add the service's credentials),
+matched on host and client (they add the service's credentials),
 mocks and spies, body steps, outbound protocols, the SSRF guard at the
 dial, the pool, the recording.
 
@@ -4092,15 +4092,15 @@ step, and the H2 scrub and the bridges run after the transforms.
 back to the proxy, through a reverse site, runs one level deeper and
 stops at 8.
 
-`ValidateSections` refuses a step whose `proxy_user_id` is not among
-`ProxyUser.granted_proxy_users/1` of the tenant, except on import; the
-steps it checks are those of `PluginRegistry.proxy_user_plugin_ids/0`,
-every plugin whose settings schema has a `proxy_user_id` field (Request,
+`ValidateSections` refuses a step whose `client_id` is not among
+`Client.granted_clients/1` of the tenant, except on import; the
+steps it checks are those of `PluginRegistry.as_client_plugin_ids/0`,
+every plugin whose settings schema has a `client_id` field (Request,
 Anypoint MQ and SQS), and an Async step that names one.
 `Pipelines.Preview` prepares with `dry_run?: true` in the identity: every
 step context then carries `dry_run?: true`, the runner hands it on to a
 callee through the exchange, and a Request step returns `would_call`,
-`as_proxy_user_id`, `targets`, `writes_response`, `fingerprint` and `call` in its summary
+`as_client_id`, `targets`, `writes_response`, `fingerprint` and `call` in its summary
 and sends nothing.
 
 [[run-steps]]
@@ -4112,7 +4112,7 @@ A plugin whose steps act outside the proxy says so with `side_effect?/0`
 editor handle such a step without knowing what it does. Its summary
 carries `fingerprint`, `"hmac-sha256:"` and an HMAC of the resolved
 call (Request: method, URL, headers with lowercased names sorted, body
-and proxy user), written length-prefixed by
+and client), written length-prefixed by
 `Plugin.Provisional.SavedOutput.fingerprint/1` (which
 `SavedStepOutputs.fingerprint/1` delegates to)
 so it does not depend on the runtime's term encoding, and keyed from the
@@ -4183,7 +4183,7 @@ and is not called stale. `SavedStepOutputs.shown/3` takes the dry run's
 summary: a Request dry run also returns `call`, `%{method, url}`, and
 for a stale entry `shown/2` compares it with the method and URL of the
 saved record's request (`call_then`, `call_now`) and lists what differs
-in `changed` (`"method"`, `"URL"`, or `"headers, body or proxy user"`
+in `changed` (`"method"`, `"URL"`, or `"headers, body or client"`
 when neither does, the fingerprint's other parts). `Preview.mask/2`
 masks both URLs and the dry run's `call` with `shown_url/3`. An entry that did not keep its writes writes
 nothing. Live traffic never has `dry_run?`, so it ignores both keys.
@@ -4814,7 +4814,7 @@ since `header_vars` marks whole variables. A Variable condition's `path`
 shape (a list on a `Proxy.Response` or where the value already is one),
 drops its other spellings, refuses `Content-Length` and
 `Transfer-Encoding` and a value with a control character but a tab;
-the value `:remove` (Assert caller's, for a skipped anonymous caller)
+the value `:remove` (Pass client identity's, for a skipped anonymous client)
 drops a named request or response header in every spelling, a named
 query parameter in every occurrence, or the URL's `query` or `port`, and
 is refused at any other location; `{:put_if_present, value}` and
@@ -5047,7 +5047,7 @@ view shows a recording made before this as skipped too
 
 The runner keeps them in `ex.steps`, keyed `{pipeline_id, call_scope}`
 (`scope_key/1`: the frame's pipeline and `frame.scope`, the pipeline's
-id at the top and `"<caller scope>><Call step path>"` in a call), then
+id at the top and `"<client scope>><Call step path>"` in a call), then
 step id, then output. They ride in `:pipeline_state` (`with_state/2`,
 `exchange/1`) like the decisions. Each view (`head_view/2`,
 `body_view/2`) and the choice and catch subject (`subject/1`; for a catch
@@ -6499,22 +6499,22 @@ most 10,000 verdicts between two invalidations
 :host_has_pipelines, :count}` that the same `select_delete` resets): a
 forward proxy sees as many hosts as its clients visit, and past the bound
 the answer is still computed, only not written down. Otherwise
-`Proxy.CallerGroups.stamp/1` first puts the caller's groups into the
-request's `auth_info` under `:groups`, which the `caller_group` condition
-reads (`Matching.Conditions.request_caller_groups/1`): the groups of its
-proxy user, read from `ProxyUser` and cached per user in the ETS table
-`:proxy_caller_groups_cache` for `auth_cache_ttl_ms`, or `[]` without a
-proxy user. It runs here, past the
+`Proxy.ClientGroups.stamp/1` first puts the client's groups into the
+request's `auth_info` under `:groups`, which the `client_group` condition
+reads (`Matching.Conditions.request_client_groups/1`): the groups of its
+client, read from `Client` and cached per user in the ETS table
+`:proxy_client_groups_cache` for `auth_cache_ttl_ms`, or `[]` without a
+client. It runs here, past the
 fast path, so a request no pipeline can match never looks them up, and
 it leaves a request that already carries `:groups` as it is. The doors
 that build `auth_info` do not carry the groups, and neither does a mock
-or spy match or a preview, so a `caller_group` condition there matches
-nothing; the test editor does not offer the type. The `caller_scope`
+or spy match or a preview, so a `client_group` condition there matches
+nothing; the test editor does not offer the type. The `client_scope`
 condition needs no stamp: it reads `auth_info.scopes`
-(`Matching.Conditions.request_caller_scopes/1`), which `Proxy.JwtSignIn`
+(`Matching.Conditions.request_client_scopes/1`), which `Proxy.JwtSignIn`
 puts there from the token's scope claim at the reverse door, and which
 any other sign-in leaves out, so it matches nothing there; the test
-editor leaves it out with `caller_group`. Then
+editor leaves it out with `client_group`. Then
 `Pipelines.Evaluator` evaluates the tenant's pipelines
 through the compiled module when one is active for the version the
 request is pinned to, or through the interpreter, and
@@ -6666,7 +6666,7 @@ work outside the BEAM and what ran it, nil when there was none, which
 the views mark on the `reductions`. `step_time_us` is the pipeline's own; `execution_time_us`
 is the cascade's engine window, alike on every row of a request. The
 writer puts the exchange's `response_time_us` (nil for a terminated
-exchange) and `status_code`, and its caller (`caller_key`, `caller_name`
+exchange) and `status_code`, and its caller (`client_ref`, `client_name`
 and `usage_plan_id`, the plan id dumped for the raw insert,
 <<recorded-caller,who an exchange's caller was>>),
 on every record
@@ -6954,7 +6954,7 @@ when it is 400..499, a `body_too_large` error's 413 or 502, a
 `pipelines_unavailable`, 403 for `forbidden`, and otherwise the type's
 own (`ErrorAnswer.default_status/1`): 500 for the pipeline's own failures
 (its `@internal_types`, among them the For each's `invalid_items`,
-`no_items` and `too_many_items`, the Async step's `no_proxy_user` and
+`no_items` and `too_many_items`, the Async step's `no_client` and
 `no_response`) and for an error raised on purpose, 503 for
 `unavailable`, `store_unavailable` and `async_full` (no run slot), 504
 for `timeout` and `deadline`, and 502 for the rest (the upstream's
@@ -7186,7 +7186,7 @@ The lookup is `TestExecutor.find_switched_mock/2`, over
 `TestMatcher.find_switched_mock/3`: the interpreted scan of the enabled
 list restricted to switched mocks, in priority order, with the host index
 asked first and the request's secret stamps stripped as in any match. It
-reads the enabled list, never a compiled version, so a proxy user's
+reads the enabled list, never a compiled version, so a client's
 pinned mock version does not apply. The request is the one the spies see
 there: `head_pipeline_request/2` (`with_original_identity/2`'s client
 identity, the headers the pipelines left) with the body when the
@@ -7318,8 +7318,8 @@ runs: a caller that names the pipelines (`:candidate_pipelines`, a
 trigger's run) gets them interpreted, with no host check
 (`apply_given/3`), and every other request gets what the environment it
 runs in serves (<<environment-releases>>). Trying pipelines before they are
-live is a matter of running in another environment, chosen by the proxy
-user, the reverse site or a replay, not of a token on the request.
+live is a matter of running in another environment, chosen by the
+client, the reverse site or a replay, not of a token on the request.
 `release_control` is read per request from `SettingsCache`, which is per
 node: every write of it broadcasts `{:release_settings_changed, tenant_id,
 node}` on `pipelines:releases` and each other node's `Pipelines.Engine`
@@ -7413,7 +7413,7 @@ pipeline's does. The release's frozen tests (`pinned_tests`) seed the
 walk too, with the names their `json_schema` expectations refer to
 (`Testing.AssertionSchemas.references/1`).
 `Releases.calls_outside/2` names those Calls on the Releases tab, and the
-import preview warns about a Call or a proxy user that resolves to nothing.
+import preview warns about a Call or a client that resolves to nothing.
 `Importer` lands it: it refuses a tenant
 without release control, forces `:overwrite_all` so a pipeline, schema or
 definition the tenant has takes the file's state (the active release's pins
@@ -7437,10 +7437,10 @@ differs between two exports of one release or between machines:
 exporting tenant's, read at export) and the database ids. A pipeline
 loses `id`; a
 step's configuration or a trigger that carries `pipeline_name` or
-`proxy_user_name` loses the `pipeline_id` or `proxy_user_id` beside it;
-an access block's proxy users with a name in `access_proxy_user_names`
-move to `access_proxy_users_by_name`, sorted, and the ones without stay
-in `access_proxy_users`. A frozen test's stub `pipeline_id` and
+`client_name` loses the `pipeline_id` or `client_id` beside it;
+an access block's clients with a name in `access_client_names`
+move to `access_clients_by_name`, sorted, and the ones without stay
+in `access_clients`. A frozen test's stub `pipeline_id` and
 staleness key naming one of the release's pipelines become that
 pipeline's `name_id/2`, the id the importer reads it under; the test's
 own pipeline is `owner` already, and an id outside the release stays.
@@ -7451,7 +7451,7 @@ with `environment` and `promoted_by` when the caller passes them.
 `ReleaseDirectory.read/1` turns the files back into the single
 document: every name gets the id `name_id/2` makes, a UUID in the
 version 5 layout from the SHA-256 of `alternera-release:<kind>:<name>`,
-which no record has, so the importer matches pipelines and proxy users
+which no record has, so the importer matches pipelines and clients
 by name as for a file from another tenant, and a Call between two
 pipelines of the directory still finds its callee through the importer's
 id map. A file under `pipelines/`, `schemas/`, `api_definitions/` or
@@ -7590,7 +7590,7 @@ it as `:saves` with no directives (<<environment-settings>>), and
 `Testing.VariableSubstitutor` still resolves the global variables only.
 The screens offer `AlterneraWeb.Components.EnvironmentTag.stages/2`,
 every environment with the licence and Saved alone without it: the
-proxy user and reverse site selects and list columns (the tenant page and
+client and reverse site selects and list columns (the tenant page and
 the Workbench), the monitor's and the Executions tab's Environment
 filters, the Replay modal's Environment, the API docs' Run in
 (`ApiDocsTry.environments/2`) and the header picker. A recorded row's
@@ -7760,7 +7760,7 @@ version is left to the pruner. It takes no lock: a compile running then
 finds the setting off when it writes. The migration that added the
 column turned it on for every local environment with a compile recorded,
 and cleared the compiles of remote environments. It also took remote
-environments off reverse sites, proxy users and triggers, which may no
+environments off reverse sites, clients and triggers, which may no
 longer name one (<<reverse-ingress>>).
 
 `recover/1` compiles again, for one tenant, every environment that has
@@ -10924,8 +10924,7 @@ proxy's pipeline reads never load it), and both columns are in the paper
 trail's `ignore_attributes`. Migration
 `20261006093219_add_pipeline_linked_exchange_snapshot` backfilled the copy
 for pipelines whose exchange was still stored, building the same map in SQL
-(`snapshot_select_sql/0`); `linked_exchange_snapshot_test.exs` compares the
-SQL and the Elixir builder on one exchange; the backfill holds no recording.
+(`snapshot_select_sql/0`); the backfill holds no recording.
 
 The two retentions are independent, so the copy's recording is used when
 no execution of the exchange is stored, whether or not the exchange is:
@@ -11356,7 +11355,7 @@ apex out. The generated moduledoc explains this once, and each clause's
 comment names the pipeline's host as written
 (`# Host: mule.local · Port: 443`), the port being the one the head
 proves. Everything else, `contains` and
-`regex` operators, client IP, proxy user, protocol and body conditions, any
+`regex` operators, client IP, client, protocol and body conditions, any
 condition carrying `negate: true` (a head can prove that a slot has a
 value, not that it lacks one), and a header or query condition whose
 expected value is blank — which the editor writes for a name-only
@@ -11623,7 +11622,7 @@ The pipeline around both compilers is the same shape:
   own versions out of its picker. The tenant's active version, the version each named
   environment's newest activation records as `compiled`
   (<<environment-compiles>>; an unread list fails the pipelines' prune)
-  and any mock or spy version pinned on a proxy user are never deleted
+  and any mock or spy version pinned on a client are never deleted
   whatever the count says: deleting the active one would wedge the
   compilation-status row, one an environment runs would drop it to
   interpreted, and deleting a pinned one would silently reroute that user.
@@ -11680,13 +11679,13 @@ needed" badge on both pages and the `needs_recompile` field of
 `get_pipelines_compilation_status`. A deploy that bumps the version
 therefore runs every compiled tenant interpreted until it recompiles.
 
-A proxy user can be pinned to a mock and a spy version, and those
+A client can be pinned to a mock and a spy version, and those
 versions travel in the authentication result of every request
 (`mock_version`, `spy_version`), which is how two clients of one tenant
 can run against different test sets at once. Pipelines are not pinned per
 user: every request evaluates the tenant's active compiled version (or
-interpreted), and which pipelines a proxy user's requests run follows its
-environment (`ProxyUser.environment_id`). The exchange still records the
+interpreted), and which pipelines a client's requests run follows its
+environment (`Client.environment_id`). The exchange still records the
 compiled version that served it (`compiled_pipelines_version`, nil when
 interpreted). Compilation itself, and per-user pinning, are license-gated
 controls; interpreted evaluation runs everywhere.
@@ -12268,19 +12267,19 @@ Each of the three actions is a per-tenant toggle
 default), checked in `AutoMockDispatch` before anything is scheduled: a
 tenant can accept the headers for matching and refuse to let traffic
 write tests. The three headers act for one kind of client only: a client
-of the forward door whose proxy user has `test_control_headers` set, which
+of the forward door whose client has `test_control_headers` set, which
 is off by default. `Testing.TestControlAccess.allowed?/2` reads that flag
 from the database for each request that carries one of the headers, with
 no cache, and answers false when the read fails; the flag is not part of
 the authentication cache. A client of a reverse site is whoever can reach
-it, and a proxy user that is not opted in is any client that holds one of
+it, and a client that is not opted in is any client that holds one of
 the tenant's credentials, so for both, and for a connection attributed to
-no proxy user (a replay, a probe), `AutoMockDispatch` creates, updates and
+no client (a replay, a probe), `AutoMockDispatch` creates, updates and
 deletes nothing and logs the attempt: the headers are ordinary request
 headers, forwarded and recorded, and such a request is matched against
 mocks like any other (`AutoMockDispatch.mutation?/4`, which both codecs
 ask with their reverse context and the connection's `auth_info`; the
-headers are looked at before the proxy user is). `ALTERNERA-TEST-ID`
+headers are looked at before the client is). `ALTERNERA-TEST-ID`
 still selects tests for every client on both doors. The work itself runs in a task under
 `Alternera.TaskSupervisor`, so the client's response never waits on
 it, and the codec threads the original request map along, since without

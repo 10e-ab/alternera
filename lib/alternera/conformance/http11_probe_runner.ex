@@ -112,7 +112,7 @@ defmodule Alternera.Conformance.Http11ProbeRunner do
   @default_probe_port 18_080
 
   # The forward relay's source address: bound to the System Test tenant's
-  # IP-authed proxy user by `system_test/setup_tenants.exs`.
+  # IP-authed client by `system_test/setup_tenants.exs`.
   @default_source_ip "127.0.0.3"
 
   # Where the forward origin binds, so the proxy's dial for `probe` lands
@@ -1078,7 +1078,7 @@ defmodule Alternera.Conformance.Http11ProbeRunner do
           "hostname already claimed by another tenant's site (they are globally unique)?"
 
       status == 407 ->
-        "407: #{Keyword.fetch!(opts, :source_ip)} is not bound to a proxy user (run " <>
+        "407: #{Keyword.fetch!(opts, :source_ip)} is not bound to a client (run " <>
           "`mix run system_test/setup_tenants.exs`, and on macOS " <>
           "`sudo ifconfig lo0 alias #{Keyword.fetch!(opts, :source_ip)} up`)"
 

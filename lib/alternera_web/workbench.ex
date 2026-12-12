@@ -30,8 +30,8 @@ defmodule AlterneraWeb.Workbench do
   (`Workbench.ReplayItem`),
   and a comparison of two sets of pipelines, `"release-compare:<from>..<to>"`,
   each side `live`, `saved` or a release's id (`Workbench.ReleaseCompareItem`),
-  and a proxy user's editor, `"proxy-user:<tenant id>:<user id>"` or
-  `"proxy-user:<tenant id>:new"` (`Workbench.ProxyUserItem`), and a reverse
+  and a client's editor, `"client:<tenant id>:<client id>"` or
+  `"client:<tenant id>:new"` (`Workbench.ClientItem`), and a reverse
   site's editor, `"reverse-site:<tenant id>:<site id>"` or
   `"reverse-site:<tenant id>:new"` (`Workbench.ReverseSiteItem`), and a
   pipeline trigger's editor, `"pipeline-trigger:<tenant id>:<trigger id>"`
@@ -70,12 +70,12 @@ defmodule AlterneraWeb.Workbench do
   alias AlterneraWeb.Workbench.ApiDefinitionHistoryItem
   alias AlterneraWeb.Workbench.ApiDefinitionItem
   alias AlterneraWeb.Workbench.ApiDocsItem
+  alias AlterneraWeb.Workbench.ClientItem
   alias AlterneraWeb.Workbench.ExampleItem
   alias AlterneraWeb.Workbench.ExchangeItem
   alias AlterneraWeb.Workbench.PipelineExecutionsItem
   alias AlterneraWeb.Workbench.PipelineFlowItem
   alias AlterneraWeb.Workbench.PipelineTestEditorItem
-  alias AlterneraWeb.Workbench.ProxyUserItem
   alias AlterneraWeb.Workbench.ReleaseCompareItem
   alias AlterneraWeb.Workbench.ReplayItem
   alias AlterneraWeb.Workbench.ResourceUiItem
@@ -177,7 +177,7 @@ defmodule AlterneraWeb.Workbench do
   Workbench cannot open is its to log.
 
   With `tenant: :key` the Workbench keeps its tenant: for an item whose key
-  names its own tenant (`Workbench.ProxyUserItem`,
+  names its own tenant (`Workbench.ClientItem`,
   `Workbench.ReverseSiteItem`, `Workbench.TriggerItem`,
   `Workbench.SchemaItem`, `Workbench.SchemaHistoryItem`,
   `Workbench.ApiDefinitionItem`, `Workbench.ApiDefinitionHistoryItem`,
@@ -313,7 +313,7 @@ defmodule AlterneraWeb.Workbench do
           PipelineTestEditorItem,
           ReplayItem,
           ReleaseCompareItem,
-          ProxyUserItem,
+          ClientItem,
           ReverseSiteItem,
           TriggerItem,
           SchemaItem,

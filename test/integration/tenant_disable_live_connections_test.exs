@@ -29,7 +29,7 @@ defmodule Alternera.Integration.TenantDisableLiveConnectionsTest do
       request!: 2
     ]
 
-  import Alternera.TestHelpers, only: [create_tenant: 0, create_proxy_user: 2]
+  import Alternera.TestHelpers, only: [create_tenant: 0, create_client: 2]
 
   alias Alternera.Proxy.ConnectionTracker
   alias Alternera.Repo
@@ -88,8 +88,8 @@ defmodule Alternera.Integration.TenantDisableLiveConnectionsTest do
     setup do
       upstream = start_plain_upstream!("live-upstream-ok")
       tenant = create_tenant()
-      proxy_user = create_proxy_user(tenant, %{})
-      auth = basic_auth_header(proxy_user.username, proxy_user.__metadata__[:plaintext_password])
+      client = create_client(tenant, %{})
+      auth = basic_auth_header(client.username, client.__metadata__[:plaintext_password])
       %{port: port} = start_forward_proxy!()
 
       request = fn path ->
@@ -166,8 +166,8 @@ defmodule Alternera.Integration.TenantDisableLiveConnectionsTest do
 
       upstream = start_plain_upstream!("live-upstream-ok")
       tenant = create_tenant()
-      proxy_user = create_proxy_user(tenant, %{auth_methods: [:client_cert], auth_match: :any})
-      register_cert!(tenant, proxy_user)
+      client = create_client(tenant, %{auth_methods: [:client_cert], auth_match: :any})
+      register_cert!(tenant, client)
       refresh_cert_store!()
       %{port: port} = start_forward_proxy!()
 

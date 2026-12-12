@@ -32,10 +32,10 @@ defmodule Alternera.Pipelines.Constructs.Async do
   a hanging run keeps its slot. What it returns is read by nobody; its
   failure is its own exchange's, logged, never the step's.
 
-  The run is made as `proxy_user_id` when the step names one (a user
-  granted to pipelines, as a Request step names), else as the proxy user
+  The run is made as `as_client_id` when the step names one (a user
+  granted to pipelines, as a Request step names), else as the client
   the exchange signed in as, which needs no grant. An exchange with
-  neither fails the step with `no_proxy_user`.
+  neither fails the step with `no_client`.
 
   A run takes a slot of the tenant's on this node (`AsyncRuns`) and, with
   `max_parallel`, one of the step's. With none free the step fails with
@@ -71,7 +71,7 @@ defmodule Alternera.Pipelines.Constructs.Async do
   alias Alternera.Pipelines.CallInputs
   alias Alternera.Plugin.Location
 
-  @keys ~w(pipeline_id pipeline_name proxy_user_id proxy_user_name inputs run_timeout_ms when_full max_parallel record_runs direction)
+  @keys ~w(pipeline_id pipeline_name as_client_id as_client_name inputs run_timeout_ms when_full max_parallel record_runs direction)
   @default_run_timeout_ms 10_000
   @max_run_timeout_ms 600_000
   @max_parallel 1000
@@ -147,7 +147,7 @@ defmodule Alternera.Pipelines.Constructs.Async do
     {direction, access} = direction(Map.get(settings, "direction"))
 
     with [] <- Map.keys(settings) -- @keys,
-         {:ok, user} <- proxy_user(Map.get(settings, "proxy_user_id")),
+         {:ok, user} <- client(Map.get(settings, "as_client_id")),
          {:ok, inputs} <- inputs(Map.get(settings, "inputs"), access),
          {:ok, timeout} <-
            run_timeout(Map.get(settings, "run_timeout_ms", @default_run_timeout_ms)),
@@ -157,7 +157,7 @@ defmodule Alternera.Pipelines.Constructs.Async do
       {:ok,
        %{
          pipeline_id: id,
-         proxy_user_id: user,
+         as_client_id: user,
          inputs: inputs,
          run_timeout_ms: timeout,
          when_full: when_full,
@@ -179,16 +179,16 @@ defmodule Alternera.Pipelines.Constructs.Async do
   defp direction("answer"), do: {:request, :answer}
   defp direction(_request), do: {:request, :request}
 
-  defp proxy_user(nil), do: {:ok, nil}
+  defp client(nil), do: {:ok, nil}
 
-  defp proxy_user(id) when is_binary(id) do
+  defp client(id) when is_binary(id) do
     case String.trim(id) do
       "" -> {:ok, nil}
       id -> {:ok, id}
     end
   end
 
-  defp proxy_user(_other), do: {:error, "Async: proxy_user_id is a proxy user's id"}
+  defp client(_other), do: {:error, "Async: as_client_id is a client's id"}
 
   # A refusal of an input carries the step's name and its row, so the
   # editor shows it there (`Plugin.RowError`).
@@ -323,11 +323,11 @@ defmodule Alternera.Pipelines.Constructs.Async do
         }
       },
       %{
-        key: "proxy_user_id",
+        key: "as_client_id",
         type: :string,
         required: false,
         description:
-          "The proxy user the run is made as: one granted to pipelines. Without it, the user this exchange signed in as; an exchange with none fails the step with `no_proxy_user`."
+          "The client the run is made as: one granted to pipelines. Without it, the user this exchange signed in as; an exchange with none fails the step with `no_client`."
       },
       %{
         key: "run_timeout_ms",
@@ -371,7 +371,7 @@ defmodule Alternera.Pipelines.Constructs.Async do
   # What the step itself can fail with; the run's failures are its own.
   @impl true
   def raises(%{"pipeline_id" => _id}),
-    do: ["not_found", "input_error", "async_full", "no_proxy_user"]
+    do: ["not_found", "input_error", "async_full", "no_client"]
 
-  def raises(_settings), do: ["input_error", "async_full", "no_proxy_user"]
+  def raises(_settings), do: ["input_error", "async_full", "no_client"]
 end

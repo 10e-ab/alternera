@@ -60,7 +60,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.PreviewColumn do
     doc: "the open drafts of the pipelines this one calls"
 
   attr :wrapper_drafts, :list, required: true, doc: "the open drafts of the pipelines around it"
-  attr :granted_proxy_users, :list, required: true
+  attr :granted_clients, :list, required: true
   attr :current_user, :any, required: true
   attr :myself, :any, required: true
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
@@ -141,7 +141,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.PreviewColumn do
           current_user={@current_user}
           descriptions={PreviewFields.preview_descriptions(assigns)}
           streaming={Draft.step_streaming(@sections, @previous)}
-          proxy_user_names={Map.new(@granted_proxy_users, &{&1.id, &1.display_name})}
+          client_names={Map.new(@granted_clients, &{&1.id, &1.display_name})}
           target={@myself}
           recorded_at={@recorded_at}
           recorded_by={PreviewPanel.recorded_by(@preview_exchange)}

@@ -52,7 +52,7 @@ phx.server`) to create it.
 
 - Web UI through the LB: http://localhost:4000 (dev credentials work — same DB)
 - Proxy through the LB: `curl -x http://localhost:8888 https://example.com`
-  (authenticate with a proxy user from the dev DB: `curl -x http://USER:PASS@localhost:8888 ...`)
+  (authenticate with a client from the dev DB: `curl -x http://USER:PASS@localhost:8888 ...`)
 - HAProxy stats: http://localhost:8404/stats — watch which node takes traffic
 
 Unlike `docker-compose.prod.yml`, which binds the web port to `127.0.0.1`,

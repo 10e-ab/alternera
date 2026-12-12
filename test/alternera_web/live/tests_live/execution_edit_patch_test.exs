@@ -65,10 +65,10 @@ defmodule AlterneraWeb.TestsLive.ExecutionEditPatchTest do
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
-  defp clients(tenant, test) do
+  defp participants(tenant, test) do
     case Sessions.lookup(Sessions.key(tenant.id, :test, test.id)) do
       nil -> []
-      pid -> Session.snapshot(pid).clients
+      pid -> Session.snapshot(pid).participants
     end
   end
 
@@ -119,7 +119,7 @@ defmodule AlterneraWeb.TestsLive.ExecutionEditPatchTest do
     assert editor?(view, ctx.mock)
     refute execution_modal?(view, execution)
     _ = render(view)
-    assert [_] = clients(ctx.tenant, ctx.mock)
+    assert [_] = participants(ctx.tenant, ctx.mock)
 
     view |> element("#test-editor-cancel") |> render_click()
     back = assert_patch(view)
@@ -129,7 +129,7 @@ defmodule AlterneraWeb.TestsLive.ExecutionEditPatchTest do
     assert execution_modal?(view, execution)
     refute has_element?(view, "#test-editor-component-#{ctx.mock.id}")
     _ = render(view)
-    assert clients(ctx.tenant, ctx.mock) == []
+    assert participants(ctx.tenant, ctx.mock) == []
   end
 
   test "an execution opened from the monitor keeps its return_to through the editor",

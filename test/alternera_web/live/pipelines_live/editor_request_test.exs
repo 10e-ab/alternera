@@ -1,7 +1,7 @@
 defmodule AlterneraWeb.PipelinesLive.EditorRequestTest do
   @moduledoc """
   The Request step editor in the pipeline editor (`RequestEditor`): its
-  fields render with the new step's defaults; the proxy-user picker lists
+  fields render with the new step's defaults; the client picker lists
   only the users granted to pipelines; a URL whose origin holds a template
   is refused as it is typed; a valid step is saved as the plugin reads it;
   and the preview says what the step would call, and as whom, without
@@ -72,7 +72,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorRequestTest do
 
   defp granted(tenant, name),
     do:
-      create_proxy_user(tenant, %{
+      create_client(tenant, %{
         display_name: name,
         auth_methods: [:password],
         auth_match: :any,
@@ -144,7 +144,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorRequestTest do
     assert has_element?(view, "##{@card}-success[value='2xx']")
     assert has_element?(view, "##{@card}-follow-redirects")
     # The only granted user is preselected.
-    assert has_element?(view, "##{@card}-proxy-user option[value='#{only.id}'][selected]")
+    assert has_element?(view, "##{@card}-client option[value='#{only.id}'][selected]")
 
     assert has_element?(view, "##{@card}-retry-max[value='1']")
     assert has_element?(view, "##{@card}-retry-delay")
@@ -159,7 +159,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorRequestTest do
     assert has_element?(view, "##{@card}-timeout")
   end
 
-  test "the proxy-user picker lists the granted users only", %{
+  test "the client picker lists the granted users only", %{
     conn: conn,
     tenant: tenant,
     pipeline: pipeline
@@ -168,7 +168,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorRequestTest do
     second = granted(tenant, "Second bot")
 
     ungranted =
-      create_proxy_user(tenant, %{
+      create_client(tenant, %{
         display_name: "Not granted",
         auth_methods: [:password],
         auth_match: :any
@@ -177,13 +177,13 @@ defmodule AlterneraWeb.PipelinesLive.EditorRequestTest do
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     add_step(view, "request")
 
-    select = "##{@card}-proxy-user"
+    select = "##{@card}-client"
     assert has_element?(view, "#{select} option[value='#{allowed.id}']", "Allowed bot")
     assert has_element?(view, "#{select} option[value='#{second.id}']", "Second bot")
     refute has_element?(view, "#{select} option[value='#{ungranted.id}']")
     # Two granted: none is preselected.
     refute has_element?(view, "#{select} option[selected][value='#{allowed.id}']")
-    refute has_element?(view, "##{@card}-no-proxy-users")
+    refute has_element?(view, "##{@card}-no-clients")
   end
 
   test "without a granted user, a note says how to grant one", %{
@@ -193,7 +193,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorRequestTest do
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     add_step(view, "request")
 
-    assert has_element?(view, "##{@card}-no-proxy-users", "Pipelines may act as this user")
+    assert has_element?(view, "##{@card}-no-clients", "Pipelines may act as this client")
   end
 
   test "a URL whose origin holds a template is refused as it is typed", %{
@@ -233,7 +233,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorRequestTest do
     type_into(view, "#{@card}-send-body", "true")
     assert has_element?(view, "##{@card}-loc-source-in")
     type_into(view, "#{@card}-to-0-loc-target-address", "translation")
-    type_into(view, "#{@card}-proxy-user", first.id)
+    type_into(view, "#{@card}-client", first.id)
     type_into(view, "#{@card}-success", "2xx, 304")
     type_into(view, "#{@card}-follow-redirects", "true")
     type_into(view, "#{@card}-retry-max", "3")
@@ -260,7 +260,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorRequestTest do
              "targets" => [
                %{"output" => "body", "to" => %{"in" => "vars", "name" => "translation"}}
              ],
-             "proxy_user_id" => first.id,
+             "as_client_id" => first.id,
              "success_statuses" => ["2xx", "304"],
              "follow_redirects" => true,
              "retry" => %{
@@ -564,7 +564,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorRequestTest do
                 "method" => "GET",
                 "url" => "https://api.example.test/lookup",
                 "target" => %{"in" => "vars", "name" => "lookup"},
-                "proxy_user_id" => bot.id
+                "as_client_id" => bot.id
               }
             }
           ]

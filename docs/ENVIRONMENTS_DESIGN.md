@@ -21,7 +21,7 @@ stages side by side.
 The product cannot express that today. Three things are asked for:
 
 - set an environment on a reverse site;
-- set an environment per proxy user;
+- set an environment per client;
 - promote a pipeline to an environment.
 
 Environments are a licensed feature.
@@ -37,7 +37,7 @@ Environments are a licensed feature.
 - **Who does not:** pipelines resolve global variables only.
   `Pipelines.TenantVars.environment/1` always answers `nil`, and its
   moduledoc names it the one place that will decide otherwise.
-  `VariableManifest` asks it with `nil` too. Reverse sites, proxy users,
+  `VariableManifest` asks it with `nil` too. Reverse sites, clients,
   replay and a pipeline's Request/Authorize steps have no environment.
 - **`is_active` and `set_active`** have no effect (the user guide says so).
 - **Licensing:** there is no `:environments` feature. Create and update of an
@@ -46,12 +46,12 @@ Environments are a licensed feature.
 - **Releases** (`Pipelines.Releases`) are the nearest thing to promotion.
   With release control on, a save is the *candidate* and traffic gets
   `pipelines.released_revision`. Preview traffic gets the candidate: the
-  preview token, proxy users in `release_preview_proxy_user_ids`, a replay
+  preview token, clients in `release_preview_client_ids`, a replay
   pass. That is a fixed two-stage model.
-- **Per-proxy-user pins:** `compiled_pipelines_version`, `mock_version`,
+- **Per-client pins:** `compiled_pipelines_version`, `mock_version`,
   `spy_version` ride from `Proxy.Authenticator` (and
   `ProxyClientCertStore`) through `auth_info` onto the exchange and into
-  `Pipelines.Engine`. On the reverse door the proxy user comes from
+  `Pipelines.Engine`. On the reverse door the client comes from
   `Proxy.ReverseSignIn`, per request; the pins do not appear to apply there.
 - **Release files** already carry pipelines, frozen tests, triggers and a
   `requires` manifest of variables (secrets by name and kind only), and
@@ -74,7 +74,7 @@ Environments are a licensed feature.
    the master copy of what is edited; git is the transport and the history.
    Git as the source of truth (option b, GitOps) can come later on the same
    file format.
-7. **Per user means the proxy user.** Console users get no environment.
+7. **Per user means the client.** Console users get no environment.
 8. **Developers promote.** No new role; the gate in front of Prod is the
    git review on Prod's branch or activation on the Prod machine.
 
@@ -98,7 +98,7 @@ Every tenant also has one built-in environment, **Saved** (`builtin`): made
 with the tenant, first in the order, following saves, on this installation,
 never deleted. With the licence it is an ordinary first environment that can
 be renamed and given variables and settings of its own. Without it, Saved
-and the default are all the free tier gets: a proxy user, a reverse site, a
+and the default are all the free tier gets: a client, a reverse site, a
 replay or Try it out can run requests on the saved pipelines before a
 release makes them live, which is what the release preview gave before
 environments replaced it.
@@ -119,16 +119,16 @@ On the machine that runs it:
 - its traffic, recordings, executions and trigger runs.
 
 Tenant-wide, shared by all its environments: pipelines and their
-revisions, tests, API definitions, plugin settings, proxy users, members,
+revisions, tests, API definitions, plugin settings, clients, members,
 certificates, usage plans, trusted issuers.
 
 ### Which environment a request runs in
 
-1. The signed-in proxy user's `environment_id`, if set (both doors).
+1. The signed-in client's `environment_id`, if set (both doors).
 2. Else the reverse site's `environment_id`.
 3. Else the default environment.
 
-A proxy user wins over a site, so a tester account can reach QA through any
+A client wins over a site, so a tester account can reach QA through any
 hostname. The environment is stamped on the exchange.
 
 ### What the environment decides
@@ -161,7 +161,7 @@ request; that is acceptable for Dev, and its traffic is low.
 
 - **Release control and the candidate** become two environments: one that
   follows saves and one that takes releases.
-- **`release_preview_proxy_user_ids`** becomes a proxy user's environment.
+- **`release_preview_client_ids`** becomes a client's environment.
 - **`compiled_pipelines_version` pins** are covered by an environment and can
   go once promotion is per environment.
 
@@ -213,7 +213,7 @@ to Prod's branch, not what Prod runs live.
 - **Variables:** one table, a row per key, a column per environment, so a
   missing value shows. It replaces the global list plus the environment
   select.
-- **Reverse site and proxy user** forms get an **Environment** select.
+- **Reverse site and client** forms get an **Environment** select.
 - **Settings → Environments:** name, colour, order (drag), source, git
   branch, local or remote.
 
@@ -234,9 +234,9 @@ Each step is usable on its own.
    and `reorder`; drop `is_active`; an Environments page in the tenant
    admin. `source`, `git_branch` and `location` arrive with the steps that
    use them (4 and 5), so no field exists before it does something.
-2. **Requests run in an environment.** `environment_id` on proxy users and
+2. **Requests run in an environment.** `environment_id` on clients and
    reverse sites; `Proxy.RequestEnvironment` resolves it from the
-   exchange's `proxy_user_id` and `reverse_site_id` when the recorder
+   exchange's `client_id` and `reverse_site_id` when the recorder
    routes the row, so both doors are covered without touching `auth_info`;
    stamped on the exchange and its executions; an Environment filter in
    Monitor and Executions. The header picker comes with step 4, and the
@@ -287,7 +287,7 @@ Each step is usable on its own.
      default environment (a request in none) is no row: release control
      is its `source`. Reached through the API's activate with
      `environment_id`; UI in 4c.
-   - **4b.** The preview token, preview proxy users, preview release,
+   - **4b.** The preview token, preview clients, preview release,
      replay pass and `compiled_pipelines_version` pins give way to
      environments. Built: the engine reads nothing of the request to
      choose what runs; a replay through the forward door picks its
@@ -296,7 +296,7 @@ Each step is usable on its own.
      live in a named environment that serves
      releases; the mock and spy pins stay. Anonymous preview on the
      live hostname is gone: a tester reaches an environment through
-     their proxy user or a reverse site.
+     their client or a reverse site.
    - **4c.** Header environment picker, a column per environment in the
      pipelines list, Promote, the Releases tab, API, MCP and CLI.
    - **4d.** Stores, the response cache, Throttle and the circuit
@@ -352,7 +352,7 @@ Each step is usable on its own.
      (`ExportImport.ReleaseDirectory`): `release.yaml`, a file per
      pipeline, schemas, API definitions and step files apart, sorted
      keys, no `exported_at`, `number` or database ids (a pipeline and a
-     proxy user go by name; `read/1` gives each name a UUID no record
+     client go by name; `read/1` gives each name a UUID no record
      has, so the importer matches by name), so the same release always
      gives the same bytes. `source` records the installation
      (`INSTALLATION_NAME`, else the host name), the release and, from
@@ -399,7 +399,7 @@ Each step is usable on its own.
    environment's `compile_releases` (off by default, not for a remote
    one) decides whether a release made live in it is compiled; turning
    it off runs it interpreted at once. A remote environment cannot be a
-   proxy user's or reverse site's, a place a trigger runs in or a
+   client's or reverse site's, a place a trigger runs in or a
    replay's environment; an environment cannot turn remote while one of
    them names it, and the migration cleared the references there were.
    A remote environment is made live in without a variable check here.

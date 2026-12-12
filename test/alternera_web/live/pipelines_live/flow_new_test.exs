@@ -806,7 +806,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowNewTest do
     end
 
     # The page opens the draft's session and joins it a moment later. A
-    # session no client is in stops after `:editing_idle_ms` and drops a new
+    # session no participant is in stops after `:editing_idle_ms` and drops a new
     # document's draft, and the join opens it again with
     # `FlowState.draft_open_opts/1`: as the page first opened it, seed and
     # blank base, or the seeded fields would stop being unsaved. Opened here

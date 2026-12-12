@@ -12,7 +12,7 @@ defmodule Alternera.Mcp.PipelinesToolsOpenSessionTest do
 
   import Alternera.EditingSessionHelpers
 
-  alias Alternera.Editing.Client
+  alias Alternera.Editing.Participant
   alias Alternera.Editing.Session
   alias Alternera.Mcp.PipelinesTools
   alias Alternera.Pipelines.Pipeline
@@ -37,7 +37,7 @@ defmodule Alternera.Mcp.PipelinesToolsOpenSessionTest do
       |> Ash.get!(ctx.pipeline.id, authorize?: false, tenant: ctx.tenant.id)
       |> Map.fetch!(:name)
 
-  test "refused while a client is in the draft, naming who, and nothing is written" do
+  test "refused while a participant is in the draft, naming who, and nothing is written" do
     ctx = setup_session()
     {_pid, _a, _snap} = join_as(ctx.session, ctx.ada, :a)
 
@@ -54,16 +54,16 @@ defmodule Alternera.Mcp.PipelinesToolsOpenSessionTest do
 
   test "refused for a live row of another instance" do
     ctx = setup_session()
-    # No local session clients: the session is running but empty.
-    Client
+    # No local session participants: the session is running but empty.
+    Participant
     |> Ash.Changeset.for_create(:upsert, %{
       tenant_id: ctx.tenant.id,
       kind: :pipeline,
       document_id: ctx.pipeline.id,
-      client_id: "lv:remote-1",
+      participant_id: "lv:remote-1",
       instance_id: "other-instance",
       name: "Remote Rita",
-      client_kind: :user,
+      participant_kind: :user,
       mode: :edit,
       last_seen: DateTime.utc_now()
     })

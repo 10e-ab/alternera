@@ -97,7 +97,7 @@ RCE.CodeModule: Code Execution in `Code.eval_file`|lib/alternera/release.ex|seed
 RCE.Compile: Code Execution in Compilation or Loading|lib/alternera/pipelines/compiler.ex|source_code
 RCE.Compile: Code Execution in Compilation or Loading|lib/alternera/testing/tests_compiler.ex|source_code
 SQL.Query: SQL injection|lib/alternera/accounts/proxy_ip_address.ex|sql
-SQL.Query: SQL injection|lib/alternera/accounts/proxy_user.ex|sql
+SQL.Query: SQL injection|lib/alternera/accounts/client.ex|sql
 SQL.Query: SQL injection|lib/alternera/deleted_version_pruner.ex|sql
 SQL.Query: SQL injection|lib/alternera/deleted_version_pruner.ex|sql
 SQL.Query: SQL injection|lib/alternera/export_import/api_definition_import.ex|sql
@@ -122,9 +122,9 @@ SQL.Query: SQL injection|lib/alternera/pipelines/revisions.ex|whole_version_exis
 SQL.Query: SQL injection|lib/alternera/pipelines/store/persistent.ex|sql
 SQL.Query: SQL injection|lib/alternera/pipelines/store/persistent.ex|sql
 SQL.Query: SQL injection|lib/alternera/pipelines/store/persistent.ex|sql
-SQL.Query: SQL injection|lib/alternera/proxy/caller_limits/flusher.ex|sql
-SQL.Query: SQL injection|lib/alternera/proxy/caller_limits/flusher.ex|sql
-SQL.Query: SQL injection|lib/alternera/proxy/caller_limits/plans.ex|sql
+SQL.Query: SQL injection|lib/alternera/proxy/client_limits/flusher.ex|sql
+SQL.Query: SQL injection|lib/alternera/proxy/client_limits/flusher.ex|sql
+SQL.Query: SQL injection|lib/alternera/proxy/client_limits/plans.ex|sql
 SQL.Query: SQL injection|lib/alternera/proxy/host_traffic_summary.ex|sql
 SQL.Query: SQL injection|lib/alternera/resources/orphans.ex|Elixir.TenantCleanup
 SQL.Query: SQL injection|lib/alternera/resources/tenant_sweeper.ex|Elixir.TenantCleanup
@@ -146,7 +146,7 @@ SQL.Query: SQL injection|lib/alternera/workers/partition_maintenance_worker.ex|s
 SQL.Query: SQL injection|lib/alternera/workers/partition_maintenance_worker.ex|staging_table
 SQL.Query: SQL injection|lib/alternera_web/live/observatory_live.ex|query
 SQL.Query: SQL injection|lib/alternera_web/live/observatory_live.ex|query
-SQL.Query: SQL injection|lib/alternera_web/live/tenant_show/proxy_users_tab.ex|sql
+SQL.Query: SQL injection|lib/alternera_web/live/tenant_show/clients_tab.ex|sql
 SQL.Query: SQL injection|lib/alternera_web/live/tenant_show_live.ex|sql
 SQL.Query: SQL injection|lib/alternera_web/live/tenant_show_live.ex|stmt
 SQL.Query: SQL injection|packages/alternera_resource_sdk/lib/alternera/resource/migrations.ex|schema

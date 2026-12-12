@@ -430,7 +430,8 @@ defmodule AlterneraWeb.WorkbenchApiDefinitionItemTest do
       %{key: key, bob: bob}
     end
 
-    test "another client's edit reaches the open tab, and the tab's reaches the draft", ctx do
+    test "another participant's edit reaches the open tab, and the tab's reaches the draft",
+         ctx do
       view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
       # The tab joined when it was drawn.
       _ = render(view)
@@ -441,11 +442,11 @@ defmodule AlterneraWeb.WorkbenchApiDefinitionItemTest do
 
       task =
         Task.async(fn ->
-          {:ok, client, _snap} = Session.join(pid, ctx.bob)
-          send(parent, {:bob, client})
+          {:ok, participant, _snap} = Session.join(pid, ctx.bob)
+          send(parent, {:bob, participant})
 
           receive do
-            {:apply, op} -> send(parent, {:applied, Session.apply(pid, client, op)})
+            {:apply, op} -> send(parent, {:applied, Session.apply(pid, participant, op)})
           end
 
           receive do
@@ -453,7 +454,7 @@ defmodule AlterneraWeb.WorkbenchApiDefinitionItemTest do
           end
         end)
 
-      assert_receive {:bob, _client}, 2_000
+      assert_receive {:bob, _participant}, 2_000
       assert has_element?(view, "#wb-api-definition-draft-others", "Bob")
 
       send(

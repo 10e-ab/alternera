@@ -60,7 +60,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
   alias Alternera.Proxy.ExchangeMetadata
   alias Alternera.Proxy.HttpExchangeRecorder
   alias Alternera.Proxy.Interceptors.PipelineHook
-  alias Alternera.Proxy.RecordedCaller
+  alias Alternera.Proxy.RecordedClient
   alias Alternera.Proxy.RequestEnvironment
   alias Alternera.Proxy.Response
   alias Alternera.Proxy.ReverseHeaders
@@ -1963,8 +1963,8 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
         client_ip: effective_client_ip(state),
         user_agent: header_value_ci(request_headers_map, "user-agent"),
         requested_at: requested_at,
-        user_id: auth_info_field(state, :proxy_user_id),
-        proxy_user_id: auth_info_field(state, :proxy_user_id),
+        user_id: auth_info_field(state, :client_id),
+        client_id: auth_info_field(state, :client_id),
         tenant_id: state.tenant_id,
         auth_method: auth_info_field(state, :method),
         auth_ip: effective_client_ip(state),
@@ -1976,7 +1976,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
         # `traceparent`, read by the HTTP/1.1 door (`Proxy.TraceContext`).
         trace_id: Map.get(parsed, :trace_id)
       }
-      |> Map.merge(RecordedCaller.fields(Map.get(state, :auth_info)))
+      |> Map.merge(RecordedClient.fields(Map.get(state, :auth_info)))
       |> put_request_environment(Map.get(state, :auth_info))
       |> put_reverse_exchange_fields(state)
       |> put_pipeline_fields(parsed)

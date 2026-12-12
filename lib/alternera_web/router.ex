@@ -426,19 +426,19 @@ defmodule AlterneraWeb.Router do
         :search_users,
         :create_user,
         :update_user_admin_status,
-        # Admin tools - Proxy Users
-        :list_proxy_users,
-        :create_proxy_user,
-        :update_proxy_user,
-        :delete_proxy_user,
-        :regenerate_proxy_user,
-        :list_proxy_user_api_keys,
-        :create_proxy_user_api_key,
-        :update_proxy_user_api_key,
-        :delete_proxy_user_api_key,
-        :list_proxy_user_jwt_subjects,
-        :create_proxy_user_jwt_subject,
-        :delete_proxy_user_jwt_subject,
+        # Admin tools - Clients
+        :list_clients,
+        :create_client,
+        :update_client,
+        :delete_client,
+        :regenerate_client,
+        :list_client_api_keys,
+        :create_client_api_key,
+        :update_client_api_key,
+        :delete_client_api_key,
+        :list_client_jwt_subjects,
+        :create_client_jwt_subject,
+        :delete_client_jwt_subject,
         :list_trusted_issuers,
         :create_trusted_issuer,
         :update_trusted_issuer,
@@ -490,10 +490,10 @@ defmodule AlterneraWeb.Router do
         :create_usage_plan,
         :update_usage_plan,
         :delete_usage_plan,
-        :get_caller_usage,
-        :reset_caller_usage,
-        :get_caller_assertion_keys,
-        :rotate_caller_signing_key,
+        :get_client_usage,
+        :reset_client_usage,
+        :get_token_signing_keys,
+        :rotate_token_signing_key,
         # Admin tools - Tenant Members
         :list_tenant_members,
         :add_tenant_member,
@@ -720,10 +720,10 @@ defmodule AlterneraWeb.Router do
     get "/up", UpController, :show
   end
 
-  # A tenant's caller-assertion keys, fetched by upstreams with no session
-  # and any Accept, so outside every pipeline (CallerKeysController).
+  # A tenant's client-identity-token keys, fetched by upstreams with no session
+  # and any Accept, so outside every pipeline (TokenKeysController).
   scope "/.well-known/alternera", AlterneraWeb do
-    get "/:tenant_id/jwks.json", CallerKeysController, :show
+    get "/:tenant_id/jwks.json", TokenKeysController, :show
   end
 
   # A tenant's token endpoint (client credentials): clients call it with no
@@ -735,7 +735,7 @@ defmodule AlterneraWeb.Router do
 
   # Webhook routes: the `:api` pipeline requires an API key (or session
   # user); the scenario token in the path is then resolved only inside the
-  # caller's tenants — see WebhookController.
+  # client's tenants — see WebhookController.
   scope "/api/webhooks", AlterneraWeb do
     pipe_through [:api]
 
@@ -822,16 +822,16 @@ defmodule AlterneraWeb.Router do
     post "/tenants/:id/passthrough", TestController, :configure_passthrough
     post "/tenants/:id/passthrough/clear", TestController, :clear_passthrough
 
-    # Portable test identities (027, FR-050): mint/rotate basic-auth proxy
-    # users for the tenant; credentials returned once, never persisted
+    # Portable test identities (027, FR-050): mint/rotate basic-auth
+    # clients for the tenant; credentials returned once, never persisted
     post "/tenants/:id/test-identities", TestController, :mint_test_identities
 
     # The tenant's active interception CA, so a containerised test client can
     # trust the certificates the proxy mints (037).
     get "/tenants/:id/ca", TestController, :tenant_ca
 
-    # Client-certificate test identity (029): register the caller's public
-    # certificate against a fresh cert-authenticated proxy user, so load and
+    # Client-certificate test identity (029): register the client's public
+    # certificate against a fresh cert-authenticated client, so load and
     # system tests can exercise the secure ingress. The caller keeps the
     # private key — it is never sent here.
     post "/tenants/:id/test-client-certs", TestController, :mint_test_client_cert
@@ -854,7 +854,7 @@ defmodule AlterneraWeb.Router do
 
     # Auth & rate limiting
     post "/auth/clear-rate-limit", TestController, :clear_auth_rate_limit
-    post "/auth/invalidate-proxy-user-cache", TestController, :invalidate_proxy_user_cache
+    post "/auth/invalidate-client-cache", TestController, :invalidate_client_cache
     post "/auth/force-refresh-ip-cache", TestController, :force_refresh_ip_cache
     post "/rate-limiting/pause", TestController, :pause_rate_limiting
     post "/rate-limiting/resume", TestController, :resume_rate_limiting
@@ -986,7 +986,7 @@ defmodule AlterneraWeb.Router do
   end
 
   # The API pipelines' side of the same gate. A browser is sent to the change
-  # form; an API caller cannot follow it, so it gets a 403 saying why. Without
+  # form; an API client cannot follow it, so it gets a 403 saying why. Without
   # this, the session token (readable in the signed cookie) or an API key used
   # the account while the temporary password stayed in place.
   defp refuse_pending_password_change(conn, _opts) do

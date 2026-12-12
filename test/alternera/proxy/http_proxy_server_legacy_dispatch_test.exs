@@ -47,8 +47,8 @@ defmodule Alternera.Proxy.HttpProxyServerLegacyDispatchTest do
     # complete, and a presented credential is evaluated before the address.
     test "partial head from a registered address → :incomplete, not the address's user" do
       tenant = create_tenant()
-      proxy_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
-      _ip = create_proxy_ip(proxy_user, tenant, "192.168.9.40")
+      client = create_client(tenant, %{auth_methods: [:ip], auth_match: :any})
+      _ip = create_proxy_ip(client, tenant, "192.168.9.40")
 
       partial = "GET / HTTP/1.1\r\nHost: x.example\r\n"
       assert :incomplete = HttpProxyServer.authenticate_for_streaming(partial, "192.168.9.40")
@@ -59,7 +59,7 @@ defmodule Alternera.Proxy.HttpProxyServerLegacyDispatchTest do
                HttpProxyServer.authenticate_for_streaming(complete, "192.168.9.40")
 
       assert tenant_id == tenant.id
-      assert user_id == proxy_user.id
+      assert user_id == client.id
     end
 
     test "full head with a bogus Proxy-Authorization → :unauthenticated (not :incomplete)" do

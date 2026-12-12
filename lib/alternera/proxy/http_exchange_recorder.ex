@@ -28,7 +28,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
   alias Alternera.Proxy.ExchangeBuffer
   alias Alternera.Proxy.Interceptors.PipelineHook
   alias Alternera.Proxy.Interceptors.TestHook
-  alias Alternera.Proxy.RecordedCaller
+  alias Alternera.Proxy.RecordedClient
   alias Alternera.Proxy.RecordingRetry
   alias Alternera.Proxy.RecordingTasks
   alias Alternera.Proxy.RequestEnvironment
@@ -61,7 +61,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
 
     # Get tenant_id from auth_info for tenant-specific redaction
     tenant_id = Map.get(auth_info, :tenant_id)
-    caller = RecordedCaller.fields(auth_info)
+    client = RecordedClient.fields(auth_info)
 
     # Measure header redaction
     header_redact_start = System.monotonic_time(:microsecond)
@@ -147,15 +147,15 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
       user_agent: get_header_value(redacted_headers, "User-Agent"),
       requested_at: requested_at,
       user_id: user_id,
-      # user_id is actually the proxy_user_id from auth
-      proxy_user_id: user_id,
+      # user_id is actually the client_id from auth
+      client_id: user_id,
       tenant_id: Map.get(auth_info, :tenant_id),
       auth_method: Map.get(auth_info, :method),
       auth_ip: Map.get(auth_info, :ip),
-      # Who the caller was (`Proxy.RecordedCaller`).
-      caller_key: caller.caller_key,
-      caller_name: caller.caller_name,
-      usage_plan_id: caller.usage_plan_id,
+      # Who the client was (`Proxy.RecordedClient`).
+      client_ref: client.client_ref,
+      client_name: client.client_name,
+      usage_plan_id: client.usage_plan_id,
       # Client protocol - defaults to HTTP/1.1, can be overridden by request_data
       client_protocol: Map.get(request_data, :client_protocol, "HTTP/1.1"),
       # Spy test info (if this request matched an spy test)
@@ -422,9 +422,9 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
       trace_id: Map.get(prepared_request, :trace_id),
       direction: Map.get(prepared_request, :direction, :forward),
       reverse_site_id: Map.get(prepared_request, :reverse_site_id),
-      proxy_user_id: prepared_request.proxy_user_id,
-      caller_key: Map.get(prepared_request, :caller_key),
-      caller_name: Map.get(prepared_request, :caller_name),
+      client_id: prepared_request.client_id,
+      client_ref: Map.get(prepared_request, :client_ref),
+      client_name: Map.get(prepared_request, :client_name),
       usage_plan_id: Map.get(prepared_request, :usage_plan_id),
       request_text_body: request_text,
       request_binary_body: request_binary,
@@ -709,7 +709,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
 
   # The codecs pass the environment the request ran in, which its pipelines
   # read their variables in; a path that does not is resolved here from
-  # the row's proxy user and site.
+  # the row's client and site.
   defp stamp_environment(db_record, exchange, prepared_request) do
     environment_id =
       case Map.fetch(prepared_request, :environment_id) do
@@ -718,7 +718,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
 
         :error ->
           RequestEnvironment.resolve(
-            Map.get(exchange, :proxy_user_id),
+            Map.get(exchange, :client_id),
             Map.get(exchange, :reverse_site_id)
           )
       end
@@ -1495,9 +1495,9 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
       retry_count: retry_count,
       responded_at: DateTime.utc_now(),
       # Common
-      proxy_user_id: prepared_request.proxy_user_id,
-      caller_key: Map.get(prepared_request, :caller_key),
-      caller_name: Map.get(prepared_request, :caller_name),
+      client_id: prepared_request.client_id,
+      client_ref: Map.get(prepared_request, :client_ref),
+      client_name: Map.get(prepared_request, :client_name),
       usage_plan_id: Map.get(prepared_request, :usage_plan_id),
       tenant_id: prepared_request.tenant_id,
       # Pipelines tracking
@@ -1581,9 +1581,9 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
       retry_count: 0,
       responded_at: DateTime.utc_now(),
       # Common
-      proxy_user_id: prepared_request.proxy_user_id,
-      caller_key: Map.get(prepared_request, :caller_key),
-      caller_name: Map.get(prepared_request, :caller_name),
+      client_id: prepared_request.client_id,
+      client_ref: Map.get(prepared_request, :client_ref),
+      client_name: Map.get(prepared_request, :client_name),
       usage_plan_id: Map.get(prepared_request, :usage_plan_id),
       tenant_id: prepared_request.tenant_id,
       # Pipelines tracking
@@ -2178,7 +2178,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
     |> Map.put(:id, Ecto.UUID.dump!(record_id))
     |> Map.put(:created_at, now)
     |> Map.update(:tenant_id, nil, &dump_uuid/1)
-    |> Map.update(:proxy_user_id, nil, &dump_uuid/1)
+    |> Map.update(:client_id, nil, &dump_uuid/1)
     |> Map.update(:executed_test_id, nil, &dump_uuid/1)
     |> Map.update(:test_execution_id, nil, &dump_uuid/1)
     |> Map.update(:inbound_connection_id, nil, &dump_uuid/1)

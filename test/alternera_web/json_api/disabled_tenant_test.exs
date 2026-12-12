@@ -26,7 +26,7 @@ defmodule AlterneraWeb.JsonApi.DisabledTenantTest do
     Ash.update!(tenant, %{disabled: true}, action: :update, authorize?: false)
   end
 
-  defp sub_resource_path(tenant_id), do: "/api/json/tenants/#{tenant_id}/proxy-users"
+  defp sub_resource_path(tenant_id), do: "/api/json/tenants/#{tenant_id}/clients"
 
   describe "tenant-scoped sub-resources" do
     test "are served while the tenant is enabled, refused once it is disabled", ctx do
@@ -149,7 +149,7 @@ defmodule AlterneraWeb.JsonApi.DisabledTenantTest do
     end
 
     test "a tenant segment that is not a UUID is refused", ctx do
-      conn = get(ctx.conn, "/api/json/tenants/not-a-uuid/proxy-users")
+      conn = get(ctx.conn, "/api/json/tenants/not-a-uuid/clients")
       assert conn.status == 400
     end
   end

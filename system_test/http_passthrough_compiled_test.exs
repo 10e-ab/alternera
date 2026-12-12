@@ -66,14 +66,14 @@ defmodule Alternera.SystemTest.HttpPassthroughCompiledTest do
 
     # Use the pre-configured system test tenant (127.0.0.3)
     tenant = SystemTestHelper.get_system_test_tenant()
-    proxy_user = SystemTestHelper.get_system_test_proxy_user()
+    client = SystemTestHelper.get_system_test_client()
 
     # Ensure we start in interpreted mode for each test
     deactivate_compiled_mode(tenant.id)
 
     %{
       tenant: tenant,
-      proxy_user: proxy_user
+      client: client
     }
   end
 

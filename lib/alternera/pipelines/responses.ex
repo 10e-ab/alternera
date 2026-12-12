@@ -308,7 +308,7 @@ defmodule Alternera.Pipelines.Responses do
       %{status: "407", reason: "the forward proxy's sign-in fails"},
       %{
         status: "429",
-        reason: "the forward proxy user's usage plan is over its rate or quota"
+        reason: "the forward client's usage plan is over its rate or quota"
       }
     ]
   end
@@ -327,7 +327,7 @@ defmodule Alternera.Pipelines.Responses do
 
         [
           %{status: "401", reason: "sign-in fails or is missing at #{names}"},
-          %{status: "403", reason: "a signed-in proxy user is outside its allowed networks"},
+          %{status: "403", reason: "a signed-in client is outside its allowed networks"},
           %{status: "429", reason: "too many failed sign-ins from the client's address"}
         ]
       end
@@ -338,12 +338,12 @@ defmodule Alternera.Pipelines.Responses do
           [
             %{
               status: "429",
-              reason: "the caller's usage plan is over its rate or quota (#{site_names(planned)})"
+              reason: "the client's usage plan is over its rate or quota (#{site_names(planned)})"
             }
           ]
 
         signing != [] ->
-          [%{status: "429", reason: "a signed-in caller's usage plan is over its rate or quota"}]
+          [%{status: "429", reason: "a signed-in client's usage plan is over its rate or quota"}]
 
         true ->
           []
@@ -358,7 +358,7 @@ defmodule Alternera.Pipelines.Responses do
 
   defp access(pipeline) do
     if Access.restricted?(pipeline),
-      do: [%{status: "403", reason: "the pipeline's access block refuses the caller"}],
+      do: [%{status: "403", reason: "the pipeline's access block refuses the client"}],
       else: []
   end
 

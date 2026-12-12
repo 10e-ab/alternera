@@ -19,7 +19,7 @@ defmodule Alternera.Pipelines.PipelineExecution do
   `reductions` is the steps' reductions in all; `success` is false and
   `error_message` set when a step failed. `step_time_us` is
   this pipeline's own steps' time; `response_time_us`, `status_code`,
-  `caller_key`, `caller_name`, `usage_plan_id` and `environment_id` are the
+  `client_ref`, `client_name`, `usage_plan_id` and `environment_id` are the
   exchange's, copied onto the row when it is written.
 
   The table is partitioned (list by tenant, range by UUIDv7 id) and has no
@@ -78,8 +78,8 @@ defmodule Alternera.Pipelines.PipelineExecution do
         :step_time_us,
         :response_time_us,
         :status_code,
-        :caller_key,
-        :caller_name,
+        :client_ref,
+        :client_name,
         :usage_plan_id,
         :environment_id
       ]
@@ -289,16 +289,16 @@ defmodule Alternera.Pipelines.PipelineExecution do
       public? true
     end
 
-    # Who the exchange's caller was and the usage plan it was counted
+    # Who the exchange's client was and the usage plan it was counted
     # against, copied from the exchange like its outcome
-    # (`Proxy.RecordedCaller`), so Search can split a pipeline's executions
-    # by caller without the join. Nil for a caller that did not sign in, and
+    # (`Proxy.RecordedClient`), so Search can split a pipeline's executions
+    # by client without the join. Nil for a client that did not sign in, and
     # on a row written before they were copied.
-    attribute :caller_key, :string do
+    attribute :client_ref, :string do
       public? true
     end
 
-    attribute :caller_name, :string do
+    attribute :client_name, :string do
       public? true
     end
 
@@ -307,7 +307,7 @@ defmodule Alternera.Pipelines.PipelineExecution do
     end
 
     # The environment the exchange ran in (`Proxy.RequestEnvironment`),
-    # copied like the caller. Nil when it ran in none.
+    # copied like the client. Nil when it ran in none.
     attribute :environment_id, :uuid do
       public? true
     end

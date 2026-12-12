@@ -2,7 +2,7 @@ defmodule Alternera.Pipelines.TriggersSourceRecordingTest do
   @moduledoc """
   What a source trigger's `record_source_calls` records of its source's
   own calls: the context `Triggers.Source.context/4` builds, used as a
-  source uses it (`Outbound.call/3` as the trigger's proxy user), through
+  source uses it (`Outbound.call/3` as the trigger's client), through
   the real forward side to an upstream on a local port, and the rows the
   recording wrote.
 
@@ -32,7 +32,7 @@ defmodule Alternera.Pipelines.TriggersSourceRecordingTest do
     tenant = set_tenant!(tenant, %{pipeline_calls_send_traceparent: true})
 
     user =
-      create_proxy_user(tenant, %{
+      create_client(tenant, %{
         auth_methods: [:password],
         auth_match: :any,
         pipelines_may_act_as: true
@@ -51,7 +51,7 @@ defmodule Alternera.Pipelines.TriggersSourceRecordingTest do
         %{
           id: trigger_id,
           tenant_id: ctx.tenant.id,
-          proxy_user_id: ctx.user.id,
+          as_client_id: ctx.user.id,
           source: "source_recording_test",
           source_settings: %{},
           record_source_calls: level
@@ -72,7 +72,7 @@ defmodule Alternera.Pipelines.TriggersSourceRecordingTest do
       request = %{method: method, url: url(ctx, prefix <> path), headers: [], body: ""}
 
       assert {:ok, %{}} =
-               Outbound.call(context, request, as: {:proxy_user, ctx.user.id}, timeout_ms: 5_000)
+               Outbound.call(context, request, as: {:client, ctx.user.id}, timeout_ms: 5_000)
     end
 
     %{prefix: prefix, trigger_id: trigger_id}
@@ -89,7 +89,7 @@ defmodule Alternera.Pipelines.TriggersSourceRecordingTest do
              Outbound.call(
                %{tenant_id: ctx.tenant.id, time_left_ms: 5_000},
                request,
-               as: {:proxy_user, ctx.user.id}
+               as: {:client, ctx.user.id}
              )
 
     rows(ctx.tenant.id, prefix, &Enum.any?(&1, fn row -> row.path == "/marker" end))
@@ -98,7 +98,7 @@ defmodule Alternera.Pipelines.TriggersSourceRecordingTest do
   defp rows(tenant_id, prefix, done?, attempts \\ 150) do
     {:ok, %{rows: rows}} =
       TrafficRepo.query(
-        "SELECT url, trace_id, proxy_user_id, status_code FROM http_exchanges " <>
+        "SELECT url, trace_id, client_id, status_code FROM http_exchanges " <>
           "WHERE tenant_id = $1 AND url LIKE $2",
         [Ecto.UUID.dump!(tenant_id), "%" <> prefix <> "/%"]
       )
@@ -108,7 +108,7 @@ defmodule Alternera.Pipelines.TriggersSourceRecordingTest do
         %{
           path: url |> URI.parse() |> Map.fetch!(:path) |> String.replace_prefix(prefix, ""),
           trace_id: trace && Ecto.UUID.load!(trace),
-          proxy_user_id: user && Ecto.UUID.load!(user),
+          client_id: user && Ecto.UUID.load!(user),
           status: status
         }
       end)
@@ -141,10 +141,10 @@ defmodule Alternera.Pipelines.TriggersSourceRecordingTest do
 
     assert paths(rows) == ["/failed/receive", "/full/receive", "/marker", "/settle"]
 
-    # In the trigger's trace, as its proxy user.
+    # In the trigger's trace, as its client.
     for row <- rows, row.path != "/marker" do
       assert row.trace_id == trigger_id
-      assert row.proxy_user_id == ctx.user.id
+      assert row.client_id == ctx.user.id
     end
   end
 
@@ -169,7 +169,7 @@ defmodule Alternera.Pipelines.TriggersSourceRecordingTest do
     end
   end
 
-  # A source's call carries no caller's token, so nothing stamped can be in
+  # A source's call carries no client's token, so nothing stamped can be in
   # it: its row names no part a secret was written to, where it once read
   # "URL, request headers, request body" for an SQS receive.
   test "a recorded call names no part as holding a secret", ctx do
@@ -195,7 +195,7 @@ defmodule Alternera.Pipelines.TriggersSourceRecordingTest do
         %{
           id: Ecto.UUID.generate(),
           tenant_id: ctx.tenant.id,
-          proxy_user_id: ctx.user.id,
+          as_client_id: ctx.user.id,
           source: "source_recording_test",
           source_settings: %{},
           record_source_calls: :messages
@@ -209,7 +209,7 @@ defmodule Alternera.Pipelines.TriggersSourceRecordingTest do
     request = %{method: "GET", url: url(ctx, prefix <> "/receive-raises"), headers: [], body: ""}
 
     assert {:ok, %{}} =
-             Outbound.call(context, request, as: {:proxy_user, ctx.user.id}, timeout_ms: 5_000)
+             Outbound.call(context, request, as: {:client, ctx.user.id}, timeout_ms: 5_000)
 
     assert "/receive-raises" in paths(marker(ctx, prefix))
   end
@@ -232,7 +232,7 @@ defmodule Alternera.Pipelines.TriggersSourceRecordingTest do
           %{
             id: Ecto.UUID.generate(),
             tenant_id: "t",
-            proxy_user_id: "u",
+            as_client_id: "u",
             source: "x",
             source_settings: %{},
             record_source_calls: :off

@@ -27,7 +27,7 @@ defmodule AlterneraWeb.Search.Targets.InboundConnections do
       connection_status_badge: 1
     ]
 
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
   alias Alternera.Proxy.InboundConnection
   alias Alternera.Search.{Fields, Timeline, TimelineTransferBytes}
   alias Alternera.Search.Types
@@ -213,8 +213,8 @@ defmodule AlterneraWeb.Search.Targets.InboundConnections do
        record
        |> ConnectionRows.to_row()
        |> Map.put(
-         :proxy_user_display_name,
-         proxy_user_name(record.proxy_user_id, actor, tenant_id)
+         :client_display_name,
+         client_name(record.client_id, actor, tenant_id)
        )
        |> Map.put(:expanded, true)}
     end
@@ -235,19 +235,19 @@ defmodule AlterneraWeb.Search.Targets.InboundConnections do
     end
   end
 
-  # The monitor joins the proxy user's display name onto the row; there is
+  # The monitor joins the client's display name onto the row; there is
   # no relationship to load (the column is deliberately not a foreign key),
   # so the details read it once. A missing user shows the raw id instead.
-  defp proxy_user_name(nil, _actor, _tenant_id), do: nil
+  defp client_name(nil, _actor, _tenant_id), do: nil
 
-  defp proxy_user_name(proxy_user_id, actor, tenant_id) do
-    case Ash.get(ProxyUser, proxy_user_id, actor: actor, tenant: tenant_id) do
+  defp client_name(client_id, actor, tenant_id) do
+    case Ash.get(Client, client_id, actor: actor, tenant: tenant_id) do
       {:ok, user} ->
         user.display_name
 
       {:error, reason} ->
         Logger.warning(
-          "[Search] Proxy user #{proxy_user_id} of an inbound connection not readable: #{inspect(reason)}"
+          "[Search] Client #{client_id} of an inbound connection not readable: #{inspect(reason)}"
         )
 
         nil

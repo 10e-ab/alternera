@@ -1,28 +1,28 @@
 defmodule Alternera.Pipelines.Access do
   @moduledoc """
   A pipeline's access block: who may run it once it is picked
-  (`access_groups`, `access_proxy_users`, `access_scopes`).
+  (`access_groups`, `access_clients`, `access_scopes`).
 
   Pipelines are picked by host pattern, conditions and priority, so a check
   inside one pipeline is passed by a request that misses it and lands on
   another. The access block is checked after the pick instead, as
-  `Runner.cascade_step/2` enters the pipeline: a caller it does not allow is
+  `Runner.cascade_step/2` enters the pipeline: a client it does not allow is
   refused there, before any of the pipeline's steps runs, and the request
   does not fall through to a lower-priority pipeline.
 
-  A block with all three lists empty allows anyone. Otherwise the caller
+  A block with all three lists empty allows anyone. Otherwise the client
   must have signed in, and:
 
-  * when `access_groups` or `access_proxy_users` is set, be a proxy user
-    named in `access_proxy_users` or be in a group of `access_groups` (the
-    groups `Proxy.CallerGroups` stamped into the request's `auth_info`; an
-    unmapped JWT caller's come from its token, `Proxy.JwtSignIn`);
+  * when `access_groups` or `access_clients` is set, be a client
+    named in `access_clients` or be in a group of `access_groups` (the
+    groups `Proxy.ClientGroups` stamped into the request's `auth_info`; an
+    unmapped token subject's come from its token, `Proxy.JwtSignIn`);
   * when `access_scopes` is set, carry every one of them (`auth_info.scopes`,
-    from the token it signed in with; a caller signed in another way
+    from the token it signed in with; a client signed in another way
     carries none).
 
-  A caller has signed in when it is a proxy user (either door) or a JWT
-  caller with no proxy user. An anonymous caller is never allowed by a
+  A request has signed in when it names a client (either door) or a token
+  subject mapped to no client. An anonymous client is never allowed by a
   block.
 
   The refusal is an error stop of type `forbidden` with status 403
@@ -40,7 +40,7 @@ defmodule Alternera.Pipelines.Access do
   @doc "Whether `pipeline` has an access block."
   @spec restricted?(map()) :: boolean()
   def restricted?(pipeline),
-    do: groups(pipeline) != [] or proxy_users(pipeline) != [] or scopes(pipeline) != []
+    do: groups(pipeline) != [] or clients(pipeline) != [] or scopes(pipeline) != []
 
   @doc "Whether the caller of `request` may run `pipeline`."
   @spec allows?(map(), map()) :: boolean()
@@ -52,7 +52,7 @@ defmodule Alternera.Pipelines.Access do
          scopes_held?(pipeline, auth_info))
   end
 
-  @doc "The error a refused caller's request stops with, for `pipeline_id`."
+  @doc "The error a refused client's request stops with, for `pipeline_id`."
   @spec forbidden(String.t() | nil) :: Error.t()
   def forbidden(pipeline_id) do
     Error.new("forbidden", ErrorAnswer.sentence("forbidden", 403),
@@ -61,17 +61,17 @@ defmodule Alternera.Pipelines.Access do
     )
   end
 
-  defp signed_in?(%{proxy_user_id: id}) when is_binary(id), do: true
+  defp signed_in?(%{client_id: id}) when is_binary(id), do: true
   defp signed_in?(%{method: :jwt, subject: subject}) when is_binary(subject), do: true
   defp signed_in?(_auth_info), do: false
 
   defp who_allowed?(pipeline, auth_info) do
-    case {groups(pipeline), proxy_users(pipeline)} do
+    case {groups(pipeline), clients(pipeline)} do
       {[], []} ->
         true
 
-      {groups, proxy_users} ->
-        Map.get(auth_info, :proxy_user_id) in proxy_users or
+      {groups, clients} ->
+        Map.get(auth_info, :client_id) in clients or
           Enum.any?(Map.get(auth_info, :groups) || [], &(&1 in groups))
     end
   end
@@ -82,7 +82,7 @@ defmodule Alternera.Pipelines.Access do
   end
 
   defp groups(pipeline), do: field(pipeline, :access_groups)
-  defp proxy_users(pipeline), do: field(pipeline, :access_proxy_users)
+  defp clients(pipeline), do: field(pipeline, :access_clients)
   defp scopes(pipeline), do: field(pipeline, :access_scopes)
 
   defp field(pipeline, key) do

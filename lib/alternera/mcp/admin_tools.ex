@@ -1,18 +1,18 @@
 defmodule Alternera.Mcp.AdminTools do
   @moduledoc """
-  MCP tools for proxy user management, tenant membership, and variables.
+  MCP tools for client management, tenant membership, and variables.
   """
 
   use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
 
-  alias Alternera.Accounts.ProxyUser
-  alias Alternera.Accounts.ProxyUserApiKey
-  alias Alternera.Accounts.ProxyUserJwtSubject
+  alias Alternera.Accounts.Client
+  alias Alternera.Accounts.ClientApiKey
+  alias Alternera.Accounts.ClientJwtSubject
   alias Alternera.Accounts.TrustedIssuer
   alias Alternera.Accounts.User
   alias Alternera.Accounts.UserTenantMembership
   alias Alternera.Pipelines.Conventions
-  alias Alternera.Proxy.CallerAssertion
+  alias Alternera.Proxy.ClientIdentityToken
   alias Alternera.Testing.AuthProfile
   alias Alternera.Testing.AuthTokenCache
   alias Alternera.Testing.TestsRuntime
@@ -54,7 +54,7 @@ defmodule Alternera.Mcp.AdminTools do
     :display_static_token
   ]
 
-  # clear_version_pins argument atom -> ProxyUser attribute
+  # clear_version_pins argument atom -> Client attribute
   @version_pin_fields %{
     mock: :mock_version,
     spy: :spy_version
@@ -296,13 +296,13 @@ defmodule Alternera.Mcp.AdminTools do
       end
     end
 
-    # --- Proxy Users ---
+    # --- Clients ---
 
-    action :list_proxy_users, :map do
+    action :list_clients, :map do
       description """
-      List proxy users for the current tenant.
+      List clients for the current tenant.
 
-      Returns proxy users with their display names, auth modes, and activity status.
+      Returns clients with their display names, auth modes, and activity status.
       """
 
       argument :active, :boolean do
@@ -322,7 +322,7 @@ defmodule Alternera.Mcp.AdminTools do
           import Ash.Query
 
           query =
-            ProxyUser
+            Client
             |> filter(tenant_id == ^tenant_id)
             |> sort(display_name: :asc)
             |> limit(input.arguments[:limit] || 100)
@@ -335,25 +335,25 @@ defmodule Alternera.Mcp.AdminTools do
 
           case Ash.read(query, opts) do
             {:ok, users} ->
-              {:ok, %{proxy_users: Enum.map(users, &format_proxy_user/1), count: length(users)}}
+              {:ok, %{clients: Enum.map(users, &format_client/1), count: length(users)}}
 
             {:error, error} ->
-              ErrorLog.log("list proxy users", error)
-              {:error, "Failed to list proxy users: #{inspect(error)}"}
+              ErrorLog.log("list clients", error)
+              {:error, "Failed to list clients: #{inspect(error)}"}
           end
         rescue
           error ->
-            Logger.error("Error in list_proxy_users: #{Exception.message(error)}")
+            Logger.error("Error in list_clients: #{Exception.message(error)}")
             {:error, "Error processing request: #{Exception.message(error)}"}
         end
       end
     end
 
-    action :create_proxy_user, :map do
+    action :create_client, :map do
       description """
-      Create a new proxy user for proxy authentication.
+      Create a new client for proxy authentication.
 
-      Returns the created user including the generated username and plaintext password
+      Returns the created client including the generated username and plaintext password
       (password is only available at creation time, and only when the password
       method is selected).
       """
@@ -365,14 +365,14 @@ defmodule Alternera.Mcp.AdminTools do
 
       argument :auth_methods, {:array, :atom} do
         description """
-        How this user proves who it is, at both doors: any subset of
+        How this client proves who it is, at both doors: any subset of
         password (forward proxy port), api_key (its API keys and the
         tenant's tokens minted from one, at reverse sites), jwt (a trusted
         issuer's token for one of its subjects, at reverse sites),
         client_cert (a registered access certificate, at both) and ip (a
         reserved address, at the forward port and at reverse sites that
         accept the client address). Each door checks the methods it can.
-        Where the user may call from is allowed_networks, not a method.
+        Where the client may call from is allowed_networks, not a method.
         """
 
         default [:password]
@@ -386,13 +386,13 @@ defmodule Alternera.Mcp.AdminTools do
       end
 
       argument :active, :boolean do
-        description "Whether the user is active"
+        description "Whether the client is active"
         default true
       end
 
       argument :test_control_headers, :boolean do
         description """
-        Whether requests authenticated as this user may carry the
+        Whether requests authenticated as this client may carry the
         ALTERNERA-TEST-CREATE, -UPDATE and -DELETE headers, which
         create, overwrite and delete the tenant's tests. Default false. The
         tenant's own switches for those headers must be on as well.
@@ -403,7 +403,7 @@ defmodule Alternera.Mcp.AdminTools do
 
       argument :relay_client_address, :boolean do
         description """
-        Whether this user may assert the end client's address when it
+        Whether this client may assert the end client's address when it
         connects as a relay (rpsr/1). Without it the address the proxy
         observes is recorded. Default false.
         """
@@ -414,7 +414,7 @@ defmodule Alternera.Mcp.AdminTools do
       argument :pipelines_may_act_as, :boolean do
         description """
         Whether pipelines' Request steps may call the forward side as this
-        user. Default false. Only a tenant admin may set it.
+        client. Default false. Only a tenant admin may set it.
         """
 
         default false
@@ -422,7 +422,7 @@ defmodule Alternera.Mcp.AdminTools do
 
       argument :groups, {:array, :string} do
         description """
-        The groups this user belongs to, which pipelines' caller_group
+        The groups this client belongs to, which pipelines' client_group
         conditions match: lower-case letters, digits, ., _ and -, starting
         with a letter or digit, at most 64 characters each, at most 32.
         Default none.
@@ -433,7 +433,7 @@ defmodule Alternera.Mcp.AdminTools do
 
       argument :token_scopes, {:array, :string} do
         description """
-        The scopes the tenant's token endpoint may grant this user (at most
+        The scopes the tenant's token endpoint may grant this client (at most
         32, each 1 to 128 printable characters without space, " or \\). A
         token request naming no scope gets all of them. Default none.
         """
@@ -443,9 +443,9 @@ defmodule Alternera.Mcp.AdminTools do
 
       argument :allowed_networks, {:array, :string} do
         description """
-        The networks this user may call from: IP addresses or CIDR blocks
+        The networks this client may call from: IP addresses or CIDR blocks
         (203.0.113.0/24, 2001:db8::/32), at most 32. Empty (the default):
-        anywhere. Set: however the user signs in, a request from another
+        anywhere. Set: however the client signs in, a request from another
         address is refused (403 at reverse sites and the token endpoint,
         407 at the forward port). These never sign anyone in.
         """
@@ -455,7 +455,7 @@ defmodule Alternera.Mcp.AdminTools do
 
       argument :all_reverse_sites, :boolean do
         description """
-        Whether this user's API keys sign in at every reverse site of the
+        Whether this client's API keys sign in at every reverse site of the
         tenant. Default false.
         """
 
@@ -464,7 +464,7 @@ defmodule Alternera.Mcp.AdminTools do
 
       argument :reverse_site_ids, {:array, :uuid} do
         description """
-        The reverse sites this user's API keys sign in at, when
+        The reverse sites this client's API keys sign in at, when
         all_reverse_sites is false (at most 100). Default none.
         """
 
@@ -473,7 +473,7 @@ defmodule Alternera.Mcp.AdminTools do
 
       argument :usage_plan_id, :uuid do
         description """
-        The usage plan (list_usage_plans) this user's requests are counted
+        The usage plan (list_usage_plans) this client's requests are counted
         against, at the forward door and at every reverse site. Default none.
         """
       end
@@ -499,9 +499,9 @@ defmodule Alternera.Mcp.AdminTools do
             usage_plan_id: input.arguments[:usage_plan_id]
           }
 
-          case Ash.create(ProxyUser, attrs, opts) do
+          case Ash.create(Client, attrs, opts) do
             {:ok, user} ->
-              result = format_proxy_user(user)
+              result = format_client(user)
 
               # Include plaintext password if available (only at creation)
               result =
@@ -516,33 +516,33 @@ defmodule Alternera.Mcp.AdminTools do
               {:error, message}
 
             {:error, error} ->
-              ErrorLog.log("create proxy user", error)
-              {:error, "Failed to create proxy user: #{ErrorMessage.detailed(error)}"}
+              ErrorLog.log("create client", error)
+              {:error, "Failed to create client: #{ErrorMessage.detailed(error)}"}
           end
         rescue
           error ->
-            Logger.error("Error in create_proxy_user: #{Exception.message(error)}")
+            Logger.error("Error in create_client: #{Exception.message(error)}")
             {:error, "Error processing request: #{Exception.message(error)}"}
         end
       end
     end
 
-    action :update_proxy_user, :map do
+    action :update_client, :map do
       description """
-      Update a proxy user's display name, active status, authentication
+      Update a client's display name, active status, authentication
       methods, groups or the reverse sites its API keys sign in at.
 
-      Also pins the compiled mock/spy version served to this proxy user via
+      Also pins the compiled mock/spy version served to this client via
       mock_version/spy_version (0 = interpreted, N = that compiled version).
       Which pipelines it runs follows its environment, not a pin. Setting one of these to a non-nil value
-      requires the compiled_proxy_users licence; this tool takes no version
+      requires the compiled_clients licence; this tool takes no version
       arguments to mean "leave unchanged", so clearing a pin back to the
       tenant default (nil) — always allowed, even unlicensed — is done via
       clear_version_pins instead of passing a version argument as null.
       """
 
-      argument :proxy_user_id, :string do
-        description "UUID of the proxy user"
+      argument :client_id, :string do
+        description "UUID of the client"
         allow_nil? false
       end
 
@@ -551,9 +551,9 @@ defmodule Alternera.Mcp.AdminTools do
 
       argument :auth_methods, {:array, :atom} do
         description """
-        Updated sign-in methods, as for create_proxy_user: any subset of
+        Updated sign-in methods, as for create_client: any subset of
         password, api_key, jwt, client_cert and ip (at least one). Adding
-        password to a user that never had one mints a new password, returned
+        password to a client that never had one mints a new password, returned
         once in the response.
         """
 
@@ -568,7 +568,7 @@ defmodule Alternera.Mcp.AdminTools do
 
       argument :test_control_headers, :boolean do
         description """
-        Whether requests authenticated as this user may carry the
+        Whether requests authenticated as this client may carry the
         ALTERNERA-TEST-CREATE, -UPDATE and -DELETE headers, which
         create, overwrite and delete the tenant's tests (true = allow,
         false = refuse, omitted = leave unchanged). The tenant's own
@@ -578,7 +578,7 @@ defmodule Alternera.Mcp.AdminTools do
 
       argument :relay_client_address, :boolean do
         description """
-        Whether this user may assert the end client's address when it
+        Whether this client may assert the end client's address when it
         connects as a relay (rpsr/1). Without it the address the proxy
         observes is recorded (true = allow, false = refuse, omitted = leave
         unchanged).
@@ -588,51 +588,51 @@ defmodule Alternera.Mcp.AdminTools do
       argument :pipelines_may_act_as, :boolean do
         description """
         Whether pipelines' Request steps may call the forward side as this
-        user (true = allow, false = revoke, omitted = leave unchanged).
+        client (true = allow, false = revoke, omitted = leave unchanged).
         Only a tenant admin may change it.
         """
       end
 
       argument :groups, {:array, :string} do
         description """
-        Replaces the user's groups, which pipelines' caller_group
+        Replaces the client's groups, which pipelines' client_group
         conditions match (omitted = leave unchanged, [] = none). Same form
-        as on create_proxy_user.
+        as on create_client.
         """
       end
 
       argument :token_scopes, {:array, :string} do
         description """
-        Replaces the scopes the tenant's token endpoint may grant this user
+        Replaces the scopes the tenant's token endpoint may grant this client
         (omitted = leave unchanged, [] = none). Same form as on
-        create_proxy_user.
+        create_client.
         """
       end
 
       argument :allowed_networks, {:array, :string} do
         description """
-        Replaces the networks this user may call from (omitted = leave
-        unchanged, [] = anywhere). Same form as on create_proxy_user.
+        Replaces the networks this client may call from (omitted = leave
+        unchanged, [] = anywhere). Same form as on create_client.
         """
       end
 
       argument :all_reverse_sites, :boolean do
         description """
-        Whether this user's API keys sign in at every reverse site of the
+        Whether this client's API keys sign in at every reverse site of the
         tenant (omitted = leave unchanged).
         """
       end
 
       argument :reverse_site_ids, {:array, :uuid} do
         description """
-        Replaces the reverse sites this user's API keys sign in at
+        Replaces the reverse sites this client's API keys sign in at
         (omitted = leave unchanged, [] = none).
         """
       end
 
       argument :usage_plan_id, :uuid do
         description """
-        The usage plan this user's requests are counted against (omitted =
+        The usage plan this client's requests are counted against (omitted =
         leave unchanged, null = none).
         """
       end
@@ -640,7 +640,7 @@ defmodule Alternera.Mcp.AdminTools do
       argument :mock_version, :integer do
         description """
         Pin the compiled mock version (0 = interpreted, N = that version,
-        omitted = leave unchanged). Requires the compiled_proxy_users
+        omitted = leave unchanged). Requires the compiled_clients
         licence; use clear_version_pins to reset to the tenant default.
         """
       end
@@ -648,7 +648,7 @@ defmodule Alternera.Mcp.AdminTools do
       argument :spy_version, :integer do
         description """
         Pin the compiled spy version (0 = interpreted, N = that version,
-        omitted = leave unchanged). Requires the compiled_proxy_users
+        omitted = leave unchanged). Requires the compiled_clients
         licence; use clear_version_pins to reset to the tenant default.
         """
       end
@@ -656,7 +656,7 @@ defmodule Alternera.Mcp.AdminTools do
       argument :clear_version_pins, {:array, :atom} do
         description """
         Pins to reset to the tenant default (nil): any subset of mock and
-        spy. Never gated by the compiled_proxy_users licence — an
+        spy. Never gated by the compiled_clients licence — an
         absent argument and an explicit null are indistinguishable to this
         tool, so this is the only way to clear a pin (do not rely on
         passing mock_version/spy_version as null).
@@ -669,9 +669,9 @@ defmodule Alternera.Mcp.AdminTools do
         try do
           {_actor, tenant_id, opts} = extract_context(context)
 
-          case Ash.get(ProxyUser, input.arguments[:proxy_user_id], get_opts(opts)) do
+          case Ash.get(Client, input.arguments[:client_id], get_opts(opts)) do
             {:ok, nil} ->
-              {:error, "Proxy user not found"}
+              {:error, "Client not found"}
 
             {:ok, user} ->
               case version_pin_attrs(input.arguments) do
@@ -679,7 +679,7 @@ defmodule Alternera.Mcp.AdminTools do
                   attrs =
                     input.arguments
                     |> Map.drop([
-                      :proxy_user_id,
+                      :client_id,
                       :mock_version,
                       :spy_version,
                       :clear_version_pins
@@ -689,20 +689,20 @@ defmodule Alternera.Mcp.AdminTools do
 
                   case Ash.update(user, attrs, opts) do
                     {:ok, updated} ->
-                      # ProxyUser's own :update change already invalidates the
+                      # Client's own :update change already invalidates the
                       # auth cache and the client-cert store for ANY update
-                      # (InvalidateProxyUserAuthCache / RefreshProxyClientCertStore)
+                      # (InvalidateClientAuthCache / RefreshProxyClientCertStore)
                       # — only eagerly loading the pinned compiled module (a
-                      # performance nicety mirroring ProxyUsersTab's
+                      # performance nicety mirroring ClientsTab's
                       # apply_user_version_update) is specific to version pins.
                       Enum.each(version_attrs, fn {attr, version} ->
                         eagerly_load_version_module(attr, tenant_id, version)
                       end)
 
-                      result = format_proxy_user(updated)
+                      result = format_client(updated)
 
                       # Enabling the password method on a previously
-                      # password-less user mints a password — surfaced once,
+                      # password-less client mints a password — surfaced once,
                       # exactly like create.
                       result =
                         case updated.__metadata__[:plaintext_password] do
@@ -716,8 +716,8 @@ defmodule Alternera.Mcp.AdminTools do
                       {:error, message}
 
                     {:error, error} ->
-                      ErrorLog.log("update proxy user", error)
-                      {:error, "Failed to update proxy user: #{ErrorMessage.detailed(error)}"}
+                      ErrorLog.log("update client", error)
+                      {:error, "Failed to update client: #{ErrorMessage.detailed(error)}"}
                   end
 
                 {:error, message} ->
@@ -725,25 +725,25 @@ defmodule Alternera.Mcp.AdminTools do
               end
 
             {:error, error} ->
-              ErrorLog.log("get proxy user", error)
-              {:error, "Failed to get proxy user: #{inspect(error)}"}
+              ErrorLog.log("get client", error)
+              {:error, "Failed to get client: #{inspect(error)}"}
           end
         rescue
           error ->
-            Logger.error("Error in update_proxy_user: #{Exception.message(error)}")
+            Logger.error("Error in update_client: #{Exception.message(error)}")
             {:error, "Error processing request: #{Exception.message(error)}"}
         end
       end
     end
 
-    action :delete_proxy_user, :map do
+    action :delete_client, :map do
       description """
-      Delete a proxy user. Fails if the user served traffic in the last 24 hours;
+      Delete a client. Fails if the client served traffic in the last 24 hours;
       deactivate it instead, and delete it once a day has passed without traffic.
       """
 
-      argument :proxy_user_id, :string do
-        description "UUID of the proxy user"
+      argument :client_id, :string do
+        description "UUID of the client"
         allow_nil? false
       end
 
@@ -751,40 +751,40 @@ defmodule Alternera.Mcp.AdminTools do
         try do
           {_actor, _tenant_id, opts} = extract_context(context)
 
-          case Ash.get(ProxyUser, input.arguments[:proxy_user_id], get_opts(opts)) do
+          case Ash.get(Client, input.arguments[:client_id], get_opts(opts)) do
             {:ok, nil} ->
-              {:error, "Proxy user not found"}
+              {:error, "Client not found"}
 
             {:ok, user} ->
               case Ash.destroy(user, opts) do
                 :ok ->
-                  {:ok, %{deleted: true, proxy_user_id: input.arguments[:proxy_user_id]}}
+                  {:ok, %{deleted: true, client_id: input.arguments[:client_id]}}
 
                 {:error, error} ->
-                  ErrorLog.log("delete proxy user", error)
-                  {:error, "Failed to delete proxy user: #{inspect(error)}"}
+                  ErrorLog.log("delete client", error)
+                  {:error, "Failed to delete client: #{inspect(error)}"}
               end
 
             {:error, error} ->
-              ErrorLog.log("get proxy user", error)
-              {:error, "Failed to get proxy user: #{inspect(error)}"}
+              ErrorLog.log("get client", error)
+              {:error, "Failed to get client: #{inspect(error)}"}
           end
         rescue
           error ->
-            Logger.error("Error in delete_proxy_user: #{Exception.message(error)}")
+            Logger.error("Error in delete_client: #{Exception.message(error)}")
             {:error, "Error processing request: #{Exception.message(error)}"}
         end
       end
     end
 
-    action :regenerate_proxy_user, :map do
+    action :regenerate_client, :map do
       description """
-      Regenerate credentials for a proxy user.
+      Regenerate credentials for a client.
       Returns the new plaintext password (only available at this time).
       """
 
-      argument :proxy_user_id, :string do
-        description "UUID of the proxy user"
+      argument :client_id, :string do
+        description "UUID of the client"
         allow_nil? false
       end
 
@@ -792,14 +792,14 @@ defmodule Alternera.Mcp.AdminTools do
         try do
           {_actor, _tenant_id, opts} = extract_context(context)
 
-          case Ash.get(ProxyUser, input.arguments[:proxy_user_id], get_opts(opts)) do
+          case Ash.get(Client, input.arguments[:client_id], get_opts(opts)) do
             {:ok, nil} ->
-              {:error, "Proxy user not found"}
+              {:error, "Client not found"}
 
             {:ok, user} ->
               case Ash.update(user, %{}, Keyword.put(opts, :action, :regenerate)) do
                 {:ok, updated} ->
-                  result = format_proxy_user(updated)
+                  result = format_client(updated)
 
                   result =
                     case updated.__metadata__[:plaintext_password] do
@@ -810,33 +810,33 @@ defmodule Alternera.Mcp.AdminTools do
                   {:ok, result}
 
                 {:error, error} ->
-                  ErrorLog.log("regenerate proxy user", error)
+                  ErrorLog.log("regenerate client", error)
                   {:error, "Failed to regenerate: #{inspect(error)}"}
               end
 
             {:error, error} ->
-              ErrorLog.log("get proxy user", error)
-              {:error, "Failed to get proxy user: #{inspect(error)}"}
+              ErrorLog.log("get client", error)
+              {:error, "Failed to get client: #{inspect(error)}"}
           end
         rescue
           error ->
-            Logger.error("Error in regenerate_proxy_user: #{Exception.message(error)}")
+            Logger.error("Error in regenerate_client: #{Exception.message(error)}")
             {:error, "Error processing request: #{Exception.message(error)}"}
         end
       end
     end
 
-    # --- Proxy user API keys ---
+    # --- Client API keys ---
 
-    action :list_proxy_user_api_keys, :map do
+    action :list_client_api_keys, :map do
       description """
-      List the API keys of a proxy user: the keys it signs in with at
-      reverse sites that ask callers to sign in. A key itself is never
+      List the API keys of a client: the keys it signs in with at
+      reverse sites that ask clients to sign in. A key itself is never
       listed, only its first characters (key_hint).
       """
 
-      argument :proxy_user_id, :uuid do
-        description "UUID of the proxy user"
+      argument :client_id, :uuid do
+        description "UUID of the client"
         allow_nil? false
       end
 
@@ -844,8 +844,8 @@ defmodule Alternera.Mcp.AdminTools do
         try do
           {_actor, _tenant_id, opts} = extract_context(context)
 
-          ProxyUserApiKey
-          |> Ash.Query.filter(proxy_user_id == ^input.arguments[:proxy_user_id])
+          ClientApiKey
+          |> Ash.Query.filter(client_id == ^input.arguments[:client_id])
           |> Ash.Query.sort(inserted_at: :asc)
           |> Ash.read(opts)
           |> case do
@@ -853,26 +853,26 @@ defmodule Alternera.Mcp.AdminTools do
               {:ok, %{api_keys: Enum.map(keys, &format_api_key/1), count: length(keys)}}
 
             {:error, error} ->
-              ErrorLog.log("list proxy user API keys", error)
+              ErrorLog.log("list client API keys", error)
               {:error, "Failed to list API keys: #{inspect(error)}"}
           end
         rescue
           error ->
-            Logger.error("Error in list_proxy_user_api_keys: #{Exception.message(error)}")
+            Logger.error("Error in list_client_api_keys: #{Exception.message(error)}")
             {:error, "Error processing request: #{Exception.message(error)}"}
         end
       end
     end
 
-    action :create_proxy_user_api_key, :map do
+    action :create_client_api_key, :map do
       description """
-      Mint an API key for a proxy user. The key is returned once, in `key`,
-      and never again: only its hash is stored. A caller sends it as
+      Mint an API key for a client. The key is returned once, in `key`,
+      and never again: only its hash is stored. A client sends it as
       `Authorization: Bearer <key>`, or in the header a reverse site names.
       """
 
-      argument :proxy_user_id, :uuid do
-        description "UUID of the proxy user"
+      argument :client_id, :uuid do
+        description "UUID of the client"
         allow_nil? false
       end
 
@@ -890,31 +890,31 @@ defmodule Alternera.Mcp.AdminTools do
           {_actor, tenant_id, opts} = extract_context(context)
 
           attrs = %{
-            proxy_user_id: input.arguments[:proxy_user_id],
+            client_id: input.arguments[:client_id],
             tenant_id: tenant_id,
             name: input.arguments[:name],
             expires_at: input.arguments[:expires_at]
           }
 
-          case Ash.create(ProxyUserApiKey, attrs, opts) do
+          case Ash.create(ClientApiKey, attrs, opts) do
             {:ok, key} ->
               {:ok, Map.put(format_api_key(key), :key, key.__metadata__.plaintext_key)}
 
             {:error, error} ->
-              ErrorLog.log("create proxy user API key", error)
+              ErrorLog.log("create client API key", error)
               {:error, "Failed to create API key: #{inspect(error)}"}
           end
         rescue
           error ->
-            Logger.error("Error in create_proxy_user_api_key: #{Exception.message(error)}")
+            Logger.error("Error in create_client_api_key: #{Exception.message(error)}")
             {:error, "Error processing request: #{Exception.message(error)}"}
         end
       end
     end
 
-    action :update_proxy_user_api_key, :map do
+    action :update_client_api_key, :map do
       description """
-      Rename, turn off or on, or change the expiry of a proxy user's API
+      Rename, turn off or on, or change the expiry of a client's API
       key. A key turned off stops signing in on the next request.
       """
 
@@ -935,7 +935,7 @@ defmodule Alternera.Mcp.AdminTools do
         try do
           {_actor, _tenant_id, opts} = extract_context(context)
 
-          case Ash.get(ProxyUserApiKey, input.arguments[:api_key_id], get_opts(opts)) do
+          case Ash.get(ClientApiKey, input.arguments[:api_key_id], get_opts(opts)) do
             {:ok, nil} ->
               {:error, "API key not found"}
 
@@ -950,25 +950,25 @@ defmodule Alternera.Mcp.AdminTools do
                   {:ok, format_api_key(updated)}
 
                 {:error, error} ->
-                  ErrorLog.log("update proxy user API key", error)
+                  ErrorLog.log("update client API key", error)
                   {:error, "Failed to update API key: #{inspect(error)}"}
               end
 
             {:error, error} ->
-              ErrorLog.log("get proxy user API key", error)
+              ErrorLog.log("get client API key", error)
               {:error, "Failed to get API key: #{inspect(error)}"}
           end
         rescue
           error ->
-            Logger.error("Error in update_proxy_user_api_key: #{Exception.message(error)}")
+            Logger.error("Error in update_client_api_key: #{Exception.message(error)}")
             {:error, "Error processing request: #{Exception.message(error)}"}
         end
       end
     end
 
-    action :delete_proxy_user_api_key, :map do
+    action :delete_client_api_key, :map do
       description """
-      Delete a proxy user's API key. It stops signing in on the next request.
+      Delete a client's API key. It stops signing in on the next request.
       """
 
       argument :api_key_id, :uuid do
@@ -980,7 +980,7 @@ defmodule Alternera.Mcp.AdminTools do
         try do
           {_actor, _tenant_id, opts} = extract_context(context)
 
-          case Ash.get(ProxyUserApiKey, input.arguments[:api_key_id], get_opts(opts)) do
+          case Ash.get(ClientApiKey, input.arguments[:api_key_id], get_opts(opts)) do
             {:ok, nil} ->
               {:error, "API key not found"}
 
@@ -990,17 +990,17 @@ defmodule Alternera.Mcp.AdminTools do
                   {:ok, %{deleted: true, api_key_id: key.id}}
 
                 {:error, error} ->
-                  ErrorLog.log("delete proxy user API key", error)
+                  ErrorLog.log("delete client API key", error)
                   {:error, "Failed to delete API key: #{inspect(error)}"}
               end
 
             {:error, error} ->
-              ErrorLog.log("get proxy user API key", error)
+              ErrorLog.log("get client API key", error)
               {:error, "Failed to get API key: #{inspect(error)}"}
           end
         rescue
           error ->
-            Logger.error("Error in delete_proxy_user_api_key: #{Exception.message(error)}")
+            Logger.error("Error in delete_client_api_key: #{Exception.message(error)}")
             {:error, "Error processing request: #{Exception.message(error)}"}
         end
       end
@@ -1011,7 +1011,7 @@ defmodule Alternera.Mcp.AdminTools do
     action :list_trusted_issuers, :map do
       description """
       List the tenant's trusted issuers: identity providers whose tokens a
-      reverse site may sign callers in with, when it names them in
+      reverse site may sign clients in with, when it names them in
       trusted_issuer_ids and accepts the jwt method. kind jwt: the proxy
       verifies their JWTs itself; kind introspection: it asks the provider.
       """
@@ -1043,11 +1043,11 @@ defmodule Alternera.Mcp.AdminTools do
     action :create_trusted_issuer, :map do
       description """
       Trust an identity provider. A jwt issuer (the default kind): a reverse
-      site that names it signs in a caller whose JWT has this iss, is signed
+      site that names it signs in a client whose JWT has this iss, is signed
       by a key of the key set at jwks_url and names one of audiences. An
       introspection issuer: the site asks introspection_url (RFC 7662) about
       a JWT with this iss, or about any bearer token that is no JWT, and
-      signs the caller in when the answer is active and names one of
+      signs the client in when the answer is active and names one of
       audiences; the proxy authenticates there with the client id and secret
       of introspection_auth_profile_id, and keeps an active answer for
       introspection_cache_s seconds.
@@ -1091,21 +1091,21 @@ defmodule Alternera.Mcp.AdminTools do
 
       argument :subject_claim, :string,
         description:
-          "The claim naming the caller (default sub; often client_id for a client-credentials token)"
+          "The claim naming the client (default sub; often client_id for a client-credentials token)"
 
       argument :scope_claim, :string,
         description: "The claim carrying the scopes (default scope; scp is another common name)"
 
       argument :groups_claim, :string,
-        description: "The claim an unmapped caller's groups are read from (omitted = none)"
+        description: "The claim an unmapped client's groups are read from (omitted = none)"
 
       argument :accept_unmapped_subjects, :boolean,
         description:
-          "Sign in a caller whose subject is mapped to no proxy user, for that request (default false)"
+          "Sign in a client whose subject is mapped to no client, for that request (default false)"
 
       argument :unmapped_usage_plan_id, :uuid,
         description:
-          "The usage plan (list_usage_plans) of the callers it signs in with no proxy user, each counted by its subject (omitted = none)"
+          "The usage plan (list_usage_plans) of the clients it signs in with no client, each counted by its subject (omitted = none)"
 
       run fn input, context ->
         try do
@@ -1183,7 +1183,7 @@ defmodule Alternera.Mcp.AdminTools do
 
       argument :unmapped_usage_plan_id, :uuid,
         description:
-          "The usage plan of its unmapped callers (omitted = leave unchanged, null = none)"
+          "The usage plan of its unmapped clients (omitted = leave unchanged, null = none)"
 
       run fn input, context ->
         try do
@@ -1224,10 +1224,10 @@ defmodule Alternera.Mcp.AdminTools do
       end
     end
 
-    action :get_caller_assertion_keys, :map do
+    action :get_token_signing_keys, :map do
       description """
-      Show where upstreams verify the tenant's caller assertions (the
-      Alternera-Caller token an Assert caller step adds): the issuer (iss)
+      Show where upstreams verify the tenant's client identity tokens (the
+      Alternera-Client token a Pass client identity step adds): the issuer (iss)
       and the key set URL, and the key that signs now (none until the first
       assertion is signed).
       """
@@ -1236,14 +1236,14 @@ defmodule Alternera.Mcp.AdminTools do
         try do
           {_actor, tenant_id, _opts} = extract_context(context)
 
-          case CallerAssertion.current_key(tenant_id) do
+          case ClientIdentityToken.current_key(tenant_id) do
             {:ok, key} ->
               {:ok,
                %{
-                 issuer: CallerAssertion.issuer(tenant_id),
-                 key_set_url: CallerAssertion.key_set_url(tenant_id),
+                 issuer: ClientIdentityToken.issuer(tenant_id),
+                 key_set_url: ClientIdentityToken.key_set_url(tenant_id),
                  signing_key: format_signing_key(key),
-                 retired_key_published_seconds: CallerAssertion.retired_key_ttl_s()
+                 retired_key_published_seconds: ClientIdentityToken.retired_key_ttl_s()
                }}
 
             {:error, detail} ->
@@ -1251,15 +1251,15 @@ defmodule Alternera.Mcp.AdminTools do
           end
         rescue
           error ->
-            Logger.error("Error in get_caller_assertion_keys: #{Exception.message(error)}")
+            Logger.error("Error in get_token_signing_keys: #{Exception.message(error)}")
             {:error, "Error processing request: #{Exception.message(error)}"}
         end
       end
     end
 
-    action :rotate_caller_signing_key, :map do
+    action :rotate_token_signing_key, :map do
       description """
-      Retire the tenant's caller-assertion signing key and make a new one.
+      Retire the tenant's client-identity-token signing key and make a new one.
       The old key stops signing at once on this node and within 30 seconds
       on the others, and stays in the published key set for a day.
       """
@@ -1268,13 +1268,13 @@ defmodule Alternera.Mcp.AdminTools do
         try do
           {_actor, tenant_id, _opts} = extract_context(context)
 
-          case CallerAssertion.rotate(tenant_id) do
+          case ClientIdentityToken.rotate(tenant_id) do
             {:ok, key} -> {:ok, %{signing_key: format_signing_key(key)}}
             {:error, detail} -> {:error, "Failed to rotate the signing key: #{detail}"}
           end
         rescue
           error ->
-            Logger.error("Error in rotate_caller_signing_key: #{Exception.message(error)}")
+            Logger.error("Error in rotate_token_signing_key: #{Exception.message(error)}")
             {:error, "Error processing request: #{Exception.message(error)}"}
         end
       end
@@ -1321,14 +1321,14 @@ defmodule Alternera.Mcp.AdminTools do
       end
     end
 
-    action :list_proxy_user_jwt_subjects, :map do
+    action :list_client_jwt_subjects, :map do
       description """
-      List the token subjects a proxy user signs in as: a JWT of the named
-      trusted issuer whose subject claim has this value signs in as the user.
+      List the token subjects a client signs in as: a JWT of the named
+      trusted issuer whose subject claim has this value signs in as the client.
       """
 
-      argument :proxy_user_id, :uuid do
-        description "UUID of the proxy user"
+      argument :client_id, :uuid do
+        description "UUID of the client"
         allow_nil? false
       end
 
@@ -1336,8 +1336,8 @@ defmodule Alternera.Mcp.AdminTools do
         try do
           {_actor, _tenant_id, opts} = extract_context(context)
 
-          ProxyUserJwtSubject
-          |> Ash.Query.filter(proxy_user_id == ^input.arguments[:proxy_user_id])
+          ClientJwtSubject
+          |> Ash.Query.filter(client_id == ^input.arguments[:client_id])
           |> Ash.Query.sort(inserted_at: :asc)
           |> Ash.read(opts)
           |> case do
@@ -1345,25 +1345,25 @@ defmodule Alternera.Mcp.AdminTools do
               {:ok, %{subjects: Enum.map(subjects, &format_subject/1), count: length(subjects)}}
 
             {:error, error} ->
-              ErrorLog.log("list proxy user JWT subjects", error)
+              ErrorLog.log("list client JWT subjects", error)
               {:error, "Failed to list subjects: #{inspect(error)}"}
           end
         rescue
           error ->
-            Logger.error("Error in list_proxy_user_jwt_subjects: #{Exception.message(error)}")
+            Logger.error("Error in list_client_jwt_subjects: #{Exception.message(error)}")
             {:error, "Error processing request: #{Exception.message(error)}"}
         end
       end
     end
 
-    action :create_proxy_user_jwt_subject, :map do
+    action :create_client_jwt_subject, :map do
       description """
-      Map a token subject to a proxy user: a JWT of the trusted issuer whose
-      subject claim is `subject` signs in as the user, with its groups.
+      Map a token subject to a client: a JWT of the trusted issuer whose
+      subject claim is `subject` signs in as the client, with its groups.
       """
 
-      argument :proxy_user_id, :uuid do
-        description "UUID of the proxy user"
+      argument :client_id, :uuid do
+        description "UUID of the client"
         allow_nil? false
       end
 
@@ -1383,28 +1383,28 @@ defmodule Alternera.Mcp.AdminTools do
 
           attrs =
             input.arguments
-            |> Map.take([:proxy_user_id, :trusted_issuer_id, :subject])
+            |> Map.take([:client_id, :trusted_issuer_id, :subject])
             |> Map.put(:tenant_id, tenant_id)
 
-          case Ash.create(ProxyUserJwtSubject, attrs, opts) do
+          case Ash.create(ClientJwtSubject, attrs, opts) do
             {:ok, subject} ->
               {:ok, format_subject(subject)}
 
             {:error, error} ->
-              ErrorLog.log("create proxy user JWT subject", error)
+              ErrorLog.log("create client JWT subject", error)
               {:error, "Failed to map the subject: #{ErrorMessage.detailed(error)}"}
           end
         rescue
           error ->
-            Logger.error("Error in create_proxy_user_jwt_subject: #{Exception.message(error)}")
+            Logger.error("Error in create_client_jwt_subject: #{Exception.message(error)}")
             {:error, "Error processing request: #{Exception.message(error)}"}
         end
       end
     end
 
-    action :delete_proxy_user_jwt_subject, :map do
+    action :delete_client_jwt_subject, :map do
       description """
-      Remove a subject mapping; the token stops signing in as the user on
+      Remove a subject mapping; the token stops signing in as the client on
       the next request.
       """
 
@@ -1417,7 +1417,7 @@ defmodule Alternera.Mcp.AdminTools do
         try do
           {_actor, _tenant_id, opts} = extract_context(context)
 
-          case Ash.get(ProxyUserJwtSubject, input.arguments[:subject_id], get_opts(opts)) do
+          case Ash.get(ClientJwtSubject, input.arguments[:subject_id], get_opts(opts)) do
             {:ok, nil} ->
               {:error, "Subject mapping not found"}
 
@@ -1427,17 +1427,17 @@ defmodule Alternera.Mcp.AdminTools do
                   {:ok, %{deleted: true, subject_id: subject.id}}
 
                 {:error, error} ->
-                  ErrorLog.log("delete proxy user JWT subject", error)
+                  ErrorLog.log("delete client JWT subject", error)
                   {:error, "Failed to delete the subject mapping: #{inspect(error)}"}
               end
 
             {:error, error} ->
-              ErrorLog.log("get proxy user JWT subject", error)
+              ErrorLog.log("get client JWT subject", error)
               {:error, "Failed to get the subject mapping: #{inspect(error)}"}
           end
         rescue
           error ->
-            Logger.error("Error in delete_proxy_user_jwt_subject: #{Exception.message(error)}")
+            Logger.error("Error in delete_client_jwt_subject: #{Exception.message(error)}")
             {:error, "Error processing request: #{Exception.message(error)}"}
         end
       end
@@ -2280,7 +2280,7 @@ defmodule Alternera.Mcp.AdminTools do
 
     # Read: any authenticated role
     policy action([
-             :list_proxy_users,
+             :list_clients,
              :list_tenant_members
            ]) do
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
@@ -2296,38 +2296,38 @@ defmodule Alternera.Mcp.AdminTools do
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:super_admin]}
     end
 
-    # Proxy user management: tenant_admin
+    # Client management: tenant_admin
     policy action([
-             :create_proxy_user,
-             :update_proxy_user,
-             :delete_proxy_user,
-             :regenerate_proxy_user
+             :create_client,
+             :update_client,
+             :delete_client,
+             :regenerate_client
            ]) do
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin]}
     end
 
-    # API keys: the roles ProxyUserApiKey's own policy allows.
+    # API keys: the roles ClientApiKey's own policy allows.
     policy action([
-             :list_proxy_user_api_keys,
-             :create_proxy_user_api_key,
-             :update_proxy_user_api_key,
-             :delete_proxy_user_api_key
+             :list_client_api_keys,
+             :create_client_api_key,
+             :update_client_api_key,
+             :delete_client_api_key
            ]) do
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin]}
     end
 
-    # Trusted issuers, JWT subjects and the caller-assertion key: tenant_admin,
+    # Trusted issuers, JWT subjects and the client-identity-token key: tenant_admin,
     # as their own policies.
     policy action([
              :list_trusted_issuers,
              :create_trusted_issuer,
              :update_trusted_issuer,
              :delete_trusted_issuer,
-             :list_proxy_user_jwt_subjects,
-             :create_proxy_user_jwt_subject,
-             :delete_proxy_user_jwt_subject,
-             :get_caller_assertion_keys,
-             :rotate_caller_signing_key
+             :list_client_jwt_subjects,
+             :create_client_jwt_subject,
+             :delete_client_jwt_subject,
+             :get_token_signing_keys,
+             :rotate_token_signing_key
            ]) do
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin]}
     end
@@ -2411,11 +2411,11 @@ defmodule Alternera.Mcp.AdminTools do
 
   defp ensure_masking_access_enabled!(_view_unmasked), do: :ok
 
-  # Builds the {mock_version, spy_version} attrs update_proxy_user should
+  # Builds the {mock_version, spy_version} attrs update_client should
   # apply, from `clear_version_pins` (never gated — resets to nil) and the
   # explicit mock_version/spy_version arguments (gated: a
-  # non-nil value requires :compiled_proxy_users). Mirrors the free/gated
-  # split ProxyUsersTab.handle_event("update_user_version", ...) applies in
+  # non-nil value requires :compiled_clients). Mirrors the free/gated
+  # split ClientsTab.handle_event("update_user_version", ...) applies in
   # the LiveView. Returns {:ok, attrs} or {:error, message} on the first
   # unlicensed pin attempt.
   defp version_pin_attrs(arguments) do
@@ -2435,24 +2435,23 @@ defmodule Alternera.Mcp.AdminTools do
           {:cont, {:ok, acc}}
 
         version ->
-          if Alternera.Licensing.feature_enabled?(:compiled_proxy_users) do
+          if Alternera.Licensing.feature_enabled?(:compiled_clients) do
             {:cont, {:ok, Map.put(acc, attr, version)}}
           else
             Logger.warning(
-              "MCP update_proxy_user blocked: :compiled_proxy_users not licensed " <>
+              "MCP update_client blocked: :compiled_clients not licensed " <>
                 "(attempted #{attr}=#{version})"
             )
 
             {:halt,
-             {:error,
-              "Pinning a compiled proxy-user version requires a license for compiled_proxy_users"}}
+             {:error, "Pinning a compiled client version requires a license for compiled_clients"}}
           end
       end
     end)
   end
 
   # Eagerly loads the newly-pinned compiled module, mirroring
-  # ProxyUsersTab.eagerly_load_version_module/3 — a performance nicety (the
+  # ClientsTab.eagerly_load_version_module/3 — a performance nicety (the
   # runtime otherwise loads it on-demand from the next matching request), not
   # required for correctness. No-op for a clear (nil) or the interpreted
   # sentinel (0).
@@ -2468,7 +2467,7 @@ defmodule Alternera.Mcp.AdminTools do
 
   # Formatters
 
-  defp format_proxy_user(user) do
+  defp format_client(user) do
     %{
       id: user.id,
       username: user.username,
@@ -2520,13 +2519,13 @@ defmodule Alternera.Mcp.AdminTools do
   end
 
   defp format_subject(subject) do
-    Map.take(subject, [:id, :proxy_user_id, :trusted_issuer_id, :subject, :inserted_at])
+    Map.take(subject, [:id, :client_id, :trusted_issuer_id, :subject, :inserted_at])
   end
 
   defp format_api_key(key) do
     %{
       id: key.id,
-      proxy_user_id: key.proxy_user_id,
+      client_id: key.client_id,
       name: key.name,
       key_hint: key.key_hint,
       active: key.active,

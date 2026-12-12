@@ -106,7 +106,7 @@ node's certificate files when they no longer match the active row
 active version, whose eval-mode cache revalidates after five minutes and
 is forced to read after fifteen (<<interception>>). Password
 authentication is the exception: the cache holds only the bcrypt
-verification, and every cached hit re-reads whether the proxy user is
+verification, and every cached hit re-reads whether the client is
 still active and its tenant still enabled, so a revocation or a tenant
 disable takes effect for password clients on every node at once; the TTL
 bounds the lag only while the database cannot answer. IP authentication
@@ -133,7 +133,7 @@ nodes have a session each; they share the draft row, whose
 compare-and-set on `rev` keeps them from overwriting each other, and each
 reads the row every five seconds while the other node has clients, so an
 edit reaches the other node within that. Presence across nodes comes from
-the `editing_clients` rows, up to about thirty seconds late, and shows
+the `editing_participants` rows, up to about thirty seconds late, and shows
 the step each one is in but not the field or whether they type
 (<<web-application>>). The test review's session shares presence and
 claims the same way; its decisions are the rows themselves, guarded so
@@ -179,14 +179,14 @@ message on `"pool_manager:retire"` or `"auth_profiles:changes"` dropped every
 connection the node held. A new process that subscribes to a topic other nodes
 broadcast on gets one too.
 
-[[multi-instance-caller-limits]]
+[[multi-instance-client-limits]]
 === A usage plan's rate across nodes
 
-`CallerLimits.Rate.check_owned/2` counts each key `{tenant_id, bucket,
-caller_key}` on one owner node: the member of the pipeline store's ring
+`ClientLimits.Rate.check_owned/2` counts each key `{tenant_id, bucket,
+client_ref}` on one owner node: the member of the pipeline store's ring
 (`Store.Ring`, the `:pg` group of nodes running the store) that its
-consistent hash names for `{tenant_id, "caller_limits/" <> bucket,
-caller_key}`. The owner counts it in its own `:caller_limit_rate` table
+consistent hash names for `{tenant_id, "client_limits/" <> bucket,
+client_ref}`. The owner counts it in its own `:client_limit_rate` table
 at its own monotonic clock (`check_here/2`); any other node asks it with
 `:erpc.call/5` and a 50 ms timeout. Without distribution, or before the
 ring runs, every key is the node's own.
@@ -202,15 +202,15 @@ ring runs, every key is the node's own.
   moment can count one key at two owners.
 * A dead or slow owner: a call that fails or times out counts the key on
   the calling node and marks the owner unreachable for 5 seconds
-  (`:caller_limit_rate_unreachable`), so later requests do not each wait;
+  (`:client_limit_rate_unreachable`), so later requests do not each wait;
   the first failure of each mark logs a warning. Meanwhile each node
-  admits the key's rate on its own, so a caller that spreads its requests
+  admits the key's rate on its own, so a client that spreads its requests
   can pass up to the rate per node. Once `:pg` drops the dead node, its
   keys have new owners and start there with a full burst. A partition
   behaves the same on each side.
 * A request on a key another node owns can wait up to 50 ms longer, once
   per 5 seconds per unreachable owner (`:rate_owner_timeout_ms` in the
-  `:caller_limits` config changes the 50). An owner that answers after
+  `:client_limits` config changes the 50). An owner that answers after
   the timeout has still counted the request, which the calling node then
   counts again: around a slow owner the cluster errs towards refusing.
 
@@ -222,12 +222,12 @@ ring runs, every key is the node's own.
   count, and a rate-limit passthrough flip is decided independently on
   each node.
 * A usage plan's quota (<<usage-plans>>) is summed over the nodes
-  through `caller_quota_usage`, but each node checks against the total of
+  through `client_quota_usage`, but each node checks against the total of
   its last flush and its own counts since, so the cluster lets through up
   to what the other nodes counted in one flush interval (five seconds)
   past the quota. A change to a plan reaches the other nodes' copies by
   broadcast once clustered, else within the 30-second reload. Its rate is
-  counted once for the cluster; <<multi-instance-caller-limits>> has where
+  counted once for the cluster; <<multi-instance-client-limits>> has where
   that holds.
 * Rate-limit counter persistence has no node dimension; two instances
   shutting down overwrite each other.
@@ -322,7 +322,7 @@ plain-HTTP port would be open beside Caddy, so `deploy/app.env` sets
 address there and keep the port closed elsewhere. The value applies to
 production only: the development endpoint always binds `0.0.0.0`.
 
-Both of those balancers hide the caller's address, and each port has its
+Both of those balancers hide the client's address, and each port has its
 own way of getting it back. The proxy port reads the PROXY protocol header
 when `PROXY_PROTOCOL_ENABLED` is set. The web port terminates HTTP at the
 balancer, so `conn.remote_ip` is the balancer for every request:
@@ -334,6 +334,6 @@ forwarding hop is really in front, since nothing in a request can
 establish that. What it costs to leave unset behind a balancer is a shared
 rate-limit bucket — `AuthRateLimiter` blocks the balancer's address,
 `SignInThrottle` blocks web sign-in from it for everyone, and the webhook
-endpoint's token-guessing limit becomes one every caller shares. The
+endpoint's token-guessing limit becomes one every client shares. The
 sign-in throttle also counts per node, so behind a balancer each instance
 allows its own share of attempts.

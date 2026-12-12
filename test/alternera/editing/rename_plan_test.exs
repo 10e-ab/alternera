@@ -130,9 +130,9 @@ defmodule Alternera.Editing.RenamePlanTest do
 
   # The parameter renamed as the editors rename it: the list, then the
   # pipeline's own reads (`StepRename.input_ops/3`).
-  defp rename_part(session, client) do
+  defp rename_part(session, participant) do
     {:ok, _rev} =
-      Session.apply(session, client, %{
+      Session.apply(session, participant, %{
         "type" => "set_parameters",
         "parameters" => [param("part")]
       })
@@ -140,7 +140,7 @@ defmodule Alternera.Editing.RenamePlanTest do
     doc = :sys.get_state(session).document
 
     for op <- StepRename.input_ops(doc, "part_no", "part"),
-        do: {:ok, _rev} = Session.apply(session, client, op)
+        do: {:ok, _rev} = Session.apply(session, participant, op)
   end
 
   describe "plan/3" do
@@ -183,9 +183,9 @@ defmodule Alternera.Editing.RenamePlanTest do
   describe "a save with the callers' writes" do
     test "renames the callee's own reads and its callers in one save", ctx do
       {_key, session} = open(ctx.callee, ctx.tenant)
-      {:ok, client, _} = Session.join(session, ctx.admin)
+      {:ok, participant, _} = Session.join(session, ctx.admin)
 
-      rename_part(session, client)
+      rename_part(session, participant)
 
       {:ok, items} = RenamePlan.plan(ctx.callee, [{:input, "part_no", "part"}])
 
@@ -198,15 +198,15 @@ defmodule Alternera.Editing.RenamePlanTest do
           by: "Ada"
         )
 
-      assert {:ok, _info} = Session.commit(session, client, with: writes)
+      assert {:ok, _info} = Session.commit(session, participant, with: writes)
       assert passed(reload(ctx.caller, ctx.tenant)) == ["part"]
       assert [%{"name" => "part"}] = reload(ctx.callee, ctx.tenant).parameters
     end
 
     test "a caller that moved since the plan rolls the whole save back", ctx do
       {_key, session} = open(ctx.callee, ctx.tenant)
-      {:ok, client, _} = Session.join(session, ctx.admin)
-      rename_part(session, client)
+      {:ok, participant, _} = Session.join(session, ctx.admin)
+      rename_part(session, participant)
 
       {:ok, items} = RenamePlan.plan(ctx.callee, [{:input, "part_no", "part"}])
 
@@ -225,7 +225,7 @@ defmodule Alternera.Editing.RenamePlanTest do
         )
 
       assert {:error, {:with, 0, {:pipeline, _id, _error}}} =
-               Session.commit(session, client, with: writes)
+               Session.commit(session, participant, with: writes)
 
       assert [%{"name" => "part_no"}] = reload(ctx.callee, ctx.tenant).parameters
       assert passed(reload(ctx.caller, ctx.tenant)) == ["part_no"]
@@ -233,8 +233,8 @@ defmodule Alternera.Editing.RenamePlanTest do
 
     test "a No leaves the caller as it was", ctx do
       {_key, session} = open(ctx.callee, ctx.tenant)
-      {:ok, client, _} = Session.join(session, ctx.admin)
-      rename_part(session, client)
+      {:ok, participant, _} = Session.join(session, ctx.admin)
+      rename_part(session, participant)
       {:ok, items} = RenamePlan.plan(ctx.callee, [{:input, "part_no", "part"}])
 
       writes =
@@ -247,25 +247,25 @@ defmodule Alternera.Editing.RenamePlanTest do
         )
 
       assert writes == []
-      assert {:ok, _info} = Session.commit(session, client, with: writes)
+      assert {:ok, _info} = Session.commit(session, participant, with: writes)
       assert passed(reload(ctx.caller, ctx.tenant)) == ["part_no"]
     end
   end
 
   describe "a caller's open draft" do
     test "takes the rename along, moves onto the saved version and keeps its edits", ctx do
-      {caller_key, caller_session} = open(ctx.caller, ctx.tenant)
-      {:ok, caller_client, _} = Session.join(caller_session, ctx.admin)
+      {client_ref, caller_session} = open(ctx.caller, ctx.tenant)
+      {:ok, caller_participant, _} = Session.join(caller_session, ctx.admin)
 
-      Session.apply(caller_session, caller_client, %{
+      Session.apply(caller_session, caller_participant, %{
         "type" => "set_meta",
         "field" => "description",
         "value" => "unsaved"
       })
 
       {_key, session} = open(ctx.callee, ctx.tenant)
-      {:ok, client, _} = Session.join(session, ctx.admin)
-      rename_part(session, client)
+      {:ok, participant, _} = Session.join(session, ctx.admin)
+      rename_part(session, participant)
 
       {:ok, [item]} = RenamePlan.plan(ctx.callee, [{:input, "part_no", "part"}])
       assert item.draft.document_id == to_string(ctx.caller.id)
@@ -281,9 +281,9 @@ defmodule Alternera.Editing.RenamePlanTest do
           changes: [{:input, "part_no", "part"}]
         )
 
-      assert {:ok, _info} = Session.commit(session, client, with: writes)
+      assert {:ok, _info} = Session.commit(session, participant, with: writes)
 
-      {:ok, row} = Sessions.draft(caller_key)
+      {:ok, row} = Sessions.draft(client_ref)
       stored = reload(ctx.caller, ctx.tenant)
       assert DateTime.compare(row.base_updated_at, stored.updated_at) == :eq
       assert row.dirty
@@ -310,10 +310,10 @@ defmodule Alternera.Editing.RenamePlanTest do
       # the only write the rename makes to it.
       other = create_pipeline!(ctx.admin, ctx.tenant, "Other", %{})
       {other_key, other_session} = open(other, ctx.tenant)
-      {:ok, other_client, _} = Session.join(other_session, ctx.admin)
+      {:ok, other_participant, _} = Session.join(other_session, ctx.admin)
 
       {:ok, _rev} =
-        Session.apply(other_session, other_client, %{
+        Session.apply(other_session, other_participant, %{
           "type" => "insert_node",
           "list" => "before",
           "node" => hd(ctx.caller.before)
@@ -323,8 +323,8 @@ defmodule Alternera.Editing.RenamePlanTest do
       create_membership(viewer, ctx.tenant, "log_viewer")
 
       {_key, session} = open(ctx.callee, ctx.tenant)
-      {:ok, client, _} = Session.join(session, ctx.admin)
-      rename_part(session, client)
+      {:ok, participant, _} = Session.join(session, ctx.admin)
+      rename_part(session, participant)
 
       {:ok, items} = RenamePlan.plan(ctx.callee, [{:input, "part_no", "part"}])
       item = Enum.find(items, &(&1.id == to_string(other.id)))
@@ -340,7 +340,7 @@ defmodule Alternera.Editing.RenamePlanTest do
         )
 
       assert {:error, {:with, 0, {:draft, _id, :forbidden}}} =
-               Session.commit(session, client, with: writes)
+               Session.commit(session, participant, with: writes)
 
       {:ok, row} = Sessions.draft(other_key)
       assert [%{"settings" => %{"inputs" => [%{"name" => "part_no"}]}}] = row.document["before"]
@@ -356,10 +356,10 @@ defmodule Alternera.Editing.RenamePlanTest do
           do: DynamicSupervisor.terminate_child(Alternera.Editing.SessionSupervisor, pid)
       end)
 
-      {:ok, new_client, _} = Session.join(new_session, ctx.admin)
+      {:ok, new_participant, _} = Session.join(new_session, ctx.admin)
 
       {:ok, _rev} =
-        Session.apply(new_session, new_client, %{
+        Session.apply(new_session, new_participant, %{
           "type" => "insert_node",
           "list" => "before",
           "node" => hd(ctx.caller.before)
@@ -369,8 +369,8 @@ defmodule Alternera.Editing.RenamePlanTest do
       create_membership(viewer, ctx.tenant, "log_viewer")
 
       {_key, session} = open(ctx.callee, ctx.tenant)
-      {:ok, client, _} = Session.join(session, ctx.admin)
-      rename_part(session, client)
+      {:ok, participant, _} = Session.join(session, ctx.admin)
+      rename_part(session, participant)
 
       {:ok, items} = RenamePlan.plan(ctx.callee, [{:input, "part_no", "part"}])
       item = Enum.find(items, &(RenameApply.key(&1) == document_id))
@@ -381,26 +381,26 @@ defmodule Alternera.Editing.RenamePlanTest do
       end
 
       assert {:error, {:with, 0, {:draft, ^document_id, :forbidden}}} =
-               Session.commit(session, client, with: as.(viewer, "Vic"))
+               Session.commit(session, participant, with: as.(viewer, "Vic"))
 
-      assert {:ok, _info} = Session.commit(session, client, with: as.(ctx.admin, "Ada"))
+      assert {:ok, _info} = Session.commit(session, participant, with: as.(ctx.admin, "Ada"))
       {:ok, row} = Sessions.draft(new_key)
       assert [%{"settings" => %{"inputs" => [%{"name" => "part"}]}}] = row.document["before"]
     end
 
     test "unticked, the draft is left and diverges as after any outside save", ctx do
-      {caller_key, caller_session} = open(ctx.caller, ctx.tenant)
-      {:ok, caller_client, _} = Session.join(caller_session, ctx.admin)
+      {client_ref, caller_session} = open(ctx.caller, ctx.tenant)
+      {:ok, caller_participant, _} = Session.join(caller_session, ctx.admin)
 
-      Session.apply(caller_session, caller_client, %{
+      Session.apply(caller_session, caller_participant, %{
         "type" => "set_meta",
         "field" => "description",
         "value" => "unsaved"
       })
 
       {_key, session} = open(ctx.callee, ctx.tenant)
-      {:ok, client, _} = Session.join(session, ctx.admin)
-      rename_part(session, client)
+      {:ok, participant, _} = Session.join(session, ctx.admin)
+      rename_part(session, participant)
       {:ok, [item]} = RenamePlan.plan(ctx.callee, [{:input, "part_no", "part"}])
 
       writes =
@@ -412,9 +412,9 @@ defmodule Alternera.Editing.RenamePlanTest do
           by: "Ada"
         )
 
-      assert {:ok, _info} = Session.commit(session, client, with: writes)
+      assert {:ok, _info} = Session.commit(session, participant, with: writes)
 
-      {:ok, %Draft{} = row} = Sessions.draft(caller_key)
+      {:ok, %Draft{} = row} = Sessions.draft(client_ref)
       assert [%{"settings" => %{"inputs" => [%{"name" => "part_no"}]}}] = row.document["before"]
     end
   end

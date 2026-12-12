@@ -1,14 +1,14 @@
 defmodule Alternera.Proxy.RelayClientAddressAccessTest do
   @moduledoc """
-  `relay_client_address` is the per-proxy-user permission to assert the end
+  `relay_client_address` is the per-client permission to assert the end
   client's address on a relay channel (`rpsr/1`). `allowed?/2` is the one
   read the relay path makes.
   """
   use Alternera.DataCase, async: true
 
-  import Alternera.TestHelpers, only: [create_tenant: 1, create_proxy_user: 2]
+  import Alternera.TestHelpers, only: [create_tenant: 1, create_client: 2]
 
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
   alias Alternera.Proxy.RelayClientAddressAccess
 
   setup do
@@ -17,9 +17,9 @@ defmodule Alternera.Proxy.RelayClientAddressAccessTest do
 
   describe "the attribute" do
     test "is false by default, can be set on create and cleared on update", %{tenant: tenant} do
-      assert create_proxy_user(tenant, %{}).relay_client_address == false
+      assert create_client(tenant, %{}).relay_client_address == false
 
-      user = create_proxy_user(tenant, %{relay_client_address: true})
+      user = create_client(tenant, %{relay_client_address: true})
       assert user.relay_client_address == true
 
       user =
@@ -28,34 +28,34 @@ defmodule Alternera.Proxy.RelayClientAddressAccessTest do
         |> Ash.update!(authorize?: false)
 
       assert user.relay_client_address == false
-      assert Ash.get!(ProxyUser, user.id, authorize?: false).relay_client_address == false
+      assert Ash.get!(Client, user.id, authorize?: false).relay_client_address == false
     end
   end
 
   describe "allowed?/2" do
     test "is false when the flag is off", %{tenant: tenant} do
-      user = create_proxy_user(tenant, %{})
+      user = create_client(tenant, %{})
       assert RelayClientAddressAccess.allowed?(user.id, tenant.id) == false
     end
 
     test "is true for an active user of the tenant with the flag on", %{tenant: tenant} do
-      user = create_proxy_user(tenant, %{relay_client_address: true})
+      user = create_client(tenant, %{relay_client_address: true})
       assert RelayClientAddressAccess.allowed?(user.id, tenant.id) == true
     end
 
     test "is false for an inactive user", %{tenant: tenant} do
-      user = create_proxy_user(tenant, %{relay_client_address: true, active: false})
+      user = create_client(tenant, %{relay_client_address: true, active: false})
       assert RelayClientAddressAccess.allowed?(user.id, tenant.id) == false
     end
 
     test "is false for another tenant's id", %{tenant: tenant} do
       other = create_tenant(%{})
-      user = create_proxy_user(tenant, %{relay_client_address: true})
+      user = create_client(tenant, %{relay_client_address: true})
       assert RelayClientAddressAccess.allowed?(user.id, other.id) == false
     end
 
     test "is false for nil and unknown ids", %{tenant: tenant} do
-      user = create_proxy_user(tenant, %{relay_client_address: true})
+      user = create_client(tenant, %{relay_client_address: true})
 
       assert RelayClientAddressAccess.allowed?(nil, tenant.id) == false
       assert RelayClientAddressAccess.allowed?(user.id, nil) == false

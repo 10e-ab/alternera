@@ -2636,7 +2636,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
   end
 
   # The ALTERNERA-TEST-CREATE/UPDATE/DELETE headers write to the tenant's
-  # tests, so they act only for a proxy user that has `test_control_headers`
+  # tests, so they act only for a client that has `test_control_headers`
   # set. A request the proxy acts on bypasses a matching mock and reaches the
   # upstream; for everyone else the header is an ordinary request header.
   describe "test-control headers" do
@@ -2677,12 +2677,12 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       %{tenant: tenant, upstream_port: upstream_port}
     end
 
-    defp update_request(ctx, proxy_user) do
+    defp update_request(ctx, client) do
       {client_sock, task} =
         start_forwarder(
           tenant_id: ctx.tenant.id,
           upstream_scheme: :http,
-          auth_info: %{record_exchange: false, proxy_user_id: proxy_user.id}
+          auth_info: %{record_exchange: false, client_id: client.id}
         )
 
       :ok =
@@ -2698,16 +2698,16 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
       response
     end
 
-    test "send the request of an opted-in proxy user past a matching mock", ctx do
+    test "send the request of an opted-in client past a matching mock", ctx do
       opted_in =
-        Alternera.TestHelpers.create_proxy_user(ctx.tenant, %{test_control_headers: true})
+        Alternera.TestHelpers.create_client(ctx.tenant, %{test_control_headers: true})
 
       assert String.ends_with?(update_request(ctx, opted_in), "upstream-answer")
       assert_received :upstream_accepted
     end
 
-    test "are ordinary headers for a proxy user that is not opted in", ctx do
-      plain = Alternera.TestHelpers.create_proxy_user(ctx.tenant)
+    test "are ordinary headers for a client that is not opted in", ctx do
+      plain = Alternera.TestHelpers.create_client(ctx.tenant)
 
       assert String.ends_with?(update_request(ctx, plain), "served-by-mock")
       refute_received :upstream_accepted

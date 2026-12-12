@@ -42,8 +42,8 @@ defmodule AlterneraWeb.PipelinesLive.Editor.NodeCard do
   LiveComponent given `id`, `prefix`, `node_key`, `plugin`, `section`,
   `settings`, `errors`, `tenant_id`, `read_only`, `json_paths`,
   `name_hints`, `step_input?`, `starter`, `pipelines`,
-  `pipeline_id`, `calls_back`, `granted_proxy_users` (the tenant's proxy
-  users granted to pipelines, `ProxyUser.granted_proxy_users/1`, read once
+  `pipeline_id`, `calls_back`, `granted_clients` (the tenant's
+  clients granted to pipelines, `Client.granted_clients/1`, read once
   when the editor mounts; the Request editor's picker) and `notify` (the
   editor's `@myself`). Under
   it, the first enabled step whose plugin asks for a body phase carries the
@@ -246,7 +246,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.NodeCard do
             />
           </span>
           <EditingPresence.node_chips
-            id={"#{@dom}-editing-clients"}
+            id={"#{@dom}-editing-participants"}
             node={Map.get(@node, :doc_id)}
             collab={@ctx.collab}
           />

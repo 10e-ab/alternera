@@ -33,7 +33,7 @@ defmodule Alternera.Assistant.PageContextWorkbenchTest do
     end
 
     test "keeps a key of ids joined by colons or dots" do
-      key = "proxy-user:#{@pipeline}:#{@other}"
+      key = "client:#{@pipeline}:#{@other}"
       assert %PageContext{workbench_tab: ^key} = context(workbench_tab: key)
 
       key = "release-compare:live..saved"

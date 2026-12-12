@@ -12,7 +12,7 @@ defmodule Alternera.Proxy.ConnectionAdmissionUnauthenticatedBudgetTest do
   # the setup empties it.
   #
   # `DataCase` for the sandbox owner alone: admission asks whether the address
-  # is registered to a proxy user, which reads the database when the address
+  # is registered to a client, which reads the database when the address
   # cache is cold. Without an owner of its own that read rode on the previous
   # test's shared connection and died with it ("owner exited").
   use Alternera.DataCase, async: false
@@ -33,7 +33,7 @@ defmodule Alternera.Proxy.ConnectionAdmissionUnauthenticatedBudgetTest do
     pid
   end
 
-  # Addresses no proxy user is registered for.
+  # Addresses no client is registered for.
   defp address(n), do: "198.51.100.#{n}"
 
   defp connect(address) do

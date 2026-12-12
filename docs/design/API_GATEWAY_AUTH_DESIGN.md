@@ -23,7 +23,7 @@ We want three things:
 
 ## Decisions
 
-- **One client model for both doors.** `Accounts.ProxyUser` grows into the
+- **One client model for both doors.** `Accounts.Client` grows into the
   client: a principal with credentials of several types, groups, and a list of
   the doors and sites where it may sign in. There is no second resource for
   API consumers.
@@ -39,11 +39,11 @@ We want three things:
 
 - `Proxy.Authenticator` signs forward callers in by `Proxy-Authorization`
   Basic or by source IP; `Proxy.SecureIngress` adds a client certificate
-  through `SSL.ProxyClientCertStore`. `ProxyUser` holds `auth_methods`
+  through `SSL.ProxyClientCertStore`. `Client` holds `auth_methods`
   (`:password`, `:ip`, `:client_cert`) and `auth_match` (`:any`, `:all`).
 - `ReverseProxy.Ingress` stamps `auth_info: %{method: :reverse_site, …}` with
-  no `proxy_user_id`. The reverse listener requests no client certificate.
-- Pipelines see the caller as `proxy_user_id` and nothing else. A `proxy_user`
+  no `client_id`. The reverse listener requests no client certificate.
+- Pipelines see the caller as `client_id` and nothing else. A `client`
   condition never matches reverse traffic.
 - Outbound, the `Authorize` plugin injects a token from the tenant's auth
   profile (`Testing.AuthProfile`: OAuth2 client credentials, password, refresh
@@ -68,7 +68,7 @@ The methods, roughly in order of use:
 
 Kong, Tyk and Apigee also issue tokens themselves, and all of them steer
 serious deployments to an external provider. None of the API management
-products uses one model for forward proxy users and API consumers; only
+products uses one model for forward clients and API consumers; only
 service meshes (Istio with SPIFFE identities) come close.
 
 ## The client
@@ -113,7 +113,7 @@ same token itself).
 Both doors put the same caller into the exchange: client id (when there is
 one), tenant, groups, scopes, claims, and the method it signed in with.
 Conditions gain `caller.*` so the existing condition engine reads it; the
-`proxy_user` condition becomes a `caller.id` condition.
+`client` condition becomes a `caller.id` condition.
 
 ## Access, per pipeline
 
@@ -160,13 +160,13 @@ password, IP and client certificate sign-in keep working without it.
 
 ## Order of work
 
-1. Built: `ProxyUser.groups`, stamped into the request's `auth_info` by
+1. Built: `Client.groups`, stamped into the request's `auth_info` by
    `Proxy.CallerGroups` where pipelines run, and the `caller_group`
    condition that reads them. "Where it may sign in" moved to step 2: until
    the reverse door signs anyone in, the forward door is the only place, and
-   a setting with one possible value would do nothing. The `proxy_user`
+   a setting with one possible value would do nothing. The `client`
    condition stays as it is until the name is decided.
-2. Built: `Accounts.ProxyUserApiKey` (hashed, shown once), `ProxyUser.all_reverse_sites` and `reverse_site_ids`, proxy users
+2. Built: `Accounts.ClientApiKey` (hashed, shown once), `Client.all_reverse_sites` and `reverse_site_ids`, clients
    with no forward methods, and `ReverseSite.sign_in` (`open`, `optional`,
    `required`) with `api_key_header`, decided per request by
    `Proxy.ApiKeySignIn` at both reverse codecs. The key's header is removed
@@ -174,7 +174,7 @@ password, IP and client certificate sign-in keep working without it.
    reverse door's part of step 5. A refusal is a 401, recorded as
    `proxy_refused` / `unauthenticated`. A stored policy keeps applying when
    the licence lapses.
-3. Built: `Pipeline.access_groups` and `access_proxy_users`, checked by
+3. Built: `Pipeline.access_groups` and `access_clients`, checked by
    `Pipelines.Access` as `Runner.cascade_step/2` enters a picked pipeline.
    A caller the block does not allow, an anonymous one too, stops on a 403
    error of type `forbidden` that no On error sees, and no lower-priority
@@ -182,7 +182,7 @@ password, IP and client certificate sign-in keep working without it.
    them. A Call step's pipeline is not checked.
 4. Built: `Accounts.TrustedIssuer` (`iss`, key set URL, audiences, the
    subject, scope and groups claims, whether unmapped subjects sign in) and
-   `Accounts.ProxyUserJwtSubject` (issuer and subject to proxy user);
+   `Accounts.ClientJwtSubject` (issuer and subject to client);
    `ReverseSite.sign_in_methods` (`api_key`, `jwt`, `client_certificate`)
    and `trusted_issuer_ids`, decided per request by `Proxy.ReverseSignIn`
    over `ApiKeySignIn`, `JwtSignIn` (asymmetric algorithms only, `exp`
@@ -204,7 +204,7 @@ password, IP and client certificate sign-in keep working without it.
    step rather than a site setting. A Call step's pipeline still does not
    check its access block: the calling pipeline chose to call it.
 6. In part. Built: `${caller.*}` in templates and a script's `req.caller`; `act`
-   in the caller assertion, naming the proxy user a Request step acts as;
+   in the caller assertion, naming the client a Request step acts as;
    the tenant's client credentials token endpoint
    (`POST /oauth/<tenant_id>/token`, `Proxy.AccessToken`) with the
    `tenant_token` sign-in method at reverse sites. Waiting for a tenant
@@ -215,7 +215,7 @@ password, IP and client certificate sign-in keep working without it.
 
 - The name. "Client" collides with HTTP client in the code and the guide;
   "consumer" is Kong's word; "caller" reads well in conditions. The resource
-  stays `ProxyUser` until this is decided, and a rename is its own change.
+  stays `Client` until this is decided, and a rename is its own change.
 - Rate limits and quotas per client: every gateway ties them to the same
   identity. Not in this note.
 - Decided in step 4: a JWT caller with no client record is refused unless

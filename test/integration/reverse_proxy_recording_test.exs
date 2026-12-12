@@ -281,7 +281,7 @@ defmodule Alternera.Integration.ReverseProxyRecordingTest do
   describe "test-control headers from a reverse client" do
     # A client of a reverse site is anyone who can reach it. The headers that
     # create, update and delete tests are an instrumented client's tools on
-    # the forward door, where the client is one of the tenant's proxy users.
+    # the forward door, where the client is one of the tenant's clients.
     defp tests_of(tenant), do: Ash.read!(MockTest, authorize?: false, tenant: tenant.id)
 
     defp control_request(ctx, path, control_header) do

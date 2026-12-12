@@ -1,11 +1,11 @@
 defmodule Alternera.Mcp.TrustedIssuerToolsTest do
   @moduledoc """
-  The MCP tools for trusted issuers, a proxy user's JWT subjects and the
-  caller assertion keys.
+  The MCP tools for trusted issuers, a client's JWT subjects and the
+  signing keys.
   """
   use Alternera.DataCase, async: true
 
-  import Alternera.TestHelpers, only: [create_tenant: 1, create_proxy_user: 2]
+  import Alternera.TestHelpers, only: [create_tenant: 1, create_client: 2]
 
   alias Alternera.Mcp.AdminTools
   alias Alternera.TestHelpers
@@ -104,51 +104,51 @@ defmodule Alternera.Mcp.TrustedIssuerToolsTest do
     assert inspect(error) =~ "https"
   end
 
-  test "a subject is mapped to a proxy user, listed and removed", ctx do
+  test "a subject is mapped to a client, listed and removed", ctx do
     {:ok, %{id: issuer_id}} = create_issuer(ctx)
-    user = create_proxy_user(ctx.tenant, %{auth_methods: []})
+    user = create_client(ctx.tenant, %{auth_methods: []})
 
     assert {:ok, %{id: subject_id, subject: "client-42"}} =
              run(
-               :create_proxy_user_jwt_subject,
-               %{proxy_user_id: user.id, trusted_issuer_id: issuer_id, subject: "client-42"},
+               :create_client_jwt_subject,
+               %{client_id: user.id, trusted_issuer_id: issuer_id, subject: "client-42"},
                ctx
              )
 
-    assert {:ok, %{count: 1}} = run(:list_proxy_user_jwt_subjects, %{proxy_user_id: user.id}, ctx)
+    assert {:ok, %{count: 1}} = run(:list_client_jwt_subjects, %{client_id: user.id}, ctx)
 
     assert {:ok, %{deleted: true}} =
-             run(:delete_proxy_user_jwt_subject, %{subject_id: subject_id}, ctx)
+             run(:delete_client_jwt_subject, %{subject_id: subject_id}, ctx)
   end
 
   test "another tenant's issuer cannot be mapped", ctx do
     other = create_tenant(%{})
     other_ctx = %{tenant: other, actor: TestHelpers.member_with_key(other, :tenant_admin)}
     {:ok, %{id: foreign_id}} = create_issuer(other_ctx)
-    user = create_proxy_user(ctx.tenant, %{auth_methods: []})
+    user = create_client(ctx.tenant, %{auth_methods: []})
 
     assert {:error, _} =
              run(
-               :create_proxy_user_jwt_subject,
-               %{proxy_user_id: user.id, trusted_issuer_id: foreign_id, subject: "x"},
+               :create_client_jwt_subject,
+               %{client_id: user.id, trusted_issuer_id: foreign_id, subject: "x"},
                ctx
              )
   end
 
-  describe "caller assertion keys" do
+  describe "signing keys" do
     test "show the issuer and key set URL, and rotate", ctx do
       tenant_id = ctx.tenant.id
 
       assert {:ok, %{issuer: issuer, key_set_url: url, signing_key: nil}} =
-               run(:get_caller_assertion_keys, %{}, ctx)
+               run(:get_token_signing_keys, %{}, ctx)
 
       assert issuer =~ "/.well-known/alternera/#{tenant_id}"
       assert url == issuer <> "/jwks.json"
 
       assert {:ok, %{signing_key: %{kid: kid, algorithm: "ES256"}}} =
-               run(:rotate_caller_signing_key, %{}, ctx)
+               run(:rotate_token_signing_key, %{}, ctx)
 
-      assert {:ok, %{signing_key: %{kid: ^kid}}} = run(:get_caller_assertion_keys, %{}, ctx)
+      assert {:ok, %{signing_key: %{kid: ^kid}}} = run(:get_token_signing_keys, %{}, ctx)
     end
   end
 end

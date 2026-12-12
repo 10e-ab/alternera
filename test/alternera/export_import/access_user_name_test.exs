@@ -1,7 +1,7 @@
 defmodule Alternera.ExportImport.AccessUserNameTest do
   @moduledoc """
-  An access block exports its proxy users' display names
-  (`access_proxy_user_names`, id to name) next to `access_proxy_users`.
+  An access block exports its clients' display names
+  (`access_client_names`, id to name) next to `access_clients`.
   An import into another tenant lets in that tenant's user of the same
   name; a name it has none of keeps the exported id, which lets no one in,
   and the preview warns. (A display name is unique in a tenant, so a name
@@ -17,7 +17,7 @@ defmodule Alternera.ExportImport.AccessUserNameTest do
     %{source: TestHelpers.create_tenant(), target: TestHelpers.create_tenant()}
   end
 
-  defp user(tenant, name), do: TestHelpers.create_proxy_user(tenant, %{display_name: name})
+  defp user(tenant, name), do: TestHelpers.create_client(tenant, %{display_name: name})
 
   defp create_pipeline(tenant, users) do
     Pipeline
@@ -28,7 +28,7 @@ defmodule Alternera.ExportImport.AccessUserNameTest do
       before: [],
       implementation: [%{"id" => "go", "type" => "continue"}],
       after: [],
-      access_proxy_users: Enum.map(users, & &1.id)
+      access_clients: Enum.map(users, & &1.id)
     })
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
@@ -37,26 +37,26 @@ defmodule Alternera.ExportImport.AccessUserNameTest do
     do: tenant |> create_pipeline(users) |> Exporter.export_pipeline() |> Exporter.to_yaml()
 
   defp imported_users(tenant) do
-    assert [%{access_proxy_users: ids}] =
+    assert [%{access_clients: ids}] =
              Ash.read!(Pipeline, authorize?: false, tenant: tenant.id)
 
     Enum.map(ids, &to_string/1)
   end
 
-  test "the export names the block's proxy users", %{source: s} do
+  test "the export names the block's clients", %{source: s} do
     billing = user(s, "billing-service")
     exported = s |> create_pipeline([billing]) |> Exporter.export_pipeline()
 
-    assert exported["access_proxy_users"] == [billing.id]
-    assert exported["access_proxy_user_names"] == %{billing.id => "billing-service"}
+    assert exported["access_clients"] == [billing.id]
+    assert exported["access_client_names"] == %{billing.id => "billing-service"}
   end
 
   test "a release's export names them too", %{source: s} do
     billing = user(s, "billing-service")
     pipeline = create_pipeline(s, [billing])
 
-    exported = Exporter.export_pipeline(pipeline, %{}, Exporter.proxy_user_names(s.id))
-    assert exported["access_proxy_user_names"] == %{billing.id => "billing-service"}
+    exported = Exporter.export_pipeline(pipeline, %{}, Exporter.client_names(s.id))
+    assert exported["access_client_names"] == %{billing.id => "billing-service"}
   end
 
   test "an import into another tenant lets in its user of the same name",
@@ -65,7 +65,7 @@ defmodule Alternera.ExportImport.AccessUserNameTest do
     local = user(t, "billing-service")
 
     assert {:ok, %{warnings: warnings}} = Importer.validate(yaml, t.id)
-    refute Enum.any?(warnings, &(&1 =~ "lets in proxy user"))
+    refute Enum.any?(warnings, &(&1 =~ "lets in client"))
 
     assert {:ok, %{pipelines: %{created: 1}}} = Importer.apply_import(yaml, t.id, :create_only)
     assert imported_users(t) == [local.id]
@@ -82,10 +82,10 @@ defmodule Alternera.ExportImport.AccessUserNameTest do
 
     assert Enum.any?(
              warnings,
-             &(&1 =~ ~s(lets in proxy user "billing-service", who is not found here))
+             &(&1 =~ ~s(lets in client "billing-service", who is not found here))
            )
 
-    refute Enum.any?(warnings, &(&1 =~ ~s(lets in proxy user "shared")))
+    refute Enum.any?(warnings, &(&1 =~ ~s(lets in client "shared")))
 
     assert {:ok, %{pipelines: %{created: 1}}} = Importer.apply_import(yaml, t.id, :create_only)
     assert Enum.sort(imported_users(t)) == Enum.sort([missing.id, local.id])
@@ -105,12 +105,12 @@ defmodule Alternera.ExportImport.AccessUserNameTest do
         "implementation" => [%{"id" => "go", "type" => "continue"}],
         "after" => [],
         "on_error" => [],
-        "access_proxy_users" => [kept.id],
-        "access_proxy_user_names" => %{kept.id => "billing-service"}
+        "access_clients" => [kept.id],
+        "access_client_names" => %{kept.id => "billing-service"}
       })
 
     assert {:ok, %{warnings: warnings}} = Importer.validate(yaml, t.id)
-    refute Enum.any?(warnings, &(&1 =~ "lets in proxy user"))
+    refute Enum.any?(warnings, &(&1 =~ "lets in client"))
 
     assert {:ok, %{pipelines: %{created: 1}}} = Importer.apply_import(yaml, t.id, :create_only)
     assert imported_users(t) == [kept.id]

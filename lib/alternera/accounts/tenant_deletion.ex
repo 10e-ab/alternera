@@ -15,13 +15,13 @@ defmodule Alternera.Accounts.TenantDeletion do
       tests, rules, scenarios, saved searches, auth profiles, API keys,
       every certificate kind, reverse sites). The operator removes those by
       hand first; the error names each kind with a count.
-    * What goes WITH the tenant: its Saved environment, proxy users (+ IP
+    * What goes WITH the tenant: its Saved environment, clients (+ IP
       addresses), memberships, all recorded traffic (the tenant's partitions
       are dropped and its rows in the global default partitions deleted),
       paper-trail version rows,
       notifications, rate-limit state, compiled modules, scenario executions,
       cleanup stats, body files and leftover SSL material on disk, pending
-      Oban jobs. The per-proxy-user "preserve audit trail" rule is a
+      Oban jobs. The per-client "preserve audit trail" rule is a
       within-tenant rule; deleting the tenant is the decision to discard it.
     * Never touched: `users`, `observatory_*` (tenant ids there may point at a
       remote instance), Oban history.
@@ -121,10 +121,10 @@ defmodule Alternera.Accounts.TenantDeletion do
     not_disabled ++ found
   end
 
-  @doc "Ids of the tenant's proxy users (collect BEFORE the row delete cascades them away)."
-  @spec proxy_user_ids(String.t()) :: [String.t()]
-  def proxy_user_ids(tenant_id) do
-    from(p in "proxy_users",
+  @doc "Ids of the tenant's clients (collect BEFORE the row delete cascades them away)."
+  @spec client_ids(String.t()) :: [String.t()]
+  def client_ids(tenant_id) do
+    from(p in "clients",
       where: p.tenant_id == type(^tenant_id, Ecto.UUID),
       select: type(p.id, Ecto.UUID)
     )
@@ -232,16 +232,16 @@ defmodule Alternera.Accounts.TenantDeletion do
   """
   @spec finalize(String.t(), map(), term()) :: :ok
   def finalize(tenant_id, info, actor) do
-    proxy_user_ids = Map.get(info, :proxy_user_ids, [])
+    client_ids = Map.get(info, :client_ids, [])
 
     dropped = drop_partitions(tenant_id)
     purge_files(tenant_id)
-    invalidate_caches(tenant_id, proxy_user_ids)
+    invalidate_caches(tenant_id, client_ids)
     cancelled = cancel_jobs(tenant_id)
 
     Logger.warning(
       "Tenant #{tenant_id} deleted by #{describe_actor(actor)}: " <>
-        "#{length(proxy_user_ids)} proxy users, partitions dropped: #{inspect(dropped)}, " <>
+        "#{length(client_ids)} clients, partitions dropped: #{inspect(dropped)}, " <>
         "rows purged: #{inspect(Map.get(info, :purged, %{}))}, oban jobs cancelled: #{cancelled}"
     )
 
@@ -305,8 +305,8 @@ defmodule Alternera.Accounts.TenantDeletion do
   steps are `Hooks.tenant_deleted_steps/2`, each best-effort on its own.
   """
   @spec invalidate_caches(String.t(), [String.t()]) :: :ok
-  def invalidate_caches(tenant_id, proxy_user_ids) do
-    steps = safely("cache steps", fn -> Hooks.tenant_deleted_steps(tenant_id, proxy_user_ids) end)
+  def invalidate_caches(tenant_id, client_ids) do
+    steps = safely("cache steps", fn -> Hooks.tenant_deleted_steps(tenant_id, client_ids) end)
 
     Enum.each(steps || [], fn {label, fun} -> safely(label, fun) end)
   end

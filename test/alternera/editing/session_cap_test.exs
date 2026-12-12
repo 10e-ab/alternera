@@ -11,7 +11,7 @@ defmodule Alternera.Editing.SessionCapTest do
 
   import Alternera.EditingSessionHelpers
 
-  alias Alternera.Editing.Client
+  alias Alternera.Editing.Participant
   alias Alternera.Editing.Session
   alias Alternera.Licensing
   alias Alternera.SystemActor
@@ -28,7 +28,7 @@ defmodule Alternera.Editing.SessionCapTest do
   end
 
   defp remote_row(ctx, attrs) do
-    Client
+    Participant
     |> Ash.Changeset.for_create(
       :upsert,
       Map.merge(
@@ -36,10 +36,10 @@ defmodule Alternera.Editing.SessionCapTest do
           tenant_id: ctx.tenant.id,
           kind: :pipeline,
           document_id: ctx.pipeline.id,
-          client_id: "lv:remote",
+          participant_id: "lv:remote",
           instance_id: "another-instance",
           name: "Rita",
-          client_kind: :user,
+          participant_kind: :user,
           mode: :edit,
           last_seen: DateTime.utc_now()
         },
@@ -62,7 +62,7 @@ defmodule Alternera.Editing.SessionCapTest do
 
     assert log =~ "refused"
     assert {_pid, _b, snap} = join_as(ctx.session, ctx.bob, :b, mode: :watch)
-    assert Enum.map(snap.clients, &{&1.name, &1.mode}) == [{"Ada", :edit}, {"Bob", :watch}]
+    assert Enum.map(snap.participants, &{&1.name, &1.mode}) == [{"Ada", :edit}, {"Bob", :watch}]
   end
 
   test "the same user may edit from a second tab", ctx do

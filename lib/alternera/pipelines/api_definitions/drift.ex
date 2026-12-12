@@ -33,7 +33,7 @@ defmodule Alternera.Pipelines.ApiDefinitions.Drift do
       states one;
     * `:security`: the scopes the operation's security requirements name
       against the pipeline's access scopes; it can only be applied to the
-      definition (OpenAPI's any-of sets, sign-in methods per site and caller
+      definition (OpenAPI's any-of sets, sign-in methods per site and client
       conditions have no pipeline form);
     * `:answers`: the statuses, content types and literal bodies the
       chain's own Respond and Fail steps can answer with against the

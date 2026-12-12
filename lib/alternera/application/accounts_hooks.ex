@@ -1,7 +1,7 @@
 defmodule Alternera.Application.AccountsHooks do
   @moduledoc """
   The implementation of `Alternera.Accounts.Hooks`: what each part above
-  the Kernel does when a tenant, a proxy user or a membership changes.
+  the Kernel does when a tenant, a client or a membership changes.
 
   It sits in the composition root because it names all those parts, and
   because the order below crosses them. The deletion steps run Kernel, Proxy,
@@ -22,7 +22,7 @@ defmodule Alternera.Application.AccountsHooks do
       and a failed refresh is logged and does not stop the next call. Closing
       connections comes last and on disable only, so a client that reconnects
       at once is refused.
-    * Proxy user changed: runs from `after_transaction`, so a request racing
+    * Client changed: runs from `after_transaction`, so a request racing
       the write cannot put the old decision back.
     * Membership changed: runs from `after_action`, inside the transaction.
     * Tenant created: runs from `after_transaction`, once the tenant is
@@ -58,12 +58,12 @@ defmodule Alternera.Application.AccountsHooks do
   alias Alternera.Testing.TestsStorage
 
   @impl true
-  def tenant_deleted_steps(tenant_id, proxy_user_ids) do
+  def tenant_deleted_steps(tenant_id, client_ids) do
     [
       {"settings cache", fn -> SettingsCache.invalidate_tenant_sync(tenant_id) end},
       {"tenant cache", fn -> TenantCache.invalidate(tenant_id) end},
       {"proxy auth cache",
-       fn -> Enum.each(proxy_user_ids, &Authenticator.invalidate_proxy_user_cache/1) end},
+       fn -> Enum.each(client_ids, &Authenticator.invalidate_client_cache/1) end},
       {"rate limits", fn -> RateLimitManager.reset_tenant_all(tenant_id) end},
       {"rule evaluator",
        fn ->
@@ -111,8 +111,8 @@ defmodule Alternera.Application.AccountsHooks do
   defdelegate provision_default_ca(tenant_id, tenant_name), to: TenantCaProvisioner
 
   @impl true
-  def proxy_user_changed(proxy_user_id),
-    do: Authenticator.invalidate_proxy_user_cache(proxy_user_id)
+  def client_changed(client_id),
+    do: Authenticator.invalidate_client_cache(client_id)
 
   @impl true
   def trusted_issuer_changed(issuer_id), do: JwtSignIn.forget_issuer(issuer_id)

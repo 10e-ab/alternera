@@ -60,7 +60,7 @@ defmodule Alternera.Integration.PipelinePathTemplateH1Test do
     create_reverse_site!(tenant, hostname: host, upstream_port: upstream.port)
 
     user =
-      Alternera.TestHelpers.create_proxy_user(tenant, %{
+      Alternera.TestHelpers.create_client(tenant, %{
         auth_methods: [:password],
         auth_match: :any,
         pipelines_may_act_as: true
@@ -139,7 +139,7 @@ defmodule Alternera.Integration.PipelinePathTemplateH1Test do
         "settings" => %{
           "method" => "GET",
           "url" => "https://service.example/items/${path.id}",
-          "proxy_user_id" => ctx.user.id,
+          "as_client_id" => ctx.user.id,
           "target" => %{"in" => "vars", "name" => "part"}
         }
       },

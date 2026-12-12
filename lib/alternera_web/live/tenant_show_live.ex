@@ -13,7 +13,7 @@ defmodule AlterneraWeb.TenantShowLive do
   import AlterneraWeb.Components.SideNav, only: [side_nav: 1]
   import AlterneraWeb.Components.StatLine, only: [stat_line: 1]
   require Logger
-  alias Alternera.Accounts.{ProxyUser, Tenant, TenantRole, UserTenantMembership}
+  alias Alternera.Accounts.{Client, Tenant, TenantRole, UserTenantMembership}
   alias Alternera.Assistant.Availability
   alias Alternera.Assistant.ConversationServer
   alias Alternera.Partition.Manager, as: PartitionManager
@@ -32,19 +32,19 @@ defmodule AlterneraWeb.TenantShowLive do
     ApiTab,
     AssistantSection,
     AuthorizationTab,
-    CallerAssertionKeysTab,
     CertificatesTab,
     ClientCertificatesTab,
+    ClientForm,
+    ClientsTab,
     EnvironmentsTab,
     GitConnectionSection,
     MembersTab,
     NotificationsTab,
-    ProxyUserForm,
-    ProxyUsersTab,
     ReverseSiteForm,
     ReverseSitesTab,
     ServerCertificatesTab,
     SettingsTab,
+    SigningKeysTab,
     SslVerificationTab,
     StorageTab,
     TokenEndpointSection,
@@ -79,17 +79,17 @@ defmodule AlterneraWeb.TenantShowLive do
   @tab_labels %{
     "overview" => "Overview",
     "members" => "Members",
-    "api" => "API keys",
+    "api" => "Member API keys",
     "history" => "History",
     "settings" => "Settings",
     "privacy" => "Privacy",
     "rate_limits" => "Rate limits",
-    "proxy" => "Proxy users",
+    "clients" => "Clients",
     "reverse_sites" => "Sites",
-    "caller_sign_in" => "Caller sign-in",
+    "tokens" => "Tokens",
     "usage_plans" => "Usage plans",
     "certificates" => "Domain certificates",
-    "client_certificates" => "Upstream client certificates",
+    "client_certificates" => "Upstream identity",
     "ssl_verification" => "Verification",
     "automock" => "Auto-mock and staleness",
     "environments" => "Environments",
@@ -210,9 +210,9 @@ defmodule AlterneraWeb.TenantShowLive do
           DataCleanupWorker.manual_cleanup_topic(tenant.id)
         )
 
-        # A proxy user edited in the Workbench (`Workbench.ProxyUserItem`),
-        # a LiveView of its own, refreshes the Proxy Users tab.
-        Phoenix.PubSub.subscribe(Alternera.PubSub, ProxyUserForm.topic(tenant.id))
+        # A client edited in the Workbench (`Workbench.ClientItem`),
+        # a LiveView of its own, refreshes the Clients tab.
+        Phoenix.PubSub.subscribe(Alternera.PubSub, ClientForm.topic(tenant.id))
         # And a reverse site edited there (`Workbench.ReverseSiteItem`) the
         # Sites page.
         Phoenix.PubSub.subscribe(Alternera.PubSub, ReverseSiteForm.topic(tenant.id))
@@ -359,22 +359,22 @@ defmodule AlterneraWeb.TenantShowLive do
     |> assign(:show_add_member_modal, false)
     |> assign(:add_member_form, %{"email" => "", "role" => "log_viewer"})
     |> assign(:add_member_error, nil)
-    |> assign(:show_create_proxy_user_modal, false)
-    |> assign(:create_proxy_user_form, %{
+    |> assign(:show_create_client_modal, false)
+    |> assign(:create_client_form, %{
       "display_name" => "",
       "method_password" => "true",
       "method_ip" => "false",
       "method_client_cert" => "false",
       "auth_match" => "any"
     })
-    |> assign(:create_proxy_user_error, nil)
-    |> assign(:new_proxy_user, nil)
+    |> assign(:create_client_error, nil)
+    |> assign(:new_client, nil)
     |> assign(:show_proxy_password, false)
     |> assign(:managing_ip_user, nil)
     |> assign(:managing_ip_addresses, [])
-    |> assign(:editing_proxy_user_id, nil)
+    |> assign(:editing_client_id, nil)
     |> assign(:show_proxy_ip_modal, false)
-    |> assign(:selected_proxy_user, nil)
+    |> assign(:selected_client, nil)
     |> assign(:proxy_ip_addresses, [])
     |> assign(:add_ip_form, %{"ip_address" => "", "description" => ""})
     |> assign(:add_ip_error, nil)
@@ -422,7 +422,7 @@ defmodule AlterneraWeb.TenantShowLive do
   defp assign_initial_data_states(socket) do
     socket
     |> assign(:members, [])
-    |> assign(:stats, %{member_count: 0, proxy_user_count: 0, exchange_count: 0, mock_count: 0})
+    |> assign(:stats, %{member_count: 0, client_count: 0, exchange_count: 0, mock_count: 0})
     |> assign(:pending_loads, 0)
     |> assign(:default_partition_rows, nil)
     |> assign(:interval_transition, nil)
@@ -587,9 +587,9 @@ defmodule AlterneraWeb.TenantShowLive do
         _ -> 0
       end
 
-    proxy_user_count =
+    client_count =
       try do
-        ProxyUser
+        Client
         |> Ash.Query.filter(tenant_id == ^tenant.id)
         |> Ash.count!(actor: current_user, tenant: tenant.id)
       rescue
@@ -600,7 +600,7 @@ defmodule AlterneraWeb.TenantShowLive do
     # agree; the tab re-syncs the card whenever it loads.
     %{
       member_count: 0,
-      proxy_user_count: proxy_user_count,
+      client_count: client_count,
       exchange_count: estimated_exchange_count(tenant),
       mock_count: mock_count
     }
@@ -925,9 +925,9 @@ defmodule AlterneraWeb.TenantShowLive do
     handle_component_notification(socket, msg)
   end
 
-  def handle_info({:proxy_users_tab_notify, msg}, socket) do
+  def handle_info({:clients_tab_notify, msg}, socket) do
     # Mirror of the certificates -> users refresh below: creating or editing a
-    # proxy user can bind or release access certificates, which the sibling
+    # client can bind or release access certificates, which the sibling
     # section renders.
     case msg do
       {:success, _} ->
@@ -952,10 +952,10 @@ defmodule AlterneraWeb.TenantShowLive do
     {:noreply, socket}
   end
 
-  # A proxy user changed in the Workbench: its row, and the certificates it
+  # A client changed in the Workbench: its row, and the certificates it
   # may have bound or released, are read again.
-  def handle_info({:proxy_users_changed, _tenant_id}, socket) do
-    send_update(ProxyUsersTab, id: "proxy-users-tab", reload_proxy_users: true)
+  def handle_info({:clients_changed, _tenant_id}, socket) do
+    send_update(ClientsTab, id: "clients-tab", reload_clients: true)
     send_update(AccessCertificatesTab, id: "access-certificates-tab", reload_certificates: true)
     {:noreply, socket}
   end
@@ -1068,7 +1068,7 @@ defmodule AlterneraWeb.TenantShowLive do
 
   def handle_info({:usage_plans_tab_notify, msg}, socket) do
     # The site and issuer forms of the sibling sections offer the plans; the
-    # proxy user modals read them each time they open.
+    # client modals read them each time they open.
     case msg do
       {:success, _} ->
         # Only the open page's sections are there to tell; the others read
@@ -1077,7 +1077,7 @@ defmodule AlterneraWeb.TenantShowLive do
           "reverse_sites" ->
             send_update(ReverseSitesTab, id: "reverse-sites-tab", reload_usage_plans: true)
 
-          "caller_sign_in" ->
+          "tokens" ->
             send_update(TrustedIssuersTab, id: "trusted-issuers-tab", reload_usage_plans: true)
 
           _ ->
@@ -1091,7 +1091,7 @@ defmodule AlterneraWeb.TenantShowLive do
     handle_component_notification(socket, msg)
   end
 
-  def handle_info({:caller_assertion_keys_tab_notify, msg}, socket) do
+  def handle_info({:signing_keys_tab_notify, msg}, socket) do
     handle_component_notification(socket, msg)
   end
 
@@ -1110,7 +1110,7 @@ defmodule AlterneraWeb.TenantShowLive do
     # indicators and no-cert warnings.
     case msg do
       {:success, _} ->
-        send_update(ProxyUsersTab, id: "proxy-users-tab", reload_proxy_users: true)
+        send_update(ClientsTab, id: "clients-tab", reload_clients: true)
 
       _ ->
         :ok
@@ -1388,9 +1388,9 @@ defmodule AlterneraWeb.TenantShowLive do
     end
   end
 
-  # Disabling a tenant does not touch its API keys or proxy users: the proxy
+  # Disabling a tenant does not touch its API keys or clients: the proxy
   # authenticator and the MCP tenant plug already refuse a disabled tenant on
-  # every lookup, so each key and proxy user keeps its own enabled state and
+  # every lookup, so each key and client keeps its own enabled state and
   # Enable Tenant restores exactly what was there before.
   defp handle_tenant_toggle_success(socket, tenant, updated_tenant) do
     current_user = socket.assigns.current_user

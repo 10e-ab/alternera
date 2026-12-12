@@ -21,7 +21,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorderTest do
       auth_method: nil,
       auth_ip: "127.0.0.1",
       client_protocol: "HTTP/1.1",
-      proxy_user_id: nil,
+      client_id: nil,
       inbound_connection_id: nil,
       body: nil,
       original_body_size: nil

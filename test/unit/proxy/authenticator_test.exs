@@ -41,34 +41,34 @@ defmodule Alternera.Proxy.AuthenticatorTest do
 
   describe "authenticate/2 with Basic auth" do
     test "authenticates valid Basic auth credentials", %{tenant: tenant} do
-      # Create proxy user with basic auth
-      proxy_user =
-        create_proxy_user(tenant, %{
+      # Create client with basic auth
+      client =
+        create_client(tenant, %{
           auth_methods: [:password],
           auth_match: :any,
           display_name: "Test User"
         })
 
       # Get the plaintext password from metadata
-      password = proxy_user.__metadata__[:plaintext_password]
+      password = client.__metadata__[:plaintext_password]
 
       # Build auth header
-      credentials = Base.encode64("#{proxy_user.username}:#{password}")
+      credentials = Base.encode64("#{client.username}:#{password}")
       headers = %{"proxy-authorization" => "Basic #{credentials}"}
 
       # Authenticate
       assert {:ok, user_id, auth_info} = Authenticator.authenticate(headers)
-      assert user_id == proxy_user.id
+      assert user_id == client.id
       assert auth_info.method == "basic"
       assert auth_info.tenant_id == tenant.id
       assert auth_info.display_name == "Test User"
     end
 
     test "rejects invalid password", %{tenant: tenant} do
-      proxy_user = create_proxy_user(tenant, %{auth_methods: [:password], auth_match: :any})
+      client = create_client(tenant, %{auth_methods: [:password], auth_match: :any})
 
       # Wrong password
-      credentials = Base.encode64("#{proxy_user.username}:wrongpassword")
+      credentials = Base.encode64("#{client.username}:wrongpassword")
       headers = %{"proxy-authorization" => "Basic #{credentials}"}
 
       assert {:error, :authentication_failed} = Authenticator.authenticate(headers)
@@ -86,16 +86,16 @@ defmodule Alternera.Proxy.AuthenticatorTest do
       assert {:error, :authentication_failed} = Authenticator.authenticate(headers)
     end
 
-    test "rejects disabled proxy user", %{tenant: tenant} do
-      proxy_user =
-        create_proxy_user(tenant, %{
+    test "rejects disabled client", %{tenant: tenant} do
+      client =
+        create_client(tenant, %{
           auth_methods: [:password],
           auth_match: :any,
           active: false
         })
 
-      password = proxy_user.__metadata__[:plaintext_password]
-      credentials = Base.encode64("#{proxy_user.username}:#{password}")
+      password = client.__metadata__[:plaintext_password]
+      credentials = Base.encode64("#{client.username}:#{password}")
       headers = %{"proxy-authorization" => "Basic #{credentials}"}
 
       assert {:error, :authentication_failed} = Authenticator.authenticate(headers)
@@ -105,19 +105,19 @@ defmodule Alternera.Proxy.AuthenticatorTest do
   # IP auth tests - cache is automatically refreshed from DB on first lookup
   describe "authenticate/2 with IP auth" do
     test "authenticates requests from allowed IP", %{tenant: tenant} do
-      proxy_user =
-        create_proxy_user(tenant, %{
+      client =
+        create_client(tenant, %{
           auth_methods: [:ip],
           auth_match: :any,
           display_name: "IP User"
         })
 
       # Add allowed IP - cache will be refreshed on authenticate call
-      _ip = create_proxy_ip(proxy_user, tenant, "192.168.1.100")
+      _ip = create_proxy_ip(client, tenant, "192.168.1.100")
 
       # Authenticate with IP only - triggers cache refresh from DB
       assert {:ok, user_id, auth_info} = Authenticator.authenticate(%{}, "192.168.1.100")
-      assert user_id == proxy_user.id
+      assert user_id == client.id
       assert auth_info.method == "ip"
       assert auth_info.ip == "192.168.1.100"
       assert auth_info.tenant_id == tenant.id
@@ -125,34 +125,34 @@ defmodule Alternera.Proxy.AuthenticatorTest do
     end
 
     test "rejects requests from non-allowed IP", %{tenant: tenant} do
-      proxy_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+      client = create_client(tenant, %{auth_methods: [:ip], auth_match: :any})
 
       # Add different IP
-      _ip = create_proxy_ip(proxy_user, tenant, "192.168.1.100")
+      _ip = create_proxy_ip(client, tenant, "192.168.1.100")
 
       # Try to authenticate from different IP - should fail
       assert {:error, :authentication_failed} = Authenticator.authenticate(%{}, "192.168.1.200")
     end
 
     test "handles multiple IPs for same user", %{tenant: tenant} do
-      proxy_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+      client = create_client(tenant, %{auth_methods: [:ip], auth_match: :any})
 
       # Add multiple allowed IPs
-      _ip = create_proxy_ip(proxy_user, tenant, "192.168.1.100")
-      _ip = create_proxy_ip(proxy_user, tenant, "192.168.1.101")
+      _ip = create_proxy_ip(client, tenant, "192.168.1.100")
+      _ip = create_proxy_ip(client, tenant, "192.168.1.101")
 
       # Both IPs should authenticate
       assert {:ok, user_id1, _} = Authenticator.authenticate(%{}, "192.168.1.100")
       assert {:ok, user_id2, _} = Authenticator.authenticate(%{}, "192.168.1.101")
-      assert user_id1 == proxy_user.id
-      assert user_id2 == proxy_user.id
+      assert user_id1 == client.id
+      assert user_id2 == client.id
     end
 
     test "rejects inactive IP addresses", %{tenant: tenant} do
-      proxy_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+      client = create_client(tenant, %{auth_methods: [:ip], auth_match: :any})
 
       # Add inactive IP
-      _ip = create_proxy_ip(proxy_user, tenant, "192.168.1.100", %{active: false})
+      _ip = create_proxy_ip(client, tenant, "192.168.1.100", %{active: false})
 
       assert {:error, :authentication_failed} = Authenticator.authenticate(%{}, "192.168.1.100")
     end
@@ -161,50 +161,50 @@ defmodule Alternera.Proxy.AuthenticatorTest do
   # Combined auth tests - require both IP and Basic auth
   describe "authenticate/2 with auth_match :all over [password, ip]" do
     test "requires both IP and Basic auth under :all", %{tenant: tenant} do
-      proxy_user =
-        create_proxy_user(tenant, %{
+      client =
+        create_client(tenant, %{
           auth_methods: [:password, :ip],
           auth_match: :all,
           display_name: "Combined User"
         })
 
-      password = proxy_user.__metadata__[:plaintext_password]
+      password = client.__metadata__[:plaintext_password]
 
       # Add allowed IP
-      _ip = create_proxy_ip(proxy_user, tenant, "192.168.1.100")
+      _ip = create_proxy_ip(client, tenant, "192.168.1.100")
 
       # Build auth header
-      credentials = Base.encode64("#{proxy_user.username}:#{password}")
+      credentials = Base.encode64("#{client.username}:#{password}")
       headers = %{"proxy-authorization" => "Basic #{credentials}"}
 
       # Should succeed with both IP and password
       assert {:ok, user_id, auth_info} = Authenticator.authenticate(headers, "192.168.1.100")
-      assert user_id == proxy_user.id
+      assert user_id == client.id
       assert auth_info.method == "both"
       assert auth_info.ip == "192.168.1.100"
       assert auth_info.display_name == "Combined User"
     end
 
     test "rejects when only IP matches under :all", %{tenant: tenant} do
-      proxy_user = create_proxy_user(tenant, %{auth_methods: [:password, :ip], auth_match: :all})
+      client = create_client(tenant, %{auth_methods: [:password, :ip], auth_match: :all})
 
       # Add allowed IP
-      _ip = create_proxy_ip(proxy_user, tenant, "192.168.1.100")
+      _ip = create_proxy_ip(client, tenant, "192.168.1.100")
 
       # No auth header, only IP
       assert {:error, :authentication_failed} = Authenticator.authenticate(%{}, "192.168.1.100")
     end
 
     test "rejects when only password matches under :all", %{tenant: tenant} do
-      proxy_user = create_proxy_user(tenant, %{auth_methods: [:password, :ip], auth_match: :all})
+      client = create_client(tenant, %{auth_methods: [:password, :ip], auth_match: :all})
 
-      password = proxy_user.__metadata__[:plaintext_password]
+      password = client.__metadata__[:plaintext_password]
 
       # Add allowed IP (different from what we'll use)
-      _ip = create_proxy_ip(proxy_user, tenant, "192.168.1.100")
+      _ip = create_proxy_ip(client, tenant, "192.168.1.100")
 
       # Auth header but wrong IP
-      credentials = Base.encode64("#{proxy_user.username}:#{password}")
+      credentials = Base.encode64("#{client.username}:#{password}")
       headers = %{"proxy-authorization" => "Basic #{credentials}"}
 
       # Try from different IP
@@ -218,14 +218,14 @@ defmodule Alternera.Proxy.AuthenticatorTest do
   # as evidence for the user the credential names.
   describe "authenticate/2 with a credential from another user's address" do
     setup %{tenant: tenant} do
-      address_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+      address_user = create_client(tenant, %{auth_methods: [:ip], auth_match: :any})
       _ip = create_proxy_ip(address_user, tenant, "192.168.9.10")
 
       %{address_user: address_user, other_tenant: create_tenant()}
     end
 
     test "the credential's user is served, not the address's", ctx do
-      user = create_proxy_user(ctx.other_tenant, %{auth_methods: [:password], auth_match: :any})
+      user = create_client(ctx.other_tenant, %{auth_methods: [:password], auth_match: :any})
 
       assert {:ok, user_id, auth_info} =
                Authenticator.authenticate(credential_headers(user), "192.168.9.10")
@@ -236,7 +236,7 @@ defmodule Alternera.Proxy.AuthenticatorTest do
     end
 
     test "a credential that does not verify is refused; the address does not stand in", ctx do
-      user = create_proxy_user(ctx.other_tenant, %{auth_methods: [:password], auth_match: :any})
+      user = create_client(ctx.other_tenant, %{auth_methods: [:password], auth_match: :any})
       headers = credential_headers(user.username, "not-the-password")
 
       assert {:error, :authentication_failed} =
@@ -252,7 +252,7 @@ defmodule Alternera.Proxy.AuthenticatorTest do
 
     test ":all over [password, ip] is not satisfied by another user's address", ctx do
       user =
-        create_proxy_user(ctx.other_tenant, %{auth_methods: [:password, :ip], auth_match: :all})
+        create_client(ctx.other_tenant, %{auth_methods: [:password, :ip], auth_match: :all})
 
       _ip = create_proxy_ip(user, ctx.other_tenant, "192.168.9.20")
 
@@ -267,7 +267,7 @@ defmodule Alternera.Proxy.AuthenticatorTest do
 
     test "a user's own credential from that user's own address is unchanged", ctx do
       user =
-        create_proxy_user(ctx.other_tenant, %{auth_methods: [:password, :ip], auth_match: :any})
+        create_client(ctx.other_tenant, %{auth_methods: [:password, :ip], auth_match: :any})
 
       _ip = create_proxy_ip(user, ctx.other_tenant, "192.168.9.30")
 
@@ -277,8 +277,8 @@ defmodule Alternera.Proxy.AuthenticatorTest do
       assert user_id == user.id
     end
 
-    defp credential_headers(proxy_user),
-      do: credential_headers(proxy_user.username, proxy_user.__metadata__[:plaintext_password])
+    defp credential_headers(client),
+      do: credential_headers(client.username, client.__metadata__[:plaintext_password])
 
     defp credential_headers(username, password),
       do: %{"proxy-authorization" => "Basic " <> Base.encode64("#{username}:#{password}")}
@@ -287,10 +287,10 @@ defmodule Alternera.Proxy.AuthenticatorTest do
   # Caching behavior tests
   describe "caching behavior" do
     test "caches valid credentials for repeated requests", %{tenant: tenant} do
-      proxy_user = create_proxy_user(tenant, %{auth_methods: [:password], auth_match: :any})
-      password = proxy_user.__metadata__[:plaintext_password]
+      client = create_client(tenant, %{auth_methods: [:password], auth_match: :any})
+      password = client.__metadata__[:plaintext_password]
 
-      credentials = Base.encode64("#{proxy_user.username}:#{password}")
+      credentials = Base.encode64("#{client.username}:#{password}")
       headers = %{"proxy-authorization" => "Basic #{credentials}"}
 
       # First auth should hit database
@@ -302,9 +302,9 @@ defmodule Alternera.Proxy.AuthenticatorTest do
     end
 
     test "caches IP addresses", %{tenant: tenant} do
-      proxy_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+      client = create_client(tenant, %{auth_methods: [:ip], auth_match: :any})
 
-      _ip = create_proxy_ip(proxy_user, tenant, "192.168.1.100")
+      _ip = create_proxy_ip(client, tenant, "192.168.1.100")
 
       # First auth loads from database and caches
       assert {:ok, _, _} = Authenticator.authenticate(%{}, "192.168.1.100")
@@ -314,14 +314,12 @@ defmodule Alternera.Proxy.AuthenticatorTest do
       # ProxyIpAddress now invalidates on write (see the test below).
       assert Authenticator.ip_table_name()
              |> :ets.tab2list()
-             |> Enum.any?(
-               &(is_tuple(&1) and tuple_size(&1) == 8 and elem(&1, 1) == proxy_user.id)
-             )
+             |> Enum.any?(&(is_tuple(&1) and tuple_size(&1) == 8 and elem(&1, 1) == client.id))
 
       assert {:ok, _, _} = Authenticator.authenticate(%{}, "192.168.1.100")
     end
 
-    test "deactivating a proxy user revokes cached basic credentials immediately", %{
+    test "deactivating a client revokes cached basic credentials immediately", %{
       tenant: tenant
     } do
       # The cache holds the Bcrypt verification, never the right to
@@ -329,10 +327,10 @@ defmodule Alternera.Proxy.AuthenticatorTest do
       # Otherwise a user disabled on one node keeps authenticating on every
       # other node for the cache TTL (5 min) — there is no clustering, so
       # the write-hook invalidation is node-local.
-      proxy_user = create_proxy_user(tenant, %{auth_methods: [:password], auth_match: :any})
-      password = proxy_user.__metadata__[:plaintext_password]
+      client = create_client(tenant, %{auth_methods: [:password], auth_match: :any})
+      password = client.__metadata__[:plaintext_password]
 
-      credentials = Base.encode64("#{proxy_user.username}:#{password}")
+      credentials = Base.encode64("#{client.username}:#{password}")
       headers = %{"proxy-authorization" => "Basic #{credentials}"}
 
       assert {:ok, _user_id, _} = Authenticator.authenticate(headers)
@@ -342,7 +340,7 @@ defmodule Alternera.Proxy.AuthenticatorTest do
       # fire the local invalidation hook and mask the bug entirely.
       {1, _} =
         Alternera.Repo.update_all(
-          from(u in "proxy_users", where: u.id == type(^proxy_user.id, :binary_id)),
+          from(u in "clients", where: u.id == type(^client.id, :binary_id)),
           set: [active: false]
         )
 
@@ -360,10 +358,10 @@ defmodule Alternera.Proxy.AuthenticatorTest do
       # facts. Collapsing them meant every cached credential in the
       # installation was refused for the duration — and the miss path cannot
       # reach the DB either, so nothing else could have authenticated.
-      proxy_user = create_proxy_user(tenant, %{auth_methods: [:password], auth_match: :any})
-      password = proxy_user.__metadata__[:plaintext_password]
+      client = create_client(tenant, %{auth_methods: [:password], auth_match: :any})
+      password = client.__metadata__[:plaintext_password]
 
-      credentials = Base.encode64("#{proxy_user.username}:#{password}")
+      credentials = Base.encode64("#{client.username}:#{password}")
       headers = %{"proxy-authorization" => "Basic #{credentials}"}
 
       assert {:ok, user_id, _} = Authenticator.authenticate(headers)
@@ -387,8 +385,8 @@ defmodule Alternera.Proxy.AuthenticatorTest do
     test "deleting an allowlisted IP revokes access immediately", %{tenant: tenant} do
       # Previously this authenticated for up to auth_cache_ttl_ms (5 minutes)
       # after the row was gone.
-      proxy_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
-      _ip = create_proxy_ip(proxy_user, tenant, "192.168.1.101")
+      client = create_client(tenant, %{auth_methods: [:ip], auth_match: :any})
+      _ip = create_proxy_ip(client, tenant, "192.168.1.101")
 
       assert {:ok, _, _} = Authenticator.authenticate(%{}, "192.168.1.101")
 
@@ -416,10 +414,10 @@ defmodule Alternera.Proxy.AuthenticatorTest do
 
     test "handles special characters in credentials", %{tenant: tenant} do
       # Create user with special chars in password (the system generates it)
-      proxy_user = create_proxy_user(tenant, %{auth_methods: [:password], auth_match: :any})
-      password = proxy_user.__metadata__[:plaintext_password]
+      client = create_client(tenant, %{auth_methods: [:password], auth_match: :any})
+      password = client.__metadata__[:plaintext_password]
 
-      credentials = Base.encode64("#{proxy_user.username}:#{password}")
+      credentials = Base.encode64("#{client.username}:#{password}")
       headers = %{"proxy-authorization" => "Basic #{credentials}"}
 
       assert {:ok, _, _} = Authenticator.authenticate(headers)
@@ -434,8 +432,8 @@ defmodule Alternera.Proxy.AuthenticatorTest do
       tenant2 = create_tenant()
 
       # Create users in different tenants with different IPs
-      user1 = create_proxy_user(tenant1, %{auth_methods: [:ip], auth_match: :any})
-      user2 = create_proxy_user(tenant2, %{auth_methods: [:ip], auth_match: :any})
+      user1 = create_client(tenant1, %{auth_methods: [:ip], auth_match: :any})
+      user2 = create_client(tenant2, %{auth_methods: [:ip], auth_match: :any})
 
       _ip1 = create_proxy_ip(user1, tenant1, "192.168.1.100")
       _ip2 = create_proxy_ip(user2, tenant2, "192.168.1.101")
@@ -459,10 +457,10 @@ defmodule Alternera.Proxy.AuthenticatorTest do
       # Previously auth_mode :ip users skipped Bcrypt verification entirely
       # ("not_used" hash + any password passed the first gate); the unified
       # model refuses at credential verification.
-      proxy_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+      client = create_client(tenant, %{auth_methods: [:ip], auth_match: :any})
 
       for password <- ["not_used", "", "guess"] do
-        credentials = Base.encode64("#{proxy_user.username}:#{password}")
+        credentials = Base.encode64("#{client.username}:#{password}")
         headers = %{"proxy-authorization" => "Basic #{credentials}"}
 
         assert {:error, :authentication_failed} = Authenticator.authenticate(headers),
@@ -475,40 +473,40 @@ defmodule Alternera.Proxy.AuthenticatorTest do
     } do
       # The IP cache load excludes such rows entirely, so the IP is a miss —
       # but the user's password still works (auth_match :any).
-      proxy_user =
-        create_proxy_user(tenant, %{
+      client =
+        create_client(tenant, %{
           auth_methods: [:password],
           auth_match: :any,
           display_name: "No IP method"
         })
 
-      password = proxy_user.__metadata__[:plaintext_password]
-      _ip = create_proxy_ip(proxy_user, tenant, "192.168.7.100")
+      password = client.__metadata__[:plaintext_password]
+      _ip = create_proxy_ip(client, tenant, "192.168.7.100")
 
       assert {:error, :authentication_failed} = Authenticator.authenticate(%{}, "192.168.7.100")
 
-      credentials = Base.encode64("#{proxy_user.username}:#{password}")
+      credentials = Base.encode64("#{client.username}:#{password}")
       headers = %{"proxy-authorization" => "Basic #{credentials}"}
 
       assert {:ok, user_id, %{method: "basic"}} =
                Authenticator.authenticate(headers, "192.168.7.100")
 
-      assert user_id == proxy_user.id
+      assert user_id == client.id
     end
 
     test ":all including :client_cert never authenticates on the plain path", %{tenant: tenant} do
       # The plain authenticator cannot see certificates, so a policy that
       # requires one is unsatisfiable here even with valid password AND IP.
-      proxy_user =
-        create_proxy_user(tenant, %{
+      client =
+        create_client(tenant, %{
           auth_methods: [:password, :ip, :client_cert],
           auth_match: :all
         })
 
-      password = proxy_user.__metadata__[:plaintext_password]
-      _ip = create_proxy_ip(proxy_user, tenant, "192.168.7.101")
+      password = client.__metadata__[:plaintext_password]
+      _ip = create_proxy_ip(client, tenant, "192.168.7.101")
 
-      credentials = Base.encode64("#{proxy_user.username}:#{password}")
+      credentials = Base.encode64("#{client.username}:#{password}")
       headers = %{"proxy-authorization" => "Basic #{credentials}"}
 
       assert {:error, :authentication_failed} =
@@ -516,18 +514,18 @@ defmodule Alternera.Proxy.AuthenticatorTest do
     end
 
     test ":any over [password, ip]: either method authenticates alone", %{tenant: tenant} do
-      proxy_user =
-        create_proxy_user(tenant, %{auth_methods: [:password, :ip], auth_match: :any})
+      client =
+        create_client(tenant, %{auth_methods: [:password, :ip], auth_match: :any})
 
-      password = proxy_user.__metadata__[:plaintext_password]
-      _ip = create_proxy_ip(proxy_user, tenant, "192.168.7.102")
+      password = client.__metadata__[:plaintext_password]
+      _ip = create_proxy_ip(client, tenant, "192.168.7.102")
 
       # IP alone (no header) authenticates...
       assert {:ok, user_id, %{method: "ip"}} = Authenticator.authenticate(%{}, "192.168.7.102")
-      assert user_id == proxy_user.id
+      assert user_id == client.id
 
       # ...and password alone from an unlisted IP authenticates too.
-      credentials = Base.encode64("#{proxy_user.username}:#{password}")
+      credentials = Base.encode64("#{client.username}:#{password}")
       headers = %{"proxy-authorization" => "Basic #{credentials}"}
 
       assert {:ok, ^user_id, %{method: "basic"}} =
@@ -540,14 +538,14 @@ defmodule Alternera.Proxy.AuthenticatorTest do
       # The cert-leg extras check uses this to satisfy the :password member
       # of an :all set — full authenticate/2 would wrongly re-fail the
       # already-satisfied :client_cert method.
-      proxy_user =
-        create_proxy_user(tenant, %{
+      client =
+        create_client(tenant, %{
           auth_methods: [:password, :client_cert],
           auth_match: :all
         })
 
-      password = proxy_user.__metadata__[:plaintext_password]
-      credentials = Base.encode64("#{proxy_user.username}:#{password}")
+      password = client.__metadata__[:plaintext_password]
+      credentials = Base.encode64("#{client.username}:#{password}")
       headers = %{"proxy-authorization" => "Basic #{credentials}"}
 
       # Full policy fails on the plain path (no cert)...
@@ -555,14 +553,14 @@ defmodule Alternera.Proxy.AuthenticatorTest do
 
       # ...but bare credential resolution succeeds.
       assert {:ok, user_id} = Authenticator.resolve_password_credentials(headers)
-      assert user_id == proxy_user.id
+      assert user_id == client.id
 
       assert {:error, _} = Authenticator.resolve_password_credentials(%{})
     end
 
     test "ip_matches_user?/2 checks the allowlist for exactly that user", %{tenant: tenant} do
-      user_a = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
-      user_b = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+      user_a = create_client(tenant, %{auth_methods: [:ip], auth_match: :any})
+      user_b = create_client(tenant, %{auth_methods: [:ip], auth_match: :any})
       _ip = create_proxy_ip(user_a, tenant, "192.168.7.103")
 
       assert Authenticator.ip_matches_user?("192.168.7.103", user_a.id)
@@ -658,8 +656,8 @@ defmodule Alternera.Proxy.AuthenticatorTest do
     test "the token wins over loopback IP attribution", %{tenant: tenant} do
       # Map 127.0.0.1 to a real tenant via IP auth; the token must still take
       # precedence and name its own tenant, not the IP-mapped one.
-      proxy_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
-      _ip = create_proxy_ip(proxy_user, tenant, "127.0.0.1")
+      client = create_client(tenant, %{auth_methods: [:ip], auth_match: :any})
+      _ip = create_proxy_ip(client, tenant, "127.0.0.1")
 
       token = InternalAuth.issue("tenant-from-token")
       headers = %{"proxy-authorization" => "Internal " <> token}
@@ -741,7 +739,7 @@ defmodule Alternera.Proxy.AuthenticatorTest do
                "#{ip} must NOT be accepted as loopback"
 
         # ...and the token survives (the rejected remote attempt didn't spend
-        # it), so a legitimate loopback caller can still use it.
+        # it), so a legitimate loopback client can still use it.
         assert {:ok, nil, %{method: "internal"}} =
                  Authenticator.authenticate(headers, "127.0.0.1"),
                "#{ip} rejection must not consume the token"
@@ -787,24 +785,24 @@ defmodule Alternera.Proxy.AuthenticatorTest do
       Ash.update!(tenant, %{disabled: true}, action: :update, authorize?: false)
     end
 
-    defp basic_headers(proxy_user, password) do
-      credentials = Base.encode64("#{proxy_user.username}:#{password}")
+    defp basic_headers(client, password) do
+      credentials = Base.encode64("#{client.username}:#{password}")
       %{"proxy-authorization" => "Basic #{credentials}"}
     end
 
     test "basic auth is refused for a user of a disabled tenant (uncached)" do
       tenant = create_tenant(%{disabled: true})
-      proxy_user = create_proxy_user(tenant, %{auth_methods: [:password], auth_match: :any})
-      password = proxy_user.__metadata__[:plaintext_password]
+      client = create_client(tenant, %{auth_methods: [:password], auth_match: :any})
+      password = client.__metadata__[:plaintext_password]
 
       assert {:error, :authentication_failed} =
-               Authenticator.authenticate(basic_headers(proxy_user, password))
+               Authenticator.authenticate(basic_headers(client, password))
     end
 
     test "disabling a tenant revokes an already-cached basic auth entry", %{tenant: tenant} do
-      proxy_user = create_proxy_user(tenant, %{auth_methods: [:password], auth_match: :any})
-      password = proxy_user.__metadata__[:plaintext_password]
-      headers = basic_headers(proxy_user, password)
+      client = create_client(tenant, %{auth_methods: [:password], auth_match: :any})
+      password = client.__metadata__[:plaintext_password]
+      headers = basic_headers(client, password)
 
       assert {:ok, _, _} = Authenticator.authenticate(headers)
       disable_tenant!(tenant)
@@ -816,9 +814,9 @@ defmodule Alternera.Proxy.AuthenticatorTest do
       # Simulates a disable committed by ANOTHER node: the flip lands in the
       # database without this node's after_transaction hook firing, so the
       # cached entry survives — the per-request active re-check must catch it.
-      proxy_user = create_proxy_user(tenant, %{auth_methods: [:password], auth_match: :any})
-      password = proxy_user.__metadata__[:plaintext_password]
-      headers = basic_headers(proxy_user, password)
+      client = create_client(tenant, %{auth_methods: [:password], auth_match: :any})
+      password = client.__metadata__[:plaintext_password]
+      headers = basic_headers(client, password)
 
       assert {:ok, _, _} = Authenticator.authenticate(headers)
 
@@ -835,15 +833,15 @@ defmodule Alternera.Proxy.AuthenticatorTest do
 
     test "IP auth is refused for a user of a disabled tenant (uncached)" do
       tenant = create_tenant(%{disabled: true})
-      proxy_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
-      _ip = create_proxy_ip(proxy_user, tenant, "192.168.9.100")
+      client = create_client(tenant, %{auth_methods: [:ip], auth_match: :any})
+      _ip = create_proxy_ip(client, tenant, "192.168.9.100")
 
       assert {:error, :authentication_failed} = Authenticator.authenticate(%{}, "192.168.9.100")
     end
 
     test "disabling a tenant drops its cached IP entries immediately", %{tenant: tenant} do
-      proxy_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
-      _ip = create_proxy_ip(proxy_user, tenant, "192.168.9.101")
+      client = create_client(tenant, %{auth_methods: [:ip], auth_match: :any})
+      _ip = create_proxy_ip(client, tenant, "192.168.9.101")
 
       assert {:ok, _, _} = Authenticator.authenticate(%{}, "192.168.9.101")
       disable_tenant!(tenant)
@@ -852,8 +850,8 @@ defmodule Alternera.Proxy.AuthenticatorTest do
 
     test "re-enabling a tenant restores its IP entries without waiting for the TTL",
          %{tenant: tenant} do
-      proxy_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
-      _ip = create_proxy_ip(proxy_user, tenant, "192.168.9.102")
+      client = create_client(tenant, %{auth_methods: [:ip], auth_match: :any})
+      _ip = create_proxy_ip(client, tenant, "192.168.9.102")
 
       assert {:ok, _, _} = Authenticator.authenticate(%{}, "192.168.9.102")
       disabled = disable_tenant!(tenant)
@@ -861,15 +859,15 @@ defmodule Alternera.Proxy.AuthenticatorTest do
 
       Ash.update!(disabled, %{disabled: false}, action: :update, authorize?: false)
       assert {:ok, user_id, _} = Authenticator.authenticate(%{}, "192.168.9.102")
-      assert user_id == proxy_user.id
+      assert user_id == client.id
     end
 
     test "other tenants' cached entries survive a tenant's invalidation", %{tenant: tenant} do
       other_tenant = create_tenant()
-      other_user = create_proxy_user(other_tenant, %{auth_methods: [:ip], auth_match: :any})
+      other_user = create_client(other_tenant, %{auth_methods: [:ip], auth_match: :any})
       _other_ip = create_proxy_ip(other_user, other_tenant, "192.168.9.103")
 
-      victim_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+      victim_user = create_client(tenant, %{auth_methods: [:ip], auth_match: :any})
       _victim_ip = create_proxy_ip(victim_user, tenant, "192.168.9.104")
 
       assert {:ok, _, _} = Authenticator.authenticate(%{}, "192.168.9.103")

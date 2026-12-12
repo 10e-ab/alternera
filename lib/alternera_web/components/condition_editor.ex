@@ -36,8 +36,8 @@ defmodule AlterneraWeb.Components.ConditionEditor do
   Events, all sent to `target`:
 
     * `update_condition` (`key`, `field`, `value` as `phx-value-*`, from a
-      radio's click or a text field's blur or keyup; or the proxy user
-      select's `proxy_user_condition[<key>]`);
+      radio's click or a text field's blur or keyup; or the client
+      select's `client_condition[<key>]`);
     * `update_condition_operator` (a select named `operator_<key>`);
     * `update_condition_field` (an input named `condition[<key>][<field>]`,
       `_target` naming it: the fields of the `var` (with its `path`), `step`
@@ -71,8 +71,8 @@ defmodule AlterneraWeb.Components.ConditionEditor do
   alias Alternera.Matching
   alias Alternera.Pipelines.Matcher
   alias Alternera.Plugin.Editor.HeaderSuggestions
+  alias AlterneraWeb.Components.ClientCondition
   alias AlterneraWeb.Components.MaskedValue
-  alias AlterneraWeb.Components.ProxyUserCondition
 
   @match_types [
     {"URL Pattern", "url"},
@@ -83,9 +83,9 @@ defmodule AlterneraWeb.Components.ConditionEditor do
     {"Query Parameters", "query"},
     {"Port", "port"},
     {"Client IP", "client_ip"},
-    {"Proxy User", "proxy_user"},
-    {"Caller Group", "caller_group"},
-    {"Caller Scope", "caller_scope"}
+    {"Client", "client"},
+    {"Client Group", "client_group"},
+    {"Client Scope", "client_scope"}
   ]
 
   @body_types [
@@ -192,19 +192,19 @@ defmodule AlterneraWeb.Components.ConditionEditor do
   @doc """
   The types the match offers, `{label, type}`. `header_type:` names the
   type a header condition is stored as (`"headers"` by default; the tests
-  editor stores `"header"`, which its masking reads). `caller_group: false`
-  and `caller_scope: false` leave those types out.
+  editor stores `"header"`, which its masking reads). `client_group: false`
+  and `client_scope: false` leave those types out.
   """
   @spec match_types(keyword()) :: [{String.t(), String.t()}]
   def match_types(opts \\ []) do
     header_type = Keyword.get(opts, :header_type, "headers")
-    caller_group? = Keyword.get(opts, :caller_group, true)
-    caller_scope? = Keyword.get(opts, :caller_scope, true)
+    client_group? = Keyword.get(opts, :client_group, true)
+    client_scope? = Keyword.get(opts, :client_scope, true)
 
     (@match_types ++ @body_types)
     |> Enum.reject(fn {_label, type} ->
-      (type == "caller_group" and not caller_group?) or
-        (type == "caller_scope" and not caller_scope?)
+      (type == "client_group" and not client_group?) or
+        (type == "client_scope" and not client_scope?)
     end)
     |> Enum.map(fn
       {_label, "headers"} when header_type == "header" -> {"Header", "header"}
@@ -288,13 +288,13 @@ defmodule AlterneraWeb.Components.ConditionEditor do
   def default_condition("client_ip", _name_key),
     do: %{"type" => "client_ip", "pattern" => "", "operator" => "equals"}
 
-  def default_condition("proxy_user", _name_key), do: %{"type" => "proxy_user", "value" => ""}
+  def default_condition("client", _name_key), do: %{"type" => "client", "value" => ""}
 
-  def default_condition("caller_group", _name_key),
-    do: %{"type" => "caller_group", "value" => ""}
+  def default_condition("client_group", _name_key),
+    do: %{"type" => "client_group", "value" => ""}
 
-  def default_condition("caller_scope", _name_key),
-    do: %{"type" => "caller_scope", "value" => ""}
+  def default_condition("client_scope", _name_key),
+    do: %{"type" => "client_scope", "value" => ""}
 
   # The body types take the shape `Matching.Body` reads.
   def default_condition("request_body", _name_key),
@@ -388,7 +388,7 @@ defmodule AlterneraWeb.Components.ConditionEditor do
   """
   attr :conditions, :map, required: true
   attr :target, :any, required: true
-  attr :proxy_user_options, :list, default: []
+  attr :client_options, :list, default: []
   attr :class, :string, default: "space-y-2"
   attr :id_prefix, :string, default: "pipeline-condition-"
   attr :name_key, :string, default: "pattern", values: ~w(pattern field)
@@ -423,7 +423,7 @@ defmodule AlterneraWeb.Components.ConditionEditor do
         name_suggestions: assigns.name_suggestions,
         errors: assigns.errors,
         target: assigns.target,
-        proxy_user_options: assigns.proxy_user_options,
+        client_options: assigns.client_options,
         steps_before: assigns.steps_before
       })
 
@@ -770,22 +770,22 @@ defmodule AlterneraWeb.Components.ConditionEditor do
     """
   end
 
-  defp fields(%{condition: %{"type" => "proxy_user"}} = assigns) do
+  defp fields(%{condition: %{"type" => "client"}} = assigns) do
     assigns = assign(assigns, :input_class, @input_class)
 
     ~H"""
-    <ProxyUserCondition.select
+    <ClientCondition.select
       key={@key}
       value={Map.get(@condition, "value")}
-      options={@opts.proxy_user_options}
+      options={@opts.client_options}
       target={@opts.target}
-      label={if(@opts.numbered, do: "Proxy user for condition #{@index}", else: "Proxy user")}
+      label={if(@opts.numbered, do: "Client for condition #{@index}", else: "Client")}
       class={@input_class}
     />
     """
   end
 
-  defp fields(%{condition: %{"type" => "caller_group"}} = assigns) do
+  defp fields(%{condition: %{"type" => "client_group"}} = assigns) do
     ~H"""
     <.text_input
       key={@key}
@@ -793,15 +793,15 @@ defmodule AlterneraWeb.Components.ConditionEditor do
       condition={@condition}
       opts={@opts}
       aria_label={
-        if(@opts.numbered, do: "Caller group for condition #{@index}", else: "Caller group")
+        if(@opts.numbered, do: "Client group for condition #{@index}", else: "Client group")
       }
-      caption="Caller group"
+      caption="Client group"
       placeholder="e.g., partners"
     />
     """
   end
 
-  defp fields(%{condition: %{"type" => "caller_scope"}} = assigns) do
+  defp fields(%{condition: %{"type" => "client_scope"}} = assigns) do
     ~H"""
     <.text_input
       key={@key}
@@ -809,9 +809,9 @@ defmodule AlterneraWeb.Components.ConditionEditor do
       condition={@condition}
       opts={@opts}
       aria_label={
-        if(@opts.numbered, do: "Caller scope for condition #{@index}", else: "Caller scope")
+        if(@opts.numbered, do: "Client scope for condition #{@index}", else: "Client scope")
       }
-      caption="Caller scope"
+      caption="Client scope"
       placeholder="e.g., orders:write"
     />
     """

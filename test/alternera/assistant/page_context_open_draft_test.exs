@@ -60,10 +60,10 @@ defmodule Alternera.Assistant.PageContextOpenDraftTest do
 
   test "a draft with unsaved changes: join it, kind api_definition, as text", ctx do
     {:ok, pid} = Sessions.open(ctx.key)
-    {:ok, client, _snap} = Session.join(pid, ctx.ada)
+    {:ok, participant, _snap} = Session.join(pid, ctx.ada)
 
     {:ok, _rev} =
-      Session.apply(pid, client, %{
+      Session.apply(pid, participant, %{
         "type" => "set_field",
         "field" => "description",
         "value" => "x"

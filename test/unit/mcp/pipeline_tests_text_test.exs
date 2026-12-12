@@ -115,7 +115,7 @@ defmodule Alternera.Mcp.PipelineTestsTextTest do
   end
 
   test "a new pipeline's test answers its calls without naming the pipeline", ctx do
-    caller = TestHelpers.create_proxy_user(ctx.tenant, %{pipelines_may_act_as: true})
+    caller = TestHelpers.create_client(ctx.tenant, %{pipelines_may_act_as: true})
 
     text = """
     name: stock lookup
@@ -125,7 +125,7 @@ defmodule Alternera.Mcp.PipelineTestsTextTest do
         plugin: request
         configuration:
           method: GET
-          proxy_user_id: #{caller.id}
+          as_client_id: #{caller.id}
           url: https://stock.example/items/1
           targets: []
       - id: answer

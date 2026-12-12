@@ -134,9 +134,9 @@ defmodule AlterneraWeb.ExportController do
   (`Pipelines.Recipes.list/1`, which every member may read), and so are the
   registry schemas (`Pipelines.Schema`) and API definitions
   (`Pipelines.ApiDefinition`), read as the actor, and the environments,
-  variables (secrets without their values), reverse sites and proxy users
+  variables (secrets without their values), reverse sites and clients
   (without their credentials; only for a tenant admin or test admin, whom
-  the proxy users' own read policy admits), by name
+  the clients' own read policy admits), by name
   (`ExportImport.TenantResources`),
   and the resource packages' records, read with the system actor, none
   without the resources licence (`ExportImport.ResourceRecords`).
@@ -152,7 +152,7 @@ defmodule AlterneraWeb.ExportController do
          {:ok, definitions} <-
            ApiDefinition.list_for_tenant(tenant_id, actor: actor, tenant: tenant_id),
          {:ok, resources} <-
-           TenantResources.export(tenant_id, proxy_users: reads_proxy_users?(actor, tenant_id)),
+           TenantResources.export(tenant_id, clients: reads_clients?(actor, tenant_id)),
          {:ok, records} <- ResourceRecords.export(tenant_id) do
       scope = MaskingAccess.scope(actor, tenant_id)
 
@@ -304,9 +304,9 @@ defmodule AlterneraWeb.ExportController do
     |> String.downcase()
   end
 
-  # `TenantResources.export/2` reads without policies: the proxy users go
+  # `TenantResources.export/2` reads without policies: the clients go
   # in only for an actor their own read policy admits
-  # (`Accounts.ProxyUser`: tenant_admin or test_admin).
-  defp reads_proxy_users?(actor, tenant_id),
+  # (`Accounts.Client`: tenant_admin or test_admin).
+  defp reads_clients?(actor, tenant_id),
     do: EffectiveRole.one_of?(actor, tenant_id, [:tenant_admin, :test_admin])
 end

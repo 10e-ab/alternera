@@ -98,7 +98,7 @@ defmodule Alternera.Conformance.H2specRunner do
   @default_h2spec_port 18_081
 
   # The relay's source address: bound to the System Test tenant's
-  # IP-authed proxy user by `system_test/setup_tenants.exs`.
+  # IP-authed client by `system_test/setup_tenants.exs`.
   @default_source_ip "127.0.0.3"
 
   # Where the forward origin binds, so the proxy's dial for the name lands
@@ -756,7 +756,7 @@ defmodule Alternera.Conformance.H2specRunner do
   end
 
   defp preflight_hint(opts, {:ok, %{status: 407}}, _answered) do
-    "407: #{Keyword.fetch!(opts, :source_ip)} is not bound to a proxy user (run " <>
+    "407: #{Keyword.fetch!(opts, :source_ip)} is not bound to a client (run " <>
       "`mix run system_test/setup_tenants.exs`, and on macOS " <>
       "`sudo ifconfig lo0 alias #{Keyword.fetch!(opts, :source_ip)} up`)"
   end
@@ -782,7 +782,7 @@ defmodule Alternera.Conformance.H2specRunner do
   defp preflight_hint(opts, {:error, :closed_before_ack}, _answered) do
     "the proxy closed the connection without sending anything, which is how the forward " <>
       "port refuses an unauthenticated source. Bind #{Keyword.fetch!(opts, :source_ip)} to a " <>
-      "proxy user in the tenant (`mix run system_test/setup_tenants.exs`), and on macOS " <>
+      "client in the tenant (`mix run system_test/setup_tenants.exs`), and on macOS " <>
       "bring the alias up (`sudo ifconfig lo0 alias #{Keyword.fetch!(opts, :source_ip)} up`)"
   end
 

@@ -5,8 +5,8 @@ defmodule Alternera.Pipelines.Triggers.Transfer do
   import writes (`ExportImport.Importer`) and what a release freezes and
   applies when it is activated (`Pipelines.Changes.ApplyRelease`).
 
-  A document is a trigger's settings with its proxy user by id and by
-  display name (`proxy_user_name`), so a file moved to another tenant finds
+  A document is a trigger's settings with its client by id and by
+  display name (`as_client_name`), so a file moved to another tenant finds
   the user of the same name; the pipeline is the one the document sits
   under. The state (`Pipelines.TriggerState`) never travels.
 
@@ -26,20 +26,20 @@ defmodule Alternera.Pipelines.Triggers.Transfer do
   require Ash.Query
   require Logger
 
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
   alias Alternera.Licensing
   alias Alternera.Pipelines.Trigger
   alias Alternera.SystemActor
   alias Alternera.Testing.Environment
 
-  # The settings a document carries, besides its proxy user. Read at run
+  # The settings a document carries, besides its client. Read at run
   # time: a module attribute would make this module depend on `Trigger` at
   # compile time, and `Releases` calls it.
   # Where it runs is carried apart, by environment name (`places/2`).
   defp settings,
     do:
       Trigger.writable_fields() --
-        [:pipeline_id, :proxy_user_id, :runs_in_live, :environment_ids]
+        [:pipeline_id, :as_client_id, :runs_in_live, :environment_ids]
 
   @type document :: %{String.t() => term()}
 
@@ -50,7 +50,7 @@ defmodule Alternera.Pipelines.Triggers.Transfer do
   @doc """
   The triggers of each of `pipeline_ids` in `tenant_id` as documents,
   pipeline id => documents sorted by name. A pipeline without triggers has
-  no key. `users` maps proxy user ids to display names; without it they are
+  no key. `users` maps client ids to display names; without it they are
   read. A failed read is logged and gives none.
   """
   @spec documents([String.t()], String.t(), %{String.t() => String.t()} | nil) ::
@@ -85,7 +85,7 @@ defmodule Alternera.Pipelines.Triggers.Transfer do
   end
 
   @doc """
-  One trigger as a document, its proxy user named from `users` (id =>
+  One trigger as a document, its client named from `users` (id =>
   name) and the environments it runs in from `environments` (id => name):
   `runs_in_live: false` when it does not run in Live, and `environments`,
   the names sorted, when it runs in any. A trigger that runs in Live only
@@ -94,16 +94,16 @@ defmodule Alternera.Pipelines.Triggers.Transfer do
   @spec document(Trigger.t(), %{String.t() => String.t()}, %{String.t() => String.t()}) ::
           document()
   def document(%Trigger{} = trigger, users, environments \\ %{}) do
-    user_id = to_string(trigger.proxy_user_id)
+    user_id = to_string(trigger.as_client_id)
 
     settings()
     |> Map.new(&{Atom.to_string(&1), plain(Map.get(trigger, &1))})
-    |> Map.put("proxy_user_id", user_id)
+    |> Map.put("as_client_id", user_id)
     |> with_places(trigger, environments)
     |> then(fn doc ->
       case Map.get(users, user_id) do
         nil -> doc
-        name -> Map.put(doc, "proxy_user_name", name)
+        name -> Map.put(doc, "as_client_name", name)
       end
     end)
   end
@@ -126,9 +126,9 @@ defmodule Alternera.Pipelines.Triggers.Transfer do
 
   @doc """
   Writes `documents` as triggers of `pipeline_id` in `tenant_id`, each
-  matched by name, as `actor`. A document's proxy user is its id when that
-  is one of the tenant's users, else the one user pipelines may act as with
-  its `proxy_user_name`. A trigger that cannot be written is logged and
+  matched by name, as `actor`. A document's client is its id when that
+  is one of the tenant's clients, else the one client pipelines may act as with
+  its `as_client_name`. A trigger that cannot be written is logged and
   answered `{:failed, name, message}`; the others are written all the same.
   """
   @spec write(String.t(), [document()], String.t(), term()) :: [outcome()]
@@ -253,19 +253,19 @@ defmodule Alternera.Pipelines.Triggers.Transfer do
   # The document's settings as attributes, a text value of an atom field
   # read as one of the field's values.
   defp attributes(pipeline_id, doc, users) do
-    with {:ok, user_id} <- proxy_user(doc, users) do
+    with {:ok, user_id} <- client(doc, users) do
       attrs =
         for field <- settings(), Map.has_key?(doc, Atom.to_string(field)), into: %{} do
           {field, Map.fetch!(doc, Atom.to_string(field))}
         end
 
-      {:ok, attrs |> Map.put(:pipeline_id, pipeline_id) |> Map.put(:proxy_user_id, user_id)}
+      {:ok, attrs |> Map.put(:pipeline_id, pipeline_id) |> Map.put(:as_client_id, user_id)}
     end
   end
 
-  defp proxy_user(doc, %{ids: ids, granted: granted}) do
-    id = doc["proxy_user_id"]
-    name = doc["proxy_user_name"]
+  defp client(doc, %{ids: ids, granted: granted}) do
+    id = doc["as_client_id"]
+    name = doc["as_client_name"]
 
     cond do
       is_binary(id) and MapSet.member?(ids, id) ->
@@ -275,10 +275,10 @@ defmodule Alternera.Pipelines.Triggers.Transfer do
         {:ok, hd(Map.fetch!(granted, name))}
 
       is_binary(name) ->
-        {:error, "no proxy user named #{inspect(name)} that pipelines may act as"}
+        {:error, "no client named #{inspect(name)} that pipelines may act as"}
 
       true ->
-        {:error, "its proxy user is not in this tenant"}
+        {:error, "its client is not in this tenant"}
     end
   end
 
@@ -290,7 +290,7 @@ defmodule Alternera.Pipelines.Triggers.Transfer do
         ids: tenant_id |> user_names() |> Map.keys() |> MapSet.new(),
         granted:
           tenant_id
-          |> ProxyUser.granted_proxy_users()
+          |> Client.granted_clients()
           |> Enum.group_by(& &1.display_name, &to_string(&1.id))
       }
     end
@@ -341,7 +341,7 @@ defmodule Alternera.Pipelines.Triggers.Transfer do
   end
 
   defp user_names(tenant_id) do
-    ProxyUser
+    Client
     |> Ash.Query.filter(tenant_id == ^tenant_id)
     |> Ash.Query.select([:id, :display_name])
     |> Ash.read(actor: SystemActor.new())
@@ -350,7 +350,7 @@ defmodule Alternera.Pipelines.Triggers.Transfer do
         Map.new(users, &{to_string(&1.id), &1.display_name})
 
       {:error, error} ->
-        Logger.error("Failed to read the proxy users of tenant #{tenant_id}: #{inspect(error)}")
+        Logger.error("Failed to read the clients of tenant #{tenant_id}: #{inspect(error)}")
         %{}
     end
   end

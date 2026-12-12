@@ -13,7 +13,7 @@ defmodule AlterneraWeb.PipelinesLive.NewStep do
   @doc """
   The settings a step of plugin `id` starts with on `side` (`"request"`,
   `"answer"`, `"response"`, `"on_error"`). A plugin may say itself
-  (`Plugin.Provisional.Editing`); a Request names the proxy user when
+  (`Plugin.Provisional.Editing`); a Request names the client when
   `granted` holds exactly one.
   """
   @spec initial_settings(String.t(), String.t(), list()) :: map()

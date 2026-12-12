@@ -8,7 +8,7 @@ defmodule Alternera.Factory do
   use Boundary, top_level?: true, check: [in: false, out: false]
   use ExMachina.Ecto, repo: Alternera.Repo
 
-  alias Alternera.Accounts.{ApiKey, ProxyUser, Tenant, User}
+  alias Alternera.Accounts.{ApiKey, Client, Tenant, User}
   alias Alternera.Proxy.HttpExchange
   alias Alternera.SSL.TenantCertificate
 
@@ -36,13 +36,13 @@ defmodule Alternera.Factory do
     }
   end
 
-  def proxy_user_factory do
+  def client_factory do
     # Generate a random 16-character hex string for the username suffix
     hex_suffix = :crypto.strong_rand_bytes(8) |> Base.encode16(case: :lower)
 
-    %ProxyUser{
-      username: "proxy_user_#{hex_suffix}",
-      display_name: sequence(:display_name, &"Proxy User #{&1}"),
+    %Client{
+      username: "client_#{hex_suffix}",
+      display_name: sequence(:display_name, &"Client #{&1}"),
       password_hash: Bcrypt.hash_pwd_salt("proxy_password"),
       active: true,
       auth_methods: [:password],
@@ -87,7 +87,7 @@ defmodule Alternera.Factory do
       response_text_body: "{\"success\": true}",
       response_time_us: 125,
       tenant_id: build(:tenant).id,
-      proxy_user_id: build(:proxy_user).id
+      client_id: build(:client).id
     }
   end
 

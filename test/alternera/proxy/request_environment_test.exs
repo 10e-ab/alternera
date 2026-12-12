@@ -1,7 +1,7 @@
 defmodule Alternera.Proxy.RequestEnvironmentTest do
   @moduledoc """
-  The environment a request runs in (`Proxy.RequestEnvironment`): a proxy
-  user's `environment_id` over a reverse site's, the `environments` licence
+  The environment a request runs in (`Proxy.RequestEnvironment`): a
+  client's `environment_id` over a reverse site's, the `environments` licence
   over both (the built-in Saved environment aside, which every tenant runs
   requests in), the cache and what drops it, and the writes that set it.
   """
@@ -97,15 +97,15 @@ defmodule Alternera.Proxy.RequestEnvironmentTest do
   end
 
   describe "resolve/2" do
-    test "the proxy user's environment wins over the site's", ctx do
-      user = TestHelpers.create_proxy_user(ctx.tenant, %{environment_id: ctx.qa.id})
+    test "the client's environment wins over the site's", ctx do
+      user = TestHelpers.create_client(ctx.tenant, %{environment_id: ctx.qa.id})
       site = site(ctx.tenant, %{environment_id: ctx.prod.id})
 
       assert RequestEnvironment.resolve(user.id, site.id) == ctx.qa.id
     end
 
-    test "a proxy user without one takes the site's", ctx do
-      user = TestHelpers.create_proxy_user(ctx.tenant)
+    test "a client without one takes the site's", ctx do
+      user = TestHelpers.create_client(ctx.tenant)
       site = site(ctx.tenant, %{environment_id: ctx.prod.id})
 
       assert RequestEnvironment.resolve(user.id, site.id) == ctx.prod.id
@@ -119,8 +119,8 @@ defmodule Alternera.Proxy.RequestEnvironmentTest do
     end
 
     test "without the licence a request runs in Saved alone", ctx do
-      user = TestHelpers.create_proxy_user(ctx.tenant, %{environment_id: ctx.qa.id})
-      saved_user = TestHelpers.create_proxy_user(ctx.tenant, %{environment_id: ctx.saved.id})
+      user = TestHelpers.create_client(ctx.tenant, %{environment_id: ctx.qa.id})
+      saved_user = TestHelpers.create_client(ctx.tenant, %{environment_id: ctx.saved.id})
       site = site(ctx.tenant, %{environment_id: ctx.saved.id})
       set_licence(false)
 
@@ -132,8 +132,8 @@ defmodule Alternera.Proxy.RequestEnvironmentTest do
       refute RequestEnvironment.builtin?(ctx.qa.id)
     end
 
-    test "changing a proxy user's environment applies on the next request", ctx do
-      user = TestHelpers.create_proxy_user(ctx.tenant, %{environment_id: ctx.qa.id})
+    test "changing a client's environment applies on the next request", ctx do
+      user = TestHelpers.create_client(ctx.tenant, %{environment_id: ctx.qa.id})
       assert RequestEnvironment.resolve(user.id, nil) == ctx.qa.id
 
       update!(user, ctx.tenant, %{environment_id: ctx.prod.id})
@@ -149,7 +149,7 @@ defmodule Alternera.Proxy.RequestEnvironmentTest do
     end
 
     test "deleting an environment clears it from users and sites", ctx do
-      user = TestHelpers.create_proxy_user(ctx.tenant, %{environment_id: ctx.qa.id})
+      user = TestHelpers.create_client(ctx.tenant, %{environment_id: ctx.qa.id})
       site = site(ctx.tenant, %{environment_id: ctx.qa.id})
       assert RequestEnvironment.resolve(user.id, site.id) == ctx.qa.id
 
@@ -157,7 +157,7 @@ defmodule Alternera.Proxy.RequestEnvironmentTest do
 
       assert RequestEnvironment.resolve(user.id, site.id) == nil
 
-      assert Ash.get!(Alternera.Accounts.ProxyUser, user.id,
+      assert Ash.get!(Alternera.Accounts.Client, user.id,
                authorize?: false,
                tenant: ctx.tenant.id
              ).environment_id == nil
@@ -165,8 +165,8 @@ defmodule Alternera.Proxy.RequestEnvironmentTest do
   end
 
   describe "setting it" do
-    test "a tenant admin sets a proxy user's and a site's under the licence", ctx do
-      user = TestHelpers.create_proxy_user(ctx.tenant)
+    test "a tenant admin sets a client's and a site's under the licence", ctx do
+      user = TestHelpers.create_client(ctx.tenant)
 
       assert {:ok, %{environment_id: id}} =
                update_as(user, ctx.admin, ctx.tenant, %{environment_id: ctx.qa.id})
@@ -178,7 +178,7 @@ defmodule Alternera.Proxy.RequestEnvironmentTest do
     end
 
     test "without the licence setting one is forbidden, clearing it is not", ctx do
-      user = TestHelpers.create_proxy_user(ctx.tenant, %{environment_id: ctx.qa.id})
+      user = TestHelpers.create_client(ctx.tenant, %{environment_id: ctx.qa.id})
       site = site(ctx.tenant, %{environment_id: ctx.qa.id})
       set_licence(false)
 
@@ -200,7 +200,7 @@ defmodule Alternera.Proxy.RequestEnvironmentTest do
       saved_id = ctx.saved.id
 
       assert {:ok, %{environment_id: ^saved_id}} =
-               update_as(TestHelpers.create_proxy_user(ctx.tenant), ctx.admin, ctx.tenant, %{
+               update_as(TestHelpers.create_client(ctx.tenant), ctx.admin, ctx.tenant, %{
                  environment_id: saved_id
                })
 
@@ -211,7 +211,7 @@ defmodule Alternera.Proxy.RequestEnvironmentTest do
     test "another tenant's environment is refused", ctx do
       other = TestHelpers.create_tenant()
       theirs = environment(other, "Theirs")
-      user = TestHelpers.create_proxy_user(ctx.tenant)
+      user = TestHelpers.create_client(ctx.tenant)
 
       assert {:error, %Ash.Error.Invalid{} = error} =
                update_as(user, ctx.admin, ctx.tenant, %{environment_id: theirs.id})
@@ -226,7 +226,7 @@ defmodule Alternera.Proxy.RequestEnvironmentTest do
       remote =
         update!(ctx.prod, ctx.tenant, %{location: :remote, git_branch: "release/prod"})
 
-      user = TestHelpers.create_proxy_user(ctx.tenant)
+      user = TestHelpers.create_client(ctx.tenant)
 
       assert {:error, %Ash.Error.Invalid{} = error} =
                update_as(user, ctx.admin, ctx.tenant, %{environment_id: remote.id})
@@ -237,10 +237,10 @@ defmodule Alternera.Proxy.RequestEnvironmentTest do
                update_as(site(ctx.tenant), ctx.admin, ctx.tenant, %{environment_id: remote.id})
     end
 
-    test "an environment that sites or proxy users run in cannot turn remote", ctx do
+    test "an environment that sites or clients run in cannot turn remote", ctx do
       site(ctx.tenant, %{environment_id: ctx.qa.id})
-      TestHelpers.create_proxy_user(ctx.tenant, %{environment_id: ctx.qa.id})
-      TestHelpers.create_proxy_user(ctx.tenant, %{environment_id: ctx.qa.id})
+      TestHelpers.create_client(ctx.tenant, %{environment_id: ctx.qa.id})
+      TestHelpers.create_client(ctx.tenant, %{environment_id: ctx.qa.id})
 
       assert {:error, %Ash.Error.Invalid{} = error} =
                ctx.qa
@@ -252,7 +252,7 @@ defmodule Alternera.Proxy.RequestEnvironmentTest do
                |> Ash.update(authorize?: false)
 
       assert Exception.message(error) =~
-               "it is the environment of 1 reverse site and 2 proxy users here"
+               "it is the environment of 1 reverse site and 2 clients here"
     end
 
     test "compiling is for an environment that runs releases", ctx do

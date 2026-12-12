@@ -161,7 +161,7 @@ Where to look under `lib/alternera/`, by chapter.
 | `observatory/`, `conformance/`, `download/` | Scheduled runs, conformance runners, download verification | <<testing-and-observatory>>
 | `partition/` | Partition naming, periods, maintenance, file cleanup | <<recording>>
 | `search/` | Query building, timelines, the searchable types (`Search.Types`) and the scan cap | <<web-application>>
-| `editing/` | Editing sessions: one process per open document, its shared working copy, drafts, diffs, renames, the clients' tokens and `EndedDrafts` | <<web-editing-sessions>>
+| `editing/` | Editing sessions: one process per open document, its shared working copy, drafts, diffs, renames, the participants' tokens and `EndedDrafts` | <<web-editing-sessions>>
 | `review/` | Review sessions of a tenant's failing and stale tests | <<web-review-sessions>>
 | `changes/` | `Changes.Meta`, what a test or pipeline change event says about the write | <<web-application>>
 | `resources/` | Resource packages: registry, host, records, lookups cache, migrator, tenant cleanup and sweep | <<resource-packages>>
@@ -351,7 +351,7 @@ sits above `Proxy` and reaches `Observatory`.
 read it and it needs nothing else; `Editing` calls down to it. Two workers do
 `Testing`'s work from `Workers`, and `Testing` reaches them through
 `Testing.Hooks`: Oban stores a job's worker by module name, so moving them would
-strand queued jobs. `Editing.ClientToken` is below `Assistant` and `Mcp`, which
+strand queued jobs. `Editing.ParticipantToken` is below `Assistant` and `Mcp`, which
 both read an agent's token. `Conformance.runner_root/0` is below
 `Observatory`, which delegates to it, and `Observatory.download_refusal/0` above
 `Download`, because the rule reads `Observatory.TestRun`. An import's recipes are

@@ -2,12 +2,12 @@ defmodule Alternera.Editing.Diff do
   @moduledoc """
   The operations (`Editing.Document`) that turn one document into another.
 
-  `diff/2` takes the document a session holds and the document a client
+  `diff/2` takes the document a session holds and the document a participant
   wants, both with the same ids for what they share: a node's `"id"`, a
   branch's, catch's or condition's `"_eid"`. Whatever the wanted document
   has that the current one does not (an id or `"_eid"` it has never seen)
-  is new and is inserted or added with that id, so the client knows every
-  id before any operation is sent. A node the client renamed carries its
+  is new and is inserted or added with that id, so the participant knows every
+  id before any operation is sent. A node the participant renamed carries its
   current id in `"id"` and the new one in `"_rename"`.
 
   Each operation is applied to a working copy as it is produced, so
@@ -25,7 +25,7 @@ defmodule Alternera.Editing.Diff do
   A step the wanted document adds takes the pipeline's step defaults
   (`Plugins.Configuration.StepDefaults.stamp_new/2`) before the diff, as
   `Document` gives them to a node it inserts, so the diff does not undo
-  them with a `set_node` back to the client's value.
+  them with a `set_node` back to the participant's value.
 
   The editor sends one user action at a time, so a diff is usually one
   operation; nothing here depends on that.
@@ -586,7 +586,7 @@ defmodule Alternera.Editing.Diff do
   defp update_key(other, _key, _fun), do: other
 
   # A node as inserted: no rename markers, at any depth. A new node's id is
-  # already the one the client chose for it.
+  # already the one the participant chose for it.
   defp clean(node) do
     [node] =
       Node.map_tree([node], "", fn node, _path -> Map.delete(node, "_rename") end)

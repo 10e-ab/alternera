@@ -34,7 +34,7 @@ it with **View Certificates**. Both the certificate and the API-key
 checks run every four hours; the certificate one keeps a twenty-hour
 uniqueness window so the extra runs only fill in for a failed one. An
 API-key notification links to the tenant's
-[**API keys**](app:/tenants/{tenant}?tenants_tab=api) page and
+[**Member API keys**](app:/tenants/{tenant}?tenants_tab=api) page and
 says that an expired key's requests are being rejected. The no-CA
 warning is raised when a tenant has no active CA — on a deactivation or
 deletion, and re-checked on every certificate run — links to the
@@ -97,7 +97,7 @@ there removes it outright.
 
 Through MCP, `acknowledge_notification` takes the `notification_id` and
 needs a tenant-admin key; the JSON:API's `PATCH` on the notification
-does the same. When the caller is an API key rather than a signed-in
+does the same. When the client is an API key rather than a signed-in
 user the row is marked acknowledged with no user — the tab then shows
 the time without a name — and the open browser sessions drop the banner
 just the same.

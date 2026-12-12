@@ -138,7 +138,7 @@ defmodule Alternera.Pipelines.ErrorAnswer do
                      store_key_exists store_value_too_large store_full
                      store_invalid_value store_type_mismatch resource_not_found
                      resource_error no_response invalid_items no_items too_many_items
-                     no_proxy_user)
+                     no_client)
   @unavailable_types ~w(unavailable store_unavailable async_full)
   @timeout_types ~w(timeout deadline)
 
@@ -224,7 +224,7 @@ defmodule Alternera.Pipelines.ErrorAnswer do
   def sentence("no_items", _status), do: "A pipeline loop's list is empty."
   def sentence("too_many_items", _status), do: "A pipeline loop's list is too long."
   def sentence("async_full", _status), do: "The proxy is busy; try again later."
-  def sentence("no_proxy_user", _status), do: "The pipeline has no user to run its work as."
+  def sentence("no_client", _status), do: "The pipeline has no user to run its work as."
   def sentence("store_key_not_found", _status), do: "A stored value was not found."
   def sentence("store_key_exists", _status), do: "A stored value already exists."
   def sentence("store_value_too_large", _status), do: "A stored value is too large."

@@ -101,7 +101,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorRateLimitTest do
 
     assert has_element?(
              view,
-             "##{@card}-key[placeholder='From Configuration (${caller.key})']"
+             "##{@card}-key[placeholder='From Configuration (${client.ref})']"
            )
   end
 
@@ -116,7 +116,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorRateLimitTest do
     type_into(view, "#{@card}-requests", "10")
     type_into(view, "#{@card}-per-seconds", "60")
     type_into(view, "#{@card}-burst", "20")
-    type_into(view, "#{@card}-key", "${caller.key}")
+    type_into(view, "#{@card}-key", "${client.ref}")
 
     save(view, pipeline)
 
@@ -127,7 +127,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorRateLimitTest do
                  "requests" => 10,
                  "per_seconds" => 60,
                  "burst" => 20,
-                 "key" => "${caller.key}"
+                 "key" => "${client.ref}"
                }
              }
            ] = request_steps(pipeline, tenant)

@@ -583,10 +583,10 @@ defmodule Alternera.Workers.CertificateExpiryChecker do
   defp cert_link(tenant_id, :upstream_client_cert),
     do: "/tenants/#{tenant_id}?tenants_tab=client_certificates"
 
-  # Access certificates live as a section inside the Proxy Users tab
+  # Access certificates live as a section inside the Clients tab
   # (moved there in the 029 amendment-3 restructure, Reverse-Sites precedent).
   defp cert_link(tenant_id, :proxy_client_cert),
-    do: "/tenants/#{tenant_id}?tenants_tab=proxy"
+    do: "/tenants/#{tenant_id}?tenants_tab=clients"
 
   # Server certificates are a section of the Reverse Sites tab (the separate
   # `server_certificates` tab was folded in and is deliberately not aliased).

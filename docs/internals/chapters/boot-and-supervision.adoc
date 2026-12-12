@@ -313,7 +313,7 @@ ifndef::env-github[]
 flowchart TB
     subgraph PS["Proxy.Supervisor · rest_for_one"]
         direction LR
-        RBT["RecordingBufferTables"] --> ISL["RecordingAndCleanup<br/>Supervisor"] --> INT["PoolManager<br/>Pipelines.Engine<br/>pipeline and test runtimes<br/>RateLimitManager"] --> BUD["Http2HandlerRegistry<br/>MemoryPressure<br/>StreamBudget<br/>HeldBytesBudget<br/>HeldDiskBudget<br/>SettingsCache"] --> ADM["ConnectionAdmission<br/>AuthRateLimiter · CallerLimits<br/>InternalAuth · AuthTokenCache<br/>Store writers · Store.Ring<br/>Store.ReadCache<br/>Store flights · Store.Sweeper<br/>AsyncRuns · Triggers.Supervisor<br/>ConnectionReaper<br/>AcceptWorkerSupervisor"] --> UPS["H2 and H1 registries,<br/>supervisors and sweeper<br/>(H1Dialer pools: off by default)"] --> LSN["HttpProxyServer<br/>:8888"]
+        RBT["RecordingBufferTables"] --> ISL["RecordingAndCleanup<br/>Supervisor"] --> INT["PoolManager<br/>Pipelines.Engine<br/>pipeline and test runtimes<br/>RateLimitManager"] --> BUD["Http2HandlerRegistry<br/>MemoryPressure<br/>StreamBudget<br/>HeldBytesBudget<br/>HeldDiskBudget<br/>SettingsCache"] --> ADM["ConnectionAdmission<br/>AuthRateLimiter · ClientLimits<br/>InternalAuth · AuthTokenCache<br/>Store writers · Store.Ring<br/>Store.ReadCache<br/>Store flights · Store.Sweeper<br/>AsyncRuns · Triggers.Supervisor<br/>ConnectionReaper<br/>AcceptWorkerSupervisor"] --> UPS["H2 and H1 registries,<br/>supervisors and sweeper<br/>(H1Dialer pools: off by default)"] --> LSN["HttpProxyServer<br/>:8888"]
     end
     subgraph ISLAND["RecordingAndCleanupSupervisor · one_for_one"]
         direction LR

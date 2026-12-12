@@ -252,7 +252,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowExchangeTest do
             "settings" => %{
               "method" => "GET",
               "url" => "https://carrier.example/rates",
-              "proxy_user_id" => create_proxy_user(tenant, %{pipelines_may_act_as: true}).id,
+              "as_client_id" => create_client(tenant, %{pipelines_may_act_as: true}).id,
               "targets" => [%{"output" => "status", "to" => %{"in" => "response_status"}}]
             }
           }

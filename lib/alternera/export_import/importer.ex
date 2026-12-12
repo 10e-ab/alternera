@@ -13,7 +13,7 @@ defmodule Alternera.ExportImport.Importer do
   require Ash.Query
   require Logger
 
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
   alias Alternera.Accounts.Tenant
   alias Alternera.ErrorMessage
   alias Alternera.ExportImport.ApiDefinitionImport
@@ -167,7 +167,7 @@ defmodule Alternera.ExportImport.Importer do
   # neither checked nor counted, as Apply does not write it: one the tenant
   # would refuse must not make the rest invalid. Schemas and API
   # definitions are taken off by `leave_out_named/2`, which still lists
-  # them; the environments, variables, sites, proxy users and resource
+  # them; the environments, variables, sites, clients and resource
   # records by `build_preview/3`. The pipelines stay: the Import page lists
   # them unticked, and `build_preview/3` leaves their errors out instead.
   @group_includes [tests: :include_tests, recipes: :include_recipes]
@@ -1359,17 +1359,17 @@ defmodule Alternera.ExportImport.Importer do
   as a schema is; one whose reverse site this tenant has not got is
   refused with that reason.
 
-  Environments, variables, reverse sites and proxy users (format version
+  Environments, variables, reverse sites and clients (format version
   17) are written before anything else, in that order
   (`TenantResources.apply/6`), each matched by its name (a variable by its
-  environment and key, a proxy user by its display name);
+  environment and key, a client by its display name);
   `:include_environments`, `:include_variables`, `:include_reverse_sites`
-  and `:include_proxy_users` leave a group out. Systems and dismissed hosts
+  and `:include_clients` leave a group out. Systems and dismissed hosts
   (format version 19) are written after them, matched by key and by host;
   `:include_systems` and `:include_dismissed_hosts` leave them out. `:secrets` holds the
   values of the file's secret variables by name (`"KEY"`, or
   `"<environment>/KEY"`): one the tenant has keeps its stored value when
-  none is given, and a new one without a value is refused. A proxy user
+  none is given, and a new one without a value is refused. A client
   created here is then found by the name the file's pipelines give it.
 
   The resource packages' records (format version 18) are written after
@@ -1444,7 +1444,7 @@ defmodule Alternera.ExportImport.Importer do
           else: MapSet.new()
 
       # First: the definitions refer to reverse sites, the pipelines to
-      # sites, proxy users and variables (`TenantResources`).
+      # sites, clients and variables (`TenantResources`).
       results =
         TenantResources.apply(
           results,
@@ -1455,7 +1455,7 @@ defmodule Alternera.ExportImport.Importer do
           Keyword.get(opts, :secrets)
         )
 
-      parsed = remap_new_proxy_users(parsed, results, tenant_id)
+      parsed = remap_new_clients(parsed, results, tenant_id)
 
       # The resource packages' records: nothing else refers to them yet.
       results =
@@ -1529,7 +1529,7 @@ defmodule Alternera.ExportImport.Importer do
     environments: :include_environments,
     tenant_variables: :include_variables,
     reverse_sites: :include_reverse_sites,
-    proxy_users: :include_proxy_users,
+    clients: :include_clients,
     systems: :include_systems,
     dismissed_hosts: :include_dismissed_hosts
   ]
@@ -1541,7 +1541,7 @@ defmodule Alternera.ExportImport.Importer do
     for {group, _option} <- @resource_includes, Map.get(resources, group, []) != [], do: group
   end
 
-  # The file's environments, variables, reverse sites and proxy users, each
+  # The file's environments, variables, reverse sites and clients, each
   # group dropped whose `:include_*` option is false.
   defp included_resources(parsed, opts) do
     resources = Map.get(parsed, :tenant_resources) || %{}
@@ -1551,24 +1551,24 @@ defmodule Alternera.ExportImport.Importer do
     end)
   end
 
-  # A proxy user the import has just created is found by the name a
+  # A client the import has just created is found by the name a
   # pipeline's step or access block gives it, as one the tenant had is
   # (`to_flow/2`).
-  defp remap_new_proxy_users(parsed, %{proxy_users: %{created: created}}, tenant_id)
+  defp remap_new_clients(parsed, %{clients: %{created: created}}, tenant_id)
        when created > 0 do
-    users = proxy_users_by_name(parsed.pipelines, tenant_id)
-    %{parsed | pipelines: Enum.map(parsed.pipelines, &remap_proxy_users(&1, users))}
+    users = clients_by_name(parsed.pipelines, tenant_id)
+    %{parsed | pipelines: Enum.map(parsed.pipelines, &remap_clients(&1, users))}
   end
 
-  defp remap_new_proxy_users(parsed, _results, _tenant_id), do: parsed
+  defp remap_new_clients(parsed, _results, _tenant_id), do: parsed
 
-  # `keep_access: true`: a pipeline this tenant has keeps the groups, proxy
-  # users and scopes it has here, whatever the file says. A new one takes
+  # `keep_access: true`: a pipeline this tenant has keeps the groups,
+  # clients and scopes it has here, whatever the file says. A new one takes
   # the file's: an empty block lets anyone run a pipeline, so landing with
   # none would open one the file restricts. Moving a release between
   # environments then leaves each environment's own users and their access
   # alone.
-  @access_keys ~w(access_groups access_proxy_users access_scopes)
+  @access_keys ~w(access_groups access_clients access_scopes)
 
   defp keep_access(parsed, _tenant_id, false), do: {:ok, parsed}
 
@@ -1589,7 +1589,7 @@ defmodule Alternera.ExportImport.Importer do
 
                 existing ->
                   data
-                  |> Map.delete("access_proxy_user_names")
+                  |> Map.delete("access_client_names")
                   |> Map.merge(
                     Map.new(@access_keys, fn key ->
                       {key, Map.get(existing, String.to_existing_atom(key)) || []}
@@ -1639,12 +1639,11 @@ defmodule Alternera.ExportImport.Importer do
         do: tenant_sites(tenant_id),
         else: []
 
-    users = proxy_users_by_name(pipelines, tenant_id)
+    users = clients_by_name(pipelines, tenant_id)
 
     %{
       parsed
-      | pipelines:
-          Enum.map(pipelines, &(&1 |> pipeline_to_flow(sites) |> remap_proxy_users(users)))
+      | pipelines: Enum.map(pipelines, &(&1 |> pipeline_to_flow(sites) |> remap_clients(users)))
     }
   end
 
@@ -1714,21 +1713,21 @@ defmodule Alternera.ExportImport.Importer do
     end)
   end
 
-  # What a Request step's `proxy_user_name` and an access block's
-  # `access_proxy_user_names` are looked up in: the ids of all the tenant's
-  # proxy users, all of them by display name (`named`, for an access block)
-  # and its users that pipelines may act as by display name (`granted`, for
+  # What a Request step's `as_client_name` and an access block's
+  # `access_client_names` are looked up in: the ids of all the tenant's
+  # clients, all of them by display name (`named`, for an access block)
+  # and its clients that pipelines may act as by display name (`granted`, for
   # a Request step). Read only when a pipeline names a user.
-  defp proxy_users_by_name(pipelines, tenant_id) do
-    if is_binary(tenant_id) and Enum.any?(pipelines, &names_proxy_user?/1) do
-      users = tenant_proxy_users(tenant_id)
+  defp clients_by_name(pipelines, tenant_id) do
+    if is_binary(tenant_id) and Enum.any?(pipelines, &names_client?/1) do
+      users = tenant_clients(tenant_id)
 
       %{
         ids: MapSet.new(users, &to_string(&1.id)),
         named: Enum.group_by(users, & &1.display_name, &to_string(&1.id)),
         granted:
           tenant_id
-          |> ProxyUser.granted_proxy_users()
+          |> Client.granted_clients()
           |> Enum.group_by(& &1.display_name, &to_string(&1.id))
       }
     else
@@ -1736,11 +1735,11 @@ defmodule Alternera.ExportImport.Importer do
     end
   end
 
-  defp tenant_proxy_user_ids(tenant_id),
-    do: tenant_id |> tenant_proxy_users() |> MapSet.new(&to_string(&1.id))
+  defp tenant_client_ids(tenant_id),
+    do: tenant_id |> tenant_clients() |> MapSet.new(&to_string(&1.id))
 
-  defp tenant_proxy_users(tenant_id) do
-    ProxyUser
+  defp tenant_clients(tenant_id) do
+    Client
     |> Ash.Query.filter(tenant_id == ^tenant_id)
     |> Ash.Query.select([:id, :display_name])
     |> Ash.read(authorize?: false)
@@ -1750,7 +1749,7 @@ defmodule Alternera.ExportImport.Importer do
 
       {:error, error} ->
         Logger.error(
-          "Import: could not read the proxy users of tenant #{tenant_id}: #{inspect(error)}"
+          "Import: could not read the clients of tenant #{tenant_id}: #{inspect(error)}"
         )
 
         []
@@ -1806,51 +1805,51 @@ defmodule Alternera.ExportImport.Importer do
     end
   end
 
-  # A step that calls as a proxy user (Request, Anypoint MQ:
-  # `PluginRegistry.proxy_user_plugin_ids/0`, or an Async step) still
-  # holding a proxy user id that is not this tenant's: `remap_proxy_users/2`
+  # A step that calls as a client (Request, Anypoint MQ:
+  # `PluginRegistry.as_client_plugin_ids/0`, or an Async step) still
+  # holding a client id that is not this tenant's: `remap_clients/2`
   # found no single user by the file's name.
-  defp unresolved_proxy_user_warnings(pipelines, tenant_id) when is_binary(tenant_id) do
-    plugins = PluginRegistry.proxy_user_plugin_ids()
+  defp unresolved_client_warnings(pipelines, tenant_id) when is_binary(tenant_id) do
+    plugins = PluginRegistry.as_client_plugin_ids()
 
     steps =
       for pipeline <- pipelines,
-          %{"settings" => %{"proxy_user_id" => id} = settings} = step <- document_steps(pipeline),
+          %{"settings" => %{"as_client_id" => id} = settings} = step <- document_steps(pipeline),
           user_step?(step, plugins),
           trimmed(id) not in [nil, ""],
-          do: {pipeline["name"], trimmed(id), settings["proxy_user_name"]}
+          do: {pipeline["name"], trimmed(id), settings["as_client_name"]}
 
     if steps == [] do
       []
     else
-      ids = tenant_proxy_user_ids(tenant_id)
+      ids = tenant_client_ids(tenant_id)
 
       for {pipeline, id, name} <- Enum.uniq(steps), not MapSet.member?(ids, id) do
-        "Pipeline #{inspect(pipeline)} acts as proxy user #{inspect(name || id)}, who is not " <>
+        "Pipeline #{inspect(pipeline)} acts as client #{inspect(name || id)}, who is not " <>
           "found here: the step fails until it is edited"
       end
     end
   end
 
-  defp unresolved_proxy_user_warnings(_pipelines, _tenant_id), do: []
+  defp unresolved_client_warnings(_pipelines, _tenant_id), do: []
 
-  # An access block still naming a proxy user id that is not this tenant's:
+  # An access block still naming a client id that is not this tenant's:
   # `remap_access_users/2` found no single user by the file's name. The
   # block lets no one in by that entry.
   defp unresolved_access_user_warnings(pipelines, tenant_id) when is_binary(tenant_id) do
     entries =
-      for %{"access_proxy_users" => [_ | _] = ids} = pipeline <- pipelines,
+      for %{"access_clients" => [_ | _] = ids} = pipeline <- pipelines,
           id <- ids,
           is_binary(id),
-          do: {pipeline["name"], id, get_in(pipeline, ["access_proxy_user_names", id])}
+          do: {pipeline["name"], id, get_in(pipeline, ["access_client_names", id])}
 
     if entries == [] do
       []
     else
-      ids = tenant_proxy_user_ids(tenant_id)
+      ids = tenant_client_ids(tenant_id)
 
       for {pipeline, id, name} <- Enum.uniq(entries), not MapSet.member?(ids, id) do
-        "Pipeline #{inspect(pipeline)} lets in proxy user #{inspect(name || id)}, who is not " <>
+        "Pipeline #{inspect(pipeline)} lets in client #{inspect(name || id)}, who is not " <>
           "found here: the access block refuses that caller until it is edited"
       end
     end
@@ -1858,35 +1857,35 @@ defmodule Alternera.ExportImport.Importer do
 
   defp unresolved_access_user_warnings(_pipelines, _tenant_id), do: []
 
-  defp names_proxy_user?(%{"access_proxy_user_names" => %{} = names}) when map_size(names) > 0,
+  defp names_client?(%{"access_client_names" => %{} = names}) when map_size(names) > 0,
     do: true
 
-  defp names_proxy_user?(%{} = pipeline) do
+  defp names_client?(%{} = pipeline) do
     pipeline
     |> document_steps()
-    |> Enum.any?(&match?(%{"settings" => %{"proxy_user_name" => _}}, &1))
+    |> Enum.any?(&match?(%{"settings" => %{"as_client_name" => _}}, &1))
   end
 
-  defp names_proxy_user?(_other), do: false
+  defp names_client?(_other), do: false
 
-  # A Request (or other proxy-user plugin's) or Async step's `proxy_user_id`
-  # that is none of this tenant's proxy users re-pointed at its one user that
+  # A Request (or other client plugin's) or Async step's `as_client_id`
+  # that is none of this tenant's clients re-pointed at its one user that
   # pipelines may act as with the
-  # name the export gave (`proxy_user_name`), so a pipeline moved between
+  # name the export gave (`as_client_name`), so a pipeline moved between
   # tenants acts as the user of the same name. An id the tenant has, granted
   # or not, is kept, as is one no single user's name finds: the step fails
   # `not_found` until it is edited (`ValidateSections` lets an import's
   # users through).
-  defp remap_proxy_users(%{} = pipeline, %{ids: ids, granted: granted} = users) do
-    plugins = PluginRegistry.proxy_user_plugin_ids()
+  defp remap_clients(%{} = pipeline, %{ids: ids, granted: granted} = users) do
+    plugins = PluginRegistry.as_client_plugin_ids()
 
     pipeline
     |> remap_access_users(users)
     |> each_flow(fn
-      %{"settings" => %{"proxy_user_name" => name} = settings} = step ->
-        case {user_step?(step, plugins), MapSet.member?(ids, trimmed(settings["proxy_user_id"])),
+      %{"settings" => %{"as_client_name" => name} = settings} = step ->
+        case {user_step?(step, plugins), MapSet.member?(ids, trimmed(settings["as_client_id"])),
               Map.get(granted, name)} do
-          {true, false, [id]} -> %{step | "settings" => Map.put(settings, "proxy_user_id", id)}
+          {true, false, [id]} -> %{step | "settings" => Map.put(settings, "as_client_id", id)}
           _ -> step
         end
 
@@ -1895,23 +1894,23 @@ defmodule Alternera.ExportImport.Importer do
     end)
   end
 
-  defp remap_proxy_users(pipeline, nil), do: pipeline
+  defp remap_clients(pipeline, nil), do: pipeline
 
-  # The steps that name the proxy user they act as: a proxy-user plugin's
-  # (`PluginRegistry.proxy_user_plugin_ids/0`) and an Async step.
+  # The steps that name the client they act as: a client plugin's
+  # (`PluginRegistry.as_client_plugin_ids/0`) and an Async step.
   defp user_step?(step, plugins) do
     kind = Node.step_kind(step)
     kind == "async" or kind in plugins
   end
 
-  # An access block's proxy user id that is none of this tenant's re-pointed
-  # at the one proxy user with the name the export gave it, so a block moved
+  # An access block's client id that is none of this tenant's re-pointed
+  # at the one client with the name the export gave it, so a block moved
   # between environments lets in the user of the same name (a system user
   # usually has one name everywhere and a different id in each). An id the
   # tenant has is kept, as is one no single name finds: it lets no one in
   # and the preview says so (`unresolved_access_user_warnings/2`).
   defp remap_access_users(
-         %{"access_proxy_users" => [_ | _] = ids, "access_proxy_user_names" => %{} = names} =
+         %{"access_clients" => [_ | _] = ids, "access_client_names" => %{} = names} =
            pipeline,
          %{ids: known, named: named}
        ) do
@@ -1925,7 +1924,7 @@ defmodule Alternera.ExportImport.Importer do
         end
       end)
 
-    %{pipeline | "access_proxy_users" => Enum.uniq(remapped)}
+    %{pipeline | "access_clients" => Enum.uniq(remapped)}
   end
 
   defp remap_access_users(pipeline, _users), do: pipeline
@@ -2478,7 +2477,7 @@ defmodule Alternera.ExportImport.Importer do
         mode
       )
 
-    # Environments, variables, reverse sites and proxy users (format 17).
+    # Environments, variables, reverse sites and clients (format 17).
     {resource_summary, resource_changes, resource_errors, resource_warnings, secrets} =
       parsed
       |> included_resources(opts)
@@ -2528,7 +2527,7 @@ defmodule Alternera.ExportImport.Importer do
         both_keys_warnings(parsed.pipelines) ++
         unknown_plugin_warnings(parsed.pipelines) ++
         unresolved_call_warnings(parsed.pipelines, tenant_id) ++
-        unresolved_proxy_user_warnings(parsed.pipelines, tenant_id) ++
+        unresolved_client_warnings(parsed.pipelines, tenant_id) ++
         unresolved_access_user_warnings(parsed.pipelines, tenant_id) ++
         landing_warnings(pipeline_changes) ++
         recipe_warnings ++
@@ -2555,7 +2554,7 @@ defmodule Alternera.ExportImport.Importer do
           resources: record_summary
         }),
       changes: changes,
-      # The environments, variables, reverse sites and proxy users the file
+      # The environments, variables, reverse sites and clients the file
       # carries, whatever is ticked: the page's Include box for each.
       tenant_resource_groups: tenant_resource_groups(parsed),
       # The secret variables the file names (`TenantResources.preview/4`):
@@ -3018,7 +3017,7 @@ defmodule Alternera.ExportImport.Importer do
     request_body_index: "auto",
     response_body_index: "auto",
     access_groups: [],
-    access_proxy_users: [],
+    access_clients: [],
     access_scopes: [],
     labels: %{}
   }
@@ -3202,7 +3201,7 @@ defmodule Alternera.ExportImport.Importer do
       {"request_body_index", :request_body_index},
       {"response_body_index", :response_body_index},
       {"access_groups", :access_groups},
-      {"access_proxy_users", :access_proxy_users},
+      {"access_clients", :access_clients},
       {"access_scopes", :access_scopes},
       {"labels", :labels}
     ]
@@ -3239,7 +3238,7 @@ defmodule Alternera.ExportImport.Importer do
 
   # The flow and On error as Apply writes them (`import_section/2`): a
   # step's settings without the names the export gave beside its ids
-  # (`pipeline_name`, `proxy_user_name`) and without a `direction`, so a
+  # (`pipeline_name`, `as_client_name`) and without a `direction`, so a
   # pipeline exported and imported again does not read as changed.
   defp with_clean_steps(data) do
     Enum.reduce(Flow.names(), data, fn name, acc ->
@@ -5070,7 +5069,7 @@ defmodule Alternera.ExportImport.Importer do
       request_body_index: data["request_body_index"],
       response_body_index: data["response_body_index"],
       access_groups: data["access_groups"],
-      access_proxy_users: data["access_proxy_users"],
+      access_clients: data["access_clients"],
       access_scopes: data["access_scopes"],
       labels: data["labels"]
     }
@@ -5091,7 +5090,7 @@ defmodule Alternera.ExportImport.Importer do
   end
 
   defp clean_step(%{"settings" => %{} = settings} = step) do
-    %{step | "settings" => Map.drop(settings, ["direction", "pipeline_name", "proxy_user_name"])}
+    %{step | "settings" => Map.drop(settings, ["direction", "pipeline_name", "as_client_name"])}
   end
 
   defp clean_step(node), do: node

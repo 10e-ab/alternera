@@ -26,7 +26,7 @@ defmodule AlterneraWeb.TestController do
      set); `test_admin` to mint test identities or read the tenant CA; any
      role to read exchanges, pipeline executions, compilation state and
      rate-limit stats. The installation-wide endpoints (the metrics report,
-     engine stats, the proxy-user cache, passthrough flush) name no tenant and
+     engine stats, the client cache, passthrough flush) name no tenant and
      need only a valid key. Four of them do not, because what they change
      belongs to every tenant at once: `force-refresh-ip-cache`, whose reset
      empties every tenant's IP cache and the per-address auth rate limits with
@@ -67,13 +67,13 @@ defmodule AlterneraWeb.TestController do
   - GET  /api/test/pipelines/engine-stats - Get routing engine stats
 
   ### Test Identities
-  - POST /api/test/tenants/:id/test-identities - Mint basic-auth proxy users
+  - POST /api/test/tenants/:id/test-identities - Mint basic-auth clients
   - POST /api/test/tenants/:id/test-client-certs - Register a client-certificate identity
   - GET  /api/test/tenants/:id/ca - The tenant's active MITM CA certificate (PEM)
 
   ### Auth & Rate Limiting
   - POST /api/test/auth/clear-rate-limit - Clear auth rate limit for an IP
-  - POST /api/test/auth/invalidate-proxy-user-cache - Invalidate proxy user cache
+  - POST /api/test/auth/invalidate-client-cache - Invalidate client cache
   - POST /api/test/auth/force-refresh-ip-cache - Force refresh IP auth cache
   - POST /api/test/rate-limiting/pause - Pause rate limiting
   - POST /api/test/rate-limiting/resume - Resume rate limiting
@@ -460,7 +460,7 @@ defmodule AlterneraWeb.TestController do
   @doc """
   POST /api/test/tenants/:id/test-identities
 
-  Creates (or rotates) basic-auth proxy users for the tenant and returns
+  Creates (or rotates) basic-auth clients for the tenant and returns
   their plaintext credentials ONCE. Re-minting removes the tenant's previous
   minted set, so credentials are per-run and never accumulate. Used by the
   test suites' basic-auth identity mode (portable across hosts, unlike
@@ -498,7 +498,7 @@ defmodule AlterneraWeb.TestController do
 
     # Deliberately NOT wrapped in a surrounding transaction.
     #
-    # ProxyUser runs `InvalidateProxyUserAuthCache` and
+    # Client runs `InvalidateClientAuthCache` and
     # `RefreshProxyClientCertStore` as `after_transaction` hooks, which exist
     # to take effect once a write has COMMITTED. Inside a surrounding
     # transaction they run early — refreshing caches and the per-node cert
@@ -525,8 +525,8 @@ defmodule AlterneraWeb.TestController do
     1..count
     |> Enum.reduce_while({:ok, []}, fn n, {:ok, created} ->
       case create_minted_identity(tenant_id, n, actor) do
-        {:ok, proxy_user} ->
-          {:cont, {:ok, [proxy_user | created]}}
+        {:ok, client} ->
+          {:cont, {:ok, [client | created]}}
 
         {:error, error} ->
           Enum.each(
@@ -552,7 +552,7 @@ defmodule AlterneraWeb.TestController do
   end
 
   defp create_minted_identity(tenant_id, n, actor) do
-    Alternera.Accounts.ProxyUser
+    Alternera.Accounts.Client
     |> Ash.Changeset.for_create(
       :create,
       %{
@@ -583,7 +583,7 @@ defmodule AlterneraWeb.TestController do
     # Every minted identity goes, inactive ones included: the delete reads no
     # traffic table, so there is no longer a reason to skip the rows an
     # earlier guarded destroy refused and left deactivated.
-    case Alternera.Accounts.ProxyUser
+    case Alternera.Accounts.Client
          |> Ash.Query.filter(contains(display_name, @minted_identity_prefix))
          |> Ash.read(actor: actor, tenant: tenant_id) do
       {:ok, previous} ->
@@ -612,8 +612,8 @@ defmodule AlterneraWeb.TestController do
   # Callers run outside any surrounding transaction, so Ash dispatches each
   # write's notifications itself and its after_transaction hooks (auth-cache
   # invalidation, cert-store refresh) fire against committed state.
-  defp remove_or_deactivate_minted(proxy_user, actor, tenant_id, prefix) do
-    case Ash.destroy(proxy_user,
+  defp remove_or_deactivate_minted(client, actor, tenant_id, prefix) do
+    case Ash.destroy(client,
            action: :destroy_minted_test_identity,
            actor: actor,
            tenant: tenant_id
@@ -623,7 +623,7 @@ defmodule AlterneraWeb.TestController do
 
       {:error, destroy_error} ->
         Logger.warning(
-          "Could not delete previous minted identity #{proxy_user.username}, " <>
+          "Could not delete previous minted identity #{client.username}, " <>
             "deactivating it instead: #{inspect(destroy_error)}"
         )
 
@@ -631,9 +631,9 @@ defmodule AlterneraWeb.TestController do
         # chance. It keeps the prefix of the rotation it belongs to
         # (`prefix`), so that rotation, and only that one, tries the delete
         # once more.
-        retired = "#{prefix} retired #{String.slice(proxy_user.id, 0, 8)}"
+        retired = "#{prefix} retired #{String.slice(client.id, 0, 8)}"
 
-        case proxy_user
+        case client
              |> Ash.Changeset.for_update(:update, %{active: false, display_name: retired},
                actor: actor
              )
@@ -643,7 +643,7 @@ defmodule AlterneraWeb.TestController do
 
           {:error, error} ->
             Logger.error(
-              "Failed to deactivate previous minted identity #{proxy_user.username}: #{inspect(error)}"
+              "Failed to deactivate previous minted identity #{client.username}: #{inspect(error)}"
             )
         end
     end
@@ -661,7 +661,7 @@ defmodule AlterneraWeb.TestController do
   resource's own `:generate` action (that one mints the key server-side and
   would have to ship it back over the wire).
 
-  Rotates on every call: previous minted certificates and their proxy users
+  Rotates on every call: previous minted certificates and their clients
   are removed first, so a run never inherits an identity from an earlier one.
   """
   def mint_test_client_cert(conn, %{"id" => tenant_id} = params) do
@@ -672,7 +672,7 @@ defmodule AlterneraWeb.TestController do
           fingerprint_sha256: certificate.fingerprint_sha256,
           subject: certificate.subject,
           valid_until: certificate.valid_until,
-          proxy_user_id: certificate.proxy_user_id
+          client_id: certificate.client_id
         })
 
       {:error, :cert_pem_required} ->
@@ -708,17 +708,17 @@ defmodule AlterneraWeb.TestController do
     # rows and caches them before the commit — and a subsequent rollback would
     # leave the node holding a certificate that does not exist, which the
     # handshake path would happily authenticate. Atomicity here is worth much
-    # less than that: the failure it would prevent is a proxy user with no
+    # less than that: the failure it would prevent is a client with no
     # certificate, which authenticates nobody and is rotated away by the next
     # call.
     with :ok <- destroy_previous_minted_client_certs(tenant_id, actor),
-         {:ok, proxy_user} <- create_minted_cert_user(tenant_id, actor) do
-      create_minted_client_cert(tenant_id, cert_pem, proxy_user, actor)
+         {:ok, client} <- create_minted_cert_user(tenant_id, actor) do
+      create_minted_client_cert(tenant_id, cert_pem, client, actor)
     end
   end
 
   defp create_minted_cert_user(tenant_id, actor) do
-    Alternera.Accounts.ProxyUser
+    Alternera.Accounts.Client
     |> Ash.Changeset.for_create(
       :create,
       %{
@@ -739,7 +739,7 @@ defmodule AlterneraWeb.TestController do
     |> Ash.create(tenant: tenant_id)
   end
 
-  defp create_minted_client_cert(tenant_id, cert_pem, proxy_user, actor) do
+  defp create_minted_client_cert(tenant_id, cert_pem, client, actor) do
     Alternera.SSL.ProxyClientCertificate
     |> Ash.Changeset.for_create(
       :create,
@@ -747,7 +747,7 @@ defmodule AlterneraWeb.TestController do
         name: @minted_cert_identity_prefix,
         description: "Minted by the test API — rotated on every run",
         cert_pem: cert_pem,
-        proxy_user_id: proxy_user.id
+        client_id: client.id
       },
       actor: actor
     )
@@ -755,7 +755,7 @@ defmodule AlterneraWeb.TestController do
   end
 
   # Certificates first, then their users: the certificate references the
-  # proxy user, so the reverse order would trip the foreign key.
+  # client, so the reverse order would trip the foreign key.
   defp destroy_previous_minted_client_certs(tenant_id, actor) do
     require Ash.Query
 
@@ -771,7 +771,7 @@ defmodule AlterneraWeb.TestController do
   defp destroy_previous_minted_cert_users(tenant_id, actor) do
     require Ash.Query
 
-    case Alternera.Accounts.ProxyUser
+    case Alternera.Accounts.Client
          |> Ash.Query.filter(contains(display_name, @minted_cert_identity_prefix))
          |> Ash.read(actor: actor, tenant: tenant_id) do
       {:ok, previous} ->
@@ -1029,7 +1029,7 @@ defmodule AlterneraWeb.TestController do
     %{
       id: ex.id,
       tenant_id: ex.tenant_id,
-      proxy_user_id: ex.proxy_user_id,
+      client_id: ex.client_id,
       method: ex.method,
       url: ex.url,
       # Where a pipeline sent the request, when that is not the client's URL
@@ -1437,7 +1437,7 @@ defmodule AlterneraWeb.TestController do
   end
 
   @doc """
-  POST /api/test/auth/invalidate-proxy-user-cache
+  POST /api/test/auth/invalidate-client-cache
 
   Drop cached authentication decisions so the next request re-reads the
   database.
@@ -1445,11 +1445,11 @@ defmodule AlterneraWeb.TestController do
   ## Request Body
   ```json
   {
-    "proxy_user_id": "uuid"  // optional - if omitted, invalidates every user
+    "client_id": "uuid"  // optional - if omitted, invalidates every user
   }
   ```
 
-  With `proxy_user_id`, that user's cached basic-auth decisions are dropped and
+  With `client_id`, that user's cached basic-auth decisions are dropped and
   their IP allowlist entries are re-resolved from the database. Without it,
   every cached basic-auth decision is dropped and the whole IP cache is
   reloaded.
@@ -1460,14 +1460,14 @@ defmodule AlterneraWeb.TestController do
   — their clients until the cache TTL expired. See
   `Alternera.Proxy.Authenticator.refresh_ip_cache/0`.
   """
-  def invalidate_proxy_user_cache(conn, params) do
+  def invalidate_client_cache(conn, params) do
     alias Alternera.Proxy.Authenticator
 
-    case params["proxy_user_id"] do
+    case params["client_id"] do
       nil ->
         with :ok <- Authenticator.clear_auth_cache(),
              :ok <- Authenticator.refresh_ip_cache() do
-          json(conn, %{success: true, message: "All proxy user caches invalidated"})
+          json(conn, %{success: true, message: "All client caches invalidated"})
         else
           {:error, reason} ->
             Logger.error("[TestController] Auth cache tables not available: #{inspect(reason)}")
@@ -1477,27 +1477,27 @@ defmodule AlterneraWeb.TestController do
             |> json(%{error: "Auth cache tables not available"})
         end
 
-      proxy_user_id when is_binary(proxy_user_id) ->
-        Authenticator.invalidate_proxy_user_cache(proxy_user_id)
-        json(conn, %{success: true, message: "Proxy user cache invalidated"})
+      client_id when is_binary(client_id) ->
+        Authenticator.invalidate_client_cache(client_id)
+        json(conn, %{success: true, message: "Client cache invalidated"})
 
       other ->
         # A bad parameter type is the caller's mistake, not an operational
         # failure: warning, like the invalid-tenant_id path above. Logger.error
         # below is for the exception case.
-        Logger.warning("[TestController] Invalid proxy_user_id: #{inspect(other)}")
+        Logger.warning("[TestController] Invalid client_id: #{inspect(other)}")
 
         conn
         |> put_status(:bad_request)
-        |> json(%{error: "proxy_user_id must be a string"})
+        |> json(%{error: "client_id must be a string"})
     end
   rescue
     e ->
-      Logger.error("[TestController] Failed to invalidate proxy user cache: #{inspect(e)}")
+      Logger.error("[TestController] Failed to invalidate client cache: #{inspect(e)}")
 
       conn
       |> put_status(:internal_server_error)
-      |> json(%{error: "Failed to invalidate proxy user cache"})
+      |> json(%{error: "Failed to invalidate client cache"})
   end
 
   @doc """
@@ -1515,7 +1515,7 @@ defmodule AlterneraWeb.TestController do
   lookup to miss. `Authenticator` builds the entry from the committed row; this
   endpoint never assembles one itself, which is how its own copy of the tuple
   came to be four fields short of what `Authenticator` stores — seeding an
-  address made every later lookup for it crash. `proxy_user_id` and `tenant_id`
+  address made every later lookup for it crash. `client_id` and `tenant_id`
   are checked against the row the database actually holds; a mismatch, or an
   address with no active allowlist row, answers 422.
 
@@ -1531,7 +1531,7 @@ defmodule AlterneraWeb.TestController do
   ```json
   {
     "ip_address": "127.0.0.3",     // optional - reload this address now
-    "proxy_user_id": "uuid",        // optional - the owner it must resolve to
+    "client_id": "uuid",        // optional - the owner it must resolve to
     "tenant_id": "uuid"             // optional - the tenant it must belong to
   }
   ```
@@ -1544,7 +1544,7 @@ defmodule AlterneraWeb.TestController do
         reload_seeded_ip(
           conn,
           params["ip_address"],
-          params["proxy_user_id"],
+          params["client_id"],
           params["tenant_id"]
         )
 
@@ -1565,10 +1565,10 @@ defmodule AlterneraWeb.TestController do
     alias Alternera.Proxy.Authenticator
 
     case Authenticator.reload_ip_entry(ip_address) do
-      {:ok, proxy_user_id, tenant_id} ->
+      {:ok, client_id, tenant_id} ->
         cond do
-          expected_user_id && expected_user_id != proxy_user_id ->
-            seed_mismatch(conn, ip_address, "proxy user", expected_user_id, proxy_user_id)
+          expected_user_id && expected_user_id != client_id ->
+            seed_mismatch(conn, ip_address, "client", expected_user_id, client_id)
 
           expected_tenant_id && expected_tenant_id != tenant_id ->
             seed_mismatch(conn, ip_address, "tenant", expected_tenant_id, tenant_id)
@@ -1578,7 +1578,7 @@ defmodule AlterneraWeb.TestController do
               success: true,
               message: "IP cache refreshed",
               ip_address: ip_address,
-              proxy_user_id: proxy_user_id,
+              client_id: client_id,
               tenant_id: tenant_id
             })
         end
@@ -1586,7 +1586,7 @@ defmodule AlterneraWeb.TestController do
       {:error, :not_allowlisted} ->
         Logger.warning(
           "[TestController] Cannot seed #{ip_address}: no active IP allowlist row for an " <>
-            "active proxy user with the :ip auth method in an enabled tenant"
+            "active client with the :ip auth method in an enabled tenant"
         )
 
         conn

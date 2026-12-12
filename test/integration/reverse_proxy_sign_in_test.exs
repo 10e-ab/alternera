@@ -5,7 +5,7 @@ defmodule Alternera.Integration.ReverseProxySignInTest do
   policy, the key removed before the upstream and the recording see it, a
   refusal answered 401 and recorded as `proxy_refused` / `unauthenticated`,
   ten failed sign-ins from an address answered 429 (`sign_in_blocked`) until
-  the block lapses, a caller outside its proxy user's allowed networks
+  the block lapses, a client outside its client's allowed networks
   answered 403 (`source_not_allowed`), and the answer decided per request
   on a keep-alive
   connection. The
@@ -22,9 +22,9 @@ defmodule Alternera.Integration.ReverseProxySignInTest do
 
   import Alternera.PipelineFactory, only: [insert_pipeline: 1]
   import Alternera.ReverseProxyTestHelpers
-  import Alternera.TestHelpers, only: [assert_eventually: 1, create_proxy_user: 2]
+  import Alternera.TestHelpers, only: [assert_eventually: 1, create_client: 2]
 
-  alias Alternera.Accounts.ProxyUserApiKey
+  alias Alternera.Accounts.ClientApiKey
   alias Alternera.Pipelines
   alias Alternera.Proxy.AuthRateLimiter
   alias Alternera.TrafficRepo
@@ -37,7 +37,7 @@ defmodule Alternera.Integration.ReverseProxySignInTest do
     site = create_reverse_site!(tenant, hostname: host, upstream_port: upstream.port)
 
     user =
-      create_proxy_user(tenant, %{
+      create_client(tenant, %{
         auth_methods: [:api_key, :jwt, :client_cert],
         groups: ["partners"],
         reverse_site_ids: [site.id]
@@ -95,7 +95,7 @@ defmodule Alternera.Integration.ReverseProxySignInTest do
                  exchange_rows(
                    ctx.tenant.id,
                    "/signed-in",
-                   "status_code, auth_method, proxy_user_id::text, request_headers::text"
+                   "status_code, auth_method, client_id::text, request_headers::text"
                  )
 
         refute headers =~ ctx.key
@@ -134,7 +134,7 @@ defmodule Alternera.Integration.ReverseProxySignInTest do
         })
 
       elsewhere =
-        create_proxy_user(ctx.tenant, %{
+        create_client(ctx.tenant, %{
           auth_methods: [:api_key, :jwt, :client_cert],
           reverse_site_ids: []
         })
@@ -232,7 +232,7 @@ defmodule Alternera.Integration.ReverseProxySignInTest do
       end)
     end
 
-    test "a caller outside its user's allowed networks gets 403, not counted", ctx do
+    test "a client outside its user's allowed networks gets 403, not counted", ctx do
       update_user!(ctx.user, %{allowed_networks: ["198.51.100.0/24"]})
       headers = [{"Host", ctx.host}, {"Authorization", "Bearer " <> ctx.key}]
 
@@ -305,14 +305,14 @@ defmodule Alternera.Integration.ReverseProxySignInTest do
       assert_eventually(fn -> assert {:ok, %{status: 200}} = signed_in.() end)
     end
 
-    test "the caller's groups are matched by a pipeline", ctx do
+    test "the client's groups are matched by a pipeline", ctx do
       insert_pipeline(%{
         tenant_id: ctx.tenant.id,
         name: "partners answer",
         host_pattern: ctx.host,
         enabled: true,
         priority: 10,
-        conditions: [%{"type" => "caller_group", "value" => "partners"}],
+        conditions: [%{"type" => "client_group", "value" => "partners"}],
         on_receive: [
           %{
             "id" => "answer",
@@ -362,7 +362,7 @@ defmodule Alternera.Integration.ReverseProxySignInTest do
       %{site: site}
     end
 
-    test "runs for a caller in its group", ctx do
+    test "runs for a client in its group", ctx do
       assert {:ok, %{status: 200, body: "partners only"}} =
                h1_request(ctx.http_port, "GET", "/access-partner", [
                  {"Host", ctx.host},
@@ -370,9 +370,9 @@ defmodule Alternera.Integration.ReverseProxySignInTest do
                ])
     end
 
-    test "refuses another caller with 403, without falling through", ctx do
+    test "refuses another client with 403, without falling through", ctx do
       other =
-        create_proxy_user(ctx.tenant, %{
+        create_client(ctx.tenant, %{
           auth_methods: [:api_key, :jwt, :client_cert],
           groups: ["ops"],
           all_reverse_sites: true
@@ -423,7 +423,7 @@ defmodule Alternera.Integration.ReverseProxySignInTest do
       assert {:ok, %{status: 401}} =
                h1_request(ctx.http_port, "GET", "/bad", [
                  {"Host", ctx.host},
-                 {"Authorization", "Bearer " <> ProxyUserApiKey.key_prefix() <> "nope"}
+                 {"Authorization", "Bearer " <> ClientApiKey.key_prefix() <> "nope"}
                ])
     end
   end
@@ -492,15 +492,15 @@ defmodule Alternera.Integration.ReverseProxySignInTest do
   end
 
   defp create_key!(user, tenant, attrs) do
-    ProxyUserApiKey
+    ClientApiKey
     |> Ash.Changeset.for_create(
       :create,
-      Map.merge(%{proxy_user_id: user.id, tenant_id: tenant.id, name: "test key"}, attrs)
+      Map.merge(%{client_id: user.id, tenant_id: tenant.id, name: "test key"}, attrs)
     )
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
-  defp plaintext(%ProxyUserApiKey{} = key), do: key.__metadata__.plaintext_key
+  defp plaintext(%ClientApiKey{} = key), do: key.__metadata__.plaintext_key
   defp plaintext(key) when is_binary(key), do: key
 
   defp update_user!(user, attrs) do

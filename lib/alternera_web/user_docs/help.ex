@@ -103,8 +103,8 @@ defmodule AlterneraWeb.UserDocs.Help do
     tenant_settings: {"tenant-settings", "settings-groups"},
     tenant_plugins: {"plugins", "turning-a-plugin-off-for-a-tenant"},
     # The tenant page's sidebar entries that are not one settings group.
-    caller_sign_in: {"reverse-proxy", "asking-callers-to-sign-in"},
-    usage_plans: {"reverse-proxy", "limiting-how-often-each-caller-calls"},
+    tokens: {"reverse-proxy", "asking-clients-to-sign-in"},
+    usage_plans: {"reverse-proxy", "limiting-how-often-each-client-calls"},
     # The Assistant group's Conventions, Context and Recipes pages (its
     # Settings page is `settings_assistant`).
     conventions: {"assistant", "conventions"},
@@ -113,9 +113,9 @@ defmodule AlterneraWeb.UserDocs.Help do
     # The Migration guides group of the Context page.
     assistant_migration_guides: {"assistant", "migration-guides"},
     tenant_api: {"api", "api-keys"},
-    tenant_members: {"members-and-proxy-users", "members-and-roles"},
-    proxy_users: {"members-and-proxy-users", "proxy-users"},
-    access_certificates: {"members-and-proxy-users", "access-certificates"},
+    tenant_members: {"members-and-clients", "members-and-roles"},
+    clients: {"members-and-clients", "clients"},
+    access_certificates: {"members-and-clients", "access-certificates"},
     tenant_certificates: {"certificates", "tenant-ca"},
     ssl_verification: {"certificates", "ssl-verification"},
     ssl_trusted_roots: {"certificates", "trusted-roots-for-a-tenant"},

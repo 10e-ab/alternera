@@ -70,8 +70,8 @@
           >
             {count_label(length(@members), "member", "members")}
           </:item>
-          <:item id="tenant-stats-proxy-users" click="switch_tab" value="proxy">
-            {count_label(@stats.proxy_user_count, "proxy user", "proxy users")}
+          <:item id="tenant-stats-clients" click="switch_tab" value="clients">
+            {count_label(@stats.client_count, "client", "clients")}
           </:item>
           <:item id="stat-card-requests" navigate={current_tenant?(assigns) && ~p"/monitor"}>
             {count_label(@stats.exchange_count, "request", "requests")}
@@ -154,7 +154,7 @@
             type="button"
             id="tenant-delete"
             phx-click="delete_tenant"
-            data-confirm="Delete this tenant? It must be disabled and emptied first (other members, environments, variables, tests, pipelines, saved searches, auth profiles, API keys, certificates, reverse sites). Its proxy users and ALL recorded traffic are deleted with it. This cannot be undone."
+            data-confirm="Delete this tenant? It must be disabled and emptied first (other members, environments, variables, tests, pipelines, saved searches, auth profiles, API keys, certificates, reverse sites). Its clients and ALL recorded traffic are deleted with it. This cannot be undone."
             class="alternera-menu-item alternera-menu-item-danger"
           >
             <.icon name="hero-trash" class="w-4 h-4 mr-2" /> <span>Delete tenant</span>
@@ -186,7 +186,7 @@
         <:tab
           :if={Alternera.Licensing.feature_enabled?(:multi_user)}
           id="api"
-          label="API keys"
+          label="Member API keys"
           group="Tenant"
         />
         <:tab
@@ -203,25 +203,17 @@
           label="Rate limits"
           group="Proxy"
         />
-        <:tab id="proxy" label="Proxy users" group="Proxy" count={@stats.proxy_user_count} />
         <:tab id="plugins" label="Plugins" group="Proxy" />
         <:tab
           id="reverse_sites"
           label="Sites"
           group="Reverse proxy"
         />
-        <:tab
-          id="caller_sign_in"
-          label="Caller sign-in"
-          group="Reverse proxy"
-        />
-        <:tab
-          id="usage_plans"
-          label="Usage plans"
-          group="Reverse proxy"
-        />
+        <:tab id="clients" label="Clients" group="Clients" count={@stats.client_count} />
+        <:tab id="tokens" label="Tokens" group="Clients" />
+        <:tab id="usage_plans" label="Usage plans" group="Clients" />
         <:tab id="certificates" label="Domain" group="Certificates" />
-        <:tab id="client_certificates" label="Upstream client" group="Certificates" />
+        <:tab id="client_certificates" label="Upstream identity" group="Certificates" />
         <:tab id="ssl_verification" label="Verification" group="Certificates" />
         <:tab id="automock" label="Auto-mock and staleness" group="Testing" />
         <:tab
@@ -337,10 +329,10 @@
               timezone={@timezone}
             />
           <% end %>
-        <% "proxy" -> %>
+        <% "clients" -> %>
           <div class="space-y-6">
             <%!-- Certificates come FIRST: a certificate is registered or
-              generated on its own, then bound to a proxy user while that
+              generated on its own, then bound to a client while that
               user is created below. Ordering the sections this way matches
               the order of operations. --%>
             <.live_component
@@ -350,8 +342,8 @@
               current_user={@current_user}
             />
             <.live_component
-              module={ProxyUsersTab}
-              id="proxy-users-tab"
+              module={ClientsTab}
+              id="clients-tab"
               tenant={@tenant}
               current_user={@current_user}
             />
@@ -401,7 +393,7 @@
               current_user={@current_user}
             />
           </div>
-        <% "caller_sign_in" -> %>
+        <% "tokens" -> %>
           <div class="space-y-6">
             <%!-- Trusted issuers are named by a site for sign-in by token. --%>
             <.live_component
@@ -417,15 +409,15 @@
               tenant={@tenant}
               current_user={@current_user}
             />
-            <%!-- The keys an Assert caller step and the token endpoint sign with. --%>
+            <%!-- The keys a Pass client identity step and the token endpoint sign with. --%>
             <.live_component
-              module={CallerAssertionKeysTab}
-              id="caller-assertion-keys-tab"
+              module={SigningKeysTab}
+              id="signing-keys-tab"
               tenant={@tenant}
             />
           </div>
         <% "usage_plans" -> %>
-          <%!-- Usage plans are assigned to proxy users, issuers and sites. --%>
+          <%!-- Usage plans are assigned to clients, issuers and sites. --%>
           <.live_component
             module={UsagePlansTab}
             id="usage-plans-tab"

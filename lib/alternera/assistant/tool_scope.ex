@@ -143,12 +143,12 @@ defmodule Alternera.Assistant.ToolScope do
     :export_settings,
     :export_pipeline,
     :export_test,
-    # Return a credential in their answer (update_proxy_user mints a
+    # Return a credential in their answer (update_client mints a
     # password when it turns the password method on for a user without one).
-    :create_proxy_user,
-    :regenerate_proxy_user,
-    :update_proxy_user,
-    :create_proxy_user_api_key,
+    :create_client,
+    :regenerate_client,
+    :update_client,
+    :create_client_api_key,
     :generate_proxy_client_cert,
     # Would widen what the assistant may read: its own tenant's
     # assistant_data_access and the mask and redaction lists, or a settings
@@ -358,7 +358,7 @@ defmodule Alternera.Assistant.ToolScope do
     :delete_store_entry,
     :clear_store,
     :update_store_config,
-    # Variables, auth profiles and proxy users (secrets masked in reads)
+    # Variables, auth profiles and clients (secrets masked in reads)
     :list_variables,
     :get_variable,
     # Resource packages' reference data (spec 069): configuration, not
@@ -389,11 +389,11 @@ defmodule Alternera.Assistant.ToolScope do
     :update_auth_profile,
     :delete_auth_profile,
     :set_auth_profile_token,
-    :list_proxy_users,
-    :delete_proxy_user,
-    :list_proxy_user_api_keys,
-    :update_proxy_user_api_key,
-    :delete_proxy_user_api_key,
+    :list_clients,
+    :delete_client,
+    :list_client_api_keys,
+    :update_client_api_key,
+    :delete_client_api_key,
     :list_trusted_issuers,
     :create_trusted_issuer,
     :update_trusted_issuer,
@@ -415,13 +415,13 @@ defmodule Alternera.Assistant.ToolScope do
     :delete_system_endpoint,
     :dismiss_hosts,
     :restore_hosts,
-    :get_caller_usage,
-    :reset_caller_usage,
-    :list_proxy_user_jwt_subjects,
-    :create_proxy_user_jwt_subject,
-    :delete_proxy_user_jwt_subject,
-    :get_caller_assertion_keys,
-    :rotate_caller_signing_key,
+    :get_client_usage,
+    :reset_client_usage,
+    :list_client_jwt_subjects,
+    :create_client_jwt_subject,
+    :delete_client_jwt_subject,
+    :get_token_signing_keys,
+    :rotate_token_signing_key,
     :list_tenant_members,
     # Certificates and reverse sites (key material is write-only)
     :list_tenant_certificates,
@@ -556,13 +556,13 @@ defmodule Alternera.Assistant.ToolScope do
       :delete_variable,
       :delete_resource_record,
       :delete_auth_profile,
-      :delete_proxy_user,
-      :delete_proxy_user_api_key,
+      :delete_client,
+      :delete_client_api_key,
       :delete_trusted_issuer,
       :delete_usage_plan,
       :delete_system,
       :delete_system_endpoint,
-      :delete_proxy_user_jwt_subject,
+      :delete_client_jwt_subject,
       :delete_tenant_certificate,
       :delete_proxy_client_cert,
       :delete_upstream_ca_cert,
@@ -597,22 +597,22 @@ defmodule Alternera.Assistant.ToolScope do
       :update_tenant_tree_views
     ],
     # Trust, access and routing: which certificates and CAs are trusted or
-    # presented, which callers get in and how far, which hostnames the
+    # presented, which clients get in and how far, which hostnames the
     # proxy answers, which compiled version serves traffic, which token an
     # auth profile sends upstream.
     trust: [
       # Release control decides whether a save is live at once
       :set_pipeline_release_control,
-      :update_proxy_user_api_key,
-      # A new issuer's tokens, or a subject mapped to a proxy user, sign
-      # callers in; a new plan sets their limits
+      :update_client_api_key,
+      # A new issuer's tokens, or a subject mapped to a client, sign
+      # clients in; a new plan sets their limits
       :create_trusted_issuer,
       :update_trusted_issuer,
       :create_usage_plan,
       :update_usage_plan,
-      :create_proxy_user_jwt_subject,
-      :reset_caller_usage,
-      :rotate_caller_signing_key,
+      :create_client_jwt_subject,
+      :reset_client_usage,
+      :rotate_token_signing_key,
       :create_upstream_ca_cert,
       :create_upstream_client_cert,
       # Turning a root back on, unblocking, or letting removed roots be

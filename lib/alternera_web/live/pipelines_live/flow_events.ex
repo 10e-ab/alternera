@@ -83,8 +83,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowEvents do
   alias Alternera.MaskingAccess
   alias Alternera.Pipelines.PathLabel
   alias Alternera.Pipelines.Private
+  alias AlterneraWeb.Components.ClientCondition
   alias AlterneraWeb.Components.HostPatternField
-  alias AlterneraWeb.Components.ProxyUserCondition
   alias AlterneraWeb.PipelinesLive.DeclarationRows
   alias AlterneraWeb.PipelinesLive.Editor.AccessFields
   alias AlterneraWeb.PipelinesLive.FlowEditing
@@ -130,7 +130,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEvents do
 
   # The fields the settings form edits, and how their posted text is read.
   @integers ~w(priority deadline_ms body_max_bytes)
-  @access_fields ~w(access_groups access_proxy_users access_scopes)
+  @access_fields ~w(access_groups access_clients access_scopes)
   @optional ~w(description body_max_bytes)
 
   @doc "The events `handle/4` takes."
@@ -814,9 +814,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowEvents do
   def handle("remove_condition", %{"key" => eid}, state, user) when is_binary(eid),
     do: FlowEditing.remove_condition(state, eid, user)
 
-  # The proxy user select names itself after its condition.
-  def handle("update_condition", %{"proxy_user_condition" => _} = params, state, user) do
-    {eid, value} = ProxyUserCondition.changed(params)
+  # The client select names itself after its condition.
+  def handle("update_condition", %{"client_condition" => _} = params, state, user) do
+    {eid, value} = ClientCondition.changed(params)
     FlowEditing.change_condition(state, eid, &Map.put(&1, "value", value), user)
   end
 
@@ -939,14 +939,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowEvents do
   defp cast(_field, value), do: value
 
   # The access fields as they post: the groups as comma-separated text, the
-  # proxy users' ids after a blank, in the order the draft has them.
+  # clients' ids after a blank, in the order the draft has them.
   defp set_access(state, name, posted, user) do
     value =
       case name do
         "access_groups" ->
           AccessFields.parse_groups(posted)
 
-        "access_proxy_users" ->
+        "access_clients" ->
           AccessFields.parse_ids(posted, List.wrap(field(state.drawn_from, name)))
 
         "access_scopes" ->

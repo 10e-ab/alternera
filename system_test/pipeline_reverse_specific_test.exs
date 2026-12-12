@@ -12,8 +12,8 @@ defmodule Alternera.SystemTest.PipelineReverseSpecificTest do
 
     1. The site's forwarding headers (`X-Forwarded-*`) are written after the
        pipelines, so a pipeline cannot set them.
-    2. A Proxy User condition never matches: reverse traffic has no proxy
-       user.
+    2. A Client condition never matches: reverse traffic has no
+       client.
     3. The pipeline sees the client-facing scheme and host (the site's),
        not the upstream's.
 
@@ -37,16 +37,16 @@ defmodule Alternera.SystemTest.PipelineReverseSpecificTest do
 
   setup_all ctx do
     ctx = PipelineMatrix.setup!(ctx, "ST047 ReverseOnly")
-    user = SystemTestHelper.get_system_test_proxy_user()
+    user = SystemTestHelper.get_system_test_client()
 
     H.create_pipeline!(ctx, "forwarded", "/rv-forwarded", %{
       on_receive: [H.set_header("X-Forwarded-For", "203.0.113.66"), H.set_header("X-Forwarded-Host", "spoofed.example")]
     })
 
-    H.create_pipeline!(ctx, "proxy user", "/rv-proxy-user", %{
+    H.create_pipeline!(ctx, "client", "/rv-client", %{
       conditions: [
-        %{"type" => "path", "operator" => "starts_with", "pattern" => "/rv-proxy-user"},
-        %{"type" => "proxy_user", "value" => user.id}
+        %{"type" => "path", "operator" => "starts_with", "pattern" => "/rv-client"},
+        %{"type" => "client", "value" => user.id}
       ],
       on_receive: [H.set_header("X-Proxy-User", "matched")]
     })
@@ -70,8 +70,8 @@ defmodule Alternera.SystemTest.PipelineReverseSpecificTest do
     refute headers["x-forwarded-host"] == ["spoofed.example"], "the pipeline's X-Forwarded-Host survived"
   end
 
-  test "2. a Proxy User condition never matches", ctx do
-    headers = echo!(ctx, PipelineMatrix.send!(ctx, path: "/rv-proxy-user/echo"))["headers"]
+  test "2. a Client condition never matches", ctx do
+    headers = echo!(ctx, PipelineMatrix.send!(ctx, path: "/rv-client/echo"))["headers"]
     refute Map.has_key?(headers, "x-proxy-user")
   end
 

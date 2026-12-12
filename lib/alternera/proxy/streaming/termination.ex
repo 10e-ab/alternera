@@ -68,14 +68,14 @@ defmodule Alternera.Proxy.Streaming.Termination do
   # the client received in full, or a reset the protocol mandates.
   # `no_upstream` is the 404 of an answer-only reverse site (no upstream)
   # for a request no pipeline answered. `unauthenticated` is the 401 of a
-  # reverse site that signs callers in, for a request without a key that
+  # reverse site that signs clients in, for a request without a key that
   # signs in (`Proxy.ReverseSignIn`), and `sign_in_blocked` its 429 to an
   # address `AuthRateLimiter` blocked after too many that did not.
-  # `source_not_allowed` is its 403 to a caller that signed in from an
-  # address outside its proxy user's allowed networks
-  # (`Proxy.CallerNetworks`).
-  # `rate_limited` and `quota_exceeded` are the 429 of a caller over its
-  # usage plan's rate or quota (`Proxy.CallerLimits`). `refused_address` is the SSRF guard
+  # `source_not_allowed` is its 403 to a client that signed in from an
+  # address outside its client's allowed networks
+  # (`Proxy.ClientNetworks`).
+  # `rate_limited` and `quota_exceeded` are the 429 of a client over its
+  # usage plan's rate or quota (`Proxy.ClientLimits`). `refused_address` is the SSRF guard
   # refusing the address a dial would reach (loopback, private, link-local,
   # metadata, reserved); it is its own reason, not `refused_policy`, because
   # the monitor tells the operator how to allow it. Correct

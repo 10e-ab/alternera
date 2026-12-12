@@ -201,25 +201,25 @@ defmodule Alternera.Editing.RenamePlanWritesTest do
           do: DynamicSupervisor.terminate_child(Alternera.Editing.SessionSupervisor, pid)
       end)
 
-      {:ok, client, _} = Session.join(session, ctx.admin)
-      {session, client}
+      {:ok, participant, _} = Session.join(session, ctx.admin)
+      {session, participant}
     end
 
     # The step `id`'s settings changed as its editor changes them, with
     # what follows (`StepRename.write_follow/4`).
-    defp change_step(session, client, id, fun) do
+    defp change_step(session, participant, id, fun) do
       doc = :sys.get_state(session).document
       step = Enum.find(doc["before"], &(&1["id"] == id))
       {settings, ops} = StepRename.write_follow(doc, step, fun.(step["settings"]))
 
       for op <- [%{"type" => "set_settings", "id" => id, "settings" => settings} | ops],
-          do: {:ok, _rev} = Session.apply(session, client, op)
+          do: {:ok, _rev} = Session.apply(session, participant, op)
     end
 
     test "a variable stays in its pipeline: the save asks about nothing", ctx do
-      {session, client} = open(ctx)
+      {session, participant} = open(ctx)
 
-      change_step(session, client, "region", fn settings ->
+      change_step(session, participant, "region", fn settings ->
         put_in(settings["targets"], [
           %{"output" => "body", "to" => %{"in" => "vars", "name" => "zone"}}
         ])
@@ -232,8 +232,8 @@ defmodule Alternera.Editing.RenamePlanWritesTest do
     end
 
     test "a store: its users, and what stays under the old name", ctx do
-      {session, client} = open(ctx)
-      change_step(session, client, "keep", &Map.put(&1, "store", "sales"))
+      {session, participant} = open(ctx)
+      change_step(session, participant, "keep", &Map.put(&1, "store", "sales"))
 
       {:ok, edited, changes, [item]} = RenamePlan.for_session(session, ctx.tenant.id, ctx.admin)
       assert changes == [{:store, "orders", "sales"}]
@@ -252,7 +252,7 @@ defmodule Alternera.Editing.RenamePlanWritesTest do
           ctx.admin
         )
 
-      assert {:ok, _info} = Session.commit(session, client, with: writes)
+      assert {:ok, _info} = Session.commit(session, participant, with: writes)
 
       assert [_, %{"settings" => %{"store" => "sales"}}] = reload(ctx, ctx.writer).before
       assert [%{"settings" => %{"store" => "sales"}}] = reload(ctx, ctx.reader).before
@@ -275,8 +275,8 @@ defmodule Alternera.Editing.RenamePlanWritesTest do
           implementation: [respond("read")]
         })
 
-      {session, client} = open(ctx)
-      change_step(session, client, "keep", &Map.put(&1, "store", "sales"))
+      {session, participant} = open(ctx)
+      change_step(session, participant, "keep", &Map.put(&1, "store", "sales"))
 
       {:ok, edited, changes, items} = RenamePlan.for_session(session, ctx.tenant.id, ctx.admin)
       item = Enum.find(items, &(&1.id == to_string(scripted.id)))
@@ -291,7 +291,7 @@ defmodule Alternera.Editing.RenamePlanWritesTest do
           ctx.admin
         )
 
-      assert {:ok, _info} = Session.commit(session, client, with: writes)
+      assert {:ok, _info} = Session.commit(session, participant, with: writes)
       [%{"settings" => %{"source" => source}}] = reload(ctx, scripted).before
       assert source =~ ~s|store.get("sales", "k")|
     end

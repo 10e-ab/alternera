@@ -36,8 +36,8 @@ defmodule Alternera.ExportImport.PipelineText do
 
   @fields ~w(name description enabled private host_pattern conditions priority deadline_ms
              body_max_bytes over_limit failure_log_level request_body_index response_body_index
-             access_groups access_proxy_users access_scopes labels parameters context)
-  @collections ~w(conditions access_groups access_proxy_users access_scopes labels parameters context)
+             access_groups access_clients access_scopes labels parameters context)
+  @collections ~w(conditions access_groups access_clients access_scopes labels parameters context)
   @containers ~w(choice try around)
   # The keys an around keeps, its settings under `configuration`.
   @around_keys ~w(id type plugin description enabled configuration settings steps)
@@ -57,8 +57,8 @@ defmodule Alternera.ExportImport.PipelineText do
 
   @doc """
   The pipeline as text. `names` maps the ids of the pipelines its Call
-  steps call to their names. A step's proxy user (`proxy_user_name`) and
-  the access block's (`access_proxy_user_names`) carry their display
+  steps call to their names. A step's client (`as_client_name`) and
+  the access block's (`access_client_names`) carry their display
   names, read from the pipeline's tenant, for the reader: `parse/2` drops
   them, the id is what a save keeps. `users` gives those names (id =>
   display name) for a caller that keeps them; without it they are read.
@@ -66,7 +66,7 @@ defmodule Alternera.ExportImport.PipelineText do
   @spec render(map(), %{String.t() => String.t()}, %{String.t() => String.t()} | nil) ::
           String.t()
   def render(pipeline, names \\ %{}, users \\ nil) when is_map(pipeline) do
-    users = users || Exporter.proxy_user_names_of([pipeline])
+    users = users || Exporter.client_names_of([pipeline])
 
     pipeline
     |> Map.take(Enum.map(@fields ++ Flow.names(), &String.to_existing_atom/1))
@@ -211,14 +211,14 @@ defmodule Alternera.ExportImport.PipelineText do
   defp read_yaml(text),
     do: YamlText.read(text, noun: "pipeline", example: "name: …, before: […], …")
 
-  # `access_proxy_user_names` is the text's, for the reader (`render/2`):
+  # `access_client_names` is the text's, for the reader (`render/2`):
   # known, and not kept.
   defp known_fields(data, text),
     do:
       YamlText.unknown_fields(
         data,
         text,
-        @fields ++ Flow.names() ++ ["access_proxy_user_names"],
+        @fields ++ Flow.names() ++ ["access_client_names"],
         "pipeline"
       )
 
@@ -494,23 +494,23 @@ defmodule Alternera.ExportImport.PipelineText do
 
   # A step that names the pipeline it runs: the id of that name, when the
   # step's id is missing or is another pipeline's. The names (and the
-  # proxy user name of an Async step or any proxy-user plugin's step) are
+  # client name of an Async step or any client plugin's step) are
   # the text's, not stored: the id is what a save keeps.
   defp resolve_names(plugin, settings, names) do
     settings
     |> resolve_pipeline_name(plugin in Node.pipeline_steps(), names)
-    |> drop_proxy_user_name(plugin)
+    |> drop_client_name(plugin)
   end
 
   # The plugin list is read only for a step that writes a name, not for
   # every step of the text.
-  defp drop_proxy_user_name(%{"proxy_user_name" => _} = settings, plugin) do
-    if plugin in ["request", "async"] or plugin in PluginRegistry.proxy_user_plugin_ids(),
-      do: Map.delete(settings, "proxy_user_name"),
+  defp drop_client_name(%{"as_client_name" => _} = settings, plugin) do
+    if plugin in ["request", "async"] or plugin in PluginRegistry.as_client_plugin_ids(),
+      do: Map.delete(settings, "as_client_name"),
       else: settings
   end
 
-  defp drop_proxy_user_name(settings, _plugin), do: settings
+  defp drop_client_name(settings, _plugin), do: settings
 
   defp resolve_pipeline_name(%{"pipeline_name" => name} = settings, true, names) do
     settings = Map.delete(settings, "pipeline_name")

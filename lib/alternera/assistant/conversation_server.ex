@@ -143,8 +143,8 @@ defmodule Alternera.Assistant.ConversationServer do
   alias Alternera.Assistant.TenantConfig
   alias Alternera.Assistant.ToolScope
   alias Alternera.Assistant.Turn
-  alias Alternera.Editing.ClientToken
   alias Alternera.Editing.Kind
+  alias Alternera.Editing.ParticipantToken
   alias Alternera.Pipelines.RecipeIndex
   alias Alternera.Settings
   alias Alternera.SystemActor
@@ -1923,7 +1923,7 @@ defmodule Alternera.Assistant.ConversationServer do
   defp card_details(state, @proxy_tool_prefix <> "commit_editing_session", %{"input" => args})
        when is_map(args) do
     title =
-      with {:ok, {tenant_id, kind, document_id}} <- ClientToken.document(args["token"]),
+      with {:ok, {tenant_id, kind, document_id}} <- ParticipantToken.document(args["token"]),
            true <- tenant_id == state.conversation.tenant_id do
         "Save the draft of " <> draft_label(state, tenant_id, kind, document_id)
       else
@@ -2291,10 +2291,10 @@ defmodule Alternera.Assistant.ConversationServer do
     end
   end
 
-  # Leaves the drafts the agent joined (`ClientToken.release/1`).
+  # Leaves the drafts the agent joined (`ParticipantToken.release/1`).
   defp leave_joined(%{joined: joined} = state) do
     if MapSet.size(joined) > 0 do
-      Enum.each(joined, &ClientToken.release/1)
+      Enum.each(joined, &ParticipantToken.release/1)
 
       Logger.info(
         "Assistant conversation #{state.conversation.id}: left #{MapSet.size(joined)} joined draft(s)"

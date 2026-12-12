@@ -4,7 +4,7 @@ defmodule Alternera.JwtTestHelpers do
   (`Proxy.JwtSignIn`).
   """
 
-  alias Alternera.Accounts.ProxyUserJwtSubject
+  alias Alternera.Accounts.ClientJwtSubject
   alias Alternera.Accounts.TrustedIssuer
 
   @doc "A fresh P-256 signing key with `kid`."
@@ -65,11 +65,11 @@ defmodule Alternera.JwtTestHelpers do
 
   @doc "Maps `subject` of `issuer` to `user`."
   def map_subject!(user, issuer, subject) do
-    ProxyUserJwtSubject
+    ClientJwtSubject
     |> Ash.Changeset.for_create(
       :create,
       %{
-        proxy_user_id: user.id,
+        client_id: user.id,
         trusted_issuer_id: issuer.id,
         tenant_id: user.tenant_id,
         subject: subject

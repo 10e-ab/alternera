@@ -5,15 +5,15 @@ defmodule AlterneraWeb.PipelinesLive.Editor.AccessFields do
   (`Editor.DetailsColumn`) and the flow's pipeline settings
   (`FlowPipelinePanel`). Both post the fields as `pipeline[access_groups]`
   (the group names, comma-separated), `pipeline[access_scopes]` (the scopes,
-  space- or comma-separated) and `pipeline[access_proxy_users][]` (the ids
-  of the proxy users ticked, after a hidden `""` so that none ticked still
+  space- or comma-separated) and `pipeline[access_clients][]` (the ids
+  of the clients ticked, after a hidden `""` so that none ticked still
   posts the field).
 
   Read-only fields are disabled, and disabled fields do not post, so hidden
   fields carry the values shown, in the order they are stored.
 
   Pure helpers here read what the fields post (`parse_groups/1`,
-  `parse_scopes/1`, `parse_ids/2`) and the tenant's proxy users they offer (`roster/2`).
+  `parse_scopes/1`, `parse_ids/2`) and the tenant's clients they offer (`roster/2`).
   """
 
   use Phoenix.Component
@@ -22,10 +22,10 @@ defmodule AlterneraWeb.PipelinesLive.Editor.AccessFields do
 
   require Logger
 
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
   alias AlterneraWeb.PipelinesLive.EditingPresence
 
-  @help "Empty: anyone may run this pipeline. Otherwise a caller outside it is answered 403, " <>
+  @help "Empty: anyone may run this pipeline. Otherwise a client outside it is answered 403, " <>
           "and no other pipeline runs instead. A Call step that runs this pipeline does not " <>
           "check it: the calling pipeline was checked."
 
@@ -33,17 +33,17 @@ defmodule AlterneraWeb.PipelinesLive.Editor.AccessFields do
   def help, do: @help
 
   @doc """
-  The tenant's proxy users the fields offer (`%{id, label, username}`, by
+  The tenant's clients the fields offer (`%{id, label, username}`, by
   display name, inactive ones marked) and the groups they are in. Read
   through the resource, so its read policy applies: a member who may not
-  see proxy users is offered none, and a stored id shows as itself.
+  see clients is offered none, and a stored id shows as itself.
   """
   @spec roster(String.t() | nil, term()) :: %{users: [map()], groups: [String.t()]}
   def roster(nil, _actor), do: %{users: [], groups: []}
   def roster(_tenant_id, nil), do: %{users: [], groups: []}
 
   def roster(tenant_id, actor) do
-    case ProxyUser.read(actor: actor, tenant: tenant_id) do
+    case Client.read(actor: actor, tenant: tenant_id) do
       {:ok, users} ->
         users = Enum.sort_by(users, &String.downcase(&1.display_name || ""))
 
@@ -65,7 +65,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.AccessFields do
 
       {:error, error} ->
         Logger.error(
-          "Failed to load the proxy users of tenant #{tenant_id} for a pipeline's access block: " <>
+          "Failed to load the clients of tenant #{tenant_id} for a pipeline's access block: " <>
             inspect(error)
         )
 
@@ -111,7 +111,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.AccessFields do
   def parse_scopes(_other), do: []
 
   @doc """
-  The proxy user ids as posted, blanks dropped, those already in `current`
+  The client ids as posted, blanks dropped, those already in `current`
   kept in its order and the others after them, so ticking nothing new
   writes no change.
   """
@@ -137,7 +137,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.AccessFields do
   def scopes_text(_none), do: ""
 
   @doc """
-  Says when the saved block is not what callers meet yet: with release
+  Says when the saved block is not what clients meet yet: with release
   control on, the active release holds an older revision with another block,
   or no release holds the pipeline at all (`Releases.live_access/1`, read by
   the editor that shows this). Nothing when the saved block is in force.
@@ -177,14 +177,14 @@ defmodule AlterneraWeb.PipelinesLive.Editor.AccessFields do
 
   def live_note(assigns), do: ~H""
 
-  # The live block in words: its groups, proxy users and scopes, or anyone.
+  # The live block in words: its groups, clients and scopes, or anyone.
   defp block_text(block, roster) do
     by_id = Map.new(roster.users, &{to_string(&1.id), &1.label})
 
     parts =
       [
         {"group", block.access_groups},
-        {"proxy user", Enum.map(block.access_proxy_users, &Map.get(by_id, &1, &1))}
+        {"client", Enum.map(block.access_clients, &Map.get(by_id, &1, &1))}
       ]
       |> Enum.reject(fn {_kind, names} -> names == [] end)
       |> Enum.map(fn {kind, names} -> plural(kind, names) <> " " <> Enum.join(names, ", ") end)
@@ -207,7 +207,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.AccessFields do
   """
   attr :dom_prefix, :string, required: true, doc: "put before every DOM id here"
   attr :groups, :list, required: true
-  attr :proxy_users, :list, required: true
+  attr :clients, :list, required: true
   attr :scopes, :list, default: []
   attr :roster, :map, required: true, doc: "`roster/2`"
   attr :read_only, :boolean, default: false
@@ -225,7 +225,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.AccessFields do
         disabled: assigns.read_only,
         # A stored id the roster does not name (a deleted user, or one this
         # member may not see) stays listed, ticked, so it can be removed.
-        unknown: Enum.reject(assigns.proxy_users, &MapSet.member?(known, &1)),
+        unknown: Enum.reject(assigns.clients, &MapSet.member?(known, &1)),
         input_class:
           if(assigns.variant == "flow", do: "alternera-input-xs", else: "alternera-input-sm")
       )
@@ -286,9 +286,9 @@ defmodule AlterneraWeb.PipelinesLive.Editor.AccessFields do
           id={@dom_prefix <> "pipeline_access_groups-hint"}
           class="text-xs text-gray-500 dark:text-gray-400"
         >
-          Comma-separated. A caller signed in as a proxy user in one of them may run it.
+          Comma-separated. A client signed in as a client in one of them may run it.
           <span :if={@roster.groups != []} id={@dom_prefix <> "pipeline-access-known-groups"}>
-            Proxy users' groups: <span class="font-mono">{Enum.join(@roster.groups, ", ")}</span>.
+            Clients' groups: <span class="font-mono">{Enum.join(@roster.groups, ", ")}</span>.
           </span>
         </p>
       </div>
@@ -325,27 +325,27 @@ defmodule AlterneraWeb.PipelinesLive.Editor.AccessFields do
           id={@dom_prefix <> "pipeline_access_scopes-hint"}
           class="text-xs text-gray-500 dark:text-gray-400"
         >
-          Space- or comma-separated. A caller must carry every scope listed, as well as pass
-          the groups and proxy users when those are set. Callers get scopes only from the token
+          Space- or comma-separated. A client must carry every scope listed, as well as pass
+          the groups and clients when those are set. Clients get scopes only from the token
           (JWT) they signed in with.
         </p>
       </div>
 
       <fieldset
-        id={@dom_prefix <> "pipeline-access-proxy-users"}
+        id={@dom_prefix <> "pipeline-access-clients"}
         data-editing-node="meta"
-        data-editing-field="access_proxy_users"
+        data-editing-field="access_clients"
         class="relative mt-3 min-w-0 border-0 p-0"
       >
         <legend class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
-          Proxy users
+          Clients
         </legend>
         <%!-- None ticked still posts the field. --%>
-        <input type="hidden" name="pipeline[access_proxy_users][]" value="" />
+        <input type="hidden" name="pipeline[access_clients][]" value="" />
         <input
-          :for={id <- if(@disabled, do: @proxy_users, else: [])}
+          :for={id <- if(@disabled, do: @clients, else: [])}
           type="hidden"
-          name="pipeline[access_proxy_users][]"
+          name="pipeline[access_clients][]"
           value={id}
         />
         <p
@@ -353,7 +353,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.AccessFields do
           id={@dom_prefix <> "pipeline-access-no-users"}
           class="text-xs text-gray-500 dark:text-gray-400"
         >
-          This tenant has no proxy users.
+          This tenant has no clients.
         </p>
         <div class="max-h-40 space-y-1 overflow-y-auto">
           <label
@@ -364,9 +364,9 @@ defmodule AlterneraWeb.PipelinesLive.Editor.AccessFields do
             <input
               type="checkbox"
               id={@dom_prefix <> "pipeline-access-user-#{user.id}"}
-              name={if(@disabled, do: nil, else: "pipeline[access_proxy_users][]")}
+              name={if(@disabled, do: nil, else: "pipeline[access_clients][]")}
               value={user.id}
-              checked={user.id in @proxy_users}
+              checked={user.id in @clients}
               disabled={@disabled}
               class="alternera-check"
             />
@@ -375,12 +375,12 @@ defmodule AlterneraWeb.PipelinesLive.Editor.AccessFields do
           <label
             :for={id <- @unknown}
             class="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300"
-            title="No proxy user of this tenant you can see has this id"
+            title="No client of this tenant you can see has this id"
           >
             <input
               type="checkbox"
               id={@dom_prefix <> "pipeline-access-user-#{id}"}
-              name={if(@disabled, do: nil, else: "pipeline[access_proxy_users][]")}
+              name={if(@disabled, do: nil, else: "pipeline[access_clients][]")}
               value={id}
               checked
               disabled={@disabled}
@@ -393,7 +393,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.AccessFields do
           :if={@collab}
           collab={@collab}
           node="meta"
-          field="access_proxy_users"
+          field="access_clients"
         />
       </fieldset>
 

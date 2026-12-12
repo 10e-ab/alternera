@@ -1,7 +1,7 @@
 defmodule Alternera.Proxy.ApiKeySignIn do
   @moduledoc """
   Signs a request in at a reverse site with an API key
-  (`Accounts.ProxyUserApiKey`), for `Proxy.ReverseSignIn`, which applies the
+  (`Accounts.ClientApiKey`), for `Proxy.ReverseSignIn`, which applies the
   site's policy.
 
   The key is read from the site's `api_key_header`, or else from
@@ -10,8 +10,8 @@ defmodule Alternera.Proxy.ApiKeySignIn do
   `:optional` another bearer token, meant for the upstream, goes on as it
   came.
 
-  A key signs in when it is known, active, not past `expires_at`, its proxy
-  user is active and of the site's tenant, that tenant is enabled, and the
+  A key signs in when it is known, active, not past `expires_at`, its
+  client is active and of the site's tenant, that tenant is enabled, and the
   user may sign in at the site (`all_reverse_sites`, or the site in
   `reverse_site_ids`).
 
@@ -19,12 +19,12 @@ defmodule Alternera.Proxy.ApiKeySignIn do
   `:proxy_api_key_sign_in` (`TtlCache`) for `client_api_key_cache_ttl_ms` (30 seconds by
   default): shorter than the forward door's `auth_cache_ttl_ms`, because
   that is how long another node keeps signing in a revoked key. `forget_user/1`
-  (through `Authenticator.invalidate_proxy_user_cache/1`, which every change
-  to a proxy user or one of its keys reaches) and `forget_tenant/1` drop
+  (through `Authenticator.invalidate_client_cache/1`, which every change
+  to a client or one of its keys reaches) and `forget_tenant/1` drop
   entries, so a revoked key stops on the next request on this node. A key
   that is not found is not cached: the table holds only keys that exist.
   A failed read is logged and refuses the request as `{:unavailable,
-  detail}`: the proxy could not check the key, which is not the caller's
+  detail}`: the proxy could not check the key, which is not the client's
   failure, so `Proxy.ReverseSignIn` does not count it against the address.
 
   The tenant's token endpoint takes a key as a client secret through
@@ -37,7 +37,7 @@ defmodule Alternera.Proxy.ApiKeySignIn do
   require Logger
   require Ash.Query
 
-  alias Alternera.Accounts.ProxyUserApiKey
+  alias Alternera.Accounts.ClientApiKey
   alias Alternera.HeaderUtils
   alias Alternera.Proxy.TtlCache
   alias Alternera.Settings.Defaults
@@ -47,7 +47,7 @@ defmodule Alternera.Proxy.ApiKeySignIn do
   @typedoc "What the request carries once signed in, merged into `auth_info`."
   @type identity :: %{
           method: :api_key,
-          proxy_user_id: String.t(),
+          client_id: String.t(),
           display_name: String.t(),
           tenant_id: String.t(),
           api_key_id: String.t()
@@ -94,12 +94,12 @@ defmodule Alternera.Proxy.ApiKeySignIn do
   @spec presents_key?(map(), [{String.t(), String.t()}]) :: boolean()
   def presents_key?(reverse, headers), do: presented_key(headers, key_header(reverse)) != nil
 
-  @doc "Drops the cached keys of one proxy user."
+  @doc "Drops the cached keys of one client."
   @spec forget_user(String.t()) :: :ok
-  def forget_user(proxy_user_id),
-    do: TtlCache.match_delete(@table, {:_, %{proxy_user_id: proxy_user_id}, :_})
+  def forget_user(client_id),
+    do: TtlCache.match_delete(@table, {:_, %{client_id: client_id}, :_})
 
-  @doc "Drops the cached keys of every proxy user of one tenant."
+  @doc "Drops the cached keys of every client of one tenant."
   @spec forget_tenant(String.t()) :: :ok
   def forget_tenant(tenant_id),
     do: TtlCache.match_delete(@table, {:_, %{tenant_id: tenant_id}, :_})
@@ -112,7 +112,7 @@ defmodule Alternera.Proxy.ApiKeySignIn do
   # a Bearer credential is read; from any header only a value carrying the
   # key prefix counts, so another credential is never taken for a bad key.
   defp presented_key(headers, header) do
-    prefix = ProxyUserApiKey.key_prefix()
+    prefix = ClientApiKey.key_prefix()
 
     value =
       case List.keyfind(headers, header, 0) do
@@ -139,10 +139,10 @@ defmodule Alternera.Proxy.ApiKeySignIn do
     end
   end
 
-  @typedoc "A key and its proxy user, as the token endpoint and token sign-in read them."
+  @typedoc "A key and its client, as the token endpoint and token sign-in read them."
   @type client :: %{
           key_id: String.t(),
-          proxy_user_id: String.t(),
+          client_id: String.t(),
           display_name: String.t(),
           tenant_id: String.t(),
           token_scopes: [String.t()],
@@ -152,14 +152,14 @@ defmodule Alternera.Proxy.ApiKeySignIn do
 
   @doc """
   The key `key` as a client secret at tenant `tenant_id`'s token endpoint:
-  the key and its proxy user when the key is known, active, not expired, its
+  the key and its client when the key is known, active, not expired, its
   user active and of the tenant, and the tenant enabled. The sites the user
-  may sign in at are the caller's to check.
+  may sign in at are the client's to check.
   """
   @spec resolve_client(String.t(), String.t()) ::
           {:ok, client()} | {:error, String.t()} | {:unavailable, String.t()}
   def resolve_client(key, tenant_id) when is_binary(key) do
-    hash = ProxyUserApiKey.hash(key)
+    hash = ClientApiKey.hash(key)
 
     with {:ok, entry} <- cached(hash),
          :ok <- usable(entry, nil, tenant_id) do
@@ -183,7 +183,7 @@ defmodule Alternera.Proxy.ApiKeySignIn do
   defp client(entry) do
     Map.take(entry, [
       :key_id,
-      :proxy_user_id,
+      :client_id,
       :display_name,
       :tenant_id,
       :token_scopes,
@@ -193,14 +193,14 @@ defmodule Alternera.Proxy.ApiKeySignIn do
   end
 
   defp resolve(key, site_id, tenant_id) do
-    hash = ProxyUserApiKey.hash(key)
+    hash = ClientApiKey.hash(key)
 
     with {:ok, entry} <- cached(hash),
          :ok <- usable(entry, site_id, tenant_id) do
       {:ok,
        %{
          method: :api_key,
-         proxy_user_id: entry.proxy_user_id,
+         client_id: entry.client_id,
          display_name: entry.display_name,
          tenant_id: entry.tenant_id,
          api_key_id: entry.key_id
@@ -223,7 +223,7 @@ defmodule Alternera.Proxy.ApiKeySignIn do
         {:error, "key #{entry.key_id} expired"}
 
       not entry.user_active ->
-        {:error, "key #{entry.key_id}: proxy user inactive"}
+        {:error, "key #{entry.key_id}: client inactive"}
 
       site_id && not site_allowed?(entry, site_id) ->
         {:error, "key #{entry.key_id}: site not allowed"}
@@ -246,13 +246,13 @@ defmodule Alternera.Proxy.ApiKeySignIn do
     end)
   end
 
-  defp key_query({:key_id, id}), do: Ash.Query.filter(ProxyUserApiKey, id == ^id)
-  defp key_query(hash), do: Ash.Query.filter(ProxyUserApiKey, key_hash == ^hash)
+  defp key_query({:key_id, id}), do: Ash.Query.filter(ClientApiKey, id == ^id)
+  defp key_query(hash), do: Ash.Query.filter(ClientApiKey, key_hash == ^hash)
 
   defp load(cache_key) do
     cache_key
     |> key_query()
-    |> Ash.Query.load(proxy_user: [:tenant])
+    |> Ash.Query.load(client: [:tenant])
     |> Ash.read(actor: Alternera.SystemActor.new(), authorize?: false)
     |> case do
       {:ok, [key]} ->
@@ -274,12 +274,12 @@ defmodule Alternera.Proxy.ApiKeySignIn do
       {:unavailable, "key lookup failed"}
   end
 
-  defp entry_of(%ProxyUserApiKey{proxy_user: user} = key) do
+  defp entry_of(%ClientApiKey{client: user} = key) do
     %{
       key_id: key.id,
       key_active: key.active,
       expires_at: key.expires_at,
-      proxy_user_id: user.id,
+      client_id: user.id,
       display_name: user.display_name,
       tenant_id: user.tenant_id,
       user_active: user.active,

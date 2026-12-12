@@ -62,20 +62,20 @@ defmodule Alternera.Plugin.ProvisionalOutboundTest do
       |> Map.delete(:view)
       |> Map.put(:exchange_request, %{id: "parent", trace_id: "trace", secret_token: "tok"})
 
-    assert {:ok, _response} = Outbound.call(context, request(), as: {:proxy_user, "user"})
+    assert {:ok, _response} = Outbound.call(context, request(), as: {:client, "user"})
     assert_received {:forward_call, call, _opts}
     assert %{parent_exchange_id: "parent", trace_id: "trace", secret_token: "tok"} = call
   end
 
-  test "a call as a proxy user carries the exchange's parts and the step's time left" do
+  test "a call as a client carries the exchange's parts and the step's time left" do
     assert {:ok, %{status: 204, exchange_id: "child"}} =
-             Outbound.call(context(), request(), as: {:proxy_user, "user"})
+             Outbound.call(context(), request(), as: {:client, "user"})
 
     assert_received {:forward_call, call, [cap: cap]}
     assert cap == ForwardCall.max_response_bytes()
 
     assert %{
-             proxy_user_id: "user",
+             as_client_id: "user",
              tenant_id: "tenant",
              parent_exchange_id: "parent",
              trace_id: "trace",
@@ -108,7 +108,7 @@ defmodule Alternera.Plugin.ProvisionalOutboundTest do
              timeout_ms: 50
            } = call
 
-    refute Map.has_key?(call, :proxy_user_id)
+    refute Map.has_key?(call, :as_client_id)
   end
 
   test "a step's call to another plugin's upstream is refused before it leaves" do
@@ -125,7 +125,7 @@ defmodule Alternera.Plugin.ProvisionalOutboundTest do
   test "the host refuses a call that names neither or both of as: and upstream:" do
     upstream = %{plugin: "sdk_test_upstream", protocol: :http1, headers: []}
 
-    for opts <- [[], [as: {:proxy_user, "u"}, upstream: upstream], [as: :me]] do
+    for opts <- [[], [as: {:client, "u"}, upstream: upstream], [as: :me]] do
       assert {:error, "invalid_request", _message} =
                OutboundCall.request(request(), context(), opts)
     end
@@ -144,7 +144,7 @@ defmodule Alternera.Plugin.ProvisionalOutboundTest do
 
     for opts <- [
           [],
-          [as: {:proxy_user, "u"}, upstream: upstream],
+          [as: {:client, "u"}, upstream: upstream],
           [upstream: %{upstream | protocol: :h3}],
           [as: :me]
         ] do
@@ -199,7 +199,7 @@ defmodule Alternera.Plugin.ProvisionalOutboundTest do
       Guards.leave(passes, {:response, 500, []})
 
       assert {:error, "circuit_open", _message, %{sent: false, status: 503}} =
-               Outbound.call(guarded([open]), request(), as: {:proxy_user, "user"})
+               Outbound.call(guarded([open]), request(), as: {:client, "user"})
 
       refute_received {:forward_call, _call, _opts}
     end
@@ -209,7 +209,7 @@ defmodule Alternera.Plugin.ProvisionalOutboundTest do
       Application.put_env(:alternera, :forward_call, FailingCall)
 
       assert {:error, "connection", _message, %{waited_us: _}} =
-               Outbound.call(guarded([breaker]), request(), as: {:proxy_user, "user"})
+               Outbound.call(guarded([breaker]), request(), as: {:client, "user"})
 
       assert {:error, "circuit_open", _message, _retry_in_ms} = Guards.enter([breaker], 100)
     end
@@ -219,13 +219,13 @@ defmodule Alternera.Plugin.ProvisionalOutboundTest do
       {:ok, holding} = Guards.enter([full], 100)
 
       assert {:error, "throttled", _message, %{sent: false, status: 429}} =
-               Outbound.call(guarded([full]), request(), as: {:proxy_user, "user"})
+               Outbound.call(guarded([full]), request(), as: {:client, "user"})
 
       refute_received {:forward_call, _call, _opts}
       Guards.leave(holding, {:response, 200, []})
 
       assert {:ok, %{status: 204}} =
-               Outbound.call(guarded([full]), request(), as: {:proxy_user, "user"})
+               Outbound.call(guarded([full]), request(), as: {:client, "user"})
 
       assert_received {:forward_call, call, _opts}
       assert call.timeout_ms in 1..1_234
@@ -239,7 +239,7 @@ defmodule Alternera.Plugin.ProvisionalOutboundTest do
       Application.put_env(:alternera, :forward_call, RaisingCall)
 
       assert_raise RuntimeError, "forward call crashed", fn ->
-        Outbound.call(guarded([full]), request(), as: {:proxy_user, "user"})
+        Outbound.call(guarded([full]), request(), as: {:client, "user"})
       end
 
       assert {:ok, passes} = Guards.enter([full], 100)

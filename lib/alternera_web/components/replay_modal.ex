@@ -1505,7 +1505,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
 
   # The environment the send runs in: through the forward door the one
   # chosen; through the reverse door what the site resolves to (or the
-  # proxy user its key signs in as, `RequestEnvironment.resolve/2`), read
+  # client its key signs in as, `RequestEnvironment.resolve/2`), read
   # from the exchange being replayed. A direct send runs no pipelines.
   defp run_environment(%{mode: "proxy"} = assigns) do
     if reverse?(assigns), do: site_environment(assigns), else: chosen_environment(assigns)
@@ -1515,7 +1515,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
 
   defp site_environment(%{exchange_record: %{} = exchange}) do
     RequestEnvironment.resolve(
-      Map.get(exchange, :proxy_user_id),
+      Map.get(exchange, :client_id),
       Map.get(exchange, :reverse_site_id)
     )
   end

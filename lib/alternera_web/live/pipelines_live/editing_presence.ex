@@ -12,11 +12,11 @@ defmodule AlterneraWeb.PipelinesLive.EditingPresence do
   everyone, and the last change wins.
 
   The functions take `collab`, a map the editor builds once per render:
-  `me` (this editor's client id) and `clients` (the session's client
-  list: `focus` the node a client is in, `field` the field in it or nil,
+  `me` (this editor's participant id) and `participants` (the session's participant
+  list: `focus` the node a participant is in, `field` the field in it or nil,
   `typing` `%{node, field}` while it is typing there).
 
-  A client of another instance (`remote: true`) shows like a local one,
+  A participant of another instance (`remote: true`) shows like a local one,
   with "on another instance" in its chip's title; the session knows its
   node only, never its field or typing.
   """
@@ -34,7 +34,7 @@ defmodule AlterneraWeb.PipelinesLive.EditingPresence do
   alias AlterneraWeb.DiffHelper
   alias Phoenix.LiveView.JS
 
-  # One colour per client, from a hash of its id: a dot on a neutral chip,
+  # One colour per participant, from a hash of its id: a dot on a neutral chip,
   # a solid chip on a card, a card's left bar (an inset shadow, so the
   # card's box never changes size) and ring. Literal class strings, as
   # Tailwind needs.
@@ -66,13 +66,13 @@ defmodule AlterneraWeb.PipelinesLive.EditingPresence do
 
   @chip "inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-xs font-medium bg-white border border-gray-200 text-gray-700 dark:bg-gray-800 dark:border-gray-600 dark:text-gray-200"
 
-  @doc "The dot colour of a client, stable for its id."
+  @doc "The dot colour of a participant, stable for its id."
   @spec color(String.t() | nil) :: String.t()
   def color(nil), do: "bg-gray-400"
   def color(id), do: id |> colors() |> elem(0)
 
   @doc """
-  The solid chip colour of a client (a background class), stable for its
+  The solid chip colour of a participant (a background class), stable for its
   id: its name chip on a card, and its pointer and caret over the form.
   """
   @spec solid_color(String.t() | nil) :: String.t()
@@ -89,21 +89,21 @@ defmodule AlterneraWeb.PipelinesLive.EditingPresence do
   @spec dom_key(String.t(), String.t()) :: String.t()
   def dom_key(node, field), do: safe(node) <> "-" <> safe(field)
 
-  @doc "A client id as a DOM id part."
+  @doc "A participant id as a DOM id part."
   @spec safe(String.t()) :: String.t()
   def safe(text), do: String.replace(to_string(text), ~r/[^A-Za-z0-9_-]/, "_")
 
   @doc """
-  The dot colour of a person known by name: that of the client of that
-  name when one is in `clients` (so a line matches its author's chip),
+  The dot colour of a person known by name: that of the participant of that
+  name when one is in `participants` (so a line matches its author's chip),
   else one stable for the name.
   """
   @spec name_color(String.t() | nil, [map()]) :: String.t()
-  def name_color(name, clients \\ [])
-  def name_color(nil, _clients), do: color(nil)
+  def name_color(name, participants \\ [])
+  def name_color(nil, _participants), do: color(nil)
 
-  def name_color(name, clients) do
-    case Enum.find(clients, &(&1.name == name)) do
+  def name_color(name, participants) do
+    case Enum.find(participants, &(&1.name == name)) do
       %{id: id} -> color(id)
       nil -> color(name)
     end
@@ -111,27 +111,27 @@ defmodule AlterneraWeb.PipelinesLive.EditingPresence do
 
   @doc "The solid colour of a person known by name (`name_color/2`'s solid twin)."
   @spec name_solid_color(String.t() | nil, [map()]) :: String.t()
-  def name_solid_color(name, clients \\ [])
-  def name_solid_color(nil, _clients), do: solid_color(nil)
+  def name_solid_color(name, participants \\ [])
+  def name_solid_color(nil, _participants), do: solid_color(nil)
 
-  def name_solid_color(name, clients) do
-    case Enum.find(clients, &(&1.name == name)) do
+  def name_solid_color(name, participants) do
+    case Enum.find(participants, &(&1.name == name)) do
       %{id: id} -> solid(id)
       nil -> solid(name)
     end
   end
 
   @doc """
-  The others in the session, one chip each, never this client's own. One row that never wraps: a
+  The others in the session, one chip each, never this participant's own. One row that never wraps: a
   join or a leave must not push the editor under it down. `noun` names
   the document (the tests editor's is `"test"`).
 
-  `places` says where a client is, by its id: `%{label, title, jump}`, the
+  `places` says where a participant is, by its id: `%{label, title, jump}`, the
   label after its name, a line added to its title and, with `jump` set, the
   value of the `jump` event a click on the chip sends (to `jump_target`).
   The test review uses it for who is on which item.
   """
-  attr :clients, :list, required: true
+  attr :participants, :list, required: true
   attr :me, :string, default: nil
   attr :noun, :string, default: "pipeline"
   attr :places, :map, default: %{}
@@ -148,7 +148,9 @@ defmodule AlterneraWeb.PipelinesLive.EditingPresence do
     assigns =
       assigns
       |> assign(:chip_class, @chip)
-      |> update(:clients, fn clients -> Enum.reject(clients, &(&1.id == assigns.me)) end)
+      |> update(:participants, fn participants ->
+        Enum.reject(participants, &(&1.id == assigns.me))
+      end)
 
     ~H"""
     <div
@@ -159,25 +161,25 @@ defmodule AlterneraWeb.PipelinesLive.EditingPresence do
       aria-label={"In this #{@noun} now"}
     >
       <.dynamic_tag
-        :for={client <- @clients}
-        tag_name={if jump_to(@places, client, @jump), do: "button", else: "span"}
-        {if jump_to(@places, client, @jump), do: [type: "button"], else: []}
-        phx-click={jump_to(@places, client, @jump) && @jump}
-        phx-value-item={jump_to(@places, client, @jump)}
-        phx-target={jump_to(@places, client, @jump) && @jump_target}
-        id={"#{@id_prefix}-client-" <> safe(client.id)}
-        data-editing-client={client.id}
-        data-editing-mode={client.mode}
-        data-editing-remote={client[:remote] && "true"}
-        title={place_title(chip_title(client, @me), @places[client.id])}
+        :for={participant <- @participants}
+        tag_name={if jump_to(@places, participant, @jump), do: "button", else: "span"}
+        {if jump_to(@places, participant, @jump), do: [type: "button"], else: []}
+        phx-click={jump_to(@places, participant, @jump) && @jump}
+        phx-value-item={jump_to(@places, participant, @jump)}
+        phx-target={jump_to(@places, participant, @jump) && @jump_target}
+        id={"#{@id_prefix}-participant-" <> safe(participant.id)}
+        data-editing-participant={participant.id}
+        data-editing-mode={participant.mode}
+        data-editing-remote={participant[:remote] && "true"}
+        title={place_title(chip_title(participant, @me), @places[participant.id])}
         class={[
           @chip_class,
           "shrink-0 whitespace-nowrap",
-          to_string(client.mode) == "watch" && "opacity-60",
-          jump_to(@places, client, @jump) && "cursor-pointer hover:border-gray-400"
+          to_string(participant.mode) == "watch" && "opacity-60",
+          jump_to(@places, participant, @jump) && "cursor-pointer hover:border-gray-400"
         ]}
       >
-        <%!-- The dot pings while this client is active, and the chip
+        <%!-- The dot pings while this participant is active, and the chip
              pulses when it joins: EditingFocus switches both on and off
              (`data-editing-ping`, `editing-join-pulse`). --%>
         <span class="relative inline-flex w-2 h-2 shrink-0" aria-hidden="true">
@@ -185,21 +187,21 @@ defmodule AlterneraWeb.PipelinesLive.EditingPresence do
             data-editing-ping
             class={[
               "absolute inline-flex h-full w-full rounded-full opacity-75 hidden",
-              color(client.id)
+              color(participant.id)
             ]}
           ></span>
-          <span class={["relative inline-flex w-2 h-2 rounded-full", color(client.id)]}></span>
+          <span class={["relative inline-flex w-2 h-2 rounded-full", color(participant.id)]}></span>
         </span>
         <.icon
-          :if={to_string(client.client_kind) == "agent"}
+          :if={to_string(participant.participant_kind) == "agent"}
           name="hero-cpu-chip"
           class="w-3 h-3"
         />
-        {client.name}<span
-          :if={@places[client.id]}
+        {participant.name}<span
+          :if={@places[participant.id]}
           data-editing-place
           class="text-gray-500 dark:text-gray-400"
-        >· {@places[client.id].label}</span>
+        >· {@places[participant.id].label}</span>
       </.dynamic_tag>
     </div>
     """
@@ -222,7 +224,7 @@ defmodule AlterneraWeb.PipelinesLive.EditingPresence do
       assigns
       |> assign(:marks, marks)
       |> assign(
-        :clients,
+        :participants,
         Enum.reject(in_node(assigns.collab, assigns.node), &MapSet.member?(marked, &1.name))
       )
 
@@ -234,7 +236,7 @@ defmodule AlterneraWeb.PipelinesLive.EditingPresence do
       marks={@marks}
       collab={@collab}
     />
-    <.chips id={@id} clients={@clients} node={@node} where="in this step" />
+    <.chips id={@id} participants={@participants} node={@node} where="in this step" />
     """
   end
 
@@ -256,13 +258,13 @@ defmodule AlterneraWeb.PipelinesLive.EditingPresence do
       |> assign(:marks, marks)
       |> assign(:last, List.last(marks))
       |> assign(
-        :clients,
+        :participants,
         Enum.reject(in_node(assigns.collab, assigns.node), &MapSet.member?(marked, &1.name))
       )
 
     ~H"""
     <span
-      :if={@marks != [] or @clients != []}
+      :if={@marks != [] or @participants != []}
       id={@id}
       data-editing-badges
       class="mb-1 flex min-w-0 max-w-full items-center gap-1 self-start"
@@ -281,7 +283,7 @@ defmodule AlterneraWeb.PipelinesLive.EditingPresence do
         <span class="min-w-0 max-w-[8rem] truncate">{@last.agent}</span>
         <span class="shrink-0 font-normal">changed</span>
       </span>
-      <.chips id={@id <> "-chips"} clients={@clients} node={@node} where="here" />
+      <.chips id={@id <> "-chips"} participants={@participants} node={@node} where="here" />
     </span>
     """
   end
@@ -527,41 +529,41 @@ defmodule AlterneraWeb.PipelinesLive.EditingPresence do
   defp mark_text(value), do: value |> Jason.encode!(pretty: true) |> String.slice(0, 2000)
 
   @doc """
-  Solid chips for `clients`, in one row of a fixed height that never
+  Solid chips for `participants`, in one row of a fixed height that never
   wraps: a header that shows them keeps its height whoever comes and
-  goes. The first client gets a chip in its colour, its name cut at
+  goes. The first participant gets a chip in its colour, its name cut at
   `max-w-[8rem]`; the others are one "+N" (`<id>-more`), and the row's
   title names everyone. The row takes the width its header has left
   (`flex-[0_1000_auto]`, `min-w-0`): beside a title it gives way first,
   so the title stays readable however narrow the header is.
 
-  `node`, when given, adds "is typing…" for a client typing in it (with
-  `fields`, in one of them) and puts a typing client first. `size: :sm`
+  `node`, when given, adds "is typing…" for a participant typing in it (with
+  `fields`, in one of them) and puts a typing participant first. `size: :sm`
   is for a subsection's heading line, under a step heading that already
-  names everyone: a dot per client in its colour (up to three, then
-  "+N"), the name in its title and for a screen reader, a typing client's
+  names everyone: a dot per participant in its colour (up to three, then
+  "+N"), the name in its title and for a screen reader, a typing participant's
   dot pulsing.
   """
   attr :id, :string, required: true
-  attr :clients, :list, required: true
+  attr :participants, :list, required: true
   attr :node, :string, default: nil
   attr :fields, :list, default: nil
   attr :where, :string, default: "in this step"
   attr :size, :atom, default: :md, values: [:md, :sm]
 
   def chips(assigns) do
-    %{clients: clients, node: node, fields: fields} = assigns
-    typing? = fn client -> node != nil and typing_in_node?(client, node, fields) end
-    clients = Enum.sort_by(clients, &if(typing?.(&1), do: 0, else: 1))
+    %{participants: participants, node: node, fields: fields} = assigns
+    typing? = fn participant -> node != nil and typing_in_node?(participant, node, fields) end
+    participants = Enum.sort_by(participants, &if(typing?.(&1), do: 0, else: 1))
 
     assigns =
       assign(assigns,
-        first: List.first(clients),
-        first_typing?: clients != [] and typing?.(hd(clients)),
-        more: length(clients) - 1,
+        first: List.first(participants),
+        first_typing?: participants != [] and typing?.(hd(participants)),
+        more: length(participants) - 1,
         title:
-          Enum.map_join(clients, "; ", fn client ->
-            chip_title(client, nil) <> if(typing?.(client), do: ", typing", else: "")
+          Enum.map_join(participants, "; ", fn participant ->
+            chip_title(participant, nil) <> if(typing?.(participant), do: ", typing", else: "")
           end) <> " — " <> assigns.where
       )
 
@@ -574,29 +576,30 @@ defmodule AlterneraWeb.PipelinesLive.EditingPresence do
       class="flex h-4 shrink-0 flex-nowrap items-center gap-1"
     >
       <span
-        :for={client <- Enum.take(@clients, 3)}
-        data-editing-client={client.id}
-        data-editing-mode={client.mode}
-        data-editing-typing={typing_in_node?(client, @node, @fields) && @node && "true"}
-        title={chip_title(client, nil)}
+        :for={participant <- Enum.take(@participants, 3)}
+        data-editing-participant={participant.id}
+        data-editing-mode={participant.mode}
+        data-editing-typing={typing_in_node?(participant, @node, @fields) && @node && "true"}
+        title={chip_title(participant, nil)}
         class={[
           "inline-block h-2.5 w-2.5 rounded-full ring-2 ring-white dark:ring-gray-800",
-          solid(client.id),
-          to_string(client.mode) == "watch" && "opacity-70",
-          @node && typing_in_node?(client, @node, @fields) && "animate-pulse"
+          solid(participant.id),
+          to_string(participant.mode) == "watch" && "opacity-70",
+          @node && typing_in_node?(participant, @node, @fields) && "animate-pulse"
         ]}
       >
         <span class="sr-only">
-          {client.name}{if @node && typing_in_node?(client, @node, @fields), do: " is typing…"}
+          {participant.name}{if @node && typing_in_node?(participant, @node, @fields),
+            do: " is typing…"}
         </span>
       </span>
       <span
-        :if={length(@clients) > 3}
+        :if={length(@participants) > 3}
         id={@id <> "-more"}
-        data-editing-more={length(@clients) - 3}
+        data-editing-more={length(@participants) - 3}
         class="text-[11px] font-semibold text-gray-500 dark:text-gray-400"
       >
-        +{length(@clients) - 3}
+        +{length(@participants) - 3}
       </span>
     </span>
     <span
@@ -607,7 +610,7 @@ defmodule AlterneraWeb.PipelinesLive.EditingPresence do
       class="flex h-5 min-w-0 flex-[0_1000_auto] flex-nowrap items-center gap-1 overflow-hidden"
     >
       <span
-        data-editing-client={@first.id}
+        data-editing-participant={@first.id}
         data-editing-mode={@first.mode}
         data-editing-typing={@first_typing? && "true"}
         class={[
@@ -644,11 +647,11 @@ defmodule AlterneraWeb.PipelinesLive.EditingPresence do
   """
   @spec in_fields(map() | nil, String.t() | nil, [String.t()]) :: [map()]
   def in_fields(%{} = collab, node, fields) when is_binary(node) do
-    collab.clients
+    collab.participants
     |> Enum.reject(&(&1.id == collab.me))
-    |> Enum.filter(fn client ->
-      (client.focus == node and client[:field] in fields) or
-        typing_in_node?(client, node, fields)
+    |> Enum.filter(fn participant ->
+      (participant.focus == node and participant[:field] in fields) or
+        typing_in_node?(participant, node, fields)
     end)
   end
 
@@ -663,8 +666,8 @@ defmodule AlterneraWeb.PipelinesLive.EditingPresence do
   @spec node_accent(map() | nil, String.t() | nil, keyword()) :: String.t() | nil
   def node_accent(collab, node, opts \\ []) do
     case in_node(collab, node) do
-      [client | _] ->
-        {bar, ring} = accent(client.id)
+      [participant | _] ->
+        {bar, ring} = accent(participant.id)
 
         if Keyword.get(opts, :ring, true),
           do: "#{bar} ring-2 #{ring}",
@@ -697,10 +700,12 @@ defmodule AlterneraWeb.PipelinesLive.EditingPresence do
     assigns =
       assign(assigns,
         marks: marks,
-        clients:
+        participants:
           assigns.collab
-          |> in_field_clients(assigns.node, assigns.field)
-          |> Enum.reject(fn {client, _typing?} -> MapSet.member?(marked, client.name) end),
+          |> in_field_participants(assigns.node, assigns.field)
+          |> Enum.reject(fn {participant, _typing?} ->
+            MapSet.member?(marked, participant.name)
+          end),
         chip_class: @field_chip,
         open_key: "field:#{assigns.node}:#{assigns.field}",
         # The editor's id prefix (`EditingFeedback.collab/7`).
@@ -729,7 +734,7 @@ defmodule AlterneraWeb.PipelinesLive.EditingPresence do
       />
     </div>
     <div
-      :if={@clients != [] and @marks == []}
+      :if={@participants != [] and @marks == []}
       id={"#{@id_prefix}-in-" <> dom_key(@node, @field)}
       class={[
         "absolute z-10 flex max-w-[70%] flex-nowrap items-center justify-end gap-1 overflow-hidden",
@@ -738,14 +743,17 @@ defmodule AlterneraWeb.PipelinesLive.EditingPresence do
       ]}
     >
       <span
-        :for={{client, typing?} <- @clients}
-        data-editing-client={client.id}
+        :for={{participant, typing?} <- @participants}
+        data-editing-participant={participant.id}
         data-editing-typing={typing? && "true"}
-        title={chip_title(client, nil) <> ", in this field"}
+        title={chip_title(participant, nil) <> ", in this field"}
         class={@chip_class}
       >
-        <span class={["inline-block w-1.5 h-1.5 rounded-full", color(client.id)]} aria-hidden="true"></span>
-        {client.name}<span :if={typing?} class="text-gray-500 dark:text-gray-400 italic">{" is typing…"}</span>
+        <span
+          class={["inline-block w-1.5 h-1.5 rounded-full", color(participant.id)]}
+          aria-hidden="true"
+        ></span>
+        {participant.name}<span :if={typing?} class="text-gray-500 dark:text-gray-400 italic">{" is typing…"}</span>
       </span>
     </div>
     """
@@ -810,39 +818,39 @@ defmodule AlterneraWeb.PipelinesLive.EditingPresence do
 
   # The others whose focus is on `node`.
   defp in_node(%{} = collab, node) when is_binary(node),
-    do: Enum.filter(collab.clients, &(&1.focus == node and &1.id != collab.me))
+    do: Enum.filter(collab.participants, &(&1.focus == node and &1.id != collab.me))
 
   defp in_node(_collab, _node), do: []
 
   # The others in `{node, field}`, or typing in it, each with whether it
   # is typing there.
-  defp in_field_clients(%{} = collab, node, field) when is_binary(node) do
-    collab.clients
+  defp in_field_participants(%{} = collab, node, field) when is_binary(node) do
+    collab.participants
     |> Enum.reject(&(&1.id == collab.me))
     |> Enum.map(&{&1, typing_in?(&1, node, field)})
-    |> Enum.filter(fn {client, typing?} ->
-      typing? or (client.focus == node and client[:field] == field)
+    |> Enum.filter(fn {participant, typing?} ->
+      typing? or (participant.focus == node and participant[:field] == field)
     end)
   end
 
-  defp in_field_clients(_collab, _node, _field), do: []
+  defp in_field_participants(_collab, _node, _field), do: []
 
-  defp typing_in?(client, node, field),
-    do: match?(%{node: ^node, field: ^field}, client[:typing])
+  defp typing_in?(participant, node, field),
+    do: match?(%{node: ^node, field: ^field}, participant[:typing])
 
   # Typing in `node`, in one of `fields` when they are given.
-  defp typing_in_node?(client, node, fields) do
-    case client[:typing] do
+  defp typing_in_node?(participant, node, fields) do
+    case participant[:typing] do
       %{node: ^node, field: field} -> is_nil(fields) or field in fields
       %{node: ^node} -> is_nil(fields)
       _other -> false
     end
   end
 
-  defp jump_to(_places, _client, nil), do: nil
+  defp jump_to(_places, _participant, nil), do: nil
 
-  defp jump_to(places, client, _jump) do
-    case places[client.id] do
+  defp jump_to(places, participant, _jump) do
+    case places[participant.id] do
       %{jump: item} when is_binary(item) -> item
       _ -> nil
     end
@@ -851,11 +859,11 @@ defmodule AlterneraWeb.PipelinesLive.EditingPresence do
   defp place_title(title, %{title: place}) when is_binary(place), do: title <> "\n" <> place
   defp place_title(title, _place), do: title
 
-  defp chip_title(client, me) do
-    who = if client.id == me, do: "You", else: client.name
-    kind = if to_string(client.client_kind) == "agent", do: " (an agent)", else: ""
-    mode = if to_string(client.mode) == "watch", do: "watching", else: "editing"
-    where = if client[:remote], do: ", on another instance", else: ""
+  defp chip_title(participant, me) do
+    who = if participant.id == me, do: "You", else: participant.name
+    kind = if to_string(participant.participant_kind) == "agent", do: " (an agent)", else: ""
+    mode = if to_string(participant.mode) == "watch", do: "watching", else: "editing"
+    where = if participant[:remote], do: ", on another instance", else: ""
     "#{who}#{kind}, #{mode}#{where}"
   end
 end

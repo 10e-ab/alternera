@@ -154,7 +154,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
           draft:
             %{
               session: pid(),
-              client_id: String.t(),
+              participant_id: String.t(),
               dirty?: boolean(),
               changes: non_neg_integer(),
               errors: %{String.t() => [String.t()]},
@@ -648,7 +648,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
       marks_seen: MapSet.new(),
       revision: revision,
       saved: saved_of(pipeline, new_or_historical?),
-      # Whether the saved access block is the one callers meet
+      # Whether the saved access block is the one clients meet
       # (`Releases.live_access/1`); a new pipeline or an old revision has
       # nothing to say.
       access_live: access_live_of(pipeline, new_or_historical?),
@@ -890,8 +890,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   end
 
   # The pipeline's draft when `user` has it open in an editor
-  # (`Editing.Session.client_of/2`, on this instance): the editor's client
-  # (`client_id`) the flow's step edits are applied as, whether the draft
+  # (`Editing.Session.participant_of/2`, on this instance): the editor's participant
+  # (`participant_id`) the flow's step edits are applied as, whether the draft
   # has unsaved changes (`dirty?`), and its document in the stored shape.
   # Nil when nobody, or somebody else, has it open; `:busy` when the
   # session does not answer within `draft_read_ms/0`: the flow (a page
@@ -901,14 +901,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   # test of a busy session can wait less in its own process tree).
   defp draft_read_ms, do: Alternera.ScopedEnv.get(:flow_draft_read_ms, 1_000)
 
-  # The clients this process joined the draft as (`Session.clients_of_process/3`);
+  # The participants this process joined the draft as (`Session.participants_of_process/3`);
   # none when the session does not answer in time (logged).
   defp own_clients(session) do
-    Session.clients_of_process(session, self(), draft_read_ms())
+    Session.participants_of_process(session, self(), draft_read_ms())
   catch
     :exit, reason ->
       Logger.warning(
-        "Pipeline flow: the page's own clients in a draft not read: #{inspect(reason)}"
+        "Pipeline flow: the page's own participants in a draft not read: #{inspect(reason)}"
       )
 
       []
@@ -918,17 +918,18 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
     key = Sessions.key(pipeline.tenant_id, :pipeline, to_string(pipeline.id))
 
     with pid when is_pid(pid) <- Sessions.lookup(key),
-         client_id when is_binary(client_id) <- Session.client_of(pid, user, draft_read_ms()) do
+         participant_id when is_binary(participant_id) <-
+           Session.participant_of(pid, user, draft_read_ms()) do
       snapshot = Session.snapshot(pid, draft_read_ms())
 
       %{
         session: pid,
-        client_id: client_id,
+        participant_id: participant_id,
         dirty?: unsaved?(snapshot),
         changes: length(snapshot.changes || []),
         change_items: snapshot.changes || [],
-        clients: snapshot.clients || [],
-        # This page's own clients (an editor it draws): who is in the draft
+        participants: snapshot.participants || [],
+        # This page's own participants (an editor it draws): who is in the draft
         # is everyone else, another window of the same user included.
         own: own_clients(pid),
         errors: snapshot.errors || %{},
@@ -1104,7 +1105,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
 
     * With the pipeline's draft open in `user`'s editor (`draft`), the
       change goes into that draft as a `set_settings` operation applied as
-      the editor's client: the editor shows it as the user's own unsaved
+      the editor's participant: the editor shows it as the user's own unsaved
       edit, and saving stays the editor's. `{:ok, :draft}`.
     * Otherwise the pipeline is read again and written with
       `expected_updated_at` set to the time it had when this flow read
@@ -1356,7 +1357,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
 
   # The draft's editing session may have stopped since the flow read it.
   defp apply_to_draft(draft, op) do
-    Session.apply(draft.session, draft.client_id, op)
+    Session.apply(draft.session, draft.participant_id, op)
   catch
     :exit, reason -> {:error, :gone, reason}
   end
@@ -1748,22 +1749,22 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
     %{state | preview: preview, preview_choice: chosen && chosen.kind}
   end
 
-  defp with_proxy_user(%HttpExchange{proxy_user_id: id} = exchange, user, tenant_id)
+  defp with_client(%HttpExchange{client_id: id} = exchange, user, tenant_id)
        when is_binary(id) do
-    case Ash.load(exchange, :proxy_user, actor: user, tenant: tenant_id) do
+    case Ash.load(exchange, :client, actor: user, tenant: tenant_id) do
       {:ok, loaded} ->
         loaded
 
       {:error, error} ->
         Logger.warning(
-          "Pipeline flow: the proxy user of exchange #{exchange.id} not read: #{inspect(error)}"
+          "Pipeline flow: the client of exchange #{exchange.id} not read: #{inspect(error)}"
         )
 
         exchange
     end
   end
 
-  defp with_proxy_user(exchange, _user, _tenant_id), do: exchange
+  defp with_client(exchange, _user, _tenant_id), do: exchange
 
   defp read_exchange(%{kind: kind, exchange_id: id, at: at}, state, user, memberships) do
     tenant_id = state.tenant_id
@@ -1786,7 +1787,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
     as_read = if read?, do: [exchange: read.exchange], else: []
 
     # Who made it, for the Request end (`FlowTimings`).
-    read = %{read | exchange: with_proxy_user(read.exchange, user, tenant_id)}
+    read = %{read | exchange: with_client(read.exchange, user, tenant_id)}
 
     # The step entries the exchange recorded for the pipeline, read once
     # for the preview's recorded outputs and its runs' recorded calls,
@@ -2434,9 +2435,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
     state.calls
     |> Enum.sort_by(fn {_path, frame} -> frame.index end)
     |> Enum.reduce(roots, fn {call_key, frame}, runs ->
-      {caller_scope, local_key} = split_scope(call_key)
+      {client_scope, local_key} = split_scope(call_key)
       local = FlowGraph.callee_owner(local_key)
-      caller = if caller_scope, do: caller_scope <> ":", else: ""
+      caller = if client_scope, do: client_scope <> ":", else: ""
 
       with {execution, steps} <- Map.get(runs, caller),
            %{} = call <- Enum.find(steps, &(to_string(step_field(&1, :path)) == local)),
@@ -3032,7 +3033,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   end
 
   # The draft drawn now is in another session than before (the one before
-  # went down and a client joined again, `Editing.SessionWatch`): the flow
+  # went down and a participant joined again, `Editing.SessionWatch`): the flow
   # observes the new one, or it would stop following the draft.
   defp observe_new_session(%{draft: %{session: session}} = state, before)
        when is_pid(session) do
@@ -3191,7 +3192,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
 
     draft =
       draft
-      |> Map.merge(%{clients: snapshot.clients || [], change_items: snapshot.changes || []})
+      |> Map.merge(%{
+        participants: snapshot.participants || [],
+        change_items: snapshot.changes || []
+      })
       |> Map.put(:own, own_clients(session))
 
     %{state | draft: draft}
@@ -3211,12 +3215,12 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   without a draft. The node picked is the one whose marks the details open.
   """
   @spec collab(t(), term(), String.t()) :: map() | nil
-  def collab(%{draft: %{clients: clients} = draft} = state, target, id_prefix) do
+  def collab(%{draft: %{participants: participants} = draft} = state, target, id_prefix) do
     node = mark_node(state.selected)
 
     EditingFeedback.collab(
-      %{client_id: draft.client_id},
-      clients,
+      %{participant_id: draft.participant_id},
+      participants,
       draft.change_items,
       %{seen: state.marks_seen},
       target,

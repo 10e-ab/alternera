@@ -42,7 +42,7 @@ worker below would; sweeps acknowledged and resolved notifications older
 than 30 days; and prunes compiled pipeline, mock and spy versions past the
 **Compiled versions to keep** setting, keeping the active version, the
 version each [environment](variables-and-auth-profiles.md#compiled-environments)
-runs and any a proxy user is pinned to; environments' versions are
+runs and any a client is pinned to; environments' versions are
 counted apart from Live's. It also compiles again any environment whose
 compile did not finish. When it finishes, the page says what it removed
 and reloads the figures, or says what failed. A click while a
@@ -112,7 +112,7 @@ is one hour.
 upper bound) is on the same card and is not gated; it also decides how
 many versions the version dropdowns on the
 [Pipelines](app:/pipelines), [Tests](app:/tests) and
-[proxy-user](app:/tenants/{tenant}?tenants_tab=proxy) pages offer.
+[client](app:/tenants/{tenant}?tenants_tab=clients) pages offer.
 
 **Save Retention Policies** refuses an empty retention box and a value
 outside the bounds, naming the field above the form. A successful save
@@ -193,7 +193,7 @@ pipeline's versions go once the longest of the tenant's retentions for
 HTTP exchanges, pipeline executions and test executions has passed since
 it was deleted and no partition from before the deletion is left. They
 stay while a release holds the pipeline, and while the active compiled
-version, or one pinned on a proxy user, was compiled before the
+version, or one pinned on a client, was compiled before the
 deletion. With a retention of `0`, or on a disabled tenant, they are
 kept. A pipeline, mock or spy that exists keeps its whole history.
 The same run then removes the modules uploaded into WebAssembly module

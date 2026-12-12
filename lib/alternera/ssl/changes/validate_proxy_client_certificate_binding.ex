@@ -1,11 +1,11 @@
 defmodule Alternera.SSL.Changes.ValidateProxyClientCertificateBinding do
   @moduledoc """
   Update-time validation of a `Alternera.SSL.ProxyClientCertificate`'s
-  binding to a `Alternera.Accounts.ProxyUser`.
+  binding to a `Alternera.Accounts.Client`.
 
-  Certificates are registered (or generated) before the proxy user that will
+  Certificates are registered (or generated) before the client that will
   present them exists, so binding happens on update — typically from the
-  create-a-proxy-user flow, which registers certificates first and then
+  create-a-client flow, which registers certificates first and then
   attaches the ones the new user may present.
 
   Only the binding is checked here; certificate material is immutable, so
@@ -16,43 +16,43 @@ defmodule Alternera.SSL.Changes.ValidateProxyClientCertificateBinding do
 
     * `nil` unbinds — allowed, and the parked certificate simply stops
       authenticating (`ProxyClientCertStore` refuses it as `:unassigned`).
-    * a given id must resolve to a proxy user in the SAME tenant, else
-      `proxy_user_not_found` — the same error for "does not exist" and
+    * a given id must resolve to a client in the SAME tenant, else
+      `client_not_found` — the same error for "does not exist" and
       "belongs to another tenant", so the API cannot be used to probe other
-      tenants' proxy-user ids (matching the create-time change).
+      tenants' client ids (matching the create-time change).
   """
   use Ash.Resource.Change
 
   require Logger
 
-  alias Alternera.Accounts.ProxyUser
-  alias Alternera.SSL.Errors.ProxyUserNotFound
+  alias Alternera.Accounts.Client
+  alias Alternera.SSL.Errors.ClientNotFound
 
   @impl true
   def change(changeset, _opts, _context) do
     # before_action, i.e. AFTER policy authorization — an unauthorized caller
     # must get 403 rather than a validation error that reveals whether a
-    # proxy-user id exists.
+    # client id exists.
     Ash.Changeset.before_action(changeset, &validate_binding/1)
   end
 
   defp validate_binding(changeset) do
-    case Ash.Changeset.get_attribute(changeset, :proxy_user_id) do
+    case Ash.Changeset.get_attribute(changeset, :client_id) do
       nil ->
         changeset
 
-      proxy_user_id ->
-        case Ash.get(ProxyUser, proxy_user_id, tenant: changeset.tenant, authorize?: false) do
-          {:ok, _proxy_user} ->
+      client_id ->
+        case Ash.get(Client, client_id, tenant: changeset.tenant, authorize?: false) do
+          {:ok, _client} ->
             changeset
 
           {:error, error} ->
             Logger.warning(
-              "[ProxyClientCertificate] refusing to bind certificate to proxy user " <>
-                "#{inspect(proxy_user_id)} in tenant #{inspect(changeset.tenant)}: #{inspect(error)}"
+              "[ProxyClientCertificate] refusing to bind certificate to client " <>
+                "#{inspect(client_id)} in tenant #{inspect(changeset.tenant)}: #{inspect(error)}"
             )
 
-            Ash.Changeset.add_error(changeset, ProxyUserNotFound.exception([]))
+            Ash.Changeset.add_error(changeset, ClientNotFound.exception([]))
         end
     end
   end

@@ -39,8 +39,8 @@ defmodule Alternera.ExportImport.Format do
       `Pipelines.SiteUpstream`), and the importer takes the old shape
       whatever version a document claims.
     * 6 — a pipeline step's settings are written `configuration`, the
-      editor's word, and a Request step carries its proxy user's
-      `proxy_user_name` next to `proxy_user_id`. The importer reads a
+      editor's word, and a Request step carries its client's
+      `as_client_name` next to `as_client_id`. The importer reads a
       step's `settings` or `configuration` whatever version a document
       claims, so a version 5 document needs nothing here.
     * 7 — a pipeline may carry its pipeline tests (spec 067) under
@@ -100,8 +100,8 @@ defmodule Alternera.ExportImport.Format do
       A version 15 document carries none: a pinned file must then be
       stored in the tenant already.
     * 17 — an archive carries the tenant's environments, variables,
-      reverse sites and proxy users under `environments/`, `variables/`,
-      `reverse_sites/` and `proxy_users/`, every reference by name and a
+      reverse sites and clients under `environments/`, `variables/`,
+      `reverse_sites/` and `clients/`, every reference by name and a
       secret variable without its value (`ExportImport.TenantResources`).
       A version 16 document has none: the importer's document gets an
       empty list of each (`no_tenant_resources/1`).

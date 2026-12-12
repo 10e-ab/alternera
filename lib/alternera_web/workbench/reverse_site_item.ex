@@ -10,7 +10,7 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
       the saved site's key in place when it is created (`{:rekey, key}`).
 
   The tenant is in the key, not taken from the page, for the reason
-  `Workbench.ProxyUserItem` gives: the tenant admin pages show a tenant
+  `Workbench.ClientItem` gives: the tenant admin pages show a tenant
   that need not be the Workbench's. The Sites page opens these tabs with
   `Workbench.open/3` and `tenant: :key`, and `load/2` reads the site as the
   signed-in user in the key's tenant, so the resource policies decide what
@@ -65,7 +65,7 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
   # The tenant pages the editor's notes point to.
   @pages %{
     "reverse_sites" => "Sites",
-    "caller_sign_in" => "Caller sign-in",
+    "tokens" => "Tokens",
     "usage_plans" => "Usage plans"
   }
 
@@ -884,7 +884,7 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
     <.section
       id={@prefix <> "environment"}
       title="Environment"
-      hint="The environment this site's requests run in. A signed-in proxy user's own environment wins over it. Saved runs the pipelines as saved, before a release makes them live; None, what is live."
+      hint="The environment this site's requests run in. A signed-in client's own environment wins over it. Saved runs the pipelines as saved, before a release makes them live; None, what is live."
     >
       <.alternera_select
         id={@prefix <> "environment-select"}
@@ -960,7 +960,7 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
       <% else %>
         <fieldset id={@prefix <> "sign-in-methods"} class="space-y-1 border-0 p-0 min-w-0">
           <legend class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-            How callers sign in
+            How clients sign in
           </legend>
           <label
             :for={{method, label} <- ReverseSitesTab.sign_in_method_options()}
@@ -992,7 +992,7 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
             maxlength={100}
             class="font-mono"
             phx-debounce="300"
-            help="The request header the caller's API key is read from, in lower case. Leave empty to read Authorization: Bearer <key>."
+            help="The request header the client's API key is read from, in lower case. Leave empty to read Authorization: Bearer <key>."
           />
         <% else %>
           <input type="hidden" name="site_form[api_key_header]" value={@form["api_key_header"]} />
@@ -1009,7 +1009,7 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
               class="text-sm text-gray-600 dark:text-gray-300"
             >
               This tenant trusts no issuer yet. Add one on the
-              <.page_link tab="caller_sign_in" myself={@myself} /> page.
+              <.page_link tab="tokens" myself={@myself} /> page.
             </p>
             <label
               :for={issuer <- @state.trusted_issuers}
@@ -1060,8 +1060,8 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
           size={:sm}
         >
           Clients get the token from the token endpoint on the
-          <.page_link tab="caller_sign_in" myself={@myself} /> page, naming this site's URL as
-          resource. Only proxy users who may sign in at this site get one.
+          <.page_link tab="tokens" myself={@myself} /> page, naming this site's URL as
+          resource. Only clients who may sign in at this site get one.
         </.callout>
 
         <.callout
@@ -1070,8 +1070,8 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
           kind={:info}
           size={:sm}
         >
-          The TLS handshake asks the caller for a certificate. The certificates that sign in are
-          the proxy users' registered client certificates. A plain HTTP request carries none.
+          The TLS handshake asks the client for a certificate. The certificates that sign in are
+          the clients' registered client certificates. A plain HTTP request carries none.
         </.callout>
 
         <.callout
@@ -1080,26 +1080,26 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
           kind={:warning}
           size={:sm}
         >
-          <:title>Only for callers that connect directly</:title>
-          A request that presents no other credential signs in as the proxy user that reserved
+          <:title>Only for clients that connect directly</:title>
+          A request that presents no other credential signs in as the client that reserved
           its address and signs in by address. The address is the connection's own: behind a
-          load balancer every caller has the balancer's, so use this only on a private network
-          where callers reach the proxy directly.
+          load balancer every client has the balancer's, so use this only on a private network
+          where clients reach the proxy directly.
         </.callout>
 
         <div id={@prefix <> "usage-plans"} class="space-y-3">
           <div>
             <.alternera_select
               id={@prefix <> "default-usage-plan"}
-              label="Plan for signed-in callers"
+              label="Plan for signed-in clients"
               name="site_form[default_usage_plan_id]"
               value={@form["default_usage_plan_id"]}
               options={UsagePlansTab.plan_options(@state.usage_plans)}
               prompt="No plan"
             />
             <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
-              The usage plan of a caller that signs in here with no plan of its own: a proxy user
-              without one, or an issuer's unmapped caller when the issuer names none. Add plans on
+              The usage plan of a client that signs in here with no plan of its own: a client
+              without one, or an issuer's unmapped client when the issuer names none. Add plans on
               the <.page_link tab="usage_plans" myself={@myself} /> page.
             </p>
           </div>
@@ -1107,7 +1107,7 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
           <%= if @form["sign_in"] == "optional" do %>
             <.alternera_select
               id={@prefix <> "anonymous-usage-plan"}
-              label="Plan for anonymous callers"
+              label="Plan for anonymous clients"
               name="site_form[anonymous_usage_plan_id]"
               value={@form["anonymous_usage_plan_id"]}
               options={UsagePlansTab.plan_options(@state.usage_plans)}
@@ -1133,8 +1133,8 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
               Send RateLimit fields
             </.enabled_switch>
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
-              Responses to a caller on a plan carry RateLimit-Policy and RateLimit, saying what it
-              has left. They name no plan and no caller.
+              Responses to a client on a plan carry RateLimit-Policy and RateLimit, saying what it
+              has left. They name no plan and no client.
             </p>
           </div>
         </div>

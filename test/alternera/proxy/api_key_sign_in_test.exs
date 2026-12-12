@@ -1,13 +1,13 @@
 defmodule Alternera.Proxy.ApiKeySignInTest do
   @moduledoc """
-  API keys (`Accounts.ProxyUserApiKey`) and the sign-in answer for a reverse
+  API keys (`Accounts.ClientApiKey`) and the sign-in answer for a reverse
   site's policy (`Proxy.ApiKeySignIn`), apart from the codecs: how a key is
   read, what makes one sign in under the site's policy (`Proxy.ReverseSignIn`),
   and revocation through the cache.
   """
   use Alternera.DataCase, async: true
 
-  alias Alternera.Accounts.ProxyUserApiKey
+  alias Alternera.Accounts.ClientApiKey
   alias Alternera.Proxy.ReverseSignIn
   alias Alternera.TestHelpers
 
@@ -19,7 +19,7 @@ defmodule Alternera.Proxy.ApiKeySignInTest do
     site_id = Ecto.UUID.generate()
 
     user =
-      TestHelpers.create_proxy_user(tenant, %{
+      TestHelpers.create_client(tenant, %{
         auth_methods: [:api_key],
         reverse_site_ids: [site_id]
       })
@@ -41,10 +41,10 @@ defmodule Alternera.Proxy.ApiKeySignInTest do
   end
 
   defp create_key(user, tenant, actor, attrs) do
-    ProxyUserApiKey
+    ClientApiKey
     |> Ash.Changeset.for_create(
       :create,
-      Map.merge(%{proxy_user_id: user.id, tenant_id: tenant.id, name: "key"}, attrs),
+      Map.merge(%{client_id: user.id, tenant_id: tenant.id, name: "key"}, attrs),
       actor: actor,
       tenant: tenant.id
     )
@@ -61,9 +61,9 @@ defmodule Alternera.Proxy.ApiKeySignInTest do
 
   describe "a minted key" do
     test "carries the prefix, is stored as its hash, and shows its first characters", ctx do
-      assert String.starts_with?(ctx.key, ProxyUserApiKey.key_prefix())
-      assert byte_size(ctx.key) == byte_size(ProxyUserApiKey.key_prefix()) + 32
-      assert ctx.key_record.key_hash == ProxyUserApiKey.hash(ctx.key)
+      assert String.starts_with?(ctx.key, ClientApiKey.key_prefix())
+      assert byte_size(ctx.key) == byte_size(ClientApiKey.key_prefix()) + 32
+      assert ctx.key_record.key_hash == ClientApiKey.hash(ctx.key)
       assert String.starts_with?(ctx.key, ctx.key_record.key_hint)
     end
   end
@@ -76,12 +76,12 @@ defmodule Alternera.Proxy.ApiKeySignInTest do
                :open
     end
 
-    test "a key signs in as its proxy user", ctx do
+    test "a key signs in as its client", ctx do
       assert {:signed_in, identity, ["authorization"]} =
                ReverseSignIn.check(ctx.reverse, bearer(ctx.key), ctx.tenant.id)
 
       assert identity.method == :api_key
-      assert identity.proxy_user_id == ctx.user.id
+      assert identity.client_id == ctx.user.id
       assert identity.api_key_id == ctx.key_record.id
     end
 
@@ -155,7 +155,7 @@ defmodule Alternera.Proxy.ApiKeySignInTest do
       assert {:failed, _} = ReverseSignIn.check(ctx.reverse, bearer(ctx.key), ctx.tenant.id)
     end
 
-    test "an inactive proxy user refuses its keys", ctx do
+    test "an inactive client refuses its keys", ctx do
       {:ok, _} =
         ctx.user
         |> Ash.Changeset.for_update(:update, %{active: false},

@@ -116,12 +116,12 @@ defmodule AlterneraWeb.PipelinesLive.EditorTest do
     end
   end
 
-  describe "proxy user condition" do
+  describe "client condition" do
     setup %{conn: conn} do
       tenant = create_tenant()
       user = create_user(%{current_tenant_id: tenant.id})
-      alice = create_proxy_user(tenant, %{display_name: "Alice client"})
-      bob = create_proxy_user(tenant, %{display_name: "Bob client", active: false})
+      alice = create_client(tenant, %{display_name: "Alice client"})
+      bob = create_client(tenant, %{display_name: "Bob client", active: false})
 
       pipeline =
         Pipeline
@@ -143,24 +143,24 @@ defmodule AlterneraWeb.PipelinesLive.EditorTest do
        conn: log_in_user(conn, user), tenant: tenant, pipeline: pipeline, alice: alice, bob: bob}
     end
 
-    test "is picked from the tenant's proxy users and saved as the user's id", ctx do
+    test "is picked from the tenant's clients and saved as the user's id", ctx do
       {:ok, view, _html} =
         live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
 
       view
       |> element("select[name='condition_type']")
-      |> render_change(%{"condition_type" => "proxy_user"})
+      |> render_change(%{"condition_type" => "client"})
 
       html = render(view)
       assert html =~ "Alice client"
       assert html =~ "Bob client (inactive)"
 
       [key] =
-        Regex.run(~r/name="proxy_user_condition\[([^\]]+)\]"/, html, capture: :all_but_first)
+        Regex.run(~r/name="client_condition\[([^\]]+)\]"/, html, capture: :all_but_first)
 
       view
-      |> element("select[name='proxy_user_condition[#{key}]']")
-      |> render_change(%{"proxy_user_condition" => %{key => ctx.alice.id}})
+      |> element("select[name='client_condition[#{key}]']")
+      |> render_change(%{"client_condition" => %{key => ctx.alice.id}})
 
       view
       |> form("form[phx-submit='save']", %{
@@ -169,17 +169,17 @@ defmodule AlterneraWeb.PipelinesLive.EditorTest do
       |> render_submit()
 
       saved = Ash.get!(Pipeline, ctx.pipeline.id, authorize?: false, tenant: ctx.tenant.id)
-      assert [%{"type" => "proxy_user", "value" => value}] = saved.conditions
+      assert [%{"type" => "client", "value" => value}] = saved.conditions
       assert value == ctx.alice.id
     end
 
-    test "cannot be saved without a proxy user", ctx do
+    test "cannot be saved without a client", ctx do
       {:ok, view, _html} =
         live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
 
       view
       |> element("select[name='condition_type']")
-      |> render_change(%{"condition_type" => "proxy_user"})
+      |> render_change(%{"condition_type" => "client"})
 
       html =
         view
@@ -188,18 +188,18 @@ defmodule AlterneraWeb.PipelinesLive.EditorTest do
         })
         |> render_submit()
 
-      assert html =~ "id of a proxy user"
+      assert html =~ "id of a client"
       saved = Ash.get!(Pipeline, ctx.pipeline.id, authorize?: false, tenant: ctx.tenant.id)
       assert saved.conditions == []
     end
 
-    test "a stored id no visible proxy user has is shown as unknown", ctx do
+    test "a stored id no visible client has is shown as unknown", ctx do
       gone = Ecto.UUID.generate()
 
       ctx.pipeline
       |> Ash.Changeset.for_update(
         :update,
-        %{conditions: [%{"type" => "proxy_user", "value" => gone}]},
+        %{conditions: [%{"type" => "client", "value" => gone}]},
         authorize?: false,
         tenant: ctx.tenant.id
       )
@@ -208,7 +208,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorTest do
       {:ok, _view, html} =
         live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
 
-      assert html =~ "Unknown proxy user (#{gone})"
+      assert html =~ "Unknown client (#{gone})"
     end
   end
 

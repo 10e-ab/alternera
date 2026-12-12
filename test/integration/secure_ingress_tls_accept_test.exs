@@ -97,8 +97,8 @@ defmodule Alternera.Integration.SecureIngressTlsAcceptTest do
       put_boot_feature(:secure_ingress, true)
 
       tenant = TestHelpers.create_tenant()
-      proxy_user = TestHelpers.create_proxy_user(tenant)
-      password = proxy_user.__metadata__[:plaintext_password]
+      client = TestHelpers.create_client(tenant)
+      password = client.__metadata__[:plaintext_password]
 
       # Same belt-and-braces other auth tests use: make sure the shared
       # auth cache tables exist before the handler processes hit them.
@@ -110,7 +110,7 @@ defmodule Alternera.Integration.SecureIngressTlsAcceptTest do
       %{
         port: port,
         upstream_port: upstream_port,
-        proxy_user: proxy_user,
+        client: client,
         password: password
       }
     end
@@ -118,7 +118,7 @@ defmodule Alternera.Integration.SecureIngressTlsAcceptTest do
     test "valid basic credentials are honored inside the tunnel (non-407, proxied 200)", ctx do
       assert {:ok, sock} = MtlsFixtures.mtls_client(ctx.port, identity: :none, alpn: ["http/1.1"])
 
-      credentials = Base.encode64("#{ctx.proxy_user.username}:#{ctx.password}")
+      credentials = Base.encode64("#{ctx.client.username}:#{ctx.password}")
 
       request =
         "GET http://127.0.0.1:#{ctx.upstream_port}/hello HTTP/1.1\r\n" <>

@@ -123,7 +123,7 @@ defmodule Alternera.Plugins.RequestAuthorizeTest do
           %{
             "method" => "GET",
             "url" => url,
-            "proxy_user_id" => @user,
+            "as_client_id" => @user,
             "authorize" => true,
             "targets" => []
           },
@@ -163,7 +163,7 @@ defmodule Alternera.Plugins.RequestAuthorizeTest do
              Request.init(%{
                "method" => "GET",
                "url" => "https://erp.example.test/x",
-               "proxy_user_id" => @user,
+               "as_client_id" => @user,
                "authorize" => "yes"
              })
   end

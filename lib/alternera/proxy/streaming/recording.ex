@@ -1694,14 +1694,14 @@ defmodule Alternera.Proxy.Streaming.Recording do
         user_agent: header_value_ci(request_headers_map, "user-agent"),
         requested_at: acc.started_at,
         user_id: nil,
-        proxy_user_id: Map.get(ctx, :proxy_user_id),
-        # Who the caller was (`Proxy.RecordedCaller`): the codecs put it in
-        # ctx as `caller`.
-        caller_key: get_in(ctx, [:caller, :caller_key]),
-        caller_name: get_in(ctx, [:caller, :caller_name]),
-        usage_plan_id: get_in(ctx, [:caller, :usage_plan_id]),
+        client_id: Map.get(ctx, :client_id),
+        # Who the client was (`Proxy.RecordedClient`): the codecs put it in
+        # ctx as `client`.
+        client_ref: get_in(ctx, [:client, :client_ref]),
+        client_name: get_in(ctx, [:client, :client_name]),
+        usage_plan_id: get_in(ctx, [:client, :usage_plan_id]),
         tenant_id: ctx.tenant_id,
-        # `auth_method` is recorded as a string ("ip", "proxy_user")
+        # `auth_method` is recorded as a string ("ip", "client")
         # for parity with the parse-reserialize path. Streaming
         # callers thread it via ctx — h1_pool_forwarder pulls it from
         # `state.auth_info`.

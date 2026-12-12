@@ -38,7 +38,7 @@ defmodule Alternera.Testing.PipelineProfiles do
   profile's runs under one row instead of one row per run. The tenant
   holds at most one pipeline per profile, part and route, plus the
   neighbours, all of them disabled but the installed profile's. It deletes the `LOADTEST_KEY` variable of the
-  `secrets` profile and the `LOADTEST PROFILE caller` proxy user the
+  `secrets` profile and the `LOADTEST PROFILE client` client the
   `request_step` profile acts as, and leaves the tenant interpreted. A
   disabled pipeline matches nothing: the interpreted cache lists enabled
   pipelines only, and the compiler drops disabled ones.
@@ -226,7 +226,7 @@ defmodule Alternera.Testing.PipelineProfiles do
   require Logger
   require Ash.Query
 
-  alias Alternera.Accounts.ProxyUser
+  alias Alternera.Accounts.Client
   alias Alternera.Accounts.Tenant
   alias Alternera.Accounts.UserTenantMembership
   alias Alternera.Pipelines
@@ -254,7 +254,7 @@ defmodule Alternera.Testing.PipelineProfiles do
                    secrets:body json_index:auto json_index:off json_index:always
                    json_write:auto json_write:off validate:split validate:whole
                    script_json:decode script_json:json)
-  @caller_name "#{@name_prefix} caller"
+  @client_name "#{@name_prefix} client"
 
   # The script profiles' sources, per side (`"req"` or `"res"`): the stream
   # one is called per record of the root array, the full one reads the whole
@@ -402,7 +402,7 @@ defmodule Alternera.Testing.PipelineProfiles do
   @doc """
   Disables every `LOADTEST PROFILE` pipeline of the tenant (they are kept,
   so recorded executions still name them), deletes the `LOADTEST_KEY`
-  variable and the `LOADTEST PROFILE caller` proxy user, puts the tenant
+  variable and the `LOADTEST PROFILE client` client, puts the tenant
   back into interpreted mode, the WebAssembly runtime back to what the
   first guest profile found, and clears its pipeline caches.
   """
@@ -757,7 +757,7 @@ defmodule Alternera.Testing.PipelineProfiles do
   # `:destroy_minted_test_identity`, not `:destroy`: the caller served
   # traffic during the run, which the guarded `:destroy` refuses.
   defp remove_caller(tenant_id) do
-    query = Ash.Query.filter(ProxyUser, display_name == ^@caller_name)
+    query = Ash.Query.filter(Client, display_name == ^@client_name)
 
     case Ash.read(query, authorize?: false, tenant: tenant_id) do
       {:ok, users} ->
@@ -803,7 +803,7 @@ defmodule Alternera.Testing.PipelineProfiles do
 
   defp create_profile(tenant_id, profile, opts)
        when profile in ["request_step", "large_body:request"] do
-    with {:ok, caller} <- create_caller(tenant_id) do
+    with {:ok, caller} <- create_client(tenant_id) do
       create_all(tenant_id, definitions(profile, caller, opts), opts)
     end
   end
@@ -1035,23 +1035,23 @@ defmodule Alternera.Testing.PipelineProfiles do
     end
   end
 
-  defp create_caller(tenant_id) do
+  defp create_client(tenant_id) do
     attrs = %{
       tenant_id: tenant_id,
-      display_name: @caller_name,
+      display_name: @client_name,
       auth_methods: [:password],
       auth_match: :any,
       active: true,
       pipelines_may_act_as: true
     }
 
-    case Ash.create(ProxyUser, attrs, authorize?: false, tenant: tenant_id) do
+    case Ash.create(Client, attrs, authorize?: false, tenant: tenant_id) do
       {:ok, caller} ->
         {:ok, caller}
 
       {:error, error} ->
         Logger.error("PipelineProfiles: cannot create the caller: #{inspect(error)}")
-        {:error, {:create_caller, error}}
+        {:error, {:create_client, error}}
     end
   end
 
@@ -1281,7 +1281,7 @@ defmodule Alternera.Testing.PipelineProfiles do
       "settings" => %{
         "method" => "GET",
         "url" => url,
-        "proxy_user_id" => caller.id,
+        "as_client_id" => caller.id,
         "targets" => [
           %{"output" => "status", "to" => %{"in" => "vars", "name" => "svc_status"}}
         ]
@@ -1351,7 +1351,7 @@ defmodule Alternera.Testing.PipelineProfiles do
              "settings" => %{
                "method" => "POST",
                "url" => url,
-               "proxy_user_id" => caller.id,
+               "as_client_id" => caller.id,
                "source" => %{"in" => "request_body"},
                "targets" => [
                  %{"output" => "status", "to" => %{"in" => "vars", "name" => "svc_status"}}

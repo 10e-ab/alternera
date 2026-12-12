@@ -225,7 +225,7 @@ Not yet implemented; this section is the decision record.
    header claims — that's what keeps IP auth working for arbitrary user IPs
    through the LB. The flip-side: anyone who can reach an instance's proxy
    port *directly* can forge `PROXY TCP4 127.0.0.1 ...` and impersonate any
-   IP-authorized proxy user. Instances' proxy ports MUST be firewalled to
+   IP-authorized client. Instances' proxy ports MUST be firewalled to
    accept connections only from the LB hosts. (Also the reason a NAT hop in
    front of the LB degrades IP auth to per-NAT granularity — the LB can only
    forward the source IP it actually sees, e.g. Docker Desktop's

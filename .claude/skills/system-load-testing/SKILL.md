@@ -141,7 +141,7 @@ disagree is the interesting part (`docs/CONFORMANCE_FINDINGS.md` N3).
 **Garden prerequisites.** Both garden suites need `./conformance/http_garden_prepare.sh`
 run once per machine (it builds three reference proxies from source — tens of minutes,
 several GB, never inside a run). `http-garden-forward` additionally needs, on the proxy
-host: `HTTP_GARDEN_SOURCE_IP` (default `127.0.0.3`) bound to a proxy user in
+host: `HTTP_GARDEN_SOURCE_IP` (default `127.0.0.3`) bound to a client in
 `TEST_TENANT_ID`, `172.31.244.10 a` in `/etc/hosts` (the echo runs on its own bridge at
 that address, so the HOST's port 80 is free to belong to something else — but a
 containerised proxy copies `/etc/hosts` at creation, so recreate it after an edit), and
@@ -153,7 +153,7 @@ misconfigured box costs one `407`, not a rate-limit lockout.
 **Probe prerequisites.** `./conformance/http11probe_prepare.sh` once per machine
 (clones the pinned checkout, builds the .NET CLI image, snapshots the published
 comparison grid — ~2 min). `http11probe-forward` additionally needs, on the proxy
-host: the relay's source IP (default `127.0.0.3`) bound to a proxy user, the
+host: the relay's source IP (default `127.0.0.3`) bound to a client, the
 origin's alias `127.0.0.5` up, `127.0.0.5 http11probe` in `/etc/hosts`, and
 `http11probe` on the SSRF allowlist — the probe's `Host` is the address it dialled and a forward
 proxy dials `Host`, so the two ends must resolve the same name differently. Its

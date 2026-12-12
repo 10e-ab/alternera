@@ -4,7 +4,7 @@ defmodule AlterneraWeb.PipelinesLive.ActivityTextTest do
   alias AlterneraWeb.PipelinesLive.ActivityText
 
   defp entry(type, attrs \\ %{}),
-    do: Map.merge(%{"type" => type, "by" => "Anna", "client_kind" => "user"}, attrs)
+    do: Map.merge(%{"type" => type, "by" => "Anna", "participant_kind" => "user"}, attrs)
 
   test "operations read as who did what where" do
     assert ActivityText.describe(entry("insert_node", %{"target" => "before"})) ==

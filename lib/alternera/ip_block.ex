@@ -5,8 +5,8 @@ defmodule Alternera.IpBlock do
   own single-address block (`/32`, `/128`).
 
   `Alternera.TrustedProxies` parses `WEB_TRUSTED_PROXIES` with it, and
-  a proxy user's `allowed_networks` are blocks of this form
-  (`Proxy.CallerNetworks`).
+  a client's `allowed_networks` are blocks of this form
+  (`Proxy.ClientNetworks`).
 
   An IPv4-mapped IPv6 address (`::ffff:10.0.0.1`) is the same host as its
   IPv4 form, and a dual-stack listener reports peers either way, so both an

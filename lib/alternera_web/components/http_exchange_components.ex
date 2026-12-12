@@ -37,7 +37,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
   alias AlterneraWeb.Components.ExchangeChanges
   alias AlterneraWeb.Components.MaskedValue
   alias AlterneraWeb.Components.OutsideMark
-  alias AlterneraWeb.Components.RecordedCallerFields
+  alias AlterneraWeb.Components.RecordedClientFields
   alias AlterneraWeb.Components.TestExecutionComponents
   alias AlterneraWeb.PipelinesLive.FlowComponents
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
@@ -969,14 +969,6 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
             />
 
             <.details_field
-              :if={Map.get(@request, :proxy_user_name) && @request.proxy_user_name != "Unknown"}
-              label="Proxy User"
-              value={@request.proxy_user_name}
-              filter_field={if @show_filter_buttons, do: "proxy_user_name"}
-              show_filter_buttons={@show_filter_buttons}
-            />
-
-            <.details_field
               :if={
                 Map.has_key?(@request, :user) && @request.user &&
                   not match?(%Ash.NotLoaded{}, @request.user)
@@ -997,9 +989,9 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
               value={Map.get(@full_exchange, :auth_ip)}
             />
 
-            <RecordedCallerFields.caller_fields
+            <RecordedClientFields.client_fields
               record={@full_exchange}
-              id_prefix={"#{@dom_id_prefix}req-caller-#{@full_exchange.id}"}
+              id_prefix={"#{@dom_id_prefix}req-client-#{@full_exchange.id}"}
               show_filter_buttons={@show_filter_buttons}
             />
 
@@ -2742,7 +2734,6 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
       body_size: ex.request_body_size || 0,
       storage_type: ex.request_storage_type,
       is_truncated: ex.request_is_truncated || false,
-      proxy_user_name: get_proxy_user_name(ex),
       user: Map.get(ex, :user)
     }
   end
@@ -2784,7 +2775,6 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
       body_size: Map.get(ex, :request_body_size, 0),
       storage_type: Map.get(ex, :request_storage_type),
       is_truncated: Map.get(ex, :request_is_truncated, false),
-      proxy_user_name: get_proxy_user_name(ex),
       user: Map.get(ex, :user)
     }
   end
@@ -2811,10 +2801,6 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
       }
     end
   end
-
-  defp get_proxy_user_name(%{proxy_user: %{name: name}}) when is_binary(name), do: name
-  defp get_proxy_user_name(%{proxy_user_name: name}) when is_binary(name), do: name
-  defp get_proxy_user_name(_), do: nil
 
   # Get the row ID for expanding - now just uses id directly.
   # Previously needed row_id fallback when pending/completed had different IDs.

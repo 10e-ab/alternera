@@ -28,7 +28,7 @@ The modules involved, in the order a connection meets them:
 | Classifies the first bytes as HTTP/1.1, an HTTP/2 preface, or TLS.
 
 | `Proxy.Authenticator`, `Proxy.AuthRateLimiter`
-| Resolve a proxy user and tenant; throttle failed attempts per source.
+| Resolve a client and tenant; throttle failed attempts per source.
 
 | `Proxy.SecureIngress`
 | TLS termination on the shared port, client-certificate identity, the
@@ -152,7 +152,7 @@ under the socket's own address, minus the bytes the reader consumed.
 This is a trust boundary, and it is not defended in code because it cannot
 be: the header is authoritative by design, so anything that can reach the
 port can send `PROXY TCP4 127.0.0.1 …` and present itself as any address it
-likes. Since a proxy user may be authorised by source IP, that is enough to
+likes. Since a client may be authorised by source IP, that is enough to
 impersonate one. The flag is therefore safe only where the port is reachable
 from the load balancer alone. On a directly reachable port it must stay off,
 and it is off by default.
@@ -190,7 +190,7 @@ never less than one. An address alone has the whole budget; five addresses
 that filled it are each held to a fifth while a sixth is let in. The
 refusal is the same 503. Nothing is taken back from an address over its
 share: its connections end at the request-head deadline, and it reconnects
-under the smaller share. An address a proxy user is registered for is not
+under the smaller share. An address a client is registered for is not
 held back (`Authenticator.authenticate/2` with no credentials is asked,
 and only once the budget is full). Without this, `max_connections_per_ip`
 at 1,000 and `max_total_connections` at 5,000 let five addresses hold
@@ -331,7 +331,7 @@ brute-force source was never slowed down. A credential the proxy could not
 check is answered 407 too, but not counted: `Authenticator.authenticate/2`
 returns `{:error, :authentication_unavailable}` when the database did not
 answer the password lookup or the user's allowed networks
-(`Proxy.CallerNetworks`), and `AuthRateLimiter.record_failure/2` skips that
+(`Proxy.ClientNetworks`), and `AuthRateLimiter.record_failure/2` skips that
 reason, at the streaming front door (`authenticate_for_streaming/2`'s
 `:unchecked`), the per-request path, h2c and `CONNECT` over TLS alike.
 Counted, a client's tenth request during a database outage blocked it for
@@ -371,7 +371,7 @@ before authentication, credential or not.
   addresses that only contains users whose `auth_methods` include `:ip`.
 
 The credential comes first because an address is ambient: every client
-behind it presents it, and it belongs to whichever proxy user registered
+behind it presents it, and it belongs to whichever client registered
 it first, in any tenant (the column is unique across the installation).
 Evaluated first, it let that user take every request from the address,
 including those that carried another tenant's valid credential. One entry
@@ -393,7 +393,7 @@ tenants behind, the count alone a licensed installation that has created
 only its first tenant. Reading, updating and destroying a row stay with
 the tenant's admins.
 
-A proxy user selects its methods from `password`, `ip` and `client_cert`
+A client selects its methods from `password`, `ip` and `client_cert`
 and combines them with `auth_match`: `:any` means one satisfied method is
 enough, `:all` means every selected method must hold. Under `:all` with
 `{password, ip}`, the credential and the address must both be the *same*
@@ -406,7 +406,7 @@ and never consults this path. The methods this door checks are
 `:jwt` are dropped when a user is loaded (<<reverse-user-methods>>), so a
 user with `{password, api_key}` under `:all` needs only its password here.
 A user with `allowed_networks` is then
-checked against the client address (`Proxy.CallerNetworks`,
+checked against the client address (`Proxy.ClientNetworks`,
 <<caller-networks>>):
 `Authenticator.authenticate/2` returns `{:error, :source_not_allowed}` from
 outside them, answered as any failed authentication (an unreadable list is
@@ -459,7 +459,7 @@ tenant would fail IP re-authentication and loop on 407.
 
 An h2c client with prior knowledge sends the 24-byte preface first. The
 handler validates it and tries IP authentication, the only identity a
-preface can carry. When the source address resolves a proxy user, the
+preface can carry. When the source address resolves a client, the
 handler checks that the tenant allows `h2c` inbound; if not, it sends an
 empty `SETTINGS` frame followed by `GOAWAY` with error code
 `HTTP_1_1_REQUIRED` and closes, which a well-behaved client treats as an
@@ -467,7 +467,7 @@ instruction to fall back to HTTP/1.1. Otherwise
 `Http2Handler.dispatch_streaming_or_handle/3` takes over with that tenant
 and with the identity the address resolved as the connection's
 `auth_info`, the map an HTTP/1.1 connection from the same address carries,
-so the codec applies that proxy user's pinned mock and spy versions, its
+so the codec applies that client's pinned mock and spy versions, its
 recording opt-out and its opt-in to the test-control headers.
 
 When the address resolves no one, the handler passes
@@ -590,17 +590,17 @@ limiter and admission in every state. Refusals close with zero bytes,
 because a relay forwards whatever it receives to a client that may be
 speaking h2c or TLS and can only report a status line as a framing error.
 
-Being authenticated is not enough to assert an address. Any proxy user
+Being authenticated is not enough to assert an address. Any client
 can offer `rpsr/1` and write a preamble, and the address would be
-whatever it liked, in the tenant's own records. The channel's proxy user
+whatever it liked, in the tenant's own records. The channel's client
 has to hold the `relay_client_address` permission, off by default
-(`Proxy.RelayClientAddressAccess.allowed?/2`: one read of the proxy user
+(`Proxy.RelayClientAddressAccess.allowed?/2`: one read of the client
 per channel, made only when an address is asserted, uncached and failing
 closed). Without it the channel is served as before and the asserted pair
 is dropped (`SecureIngress.asserted_address/2`), with an info line that
-names the proxy user.
+names the client.
 
-On a channel whose proxy user may assert it, the address lands in two
+On a channel whose client may assert it, the address lands in two
 places. The inbound connection row records it instead of the observed
 peer, as a pair:
 `client_ip` and `client_port` are both taken from the preamble, and the
@@ -1027,7 +1027,7 @@ call site passed.
 | 429 instead of 407, for one minute, and a credential the source presents
   is not verified; an h2c connection authenticating from its first `HEADERS`
   is refused with `GOAWAY(HTTP_1_1_REQUIRED)` before its credential is
-  checked; at a reverse site that signs callers in, a credential that does
+  checked; at a reverse site that signs clients in, a credential that does
   not sign in counts too, and a blocked source gets 429 with `Retry-After`
   instead of 401 (<<reverse-sign-in>>)
 

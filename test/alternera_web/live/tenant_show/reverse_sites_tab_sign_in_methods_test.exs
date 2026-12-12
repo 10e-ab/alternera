@@ -1,6 +1,6 @@
 defmodule AlterneraWeb.TenantShow.ReverseSitesTabSignInMethodsTest do
   @moduledoc """
-  The "How callers sign in" part of the reverse site form
+  The "How clients sign in" part of the reverse site form
   (`sign_in_methods`, `trusted_issuer_ids`): a checkbox per method once
   Sign-in is Optional or Required, the key header only with API key ticked,
   the tenant's trusted issuers with the token method, and a note with

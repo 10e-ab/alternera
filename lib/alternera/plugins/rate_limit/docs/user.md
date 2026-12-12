@@ -2,7 +2,7 @@
 title: Rate limit
 section: Pipeline plugins
 order: 22
-summary: Refuse a request at once when its caller, or another key, is over a rate.
+summary: Refuse a request at once when its client, or another key, is over a rate.
 verified: "0.9.0"
 ---
 
@@ -11,9 +11,9 @@ than a rate allows: **Requests** (`requests`, 1 to 1,000,000) per **Per
 seconds** (`per_seconds`, 1 to 3,600), with a **Burst** (`burst`) that may pass at once after a quiet spell (the requests' number
 when left empty). It stands on the request side.
 
-The **Key** (`key`, at most 256 bytes) says what is counted apart. It is `${caller.key}` by default,
-one count per caller that signed in: a proxy user or a token subject. A
-caller that did not sign in has no caller key, and all of them share one
+The **Key** (`key`, at most 256 bytes) says what is counted apart. It is `${client.ref}` by default,
+one count per client that signed in: a client or a token subject. A
+client that did not sign in has no client reference, and all of them share one
 count; `${client_ip}` counts them by address instead. The key can be any
 template, such as `${var.tenant}` to count per value of a header a Set step
 read into a variable, or a fixed text to count every request the step sees
@@ -29,19 +29,19 @@ no field for it), the step answers that 429 itself, at once, as a Respond
 step in Before does. A request the step refuses is never sent upstream.
 
 Each step counts on its own, apart from every other step and from the
-caller's [usage plan](usage-plans.md), whose rate is counted at the site
+client's [usage plan](usage-plans.md), whose rate is counted at the site
 before any pipeline runs. A preview, a dry run and a pipeline test count
 nothing and pass. The rate is counted on each node of the installation on
 its own.
 
 ```yaml
-- id: per-caller
+- id: per-client
   plugin: rate_limit
   configuration:
     requests: 10
     per_seconds: 1
     burst: 20
-    key: ${caller.key}
+    key: ${client.ref}
 ```
 
 ## One rate for the tenant
@@ -79,5 +79,5 @@ pipeline warns about such a step when no Configuration step could set
 it. A
 Configuration step can set **Key** too, but only as fixed text or a
 `{{NAME}}` variable, never a `${…}` template, so every request it
-reaches shares one count; leave **Key** to the steps when each caller
+reaches shares one count; leave **Key** to the steps when each client
 or address should count apart.

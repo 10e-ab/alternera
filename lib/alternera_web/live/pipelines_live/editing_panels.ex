@@ -61,7 +61,7 @@ defmodule AlterneraWeb.PipelinesLive.EditingPanels do
     "request_body_index" => "Request body index",
     "response_body_index" => "Response body index",
     "access_groups" => "Access groups",
-    "access_proxy_users" => "Access proxy users",
+    "access_clients" => "Access clients",
     "access_scopes" => "Access scopes",
     "source_exchange_id" => "Connected exchange",
     # A test's (`Testing.TestDocument`).
@@ -115,7 +115,7 @@ defmodule AlterneraWeb.PipelinesLive.EditingPanels do
   shown; `target` the editor (`toggle_change_diff` with `key`).
   """
   attr :items, :list, required: true
-  attr :clients, :list, default: []
+  attr :participants, :list, default: []
   attr :open, :any, required: true
   attr :target, :any, required: true
   attr :id_prefix, :string, default: "editing", doc: @id_prefix_doc
@@ -146,7 +146,7 @@ defmodule AlterneraWeb.PipelinesLive.EditingPanels do
           <.change_row
             :for={item <- @items}
             item={item}
-            clients={@clients}
+            participants={@participants}
             open?={MapSet.member?(@open, item.key)}
             target={@target}
             id_prefix={@id_prefix}
@@ -158,7 +158,7 @@ defmodule AlterneraWeb.PipelinesLive.EditingPanels do
   end
 
   attr :item, :map, required: true
-  attr :clients, :list, required: true
+  attr :participants, :list, required: true
   attr :open?, :boolean, required: true
   attr :target, :any, required: true
   attr :id_prefix, :string, required: true
@@ -218,7 +218,7 @@ defmodule AlterneraWeb.PipelinesLive.EditingPanels do
             data-change-by={name}
             class={[
               "inline-flex h-4 items-center px-1.5 rounded-full text-[11px] leading-none font-semibold text-white whitespace-nowrap",
-              EditingPresence.name_solid_color(name, @clients)
+              EditingPresence.name_solid_color(name, @participants)
             ]}
           >
             {name}
@@ -365,7 +365,7 @@ defmodule AlterneraWeb.PipelinesLive.EditingPanels do
   `target` the editor (`toggle_activity_all`); `noun` names the document.
   """
   attr :activity, :list, required: true
-  attr :clients, :list, required: true
+  attr :participants, :list, required: true
   attr :all?, :boolean, default: false
   attr :target, :any, required: true
   attr :noun, :string, default: "pipeline"
@@ -405,7 +405,7 @@ defmodule AlterneraWeb.PipelinesLive.EditingPanels do
             <span
               class={[
                 "inline-block w-2 h-2 shrink-0 rounded-full",
-                EditingPresence.name_color(group.entry["by"], @clients)
+                EditingPresence.name_color(group.entry["by"], @participants)
               ]}
               aria-hidden="true"
             ></span>

@@ -356,10 +356,10 @@ config :alternera, :seed_default_conventions, false
 
 # Usage plans: the plan copy's boot load and broadcast reloads, and the quota
 # flusher's tick, would query outside every test's sandbox. Tests call
-# `CallerLimits.Plans.reload/1` and `CallerLimits.Flusher.flush/1` instead.
-config :alternera, :caller_limits,
-  caller_limits_flush_ms: 5_000,
-  caller_quota_retention_days: 90,
+# `ClientLimits.Plans.reload/1` and `ClientLimits.Flusher.flush/1` instead.
+config :alternera, :client_limits,
+  client_limits_flush_ms: 5_000,
+  client_quota_retention_days: 90,
   plans_autoload: false,
   flusher_tick: false
 

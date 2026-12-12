@@ -42,7 +42,7 @@ defmodule Alternera.Pipelines.TriggerEnvironmentsTest do
     on_exit(fn -> Licensing.delete_test_override(:features) end)
 
     tenant = create_tenant()
-    user = create_proxy_user(tenant, %{pipelines_may_act_as: true})
+    user = create_client(tenant, %{pipelines_may_act_as: true})
     ctx = %{tenant: tenant, user: user}
 
     ctx
@@ -97,7 +97,7 @@ defmodule Alternera.Pipelines.TriggerEnvironmentsTest do
           tenant_id: ctx.tenant.id,
           name: "s#{System.unique_integer([:positive])}",
           pipeline_id: callee(ctx).id,
-          proxy_user_id: ctx.user.id,
+          as_client_id: ctx.user.id,
           mode: :interval,
           interval_ms: 60_000
         },

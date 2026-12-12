@@ -40,7 +40,7 @@ defmodule AlterneraWeb.PipelinesLive.Index do
     :request_body_index,
     :response_body_index,
     :access_groups,
-    :access_proxy_users,
+    :access_clients,
     :access_scopes,
     :source_exchange_id,
     :linked_exchange_snapshot_at,
@@ -3466,8 +3466,8 @@ defmodule AlterneraWeb.PipelinesLive.Index do
 
   # The detail panel renders from the pipeline alone, so it names the user by id;
   # the editor shows the display name.
-  defp format_condition(%{"type" => "proxy_user"} = c),
-    do: {"Proxy User", "= #{c["value"]}"}
+  defp format_condition(%{"type" => "client"} = c),
+    do: {"Client", "= #{c["value"]}"}
 
   defp format_condition(%{"type" => "host"} = c),
     do: {"Host", "#{c["operator"] || "matches"} #{c["pattern"] || c["value"]}"}
@@ -5263,25 +5263,25 @@ defmodule AlterneraWeb.PipelinesLive.Index do
 
   defp access_title(pipeline) do
     groups = Map.get(pipeline, :access_groups) || []
-    users = length(Map.get(pipeline, :access_proxy_users) || [])
+    users = length(Map.get(pipeline, :access_clients) || [])
     scopes = Map.get(pipeline, :access_scopes) || []
 
     parts =
       [
         groups != [] && "groups #{Enum.join(groups, ", ")}",
-        users > 0 && "#{users} proxy #{if users == 1, do: "user", else: "users"}"
+        users > 0 && "#{users} #{if users == 1, do: "client", else: "clients"}"
       ]
       |> Enum.filter(& &1)
 
     case {parts, scopes} do
       {parts, []} ->
-        "Runs only for callers signed in as: #{Enum.join(parts, "; ")}"
+        "Runs only for clients signed in as: #{Enum.join(parts, "; ")}"
 
       {[], scopes} ->
-        "Runs only for signed-in callers carrying the scopes #{Enum.join(scopes, " ")}"
+        "Runs only for signed-in clients carrying the scopes #{Enum.join(scopes, " ")}"
 
       {parts, scopes} ->
-        "Runs only for callers signed in as: #{Enum.join(parts, "; ")}; " <>
+        "Runs only for clients signed in as: #{Enum.join(parts, "; ")}; " <>
           "carrying the scopes #{Enum.join(scopes, " ")}"
     end
   end

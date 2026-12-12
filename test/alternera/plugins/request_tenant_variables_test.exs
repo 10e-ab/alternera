@@ -82,7 +82,7 @@ defmodule Alternera.Plugins.RequestTenantVariablesTest do
             "url" => "https://api.example.com/{{VERSION}}/orders?key={{secret.TOKEN}}&page=1",
             "headers" => [%{"name" => "X-Api-Key", "value" => "k={{secret.TOKEN}}"}],
             "target" => %{"in" => "vars", "name" => "result"},
-            "proxy_user_id" => @user
+            "as_client_id" => @user
           }
         }
       ]
@@ -228,7 +228,7 @@ defmodule Alternera.Plugins.RequestTenantVariablesTest do
               "method" => "GET",
               "url" => "https://{{API_HOST}}/{{VERSION}}/orders",
               "target" => %{"in" => "vars", "name" => "result"},
-              "proxy_user_id" => @user
+              "as_client_id" => @user
             }
           }
         ]
@@ -287,7 +287,7 @@ defmodule Alternera.Plugins.RequestTenantVariablesTest do
             "url" => "https://api.example.com/orders",
             "source" => %{"in" => "vars", "name" => "payload"},
             "target" => %{"in" => "vars", "name" => "result"},
-            "proxy_user_id" => @user
+            "as_client_id" => @user
           }
         }
       ]
