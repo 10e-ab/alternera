@@ -33,6 +33,7 @@ defmodule AlterneraWeb do
         Download,
         Editing,
         ExportImport,
+        Landscape,
         Mcp,
         Observatory,
         Pipelines,

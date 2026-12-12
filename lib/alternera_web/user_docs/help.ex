@@ -32,6 +32,7 @@ defmodule AlterneraWeb.UserDocs.Help do
     admin_trusted_roots: {"admin-users-and-tenants", "trusted-roots"},
     pipelines: {"pipelines", nil},
     resources: {"resources", nil},
+    systems: {"systems", nil},
     parallel_layout: {"pipelines", "the-parallel-layout"},
     pipeline_flow: {"pipelines", "the-flow-view"},
     pipeline_flow_step: {"pipelines", "configuration"},

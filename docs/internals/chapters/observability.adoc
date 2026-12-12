@@ -323,7 +323,9 @@ as `bytes_sent`, unlike every other inbound row. A connection is in
 the window when it was alive during it, the Connections tab's definition.
 The rows carry `InstanceIdentity.id/0` rather than a node name, so this
 table cannot follow the node picker either and is badged "not filtered"
-under one. No ceiling is ever charted against a reading: a
+under one. `for_tenant/4` with `by: :host_port` groups by host and port
+instead, for the system registry, whose endpoints can name a port
+(xref:index.adoc#landscape[The system registry]). No ceiling is ever charted against a reading: a
 million-process limit next to nine hundred processes flattens every line.
 
 ==== What counts as a request

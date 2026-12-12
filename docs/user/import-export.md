@@ -321,6 +321,8 @@ environments/<name>.yaml       Export all only
 variables/<environment>__<key>.yaml  Export all only; global__<key> for a global one
 reverse_sites/<name>.yaml      Export all only
 proxy_users/<name>.yaml        Export all only
+systems/<key>.yaml             Export all only
+dismissed_hosts/<host>.yaml    Export all only
 resources/<package>.<resource>.json  Export all only, one per resource, JSON
 bodies/<sha256>.bin
 files/<plugin>/<sha256>.<ext>   modules uploaded into the pipelines' steps
@@ -696,8 +698,8 @@ and **Failed** for tests and for pipelines, **Created**, **Replaced**,
 schemas, for API definitions, for each resource whose records the
 file carries (each shown when the file carries any; a resource this
 build does not host with its records skipped and the reason) and for
-the environments, variables, reverse sites and proxy users of an
-**Export all** ZIP (each shown when the import touched any, in orange
+the environments, variables, reverse sites, proxy users, systems and
+dismissed hosts of an **Export all** ZIP (each shown when the import touched any, in orange
 when any of its writes failed), and
 **Updated**,
 **Unchanged** and **Failed** settings groups. When the file's pipelines
@@ -749,7 +751,7 @@ Both routes take the options that leave parts of the file out:
 | Option | What it leaves out | Also taken by MCP's |
 |--------|--------------------|---------------------|
 | `include_tests`, `include_pipelines`, `include_settings`, `include_recipes`, `include_schemas`, `include_api_definitions` | A group, as the **Include:** checkboxes do | `import_apply` (the same six) |
-| `include_environments`, `include_variables`, `include_reverse_sites`, `include_proxy_users` | One of the other groups of an **Export all** ZIP, as the **Include:** checkboxes do | |
+| `include_environments`, `include_variables`, `include_reverse_sites`, `include_proxy_users`, `include_systems`, `include_dismissed_hosts` | One of the other groups of an **Export all** ZIP, as the **Include:** checkboxes do | |
 | `include_resources` | Every resource record, as unticking **Resources** does | `import_apply` |
 | `leave_out_schemas`, `leave_out_api_definitions` | Single schemas and API definitions, as the pick lists' unticked ones: each a list of the file's names | `import_validate` and `import_apply` |
 
@@ -797,6 +799,16 @@ counts them as `environments`, `tenant_variables`, `reverse_sites` and
 same, with `created`, `updated`, `unchanged`, `skipped`, `failed` and
 `errors`. `include_environments`, `include_variables`,
 `include_reverse_sites` and `include_proxy_users` leave a group out.
+
+A [system](systems.md) is matched by its key and a dismissed host by
+the host, the same way. A system's endpoints travel inside it, each with
+the name of its environment (none for every environment), and an update
+makes the target system's endpoints those of the file: it removes the
+ones the file does not list and adds the ones it lacks. An endpoint
+that another system of the target already holds is refused, as it is
+when saved by hand. The summary counts them as `systems` and
+`dismissed_hosts`; `include_systems` and `include_dismissed_hosts` leave
+a group out.
 
 Writing an environment needs the `environments` licence. On a target
 without it, each environment the import would create or update counts
@@ -922,6 +934,10 @@ is brought up to date as it is read, one version at a time:
 - Version 18 adds the [resource](resources.md) records to the **Export
   all** ZIP, under `resources/`. A file of an older version carries none
   and needs no change.
+- Version 19 adds the tenant's [systems](systems.md), with their
+  endpoints, and its dismissed hosts to the **Export all** ZIP, under
+  `systems/` and `dismissed_hosts/`. A file of an older version carries
+  none and needs no change.
 
 A test exported before tests had a [**Host**](tests.md#the-test-editor)
 carries no `host_pattern` and imports as any host. A pipeline or test

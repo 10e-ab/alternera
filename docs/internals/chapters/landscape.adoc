@@ -1,0 +1,166 @@
+[[landscape]]
+== The system registry
+
+`Alternera.Landscape` is the Ash domain that records the systems a
+tenant's integrations talk to: a payment provider, an ERP, a partner's API.
+It is a core domain in `config/config.exs`'s `ash_domains`, a top-level
+boundary that uses the Kernel, `Pipelines`, `Proxy`, `SSL` and `Testing`,
+and carries no licensing gate. The system record is the anchor other core
+records reference by `external_system_id`; nothing in the domain refers
+back to them.
+
+=== Records
+
+[cols="1,1,3"]
+|===
+| Resource | Table | Holds
+
+| `Landscape.ExternalSystem`
+| `external_systems`
+| `key` (`\A[a-z0-9][a-z0-9_-]{0,63}\z`, unique per tenant), `name`, `kind`, `description`, `lifecycle`, `criticality`; `has_many :endpoints`
+
+| `Landscape.SystemEndpoint`
+| `external_system_endpoints`
+| `host_pattern`, `external_system_id` (`on_delete: :delete`), `environment_id` (nullable, `on_delete: :delete`): one host the system answers on, in one environment or, when `nil`, in all
+
+| `Landscape.DismissedHost`
+| `dismissed_hosts`
+| `host`, normalised by `HostPattern.normalize/1`, unique per tenant: a host the tenant took off the unassigned list
+|===
+
+All three are tenant-scoped (`multitenancy :attribute`) and keep
+AshPaperTrail snapshot versions with the acting user. Their policies are
+the pipelines': `log_viewer`, `test_admin` and `tenant_admin` read (by API
+key role or by membership), `tenant_admin` writes. Destroying a system
+runs `Changes.DestroyEndpoints` before the action, a streamed bulk destroy
+of its endpoints so each writes its version; the foreign key's cascade
+would remove them without one. `Landscape.Systems` is the facade the web
+pages, the MCP tools and the importer call, as the actor, under the
+policies.
+
+A system stores no list of the objects that belong to it. Its
+configuration and traffic are derived from its endpoints each time they
+are read, so an endpoint added or removed changes both at once and nothing
+can fall out of step.
+
+=== Endpoints and matching
+
+An endpoint is written in `Alternera.HostPattern`'s grammar but only two of
+its tiers are taken: an exact host and `*.` plus a domain, each with an
+optional `:port`. `Matcher.parse_endpoint/1` refuses `*`, a glob elsewhere
+in the name and a regular expression, because a system names its own
+hosts and a pattern tier cannot be compared with another for a tie.
+`Changes.EndpointPattern` stores the normalised spelling
+(`HostPattern.to_string/1`), so the same host in two spellings is one
+pattern.
+
+`Landscape.Matcher` builds a `HostPattern.Index` over every endpoint of
+the tenant and answers which endpoint, and so which system, a host
+belongs to. Among the endpoints that match, the first in this order wins:
+
+. tier: exact before suffix;
+. a longer suffix before a shorter;
+. an endpoint with a port before one without;
+. the environment: asked for no environment (traffic, which carries none),
+  an endpoint for every environment first; asked for one, that
+  environment's endpoints first;
+. the earlier `inserted_at`, then the id.
+
+The first three give specificity; the last two only break ties that the
+save refuses to create. Before `SystemEndpoint` writes,
+`Changes.EndpointPattern` reads the endpoints with the same normalised
+pattern (as `SystemActor`, since the tie is with records the actor may not
+be asked about) and refuses the write when one of them overlaps its
+environment scope: an endpoint for every environment overlaps all, two
+named environments overlap when they are the same. The message names the
+other system and its key. Two equal patterns in two different named
+environments are allowed; traffic, which has no environment, then goes by
+the fourth and fifth rules.
+
+=== Derived configuration
+
+`Landscape.Links.read_objects/1` reads, as `SystemActor` and selecting
+only ids, names and host fields, the tenant's reverse sites (their
+upstream host and port), pipelines (`host_pattern`), API definitions
+(`hosts`), auth profiles (`host_pattern`), upstream client certificates
+(`host_patterns`) and CA certificates (`pinned_host`). It is called only
+after the caller's read of the system was authorised, so an API-key user
+of MCP sees the same list a member does. A kind whose read fails is
+logged and comes back as `{:error, :failed}`; the page and the tool say
+that kind could not be read rather than show it empty.
+
+`Links.relation/3` relates each of an object's host patterns to the
+system:
+
+* an exact host is a *full* match when the matcher gives it to the
+  system, nothing when it gives it to another system, and *partial* when no
+  system owns it but one of the system's suffix endpoints would;
+* a suffix pattern is *full* when one of the system's own suffix endpoints
+  covers it and no other system has an endpoint inside it, and *partial*
+  when it overlaps one of the system's endpoints otherwise;
+* a pattern-tier host (a regular expression or glob, which pipelines and
+  tests still take) is *partial* when it matches one of the system's exact
+  endpoints; whether it overlaps a suffix endpoint cannot be decided, so it
+  is not linked by one;
+* `*` is linked to no system.
+
+An object with several hosts takes its strongest relation, and is listed
+under a system when any host relates.
+
+=== Traffic
+
+`Landscape.Traffic.read/3` calls
+`Proxy.HostTrafficSummary.for_tenant/4` with `by: :host_port`, the three
+`GROUP BY` reads the monitor's Hosts table runs (outbound connections,
+passthrough inbound connections, WebSocket sessions), grouped by host and
+port instead of host alone, so that an endpoint with a port can claim its
+rows. The rows are then given to systems in memory by the matcher
+(`by_system/2`, `for_system/3`); `unassigned/3` keeps the hosts no
+endpoint claims and no dismissed host names, and merges each host's ports.
+A failed read is logged and returned as an error, and the screens and the
+`get_system_traffic` tool say so instead of showing zeros. Both end the window at
+`Partition.UUIDv7.now/0` rather than `DateTime.utc_now/0`, which can fall
+before the newest rows' ids and leave them out. The pages read
+asynchronously (`start_async`) and, after a write, derive their tables
+again from the rows already read instead of reading the traffic again.
+
+The read is one pass over the tenant's connection rows in the window, not
+over hosts. Measured on a development database: 19 ms cold and about
+5 ms warm for a tenant with 7,324 outbound connections to 175 hosts over
+30 days; on a synthetic table of two million outbound rows, one million
+of them in the window, to 800 hosts, about 90 ms for 30 days and 41 ms for
+one day (the window's `disconnected_at` disjunction scans the tenant's
+rows). The pages read it asynchronously, and no rollup table is kept.
+
+Which pipeline made an outbound call to a system is not shown. The route
+exists, from `outbound_connections` through
+`http_exchanges.outbound_connection_id` to the exchange's
+`applied_pipeline_ids`, or for a call a pipeline made, through
+`parent_exchange_id` to the parent exchange's, but it fans out per
+exchange rather than per host, and the partitioned exchange index on
+`outbound_connection_id` does not lead with the tenant, so it is not a
+cheap indexed read.
+
+=== Surfaces
+
+The Systems pages (`AlterneraWeb.SystemsLive`, `/systems` and
+`/systems/:id`) and the MCP tools in `Mcp.SystemTools` (`list_systems`,
+`get_system`, `get_system_traffic`, `list_unassigned_hosts`,
+`create_system`, `update_system`, `delete_system`, `add_system_endpoint`,
+`update_system_endpoint`, `delete_system_endpoint`, `dismiss_hosts`,
+`restore_hosts`) call the same facade. The tools' policies are the
+resources': reads for the three tenant roles, writes for `tenant_admin`.
+`Systems.add_hosts/3` and `dismiss/3` run in one transaction, so a
+selection of hosts is added or dismissed whole or not at all.
+
+Export format version 19 adds two groups to
+`ExportImport.TenantResources`: `systems/<key>.yaml`, each with its
+endpoints and their environments by name, and
+`dismissed_hosts/<host>.yaml`. A system is matched by its key; an update
+writes its fields and then makes its endpoints those of the file,
+removing first and adding after, in one transaction, so a pattern that
+moves between endpoints of one system does not tie with itself. A
+pattern that moves from one system of the file to another can tie when
+the receiving system is written first; such an import is refused for
+that system and can be applied again. `include_systems` and
+`include_dismissed_hosts` leave a group out.

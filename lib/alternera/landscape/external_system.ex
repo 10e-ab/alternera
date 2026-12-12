@@ -1,0 +1,220 @@
+defmodule Alternera.Landscape.ExternalSystem do
+  @moduledoc """
+  An external system the tenant's integrations connect (spec 070): an ERP, a
+  SaaS, a partner API, a database. Called a "system" on screen and over
+  MCP; `ExternalSystem` in the code because `System*` is taken.
+
+  A system is defined by its endpoints (`Landscape.SystemEndpoint`). What
+  configuration and traffic belong to it is derived from them
+  (`Landscape.Links`, `Landscape.Traffic`); nothing else stores a link to
+  a system. Another core record that wants to name one references it by
+  `id` (a `belongs_to :external_system`); `key` is the name an export, an
+  import and a person use for it.
+
+  Tenant admins write; every member of the tenant reads, as for
+  pipelines. Free: no licence gates it. Every change is kept as a version
+  (`ExternalSystem.Version`, with who made it). Deleting a system deletes
+  its endpoints through their own destroy action, so each of those is
+  versioned too, and changes nothing else.
+  """
+
+  use Ash.Resource,
+    otp_app: :alternera,
+    domain: Alternera.Landscape,
+    data_layer: AshPostgres.DataLayer,
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshPaperTrail.Resource]
+
+  @kinds [:saas, :erp, :database, :partner_api, :internal_service, :other]
+  @lifecycles [:planned, :active, :retiring, :retired]
+  @criticalities [:low, :medium, :high, :critical]
+  @fields [:key, :name, :kind, :description, :lifecycle, :criticality]
+
+  @doc "The kinds of system, in the order a picker offers them."
+  def kinds, do: @kinds
+
+  @doc "The lifecycle states, in order."
+  def lifecycles, do: @lifecycles
+
+  @doc "The criticalities, lowest first."
+  def criticalities, do: @criticalities
+
+  @doc "The attributes a create or an update takes."
+  def fields, do: @fields
+
+  postgres do
+    table "external_systems"
+    repo Alternera.Repo
+
+    references do
+      reference :tenant, on_delete: :delete
+    end
+  end
+
+  paper_trail do
+    change_tracking_mode(:snapshot)
+    store_action_name?(true)
+    reference_source?(false)
+    attributes_as_attributes([:tenant_id])
+    public_timestamps?(true)
+    create_version_on_destroy?(true)
+
+    version_extensions(authorizers: [Ash.Policy.Authorizer])
+
+    belongs_to_actor(:user, Alternera.Accounts.User,
+      domain: Alternera.Accounts,
+      allow_nil?: true
+    )
+
+    ignore_attributes([:inserted_at, :updated_at])
+  end
+
+  actions do
+    defaults [:read]
+
+    create :create do
+      primary? true
+      accept @fields
+
+      argument :endpoints, {:array, :map} do
+        allow_nil? true
+        default []
+
+        description "Endpoints to create with the system, each `%{host_pattern: …, environment_id: …}`."
+      end
+
+      # In the same transaction, through the endpoint's own create action,
+      # so each one is checked (tier, ties) and versioned.
+      change manage_relationship(:endpoints, type: :create)
+    end
+
+    update :update do
+      primary? true
+      accept @fields
+      require_atomic? false
+    end
+
+    destroy :destroy do
+      primary? true
+      require_atomic? false
+
+      change {Alternera.Landscape.Changes.DestroyEndpoints, []}
+    end
+  end
+
+  policies do
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
+    bypass {Alternera.Policies.SuperAdminCheck, []} do
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:super_admin]}
+      authorize_if always()
+    end
+
+    # Every member reads, whatever the role, as for pipelines.
+    policy action_type(:read) do
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin, :log_viewer]}
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
+    end
+
+    policy action_type(:create) do
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
+      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin]}
+    end
+
+    policy action_type([:update, :destroy]) do
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
+
+      authorize_if expr(
+                     exists(
+                       tenant.memberships,
+                       user_id == ^actor(:id) and disabled == false and role == :tenant_admin
+                     )
+                   )
+    end
+  end
+
+  validations do
+    validate string_length(:name, min: 1, max: 120)
+
+    validate match(:key, ~r/\A[a-z0-9][a-z0-9_-]{0,63}\z/) do
+      message "is 1 to 64 lower-case letters, digits, - or _, starting with a letter or digit"
+    end
+  end
+
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
+  end
+
+  attributes do
+    uuid_v7_primary_key :id
+
+    attribute :key, :string do
+      allow_nil? false
+      public? true
+      constraints max_length: 64
+
+      description "The system's short name, unique in the tenant (erp, billing-api): what an " <>
+                    "export, an import and a person name it by."
+    end
+
+    attribute :name, :string do
+      allow_nil? false
+      public? true
+      constraints max_length: 120
+      description "What the system is called on screen."
+    end
+
+    attribute :kind, :atom do
+      allow_nil? false
+      default :other
+      public? true
+      constraints one_of: @kinds
+      description "saas, erp, database, partner_api, internal_service or other."
+    end
+
+    attribute :description, :string do
+      allow_nil? true
+      public? true
+      constraints max_length: 2000
+    end
+
+    attribute :lifecycle, :atom do
+      allow_nil? false
+      default :active
+      public? true
+      constraints one_of: @lifecycles
+      description "planned, active, retiring or retired."
+    end
+
+    attribute :criticality, :atom do
+      allow_nil? false
+      default :medium
+      public? true
+      constraints one_of: @criticalities
+      description "low, medium, high or critical."
+    end
+
+    timestamps()
+  end
+
+  relationships do
+    belongs_to :tenant, Alternera.Accounts.Tenant do
+      allow_nil? false
+      public? true
+    end
+
+    has_many :endpoints, Alternera.Landscape.SystemEndpoint do
+      public? true
+      sort inserted_at: :asc
+    end
+  end
+
+  identities do
+    identity :unique_key, [:tenant_id, :key] do
+      message "another system of the tenant has this key"
+    end
+  end
+end

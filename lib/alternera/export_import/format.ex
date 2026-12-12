@@ -111,11 +111,16 @@ defmodule Alternera.ExportImport.Format do
       `"resource_type": "resource_records"`, each record's public
       attributes and primary key (`ExportImport.ResourceRecords`). A
       version 17 document has none: nothing to convert.
+    * 19 — an archive carries the tenant's systems under `systems/`, each
+      with its endpoints and their environments by name, and its
+      dismissed hosts under `dismissed_hosts/`
+      (`ExportImport.TenantResources`, spec 070). A version 18 document
+      has none: the groups are empty, nothing to convert.
   """
 
   alias Alternera.Pipelines.Sections
 
-  @current_version 18
+  @current_version 19
 
   # A name `body` or `content_type` not preceded by a dot nor part of a
   # longer name: what the old globals were read as.
@@ -186,6 +191,10 @@ defmodule Alternera.ExportImport.Format do
   # A version 17 document has no resource records: nothing to convert (see
   # version 18 above).
   def migrate(data, 17), do: migrate(data, 18)
+
+  # A version 18 document has no systems nor dismissed hosts: nothing to
+  # convert (see version 19 above).
+  def migrate(data, 18), do: migrate(data, 19)
 
   def migrate(_data, version) when not is_integer(version) or version < 1 do
     {:error, "Invalid format version: #{inspect(version)}"}

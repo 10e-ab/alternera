@@ -1364,7 +1364,9 @@ defmodule Alternera.ExportImport.Importer do
   (`TenantResources.apply/6`), each matched by its name (a variable by its
   environment and key, a proxy user by its display name);
   `:include_environments`, `:include_variables`, `:include_reverse_sites`
-  and `:include_proxy_users` leave a group out. `:secrets` holds the
+  and `:include_proxy_users` leave a group out. Systems and dismissed hosts
+  (format version 19) are written after them, matched by key and by host;
+  `:include_systems` and `:include_dismissed_hosts` leave them out. `:secrets` holds the
   values of the file's secret variables by name (`"KEY"`, or
   `"<environment>/KEY"`): one the tenant has keeps its stored value when
   none is given, and a new one without a value is refused. A proxy user
@@ -1527,7 +1529,9 @@ defmodule Alternera.ExportImport.Importer do
     environments: :include_environments,
     tenant_variables: :include_variables,
     reverse_sites: :include_reverse_sites,
-    proxy_users: :include_proxy_users
+    proxy_users: :include_proxy_users,
+    systems: :include_systems,
+    dismissed_hosts: :include_dismissed_hosts
   ]
 
   # The groups of `@resource_includes` the file has entries of, in that

@@ -13,6 +13,7 @@ defmodule Alternera.Mcp do
         Download,
         Editing,
         ExportImport,
+        Landscape,
         Observatory,
         Pipelines,
         Plugins,
@@ -1371,6 +1372,57 @@ defmodule Alternera.Mcp do
       description "Delete an API example."
     end
 
+    tool :list_systems, Alternera.Mcp.SystemTools, :list_systems do
+      description "List the tenant's systems (the external systems it connects) with their endpoints."
+    end
+
+    tool :get_system, Alternera.Mcp.SystemTools, :get_system do
+      description """
+      Read a system by id or key: its endpoints and the reverse sites, pipelines, API
+      definitions, auth profiles and certificates whose host matches them.
+      """
+    end
+
+    tool :get_system_traffic, Alternera.Mcp.SystemTools, :get_system_traffic do
+      description "A system's traffic per host and in total over the last days."
+    end
+
+    tool :list_unassigned_hosts, Alternera.Mcp.SystemTools, :list_unassigned_hosts do
+      description "The upstream hosts traffic reached that no system claims, busiest first."
+    end
+
+    tool :create_system, Alternera.Mcp.SystemTools, :create_system do
+      description "Create a system with its endpoints (exact hosts or *.domain, optional :port)."
+    end
+
+    tool :update_system, Alternera.Mcp.SystemTools, :update_system do
+      description "Change a system's name, key, kind, description, lifecycle or criticality."
+    end
+
+    tool :delete_system, Alternera.Mcp.SystemTools, :delete_system do
+      description "Delete a system and its endpoints; nothing else changes."
+    end
+
+    tool :add_system_endpoint, Alternera.Mcp.SystemTools, :add_system_endpoint do
+      description "Add an endpoint to a system, for every environment or one."
+    end
+
+    tool :update_system_endpoint, Alternera.Mcp.SystemTools, :update_system_endpoint do
+      description "Change an endpoint's host pattern or environment."
+    end
+
+    tool :delete_system_endpoint, Alternera.Mcp.SystemTools, :delete_system_endpoint do
+      description "Remove an endpoint from its system."
+    end
+
+    tool :dismiss_hosts, Alternera.Mcp.SystemTools, :dismiss_hosts do
+      description "Leave hosts out of the unassigned hosts."
+    end
+
+    tool :restore_hosts, Alternera.Mcp.SystemTools, :restore_hosts do
+      description "Bring dismissed hosts back to the unassigned hosts."
+    end
+
     tool :list_usage_plans, Alternera.Mcp.UsagePlanTools, :list_usage_plans do
       description "List the tenant's usage plans: the rate and quota each lets one caller send."
     end
@@ -2542,6 +2594,7 @@ defmodule Alternera.Mcp do
     resource Alternera.Mcp.SettingsTools
     resource Alternera.Mcp.AdminTools
     resource Alternera.Mcp.UsagePlanTools
+    resource Alternera.Mcp.SystemTools
     resource Alternera.Mcp.SchemaTools
     resource Alternera.Mcp.ApiDefinitionTools
     resource Alternera.Mcp.ApiExampleTools

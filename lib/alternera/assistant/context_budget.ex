@@ -118,8 +118,15 @@ defmodule Alternera.Assistant.ContextBudget do
     # _resource_saved_search), so the assistant runs and saves the page's
     # and/or/not searches; about 2,800 bytes, listed only where a resource
     # package is installed.
-    config_only: %{tools: 170_450, count: 227},
-    masked: %{tools: 208_100, count: 267},
+    # 174,750 and 213,150, 237 and 279 on 2026-12-12: the system
+    # registry's tools (spec 070), ten at config_only
+    # (list/get/create/update/delete_system,
+    # add/update/delete_system_endpoint, dismiss_hosts, restore_hosts) and
+    # get_system_traffic and list_unassigned_hosts at masked, so the
+    # assistant names systems from the hosts traffic reached; about 4,300
+    # and 5,000 bytes with their descriptions cut to the minimum.
+    config_only: %{tools: 174_750, count: 237},
+    masked: %{tools: 213_150, count: 279},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and

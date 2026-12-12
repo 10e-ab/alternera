@@ -101,7 +101,8 @@ defmodule Alternera.MultitenancyInvariantTest do
     Alternera.Mcp,
     Alternera.Search,
     Alternera.Editing,
-    Alternera.Assistant
+    Alternera.Assistant,
+    Alternera.Landscape
   ]
 
   test "every Ash resource with a tenant_id attribute uses attribute multitenancy on tenant_id" do

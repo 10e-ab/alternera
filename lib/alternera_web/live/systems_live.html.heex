@@ -1,0 +1,379 @@
+<Layouts.app
+  flash={@flash}
+  current_scope={@current_scope}
+  current_user={@current_user}
+  user_tenants={@user_tenants}
+  environment_picker={assigns[:environment_picker]}
+  default_tenant_id={@default_tenant_id}
+  static_changed?={@static_changed?}
+  current_uri={href(@tenant_query, "/systems")}
+  active_section={:systems}
+>
+  <div class="w-full" id="systems-page">
+    <div class="mb-6 flex flex-wrap items-start justify-between gap-4">
+      <div class="min-w-0">
+        <h1 class="text-2xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
+          Systems <.help_link topic={:systems} />
+        </h1>
+        <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
+          The external systems this tenant's integrations connect, each defined by its hosts,
+          with its traffic over {window_text(@days || default_days())}.
+        </p>
+      </div>
+      <.window_picker id="systems-window" days={@days || default_days()} />
+    </div>
+
+    <.callout :if={@list_error} id="systems-list-error" kind={:error} class="mb-4">
+      {@list_error}
+    </.callout>
+
+    <.traffic_error :if={@traffic == :failed} id="systems-traffic-error" class="mb-4" />
+
+    <%!-- Systems --%>
+    <.alternera_section
+      title="Systems"
+      description="Name a system once and its configuration and traffic are found by its endpoints."
+      class="mb-6"
+    >
+      <:action :if={@can_admin}>
+        <.alternera_button
+          id="new-system"
+          variant="primary"
+          size="sm"
+          phx-click="new_system"
+          data-palette-section="Actions"
+          data-palette-action
+        >
+          <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New system
+        </.alternera_button>
+      </:action>
+
+      <div :if={@systems == [] and is_nil(@list_error)} id="systems-empty">
+        <.alternera_empty_state
+          variant="compact"
+          message="No systems yet."
+          description={
+            if @can_admin,
+              do: "Create one, or pick hosts from the unassigned hosts below.",
+              else: "A tenant admin creates them."
+          }
+        />
+      </div>
+
+      <div :if={@systems != []} class="overflow-x-auto">
+        <table id="systems-list" class="alternera-table text-sm">
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th>Key</th>
+              <th>Kind</th>
+              <th>Lifecycle</th>
+              <th>Criticality</th>
+              <th>Endpoints</th>
+              <th class="text-right whitespace-nowrap">Hosts seen</th>
+              <th class="text-right whitespace-nowrap">Connections</th>
+              <th class="text-right whitespace-nowrap">Traffic</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr :for={system <- @systems} id={"system-#{system.id}"}>
+              <td class="font-medium min-w-40">
+                <.link
+                  id={"system-link-#{system.id}"}
+                  navigate={href(@tenant_query, "/systems/#{system.id}")}
+                  class="text-blue-600 dark:text-blue-400 hover:underline"
+                >
+                  {system.name}
+                </.link>
+              </td>
+              <td class="font-mono whitespace-nowrap">{system.key}</td>
+              <td>{kind_label(system.kind)}</td>
+              <td>
+                <.alternera_badge color={lifecycle_color(system.lifecycle)} variant="small">
+                  {lifecycle_label(system.lifecycle)}
+                </.alternera_badge>
+              </td>
+              <td>
+                <.alternera_badge color={criticality_color(system.criticality)} variant="small">
+                  {criticality_label(system.criticality)}
+                </.alternera_badge>
+              </td>
+              <td class="font-mono text-xs max-w-xs">
+                <span
+                  :if={endpoint_patterns(system) == []}
+                  class="font-sans text-gray-500 dark:text-gray-300"
+                >
+                  None
+                </span>
+                <span :for={pattern <- endpoint_patterns(system)} class="block truncate">
+                  {pattern}
+                </span>
+              </td>
+              <% stats = stats(@traffic, @system_stats, system.id) %>
+              <td class="text-right tabular-nums whitespace-nowrap" data-field="hosts">
+                {if stats, do: count(stats.hosts), else: "—"}
+              </td>
+              <td class="text-right tabular-nums whitespace-nowrap" data-field="connections">
+                {if stats, do: count(stats.connections), else: "—"}
+              </td>
+              <td class="text-right tabular-nums whitespace-nowrap" data-field="traffic">
+                {if stats, do: bytes(stats.bytes_total), else: "—"}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div :if={@traffic == :loading and @systems != []} class="mt-3">
+        <.traffic_loading id="systems-traffic-loading" />
+      </div>
+    </.alternera_section>
+
+    <%!-- Unassigned hosts --%>
+    <.alternera_section
+      title="Unassigned hosts"
+      description={"Hosts traffic reached in #{window_text(@days || default_days())} that no system's endpoint claims."}
+      class="mb-6"
+    >
+      <:action :if={@can_admin and @traffic != :failed}>
+        <div id="unassigned-actions" class="flex flex-wrap items-center gap-2">
+          <span class="text-sm text-gray-500 dark:text-gray-300" id="unassigned-selected-count">
+            {MapSet.size(@selected)} selected
+          </span>
+          <.alternera_button
+            id="unassigned-create-system"
+            variant="primary"
+            size="sm"
+            disabled={MapSet.size(@selected) == 0}
+            phx-click="new_system"
+            phx-value-from="selection"
+          >
+            Create system
+          </.alternera_button>
+          <.alternera_button
+            id="unassigned-add-to-system"
+            variant="secondary"
+            size="sm"
+            disabled={MapSet.size(@selected) == 0 or @systems == []}
+            phx-click="open_add_to_system"
+          >
+            Add to system
+          </.alternera_button>
+          <.alternera_button
+            id="unassigned-dismiss"
+            variant="danger-outline"
+            size="sm"
+            disabled={MapSet.size(@selected) == 0}
+            phx-click="dismiss"
+          >
+            Dismiss
+          </.alternera_button>
+        </div>
+      </:action>
+
+      <%= cond do %>
+        <% @traffic == :loading -> %>
+          <.traffic_loading id="unassigned-loading" />
+        <% @traffic == :failed -> %>
+          <p id="unassigned-unavailable" class="text-sm text-gray-500 dark:text-gray-300">
+            Not available: the traffic could not be read.
+          </p>
+        <% @unassigned == [] -> %>
+          <div id="unassigned-empty">
+            <.alternera_empty_state
+              variant="compact"
+              message="Every host traffic reached belongs to a system or was dismissed."
+            />
+          </div>
+        <% true -> %>
+          <div class="overflow-x-auto">
+            <table id="unassigned-hosts" class="alternera-table text-sm">
+              <thead>
+                <tr>
+                  <th :if={@can_admin} class="w-8">
+                    <input
+                      type="checkbox"
+                      id="unassigned-select-all"
+                      class="alternera-check"
+                      aria-label="Select every host"
+                      checked={MapSet.size(@selected) == length(@unassigned)}
+                      phx-click="toggle_all_hosts"
+                    />
+                  </th>
+                  <th>Host</th>
+                  <th>Ports</th>
+                  <th>Protocols</th>
+                  <th class="text-right whitespace-nowrap">Connections</th>
+                  <th class="text-right whitespace-nowrap">Traffic</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr :for={row <- @unassigned} id={"unassigned-#{row.host}"} data-host={row.host}>
+                  <td :if={@can_admin}>
+                    <input
+                      type="checkbox"
+                      id={"select-host-#{row.host}"}
+                      class="alternera-check"
+                      aria-label={"Select #{row.host}"}
+                      checked={MapSet.member?(@selected, row.host)}
+                      phx-click="toggle_host"
+                      phx-value-host={row.host}
+                    />
+                  </td>
+                  <td class="font-mono whitespace-nowrap">{row.host}</td>
+                  <td class="font-mono">{ports_text(row.ports)}</td>
+                  <td>{protocols_text(row.protocols)}</td>
+                  <td class="text-right tabular-nums whitespace-nowrap">
+                    {count(row.connections)}
+                  </td>
+                  <td class="text-right tabular-nums whitespace-nowrap">
+                    {bytes(row.bytes_total)}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+      <% end %>
+
+      <%!-- Dismissed hosts --%>
+      <div class="mt-6 border-t border-gray-200 dark:border-gray-700 pt-4">
+        <.collapse_toggle
+          id="dismissed-toggle"
+          collapsed={!@dismissed_open}
+          always_title
+          title={"Dismissed hosts (#{length(@dismissed_hosts)})"}
+          label="dismissed hosts"
+          phx-click="toggle_dismissed"
+        />
+        <div :if={@dismissed_open} id="dismissed-hosts" class="mt-3">
+          <p
+            :if={@dismissed_hosts == []}
+            id="dismissed-empty"
+            class="text-sm text-gray-500 dark:text-gray-300"
+          >
+            No host is dismissed.
+          </p>
+          <div :if={@dismissed_hosts != []} class="overflow-x-auto">
+            <table
+              id="dismissed-hosts-list"
+              class="alternera-table alternera-table-compact text-sm"
+            >
+              <thead>
+                <tr>
+                  <th>Host</th>
+                  <th class="text-right whitespace-nowrap">Connections</th>
+                  <th class="text-right whitespace-nowrap">Traffic</th>
+                  <th :if={@can_admin} class="w-24"><span class="sr-only">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  :for={dismissed <- @dismissed_hosts}
+                  id={"dismissed-#{dismissed.host}"}
+                  data-host={dismissed.host}
+                >
+                  <% row = @dismissed_traffic[dismissed.host] %>
+                  <td class="font-mono whitespace-nowrap">{dismissed.host}</td>
+                  <td class="text-right tabular-nums whitespace-nowrap">
+                    {cond do
+                      not match?({:ok, _}, @traffic) -> "—"
+                      row -> count(row.connections)
+                      true -> "0"
+                    end}
+                  </td>
+                  <td class="text-right tabular-nums whitespace-nowrap">
+                    {cond do
+                      not match?({:ok, _}, @traffic) -> "—"
+                      row -> bytes(row.bytes_total)
+                      true -> "0 B"
+                    end}
+                  </td>
+                  <td :if={@can_admin} class="text-right">
+                    <.alternera_button
+                      id={"restore-#{dismissed.host}"}
+                      variant="outline"
+                      size="xs"
+                      phx-click="restore"
+                      phx-value-host={dismissed.host}
+                    >
+                      Restore
+                    </.alternera_button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </.alternera_section>
+  </div>
+
+  <%!-- New system --%>
+  <.alternera_modal
+    id="system-modal"
+    show={@modal == :new_system}
+    title="New system"
+    on_cancel="close_modal"
+    size="lg"
+  >
+    <:body>
+      <.form
+        for={@system_form}
+        id="system-form"
+        phx-change="change_system"
+        phx-submit="save_system"
+        class="space-y-0"
+      >
+        <.callout :if={@form_error} id="system-form-error" kind={:error} class="mb-4">
+          {@form_error}
+        </.callout>
+        <.system_fields form={@system_form} id="system-form" endpoints />
+      </.form>
+    </:body>
+    <:actions>
+      <.alternera_button variant="secondary" phx-click="close_modal">Cancel</.alternera_button>
+      <.alternera_button id="save-system" type="submit" variant="primary" form="system-form">
+        Create
+      </.alternera_button>
+    </:actions>
+  </.alternera_modal>
+
+  <%!-- Add the selected hosts to a system --%>
+  <.alternera_modal
+    id="add-to-system-modal"
+    show={@modal == :add_to_system}
+    title="Add hosts to a system"
+    on_cancel="close_modal"
+  >
+    <:body>
+      <.form for={@add_form} id="add-to-system-form" phx-submit="add_to_system">
+        <.callout :if={@form_error} id="add-to-system-error" kind={:error} class="mb-4">
+          {@form_error}
+        </.callout>
+        <p class="text-sm text-gray-600 dark:text-gray-300 mb-3">
+          Each host becomes an exact endpoint of the system, for every environment:
+          <span class="font-mono">{Enum.join(selected_hosts(@unassigned, @selected), ", ")}</span>
+        </p>
+        <.input
+          field={@add_form[:system_id]}
+          id="add-to-system-select"
+          type="select"
+          label="System"
+          prompt="Choose a system"
+          options={Enum.map(@systems, &{"#{&1.name} (#{&1.key})", &1.id})}
+          required
+        />
+      </.form>
+    </:body>
+    <:actions>
+      <.alternera_button variant="secondary" phx-click="close_modal">Cancel</.alternera_button>
+      <.alternera_button
+        id="save-add-to-system"
+        type="submit"
+        variant="primary"
+        form="add-to-system-form"
+      >
+        Add
+      </.alternera_button>
+    </:actions>
+  </.alternera_modal>
+</Layouts.app>

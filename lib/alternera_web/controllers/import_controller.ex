@@ -114,8 +114,10 @@ defmodule AlterneraWeb.ImportController do
   out then needs the tenant to have it.
 
   `include_environments`, `include_variables`, `include_reverse_sites` and
-  `include_proxy_users` (format 17) do the same for those groups, and
-  `include_resources` (format 18) for the resource packages' records.
+  `include_proxy_users` (format 17) do the same for those groups,
+  `include_resources` (format 18) for the resource packages' records, and
+  `include_systems` and `include_dismissed_hosts` (format 19) for the
+  systems and the dismissed hosts.
 
   `secrets` holds the values of the file's secret variables, which an
   export never carries: `{"KEY": "value", "staging/KEY": "value"}` (a
@@ -225,6 +227,8 @@ defmodule AlterneraWeb.ImportController do
     {"include_variables", :include_variables},
     {"include_reverse_sites", :include_reverse_sites},
     {"include_proxy_users", :include_proxy_users},
+    {"include_systems", :include_systems},
+    {"include_dismissed_hosts", :include_dismissed_hosts},
     {"include_resources", :include_resources}
   ]
 

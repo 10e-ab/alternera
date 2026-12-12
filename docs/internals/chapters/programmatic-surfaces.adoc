@@ -1258,7 +1258,10 @@ session must stick to one node.
   name, and the MCP `export_all` writes the records as Export All does.
   A `resources/` entry that is not valid JSON is logged and becomes a
   preview error naming the file (``resources/x.json is not valid JSON``),
-  which an unparsable YAML entry does not. The exporter covers
+  which an unparsable YAML entry does not. Format version 19 adds the
+  groups `:systems` and `:dismissed_hosts` to `TenantResources`, written
+  after the four above (<<landscape>>); `Format.migrate/2` from 18
+  changes nothing. The exporter covers
   nothing else; certificate material is deliberately excluded. Input that starts with a ZIP signature is an archive and is
   never tried as YAML. `ExportImport.Archive` reads its directory with
   `:zip.table/1` and refuses more than 10,000 entries or more than 100 MB

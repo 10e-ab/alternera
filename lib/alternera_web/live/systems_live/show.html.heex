@@ -1,0 +1,409 @@
+<Layouts.app
+  flash={@flash}
+  current_scope={@current_scope}
+  current_user={@current_user}
+  user_tenants={@user_tenants}
+  environment_picker={assigns[:environment_picker]}
+  default_tenant_id={@default_tenant_id}
+  static_changed?={@static_changed?}
+  current_uri={href(@tenant_query, "/systems")}
+  active_section={:systems}
+>
+  <div :if={@system} class="w-full" id="system-page">
+    <div class="mb-6">
+      <nav
+        class="mb-1 text-sm text-gray-600 dark:text-gray-300"
+        aria-label="Breadcrumb"
+        data-palette-section="Navigation"
+      >
+        <.link
+          id="systems-back"
+          navigate={href(@tenant_query, "/systems")}
+          class="hover:underline"
+        >
+          Systems
+        </.link>
+        <span aria-hidden="true">/</span> <span class="font-mono">{@system.key}</span>
+      </nav>
+      <div class="flex flex-wrap items-start justify-between gap-4">
+        <div class="min-w-0">
+          <h1
+            id="system-name"
+            class="text-2xl font-bold text-gray-900 dark:text-white flex items-center gap-2"
+          >
+            {@system.name} <.help_link topic={:systems} />
+          </h1>
+          <div id="system-badges" class="mt-2 flex flex-wrap items-center gap-2">
+            <span class="font-mono text-sm text-gray-600 dark:text-gray-300">{@system.key}</span>
+            <.alternera_badge color="gray" id="system-kind">
+              {kind_label(@system.kind)}
+            </.alternera_badge>
+            <.alternera_badge color={lifecycle_color(@system.lifecycle)} id="system-lifecycle">
+              {lifecycle_label(@system.lifecycle)}
+            </.alternera_badge>
+            <.alternera_badge
+              color={criticality_color(@system.criticality)}
+              id="system-criticality"
+            >
+              {criticality_label(@system.criticality)} criticality
+            </.alternera_badge>
+          </div>
+          <p
+            :if={@system.description}
+            id="system-description"
+            class="mt-2 text-sm text-gray-600 dark:text-gray-300 whitespace-pre-line"
+          >
+            {@system.description}
+          </p>
+        </div>
+        <.actions_menu
+          :if={@can_admin}
+          id="system-actions"
+          palette_scope={@system.name}
+          trigger_id="system-actions-trigger"
+          width="w-44"
+        >
+          <:group>
+            <button
+              type="button"
+              id="system-edit"
+              phx-click="edit_system"
+              class="alternera-menu-item"
+            >
+              <.icon name="hero-pencil-square" class="w-4 h-4 mr-2" /> <span>Edit</span>
+            </button>
+          </:group>
+          <:group>
+            <button
+              type="button"
+              id="system-delete"
+              phx-click="delete_system"
+              data-confirm={"Delete the system #{@system.name} and its endpoints? Nothing else changes: its hosts return to the unassigned hosts."}
+              class="alternera-menu-item alternera-menu-item-danger"
+            >
+              <.icon name="hero-trash" class="w-4 h-4 mr-2" /> <span>Delete</span>
+            </button>
+          </:group>
+        </.actions_menu>
+      </div>
+    </div>
+
+    <%!-- Endpoints --%>
+    <.alternera_section
+      title="Endpoints"
+      description="The hosts that define the system. Its configuration and traffic are found by them."
+      class="mb-6"
+    >
+      <p
+        :if={@system.endpoints == []}
+        id="endpoints-empty"
+        class="text-sm text-gray-500 dark:text-gray-300 mb-4"
+      >
+        No endpoints yet: nothing is matched to this system.
+      </p>
+      <div :if={@system.endpoints != []} class="overflow-x-auto mb-4">
+        <table id="system-endpoints" class="alternera-table text-sm">
+          <thead>
+            <tr>
+              <th>Host pattern</th>
+              <th>Environment</th>
+              <th :if={@can_admin} class="w-24"><span class="sr-only">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              :for={endpoint <- Enum.sort_by(@system.endpoints, & &1.host_pattern)}
+              id={"endpoint-#{endpoint.id}"}
+            >
+              <td class="font-mono">{endpoint.host_pattern}</td>
+              <td>{environment_name(endpoint)}</td>
+              <td :if={@can_admin} class="text-right whitespace-nowrap">
+                <button
+                  type="button"
+                  id={"edit-endpoint-#{endpoint.id}"}
+                  phx-click="edit_endpoint"
+                  phx-value-id={endpoint.id}
+                  class="alternera-icon-btn"
+                  aria-label={"Edit #{endpoint.host_pattern}"}
+                  title="Edit"
+                >
+                  <.icon name="hero-pencil-square" class="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  id={"delete-endpoint-#{endpoint.id}"}
+                  phx-click="delete_endpoint"
+                  phx-value-id={endpoint.id}
+                  data-confirm={"Remove the endpoint #{endpoint.host_pattern}? Its hosts may become unassigned."}
+                  class="alternera-icon-btn"
+                  aria-label={"Remove #{endpoint.host_pattern}"}
+                  title="Remove"
+                >
+                  <.icon name="hero-trash" class="w-4 h-4" />
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <.form
+        :if={@can_admin}
+        for={@endpoint_form}
+        id="add-endpoint-form"
+        phx-change="change_endpoint"
+        phx-submit="add_endpoint"
+        class="border-t border-gray-200 dark:border-gray-700 pt-4"
+      >
+        <.callout :if={@endpoint_error} id="add-endpoint-error" kind={:error} class="mb-3">
+          {@endpoint_error}
+        </.callout>
+        <div class="flex flex-wrap items-end gap-3">
+          <div class="w-72">
+            <.input
+              field={@endpoint_form[:host_pattern]}
+              id="add-endpoint-host"
+              label="Host pattern"
+              type="text"
+              control_size="sm"
+              class="mt-1 w-full font-mono"
+              placeholder="api.example.com or *.example.com:8443"
+              required
+            />
+          </div>
+          <div class="w-56">
+            <.input
+              field={@endpoint_form[:environment_id]}
+              id="add-endpoint-environment"
+              label="Environment"
+              type="select"
+              control_size="sm"
+              class="mt-1 w-full"
+              options={environment_options(@environments)}
+            />
+          </div>
+          <.alternera_button id="add-endpoint" type="submit" variant="primary" size="sm">
+            <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Add endpoint
+          </.alternera_button>
+        </div>
+        <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+          An exact host or *. and a domain, with an optional :port.
+        </p>
+      </.form>
+    </.alternera_section>
+
+    <%!-- Configuration --%>
+    <.alternera_section
+      title="Configuration"
+      description="What this tenant has configured for the system's hosts. A full match names only the system's hosts; a partial match is wider than the system or spans another one."
+      class="mb-6"
+    >
+      <.callout :if={@links_error} id="links-error" kind={:error}>
+        {@links_error}
+      </.callout>
+      <div :if={@links} id="system-configuration" class="space-y-5">
+        <div :for={kind <- Alternera.Landscape.Links.kinds()} id={"links-#{kind}"}>
+          <h3 class="text-sm font-semibold text-gray-900 dark:text-white mb-1">
+            {kind_title(kind)}
+          </h3>
+          <%= case @links[kind] do %>
+            <% {:ok, []} -> %>
+              <p class="text-sm text-gray-500 dark:text-gray-300">None</p>
+            <% {:ok, items} -> %>
+              <ul class="divide-y divide-gray-100 dark:divide-gray-700">
+                <li
+                  :for={item <- items}
+                  id={"link-#{kind}-#{item.id}"}
+                  class="py-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm"
+                >
+                  <.link
+                    navigate={object_href(kind, item.id, @tenant_id)}
+                    class="text-blue-600 dark:text-blue-400 hover:underline"
+                  >
+                    {item.name}
+                  </.link>
+                  <span class="font-mono text-xs text-gray-600 dark:text-gray-300">
+                    {Enum.join(item.hosts, ", ")}
+                  </span>
+                  <.alternera_badge
+                    :if={item.match == :full}
+                    color="sky"
+                    variant="small"
+                    data-match="full"
+                  >
+                    Full match
+                  </.alternera_badge>
+                  <.alternera_badge
+                    :if={item.match == :partial}
+                    color="amber"
+                    variant="small"
+                    data-match="partial"
+                  >
+                    Partial match
+                  </.alternera_badge>
+                </li>
+              </ul>
+            <% _failed -> %>
+              <.callout kind={:error} size={:sm} id={"links-#{kind}-error"}>
+                The {String.downcase(kind_title(kind))} could not be read.
+              </.callout>
+          <% end %>
+        </div>
+      </div>
+    </.alternera_section>
+
+    <%!-- Traffic --%>
+    <.alternera_section
+      title="Traffic"
+      description={"The system's hosts reached in #{window_text(@days || default_days())}, from the recorded outbound connections, tunnels and WebSocket sessions."}
+    >
+      <:action>
+        <.window_picker id="system-window" days={@days || default_days()} />
+      </:action>
+
+      <%= cond do %>
+        <% @traffic == :loading -> %>
+          <.traffic_loading id="system-traffic-loading" />
+        <% @traffic == :failed or is_nil(@totals) -> %>
+          <.traffic_error id="system-traffic-error" />
+        <% @hosts == [] -> %>
+          <p id="system-traffic-empty" class="text-sm text-gray-500 dark:text-gray-300">
+            No traffic reached the system's hosts in {window_text(@days)}.
+          </p>
+        <% true -> %>
+          <div class="overflow-x-auto">
+            <table id="system-traffic" class="alternera-table text-sm">
+              <thead>
+                <tr>
+                  <th>Host</th>
+                  <th>Ports</th>
+                  <th>Protocols</th>
+                  <th class="text-right whitespace-nowrap">Connections</th>
+                  <th class="text-right whitespace-nowrap">Sent</th>
+                  <th class="text-right whitespace-nowrap">Received</th>
+                  <th class="text-right whitespace-nowrap">Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr :for={row <- @hosts} id={"traffic-#{row.host}"}>
+                  <td class="font-mono whitespace-nowrap">{row.host}</td>
+                  <td class="font-mono">{ports_text(row.ports)}</td>
+                  <td>{protocols_text(row.protocols)}</td>
+                  <td class="text-right tabular-nums whitespace-nowrap">
+                    {count(row.connections)}
+                  </td>
+                  <td class="text-right tabular-nums whitespace-nowrap">
+                    {bytes(row.bytes_sent)}
+                  </td>
+                  <td class="text-right tabular-nums whitespace-nowrap">
+                    {bytes(row.bytes_received)}
+                  </td>
+                  <td class="text-right tabular-nums whitespace-nowrap">
+                    {bytes(row.bytes_total)}
+                  </td>
+                </tr>
+                <tr id="traffic-total" class="font-semibold">
+                  <td>
+                    Total ({@totals.hosts} {if @totals.hosts == 1, do: "host", else: "hosts"})
+                  </td>
+                  <td></td>
+                  <td>{protocols_text(@totals.protocols)}</td>
+                  <td class="text-right tabular-nums whitespace-nowrap">
+                    {count(@totals.connections)}
+                  </td>
+                  <td class="text-right tabular-nums whitespace-nowrap">
+                    {bytes(@totals.bytes_sent)}
+                  </td>
+                  <td class="text-right tabular-nums whitespace-nowrap">
+                    {bytes(@totals.bytes_received)}
+                  </td>
+                  <td class="text-right tabular-nums whitespace-nowrap">
+                    {bytes(@totals.bytes_total)}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+      <% end %>
+    </.alternera_section>
+  </div>
+
+  <%!-- Edit the system --%>
+  <.alternera_modal
+    :if={@system}
+    id="edit-system-modal"
+    show={@modal == :edit_system}
+    title="Edit system"
+    on_cancel="close_modal"
+    size="lg"
+  >
+    <:body>
+      <.form
+        :if={@system_form}
+        for={@system_form}
+        id="edit-system-form"
+        phx-change="change_system"
+        phx-submit="save_system"
+      >
+        <.callout :if={@form_error} id="edit-system-error" kind={:error} class="mb-4">
+          {@form_error}
+        </.callout>
+        <.system_fields form={@system_form} id="edit-system-form" />
+      </.form>
+    </:body>
+    <:actions>
+      <.alternera_button variant="secondary" phx-click="close_modal">Cancel</.alternera_button>
+      <.alternera_button id="save-system" type="submit" variant="primary" form="edit-system-form">
+        Save
+      </.alternera_button>
+    </:actions>
+  </.alternera_modal>
+
+  <%!-- Edit an endpoint --%>
+  <.alternera_modal
+    id="edit-endpoint-modal"
+    show={match?({:edit_endpoint, _}, @modal)}
+    title="Edit endpoint"
+    on_cancel="close_modal"
+  >
+    <:body>
+      <.form
+        for={@edit_endpoint_form}
+        id="edit-endpoint-form"
+        phx-change="change_edit_endpoint"
+        phx-submit="save_endpoint"
+        class="space-y-4"
+      >
+        <.callout :if={@edit_endpoint_error} id="edit-endpoint-error" kind={:error}>
+          {@edit_endpoint_error}
+        </.callout>
+        <.input
+          field={@edit_endpoint_form[:host_pattern]}
+          id="edit-endpoint-host"
+          label="Host pattern"
+          type="text"
+          class="mt-2 block w-full font-mono"
+          required
+        />
+        <.input
+          field={@edit_endpoint_form[:environment_id]}
+          id="edit-endpoint-environment"
+          label="Environment"
+          type="select"
+          options={environment_options(@environments)}
+        />
+      </.form>
+    </:body>
+    <:actions>
+      <.alternera_button variant="secondary" phx-click="close_modal">Cancel</.alternera_button>
+      <.alternera_button
+        id="save-endpoint"
+        type="submit"
+        variant="primary"
+        form="edit-endpoint-form"
+      >
+        Save
+      </.alternera_button>
+    </:actions>
+  </.alternera_modal>
+</Layouts.app>

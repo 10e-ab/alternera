@@ -1,8 +1,9 @@
 defmodule Alternera.ExportImport.TenantResources do
   @moduledoc """
   A tenant's reverse sites, environments, variables and proxy users in an
-  export (format version 17): the documents written for them (`export/1`)
-  and what an import does with a file's (`preview/4`, `apply/6`), for
+  export (format version 17), and its systems and dismissed hosts (format
+  version 19): the documents written for them (`export/1`) and what an
+  import does with a file's (`preview/4`, `apply/6`), for
   `ExportImport.Importer`.
 
   Every reference travels by name, never by id, since ids mean nothing in
@@ -32,6 +33,15 @@ defmodule Alternera.ExportImport.TenantResources do
       plans, trusted issuers, server certificate and environment by name. A name this
       tenant has not got is left unset and the preview says so. The client
       CA bundle (`client_ca_pem`) is a public certificate and travels.
+    * a **system** (`Landscape.ExternalSystem`) is matched by its `key`
+      and carries its name, kind, description, lifecycle, criticality and
+      `endpoints`, each a `host_pattern` with its `environment` by name
+      (absent for every environment). An update makes the system's
+      endpoints the file's: those the file does not list are removed. An
+      endpoint that ties with another system's here refuses the system,
+      naming the other one.
+    * a **dismissed host** is its `host`, created when the tenant has not
+      dismissed it; the tenant's other dismissed hosts stay.
     * a **proxy user** is matched by its `display_name` and carries its
       access settings, with its reverse sites, usage plan and environment
       by name. Its
@@ -63,7 +73,8 @@ defmodule Alternera.ExportImport.TenantResources do
   file does not name are left alone.
 
   The groups are written in the order they refer to each other:
-  environments, variables, reverse sites, proxy users. The importer writes
+  environments, variables, reverse sites, proxy users, systems, dismissed
+  hosts. The importer writes
   them before the schemas, API definitions and pipelines, which refer to
   sites and proxy users.
   """
@@ -76,20 +87,36 @@ defmodule Alternera.ExportImport.TenantResources do
   alias Alternera.Accounts.UsagePlan
   alias Alternera.ErrorMessage
   alias Alternera.HostPattern
+  alias Alternera.Landscape.DismissedHost
+  alias Alternera.Landscape.ExternalSystem
+  alias Alternera.Landscape.Matcher
+  alias Alternera.Landscape.SystemEndpoint
   alias Alternera.Proxy.ReverseSite
   alias Alternera.SSL.ServerCertificate
   alias Alternera.Testing.Changes.NormalizeEnvironmentSettings
   alias Alternera.Testing.Environment
   alias Alternera.Testing.Variable
 
-  @groups [:environments, :tenant_variables, :reverse_sites, :proxy_users]
+  @groups [
+    :environments,
+    :tenant_variables,
+    :reverse_sites,
+    :proxy_users,
+    :systems,
+    :dismissed_hosts
+  ]
 
   @resource_types %{
     environments: "environment",
     tenant_variables: "variable",
     reverse_sites: "reverse_site",
-    proxy_users: "proxy_user"
+    proxy_users: "proxy_user",
+    systems: "system",
+    dismissed_hosts: "dismissed_host"
   }
+
+  @system_fields ~w(name kind description lifecycle criticality)a
+  @system_atoms ~w(kind lifecycle criticality)a
 
   # A new secret with no value is left out rather than refusing the file:
   # the import page has no field for it, and the preview says so.
@@ -137,6 +164,8 @@ defmodule Alternera.ExportImport.TenantResources do
     do: "#{doc["environment"] || "_global"}__#{doc["key"]}"
 
   def entry_name(:proxy_users, doc), do: to_string(doc["display_name"])
+  def entry_name(:systems, doc), do: to_string(doc["key"])
+  def entry_name(:dismissed_hosts, doc), do: to_string(doc["host"])
   def entry_name(_group, doc), do: to_string(doc["name"])
 
   # ---- Export ------------------------------------------------------------------
@@ -155,7 +184,9 @@ defmodule Alternera.ExportImport.TenantResources do
          {:ok, envs} <- read(Environment, tenant_id),
          {:ok, vars} <- read(Variable, tenant_id),
          {:ok, sites} <- read(ReverseSite, tenant_id, load: [:hostnames]),
-         {:ok, users} <- read_proxy_users(tenant_id, Keyword.get(opts, :proxy_users, true)) do
+         {:ok, users} <- read_proxy_users(tenant_id, Keyword.get(opts, :proxy_users, true)),
+         {:ok, systems} <- read(ExternalSystem, tenant_id, load: [:endpoints]),
+         {:ok, dismissed} <- read(DismissedHost, tenant_id) do
       env_names = Map.new(envs, &{&1.id, &1.name})
 
       {:ok,
@@ -167,7 +198,9 @@ defmodule Alternera.ExportImport.TenantResources do
          proxy_users:
            users
            |> Enum.map(&user_doc(&1, Map.new(sites, fn s -> {s.id, s.name} end), refs))
-           |> sort(:proxy_users)
+           |> sort(:proxy_users),
+         systems: systems |> Enum.map(&system_doc(&1, env_names)) |> sort(:systems),
+         dismissed_hosts: dismissed |> Enum.map(&dismissed_doc/1) |> sort(:dismissed_hosts)
        }}
     end
   end
@@ -240,6 +273,29 @@ defmodule Alternera.ExportImport.TenantResources do
     |> compact()
   end
 
+  defp system_doc(system, env_names) do
+    @system_fields
+    |> Map.new(&{to_string(&1), plain(Map.get(system, &1))})
+    |> Map.merge(%{
+      "key" => system.key,
+      "endpoints" =>
+        system.endpoints
+        |> List.wrap()
+        |> Enum.map(&endpoint_doc(&1, env_names))
+        |> Enum.sort_by(&{&1["host_pattern"], &1["environment"] || ""})
+    })
+    |> compact()
+  end
+
+  defp endpoint_doc(endpoint, env_names) do
+    compact(%{
+      "host_pattern" => endpoint.host_pattern,
+      "environment" => Map.get(env_names, endpoint.environment_id)
+    })
+  end
+
+  defp dismissed_doc(dismissed), do: %{"host" => dismissed.host}
+
   defp plain(value) when is_atom(value) and value not in [nil, true, false], do: to_string(value)
   defp plain(values) when is_list(values), do: Enum.map(values, &plain/1)
   defp plain(value), do: value
@@ -254,6 +310,8 @@ defmodule Alternera.ExportImport.TenantResources do
   @spec key(atom(), map()) :: term()
   def key(:tenant_variables, doc), do: {doc["environment"], doc["key"]}
   def key(:proxy_users, doc), do: doc["display_name"]
+  def key(:systems, doc), do: doc["key"]
+  def key(:dismissed_hosts, doc), do: doc["host"]
   def key(_group, doc), do: doc["name"]
 
   @doc "A key as the preview and the results name it."
@@ -487,9 +545,83 @@ defmodule Alternera.ExportImport.TenantResources do
     |> Ash.create()
   end
 
+  defp write(:systems, attrs, nil, opts),
+    do: ExternalSystem |> Ash.Changeset.for_create(:create, attrs, opts) |> Ash.create()
+
+  defp write(:dismissed_hosts, attrs, nil, opts),
+    do: DismissedHost |> Ash.Changeset.for_create(:dismiss, attrs, opts) |> Ash.create()
+
+  # The system's fields, then its endpoints made the file's, in one
+  # transaction: the ones it no longer lists go before the new ones are
+  # added, so an endpoint moved between two of its own patterns never ties
+  # with itself.
+  defp write(:systems, attrs, %{record: record}, opts) do
+    {endpoints, attrs} = Map.pop(attrs, :endpoints)
+
+    Alternera.Repo.transaction(fn ->
+      with {:ok, system} <-
+             record |> Ash.Changeset.for_update(:update, attrs, opts) |> Ash.update(),
+           :ok <- sync_endpoints(record, endpoints, opts) do
+        system
+      else
+        {:error, error} -> Alternera.Repo.rollback(error)
+      end
+    end)
+  end
+
   defp write(group, attrs, %{record: record}, opts) do
     attrs = Map.drop(attrs, update_drops(group))
     record |> Ash.Changeset.for_update(:update, attrs, opts) |> Ash.update()
+  end
+
+  defp sync_endpoints(_system, nil, _opts), do: :ok
+
+  # `system` as read, with its endpoints loaded.
+  defp sync_endpoints(system, wanted, opts) do
+    have = Map.new(system.endpoints, &{{&1.host_pattern, &1.environment_id}, &1})
+
+    wanted =
+      MapSet.new(wanted, fn endpoint ->
+        {normalized_pattern(endpoint.host_pattern), endpoint.environment_id}
+      end)
+
+    removed = for {key, endpoint} <- have, not MapSet.member?(wanted, key), do: endpoint
+
+    added =
+      for {pattern, env_id} = key <- wanted, not Map.has_key?(have, key), do: {pattern, env_id}
+
+    with :ok <- each_ok(removed, &destroy_endpoint(&1, opts)) do
+      each_ok(added, fn {pattern, env_id} ->
+        attrs = %{external_system_id: system.id, host_pattern: pattern, environment_id: env_id}
+
+        case SystemEndpoint |> Ash.Changeset.for_create(:create, attrs, opts) |> Ash.create() do
+          {:ok, _endpoint} -> :ok
+          error -> error
+        end
+      end)
+    end
+  end
+
+  defp destroy_endpoint(endpoint, opts) do
+    endpoint |> Ash.Changeset.for_destroy(:destroy, %{}, opts) |> Ash.destroy()
+  end
+
+  defp each_ok(items, fun) do
+    Enum.reduce_while(items, :ok, fn item, :ok ->
+      case fun.(item) do
+        :ok -> {:cont, :ok}
+        {:error, error} -> {:halt, {:error, error}}
+      end
+    end)
+  end
+
+  # The pattern as the endpoint stores it, so a file that spells it
+  # another way (`API.erp.example.`) matches.
+  defp normalized_pattern(text) do
+    case Matcher.parse_endpoint(text) do
+      {:ok, parsed} -> HostPattern.to_string(parsed)
+      {:error, _message} -> text
+    end
   end
 
   # What an update action does not accept.
@@ -762,10 +894,14 @@ defmodule Alternera.ExportImport.TenantResources do
 
   defp valid_key?(:tenant_variables, doc), do: present?(doc["key"])
   defp valid_key?(:proxy_users, doc), do: present?(doc["display_name"])
+  defp valid_key?(:systems, doc), do: present?(doc["key"])
+  defp valid_key?(:dismissed_hosts, doc), do: present?(doc["host"])
   defp valid_key?(_group, doc), do: present?(doc["name"])
 
   defp key_field(:tenant_variables), do: "key"
   defp key_field(:proxy_users), do: "display_name"
+  defp key_field(:systems), do: "key"
+  defp key_field(:dismissed_hosts), do: "host"
   defp key_field(_group), do: "name"
 
   defp present?(value), do: is_binary(value) and String.trim(value) != ""
@@ -857,6 +993,56 @@ defmodule Alternera.ExportImport.TenantResources do
         )
 
       {:ok, attrs, credentials ++ w1 ++ w2 ++ w3}
+    end
+  end
+
+  defp attrs(:systems, doc, _existing, refs, _supplied) do
+    with {:ok, fields} <- typed_fields(doc, @system_fields, @system_atoms),
+         {:ok, endpoints} <- endpoint_attrs(doc, refs) do
+      attrs = Map.put(fields, :key, doc["key"])
+      attrs = if endpoints, do: Map.put(attrs, :endpoints, endpoints), else: attrs
+      {:ok, attrs, []}
+    end
+  end
+
+  defp attrs(:dismissed_hosts, doc, _existing, _refs, _supplied),
+    do: {:ok, %{host: doc["host"]}, []}
+
+  # Left out, a system's endpoints stay as they are.
+  defp endpoint_attrs(%{"endpoints" => endpoints}, refs) when is_list(endpoints) do
+    Enum.reduce_while(endpoints, {:ok, []}, fn
+      %{"host_pattern" => pattern} = endpoint, {:ok, acc} when is_binary(pattern) ->
+        case endpoint_environment(endpoint["environment"], refs) do
+          {:ok, env_id} ->
+            {:cont, {:ok, acc ++ [%{host_pattern: pattern, environment_id: env_id}]}}
+
+          {:error, reason} ->
+            {:halt, {:error, reason}}
+        end
+
+      other, _acc ->
+        {:halt, {:error, "endpoint #{inspect(other)} has no host_pattern"}}
+    end)
+  end
+
+  defp endpoint_attrs(%{"endpoints" => other}, _refs),
+    do: {:error, "endpoints is #{inspect(other)}, not a list"}
+
+  defp endpoint_attrs(_doc, _refs), do: {:ok, nil}
+
+  defp endpoint_environment(nil, _refs), do: {:ok, nil}
+
+  defp endpoint_environment(name, refs) do
+    case Map.get(refs.env_ids, name) do
+      nil ->
+        {:error, "its endpoint's environment #{inspect(name)} is neither here nor in the file"}
+
+      # Written before the systems; the preview only checks it is there.
+      :in_file ->
+        {:ok, nil}
+
+      id ->
+        {:ok, id}
     end
   end
 
@@ -977,7 +1163,9 @@ defmodule Alternera.ExportImport.TenantResources do
          {:ok, envs} <- read(Environment, tenant_id),
          {:ok, vars} <- read(Variable, tenant_id),
          {:ok, sites} <- read(ReverseSite, tenant_id, load: [:hostnames]),
-         {:ok, users} <- read(ProxyUser, tenant_id) do
+         {:ok, users} <- read(ProxyUser, tenant_id),
+         {:ok, systems} <- read(ExternalSystem, tenant_id, load: [:endpoints]),
+         {:ok, dismissed} <- read(DismissedHost, tenant_id) do
       env_names = Map.new(envs, &{&1.id, &1.name})
       site_names = Map.new(sites, &{&1.id, &1.name})
 
@@ -986,7 +1174,9 @@ defmodule Alternera.ExportImport.TenantResources do
          environments: :environments |> by_key(envs, &environment_doc/1) |> put_builtin(envs),
          tenant_variables: by_key(:tenant_variables, vars, &variable_doc(&1, env_names)),
          reverse_sites: by_key(:reverse_sites, sites, &site_doc(&1, refs)),
-         proxy_users: by_key(:proxy_users, users, &user_doc(&1, site_names, refs))
+         proxy_users: by_key(:proxy_users, users, &user_doc(&1, site_names, refs)),
+         systems: by_key(:systems, systems, &system_doc(&1, env_names)),
+         dismissed_hosts: by_key(:dismissed_hosts, dismissed, &dismissed_doc/1)
        }}
     end
   end
@@ -1072,4 +1262,6 @@ defmodule Alternera.ExportImport.TenantResources do
   defp resource_label(UsagePlan), do: "usage plans"
   defp resource_label(TrustedIssuer), do: "trusted issuers"
   defp resource_label(ServerCertificate), do: "server certificates"
+  defp resource_label(ExternalSystem), do: "systems"
+  defp resource_label(DismissedHost), do: "dismissed hosts"
 end

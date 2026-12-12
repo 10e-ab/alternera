@@ -35,6 +35,7 @@ When this text and the code disagree, fix the text.
 . <<tenancy-and-auth>>
 . <<observability>>
 . <<programmatic-surfaces>>
+. <<landscape>>
 . <<web-application>>
 . <<background-jobs>>
 . <<testing-and-observatory>>
@@ -62,6 +63,8 @@ include::chapters/tenancy-and-auth.adoc[]
 include::chapters/observability.adoc[]
 
 include::chapters/programmatic-surfaces.adoc[]
+
+include::chapters/landscape.adoc[]
 
 include::chapters/web-application.adoc[]
 

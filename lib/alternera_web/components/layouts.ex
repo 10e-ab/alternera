@@ -78,7 +78,7 @@ defmodule AlterneraWeb.Layouts do
     default: nil,
     doc: """
     Which nav item to highlight — :monitor, :search, :tests, :pipelines,
-    :resources, :observatory, :docs, :settings or :admin; nil highlights none.
+    :resources, :systems, :observatory, :docs, :settings or :admin; nil highlights none.
 
     A literal from the caller on purpose. This used to be derived from
     `current_uri` inside this function, and a value computed in a function
@@ -370,7 +370,7 @@ defmodule AlterneraWeb.Layouts do
             active={@active_section == :tests}
             icon="hero-beaker"
             label="Tests"
-            label_class="hidden lg:inline"
+            label_class="hidden xl:inline"
             shortcut="G T"
           />
           <.nav_link
@@ -378,7 +378,7 @@ defmodule AlterneraWeb.Layouts do
             active={@active_section == :pipelines}
             icon="hero-share"
             label="Pipelines"
-            label_class="hidden lg:inline"
+            label_class="hidden xl:inline"
             shortcut="G P"
           />
           <%!-- Resources (spec 069): only with the licence and a resource package in the build. --%>
@@ -392,6 +392,14 @@ defmodule AlterneraWeb.Layouts do
               shortcut="G R"
             />
           <% end %>
+          <.nav_link
+            navigate={"/systems" <> nav_query(@current_uri)}
+            active={@active_section == :systems}
+            icon="hero-server-stack"
+            label="Systems"
+            label_class="hidden 2xl:inline"
+            shortcut="G Y"
+          />
           <%= if Alternera.Features.observatory_enabled?() do %>
             <.nav_link
               navigate={"/observatory" <> observatory_nav_query(@current_uri)}

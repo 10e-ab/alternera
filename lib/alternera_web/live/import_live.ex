@@ -28,7 +28,9 @@ defmodule AlterneraWeb.ImportLive do
     # need, whatever this tick says.
     {:tenant_variables, :include_variables, "variables", "Variables in the file"},
     {:reverse_sites, :include_reverse_sites, "reverse_sites", "Reverse sites"},
-    {:proxy_users, :include_proxy_users, "proxy_users", "Proxy users"}
+    {:proxy_users, :include_proxy_users, "proxy_users", "Proxy users"},
+    {:systems, :include_systems, "systems", "Systems"},
+    {:dismissed_hosts, :include_dismissed_hosts, "dismissed_hosts", "Dismissed hosts"}
   ]
   @tenant_resource_values Enum.map(@tenant_resource_groups, &elem(&1, 2))
 
@@ -56,6 +58,8 @@ defmodule AlterneraWeb.ImportLive do
       |> assign(:include_variables, true)
       |> assign(:include_reverse_sites, true)
       |> assign(:include_proxy_users, true)
+      |> assign(:include_systems, true)
+      |> assign(:include_dismissed_hosts, true)
       |> assign(:keep_access, false)
       |> assign(:pipeline_pick, nil)
       |> assign(:tests_left_out, MapSet.new())
@@ -523,7 +527,9 @@ defmodule AlterneraWeb.ImportLive do
               include_environments: @include_environments,
               include_variables: @include_variables,
               include_reverse_sites: @include_reverse_sites,
-              include_proxy_users: @include_proxy_users
+              include_proxy_users: @include_proxy_users,
+              include_systems: @include_systems,
+              include_dismissed_hosts: @include_dismissed_hosts
             } %>
             <%= if tenant_groups != [] or Enum.any?([
                      has_tests,

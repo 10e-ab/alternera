@@ -6,6 +6,6 @@ defmodule Alternera.ExportImport do
 
   use Boundary,
     top_level?: true,
-    deps: [Alternera, Alternera.{Pipelines, Plugins, Testing}],
+    deps: [Alternera, Alternera.{Landscape, Pipelines, Plugins, Testing}],
     exports: :all
 end
