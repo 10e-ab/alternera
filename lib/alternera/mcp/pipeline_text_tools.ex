@@ -823,6 +823,7 @@ defmodule Alternera.Mcp.PipelineTextTools do
 
     document
     |> Document.to_stored()
+    |> Map.put(:tenant_id, context.tenant)
     |> PipelineText.render(ids_to_names)
   end
 

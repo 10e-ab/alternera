@@ -352,7 +352,18 @@ some 170 KB. `list_pipeline_plugins` is the short form of its plugin list
 and the OTP application and version its module belongs to.
 `get_pipeline_text`, `check_pipeline_text` and `save_pipeline_text`
 (`Mcp.PipelineTextTools`) carry a pipeline as the Text layout's YAML
-(`ExportImport.PipelineText`). A save reads the text (`parse/2`), checks
+(`ExportImport.PipelineText`). `render/2` writes the export's
+`proxy_user_name` beside a step's `proxy_user_id` and the access block's
+`access_proxy_user_names`, read from the pipeline's tenant
+(`Exporter.proxy_user_names_of/1`, no read when the pipeline names no
+proxy user); `parse/2` drops both, so a save keeps the ids alone. The
+editor's Text layout (`PipelinesLive.Editor.TextMode`) passes the names
+in instead: it keeps them in `:text_user_names`, read when the text opens
+and again only when a session message brings an id it has not seen,
+because its template renders the text on every render. The History
+comparison's text diff (`FlowHistory.text_diff/2`) reads the names of
+both revisions' proxy users once and writes them the same way. A save
+reads the text (`parse/2`), checks
 it with `Pipelines.Validation.validate/2`, places each error on its line
 (`diagnostics/2`) and only then runs the `create_pipeline` or
 `update_pipeline` action with the fields, so the policies, `DraftGuard`

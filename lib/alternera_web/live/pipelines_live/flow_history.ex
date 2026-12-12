@@ -404,14 +404,19 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistory do
   @doc """
   The line diff (`DiffHelper.numbered_diff/2`) of two pipelines as the
   export writes them, without their tests: they are not part of a version.
-  An empty list when they read the same.
+  An empty list when they read the same. A step's proxy user and the
+  access block's carry their display names as the export writes them,
+  read once for both.
   """
   @spec text_diff(map(), map()) :: [map()]
-  def text_diff(old, new), do: DiffHelper.numbered_diff(yaml(old), yaml(new))
+  def text_diff(old, new) do
+    users = Exporter.proxy_user_names_of([old, new])
+    DiffHelper.numbered_diff(yaml(old, users), yaml(new, users))
+  end
 
-  defp yaml(pipeline) do
+  defp yaml(pipeline, users) do
     pipeline
-    |> Exporter.export_pipeline(%{}, %{})
+    |> Exporter.export_pipeline(%{}, users)
     |> Map.delete("tests")
     |> Exporter.to_yaml()
   end

@@ -1654,9 +1654,12 @@ records the error.
 A pipeline that another pipeline calls with a [Call step](plugin-call.md)
 is not checked: the pipeline that calls it was. In the
 Text layout, an export and over MCP they are `access_groups`,
-`access_proxy_users` and `access_scopes`. An export names the proxy
-users too, so an import into another environment lets in that
-environment's user of the same name
+`access_proxy_users` and `access_scopes`. The Text layout and an
+export name the proxy users too, in `access_proxy_user_names`, and a
+step that acts as a proxy user carries its name in `proxy_user_name`
+beside `proxy_user_id`. A save keeps only the ids, so editing a name in
+the text changes nothing. An import into another environment lets in
+that environment's user of the same name
 ([Import and export](import-export.md#importing)).
 
 With [release control](#releases) on, a saved change to these settings
@@ -4673,7 +4676,8 @@ timezone) and how many fields changed. The current revision is marked
   words and colour; a bar names removed steps, and the Pipeline and
   Match boxes say **changed** when theirs did. Steps are matched by id.
 - **Text** shows the two revisions as an export writes them (without
-  tests, which are not versioned) as a line diff; **UI** goes back and
+  tests, which are not versioned) as a line diff, naming each proxy
+  user beside its id; **UI** goes back and
   **Clear** drops the comparison. In the Text layout the comparison is
   always the line diff.
 

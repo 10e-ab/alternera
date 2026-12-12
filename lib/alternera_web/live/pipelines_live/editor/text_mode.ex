@@ -46,6 +46,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.TextMode do
   require Logger
 
   alias Alternera.Editing.Document
+  alias Alternera.ExportImport.Exporter
   alias Alternera.ExportImport.PipelineText
   alias Alternera.Pipelines.Catalogue
   alias Alternera.Pipelines.Guards
@@ -170,14 +171,46 @@ defmodule AlterneraWeb.PipelinesLive.Editor.TextMode do
   @spec dom_id(map()) :: String.t()
   def dom_id(assigns), do: assigns.dom_prefix <> "pipeline-text"
 
-  @doc "The editor's draft as text."
+  @doc """
+  The editor's draft as text. The proxy users' names are the ones kept in
+  `:text_user_names` (`with_user_names/3`), never read here: the editor's
+  template calls this on every render.
+  """
   @spec text(map()) :: String.t()
   def text(assigns), do: render(assigns, document(assigns))
 
   defp render(assigns, doc) do
+    users = assigns |> Map.get(:text_user_names, %{seen: MapSet.new(), names: %{}})
+
     doc
-    |> Document.to_stored()
-    |> PipelineText.render(Map.new(assigns.call_targets, &{to_string(&1.id), &1.name}))
+    |> stored(assigns)
+    |> PipelineText.render(
+      Map.new(assigns.call_targets, &{to_string(&1.id), &1.name}),
+      users.names
+    )
+  end
+
+  # The draft carries no tenant: the editor's, so the names are read from it.
+  defp stored(doc, assigns),
+    do: doc |> Document.to_stored() |> Map.put(:tenant_id, Map.get(assigns, :tenant_id))
+
+  # The names of the proxy users `docs` name, kept in `:text_user_names`:
+  # read again when one names an id not seen yet, or always with `force?`
+  # (the text opened: a user renamed since shows by its new name).
+  defp with_user_names(socket, docs, force?) do
+    %{assigns: assigns} = socket
+    kept = Map.get(assigns, :text_user_names, %{seen: MapSet.new(), names: %{}})
+    pipelines = docs |> Enum.reject(&is_nil/1) |> Enum.map(&stored(&1, assigns))
+    ids = MapSet.new(Exporter.proxy_user_ids_of(pipelines))
+
+    if force? or not MapSet.subset?(ids, kept.seen) do
+      names = Exporter.proxy_user_names_of(pipelines)
+      seen = if force?, do: ids, else: MapSet.union(kept.seen, ids)
+      kept_names = if force?, do: %{}, else: kept.names
+      assign(socket, :text_user_names, %{seen: seen, names: Map.merge(kept_names, names)})
+    else
+      socket
+    end
   end
 
   # The session's document, else the stored pipeline's.
@@ -227,6 +260,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.TextMode do
   # stored pipeline's (the first render comes before the editing session
   # is joined), and the element is never patched after.
   def handle("pipeline_text_open", _params, socket) do
+    socket = with_user_names(socket, [document(socket.assigns)], true)
     %{assigns: assigns} = socket
 
     {:noreply,
@@ -431,6 +465,8 @@ defmodule AlterneraWeb.PipelinesLive.Editor.TextMode do
           Phoenix.LiveView.Socket.t()
   def after_session_message(%{assigns: %{text_mode: true} = assigns} = socket, message, before)
       when is_tuple(message) and elem(message, 0) in [:ops, :resync] do
+    socket = with_user_names(socket, [document(assigns), before], false)
+    assigns = socket.assigns
     text = text(assigns)
 
     if document(assigns) == before or (before != nil and text == render(assigns, before)) do

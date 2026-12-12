@@ -464,13 +464,34 @@ defmodule Alternera.ExportImport.Exporter do
     |> read_user_names("the proxy users of tenant #{tenant_id}")
   end
 
-  # The display names of the proxy users a pipeline's Request (and other
-  # proxy-user plugins') steps act as
-  # and its access block names, read from its tenant; none for a pipeline
-  # without one.
-  defp step_user_names(rule) do
-    plugins = PluginRegistry.proxy_user_plugin_ids()
+  defp step_user_names(rule), do: proxy_user_names_of([rule])
 
+  @doc """
+  The display names, by id, of the proxy users the pipelines' steps act as
+  (a Request step, an Async step, another proxy-user plugin's) and their
+  access blocks name, read from the tenant of the first that has one: the
+  `users` of `export_pipeline/4` for several versions of one pipeline
+  (`PipelinesLive.FlowHistory.text_diff/2`). No read when none names one.
+  """
+  @spec proxy_user_names_of([map()]) :: %{String.t() => String.t()}
+  def proxy_user_names_of(rules) when is_list(rules) do
+    tenant_id = Enum.find_value(rules, &Map.get(&1, :tenant_id))
+    read_named_users(proxy_user_ids_of(rules), tenant_id)
+  end
+
+  @doc """
+  The ids of the proxy users the pipelines' steps act as and their access
+  blocks name, as `proxy_user_names_of/1` reads them, without a read: for
+  a caller that keeps the names and reads again only for an id it has not
+  seen (`PipelinesLive.Editor.TextMode`).
+  """
+  @spec proxy_user_ids_of([map()]) :: [String.t()]
+  def proxy_user_ids_of(rules) when is_list(rules) do
+    plugins = PluginRegistry.proxy_user_plugin_ids()
+    rules |> Enum.flat_map(&named_user_ids(&1, plugins)) |> Enum.uniq()
+  end
+
+  defp named_user_ids(rule, plugins) do
     step_ids =
       rule
       |> flow_steps()
@@ -485,8 +506,12 @@ defmodule Alternera.ExportImport.Exporter do
           []
       end)
 
+    step_ids ++ Enum.map(Map.get(rule, :access_proxy_users) || [], &to_string/1)
+  end
+
+  defp read_named_users(ids, tenant_id) do
     ids =
-      (step_ids ++ Enum.map(Map.get(rule, :access_proxy_users) || [], &to_string/1))
+      ids
       |> Enum.uniq()
       |> Enum.flat_map(fn id ->
         case Ecto.UUID.cast(id) do
@@ -495,7 +520,7 @@ defmodule Alternera.ExportImport.Exporter do
         end
       end)
 
-    case {ids, Map.get(rule, :tenant_id)} do
+    case {ids, tenant_id} do
       {[], _tenant_id} ->
         %{}
 
@@ -515,7 +540,12 @@ defmodule Alternera.ExportImport.Exporter do
         Map.new(users, &{to_string(&1.id), &1.display_name})
 
       {:error, error} ->
-        Logger.error("Export: could not read #{what}: #{inspect(error)}")
+        # Not "Export:": the Text layout, the assistant's pipeline text and
+        # the History diff read these names too.
+        Logger.error(
+          "ExportImport.Exporter: could not read the names of #{what}: #{inspect(error)}"
+        )
+
         %{}
     end
   end
