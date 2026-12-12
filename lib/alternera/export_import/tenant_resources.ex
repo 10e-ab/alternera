@@ -1014,7 +1014,7 @@ defmodule Alternera.ExportImport.TenantResources do
       %{"host_pattern" => pattern} = endpoint, {:ok, acc} when is_binary(pattern) ->
         case endpoint_environment(endpoint["environment"], refs) do
           {:ok, env_id} ->
-            {:cont, {:ok, acc ++ [%{host_pattern: pattern, environment_id: env_id}]}}
+            {:cont, {:ok, [%{host_pattern: pattern, environment_id: env_id} | acc]}}
 
           {:error, reason} ->
             {:halt, {:error, reason}}
@@ -1023,6 +1023,10 @@ defmodule Alternera.ExportImport.TenantResources do
       other, _acc ->
         {:halt, {:error, "endpoint #{inspect(other)} has no host_pattern"}}
     end)
+    |> case do
+      {:ok, attrs} -> {:ok, Enum.reverse(attrs)}
+      error -> error
+    end
   end
 
   defp endpoint_attrs(%{"endpoints" => other}, _refs),
@@ -1037,7 +1041,10 @@ defmodule Alternera.ExportImport.TenantResources do
       nil ->
         {:error, "its endpoint's environment #{inspect(name)} is neither here nor in the file"}
 
-      # Written before the systems; the preview only checks it is there.
+      # Only the preview gets here: an environment the file creates is
+      # written before the systems, and `apply_group/7` reads `references/1`
+      # again for each group, so at apply time it is a real id. A nil here
+      # at apply time would widen the endpoint to every environment.
       :in_file ->
         {:ok, nil}
 
