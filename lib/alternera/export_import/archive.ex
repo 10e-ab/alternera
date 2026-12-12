@@ -73,7 +73,8 @@ defmodule Alternera.ExportImport.Archive do
 
   `tenant_resources:` (default none) is `%{group => [document]}` from
   `TenantResources.export/1` (format version 17): the tenant's
-  environments, variables, reverse sites and proxy users, each written to
+  environments, variables, reverse sites and proxy users, and its systems
+  and dismissed hosts (format version 19), each written to
   `<group>/<name>.yaml` (`TenantResources.entry_name/2`). Export All passes
   them.
 
@@ -632,7 +633,9 @@ defmodule Alternera.ExportImport.Archive do
     "environments" => {:tenant_resources, :environments},
     "variables" => {:tenant_resources, :tenant_variables},
     "reverse_sites" => {:tenant_resources, :reverse_sites},
-    "proxy_users" => {:tenant_resources, :proxy_users}
+    "proxy_users" => {:tenant_resources, :proxy_users},
+    "systems" => {:tenant_resources, :systems},
+    "dismissed_hosts" => {:tenant_resources, :dismissed_hosts}
   }
 
   defp classify_and_parse(filename, content, acc) do

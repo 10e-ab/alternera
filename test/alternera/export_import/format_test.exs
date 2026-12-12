@@ -8,9 +8,10 @@ defmodule Alternera.ExportImport.FormatTest do
     # its own guide topics, version 12 its notes per plugin, version 13 its
     # registry schemas, version 14 its API definitions, version 17 its
     # environments, variables, reverse sites and proxy users, version 18
-    # the records of the resource packages.
-    test "returns 18" do
-      assert Format.current_version() == 18
+    # the records of the resource packages, version 19 the systems and
+    # dismissed hosts.
+    test "returns 19" do
+      assert Format.current_version() == 19
     end
   end
 
@@ -35,7 +36,8 @@ defmodule Alternera.ExportImport.FormatTest do
       assert Format.supported?(16)
       assert Format.supported?(17)
       assert Format.supported?(18)
-      refute Format.supported?(19)
+      assert Format.supported?(19)
+      refute Format.supported?(20)
     end
 
     test "returns false for version 0" do
@@ -72,6 +74,11 @@ defmodule Alternera.ExportImport.FormatTest do
       assert {:ok, ^data} = Format.migrate(data, 17)
     end
 
+    test "a version 18 document needs nothing for the systems" do
+      data = %{tenant_resources: %{}}
+      assert {:ok, ^data} = Format.migrate(data, 18)
+    end
+
     test "returns data unchanged for current version" do
       data = %{"name" => "test"}
       assert {:ok, ^data} = Format.migrate(data, 4)
@@ -84,7 +91,7 @@ defmodule Alternera.ExportImport.FormatTest do
     test "returns error for unsupported higher version" do
       assert {:error, message} = Format.migrate(%{}, 99)
       assert message =~ "Unsupported format version 99"
-      assert message =~ "This system supports up to version 18"
+      assert message =~ "This system supports up to version 19"
       assert message =~ "Please upgrade"
     end
 

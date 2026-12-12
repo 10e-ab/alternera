@@ -177,6 +177,14 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       :resources,
       "resources_live.html.heex"
     ),
+    page.(:systems, AlterneraWeb.SystemsLive, "/systems", :systems, "systems_live.html.heex"),
+    page.(
+      :system_page,
+      AlterneraWeb.SystemsLive.Show,
+      "/systems/:id",
+      :systems,
+      "systems_live/show.html.heex"
+    ),
     page.(
       :tenant,
       AlterneraWeb.TenantShowLive,

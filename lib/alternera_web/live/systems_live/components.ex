@@ -1,0 +1,343 @@
+defmodule AlterneraWeb.SystemsLive.Components do
+  @moduledoc """
+  What the Systems list (`AlterneraWeb.SystemsLive`) and a system's page
+  (`AlterneraWeb.SystemsLive.Show`) share: the traffic window and its
+  picker, the system form's fields and their parsing, the labels and badge
+  colours of a system's kind, lifecycle and criticality, the traffic
+  figures, and who may write.
+
+  The traffic is read asynchronously by both pages and held as
+  `:loading`, `:failed` or `{:ok, rows}`. A failed read shows
+  `traffic_error/1` and a dash in every figure: a page never shows zeros
+  for traffic it could not read.
+  """
+
+  use AlterneraWeb, :html
+
+  alias Alternera.Accounts.TenantRole
+  alias Alternera.Landscape.ExternalSystem
+  alias Alternera.Partition.UUIDv7
+  alias Alternera.Policies.SuperAdminCheck
+  alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
+
+  @windows [{1, "24 hours"}, {7, "7 days"}, {30, "30 days"}]
+  @default_days 30
+
+  @kind_labels %{
+    saas: "SaaS",
+    erp: "ERP",
+    database: "Database",
+    partner_api: "Partner API",
+    internal_service: "Internal service",
+    other: "Other"
+  }
+
+  @protocol_labels %{
+    http1: "HTTP/1.1",
+    http2: "HTTP/2",
+    websocket: "WebSocket",
+    passthrough: "Passthrough",
+    tls: "TLS"
+  }
+
+  @doc "The traffic windows offered, `{days, label}`."
+  def windows, do: @windows
+
+  @doc "The window in days `params[\"days\"]` names, 30 when it names none of `windows/0`."
+  @spec parse_days(map()) :: pos_integer()
+  def parse_days(params) do
+    case Integer.parse(to_string(params["days"] || "")) do
+      {days, ""} -> if List.keymember?(@windows, days, 0), do: days, else: @default_days
+      _other -> @default_days
+    end
+  end
+
+  @doc "The default window in days."
+  def default_days, do: @default_days
+
+  @doc """
+  `{from, to}` for the last `days` days. `to` is `UUIDv7.now/0`, not
+  `DateTime.utc_now/0`, so the newest rows' ids fall inside it.
+  """
+  @spec window(pos_integer()) :: {DateTime.t(), DateTime.t()}
+  def window(days) do
+    to = UUIDv7.now()
+    {DateTime.add(to, -days * 86_400, :second), to}
+  end
+
+  @doc """
+  Whether `user` may write the tenant's systems: a super admin or the
+  tenant's administrator (the resources' policies decide in the end).
+  """
+  @spec can_admin?(map() | nil, String.t() | nil, list() | nil) :: boolean()
+  def can_admin?(nil, _tenant_id, _memberships), do: false
+  def can_admin?(_user, nil, _memberships), do: false
+
+  def can_admin?(user, tenant_id, memberships),
+    do: SuperAdminCheck.user?(user) or TenantRole.tenant_admin?(user, tenant_id, memberships)
+
+  @doc "A path with the tenant query (and `params`) kept."
+  def href(tenant_query, base, params \\ %{}) do
+    query = Map.merge(tenant_query, params)
+    if query == %{}, do: base, else: base <> "?" <> URI.encode_query(query)
+  end
+
+  # ── labels and colours ──────────────────────────────────────────────
+
+  def kind_label(kind), do: Map.get(@kind_labels, kind, humanize(kind))
+  def lifecycle_label(lifecycle), do: humanize(lifecycle)
+  def criticality_label(criticality), do: humanize(criticality)
+
+  def lifecycle_color(:planned), do: "indigo"
+  def lifecycle_color(:active), do: "sky"
+  def lifecycle_color(:retiring), do: "amber"
+  def lifecycle_color(_retired), do: "gray"
+
+  def criticality_color(:critical), do: "fuchsia"
+  def criticality_color(:high), do: "orange"
+  def criticality_color(:medium), do: "blue"
+  def criticality_color(_low), do: "gray"
+
+  def protocols_text([]), do: "—"
+  def protocols_text(protocols), do: Enum.map_join(protocols, ", ", &protocol_label/1)
+
+  def protocol_label(protocol), do: Map.get(@protocol_labels, protocol, to_string(protocol))
+
+  def ports_text([]), do: "—"
+  def ports_text(ports), do: Enum.join(ports, ", ")
+
+  def bytes(value), do: FormatHelpers.format_bytes(value, "—")
+  def count(value) when is_integer(value), do: FormatHelpers.format_number(value)
+  def count(_value), do: "—"
+
+  defp humanize(nil), do: ""
+
+  defp humanize(value),
+    do: value |> to_string() |> String.replace("_", " ") |> String.capitalize()
+
+  # ── the system form ─────────────────────────────────────────────────
+
+  @doc "The form of a new system, with `hosts` as its endpoints."
+  def new_system_form(hosts \\ []) do
+    to_form(
+      %{
+        "name" => "",
+        "key" => "",
+        "kind" => "other",
+        "lifecycle" => "active",
+        "criticality" => "medium",
+        "description" => "",
+        "endpoints" => Enum.join(hosts, "\n")
+      },
+      as: :system
+    )
+  end
+
+  @doc "The form of `system`'s fields, for an edit."
+  def edit_system_form(%ExternalSystem{} = system) do
+    to_form(
+      %{
+        "name" => system.name,
+        "key" => system.key,
+        "kind" => to_string(system.kind),
+        "lifecycle" => to_string(system.lifecycle),
+        "criticality" => to_string(system.criticality),
+        "description" => system.description || ""
+      },
+      as: :system
+    )
+  end
+
+  @doc """
+  The attributes a create or an update takes from the form's params: an
+  unknown kind, lifecycle or criticality is left out (and so refused or
+  defaulted by the resource), an empty description is none.
+  """
+  @spec system_attrs(map()) :: map()
+  def system_attrs(params) do
+    %{
+      name: String.trim(params["name"] || ""),
+      key: String.trim(params["key"] || ""),
+      description: blank_to_nil(String.trim(params["description"] || ""))
+    }
+    |> put_choice(:kind, params["kind"], ExternalSystem.kinds())
+    |> put_choice(:lifecycle, params["lifecycle"], ExternalSystem.lifecycles())
+    |> put_choice(:criticality, params["criticality"], ExternalSystem.criticalities())
+  end
+
+  @doc "The endpoints of the form's text, one per non-empty line, for every environment."
+  @spec endpoint_lines(String.t() | nil) :: [map()]
+  def endpoint_lines(text) do
+    (text || "")
+    |> String.split(["\r\n", "\n"])
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.uniq()
+    |> Enum.map(&%{host_pattern: &1})
+  end
+
+  defp put_choice(attrs, key, value, allowed) do
+    case Enum.find(allowed, &(Atom.to_string(&1) == value)) do
+      nil -> attrs
+      atom -> Map.put(attrs, key, atom)
+    end
+  end
+
+  defp blank_to_nil(""), do: nil
+  defp blank_to_nil(value), do: value
+
+  def kind_options, do: Enum.map(ExternalSystem.kinds(), &{kind_label(&1), Atom.to_string(&1)})
+
+  def lifecycle_options,
+    do: Enum.map(ExternalSystem.lifecycles(), &{lifecycle_label(&1), Atom.to_string(&1)})
+
+  def criticality_options,
+    do: Enum.map(ExternalSystem.criticalities(), &{criticality_label(&1), Atom.to_string(&1)})
+
+  @doc """
+  The system form's fields: name, key, kind, lifecycle, criticality and
+  description, plus the endpoints when `endpoints` (a new system).
+  """
+  attr :form, Phoenix.HTML.Form, required: true
+  attr :id, :string, required: true
+  attr :endpoints, :boolean, default: false
+
+  def system_fields(assigns) do
+    ~H"""
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <.input
+        field={@form[:name]}
+        id={"#{@id}-name"}
+        label="Name"
+        type="text"
+        maxlength="120"
+        placeholder="Billing"
+        required
+        phx-debounce="200"
+      />
+      <.input
+        field={@form[:key]}
+        id={"#{@id}-key"}
+        label="Key"
+        type="text"
+        maxlength="64"
+        class="mt-2 block w-full font-mono"
+        placeholder="billing"
+        required
+        phx-debounce="200"
+      />
+    </div>
+    <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+      The key is the system's short name in the tenant: lower-case letters, digits, - and _.
+      An export, an import and the assistant name the system by it.
+    </p>
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-4">
+      <.input
+        field={@form[:kind]}
+        id={"#{@id}-kind"}
+        label="Kind"
+        type="select"
+        options={kind_options()}
+      />
+      <.input
+        field={@form[:lifecycle]}
+        id={"#{@id}-lifecycle"}
+        label="Lifecycle"
+        type="select"
+        options={lifecycle_options()}
+      />
+      <.input
+        field={@form[:criticality]}
+        id={"#{@id}-criticality"}
+        label="Criticality"
+        type="select"
+        options={criticality_options()}
+      />
+    </div>
+    <div class="mt-4">
+      <.input
+        field={@form[:description]}
+        id={"#{@id}-description"}
+        label="Description"
+        type="textarea"
+        rows="2"
+        maxlength="2000"
+        placeholder="What the system is, for people"
+        phx-debounce="300"
+      />
+    </div>
+    <div :if={@endpoints} class="mt-4">
+      <.input
+        field={@form[:endpoints]}
+        id={"#{@id}-endpoints"}
+        label="Endpoints"
+        type="textarea"
+        rows="4"
+        class="mt-2 block w-full font-mono"
+        placeholder="api.billing.example\n*.billing.example:8443"
+        phx-debounce="300"
+      />
+      <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+        One per line, an exact host like api.example.com or *.example.com, with an optional
+        :port. Each applies to every environment; a system's page sets one per environment.
+      </p>
+    </div>
+    """
+  end
+
+  # ── pieces of both pages ────────────────────────────────────────────
+
+  @doc "The window picker: a segmented control that sends `window` with `days`."
+  attr :id, :string, required: true
+  attr :days, :integer, required: true
+
+  def window_picker(assigns) do
+    assigns = assign(assigns, :windows, @windows)
+
+    ~H"""
+    <div id={@id} class="alternera-segmented" role="radiogroup" aria-label="Traffic window">
+      <button
+        :for={{days, label} <- @windows}
+        type="button"
+        role="radio"
+        id={"#{@id}-#{days}"}
+        aria-checked={to_string(@days == days)}
+        phx-click="window"
+        phx-value-days={days}
+        class="alternera-segment px-3"
+      >
+        {label}
+      </button>
+    </div>
+    """
+  end
+
+  @doc "The callout of a traffic read that failed."
+  attr :id, :string, required: true
+  attr :class, :any, default: nil
+
+  def traffic_error(assigns) do
+    ~H"""
+    <.callout id={@id} kind={:error} class={@class}>
+      <:title>The traffic could not be read</:title>
+      The connection records of this window could not be read, so no traffic figures are shown.
+      Reload the page to try again; the server log has the reason.
+    </.callout>
+    """
+  end
+
+  @doc "A muted line while the traffic is read."
+  attr :id, :string, required: true
+
+  def traffic_loading(assigns) do
+    ~H"""
+    <p id={@id} class="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-300">
+      <.icon name="hero-arrow-path" class="w-4 h-4 animate-spin" /> Reading the traffic…
+    </p>
+    """
+  end
+
+  @doc "The window's label for prose: `the last 30 days`."
+  def window_text(1), do: "the last 24 hours"
+  def window_text(days), do: "the last #{days} days"
+end

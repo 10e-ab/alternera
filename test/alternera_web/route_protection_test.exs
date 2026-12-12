@@ -46,6 +46,8 @@ defmodule AlterneraWeb.RouteProtectionTest do
                     {:get, "/resources"},
                     {:get, "/resources/:resource"},
                     {:get, "/resources/:package/pages/:page"},
+                    {:get, "/systems"},
+                    {:get, "/systems/:id"},
                     {:get, "/import"},
                     {:get, "/export"},
                     {:get, "/tests"},

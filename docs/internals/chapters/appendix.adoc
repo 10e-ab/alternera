@@ -244,7 +244,7 @@ that parent could then call its siblings.
 | Kernel, `Proxy`, and in that order each other; `Testing.Assertions` the Kernel alone; `Testing` also `Telemetry` and `Conformance`
 
 | Above them
-| `Search`, `ExportImport`, `CompiledVersionPruner`, `DeletedVersionPruner`, `PluginFileCleanup`, `Monitoring.HealthCheck`, `Assistant`, `Workers`, `Mcp`, `Workers.RecipeStalenessChecker` (above `Mcp`, which depends on `Workers`), `Seeds`, `Release`
+| `Search`, `Landscape`, `ExportImport`, `CompiledVersionPruner`, `DeletedVersionPruner`, `PluginFileCleanup`, `Monitoring.HealthCheck`, `Assistant`, `Workers`, `Mcp`, `Workers.RecipeStalenessChecker` (above `Mcp`, which depends on `Workers`), `Seeds`, `Release`
 | what each one lists
 
 | Web

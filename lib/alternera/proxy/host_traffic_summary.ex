@@ -39,6 +39,15 @@ defmodule Alternera.Proxy.HostTrafficSummary do
 
   `http_exchanges` is deliberately not read: it has no host column and its
   sizes are body sizes, not bytes on the wire.
+
+  ## Per host and port
+
+  `for_tenant/4` with `by: :host_port` groups by the port too
+  (`outbound_connections.port`, `inbound_connections.target_port`,
+  `websocket_sessions.upstream_port`), and every row carries `:port`. The
+  system registry (`Landscape.Traffic`) reads it that way, since an endpoint
+  may name a port. The default, `by: :host`, is the Metrics tab's, with
+  `port: nil` on every row.
   """
 
   require Logger
@@ -48,6 +57,7 @@ defmodule Alternera.Proxy.HostTrafficSummary do
 
   @type row :: %{
           host: String.t(),
+          port: pos_integer() | nil,
           connections: non_neg_integer(),
           bytes_sent: non_neg_integer(),
           bytes_received: non_neg_integer(),
@@ -66,59 +76,71 @@ defmodule Alternera.Proxy.HostTrafficSummary do
     AND (id >= $2 OR disconnected_at IS NULL OR disconnected_at >= $4)
   """
 
-  @outbound_sql """
-  SELECT host,
-         COUNT(*)::bigint,
-         COALESCE(SUM(bytes_sent), 0)::bigint,
-         COALESCE(SUM(bytes_received), 0)::bigint,
-         BOOL_OR(pool_type IN ('http1', 'streaming_h1_pool')),
-         BOOL_OR(pool_type IN ('http2', 'streaming_h2_holder')),
-         BOOL_OR(connection_type = 'https')
-  FROM outbound_connections
-  WHERE #{@window_sql}
-  GROUP BY host
-  """
+  defp outbound_sql(group) do
+    """
+    SELECT host, #{port_column(group, "port")},
+           COUNT(*)::bigint,
+           COALESCE(SUM(bytes_sent), 0)::bigint,
+           COALESCE(SUM(bytes_received), 0)::bigint,
+           BOOL_OR(pool_type IN ('http1', 'streaming_h1_pool')),
+           BOOL_OR(pool_type IN ('http2', 'streaming_h2_holder')),
+           BOOL_OR(connection_type = 'https')
+    FROM outbound_connections
+    WHERE #{@window_sql}
+    GROUP BY 1, 2
+    """
+  end
 
   # Not swapped: the tunnel loop writes these host-facing (see moduledoc).
-  @passthrough_sql """
-  SELECT target_host,
-         COUNT(*)::bigint,
-         COALESCE(SUM(bytes_sent), 0)::bigint,
-         COALESCE(SUM(bytes_received), 0)::bigint
-  FROM inbound_connections
-  WHERE #{@window_sql}
-    AND connection_type = 'passthrough'
-    AND target_host IS NOT NULL
-  GROUP BY target_host
-  """
+  defp passthrough_sql(group) do
+    """
+    SELECT target_host, #{port_column(group, "target_port")},
+           COUNT(*)::bigint,
+           COALESCE(SUM(bytes_sent), 0)::bigint,
+           COALESCE(SUM(bytes_received), 0)::bigint
+    FROM inbound_connections
+    WHERE #{@window_sql}
+      AND connection_type = 'passthrough'
+      AND target_host IS NOT NULL
+    GROUP BY 1, 2
+    """
+  end
 
   # `bytes_sent` is server-to-client on a session row, so read swapped.
-  @websocket_sql """
-  SELECT upstream_host,
-         COUNT(*)::bigint,
-         COALESCE(SUM(bytes_received), 0)::bigint,
-         COALESCE(SUM(bytes_sent), 0)::bigint,
-         BOOL_OR(protocol = 'wss')
-  FROM websocket_sessions
-  WHERE #{@window_sql}
-    AND upstream_host IS NOT NULL
-  GROUP BY upstream_host
-  """
+  defp websocket_sql(group) do
+    """
+    SELECT upstream_host, #{port_column(group, "upstream_port")},
+           COUNT(*)::bigint,
+           COALESCE(SUM(bytes_received), 0)::bigint,
+           COALESCE(SUM(bytes_sent), 0)::bigint,
+           BOOL_OR(protocol = 'wss')
+    FROM websocket_sessions
+    WHERE #{@window_sql}
+      AND upstream_host IS NOT NULL
+    GROUP BY 1, 2
+    """
+  end
+
+  defp port_column(:host, _column), do: "NULL::bigint"
+  defp port_column(:host_port, column), do: column <> "::bigint"
 
   @doc """
-  Per-host totals for `tenant_id` over `from..to`, one row per host, sorted
-  by total bytes descending and then by host.
+  Per-host totals for `tenant_id` over `from..to`, one row per host (per
+  host and port with `by: :host_port`), sorted by total bytes descending and
+  then by host.
 
   Returns `{:error, reason}` when any of the three reads fails; a partial
   union would report a host with fewer bytes than it moved.
   """
-  @spec for_tenant(binary(), DateTime.t(), DateTime.t()) :: {:ok, [row()]} | {:error, term()}
-  def for_tenant(tenant_id, %DateTime{} = from, %DateTime{} = to) do
+  @spec for_tenant(binary(), DateTime.t(), DateTime.t(), keyword()) ::
+          {:ok, [row()]} | {:error, term()}
+  def for_tenant(tenant_id, %DateTime{} = from, %DateTime{} = to, opts \\ []) do
     params = window_params(tenant_id, from, to)
+    group = Keyword.get(opts, :by, :host)
 
-    with {:ok, outbound} <- query(@outbound_sql, params, "outbound connections"),
-         {:ok, passthrough} <- query(@passthrough_sql, params, "passthrough tunnels"),
-         {:ok, websocket} <- query(@websocket_sql, params, "websocket sessions") do
+    with {:ok, outbound} <- query(outbound_sql(group), params, "outbound connections"),
+         {:ok, passthrough} <- query(passthrough_sql(group), params, "passthrough tunnels"),
+         {:ok, websocket} <- query(websocket_sql(group), params, "websocket sessions") do
       rows =
         %{}
         |> merge_rows(outbound, &outbound_row/1)
@@ -126,7 +148,7 @@ defmodule Alternera.Proxy.HostTrafficSummary do
         |> merge_rows(websocket, &websocket_row/1)
         |> Map.values()
         |> Enum.map(&finish_row/1)
-        |> Enum.sort_by(&{-&1.bytes_total, &1.host})
+        |> Enum.sort_by(&{-&1.bytes_total, &1.host, &1.port || 0})
 
       {:ok, rows}
     end
@@ -152,32 +174,33 @@ defmodule Alternera.Proxy.HostTrafficSummary do
     end
   end
 
-  defp outbound_row([host, connections, sent, received, http1?, http2?, tls?]) do
+  defp outbound_row([host, port, connections, sent, received, http1?, http2?, tls?]) do
     protocols =
       [{:http1, http1?}, {:http2, http2?}, {:tls, tls?}]
       |> Enum.filter(&elem(&1, 1))
       |> Enum.map(&elem(&1, 0))
 
-    {host, connections, sent, received, protocols}
+    {host, port, connections, sent, received, protocols}
   end
 
-  defp passthrough_row([host, connections, sent, received]),
-    do: {host, connections, sent, received, [:passthrough]}
+  defp passthrough_row([host, port, connections, sent, received]),
+    do: {host, port, connections, sent, received, [:passthrough]}
 
-  defp websocket_row([host, connections, sent, received, wss?]) do
+  defp websocket_row([host, port, connections, sent, received, wss?]) do
     protocols = if wss?, do: [:websocket, :tls], else: [:websocket]
-    {host, connections, sent, received, protocols}
+    {host, port, connections, sent, received, protocols}
   end
 
   defp merge_rows(acc, rows, shape) do
     Enum.reduce(rows, acc, fn raw, acc ->
-      {host, connections, sent, received, protocols} = shape.(raw)
+      {host, port, connections, sent, received, protocols} = shape.(raw)
 
       Map.update(
         acc,
-        host,
+        {host, port},
         %{
           host: host,
+          port: port,
           connections: connections,
           bytes_sent: sent,
           bytes_received: received,

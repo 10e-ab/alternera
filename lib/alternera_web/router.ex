@@ -268,6 +268,10 @@ defmodule AlterneraWeb.Router do
       # A resource package's own page (`page` in its domain's `alternera_ui`).
       live "/resources/:package/pages/:page", ResourcesLive, :page
 
+      # The system registry (spec 070): `:id` is a system's id or key
+      live "/systems", SystemsLive, :index
+      live "/systems/:id", SystemsLive.Show, :show
+
       # Import and the Export page
       live "/import", ImportLive, :index
       live "/export", ExportLive, :index
@@ -470,6 +474,18 @@ defmodule AlterneraWeb.Router do
         :generate_api_example,
         :save_api_example,
         :delete_api_example,
+        :list_systems,
+        :get_system,
+        :get_system_traffic,
+        :list_unassigned_hosts,
+        :create_system,
+        :update_system,
+        :delete_system,
+        :add_system_endpoint,
+        :update_system_endpoint,
+        :delete_system_endpoint,
+        :dismiss_hosts,
+        :restore_hosts,
         :list_usage_plans,
         :create_usage_plan,
         :update_usage_plan,

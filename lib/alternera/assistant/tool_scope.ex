@@ -37,6 +37,9 @@ defmodule Alternera.Assistant.ToolScope do
   alias Alternera.Pipelines.PluginTools
 
   @traffic_tools [
+    # Per-host connection and byte counts, by system or unclaimed.
+    :get_system_traffic,
+    :list_unassigned_hosts,
     :search_http_proxy_logs,
     # Counts only, but filtered by the same URL, header and body text.
     :get_http_traffic_timeline,
@@ -399,6 +402,19 @@ defmodule Alternera.Assistant.ToolScope do
     :create_usage_plan,
     :update_usage_plan,
     :delete_usage_plan,
+    # The system registry (spec 070): the configuration around the
+    # tenant's pipelines, read and written at the user's role. Nothing of it
+    # reaches live traffic; its deletes ask first.
+    :list_systems,
+    :get_system,
+    :create_system,
+    :update_system,
+    :delete_system,
+    :add_system_endpoint,
+    :update_system_endpoint,
+    :delete_system_endpoint,
+    :dismiss_hosts,
+    :restore_hosts,
     :get_caller_usage,
     :reset_caller_usage,
     :list_proxy_user_jwt_subjects,
@@ -544,6 +560,8 @@ defmodule Alternera.Assistant.ToolScope do
       :delete_proxy_user_api_key,
       :delete_trusted_issuer,
       :delete_usage_plan,
+      :delete_system,
+      :delete_system_endpoint,
       :delete_proxy_user_jwt_subject,
       :delete_tenant_certificate,
       :delete_proxy_client_cert,

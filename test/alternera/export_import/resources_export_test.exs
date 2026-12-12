@@ -91,7 +91,7 @@ defmodule Alternera.ExportImport.ResourcesExportTest do
     end
 
     currency = Jason.decode!(files["resources/finance.currency.json"])
-    assert currency["format_version"] == 18
+    assert currency["format_version"] == 19
     assert currency["resource_type"] == "resource_records"
     assert currency["resource"] == "finance.currency"
     assert currency["records"] |> Enum.map(& &1["code"]) |> Enum.sort() == ~w(JPY SEK)
@@ -103,7 +103,7 @@ defmodule Alternera.ExportImport.ResourcesExportTest do
     assert is_binary(vat["rate"])
 
     meta = YamlElixir.read_from_string!(files["meta.yaml"])
-    assert meta["format_version"] == 18
+    assert meta["format_version"] == 19
     assert meta["resource_counts"]["resource_records"] == 5
   end
 
