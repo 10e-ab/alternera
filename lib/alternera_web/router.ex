@@ -832,7 +832,7 @@ defmodule AlterneraWeb.Router do
 
     # Client-certificate test identity (029): register the client's public
     # certificate against a fresh cert-authenticated client, so load and
-    # system tests can exercise the secure ingress. The client keeps the
+    # system tests can exercise the secure ingress. The caller keeps the
     # private key — it is never sent here.
     post "/tenants/:id/test-client-certs", TestController, :mint_test_client_cert
 

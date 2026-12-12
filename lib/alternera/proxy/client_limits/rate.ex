@@ -15,7 +15,7 @@ defmodule Alternera.Proxy.ClientLimits.Rate do
   Times are monotonic microseconds, so a key's state never leaves the node
   that counts it. A key whose TAT is ahead of `now` (one that is being
   used) is moved by adding `T` to the cell (`:atomics.add_get/3`): every
-  client moves it once, none can lose a race, and the TAT it took is the
+  caller moves it once, none can lose a race, and the TAT it took is the
   sum less `T`. One the TAT refuses takes its `T` back, so for that
   instant a concurrent request can see the key one interval further on
   and be refused too, which errs towards refusing. A key whose TAT is in
@@ -240,7 +240,7 @@ defmodule Alternera.Proxy.ClientLimits.Rate do
     do: attempt(table, key, interval, tolerance, burst, now, attempts - 1)
 
   # Sixteen lost races in a row: only a key whose TAT keeps falling behind
-  # `now` races at all, so this is a key restarted by every client at once.
+  # `now` races at all, so this is a key restarted by every caller at once.
   # Logged at debug: a client flooding one key would otherwise write a
   # warning per request; the refusal itself is counted by `ClientLimits`.
   defp retry(_table, key, interval, tolerance, burst, now, _attempts) do

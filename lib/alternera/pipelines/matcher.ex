@@ -129,7 +129,7 @@ defmodule Alternera.Pipelines.Matcher do
   end
 
   @doc """
-  `matches?/2` for a request whose `request_target/1` the client holds.
+  `matches?/2` for a request whose `request_target/1` the caller holds.
   """
   @spec matches?(map(), map(), request_target()) :: boolean()
   def matches?(pipeline, request, target) do

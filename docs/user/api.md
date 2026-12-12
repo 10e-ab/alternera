@@ -300,8 +300,8 @@ carries microseconds, and a rounded one never matches. When the
 pipeline was saved since, nothing is written and the answer is `409`
 with the code `stale`; the error's `meta` gives the current `updated_at`
 and who saved it. Without it a `PATCH` writes over whatever was saved in
-between. A pipeline's `clients` field, the pipelines that call it, is
-sent only when asked for: `?fields[pipeline]=name,clients`.
+between. A pipeline's `callers` field, the pipelines that call it, is
+sent only when asked for: `?fields[pipeline]=name,callers`.
 
 These routes give a program what the [pipeline editor](pipelines.md)
 gives a person, and answer as the MCP tools of the same purpose do
@@ -337,7 +337,7 @@ JSON. Members read and tenant admins write:
 | `POST …/:id/promote` | Makes a release live in the next environment after the furthest one it is live in, skipping those that follow saves, the default one last; answers the release with `environment` (`id`, `name`; `id` null for the default one) | A tenant admin; release control for the default environment |
 | `POST …/:id/rollback` with an `environment_id` | Goes back to a release in that environment, to the set it served there when it was last made live in it | A tenant admin; the `environments` gate |
 | `POST …/:id/rollback` without one | Goes back to a release in the default environment, as a new release with its set | A tenant admin; release control on |
-| `GET …/:id/export` | The file as YAML, masked for the client | A member |
+| `GET …/:id/export` | The file as YAML, masked for the caller | A member |
 | `DELETE …/:id` | Deletes a ready release | A tenant admin |
 | `GET …/environments` | The environments in the order promotion follows, with what each runs (below) | A member |
 | `POST …/control` | Takes `release_control` and switches it as the tab's switch does; answers it and the active release | A tenant admin |

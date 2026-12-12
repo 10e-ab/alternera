@@ -173,7 +173,7 @@ defmodule Alternera.ExportImport.TenantResources do
   @doc """
   `{:ok, %{group => [document]}}` of `tenant_id`'s records, each group
   sorted by key, or `{:error, message}` (logged). The records are read
-  without policies, so the client says what its actor may have:
+  without policies, so the caller says what its actor may have:
   `clients: false` leaves the clients out (an empty group), as
   their own read policy does for a member below test admin; every member
   may read the rest.

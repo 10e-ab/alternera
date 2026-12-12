@@ -250,7 +250,7 @@ config :alternera,
     # Outbound HTTP/1.1 (proxy -> upstream). The streaming pool's worker count
     # per upstream key is `H1ConnectionPool.default_size/0` (16), overridden
     # per tenant by `streaming_h1_pool_size`; there is no global knob for it.
-    # Pool checkout timeout: how long a client waits to acquire a pooled connection.
+    # Pool checkout timeout: how long a caller waits to acquire a pooled connection.
     # 30s handles HTTP/2→HTTP/1 fan-out where many multiplexed streams compete
     # for a limited pool of HTTP/1.1 connections to the same upstream.
     # Tunable at runtime via ALTERNERA_OUTBOUND_HTTP1_POOL_TIMEOUT_MS env var.

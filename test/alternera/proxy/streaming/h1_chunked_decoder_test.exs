@@ -549,7 +549,7 @@ defmodule Alternera.Proxy.Streaming.H1ChunkedDecoderTest do
   end
 
   describe "an incomplete chunk-size line is held, not forwarded" do
-    # The pass-through mode hands `consumed` to the client, who writes it to
+    # The pass-through mode hands `consumed` to the caller, who writes it to
     # the other hop. Returning a size line before it had parsed forwarded up
     # to 4 KiB that no grammar had seen: a bare-LF "body" carrying a second
     # request went upstream verbatim.

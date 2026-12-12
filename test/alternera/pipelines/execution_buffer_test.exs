@@ -142,7 +142,7 @@ defmodule Alternera.Pipelines.ExecutionBufferTest do
   end
 
   # ExchangeBuffer's path: built in its chunk task, queued from its flusher.
-  test "records built already are queued in the client", ctx do
+  test "records built already are queued in the caller", ctx do
     exchange_id = insert_exchange!(ctx.tenant.id)
 
     records =
@@ -329,7 +329,7 @@ defmodule Alternera.Pipelines.ExecutionBufferTest do
     assert [%{vars: %{"x-api-key" => "k1"}}] = plain.summary.steps
   end
 
-  # The records are built in a task of their own (the client may be a
+  # The records are built in a task of their own (the caller may be a
   # connection process), which queues them on the buffer before it exits.
   # A task that finished before the monitor was set reads as `:noproc`
   # (CI, 2026-10-15); what it queued is asserted after.

@@ -35,7 +35,7 @@ defmodule Alternera.Proxy.SecureIngress do
 
   require Logger
   # Record macros for SAN extraction — the shared module exposes the OTP
-  # records and leaves reading them to each client's policy code.
+  # records and leaves reading them to each caller's policy code.
   require Alternera.SSL.X509
 
   alias Alternera.EndpointConfig
@@ -291,7 +291,7 @@ defmodule Alternera.Proxy.SecureIngress do
 
   Returns `{:ok, accept}` or `{:error, reason}`; on error the socket is
   already closed and the refusal logged (and recorded/counted where the
-  contract says so). Clients only propagate.
+  contract says so). Callers only propagate.
   """
   @spec tls_accept(:gen_tcp.socket(), binary(), String.t()) ::
           {:ok, accept()} | {:error, atom()}

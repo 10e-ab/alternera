@@ -2090,7 +2090,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
 
   `window` is the `{from_id, to_id}` pair from `id_window/1`, or `nil` for an
   unbounded window. It is a required argument rather than an optional one on
-  purpose: the whole failure mode this guards against is a client that forgets
+  purpose: the whole failure mode this guards against is a caller that forgets
   a rule the database query applies, and a default would hide exactly that.
 
   Must stay in step with `apply_exchange_filters/2` and

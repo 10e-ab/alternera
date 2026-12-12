@@ -319,7 +319,7 @@ defmodule Alternera.Proxy.HttpExchange do
       # Apply custom filters in preparation
       prepare __MODULE__.PrepareSearchFilters
 
-      # JSON:API only: masks the response for a client who may not see the
+      # JSON:API only: masks the response for a caller who may not see the
       # tenant's recorded values unmasked. The internal :search action below
       # stays raw for the web UI, which masks for display itself.
       prepare Alternera.Proxy.Preparations.MaskApiResults
@@ -437,7 +437,7 @@ defmodule Alternera.Proxy.HttpExchange do
 
       # The header, query-param and body filters match the masked forms of
       # the columns while the tenant's allow_filter_on_masked_data is off,
-      # as every other search does (MaskedSearch) — unless the client may see
+      # as every other search does (MaskedSearch) — unless the caller may see
       # this tenant's recorded values unmasked (MaskingAccess), in which case
       # their search matches the stored values like everything else they read.
       # The response itself is masked by a separate preparation on :api_read,
@@ -1515,7 +1515,7 @@ defmodule Alternera.Proxy.HttpExchange do
   end
 
   @doc """
-  The `user_agent` calculation, in Elixir, for a client that holds the
+  The `user_agent` calculation, in Elixir, for a caller that holds the
   request headers already (masked ones, for an output that masks): the
   value of the `user-agent` entry, whatever its case, or nil. A map holding
   the header under two spellings answers the one whose key sorts first byte

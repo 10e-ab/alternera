@@ -1,6 +1,6 @@
 defmodule AlterneraWeb.Plugs.AuthorizeTenant do
   @moduledoc """
-  Refuses an export, import or certificate-download request whose client may
+  Refuses an export, import or certificate-download request whose caller may
   not act in the tenant the path (or `?tenant_id=`) names.
 
   All three controllers mount this, and it answers through

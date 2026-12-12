@@ -154,7 +154,7 @@ defmodule Alternera.Matching do
   @doc """
   Whether every condition holds. The conditions go through `conditions/1`
   first: a disabled condition, or an entry that is not a map, is dropped
-  (pipelines never write `"enabled"`; tests' clients filtered already).
+  (pipelines never write `"enabled"`; tests' callers filtered already).
   nil holds.
 
   Options:

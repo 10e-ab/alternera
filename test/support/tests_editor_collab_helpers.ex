@@ -33,7 +33,7 @@ defmodule AlterneraWeb.TestsEditorCollabHelpers do
   @doc """
   A tenant masking `x-customer-ref`, Ada, Bob, Tess and Vic signed in on
   connections of their own, and a mock whose editing session is stopped
-  when the test ends. The client puts the tenant in whichever settings
+  when the test ends. The caller puts the tenant in whichever settings
   cache its LiveViews read.
   """
   def setup_tests_editor_collab(%{conn: conn}) do

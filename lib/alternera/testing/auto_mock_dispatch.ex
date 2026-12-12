@@ -16,7 +16,7 @@ defmodule Alternera.Testing.AutoMockDispatch do
 
   Contract: pure delegation to `AutoMockCreator.*_from_view/4` (and
   `delete_mocks/3`). All work runs under the `Alternera.TaskSupervisor`
-  so the client process isn't blocked on DB writes.
+  so the caller process isn't blocked on DB writes.
 
   ## Who may send the headers
 

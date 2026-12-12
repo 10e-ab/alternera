@@ -33,7 +33,7 @@ defmodule Alternera.Accounts.EffectiveRole do
   the row again, so a change made since the mount is what it acts on.
 
   An actor can carry such a list itself, as its `:memberships` metadata
-  (`Checks.ActorRoles.memberships/1`): a client that asks many policies
+  (`Checks.ActorRoles.memberships/1`): a caller that asks many policies
   about one actor at once puts it there, and every check of the batch
   (`fetch/3` with no list of its own, `membership?/4`) answers from it.
   `Mcp.ContextReport` does, for the stand-in key it asks every tool's
@@ -85,7 +85,7 @@ defmodule Alternera.Accounts.EffectiveRole do
   `:super_admin` under the licensed bypass reports `view_unmasked: true`
   (the bypass already grants everything the flag would); no tenant or no
   enabled membership reports `role: nil, view_unmasked: false`. One
-  membership read, shared with `fetch/2` so a client that needs both the
+  membership read, shared with `fetch/2` so a caller that needs both the
   role and the flag (`Alternera.MaskingAccess`) does not read the
   membership row twice.
   """

@@ -166,7 +166,7 @@ defmodule AlterneraWeb.RouteProtectionTest do
     {:post, "/api/test/rate-limiting/resume"},
     {:post, "/api/test/passthrough-stats/flush"},
     # Webhook: the :api pipeline authenticates first, the scenario token in
-    # the path is only resolved inside the client's tenants afterwards
+    # the path is only resolved inside the caller's tenants afterwards
     {:post, "/api/webhooks/scenarios/:token"}
   ]
 

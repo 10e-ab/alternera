@@ -452,7 +452,7 @@ defmodule Alternera.Search.QueryBuilder do
 
   @doc """
   Deliberately search the stored values, masked or not — the explicit
-  opposite of `gate_masked_search/2`, for clients that are not answering a
+  opposite of `gate_masked_search/2`, for callers that are not answering a
   viewer (tests of the filters themselves, internal lookups).
   """
   @spec search_stored_values(Ash.Query.t() | module()) :: Ash.Query.t()
@@ -466,7 +466,7 @@ defmodule Alternera.Search.QueryBuilder do
   The masking configuration stored on the query by `gate_masked_search/2`
   (nil when the tenant's searches match stored values) or by
   `search_stored_values/1` (nil). A query that went through neither is a
-  client bug that would silently search raw values, so it raises.
+  caller bug that would silently search raw values, so it raises.
 
   Public for the field catalogues (`Alternera.Search.Fields.*`), whose
   sensitive conditions read it the way this module's simple filters do.

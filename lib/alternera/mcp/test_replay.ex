@@ -9,7 +9,7 @@ defmodule Alternera.Mcp.TestReplay do
 
   The exchanges are the tenant's newest (`exchanges`, at most #{@max}) in
   the last `hours`, optionally only those whose URL's host (and port)
-  contains `host`, read as the client; the path and query are not
+  contains `host`, read as the caller; the path and query are not
   compared, so the count tells nothing about them. Each request is
   matched as the matcher matches it (`TestMatcher.matches?/2`: the host
   pattern, then every enabled condition row, variables substituted): the
@@ -22,7 +22,7 @@ defmodule Alternera.Mcp.TestReplay do
   Only what differs is reported, and by name: the exchange's id, the test
   it reached before and after, and for the same mock the answer fields the
   change alters (status, which response headers, whether the body, script
-  or delay differ). No recorded value is returned. A client who reads the
+  or delay differ). No recorded value is returned. A caller who reads the
   tenant's traffic masked (`MaskingAccess`) cannot replay a change whose
   rows compare a header or query value the tenant masks, or a URL's query
   string: whether such a row matches would tell them the value. An

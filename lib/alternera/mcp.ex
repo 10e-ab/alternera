@@ -314,8 +314,8 @@ defmodule Alternera.Mcp do
          :find_pipeline_references do
       description """
       Where a name is used across all pipelines and tests, Lua included.
-      pipeline: clients (transitive: also through others), calls, tests,
-      tests mocking its steps; no name: every pipeline with its clients
+      pipeline: callers (transitive: also through others), calls, tests,
+      tests mocking its steps; no name: every pipeline with its callers
       and calls (finds private pipelines nothing calls). plugin: its
       steps. store, context, var, input, inner, step_output: places that
       read, write or declare it. step: also the tests that mock its call.
@@ -379,7 +379,7 @@ defmodule Alternera.Mcp do
       description """
       Check several pipelines' texts together, saving nothing: each one's
       changed lines and removes, and the tests of every changed pipeline
-      and its clients run with all the changes in place. With undo (an
+      and its callers run with all the changes in place. With undo (an
       earlier save's), check undoing that save; with lint_fixes, check
       applying lint findings' fixes. With replay: N, also run
       each changed pipeline old and new on its last N recorded exchanges
@@ -392,7 +392,7 @@ defmodule Alternera.Mcp do
       Preview a rename everywhere it is used, as check_pipeline_changes:
       a store (all pipelines, Lua too), a pipeline's var or step (its mocks
       too) or a key of a step's output, an input, inner or context name
-      pipeline declares (clients and nested pipelines too), or a pipeline's
+      pipeline declares (callers and nested pipelines too), or a pipeline's
       own name (the Calls and scripts that name it). Saves nothing.
       """
     end
@@ -408,7 +408,7 @@ defmodule Alternera.Mcp do
       description """
       Preview moving a run of a pipeline's steps into a new private
       pipeline that a Call step in their place runs (variables they read
-      become its inputs; refused when the client needs something back),
+      become its inputs; refused when the caller needs something back),
       as check_pipeline_changes. Saves nothing.
       """
     end
@@ -450,7 +450,7 @@ defmodule Alternera.Mcp do
       Get a specific pipeline by ID.
 
       Returns the full pipeline details including conditions, steps and
-      declared parameters and context, and clients: the other pipelines that call it
+      declared parameters and context, and callers: the other pipelines that call it
       (id, name, and calls: each calling step's step_id and the input names
       it passes), which keep it from being deleted. To change a pipeline,
       read it with get_pipeline_text instead: the same pipeline, smaller,
@@ -560,7 +560,7 @@ defmodule Alternera.Mcp do
       join_editing_session to work in the draft, or pass force: true to
       save anyway, which marks the open drafts as diverged. Returns the
       pipeline with warnings: what the save warned about (a Call omitting a
-      required parameter, a declared parameter no step reads, a client
+      required parameter, a declared parameter no step reads, a caller
       passing what this pipeline does not declare).
       """
     end

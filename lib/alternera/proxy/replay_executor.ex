@@ -155,7 +155,7 @@ defmodule Alternera.Proxy.ReplayExecutor do
     end
   end
 
-  # The way in: what the client asked for, and for `:proxy` the door the
+  # The way in: what the caller asked for, and for `:proxy` the door the
   # exchange came through.
   defp route(attrs) do
     case {Map.get(attrs, :mode, :proxy), to_string(Map.get(attrs, :direction))} do

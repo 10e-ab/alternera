@@ -21,9 +21,9 @@ defmodule Alternera.Pipelines.ClientLimitsRingPeer do
     {:ok, _} = Application.ensure_all_started(:ex_hash_ring)
     PipelineHook.register(ProxyHook)
 
-    # Owned by this spawned process: the client is an `:erpc` process,
+    # Owned by this spawned process: the caller is an `:erpc` process,
     # which ends with the call and would take the tables with it.
-    client = self()
+    caller = self()
 
     spawn(fn ->
       {:ok, _supervisor} =
@@ -37,7 +37,7 @@ defmodule Alternera.Pipelines.ClientLimitsRingPeer do
           strategy: :one_for_one
         )
 
-      send(client, :booted)
+      send(caller, :booted)
       Process.sleep(:infinity)
     end)
 

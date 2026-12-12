@@ -182,7 +182,7 @@ defmodule Alternera.Bench.H2LargeBodyCostBenchTest do
     }
   end
 
-  # One tracer per process: eprof's, the `inspect` client trace, or the
+  # One tracer per process: eprof's, the `inspect` caller trace, or the
   # scheduled-in and message trace the figures come from.
   defp probe_kind(false), do: :none
 
@@ -677,7 +677,7 @@ defmodule Alternera.Bench.H2LargeBodyCostBenchTest do
 
     receive do
       {^ref, counts} ->
-        IO.puts("\n── inspect clients, #{proto} #{dir} ──")
+        IO.puts("\n── inspect callers, #{proto} #{dir} ──")
 
         for {where, n} <- Enum.sort_by(counts, &(-elem(&1, 1))) do
           IO.puts("  #{n} × #{where}")

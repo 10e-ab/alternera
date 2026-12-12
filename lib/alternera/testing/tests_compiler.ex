@@ -294,7 +294,7 @@ defmodule Alternera.Testing.TestsCompiler do
   @doc """
   Whether a test passes the `:include_disabled` / `:test_ids` compile options
   (type filtering aside). `selected_ids` is a MapSet of test id strings, or
-  nil for "all tests". Shared with clients that need to predict which tests a
+  nil for "all tests". Shared with callers that need to predict which tests a
   compile pass will cover (e.g. the MCP compile_tests action).
   """
   @spec selectable?(map(), boolean(), MapSet.t() | nil) :: boolean()
@@ -1322,7 +1322,7 @@ defmodule Alternera.Testing.TestsCompiler do
   # Helper functions compiled into the generated module.
   defp generate_module_helpers do
     ~S'''
-    # Clients using the positional-only interface (no request map) get a
+    # Callers using the positional-only interface (no request map) get a
     # synthesized request so ConditionEvaluator still sees a coherent shape.
     defp ensure_request(request, method, path, host, headers, query_params, body, scheme)
          when map_size(request) == 0 do
@@ -1415,7 +1415,7 @@ defmodule Alternera.Testing.TestsCompiler do
   # complete description of what it compares.
   #
   # Returns `:too_large` for an assertion set that would bloat the generated
-  # source — see `put_baked_assertions/3` for what the client does with it.
+  # source — see `put_baked_assertions/3` for what the caller does with it.
   defp baked_assertions(test, global_ignore_paths) do
     assertions =
       IgnoreFields.apply_global(get_field(test, "assertions") || %{}, global_ignore_paths)

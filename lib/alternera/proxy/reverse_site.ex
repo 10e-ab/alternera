@@ -607,7 +607,7 @@ defmodule Alternera.Proxy.ReverseSite do
       #
       # Skipping the target's policies is safe BECAUSE of the parent's. This
       # aggregate is defined over `has_many :hostname_records`, so it can only
-      # ever count rows whose `reverse_site_id` is a site the client's own
+      # ever count rows whose `reverse_site_id` is a site the caller's own
       # (still enforced) ReverseSite policies already returned — the parent
       # query is what scopes visibility, exactly as
       # `ReverseSiteHostname`'s moduledoc describes. Direct reads of that

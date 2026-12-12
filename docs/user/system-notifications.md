@@ -110,7 +110,7 @@ still wrong.
 
 ## Health checks
 
-One implementation answers two clients, so the endpoint and the
+One implementation answers two callers, so the endpoint and the
 notifications can never disagree:
 
 - `GET /health` renders it for an external monitor. It runs real

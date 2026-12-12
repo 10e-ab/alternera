@@ -74,7 +74,7 @@ until classification, below. The call waits a second; the request carries
 a deadline 100 ms before that (a tenth of the wait when a test shortens it
 below a second), and the admission process refuses a request
 it reaches after the deadline. Without it a request still queued when its
-client gave up was admitted anyway, for an accept worker that never hands
+caller gave up was admitted anyway, for an accept worker that never hands
 the token on and never dies, so the token stayed taken until a restart. The point of this gate is to refuse work *before* any TLS computation happens,
 because a burst of handshakes is the cheapest way to exhaust CPU.
 
@@ -167,7 +167,7 @@ with a 503 when one source address already holds `max_connections_per_ip`
 connections. Unlike the handshake token, this slot is not released at
 classification. It is an atomic increment against a per-IP counter, with
 the handler process monitored by `ConnectionAdmission`, and the slot comes
-back only when that process dies. The slot's row is written by the client
+back only when that process dies. The slot's row is written by the caller
 at once and the monitor is added by a cast; when it came from a call made
 first, a call that timed out under load left the counter raised with no
 row for either release path to find. Tenant slots are registered the same
@@ -982,7 +982,7 @@ Inbound and outbound timeouts resolve in the same two steps.
 `ProxyHelpers.get_inbound_timeout/2` reads the `:inbound` keyword list
 first, which is where the environment variable overrides land, and falls
 back to `:proxy_defaults` under the same key with an `inbound_` prefix, then
-to the client's default. The outbound helper is identical with `outbound_`.
+to the caller's default. The outbound helper is identical with `outbound_`.
 So a `ALTERNERA_INBOUND_*` variable always wins over the compiled
 default, and a key present in neither list falls through to whatever the
 call site passed.

@@ -69,7 +69,7 @@ defmodule Alternera.Plugins.PluginFiles do
         "plugin_files:#{tenant_id}:#{plugin_id}"
       ])
 
-      # A refusal is the transaction's value, not a rollback: the client
+      # A refusal is the transaction's value, not a rollback: the caller
       # gets `{:error, :quota, used}` as it is, through `{:ok, result}`.
       # The file is looked for again under the lock, so a second upload
       # of the same file at once is told it was stored before.

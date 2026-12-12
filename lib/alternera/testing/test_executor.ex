@@ -36,7 +36,7 @@ defmodule Alternera.Testing.TestExecutor do
   @doc false
   # Broadcast test execution result to LiveView. TWO deliveries are needed:
   # the PubSub message drives the badge on the tests list, the StreamBuffer
-  # message is what the live Executions tab renders. Clients that send only
+  # message is what the live Executions tab renders. Callers that send only
   # the former leave rows invisible until a manual refresh.
   # Handles both Ash structs and plain maps.
   def broadcast_execution_result(execution, tenant_id) do
@@ -95,7 +95,7 @@ defmodule Alternera.Testing.TestExecutor do
   @doc """
   Find the test that matches a request without executing it.
 
-  Split out of `execute/2` for clients that need to do something between the
+  Split out of `execute/2` for callers that need to do something between the
   match and the execution — a codec whose matched test asserts on the request
   body has to take that body off the socket first, and only once it knows a
   test that wants it actually matched.
@@ -110,13 +110,13 @@ defmodule Alternera.Testing.TestExecutor do
   @doc """
   `find_match/2` plus the microseconds the lookup took.
 
-  The two-phase client is the only one holding that number, and
+  The two-phase caller is the only one holding that number, and
   `execute_matched/5` cannot measure a lookup that already happened — hand it
   straight back, or the telemetry and the recorded execution report a match
   that took no time at all.
 
   A miss emits the `[:alternera, :hot_path, :test_matching]` event here,
-  since a client that stops at a miss never reaches `execute_matched/5`; that
+  since a caller that stops at a miss never reaches `execute_matched/5`; that
   is the same event `execute/2` emits for an unmatched request.
   """
   def find_match_timed(request, tenant_id) do
@@ -397,7 +397,7 @@ defmodule Alternera.Testing.TestExecutor do
   @doc """
   Gets a test response by ID (for backward compatibility).
 
-  `request` is the request the mock answers, as far as the client has it —
+  `request` is the request the mock answers, as far as the caller has it —
   the mocked-CONNECT island passes the tunnelled request's headers so
   serve-time re-compression can read its `Accept-Encoding`; without them a
   mock with a remembered coding is served as identity, since a client that
@@ -528,7 +528,7 @@ defmodule Alternera.Testing.TestExecutor do
   # not. Without it a delayed mock recorded no delay at all: the sleep was
   # correctly excluded from the execution time but then went unreported, so a
   # 5-second mock rendered as a few microseconds of work and nothing else.
-  # nil rebuilds the context from match_info, for clients with no test in hand.
+  # nil rebuilds the context from match_info, for callers with no test in hand.
   def execution_match_fields(match_info, matching_duration_us, match_context \\ nil) do
     match_type =
       case Map.get(match_info, :match_type) do
@@ -732,7 +732,7 @@ defmodule Alternera.Testing.TestExecutor do
   # request matched the mock's conditions, so the mock answers.
   #
   # The whole evaluation is wrapped because a raise here used to take the mock
-  # down with it: the client's `rescue` in the streaming codec turned the
+  # down with it: the caller's `rescue` in the streaming codec turned the
   # exception into `{:no_mock, ...}` and the request went to the REAL upstream,
   # silently, for every request whose body drifted from the recorded one.
   defp evaluate_mock_request_assertions(test, request, request_assertions_structure, tenant_id) do
@@ -1851,7 +1851,7 @@ defmodule Alternera.Testing.TestExecutor do
       matching_duration_us: Map.get(match_context, :matching_duration_us) || 0,
       execution_duration_us: execution_duration_us,
       request_snapshot: build_request_snapshot(request),
-      # Built here rather than by the client so the (common) 0-assertion mock,
+      # Built here rather than by the caller so the (common) 0-assertion mock,
       # which never reaches this function, never pays for it.
       response_snapshot: build_response_snapshot(test, tenant_id)
     }

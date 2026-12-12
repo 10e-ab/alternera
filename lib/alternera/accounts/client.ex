@@ -58,7 +58,7 @@ defmodule Alternera.Accounts.Client do
 
       # Adding :password to a client that never had one mints a password (see
       # the :update action). It exists only in the action's metadata, so the
-      # route must render it or the client is left with password auth
+      # route must render it or the caller is left with password auth
       # enabled and no password — the :generate precedent on
       # SSL.ProxyClientCertificate.
       patch :update do
@@ -288,7 +288,7 @@ defmodule Alternera.Accounts.Client do
             # Optimistic lock on the hash we based the mint decision on:
             # `previous_hash` is a pre-update snapshot, so two concurrent
             # updates that both add :password would both mint, both hand
-            # their client a "shown once" password, and only the last write
+            # their caller a "shown once" password, and only the last write
             # would persist — leaving the other client holding a credential
             # that silently never verifies. This makes the loser fail loudly
             # (stale record) instead.
@@ -777,7 +777,7 @@ defmodule Alternera.Accounts.Client do
   The client `client_id` when it belongs to `tenant_id`, is active and
   carries the `pipelines_may_act_as` grant: `{:ok, user}`. A missing user,
   another tenant's user, an inactive or ungranted user, a disabled tenant and
-  a failed read (logged) all answer `{:error, :not_found}`; the client cannot
+  a failed read (logged) all answer `{:error, :not_found}`; the caller cannot
   tell them apart and must not.
   """
   @spec fetch_granted_client(binary() | nil, binary() | nil) ::

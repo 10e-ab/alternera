@@ -284,7 +284,7 @@ defmodule Alternera.Matching.Conditions do
   defp evaluate_type(%{"type" => "method", "value" => allowed_methods}, request) do
     request_method = String.upcase(to_string(request[:method] || ""))
     methods = if is_list(allowed_methods), do: allowed_methods, else: [allowed_methods]
-    # A value that is not text raises, as it did on both sides: the clients
+    # A value that is not text raises, as it did on both sides: the callers
     # report an unreadable condition and skip its test or pipeline.
     if request_method in Enum.map(methods, &String.upcase/1) do
       {:match, %{method: %{allowed: methods, actual: request_method}}}

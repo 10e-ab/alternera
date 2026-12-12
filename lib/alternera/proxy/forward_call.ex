@@ -74,8 +74,8 @@ defmodule Alternera.Proxy.ForwardCall do
   record `"<exchange>-held-call-raw"`), in memory up to the tenant's spool
   threshold, past it in the body storage directory. A
   response read into a file comes back with its body as a file too
-  (`Plugin.Body`, `"<exchange>-held-call"`), which the client releases;
-  a smaller one as a binary. The body is bounded by the client's `:cap`
+  (`Plugin.Body`, `"<exchange>-held-call"`), which the caller releases;
+  a smaller one as a binary. The body is bounded by the caller's `:cap`
   (bytes, or `:infinity`; the Request step passes its pipeline's body
   limit for a whole-body target), else `max_response_bytes/0`.
   """
@@ -199,7 +199,7 @@ defmodule Alternera.Proxy.ForwardCall do
 
   @doc """
   The call depth a request arrives with (FR-056), from its lowercased
-  header list: 0 for a client, the client's depth plus one for a Request
+  header list: 0 for a client, the caller's depth plus one for a Request
   step's call. A value that is not a small non-negative integer counts as
   0; a client that sends a large one only makes its own pipelines refuse
   it. Both doors read it and strip the header before forwarding.
@@ -275,7 +275,7 @@ defmodule Alternera.Proxy.ForwardCall do
   end
 
   # The method goes into the request line as it is: only a known one is
-  # sent, whoever the client (the Request plugin checks it at save too).
+  # sent, whoever the caller (the Request plugin checks it at save too).
   @methods ~w(GET POST PUT PATCH DELETE HEAD OPTIONS)
 
   defp check_method(method) when method in @methods, do: :ok
@@ -524,7 +524,7 @@ defmodule Alternera.Proxy.ForwardCall do
     end
   end
 
-  # The handler is linked to the client: a step stopped at its timeout (the
+  # The handler is linked to the caller: a step stopped at its timeout (the
   # runner kills its task) takes the handler and its upstream exchange with
   # it. `finish/6` unlinks before it kills a handler itself.
   defp start_handler(listen, call, uri, user, exchange_id, ref, deadline) do
@@ -540,7 +540,7 @@ defmodule Alternera.Proxy.ForwardCall do
         trace_flags: Map.get(call, :trace_flags),
         tracestate: Map.get(call, :tracestate),
         secret_token: Map.get(call, :secret_token),
-        # The parts the call carries its client's stamped references in
+        # The parts the call carries its caller's stamped references in
         # (`Pipelines.SecretParts.of_call/4`): the call's exchange starts
         # with them. A call that does not say (one not made by a Request
         # step) may carry them anywhere in its request.
@@ -561,12 +561,12 @@ defmodule Alternera.Proxy.ForwardCall do
       }
     ]
 
-    client = self()
+    caller = self()
 
-    # The handler links itself first: if the client is already gone, only
+    # The handler links itself first: if the caller is already gone, only
     # the handler goes down.
     case Task.Supervisor.start_child(Alternera.TaskSupervisor, fn ->
-           Process.link(client)
+           Process.link(caller)
            handle(listen, handler_opts, remaining(deadline))
          end) do
       {:ok, handler} ->
@@ -685,7 +685,7 @@ defmodule Alternera.Proxy.ForwardCall do
   defp send_parts(socket, head, body) when is_binary(body),
     do: :gen_tcp.send(socket, [head, body])
 
-  # A held body's file is the client's exchange's until its phase ends, so
+  # A held body's file is the caller's exchange's until its phase ends, so
   # it is there while the step runs; one that cannot be read fails the call
   # rather than the step's process.
   defp send_parts(socket, head, body) do
@@ -703,7 +703,7 @@ defmodule Alternera.Proxy.ForwardCall do
       {:error, {:body_unreadable, error.reason}}
   end
 
-  # Errors carry the spool as it stands, for the client to discard.
+  # Errors carry the spool as it stands, for the caller to discard.
   defp read_to_close(socket, spool, deadline, cap) do
     case remaining(deadline) do
       0 ->
@@ -913,8 +913,8 @@ defmodule Alternera.Proxy.ForwardCall do
   defp unwrap(body), do: body
 
   @doc """
-  The headers the call is framed with, which a client's headers never
-  set: dropped here whatever the client sends, and refused by the Request
+  The headers the call is framed with, which a caller's headers never
+  set: dropped here whatever the caller sends, and refused by the Request
   plugin at save.
   """
   @spec framing_headers() :: [String.t()]

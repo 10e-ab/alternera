@@ -220,7 +220,7 @@ defmodule Alternera.ReverseProxy.Listener do
         # listeners — only claim_tenant_slot (post-match, in Ingress) gated them.
         #
         # Both slots are monitored on THIS handler pid (request_admission
-        # monitors its client; request_admission_for_ip is passed self()), so a
+        # monitors its caller; request_admission_for_ip is passed self()), so a
         # crash / external kill auto-releases them; the `after` releases promptly
         # on the normal AND :hijacked paths — a hijacked WS relay is a separate
         # process, so releasing the handler's admission slots when it exits is

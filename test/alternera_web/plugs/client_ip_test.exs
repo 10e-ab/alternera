@@ -60,7 +60,7 @@ defmodule AlterneraWeb.Plugs.ClientIpTest do
     test "its own claim about itself is ignored" do
       trust("10.0.0.0/8")
 
-      # The whole point: a client reaching the endpoint directly cannot pick
+      # The whole point: a caller reaching the endpoint directly cannot pick
       # its rate-limit bucket by writing a header.
       assert call({203, 0, 113, 9}, ["1.2.3.4"]) == {203, 0, 113, 9}
     end
@@ -92,7 +92,7 @@ defmodule AlterneraWeb.Plugs.ClientIpTest do
     end
 
     test "a forged prefix is discarded and the proxy's own appended entry wins" do
-      # What a client sending `X-Forwarded-For: 1.2.3.4` gets once an
+      # What a caller sending `X-Forwarded-For: 1.2.3.4` gets once an
       # appending proxy has added the address it actually observed.
       assert call({10, 0, 0, 5}, ["1.2.3.4, 203.0.113.9"]) == {203, 0, 113, 9}
     end

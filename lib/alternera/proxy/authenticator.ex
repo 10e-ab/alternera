@@ -392,7 +392,7 @@ defmodule Alternera.Proxy.Authenticator do
   IP cache). Used by the secure-ingress cert leg to enforce the `:ip`
   member of an `auth_match: :all` method set at handshake time — the
   user's overall policy is NOT re-evaluated here (the cert method is
-  already satisfied by the client).
+  already satisfied by the caller).
   """
   def ip_matches_user?(client_ip, client_id) do
     case authenticate_by_ip(client_ip) do
@@ -520,7 +520,7 @@ defmodule Alternera.Proxy.Authenticator do
          tenant_id: tenant_id,
          display_name: "Internal",
          client_id: nil,
-         # Threaded into the recording ctx so the client can opt the replay
+         # Threaded into the recording ctx so the caller can opt the replay
          # out of being persisted as a new exchange.
          record_exchange: record_exchange,
          # An auth-profile token fetch: `Streaming.Recording` redacts the
@@ -672,7 +672,7 @@ defmodule Alternera.Proxy.Authenticator do
   end
 
   # THREE states, deliberately — "the user is gone" and "we could not ask"
-  # are different facts and the client acts on them differently. Collapsing
+  # are different facts and the caller acts on them differently. Collapsing
   # them into a boolean made a database blip indistinguishable from a
   # revocation, which is the difference between a stale cache entry living
   # out its TTL and every cached credential in the installation being
@@ -906,7 +906,7 @@ defmodule Alternera.Proxy.Authenticator do
 
   # Timed out waiting — try to re-acquire lock and refresh ourselves.
   # delete+insert_new is not fully atomic, so multiple waiters may win under load.
-  # Losers return :ok without waiting — the client's retry_ip_lookup may still
+  # Losers return :ok without waiting — the caller's retry_ip_lookup may still
   # miss if the refresh isn't done yet, which is acceptable (best-effort).
   defp handle_wait_timeout(ip_table, wait_start, now) do
     if refresh_completed?(ip_table, wait_start) do
@@ -994,7 +994,7 @@ defmodule Alternera.Proxy.Authenticator do
     query = active_ip_query()
 
     # Only true when :last_refresh has never been written (first successful load).
-    # Sampled here (inside the lock) rather than passed from the client so it
+    # Sampled here (inside the lock) rather than passed from the caller so it
     # accurately reflects whether this is truly the first successful cache load.
     #
     # Note: in edge cases (stale-lock/timeout recovery), multiple processes may
@@ -1158,7 +1158,7 @@ defmodule Alternera.Proxy.Authenticator do
   Reloads one address's cache entry from the committed database state, replacing
   whatever the table held under that key.
 
-  Lets a client that has just written an allowlist row have it recognised
+  Lets a caller that has just written an allowlist row have it recognised
   immediately, without fabricating an entry: the row decides the client,
   tenant, display name and the mock/spy versions, exactly as a full refresh
   would (`insert_ip_entry/3`). Addresses are globally unique
@@ -1299,7 +1299,7 @@ defmodule Alternera.Proxy.Authenticator do
   the opposite: it drops the markers too and accepts the cold start, because
   the reset endpoint it serves wants the table genuinely empty.
 
-  Synchronous and unbounded by the client: a full-table query, plus up to
+  Synchronous and unbounded by the caller: a full-table query, plus up to
   `#{@wait_timeout_ms}`ms spent waiting on another process's refresh when the
   lock is held. Meant for an operator or test endpoint, never a per-request
   path — those invalidate per client or per tenant.

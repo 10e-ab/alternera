@@ -36,7 +36,7 @@ defmodule Alternera.Proxy.Streaming.SpyInjection do
 
   `resp_headers_list` is a `[{name, value}]` list from either
   `H1Connection.recv_response_head/2` (H1) or `Bridge.HeaderTranslator.response_h2_to_h1/1`
-  (bridge). Clients MUST prepend `{":status", Integer.to_string(status)}` so
+  (bridge). Callers MUST prepend `{":status", Integer.to_string(status)}` so
   `status_code` assertions see the integer status — `recv_response_head` and
   the bridge both return status separately.
 
@@ -406,7 +406,7 @@ defmodule Alternera.Proxy.Streaming.SpyInjection do
   Splice the spy header key-value pairs into the raw HTTP/1.1 head bytes
   immediately before the terminating `\\r\\n\\r\\n`. Each pair becomes one
   `Name: value\\r\\n` wire line. Returns `raw` unchanged on empty list or
-  when the double-CRLF terminator is not found (defensive — client is
+  when the double-CRLF terminator is not found (defensive — caller is
   expected to pass output from `H1Connection.recv_response_head/2` which
   always carries the terminator).
 

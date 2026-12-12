@@ -345,7 +345,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
   end
 
   @doc """
-  Starts (`true`) or stops (`false`) serving `site_id`. The client names
+  Starts (`true`) or stops (`false`) serving `site_id`. The caller names
   the state it wants rather than flipping its own copy of the site, which
   another tab may have made stale; the site is read again for the same
   reason as in `update/4`.
@@ -385,7 +385,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
 
   def format_error(error) when is_binary(error), do: error
 
-  # Any other shape is an internal term: every client has logged it, so the
+  # Any other shape is an internal term: every caller has logged it, so the
   # user is told where to look instead of shown it.
   def format_error(_error), do: "Something went wrong; the details are in the server log"
 

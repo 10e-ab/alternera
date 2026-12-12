@@ -276,7 +276,7 @@ sender completes the confirmation itself, calling the add-on's confirm
 action with the token it was handed, inside the `:change_email`
 transaction, so the new address is stored at once and no warning goes to
 the old one. `:change_email` still returns the record as it was before that
-nested update, so clients reload it. The interface hides the confirmation
+nested update, so callers reload it. The interface hides the confirmation
 status, the resend and reset actions and the sign-in page's reset toggle,
 and the members tab refuses to create an account for an unknown address,
 because the invite that would let its owner set a password cannot be sent.
@@ -471,7 +471,7 @@ refuse it as an unknown subject rather than a recognised one that is turned
 away: the forward door answers 407, an inbound client certificate resolves
 to an unknown fingerprint and a reverse site answers 421, so nothing on the
 traffic path leaks the fact that the tenant exists. The programmatic
-surfaces answer a client that has already authenticated and been allowed
+surfaces answer a caller that has already authenticated and been allowed
 into the tenant, and they say so. MCP runs the request with no tenant
 context, so a tenant-scoped tool reports a missing tenant. The JSON:API
 router, the export and import routes, the scenario webhook and every route
@@ -635,7 +635,7 @@ it with `disabled: false` changes nothing, writes nothing, returns
 `{:ok, _}` and runs no cache hook, and the tenant stays disabled. The
 `/api/system` route and the JSON:API route read the row immediately before
 the update, and the settings page sends the opposite of the value it holds,
-which is always a change, so none of them takes that path; a direct client
+which is always a change, so none of them takes that path; a direct caller
 has to read first. `tenant_stale_disabled_update_test.exs` pins the
 behaviour.
 
@@ -748,7 +748,7 @@ warning raised for one.
 
 `Accounts.TenantRole` answers "is this user a tenant admin of that
 tenant" with three outcomes, not two: yes, no, and *could not be
-determined*, when the membership read failed. Clients that gate access
+determined*, when the membership read failed. Callers that gate access
 must not present the third as the second, since "you don't have
 permission" is false when the question was never answered. A disabled
 membership is treated as absent here, in the JSON:API router's
@@ -760,7 +760,7 @@ that picks a user a default tenant skips it. Those queries do not each
 spell the flag out: `UserTenantMembership` carries three read
 actions (`enabled_for_user`, `enabled_for_user_and_tenant`,
 `enabled_in_enabled_tenants`, the last also excluding disabled tenants)
-and every surface picks the one it means, so a new client cannot forget
+and every surface picks the one it means, so a new caller cannot forget
 the clause. `by_user_and_tenant` deliberately still sees disabled rows:
 `User.set_current_tenant` validates that a membership row exists, and
 membership administration has to be able to see what it is re-enabling.
@@ -810,7 +810,7 @@ their enabled membership, otherwise none. As a policy check
 so it passes for a signed-in super admin and for a `:super_admin` key only.
 A super admin's lower key gets no bypass and is judged by the policies
 below it, as any user's key is. `fetch/2` costs
-one read of `:enabled_for_user_and_tenant`, or none when the client hands
+one read of `:enabled_for_user_and_tenant`, or none when the caller hands
 it the user's enabled memberships from a read already made (see
 <<tenant-context-web>>). A demotion, a disabled or
 removed membership and a lapsed licence therefore reach the keys that
@@ -875,7 +875,7 @@ serves its stored response as recorded and answers the tenant's live
 traffic, so a `log_viewer`, who reads recorded traffic masked, may not
 make one. The MCP tools `create_test` and `create_test_from_exchange`
 call the resource with the key's user as actor, so the tool's
-`ApiKeyRole` clause and the resource policy both run. The clients that
+`ApiKeyRole` clause and the resource policy both run. The callers that
 create tests without a user are unaffected: `AutoMockCreator` acts as
 `SystemActor`, and the importer acts as whoever started the import, so an
 import by a `log_viewer` counts each test as failed.
@@ -1004,7 +1004,7 @@ whenever a membership changes.
 An actor can carry such a list as well, as its `:memberships` metadata
 (`Checks.ActorRoles.memberships/1`): `EffectiveRole.fetch/3` and
 `fetch_standing/3` given no list of their own, and `membership?/4` asked by
-`Checks.ActorTenantMembership`, answer from it. Only a client that asks
+`Checks.ActorTenantMembership`, answer from it. Only a caller that asks
 many policies about one actor at once puts it there:
 `Mcp.ContextReport` asks every MCP tool's policies for the stand-in key of
 the Context page, whose policies would otherwise read the membership row
@@ -1297,7 +1297,7 @@ checks.
   (<<saved-environment>>) in the environment selects
   (`EnvironmentTag.stages/2`). Without it `Testing.VariableSubstitutor`
   drops the environment a load names before its cache key, so every
-  client resolves the global variables only, and
+  caller resolves the global variables only, and
   `Pipelines.EnvironmentSettings` reads Saved as following saves with no
   directives. Setting a `Client`'s or `ReverseSite`'s `environment_id`
   to any environment but Saved (`Policies.EnvironmentAllowed`; clearing
@@ -1367,7 +1367,7 @@ the Workbench, read from the same configuration key, and is not licensing.
 
 ==== Where a licence gate has to live
 
-A gate implemented as an Ash policy protects only clients that run through
+A gate implemented as an Ash policy protects only callers that run through
 authorization. Several paths deliberately do not: the system controller and
 parts of the MCP surface act with authorization disabled, and a resource
 policy is simply never consulted there. A gate written once, in the policy,

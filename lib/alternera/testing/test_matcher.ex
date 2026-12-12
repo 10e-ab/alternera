@@ -220,7 +220,7 @@ defmodule Alternera.Testing.TestMatcher do
   end
 
   # Store only if nothing invalidated the tenant since `gen` was read. The
-  # client still gets its freshly-read list either way — it is correct for the
+  # caller still gets its freshly-read list either way — it is correct for the
   # request in hand; it just must not become the cache when it may be stale.
   @doc false
   # Takes the `{tests, host_index}` pair `fetch_test_list/1` reads, or a

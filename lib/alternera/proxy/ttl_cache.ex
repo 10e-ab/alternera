@@ -32,7 +32,7 @@ defmodule Alternera.Proxy.TtlCache do
 
     :ok
   rescue
-    # Two clients racing to create the table: the loser finds it made.
+    # Two callers racing to create the table: the loser finds it made.
     ArgumentError -> :ok
   end
 

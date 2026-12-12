@@ -124,7 +124,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
     # scheme) before handing off here, so this re-application is an
     # idempotent no-op on that path — but re-deriving from `state.reverse`
     # keeps the invariant local: a reverse WS upgrade can NEVER dial a
-    # client-chosen origin, regardless of client ordering.
+    # client-chosen origin, regardless of caller ordering.
     case reverse_dial_override(state) do
       :forward ->
         do_upgrade_and_relay(state, parsed, requested_at, started_us)
@@ -247,7 +247,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
           {:ok, summary} ->
             finalize_session_recording(session_id, summary)
             emit_ws_session_stop(state, telemetry_session_id, summary)
-            # Relay has closed both sockets. Signal `:ok` so the client
+            # Relay has closed both sockets. Signal `:ok` so the caller
             # (H1PoolForwarder.loop) exits cleanly without trying to
             # close the inbound a second time.
             :ok
@@ -257,7 +257,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
             # (its docstring: errors return without launching sub-processes and
             # without closing). The upstream socket is still ours — close it so
             # the FD isn't leaked under rapid WS upgrade-then-fail bursts. The
-            # inbound socket is closed by the client (H1PoolForwarder) on `err`.
+            # inbound socket is closed by the caller (H1PoolForwarder) on `err`.
             close_upstream(upstream, transport)
 
             failed_summary = %{
@@ -1449,7 +1449,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
     # phrases the catch-all emitted `HTTP/1.1 403 Error` (wrong RFC 7231
     # reason phrase) for the policy-refusal (403) and upstream-failure (500)
     # paths. Body mirrors the reason phrase unless the caller supplies the
-    # concrete failure (TLS classification / connect reason) — clients then
+    # concrete failure (TLS classification / connect reason) — callers then
     # record the same string so the monitor mirrors the wire.
     reason =
       case code do

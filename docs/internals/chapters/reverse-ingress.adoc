@@ -428,7 +428,7 @@ holder path, where ALPN fallback already covers H1-only origins
 (<<streaming-path>>).
 
 For HTTP/2 there is no request head to read, but there is still a
-pre-read: `H2HolderCodec` expects its client to have consumed the 24-byte
+pre-read: `H2HolderCodec` expects its caller to have consumed the 24-byte
 client connection preface, so the ingress reads and verifies it itself
 under the same 30-second deadline, and any surplus bytes that arrived with
 it ride into the codec as `prefix_bytes`, the h2 analogue of
@@ -573,7 +573,7 @@ does not serve `example.com` itself. That is `HostPattern.Index.lookup/3`'s
 order over the same two tiers, walked against the table so a lookup reads
 one row per step instead of copying the index. The normalisation step is
 `SiteCache.Matcher.normalize/1`, which the listener also uses to log an SNI;
-the port is stripped by the clients.
+the port is stripped by the callers.
 
 [[answer-only-sites]]
 === Answer-only sites
@@ -1368,10 +1368,10 @@ included. `H1PoolForwarder`'s loop drops it before reading the next head
 of a keep-alive connection (`RequestEnvironment.forget/1`), so a request
 refused before `put/2` is not recorded in the last one's; an HTTP/2
 stream's is on its own `auth_info`, never the connection's. A Request
-step's call keeps its client's: `OutboundCall.context_fields/1` passes
+step's call keeps its caller's: `OutboundCall.context_fields/1` passes
 the exchange's environment and `ForwardCall` puts it on the call's
 `auth_info` with `inherited_environment: true`, which `put/2` and
-`forget/1` leave alone, so the call runs in the client's environment
+`forget/1` leave alone, so the call runs in the caller's environment
 whichever client it is made as. A trigger's call carries none, so it
 runs and is recorded in no environment. An auth profile's token fetch
 runs in the environment whose token it fetches, the

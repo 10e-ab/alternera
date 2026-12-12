@@ -14,7 +14,7 @@ defmodule AlterneraWeb.Live.Shared.BodyDownload do
       that cannot be decompressed while patterns apply is refused. A binary
       body cannot be masked and passes as stored.
 
-  Every failure is logged here, once; the client shows the message.
+  Every failure is logged here, once; the caller shows the message.
   """
 
   require Logger

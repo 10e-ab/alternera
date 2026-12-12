@@ -2599,7 +2599,7 @@ defmodule AlterneraWeb.PipelinesLive.Index do
   # Labels tree view component
   # -- Node-level bulk actions (tree view) --
 
-  # `:unchanged` sends the client back to the node's plain click — see
+  # `:unchanged` sends the caller back to the node's plain click — see
   # `TestsListTab` for the case that needs it (a closed leaf row with no open
   # siblings, where the recursive pipeline has nothing to do).
   defp recursive_toggle(socket, path) do

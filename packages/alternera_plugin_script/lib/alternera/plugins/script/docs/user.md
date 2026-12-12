@@ -108,7 +108,7 @@ reads the response too. A script gets these globals:
 | `vars` | This pipeline's [variables](pipelines.md#sources-targets-and-variables), by name |
 | `context` | The [context](pipelines.md#context) the pipelines around this one (and this one) wrote, by name; a copy |
 | `steps` | The [outputs](pipelines.md#step-outputs) of the earlier steps of the pipeline, read only: `steps["item"].body` (a table when the body is JSON), `.status`, `.headers["etag"]`, `.outputs.ids`; `steps.ghost` is `nil` for a step that did not run, and writing to `steps` stops the script |
-| `input` | In a called pipeline, the inputs the client passed (`input.item_number`, `nil` when not passed); empty outside a call. See [Calling another pipeline](#calling-another-pipeline-from-a-script) |
+| `input` | In a called pipeline, the inputs the caller passed (`input.item_number`, `nil` when not passed); empty outside a call. See [Calling another pipeline](#calling-another-pipeline-from-a-script) |
 | `tenant.var("NAME")`, `tenant.secret("NAME")` | The tenant's [variables](pipelines.md#tenant-variables-and-secrets): a plain one's value, and a secret one's reference text `{{secret.NAME}}`, which the proxy resolves where it sends a request; a name it does not define, or one of the other kind, stops the script and fails the step with `unresolved_variable` |
 | `store` | The tenant's [pipeline stores](caching-and-store.md#lua-store-functions): `store.get`, `store.put`, `store.update`, `store.delete` and `store.list`, with the Store step's semantics. A failure the script cannot handle fails the step with the store's error type (`store_value_too_large`, `store_invalid_value`, …), which a try catches by name |
 | `resources` | `resources.get("<package>.<resource>", key)` reads the tenant's record of a [resource](resources.md#in-pipelines) by its lookup key, as a table, or `nil` when no record has the key. `resources.run("<package>.<resource>", action, input)` runs one of the actions the resource opens to its REST API (a conversion, say) with a table of inputs and returns its answer as a table; in a preview an action that stores records does not run and returns `nil`. Any other failure (an unknown resource, one without a lookup key, an action it does not open, input it refuses, a read that failed) fails the step with `resource_error`, which a try catches by name |
@@ -967,7 +967,7 @@ return part.PartNo
 A called pipeline with no result returns `true`, so `if
 pipeline.call("tax") then … end` works either way. In a called pipeline
 a script reads its inputs from the global `input` (`input.item_number`,
-`nil` when the client did not pass it; empty outside a call). A called
+`nil` when the caller did not pass it; empty outside a call). A called
 pipeline that
 [declares its parameters](plugin-call.md#declared-parameters) checks
 the table as it does a Call step's inputs: defaults filled, values

@@ -554,7 +554,7 @@ defmodule AlterneraWeb.TestControllerTest do
       raw_key: raw_key
     } do
       # `AuthRateLimiter` is keyed on client address, so the block is not the
-      # client's tenant's to lift — the same reason `reset-rate-limits` will
+      # caller's tenant's to lift — the same reason `reset-rate-limits` will
       # not touch the table at all. Judged installation-wide, at the bar
       # `force-refresh-ip-cache` uses.
       {viewer_conn, _user} = member_key(conn, tenant, :log_viewer)
@@ -774,7 +774,7 @@ defmodule AlterneraWeb.TestControllerTest do
     } do
       # The action must go through `Authenticator`'s table accessors. Naming
       # `:proxy_ip_cache` literally reached past this process's isolated tables
-      # and mutated the global one — invisible to the client, and destructive
+      # and mutated the global one — invisible to the caller, and destructive
       # to whatever was actually serving traffic.
       global = :proxy_ip_cache
       assert :ets.whereis(global) != :undefined, "precondition: the global table exists"
@@ -1065,7 +1065,7 @@ defmodule AlterneraWeb.TestControllerTest do
          %{conn: conn, raw_key: raw_key} do
       # The action must go through `Authenticator`'s table accessors. Naming
       # `:proxy_ip_cache` literally reached past this process's isolated tables
-      # and emptied the global one — invisible to the client, and destructive
+      # and emptied the global one — invisible to the caller, and destructive
       # to whatever was actually serving traffic.
       global = :proxy_ip_cache
       assert :ets.whereis(global) != :undefined, "precondition: the global table exists"

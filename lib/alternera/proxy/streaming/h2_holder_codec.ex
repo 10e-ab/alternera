@@ -274,13 +274,13 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
       before this codec was invoked (e.g. the dispatcher already read
       the H2 preface and possibly some frames after it). Replayed
       through the parser before activating the socket.
-    * `:prefix_control_answered` — the client was the H2 endpoint while it
+    * `:prefix_control_answered` — the caller was the H2 endpoint while it
       read `:prefix_bytes` and already answered every control frame in them
       on the wire: PING+ACK (RFC 7540 §6.7) and SETTINGS+ACK (RFC 9113
       §6.5.3, which a client completing the handshake before opening a
       stream waits for — F13). The replay still APPLIES those frames, in
       order, but answers none of them a second time. Defaults to `false`,
-      which is right for any client that only read the preface.
+      which is right for any caller that only read the preface.
     * `:reverse` — reverse-proxy ingress context (feature 026), nil on
       the forward path: `%{site_id: uuid, fixed_upstream: %{scheme:
       :http | :https, host: binary, port: 1..65535} | nil, host_header_policy:
@@ -329,7 +329,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     Process.flag(:trap_exit, true)
 
     try do
-      # Clients that needed to interact with the inbound socket BEFORE
+      # Callers that needed to interact with the inbound socket BEFORE
       # entering us (e.g. `Http2Handler.attempt_streaming_forward` ACK'ing
       # PINGs during HEADERS-peek) must have sent SETTINGS first per
       # RFC 7540 §3.5. They pass `initial_settings_sent: true` so we
@@ -407,7 +407,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # Thin `@doc false` shims so unit tests can build a codec state and drive the
   # request-frame / holder-event handlers directly, without a live upstream —
   # used by the same-protocol request-upload backpressure test. They only
-  # delegate to the private hot-path functions; no production client uses them.
+  # delegate to the private hot-path functions; no production caller uses them.
 
   @doc false
   def test_init_state(inbound_socket, opts), do: init_state(inbound_socket, opts)
@@ -675,7 +675,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
       # The `:h2_read_batching` app setting, as it stood when the connection
       # started: `merge_data_frames/2` and the holder's `:batch_events`.
       read_batching?: Application.get_env(:alternera, :h2_read_batching, true),
-      # True only while the prefix bytes are being re-parsed AND the client
+      # True only while the prefix bytes are being re-parsed AND the caller
       # already answered their control frames (see `:prefix_control_answered`).
       # Set around the one `feed_inbound` call in `handle_connection/2`.
       replaying_prefix?: false
@@ -723,7 +723,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
 
   @doc """
   The SETTINGS_MAX_CONCURRENT_STREAMS a connection for `tenant_id` starts at,
-  and the value `init_state/2` assumes the client was told. Public so a client
+  and the value `init_state/2` assumes the client was told. Public so a caller
   that sent its SETTINGS before the tenant was known
   (`Http2Handler`, authenticating an h2c connection from its first HEADERS)
   can correct the advertisement before handing the connection over.
@@ -779,7 +779,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   @doc """
   Returns the iodata for the proxy's initial server SETTINGS + the
   connection-level WINDOW_UPDATE that lifts the connection recv window
-  to match. Public so clients that need to send these bytes before
+  to match. Public so callers that need to send these bytes before
   entering `handle_connection/2` (e.g. `Http2Handler.attempt_streaming_forward`
   when it must answer PINGs during the HEADERS-peek) can use the same
   values — they'd then pass `initial_settings_sent: true` to skip the
@@ -3550,7 +3550,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
 
   # The body was held (for body matching) but body transformations are off:
   # the steps do not run on it, a refusing pipeline's body step fails
-  # (`BodyRewrite.unheld/5`); the client serves the stop (`Runner.stop/1`).
+  # (`BodyRewrite.unheld/5`); the caller serves the stop (`Runner.stop/1`).
   # An empty body is a request without one, which nothing refuses.
   defp held_but_off(state, sid, headers, buffered, transformations) do
     reason =
@@ -5435,7 +5435,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # recorder), and return the decoded list with the
   # `alternera-test-*` headers prepended in one go.
   #
-  # The two-tuple return is so clients update both `state` (with the
+  # The two-tuple return is so callers update both `state` (with the
   # stashed spy result) and `decoded` (with the headers) atomically.
   defp maybe_apply_spy_headers(state, sid, decoded, body_bin) do
     case Map.get(state.streams, sid) do
@@ -8269,7 +8269,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
         # means the upstream worker (and TestServer's GenServer) is
         # blocked the full duration. Kill the translator outright; the
         # link is severed first so the EXIT message lands in our mailbox
-        # for the trap-exit handler to drain. NimblePool sees the client
+        # for the trap-exit handler to drain. NimblePool sees the caller
         # die mid-checkout and drops the worker, which closes the H1
         # socket — Bandit upstream sees TCP RST and aborts the in-flight
         # Plug invocation.
@@ -8316,7 +8316,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # request and a recorded row, with concurrency never rising. Only the
   # client's RST_STREAM was counted, so that loop ran free (CVE-2025-8671,
   # "MadeYouReset"). `send_inbound_rst/3` notes the debt and it is settled
-  # here, once the frame that caused it has been handled in full: the clients
+  # here, once the frame that caused it has been handled in full: the callers
   # go on to release the stream, and must not do that on a closed state.
   defp charge_owed_resets(%{resets_owed: 0} = state), do: state
 
@@ -9532,7 +9532,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # The head as it goes to the upstream: the secret references the pipeline
   # steps left in it resolved (`Pipelines.WireSecrets`), after the recording
   # takes the head as the steps left it. One that cannot be resolved is
-  # logged here, naming no value, and the client answers it with a 502
+  # logged here, naming no value, and the caller answers it with a 502
   # (`refuse_secret_reference/7`).
   defp wire_request_headers(state, sid, decoded_headers) do
     case PipelineHook.resolve_headers(
@@ -10251,7 +10251,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # (`start_decision/5`): a reset releases it and records the request
   # (`pending_recording/3`), and the request body the client still sends is
   # credited and goes nowhere (`dispatch_inbound_data/4`). The answer goes
-  # out as for a stream never promoted, the entry gone. Every client comes
+  # out as for a stream never promoted, the entry gone. Every caller comes
   # with no entry for the stream (a failed dial made none; a decision, a
   # held stream or a deferred mock dropped theirs first), and the guard
   # keeps it so: an entry replaced here would lose its pending phase.
@@ -10371,7 +10371,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # an On error answered (the stop marked `upstream_failure`, so no On
   # response runs on the answer; the handler's outcomes keyed by pipeline).
   # `{:ran, stop, outcomes}` when an On error ran and did not answer: the
-  # client answers as it would without pipelines and records the stop and
+  # caller answers as it would without pipelines and records the stop and
   # the outcomes (`record_handler/3`). Else `:none`, given at once when no
   # matched pipeline has an On error to run.
   # `termination` is the upstream failure: the stop carries it as
@@ -10683,7 +10683,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
 
     # Default the bridge policy from the tenant's settings (mirrors
     # `check_h2_outbound_policy/2`), falling back to explicit `state.bridge_opts`
-    # overrides when a client supplied them (e.g. tests). Previously this
+    # overrides when a caller supplied them (e.g. tests). Previously this
     # defaulted to permissive literals, so inbound entry points that don't
     # thread `bridge_opts` — `http2_handler.run_holder_codec/8` and
     # `h2c_upgrade` both pass `[]` — silently bypassed `protocol_bridging` /
@@ -11062,7 +11062,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
           client_id: auth_info_field(state, inbound_sid, :client_id),
           client: RecordedClient.fields(stream_auth_info(state, inbound_sid)),
           environment: RequestEnvironment.fetch(stream_auth_info(state, inbound_sid)),
-          # Feature 038: the refusal's own reason when the client had one,
+          # Feature 038: the refusal's own reason when the caller had one,
           # else what the synthesized status says. The head is synthesized,
           # so the phase must be explicit.
           termination:
@@ -11101,7 +11101,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # END_STREAM on the stream, recorded as `proxy_refused` / `no_upstream`
   # with no outbound connection. The connection and its other streams carry
   # on. The stream was never promoted into `state.streams`, so its pending
-  # meta is dropped here; the client released its StreamBudget claim. An
+  # meta is dropped here; the caller released its StreamBudget claim. An
   # early answer to an upload still in flight is followed by
   # RST_STREAM(NO_ERROR) (RFC 9113 §8.1), as for the other refusals.
   defp refuse_no_upstream(state, sid, decoded_headers, end_stream?) do
@@ -11736,7 +11736,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # Normalize scheme to one of `:http | :https`. Accepts atoms or
   # binaries (the `:scheme` pseudo-header arrives as a string from the
   # HPACK decoder; the `upstream_scheme` opt may also be a string when
-  # threaded through from older clients like `Http2Handler`).
+  # threaded through from older callers like `Http2Handler`).
   defp normalize_scheme(value, default \\ :https)
   defp normalize_scheme(:http, _default), do: :http
   defp normalize_scheme(:https, _default), do: :https
@@ -13185,11 +13185,11 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # connection abort. The holder path is naturally throttled by its
   # upstream H2 stream window — gating it here is belt-and-braces.
   #
-  # End-of-stream handling: clients pass `end_stream?` for the
+  # End-of-stream handling: callers pass `end_stream?` for the
   # logical end of the response. If all bytes flush synchronously,
   # we send the END_STREAM bit on the final DATA frame. If bytes
   # are queued, END_STREAM rides on the last queued chunk; the
-  # client MUST NOT call `release_stream` until the queue drains
+  # caller MUST NOT call `release_stream` until the queue drains
   # (use `stream_fully_drained?/2`).
 
   # A held body still being read for the stream (`send_body_source/4`)
@@ -13822,7 +13822,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   ## ── release ────────────────────────────────────────────────────────────
 
   # Abort a stream's UPSTREAM side before releasing it mid-flight.
-  # `release_stream/3` itself never touches upstream, so any client that
+  # `release_stream/3` itself never touches upstream, so any caller that
   # tears a stream down while the upstream half is still open must do this
   # first (mirrors the inbound-RST_STREAM handler):
   #
@@ -13901,7 +13901,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
         # half. If we release while it is still uploading (an early mock or
         # rule response), the client is not at fault for the bytes still in
         # flight, so those are ignored rather than answered.
-        # A client that already consumed the `inbound_done_sids` mark (the
+        # A caller that already consumed the `inbound_done_sids` mark (the
         # client-RST handler, via `remember_closed_sid/3`) passes what it saw.
         request_done? =
           Keyword.get_lazy(opts, :request_done?, fn ->
@@ -14413,7 +14413,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # (`{:h2_streams, _}` in `step/1`), frames are kept in `cork` and written
   # by `uncork/1` in one write: a read that carries DATA for eight streams
   # is then one write to the client, not eight. Nothing else is handled in
-  # between, so the order on the wire is the order of the calls. A client
+  # between, so the order on the wire is the order of the calls. A caller
   # that drops the state this returns would drop its frame while the cork
   # is in: every sender on the response path threads it.
   defp send_inbound(%{cork: cork} = state, frame) when is_list(cork),
@@ -14492,7 +14492,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     last_id = last_processed_inbound_sid(state)
 
     # We are telling the client to go away — record who initiated and with
-    # which code (set-once: a client GOAWAY seen earlier wins). Clients that
+    # which code (set-once: a client GOAWAY seen earlier wins). Callers that
     # don't rebind the return still get the initiator via the close-reason
     # fallback in close_diagnostics/2.
     state = %{
@@ -14571,7 +14571,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
       streams_refused_reasons: state.streams_refused_reasons,
       duration_us: System.monotonic_time(:microsecond) - state.start_mono,
       close_reason: state.close_reason,
-      # Threaded so clients that own the close-recording (h2c ingress in
+      # Threaded so callers that own the close-recording (h2c ingress in
       # http_proxy_server; connect.ex knows its own id) can update the
       # inbound_connections row without re-deriving the id.
       inbound_connection_id: state.inbound_connection_id,

@@ -759,7 +759,7 @@ defmodule Alternera.Proxy.Http2Handler do
   end
 
   # Record the inbound TCP connection on the byte-faithful H2 path. Called
-  # only when the client's `auth_info` doesn't already carry an
+  # only when the caller's `auth_info` doesn't already carry an
   # `inbound_connection_id` — i.e. h2c prior-knowledge (HTTPS+ALPN records
   # during the TLS auth flow). Returns the new id or nil on tenant-less /
   # error paths so the holder can still run without linking exchanges.
@@ -1085,7 +1085,7 @@ defmodule Alternera.Proxy.Http2Handler do
               # Mint h2c proxy clients set `:authority` to their connect
               # target (the proxy itself) and put the real upstream in
               # the `host` request header. We extract host here so the
-              # client can use it as upstream when `:authority` is self.
+              # caller can use it as upstream when `:authority` is self.
               host_header = regular_header(headers, "host")
               # The TLS leg's `auth_match: :all` password extra is checked
               # against this — H2's equivalent of the H1 head's

@@ -124,7 +124,7 @@ defmodule AlterneraWeb.Workbench.Item do
   @doc "Whether `id` (the key after the type) names something of this type."
   @callback valid_id?(id :: String.t()) :: boolean()
 
-  @doc "Reads what the tab shows; `{:error, reason}` opens nothing (the client logs it)."
+  @doc "Reads what the tab shows; `{:error, reason}` opens nothing (the caller logs it)."
   @callback load(id :: String.t(), ctx()) :: {:ok, state :: term()} | {:error, term()}
 
   @doc "The tab's label."

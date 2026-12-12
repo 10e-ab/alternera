@@ -732,7 +732,7 @@ defmodule Alternera.Search.Fields.HttpExchange do
 
   # Header NAMES are case-insensitive (RFC 9110 §5.1). Stored header keys keep
   # their original casing, so key lookups match case-insensitively via
-  # `lower(key)` (the search `key` is already lowercased by the client). This
+  # `lower(key)` (the search `key` is already lowercased by the caller). This
   # also matches legacy rows whose keys were stored lowercased. Header VALUES
   # remain matched exactly, preserving prior semantics.
   defp apply_headers_key_value_filter(query, {req, resp}, key, val, true) do

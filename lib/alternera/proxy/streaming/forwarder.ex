@@ -33,7 +33,7 @@ defmodule Alternera.Proxy.Streaming.Forwarder do
     * `:decision` — a `PathSelector.decide/1` result of shape
       `{:streaming, %{codec: ..., transport: ...}}`.
       A `{:refuse, _}` decision is a programming error here — the
-      client refuses those connections itself.
+      caller refuses those connections itself.
     * `:tenant_id` — opaque tenant identifier (binary).
     * `:tenant_settings` — settings struct with `body_max_size_bytes`,
       `body_inspect_max_bytes`, etc.
@@ -71,11 +71,11 @@ defmodule Alternera.Proxy.Streaming.Forwarder do
   @doc """
   Dispatch an inbound connection to the appropriate streaming codec.
 
-  The client (the dispatch wiring in `HttpProxyServer`) is responsible for:
+  The caller (the dispatch wiring in `HttpProxyServer`) is responsible for:
 
     * Calling `PathSelector.decide/1` to produce the decision.
     * Verifying the decision is `{:streaming, _}` before invoking this
-      function. A `{:refuse, _}` decision is refused by the client.
+      function. A `{:refuse, _}` decision is refused by the caller.
     * Establishing the inbound connection (TLS handshake if applicable,
       protocol detection).
   """

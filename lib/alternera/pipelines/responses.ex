@@ -81,7 +81,7 @@ defmodule Alternera.Pipelines.Responses do
 
   @doc """
   What `pipeline` (section keys holding node lists) may answer (see the
-  module doc). `raises` is `Raises.of(pipeline)` when the client has it
+  module doc). `raises` is `Raises.of(pipeline)` when the caller has it
   already. `tenant_id` is the tenant whose API definitions and schemas
   its steps name, for an editor's draft that does not carry it; a stored
   pipeline's own `tenant_id` serves otherwise.

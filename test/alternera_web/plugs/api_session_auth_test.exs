@@ -3,7 +3,7 @@ defmodule AlterneraWeb.Plugs.ApiSessionAuthTest do
   The JSON:API at /api/json answers the signed-in browser session (the
   Swagger UI's "Try it out") when the call carries the session's CSRF token,
   on reads as well as writes; a bearer token still wins, and the gates after
-  the plug still apply to a session client.
+  the plug still apply to a session caller.
   """
 
   use AlterneraWeb.ConnCase, async: true

@@ -8,7 +8,7 @@ defmodule Alternera.Accounts.User.Senders.SendPasswordResetEmail do
   the request silently when `Alternera.SystemSettings.email_enabled?/0`
   is false, the same way it already does for Free-mode installations. The
   no-op branch below is a defensive backstop for any other path that might
-  reach this sender directly (console/mix-task clients, tests), not the
+  reach this sender directly (console/mix-task callers, tests), not the
   primary gate.
   """
 

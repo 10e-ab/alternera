@@ -94,7 +94,7 @@ defmodule Alternera.Proxy.ClientLimits.Quota do
   # Adds one to pending only while the sum is under the quota, by
   # compare-and-swap: a request that lost the race reads again rather than
   # adding and taking back, which refused passing requests by the hundred
-  # when clients were descheduled between the add and the take-back.
+  # when callers were descheduled between the add and the take-back.
   defp add_one(counts, quota, window_end, now) do
     pending = :atomics.get(counts, @pending)
     used = pending + :atomics.get(counts, @shared)

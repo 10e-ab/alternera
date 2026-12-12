@@ -381,7 +381,7 @@ defmodule Alternera.Proxy.Streaming.H1Grammar do
   @doc """
   True when `ext` is a valid RFC 9112 §7.1.1 chunk extension list.
 
-  `ext` is the part of a chunk-size line AFTER the first `;` — the client has
+  `ext` is the part of a chunk-size line AFTER the first `;` — the caller has
   already split there and validated `chunk-size = 1*HEXDIG` on the left.
 
       chunk-ext      = *( BWS ";" BWS chunk-ext-name [ BWS "=" BWS chunk-ext-val ] )
@@ -443,7 +443,7 @@ defmodule Alternera.Proxy.Streaming.H1Grammar do
 
   Takes the raw line (`name: value`) rather than a parsed pair, so it can sit
   beside `Http1Head.invalid_field_line?/1` in the decoder's scan without the
-  client having to parse first. A line with no colon is not this function's
+  caller having to parse first. A line with no colon is not this function's
   business — `invalid_field_line?/1` already refuses it.
 
   Note this asks about a field inside a TRAILER section. A `Trailer:` field in

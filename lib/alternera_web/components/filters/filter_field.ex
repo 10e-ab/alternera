@@ -24,7 +24,7 @@ defmodule AlterneraWeb.Filters.FilterField do
   nothing else, and a test cannot address the field by its label. A checkbox
   group uses it as the stem for its heading and container, tied with
   `role="group"` and `aria-labelledby`, since each box is already named by
-  its own `<label>`. Clients that render the same filter twice on one page
+  its own `<label>`. Callers that render the same filter twice on one page
   pass their own id.
   """
   def id_from_name(name) do

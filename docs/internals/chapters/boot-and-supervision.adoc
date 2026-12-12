@@ -378,7 +378,7 @@ Reading the children in start order:
   them on the first request. The `H1Dialer` fleet is spliced in at the same
   point but is empty on a default install: `H1Dialer.pool_specs/0` returns
   `[]` unless `:h1_eager_dial` is on, because sixteen always-on GenServers
-  inside the `:rest_for_one` chain earn nothing when their only client is
+  inside the `:rest_for_one` chain earn nothing when their only caller is
   the eager-dial path (<<streaming-path>>).
 . `HttpProxyServer` is last. Its port and accept-worker count come from
   `:proxy` (environment overrides) with `:proxy_defaults` (`config.exs`) as

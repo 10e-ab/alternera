@@ -76,7 +76,7 @@ defmodule Alternera.Proxy.ConnectionRecorder do
        %{
          id: id,
          connection_id: attrs[:connection_id],
-         # Clients pass an atom (:https, :http2). The row above stores it as
+         # Callers pass an atom (:https, :http2). The row above stores it as
          # text, so the list query returns a string; a live row carrying the
          # atom could never match the tab's Type filter, which compares
          # against the select's string value.
@@ -157,7 +157,7 @@ defmodule Alternera.Proxy.ConnectionRecorder do
   def record_inbound_close(id, close_reason \\ :normal, stats \\ %{}) when is_binary(id) do
     now = DateTime.utc_now()
     reason_str = stringify_reason(close_reason)
-    # Allow clients to pass tenant_id to skip the SELECT query
+    # Allow callers to pass tenant_id to skip the SELECT query
     known_tenant_id = stats[:tenant_id]
 
     spawn_followup_writer(id, "inbound connection close", fn ->
@@ -509,7 +509,7 @@ defmodule Alternera.Proxy.ConnectionRecorder do
 
   # --- Helpers ---
 
-  # Spawns an async DB-writer process that explicitly carries the client's
+  # Spawns an async DB-writer process that explicitly carries the caller's
   # `$callers` chain. In production this is a harmless no-op; under the Ecto SQL
   # sandbox (tests) it lets the spawned process resolve the owner connection via
   # allowance-by-caller, so writes are visible to the test's checked-out
@@ -547,7 +547,7 @@ defmodule Alternera.Proxy.ConnectionRecorder do
   # final information rather than a lost race: the insert was permanently
   # rejected (already logged loudly) or the row's partition was dropped under
   # a connection that outlived its retention. Neither is retriable, and
-  # neither is the client's fault — one line at info, no error, no backoff.
+  # neither is the caller's fault — one line at info, no error, no backoff.
   defp log_missing_row(0, table, id) do
     Logger.info(
       "[ConnectionRecorder] #{table} row #{id} no longer exists; close not recorded " <>
@@ -564,7 +564,7 @@ defmodule Alternera.Proxy.ConnectionRecorder do
   # follows the open by microseconds (an SSRF-refused CONNECT, an immediate
   # econnrefused) could look up the id before the insert process was even
   # scheduled, find nothing, and run out of order — the exact race this
-  # exists to close. So the client registers the pid and only then releases
+  # exists to close. So the caller registers the pid and only then releases
   # the writer, which deregisters itself when it is done, whatever the
   # outcome.
   defp spawn_open_writer(id, label, fun) when is_binary(id) do
@@ -601,7 +601,7 @@ defmodule Alternera.Proxy.ConnectionRecorder do
   # UPDATE is indistinguishable from success. Waiting means a zero-row result
   # is now MEANINGFUL: the insert is finished, so the row either exists or
   # never will (permanently rejected insert, or a partition dropped under a
-  # long-lived connection). Clients report that themselves; nothing retries a
+  # long-lived connection). Callers report that themselves; nothing retries a
   # row that is not coming.
   defp spawn_followup_writer(id, label, fun) when is_binary(id) do
     clients = [self() | Process.get(:"$callers", [])]
@@ -677,12 +677,12 @@ defmodule Alternera.Proxy.ConnectionRecorder do
 
   # Converts tenant_id to string UUID for broadcasting.
   # Two cases:
-  #   known_tenant_id set  → client passed a string UUID; use it directly.
+  #   known_tenant_id set  → caller passed a string UUID; use it directly.
   #                          (tenant_id here is the dumped binary from dump_uuid/1,
   #                          not the original string — so we cannot use it.)
   #   known_tenant_id nil  → tenant_id is raw binary from the DB; cast it to string.
   # The byte_size guard additionally rejects accidental 16-byte binary UUIDs from
-  # clients, which would otherwise pass is_binary/1 and silently produce garbage topics.
+  # callers, which would otherwise pass is_binary/1 and silently produce garbage topics.
   defp ensure_string_uuid(known_tenant_id, _db_tenant_id)
        when is_binary(known_tenant_id) and byte_size(known_tenant_id) == 36,
        do: known_tenant_id

@@ -134,7 +134,7 @@ defmodule Alternera.Proxy.HttpProxyServer do
             _ -> port
           end
 
-        # Publish the actual bound port so in-process clients (the replay /
+        # Publish the actual bound port so in-process callers (the replay /
         # probe executors that loop back through the proxy) can discover it
         # without re-reading config — which would be wrong under `port: 0`
         # ephemeral binding or a runtime override.
@@ -1546,7 +1546,7 @@ defmodule Alternera.Proxy.HttpProxyServer do
   #   * `:incomplete` — the head wasn't fully present in `initial_data`, so
   #     whether the client presents a `Proxy-Authorization` is not known yet.
   #     NOT definitive — a valid header-authed tenant may still be in the
-  #     unread bytes, so clients MUST NOT 407 this case. The address is not
+  #     unread bytes, so callers MUST NOT 407 this case. The address is not
   #     consulted either: a presented credential is evaluated before it
   #     (`Authenticator.authenticate/2`), and authenticating a registered
   #     address here would serve its user before the credential was read.
@@ -1600,7 +1600,7 @@ defmodule Alternera.Proxy.HttpProxyServer do
   Published to `:persistent_term` at listener init, so it reflects the real
   port even under `port: 0` ephemeral binding or a runtime override. Falls
   back to the configured default when the server hasn't started yet (e.g.
-  called before init in a test). Used by in-process clients that loop back
+  called before init in a test). Used by in-process callers that loop back
   through the proxy (replay / probe executors).
   """
   @spec bound_port() :: :inet.port_number()
@@ -1640,7 +1640,7 @@ defmodule Alternera.Proxy.HttpProxyServer do
   # grammar and can NEVER parse (feature 030 D15 — treating that as
   # `:incomplete` made the password-check path sit silent for the whole head
   # deadline while every other identity path answered 400 in milliseconds).
-  # Header keys are downcased so clients can do
+  # Header keys are downcased so callers can do
   # `Map.get(headers, "proxy-authorization")` regardless of how the client
   # cased the original header.
   def peek_request_headers(initial_data) do
@@ -1972,7 +1972,7 @@ defmodule Alternera.Proxy.HttpProxyServer do
   # resolve a Proxy-Authorization tenant whose header spanned multiple TCP
   # segments. Bounded by `@max_request_head_bytes`. Mirrors the parse front
   # door's raw recv; `:gen_tcp.recv(socket, 0, _)` blocks for at least one byte
-  # or a timeout, so the client's retry loop always makes progress or terminates.
+  # or a timeout, so the caller's retry loop always makes progress or terminates.
   defp read_more_request_head(socket, buffer) do
     remaining = plain_head_remaining()
 

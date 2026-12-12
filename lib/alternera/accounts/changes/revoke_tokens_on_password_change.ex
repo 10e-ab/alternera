@@ -63,7 +63,7 @@ defmodule Alternera.Accounts.Changes.RevokeTokensOnPasswordChange do
 
   A revocation failure adds an error to the changeset, which rolls the
   WHOLE password change back (`Ash.Error.Forbidden`/`Invalid` reaches the
-  client, `Logger.error` either way) — "the password changed but the old
+  caller, `Logger.error` either way) — "the password changed but the old
   session is still valid" is exactly the hole this module exists to close,
   so leaving it open on a revocation error would silently reintroduce it.
 

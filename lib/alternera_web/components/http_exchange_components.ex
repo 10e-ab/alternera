@@ -2106,7 +2106,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
   # Ash reads and broadcasts carry atoms; the JSON side of a flat map may
   # carry strings. Unknown strings fall through as-is so they are never
   # mistaken for a completed exchange.
-  # A client with an explicit `select` that predates the field: not loaded is
+  # A caller with an explicit `select` that predates the field: not loaded is
   # the same as not set.
   defp normalize_termination(%Ash.NotLoaded{}), do: nil
   defp normalize_termination(nil), do: nil
@@ -2453,7 +2453,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
   # proxy: a part of request and response, not a fourth piece. Then
   # `<sep>12.3k reductions`, the steps' work count, when the row has it,
   # and, with `noted`, what of the steps' work ran outside the BEAM and is
-  # not in that count; without it the client draws the mark itself.
+  # not in that count; without it the caller draws the mark itself.
   defp pipeline_time_pieces_text(pieces, separator, noted \\ true) do
     Enum.map_join(
       [matching: pieces.match, request: pieces.request, response: pieces.response],
@@ -4165,7 +4165,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
 
   Shown only when the trace says something the exchange's own id does not
   (`trace_panel?/1`): it stores a trace (a client's `traceparent`, its
-  client's), or the trace has other members. An exchange alone in a trace
+  caller's), or the trace has other members. An exchange alone in a trace
   of its own id gets no panel.
 
   Cost: `count` is read when the row is expanded (the HTTP tab's

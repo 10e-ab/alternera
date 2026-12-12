@@ -80,7 +80,7 @@ defmodule AlterneraWeb.Layouts do
     Which nav item to highlight — :monitor, :search, :tests, :pipelines,
     :resources, :systems, :observatory, :docs, :settings or :admin; nil highlights none.
 
-    A literal from the client on purpose. This used to be derived from
+    A literal from the caller on purpose. This used to be derived from
     `current_uri` inside this function, and a value computed in a function
     component's body is marked changed on EVERY invocation: the assigns map is
     rebuilt from the call-site attrs, so `assign/3` never finds the key and
@@ -106,7 +106,7 @@ defmodule AlterneraWeb.Layouts do
   attr :user_tenants, :any,
     default: :not_loaded,
     doc: """
-    The client's `UserTenantMembership` list, loaded once per render by
+    The caller's `UserTenantMembership` list, loaded once per render by
     `LiveUserAuth.on_mount/4` — connected and disconnected alike — and forwarded
     to `<.tenant_switcher>`.
 

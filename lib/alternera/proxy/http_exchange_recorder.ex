@@ -312,7 +312,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
               :rewritten_bodies,
               store_rewritten_bodies(prepared_request, record_id, tenant_id)
             )
-            # Redacted by the client (`Streaming.Recording`) like the
+            # Redacted by the caller (`Streaming.Recording`) like the
             # forwarded headers; nil unless a pipeline changed the head.
             |> Map.put(:original_request, Map.get(prepared_request, :original_request))
             |> Map.put(:original_response, Map.get(prepared_request, :original_response))
@@ -370,7 +370,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
   # consumers, none of the heavy storage work. Body content comes
   # straight from `prepared_request.body` / `response.body` (binaries
   # set by `BodyTee.to_recording_result/2` in the streaming `Recording`
-  # path). Size comes from `original_body_size` if the client stashed
+  # path). Size comes from `original_body_size` if the caller stashed
   # it (the discard-tee shape).
   defp build_thin_view(prepared_request, response, response_time_us, _retry_count) do
     request_body = thin_body(prepared_request[:body])
@@ -592,7 +592,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
   # row `id` and the exchange's trace (`Proxy.TraceContext`: 32 hex, the
   # row's own id when it stores none), rendered via the formatter's keys.
   # Recording normally runs in a short-lived per-exchange Task, but a few
-  # entry points also run synchronously on the client's long-lived codec /
+  # entry points also run synchronously on the caller's long-lived codec /
   # ExchangeBuffer process — restoring the prior values prevents a stale id
   # from bleeding into that process's later, unrelated log lines. A nil
   # `record_id` removes both keys rather than logging `exch_id=`.
@@ -673,11 +673,11 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
   # absent (docs/design/WS_RECORDER_DROP_RETHINK.md).
   #
   # Options: `:kind` labels the log line (a completed exchange and a failed one
-  # persist and broadcast identically; the failure clients are on the CONNECT
+  # persist and broadcast identically; the failure callers are on the CONNECT
   # path, where an upstream going down fails every CONNECT to that host at full
   # request rate, so those rows arrive as a burst at the moment the pool is
   # most contended — worth naming separately in the logs). `:inline?` says the
-  # client is a connection process, which forbids sleeping; see
+  # caller is a connection process, which forbids sleeping; see
   # `do_direct_insert/5`.
   defp route_exchange(db_record, exchange, prepared_request, attrs, opts) do
     # The environment the request ran in (`RequestEnvironment`), stamped
@@ -735,7 +735,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
 
   # Direct insert path, used when the ExchangeBuffer cannot take the row. It
   # used to have only a `{1, _}` clause, so any failed insert raised
-  # CaseClauseError into the client's rescue and the row was lost with just a
+  # CaseClauseError into the caller's rescue and the row was lost with just a
   # log line (L1.6, docs/design/WS_RECORDER_DROP_RETHINK.md).
   #
   # The retry ladder is only free on the async commit Task. A scenario request
@@ -743,7 +743,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
   # the execution), so on that path this runs on the connection process and a
   # spent ladder would bill the client 1.6s of sleeps against a struggling
   # pool. `inline?: true` therefore attempts exactly once, the same rule
-  # `TestExecutionRecorder.create/2` follows for the same clients.
+  # `TestExecutionRecorder.create/2` follows for the same callers.
   defp do_direct_insert(db_record, exchange, broadcast_exchange, prepared_request, opts) do
     # Always set explicitly, never left to insert_with_retry/3's default: at
     # this call site `backoffs: []` and "no ladder" must not look like the same
@@ -905,13 +905,13 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
   # crash-surviving ETS and retry across flushes, instead of being retried
   # inline by one task that holds the only copy). The direct path remains the
   # fallback when it is switched off — the test suite does, so recorder writes
-  # stay on the client's sandbox connection.
+  # stay on the caller's sandbox connection.
   defp exchange_buffer_enabled? do
     Application.get_env(:alternera, :exchange_buffer_enabled, true)
   end
 
   # `opts` (feature 038): `termination: {termination, reason}` and
-  # `termination_phase:` — the legacy failure clients (`connect.ex`) say how the
+  # `termination_phase:` — the legacy failure callers (`connect.ex`) say how the
   # exchange ended so a NULL termination always means "pre-feature row".
   defp record_failed_exchange(
          prepared_request,
@@ -1259,7 +1259,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
   defp realize_staged_body(%{storage_type: :file, file_path: path} = storage_info)
        when is_binary(path) do
     # Twin of Streaming.Recording's staged_too_large?/2: never read a staged
-    # file past the realization ceiling back into memory — clients keep it
+    # file past the realization ceiling back into memory — callers keep it
     # on disk instead (store_large_staged_body/3,
     # docs/design/WS_RECORDER_DROP_RETHINK.md audit). Prefer the recorded size, fall
     # back to stat.
@@ -1623,7 +1623,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
     |> Map.merge(convert_response_storage(error_storage))
   end
 
-  # Feature 038 on the legacy failure path: the client's termination (or
+  # Feature 038 on the legacy failure path: the caller's termination (or
   # NULLs when it gave none — never a guessed termination).
   defp termination_info_from_opts(opts) do
     case Keyword.fetch(opts, :termination) do
@@ -1909,7 +1909,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
 
   # What this exchange redacts: the scope `Streaming.Recording` built from
   # the tenant and the matched Configuration steps, or the tenant's alone
-  # for a client that built none.
+  # for a caller that built none.
   defp redaction(prepared_request),
     do: Map.get(prepared_request, :redaction) || prepared_request.tenant_id
 

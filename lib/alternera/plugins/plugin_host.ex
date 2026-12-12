@@ -285,7 +285,7 @@ defmodule Alternera.Plugins.PluginHost do
   def body_inspect_max_bytes(tenant_id), do: Settings.get_body_inspect_max_bytes(tenant_id)
 
   # Plugin host packages start before the repo: until it runs this
-  # answers `:not_started`, which is no error, and the client asks again.
+  # answers `:not_started`, which is no error, and the caller asks again.
   # A disabled tenant's hosts do not start until it is enabled.
   @impl true
   def tenant_id_for_slug(slug) do

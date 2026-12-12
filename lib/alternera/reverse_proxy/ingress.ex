@@ -92,7 +92,7 @@ defmodule Alternera.ReverseProxy.Ingress do
         ConnectionTracker.tag_current_site(pinned_entry.site_id)
 
         # `H2HolderCodec` (like every H2 dispatch site) expects the 24-byte
-        # client connection preface to have been consumed by its client —
+        # client connection preface to have been consumed by its caller —
         # its frame router treats leftover preface bytes as a parse error
         # (GOAWAY PROTOCOL_ERROR). Read + verify it here; any surplus bytes
         # that arrived with it ride into the codec as `:prefix_bytes`.

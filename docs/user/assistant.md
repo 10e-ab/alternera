@@ -813,7 +813,7 @@ agent may take without a card, on every backend:
   the active compiled pipelines and the release control, auth profiles
   and their tokens, clients' API keys and token subjects, trusted
   issuers and usage plans, resetting a client's usage and rotating the
-  client signing key;
+  signing key;
 - **Requests sent from the proxy**: running a pipeline step.
 
 None is picked until you pick it, and only the kinds the current

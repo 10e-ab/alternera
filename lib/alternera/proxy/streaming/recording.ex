@@ -56,7 +56,7 @@ defmodule Alternera.Proxy.Streaming.Recording do
   Returns `{:ok, exchange_view}` on success (an in-memory map shaped
   like `Ash.get(HttpExchange, _, ...)` would return after the recorder
   finished its work — see `HttpExchangeRecorder.build_and_record_async/4`).
-  Clients in the H1 pool path forward this view to
+  Callers in the H1 pool path forward this view to
   `AutoMockCreator.create_test_from_view/4` to skip the
   exchange-row-poll race against the async DB commit.
 
@@ -166,7 +166,7 @@ defmodule Alternera.Proxy.Streaming.Recording do
               # reads it; the owning codec does.
               spy_result: nil,
               # Lazy body-tee config used by `capture_request_data/2` and
-              # `capture_response_data/2` when the client hasn't pre-
+              # `capture_response_data/2` when the caller hasn't pre-
               # allocated tees. `nil` → legacy `BodyTee :discard` default
               # (size only, no inline content). When set, the tees are
               # initialized on first capture with the configured overflow
@@ -398,10 +398,10 @@ defmodule Alternera.Proxy.Streaming.Recording do
   Capture a chunk of request body bytes via `BodyTee`. No-op for empty input.
 
   Also stamps `request_last_byte_mono` (last write wins) — the
-  `request_body_received_us` anchor. Clients that capture the body in one
+  `request_body_received_us` anchor. Callers that capture the body in one
   shot AFTER non-upload work already happened (mock delay, upstream dial)
   must pass the monotonic microsecond reading taken when the body read
-  completed as `at`; per-chunk clients capturing at socket-read time can
+  completed as `at`; per-chunk callers capturing at socket-read time can
   omit it.
   """
   @spec capture_request_data(Accumulator.t(), binary(), integer() | nil) :: Accumulator.t()
@@ -909,7 +909,7 @@ defmodule Alternera.Proxy.Streaming.Recording do
   # bytes are kept up to `threshold` and the recorder gets either inline
   # body content (small bodies) or a truncated/file storage record
   # (large bodies). Without config — the legacy default — the tee is
-  # `:discard`, which only tracks size; useful for tests and any client
+  # `:discard`, which only tracks size; useful for tests and any caller
   # that pre-allocates its own tee.
   defp init_body_tee(%Accumulator{body_storage_config: nil}, _direction) do
     BodyTee.init(on_overflow: :discard)
@@ -939,13 +939,13 @@ defmodule Alternera.Proxy.Streaming.Recording do
   records the completed exchange.
 
   This is the streaming path's equivalent of
-  `HttpExchangeRecorder.broadcast_request/5`, whose only surviving clients are
+  `HttpExchangeRecorder.broadcast_request/5`, whose only surviving callers are
   CONNECT's two failure branches. Without it a monitor row appears only once
   the response has finished, so a slow — or hanging — request is invisible for
   exactly as long as an operator most wants to see it.
 
   Nothing is written to the database. The row lives only in the LiveView
-  stream, keyed on `acc.record_id`, until `emit/2` supersedes it. Clients MUST
+  stream, keyed on `acc.record_id`, until `emit/2` supersedes it. Callers MUST
   therefore pass an accumulator whose `record_id` is already allocated and
   stable for the request: a repeat broadcast of the same id (a pool retry
   re-running `start_stream`) then updates the same row instead of stranding a
@@ -1703,7 +1703,7 @@ defmodule Alternera.Proxy.Streaming.Recording do
         tenant_id: ctx.tenant_id,
         # `auth_method` is recorded as a string ("ip", "client")
         # for parity with the parse-reserialize path. Streaming
-        # clients thread it via ctx — h1_pool_forwarder pulls it from
+        # callers thread it via ctx — h1_pool_forwarder pulls it from
         # `state.auth_info`.
         auth_method: stringify_auth_method(Map.get(ctx, :auth_method)),
         auth_ip: client_ip,
@@ -1884,7 +1884,7 @@ defmodule Alternera.Proxy.Streaming.Recording do
     response_advertised_bytes = advertised_length(response_headers_map)
 
     # An ABSENT `:upstream_protocol` means H2HolderCodec's non-bridged base
-    # ctx (the only client that relies on the default) — a genuine H2 fetch.
+    # ctx (the only caller that relies on the default) — a genuine H2 fetch.
     # Every other ctx builder sets the key explicitly: H1PoolForwarder and
     # the bridge/refusal paths with the protocol actually spoken, and the
     # mock paths with nil ("no upstream contacted"), which is preserved all
@@ -2200,7 +2200,7 @@ defmodule Alternera.Proxy.Streaming.Recording do
         # Returning `nil` storage hands the bytes to the recorder's
         # decompression/redaction pipeline, which builds its own storage
         # result — and would stamp `is_truncated: false`. Carry the marker
-        # out separately so the client can thread it through; a truncated
+        # out separately so the caller can thread it through; a truncated
         # capture is exactly `inline_threshold` bytes, so the recorder's own
         # "is this over the threshold?" test can never re-derive it.
         {content, original_size, nil, ct, Map.get(storage, :is_truncated, false) == true}

@@ -35,7 +35,7 @@ defmodule AlterneraWeb.Live.Shared.ExchangeDetail do
 
   @doc """
   Reads exchange `exchange_id` as `current_user` in `tenant_id`:
-  `{:ok, exchange}`, or the read's `{:error, error}` for the client to log.
+  `{:ok, exchange}`, or the read's `{:error, error}` for the caller to log.
   """
   @spec load(String.t(), term(), String.t() | nil) :: {:ok, map()} | {:error, term()}
   def load(exchange_id, current_user, tenant_id) do

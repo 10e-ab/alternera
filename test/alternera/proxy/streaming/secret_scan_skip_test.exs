@@ -43,7 +43,7 @@ defmodule Alternera.Proxy.Streaming.SecretScanSkipTest do
     tenant = create_tenant()
     create_variable(tenant.id, "TOKEN", "s3cr3t-value", secret: true)
 
-    # Each call's message names its client, so a failure says who searched.
+    # Each call's message names its caller, so a failure says who searched.
     :erlang.trace_pattern(
       {WireSecrets, :unstamp_term, 1},
       [{:_, [], [{:message, {:caller}}]}],
@@ -104,7 +104,7 @@ defmodule Alternera.Proxy.Streaming.SecretScanSkipTest do
   # The callers of every search made so far.
   defp searches do
     receive do
-      {:trace, _pid, :call, {WireSecrets, :unstamp_term, _args}, client} -> [client | searches()]
+      {:trace, _pid, :call, {WireSecrets, :unstamp_term, _args}, caller} -> [caller | searches()]
     after
       0 -> []
     end
