@@ -29,7 +29,7 @@ defmodule Alternera.Integration.ForwardProxyClientLimitsTest do
     on_exit(fn ->
       :ets.match_delete(Plans.table(), {{tenant.id, :_}, :_})
       :ets.match_delete(Plans.table(), {{tenant.id, :_, :_}, :_})
-      ClientLimits.forget(tenant.id, "user:" <> client.id)
+      ClientLimits.forget(tenant.id, "client:" <> client.id)
     end)
 
     %{

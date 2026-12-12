@@ -1096,7 +1096,7 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
 
       # Who the stream's client was and its plan (`Proxy.RecordedClient`),
       # on the passing and the refused stream alike.
-      client = ["user:" <> ctx.user.id, ctx.user.display_name, plan.id]
+      client = ["client:" <> ctx.user.id, ctx.user.display_name, plan.id]
 
       for path <- ["/h2-limited-ok", "/h2-limited-refused"] do
         assert_eventually(fn ->
@@ -1113,7 +1113,7 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
     test "a client whose rate another node counts is checked in the stream's decision task",
          ctx do
       peer = start_rate_peer!()
-      {_user, key, rate_key} = remote_planned_caller!(ctx, peer)
+      {_user, key, rate_key} = remote_planned_client!(ctx, peer)
 
       {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
       pair = H2HpackCodecPair.new(4096, 4096)
@@ -1160,7 +1160,7 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
     test "a stream waiting on a slow rate owner holds no other stream of the connection",
          ctx do
       peer = start_rate_peer!()
-      {_user, key, _rate_key} = remote_planned_caller!(ctx, peer)
+      {_user, key, _rate_key} = remote_planned_client!(ctx, peer)
 
       # A wait long enough to see: inline, it would hold the stream after it.
       limits = Application.get_env(:alternera, :client_limits, [])
@@ -1773,7 +1773,7 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
   # A client signed in by API key whose rate `peer` owns
   # (`ClientLimits.Rate.owner/1`), on a plan of one request a minute with
   # the RateLimit fields on at site A: `{user, key, rate_key}`.
-  defp remote_planned_caller!(ctx, peer) do
+  defp remote_planned_client!(ctx, peer) do
     bucket = "site:" <> ctx.site_a.id
 
     {user, key} =
@@ -1784,7 +1784,7 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
             reverse_site_ids: [ctx.site_a.id]
           })
 
-        if ClientLimits.Rate.owner({ctx.tenant.id, bucket, "user:" <> user.id}) == peer,
+        if ClientLimits.Rate.owner({ctx.tenant.id, bucket, "client:" <> user.id}) == peer,
           do: {user, mint_api_key!(user, ctx.tenant)}
       end) || flunk("no client lands on #{peer}")
 
@@ -1809,7 +1809,7 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
       :ets.match_delete(ClientLimits.Plans.table(), {{ctx.tenant.id, :_, :_}, :_})
     end)
 
-    {user, key, {ctx.tenant.id, bucket, "user:" <> user.id}}
+    {user, key, {ctx.tenant.id, bucket, "client:" <> user.id}}
   end
 
   # Stops or resumes a peer's OS process through the shell's own `kill`:

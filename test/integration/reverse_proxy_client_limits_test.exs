@@ -76,7 +76,7 @@ defmodule Alternera.Integration.ReverseProxyClientLimitsTest do
     |> Ash.update!(authorize?: false)
   end
 
-  @caller_columns "client_ref, client_name, usage_plan_id::text"
+  @client_columns "client_ref, client_name, usage_plan_id::text"
 
   defp get(ctx, path, headers \\ []),
     do: h1_request(ctx.http_port, "GET", path, [{"Host", ctx.host} | headers])
@@ -113,14 +113,14 @@ defmodule Alternera.Integration.ReverseProxyClientLimitsTest do
     # Who the client was and the plan it was counted against
     # (`Proxy.RecordedClient`), on the passing and the refused request alike.
     client = [
-      "user:" <> ctx.user.id,
+      "client:" <> ctx.user.id,
       ctx.user.display_name,
       plan.id
     ]
 
     for path <- ["/rate-1", "/rate-3"] do
       assert_eventually(fn ->
-        assert [^client] = exchange_rows(ctx.tenant.id, path, @caller_columns)
+        assert [^client] = exchange_rows(ctx.tenant.id, path, @client_columns)
       end)
     end
   end
@@ -188,15 +188,15 @@ defmodule Alternera.Integration.ReverseProxyClientLimitsTest do
     # The anonymous client is recorded with its plan and no client (its
     # address is `client_ip`); the signed-in one with no plan.
     assert_eventually(fn ->
-      assert [[nil, nil, plan_id]] = exchange_rows(ctx.tenant.id, "/anon-2", @caller_columns)
+      assert [[nil, nil, plan_id]] = exchange_rows(ctx.tenant.id, "/anon-2", @client_columns)
       assert plan_id == plan.id
     end)
 
-    user_key = "user:" <> ctx.user.id
+    client_ref = "client:" <> ctx.user.id
 
     assert_eventually(fn ->
-      assert [[^user_key, _name, nil]] =
-               exchange_rows(ctx.tenant.id, "/anon-signed-in", @caller_columns)
+      assert [[^client_ref, _name, nil]] =
+               exchange_rows(ctx.tenant.id, "/anon-signed-in", @client_columns)
     end)
 
     # An open site is never counted, even with a default plan for clients

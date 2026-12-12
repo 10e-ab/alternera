@@ -195,7 +195,7 @@ defmodule Alternera.PluginHosts.CamelSourceTest do
         %{
           id: Ecto.UUID.generate(),
           tenant_id: ctx.tenant.id,
-          client_id: nil,
+          as_client_id: nil,
           source: "camel",
           source_settings: %{},
           max_parallel: 2,
@@ -540,7 +540,7 @@ defmodule Alternera.PluginHosts.CamelSourceTest do
           Triggers.context(
             %{
               tenant_id: ctx.tenant.id,
-              client_id: nil,
+              as_client_id: nil,
               source: "camel",
               source_settings: %{}
             },
@@ -752,7 +752,7 @@ defmodule Alternera.PluginHosts.CamelSourceTest do
         tenant_id: ctx.tenant.id,
         name: "c#{System.unique_integer([:positive])}",
         pipeline_id: pipeline.id,
-        client_id: user.id,
+        as_client_id: user.id,
         mode: :source,
         source: "camel",
         source_settings: %{"host" => "camel-source", "source" => "orders", "delivery" => "push"},
